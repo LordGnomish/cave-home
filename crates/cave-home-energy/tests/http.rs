@@ -66,7 +66,8 @@ async fn a_device_is_asked_and_answers() -> TestResult {
         name: "admin".to_owned(),
         password: "a:b".to_owned(),
     };
-    assert!(!format!("{login:?}").contains("a:b"));
+    let shown = format!("{login:?}");
+    assert!(shown.contains("admin") && !shown.contains("a:b"), "{shown}");
     let order = Question {
         is_order: true,
         form: "data={}".to_owned(),
@@ -77,6 +78,10 @@ async fn a_device_is_asked_and_answers() -> TestResult {
     assert_eq!(answer.as_deref(), Ok(b"done".as_slice()));
     let orders = device.orders();
     assert_eq!(orders[0].body, "data={}");
+    let form = Some("application/x-www-form-urlencoded");
+    assert_eq!(orders[0].header("content-type"), form);
+    let questions = device.asked();
+    assert_eq!(questions[0].header("content-type"), None);
     assert_eq!(
         orders[0].header("authorization"),
         Some("Basic YWRtaW46YTpi")

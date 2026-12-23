@@ -15,7 +15,7 @@ const MOST: u64 = 1024 * 1024;
 /// How long what is counted waits to be written. Many hubs have their files on
 /// a card that wears out by writing, and a counter makes up for it after a
 /// restart.
-const EVERY: Duration = Duration::from_secs(4 * 60);
+const EVERY: Duration = Duration::from_secs(240);
 
 /// A value in a file. Without a file it lasts as long as the program.
 #[derive(Debug)]

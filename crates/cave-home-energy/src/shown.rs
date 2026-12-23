@@ -310,7 +310,7 @@ pub fn tidy(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Kind, moment, number, read_number, tidy};
+    use super::{Kind, moment, number, on_off, read_number, tidy};
     use cave_home_hub::Attributes;
     use serde_json::json;
     use time::macros::datetime;
@@ -349,6 +349,10 @@ mod tests {
             json!({ "device_class": "enum", "options": ["off", "sleeping"] })
         );
         assert_eq!(Kind::Problem.domain(), "binary_sensor");
+        assert_eq!(Kind::Choice.domain(), "select");
+        assert_eq!(Kind::Setting.domain(), "number");
+        assert_eq!(Kind::Power.domain(), "sensor");
+        assert_eq!([on_off(true), on_off(false)], ["on", "off"]);
     }
 
     #[test]
@@ -361,6 +365,8 @@ mod tests {
         assert_eq!(read("-20", "W"), Some(-20.0));
         assert_eq!(read("2500", "Wh"), Some(2.5));
         assert_eq!(read("3", "MWh"), Some(3000.0));
+        assert_eq!(read("0.002", "MW"), Some(2000.0));
+        assert_eq!(read("2000", "mW"), Some(2.0));
         assert_eq!(read("3", "°C"), None);
         assert_eq!(read("unavailable", "W"), None);
         assert_eq!(read("NaN", "W"), None);

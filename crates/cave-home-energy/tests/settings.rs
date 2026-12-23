@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The services with which something is set.
 
-use cave_home_energy::testing::{TestError, TestHome, TestResult};
+use cave_home_energy::testing::{Log, TestError, TestHome, TestResult};
 use cave_home_energy::{Allowed, NotDone, Settable, Settings, Wish};
 use cave_home_hub::BoxFuture;
 use parking_lot::Mutex;
@@ -41,12 +41,16 @@ fn house() -> Result<(TestHome, Settings, Arc<Notes>), TestError> {
 
 #[tokio::test]
 async fn a_number_and_a_word_are_set() -> TestResult {
+    let log = Log::listen();
     let (home, settings, notes) = house()?;
-    let limit = json!({ "entity_id": "number.limit", "value": 80 });
+    let limit = json!({ "entity_id": "number.percent", "value": 80 });
     home.call("test.set_value", limit).await?;
+    assert_eq!(log.lines(), [""; 0]);
     // As it can stand in a file, together with one that is not there.
     let limit = json!({ "entity_id": "Number.Limit, number.gone", "value": "62.5" });
     home.call("test.set_value", limit).await?;
+    let missing = "test.set_value: number.gone missing or not available";
+    assert_eq!(log.lines(), [missing]);
     let mode = json!({ "entity_id": ["select.mode"], "option": "sun" });
     home.call("test.select_option", mode).await?;
     let sun = Wish::Option("sun".to_owned());
@@ -54,6 +58,8 @@ async fn a_number_and_a_word_are_set() -> TestResult {
         *notes.0.lock(),
         [Wish::Number(80.0), Wish::Number(62.5), sun]
     );
+    assert_eq!(format!("{settings:?}"), "Settings(\"test\")");
+    assert!(format!("{:?}", settings.places()).contains("number.limit"));
     settings.places().remove("number.limit");
     let limit = json!({ "entity_id": "number.limit", "value": 10 });
     home.call("test.set_value", limit).await?;

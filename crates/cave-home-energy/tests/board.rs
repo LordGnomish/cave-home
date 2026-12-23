@@ -40,6 +40,7 @@ async fn only_what_has_changed_is_reported() -> TestResult {
     let id = show(&mut board, &device, Some("5"))?;
     assert_eq!(id, "sensor.roof_power");
     assert!(since() > 0);
+    assert!(board.has(&thing));
     show(&mut board, &device, Some("5"))?;
     assert_eq!(since(), 0);
     show(&mut board, &device, None)?;
