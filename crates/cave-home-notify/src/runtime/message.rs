@@ -2,7 +2,7 @@
 //! A message in the form ntfy documents
 //! (<https://docs.ntfy.sh/subscribe/api/#json-message-format>).
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 
 /// What a line of the stream says.
@@ -127,32 +127,70 @@ pub struct Attachment {
     pub url: String,
 }
 
+/// What `null` stands for: nothing, as if it was left out. Some programs write
+/// down what they do not have.
+pub fn or_none<'de, D, T>(from: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Option::<T>::deserialize(from).map(Option::unwrap_or_default)
+}
+
 /// A button (<https://docs.ntfy.sh/publish/#action-buttons>).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Action {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_none")]
     pub id: String,
     /// `view`, `http`, `broadcast` or `copy`.
-    #[serde(rename = "action")]
+    #[serde(default, rename = "action", deserialize_with = "or_none")]
     pub kind: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_none")]
     pub label: String,
     /// Whether the message goes away when the button has been pressed.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_none")]
     pub clear: bool,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "or_none",
+        skip_serializing_if = "String::is_empty"
+    )]
     pub url: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "or_none",
+        skip_serializing_if = "String::is_empty"
+    )]
     pub method: String,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "or_none",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     pub headers: BTreeMap<String, String>,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "or_none",
+        skip_serializing_if = "String::is_empty"
+    )]
     pub body: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "or_none",
+        skip_serializing_if = "String::is_empty"
+    )]
     pub intent: String,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "or_none",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     pub extras: BTreeMap<String, String>,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "or_none",
+        skip_serializing_if = "String::is_empty"
+    )]
     pub value: String,
 }
 
