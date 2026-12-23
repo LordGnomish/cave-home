@@ -926,3 +926,46 @@ async fn a_circuit_that_is_off_in_its_own_way_stays_so() -> TestResult {
     assert_eq!(portal.commands(), []);
     hub.stop().await
 }
+
+/// The home has used its share, and somebody has set it in the maker's app
+/// since the last look.
+#[tokio::test]
+async fn what_is_wished_does_not_go_by_an_old_answer() -> TestResult {
+    let mut hub = Hub::empty().await?;
+    let portal = Portal::open(winter()).await?;
+    sign_in(&hub, &portal).await?;
+    let mut config = config(&hub, &portal);
+    config.pace.maker.stale = Duration::from_millis(100);
+    if let Some(maker) = &mut config.maker {
+        maker.calls_in_ten_minutes = 100;
+    }
+    hub.start(config).await?;
+    portal
+        .until("ninety questions", |model| model.questions.len() == 90)
+        .await?;
+    portal.with(|model| {
+        let mode = "heating.circuits.0.operating.modes.active";
+        model.set(mode, "value", json!("standby"));
+        model.set("heating.dhw.temperature.main", "value", json!(40));
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let auto = json!({ "hvac_mode": "auto" });
+    hub.call("climate.set_hvac_mode", HEATING, auto).await?;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    hub.call("number.set_value", HOT_WATER, json!({ "value": 50 }))
+        .await?;
+    let told = portal.commands();
+    let bodies: Vec<&Value> = told.iter().map(|(_, body)| body).collect();
+    assert_eq!(
+        bodies,
+        [
+            &json!({ "mode": "dhwAndHeating" }),
+            &json!({ "temperature": 50 })
+        ]
+    );
+    // And what has become of it is seen without waiting for the next window.
+    hub.call("number.set_value", HOT_WATER, json!({ "value": 53 }))
+        .await?;
+    hub.until_it_is(HOT_WATER, "53").await?;
+    hub.stop().await
+}

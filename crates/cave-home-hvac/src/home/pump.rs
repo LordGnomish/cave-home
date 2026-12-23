@@ -840,6 +840,7 @@ mod tests {
     use super::super::{LOG, MostWrites, Pace};
     use super::{Place, Pump};
     use crate::Lang;
+    use cave_home_hub::command::Climate;
     use cave_home_hub::{Command, Home, HomeConfig};
     use std::error::Error;
     use std::path::PathBuf;
@@ -1233,6 +1234,274 @@ mod tests {
         let due = pump.next_job().ok_or("nothing to do")?;
         drop(answered);
         assert_eq!(pump.next_write(due), None);
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    fn minutes(minutes: u64) -> std::time::Duration {
+        std::time::Duration::from_secs(minutes * 60)
+    }
+
+    /// A circuit that says `mode` and takes these, beside the hot water.
+    fn heating(mode: &str) -> Readings {
+        let words = ["standby", "heating", "cooling"].map(str::to_owned);
+        let mode = Reading {
+            value: Some(Value::Text(mode.to_owned())),
+            takes: Some(Takes::Words(words.to_vec())),
+        };
+        let mut readings = warm();
+        readings.insert(What::Mode.of(0), mode);
+        readings
+    }
+
+    /// Have `command` done at `thing`, by a heat pump that takes all of it. The
+    /// answer and what was written.
+    fn done(
+        pump: &mut Pump,
+        now: Instant,
+        thing: Thing,
+        command: Command,
+    ) -> Result<(Result<(), NotDone>, Vec<Value>), Box<dyn Error>> {
+        let (order, mut answered) = order(thing, command);
+        pump.take(order, now);
+        let mut written = Vec::new();
+        for seconds in [40, 50, 60] {
+            let Some(write) = pump.next_write(now + std::time::Duration::from_secs(seconds)) else {
+                break;
+            };
+            written.push(write.value.clone());
+            let mut readings = pump.readings.clone();
+            if let Some(reading) = readings.get_mut(&write.point) {
+                reading.value = Some(write.value);
+            }
+            pump.written(&Ok(()));
+            pump.learn(readings)?;
+        }
+        Ok((answered.try_recv()?, written))
+    }
+
+    /// Somebody cooks, and the sun is there again before the water is set back.
+    #[tokio::test]
+    async fn what_is_wished_during_the_way_back_counts_as_well() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("hob")?;
+        let mut now = Instant::now();
+        pump.learn(warm())?;
+        assert!(
+            done(&mut pump, now, Thing::ExtraHeat, Command::ON)?
+                .0
+                .is_ok()
+        );
+        let mut writes = 1;
+        for _ in 0..360 {
+            now += std::time::Duration::from_secs(20);
+            let (off, _off) = order(Thing::ExtraHeat, Command::OFF);
+            pump.take(off, now);
+            let back = pump.next_write(now);
+            let (on, _on) = order(Thing::ExtraHeat, Command::ON);
+            pump.take(on, now);
+            if back.is_some() {
+                writes += 1;
+                pump.written(&Ok(()));
+                pump.learn(with(47.0))?;
+            }
+            if pump
+                .next_write(now + std::time::Duration::from_secs(10))
+                .is_some()
+            {
+                writes += 1;
+                pump.written(&Ok(()));
+                pump.learn(with(52.0))?;
+            }
+        }
+        assert!((10..=62).contains(&writes), "{writes}");
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    /// A window that is opened and closed all day long.
+    #[tokio::test]
+    async fn a_circuit_can_always_be_switched_on_again() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("window")?;
+        let mut now = Instant::now();
+        pump.learn(heating("heating"))?;
+        let circuit = Thing::Heating(0);
+        // An odd number of them, so that the last one is an off.
+        let water = Thing::One(water_point());
+        let (_, written) = done(&mut pump, now, water, Command::Number(48.0))?;
+        let (mut writes, mut refused) = (written.len(), 0);
+        for _ in 0..300 {
+            now += minutes(2);
+            let off = Command::Climate(Climate::Off);
+            let (answer, written) = done(&mut pump, now, circuit, off)?;
+            writes += written.len();
+            refused += usize::from(answer.is_err());
+            now += minutes(2);
+            let on = Command::Climate(Climate::On(None));
+            let (answer, written) = done(&mut pump, now, circuit, on)?;
+            writes += written.len();
+            assert_eq!(answer, Ok(()));
+            let says = pump.says(What::Mode.of(0)).and_then(Value::text);
+            assert_eq!(says, Some("heating"));
+        }
+        assert!(refused > 100, "{refused}");
+        assert!(writes <= 100, "{writes}");
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    /// It does not take it. That is tried a few times, and not for ever.
+    #[tokio::test]
+    async fn on_again_has_an_end_as_well() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("stubborn")?;
+        let mut now = Instant::now();
+        pump.learn(heating("standby"))?;
+        let mut writes = 0;
+        for _ in 0..300 {
+            now += minutes(1);
+            let on = Command::Climate(Climate::On(None));
+            let (order, _answered) = order(Thing::Heating(0), on);
+            pump.take(order, now);
+            if pump.next_write(now).is_some() {
+                writes += 1;
+                pump.written(&Err(NotDone::NotTaken));
+            }
+        }
+        assert!((90..=100).contains(&writes), "{writes}");
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    /// Fifty clouds before the evening.
+    #[tokio::test]
+    async fn extra_heat_leaves_room_for_people() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("room")?;
+        let mut now = Instant::now();
+        pump.learn(warm())?;
+        for _ in 0..50 {
+            now += minutes(3);
+            let _ = done(&mut pump, now, Thing::ExtraHeat, Command::ON)?;
+            now += minutes(3);
+            assert_eq!(
+                done(&mut pump, now, Thing::ExtraHeat, Command::OFF)?.0,
+                Ok(())
+            );
+        }
+        let water = Thing::One(What::HotWaterTarget.of(0));
+        for degrees in 0..20 {
+            now += minutes(5);
+            let wish = Command::Number(30.0 + f64::from(degrees));
+            assert_eq!(done(&mut pump, now, water, wish)?.0, Ok(()));
+        }
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cooling_of_the_summer_is_over_in_autumn() -> Result<(), Box<dyn Error>> {
+        for (days, word) in [(1, "cooling"), (8, "heating")] {
+            let (mut pump, folder) = pump(&format!("autumn-{days}"))?;
+            pump.learn(heating("cooling"))?;
+            pump.learn(heating("standby"))?;
+            tokio::time::advance(minutes(days * 24 * 60)).await;
+            pump.learn(heating("standby"))?;
+            let on = Command::Climate(Climate::On(None));
+            let (_, written) = done(&mut pump, Instant::now(), Thing::Heating(0), on)?;
+            assert_eq!(written, [Value::Text(word.to_owned())]);
+            std::fs::remove_dir_all(folder)?;
+        }
+        Ok(())
+    }
+
+    /// Nobody knows whether the last command has arrived.
+    #[tokio::test]
+    async fn after_an_error_it_is_said_once_more() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("once-more-47")?;
+        let now = Instant::now();
+        pump.learn(warm())?;
+        let water = Thing::One(What::HotWaterTarget.of(0));
+        let (up, _up) = order(water, Command::Number(58.0));
+        pump.take(up, now);
+        assert!(pump.next_write(now + minutes(1)).is_some());
+        pump.written(&Err(NotDone::NotTaken));
+        let (_, written) = done(&mut pump, now + minutes(2), water, Command::Number(47.0))?;
+        assert_eq!(written, [Value::Number(47.0)]);
+        // It says so now.
+        pump.is_said(water_point());
+        let (_, written) = done(&mut pump, now + minutes(4), water, Command::Number(47.0))?;
+        assert_eq!(written, []);
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    const fn water_point() -> super::Point {
+        What::HotWaterTarget.of(0)
+    }
+
+    /// Some makers need longer than others for what they have been told.
+    #[tokio::test(start_paused = true)]
+    async fn a_maker_that_is_very_late_does_not_cost_the_way_back() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("very-late")?;
+        let mut now = Instant::now();
+        pump.learn(with(50.0))?;
+        for (to, says) in [(55.0, 55.0), (58.0, 55.0)] {
+            let wish = MoreHeat {
+                hot_water: Some(to),
+                ..MoreHeat::default()
+            };
+            assert_eq!(
+                switched(&mut pump, &mut now, Wish::MoreHeat(wish), says)?,
+                [to]
+            );
+        }
+        tokio::time::advance(minutes(10)).await;
+        pump.learn(with(55.0))?;
+        pump.learn(with(58.0))?;
+        now += minutes(10);
+        let off = Wish::Command(Command::OFF);
+        assert_eq!(switched(&mut pump, &mut now, off, 50.0)?, [50.0]);
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    /// The cloud is there before the rooms have been raised.
+    #[tokio::test]
+    async fn what_has_not_been_raised_yet_is_left_alone() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("half")?;
+        let mut now = Instant::now();
+        let mut readings = warm();
+        let mut rooms = with(21.0);
+        if let Some(room) = rooms.remove(&water_point()) {
+            readings.insert(What::NormalTemperature.of(0), room);
+        }
+        pump.learn(readings)?;
+        let (mut on, mut on_answered) = order(Thing::ExtraHeat, Command::ON);
+        on.wish = Wish::MoreHeat(MoreHeat {
+            hot_water: Some(55.0),
+            rooms_by: Some(1.0),
+            ..MoreHeat::default()
+        });
+        pump.take(on, now);
+        let first = pump.next_write(now).ok_or("nothing")?;
+        assert_eq!(first.point, water_point());
+        let (off, mut off_answered) = order(Thing::ExtraHeat, Command::OFF);
+        pump.take(off, now);
+        pump.written(&Ok(()));
+        pump.mind_the_way_back();
+        let mut written = Vec::new();
+        for _ in 0..4 {
+            now += minutes(1);
+            written.extend(pump.next_write(now));
+            pump.written(&Ok(()));
+            pump.mind_the_way_back();
+        }
+        let back = super::Write {
+            point: water_point(),
+            value: Value::Number(47.0),
+        };
+        assert_eq!(written, [back]);
+        assert_eq!(on_answered.try_recv()?, Ok(()));
+        assert_eq!(off_answered.try_recv()?, Ok(()));
+        assert!(pump.record.is_none());
         std::fs::remove_dir_all(folder)?;
         Ok(())
     }
