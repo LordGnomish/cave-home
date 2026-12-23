@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use time::OffsetDateTime;
 
+use crate::automation::triggers::is_within;
 use crate::error::{HassError, HassResult};
-use crate::num::{is_above, is_below};
 use crate::state::StateMachine;
 use crate::template::Template;
 
@@ -29,7 +29,8 @@ pub enum Condition {
         state: ConditionStateValue,
     },
 
-    /// Entity numeric state is within bounds.
+    /// Entity numeric state is within bounds. An entity that is not there
+    /// (`unavailable`, `unknown`) is not.
     ///
     /// # Upstream: `homeassistant/helpers/condition.py::async_numeric_state`
     NumericState {
@@ -40,7 +41,8 @@ pub enum Condition {
         below: Option<f64>,
     },
 
-    /// Template renders truthy.
+    /// Template renders `true`, in upper or lower case. Nothing else meets
+    /// the condition, not a number and not the word `on`.
     ///
     /// # Upstream: `homeassistant/helpers/condition.py::async_template`
     Template { value_template: String },
@@ -113,27 +115,16 @@ impl Condition {
                 let Some(s) = sm.get(entity_id) else {
                     return Ok(false);
                 };
-                let v = s.state.parse::<f64>().map_err(|_| {
+                is_within(&s.state, *above, *below).ok_or_else(|| {
                     HassError::ConditionError(format!(
                         "entity {entity_id} state '{}' is not numeric",
                         s.state
                     ))
-                })?;
-                if let Some(a) = above {
-                    if !is_above(v, *a) {
-                        return Ok(false);
-                    }
-                }
-                if let Some(b) = below {
-                    if !is_below(v, *b) {
-                        return Ok(false);
-                    }
-                }
-                Ok(above.is_some() || below.is_some())
+                })
             }
             Self::Template { value_template } => {
-                let tmpl = Template::new(value_template, sm.clone());
-                tmpl.render_bool(&Value::Null)
+                let rendered = Template::new(value_template, sm.clone()).render(&Value::Null)?;
+                Ok(rendered.trim().eq_ignore_ascii_case("true"))
             }
             Self::Time { after, before } => time_window_contains(
                 seconds_of_day(OffsetDateTime::now_utc()),
@@ -166,6 +157,24 @@ impl Condition {
             }
         }
     }
+}
+
+/// Whether every one of `conditions` is met. One that cannot be answered (a
+/// template with an error, a state that is not a number) is not met: that is
+/// logged, and what asked goes on as if the answer were no.
+///
+/// # Upstream: `homeassistant/helpers/script.py::_test_conditions`
+pub(crate) fn all_met(conditions: &[Condition], sm: &Arc<StateMachine>) -> bool {
+    conditions.iter().all(|condition| {
+        condition.evaluate(sm).unwrap_or_else(|err| {
+            tracing::warn!(
+                target: "cave_home_automation::conditions",
+                error = %err,
+                "a condition has no answer and counts as not met"
+            );
+            false
+        })
+    })
 }
 
 /// Seconds since midnight on `t`'s own clock (its offset is kept as is).

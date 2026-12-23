@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::time::sleep;
 
-use crate::automation::conditions::Condition;
+use crate::automation::conditions::{Condition, all_met};
 use crate::automation::triggers::{Trigger, Watch};
 use crate::context::Context;
 use crate::error::{HassError, HassResult};
@@ -73,7 +73,8 @@ pub enum Action {
     Repeat { count: u32, sequence: Vec<Self> },
 
     /// First branch whose `conditions` pass runs its sequence; if none
-    /// matches and `default` is set, that runs.
+    /// matches and `default` is set, that runs. A condition that cannot be
+    /// answered does not pass, here and in [`Action::If`].
     ///
     /// # Upstream: `homeassistant/helpers/script.py::_async_step_choose`
     Choose {
@@ -204,13 +205,7 @@ fn execute<'a>(
             }
             Action::Choose { choose, default } => {
                 for branch in choose {
-                    let all_pass = branch
-                        .conditions
-                        .iter()
-                        .try_fold(true, |acc, c| -> HassResult<bool> {
-                            Ok(acc && c.evaluate(&rctx.sm)?)
-                        })?;
-                    if all_pass {
+                    if all_met(&branch.conditions, &rctx.sm) {
                         return run_sequence(&branch.sequence, rctx, context).await;
                     }
                 }
@@ -221,7 +216,7 @@ fn execute<'a>(
                 then,
                 otherwise,
             } => {
-                if condition.evaluate(&rctx.sm)? {
+                if all_met(std::slice::from_ref(condition), &rctx.sm) {
                     run_sequence(then, rctx, context).await
                 } else {
                     run_sequence(otherwise, rctx, context).await

@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 
-use crate::automation::conditions::Condition;
+use crate::automation::conditions::{Condition, all_met};
 use crate::automation::triggers::{Trigger, Watch};
 use crate::error::HassResult;
 use crate::event_bus::{Event, EventBus, ListenerFn, MATCH_ALL};
@@ -175,7 +175,7 @@ impl AutomationEngine {
                 if !reacts || !enabled() {
                     return;
                 }
-                if !conditions.iter().all(|c| c.evaluate(&sm).unwrap_or(false)) {
+                if !all_met(&conditions, &sm) {
                     return;
                 }
                 let Some(run) = Run::start(&running) else {

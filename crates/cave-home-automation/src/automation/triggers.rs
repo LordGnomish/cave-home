@@ -342,7 +342,7 @@ fn numeric_state_trigger_matches(
 /// inside no bounds. `None` for anything else that is not a number.
 ///
 /// # Upstream: `homeassistant/helpers/condition.py::async_numeric_state`
-fn is_within(state: &str, above: Option<f64>, below: Option<f64>) -> Option<bool> {
+pub(crate) fn is_within(state: &str, above: Option<f64>, below: Option<f64>) -> Option<bool> {
     if matches!(state, STATE_UNAVAILABLE | STATE_UNKNOWN) {
         return Some(false);
     }
