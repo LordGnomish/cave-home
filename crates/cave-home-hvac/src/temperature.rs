@@ -53,7 +53,7 @@ impl Temperature {
         if !celsius.is_finite() {
             return Err(TemperatureError::NotFinite);
         }
-        if celsius < MIN_CELSIUS || celsius > MAX_CELSIUS {
+        if !(MIN_CELSIUS..=MAX_CELSIUS).contains(&celsius) {
             return Err(TemperatureError::OutOfRange);
         }
         Ok(Self { celsius })
