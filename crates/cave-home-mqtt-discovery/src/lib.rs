@@ -113,6 +113,10 @@
 //! inverter, if it gives the same name or serial number. That can be later, when the other adapter finds the device; the entity from the
 //! announcement is removed then. It comes back when the other one has gone.
 //!
+//! A lock of Nuki is left to the part of the home for these locks, whatever it
+//! calls itself: a device with a topic below `nuki/`, for a state or for
+//! commands, is not shown from here with anything it has.
+//!
 //! # Templates
 //!
 //! They are read by `minijinja`, with the functions of Home Assistant for

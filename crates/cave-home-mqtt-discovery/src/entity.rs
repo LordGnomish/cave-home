@@ -60,6 +60,10 @@ const HOME_ATTRIBUTES: [&str; 18] = [
 /// it.
 const ENCODINGS: [&str; 4] = ["utf-8", "utf8", "utf_8", "u8"];
 
+/// The words at the beginning of the topics of devices that a part of the home
+/// speaks to itself, each with the name of that part: locks of Nuki.
+const WITH_A_PART: [&str; 1] = ["nuki"];
+
 /// Which of several topics counts for whether a thing is there.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -148,6 +152,9 @@ pub struct Description {
     pub device: Option<DeviceInfo>,
     /// The device that one is a part of, if it is.
     pub parent: Option<DeviceInfo>,
+    /// The part of the home that has such devices already, by the topics on
+    /// which this one speaks and listens.
+    pub left_to: Option<&'static str>,
     /// Whether the household should see it without asking for it.
     pub is_wanted: bool,
 }
@@ -224,6 +231,7 @@ impl Entity {
                     .filter(|id| !id.is_empty()),
                 device,
                 parent,
+                left_to: left_to(fields),
                 is_wanted: fields.is("enabled_by_default", true)?,
             },
             presences,
@@ -440,6 +448,15 @@ impl Entity {
 pub fn device_key(device: &DeviceInfo) -> Option<String> {
     let mut names = device.identifiers.iter().chain(&device.connections);
     names.next().map(|(kind, name)| format!("{kind} {name}"))
+}
+
+/// The part of the home for a device with one of its topics, for its state or
+/// for commands, below a word of [`WITH_A_PART`].
+fn left_to(fields: Fields<'_>) -> Option<&'static str> {
+    let is_topic = |name: &str| name.ends_with("topic") && !name.starts_with("availability");
+    let topics = fields.0.iter().filter(|(name, _)| is_topic(name));
+    let mut words = topics.filter_map(|(_, topic)| Some(topic.as_str()?.split_once('/')?.0));
+    words.find_map(|word| WITH_A_PART.into_iter().find(|part| *part == word))
 }
 
 fn unique_id(fields: Fields<'_>) -> Result<Option<String>, Problem> {
