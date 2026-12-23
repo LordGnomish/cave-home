@@ -10,7 +10,7 @@ use crate::notes::Notes;
 use crate::routes::{Number, Routes};
 use crate::template::Said;
 use crate::wish::{AskError, Wish};
-use cave_home_hub::{Control, DeviceInfo, Home, NewEntity, Refused};
+use cave_home_hub::{Control, DeviceInfo, Home, NewEntity, OwnEntity, Refused};
 use serde_json::{Map, Value};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -58,14 +58,20 @@ struct Held {
     unique_id: String,
     /// The device it is counted for.
     device: Option<String>,
-    /// Its id in the home, `None` if it is not shown.
-    entity_id: Option<String>,
+    /// Its place in the home, `None` if it is not shown.
+    shown: Option<Shown>,
     /// How the home shows it, `None` if it has not been told yet.
     told: Option<View>,
     /// When the home would have been told everything if it was told evenly.
     even: Option<Instant>,
     /// When it is looked at again.
     due: Option<Instant>,
+}
+
+/// The place of a thing in the home.
+struct Shown {
+    own: OwnEntity,
+    entity_id: String,
 }
 
 pub struct Devices {
@@ -76,7 +82,6 @@ pub struct Devices {
     held: HashMap<Number, Held>,
     by_id: HashMap<Id, Number>,
     by_unique_id: HashMap<(String, String), Number>,
-    by_entity_id: HashMap<String, Number>,
     by_source: HashMap<String, BTreeSet<Number>>,
     /// How many things each device has.
     counts: HashMap<String, usize>,
@@ -109,7 +114,6 @@ impl Devices {
             held: HashMap::new(),
             by_id: HashMap::new(),
             by_unique_id: HashMap::new(),
-            by_entity_id: HashMap::new(),
             by_source: HashMap::new(),
             counts: HashMap::new(),
             routes: Routes::default(),
@@ -152,7 +156,8 @@ impl Devices {
             let Some(held) = self.held.get_mut(&number) else {
                 continue;
             };
-            let entity_id = held.entity_id.as_deref().unwrap_or_default();
+            let entity_id = held.shown.as_ref().map(|shown| &*shown.entity_id);
+            let entity_id = entity_id.unwrap_or_default();
             held.entity.hear(topic, &said, entity_id, now, |filter| {
                 filters.iter().any(|known| known == filter)
             });
@@ -319,7 +324,7 @@ impl Devices {
             hash,
             unique_id: unique.1,
             device,
-            entity_id: None,
+            shown: None,
             told: None,
             even: None,
             due: None,
@@ -343,7 +348,7 @@ impl Devices {
         entity.take_over(&held.entity);
         let before = held.entity.topics();
         let is_same = held.entity.description == entity.description;
-        let is_shown = held.entity_id.is_some();
+        let is_shown = held.shown.is_some();
         held.entity = entity;
         held.hash = hash;
         if is_shown && is_same {
@@ -405,22 +410,22 @@ impl Devices {
                 orders: self.orders.clone(),
             }) as Arc<dyn Control>
         });
-        let is_first = held.entity_id.is_none();
+        let is_first = held.shown.is_none();
         let is_known = !is_first || self.remembered.contains(&unique);
         if let Some(object_id) = object_id.filter(|_| !is_known) {
             // The home makes the id of a new thing from its name, and keeps
             // it when the name changes.
             unless_stopped(self.home.add_entity(new(object_id), control.clone()))?;
         }
-        let Some(entity_id) = unless_stopped(self.home.add_entity(new(name), control))? else {
+        let Some(own) = unless_stopped(self.home.add(new(name), control))? else {
             return Ok(());
         };
         self.remembered.remove(&unique);
-        self.by_entity_id.insert(entity_id.clone(), number);
         let Some(held) = self.held.get_mut(&number) else {
             return Ok(());
         };
-        held.entity_id = Some(entity_id);
+        let entity_id = own.id().unwrap_or_default();
+        held.shown = Some(Shown { own, entity_id });
         if is_first {
             held.told = None;
             let topics = held.entity.topics();
@@ -436,26 +441,21 @@ impl Devices {
         };
         let unique = (held.id.0.to_owned(), held.unique_id.clone());
         let is_known = self.remembered.remove(&unique);
-        let entity_id = match held.entity_id.take() {
-            Some(entity_id) => {
+        let own = match held.shown.take() {
+            Some(shown) => {
                 let topics = held.entity.topics();
                 self.routes.listen(number, &[], &topics);
-                Some(entity_id)
+                Some(shown.own)
             }
             // From before the last start.
             None if is_known => {
-                let known = self.home.entities().list();
-                let known = known.into_iter().find(|entity| {
-                    (&*entity.platform, &entity.domain, &entity.unique_id)
-                        == (PLATFORM, &unique.0, &unique.1)
-                });
-                known.map(|entity| entity.entity_id)
+                let mut known = self.home.own_entities(PLATFORM).into_iter();
+                known.find(|own| (own.domain(), own.unique_id()) == (&unique.0, &unique.1))
             }
             None => None,
         };
-        if let Some(entity_id) = entity_id {
-            self.by_entity_id.remove(&entity_id);
-            unless_stopped(self.home.remove_entity(&entity_id))?;
+        if let Some(own) = own {
+            unless_stopped(own.remove())?;
         }
         Ok(())
     }
@@ -471,13 +471,12 @@ impl Devices {
     /// home stays.
     fn release(&mut self, number: Number) -> Result<(), Refused> {
         if let Some(held) = self.held.get_mut(&number) {
-            if let Some(entity_id) = held.entity_id.take() {
+            if let Some(shown) = held.shown.take() {
                 let topics = held.entity.topics();
                 self.routes.listen(number, &[], &topics);
-                self.by_entity_id.remove(&entity_id);
                 let unique = (held.id.0.to_owned(), held.unique_id.clone());
                 self.remembered.insert(unique);
-                unless_stopped(self.home.set_available(&entity_id, false))?;
+                unless_stopped(shown.own.set_available(false))?;
             }
         }
         self.forget(number);
@@ -512,8 +511,8 @@ impl Devices {
         };
         let mut later = held.entity.next_moment();
         let view = held.entity.view();
-        if let Some(entity_id) = held
-            .entity_id
+        if let Some(Shown { own, .. }) = held
+            .shown
             .as_ref()
             .filter(|_| held.told.as_ref() != Some(&view))
         {
@@ -521,10 +520,8 @@ impl Devices {
             let earliest = even.checked_sub(EACH * (AT_ONCE - 1)).unwrap_or(now);
             if earliest <= now {
                 let told = match view.clone() {
-                    View::Away => self.home.set_available(entity_id, false),
-                    View::There(state, attributes) => {
-                        self.home.report(entity_id, &state, attributes)
-                    }
+                    View::Away => own.set_available(false),
+                    View::There(state, attributes) => own.report(&state, attributes),
                 };
                 unless_stopped(told)?;
                 held.told = Some(view);
@@ -620,7 +617,7 @@ impl Devices {
                 device, is_wanted, ..
             } = &held.entity.description;
             let is_ours = device.as_ref().is_none_or(|device| !self.is_native(device));
-            if (is_ours && *is_wanted) != held.entity_id.is_some() {
+            if (is_ours && *is_wanted) != held.shown.is_some() {
                 changed.push(*number);
             }
         }
@@ -637,11 +634,9 @@ impl Devices {
     pub fn ask(&self, number: Number, wish: &Wish, now: Now) -> Result<Asked, AskError> {
         let held = self.held.get(&number);
         let there = held.filter(|held| held.entity.view() != View::Away);
-        let Held {
-            entity, entity_id, ..
-        } = there.ok_or_else(not_connected)?;
-        let entity_id = entity_id.as_deref().unwrap_or_default();
-        let (messages, then) = entity.ask(wish, entity_id, now)?;
+        let Held { entity, shown, .. } = there.ok_or_else(not_connected)?;
+        let shown = shown.as_ref().ok_or_else(not_connected)?;
+        let (messages, then) = entity.ask(wish, &shown.entity_id, now)?;
         Ok(Asked {
             number,
             messages,
@@ -661,9 +656,9 @@ impl Devices {
     /// Nobody listens to the devices any more.
     pub fn leave(&self) {
         for held in self.held.values() {
-            if let Some(entity_id) = &held.entity_id {
+            if let Some(shown) = &held.shown {
                 // The home may have stopped before.
-                let _ = self.home.set_available(entity_id, false);
+                let _ = shown.own.set_available(false);
             }
         }
     }
