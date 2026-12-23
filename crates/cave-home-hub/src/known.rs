@@ -562,7 +562,7 @@ fn areas_from(stored: &[StoredRoom]) -> Option<AreaRegistry> {
 /// name, or from its platform and its unique id when the name has no letter
 /// and no digit that an id may have. That is what Home Assistant does
 /// (`helpers/entity_registry.py`, `util/__init__.py`, release 2026.5.2).
-fn object_id(name: &str, platform: &str, unique_id: &str) -> String {
+pub fn object_id(name: &str, platform: &str, unique_id: &str) -> String {
     [name, &format!("{platform} {unique_id}")]
         .into_iter()
         .map(slugify)

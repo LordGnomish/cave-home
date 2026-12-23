@@ -38,13 +38,14 @@ pub trait Follower: Send + Sync {
 
     /// The trigger has fired. `context` is that of the event it reacts to.
     ///
-    /// Until this returns the trigger can neither fire again nor be dropped,
-    /// so it does not wait for anything and leaves the trigger alone.
+    /// Another thread may drop the trigger or
+    /// [end its wait](Attached::stop_waiting) at this very time, and it is
+    /// called all the same. A follower that must not start then sees to that
+    /// itself.
     fn start(self: Arc<Self>, context: Context);
 }
 
-/// A trigger that is attached to a home. It ends when this is dropped: from
-/// then on it starts nobody any more.
+/// A trigger that is attached to a home. It ends when this is dropped.
 ///
 /// # Upstream: `homeassistant/helpers/trigger.py::async_initialize_triggers`
 #[must_use = "a trigger that nobody holds has ended"]
@@ -110,8 +111,8 @@ impl Attached {
 
 impl Drop for Attached {
     fn drop(&mut self) {
-        // Whoever is about to start the follower does so before this, or not
-        // at all.
+        // The bus may be in the middle of an event, and tell the watch of it
+        // all the same.
         let mut memory = self.watch.memory.lock();
         memory.is_over = true;
         memory.waits.end();
@@ -289,21 +290,23 @@ impl Watch {
         if verdict.ends {
             memory.waits.end();
         }
-        if verdict.fires && self.lasting.is_zero() {
-            self.follower.clone().start(event.context.clone());
-        } else if verdict.fires && self.follower.is_on() {
+        let is_time = self.lasting.is_zero();
+        if verdict.fires && !is_time && self.follower.is_on() {
             self.begin_wait(&mut memory, event.context.clone());
         }
+        // The follower tells the home that it starts, and this hears of it too.
         drop(memory);
+        if verdict.fires && is_time {
+            self.follower.clone().start(event.context.clone());
+        }
     }
 
     /// The clock shows the time of the trigger.
     fn is_time(&self) {
-        let memory = self.memory.lock();
-        if !memory.is_over {
+        let is_over = self.memory.lock().is_over;
+        if !is_over {
             self.follower.clone().start(Context::new());
         }
-        drop(memory);
     }
 
     fn begin_wait(self: &Arc<Self>, memory: &mut Memory, context: Context) {
@@ -331,18 +334,19 @@ impl Watch {
     /// Starts the follower for every wait whose time is up, and says until
     /// when to wait for the next.
     fn end_waits(&self) -> Option<Duration> {
-        let mut memory = self.memory.lock();
         let now = self.sm.clock().running();
-        while let Some(wait) = memory.waits.next.pop_front() {
-            if wait.until > now {
-                let until = wait.until;
-                memory.waits.next.push_front(wait);
+        loop {
+            let mut memory = self.memory.lock();
+            let until = memory.waits.next.front()?.until;
+            if until > now {
                 return Some(until);
             }
-            self.follower.clone().start(wait.context);
+            let wait = memory.waits.next.pop_front();
+            drop(memory);
+            if let Some(wait) = wait {
+                self.follower.clone().start(wait.context);
+            }
         }
-        drop(memory);
-        None
     }
 
     fn judge(&self, event: &Event, memory: &mut Memory) -> Verdict {

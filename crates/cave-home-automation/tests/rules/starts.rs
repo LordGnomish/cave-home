@@ -43,14 +43,16 @@ fn heard(home: &Home) -> (ListenerHandle, Arc<Mutex<Vec<Event>>>) {
     (listening, events)
 }
 
-/// The starts among `events`: the names that were told.
+/// What has been told since the last time.
+fn told(events: &Mutex<Vec<Event>>) -> Vec<Event> {
+    std::mem::take(&mut *events.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// The data of the starts among them.
 fn starts(events: &Mutex<Vec<Event>>) -> Vec<Value> {
-    let mut events = events.lock().unwrap_or_else(PoisonError::into_inner);
-    let events = events.drain(..);
-    events
-        .filter(|event| event.event_type == "automation_triggered")
-        .map(|event| event.data)
-        .collect()
+    let starts = |event: &Event| event.event_type == "automation_triggered";
+    let events = told(events).into_iter().filter(starts);
+    events.map(|event| event.data).collect()
 }
 
 fn press(home: &Home) -> TestResult {
@@ -62,24 +64,22 @@ fn press(home: &Home) -> TestResult {
 async fn a_rule_says_that_it_begins() -> TestResult {
     let mut home = Home::with(&["chime.ring"])?;
     home.add(bell(vec![call("chime", "ring")]))?;
-    home.set(BUTTON, "off")?;
     let (_listening, events) = heard(&home);
     home.set(BUTTON, "on")?;
     assert_eq!(home.called().await, ["chime.ring"]);
-    let events = events.lock().unwrap_or_else(PoisonError::into_inner);
-    let told: Vec<&str> = events
+    let mut events = told(&events);
+    let changed = events
+        .iter()
+        .position(|event| event.event_type == "state_changed");
+    let changed = events.remove(changed.ok_or("the button is pressed")?);
+    let kinds: Vec<&str> = events
         .iter()
         .map(|event| event.event_type.as_str())
         .collect();
-    assert_eq!(
-        told,
-        ["state_changed", "automation_triggered", "call_service"]
-    );
-    assert_eq!(events[1].data, json!({ "name": "The bell at the gate" }));
-    let same = events
-        .iter()
-        .all(|event| event.context.id == events[0].context.id);
-    assert!(same, "all of it has one reason");
+    assert_eq!(kinds, ["automation_triggered", "call_service"]);
+    assert_eq!(events[0].data, json!({ "name": "The bell at the gate" }));
+    let mut contexts = events.iter().map(|event| &event.context);
+    assert!(contexts.all(|context| context.id == changed.context.id));
     Ok(())
 }
 

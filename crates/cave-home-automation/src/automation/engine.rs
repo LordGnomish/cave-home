@@ -6,7 +6,8 @@
 //! - each trigger listens to the event bus, or waits for the clock of the home
 //!   ([`StateMachine::clock`]), for which all rules share one timer,
 //! - condition list evaluated in declaration order,
-//! - action sequence executed via [`crate::script::Script`].
+//! - action sequence executed via [`crate::script::Script`], after the home has
+//!   been told that the rule begins ([`EVENT_AUTOMATION_TRIGGERED`]).
 //!
 //! A rule runs once at a time (`mode: single`, the default of Home Assistant
 //! and the only mode there is here): a trigger that reacts while the rule is
@@ -18,20 +19,20 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
-use parking_lot::{Mutex, RwLock};
+use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use tokio::task::{AbortHandle, JoinHandle};
+use serde_json::{Map, Value, json};
+use tokio::sync::oneshot;
 
-use crate::automation::conditions::{Condition, all_met};
+use crate::automation::conditions::Condition;
+use crate::automation::rule::{No, Rule};
 use crate::automation::triggers::Trigger;
-use crate::automation::watch::{Attached, Follower};
 use crate::context::Context;
 use crate::error::{HassError, HassResult};
 use crate::event_bus::EventBus;
 use crate::scene::SceneRegistry;
-use crate::script::{Action, Ahead, Script, ScriptContext};
+use crate::script::{Action, ScriptContext};
 use crate::service::ServiceRegistry;
 use crate::state::StateMachine;
 
@@ -75,141 +76,12 @@ pub struct Automation {
     pub error_count: u64,
 }
 
-/// The run a rule has at the moment.
-struct Run {
-    task: AbortHandle,
-    /// Tells the run that there is no step after the one it is at.
-    is_over: Arc<AtomicBool>,
-}
-
-impl Run {
-    fn end(self) {
-        // Both, because a task goes on to the next moment in which it waits.
-        self.is_over.store(true, Ordering::SeqCst);
-        self.task.abort();
-    }
-}
-
-/// A rule at work: its triggers, and what they start.
-struct Rule {
-    id: String,
-    conditions: Vec<Condition>,
-    script: Script,
-    home: ScriptContext,
-    /// As those who ask for it see it.
-    automation: RwLock<Automation>,
-    /// The only one it has at a time. One that has come to its end stays here
-    /// until the next.
-    run: Mutex<Option<Run>>,
-    /// What starts it, until its [`AutomationHandle`] is dropped.
-    triggers: Mutex<Vec<Attached>>,
-}
-
-impl Follower for Rule {
-    fn name(&self) -> &str {
-        &self.id
-    }
-
-    /// A rule that is turned off watches as well: what changes in the
-    /// meantime is no news when it is turned on again.
-    fn is_on(&self) -> bool {
-        self.automation.read().enabled
-    }
-
-    fn start(self: Arc<Self>, context: Context) {
-        if !self.is_on() || !all_met(&self.conditions, &self.home.sm) {
-            return;
-        }
-        if self.begin(context).is_none() {
-            tracing::warn!(
-                target: "cave_home_automation::engine",
-                automation = %self.id,
-                "the automation is still running and is not started again"
-            );
-        }
-    }
-}
-
-impl Rule {
-    /// Starts a run, unless there is one.
-    fn begin(self: &Arc<Self>, context: Context) -> Option<JoinHandle<HassResult<()>>> {
-        let mut run = self.run.lock();
-        if run.as_ref().is_some_and(|run| !run.task.is_finished()) {
-            return None;
-        }
-        let ahead = self.script.begin(&self.home);
-        let is_over = Arc::<AtomicBool>::default();
-        let task = tokio::spawn(self.clone().go(context, ahead, is_over.clone()));
-        *run = Some(Run {
-            task: task.abort_handle(),
-            is_over,
-        });
-        drop(run);
-        Some(task)
-    }
-
-    /// The same for somebody who wants it now. `None` if its conditions count
-    /// and are not met.
-    fn begin_by_hand(
-        self: &Arc<Self>,
-        context: Context,
-        skip_condition: bool,
-    ) -> HassResult<Option<JoinHandle<HassResult<()>>>> {
-        if !skip_condition && !all_met(&self.conditions, &self.home.sm) {
-            return Ok(None);
-        }
-        let is_busy = || HassError::Other(format!("the automation is still running: {}", self.id));
-        self.begin(context).ok_or_else(is_busy).map(Some)
-    }
-
-    /// The run.
-    async fn go(
-        self: Arc<Self>,
-        context: Context,
-        ahead: Ahead,
-        is_over: Arc<AtomicBool>,
-    ) -> HassResult<()> {
-        let run = self.script.run_until(&self.home, &context, ahead, is_over);
-        let done = run.await;
-        let mut automation = self.automation.write();
-        match &done {
-            Ok(()) => {
-                automation.run_count += 1;
-                automation.last_triggered = Some(self.home.sm.clock().utc_now());
-            }
-            Err(error) => {
-                tracing::error!(
-                    target: "cave_home_automation::engine",
-                    automation = %self.id,
-                    %error,
-                    "automation actions failed"
-                );
-                automation.error_count += 1;
-            }
-        }
-        drop(automation);
-        done
-    }
-
-    fn turn_off(&self) {
-        self.automation.write().enabled = false;
-        // Behind the flag. A trigger that has just started a run or a wait has
-        // finished with that before it lets this one in, and from then on none
-        // starts anything.
-        for trigger in self.triggers.lock().iter() {
-            trigger.stop_waiting();
-        }
-        self.end_run();
-    }
-
-    /// Ends the run, if there is one. The rule is free for the next at once.
-    fn end_run(&self) {
-        let run = self.run.lock().take();
-        if let Some(run) = run {
-            run.end();
-        }
-    }
-}
+/// Sent when an automation begins, before its first step. The data are its
+/// `name` and, in a home that [names one](AutomationEngine::with_entity_ids),
+/// the `entity_id` that stands for it.
+///
+/// # Upstream: `homeassistant/components/automation/__init__.py`
+pub const EVENT_AUTOMATION_TRIGGERED: &str = "automation_triggered";
 
 /// Handle returned from [`AutomationEngine::register`]. Once it is dropped the
 /// automation is over: its triggers do not start it any more, and what it was
@@ -218,10 +90,7 @@ pub struct AutomationHandle(Arc<Rule>);
 
 impl Drop for AutomationHandle {
     fn drop(&mut self) {
-        // First what could start a run.
-        let triggers = std::mem::take(&mut *self.0.triggers.lock());
-        drop(triggers);
-        self.0.end_run();
+        self.0.retire();
     }
 }
 
@@ -234,7 +103,11 @@ pub struct AutomationEngine {
     services: Arc<ServiceRegistry>,
     bus: Arc<dyn EventBus>,
     scenes: Arc<SceneRegistry>,
+    entity_id: Option<Box<EntityId>>,
 }
+
+/// The entity that stands for an automation.
+type EntityId = dyn Fn(&AutomationConfig) -> String + Send + Sync;
 
 impl std::fmt::Debug for AutomationEngine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -263,7 +136,31 @@ impl AutomationEngine {
             services,
             bus,
             scenes,
+            entity_id: None,
         }
+    }
+
+    /// Have `entity_id` say which entity stands for an automation in the event
+    /// [`EVENT_AUTOMATION_TRIGGERED`]. The engine does not know how a home
+    /// makes its ids, and names none without this.
+    #[must_use]
+    pub fn with_entity_ids(
+        mut self,
+        entity_id: impl Fn(&AutomationConfig) -> String + Send + Sync + 'static,
+    ) -> Self {
+        self.entity_id = Some(Box::new(entity_id));
+        self
+    }
+
+    /// What the event about the start of an automation says of it.
+    fn introduction(&self, config: &AutomationConfig) -> Value {
+        let mut data = Map::new();
+        let name = config.alias.as_ref().unwrap_or(&config.id);
+        data.insert("name".to_owned(), json!(name));
+        if let Some(entity_id) = &self.entity_id {
+            data.insert("entity_id".to_owned(), json!(entity_id(config)));
+        }
+        Value::Object(data)
     }
 
     /// Register an automation; returns an [`AutomationHandle`] whose
@@ -278,25 +175,11 @@ impl AutomationEngine {
     pub fn register(&self, config: AutomationConfig) -> HassResult<AutomationHandle> {
         let id = config.id.clone();
         let triggers = config.triggers.clone();
-        let rule = Arc::new(Rule {
-            id: id.clone(),
-            conditions: config.conditions.clone(),
-            script: Script::new(id.clone(), config.actions.clone()),
-            home: self.home(),
-            automation: RwLock::new(Automation {
-                enabled: config.enabled,
-                config,
-                last_triggered: None,
-                run_count: 0,
-                error_count: 0,
-            }),
-            run: Mutex::default(),
-            triggers: Mutex::default(),
-        });
+        let introduction = self.introduction(&config);
+        let rule = Rule::new(config, introduction, self.home());
         let handle = AutomationHandle(rule.clone());
         for trigger in &triggers {
-            let trigger = Attached::new(trigger, &self.sm, &self.bus, rule.clone())?;
-            rule.triggers.lock().push(trigger);
+            rule.follow(trigger)?;
         }
         let before = self.automations.write().insert(id, rule);
         drop(before);
@@ -333,7 +216,7 @@ impl AutomationEngine {
     pub fn enable(&self, id: &str) -> bool {
         let rule = self.rule(id);
         rule.is_some_and(|rule| {
-            rule.automation.write().enabled = true;
+            rule.turn_on();
             true
         })
     }
@@ -346,14 +229,13 @@ impl AutomationEngine {
     #[must_use]
     pub fn list(&self) -> Vec<Automation> {
         let rules: Vec<Arc<Rule>> = self.automations.read().values().cloned().collect();
-        let automations = rules.iter().map(|rule| rule.automation.read().clone());
-        automations.collect()
+        rules.iter().map(|rule| rule.automation()).collect()
     }
 
     /// Lookup a single automation.
     #[must_use]
     pub fn get(&self, id: &str) -> Option<Automation> {
-        self.rule(id).map(|rule| rule.automation.read().clone())
+        self.rule(id).map(|rule| rule.automation())
     }
 
     /// Runs the automation `id` once, whatever its triggers say and also if it
@@ -376,22 +258,27 @@ impl AutomationEngine {
         context: Option<Context>,
         skip_condition: bool,
     ) -> HassResult<bool> {
-        let rule = self
-            .rule(id)
-            .ok_or_else(|| HassError::Other(format!("unknown automation: {id}")))?;
-        let context = context.unwrap_or_default();
+        let error = |why: &str| HassError::Other(format!("{why}: {id}"));
+        let rule = self.rule(id).ok_or_else(|| error("unknown automation"))?;
+        let (tell, done) = oneshot::channel();
+        let (context, mut tell) = (context.unwrap_or_default(), Some(tell));
         let mut begun = Err(HassError::msg("nothing starts any more in this home"));
-        self.bus
-            .in_turn(&mut || begun = rule.begin_by_hand(context.clone(), skip_condition));
-        let Some(run) = begun? else {
+        self.bus.in_turn(&mut || {
+            begun = if skip_condition || rule.is_met() {
+                let begun = rule.begin(context.clone(), tell.take());
+                begun.map(|()| true).map_err(|no| match no {
+                    No::Off => error("unknown automation"),
+                    No::Running | No::Beginning => error("the automation is still running"),
+                })
+            } else {
+                Ok(false)
+            };
+        });
+        if !begun? {
             return Ok(false);
-        };
-        let ended = |_| {
-            HassError::Other(format!(
-                "the automation was ended before its last step: {id}"
-            ))
-        };
-        run.await.map_err(ended)?.map(|()| true)
+        }
+        let ended = |_| error("the automation was ended before its last step");
+        done.await.map_err(ended)?.map(|()| true)
     }
 }
 
