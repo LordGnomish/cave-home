@@ -197,6 +197,18 @@ mod tests {
         assert_eq!(lb.push(b"event: add\r\n"), vec!["event: add".to_string()]);
     }
 
+    #[test]
+    fn line_buffer_keeps_a_letter_that_comes_in_two_pieces() {
+        let mut lb = LineBuffer::default();
+        let line = "data: Küche\n".as_bytes();
+        // Between the two bytes of the `ü`.
+        let (first, second) = line.split_at(8);
+        assert!(lb.push(first).is_empty());
+        assert_eq!(lb.pending(), 8);
+        assert_eq!(lb.push(second), vec!["data: Küche".to_string()]);
+        assert_eq!(lb.pending(), 0);
+    }
+
     #[tokio::test]
     async fn connect_once_emits_events_from_a_real_sse_body() -> TestResult {
         let payload = r#"[{"id":"e1","creationtime":"2026-06-07T20:00:00Z","type":"update","data":[{"id":"light-1","type":"light","on":{"on":true}}]}]"#;

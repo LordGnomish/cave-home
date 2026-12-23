@@ -466,4 +466,57 @@ mod tests {
         let back: XyPoint = cp.into();
         assert!(approx(back.y, 0.5, 1e-6));
     }
+
+    // The expected values of the next three tests are what
+    // `homeassistant/util/color.py`, release 2026.5.2, gives.
+
+    #[test]
+    fn xy_to_full_rgb_and_hs_are_those_of_home_assistant() {
+        for (x, y, rgb, hs) in [
+            (0.6915, 0.3038, (255, 35, 16), (4.77, 93.725)),
+            (0.17, 0.7, (0, 255, 66), (135.529, 100.0)),
+            (0.1532, 0.0475, (64, 0, 255), (255.059, 100.0)),
+            (0.4573, 0.41, (255, 207, 120), (38.667, 52.941)),
+            (0.3127, 0.329, (245, 254, 255), (186.0, 3.922)),
+            (0.5614, 0.4058, (255, 161, 37), (34.128, 85.49)),
+        ] {
+            assert_eq!(xy_to_full_rgb(x, y), rgb, "{x}, {y}");
+            let (r, g, b) = rgb;
+            let found = rgb_to_hs(f64::from(r), f64::from(g), f64::from(b));
+            assert!(approx(found.0, hs.0, 1e-9), "{found:?}, not {hs:?}");
+            assert!(approx(found.1, hs.1, 1e-9), "{found:?}, not {hs:?}");
+        }
+    }
+
+    #[test]
+    fn kelvin_to_hs_is_that_of_home_assistant() {
+        for (kelvin, hs) in [
+            (2000, (30.601, 94.547)),
+            (2202, (29.79, 84.553)),
+            (2732, (28.327, 64.71)),
+            (4000, (26.812, 34.87)),
+            (6535, (54.768, 1.6)),
+            (6600, (0.0, 0.0)),
+            (6700, (294.406, 2.452)),
+            (10_000, (221.575, 20.9)),
+        ] {
+            let found = kelvin_to_hs(kelvin);
+            assert!(approx(found.0, hs.0, 1e-9), "{kelvin}: {found:?}");
+            assert!(approx(found.1, hs.1, 1e-9), "{kelvin}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn hs_to_xy_is_that_of_home_assistant() {
+        for (h, s, rgb, xy) in [
+            (30.601, 94.547, (255, 137, 14), (0.598, 0.383)),
+            (28.327, 64.71, (255, 168, 90), (0.522, 0.387)),
+            (221.575, 20.9, (202, 218, 255), (0.278, 0.287)),
+        ] {
+            assert_eq!(hsv_to_rgb(h, s, 100.0), rgb);
+            let found = hs_to_xy(h, s);
+            assert!(approx(found.0, xy.0, 1e-9), "{found:?}, not {xy:?}");
+            assert!(approx(found.1, xy.1, 1e-9), "{found:?}, not {xy:?}");
+        }
+    }
 }

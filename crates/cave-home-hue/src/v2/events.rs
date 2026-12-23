@@ -216,6 +216,26 @@ mod tests {
     }
 
     #[test]
+    fn event_stream_parser_leaves_out_only_what_it_cannot_read() {
+        let mut p = EventStreamParser::default();
+        let good = r#"{"id":"e1","type":"update","data":[{"id":"l1","type":"light"}]}"#;
+        let unread = r#"{"id":"e2","type":"rearranged","data":[]}"#;
+        assert!(
+            p.feed(SseLine::Data(format!("[{unread},{good}]")))
+                .is_empty()
+        );
+        let events = p.feed(SseLine::Dispatch);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].id, "e1");
+        assert_eq!(p.take_unread(), 1);
+        assert_eq!(p.take_unread(), 0);
+
+        assert!(p.feed(SseLine::Data("[{".to_string())).is_empty());
+        assert!(p.feed(SseLine::Dispatch).is_empty());
+        assert_eq!(p.take_unread(), 1);
+    }
+
+    #[test]
     fn event_stream_parser_drops_blank_dispatch_with_no_data() {
         let mut p = EventStreamParser::default();
         let events = p.feed(parse_sse_line(""));
