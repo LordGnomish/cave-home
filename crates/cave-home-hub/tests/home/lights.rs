@@ -203,7 +203,7 @@ async fn a_light_that_knows_several_ways_is_asked_in_the_first_that_fits() -> Te
     let rgbww = ("rgbww_color", json!([120, 0, 40, 10, 80]));
     let xy = ("xy_color", json!([0.2, 0.6]));
     let (all, usual, warmer) = (&["rgb", "rgbw", "rgbww", "xy"], (2000, 6535), (2700, 6000));
-    let cases: [(&[&str], _, _, _); 17] = [
+    let cases: [(&[&str], _, _, _); 18] = [
         (&["hs", "rgb"], usual, &kelvin, Color::Hs(27.825, 56.895)),
         (&["hs", "rgb"], usual, &hs, Color::Hs(200.0, 60.5)),
         (&["hs", "rgb"], usual, &rgbw, Color::Rgb(62, 103, 200)),
@@ -232,6 +232,12 @@ async fn a_light_that_knows_several_ways_is_asked_in_the_first_that_fits() -> Te
             usual,
             &("color_temp_kelvin", json!(0)),
             Color::Kelvin(1),
+        ),
+        (
+            &["color_temp"],
+            usual,
+            &("color_temp_kelvin", json!(5_000_000_000_u64)),
+            Color::Kelvin(u32::MAX),
         ),
     ];
     for (modes, (warmest, coldest), (name, value), expected) in cases {
@@ -488,6 +494,44 @@ async fn a_light_that_does_not_say_what_it_can_is_asked_for_no_colour() -> TestR
     Ok(())
 }
 
+/// A light that is off goes on with whatever the call says.
+#[tokio::test]
+async fn a_toggle_takes_all_that_turn_on_takes() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let mut asked = lamp(&home)?;
+    let modes = json!(["color_temp", "hs", "rgbww", "white"]);
+    let looks = attributes([
+        ("supported_color_modes", modes),
+        ("supported_features", json!(EFFECT | FLASH | TRANSITION)),
+    ]);
+    home.report(LAMP, "off", looks)?;
+    for data in [
+        json!({ "brightness": 3 }),
+        json!({ "brightness_pct": 30 }),
+        json!({ "brightness_step": 30 }),
+        json!({ "brightness_step_pct": 30 }),
+        json!({ "color_temp_kelvin": 3000 }),
+        json!({ "color_name": "red" }),
+        json!({ "hs_color": [1, 2] }),
+        json!({ "rgb_color": [1, 2, 3] }),
+        json!({ "rgbw_color": [1, 2, 3, 4] }),
+        json!({ "rgbww_color": [1, 2, 3, 4, 5] }),
+        json!({ "xy_color": [0.3, 0.3] }),
+        json!({ "white": 4 }),
+        json!({ "effect": "rainbow" }),
+        json!({ "flash": "long" }),
+        json!({ "transition": 2 }),
+    ] {
+        call(&home, "turn_on", data.clone()).await?;
+        let expected = one(&mut asked)?;
+        assert_ne!(expected, Command::ON, "{data}");
+        call(&home, "toggle", data.clone()).await?;
+        assert_eq!(one(&mut asked)?, expected, "{data}");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_colour_with_an_unknown_name_is_white() -> TestResult {
     let scratch = Scratch::new()?;
@@ -545,6 +589,7 @@ async fn what_is_no_colour_is_refused() -> TestResult {
         ("turn_on", json!({ "hs_color": [361, 5] }), "0 to 360"),
         ("turn_on", json!({ "hs_color": [5, 100.1] }), "0 to 100"),
         ("turn_on", json!({ "xy_color": [0.3, 1.1] }), "0 to 1"),
+        ("turn_on", json!({ "xy_color": [1.1, 0.3] }), "0 to 1"),
         ("turn_on", json!({ "color_temp_kelvin": -1 }), "below 0"),
         (
             "turn_on",

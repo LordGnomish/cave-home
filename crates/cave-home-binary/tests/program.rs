@@ -497,14 +497,19 @@ impl Home {
         let mut lamp = Lamp(connect(self.devices)?);
         lamp.0.write_all(&[&[0x10, length], &body[..]].concat())?;
         // CONNACK: Session Present 0, return code 0 (§3.2).
-        lamp.expect([0x20, 0x02, 0x00, 0x00])?;
+        let mut answer = [0_u8; 4];
+        lamp.0.read_exact(&mut answer)?;
+        if answer != [0x20, 0x02, 0x00, 0x00] {
+            return Err(format!("the lamp is not let in: {answer:?}").into());
+        }
         Ok(lamp)
     }
 
     /// `GET /healthz` must be answered with 200.
     fn expect_healthy(&self) -> TestResult {
         let mut stream = connect(self.api)?;
-        stream.write_all(b"GET /healthz HTTP/1.1\r\nHost: t\r\n\r\n")?;
+        let request = format!("GET /healthz HTTP/1.1\r\nHost: {}\r\n\r\n", self.api);
+        stream.write_all(request.as_bytes())?;
         let mut answer = String::new();
         stream.read_to_string(&mut answer)?;
         assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
@@ -549,6 +554,39 @@ impl Lamp {
         self.0.write_all(&[0xc0, 0x00])?;
         self.expect([0xd0, 0x00])
     }
+}
+
+/// The most likely slip of the first hour. The lamp tries again and again, and
+/// the log says it once.
+#[test]
+fn a_lamp_with_a_wrong_password_is_one_line_in_the_log() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let mut home = Home::start(data_dir.path())?;
+    let right = home.login.clone();
+    home.login.1 = right.1.replace('-', "");
+    for _ in 0..3 {
+        // CONNACK with return code 4 (§3.2.2.3).
+        let refused = home.lamp("porch").err().ok_or("it was let in")?;
+        assert!(refused.to_string().contains("[32, 2, 0, 4]"), "{refused}");
+    }
+    let typed = std::mem::replace(&mut home.login, right.clone());
+    home.lamp("porch")?.expect_served()?;
+    let printed = home.stop()?;
+    let about: Vec<&String> = printed
+        .iter()
+        .filter(|line| line.contains("could not"))
+        .collect();
+    assert_eq!(
+        about,
+        [
+            "cave-home: a device at 127.0.0.1 could not sign in to your home: its user name or its \
+          password is wrong"
+        ]
+    );
+    for private in [&typed.1, &right.1, "porch"] {
+        assert!(!printed.iter().any(|line| line.contains(private)));
+    }
+    Ok(())
 }
 
 #[test]
@@ -1022,7 +1060,9 @@ fn expect_no_rules_until_corrected(said: &[String], path: &Path) -> TestResult {
 
 /// `line` says what to do about the file at `path`.
 fn expect_what_to_do(line: &str, path: &Path) {
-    let command = format!("`cave-home check-automations {}`", path.display());
+    // Whoever reads this in the log of the system is not the user the home
+    // runs as.
+    let command = format!("`sudo cave-home check-automations {}`", path.display());
     assert!(line.contains(&command), "{line}");
     assert!(line.contains("start your home again"), "{line}");
 }
@@ -1285,9 +1325,9 @@ fn without_a_file_or_a_rule_in_it_the_home_follows_none_and_keeps_the_copy() -> 
         assert_eq!(said.len(), 1, "{said:#?}");
         assert!(said[0].contains("follows no rules"), "{said:#?}");
         // The person may not have meant it.
-        for path in [&path, &copy] {
-            assert!(said[0].contains(&*path.to_string_lossy()), "{said:#?}");
-        }
+        assert!(said[0].contains(&*path.to_string_lossy()), "{said:#?}");
+        let back = format!("`sudo cp {} {}`", copy.display(), path.display());
+        assert!(said[0].contains(&back), "{said:#?}");
         assert_eq!(fs::read_to_string(&copy)?, rule("Stairs"));
     }
     Ok(())
@@ -1371,7 +1411,7 @@ fn what_the_home_does_not_have_is_said_once_and_the_rules_are_followed() -> Test
     let text = [
         rule("Stairs"),
         rule("Hall").replace("light.stairs", "light.hal"),
-        rule("Attic").replace("light.toggle", "lawn_mower.dock"),
+        rule("Attic").replace("light.toggle", "light.togle"),
         rule("Cellar").replace("light.stairs", "light.hal"),
         rule("Porch").replace("light.stairs", "light.hal"),
         DUSK.to_owned(),
@@ -1387,7 +1427,7 @@ fn what_the_home_does_not_have_is_said_once_and_the_rules_are_followed() -> Test
             format!(
                 "line 10, rule \"Hall\" and 2 more rules: your home does not know `light.hal` {UNKNOWN}"
             ),
-            "line 19, rule \"Attic\": your home has no action `lawn_mower.dock` yet, and the rule \
+            "line 19, rule \"Attic\": your home has no action `light.togle` yet, and the rule \
              stops at that step"
                 .to_owned(),
             format!("line 46, rule 6: your home does not know `sensor.daylight` {UNKNOWN}"),
@@ -1491,6 +1531,18 @@ fn check(arguments: &[&str]) -> Result<(String, i32), TestError> {
     Ok((said, code))
 }
 
+/// A rule by the sun.
+const AT_SUNSET: &str = "\
+- alias: Evening
+  triggers:
+    - trigger: sun
+      event: sunset
+  actions:
+    - action: light.turn_on
+      target:
+        entity_id: light.stairs
+";
+
 /// Everything in `folder`, with its content.
 fn everything_in(folder: &Path) -> std::io::Result<Vec<(String, Vec<u8>)>> {
     let mut everything = Vec::new();
@@ -1543,8 +1595,11 @@ fn the_rules_can_be_checked_without_a_home() -> TestResult {
 
 #[test]
 fn a_check_says_what_the_log_of_the_home_says() -> TestResult {
-    let texts: [Vec<u8>; 5] = [
+    let texts: [Vec<u8>; 6] = [
         (rule("Stairs") + "  max: 4\n").into_bytes(),
+        // Written without a mistake, and still the home does not take it: it
+        // does not know where it is, and so not when the sun sets there.
+        (rule("Stairs") + AT_SUNSET).into_bytes(),
         (slip("Attic") + &slip("Hall").replace("target", "targets")).into_bytes(),
         b"- alias: Ak\xfeam\n".to_vec(),
         vec![b'#'; 1024 * 1024 + 1],
@@ -1574,6 +1629,130 @@ fn a_check_says_what_the_log_of_the_home_says() -> TestResult {
             .collect();
         assert_eq!(said, log);
     }
+    Ok(())
+}
+
+/// `command`, run by somebody for whom the files of the home are closed. Root
+/// gets everywhere, and gives that up here (capabilities(7)).
+fn by_somebody_else(command: &Command) -> std::io::Result<Command> {
+    if fs::metadata("/proc/self")?.uid() != 0 {
+        let mut same = Command::new(command.get_program());
+        same.args(command.get_args());
+        return Ok(same);
+    }
+    let mut without = Command::new("setpriv");
+    without
+        .args(["--bounding-set", "-dac_override,-dac_read_search"])
+        .arg(command.get_program())
+        .args(command.get_args());
+    Ok(without)
+}
+
+/// The home reads its rules well, and nothing about them has to change. Nobody
+/// knows then whether there are any.
+#[test]
+fn a_check_by_somebody_who_may_not_read_the_rules_says_what_to_type() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let path = data_dir.path().join(RULES);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cave-home"));
+    command.arg("check-automations").arg(&path);
+    let expected = format!(
+        "the rules in `{}` are for the user your home runs as: put `sudo` in front of this \
+         command\n",
+        path.display()
+    );
+    let closed = fs::Permissions::from_mode(0o000);
+    let is_closed = |path: &Path| -> TestResult {
+        fs::set_permissions(path, closed.clone())?;
+        let output = by_somebody_else(&command)?.output();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        let output = output?;
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(String::from_utf8(output.stderr)?, expected);
+        assert_eq!(String::from_utf8(output.stdout)?, "");
+        Ok(())
+    };
+    is_closed(data_dir.path())?;
+    fs::write(&path, slip("Stairs"))?;
+    is_closed(data_dir.path())?;
+    is_closed(&path)
+}
+
+/// The log of the home has the command that helps. The one who may not read the
+/// file is the home here.
+#[test]
+fn rules_that_are_closed_to_the_home_are_one_line_with_what_to_type() -> TestResult {
+    let data_dir = home_with_stairs()?;
+    let path = data_dir.path().join(RULES);
+    fs::write(&path, rule("Stairs"))?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000))?;
+    let here = own_address();
+    let home = Home::start_as(data_dir.path(), here, here, |api, devices| {
+        let run = start_at("run", data_dir.path(), api, devices);
+        by_somebody_else(&run).unwrap_or(run)
+    })?;
+    let said = lines_about_rules(home)?;
+    assert_eq!(said.len(), 2, "{said:#?}");
+    let expected = format!(
+        "cave-home: `{0}` is closed to the user your home runs as — `sudo chmod a+r {0}` opens it",
+        path.display()
+    );
+    assert_eq!(said[0], expected);
+    expect_no_rules_until_corrected(&said, &path)
+}
+
+/// Every lamp and plug that cannot be dimmed is a `switch`, so a rule from
+/// somewhere else has the wrong action for it more often than not. Nothing
+/// happens then, and the lamp is all right.
+#[test]
+fn an_action_for_another_kind_of_device_is_said_at_the_start_and_by_the_check() -> TestResult {
+    let data_dir = home_with_stairs()?;
+    let path = data_dir.path().join(RULES);
+    let to = |alias: &str, action: &str, id: &str| {
+        let rule = rule(alias).replace("light.toggle", action);
+        rule.replace("light.stairs", id)
+    };
+    let text = [
+        to("Porch", "light.toggle", "[light.stairs, switch.stairs]"),
+        to("Hall", "switch.turn_on", "light.stairs"),
+        // Twice the same mistake.
+        to("Attic", "light.toggle", "switch.stairs"),
+        // What helps is no other action here.
+        to("Cellar", "light.turn_on", "switch.stairs") + "      data:\n        effect: rain\n",
+        // All right: each for its own kind, and what is for every kind.
+        to("Bath", "switch.toggle", "switch.stairs"),
+        to(
+            "Loft",
+            "homeassistant.toggle",
+            "[light.stairs, switch.stairs]",
+        ),
+        to("Porch 2", "light.turn_off", "all"),
+    ]
+    .concat();
+    fs::write(&path, text)?;
+    let expected = [
+        "automations.yaml, line 1, rule \"Porch\" and 1 more rule: `light.toggle` does nothing for \
+         `switch.stairs`, it is for names that begin with `light.` — write `homeassistant.toggle`, \
+         which is for every kind",
+        "automations.yaml, line 10, rule \"Hall\": `switch.turn_on` does nothing for \
+         `light.stairs`, it is for names that begin with `switch.` — write \
+         `homeassistant.turn_on`, which is for every kind",
+        "automations.yaml, line 28, rule \"Cellar\": `light.turn_on` does nothing for \
+         `switch.stairs`, it is for names that begin with `light.`",
+    ];
+    let said = about_rules(data_dir.path())?;
+    let in_the_log = expected.map(|line| format!("cave-home: {line}"));
+    assert_eq!(said[..said.len() - 1], in_the_log);
+    let last = said.last().ok_or("nothing about rules")?;
+    assert!(last.contains("follows 7 rules from"), "{said:#?}");
+
+    let (said, code) = check(&[&path.to_string_lossy()])?;
+    let expected = format!(
+        "{}\nyour home would follow 7 rules from {}, and part of that would do nothing\n",
+        expected.join("\n"),
+        path.display()
+    );
+    assert_eq!((said, code), (expected, 1));
     Ok(())
 }
 
