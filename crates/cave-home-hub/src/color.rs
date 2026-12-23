@@ -341,7 +341,7 @@ fn as_bright_as<const N: usize>(given: &[u8], channels: [f64; N]) -> [u8; N] {
 
 /// `value` to `places` behind the point, as `round` in Python has it: from the
 /// number as it is in memory, which is not always the one that is printed.
-pub(crate) fn to_places(value: f64, places: usize) -> f64 {
+fn to_places(value: f64, places: usize) -> f64 {
     format!("{value:.places$}").parse().unwrap_or(value)
 }
 
@@ -352,7 +352,7 @@ fn to_byte(value: f64) -> u8 {
 
 /// `value` without what is behind the point. What is less than 0 or no number
 /// is 0, and what is too large is as large as it gets.
-fn whole(value: f64) -> u32 {
+pub(crate) fn whole(value: f64) -> u32 {
     let bits = (0..u32::BITS).rev().map(|place| 1 << place);
     bits.fold(0, |whole, bit| {
         if f64::from(whole | bit) <= value {
