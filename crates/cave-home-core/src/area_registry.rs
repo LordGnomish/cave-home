@@ -200,13 +200,127 @@ mod tests {
         let a = reg.create("Living Room")?;
         assert_eq!(a.id, "living_room");
         assert_eq!(a.name, "Living Room");
-        // a different name that slugs to the same id gets a _2 suffix
-        let b = reg.create("Living  Room!").map(|e| e.id);
-        // "Living  Room!" normalises to "living room" — a duplicate name
-        assert_eq!(b, Err(AreaError::DuplicateName("Living  Room!".into())));
-        // genuinely different name, colliding slug
-        let c = reg.create("Living Room 2")?;
-        assert_eq!(c.id, "living_room_2");
+        // the same name, in other letters and with other spaces
+        let b = reg.create("LIVINGroom ").map(|e| e.id);
+        assert_eq!(b, Err(AreaError::DuplicateName("LIVINGroom ".into())));
+        // different names that slug to the same id get a _2 suffix
+        assert_eq!(reg.create("Living Room!")?.id, "living_room_2");
+        assert_eq!(reg.create("Living Room 2")?.id, "living_room_2_2");
+        Ok(())
+    }
+
+    /// The first floor and the one below the ground.
+    #[test]
+    fn names_that_differ_in_a_sign_are_two_areas() -> TestResult {
+        let reg = AreaRegistry::new();
+        for (name, id) in [
+            ("1. Kat", "1_kat"),
+            ("-1. Kat", "1_kat_2"),
+            ("Etage 1", "etage_1"),
+            ("Etage -1", "etage_1_2"),
+        ] {
+            assert_eq!(reg.create(name)?.id, id);
+        }
+        for (name, id) in [("1. kat", "1_kat"), ("-1.Kat", "1_kat_2")] {
+            assert_eq!(reg.get_by_name(name).map(|area| area.id), Some(id.into()));
+        }
+        let rename = AreaUpdate {
+            name: Some("-1. Kat".into()),
+            ..AreaUpdate::default()
+        };
+        assert_eq!(
+            reg.update("1_kat", rename),
+            Err(AreaError::DuplicateName("-1. Kat".into()))
+        );
+        Ok(())
+    }
+
+    /// `name.casefold().replace(" ", "")`, asked in Python 3.13 on 2026-12-23.
+    #[test]
+    fn large_and_small_letters_and_spaces_make_no_other_name() -> TestResult {
+        for (name, same) in [
+            ("Büro", "BÜRO"),
+            ("Großes Bad", "GROSSES BAD"),
+            ("Großes Bad", "großesbad"),
+            ("Διάδρομος", "ΔΙΆΔΡΟΜΟΣ"),
+            ("Кухня", "КУХНЯ"),
+            ("İkinci oda", "i\u{307}kinci oda"),
+        ] {
+            let reg = AreaRegistry::new();
+            reg.create(name)?;
+            let again = reg.create(same).map(|area| area.id);
+            assert_eq!(again, Err(AreaError::DuplicateName(same.into())), "{name}");
+        }
+        for (name, other) in [
+            ("Büro", "Buro"),
+            ("Çocuk odası", "Çocuk odasi"),
+            ("Çocuk odası", "ÇOCUK ODASI"),
+            ("Bad/WC", "Bad WC"),
+            ("Bad\u{a0}2", "Bad 2"),
+        ] {
+            let reg = AreaRegistry::new();
+            let first = reg.create(name)?;
+            let second = reg
+                .create(other)
+                .map_err(|error| format!("{other}: {error}"))?;
+            assert_eq!(second.id, format!("{}_2", first.id));
+        }
+        Ok(())
+    }
+
+    fn entry(id: &str, name: &str) -> AreaEntry {
+        AreaEntry {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            ..AreaEntry::default()
+        }
+    }
+
+    #[test]
+    fn an_area_is_put_back_under_its_id() -> TestResult {
+        let reg = AreaRegistry::new();
+        // It was called something else when it was made.
+        let kitchen = AreaEntry {
+            floor_id: Some("ground".into()),
+            ..entry("kitchen", "Pantry")
+        };
+        assert!(reg.restore(kitchen.clone()));
+        assert_eq!(reg.get("kitchen"), Some(kitchen.clone()));
+        // The id is taken, or is none that this registry gives.
+        for id in ["kitchen", "", "The hall", "_hall", "küche"] {
+            assert!(!reg.restore(entry(id, "Hall")), "{id}");
+        }
+        // The name is none.
+        for name in ["", " ", "-!"] {
+            assert!(!reg.restore(entry("hall", name)), "{name}");
+        }
+        assert_eq!(reg.list(), [kitchen]);
+        // A new one knows of it.
+        assert_eq!(reg.create("Kitchen")?.id, "kitchen_2");
+        Ok(())
+    }
+
+    /// Whoever has written the entries down may have told names apart in
+    /// another way.
+    #[test]
+    fn areas_with_one_name_are_put_back_as_they_are() -> TestResult {
+        let reg = AreaRegistry::new();
+        assert!(reg.restore(entry("kat_1", "Kat 1")));
+        assert!(reg.restore(entry("kat1", "Kat1")));
+        assert_eq!(reg.list().len(), 2);
+        // There is no third one, and no other area takes the name.
+        let taken = || Err(AreaError::DuplicateName("KAT 1".into()));
+        assert_eq!(reg.create("KAT 1"), taken());
+        let hall = reg.create("Hall")?;
+        let called = |name: &str| AreaUpdate {
+            name: Some(name.to_owned()),
+            ..AreaUpdate::default()
+        };
+        assert_eq!(reg.update(&hall.id, called("KAT 1")), taken());
+        // The two that have it can write it in another way, or give it up.
+        assert_eq!(reg.update("kat1", called("KAT 1"))?.name, "KAT 1");
+        assert_eq!(reg.update("kat1", called("Attic"))?.name, "Attic");
+        assert_eq!(reg.update("kat1", called("KAT 1")), taken());
         Ok(())
     }
 
