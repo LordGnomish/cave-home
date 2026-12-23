@@ -312,6 +312,17 @@ async fn a_device_with_another_short_address_is_the_same_one() -> TestResult {
     // It has kept what it was told, so nothing of that is said again.
     assert_eq!(stick.with(|world| world.device(CLIMATE).asked), asked);
 
+    // The stick alone has noticed that it is back.
+    stick.with(|world| {
+        world.announcements_are_lost = true;
+        world.rejoin(CLIMATE);
+        world.announcements_are_lost = false;
+    });
+    is_so("the address is known", || {
+        mesh.devices()[0].0.short == stick.with(|world| world.device(CLIMATE).short)
+    })
+    .await?;
+
     // One that was set back has to be told everything again.
     mesh.permit_join(Duration::from_secs(100)).await?;
     let again = stick.with(|world| {
@@ -551,6 +562,27 @@ async fn a_new_device_is_told_in_order() -> TestResult {
         }
     }
     assert_eq!(told, ["Described", "true", "Configured"]);
+    Ok(())
+}
+
+/// The hub was switched off in the middle of it. The plug says nothing by
+/// itself.
+#[tokio::test]
+async fn what_was_begun_before_a_restart_is_finished_after_it() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mesh = start(&stick, &scratch).await?;
+    add(&stick, &mesh, vec![Device::plug(PLUG)]).await?;
+    mesh.stop().await?;
+    let file = scratch.path().join("zigbee-devices.json");
+    let text = std::fs::read_to_string(&file)?;
+    assert!(text.contains("\"stage\": \"configured\""));
+    std::fs::write(&file, text.replace("\"configured\"", "\"new\""))?;
+    stick.with(|world| world.device(PLUG).reporting.clear());
+    let mesh = start(&stick, &scratch).await?;
+    is_so("it is set up", || is_set_up(&mesh, PLUG)).await?;
+    assert_eq!(stick.with(|world| world.device(PLUG).reporting.len()), 1);
+    mesh.stop().await?;
     Ok(())
 }
 

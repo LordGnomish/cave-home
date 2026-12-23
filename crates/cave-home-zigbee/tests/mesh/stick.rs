@@ -50,8 +50,12 @@ pub struct World {
     pub policy: BTreeMap<u8, u8>,
     pub configuration: BTreeMap<u8, u16>,
     pub endpoints: Vec<u8>,
-    /// Keys for devices that join with a code.
+    /// For how many keys of devices that join with a code it has room. It does
+    /// not say so when there is none.
+    pub room_for_keys: usize,
+    /// Those keys.
     pub keys: HashMap<u64, Vec<u8>>,
+    pub announcements_are_lost: bool,
     pub open_until: Option<Instant>,
     /// For how long routers were told to let devices join.
     pub told_routers: Vec<u8>,
@@ -200,6 +204,9 @@ impl World {
                 status,
             },
         );
+        if self.announcements_are_lost {
+            return;
+        }
         self.at(
             Duration::from_millis(5),
             Callback::Said {
@@ -368,10 +375,6 @@ impl World {
 
     /// The answer to a command, or `None` if there is no such command.
     fn command(&mut self, id: u16, parameters: &[u8]) -> Option<Vec<u8>> {
-        let long = |at: usize| {
-            let bytes = parameters.get(at..at + 8)?;
-            Some(u64::from_le_bytes(bytes.try_into().ok()?))
-        };
         let mut answer = self.ok();
         match id {
             0x0000 => {
@@ -448,24 +451,34 @@ impl World {
                     self.frame_counter = u32::from_le_bytes(counter.try_into().ok()?);
                 }
             }
-            // From protocol 13 on, with a wide status in every version.
-            0x0111 if self.protocol >= 13 => {
-                self.keys.insert(long(0)?, parameters.get(8..24)?.to_vec());
-                return Some(vec![0; 4]);
-            }
-            0x0113 if self.protocol >= 13 => {
-                let is_there = self.keys.contains_key(&long(0)?);
-                let status: u32 = if is_there { 0 } else { 0x2d };
-                let mut answer = status.to_le_bytes().to_vec();
-                answer.extend([0; 48]);
-                return Some(answer);
-            }
+            0x0111 | 0x0113 if self.protocol >= 13 => return self.key_of_a_device(id, parameters),
             _ => {
                 self.unknown.push(id);
                 return None;
             }
         }
         Some(answer)
+    }
+
+    /// Keep or show the key of a device that joins with a code. From protocol 13
+    /// on, with a wide status in every version.
+    fn key_of_a_device(&mut self, id: u16, parameters: &[u8]) -> Option<Vec<u8>> {
+        let address = u64::from_le_bytes(parameters.get(..8)?.try_into().ok()?);
+        if id == 0x0113 {
+            let is_there = self.keys.contains_key(&address);
+            let status: u32 = if is_there { 0 } else { 0x2d };
+            let mut answer = status.to_le_bytes().to_vec();
+            answer.extend([0; 48]);
+            return Some(answer);
+        }
+        if parameters.len() > 25 {
+            // An address, a key and flags at most.
+            self.unknown.push(id);
+        }
+        if self.keys.len() < self.room_for_keys {
+            self.keys.insert(address, parameters.get(8..24)?.to_vec());
+        }
+        Some(vec![0; 4])
     }
 
     fn scan(&mut self, channels: u32) {
@@ -668,7 +681,9 @@ impl Stick {
             policy: BTreeMap::new(),
             configuration: BTreeMap::new(),
             endpoints: Vec::new(),
+            room_for_keys: 1,
             keys: HashMap::new(),
+            announcements_are_lost: false,
             open_until: None,
             told_routers: Vec::new(),
             devices: Vec::new(),

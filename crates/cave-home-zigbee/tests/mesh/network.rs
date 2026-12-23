@@ -218,6 +218,19 @@ async fn a_code_lets_one_device_in_and_no_other() -> TestResult {
         assert!(matches!(refused, Err(MeshError::Code)));
         mesh.stop().await?;
     }
+    // A stick that takes the key and does not keep it. Nobody is told that the
+    // device can join, and nothing else is tried at random.
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    stick.with(|world| world.room_for_keys = 0);
+    let mesh = start(&stick, &scratch).await?;
+    let refused = mesh.permit_join_with_code(Eui64(LAMP), &code, time).await;
+    assert!(matches!(refused, Err(MeshError::Stick(_))));
+    stick.with(|world| {
+        assert!(!world.is_open());
+        assert!(world.unknown.is_empty());
+    });
+    mesh.stop().await?;
     // An older stick has another command for this, and says so.
     let scratch = Scratch::new()?;
     let stick = Stick::new(8).await?;
