@@ -74,7 +74,8 @@ impl NodeRole {
     }
 }
 
-/// Severity of a log threshold, low to high.
+/// How much the parts of the home tell the log about what does not go as it
+/// should ([`crate::log`]), the least first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LogLevel {
     Error,
@@ -176,7 +177,7 @@ impl ConfigLayer {
             // look for it.
             device_addr: Some("0.0.0.0".to_string()),
             device_port: Some(1883),
-            log_level: Some(LogLevel::Info),
+            log_level: Some(LogLevel::Warn),
         }
     }
 

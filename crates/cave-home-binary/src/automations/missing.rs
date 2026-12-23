@@ -8,6 +8,7 @@
 //! without a word to the household. So all of that is said when the home begins
 //! to follow the rules.
 
+use crate::log::one_line;
 use cave_home_automation::automation::{Action, Condition, Trigger};
 use cave_home_automation::rules::{Rule, RuleName};
 use cave_home_automation::service::Service;
@@ -255,19 +256,6 @@ fn asked_for(template: &str) -> Vec<String> {
 /// A name for a message, as the reader of the file cuts it.
 fn short(name: &str) -> String {
     one_line(name, 60)
-}
-
-/// `text` in one line, and no longer than `longest` characters.
-fn one_line(text: &str, longest: usize) -> String {
-    let mut line: String = text
-        .chars()
-        .take(longest)
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    if text.chars().nth(longest).is_some() {
-        line.push('…');
-    }
-    line
 }
 
 #[cfg(test)]

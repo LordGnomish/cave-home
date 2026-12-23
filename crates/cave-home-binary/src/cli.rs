@@ -404,8 +404,8 @@ const DEVICES_AND_DETAIL: &str = "    --device-bind <address>
     --device-port <number>
                          the network port your devices connect to (1883 unless
                          you say otherwise)
-    --log-level <level>  how much detail to record (error, warn, info, debug,
-                         trace); it makes no difference yet
+    --log-level <level>  how much detail to record: error, warn, info, debug or
+                         trace (warn unless you say otherwise)
 ";
 
 /// The end of the pages of `agent` and `etcd`, which open no port for the

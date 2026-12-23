@@ -126,7 +126,7 @@ fn resolve(flags: Option<&ConfigLayer>) -> Result<Config, ExitCode> {
 /// Boot the cluster runtime in the requested K3s-style role. Builds the tokio
 /// runtime, then blocks on [`server::run`] until a shutdown signal arrives.
 fn boot(role: ServeRole, cfg: &Config) -> ExitCode {
-    log::open();
+    log::open(cfg.log_level);
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(rt) => rt,
         Err(e) => {
