@@ -19,6 +19,7 @@ its name leads there.
 | What the roofs will make | [`solar_forecast:`](solar.md#what-the-roofs-will-make) |
 | What the roof gives and the house takes | [`energy:`](energy.md) |
 | Devices with [ESPHome](esphome.md) | `esphome:` |
+| [Busch-Jaeger free@home](free-at-home.md) | `freeathome:` |
 | Who is at home, zones, the sun | `person:`, `zone:`, `sun:`, `device_tracker:` |
 | What has happened | `recorder:` |
 | Messages to your phones | [`notifications.yaml`](../../crates/cave-home-notify/src/lib.rs) |

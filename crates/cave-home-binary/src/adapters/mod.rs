@@ -21,6 +21,7 @@ mod energy;
 mod esphome;
 mod evcc;
 mod forecast;
+mod freeathome;
 mod history;
 mod house;
 mod hue;
@@ -59,6 +60,7 @@ const ALL: &[Entry] = &[
     entry::<evcc::Wallboxes>(),
     entry::<opendtu::Microinverters>(),
     entry::<esphome::Esphome>(),
+    entry::<freeathome::FreeAtHome>(),
     entry::<vacuums::Robots>(),
     // These two look at the sensors of all the others.
     entry::<forecast::Forecast>(),

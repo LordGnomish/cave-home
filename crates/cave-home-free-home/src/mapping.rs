@@ -31,6 +31,8 @@ pub enum DeviceKind {
     Lock,
     /// Something that is started and has no state.
     Button,
+    /// A valve that lets warm or cold water through.
+    Valve,
 }
 
 impl DeviceKind {
@@ -47,6 +49,7 @@ impl DeviceKind {
             Self::Sensor => "sensor",
             Self::Lock => "lock",
             Self::Button => "button",
+            Self::Valve => "valve",
         }
     }
 }
@@ -102,6 +105,7 @@ mod tests {
             DeviceKind::Sensor,
             DeviceKind::Lock,
             DeviceKind::Button,
+            DeviceKind::Valve,
         ];
         let mut tags: Vec<&str> = kinds.iter().map(|k| k.tag()).collect();
         let n = tags.len();
