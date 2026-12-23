@@ -312,9 +312,7 @@ impl Info {
     #[must_use]
     pub fn palettes(&self, built_in: Names) -> Names {
         let Names(mut palettes) = built_in;
-        for (id, name) in &self.more_palettes {
-            palettes.entry(*id).or_insert_with(|| name.clone());
-        }
+        palettes.extend(self.more_palettes.clone());
         Names(palettes)
     }
 }
@@ -503,7 +501,7 @@ pub(crate) fn whole(number: f64) -> u16 {
 fn color(value: &Value) -> Option<[u8; 4]> {
     if let Some(text) = value.as_str() {
         let digits = text.strip_prefix('#').unwrap_or(text);
-        if digits.len() != 6 || !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+        if digits.len() != 6 {
             return None;
         }
         let [_, red, green, blue] = u32::from_str_radix(digits, 16).ok()?.to_be_bytes();

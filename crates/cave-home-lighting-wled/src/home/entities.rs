@@ -209,7 +209,7 @@ impl Known<'_> {
                     ("supported_features", json!(TRANSITION)),
                     ("supported_color_modes", json!(["brightness"])),
                     ("color_mode", of_light(strip.on, "brightness")),
-                    ("brightness", of_light(strip.on, strip.brightness.max(1))),
+                    ("brightness", of_light(strip.on, strip.brightness)),
                 ]),
             ),
             Thing::Part(id) => {
