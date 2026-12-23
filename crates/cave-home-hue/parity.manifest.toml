@@ -273,7 +273,7 @@ ours     = "src/home/light.rs::Abilities::turn_on, src/home/link.rs::Way — tra
 
 [[mapped]]
 upstream = "home-assistant/core/homeassistant/components/hue/scene.py + components/scene/__init__.py + aiohue/v2/controllers/scenes.py::recall"
-ours     = "src/home/view.rs::Index::scene, src/home/scenes.rs — `scene.turn_on` and `hue.activate_scene`. Other than there, a scene chosen in the Hue app says when, if the bridge does, and the scene of the moment of one that goes with the day is looked up in the times of that day"
+ours     = "src/home/view.rs::Index::scene, src/home/scenes.rs — `hue.activate_scene`, and `scene.turn_on` of the home. Other than there, a scene chosen in the Hue app says when, if the bridge does, and the scene of the moment of one that goes with the day is looked up in the times of that day"
 
 [[mapped]]
 upstream = "home-assistant/core/homeassistant/components/hue/v2/binary_sensor.py::{HueGroupedMotionSensor,HueMotionAwareSensor,HueEntertainmentActiveSensor,HueTamperSensor} + v2/sensor.py::HueGroupedLightLevelSensor + event.py::HueBellButtonEventEntity"

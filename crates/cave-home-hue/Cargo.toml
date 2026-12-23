@@ -32,7 +32,6 @@ default = ["runtime"]
 # (`--no-default-features`) the crate is the models and controllers alone, which
 # are tested against in-process stubs.
 runtime = [
-    "dep:cave-home-automation",
     "dep:cave-home-core",
     "dep:cave-home-hub",
     "dep:reqwest",
@@ -54,8 +53,6 @@ tracing     = "0.1"
 # The home whose lamps, sensors and buttons these are, and its way of making
 # ids from names.
 cave-home-core = { path = "../cave-home-core", optional = true }
-# The types of the services for scenes, which the home does not have itself.
-cave-home-automation = { path = "../cave-home-automation", optional = true }
 cave-home-hub  = { path = "../cave-home-hub", optional = true }
 
 # The connection to the bridge (HTTPS and Server-Sent Events), in pure Rust.

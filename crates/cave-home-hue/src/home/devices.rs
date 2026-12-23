@@ -9,7 +9,7 @@
 use super::finding::{self, mdns};
 use super::link::Link;
 use super::pairing::{PairedBridge, StoredError};
-use super::scenes::{Scenes, Services};
+use super::scenes::{self, Scenes};
 use super::shown::Shown;
 use super::view::{View, presses};
 use super::words::Language;
@@ -19,6 +19,7 @@ use crate::v2::controllers::base::V2Request;
 use crate::v2::events::{CONNECTION_TIMEOUT, HueEvent};
 use crate::v2::eventstream::OpenStream;
 use crate::v2::state::Resources;
+use cave_home_hub::service::ServiceHandle;
 use cave_home_hub::{Home, Refused};
 use parking_lot::Mutex;
 use std::collections::HashSet;
@@ -223,7 +224,8 @@ impl HueDevices {
         });
         let scenes = Scenes::default();
         let mut connection = Connection {
-            services: Some(Services::add_to(home, &scenes)),
+            // A home that has stopped offers nothing, and the task ends at once.
+            service: scenes::offer(home, &scenes).ok(),
             shown: Shown::new(home.clone(), link, scenes, pace.look_again),
             shared: shared.clone(),
             certificate,
@@ -279,8 +281,8 @@ impl Drop for HueDevices {
 
 /// What the task has.
 struct Connection {
-    /// Those for scenes, until the end.
-    services: Option<Services>,
+    /// That for scenes, until the end.
+    service: Option<ServiceHandle>,
     shown: Shown,
     shared: Arc<Shared>,
     certificate: Arc<BridgeCertificate>,
@@ -480,7 +482,7 @@ impl Connection {
 
     fn end(&mut self) {
         self.shared.link.is_up(false);
-        self.services = None;
+        self.service = None;
         // A home that has stopped says so, and shows nothing any more.
         let _ = self.shown.nothing_is_known();
         *self.shared.status.lock() = HueStatus::Stopped;

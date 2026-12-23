@@ -37,7 +37,7 @@
 //! - `view`: what the bridge knows, as things of the home. It decides nothing
 //!   by what was there before.
 //! - `shown`: the difference between that and what the home has already.
-//! - `scenes`: the scenes of the Hue app, and the services that choose one.
+//! - `scenes`: the scenes of the Hue app, and the way to choose one.
 //! - `link`: commands, one after the other and not too many of them.
 
 mod devices;
