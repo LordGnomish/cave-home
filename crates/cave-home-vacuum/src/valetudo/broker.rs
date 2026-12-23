@@ -28,8 +28,9 @@ use tokio::time::{Instant, sleep_until};
 /// The longest message that is read, unless it is a map.
 const LONGEST: usize = 64 * 1024;
 
-/// How many different things one robot can say.
-const MOST_VALUES: usize = 1024;
+/// How much room there is for everything that one robot says, with the topics.
+/// Robots need a small part of it.
+const ROOM: usize = 256 * 1024;
 
 const MAP: &str = "MapData/map-data";
 
@@ -69,6 +70,14 @@ struct Heard {
 impl Heard {
     fn value(&self, topic: &str) -> Option<&str> {
         self.values.get(topic).map(String::as_str)
+    }
+
+    /// Whether there is room for `value` in the place of what was said last at
+    /// `topic`.
+    fn has_room(&self, topic: &str, value: &str) -> bool {
+        let others = self.values.iter().filter(|(known, _)| *known != topic);
+        let taken: usize = others.map(|(topic, value)| topic.len() + value.len()).sum();
+        taken + topic.len() + value.len() <= ROOM
     }
 
     fn word(&self, topic: &str) -> Option<String> {
@@ -144,7 +153,10 @@ impl Heard {
         let shown = self.value("$name").and_then(one_line);
         let model = shown.as_deref().and_then(|shown| {
             let model = shown.strip_prefix("Valetudo ")?;
-            one_line(model.strip_suffix(name)?)
+            let (model, last) = model.rsplit_once(' ')?;
+            (last == name || is_made_up(last))
+                .then(|| one_line(model))
+                .flatten()
         });
         About {
             name: shown.filter(|_| model.is_none()),
@@ -274,6 +286,15 @@ impl Heard {
     }
 }
 
+/// Whether `word` has the form of the ids that Valetudo makes: several words with
+/// a capital each, `HappyRedOtter`.
+fn is_made_up(word: &str) -> bool {
+    let capitals = word.bytes().filter(u8::is_ascii_uppercase).count();
+    word.bytes().all(|byte| byte.is_ascii_alphabetic())
+        && word.starts_with(|first: char| first.is_ascii_uppercase())
+        && (2..word.len() / 2).contains(&capitals)
+}
+
 /// The map in `payload`: the same text as at the address, made smaller.
 fn map(payload: &[u8]) -> Result<Map, String> {
     let mut text = Vec::new();
@@ -329,7 +350,7 @@ impl Broker {
         } else {
             let value = std::str::from_utf8(&message.payload).ok();
             let value = value.filter(|value| value.len() <= LONGEST);
-            let has_room = robot.values.len() < MOST_VALUES || robot.values.contains_key(below);
+            let has_room = value.is_some_and(|value| robot.has_room(below, value));
             match value {
                 Some(value) if !value.is_empty() && has_room => {
                     let before = robot.values.insert(below.to_owned(), value.to_owned());

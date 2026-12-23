@@ -10,7 +10,9 @@ use super::news::{Way, WayId};
 use super::view::{DOCK, Thing, things};
 use super::words;
 use crate::label::Lang;
-use cave_home_hub::{Attributes, Control, DeviceInfo, Home, NewEntity, OwnEntity, Refused};
+use cave_home_hub::{
+    Attributes, Control, DeviceEntry, DeviceInfo, Home, NewEntity, OwnEntity, Refused,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -19,6 +21,11 @@ pub const PLATFORM: &str = "valetudo";
 /// What the devices are known by that come over the broker, as Valetudo itself
 /// says it there (`backend/lib/mqtt/homeassistant/components/HassComponent.js`).
 const BROKER: &str = "mqtt";
+
+/// What a robot is known by whose name on the broker was that of another one
+/// before: the name and its own id. Two devices with the same identifier would
+/// be one.
+const SHARED: &str = "valetudo_name";
 
 /// What tells one thing of a robot from the others: its domain and its part.
 type Key = (String, String);
@@ -98,12 +105,19 @@ impl Robot {
         is_named(&self.ids.system, &ids.topic) || is_named(&ids.system, &self.ids.topic)
     }
 
-    /// The robot as a device.
-    fn device(&self, name: &str, facts: &Facts) -> DeviceInfo {
+    /// The robot as a device. `is_taken` says whether its name on the broker is
+    /// that of another device.
+    fn device(&self, name: &str, facts: &Facts, is_taken: bool) -> DeviceInfo {
         let system = self.ids.system.iter();
         let system = system.map(|id| (PLATFORM.to_owned(), id.clone()));
         let topic = self.ids.topic.iter();
-        let topic = topic.map(|topic| (BROKER.to_owned(), last_word(topic).to_owned()));
+        let topic = topic.map(|topic| {
+            let name = last_word(topic);
+            match &self.ids.system {
+                Some(system) if is_taken => (SHARED.to_owned(), format!("{name} {system}")),
+                _ => (BROKER.to_owned(), name.to_owned()),
+            }
+        });
         let about = &facts.about;
         DeviceInfo {
             identifiers: system.chain(topic).collect(),
@@ -162,7 +176,7 @@ impl Robots {
         let mut holders = self.all.iter();
         let before = holders.find(|(_, robot)| robot.ways.contains_key(id));
         let before = before.map(|(name, _)| name.clone());
-        let now = facts.as_ref().map(|facts| self.whose(&facts.ids));
+        let now = facts.as_ref().and_then(|facts| self.whose(&facts.ids));
         if let Some(before) = before.filter(|before| now.as_ref() != Some(before)) {
             // Another robot is there now, or none.
             if let Some(robot) = self.all.get_mut(&before) {
@@ -193,8 +207,9 @@ impl Robots {
         })
     }
 
-    /// What the home knows the robot with these `ids` by.
-    fn whose(&self, ids: &Ids) -> String {
+    /// What the home knows the robot with these `ids` by. `None` if it can be one
+    /// of several: an order must not go to another robot than the one it is for.
+    fn whose(&self, ids: &Ids) -> Option<String> {
         let mut robots = self.all.iter();
         // Its own id says more than a topic.
         let by_id = robots
@@ -202,41 +217,86 @@ impl Robots {
             .find(|(_, robot)| ids.system.is_some() && robot.ids.system == ids.system);
         let known = by_id.or_else(|| robots.find(|(_, robot)| robot.is(ids)));
         if let Some((known, _)) = known {
-            return known.clone();
+            return Some(known.clone());
         }
         let topic = ids.topic.as_deref().map(last_word);
-        self.known_before(ids)
-            .or_else(|| ids.system.clone())
-            .or_else(|| topic.map(str::to_owned))
-            .unwrap_or_default()
+        let mut before = self.known_before(ids);
+        let Some(known) = before.pop_first() else {
+            return ids.system.clone().or_else(|| topic.map(str::to_owned));
+        };
+        if before.is_empty() {
+            return Some(known);
+        }
+        tracing::debug!(
+            target: "cave_home_vacuum",
+            "several robots had the name {topic:?} on the broker"
+        );
+        None
     }
 
-    /// What the home knows it by from before this start.
-    fn known_before(&self, ids: &Ids) -> Option<String> {
-        let topic = ids.topic.as_deref().map(last_word);
+    /// What the home knows it by from before this start: one, or several if more
+    /// than one robot had its name on the broker.
+    fn known_before(&self, ids: &Ids) -> BTreeSet<String> {
         let entities = self.home.entities().list();
         let ours = entities.iter().filter(|entity| entity.platform == PLATFORM);
-        let mut by_topic = None;
-        for entity in ours {
-            let device = entity.device_id.as_deref();
-            let Some(device) = device.and_then(|id| self.home.devices().get(id)) else {
-                continue;
-            };
-            let known = |kind: &str| {
-                let mut known = device.identifiers.iter();
-                known.find(|(of, _)| of == kind).map(|(_, id)| &**id)
-            };
-            let robot = robot_of(&entity.unique_id);
-            if ids.system.is_some() && known(PLATFORM) == ids.system.as_deref() {
-                return Some(robot.to_owned());
+        // Each robot with its device.
+        let robots: BTreeMap<&str, _> = ours
+            .filter_map(|entity| {
+                let device = self.home.devices().get(entity.device_id.as_deref()?)?;
+                Some((robot_of(&entity.unique_id), device))
+            })
+            .collect();
+        let of = |device: &DeviceEntry, kind: &str| -> Vec<String> {
+            let known = device.identifiers.iter();
+            let known = known.filter(|(of, _)| of == kind);
+            known.map(|(_, id)| id.clone()).collect()
+        };
+        if let Some(system) = &ids.system {
+            if robots.contains_key(system.as_str()) {
+                return BTreeSet::from([system.clone()]);
             }
-            let is_other = known(PLATFORM).is_some() && ids.system.is_some();
-            let has_name = known(BROKER).or_else(|| known(PLATFORM)) == topic;
-            if topic.is_some() && has_name && !is_other {
-                by_topic = Some(robot.to_owned());
+            // It was on the broker first, and has a name from there. In a home
+            // from before, its device can be that of another robot as well.
+            let known = robots.iter().find(|(robot, device)| {
+                let systems = of(device, PLATFORM);
+                systems.contains(system) && !systems.iter().any(|other| other == *robot)
+            });
+            if let Some((known, _)) = known {
+                return BTreeSet::from([(*known).to_owned()]);
             }
         }
-        by_topic
+        let Some(topic) = ids.topic.as_deref().map(last_word) else {
+            return BTreeSet::new();
+        };
+        let had_it = |device: &DeviceEntry| {
+            let shared = of(device, SHARED);
+            let mut shared = shared.iter().filter_map(|known| known.split_once(' '));
+            let is_it = |known: &String| known == topic;
+            of(device, BROKER).iter().any(is_it)
+                || of(device, PLATFORM).iter().any(is_it)
+                || shared.any(|(name, _)| name == topic)
+        };
+        // One with another id is another one.
+        let can_be = |device: &DeviceEntry| ids.system.is_none() || of(device, PLATFORM).is_empty();
+        let known = robots.into_iter();
+        let known = known.filter(|(_, device)| had_it(device) && can_be(device));
+        known.map(|(robot, _)| robot.to_owned()).collect()
+    }
+
+    /// Whether the name on the broker in `ids` is that of a device with another
+    /// id.
+    fn is_taken(&self, ids: &Ids) -> bool {
+        let (Some(system), Some(topic)) = (&ids.system, &ids.topic) else {
+            return false;
+        };
+        let name = (BROKER.to_owned(), last_word(topic).to_owned());
+        let own = (PLATFORM.to_owned(), system.clone());
+        let mut devices = self.home.devices().list().into_iter();
+        devices.any(|device| {
+            let has_an_id = device.identifiers.iter().any(|(kind, _)| kind == PLATFORM);
+            let known = &device.identifiers;
+            has_an_id && known.contains(&name) && !known.contains(&own)
+        })
     }
 
     /// The robot `now` has turned out to be the one on its topic. Whatever was
@@ -277,6 +337,8 @@ impl Robots {
 
     /// Have the home show `name` as it is.
     fn show(&mut self, uid: &str) -> Result<(), Refused> {
+        let ids = self.all.get(uid).map(|robot| &robot.ids);
+        let is_taken = ids.is_some_and(|ids| self.is_taken(ids));
         let Some(robot) = self.all.get_mut(uid) else {
             return Ok(());
         };
@@ -293,7 +355,7 @@ impl Robots {
         self.reached.set(uid, Some(reach));
 
         let name = name(&facts, self.lang);
-        let device = robot.device(&name, &facts);
+        let device = robot.device(&name, &facts, is_taken);
         let is_as_before = robot.device.as_ref() == Some(&device);
         let offset = self.home.clock().now().offset().whole_minutes();
         let things = things(&facts, self.lang, i32::from(offset));
