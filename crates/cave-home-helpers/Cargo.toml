@@ -1,0 +1,50 @@
+[package]
+name              = "cave-home-helpers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+repository.workspace   = true
+description = "cave-home-helpers — the things of a home that are no devices: switches, numbers, texts, times, counters, timers and weekly plans that exist only in software, scenes and scripts, written as in the YAML of Home Assistant"
+
+[package.metadata.cave-home]
+upstream    = "home-assistant/core"
+port-method = "behavioural-reimplementation"
+adr         = "ADR-035"
+
+# The release whose source (Apache-2.0) the behaviour was read from, and which
+# `tools/compare.py` asks.
+[package.metadata.upstream]
+repo    = "home-assistant/core"
+release = "2026.5.2"
+subpath = "homeassistant/components"
+
+[dependencies]
+# The reader of steps, the runner of scripts and the clock.
+cave-home-automation = { path = "../cave-home-automation" }
+# The way ids are made.
+cave-home-core       = { path = "../cave-home-core" }
+# The home all of this is in.
+cave-home-hub        = { path = "../cave-home-hub" }
+# Several devices are asked at the same time.
+futures = "0.3"
+# Reads YAML into events that know their lines; the reader of rules in
+# cave-home-automation uses it as well.
+granit-parser = { version = "3", default-features = false, features = ["std"] }
+# The time zones of the world, for dates other than today; the clock of the
+# home uses it as well.
+jiff        = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-always"] }
+parking_lot = "0.12"
+serde       = { version = "1", features = ["derive"] }
+serde_json  = "1"
+thiserror   = "2"
+time        = { version = "0.3", features = ["macros"] }
+tokio       = { version = "1", features = ["rt", "sync", "time"] }
+tracing     = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "test-util"] }
+
+[lints]
+workspace = true
