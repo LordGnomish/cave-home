@@ -125,6 +125,56 @@ async fn an_answer_that_is_none_is_not_taken() -> TestResult {
     home.stop().await
 }
 
+/// Forecasts can make the state long. That is not too long.
+#[tokio::test]
+async fn a_long_state_is_taken() -> TestResult {
+    let mut state = noon();
+    state["forecast"] = json!({ "solar": "x".repeat(3 * 1024 * 1024) });
+    for lines in [Lines::Open, Lines::None] {
+        let evcc = SmallEvcc::start(state.clone(), lines).await?;
+        let home = home()?;
+        let adapter = listen(&home, &evcc)?;
+        home.until_it_is(SUN, "6100").await?;
+        let is_asked = !evcc.device.asked().is_empty();
+        assert_eq!(is_asked, lines == Lines::None);
+        adapter.stop().await;
+        home.stop().await?;
+    }
+    Ok(())
+}
+
+/// evcc needs a moment before it says the first word.
+#[tokio::test]
+async fn a_line_has_time_for_its_first_word() -> TestResult {
+    let evcc = SmallEvcc::start(noon(), Lines::Late).await?;
+    let home = home()?;
+    let adapter = listen(&home, &evcc)?;
+    home.until_it_is(SUN, "6100").await?;
+    assert_eq!(evcc.device.asked(), []);
+    adapter.stop().await;
+    home.stop().await
+}
+
+/// One answer that is none is not worth a word.
+#[tokio::test]
+async fn an_evcc_may_miss_one_question() -> TestResult {
+    let log = Log::listen();
+    let evcc = SmallEvcc::start(noon(), Lines::None).await?;
+    evcc.has_an_error();
+    let home = home()?;
+    let adapter = listen(&home, &evcc)?;
+    for power in 1..6 {
+        let mut state = noon();
+        state["pvPower"] = json!(power);
+        evcc.becomes(state);
+        home.until_it_is(SUN, &power.to_string()).await?;
+        evcc.has_an_error();
+    }
+    assert_eq!(log.lines(), [""; 0]);
+    adapter.stop().await;
+    home.stop().await
+}
+
 #[tokio::test]
 async fn a_message_that_is_too_long_ends_the_line() -> TestResult {
     let evcc = SmallEvcc::start(noon(), Lines::Open).await?;

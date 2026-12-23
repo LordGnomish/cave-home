@@ -160,3 +160,62 @@ impl<'a> Said<'a> {
         self.0.get(key)?.as_object().map(Self)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::State;
+
+    #[test]
+    fn only_what_the_home_looks_at_is_kept() {
+        let mut state = State::default();
+        for (message, is_wanted) in [
+            (r#"{"pvPower": 5}"#, true),
+            (r#"{"version": "0.310"}"#, true),
+            (r#"{"grid.power": 7}"#, true),
+            (r#"{"loadpoints.1.mode": "now"}"#, true),
+            (r#"{"loadpoints": []}"#, true),
+            (r#"{"tariffGrid": 0.3}"#, false),
+            (r#"{"forecast.solar": {}}"#, false),
+            (r#"{"grid.power.phase": 7}"#, false),
+            (r#"{"loadpoints.31.mode": "now"}"#, true),
+            (r#"{"loadpoints.32.mode": "now"}"#, false),
+            (r#"{"loadpoints.one.mode": "now"}"#, false),
+            (r#"{"loadpoints.0": {}}"#, false),
+            (r#"{"loadpoints": 5}"#, false),
+            ("[]", false),
+            ("{", false),
+        ] {
+            assert_eq!(state.hear(message), is_wanted, "{message}");
+        }
+        let site = state.site();
+        assert_eq!(site.number("pvPower"), Some(5.0));
+        assert!(!site.has("tariffGrid"));
+        assert!(site.inner("forecast").is_none());
+        let grid = site.inner("grid");
+        assert_eq!(grid.and_then(|grid| grid.number("power")), Some(7.0));
+        let places: Vec<usize> = state.loadpoints().map(|(place, _)| place).collect();
+        assert_eq!(places, [31]);
+    }
+
+    #[test]
+    fn an_object_is_laid_over_and_a_value_takes_the_place() {
+        let mut state = State::default();
+        state.hear(r#"{"battery": {"power": 1, "soc": 50}, "pvEnergy": 0}"#);
+        state.hear(r#"{"battery": {"power": 2}}"#);
+        let battery = |state: &State, key| state.site().inner("battery")?.number(key);
+        assert_eq!(battery(&state, "power"), Some(2.0));
+        assert_eq!(battery(&state, "soc"), Some(50.0));
+        // No counter has counted nothing.
+        assert_eq!(state.site().counter("pvEnergy"), None);
+        assert_eq!(state.site().number("pvEnergy"), Some(0.0));
+        state.hear(r#"{"battery": null}"#);
+        assert!(!state.site().has("battery"));
+        state.hear(r#"{"battery.soc": 40}"#);
+        assert_eq!(battery(&state, "soc"), None);
+        // A whole state is one with charge points in it.
+        assert!(State::read(br#"{"pvPower": 5}"#).is_none());
+        let state = State::read(br#"{"result": {"pvPower": 5, "loadpoints": [1, {}]}}"#);
+        let places = state.map(|state| state.loadpoints().map(|(place, _)| place).collect());
+        assert_eq!(places, Some(vec![1]));
+    }
+}

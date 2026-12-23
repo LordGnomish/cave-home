@@ -87,7 +87,7 @@ const LOG: &str = "cave_home_solar_evcc";
 /// The door at which evcc listens.
 pub const PORT: u16 = 7070;
 
-/// The most evcc says at once. With forecasts for a week it is a tenth.
+/// The most evcc says at once. Its forecasts are the largest part of it.
 const REPORT: usize = 4 * 1024 * 1024;
 
 /// So often evcc may not answer before it counts as gone.

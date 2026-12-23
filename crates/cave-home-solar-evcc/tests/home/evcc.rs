@@ -15,13 +15,21 @@ use std::time::Duration;
 use time::macros::datetime;
 use tokio::net::TcpStream;
 use tokio::sync::{broadcast, watch};
+use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::frame::Frame;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::{Data, OpCode};
+
+/// The most it says in one part.
+const PART: usize = 1024 * 1024;
 
 /// What it does with a line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lines {
     /// It tells of everything there.
     Open,
+    /// It does so after a moment.
+    Late,
     /// It has none.
     None,
     /// It takes them and says nothing there.
@@ -35,6 +43,8 @@ struct Model {
     lines: Lines,
     /// What it says to an order instead of doing it.
     refuses: Option<u16>,
+    /// So often it has an error instead of its state.
+    errors: usize,
 }
 
 struct Shared {
@@ -121,6 +131,7 @@ impl SmallEvcc {
                 state,
                 lines,
                 refuses: None,
+                errors: 0,
             }),
             news: broadcast::channel(256).0,
             hang_up: watch::channel(()).0,
@@ -161,6 +172,11 @@ impl SmallEvcc {
 
     pub fn refuses(&self, status: Option<u16>) {
         self.shared.model.lock().refuses = status;
+    }
+
+    /// Have an error the next time somebody asks for the state.
+    pub fn has_an_error(&self) {
+        self.shared.model.lock().errors = 1;
     }
 
     /// Close every line.
@@ -208,6 +224,12 @@ impl Shared {
             return Reply::Silence;
         }
         if what == "GET /api/state" {
+            let mut model = self.model.lock();
+            if model.errors > 0 {
+                model.errors -= 1;
+                return Reply::With(500, String::new());
+            }
+            drop(model);
             return Reply::With(200, self.model.lock().state.to_string());
         }
         let refuses = self.model.lock().refuses;
@@ -251,12 +273,15 @@ impl Shared {
             // Not even an answer to a ping.
             return std::future::pending().await;
         }
+        if lines == Lines::Late {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
         let welcome = paths(&self.model.lock().state).to_string();
         line.send(Message::Text(welcome)).await.ok()?;
         loop {
             tokio::select! {
                 _ = hang_up.changed() => return None,
-                text = news.recv() => line.send(Message::Text(text.ok()?)).await.ok()?,
+                text = news.recv() => say(&mut line, text.ok()?).await?,
                 message = line.next() => {
                     message?.ok()?;
                     // The answer to a ping goes out with the next message.
@@ -265,6 +290,25 @@ impl Shared {
             }
         }
     }
+}
+
+/// Say `text`, in parts if it is a long one.
+async fn say(line: &mut WebSocketStream<TcpStream>, text: String) -> Option<()> {
+    if text.len() < PART {
+        return line.send(Message::Text(text)).await.ok();
+    }
+    let parts = text.as_bytes().chunks(PART);
+    let last = parts.len() - 1;
+    for (count, part) in parts.enumerate() {
+        let kind = if count == 0 {
+            Data::Text
+        } else {
+            Data::Continue
+        };
+        let frame = Frame::message(part.to_vec(), OpCode::Data(kind), count == last);
+        line.send(Message::Frame(frame)).await.ok()?;
+    }
+    Some(())
 }
 
 pub fn home() -> Result<TestHome, TestError> {
