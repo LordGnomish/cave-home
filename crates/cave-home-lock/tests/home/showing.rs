@@ -316,7 +316,9 @@ async fn a_stop_leaves_the_locks_unavailable() -> TestResult {
 #[tokio::test]
 async fn what_was_lost_is_fetched_once_more() -> TestResult {
     let scratch = Scratch::new()?;
-    let hub = Hub::forgetful(&scratch, 16 * 1024).await?;
+    let hub = Hub::forgetful(&scratch, 8 * 1024).await?;
+    let event = format!("nuki/{ID}/lockActionEvent");
+    hub.says(&event, "1,0,40001,0,0", true).await?;
     let mut lock = Lock::at(&hub).await?;
     let mut changes = Events::of(&hub.home, "state_changed");
     let noise = hub.neighbour().await?;
@@ -331,25 +333,14 @@ async fn what_was_lost_is_fetched_once_more() -> TestResult {
     }
     drop(noise);
     hub.until_it_is(FRONT_DOOR, "unlocked").await?;
+    // The broker has an action as well, and nobody knows from when.
+    lock.says("batteryChargeState", "73").await?;
+    hub.until_it_is("sensor.front_door_battery", "73").await?;
+    assert_eq!(hub.has("changed_by"), json!(null));
     lock.says("state", "1").await?;
     hub.until_it_is(FRONT_DOOR, "locked").await?;
     let states = changes.states_of(FRONT_DOOR);
     assert_eq!(states, ["unlocked", "locked"], "it was there all the time");
-    hub.stop().await
-}
-
-/// Only what a lock says now can be an answer or an action.
-#[tokio::test]
-async fn an_action_that_the_broker_has_kept_is_none() -> TestResult {
-    let scratch = Scratch::new()?;
-    let mut hub = Hub::before(&scratch).await?;
-    let event = format!("nuki/{ID}/lockActionEvent");
-    hub.says(&event, "1,0,40001,0,0", true).await?;
-    hub.listen(NukiConfig::default()).await?;
-    let mut lock = Lock::at(&hub).await?;
-    lock.moves(&[3]).await?;
-    hub.until_it_is(FRONT_DOOR, "unlocked").await?;
-    assert_eq!(hub.has("changed_by"), json!(null));
     hub.stop().await
 }
 

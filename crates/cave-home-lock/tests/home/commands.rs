@@ -67,6 +67,11 @@ async fn a_lock_does_what_the_home_wants() -> TestResult {
         assert_eq!(hub.has("changed_by"), "Your home", "{service}");
         assert_eq!(hub.has("last_action"), action);
     }
+    // Another program locks the door right after that.
+    lock.tells("lockActionEvent", "2,172,0,0,0").await?;
+    lock.moves(&[4, 1]).await?;
+    hub.until_it_is(FRONT_DOOR, "locked").await?;
+    assert_eq!(hub.has("changed_by"), "Another program in your home");
     hub.stop().await
 }
 

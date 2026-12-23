@@ -108,8 +108,6 @@ struct Device {
     said: BTreeMap<&'static str, Said>,
     /// When it is shown for the first time.
     shown_from: Option<Instant>,
-    /// Whether the log says that nobody knows what it is.
-    is_said_strange: bool,
     bell: Bell,
     under_way: Option<UnderWay>,
     /// What it was told last, and when.
@@ -126,7 +124,6 @@ impl Device {
             was_there: false,
             said: BTreeMap::new(),
             shown_from: Some(shown_from),
-            is_said_strange: false,
             bell: Bell::default(),
             under_way: None,
             told: None,
@@ -310,9 +307,6 @@ impl Devices {
                 written.clone_into(&mut device.written);
                 device.is_connected(text == "true", message.retained);
             }
-            _ if text.is_empty() => {
-                device.said.remove(name);
-            }
             _ => device.says(name, text, message.retained),
         }
         if name == "ringactionTimestamp" && device.is_rung() {
@@ -421,8 +415,7 @@ impl Devices {
                 continue;
             };
             if device.shown_from.take_if(|from| *from <= now).is_some() {
-                if device.kind().is_none() && !device.is_said_strange {
-                    device.is_said_strange = true;
+                if device.kind().is_none() {
                     tracing::warn!(
                         target: LOG,
                         "the lock with the number {id} does not say what it is, or is of a kind \
@@ -508,5 +501,109 @@ pub async fn until(moment: Option<Instant>) {
     match moment {
         Some(moment) => sleep_until(moment).await,
         None => std::future::pending().await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What is known of the state after the words in `said`: the topic, the
+    /// word, and whether the broker has kept it.
+    fn state(said: &[(&'static str, &str, bool)]) -> Option<u8> {
+        let mut device = Device::new(NukiId(1), "1".to_owned(), Instant::now());
+        for (name, text, is_kept) in said {
+            if *name == "connected" {
+                device.is_connected(*text == "true", *is_kept);
+            } else {
+                device.says(name, text, *is_kept);
+            }
+        }
+        device.now("state", number)
+    }
+
+    const KEPT: bool = true;
+    const NOW: bool = false;
+
+    #[test]
+    fn what_was_kept_counts_only_for_a_lock_that_was_there_all_the_time() {
+        let there_before = ("connected", "true", KEPT);
+        let comes = ("connected", "true", NOW);
+        let goes = ("connected", "false", NOW);
+        for (said, expected) in [
+            // The hub starts, and the lock is there.
+            (&[there_before, ("state", "1", KEPT)][..], Some(1)),
+            // It has gone before.
+            (&[("connected", "false", KEPT), ("state", "1", KEPT)], None),
+            // It comes while the hub starts. The state is from before.
+            (&[comes, ("state", "1", KEPT)], None),
+            (&[comes, ("state", "1", KEPT), ("state", "3", NOW)], Some(3)),
+            // It says how it is before it says that it is there.
+            (&[("state", "1", NOW), comes], Some(1)),
+            // It goes and comes back.
+            (&[comes, ("state", "1", NOW), goes], None),
+            (&[comes, ("state", "1", NOW), goes, comes], None),
+            (&[there_before, ("state", "1", KEPT), goes, comes], None),
+            // Everything is fetched once more, because something was lost.
+            (
+                &[
+                    there_before,
+                    ("state", "1", KEPT),
+                    there_before,
+                    ("state", "1", KEPT),
+                ],
+                Some(1),
+            ),
+            (
+                &[
+                    comes,
+                    ("state", "1", NOW),
+                    there_before,
+                    ("state", "1", KEPT),
+                ],
+                Some(1),
+            ),
+            (
+                &[
+                    comes,
+                    ("state", "1", NOW),
+                    there_before,
+                    ("state", "3", KEPT),
+                ],
+                Some(3),
+            ),
+            // It has come back, and has not said how it is. The broker has only
+            // what it had before.
+            (
+                &[
+                    comes,
+                    ("state", "1", NOW),
+                    goes,
+                    comes,
+                    there_before,
+                    ("state", "1", KEPT),
+                ],
+                None,
+            ),
+            // Nobody understands it.
+            (&[comes, ("state", "1", NOW), ("state", "", NOW)], None),
+        ] {
+            assert_eq!(state(said), expected, "{said:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_topics_of_locks_are_read() {
+        let read = |topic| read_topic(topic).map(|(id, written, name)| (id.0, written, name));
+        let expected = Some((0x2B00_F1C4, "2b00f1c4", "state"));
+        assert_eq!(read("nuki/2b00f1c4/state"), expected);
+        for topic in [
+            "nuki/2B00F1C4/lockAction",
+            "nuki/x/state",
+            "nuki/state",
+            "a/1/state",
+        ] {
+            assert_eq!(read(topic), None, "{topic}");
+        }
     }
 }
