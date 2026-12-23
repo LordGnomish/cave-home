@@ -75,7 +75,7 @@ fn the_first_rule_of_the_readme_switches_a_lamp() -> TestResult {
     // Somebody is.
     report(&switch, "off")?;
     report(&switch, "on")?;
-    assert_eq!(asked.recv_timeout(WAIT)?, Command::TurnOff);
+    assert_eq!(asked.recv_timeout(WAIT)?, Command::OFF);
     assert!(asked.try_recv().is_err());
 
     // The README names the files as they are called.
