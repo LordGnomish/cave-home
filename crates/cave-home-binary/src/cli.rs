@@ -225,9 +225,9 @@ enum FlagParse {
 }
 
 /// Parse the shared `--name/--role/--data-dir/--bind/--port/--device-bind/
-/// --device-port/--log-level` flags used by both `run` and the K3s-style
-/// `server/agent/etcd` commands, and `--plan`, which only `run` has.
-/// `command` is also the topic of its help page.
+/// --device-port/--portal-bind/--portal-port/--log-level` flags used by both
+/// `run` and the K3s-style `server/agent/etcd` commands, and `--plan`, which
+/// only `run` has. `command` is also the topic of its help page.
 fn parse_flags(rest: &[String], command: &str) -> Result<FlagParse, ParseError> {
     let mut flags = ConfigLayer::empty(Layer::Flags);
     let mut plan = false;
@@ -251,6 +251,8 @@ fn parse_flags(rest: &[String], command: &str) -> Result<FlagParse, ParseError> 
             "--port" => flags.bind_port = Some(take_port(&mut it, arg)?),
             "--device-bind" => flags.device_addr = Some(take(&mut it, arg)?),
             "--device-port" => flags.device_port = Some(take_port(&mut it, arg)?),
+            "--portal-bind" => flags.portal_addr = Some(take(&mut it, arg)?),
+            "--portal-port" => flags.portal_port = Some(take_port(&mut it, arg)?),
             "--log-level" => {
                 let v = take(&mut it, arg)?;
                 let lvl = LogLevel::from_str_ci(&v).ok_or_else(|| ParseError::BadValue {
@@ -397,12 +399,19 @@ const OWN_PORT: &str = "    --bind <address>     the network address of your hom
     --port <number>      the network port of your home itself (6443 unless you
                          say otherwise)
 ";
-const DEVICES_AND_DETAIL: &str = "    --device-bind <address>
+const DEVICES_PAGE_AND_DETAIL: &str = "    --device-bind <address>
                          the network address your devices connect to (0.0.0.0
                          unless you say otherwise: every address of this
                          computer)
     --device-port <number>
                          the network port your devices connect to (1883 unless
+                         you say otherwise)
+    --portal-bind <address>
+                         the network address of the page of your home (0.0.0.0
+                         unless you say otherwise: every address of this
+                         computer)
+    --portal-port <number>
+                         the network port of the page of your home (8123 unless
                          you say otherwise)
     --log-level <level>  how much detail to record: error, warn, info, debug or
                          trace (warn unless you say otherwise)
@@ -412,8 +421,8 @@ const DEVICES_AND_DETAIL: &str = "    --device-bind <address>
 /// devices and write nothing.
 const NO_DIFFERENCE: &str =
     "  The other options of `cave-home server` are accepted and make no difference
-  here: `--role`, `--data-dir`, `--device-bind`, `--device-port` and
-  `--log-level`.
+  here: `--role`, `--data-dir`, `--device-bind`, `--device-port`,
+  `--portal-bind`, `--portal-port` and `--log-level`.
 ";
 
 /// The page of a command that starts something in a K3s-style role. Who looks
@@ -432,7 +441,7 @@ cave-home server — start your home as a server node
   holds is not written to disk yet: it is gone when the program ends.
 
   Options:
-{NAME}{KIND_AND_DATA}{OWN_PORT}{DEVICES_AND_DETAIL}"
+{NAME}{KIND_AND_DATA}{OWN_PORT}{DEVICES_PAGE_AND_DETAIL}"
         ),
         ServeRole::Agent => format!(
             "\
@@ -479,7 +488,7 @@ cave-home run — start your home
   Cameras, voice control and the dashboard are not ready yet.
 
   Options:
-{NAME}{KIND_AND_DATA}{OWN_PORT}{DEVICES_AND_DETAIL}    --plan               show which parts would start, in which order, and
+{NAME}{KIND_AND_DATA}{OWN_PORT}{DEVICES_PAGE_AND_DETAIL}    --plan               show which parts would start, in which order, and
                          start nothing
 "
         ),
