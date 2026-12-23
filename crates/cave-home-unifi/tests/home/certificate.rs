@@ -24,6 +24,35 @@ async fn is_away(unifi: &Unifi, wanted: Trouble) -> TestResult {
     .map_err(|error| format!("{error}: {:?}", unifi.status()).into())
 }
 
+/// The hub may lose its power, so this does not wait for the end.
+#[tokio::test]
+async fn the_certificate_is_in_the_file_at_once() -> TestResult {
+    let parts: [fn(&mut UnifiConfig); 3] = [
+        only_phones,
+        |config| {
+            config.network = None;
+            config.access = None;
+        },
+        |config| {
+            config.network = None;
+            config.protect = false;
+        },
+    ];
+    for part in parts {
+        let house = House::with(things(), part).await?;
+        let file = house.scratch.path().join(FILE_NAME);
+        let certificate = fingerprint(&house.console.identity).to_string();
+        within("the certificate in the file", async {
+            while !std::fs::read_to_string(&file).is_ok_and(|text| text.contains(&certificate)) {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await?;
+        house.stop().await?;
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn the_first_certificate_is_remembered_and_no_other_is_accepted() -> TestResult {
     let house = House::with(things(), only_phones).await?;

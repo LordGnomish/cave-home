@@ -6,7 +6,7 @@ use crate::house::{EDDA, House, JONAS, MIRA, TELEVISION, VISITOR, config, phone,
 use crate::support::{
     Changes, Scratch, TestResult, call, ids, shown, state, until, until_it_is, within,
 };
-use cave_home_unifi::home::{MAX_PHONES, NetworkSettings, Unifi, UnifiConfig};
+use cave_home_unifi::home::{FILE_NAME, MAX_PHONES, NetworkSettings, Unifi, UnifiConfig};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -61,7 +61,7 @@ async fn the_family_is_at_home_by_its_phones() -> TestResult {
 
 #[tokio::test]
 async fn a_phone_that_is_silent_for_long_has_left_and_comes_back_at_once() -> TestResult {
-    let house = House::with(things(), quick(2)).await?;
+    let house = House::with(things(), quick(6)).await?;
     let (home, mind) = (&house.home, &house.console.mind);
     until_it_is(home, MIRAS, "home").await?;
     // The console goes on talking about it, and it was heard last long ago.
@@ -123,7 +123,7 @@ async fn a_phone_that_sleeps_does_not_leave_the_house() -> TestResult {
 /// has a cable now, and that it was active a moment ago.
 #[tokio::test]
 async fn a_phone_that_seems_to_have_a_cable_has_left() -> TestResult {
-    let house = House::with(things(), quick(2)).await?;
+    let house = House::with(things(), quick(6)).await?;
     let (home, mind) = (&house.home, &house.console.mind);
     until_it_is(home, JONASS, "home").await?;
     let gone = async {
@@ -324,11 +324,13 @@ async fn the_restart_of_a_console_does_not_empty_the_house() -> TestResult {
 /// It was away for longer than a phone may be silent.
 #[tokio::test]
 async fn after_a_long_restart_everybody_has_time_to_be_heard_of() -> TestResult {
-    let house = House::with(things(), quick(4)).await?;
+    let house = House::with(things(), quick(6)).await?;
     let home = house.home.clone();
     until_it_is(&home, MIRAS, "home").await?;
     let (mind, identity, address) = house.console.stop().await?;
     until_it_is(&home, MIRAS, "unavailable").await?;
+    // The home has kept the states for five seconds.
+    tokio::time::sleep(Duration::from_secs(2)).await;
     let mut changes = Changes::of(&home);
     mind.things.lock().active.clear();
     let console = Console::again(mind, identity, address).await?;
@@ -338,6 +340,36 @@ async fn after_a_long_restart_everybody_has_time_to_be_heard_of() -> TestResult 
     assert!(back.elapsed() > Duration::from_secs(1));
     assert_eq!(changes.so_far(MIRAS), ["home", "not_home"]);
     let house = House { console, ..house };
+    house.stop().await
+}
+
+/// Which devices have been on the Wi-Fi is known also after the hub has lost
+/// its power.
+#[tokio::test]
+async fn a_new_phone_is_in_the_file_at_once() -> TestResult {
+    let house = House::with(things(), quick(300)).await?;
+    let home = &house.home;
+    until_it_is(home, MIRAS, "home").await?;
+    let file = house.scratch.path().join(FILE_NAME);
+    let is_in_it =
+        |text: &str| std::fs::read_to_string(&file).is_ok_and(|found| found.contains(text));
+    within("the phones in the file", async {
+        while !is_in_it(MIRA) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+    let address = "00:00:5e:00:53:21";
+    let new = phone(address, "Another phone");
+    house.console.mind.things.lock().active.push(new.clone());
+    house.console.mind.network("sta:sync", &new);
+    until_it_is(home, "device_tracker.another_phone", "home").await?;
+    within("the new phone in the file", async {
+        while !is_in_it(address) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
     house.stop().await
 }
 
