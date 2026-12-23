@@ -80,9 +80,13 @@ async fn is_said(address: &str, what: &str) -> TestResult {
     .map_err(|error| format!("{error}: {:?}", sentences(address)).into())
 }
 
-/// Nothing of what is for the console only, and no word that a household does
-/// not know.
+/// Nothing of what is for the console only, no word that a household does not
+/// know, and nothing that is only there for whoever asks for details.
 fn is_plain(address: &str) {
+    for (level, line) in lines().lock().iter() {
+        let is_in_the_log = !line.contains(address) || *level != Level::INFO;
+        assert!(is_in_the_log, "{line}");
+    }
     for (_, line) in lines().lock().iter() {
         for secret in [KEY, PASSWORD, TOKEN, "session-", "a-secret"] {
             assert!(!line.contains(secret), "{line}");
