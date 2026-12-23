@@ -80,7 +80,7 @@ async fn a_person_gets_a_message() -> TestResult {
     assert_eq!(message["priority"], 4);
     assert_eq!(message["tags"], json!(["tshirt"]));
     assert_eq!(message["click"], "https://example.org");
-    assert!(hub.all("ben").await?.is_empty());
+    assert_eq!(hub.all("ben").await?.len(), 0);
     // A number is a text as well.
     hub.call("anna", json!({ "message": 21.5, "title": "" }))
         .await?;
@@ -186,7 +186,7 @@ async fn what_is_no_call_is_said() -> TestResult {
         let wrong = hub.wrong(service, data.clone()).await;
         assert!(wrong.contains(expected), "{data}: {wrong}");
     }
-    assert!(hub.all("anna").await?.is_empty());
+    assert_eq!(hub.all("anna").await?.len(), 0);
     Ok(())
 }
 
@@ -620,7 +620,7 @@ async fn a_room_from_the_file_gets_a_message() -> TestResult {
     // The home has no such room yet, and the log says so.
     log().line("`The Attic`", "no room").await?;
     hub.call("send_message", to.clone()).await?;
-    assert!(hub.all("anna").await?.is_empty());
+    assert_eq!(hub.all("anna").await?.len(), 0);
     assert_eq!(hub.home.areas().create("The Attic")?.id, "the_attic");
     hub.call("send_message", to.clone()).await?;
     for person in ["anna", "ben"] {
@@ -654,7 +654,7 @@ async fn a_room_gets_a_message() -> TestResult {
     hub.call("send_message", to("cellar")).await?;
     log().line("`cellar`", "a message was for the room").await?;
     hub.call("send_message", to("none")).await?;
-    assert!(log().about("the room `none`").is_empty());
+    assert_eq!(log().about("the room `none`").len(), 0);
     assert_eq!(hub.all("ben").await?.len(), 2);
     let nobody = json!({ "message": "a", "entity_id": null, "area_id": null });
     let wrong = hub.wrong("send_message", nobody).await;
