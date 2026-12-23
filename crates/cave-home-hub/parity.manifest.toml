@@ -118,7 +118,7 @@ ours     = "src/services/cover.rs, src/entity.rs::Adapter.was_closing"
 
 [[mapped]]
 upstream = "homeassistant/components/climate/__init__.py::{async_setup,async_service_temperature_set,async_service_humidity_set,ClimateEntity._valid_mode_or_raise,ClimateEntity.async_turn_on,ClimateEntity.async_toggle} — a temperature or two, a humidity, and the modes, each within what the device has reported"
-ours     = "src/services/climate.rs. Other than there, a device that goes on is told the mode Home Assistant would set, and can use a command of its own instead; one that has no such mode, or no mode for off, is asked all the same"
+ours     = "src/services/climate.rs. Other than there, a device that goes on is told the mode Home Assistant would set, and can use a command of its own instead; one that has no such mode, or no mode for off, is asked all the same. A call has one temperature or two, and not all three"
 
 [[mapped]]
 upstream = "homeassistant/components/lock/__init__.py::{async_setup,LockEntity.add_default_code} — lock, unlock, open, and the code a lock wants"

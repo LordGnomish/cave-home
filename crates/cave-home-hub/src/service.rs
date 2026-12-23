@@ -159,6 +159,11 @@ impl<T> EntityService<T> {
     /// ``needs a `preset` ``. The functions of [`Field`] do. It is also asked
     /// for a call that nobody makes, to find a mistake in a rule before the
     /// rule runs.
+    ///
+    /// The `turn_on`, `turn_off` or `toggle` of a domain is called by the general
+    /// services as well, with those of their fields that it takes. To find out
+    /// which these are, they ask with one field at a time: one that `read` refuses
+    /// without another is not passed on.
     pub const fn new(
         domain: &'static str,
         name: &'static str,

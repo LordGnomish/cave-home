@@ -2,8 +2,13 @@
 //! What an entity can do, as it says so itself.
 //!
 //! An adapter reports it with the state, in the attributes Home Assistant has
-//! for it, release 2026.5.2. The home asks an entity for nothing else, and
-//! refuses what a person asks of an entity that cannot do it.
+//! for it, release 2026.5.2. The home refuses what a person asks of an entity
+//! that cannot do it, so the adapter is asked for nothing else. One thing can
+//! come all the same, as there: a fan is told to go off when somebody wants a
+//! speed of 0, or slower at the lowest speed, and a toggle asks a fan or a
+//! heater to go on or off if it has said one of the two. Whoever has a device
+//! that is never to go off answers
+//! [`NotSupported`](crate::ControlError::NotSupported) then.
 //!
 //! It belongs to every report, also to one of `unknown`: what a report leaves
 //! out, the entity cannot do any more. While a device cannot be reached, and
@@ -16,6 +21,8 @@
 //!   the others. With `color_temp` or `rgbww` it can also have
 //!   `min_color_temp_kelvin` and `max_color_temp_kelvin` (2000 and 6535 if it
 //!   does not say).
+//! - A selection has `options`, and nothing can be chosen without them. A number
+//!   has `min` and `max` (0 and 100 if it does not say).
 
 /// A light (`LightEntityFeature`, `components/light/const.py`). It has none of
 /// them if it does not say.
@@ -85,8 +92,15 @@ pub mod valve {
 /// A fan (`FanEntityFeature`, `components/fan/__init__.py`). It has none of them
 /// if it does not say.
 pub mod fan {
-    /// A speed in percent. A fan with few speeds says with `percentage_step`
-    /// how far they are from one another: 25 if it has four.
+    /// A speed in percent, which it reports as `percentage`. A fan with few
+    /// speeds says with `percentage_step` how far they are from one another: 25
+    /// if it has four.
+    ///
+    /// The home counts them as `util/percentage.py` of Home Assistant does. The
+    /// three speeds of a fan are 33, 66 and 100, rounded down, and that is what
+    /// it reports: one that calls its second speed 67 is told 66 for slower, each
+    /// time. A wish is rounded up to the next speed, so 34 to 66 is the second
+    /// one.
     pub const SET_SPEED: u32 = 1;
     /// Turn from side to side.
     pub const OSCILLATE: u32 = 2;

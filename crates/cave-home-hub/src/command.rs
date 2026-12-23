@@ -70,9 +70,9 @@ pub enum Command {
     Fan(Fan),
     /// Press a button.
     Press,
-    /// Choose this option of a selection.
+    /// Choose this option of a selection, one of the `options` it has reported.
     Select(String),
-    /// Set a number.
+    /// Set a number, within the `min` and `max` it has reported, or 0 and 100.
     Number(f64),
     /// Activate a scene that a device has, in this time.
     Activate(Option<Duration>),
@@ -206,6 +206,11 @@ pub enum Color {
     /// `rgbw`: red, green, blue and white.
     Rgbw(u8, u8, u8, u8),
     /// `rgbww`: red, green, blue, cold white and warm white.
+    ///
+    /// A colour temperature is made of the two whites alone, and together they
+    /// are as bright as the light is to be: `brightness` is in them already. Any
+    /// other colour is at full brightness, and `brightness` says the rest. Home
+    /// Assistant has these two ways as well.
     Rgbww(u8, u8, u8, u8, u8),
     /// `white`: the white of a light that has a lamp for it besides the
     /// coloured ones. How bright it is, is for `brightness` to say.
@@ -266,7 +271,8 @@ pub enum Climate {
     /// `None` if it has none that Home Assistant would choose.
     On(Option<HvacMode>),
     /// Go off. For a device without a command for that it is
-    /// [`HvacMode::Off`].
+    /// [`HvacMode::Off`]. A toggle can ask for it although the device has only
+    /// said that it can go on.
     Off,
     /// One of the `hvac_modes` it has reported.
     Mode(HvacMode),
@@ -405,6 +411,8 @@ pub enum Fan {
         /// One of the `preset_modes` it has reported.
         preset: Option<String>,
     },
+    /// Go off. This can come to a fan that has not said that it can: for a speed
+    /// of 0, for slower at the lowest speed, and for a toggle.
     Off,
     /// Never 0, which is [`Off`](Self::Off).
     Speed(Percent),
