@@ -377,6 +377,112 @@ mod tests {
         assert!(out.contains("unifi_logins_total 2"));
     }
 
+    type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
+
+    fn get() -> HttpRequest {
+        HttpRequest::new(HttpMethod::Get, "https://192.0.2.1:443/x")
+    }
+
+    fn signed_in(cookie: &str) -> HttpResponse {
+        HttpResponse::json(200, b"{}".to_vec())
+            .with_header("Set-Cookie", format!("TOKEN={cookie}; Path=/"))
+            .with_header("x-csrf-token", format!("for-{cookie}"))
+    }
+
+    #[tokio::test]
+    async fn the_newest_cookie_and_token_are_the_ones_that_are_sent() -> TestResult {
+        let t = MockTransport::new();
+        t.push(signed_in("first"));
+        t.push(signed_in("second"));
+        let client = ConsoleClient::new(unifi_os(), t, Credentials::password("a", "b"));
+        client.login().await?;
+        client.send(get(), "x").await?;
+        client.send(get(), "x").await?;
+        let sent = client.transport().last_request().ok_or("no request")?;
+        assert_eq!(sent.header_value("cookie"), Some("TOKEN=second"));
+        assert_eq!(sent.header_value("x-csrf-token"), Some("for-second"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn nothing_of_the_session_before_is_left_after_signing_in_again() -> TestResult {
+        let t = MockTransport::new();
+        t.push(signed_in("first").with_header("Set-Cookie", "other=old; Path=/"));
+        t.push(HttpResponse::json(401, b"{}".to_vec()));
+        t.push(signed_in("second"));
+        let client = ConsoleClient::new(unifi_os(), t, Credentials::password("a", "b"));
+        client.login().await?;
+        client.send(get(), "x").await?;
+        let sent = client.transport().last_request().ok_or("no request")?;
+        assert_eq!(sent.header_value("cookie"), Some("TOKEN=second"));
+        Ok(())
+    }
+
+    /// Two parts of the program are refused at the same moment.
+    #[tokio::test]
+    async fn one_sign_in_is_enough_for_everybody() -> TestResult {
+        let t = MockTransport::new();
+        t.push(signed_in("first"));
+        t.push(signed_in("second"));
+        let client = ConsoleClient::new(unifi_os(), t, Credentials::password("a", "b"));
+        client.login().await?;
+        let number = client.session_number();
+        let (one, other) = tokio::join!(client.renew(number), client.renew(number));
+        one?;
+        other?;
+        assert_eq!(client.transport().request_count(), 2);
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_password_that_was_refused_is_not_tried_again_at_once() -> TestResult {
+        let t = MockTransport::new();
+        t.set_fallback(HttpResponse::json(403, b"{}".to_vec()));
+        let client = ConsoleClient::new(unifi_os(), t, Credentials::password("a", "bad"));
+        for _ in 0..3 {
+            let refused = client.ensure_session().await;
+            assert!(matches!(refused, Err(UnifiError::Login(_))), "{refused:?}");
+        }
+        assert_eq!(client.transport().request_count(), 1);
+        tokio::time::advance(AFTER_A_REFUSAL).await;
+        assert!(client.ensure_session().await.is_err());
+        assert_eq!(client.transport().request_count(), 2);
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_console_that_wants_to_be_left_alone_is() -> TestResult {
+        let t = MockTransport::new();
+        t.push(HttpResponse::json(429, b"{}".to_vec()).with_header("Retry-After", "900"));
+        t.push(signed_in("first"));
+        let client = ConsoleClient::new(unifi_os(), t, Credentials::password("a", "b"));
+        let refused = client.ensure_session().await;
+        assert!(matches!(
+            refused,
+            Err(UnifiError::RateLimited {
+                retry_after_secs: Some(900)
+            })
+        ));
+        tokio::time::advance(Duration::from_secs(899)).await;
+        assert!(client.ensure_session().await.is_err());
+        tokio::time::advance(Duration::from_secs(1)).await;
+        client.ensure_session().await?;
+        Ok(())
+    }
+
+    /// While it starts it has not looked at the password.
+    #[tokio::test]
+    async fn a_console_that_is_starting_has_refused_nobody() -> TestResult {
+        let t = MockTransport::new();
+        t.push(HttpResponse::json(503, b"starting".to_vec()));
+        t.push(signed_in("first"));
+        let client = ConsoleClient::new(unifi_os(), t, Credentials::password("a", "b"));
+        let error = client.ensure_session().await.err().ok_or("no error")?;
+        assert!(error.is_transient(), "{error}");
+        client.ensure_session().await?;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn api_key_401_does_not_reauth() {
         let t = MockTransport::new();

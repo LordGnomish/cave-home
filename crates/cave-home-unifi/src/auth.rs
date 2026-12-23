@@ -339,6 +339,56 @@ mod tests {
     }
 
     #[test]
+    fn a_login_asks_unifi_os_for_a_longer_session_as_well() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let request = Credentials::password("hub", "secret")
+            .login_request(&Console::unifi_os("192.0.2.1"))?
+            .ok_or("no request")?;
+        let body: serde_json::Value = serde_json::from_slice(&request.body.unwrap_or_default())?;
+        assert_eq!(body["rememberMe"], true);
+        Ok(())
+    }
+
+    #[test]
+    fn the_newer_name_of_the_session_cookie_is_known() {
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(br#"{"csrfToken":"from-the-cookie"}"#);
+        let mut session = Session::new();
+        let cookie = format!("UOS_TOKEN=h.{payload}.s; Path=/; HttpOnly");
+        session.ingest_response_headers([("set-cookie", cookie.as_str())]);
+        assert!(session.is_authenticated());
+        assert_eq!(session.csrf(), Some("from-the-cookie"));
+    }
+
+    #[test]
+    fn an_empty_cookie_ends_the_session() {
+        let mut session = Session::new();
+        session.ingest_response_headers([("set-cookie", "TOKEN=h.p.s; Path=/")]);
+        assert!(session.is_authenticated());
+        session.ingest_response_headers([("set-cookie", "TOKEN=; Path=/; Max-Age=0")]);
+        assert!(!session.is_authenticated());
+        assert_eq!(session.cookie_header(), None);
+    }
+
+    #[test]
+    fn what_is_printed_has_no_secret_in_it() {
+        let mut session = Session::from_api_key("the-key");
+        session.ingest_response_headers([
+            ("set-cookie", "TOKEN=the-cookie; Path=/"),
+            ("x-csrf-token", "the-token"),
+        ]);
+        let printed = format!(
+            "{session:?} {:?} {:?}",
+            Credentials::password("hub", "the-password"),
+            Credentials::api_key("the-key")
+        );
+        for secret in ["the-key", "the-cookie", "the-token", "the-password"] {
+            assert!(!printed.contains(secret), "{printed}");
+        }
+        assert!(printed.contains("hub") && printed.contains("TOKEN"));
+    }
+
+    #[test]
     fn authorize_api_key_sets_header_and_no_cookie() {
         let s = Session::from_api_key("KEY999");
         assert!(s.is_authenticated());

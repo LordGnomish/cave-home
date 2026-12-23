@@ -199,6 +199,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_sound_of_an_alarm_has_the_name_the_console_gives_it() {
+        assert_eq!(
+            SmartDetectType::parse("alrmSmoke"),
+            Some(SmartDetectType::Smoke)
+        );
+        assert_eq!(
+            SmartDetectType::parse("alrmCmonx"),
+            Some(SmartDetectType::CoAlarm)
+        );
+    }
+
+    #[test]
     fn wire_round_trips_for_every_type() {
         for t in SmartDetectType::ALL {
             assert_eq!(SmartDetectType::parse(t.wire()), Some(t), "{t:?}");

@@ -282,6 +282,42 @@ mod tests {
         assert!(matches!(err, UnifiError::InvalidArgument(_)));
     }
 
+    /// The console answers 200 to a command it refuses.
+    #[tokio::test]
+    async fn a_command_that_is_refused_is_an_error() -> Result<()> {
+        let refusal = br#"{"meta":{"rc":"error","msg":"api.err.NoPermission"},"data":[]}"#;
+        let client = client_returning(refusal);
+        let answer = NetworkApi::new(&client).block_client("default", "aa").await;
+        let error = answer.err().map(|error| error.to_string());
+        assert!(error.is_some_and(|error| error.contains("NoPermission")));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_wifi_network_is_switched_by_its_name() -> Result<()> {
+        let t = MockTransport::new();
+        let known = br#"{"meta":{"rc":"ok"},"data":[
+            {"_id":"w1","name":"Kestrel","enabled":true},
+            {"_id":"w2","name":"Visitors","enabled":true,"is_guest":true}]}"#;
+        t.push(HttpResponse::json(200, known.to_vec()));
+        let done = br#"{"meta":{"rc":"ok"},"data":[]}"#;
+        t.set_fallback(HttpResponse::json(200, done.to_vec()));
+        let client = ConsoleClient::new(Console::legacy("h"), t, Credentials::api_key("KEY"));
+        let command = Command::SetWlanEnabled {
+            wlan: "Visitors".into(),
+            enabled: false,
+        };
+        NetworkApi::new(&client)
+            .execute("default", &command)
+            .await?;
+        let sent = client.transport().last_request();
+        let sent = sent.ok_or_else(|| UnifiError::Decode("nothing sent".into()))?;
+        assert_eq!(sent.method, HttpMethod::Put);
+        assert_eq!(sent.url, "https://h:8443/api/s/default/rest/wlanconf/w2");
+        assert_eq!(sent.body.as_deref(), Some(&br#"{"enabled":false}"#[..]));
+        Ok(())
+    }
+
     #[tokio::test]
     async fn rc_error_envelope_surfaces_as_error() {
         let t = MockTransport::new();

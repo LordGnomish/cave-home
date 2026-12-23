@@ -329,6 +329,7 @@ impl<T: HttpTransport> AccessClient<T> {
 mod tests {
     use super::*;
     use crate::transport::MockTransport;
+    use cave_home_unifi_access::Direction;
 
     fn client_returning(body: &[u8]) -> AccessClient<MockTransport> {
         let t = MockTransport::new();
@@ -411,14 +412,40 @@ mod tests {
     #[tokio::test]
     async fn events_map_to_domain() {
         let client = client_returning(
-            br#"{"code":"SUCCESS","data":[
-                {"actor":"Burak","door_id":"d1","result":"ACCESS","timestamp":1717000000}
-            ]}"#,
+            br#"{"code":"SUCCESS","data":{"hits":[{"_source":{
+                "actor":{"display_name":"Burak","id":"p1","type":"user"},
+                "event":{"result":"ACCESS","published":1717000000123,"type":"access.door.unlock"},
+                "target":[
+                    {"type":"UAH","id":"hub-1","display_name":"Hub"},
+                    {"type":"door","id":"d1","display_name":"Front"},
+                    {"type":"device_config","id":"door_entry_method","display_name":"entry"}
+                ]}}]}}"#,
         );
         let evs = client.events(0, 9_999_999_999).await.unwrap();
         assert_eq!(evs.len(), 1);
         assert_eq!(evs[0].who, "Burak");
+        assert_eq!(evs[0].door.as_str(), "d1");
+        assert_eq!(evs[0].direction, Direction::Entry);
+        assert_eq!(evs[0].tick, 1_717_000_000);
         assert!(evs[0].outcome.is_granted());
+    }
+
+    /// The door has opened, whatever else the answer says.
+    #[tokio::test]
+    async fn an_answer_without_data_is_one() -> Result<()> {
+        for answer in [
+            &br#"{"code":"SUCCESS","msg":"success"}"#[..],
+            br#"{"code":"SUCCESS","data":null,"msg":"success"}"#,
+            br#"{"code":"SUCCESS","data":"success","msg":"success"}"#,
+        ] {
+            client_returning(answer).unlock("d1").await?;
+            client_returning(answer).answer_intercom("d1").await?;
+            let rule = LockRule::Reset;
+            client_returning(answer).set_lock_rule("d1", rule).await?;
+        }
+        let refused = br#"{"code":"CODE_OPERATION_FORBIDDEN","msg":"not allowed"}"#;
+        assert!(client_returning(refused).unlock("d1").await.is_err());
+        Ok(())
     }
 
     #[tokio::test]

@@ -578,6 +578,16 @@ mod tests {
         );
     }
 
+    /// The key of a console opens the stream as well, without any cookie.
+    #[test]
+    fn network_ws_request_carries_the_key() {
+        let session = Session::from_api_key("the-key");
+        let request = WsRequest::network_events(&Console::unifi_os("h"), "default", &session);
+        let key = ("X-API-KEY".to_string(), "the-key".to_string());
+        assert_eq!(request.headers, [key]);
+        assert!(!format!("{request:?}").contains("the-key"));
+    }
+
     #[test]
     fn protect_ws_request_url() {
         let req = WsRequest::protect_updates(&Console::unifi_os("h"), &Session::new());

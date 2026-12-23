@@ -437,10 +437,19 @@ mod tests {
             event: e.to_string(),
             door_name: None,
             actor: None,
+            granted: None,
         };
         assert_eq!(
             mk("access.dps_change").kind(),
+            NotificationKind::DoorPosition
+        );
+        assert_eq!(
+            mk("access.hw.door_bell").kind(),
             NotificationKind::DoorbellRing
+        );
+        assert_eq!(
+            mk("access.remote_view.change").kind(),
+            NotificationKind::CallEnded
         );
         assert_eq!(
             mk("access.logs.add").kind(),
@@ -452,6 +461,28 @@ mod tests {
             NotificationKind::DeviceUpdate
         );
         assert_eq!(mk("something.else").kind(), NotificationKind::Other);
+    }
+
+    #[test]
+    fn somebody_who_was_not_let_in_was_not_let_in() -> crate::Result<()> {
+        for (result, kind) in [
+            ("ACCESS", NotificationKind::AccessGranted),
+            ("BLOCKED", NotificationKind::AccessDenied),
+        ] {
+            let source = serde_json::json!({
+                "actor": {"display_name": "Mira"}, "event": {"result": result}});
+            let log = serde_json::json!({
+                "event": "access.logs.add", "data": {"_source": source}});
+            let insight = serde_json::json!({
+                "event": "access.logs.insights.add",
+                "data": {"result": result, "metadata": {"actor": {"display_name": "Mira"}}}});
+            for message in [log, insight] {
+                let note = AccessNotification::parse(&message.to_string())?;
+                assert_eq!(note.kind(), kind, "{message}");
+                assert_eq!(note.actor.as_deref(), Some("Mira"), "{message}");
+            }
+        }
+        Ok(())
     }
 
     #[test]
