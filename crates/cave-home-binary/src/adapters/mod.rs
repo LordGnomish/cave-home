@@ -17,6 +17,7 @@
 //! - They stop the other way round, before the home does. What one of them has not
 //!   done in its time is left.
 
+mod calendars;
 mod energy;
 mod esphome;
 mod evcc;
@@ -53,6 +54,7 @@ use tokio::time::{Instant, sleep, timeout_at};
 const ALL: &[Entry] = &[
     entry::<history::History>(),
     entry::<presence::WhoIsThere>(),
+    entry::<calendars::Calendars>(),
     entry::<tasmota::Tasmota>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
