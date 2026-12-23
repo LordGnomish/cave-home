@@ -1,0 +1,476 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The program itself, `cave-home`, started as a person starts it: what it
+//! prints and how it ends.
+
+mod scratch;
+
+use cave_home_binary::sign_in::FILE_NAME;
+use scratch::Scratch;
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc::{Receiver, channel};
+use std::thread;
+use std::time::{Duration, Instant};
+
+type TestError = Box<dyn std::error::Error>;
+type TestResult = Result<(), TestError>;
+
+/// Words that stay out of what this program says about the devices of the
+/// household (Charter §6.3, ADR-007, docs/ui-language.md).
+const TECHNICAL: [&str; 6] = ["mqtt", "broker", "topic", "client", "credential", "token"];
+
+/// `cave-home server` on 127.0.0.1 with its data in `data_dir`.
+fn server(data_dir: &Path, port: u16, device_port: u16) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cave-home"));
+    command
+        .args(["server", "--bind", "127.0.0.1"])
+        .args(["--port", &port.to_string()])
+        .args(["--device-port", &device_port.to_string()])
+        .arg("--data-dir")
+        .arg(data_dir);
+    command
+}
+
+/// Two ports nobody listens on at the moment.
+fn free_ports() -> std::io::Result<(u16, u16)> {
+    let one = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let other = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    Ok((one.local_addr()?.port(), other.local_addr()?.port()))
+}
+
+/// The program ended with a failing exit code. Returns what it said.
+fn refused(output: &Output) -> String {
+    assert!(!output.status.success(), "{:?}", output.status);
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn a_port_that_is_taken_ends_the_program_with_a_message() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let port = taken.local_addr()?.port();
+    let (free, _) = free_ports()?;
+    let message = refused(&server(data_dir.path(), free, port).output()?);
+    assert!(message.contains(&port.to_string()), "{message}");
+    for word in TECHNICAL {
+        assert!(!message.to_ascii_lowercase().contains(word), "{message}");
+    }
+    Ok(())
+}
+
+#[test]
+fn one_port_for_both_ends_the_program_with_a_message() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let message = refused(&server(data_dir.path(), 4321, 4321).output()?);
+    assert!(message.contains("4321"), "{message}");
+    assert!(message.contains("--device-port"), "{message}");
+    // Nothing was begun.
+    assert_eq!(fs::read_dir(data_dir.path())?.count(), 0);
+    Ok(())
+}
+
+#[test]
+fn a_sign_in_that_others_can_read_ends_the_program_with_a_message() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let path = data_dir.path().join(FILE_NAME);
+    let password = "acde-fhjk-mnpr-twxy-3473-acde";
+    let content = format!("name: home\npassword: {password}\n");
+    fs::write(&path, &content)?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
+
+    let (port, device_port) = free_ports()?;
+    let output = server(data_dir.path(), port, device_port).output()?;
+    let message = refused(&output);
+    assert!(message.contains(FILE_NAME), "{message}");
+    assert!(!message.contains(password));
+    assert!(!String::from_utf8_lossy(&output.stdout).contains(password));
+    assert_eq!(fs::read_to_string(&path)?, content);
+    Ok(())
+}
+
+#[test]
+fn config_show_names_the_port_and_the_file_for_the_devices() -> TestResult {
+    let output = Command::new(env!("CARGO_BIN_EXE_cave-home"))
+        .args(["config", "show"])
+        .output()?;
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout)?;
+    assert!(text.contains("0.0.0.0:1883"), "{text}");
+    assert!(text.contains(FILE_NAME), "{text}");
+    Ok(())
+}
+
+/// How often a start is tried again because another program took one of the
+/// free ports in the meantime.
+const ATTEMPTS: usize = 20;
+
+#[test]
+fn a_signal_stops_the_program_in_order_and_the_password_is_never_printed() -> TestResult {
+    let data_dir = Scratch::new()?;
+    for _ in 0..ATTEMPTS {
+        let (port, device_port) = free_ports()?;
+        let mut child = server(data_dir.path(), port, device_port)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let stdout = child.stdout.take().ok_or("no output")?;
+        let mut stdout = BufReader::new(stdout);
+        // Up to the line that says that devices can connect.
+        let mut printed = String::new();
+        let mut ready = None;
+        while ready.is_none() {
+            let mut line = String::new();
+            if stdout.read_line(&mut line)? == 0 {
+                break;
+            }
+            if line.contains("your devices can connect") {
+                ready = line
+                    .split_whitespace()
+                    .find(|word| word.starts_with("127.0.0.1:"))
+                    .map(str::to_owned);
+            }
+            printed.push_str(&line);
+        }
+        let Some(address) = ready else {
+            // It ended before that: a port was taken after all.
+            let message = refused(&child.wait_with_output()?);
+            assert!(message.contains("already in use"), "{message}");
+            continue;
+        };
+        // A device that has connected and not said anything yet.
+        let mut device = TcpStream::connect(address)?;
+
+        let killed = Command::new("kill")
+            .args(["-s", "TERM", &child.id().to_string()])
+            .status()?;
+        assert!(killed.success());
+        stdout.read_to_string(&mut printed)?;
+        let output = child.wait_with_output()?;
+        printed.push_str(&String::from_utf8_lossy(&output.stderr));
+        assert!(output.status.success(), "{:?}: {printed}", output.status);
+        let mut rest = Vec::new();
+        let _ = device.read_to_end(&mut rest);
+        assert_eq!(rest, [0_u8; 0]);
+
+        // Where the sign-in is, and not what it is.
+        let path = data_dir.path().join(FILE_NAME);
+        assert!(printed.contains(&*path.to_string_lossy()), "{printed}");
+        let sign_in = fs::read_to_string(&path)?;
+        let password = sign_in
+            .lines()
+            .find_map(|line| line.strip_prefix("password: "))
+            .ok_or("no password in the file")?;
+        assert!(!printed.contains(password));
+
+        // The devices come after the parts they rely on, and go before them.
+        let position = |text: &str| {
+            printed
+                .find(text)
+                .ok_or_else(|| format!("`{text}` was not printed: {printed}"))
+        };
+        assert!(position("apiserver listening")? < position("your devices can connect")?);
+        assert!(position("your devices are disconnected")? < position("apiserver drained")?);
+        assert!(position("apiserver drained")? < position("home stopped cleanly")?);
+        for line in printed.lines().filter(|line| line.contains("your devices")) {
+            for word in TECHNICAL {
+                assert!(!line.to_ascii_lowercase().contains(word), "{line}");
+            }
+        }
+        return Ok(());
+    }
+    Err("no two free ports".into())
+}
+
+// ---- a program with room for few connections --------------------------------------
+
+/// How many files the program may have open at the same time in the tests
+/// below, network connections among them. It needs about a dozen to run.
+const FILES: usize = 32;
+
+/// Upper bound for any single step. No test expects anything to happen
+/// quickly.
+const WAIT: Duration = Duration::from_secs(60);
+
+/// What the program says when it cannot take a connection to the home's own
+/// port, and when it can again.
+const CANNOT: &str = "cannot take new connections at the moment";
+const CAN_AGAIN: &str = "can take new connections again";
+
+/// `command`, started with a limit of `files` on the files it may have open.
+fn with_open_files(files: usize, command: &Command) -> Command {
+    let mut limited = Command::new("sh");
+    limited
+        .args(["-c", "ulimit -n \"$0\"; exec \"$@\" 2>&1"])
+        .arg(files.to_string())
+        .arg(command.get_program())
+        .args(command.get_args());
+    limited
+}
+
+/// The program, running with room for [`FILES`] open files. It is ended when
+/// this is dropped.
+struct Home {
+    program: Child,
+    /// Where it answers `/healthz`.
+    api: SocketAddr,
+    /// Where the devices connect.
+    devices: SocketAddr,
+    /// The name and the password of the devices' sign-in.
+    login: (String, String),
+    /// The lines it prints; the channel is closed when it has ended.
+    lines: Receiver<String>,
+    /// Those that have been read.
+    printed: Vec<String>,
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = self.program.kill();
+        let _ = self.program.wait();
+    }
+}
+
+impl Home {
+    /// Start the program with its data in `data_dir`, and wait until devices
+    /// can connect.
+    fn start(data_dir: &Path) -> Result<Self, TestError> {
+        for _ in 0..ATTEMPTS {
+            let (port, device_port) = free_ports()?;
+            let mut program = with_open_files(FILES, &server(data_dir, port, device_port))
+                .stdout(Stdio::piped())
+                .spawn()?;
+            let stdout = program.stdout.take().ok_or("no output")?;
+            let (sender, lines) = channel();
+            thread::spawn(move || {
+                for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                    if sender.send(line).is_err() {
+                        break;
+                    }
+                }
+            });
+            let mut home = Self {
+                program,
+                api: (Ipv4Addr::LOCALHOST, port).into(),
+                devices: (Ipv4Addr::LOCALHOST, device_port).into(),
+                login: (String::new(), String::new()),
+                lines,
+                printed: Vec::new(),
+            };
+            if let Err(error) = home.wait_for("your devices can connect") {
+                // A port was taken after all.
+                if home.printed.iter().any(|line| line.contains("in use")) {
+                    continue;
+                }
+                return Err(error);
+            }
+            let sign_in = fs::read_to_string(data_dir.join(FILE_NAME))?;
+            let value = |key: &str| {
+                sign_in
+                    .lines()
+                    .find_map(|line| line.strip_prefix(key))
+                    .map(str::to_owned)
+                    .ok_or_else(|| format!("no line with `{key}`"))
+            };
+            home.login = (value("name: ")?, value("password: ")?);
+            return Ok(home);
+        }
+        Err("no two free ports".into())
+    }
+
+    /// Read what the program prints up to a line with `text` in it.
+    fn wait_for(&mut self, text: &str) -> TestResult {
+        loop {
+            let Ok(line) = self.lines.recv_timeout(WAIT) else {
+                return Err(format!("`{text}` was not printed: {:#?}", self.printed).into());
+            };
+            let found = line.contains(text);
+            self.printed.push(line);
+            if found {
+                return Ok(());
+            }
+        }
+    }
+
+    /// The program must not have ended.
+    fn expect_running(&mut self) -> TestResult {
+        self.program.try_wait()?.map_or(Ok(()), |status| {
+            Err(format!("the program has ended: {status}").into())
+        })
+    }
+
+    /// How many of its [`FILES`] the program has open (proc(5),
+    /// `/proc/<pid>/fd`).
+    fn open_files(&self) -> std::io::Result<usize> {
+        let mut open = 0;
+        for entry in fs::read_dir(format!("/proc/{}/fd", self.program.id()))? {
+            let number = entry?.file_name().to_string_lossy().parse::<usize>();
+            // One that was open before the limit was set may be above it.
+            open += usize::from(number.is_ok_and(|number| number < FILES));
+        }
+        Ok(open)
+    }
+
+    /// Open more connections to `address` than the program has room for, and
+    /// wait until it has no room left. Returns the connections.
+    fn fill(&mut self, address: SocketAddr) -> Result<Vec<TcpStream>, TestError> {
+        let mut connections = Vec::new();
+        for _ in 0..2 * FILES {
+            connections.push(TcpStream::connect(address)?);
+        }
+        let begun = Instant::now();
+        while self.open_files()? < FILES {
+            self.expect_running()?;
+            if begun.elapsed() > WAIT {
+                return Err("the program still has room for more connections".into());
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        Ok(connections)
+    }
+
+    /// A lamp that signs in under `client_id`.
+    fn lamp(&self, client_id: &str) -> Result<Lamp, TestError> {
+        // CONNECT, MQTT 3.1.1 (§3.1): protocol name, protocol level 4, flags
+        // for user name, password and Clean Session, Keep Alive 0.
+        let mut body = vec![0x00, 0x04, b'M', b'Q', b'T', b'T', 0x04, 0xc2, 0x00, 0x00];
+        for text in [client_id, &self.login.0, &self.login.1] {
+            body.extend(u16::try_from(text.len())?.to_be_bytes());
+            body.extend(text.as_bytes());
+        }
+        // One byte of Remaining Length is enough for less than 128 bytes.
+        let length = u8::try_from(body.len())?;
+        assert!(length < 128, "{length}");
+        let mut lamp = Lamp(connect(self.devices)?);
+        lamp.0.write_all(&[&[0x10, length], &body[..]].concat())?;
+        // CONNACK: Session Present 0, return code 0 (§3.2).
+        lamp.expect([0x20, 0x02, 0x00, 0x00])?;
+        Ok(lamp)
+    }
+
+    /// `GET /healthz` must be answered with 200.
+    fn expect_healthy(&self) -> TestResult {
+        let mut stream = connect(self.api)?;
+        stream.write_all(b"GET /healthz HTTP/1.1\r\nHost: t\r\n\r\n")?;
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer)?;
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        Ok(())
+    }
+
+    /// Send the program SIGTERM, and expect it to stop in order. Returns
+    /// everything it has printed.
+    fn stop(mut self) -> Result<Vec<String>, TestError> {
+        let killed = Command::new("kill")
+            .args(["-s", "TERM", &self.program.id().to_string()])
+            .status()?;
+        assert!(killed.success());
+        self.wait_for("your devices are disconnected")?;
+        self.wait_for("apiserver drained")?;
+        self.wait_for("home stopped cleanly")?;
+        let status = self.program.wait()?;
+        assert!(status.success(), "{status}");
+        Ok(std::mem::take(&mut self.printed))
+    }
+}
+
+/// A connection on which no wait is longer than [`WAIT`].
+fn connect(address: SocketAddr) -> std::io::Result<TcpStream> {
+    let stream = TcpStream::connect(address)?;
+    stream.set_read_timeout(Some(WAIT))?;
+    stream.set_write_timeout(Some(WAIT))?;
+    Ok(stream)
+}
+
+/// A lamp that has signed in.
+struct Lamp(TcpStream);
+
+impl Lamp {
+    /// The next bytes from the program must be `expected`.
+    fn expect<const N: usize>(&mut self, expected: [u8; N]) -> TestResult {
+        let mut received = [0_u8; N];
+        self.0.read_exact(&mut received)?;
+        assert_eq!(received, expected);
+        Ok(())
+    }
+
+    /// PINGREQ must be answered with PINGRESP (§3.12, §3.13).
+    fn expect_served(&mut self) -> TestResult {
+        self.0.write_all(&[0xc0, 0x00])?;
+        self.expect([0xd0, 0x00])
+    }
+}
+
+#[test]
+fn the_program_goes_on_when_more_devices_connect_than_it_has_room_for() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let mut home = Home::start(data_dir.path())?;
+    let mut first = home.lamp("first")?;
+
+    let connections = home.fill(home.devices)?;
+    // Some time in which the program finds that it has no room. How long
+    // that takes is not what is tested: without it the rest holds as well.
+    thread::sleep(Duration::from_millis(500));
+    home.expect_running()?;
+    // A device that is signed in is served all the while.
+    first.expect_served()?;
+
+    // The connections go, and a new device and the home's own port have
+    // their turn.
+    drop(connections);
+    home.lamp("second")?.expect_served()?;
+    home.expect_healthy()?;
+    first.expect_served()?;
+    home.expect_running()?;
+    home.stop()?;
+    Ok(())
+}
+
+#[test]
+fn the_program_goes_on_when_its_own_port_has_no_room_and_says_so_once() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let mut home = Home::start(data_dir.path())?;
+    let mut first = home.lamp("first")?;
+
+    let connections = home.fill(home.api)?;
+    home.wait_for(CANNOT)?;
+    home.expect_running()?;
+    first.expect_served()?;
+
+    drop(connections);
+    home.expect_healthy()?;
+    home.lamp("second")?.expect_served()?;
+    first.expect_served()?;
+    home.wait_for(CAN_AGAIN)?;
+    home.expect_running()?;
+
+    // Each of the two lines once, in the words of the home.
+    let printed = home.stop()?;
+    let said: Vec<&String> = printed
+        .iter()
+        .filter(|line| line.contains("new connections"))
+        .collect();
+    assert_eq!(said.len(), 2, "{said:#?}");
+    assert!(said[0].contains(CANNOT), "{said:#?}");
+    assert!(said[1].contains(CAN_AGAIN), "{said:#?}");
+    for line in said {
+        for word in TECHNICAL {
+            assert!(!line.to_ascii_lowercase().contains(word), "{line}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_signal_stops_the_program_in_order_while_it_has_no_room_for_connections() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let mut home = Home::start(data_dir.path())?;
+    let _to_the_home = home.fill(home.api)?;
+    home.wait_for(CANNOT)?;
+    let _to_the_devices = connect(home.devices)?;
+    home.stop()?;
+    Ok(())
+}

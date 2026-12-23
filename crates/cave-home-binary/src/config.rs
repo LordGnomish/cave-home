@@ -19,8 +19,10 @@
 //! lower layer set.
 
 use crate::Component;
+use crate::sign_in::FILE_NAME;
 use std::collections::BTreeSet;
 use std::fmt;
+use std::path::Path;
 
 /// The role a node plays in the cluster (Charter §5 deployment topology).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,6 +124,8 @@ pub struct ConfigLayer {
     pub data_dir: Option<String>,
     pub bind_addr: Option<String>,
     pub bind_port: Option<u16>,
+    /// The port the household's devices connect to.
+    pub device_port: Option<u16>,
     pub log_level: Option<LogLevel>,
 }
 
@@ -161,6 +165,8 @@ impl ConfigLayer {
             data_dir: Some("/var/lib/cave-home".to_string()),
             bind_addr: Some("0.0.0.0".to_string()),
             bind_port: Some(8123),
+            // The port registered for MQTT, where devices look for it.
+            device_port: Some(1883),
             log_level: Some(LogLevel::Info),
         }
     }
@@ -197,6 +203,9 @@ impl ConfigLayer {
         if higher.bind_port.is_some() {
             self.bind_port = higher.bind_port;
         }
+        if higher.device_port.is_some() {
+            self.device_port = higher.device_port;
+        }
         if higher.log_level.is_some() {
             self.log_level = higher.log_level;
         }
@@ -214,6 +223,9 @@ pub struct Config {
     pub data_dir: String,
     pub bind_addr: String,
     pub bind_port: u16,
+    /// The port the household's devices connect to, on the same address. It
+    /// is only opened by a node with [`Component::Broker`].
+    pub device_port: u16,
     pub log_level: LogLevel,
 }
 
@@ -231,6 +243,10 @@ pub enum ConfigError {
     BadBindAddr(String),
     /// Port 0 is not a valid listen port.
     BadPort,
+    /// Port 0 is not a valid port for the devices either.
+    BadDevicePort,
+    /// The home itself and its devices are given the same port.
+    SamePort(u16),
     /// An ML node that does not enable the camera pillar has nothing to do.
     MlNodeWithoutCameras,
     /// No components are enabled — the node would do nothing.
@@ -256,6 +272,15 @@ impl fmt::Display for ConfigError {
             }
             Self::BadBindAddr(a) => write!(f, "the network address `{a}` is empty"),
             Self::BadPort => write!(f, "the network port must be between 1 and 65535"),
+            Self::BadDevicePort => write!(
+                f,
+                "the network port for your devices must be between 1 and 65535"
+            ),
+            Self::SamePort(port) => write!(
+                f,
+                "network port {port} is set both for your home and for its devices — choose \
+                 another one for either of them with `--port` or `--device-port`"
+            ),
             Self::MlNodeWithoutCameras => write!(
                 f,
                 "a camera-helper node must have the Cameras feature turned on, or it has nothing to do"
@@ -316,6 +341,9 @@ impl Config {
         let data_dir = merged.data_dir.ok_or(ConfigError::Missing("data_dir"))?;
         let bind_addr = merged.bind_addr.ok_or(ConfigError::Missing("bind_addr"))?;
         let bind_port = merged.bind_port.ok_or(ConfigError::Missing("bind_port"))?;
+        let device_port = merged
+            .device_port
+            .ok_or(ConfigError::Missing("device_port"))?;
         let log_level = merged.log_level.ok_or(ConfigError::Missing("log_level"))?;
 
         // Components fall out of the role unless explicitly overridden.
@@ -330,10 +358,35 @@ impl Config {
             data_dir,
             bind_addr,
             bind_port,
+            device_port,
             log_level,
         };
         cfg.validate()?;
         Ok(cfg)
+    }
+
+    /// The settings as `config show` prints them, one to a line. Where the
+    /// sign-in for the devices is belongs to it, what it is does not.
+    #[must_use]
+    pub fn summary(&self) -> String {
+        let mut lines = vec![
+            format!("Home name:   {}", self.node_name),
+            format!("Node kind:   {}", self.role.as_str()),
+            format!("Data folder: {}", self.data_dir),
+            format!("Network:     {}:{}", self.bind_addr, self.bind_port),
+        ];
+        if self.components.contains(&Component::Broker) {
+            let sign_in = Path::new(&self.data_dir).join(FILE_NAME);
+            lines.push(format!(
+                "Devices:     {}:{}",
+                self.bind_addr, self.device_port
+            ));
+            lines.push(format!("Sign-in:     {}", sign_in.display()));
+        }
+        lines.push(format!("Detail:      {}", self.log_level.as_str()));
+        let features: Vec<&str> = self.components.iter().map(|c| c.friendly_name()).collect();
+        lines.push(format!("Features:    {}", features.join(" ")));
+        lines.join("\n")
     }
 
     /// Validate a resolved config. Pure; never panics.
@@ -357,6 +410,12 @@ impl Config {
         }
         if self.bind_port == 0 {
             return Err(ConfigError::BadPort);
+        }
+        if self.device_port == 0 {
+            return Err(ConfigError::BadDevicePort);
+        }
+        if self.device_port == self.bind_port {
+            return Err(ConfigError::SamePort(self.bind_port));
         }
         if self.components.is_empty() {
             return Err(ConfigError::NoComponents);
@@ -652,5 +711,122 @@ mod tests {
         for jargon in ["orchestration", "k3s", "pod", "kubelet"] {
             assert!(!lower.contains(jargon), "jargon `{jargon}` leaked: {msg}");
         }
+    }
+
+    // ---- the port for the household's devices ------------------------------
+
+    /// The configuration of these flags and the defaults.
+    fn with_flags(flags: &ConfigLayer) -> Result<Config, ConfigError> {
+        Config::resolve_standard(
+            &ConfigLayer::empty(Layer::File),
+            &ConfigLayer::empty(Layer::Env),
+            flags,
+        )
+    }
+
+    #[test]
+    fn devices_connect_to_port_1883_by_default() -> TestResult {
+        let cfg = with_flags(&flags_layer())?;
+        assert_eq!(cfg.device_port, 1883);
+        // The port of the home itself stays what it was.
+        assert_eq!(cfg.bind_port, 8123);
+        Ok(())
+    }
+
+    #[test]
+    fn the_device_port_follows_the_order_of_the_layers() -> TestResult {
+        let layer = |origin, port| ConfigLayer {
+            device_port: port,
+            ..ConfigLayer::empty(origin)
+        };
+        // File, environment, flags, and the port that counts.
+        let cases = [
+            (Some(2001), None, None, 2001),
+            (Some(2001), Some(2002), None, 2002),
+            (Some(2001), Some(2002), Some(2003), 2003),
+            (None, None, Some(2003), 2003),
+            (Some(2001), None, Some(2003), 2003),
+        ];
+        for (file, env, flags, expected) in cases {
+            let cfg = Config::resolve_standard(
+                &layer(Layer::File, file),
+                &layer(Layer::Env, env),
+                &layer(Layer::Flags, flags),
+            )?;
+            assert_eq!(cfg.device_port, expected);
+            assert_eq!(cfg.bind_port, 8123);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn device_port_zero_rejected() {
+        let mut flags = flags_layer();
+        flags.device_port = Some(0);
+        assert_eq!(with_flags(&flags).err(), Some(ConfigError::BadDevicePort));
+    }
+
+    #[test]
+    fn one_port_for_the_home_and_for_the_devices_rejected() {
+        let mut both = flags_layer();
+        both.bind_port = Some(4000);
+        both.device_port = Some(4000);
+        assert_eq!(with_flags(&both).err(), Some(ConfigError::SamePort(4000)));
+        // One of them set to what the other one is by default.
+        let mut home = flags_layer();
+        home.bind_port = Some(1883);
+        assert_eq!(with_flags(&home).err(), Some(ConfigError::SamePort(1883)));
+        let mut devices = flags_layer();
+        devices.device_port = Some(8123);
+        assert_eq!(
+            with_flags(&devices).err(),
+            Some(ConfigError::SamePort(8123))
+        );
+    }
+
+    #[test]
+    fn a_config_without_a_device_port_is_missing_a_value() {
+        let mut defaults = ConfigLayer::defaults();
+        defaults.device_port = None;
+        assert_eq!(
+            Config::from_layers(&[defaults]).err(),
+            Some(ConfigError::Missing("device_port"))
+        );
+    }
+
+    #[test]
+    fn the_summary_says_where_devices_connect_and_where_their_sign_in_is() -> TestResult {
+        let mut flags = flags_layer();
+        flags.bind_addr = Some("192.168.1.2".to_string());
+        flags.device_port = Some(2883);
+        flags.data_dir = Some("/data".to_string());
+        let summary = with_flags(&flags)?.summary();
+        assert!(summary.contains("192.168.1.2:8123"), "{summary}");
+        assert!(summary.contains("192.168.1.2:2883"), "{summary}");
+        let file = format!("/data/{}", crate::sign_in::FILE_NAME);
+        assert!(summary.contains(&file), "{summary}");
+
+        // Nothing about devices for a node they do not connect to.
+        flags.role = Some(NodeRole::Ml);
+        let summary = with_flags(&flags)?.summary();
+        assert!(!summary.contains("2883"), "{summary}");
+        assert!(!summary.contains(&file), "{summary}");
+        Ok(())
+    }
+
+    #[test]
+    fn what_a_person_reads_about_the_devices_is_free_of_technical_words() -> TestResult {
+        let texts = [
+            ConfigError::BadDevicePort.to_string(),
+            ConfigError::SamePort(1883).to_string(),
+            with_flags(&flags_layer())?.summary(),
+        ];
+        for text in texts {
+            let lower = text.to_ascii_lowercase();
+            for word in ["mqtt", "broker", "topic", "client", "credential", "token"] {
+                assert!(!lower.contains(word), "`{word}` in: {text}");
+            }
+        }
+        Ok(())
     }
 }

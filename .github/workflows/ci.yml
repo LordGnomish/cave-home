@@ -31,7 +31,9 @@ jobs:
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       # The MQTT listeners (TCP / TLS / WebSocket) are behind the non-default
-      # feature `runtime`, which the workspace build does not enable.
+      # feature `runtime`. cave-home-binary enables it, so the workspace build
+      # above has it too (feature unification); this step names it, and does
+      # not depend on who else enables it.
       - name: cargo clippy (cave-home-mqtt, feature runtime)
         run: cargo clippy -p cave-home-mqtt --all-targets --features runtime -- -D warnings
 
@@ -56,7 +58,9 @@ jobs:
         run: rustup update stable && rustup default stable
       - name: cargo test
         run: cargo test --workspace --all-targets
-      # The socket tests of the MQTT listeners bind to 127.0.0.1 port 0.
+      # The socket tests of the MQTT listeners bind to 127.0.0.1 port 0. The
+      # workspace step above runs them as well, since cave-home-binary enables
+      # the feature.
       - name: cargo test (cave-home-mqtt, feature runtime)
         run: cargo test -p cave-home-mqtt --all-targets --features runtime
 

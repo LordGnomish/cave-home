@@ -115,6 +115,41 @@ ours = "src/server.rs (signal trigger) + src/supervisor.rs (ordered wind-down)"
 spec = "Per-component start/stop wiring with restart-on-failure + bounded restart budget"
 ours = "src/supervisor.rs + src/lifecycle.rs"
 
+[[mapped]]
+spec = "Device messaging (Component::Broker, \"Device messaging\") in the hub's own process (Charter §5): the broker of cave-home-mqtt on plain TCP, on the address of --bind and a port of its own, for `server` / `serve` with the component; started after the control plane, stopped before it with every device disconnected; no such port for `agent`, `etcd` and the ml role's features"
+ours = "src/messaging.rs + src/server.rs::{RuntimeConfig::for_role,run_until_on_listeners}"
+
+[[mapped]]
+spec = "The port of the household's devices as a layered setting: 1883 by default, --device-port, 1 to 65535, not the port of the home itself"
+ours = "src/config.rs::Config::device_port, src/cli.rs (--device-port), src/config.rs::Config::summary"
+
+[[mapped]]
+spec = "One sign-in for the household's devices, no anonymous access: created on the first start in <data folder>/device-sign-in.txt for its owner only, 24 characters from 19 without look-alikes (101.9 bits) from the operating system's random source, read on every later start, never overwritten, never printed; refused when damaged or open to other users"
+ours = "src/sign_in.rs::SignIn"
+
+[[mapped]]
+spec = "A start that cannot succeed (a port that is taken, a sign-in that cannot be used, a data folder that cannot be written) ends before anything runs, with a plain message and a failing exit code"
+ours = "src/server.rs::{bind,prepare_messaging}"
+
+[[mapped]]
+spec = "A home keeps running through errors of accept(2) that pass, on both of its ports: one of a single connection, and that there is no room for another connection at the moment, which is waited out in pauses of 10 ms to a second. Only an error of the listening socket itself stops the home, with a failing exit code; the devices are disconnected first. For the home's own port the log says once that it cannot take new connections at the moment and once that it can again, in the words of the home (Charter §6.3)"
+ours = "src/accept.rs + src/server.rs::serve; the port of the devices: cave-home-mqtt, src/runtime/accept.rs"
+
+[[unmapped]]
+area     = "Device messaging connected to the rest of the hub (automations, connected devices, the Portal)"
+priority = "next"
+note     = "Milestone M1: devices reach one another through the hub; nothing inside the hub listens to them yet. The seam is BrokerHook of cave-home-mqtt. tests/milestone_m1.rs is the beginning of the milestone's acceptance test."
+
+[[unmapped]]
+area     = "Device messaging: a sign-in and rights for each device, a password of the household's own choice, an encrypted connection for devices, messages and sessions that outlive a restart"
+priority = "later"
+note     = "Every signed-in device may send and receive everything. cave-home-mqtt has topic rules and TLS / WebSocket listeners that the hub does not use yet; it keeps nothing on disk."
+
+[[unmapped]]
+area     = "A line in the log when there is no room for another device at the moment"
+priority = "later"
+note     = "The home's own port has one. For the port of the devices the server of cave-home-mqtt would have to report that a listener waits, and it has no interface for that."
+
 [[unmapped]]
 area     = "Config-file + environment loaders (parse real files/env into ConfigLayer)"
 priority = "phase-1b"
@@ -168,3 +203,31 @@ ours         = "src/version.rs::tests (absent_sha_reports_unknown_not_fabricated
 [[spec_test]]
 designed_for = "Grandma-friendly text carries no implementation jargon (Charter §6.3)"
 ours         = "src/cli.rs::tests::help_text_is_grandma_friendly + src/lib.rs::tests::friendly_names_carry_no_implementation_jargon"
+
+[[spec_test]]
+designed_for = "Milestone M1, the part there is (ROADMAP.md): a fresh box boots with an empty data folder, a simulated MQTT 3.1.1 lamp and a 5.0 display sign in with the login from the file, a command and an answer go through the hub, /healthz answers; the stop sends the 5.0 client DISCONNECT 0x8B and the 3.1.1 client nothing, both ports are free; a second start accepts the same login; refused without a login, with a wrong name and a wrong password"
+ours         = "tests/milestone_m1.rs::*"
+
+[[spec_test]]
+designed_for = "Which nodes open the port for devices, and a start or a run that does not succeed: a port that is taken is named, a damaged sign-in, a listening socket of either port that turns out to be unusable while the home runs"
+ours         = "tests/milestone_m1.rs (where no device connects; a start that does not succeed)"
+
+[[spec_test]]
+designed_for = "The order of a stop: while the devices are stopped and one of them does not read, /healthz is still answered"
+ours         = "tests/milestone_m1.rs::the_home_answers_while_a_stop_waits_for_a_device_that_does_not_read"
+
+[[spec_test]]
+designed_for = "What the home does after an error of accept(2), as in cave-home-mqtt: which error is which, the pauses, a stop in the middle of one; and what the log is told: a shortage once and its end once, ten seconds after an attempt has failed last and not before a connection has been taken, nothing about a single connection"
+ours         = "src/accept.rs::tests::*"
+
+[[spec_test]]
+designed_for = "The sign-in file: permissions from the first moment, form and strength of the password, reuse, two folders, damaged and open files refused and left alone, a missing and an unwritable data folder, eight starts at the same moment end with one sign-in"
+ours         = "tests/device_sign_in.rs::*"
+
+[[spec_test]]
+designed_for = "The program as a process: exit codes and messages, SIGTERM stops the devices first and then the control plane, the password in no output; started with room for few connections and given more, on either port, it goes on, serves the device that is signed in, takes a new one and answers /healthz when the connections are gone, says so once in its log, and stops in order on SIGTERM in the meantime"
+ours         = "tests/program.rs::*"
+
+[[spec_test]]
+designed_for = "The port for devices as a setting and as an option: default, order of the layers, port 0, the same port twice, `config show`, help and messages without technical words"
+ours         = "src/config.rs::tests (the port for the household's devices), src/cli.rs::tests (the_device_port_is_an_option_of_every_start, a_device_port_that_is_no_port_errors, the_help_explains_the_device_port_in_the_words_of_the_home)"

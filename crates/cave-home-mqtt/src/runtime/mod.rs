@@ -27,7 +27,14 @@
 //! ([`KeepAlive`]; 5.0 §3.1.2.10, 3.1.1 §3.1.2.10): a client that lets one
 //! and a half times its Keep Alive pass without a control packet is closed
 //! as a client whose connection is lost. The broker core has no clock.
+//!
+//! A listener goes on after an error of `accept` that passes, and ends when
+//! its listening socket cannot be used ([`accept`]).
+//!
+//! [`Server::stop`] ends all of it: the listeners, the connections and
+//! their tasks.
 
+mod accept;
 pub mod frame;
 mod outbox;
 pub mod tls;
@@ -41,6 +48,7 @@ use crate::v5::codec::decode_v5_within;
 use crate::v5::packet::{ConnAckV5, ConnectV5, DisconnectV5, PacketV5};
 use crate::v5::property::Property;
 use crate::v5::reason::ReasonCode;
+use accept::next_connection;
 use frame::{Inbound, read_frame_within, starts_with_connect, write_packet};
 use outbox::{Outbox, outbox};
 use std::collections::{HashMap, VecDeque};
@@ -49,8 +57,8 @@ use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpListener;
-use tokio::sync::Mutex;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout, timeout_at};
 use tokio_rustls::TlsAcceptor;
@@ -343,6 +351,33 @@ impl State {
         self.broker.network_disconnect(client_id)
     }
 
+    /// The server stops: every registered connection is closed as the
+    /// broker has a connection closed ([`Registered::close`]), a 5.0 client
+    /// with DISCONNECT and Reason Code 0x8B, Server shutting down (5.0
+    /// §3.14.2.1), and the broker hears of each of them as of a connection
+    /// that ends without a DISCONNECT from its client.
+    ///
+    /// So every Will is published: "The Server closes the Network
+    /// Connection without first receiving a DISCONNECT packet with a Reason
+    /// Code 0x00" (5.0 §3.1.2.5), after the connection has been closed
+    /// (`[MQTT-3.1.2-8]` in both versions). The server MAY put that off to
+    /// its next start (§3.1.2.5 in both versions); it does not, because it
+    /// keeps nothing for a next start. All connections are closed before
+    /// the first Will is published, so a Will reaches the retained messages
+    /// and the stored sessions, and no client: one that has been sent
+    /// DISCONNECT must not be sent anything after it (5.0
+    /// `[MQTT-3.14.4-1]`).
+    fn stop(&mut self) {
+        let closed = std::mem::take(&mut self.conns);
+        for registered in closed.values() {
+            registered.close(ReasonCode::ServerShuttingDown);
+        }
+        for client_id in closed.keys() {
+            let actions = self.lost(client_id);
+            self.apply(actions);
+        }
+    }
+
     /// Carry out what the broker returned for a packet or a lost connection.
     ///
     /// Packets are handed to the queues of their connections in the order
@@ -381,9 +416,35 @@ impl State {
     }
 }
 
-/// The [`State`] shared by every connection of a [`Server`].
+/// The [`State`] shared by every connection of a [`Server`], and what the
+/// server needs to stop.
 struct Hub {
     state: Mutex<State>,
+    /// Whether the server has been told to stop. Set under the lock of
+    /// `state`, so that no CONNECT is accepted once the connections have
+    /// been closed.
+    stopping: watch::Sender<bool>,
+    /// How many `serve_*` calls and tasks of connections there are
+    /// ([`Running`]).
+    running: watch::Sender<usize>,
+}
+
+/// One `serve_*` call of a [`Server`], or the task of one connection, for
+/// as long as it runs. It is let go of last, after the listener or the
+/// connection.
+struct Running(Arc<Hub>);
+
+impl Running {
+    fn new(hub: &Arc<Hub>) -> Self {
+        hub.running.send_modify(|running| *running += 1);
+        Self(hub.clone())
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.running.send_modify(|running| *running -= 1);
+    }
 }
 
 impl Hub {
@@ -394,17 +455,50 @@ impl Hub {
                 conns: HashMap::new(),
                 last_conn: 0,
             }),
+            stopping: watch::Sender::new(false),
+            running: watch::Sender::new(0),
         })
     }
 
-    /// [`State::connect`].
+    /// Tell the listeners and the connections to end: the registered
+    /// connections first ([`State::stop`]), then everything else, which
+    /// waits for [`Self::stopping`].
+    async fn stop(&self) {
+        let mut state = self.state.lock().await;
+        state.stop();
+        self.stopping.send_replace(true);
+        drop(state);
+    }
+
+    /// Wait until the server has been told to stop.
+    async fn stopping(&self) {
+        // An error would mean that the sender is gone, and it is in `self`.
+        let _ = self.stopping.subscribe().wait_for(|stop| *stop).await;
+    }
+
+    /// Wait until no `serve_*` call and no task of a connection is left.
+    async fn ended(&self) {
+        let _ = self
+            .running
+            .subscribe()
+            .wait_for(|running| *running == 0)
+            .await;
+    }
+
+    /// [`State::connect`]. A CONNECT that arrives once the server has been
+    /// told to stop does not reach the broker and is not answered; `None`
+    /// has the connection closed.
     async fn connect(
         &self,
         connect: ConnectV5,
         outbox: &Outbox,
         limits: Limits,
     ) -> Option<Registration> {
-        self.state.lock().await.connect(connect, outbox, limits)
+        let mut state = self.state.lock().await;
+        if *self.stopping.borrow() {
+            return None;
+        }
+        state.connect(connect, outbox, limits)
     }
 
     /// [`State::handle`].
@@ -565,14 +659,17 @@ where
 
     // The connection is read until the client ends it, until its writer
     // ends because nothing can be written to the client any more, or until
-    // it is to be closed: the broker has it closed (session takeover), or
-    // a packet did not fit into its queue. In each case there is nobody
-    // left to read for.
+    // it is to be closed: the broker has it closed (session takeover), a
+    // packet did not fit into its queue, or the server stops. In each case
+    // there is nobody left to read for. A stop closes the queues of the
+    // registered connections; `stopping` is for one that has not sent its
+    // CONNECT yet.
     let mut registration = None;
     let writer_ended = tokio::select! {
         () = read_stream(&hub, &mut rd, &tx, &mut registration, limits, deadline) => false,
         _ = &mut writer => true,
         () = tx.closing() => false,
+        () = hub.stopping() => false,
     };
     hub.finish(
         registration,
@@ -760,7 +857,31 @@ impl Limits {
 }
 
 /// The broker server. Owns shared state; each `serve_*` accept loop runs
-/// until its listener errors, spawning a task per connection.
+/// until the server is [stopped](Self::stop) or its listening socket cannot
+/// be used, spawning a task per connection.
+///
+/// # What ends a listener
+///
+/// Two things end a `serve_*` call: the server is [stopped](Self::stop), or
+/// `accept` returns an error that says that the listening socket itself
+/// cannot be used. Of the errors accept(2) lists these are EBADF, EFAULT,
+/// EINVAL, ENOTSOCK and EOPNOTSUPP; an error that does not come from the
+/// system, because the runtime the listener belongs to is gone, is another
+/// one.
+///
+/// No other error of `accept` ends it. After one that belongs to a single
+/// connection, one that was aborted before it was accepted for example, the
+/// next connection is accepted at once. When there is no file descriptor, no
+/// buffer or no memory for a connection at the moment (EMFILE, ENFILE,
+/// ENOBUFS, ENOMEM), and after an error that is not known, the listener waits
+/// before it tries again: 10 milliseconds at first, twice as long each time
+/// up to a second, and 10 milliseconds again once a connection has been
+/// accepted. The connections that are open are served in the meantime, new
+/// ones wait at the system, and a stop is not held up. What a connection
+/// does once it has been accepted, a TLS handshake that fails among it, ends
+/// that connection only.
+///
+/// The server has no log and does not report that a listener waits.
 ///
 /// # Keep Alive
 ///
@@ -1020,51 +1141,139 @@ impl Server {
         self.limits.close_timeout
     }
 
-    /// Accept plain MQTT-over-TCP connections (default port 1883).
+    /// Accept plain MQTT-over-TCP connections (default port 1883) until the
+    /// server is [stopped](Self::stop) or the listening socket cannot be used.
+    ///
+    /// Errors of `accept` that pass do not end the call: those of a single
+    /// connection, and those that say that there is no room for another
+    /// connection at the moment, which are waited out ([what ends a
+    /// listener](Self#what-ends-a-listener)).
     ///
     /// # Errors
-    /// Returns the first fatal `accept` error from the listener.
+    /// The error of `accept` that says that the listening socket cannot be
+    /// used. The connections that are open then stay open.
     pub async fn serve_tcp(&self, listener: TcpListener) -> io::Result<()> {
-        loop {
-            let (sock, _peer) = listener.accept().await?;
-            let deadline = self.limits.connect_deadline();
+        self.accept_each(listener, |hub, sock, limits, deadline| async move {
             let _ = sock.set_nodelay(true);
-            let hub = self.hub.clone();
-            tokio::spawn(serve_stream(hub, sock, self.limits, deadline));
-        }
+            serve_stream(hub, sock, limits, deadline).await;
+        })
+        .await
     }
 
-    /// Accept MQTT-over-TLS connections (default port 8883).
+    /// Accept MQTT-over-TLS connections (default port 8883) until the server
+    /// is [stopped](Self::stop) or the listening socket cannot be used.
+    ///
+    /// Errors of `accept` that pass do not end the call: those of a single
+    /// connection, and those that say that there is no room for another
+    /// connection at the moment, which are waited out ([what ends a
+    /// listener](Self#what-ends-a-listener)). Neither does a TLS handshake
+    /// that fails; it ends its own connection.
     ///
     /// # Errors
-    /// Returns the first fatal `accept` error from the listener.
+    /// The error of `accept` that says that the listening socket cannot be
+    /// used. The connections that are open then stay open.
     pub async fn serve_tls(&self, listener: TcpListener, acceptor: TlsAcceptor) -> io::Result<()> {
-        loop {
-            let (sock, _peer) = listener.accept().await?;
-            let deadline = self.limits.connect_deadline();
-            let hub = self.hub.clone();
+        self.accept_each(listener, |hub, sock, limits, deadline| {
             let acceptor = acceptor.clone();
-            let limits = self.limits;
-            tokio::spawn(async move {
+            async move {
                 // The handshake is part of the wait for CONNECT.
-                if let Some(Ok(tls)) = in_time(deadline, acceptor.accept(sock)).await {
+                let handshake = tokio::select! {
+                    tls = in_time(deadline, acceptor.accept(sock)) => tls,
+                    () = hub.stopping() => None,
+                };
+                if let Some(Ok(tls)) = handshake {
                     serve_stream(hub, tls, limits, deadline).await;
                 }
-            });
-        }
+            }
+        })
+        .await
     }
 
-    /// Accept MQTT-over-WebSocket connections (default port 8083).
+    /// Accept MQTT-over-WebSocket connections (default port 8083) until the
+    /// server is [stopped](Self::stop) or the listening socket cannot be used.
+    ///
+    /// Errors of `accept` that pass do not end the call: those of a single
+    /// connection, and those that say that there is no room for another
+    /// connection at the moment, which are waited out ([what ends a
+    /// listener](Self#what-ends-a-listener)). Neither does a WebSocket
+    /// upgrade that fails; it ends its own connection.
     ///
     /// # Errors
-    /// Returns the first fatal `accept` error from the listener.
+    /// The error of `accept` that says that the listening socket cannot be
+    /// used. The connections that are open then stay open.
     pub async fn serve_ws(&self, listener: TcpListener) -> io::Result<()> {
-        loop {
-            let (sock, _peer) = listener.accept().await?;
+        self.accept_each(listener, ws::serve_ws).await
+    }
+
+    /// The accept loop of every listener: `serve` each connection in a task
+    /// of its own, until the server is told to stop or the listening socket
+    /// cannot be used.
+    async fn accept_each<S, F>(&self, listener: TcpListener, serve: S) -> io::Result<()>
+    where
+        S: Fn(Arc<Hub>, TcpStream, Limits, Deadline) -> F,
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let running = Running::new(&self.hub);
+        // Dropped before `running`, so that the port is free once nothing
+        // runs any more.
+        let listener = listener;
+        while let Some((sock, _peer)) =
+            next_connection(|| listener.accept(), running.0.stopping()).await?
+        {
             let deadline = self.limits.connect_deadline();
-            let hub = self.hub.clone();
-            tokio::spawn(ws::serve_ws(hub, sock, self.limits, deadline));
+            let connection = serve(self.hub.clone(), sock, self.limits, deadline);
+            let running = Running::new(&self.hub);
+            tokio::spawn(async move {
+                connection.await;
+                drop(running);
+            });
         }
+        Ok(())
+    }
+
+    /// Stop the server: close its listeners and all of its connections, and
+    /// wait until that is done. A stopped server stays stopped; a `serve_*`
+    /// call that is made afterwards returns at once.
+    ///
+    /// When this returns, every `serve_*` call that was running has closed
+    /// its listener, so the ports are free, and no task of the server is
+    /// left. Each `serve_*` call returns `Ok(())`. A call whose future has
+    /// not been polled yet when the server is stopped closes its listener
+    /// when it is; whoever starts one in a task and may stop it right away
+    /// waits for the end of that task as well.
+    ///
+    /// Every connected client is disconnected:
+    ///
+    /// | the connection | what is sent |
+    /// |---|---|
+    /// | of a 5.0 client | what is queued for it, then DISCONNECT with Reason Code 0x8B, Server shutting down (5.0 §3.14.2.1) |
+    /// | of a 3.1.1 client | what is queued for it; in 3.1.1 only a client sends DISCONNECT (3.1.1 §3.14) |
+    /// | that has not sent its CONNECT yet, or not all of it | nothing (5.0 `[MQTT-3.14.0-1]`) |
+    ///
+    /// Then the connection is closed. The [close
+    /// timeout](Self::with_close_timeout) applies as for every connection
+    /// that is to be closed, to all of them at the same time: a client that
+    /// does not read holds the stop up for that long and no longer. As
+    /// everywhere, a DISCONNECT that does not fit into the queue of its
+    /// connection is left out.
+    ///
+    /// The Will of a client that is disconnected is published (5.0
+    /// §3.1.2.5: "The Server closes the Network Connection without first
+    /// receiving a DISCONNECT packet with a Reason Code 0x00"; 3.1.1
+    /// `[MQTT-3.1.2-8]`), after all connections have been closed. No client
+    /// is therefore sent the Will of another one. Both standards allow a
+    /// server that shuts down to publish the Wills after its next start
+    /// (§3.1.2.5); this one does not, it stores nothing for a next start.
+    ///
+    /// The `serve_*` calls have to be able to finish: this waits for each
+    /// of them that has not been dropped. Run them in tasks of their own,
+    /// or poll them together with the stop. The stop can be called more
+    /// than once, also at the same time. If the future is dropped before it
+    /// is done, the server is stopped all the same, without anyone waiting
+    /// for it.
+    pub async fn stop(&self) {
+        self.hub.stop().await;
+        self.hub.ended().await;
     }
 }
 
@@ -1872,6 +2081,114 @@ mod tests {
             assert_eq!(watcher.handed(), [Handed::Packet(will.clone())]);
             assert!(!state.conns.contains_key("lamp"));
         }
+        Ok(())
+    }
+
+    // ---- the stop of the server ---------------------------------------------
+    //
+    // 5.0 §3.1.2.5: the Will is published when "The Server closes the Network
+    // Connection without first receiving a DISCONNECT packet with a Reason
+    // Code 0x00", "after the Network Connection is subsequently closed"
+    // [MQTT-3.1.2-8]; 3.1.1 [MQTT-3.1.2-8] says the same of every connection
+    // that ends without a DISCONNECT.
+
+    /// The DISCONNECT a writer is handed when the server stops: Reason Code
+    /// 0x8B (5.0 §3.14.2.1).
+    fn server_shutting_down() -> Handed {
+        Handed::Packet(PacketV5::Disconnect(DisconnectV5 {
+            reason_code: ReasonCode::ServerShuttingDown,
+            properties: vec![],
+        }))
+    }
+
+    #[tokio::test]
+    async fn a_stop_closes_every_connection_and_publishes_the_wills_after_that() -> TestResult {
+        let hub = Hub::new(Broker::new(BrokerConfig::default(), open()));
+        let (mut watcher, watching) = watcher(&mut *hub.state.lock().await)?;
+        // Two lamps with a Will that is to be retained.
+        let mut lamps = Vec::new();
+        for client_id in ["lamp-1", "lamp-2"] {
+            let lamp = Connection::new();
+            let mut hello = connect(client_id, Some(b"lost"), None);
+            hello.will = hello.will.map(|will| Will {
+                retain: true,
+                ..will
+            });
+            let registration = hub
+                .connect(hello, &lamp.outbox, LIMITS)
+                .await
+                .ok_or("a lamp was refused")?;
+            lamps.push((lamp, registration));
+        }
+
+        hub.stop().await;
+
+        // Every connection is handed the DISCONNECT and the end. The
+        // watcher, which is subscribed to everything, is not handed a Will:
+        // its own connection was closed by then.
+        assert_eq!(watcher.handed(), [server_shutting_down(), Handed::Close]);
+        for (lamp, _) in &mut lamps {
+            assert_eq!(
+                lamp.handed(),
+                [
+                    connack(ReasonCode::Success),
+                    server_shutting_down(),
+                    Handed::Close
+                ]
+            );
+        }
+        // The Wills have been published: the broker has stored both.
+        let state = hub.state.lock().await;
+        assert_eq!(state.broker.retained_count(), 2);
+        assert!(state.conns.is_empty());
+        drop(state);
+
+        // Nothing the connections still send reaches the broker, and their
+        // end has no consequences.
+        assert!(!hub.handle(&watching, PacketV5::PingReq).await);
+        for (lamp, registration) in &mut lamps {
+            hub.state.lock().await.disconnect(registration);
+            assert_eq!(lamp.handed(), []);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_will_that_a_disconnect_discarded_is_not_published_by_a_stop() -> TestResult {
+        let hub = Hub::new(Broker::new(BrokerConfig::default(), open()));
+        let lamp = Connection::new();
+        let mut hello = connect("lamp", Some(b"lost"), None);
+        hello.will = hello.will.map(|will| Will {
+            retain: true,
+            ..will
+        });
+        let registration = hub
+            .connect(hello, &lamp.outbox, LIMITS)
+            .await
+            .ok_or("the lamp was refused")?;
+        // 5.0 [MQTT-3.14.4-3]: Reason Code 0x00 discards the Will.
+        let goodbye = PacketV5::Disconnect(DisconnectV5 {
+            reason_code: ReasonCode::Success,
+            properties: vec![],
+        });
+        assert!(hub.handle(&registration, goodbye).await);
+
+        hub.stop().await;
+        assert_eq!(hub.state.lock().await.broker.retained_count(), 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_connect_that_arrives_after_the_stop_is_not_answered() -> TestResult {
+        let hub = Hub::new(Broker::new(BrokerConfig::default(), open()));
+        hub.stop().await;
+        // 5.0 [MQTT-3.14.0-1]: no DISCONNECT before a CONNACK that accepts.
+        let mut lamp = Connection::new();
+        let refused = hub.connect(connect("lamp", None, None), &lamp.outbox, LIMITS);
+        assert!(refused.await.is_none());
+        assert_eq!(lamp.handed(), []);
+        // The broker has not seen it.
+        assert_eq!(hub.state.lock().await.broker.session_count(), 0);
         Ok(())
     }
 

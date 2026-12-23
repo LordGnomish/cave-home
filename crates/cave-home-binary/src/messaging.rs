@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Device messaging: the broker of `cave-home-mqtt`, inside this process.
+//!
+//! The household's devices connect to it over plain TCP, on the address of
+//! `--bind` and the port of `--device-port`, and sign in with the one
+//! [`SignIn`] of the home. Nobody connects without it, and whoever has it
+//! may send and receive everything: there are no rights for single devices
+//! yet.
+//!
+//! This is [`Component::Broker`](crate::Component::Broker) of the bring-up
+//! plan ([`crate::bootstrap`]). [`crate::server`] starts it after the
+//! control plane and stops it before.
+//!
+//! When there is no room for another device at the moment, it waits and goes
+//! on by itself ([`Server`], "What ends a listener"). The log does not mention
+//! that, because the [`Server`] does not report it; it does for the home's own
+//! port.
+
+use crate::sign_in::{SignIn, USER_NAME};
+use cave_home_mqtt::broker::auth::Authenticator;
+use cave_home_mqtt::broker::{Broker, BrokerConfig};
+use cave_home_mqtt::runtime::Server;
+use std::future::Future;
+use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+use tokio::net::TcpListener;
+use tokio::task::JoinHandle;
+
+/// What device messaging needs to know. Its address is that of the node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessagingConfig {
+    /// The port the devices connect to.
+    pub bind_port: u16,
+    /// The data folder, where the sign-in is.
+    pub data_dir: PathBuf,
+}
+
+/// Device messaging, running.
+pub(crate) struct Messaging {
+    server: Arc<Server>,
+    /// The accept loop.
+    serving: JoinHandle<io::Result<()>>,
+}
+
+impl Messaging {
+    /// Take devices on `listener` that sign in with `sign_in`.
+    pub(crate) fn start(listener: TcpListener, sign_in: &SignIn) -> Self {
+        let mut auth = Authenticator::default();
+        auth.set_anonymous(false);
+        auth.add_user(USER_NAME, sign_in.password().as_bytes());
+        auth.set_default_allow(true);
+        let server = Arc::new(Server::new(Broker::new(BrokerConfig::default(), auth)));
+        let accepting = server.clone();
+        let serving = tokio::spawn(async move { accepting.serve_tcp(listener).await });
+        Self { server, serving }
+    }
+
+    /// Run until `end` resolves or the listening socket cannot be used any
+    /// more, then disconnect every device ([`Server::stop`]). When this
+    /// returns the port is free and nothing of device messaging runs any more.
+    ///
+    /// # Errors
+    /// The error that says that the listening socket cannot be used
+    /// ([`Server::serve_tcp`]).
+    pub(crate) async fn run_until<E: Future<Output = ()>>(self, end: E) -> io::Result<()> {
+        let Self {
+            server,
+            mut serving,
+        } = self;
+        let ended_early = tokio::select! {
+            () = end => None,
+            ended = &mut serving => Some(ended),
+        };
+        server.stop().await;
+        let ended = match ended_early {
+            Some(ended) => ended,
+            None => serving.await,
+        };
+        // A panic in the accept loop, or an error of the listener.
+        ended
+            .map_err(io::Error::other)
+            .and_then(std::convert::identity)
+            .map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("your devices can no longer connect to your home: {error}"),
+                )
+            })
+    }
+}

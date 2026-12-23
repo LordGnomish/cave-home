@@ -246,6 +246,7 @@ mod tests {
             data_dir: "/x".to_string(),
             bind_addr: "0.0.0.0".to_string(),
             bind_port: 1,
+            device_port: 2,
             log_level: crate::config::LogLevel::Info,
         };
         assert_eq!(Plan::compute(&cfg).err(), Some(PlanError::Empty));
@@ -260,6 +261,7 @@ mod tests {
             data_dir: "/x".to_string(),
             bind_addr: "0.0.0.0".to_string(),
             bind_port: 1,
+            device_port: 2,
             log_level: crate::config::LogLevel::Info,
         };
         assert_eq!(

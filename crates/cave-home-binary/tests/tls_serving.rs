@@ -69,6 +69,7 @@ async fn apiserver_serves_over_real_tls() {
         bind_addr: "127.0.0.1".to_string(),
         bind_port: addr.port(),
         reconcile_interval: Duration::from_millis(50),
+        device_messaging: None,
         tls: Some(TlsConfig::new(cert_path, key_path)),
     };
 

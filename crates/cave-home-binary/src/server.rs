@@ -18,20 +18,28 @@
 //! 5. serves the full read **and** write path ([`crate::apirest`]) — including
 //!    over TLS / mutual TLS when the `tls` feature is built and a
 //!    [`crate::tls::TlsConfig`] is supplied;
-//! 6. on a shutdown signal, drains the listener and winds the components down in
-//!    reverse dependency order, one at a time, without losing the store.
+//! 6. on a hub, starts device messaging ([`crate::messaging`]) after them, in
+//!    this process, on a port of its own;
+//! 7. on a shutdown signal, disconnects the devices, then drains the listener
+//!    and winds the components down in reverse dependency order, one at a time,
+//!    without losing the store.
+//!
+//! In between it keeps running: an error of `accept` that passes, a single
+//! connection's or that there is no room for another one at the moment, stops
+//! neither port.
 //!
 //! Honesty boundary: the per-core *live-state* reconcile wiring of every
 //! decision core is still being filled in incrementally. What runs here is real:
 //! a real socket (plain or TLS-terminated), the real registry, the real planner,
 //! real supervised per-tick core invocations, and real ordered teardown.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Mutex, watch};
+use tokio::sync::{Mutex, oneshot, watch};
 
 use cave_home_apiserver_rs::gvk::GroupVersionResource;
 use cave_home_apiserver_rs::registry::Registry;
@@ -39,7 +47,12 @@ use cave_home_orchestration::bringup::BringUpPlan;
 use cave_home_orchestration::component::Component;
 use cave_home_orchestration::role::NodeIntent;
 
+use crate::accept::Arrivals;
+use crate::cli::ServeRole;
+use crate::config::Config;
+use crate::messaging::{Messaging, MessagingConfig};
 use crate::node::LocalNode;
+use crate::sign_in::SignIn;
 use crate::{apirest, http};
 
 /// The shared, in-process apiserver store every component reconciles against.
@@ -58,6 +71,9 @@ pub struct RuntimeConfig {
     pub bind_port: u16,
     /// How often each supervised component reconciles.
     pub reconcile_interval: Duration,
+    /// Device messaging on this node, on the address of `bind_addr`; `None`
+    /// for a node the household's devices do not connect to.
+    pub device_messaging: Option<MessagingConfig>,
     /// TLS material for the apiserver listener (`tls` feature). `Some` serves
     /// over HTTPS — and mutual TLS when a client CA is configured; `None` (the
     /// default) serves plain HTTP, exactly as before.
@@ -75,6 +91,48 @@ impl RuntimeConfig {
             bind_addr: "0.0.0.0".to_string(),
             bind_port: 6443,
             reconcile_interval: Duration::from_secs(1),
+            device_messaging: None,
+            #[cfg(feature = "tls")]
+            tls: None,
+        }
+    }
+
+    /// What `cave-home <role>` runs with the settings `cfg`.
+    ///
+    /// The household's devices connect to a `server` whose features contain
+    /// [`Component::Broker`](crate::Component::Broker), which by default are
+    /// those of a hub and of its secondary, and to no other node.
+    #[must_use]
+    pub fn for_role(role: ServeRole, cfg: &Config) -> Self {
+        let intent = match role {
+            // A dedicated etcd member still hosts the datastore + apiserver
+            // locally; a fuller etcd-only topology is a follow-up (see the
+            // handoff doc).
+            ServeRole::Server | ServeRole::Etcd => NodeIntent::PrimaryHub,
+            ServeRole::Agent => NodeIntent::Worker,
+        };
+        // The node advertises a concrete address; a wildcard bind falls back to
+        // loopback until real interface discovery lands.
+        let internal_ip = match cfg.bind_addr.as_str() {
+            "0.0.0.0" | "::" | "" => "127.0.0.1".to_string(),
+            other => other.to_string(),
+        };
+        let takes_devices =
+            role == ServeRole::Server && cfg.components.contains(&crate::Component::Broker);
+        Self {
+            intent,
+            node: LocalNode::new(cfg.node_name.clone(), internal_ip),
+            bind_addr: cfg.bind_addr.clone(),
+            bind_port: cfg.bind_port,
+            // A snappy reconcile cadence so a freshly-applied pod is scheduled
+            // and run within a second or two rather than up to a tick later.
+            reconcile_interval: Duration::from_secs(1),
+            device_messaging: takes_devices.then(|| MessagingConfig {
+                bind_port: cfg.device_port,
+                data_dir: PathBuf::from(&cfg.data_dir),
+            }),
+            // TLS is opt-in via config (a follow-up CLI flag will populate
+            // this); the default boot serves plain HTTP exactly as before.
             #[cfg(feature = "tls")]
             tls: None,
         }
@@ -149,13 +207,30 @@ pub fn planned_order(
 /// signal in [`run`], a oneshot in tests).
 ///
 /// # Errors
-/// I/O errors from binding or accepting on the listen socket.
+/// I/O errors from binding the listen sockets — a port that is taken is named
+/// — and what [`run_until_on_listeners`] returns.
 pub async fn run_until<S>(cfg: RuntimeConfig, shutdown: S) -> std::io::Result<()>
 where
     S: std::future::Future<Output = ()> + Send + 'static,
 {
-    let listener = TcpListener::bind((cfg.bind_addr.as_str(), cfg.bind_port)).await?;
+    let listener = bind(&cfg.bind_addr, cfg.bind_port, "--port").await?;
     run_until_on_listener(cfg, listener, shutdown).await
+}
+
+/// Open `port` on `address`. An error names both, and `option`, with which the
+/// port is chosen.
+async fn bind(address: &str, port: u16, option: &str) -> std::io::Result<TcpListener> {
+    TcpListener::bind((address, port)).await.map_err(|error| {
+        let message = if error.kind() == std::io::ErrorKind::AddrInUse {
+            format!(
+                "network port {port} on {address} is already in use — stop the other program \
+                 that uses it, or choose another port with `{option}`"
+            )
+        } else {
+            format!("network port {port} on {address} cannot be opened: {error}")
+        };
+        std::io::Error::new(error.kind(), message)
+    })
 }
 
 /// Run the full node on an already-bound listener until `shutdown` resolves.
@@ -167,7 +242,7 @@ where
 /// ordered teardown are identical to [`run_until`].
 ///
 /// # Errors
-/// I/O errors from accepting on the listen socket.
+/// As [`run_until_on_listeners`].
 pub async fn run_until_on_listener<S>(
     cfg: RuntimeConfig,
     listener: TcpListener,
@@ -176,6 +251,39 @@ pub async fn run_until_on_listener<S>(
 where
     S: std::future::Future<Output = ()> + Send + 'static,
 {
+    run_until_on_listeners(cfg, listener, None, shutdown).await
+}
+
+/// [`run_until_on_listener`] with a listener for the household's devices too.
+///
+/// With `None` the port in [`RuntimeConfig::device_messaging`] is bound here; a
+/// node without device messaging closes a listener it is given.
+///
+/// Device messaging needs its port and the sign-in before anything of the home
+/// starts, so that a home does not run in part. It then starts after the
+/// control plane's components and is stopped before them: the devices are
+/// disconnected first, while the apiserver still answers. Should its listening
+/// socket turn out to be unusable while the home runs, the home stops in the
+/// same order and returns the error. If that is the socket of the apiserver,
+/// the devices are disconnected and the error is returned.
+///
+/// Other errors of `accept` stop nothing: neither one of a single connection
+/// nor that there is no room for another one at the moment.
+///
+/// # Errors
+/// The port for the devices is taken, or their sign-in cannot be used
+/// ([`crate::sign_in::SignInError`]); the error of `accept` that says that one
+/// of the two listening sockets cannot be used.
+pub async fn run_until_on_listeners<S>(
+    cfg: RuntimeConfig,
+    listener: TcpListener,
+    device_listener: Option<TcpListener>,
+    shutdown: S,
+) -> std::io::Result<()>
+where
+    S: std::future::Future<Output = ()> + Send + 'static,
+{
+    let devices = prepare_messaging(&cfg, device_listener).await?;
     let registry = seeded_registry(&cfg.node);
 
     let order = planned_order(cfg.intent).map_err(|e| {
@@ -208,10 +316,6 @@ where
     // shutdown channel so teardown can be sequenced in dependency order rather
     // than every component stopping at once.
     let (tx, rx) = watch::channel(false);
-    let shutdown_task = tokio::spawn(async move {
-        shutdown.await;
-        let _ = tx.send(true);
-    });
 
     // Spawn supervisors in bring-up order, each with its own stop signal.
     let mut supervisors = Vec::new();
@@ -227,9 +331,31 @@ where
         supervisors.push((*component, stop_tx, handle));
     }
 
+    // Device messaging comes after the control plane (`bootstrap::Plan`).
+    let messaging = devices.map(start_messaging);
+
+    // When the caller's future resolves, device messaging stops, and only then
+    // the flag flips. `serving` is dropped when the apiserver ends for a reason
+    // of its own, or with this whole future: nothing waits for the caller then.
+    let (serving, serving_ended) = oneshot::channel::<()>();
+    let shutdown_task = tokio::spawn(async move {
+        let end = async {
+            tokio::select! {
+                () = shutdown => {}
+                _ = serving_ended => {}
+            }
+        };
+        let outcome = messaging_until(messaging, end).await;
+        let _ = tx.send(true);
+        outcome
+    });
+
     // Serve until the top-level shutdown flag flips — the listener drains first,
     // so no new requests are accepted while components wind down.
-    serve(listener, registry.clone(), rx.clone(), tls_listener).await?;
+    let served = serve(listener, registry.clone(), rx.clone(), tls_listener).await;
+    drop(serving);
+    let messaging_ended = shutdown_task.await.map_err(std::io::Error::other);
+    served?;
     log_line("apiserver drained; stopping components in reverse dependency order");
 
     // Ordered graceful teardown: stop each component in reverse bring-up order,
@@ -241,9 +367,76 @@ where
         let _ = handle.await;
         log_line(&format!("stopped {}", component.id()));
     }
-    let _ = shutdown_task.await;
+    messaging_ended??;
     log_line("home stopped cleanly");
     Ok(())
+}
+
+/// What device messaging starts with, once everything that can go wrong
+/// before the start has not.
+struct Devices {
+    listener: TcpListener,
+    address: std::net::SocketAddr,
+    sign_in: SignIn,
+}
+
+/// Open the port for the household's devices, unless `listener` is it, and
+/// get their sign-in. `None` for a node without device messaging.
+async fn prepare_messaging(
+    cfg: &RuntimeConfig,
+    listener: Option<TcpListener>,
+) -> std::io::Result<Option<Devices>> {
+    let Some(messaging) = &cfg.device_messaging else {
+        return Ok(None);
+    };
+    let listener = match listener {
+        Some(listener) => listener,
+        None => bind(&cfg.bind_addr, messaging.bind_port, "--device-port").await?,
+    };
+    let address = listener.local_addr()?;
+    let sign_in = SignIn::load_or_create(&messaging.data_dir).map_err(std::io::Error::other)?;
+    Ok(Some(Devices {
+        listener,
+        address,
+        sign_in,
+    }))
+}
+
+/// Start device messaging and say where the devices connect and where their
+/// sign-in is. What the sign-in is, is not said.
+fn start_messaging(devices: Devices) -> Messaging {
+    let Devices {
+        listener,
+        address,
+        sign_in,
+    } = devices;
+    let which = if sign_in.is_new() {
+        "a new sign-in"
+    } else {
+        "the sign-in"
+    };
+    let messaging = Messaging::start(listener, &sign_in);
+    log_line(&format!(
+        "{which} for your devices is in {}",
+        sign_in.path().display()
+    ));
+    log_line(&format!("your devices can connect to {address}"));
+    messaging
+}
+
+/// Run device messaging, if the node has it, until `end` resolves or its
+/// listening socket cannot be used, and have it stopped when this returns.
+async fn messaging_until<E>(messaging: Option<Messaging>, end: E) -> std::io::Result<()>
+where
+    E: std::future::Future<Output = ()>,
+{
+    let Some(messaging) = messaging else {
+        end.await;
+        return Ok(());
+    };
+    let outcome = messaging.run_until(end).await;
+    log_line("your devices are disconnected");
+    outcome
 }
 
 /// Launch with the real OS signal (Ctrl-C / SIGTERM) as the shutdown trigger.
@@ -296,7 +489,10 @@ async fn wait_for_shutdown_signal() {
 }
 
 /// The apiserver accept loop. Serves each connection then closes it
-/// (`Connection: close`); exits when the shutdown flag flips.
+/// (`Connection: close`); exits when the shutdown flag flips, or with an
+/// error when the listening socket cannot be used. It goes on after every
+/// other error of `accept` ([`crate::accept`]), and the log says once when
+/// there is no room for another connection and once when there is again.
 ///
 /// When `tls` is `Some`, each accepted TCP connection is completed through the
 /// rustls handshake (terminating TLS, and enforcing the client certificate when
@@ -314,27 +510,24 @@ async fn serve(
     mut shutdown: watch::Receiver<bool>,
     tls: Option<TlsListener>,
 ) -> std::io::Result<()> {
+    let mut arrivals = Arrivals::new(log_line);
     loop {
-        tokio::select! {
-            accepted = listener.accept() => {
-                let (stream, _peer) = accepted?;
-                let reg = registry.clone();
-                let conn_shutdown = shutdown.clone();
-                let tls = tls.clone();
-                tokio::spawn(async move {
-                    if let Err(e) = serve_conn(stream, reg, conn_shutdown, tls).await {
-                        log_line(&format!("connection error: {e}"));
-                    }
-                });
+        // The flag flips, or nobody is left who could flip it.
+        let stop = async {
+            let _ = shutdown.wait_for(|stop| *stop).await;
+        };
+        let Some((stream, _peer)) = arrivals.next(|| listener.accept(), stop).await? else {
+            return Ok(());
+        };
+        let reg = registry.clone();
+        let conn_shutdown = shutdown.clone();
+        let tls = tls.clone();
+        tokio::spawn(async move {
+            if let Err(e) = serve_conn(stream, reg, conn_shutdown, tls).await {
+                log_line(&format!("connection error: {e}"));
             }
-            res = shutdown.changed() => {
-                if res.is_err() || *shutdown.borrow() {
-                    break;
-                }
-            }
-        }
+        });
     }
-    Ok(())
 }
 
 /// The TLS terminator for the listener: a cloneable `tokio-rustls` acceptor.
@@ -901,6 +1094,7 @@ mod tests {
             bind_addr: "127.0.0.1".to_string(),
             bind_port: 0,
             reconcile_interval: Duration::from_millis(20),
+            device_messaging: None,
             #[cfg(feature = "tls")]
             tls: None,
         };

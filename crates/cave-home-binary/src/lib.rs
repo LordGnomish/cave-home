@@ -29,7 +29,9 @@
 //! [`server`] (with [`supervisor`], [`lifecycle`], [`http`], [`apirest`]):
 //! `cave-home serve <role>` boots the K3s-class control plane, the apiserver
 //! HTTP surface, and the reconcile loop in-process and shuts them down
-//! gracefully in reverse bring-up order. Still open — install / upgrade /
+//! gracefully in reverse bring-up order. On a hub [`messaging`] runs the
+//! message broker for the household's devices in the same process; they sign
+//! in with the one [`sign_in`] of the home. Still open — install / upgrade /
 //! rollback mechanics and the config file/env loaders — is enumerated in
 //! `parity.manifest.toml` `[[unmapped]]`. The planning modules above perform
 //! no I/O so the decisions stay fully unit-testable.
@@ -41,6 +43,7 @@
 //! computed plan; there is no concept here of spawning a separate OS process
 //! for a pillar.
 
+mod accept;
 pub mod apirest;
 pub mod bootstrap;
 pub mod cli;
@@ -48,9 +51,11 @@ pub mod config;
 pub mod health;
 pub mod http;
 pub mod lifecycle;
+pub mod messaging;
 pub mod node;
 pub mod server;
 pub mod shutdown;
+pub mod sign_in;
 pub mod supervisor;
 pub mod table;
 #[cfg(feature = "tls")]

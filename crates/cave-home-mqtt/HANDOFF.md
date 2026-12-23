@@ -49,7 +49,7 @@ delivery, persistent sessions and LWT unit-testable without sockets.
 ## Acceptance criteria
 
 - ✅ `cargo test -p cave-home-mqtt` — **330** unit/integration tests pass.
-- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+194** runtime
+- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+214** runtime
   tests (framing, and e2e over sockets: TCP, TLS handshake, WebSocket,
   QoS 1 round-trip, persistent session over the wire; 31 of them drive
   the listeners with MQTT 3.1.1 bytes; 30 cover refused CONNECT, session
@@ -62,12 +62,15 @@ delivery, persistent sessions and LWT unit-testable without sockets.
   ends; 17 Keep Alive: 6 over sockets for both versions on every
   listener, 2 over a stream in memory, 8 the period and the registry
   without sockets or a clock, 1 a wait that begins after the end of the
-  period). 524 total; the
+  period; 9 the stop of a server: 6 over sockets on every listener, 3 the
+  registry; 11 what a listener does after an error of `accept`). 544 total; the
   tests of the wait for CONNECT take about 17 seconds, those of
-  `tests/runtime_backlog.rs` about 20, those of Keep Alive about 9. CI's
-  workspace build does not enable `runtime`;
-  the `check`, `clippy` and `test` jobs each have a second step that
-  does, for this crate.
+  `tests/runtime_backlog.rs` about 20, those of Keep Alive about 9, those
+  of the stop about 1. CI's workspace build enables `runtime` since
+  `cave-home-binary` runs the broker (feature unification), so its `check`,
+  `clippy` and `test` jobs build and run the listeners twice: in the
+  workspace step, and in a second step that names the feature for this
+  crate.
 - ✅ MQTT 5.0 conformance-style codec tests (every packet round-trips;
   level-4 / reserved-bit / unknown-property / malformed-frame rejections).
 - ✅ QoS 0/1/2 round-trip tests (both the in-core router and over real
@@ -211,6 +214,35 @@ What the listeners do with a network connection as such, the same for 5.0
 and 3.1.1 clients on TCP, TLS and WebSocket (`runtime/mod.rs`, pinned by
 `tests/runtime_connections.rs`, `tests/runtime_backlog.rs`,
 `tests/runtime_keep_alive.rs` and the `tests/runtime_memory*.rs`).
+
+**Errors of `accept`.** A `serve_*` call ends when the server is stopped, or
+with an error of `accept` that says that the listening socket itself cannot
+be used. Every other error passes, and the listener goes on
+(`runtime/accept.rs`; the sorting is after accept(2)):
+
+| the error is about | errors | the listener |
+|---|---|---|
+| one connection, and is gone together with it | ECONNABORTED, EINTR and the network errors of a new TCP/IP connection: ENETDOWN, EPROTO, ENOPROTOOPT, EHOSTDOWN, ENONET, EHOSTUNREACH, ENETUNREACH, ECONNRESET, ETIMEDOUT | accepts again at once |
+| the listening socket | EBADF, EFAULT, EINVAL, ENOTSOCK, EOPNOTSUPP; an error without a number, which is Tokio's when the runtime of the listener is gone | ends with the error |
+| something else: no file descriptor (EMFILE, ENFILE), buffer or memory (ENOBUFS, ENOMEM) at the moment, a firewall rule (EPERM), whatever is not known | accepts again after a pause |
+
+The pause is 10 ms at first, twice as long each time up to a second, and 10
+ms again after a connection. In the meantime the open connections are served
+and new ones wait in the queue of the listening socket; a stop ends the pause
+at once. What was decided:
+
+- *The closed list is that of the errors that end a listener.* accept(2)
+  leaves the list of what passes open ("Various Linux kernels can return
+  other errors"). An error that is wrongly taken to pass costs an attempt a
+  second; one that is wrongly taken to be the end costs the listener.
+- *What is not known to belong to one connection is waited out,* so that an
+  error that stays does not keep the listener busy.
+- *Nobody is told that a listener waits.* The server has no log and no
+  interface for it. The hub program has a line in its log for its own port
+  only.
+
+The pins are the tests in `runtime/accept.rs`, and
+`crates/cave-home-binary/tests/program.rs` with the hub program as a process.
 
 **One connection speaks for a client.** The broker core knows clients by
 client identifier. The runtime keeps the broker and the registry of
@@ -454,13 +486,58 @@ every listener for both versions, and 14 MiB wait until it reads them.
 `DEFAULT_CLOSE_TIMEOUT` = 5 seconds. Whatever closes a connection — its
 client (DISCONNECT, the end of the stream), a packet the listeners do not
 take, a session takeover, the broker, a packet that does not fit into the
-queue, a Keep Alive that has run out — the broker hears of it at once and
-the connection is not read any more. The writer then has this long to
+queue, a Keep Alive that has run out, the stop of the server — the broker
+hears of it at once and the connection is not read any more. The writer then has this long to
 write what is queued, a refusing CONNACK or the DISCONNECT with the
 reason at the end, and to close the connection. A writer that is not done
 by then is stopped where it is (its client does not read), and the socket
 is closed in any case. The client identifier can connect again from the
 moment the connection is to be closed.
+
+**Stopping.** `Server::stop()` ends what the `serve_*` calls began. It
+closes the listeners and every connection and returns when that is done: the
+ports are free, each `serve_*` call returns `Ok(())`, and no task of the
+server is left. A stopped server stays stopped. A `serve_*` call that ends
+without a stop, because its listening socket cannot be used, leaves its
+connections open.
+
+| the connection | what it is sent |
+|---|---|
+| of a 5.0 client | what is queued, then DISCONNECT with Reason Code 0x8B (Server shutting down, 5.0 §3.14.2.1), if that fits into the queue |
+| of a 3.1.1 client | what is queued (3.1.1 §3.14: only a client sends DISCONNECT) |
+| without an accepted CONNECT: silent, in the TLS handshake, in the WebSocket upgrade, half a CONNECT | nothing (5.0 `[MQTT-3.14.0-1]`: no DISCONNECT before a CONNACK that accepts); it is closed at once, whatever is left of the wait for CONNECT |
+
+All connections are closed at the same time, and each has the close timeout
+as always, so clients that do not read hold the stop up for one close
+timeout together.
+
+What was decided where the standards leave room:
+
+- *The Wills are published, after all connections have been closed.* The
+  Will is published when "The Server closes the Network Connection without
+  first receiving a DISCONNECT packet with a Reason Code 0x00" (5.0
+  §3.1.2.5), and 3.1.1 `[MQTT-3.1.2-8]` excepts only a DISCONNECT from the
+  client. Both allow a server that shuts down to defer that "until a
+  subsequent restart" (§3.1.2.5). Deferring needs something that outlives the
+  process, and the broker keeps nothing on disk, so it does not defer. It
+  hears of the lost connections when the registry is empty: a Will goes to
+  the retained messages and the sessions, and to no client. The other order
+  would send every subscriber the Will of every device of the home, for a
+  moment in which none of them is broken, and a client that has been sent
+  its DISCONNECT may not be sent a packet after it (5.0
+  `[MQTT-3.14.4-1]`). As the retained messages end with the process, a
+  client learns about the stop from its own connection.
+- *How it is built.* The hub has a flag that is set under the lock of the
+  registry, after the registered connections have been closed: a CONNECT
+  that comes later does not reach the broker. The accept loops, the
+  handshakes and the connections wait for the flag next to what they wait
+  for anyway. Each of them holds a `Running` until its listener or socket is
+  closed, and the stop waits until none is left.
+- *What the caller owes.* A `serve_*` future has to be able to finish: run
+  it in a task, or poll it together with the stop.
+
+The pins are `tests/runtime_stop.rs` and the tests of the registry in
+`runtime/mod.rs`.
 
 **One WebSocket message, many packets.** A binary message holds any
 number of packets (5.0 `[MQTT-6.0.0-2]`, 3.1.1 `[MQTT-6.0.0-2]`). Both
@@ -533,8 +610,13 @@ auth.add_user("admin", b"secret");
 
 let server = Server::new(Broker::new(BrokerConfig::default(), auth));
 let tcp = TcpListener::bind("0.0.0.0:1883").await?;
-server.serve_tcp(tcp).await?;                   // also serve_tls / serve_ws
+// Also serve_tls / serve_ws. Runs until server.stop() is called, from
+// another task or polled next to it, or the listening socket cannot be used.
+server.serve_tcp(tcp).await?;
 ```
+
+`crates/cave-home-binary/src/messaging.rs` is this in the hub program, with a
+sign-in of the home's own instead of the one above.
 
 ## What's next (see `[[unmapped]]` in the manifest)
 
@@ -548,10 +630,11 @@ server.serve_tcp(tcp).await?;                   // also serve_tls / serve_ws
    client names (see **Network connections**); assigning one from the
    server side (CONNACK property Server Keep Alive, §3.2.2.3.14) is
    open, and so is the server-side AUTH exchange (§4.12).
-4. **cavehomectl / portal wiring** — `Broker::prometheus()` and the
-   `BrokerHook` seam are the integration points; cross-crate wiring was
-   kept out of this isolated worktree to avoid destabilising the
-   workspace.
+4. **cavehomectl / portal / automation wiring** — the hub program
+   (`cave-home server`, crate `cave-home-binary`) runs the broker on plain
+   TCP and stops it. Nothing inside the hub listens to it yet:
+   `Broker::prometheus()` and the `BrokerHook` seam are the integration
+   points.
 
 ## Branch / merge status
 
