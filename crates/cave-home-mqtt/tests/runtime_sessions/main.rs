@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The sessions of devices over real sockets: how many messages are under way
 //! to a client, what it is sent when it comes back, what is kept for it and
-//! for how long. Compiled only with `--features runtime`.
+//! for how long; and how many retained messages are kept. Compiled only with
+//! `--features runtime`.
 //!
 //! Every test with a [`Version`] runs for both. "5.0" is the OASIS Standard
 //! "MQTT Version 5.0" (7 March 2019), "3.1.1" the OASIS Standard "MQTT Version
@@ -12,6 +13,7 @@
 mod ending;
 mod log;
 mod message_expiry;
+mod retained;
 mod under_way;
 mod waiting;
 mod will_checked;
