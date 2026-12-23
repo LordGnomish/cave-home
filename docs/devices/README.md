@@ -22,6 +22,7 @@ its name leads there.
 | What the roof gives and the house takes | [`energy:`](energy.md) |
 | Devices with [ESPHome](esphome.md) | `esphome:` |
 | [Busch-Jaeger free@home](free-at-home.md) | `freeathome:` |
+| [UniFi](unifi.md): who is at home by their phones, the Wi-Fi for guests, cameras, the doorbell, doors | `unifi:` |
 | Who is at home, zones, the sun | `person:`, `zone:`, `sun:`, `device_tracker:` |
 | [Calendars](calendars.md): the days of the bins, the family | `calendar:` |
 | Switches, numbers and texts of your own, counters, timers, weekly plans, scenes, scripts | [`input_boolean:`, `timer:`, `scene:` and others](helpers.md) |

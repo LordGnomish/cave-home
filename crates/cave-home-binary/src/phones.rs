@@ -86,6 +86,13 @@ mod tests {
     }
 
     #[test]
+    fn the_page_is_there() {
+        let path = PAGE.split_once("/blob/main/").map_or("", |(_, path)| path);
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        assert!(repository.join(path).is_file(), "{PAGE}");
+    }
+
+    #[test]
     fn without_a_phone_there_is_nothing_to_copy() {
         let said = told(&[], "192.0.2.1");
         assert!(said.starts_with("There is nothing on the Wi-Fi"), "{said}");
