@@ -119,11 +119,8 @@ impl Target {
                 |ids: &[String], id: Option<&String>| id.is_some_and(|id| ids.contains(id));
             for entity in known.entities.list() {
                 let room = known.area_of(&entity.entity_id).map(|room| room.id);
-                // What only says something about the device itself is not what
-                // a person means by a room.
-                let is_main = entity.hidden_by.is_none() && entity.entity_category.is_none();
                 let device = entity.device_id.as_ref();
-                if is_main && (is_meant(rooms, room.as_ref()) || is_meant(devices, device)) {
+                if is_meant(rooms, room.as_ref()) || is_meant(devices, device) {
                     found.insert(entity.entity_id, false);
                 }
             }
