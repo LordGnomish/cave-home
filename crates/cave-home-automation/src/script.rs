@@ -187,7 +187,7 @@ impl Script {
 /// step must not miss it, so the wait begins with the run itself. If it stands
 /// inside a block, which way the run takes to it is decided then as well.
 #[derive(Default)]
-pub struct Ahead {
+pub(crate) struct Ahead {
     /// The [`way`] at each `if` and `choose` the run comes to.
     ways: VecDeque<usize>,
     wait: Option<HassResult<Wait>>,
