@@ -10,7 +10,9 @@
 //!
 //! In a summer night in the far north the sun does not set, and in a winter
 //! night there it does not rise. There is no [event](on) on such a day, and
-//! the [next](next) one may be months away.
+//! the [next](next) one may be months away. Within half a degree of a pole the
+//! formulas find no sunrise and no sunset at all (from 89.6 degrees on none in
+//! fifty years), so a rule that waits for one never starts there.
 
 use time::{Date, Duration, OffsetDateTime, Time};
 

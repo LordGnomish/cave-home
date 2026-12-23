@@ -137,7 +137,7 @@ fn a_condition_without_an_answer_is_one_line_from_the_level_of_warnings_on() -> 
         house.press_the_button()
     };
     let expected = "a condition has no answer and counts as not met (error: condition error: \
-                    entity sensor.daylight state 'bright' is not numeric)";
+                    the state of sensor.daylight is not numeric)";
     for level in [
         LogLevel::Warn,
         LogLevel::Info,
@@ -154,10 +154,20 @@ fn a_condition_without_an_answer_is_one_line_from_the_level_of_warnings_on() -> 
 fn what_a_sensor_says_stays_in_its_line() -> TestResult {
     let house = House::with(Lamp::Works)?;
     // Two lines, and what a terminal takes for a command.
-    house.report("sensor.daylight", "very\r\nbright\u{1b}[2J")?;
-    let said = said(LogLevel::Warn, || house.press_the_button())?;
-    assert_eq!(said.len(), 1, "{said:#?}");
-    assert!(said[0].contains("'very  bright [2J'"), "{said:#?}");
+    let word = "very\r\nbright\u{1b}[2J";
+    house.report("sensor.daylight", word)?;
+    let lines = said(LogLevel::Warn, || house.press_the_button())?;
+    assert_eq!(lines.len(), 1, "{lines:#?}");
+    assert!(
+        !lines[0].contains("bright"),
+        "a rule leaves it out: {lines:#?}"
+    );
+    // Another part of the home may repeat it.
+    let lines = said(LogLevel::Warn, || {
+        tracing::warn!(target: "cave_home_hub", state = word, "a sensor says");
+        Ok(())
+    })?;
+    assert_eq!(lines, ["a sensor says (state: very  bright [2J)"]);
     Ok(())
 }
 

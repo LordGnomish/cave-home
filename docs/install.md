@@ -116,6 +116,8 @@ Most routers have a setting that always gives a computer the same address.
 - Where your home is, who lives there and what else is in it stands next to
   that, in `configuration.yaml`. The README has
   [an example](../README.md#say-what-is-in-your-home).
+- A Zigbee stick is allowed to work with your home as soon as it is in a USB
+  port. [Zigbee](devices/zigbee.md) says how the first lamp joins.
 - How your home is started, with another port for example, stands in
   `/etc/default/cave-home`, which explains itself.
 

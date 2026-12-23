@@ -2,7 +2,8 @@
 //! What the adapter of a device family says about its entities.
 
 use crate::home::Inner;
-use crate::{Attributes, Control, Home, Refused};
+use crate::known::Known;
+use crate::{Attributes, Control, Home, Refused, abilities};
 use cave_home_automation::state::{STATE_UNAVAILABLE, STATE_UNKNOWN};
 use cave_home_core::DeviceInfo;
 use cave_home_core::entity::ATTR_FRIENDLY_NAME;
@@ -78,7 +79,9 @@ impl OwnEntity {
     }
 
     /// Write down what the device has reported: `state`, `on` say, and all of
-    /// its `attributes`. Those that are left out are gone.
+    /// its `attributes`. Those that are left out are gone, also those that say
+    /// what it can do ([`feature`](crate::feature)). So an adapter that does not
+    /// know how its device is reports `unknown` together with them.
     ///
     /// Only a device says what its state is. An adapter does not report what
     /// it has just asked the device for. As a report comes from the device,
@@ -95,7 +98,8 @@ impl OwnEntity {
     ///
     /// One that cannot is `unavailable`, and no service asks it for anything.
     /// When it is back it is `unknown` until it reports: it may have been
-    /// switched at the wall in the meantime.
+    /// switched at the wall in the meantime. What it can do
+    /// ([`feature`](crate::feature)) is known all the time.
     ///
     /// # Errors
     /// As for [`report`](Self::report).
@@ -103,13 +107,32 @@ impl OwnEntity {
         self.with_id(|id| self.home.set_available(id, available))
     }
 
-    /// Remove it from the home for good: its state, its id, its name and its
-    /// room, and its device if that has no other. This is for a device that has
-    /// left the home, not for one that cannot be reached.
+    /// Take it out of the home, and its device if that has no other entity.
+    /// This is for something that a device does not have any more, not for a
+    /// device that cannot be reached.
+    ///
+    /// The home remembers it, because an adapter can be wrong about that, or
+    /// right for a minute only: while the software of a lamp is renewed the
+    /// lamp may say that it has no light. When it is [added](Home::add) again,
+    /// it has its id, and the name and the room a person has given it; so has
+    /// its device. If something else has got its id meanwhile, it gets another
+    /// one.
     ///
     /// # Errors
     /// [`Refused::Removed`]: somebody has done that already.
     pub fn remove(&self) -> Result<(), Refused> {
+        self.with_id(|id| self.home.take_out(id, Known::set_aside))
+    }
+
+    /// Take it out of the home for good, with nothing of it remembered.
+    ///
+    /// This is for something whose unique id another thing may get: a bridge can
+    /// give the number of a lamp that has left it to the next one, and that is
+    /// not to have the name, the room and the rules of the first.
+    ///
+    /// # Errors
+    /// As for [`remove`](Self::remove).
+    pub fn forget(&self) -> Result<(), Refused> {
         self.with_id(|id| self.home.remove_entity(id))
     }
 
@@ -141,6 +164,11 @@ impl Home {
     /// domain and unique id from now on, and after every restart.
     ///
     /// Its state is `unknown` until the first [`report`](OwnEntity::report).
+    /// What it can do ([`feature`](crate::feature)) is known if it has said that
+    /// before, also before the last start. Of one that is new nobody knows it:
+    /// an adapter that does reports `unknown` together with it at once, so that
+    /// the device can be asked for that before it has said how it is.
+    ///
     /// `control` is the way to its device; without one, for a sensor say, no
     /// service can ask it for anything.
     ///
@@ -216,7 +244,7 @@ impl Home {
         if before.is_some() {
             home.show_name(&id);
         } else {
-            home.write(&id, STATE_UNKNOWN, Attributes::new());
+            home.write(&id, STATE_UNKNOWN, home.abilities(&id));
         }
         Ok(id)
     }
@@ -240,6 +268,7 @@ impl Home {
                 adapter.was_closing = state == "closing";
             }
         }
+        self.inner.remember(entity_id, &attributes);
         self.inner.write(entity_id, state, attributes);
         Ok(())
     }
@@ -261,21 +290,33 @@ impl Home {
             } else {
                 STATE_UNAVAILABLE
             };
-            self.inner.write(entity_id, state, Attributes::new());
+            let abilities = self.inner.abilities(entity_id);
+            self.inner.write(entity_id, state, abilities);
         }
         Ok(())
     }
 
     /// Remove an entity for good: its state, its id, its name and its room,
     /// and its device if that has no other. This is for a person who wants it
-    /// out of the home; an adapter uses [`OwnEntity::remove`].
+    /// out of the home, so nothing of it is remembered, and if it is added
+    /// again it is a new one. An adapter uses [`OwnEntity::remove`], or
+    /// [`OwnEntity::forget`].
     ///
     /// # Errors
     /// [`Refused::NoEntity`]
     pub fn remove_entity(&self, entity_id: &str) -> Result<(), Refused> {
+        self.take_out(entity_id, Known::remove)
+    }
+
+    /// Have `entity_id` out of the home, and out of what it knows by `remove`.
+    fn take_out(
+        &self,
+        entity_id: &str,
+        remove: fn(&mut Known, &str) -> Result<(), Refused>,
+    ) -> Result<(), Refused> {
         let home = &*self.inner;
         let _turn = home.turn()?;
-        home.known.write().remove(entity_id)?;
+        remove(&mut home.known.write(), entity_id)?;
         home.has_changed();
         let _control = home.adapters.lock().remove(entity_id);
         home.states.async_remove(entity_id, None);
@@ -290,8 +331,25 @@ impl Inner {
     pub fn show_known(&self) {
         let entities = self.known.read().entities.list();
         for entity in entities {
-            let restored = Attributes::from([(ATTR_RESTORED.to_owned(), Value::Bool(true))]);
+            let mut restored = self.abilities(&entity.entity_id);
+            restored.insert(ATTR_RESTORED.to_owned(), Value::Bool(true));
             self.write(&entity.entity_id, STATE_UNAVAILABLE, restored);
+        }
+    }
+
+    /// What `entity_id` can do, as it has said last.
+    fn abilities(&self, entity_id: &str) -> Attributes {
+        self.known.read().abilities(entity_id)
+    }
+
+    /// Remember what `entity_id` can do from a report of it, in which it has
+    /// `said` this.
+    fn remember(&self, entity_id: &str, said: &Attributes) {
+        let domain = entity_id.split_once('.').map_or("", |(domain, _)| domain);
+        let now = abilities::of(domain, said);
+        if now != self.abilities(entity_id) {
+            self.known.write().set_abilities(entity_id, now);
+            self.has_changed();
         }
     }
 

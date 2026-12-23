@@ -194,6 +194,15 @@ impl Hub {
             .collect()
     }
 
+    /// The state of the first output of the device with the address `address`,
+    /// whatever it is called.
+    pub fn first_output_of(&self, address: &str) -> Option<State> {
+        let unique_id = format!("{}-1", address.replace(':', ""));
+        let mut known = self.home.entities().list().into_iter();
+        let entity = known.find(|entity| entity.unique_id == unique_id)?;
+        self.home.states().get(&entity.entity_id)
+    }
+
     /// Wait until `is_so`.
     pub async fn until(
         &self,

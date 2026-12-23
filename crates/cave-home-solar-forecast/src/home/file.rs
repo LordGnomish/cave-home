@@ -242,14 +242,24 @@ impl Roofs {
     /// # Errors
     /// The first thing a person has to change in it.
     pub fn from_text(text: &str) -> Result<Self, Problem> {
+        Self::read(text, None)
+    }
+
+    /// The same for a home that knows its place: `latitude` and `longitude` are
+    /// not in the text.
+    ///
+    /// # Errors
+    /// The first thing a person has to change in it.
+    pub fn from_text_at(text: &str, site: Site) -> Result<Self, Problem> {
+        Self::read(text, Some(site))
+    }
+
+    fn read(text: &str, site: Option<Site>) -> Result<Self, Problem> {
         let root = tree(text)?.ok_or_else(|| problem(1, "there is nothing in the file"))?;
-        let known = ["latitude", "longitude", "roofs", "clouds", "production"];
-        let house = Block::of(&root, &known)?;
-        let (north, latitude) = house.needed("latitude")?;
-        let (line, longitude) = house.needed("longitude")?;
-        let wrong = |line| move |error: crate::ForecastError| problem(line, error.to_string());
-        Site::new(latitude, 0.0).map_err(wrong(north))?;
-        let site = Site::new(latitude, longitude).map_err(wrong(line))?;
+        let known = ["roofs", "clouds", "production", "latitude", "longitude"];
+        let known = &known[..if site.is_some() { 3 } else { 5 }];
+        let house = Block::of(&root, known)?;
+        let site = site.map_or_else(|| place(&house), Ok)?;
 
         let missing = || problem(root.line, "`roofs` is missing");
         let roofs = house.get("roofs").ok_or_else(missing)?;
@@ -285,6 +295,15 @@ impl Roofs {
     }
 }
 
+/// Where the house is, by its file.
+fn place(house: &Block<'_>) -> Result<Site, Problem> {
+    let (north, latitude) = house.needed("latitude")?;
+    let (east, longitude) = house.needed("longitude")?;
+    let wrong = |line| move |error: crate::ForecastError| problem(line, error.to_string());
+    Site::new(latitude, 0.0).map_err(wrong(north))?;
+    Site::new(latitude, longitude).map_err(wrong(east))
+}
+
 fn roof(node: &Node) -> Result<PvArray, Problem> {
     let known = [
         "name",
@@ -299,10 +318,27 @@ fn roof(node: &Node) -> Result<PvArray, Problem> {
         let what = "`modules_power` is in watts: write 6200 for 6.2 kilowatts";
         return Err(problem(line, what));
     }
-    let (_, declination) = roof.needed("declination")?;
-    let (_, azimuth) = roof.needed("azimuth")?;
+    if power < 0.0 {
+        return Err(problem(line, "`modules_power` is more than 0"));
+    }
+    let within = |(line, value): (usize, f64), most: f64, what: &str| {
+        let is_right = (0.0..=most).contains(&value);
+        is_right.then_some(value).ok_or_else(|| problem(line, what))
+    };
+    let declination = within(
+        roof.needed("declination")?,
+        90.0,
+        "`declination` is from 0 for flat to 90 for upright",
+    )?;
+    let azimuth = within(
+        roof.needed("azimuth")?,
+        360.0,
+        "`azimuth` is a direction from 0 to 360, 180 for south",
+    )?;
     let efficiency = roof.number("efficiency")?;
-    let efficiency = efficiency.map_or(USUAL_EFFICIENCY, |(_, efficiency)| efficiency);
+    let efficiency = efficiency.map_or(Ok(USUAL_EFFICIENCY), |given| {
+        within(given, 1.0, "`efficiency` is from 0 to 1, 0.86 say")
+    })?;
     let wrong = |error: ArrayError| problem(roof.line, error.to_string());
     PvArray::new(power / 1000.0, declination, azimuth, efficiency).map_err(wrong)
 }

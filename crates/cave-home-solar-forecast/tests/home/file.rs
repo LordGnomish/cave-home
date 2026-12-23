@@ -79,7 +79,10 @@ fn what_is_wrong_is_told_with_its_line() {
         (long, "line 1: the file is too long"),
         (deep, "line 1: too many blocks"),
         ("latitude: [1".to_owned(), "this is no YAML from here on"),
-        ("- 1".to_owned(), "line 1: `latitude`, `longitude`, `roofs`"),
+        (
+            "- 1".to_owned(),
+            "line 1: `roofs`, `clouds`, `production`, `latitude`, `longitude`",
+        ),
         ("a: 1\n---\nb: 1".to_owned(), "a second text begins here"),
         ("a: &x 1\nb: *x".to_owned(), "line 2: write this out"),
         ("[a]: 1".to_owned(), "line 1: a name is expected here"),
@@ -113,7 +116,19 @@ fn what_is_wrong_is_told_with_its_line() {
         ),
         (
             in_house("declination: 30", "declination: 95"),
-            "line 6: panel tilt must be between flat and upright",
+            "line 8: `declination` is from 0 for flat to 90 for upright",
+        ),
+        (
+            in_house("azimuth: 180", "azimuth: 400"),
+            "line 9: `azimuth` is a direction from 0 to 360, 180 for south",
+        ),
+        (
+            in_house("efficiency: 0.8", "efficiency: 80"),
+            "line 13: `efficiency` is from 0 to 1, 0.86 say",
+        ),
+        (
+            in_house("modules_power: 6200", "modules_power: -6200"),
+            "line 7: `modules_power` is more than 0",
         ),
         (
             in_house("modules_power: 6200", "modules_power: .nan"),
@@ -146,4 +161,21 @@ fn what_is_wrong_is_told_with_its_line() {
         let problem = problem.unwrap_or_default();
         assert!(problem.contains(told), "{problem:?} is not {told:?}");
     }
+}
+
+/// The home knows already where it is.
+#[test]
+fn the_roofs_of_a_home_that_knows_its_place() -> TestResult {
+    let site = Site::new(41.0, 29.0)?;
+    let text = "roofs:\n  - modules_power: 6200\n    declination: 30\n    azimuth: 180\n";
+    let roofs = Roofs::from_text_at(text, site)?;
+    assert_eq!(roofs.site, site);
+    assert_eq!(roofs.roofs.len(), 1);
+    let twice = Roofs::from_text_at(&house(), site).err();
+    let twice = twice.map(|problem| problem.to_string()).unwrap_or_default();
+    assert!(
+        twice.starts_with("line 3: `latitude` is not known here"),
+        "{twice}"
+    );
+    Ok(())
 }

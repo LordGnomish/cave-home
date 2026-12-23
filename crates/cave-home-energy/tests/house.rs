@@ -444,3 +444,54 @@ async fn the_washing_machine_starts_when_there_is_sun_to_spare() -> TestResult {
     energy.stop().await;
     home.stop().await
 }
+
+/// Rules are read as soon as it has started, and find its sensors.
+#[tokio::test]
+async fn the_sensors_are_there_after_the_first_look() -> TestResult {
+    let home = home_at(datetime!(2021-06-01 12:00 +2))?;
+    say(&home, NOON)?;
+    let mut energy = Energy::start(config(&home), &home.home)?;
+    within("the first look", energy.first_look()).await?;
+    let spare = home.state("sensor.solar_power_to_spare");
+    assert_eq!(spare.as_deref(), Some("500"));
+    // Nobody waits for it twice.
+    within("nothing", energy.first_look()).await?;
+    energy.stop().await;
+    home.stop().await
+}
+
+/// A slip in a name is told, also for a counter and in a house without a meter,
+/// once for each. A sensor that is there and says nothing is no slip.
+#[tokio::test]
+async fn a_sensor_there_is_not_is_told() -> TestResult {
+    let log = Log::listen();
+    let home = home_at(datetime!(2021-06-01 12:00 +2))?;
+    say(&home, NOON)?;
+    home.home.set_available("sensor.garage", false)?;
+    let mut config = config(&home);
+    config.grid = None;
+    config.roofs[0].energy = Some("sensor.rof_total".to_owned());
+    let energy = Energy::start(config, &home.home)?;
+    home.until_it_is("sensor.solar_energy_today", "unknown")
+        .await?;
+    home.clock.pass(minutes(9));
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert_eq!(log.lines(), [""; 0]);
+    home.clock.pass(minutes(2));
+    within("a line in the log", async {
+        while log.lines().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await?;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert_eq!(
+        log.lines(),
+        [
+            "your home has no `sensor.rof_total`, which you have named for its energy — \
+             `cave-home devices` shows what your sensors are called"
+        ]
+    );
+    energy.stop().await;
+    home.stop().await
+}

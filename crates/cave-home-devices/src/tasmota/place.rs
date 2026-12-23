@@ -8,6 +8,10 @@
 //! introduced itself again ([`Place::before`]). It says what the device is,
 //! not how it is: which outputs it has, so that a lamp can be switched as soon
 //! as it is back.
+//!
+//! What is known of a device belongs to it, and its last will to its topic. When
+//! that says that nobody is there it may be about somebody else, so whoever is
+//! there is asked before the home believes it ([`Presence::InDoubt`]).
 
 use super::control::{Order, Outlet};
 use super::entities::{
@@ -19,7 +23,7 @@ use cave_home_tasmota::{
     Change, Command as Tell, Device, DeviceTopic, FullTopic, Incoming, LightKind, MacAddress,
     Outgoing, Output,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::mpsc;
@@ -27,13 +31,41 @@ use tokio::sync::mpsc;
 /// The state of an entity whose device has said something nobody understands.
 const UNKNOWN: &str = "unknown";
 
+/// What the last will of a device says for as long as it is there.
+pub const ONLINE: &[u8] = b"Online";
+
+/// The payload of the question who a device is, `Status 5`. No other question
+/// has the same.
+const WHO_IT_IS: &str = "5";
+
 /// A state and its attributes.
 type State = (&'static str, Attributes);
 
+/// Whether there is a device at a topic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Presence {
+    /// There is one, which has said so.
+    There,
+    /// The last will says that there is none any more. That is what one device
+    /// has left behind, and another one can have the same topic. And anybody can
+    /// take away what the broker keeps while the device is there. So whoever is
+    /// there is asked who it is, as often as a device that has just connected.
+    InDoubt,
+    /// Nobody has answered.
+    Nobody,
+}
+
 /// A topic, and the device that is reached there.
 pub struct Place {
+    full_topic: FullTopic,
+    /// Where the last will of the device is.
+    last_will: String,
+    presence: Presence,
+    /// The device has taken its last will away, because it has another topic
+    /// from now on. Nobody waits here for it to come back.
+    has_moved: bool,
     /// What the device has said since it connected.
-    pub device: Device,
+    device: Device,
     /// What it had said before, until it has introduced itself again.
     before: Option<Device>,
     /// Who was here last. A device that has connected again has to say who it
@@ -43,8 +75,8 @@ pub struct Place {
     listens_from: Option<Instant>,
     /// What the home has of it.
     shown: BTreeMap<Output, Shown>,
-    /// Whether two devices have answered since it connected.
-    is_shared: bool,
+    /// Who else has answered since it connected: other devices with this topic.
+    others: BTreeSet<MacAddress>,
     /// Whether the log says that two devices have this topic.
     is_said_shared: bool,
     /// Whether the log says that nobody knows which device this is.
@@ -57,66 +89,161 @@ struct Shown {
     entity: NewEntity,
     /// What was reported last, since it has been available.
     state: Option<State>,
+    /// Whether it was told something, and the device has said nothing since.
+    is_told: bool,
 }
 
 impl Place {
-    pub fn new(full_topic: &FullTopic, topic: &DeviceTopic) -> Self {
+    /// The place at `topic`, whose last will is on the topic `last_will`. Nobody
+    /// is there yet.
+    pub fn new(full_topic: &FullTopic, topic: &DeviceTopic, last_will: String) -> Self {
         Self {
+            full_topic: full_topic.clone(),
+            last_will,
+            presence: Presence::Nobody,
+            has_moved: false,
             device: Device::new(full_topic.clone(), topic.clone()),
             before: None,
             address: None,
             listens_from: None,
             shown: BTreeMap::new(),
-            is_shared: false,
+            others: BTreeSet::new(),
             is_said_shared: false,
             is_said_nameless: false,
         }
     }
 
-    /// Whether the device is connected.
+    /// Whether there is a device.
     pub fn is_there(&self) -> bool {
-        self.device.is_online() == Some(true)
+        self.presence == Presence::There
     }
 
-    /// The device has connected, or has to be asked for everything again. It
-    /// listens from `from` on.
-    pub fn starts(&mut self, full_topic: &FullTopic, from: Instant) {
-        self.start_anew(full_topic);
+    /// Who the device says it is, since it connected.
+    pub const fn says_it_is(&self) -> Option<MacAddress> {
+        self.device.address()
+    }
+
+    /// Whether no device is expected here: the one there was has another topic,
+    /// or nobody knows which one it was. Somebody else may still answer.
+    pub fn is_vacant(&self) -> bool {
+        !self.is_there() && (self.has_moved || self.address.is_none())
+    }
+
+    /// Whether other devices have answered as well since it connected.
+    fn is_shared(&self) -> bool {
+        !self.others.is_empty()
+    }
+
+    /// Whether the device with this address is one of these others.
+    pub fn is_shared_with(&self, address: MacAddress) -> bool {
+        self.others.contains(&address)
+    }
+
+    /// Whether nobody is here, and nobody is expected.
+    pub fn is_over(&self) -> bool {
+        self.presence == Presence::Nobody && self.is_vacant()
+    }
+
+    /// There is a device, which has just connected. It listens from `from` on.
+    pub fn starts(&mut self, from: Instant) {
+        self.start_anew();
+        self.presence = Presence::There;
+        self.has_moved = false;
         self.listens_from = Some(from);
     }
 
+    /// The device is asked for everything again, because messages are missing,
+    /// or another one has answered in its place. The home keeps what it was told
+    /// last until the device has answered. A state that goes and comes back
+    /// would start automations.
+    pub fn starts_over(&mut self, now: Instant) {
+        self.starts(now);
+        self.begin_to_ask();
+    }
+
+    /// Ask who is here, from `from` on.
+    fn asks_who_is_here(&mut self, from: Instant) {
+        self.start_anew();
+        self.presence = Presence::InDoubt;
+        self.listens_from = Some(from);
+        self.begin_to_ask();
+    }
+
+    /// A [`Device`] has questions when it is online, and learns that from its
+    /// messages.
+    fn begin_to_ask(&mut self) {
+        let online = self.full_topic.incoming(&self.last_will, ONLINE, true);
+        if let Ok(online) = online {
+            self.device.receive(&online);
+        }
+    }
+
     /// Nothing the device has said until now says how it is from now on.
-    fn start_anew(&mut self, full_topic: &FullTopic) {
-        let device = Device::new(full_topic.clone(), self.device.topic().clone());
+    fn start_anew(&mut self) {
+        let device = Device::new(self.full_topic.clone(), self.device.topic().clone());
         let before = std::mem::replace(&mut self.device, device);
         if before.is_ready() {
             // If it has introduced itself alone, it is not said any more.
-            self.is_said_shared &= self.is_shared;
+            self.is_said_shared &= self.is_shared();
             self.before = Some(before);
         }
-        self.is_shared = false;
+        self.others.clear();
         self.listens_from = None;
     }
 
-    /// The device has gone, as `message` says.
-    pub fn leaves(
-        &mut self,
-        full_topic: &FullTopic,
-        message: &Incoming<'_>,
-    ) -> Result<(), Refused> {
-        self.start_anew(full_topic);
-        self.device.receive(message);
+    /// The last will says that the device has gone; `has_moved`, that it has
+    /// another topic from now on. Whoever is here all the same is asked who it
+    /// is, from `from` on.
+    pub fn leaves(&mut self, home: &Home, has_moved: bool, from: Instant) -> Result<(), Refused> {
+        self.note_unanswered(home);
+        self.has_moved |= has_moved;
+        self.asks_who_is_here(from);
         self.hide()
     }
 
-    /// The device with this address is here now. If there was another one, the
-    /// home cannot reach it any more.
-    pub fn is_taken_by(&mut self, address: MacAddress) -> Result<(), Refused> {
+    /// Take in what was said here just now, and return what it changes.
+    pub fn hears(&mut self, message: &Incoming<'_>, now: Instant) -> Vec<Change> {
+        if self.is_there() {
+            for shown in self.shown.values_mut() {
+                shown.is_told = false;
+            }
+            let changes = self.device.receive(message);
+            if self.is_shared() || changes.contains(&Change::SharedTopic) {
+                self.note_who_else(message);
+            }
+            return changes;
+        }
+        if self.presence == Presence::Nobody {
+            self.asks_who_is_here(now);
+        }
+        self.device.receive(message);
+        if self.device.address().is_none() && !message.introduces_a_device() {
+            return Vec::new();
+        }
+        // There is one. What was said before can be from the one that has gone.
+        self.starts(now);
+        self.device.receive(message)
+    }
+
+    /// The device with this address is here now, or with `None` nobody knows
+    /// which one is. If there was another one, the home cannot reach it here any
+    /// more.
+    pub fn is_taken_by(&mut self, address: Option<MacAddress>) -> Result<(), Refused> {
         let hidden = self.hide();
         self.shown.clear();
         self.before = None;
-        self.address = Some(address);
+        self.address = address;
         hidden
+    }
+
+    /// The device that was here is at another topic now. If there is another one
+    /// here, that is going to say who it is: it is asked from `from` on, unless
+    /// it is being asked already.
+    pub fn is_left(&mut self, from: Instant) -> Result<(), Refused> {
+        if self.says_it_is().is_some() {
+            self.asks_who_is_here(from);
+        }
+        self.is_taken_by(None)
     }
 
     /// The device as it has introduced itself last.
@@ -143,7 +270,18 @@ impl Place {
         }
         self.listens_from = None;
         let question = self.device.next_question(now);
-        let is_done = question.is_none() && self.next_moment().is_none();
+        if self.presence == Presence::InDoubt {
+            let asks_who_it_is = |question: &Outgoing| question.payload == WHO_IT_IS;
+            if !question.as_ref().is_none_or(asks_who_it_is) {
+                // That was asked often enough, and the rest is for a device.
+                self.start_anew();
+                self.presence = Presence::Nobody;
+                return None;
+            }
+            return question;
+        }
+        // One that has gone is not expected to answer.
+        let is_done = self.is_there() && question.is_none() && self.next_moment().is_none();
         if is_done && self.device.address().is_none() && !self.is_said_nameless {
             self.is_said_nameless = true;
             tracing::warn!(
@@ -156,9 +294,14 @@ impl Place {
         question
     }
 
-    /// Two devices have answered one question.
-    pub fn note_shared(&mut self) {
-        self.is_shared = true;
+    /// Two devices or more have answered who is here, one of them perhaps with
+    /// `message`. A [`Device`] keeps the first of them only.
+    fn note_who_else(&mut self, message: &Incoming<'_>) {
+        let mut anybody = Device::new(self.full_topic.clone(), self.device.topic().clone());
+        anybody.receive(message);
+        let first = self.says_it_is();
+        let other = anybody.address().filter(|other| first != Some(*other));
+        self.others.extend(other);
         if !self.is_said_shared {
             self.is_said_shared = true;
             tracing::warn!(
@@ -166,6 +309,35 @@ impl Place {
                 "two devices have the topic `{}`, so your home can show only one of them and \
                  cannot tell what is said by which; give each of them a topic of its own",
                 self.topic()
+            );
+        }
+    }
+
+    /// The home has told `output` something. A device answers every command.
+    pub fn has_told(&mut self, output: Output) {
+        if let Some(shown) = self.shown.get_mut(&output) {
+            shown.is_told = true;
+        }
+    }
+
+    /// The device has gone, and what it was told last has probably not
+    /// happened. The broker notices only after a while that a device has no
+    /// power any more, and until then nobody can know that.
+    fn note_unanswered(&mut self, home: &Home) {
+        let mut told = Vec::new();
+        for shown in self.shown.values_mut() {
+            if let (true, Some(id)) = (std::mem::take(&mut shown.is_told), shown.own.id()) {
+                let state = home.states().get(&id);
+                let name = state.and_then(|state| one_line(&state.name()));
+                told.push(format!("`{id}` ({})", name.unwrap_or_default()));
+            }
+        }
+        if !told.is_empty() {
+            tracing::warn!(
+                target: "cave_home_devices",
+                "the connection to {} was lost before it answered what it was told last, so that \
+                 may not have happened; check that it has power",
+                told.join(", ")
             );
         }
     }
@@ -215,7 +387,7 @@ impl Place {
         let entities = entities(&self.device, address);
         // It can have been set up differently: what it is not any more goes.
         // With two devices at one topic it may be the other one that says so.
-        let mut has_others = is_new && !self.is_shared;
+        let mut has_others = is_new && !self.is_shared();
         if has_others {
             self.shown.retain(|output, _| entities.contains_key(output));
         }
@@ -246,7 +418,13 @@ impl Place {
             let before = self.shown.remove(&output);
             let before = before.filter(|shown| shown.own.id() == own.id());
             let state = before.and_then(|shown| shown.state);
-            self.shown.insert(output, Shown { own, entity, state });
+            let shown = Shown {
+                own,
+                entity,
+                state,
+                is_told: false,
+            };
+            self.shown.insert(output, shown);
         }
         if has_others {
             self.remove_others(home, address)?;
@@ -254,15 +432,28 @@ impl Place {
         Ok(())
     }
 
-    /// Remove what the home knows of the device and the device has not got any
-    /// more, also if that is from before the last start of the hub.
+    /// Take out of the home what it knows of the device and the device has not
+    /// got any more, also if that is from before the last start of the hub. The
+    /// log says so, because there can be rules about it.
     fn remove_others(&self, home: &Home, address: MacAddress) -> Result<(), Refused> {
+        let mut gone = Vec::new();
         for known in home.own_entities(PLATFORM) {
-            let mut shown = self.shown.values();
-            let is_shown = shown.any(|shown| shown.own.id() == known.id());
+            let id = known.id();
+            let is_shown = self.shown.values().any(|shown| shown.own.id() == id);
             if belongs_to(known.unique_id(), address) && !is_shown {
                 unless_stopped(known.remove())?;
+                gone.extend(id.map(|id| format!("`{id}`")));
             }
+        }
+        if !gone.is_empty() {
+            tracing::warn!(
+                target: "cave_home_devices",
+                "the device with the topic `{}` has no {} any more, so your home has taken it out; \
+                 if the device has it again, your home knows it again, with its name, its room and \
+                 your rules",
+                self.topic(),
+                gone.join(", ")
+            );
         }
         Ok(())
     }
@@ -286,17 +477,20 @@ impl Place {
     /// The state of `output`, `None` while it is not known.
     fn state(&self, output: Output) -> Option<State> {
         let shown = self.shown.get(&output)?;
+        let attributes = |is_on: bool| {
+            if shown.entity.domain == LIGHT {
+                attributes(self.light(output), self.device.light(), is_on)
+            } else {
+                Attributes::new()
+            }
+        };
         let Some(is_on) = self.device.is_on(output) else {
-            // It has said a word nobody understands: what was known is over.
+            // It has said a word nobody understands: how it was is over, and
+            // what it can do is not.
             let was_known = shown.state.is_some();
-            return was_known.then(|| (UNKNOWN, Attributes::new()));
+            return was_known.then(|| (UNKNOWN, attributes(false)));
         };
-        let attributes = if shown.entity.domain == LIGHT {
-            attributes(self.light(output), self.device.light(), is_on)
-        } else {
-            Attributes::new()
-        };
-        Some((if is_on { "on" } else { "off" }, attributes))
+        Some((if is_on { "on" } else { "off" }, attributes(is_on)))
     }
 
     /// `tell` the home about every entity of the device. One that somebody has

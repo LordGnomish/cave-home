@@ -50,6 +50,13 @@ pub enum Command {
         address: String,
         flags: Box<ConfigLayer>,
     },
+    /// Give the home that runs an order: `words`, for the part `to`
+    /// ([`crate::orders`]).
+    Order {
+        to: &'static str,
+        words: Vec<String>,
+        flags: Box<ConfigLayer>,
+    },
     /// Print the resolved configuration.
     ConfigShow,
     /// Join this node to an existing home (carries the invite the wizard
@@ -57,10 +64,28 @@ pub enum Command {
     NodeJoin { invite: String },
     /// List the nodes that make up this home. Not ready yet.
     NodeList,
-    /// Make a backup of the home's settings and history. Not ready yet.
-    Backup { dest: Option<String> },
-    /// Restore the home from a backup. Not ready yet.
-    Restore { src: String },
+    /// Make a copy of the home, in the folder `dest` from now on if one is
+    /// named.
+    Backup {
+        dest: Option<String>,
+        flags: Box<ConfigLayer>,
+    },
+    /// See whether the copy `file` is whole.
+    BackupCheck {
+        file: String,
+        flags: Box<ConfigLayer>,
+    },
+    /// Make up another key for the copies from now on.
+    BackupNewKey { flags: Box<ConfigLayer> },
+    /// Say how the copies are doing.
+    BackupStatus { flags: Box<ConfigLayer> },
+    /// Restore the home from the copy `src`, in the place of one that is there
+    /// if `replace` says so.
+    Restore {
+        src: String,
+        replace: bool,
+        flags: Box<ConfigLayer>,
+    },
     /// Print version and build information.
     Version,
     /// Print help. `topic` is `None` for the top-level help.
@@ -162,6 +187,7 @@ pub fn parse(argv: &[String]) -> Result<Command, ParseError> {
         "check-automations" => parse_look(rest, Look::Rules),
         "check-config" => parse_look(rest, Look::Settings),
         "hue" => parse_hue(rest),
+        "zigbee" => parse_zigbee(rest),
         "status" => no_args(rest, Command::Status),
         "version" => no_args(rest, Command::Version),
         "help" => Ok(Command::Help {
@@ -348,6 +374,62 @@ fn parse_hue(rest: &[String]) -> Result<Command, ParseError> {
     }
 }
 
+/// What a person wants of the Zigbee network. The words are for the adapter in
+/// the home that runs, which knows whether they are right.
+fn parse_zigbee(rest: &[String]) -> Result<Command, ParseError> {
+    let Some((sub, tail)) = rest.split_first() else {
+        return Err(ParseError::MissingArgument(
+            "zigbee action (join, devices, remove or new-network)",
+        ));
+    };
+    let help = || Command::Help {
+        topic: Some("zigbee".to_string()),
+    };
+    let sub = sub.as_str();
+    if is_help_flag(sub) {
+        return Ok(help());
+    }
+    if !matches!(sub, "join" | "devices" | "remove" | "new-network") {
+        return Err(ParseError::UnknownCommand(format!("zigbee {sub}")));
+    }
+    let mut flags = ConfigLayer::empty(Layer::Flags);
+    let (mut code, mut address, mut entity, mut agreed) = (None, None, None, None);
+    let mut it = tail.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "-h" | "--help" => return Ok(help()),
+            "--data-dir" => flags.data_dir = Some(take(&mut it, arg)?),
+            "--code" if sub == "join" => code = Some(take(&mut it, arg)?),
+            "--address" if sub == "join" => address = Some(take(&mut it, arg)?),
+            "--forget-devices" if sub == "new-network" => agreed = Some(arg.clone()),
+            other if other.starts_with('-') => {
+                return Err(ParseError::UnknownFlag(other.to_string()));
+            }
+            other if sub == "remove" && entity.is_none() => entity = Some(other.to_string()),
+            other => return Err(ParseError::UnexpectedArgument(other.to_string())),
+        }
+    }
+    let missing = match (sub, &code, &address, &entity) {
+        ("join", Some(_), None, _) => {
+            Some("device has this code: `--address` with the address on the label")
+        }
+        ("join", None, Some(_), _) => {
+            Some("code the device with this address has: `--code` with the code on the label")
+        }
+        ("remove", _, _, None) => Some("device: `cave-home zigbee devices` shows them"),
+        _ => None,
+    };
+    if let Some(what) = missing {
+        return Err(ParseError::MissingArgument(what));
+    }
+    let words = [Some(sub.to_string()), code, address, entity, agreed];
+    Ok(Command::Order {
+        to: "zigbee",
+        words: words.into_iter().flatten().collect(),
+        flags: Box::new(flags),
+    })
+}
+
 fn parse_config(rest: &[String]) -> Result<Command, ParseError> {
     let Some((sub, tail)) = rest.split_first() else {
         return Err(ParseError::MissingArgument("config action (check or show)"));
@@ -390,32 +472,84 @@ fn parse_node(rest: &[String]) -> Result<Command, ParseError> {
 }
 
 fn parse_backup(rest: &[String]) -> Result<Command, ParseError> {
-    if rest.first().is_some_and(|arg| is_help_flag(arg)) {
-        return Ok(Command::Help {
-            topic: Some("backup".to_string()),
-        });
-    }
-    let dest = rest.first().cloned();
-    if let Some(extra) = rest.get(1) {
-        return Err(ParseError::UnexpectedArgument(extra.clone()));
-    }
-    Ok(Command::Backup { dest })
+    let copies = match parse_copies(rest, "backup")? {
+        CopiesParse::Help(help) => return Ok(help),
+        CopiesParse::Words(copies) => copies,
+    };
+    let (mut words, flags) = (copies.words.into_iter(), copies.flags);
+    let dest = words.next();
+    let command = match dest.as_deref() {
+        Some("check") => Command::BackupCheck {
+            file: words
+                .next()
+                .ok_or(ParseError::MissingArgument("copy to check"))?,
+            flags,
+        },
+        Some("new-key") => Command::BackupNewKey { flags },
+        Some("status") => Command::BackupStatus { flags },
+        _ => Command::Backup { dest, flags },
+    };
+    words.next().map_or(Ok(command), |extra| {
+        Err(ParseError::UnexpectedArgument(extra))
+    })
 }
 
 fn parse_restore(rest: &[String]) -> Result<Command, ParseError> {
-    if rest.first().is_some_and(|arg| is_help_flag(arg)) {
-        return Ok(Command::Help {
-            topic: Some("restore".to_string()),
-        });
-    }
-    let src = rest
-        .first()
-        .cloned()
+    let copies = match parse_copies(rest, "restore")? {
+        CopiesParse::Help(help) => return Ok(help),
+        CopiesParse::Words(copies) => copies,
+    };
+    let mut words = copies.words.into_iter();
+    let src = words
+        .next()
         .ok_or(ParseError::MissingArgument("backup file"))?;
-    if let Some(extra) = rest.get(1) {
-        return Err(ParseError::UnexpectedArgument(extra.clone()));
+    if let Some(extra) = words.next() {
+        return Err(ParseError::UnexpectedArgument(extra));
     }
-    Ok(Command::Restore { src })
+    Ok(Command::Restore {
+        src,
+        replace: copies.replace,
+        flags: copies.flags,
+    })
+}
+
+/// What stands behind `backup` or `restore`.
+enum CopiesParse {
+    Help(Command),
+    Words(Copies),
+}
+
+struct Copies {
+    words: Vec<String>,
+    replace: bool,
+    flags: Box<ConfigLayer>,
+}
+
+/// `--data-dir`, which is that of `run`, `--replace` for `restore`, and the
+/// words between them.
+fn parse_copies(rest: &[String], command: &str) -> Result<CopiesParse, ParseError> {
+    let mut copies = Copies {
+        words: Vec::new(),
+        replace: false,
+        flags: Box::new(ConfigLayer::empty(Layer::Flags)),
+    };
+    let mut it = rest.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "-h" | "--help" => {
+                return Ok(CopiesParse::Help(Command::Help {
+                    topic: Some(command.to_string()),
+                }));
+            }
+            "--data-dir" => copies.flags.data_dir = Some(take(&mut it, arg)?),
+            "--replace" if command == "restore" => copies.replace = true,
+            other if other.starts_with('-') => {
+                return Err(ParseError::UnknownFlag(other.to_string()));
+            }
+            other => copies.words.push(other.to_string()),
+        }
+    }
+    Ok(CopiesParse::Words(copies))
 }
 
 /// Consume the next iterator item as the value for `flag`, or error.
@@ -595,6 +729,32 @@ cave-home check-automations [file] — look for mistakes in your rules
     )
 }
 
+const BACKUP_PAGE: &str = "\
+cave-home backup — keep a copy of your home for the day its disk breaks
+
+  backup <folder>      make a copy in this folder, on a USB stick for example,
+                       and keep the next ones there as well
+  backup               make another copy there now
+  backup status        say when the last good copy was made, and what is wrong
+  backup check <file>  see whether a copy is whole and your key opens it
+                       (changes nothing)
+  backup new-key       make up another key for the copies from now on
+
+  Everything is in a copy: rooms, names, rules, sign-ins, paired bridges and
+  the history. Your home can keep running meanwhile.
+
+  Each copy is locked. The first time you see a key: write it down on paper.
+  Nobody can open a copy without it, not even you.
+
+  Your home does not make copies by itself yet: say `cave-home backup` now
+  and then. Old copies are removed: those of the last seven days, four weeks
+  and twelve months stay.
+
+  Options:
+    --data-dir <path>    where your home's data is (/var/lib/cave-home unless
+                         you say otherwise)
+";
+
 /// The page about the settings of the home.
 fn settings_page() -> String {
     format!(
@@ -644,6 +804,53 @@ cave-home hue pair <address> — make your Hue bridge a part of your home
                          you say otherwise)
 ";
 
+/// The page about Zigbee devices.
+const ZIGBEE_PAGE: &str = "\
+cave-home zigbee — let Zigbee devices join your home, or remove them
+
+  Your home needs a Zigbee stick for them, and the settings of your home say
+  where it is. The home has to run while you use these commands, and they are
+  for the user it runs as: if the system started your home, put `sudo` in
+  front.
+
+  zigbee join              let new devices join for 4 minutes. Reset the
+                           device, as its manual says, and wait: this shows
+                           what has joined, and what it is called in a rule.
+                           Ctrl-C ends it earlier.
+  zigbee devices           show your Zigbee devices, and which of them cannot
+                           be reached
+  zigbee remove <device>   remove a device and everything that belongs to it.
+                           One of its names is enough, light.porch for example
+  zigbee new-network       begin again, if your stick is broken or has the
+                           network of another home. It says first what you lose
+
+  Options:
+    --code <code>        only with join: let one device in, with the code on
+                         its label
+    --address <address>  only with join, and with a code: the address of the
+                         device, 16 digits from 0 to F on the same label
+    --data-dir <path>    where your home's data is (/var/lib/cave-home unless
+                         you say otherwise)
+
+  If a device does not join: bring it closer to the stick, keep the stick away
+  from other plugs with a cable, and reset the device once more. One that was
+  in another home does not join before it is reset.
+";
+
+const RESTORE_PAGE: &str = "\
+cave-home restore <file> — put your home back from a copy
+
+  Stop your home first. The command asks for the key on your paper. Then it
+  looks at the whole copy, and only if that is good it puts your home back:
+  all of it, or nothing.
+
+  Options:
+    --replace            put the copy in the place of a home that is there;
+                         that one is kept next to it
+    --data-dir <path>    where to put your home (/var/lib/cave-home unless you
+                         say otherwise)
+";
+
 /// Grandma-friendly help text. `topic` selects a per-command page; `None` is
 /// the top-level overview. Pure: returns the string, never prints.
 #[must_use]
@@ -654,6 +861,7 @@ pub fn help_text(topic: Option<&str>) -> String {
         Some("check-automations") => rules_page(),
         Some("check-config") => settings_page(),
         Some("hue") => HUE_PAGE.to_string(),
+        Some("zigbee") => ZIGBEE_PAGE.to_string(),
         Some("server" | "serve") => role_page(ServeRole::Server),
         Some("agent") => role_page(ServeRole::Agent),
         Some("etcd") => role_page(ServeRole::Etcd),
@@ -684,20 +892,8 @@ cave-home node — work with the parts of your home
   node join <invite>  add this part to an existing home using an invite
 "
         .to_string(),
-        Some("backup") => "\
-cave-home backup [folder] — save a copy of your home's settings and history
-
-  Not ready yet: for now this command only says so, and makes no copy.
-  Until then you can copy the data folder of your home yourself: both
-  sign-ins are in it.
-"
-        .to_string(),
-        Some("restore") => "\
-cave-home restore <file> — put your home back from a saved copy
-
-  Not ready yet: for now this command only says so, and puts nothing back.
-"
-        .to_string(),
+        Some("backup") => BACKUP_PAGE.to_string(),
+        Some("restore") => RESTORE_PAGE.to_string(),
         Some("version") => "\
 cave-home version — show which build of cave-home you are running
 "
@@ -713,7 +909,12 @@ cave-home — your home, in one place
     check-automations  look for mistakes in your rules
     check-config       look for mistakes in the settings of your home
     hue pair           make your Hue bridge a part of your home
+    zigbee join        let a Zigbee device join your home
+    zigbee devices     show your Zigbee devices
+    zigbee remove      remove a Zigbee device
     config show        show how your home is started
+    backup             keep a copy of your home for the day its disk breaks
+    restore            put your home back from a copy
     version            show which build you are running
     help <topic>       explain one of these commands
 
@@ -721,8 +922,6 @@ cave-home — your home, in one place
     status             see how your home is doing
     node list          show the parts that make up your home
     node join          add this part to an existing home
-    backup             save a copy of your settings and history
-    restore            put your home back from a saved copy
 
   Everything runs as one program on this node — one thing to install,
   one thing to update.
@@ -1069,6 +1268,86 @@ mod tests {
     }
 
     #[test]
+    fn what_a_person_wants_of_zigbee_goes_to_the_home() -> TestResult {
+        let order = |words: &[&str], data_dir: Option<&str>| {
+            let mut flags = ConfigLayer::empty(Layer::Flags);
+            flags.data_dir = data_dir.map(str::to_string);
+            Command::Order {
+                to: "zigbee",
+                words: argv(words),
+                flags: Box::new(flags),
+            }
+        };
+        let cases: [(&[&str], Command); 7] = [
+            (&["join"], order(&["join"], None)),
+            (
+                &["join", "--data-dir", "/srv/ch"],
+                order(&["join"], Some("/srv/ch")),
+            ),
+            (
+                &["join", "--address", "00a1", "--code", "83 fe"],
+                order(&["join", "83 fe", "00a1"], None),
+            ),
+            (&["devices"], order(&["devices"], None)),
+            (
+                &["remove", "light.porch"],
+                order(&["remove", "light.porch"], None),
+            ),
+            (&["new-network"], order(&["new-network"], None)),
+            (
+                &["new-network", "--forget-devices"],
+                order(&["new-network", "--forget-devices"], None),
+            ),
+        ];
+        for (arguments, expected) in cases {
+            let line = [&["zigbee"], arguments].concat();
+            assert_eq!(parse(&argv(&line))?, expected, "{line:?}");
+        }
+        let topic = Some("zigbee".to_string());
+        for line in [&["zigbee", "--help"][..], &["zigbee", "join", "-h"]] {
+            let topic = topic.clone();
+            assert_eq!(parse(&argv(line))?, Command::Help { topic });
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_order_for_zigbee_is_complete_and_has_nothing_else() {
+        let refused = |arguments: &[&str]| parse(&argv(&[&["zigbee"], arguments].concat())).err();
+        for arguments in [
+            &[][..],
+            &["remove"],
+            &["join", "--code", "83 fe"],
+            &["join", "--address", "00a1"],
+        ] {
+            let error = refused(arguments);
+            assert!(
+                matches!(error, Some(ParseError::MissingArgument(_))),
+                "{arguments:?}: {error:?}"
+            );
+        }
+        assert_eq!(
+            refused(&["leave"]),
+            Some(ParseError::UnknownCommand("zigbee leave".to_string()))
+        );
+        for (arguments, flag) in [
+            (["devices", "--code"], "--code"),
+            (["join", "--forget-devices"], "--forget-devices"),
+        ] {
+            assert_eq!(
+                refused(&arguments),
+                Some(ParseError::UnknownFlag(flag.to_string()))
+            );
+        }
+        for arguments in [&["join", "lamp"][..], &["remove", "a", "lamp"]] {
+            assert_eq!(
+                refused(arguments),
+                Some(ParseError::UnexpectedArgument("lamp".to_string()))
+            );
+        }
+    }
+
+    #[test]
     fn node_list_and_join_parse() -> TestResult {
         assert_eq!(parse(&argv(&["node", "list"]))?, Command::NodeList);
         assert_eq!(
@@ -1099,11 +1378,19 @@ mod tests {
 
     #[test]
     fn backup_with_and_without_dest() -> TestResult {
-        assert_eq!(parse(&argv(&["backup"]))?, Command::Backup { dest: None });
+        let flags = || Box::new(ConfigLayer::empty(Layer::Flags));
+        assert_eq!(
+            parse(&argv(&["backup"]))?,
+            Command::Backup {
+                dest: None,
+                flags: flags()
+            }
+        );
         assert_eq!(
             parse(&argv(&["backup", "/tmp/b"]))?,
             Command::Backup {
-                dest: Some("/tmp/b".to_string())
+                dest: Some("/tmp/b".to_string()),
+                flags: flags()
             }
         );
         Ok(())
@@ -1118,9 +1405,58 @@ mod tests {
         assert_eq!(
             parse(&argv(&["restore", "/tmp/b"]))?,
             Command::Restore {
-                src: "/tmp/b".to_string()
+                src: "/tmp/b".to_string(),
+                replace: false,
+                flags: Box::new(ConfigLayer::empty(Layer::Flags)),
             }
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_words_and_options_about_copies() -> TestResult {
+        let mut flags = Box::new(ConfigLayer::empty(Layer::Flags));
+        flags.data_dir = Some("/data".to_string());
+        let with = |words: &[&str]| parse(&argv(&[words, &["--data-dir", "/data"]].concat()));
+        let command = with(&["restore", "--replace", "/tmp/b"])?;
+        assert_eq!(
+            command,
+            Command::Restore {
+                src: "/tmp/b".to_string(),
+                replace: true,
+                flags: flags.clone(),
+            }
+        );
+        assert_eq!(
+            with(&["backup", "check", "/tmp/b"])?,
+            Command::BackupCheck {
+                file: "/tmp/b".to_string(),
+                flags: flags.clone(),
+            }
+        );
+        let new_key = Command::BackupNewKey {
+            flags: flags.clone(),
+        };
+        assert_eq!(with(&["backup", "new-key"])?, new_key);
+        assert_eq!(
+            with(&["backup", "status"])?,
+            Command::BackupStatus { flags }
+        );
+        let unknown = ParseError::UnknownFlag("--replace".to_string());
+        assert_eq!(with(&["backup", "--replace"]), Err(unknown));
+        for (words, extra) in [
+            (&["backup", "a", "b"][..], "b"),
+            (&["backup", "check", "a", "b"], "b"),
+            (&["backup", "new-key", "b"], "b"),
+            (&["restore", "a", "b"], "b"),
+        ] {
+            let error = ParseError::UnexpectedArgument(extra.to_string());
+            assert_eq!(with(words), Err(error), "{words:?}");
+        }
+        assert!(matches!(
+            with(&["backup", "check"]),
+            Err(ParseError::MissingArgument(_))
+        ));
         Ok(())
     }
 
@@ -1201,12 +1537,10 @@ mod tests {
 
     /// What the overview calls each command that cannot do its work yet, and
     /// the page that explains it.
-    const NOT_READY: [(&str, &str); 5] = [
+    const NOT_READY: [(&str, &str); 3] = [
         ("status", "status"),
         ("node list", "node"),
         ("node join", "node"),
-        ("backup", "backup"),
-        ("restore", "restore"),
     ];
 
     #[test]
@@ -1233,6 +1567,8 @@ mod tests {
             "check-config",
             "hue pair",
             "config show",
+            "backup",
+            "restore",
             "version",
         ] {
             assert!(lists(ready, command), "{command}: {overview}");
@@ -1253,6 +1589,7 @@ mod tests {
             "check-automations",
             "check-config",
             "hue",
+            "zigbee",
             "config",
             "version",
         ] {
@@ -1496,7 +1833,7 @@ mod tests {
 
     #[test]
     fn every_command_shows_a_page_of_its_own_when_it_is_asked_for_help() -> TestResult {
-        let commands: [(&[&str], &str); 21] = [
+        let commands: [(&[&str], &str); 23] = [
             (&["run"], "run"),
             (&["devices"], "devices"),
             (&["check-automations"], "check-automations"),
@@ -1504,6 +1841,8 @@ mod tests {
             (&["check-config"], "check-config"),
             (&["hue"], "hue"),
             (&["hue", "pair"], "hue"),
+            (&["zigbee"], "zigbee"),
+            (&["zigbee", "join"], "zigbee"),
             (&["server"], "server"),
             (&["serve"], "server"),
             (&["agent"], "agent"),
@@ -1548,6 +1887,7 @@ mod tests {
             Some("check-automations"),
             Some("check-config"),
             Some("hue"),
+            Some("zigbee"),
             Some("server"),
             Some("agent"),
             Some("etcd"),

@@ -14,7 +14,7 @@
 //! No real device has been connected yet.
 //!
 //! What came after the milestone and needs the same people is here as well:
-//! [`by_hand`], [`configuration`] and [`robots`].
+//! [`by_hand`], [`configuration`], and a file for each kind of devices.
 
 #[path = "../address/mod.rs"]
 mod address;
@@ -22,6 +22,8 @@ mod browser;
 mod by_hand;
 mod configuration;
 mod criterion;
+mod esphome;
+mod helpers;
 mod log;
 mod program;
 mod robots;
@@ -31,3 +33,4 @@ mod stop;
 mod support;
 mod tasmota;
 mod wire;
+mod zigbee;
