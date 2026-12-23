@@ -140,6 +140,12 @@ async fn the_family_is_at_home_by_its_phones() -> TestResult {
         (entity.platform.as_str(), entity.unique_id),
         ("unifi", format!("default-{MIRA}"))
     );
+    let device = entity.device_id.and_then(|id| home.devices().get(&id));
+    let device = device.ok_or("no device")?;
+    assert_eq!(device.name.as_deref(), Some("Mira's phone"));
+    assert_eq!(device.manufacturer.as_deref(), Some("Example Phones"));
+    let mac = ("mac".to_owned(), MIRA.to_owned());
+    assert!(device.connections.contains(&mac), "{device:?}");
     house.stop().await
 }
 
