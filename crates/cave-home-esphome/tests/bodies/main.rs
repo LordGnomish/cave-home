@@ -4,7 +4,6 @@
 //! values next to it, which are this project's own.
 
 use cave_home_esphome::messages::*;
-use prost::Message;
 use std::fmt::{Debug, Write};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;

@@ -20,11 +20,49 @@ spec-source       = "Public native-API wire format (plaintext frame: 0x00 preamb
 prohibited-source = ["esphome/esphome firmware C++ (GPL-3.0, clean-room — NOT read)", "ESPHome Python codegen (GPL-3.0, clean-room — NOT read)"]
 attestation       = "No esphome/esphome GPL-3.0 firmware or codegen source was ever read / consulted (clean-room). Protocol facts (frame layout, varint, message IDs) are from the public api.proto and the MIT aioesphomeapi client."
 
+[features]
+default = ["home"]
+# The adapter: the connection to the devices, and their entities in the home.
+# Without it the crate is the codec and the messages alone.
+home = [
+    "dep:base64",
+    "dep:cave-home-automation",
+    "dep:cave-home-hub",
+    "dep:chrono",
+    "dep:futures",
+    "dep:parking_lot",
+    "dep:serde_json",
+    "dep:snow",
+    "dep:thiserror",
+    "dep:tokio",
+    "dep:tracing",
+]
+
 [dependencies]
 # Reads and writes the fields of the messages; the kubelet port uses it as well.
 prost = "0.14"
 
+# The running home, and the types of its services.
+cave-home-automation = { path = "../cave-home-automation", optional = true }
+cave-home-hub        = { path = "../cave-home-hub", optional = true }
+# The key of a device is written in base64.
+base64      = { version = "0.22", optional = true }
+# Points in time that a device tells, as Home Assistant writes them.
+chrono      = { version = "0.4", default-features = false, features = ["alloc", "clock"], optional = true }
+futures     = { version = "0.3", optional = true }
+parking_lot = { version = "0.12", optional = true }
+serde_json  = { version = "1", optional = true }
+# The Noise protocol of the encrypted connection, with nothing but the three
+# algorithms this one uses: maintained, Apache-2.0 or MIT, Rust 1.85.
+snow        = { version = "0.10", default-features = false, features = ["std", "use-chacha20poly1305", "use-curve25519", "use-getrandom", "use-sha2"], optional = true }
+thiserror   = { version = "2", optional = true }
+tokio       = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"], optional = true }
+tracing     = { version = "0.1", optional = true }
+
 [dev-dependencies]
+futures = "0.3"
+# `test-util` is the clock that tests can pause.
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "test-util", "time"] }
 
 [lints]
 workspace = true
