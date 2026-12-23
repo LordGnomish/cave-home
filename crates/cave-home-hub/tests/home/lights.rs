@@ -260,6 +260,13 @@ async fn the_white_lamp_alone() -> TestResult {
         call(&home, "turn_on", json!({ "white": level })).await?;
         assert_eq!(one(&mut asked)?, expected, "{level}");
     }
+    let dark = [
+        ("supported_color_modes", json!(["hs"])),
+        ("brightness", json!(0)),
+    ];
+    home.report(LAMP, "on", attributes(dark))?;
+    call(&home, "turn_on", json!({ "white": true })).await?;
+    assert_eq!(one(&mut asked)?, Command::OFF);
     Ok(())
 }
 
@@ -345,6 +352,31 @@ async fn effects_flashing_and_the_time_it_takes_are_for_lights_that_can() -> Tes
         dark["brightness"] = json!(0);
         call(&home, "turn_on", dark).await?;
         assert_eq!(one(&mut asked)?, off, "{features:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_time_that_is_too_long_or_below_nothing_is_cut() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let mut asked = lamp(&home)?;
+    let can = ("supported_features", json!(TRANSITION | FLASH));
+    home.report(LAMP, "on", attributes([can]))?;
+    for (given, seconds) in [(json!(6553), 6553), (json!(99999), 6553), (json!(-3), 0)] {
+        let data = json!({ "transition": given, "flash": "short" });
+        let transition = Some(Duration::from_secs(seconds));
+        let flash = Some(Flash::Short);
+        call(&home, "turn_off", data.clone()).await?;
+        let off = Command::TurnOff(TurnOff { transition, flash });
+        assert_eq!(one(&mut asked)?, off, "{data}");
+        call(&home, "turn_on", data.clone()).await?;
+        let on = Command::TurnOn(TurnOn {
+            transition,
+            flash,
+            ..TurnOn::default()
+        });
+        assert_eq!(one(&mut asked)?, on, "{data}");
     }
     Ok(())
 }
