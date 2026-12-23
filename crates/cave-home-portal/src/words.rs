@@ -723,7 +723,7 @@ pub const SIGN_OUT_EVERYWHERE: Words = Words {
 pub const SIGN_OUT_NOTE: Words = Words {
     en: "Everywhere means every phone, every tablet and every computer. Whoever knows the password can sign in again.",
     de: "Überall heißt: auf jedem Handy, jedem Tablet und jedem Computer. Wer das Passwort kennt, kann sich wieder anmelden.",
-    tr: "Her yerden demek, bütün telefonlardan, tabletlerden ve bilgisayarlardan demektir. Şifreyi bilen herkes yeniden giriş yapabilir.",
+    tr: "Her yer: bütün telefonlar, tabletler ve bilgisayarlar. Şifreyi bilen herkes yeniden giriş yapabilir.",
 };
 
 // ---- when something went wrong ----------------------------------------------

@@ -244,9 +244,10 @@ button[aria-disabled="true"] {
 
 /* ---- everything of one kind at once ---- */
 
+/* Below each other on a phone: their words need the width. */
 .together {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+  align-items: start;
   gap: 0.625rem;
   max-width: 40rem;
   margin-top: 0.875rem;
@@ -259,11 +260,6 @@ button[aria-disabled="true"] {
 .together svg {
   margin-right: 0.5rem;
   color: var(--quiet);
-}
-
-/* The question has the whole width, and the button above it with it. */
-.together [open] {
-  grid-column: 1 / -1;
 }
 
 .question {
@@ -281,8 +277,13 @@ button[aria-disabled="true"] {
   font-weight: 600;
 }
 
+/* What is in a room: the heading of it is for a screen reader. */
+.unseen + ul,
 .nothing {
   margin-top: 0.875rem;
+}
+
+.nothing {
   color: var(--quiet);
 }
 
@@ -999,6 +1000,10 @@ html:has(.notice:not(:empty)) {
 
   main > * {
     grid-column: 1 / -1;
+  }
+
+  .together {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .room:not(:has(li:nth-child(2))) {

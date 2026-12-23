@@ -185,7 +185,7 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | Sign-out: heading, link at the end of the home | Çıkış yap | Sign out | Abmelden |
 | … button for this phone, tablet or computer | Buradan çıkış yap | Sign out here | Hier abmelden |
 | … button for all of them | Her yerden çıkış yap | Sign out everywhere | Überall abmelden |
-| … below the buttons | Her yerden demek, bütün telefonlardan, tabletlerden ve bilgisayarlardan demektir. Şifreyi bilen herkes yeniden giriş yapabilir. | Everywhere means every phone, every tablet and every computer. Whoever knows the password can sign in again. | Überall heißt: auf jedem Handy, jedem Tablet und jedem Computer. Wer das Passwort kennt, kann sich wieder anmelden. |
+| … below the buttons | Her yer: bütün telefonlar, tabletler ve bilgisayarlar. Şifreyi bilen herkes yeniden giriş yapabilir. | Everywhere means every phone, every tablet and every computer. Whoever knows the password can sign in again. | Überall heißt: auf jedem Handy, jedem Tablet und jedem Computer. Wer das Passwort kennt, kann sich wieder anmelden. |
 | Link on every page about a problem | Ana sayfaya dön | Back to your home | Zurück zu deinem Zuhause |
 | No page at this address | Böyle bir sayfa yok | This page does not exist | Diese Seite gibt es nicht |
 | … what to do | Ana sayfaya dön ve oradan devam et. | Go back to your home and start from there. | Geh zurück zu deinem Zuhause und fang dort an. |
