@@ -369,3 +369,40 @@ async fn a_home_without_a_device_says_how_the_first_one_gets_in() -> TestResult 
     }
     hub.stop().await
 }
+
+/// A hub can have several addresses, one of a tunnel for example, and knows
+/// which one it goes out with. Whoever has the page open knows one that is in
+/// use in the home, and the lamp is there as well.
+#[tokio::test]
+async fn the_first_device_finds_the_hub_where_the_reader_has_found_it() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let browser = hub.signed_in("en").await?;
+    let as_typed = browser.head("GET /");
+    for (typed, address) in [
+        ("192.0.2.50:8123", "192.0.2.50"),
+        ("192.0.2.50", "192.0.2.50"),
+        ("[2001:db8::5]:8123", "2001:db8::5"),
+        // A lamp may not know the names a phone knows, and the computer itself
+        // is somewhere else for it.
+        ("hub.example.org:8123", "192.0.2.7"),
+        ("localhost:8123", "192.0.2.7"),
+        ("127.0.0.1:8123", "192.0.2.7"),
+        ("[::1]:8123", "192.0.2.7"),
+        ("0.0.0.0:8123", "192.0.2.7"),
+        ("192.0.2.500", "192.0.2.7"),
+        ("", "192.0.2.7"),
+    ] {
+        let host = as_typed
+            .lines()
+            .find(|line| line.starts_with("Host: "))
+            .ok_or("no host")?;
+        let request = as_typed.replace(host, &format!("Host: {typed}")) + "\r\n";
+        let page = browser.clone().ask(&request).await?.body;
+        assert!(
+            page.contains(&format!("<bdi>{address}</bdi>")),
+            "{typed}: {page}"
+        );
+    }
+    hub.stop().await
+}
