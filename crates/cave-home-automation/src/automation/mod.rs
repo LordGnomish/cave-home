@@ -15,3 +15,6 @@ pub use triggers::Trigger;
 
 // Re-export script Action so the prelude is complete.
 pub use crate::script::Action;
+
+// What a trigger and a condition name.
+pub use crate::clock::Weekday;

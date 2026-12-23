@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use time::OffsetDateTime;
 
+use crate::clock::Clock;
 use crate::context::Context;
 use crate::error::{HassError, HassResult};
 use crate::event_bus::{EVENT_STATE_CHANGED, EVENT_STATE_REPORTED, Event, EventBus, EventOrigin};
@@ -325,6 +326,7 @@ pub struct StateMachine {
     states: RwLock<States>,
     reservations: RwLock<HashSet<String>>,
     bus: Arc<dyn EventBus>,
+    clock: Clock,
 }
 
 /// Payload of `EVENT_STATE_CHANGED`.
@@ -349,16 +351,32 @@ pub struct StateReportedData {
 }
 
 impl StateMachine {
-    /// New state machine wired to a shared event bus.
+    /// New state machine wired to a shared event bus. Its clock is that of
+    /// this computer.
     ///
     /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::StateMachine.__init__`
     #[must_use]
     pub fn new(bus: Arc<dyn EventBus>) -> Self {
+        Self::with_clock(bus, Clock::system())
+    }
+
+    /// The same with the clock of the home: it says when a state has changed,
+    /// and what time it is for whoever asks this state machine
+    /// ([`clock`](Self::clock)): the conditions and triggers of the rules.
+    #[must_use]
+    pub fn with_clock(bus: Arc<dyn EventBus>, clock: Clock) -> Self {
         Self {
             states: RwLock::new(States::default()),
             reservations: RwLock::new(HashSet::new()),
             bus,
+            clock,
         }
+    }
+
+    /// The clock everything in the home goes by.
+    #[must_use]
+    pub const fn clock(&self) -> &Clock {
+        &self.clock
     }
 
     /// Retrieve state of `entity_id` or `None`.
@@ -505,7 +523,7 @@ impl StateMachine {
             );
             STATE_UNKNOWN.clone_into(&mut effective_state);
         }
-        let now = OffsetDateTime::now_utc();
+        let now = self.clock.utc_now();
         let context = context.unwrap_or_default();
 
         let mut states = self.states.write();

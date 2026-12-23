@@ -7,9 +7,10 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use time::OffsetDateTime;
+use time::{OffsetDateTime, Time};
 
 use crate::automation::triggers::is_within;
+use crate::clock::{Weekday, time_of_day};
 use crate::error::{HassError, HassResult};
 use crate::state::StateMachine;
 use crate::template::Template;
@@ -53,11 +54,12 @@ pub enum Condition {
     /// A day runs from midnight to midnight, so one bound alone leaves the
     /// rest of the day on its side, and no bound the whole day. A night has
     /// its end earlier on the clock than its beginning: `after: "23:15"` with
-    /// `before: "05:40"` goes on into the next morning. Between two equal
-    /// bounds there is no time, and the condition never holds.
+    /// `before: "05:40"` goes on into the next morning. So does everything
+    /// between two equal bounds, which is the whole day.
     ///
-    /// The clock times are compared in UTC, not in a local time zone: this
-    /// crate has no configured time zone.
+    /// The time is what the clock of the home shows
+    /// ([`StateMachine::clock`]). On a day on which it is turned back an hour
+    /// comes twice, and it belongs to the window both times.
     ///
     /// # Upstream: `homeassistant/helpers/condition.py::time`
     Time {
@@ -66,6 +68,13 @@ pub enum Condition {
         #[serde(default)]
         before: Option<String>,
     },
+
+    /// It is one of these days, in the time zone of the home. The hours of a
+    /// night belong to the day they are in: at one o'clock in the night to
+    /// Sunday it is Sunday.
+    ///
+    /// # Upstream: `homeassistant/helpers/condition.py::time`
+    Weekday { weekday: Vec<Weekday> },
 
     /// All children must evaluate true.
     ///
@@ -103,6 +112,13 @@ impl ConditionStateValue {
 impl Condition {
     /// Evaluate this condition.
     pub fn evaluate(&self, sm: &Arc<StateMachine>) -> HassResult<bool> {
+        self.evaluate_at(sm, sm.clock().now())
+    }
+
+    /// The same at the time `now`. All parts of a condition get the same one:
+    /// otherwise the hour could be looked at in front of midnight, and the day
+    /// of the week behind it.
+    fn evaluate_at(&self, sm: &Arc<StateMachine>, now: OffsetDateTime) -> HassResult<bool> {
         match self {
             Self::State { entity_id, state } => {
                 Ok(sm.get(entity_id).is_some_and(|s| state.matches(&s.state)))
@@ -126,14 +142,13 @@ impl Condition {
                 let rendered = Template::new(value_template, sm.clone()).render(&Value::Null)?;
                 Ok(rendered.trim().eq_ignore_ascii_case("true"))
             }
-            Self::Time { after, before } => time_window_contains(
-                seconds_of_day(OffsetDateTime::now_utc()),
-                after.as_deref(),
-                before.as_deref(),
-            ),
+            Self::Time { after, before } => {
+                time_window_contains(seconds_of_day(now), after.as_deref(), before.as_deref())
+            }
+            Self::Weekday { weekday } => Ok(weekday.contains(&now.weekday().into())),
             Self::And { conditions } => {
                 for c in conditions {
-                    if !c.evaluate(sm)? {
+                    if !c.evaluate_at(sm, now)? {
                         return Ok(false);
                     }
                 }
@@ -141,7 +156,7 @@ impl Condition {
             }
             Self::Or { conditions } => {
                 for c in conditions {
-                    if c.evaluate(sm)? {
+                    if c.evaluate_at(sm, now)? {
                         return Ok(true);
                     }
                 }
@@ -149,7 +164,7 @@ impl Condition {
             }
             Self::Not { conditions } => {
                 for c in conditions {
-                    if c.evaluate(sm)? {
+                    if c.evaluate_at(sm, now)? {
                         return Ok(false);
                     }
                 }
@@ -165,8 +180,9 @@ impl Condition {
 ///
 /// # Upstream: `homeassistant/helpers/script.py::_test_conditions`
 pub(crate) fn all_met(conditions: &[Condition], sm: &Arc<StateMachine>) -> bool {
+    let now = sm.clock().now();
     conditions.iter().all(|condition| {
-        condition.evaluate(sm).unwrap_or_else(|err| {
+        condition.evaluate_at(sm, now).unwrap_or_else(|err| {
             tracing::warn!(
                 target: "cave_home_automation::conditions",
                 error = %err,
@@ -177,17 +193,25 @@ pub(crate) fn all_met(conditions: &[Condition], sm: &Arc<StateMachine>) -> bool 
     })
 }
 
+/// The seconds of a day, on every day a clock shows.
+const DAY: u32 = 86_400;
+
 /// Seconds since midnight on `t`'s own clock (its offset is kept as is).
 fn seconds_of_day(t: OffsetDateTime) -> u32 {
-    u32::from(t.hour()) * 3600 + u32::from(t.minute()) * 60 + u32::from(t.second())
+    seconds(t.time())
+}
+
+fn seconds(time: Time) -> u32 {
+    u32::from(time.hour()) * 3600 + u32::from(time.minute()) * 60 + u32::from(time.second())
 }
 
 /// Whether the `time` condition holds at `now_sec`, in seconds since
 /// midnight. The second of `after` belongs to it, that of `before` does not.
 ///
-/// With `after` later than `before` it holds in two pieces of the day, the
-/// one behind `after` and the one in front of `before`: together they are a
-/// night. Otherwise it holds in the one piece between them.
+/// With `after` later than `before`, or equal to it, it holds in two pieces of
+/// the day, the one behind `after` and the one in front of `before`: together
+/// they are a night. Otherwise it holds in the one piece between them. A bound
+/// that is not there is the midnight on its side.
 ///
 /// Both bounds are read before anything is compared — whether the window
 /// crosses midnight depends on both — so a bad bound is an error at any
@@ -197,11 +221,12 @@ fn time_window_contains(
     after: Option<&str>,
     before: Option<&str>,
 ) -> HassResult<bool> {
-    let after_sec = time_bound("after", after)?;
-    let before_sec = time_bound("before", before)?;
-    Ok(match (after_sec, before_sec) {
-        (Some(a), Some(b)) if a > b => now_sec >= a || now_sec < b,
-        (a, b) => a.is_none_or(|a| now_sec >= a) && b.is_none_or(|b| now_sec < b),
+    let after = time_bound("after", after)?.unwrap_or(0);
+    let before = time_bound("before", before)?.unwrap_or(DAY);
+    Ok(if after < before {
+        (after..before).contains(&now_sec)
+    } else {
+        now_sec >= after || now_sec < before
     })
 }
 
@@ -210,17 +235,10 @@ fn time_window_contains(
 fn time_bound(name: &str, value: Option<&str>) -> HassResult<Option<u32>> {
     value
         .map(|v| {
-            hms_to_seconds(v).ok_or_else(|| HassError::ConditionError(format!("bad {name}: {v}")))
+            let time = time_of_day(v).map(seconds);
+            time.ok_or_else(|| HassError::ConditionError(format!("bad {name}: {v}")))
         })
         .transpose()
-}
-
-fn hms_to_seconds(s: &str) -> Option<u32> {
-    let parts: Vec<&str> = s.split(':').collect();
-    let h: u32 = parts.first()?.parse().ok()?;
-    let m: u32 = parts.get(1)?.parse().ok()?;
-    let sec: u32 = parts.get(2).and_then(|x| x.parse().ok()).unwrap_or(0);
-    Some(h * 3600 + m * 60 + sec)
 }
 
 #[cfg(test)]
