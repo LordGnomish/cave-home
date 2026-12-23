@@ -147,6 +147,119 @@ async fn a_call_is_for_entities_rooms_and_devices_and_all_of_them_together() -> 
     Ok(())
 }
 
+/// What stands in `exclude` is not asked, however the call has found it: by its
+/// name, in its room or as one of all (`_async_extract_excluded`).
+#[tokio::test]
+async fn a_call_leaves_out_what_stands_in_exclude() -> TestResult {
+    let mut house = House::new()?;
+    let board = house.board();
+    for (target, but, expected) in [
+        (
+            json!({ "area_id": "kitchen" }),
+            json!({ "entity_id": "light.stove" }),
+            &["light.board"][..],
+        ),
+        (
+            json!({ "area_id": ["hall", "kitchen"] }),
+            json!({ "entity_id": ["Light.Stove", "light.board"] }),
+            &["light.door"],
+        ),
+        // The room of an entity counts more than that of its device here too.
+        (
+            json!({ "entity_id": "all" }),
+            json!({ "area_id": "kitchen" }),
+            &["light.door", "light.garden"],
+        ),
+        (
+            json!({ "entity_id": "all" }),
+            json!({ "device_id": board }),
+            &["light.garden", "light.stove"],
+        ),
+        (
+            json!({ "entity_id": "ALL" }),
+            json!({ "entity_id": "light.garden", "area_id": ["hall"], "device_id": [] }),
+            &["light.board", "light.stove"],
+        ),
+        (
+            json!({ "device_id": board }),
+            json!({ "area_id": "hall" }),
+            &["light.board"],
+        ),
+        (
+            json!({ "entity_id": ["light.stove", "light.garden"] }),
+            json!({ "area_id": "kitchen" }),
+            &["light.garden"],
+        ),
+        // Everybody.
+        (
+            json!({ "entity_id": "light.stove", "area_id": "hall" }),
+            json!({ "entity_id": ["light.stove", "light.door"] }),
+            &[],
+        ),
+        // Nobody: of another room, of another kind, or not there at all.
+        (json!({ "area_id": "hall" }), json!({}), &["light.door"]),
+        (
+            json!({ "area_id": "hall" }),
+            json!({ "area_id": "none", "entity_id": [], "device_id": null }),
+            &["light.door"],
+        ),
+        (
+            json!({ "area_id": "kitchen" }),
+            json!({ "area_id": "hall", "entity_id": "switch.board" }),
+            &["light.board", "light.stove"],
+        ),
+        (
+            json!({ "area_id": "hall" }),
+            json!({ "area_id": "attic", "entity_id": "light.ghost", "device_id": "x" }),
+            &["light.door"],
+        ),
+    ] {
+        let mut data = target.clone();
+        data["exclude"] = but.clone();
+        let asked = house.call("light.turn_on", data).await?;
+        assert_eq!(asked, expected, "{target} but {but}");
+    }
+    Ok(())
+}
+
+/// Leaving it out is no mistake: nobody is told that it cannot do it.
+#[tokio::test]
+async fn what_is_left_out_does_not_fail_the_call() -> TestResult {
+    let mut house = House::new()?;
+    house.home.set_available("light.stove", false)?;
+    let target = json!({
+        "entity_id": ["cover.blind", "sensor.heat"], "exclude": { "entity_id": "cover.blind" },
+    });
+    let mut data = target.clone();
+    data["position"] = json!(50);
+    let asked = house.call("cover.set_cover_position", data).await?;
+    assert!(asked.is_empty(), "{asked:?}");
+    // By a general service neither, for each kind of device in the room.
+    for (service, but, expected) in [
+        (
+            "homeassistant.turn_off",
+            json!({ "entity_id": "light.board" }),
+            &["switch.board"][..],
+        ),
+        (
+            "homeassistant.toggle",
+            json!({ "device_id": house.board() }),
+            &["cover.blind"],
+        ),
+    ] {
+        let target = json!({ "area_id": "kitchen", "exclude": but });
+        let asked = house.call(service, target.clone()).await?;
+        assert_eq!(asked, expected, "{service} {target}");
+    }
+    let named = json!({
+        "entity_id": ["light.garden", "switch.board", "light.door"],
+        "exclude": { "area_id": "hall" },
+    });
+    let asked = house.call("homeassistant.turn_on", named).await?;
+    assert_eq!(asked, ["light.garden", "switch.board"]);
+    Ok(())
+}
+
 /// However somebody has written it, whoever listens reads it in one form: lists
 /// of what is there.
 #[tokio::test]
@@ -176,6 +289,24 @@ async fn the_event_of_a_call_says_whom_it_is_for() -> TestResult {
         (
             json!({ "entity_id": "light.stove", "area_id": "hall" }),
             json!({ "entity_id": ["light.stove"], "area_id": ["hall"] }),
+        ),
+        (
+            json!({
+                "area_id": "hall",
+                "exclude": { "entity_id": "Light.Stove", "device_id": "x", "area_id": "none" },
+            }),
+            json!({
+                "area_id": ["hall"],
+                "exclude": { "entity_id": ["light.stove"], "device_id": ["x"] },
+            }),
+        ),
+        (
+            json!({ "entity_id": "all", "exclude": { "area_id": "hall" } }),
+            json!({ "entity_id": "all", "exclude": { "area_id": ["hall"] } }),
+        ),
+        (
+            json!({ "area_id": "hall", "exclude": { "entity_id": [] } }),
+            json!({ "area_id": ["hall"] }),
         ),
     ] {
         house.call("light.turn_off", given.clone()).await?;
@@ -600,9 +731,50 @@ async fn what_is_no_target_is_refused() -> TestResult {
             json!({ "entity_id": "light.door", "label_id": ["old"] }),
             "your home has no labels yet",
         ),
+        (
+            json!({ "entity_id": "all", "area_id": 5 }),
+            "an id or a list of ids for `area_id`",
+        ),
+        // Whom it leaves out does not say whom it is for.
+        (
+            json!({ "exclude": { "entity_id": "light.door" } }),
+            "whom it is for",
+        ),
+        (
+            json!({ "area_id": "hall", "exclude": "light.door" }),
+            "takes an `entity_id`, an `area_id` or a `device_id` in `exclude`",
+        ),
+        (
+            json!({ "area_id": "hall", "exclude": null }),
+            "takes an `entity_id`, an `area_id` or a `device_id` in `exclude`",
+        ),
+        (
+            json!({ "area_id": "hall", "exclude": { "entity": "light.door" } }),
+            "does not take `entity` in `exclude`",
+        ),
+        (
+            json!({ "area_id": "hall", "exclude": { "exclude": {} } }),
+            "does not take `exclude` in `exclude`",
+        ),
+        (
+            json!({ "area_id": "hall", "exclude": { "entity_id": "all" } }),
+            "cannot leave out \"all\", which is no entity id",
+        ),
+        (
+            json!({ "area_id": "hall", "exclude": { "area_id": [5] } }),
+            "an id or a list of ids for `area_id`",
+        ),
+        (
+            json!({ "area_id": "hall", "exclude": { "label_id": "old" } }),
+            "cannot leave out a `label_id`: your home has no labels yet",
+        ),
     ] {
+        let is_for_nobody = ["area_id", "device_id", "entity_id", "floor_id"]
+            .iter()
+            .all(|name| target.get(name).is_none());
         for service in ["light.turn_on", "cover.open_cover", "homeassistant.turn_on"] {
-            if service == "homeassistant.turn_on" && target == json!({}) {
+            // This one says it in the log.
+            if service == "homeassistant.turn_on" && is_for_nobody {
                 continue;
             }
             let refused = house.call(service, target.clone()).await;
