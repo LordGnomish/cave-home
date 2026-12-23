@@ -79,6 +79,7 @@ mod tests {
     //! still while something can be done and then moves to the end of the next
     //! wait, so that what it shows is what was waited for.
 
+    use super::is_given_up;
     use crate::limits::{
         LARGEST_FORM, LARGEST_HEAD, SESSIONS, STREAMS, TIME_FOR_A_DEVICE, TIME_FOR_A_FORM,
         TIME_FOR_A_HEAD, TIME_FOR_AN_ANSWER, TIME_TO_HEAR, WAITING_DEVICES,
@@ -91,6 +92,7 @@ mod tests {
     use std::task::{Context, Poll, Waker};
     use std::time::{Duration, SystemTime};
     use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
+    use tokio::net::{TcpListener, TcpStream};
     use tokio::time::{Instant, sleep};
 
     const MOMENT: Duration = Duration::from_millis(1);
@@ -113,6 +115,21 @@ mod tests {
         let mut rest = String::new();
         browser.read_to_string(&mut rest).await?;
         Ok((rest, begun.elapsed()))
+    }
+
+    /// What it has sent before that makes no difference.
+    #[tokio::test]
+    async fn a_browser_that_has_left_before_its_turn_is_noticed() -> TestResult {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        for (sent, has_left) in [("", false), ("", true), (REQUEST, false), (REQUEST, true)] {
+            let mut browser = TcpStream::connect(listener.local_addr()?).await?;
+            browser.write_all(sent.as_bytes()).await?;
+            let browser = Some(browser).filter(|_| !has_left);
+            let (stream, _) = listener.accept().await?;
+            assert_eq!(is_given_up(&stream).await, has_left, "{sent:?}");
+            drop(browser);
+        }
+        Ok(())
     }
 
     #[tokio::test(start_paused = true)]
@@ -391,7 +408,6 @@ mod tests {
         Ok(())
     }
 
-    /// The page was closed: the stream is gone at once.
     /// While the clock stands still all sessions were used at the same moment.
     /// Then it can be any of them that makes room for another one, also one
     /// with an open page.
@@ -430,6 +446,7 @@ mod tests {
         Ok(())
     }
 
+    /// The page was closed: the stream is gone at once.
     #[tokio::test(start_paused = true)]
     async fn a_page_that_is_closed_ends_its_stream() -> TestResult {
         let hub = Hub::new()?;
