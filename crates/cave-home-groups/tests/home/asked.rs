@@ -2,7 +2,9 @@
 //! What the members of a group are asked for.
 
 use crate::support::{Lived, TestResult};
-use cave_home_hub::command::{Color, Command, Cover, Fan, Lock, MediaPlayer, Percent, TurnOn};
+use cave_home_hub::command::{
+    Color, Command, Cover, Fan, Lock, MediaPlayer, Percent, TurnOn, Valve,
+};
 use serde_json::{Value, json};
 use std::num::NonZeroU8;
 
@@ -53,6 +55,59 @@ light:
     lived.call("light.toggle", toggle).await?;
     let all = ["light.a", "light.b", "light.c"];
     assert_eq!(lived.diary.take(), of(&all, &Command::OFF));
+    lived.stop().await
+}
+
+/// One lamp has a white of its own, and says how bright that is to be.
+#[tokio::test]
+async fn a_white_is_as_bright_as_somebody_wants_it() -> TestResult {
+    let text = "light: {platform: group, name: L, entities: [light.a]}\n";
+    let modes = json!({"supported_color_modes": ["hs", "white"], "color_mode": "hs",
+        "hs_color": [1, 2], "brightness": 5});
+    let members = json!({"light.a": {"state": "on", "attributes": modes}});
+    let lived = Lived::new(text, &members)?;
+    lived
+        .call(
+            "light.turn_on",
+            json!({"entity_id": "light.l", "white": 70}),
+        )
+        .await?;
+    let white = Command::TurnOn(TurnOn {
+        brightness: NonZeroU8::new(70),
+        color: Some(Color::White),
+        ..TurnOn::default()
+    });
+    assert_eq!(lived.diary.take(), of(&["light.a"], &white));
+    lived.stop().await
+}
+
+/// One valve knows positions and the other one does not.
+#[tokio::test]
+async fn valves_of_two_kinds_open_together() -> TestResult {
+    let text = "valve: {platform: group, name: Garden, entities: [valve.a, valve.b]}\n";
+    let members = json!({
+        "valve.a": {"state": "closed", "attributes": {"supported_features": 15, "current_position": 0}},
+        "valve.b": {"state": "closed", "attributes": {"supported_features": 3}},
+    });
+    let lived = Lived::new(text, &members)?;
+    let garden = json!({"entity_id": "valve.garden"});
+    for (service, position, command) in [
+        ("valve.open_valve", 100, Valve::Open),
+        ("valve.close_valve", 0, Valve::Close),
+    ] {
+        lived.call(service, garden.clone()).await?;
+        assert_eq!(
+            lived.diary.take(),
+            [
+                (
+                    "valve.a".to_owned(),
+                    Command::Valve(Valve::Position(percent(position)?))
+                ),
+                ("valve.b".to_owned(), Command::Valve(command)),
+            ],
+            "{service}"
+        );
+    }
     lived.stop().await
 }
 

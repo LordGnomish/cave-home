@@ -8,7 +8,7 @@
 
 use crate::asks;
 use crate::combine::old::{self, Old};
-use crate::combine::{Before, Member, Mode, Shown, UNKNOWN, combined};
+use crate::combine::{Before, Member, Mode, UNKNOWN, combined};
 use crate::config::{Config, Kind, PLATFORM, Thing, is_in_itself};
 use crate::messages;
 use cave_home_automation::service::service_handler;
@@ -52,8 +52,6 @@ struct Unit {
     entity: OwnEntity,
     thing: Mutex<Thing>,
     before: Mutex<Before>,
-    /// What the home has been told last.
-    told: Mutex<Option<Shown>>,
 }
 
 impl std::fmt::Debug for Running {
@@ -228,7 +226,6 @@ impl Running {
             entity: added,
             thing: Mutex::new(thing),
             before: Mutex::default(),
-            told: Mutex::default(),
         });
         self.units.lock().insert(own_id, unit.clone());
         Some(unit)
@@ -316,8 +313,8 @@ impl Running {
         ids.map(|id| (id.clone(), states.get(id))).collect()
     }
 
-    /// Tell the home what `unit` is, if that is something else than before. The
-    /// turn is ours.
+    /// Tell the home what `unit` is. The turn is ours, and nobody hears of a state
+    /// that is as it was.
     fn tell(&self, unit: &Unit, changed: Option<(&str, Option<&State>)>) {
         let (ids, kind, icon) = {
             let thing = unit.thing.lock();
@@ -331,13 +328,6 @@ impl Running {
         let mut shown = combined(&kind, &ids, &members, changed, &mut unit.before.lock());
         if let Some(icon) = icon {
             shown.attributes.insert("icon".to_owned(), json!(icon));
-        }
-        {
-            let mut told = unit.told.lock();
-            if told.as_ref() == Some(&shown) {
-                return;
-            }
-            *told = Some(shown.clone());
         }
         let state = shown.state.as_deref().unwrap_or(UNKNOWN);
         let done = if shown.is_available {
