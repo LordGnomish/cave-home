@@ -39,6 +39,7 @@ const STATE_CHANGED: &str = "state_changed";
 #[derive(Debug)]
 #[must_use = "the Portal has not been started"]
 pub struct PreparedPortal {
+    name: Option<String>,
     sign_in: SignIn,
     device_sign_in: DeviceAccess,
     log: Log,
@@ -68,15 +69,18 @@ impl PreparedPortal {
     pub fn prepare(config: PortalConfig) -> Result<Self, PortalError> {
         let PortalConfig {
             data_dir,
+            name,
             device_sign_in,
             log,
         } = config;
+        let name = name.map(|name| name.trim().to_owned());
         let sign_in = SignIn::load_or_create(&data_dir)?;
         let (file, mut kept) = KeptFile::open(data_dir, log.clone())?;
         if sign_in.is_new() {
             kept.clear();
         }
         Ok(Self {
+            name: name.filter(|name| !name.is_empty()),
             sign_in,
             device_sign_in,
             log,
@@ -112,6 +116,7 @@ impl PreparedPortal {
     /// [`start`](Self::start) without the socket.
     pub(crate) fn show(self, home: Home) -> Show {
         let Self {
+            name,
             sign_in,
             device_sign_in,
             log,
@@ -124,6 +129,7 @@ impl PreparedPortal {
         Show {
             _listening: home.bus().async_listen_dyn(STATE_CHANGED, hear),
             site: Arc::new(Site {
+                name,
                 sessions: Sessions::new(sign_in.password(), &kept),
                 tries: Tries::new(log.clone()),
                 origins: Origins::new(log.clone()),
@@ -340,18 +346,30 @@ impl Keeper {
 
 #[cfg(test)]
 mod tests {
-    use super::{EVERY_NOW_AND_THEN, Ending, LONGEST_ABSENCE};
+    use super::{EVERY_NOW_AND_THEN, Ending, Keeper, LONGEST_ABSENCE, Show};
     use crate::kept::FILE_NAME;
-    use crate::sessions::Id;
+    use crate::sessions::{Cookie, Id};
     use crate::streams::Stream;
-    use crate::testing::{Hub, TestError, TestResult};
+    use crate::testing::{Folder, Hub, TestError, TestResult};
+    use parking_lot::Mutex;
     use serde_json::Value;
+    use std::future::Future;
+    use std::sync::Arc;
+    use std::task::{Context, Waker};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
     use tokio::net::TcpListener;
     use tokio::time::{Instant, sleep};
 
     const HOUR: Duration = Duration::from_secs(60 * 60);
     const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+    /// The dates in the file, one for each session.
+    fn dates_in(folder: &Folder) -> Result<Vec<u64>, TestError> {
+        let list = std::fs::read_to_string(folder.path().join(FILE_NAME))?;
+        let list: Value = serde_json::from_str(&list)?;
+        let sessions = list["sessions"].as_object().ok_or("no list")?;
+        Ok(sessions.values().filter_map(Value::as_u64).collect())
+    }
 
     /// The session of a browser that has a page open and asks for nothing.
     fn open_page(hub: &Hub) -> Result<(Id, Stream), TestError> {
@@ -386,7 +404,6 @@ mod tests {
     async fn the_file_follows_an_open_page_once_a_day() -> TestResult {
         let mut hub = Hub::new()?;
         let _page = open_page(&hub)?;
-        let path = hub.folder.path().join(FILE_NAME);
         let begun = Instant::now();
         let first = UNIX_EPOCH + 20_000 * DAY;
         hub.show.today = Box::new(move || first + begun.elapsed());
@@ -395,14 +412,44 @@ mod tests {
         let serving = tokio::spawn(hub.show.serve(listener, stopping));
         for (waits, days) in [(23 * HOUR, 20_000), (2 * HOUR, 20_001), (DAY, 20_002)] {
             sleep(waits).await;
-            let list: Value = serde_json::from_str(&std::fs::read_to_string(&path)?)?;
-            let sessions = list["sessions"].as_object().ok_or("no list")?;
-            let dates: Vec<_> = sessions.values().filter_map(Value::as_u64).collect();
-            assert_eq!(dates.len(), 1, "{list}");
+            let dates = dates_in(&hub.folder)?;
+            assert_eq!(dates.len(), 1, "{dates:?}");
             assert_eq!(dates[0] / DAY.as_secs(), days);
         }
         stop.send(true)?;
         serving.await??;
+        Ok(())
+    }
+
+    /// The list is just being written then, and the disk is slow.
+    #[tokio::test]
+    async fn whoever_signs_in_at_the_last_moment_is_in_the_file() -> TestResult {
+        let hub = Hub::new()?;
+        hub.signed_in()?;
+        let Show {
+            site,
+            file,
+            log,
+            today,
+            ..
+        } = hub.show;
+        let file = Arc::new(Mutex::new(file));
+        let (finish, finishing) = Ending::new();
+        let keeper = Keeper {
+            site: site.clone(),
+            file: file.clone(),
+            log,
+            today,
+        };
+        let mut keeping = Box::pin(keeper.keep(finishing));
+        let disk = file.lock();
+        let mut context = Context::from_waker(Waker::noop());
+        assert!(keeping.as_mut().poll(&mut context).is_pending());
+        finish.send(true)?;
+        site.sessions.begin(&Cookie::new()?, &[]);
+        drop(disk);
+        keeping.await;
+        assert_eq!(dates_in(&hub.folder)?.len(), 2);
         Ok(())
     }
 

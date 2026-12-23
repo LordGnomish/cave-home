@@ -19,7 +19,7 @@
 use crate::automations;
 use crate::log::log_line;
 use crate::messaging::{Messaging, MessagingConfig};
-use crate::network::{Host, Known, Place};
+use crate::network::{Addresses, Host, Known, Place};
 use crate::server::{RuntimeConfig, bind};
 use crate::sign_in::{FILE_NAME, SignIn, USER_NAME};
 use cave_home_devices::tasmota::Tasmota;
@@ -30,7 +30,7 @@ use cave_home_portal_server::{
 };
 use std::future::Future;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::time::Duration;
@@ -92,6 +92,8 @@ struct Page {
     listener: TcpListener,
     /// Where the family finds it.
     place: Place,
+    /// More addresses of this computer that it is on.
+    others: Vec<Ipv4Addr>,
     portal: PreparedPortal,
 }
 
@@ -227,9 +229,11 @@ impl Page {
         listener: TcpListener,
         devices: Option<&Devices>,
     ) -> io::Result<Self> {
-        let place = Place::of(listener.local_addr()?);
+        let address = listener.local_addr()?;
+        let place = Place::of(address);
         let portal = PreparedPortal::prepare(PortalConfig {
             data_dir: config.data_dir.clone(),
+            name: None,
             device_sign_in: DeviceAccess {
                 address: devices.map_or_else(
                     || place.host.to_string(),
@@ -243,6 +247,7 @@ impl Page {
         Ok(Self {
             listener,
             place,
+            others: Addresses::others_than(address),
             portal: portal.map_err(io::Error::other)?,
         })
     }
@@ -254,7 +259,7 @@ impl Page {
         let where_it_is = sign_in_is_in("family", sign_in.is_new(), sign_in.path());
         let page = self.portal.start(self.listener, home.clone());
         log_line(&where_it_is);
-        log_line(&where_the_page_is(&self.place));
+        log_line(&where_the_page_is(&self.place, &self.others));
         page
     }
 }
@@ -285,18 +290,20 @@ impl Whereabouts {
     async fn follow(mut self, on_the_page: Option<HubAddress>) {
         loop {
             sleep(LOOK_AGAIN).await;
-            let moved = self.look(Place::of, log_line);
+            let moved = self.look(Place::of, Addresses::others_than, log_line);
             if let (Some(on_the_page), Some(address)) = (&on_the_page, moved) {
                 on_the_page.is_now(address);
             }
         }
     }
 
-    /// Look once. `find` says where others reach what listens at an address.
+    /// Look once. `find` says where others reach what listens at an address, and
+    /// `others` which more addresses it is open on.
     /// Returns what the page has to say from now on, if that is news.
     fn look(
         &mut self,
         find: impl Fn(SocketAddr) -> Place,
+        others: impl Fn(SocketAddr) -> Vec<Ipv4Addr>,
         mut say: impl FnMut(&str),
     ) -> Option<String> {
         let news = |port: &mut Option<(SocketAddr, Known)>| {
@@ -310,8 +317,8 @@ impl Whereabouts {
         if let Some(place) = &devices {
             say(&where_devices_connect(place));
         }
-        if let Some(place) = &page {
-            say(&where_the_page_is(place));
+        if let (Some(place), Some((listens_at, _))) = (&page, &self.page) {
+            say(&where_the_page_is(place, &others(*listens_at)));
         }
         if self.devices.is_some() {
             devices.as_ref().map(what_a_device_needs)
@@ -341,11 +348,23 @@ fn what_a_device_needs(place: &Place) -> String {
     }
 }
 
-/// Where the page of the home is, and what to do with that.
-fn where_the_page_is(place: &Place) -> String {
+/// Where the page of the home is, and what to do with that. `others` are more
+/// addresses at which it is.
+fn where_the_page_is(place: &Place, others: &[Ipv4Addr]) -> String {
     let next = match &place.host {
         host if host.is_only_here() => "only this computer can open it".to_owned(),
-        Host::Address(_) => "open it on a phone, a tablet or a computer".to_owned(),
+        Host::Address(address) => {
+            let others: Vec<String> = others.iter().map(ToString::to_string).collect();
+            let instead = if others.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "; if it does not open there, try {} instead of {address}",
+                    others.join(" or ")
+                )
+            };
+            format!("open it on a phone, a tablet or a computer{instead}")
+        }
         Host::Name(name) => format!(
             "open it on a phone, a tablet or a computer; this one does not know its address in \
              your network, so if they do not find `{name}`, take the address your router shows \
@@ -524,6 +543,7 @@ async fn stop_home(home: Option<Home>) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::IpAddr;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -560,9 +580,10 @@ mod tests {
         ] {
             let mut whereabouts = without_an_address(devices, 8123)?;
             let mut said = Vec::new();
+            let tunnel = Ipv4Addr::new(198, 51, 100, 2);
             let mut look = |host: &str| {
                 let find = |listens_at: SocketAddr| at(host, listens_at.port());
-                whereabouts.look(find, |line| said.push(line.to_owned()))
+                whereabouts.look(find, |_| vec![tunnel], |line| said.push(line.to_owned()))
             };
             assert_eq!(look("hub"), None);
             assert_eq!(look("192.0.2.7").as_deref(), Some(expected));
@@ -572,6 +593,7 @@ mod tests {
 
             let page = said.pop().ok_or("nothing about the page")?;
             assert!(page.contains("http://192.0.2.7:8123 "), "{page}");
+            assert!(page.contains("try 198.51.100.2 instead"), "{page}");
             if let Some(port) = devices {
                 let line = said.pop().ok_or("nothing about the devices")?;
                 let entries = format!("Host 192.0.2.7, Port {port}, User home");
@@ -580,5 +602,41 @@ mod tests {
             assert_eq!(said, Vec::<String>::new());
         }
         Ok(())
+    }
+
+    /// The line about the page for a computer with these addresses in other
+    /// networks.
+    fn line(host: Host, others: &[Ipv4Addr]) -> String {
+        where_the_page_is(&Place { host, port: 8123 }, others)
+    }
+
+    #[test]
+    fn the_line_about_the_page_says_what_to_do_with_it() {
+        let hub = Host::Address(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 7)));
+        let (tunnel, cable) = (
+            Ipv4Addr::new(198, 51, 100, 2),
+            Ipv4Addr::new(203, 0, 113, 4),
+        );
+        let open = "the page of your home is at http://192.0.2.7:8123 — open it on a phone, a \
+                    tablet or a computer";
+        assert_eq!(line(hub.clone(), &[]), open);
+        assert_eq!(
+            line(hub.clone(), &[tunnel]),
+            format!("{open}; if it does not open there, try 198.51.100.2 instead of 192.0.2.7")
+        );
+        assert_eq!(
+            line(hub, &[tunnel, cable]),
+            format!(
+                "{open}; if it does not open there, try 198.51.100.2 or 203.0.113.4 instead of \
+                 192.0.2.7"
+            )
+        );
+        let here = line(Host::Address(IpAddr::V4(Ipv4Addr::LOCALHOST)), &[]);
+        assert!(here.ends_with("only this computer can open it"), "{here}");
+        let nameless = line(Host::Name("hub".to_owned()), &[]);
+        assert!(
+            nameless.contains("the address your router shows"),
+            "{nameless}"
+        );
     }
 }

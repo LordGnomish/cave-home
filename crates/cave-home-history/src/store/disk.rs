@@ -5,9 +5,9 @@
 
 use rustix::fs::{FlockOperation, flock, statvfs};
 use std::fmt::Debug;
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{ErrorKind, Result};
-use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 /// A folder with files. What was written is there after a power cut once it
@@ -51,7 +51,7 @@ impl Folder {
     ///
     /// The error is [`ErrorKind::WouldBlock`] when another store has it open.
     pub fn open(path: &Path) -> Result<Self> {
-        DirBuilder::new().recursive(true).mode(0o700).create(path)?;
+        cave_home_files::create_folder(path)?;
         let mode = fs::metadata(path)?.permissions().mode();
         if mode & 0o077 != 0 {
             fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
@@ -91,9 +91,7 @@ impl Disk for Folder {
             Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
             _ => {}
         }
-        let mut new = OpenOptions::new();
-        let file = new.write(true).create_new(true).mode(0o600).open(path)?;
-        Ok(Box::new(file))
+        Ok(Box::new(cave_home_files::create(&path)?))
     }
 
     fn open(&self, name: &str) -> Result<Box<dyn Input>> {

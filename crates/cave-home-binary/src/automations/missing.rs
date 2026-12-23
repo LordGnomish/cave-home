@@ -7,6 +7,9 @@
 //! does not take what the rule gives it, ends the rule at that step, each time
 //! and without a word to the household. So all of that is said when the home
 //! begins to follow the rules.
+//!
+//! One thing shows without a home: `light.toggle` is for lights, and for a lamp
+//! that is a `switch` it does nothing.
 
 use crate::log::one_line;
 use cave_home_automation::automation::{Action, Condition, Trigger};
@@ -16,7 +19,65 @@ use cave_home_automation::state::valid_entity_id;
 use cave_home_hub::{HassError, Home};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
-use std::fmt;
+use std::fmt::{self, Write as _};
+
+/// The kinds of entities whose actions are for themselves alone, as in Home
+/// Assistant (`Platform` in `const.py` and the helpers, release 2026.5.2). A
+/// group is for everything in it.
+const KINDS: [&str; 38] = [
+    "alarm_control_panel",
+    "automation",
+    "button",
+    "calendar",
+    "camera",
+    "climate",
+    "counter",
+    "cover",
+    "date",
+    "datetime",
+    "fan",
+    "humidifier",
+    "input_boolean",
+    "input_button",
+    "input_datetime",
+    "input_number",
+    "input_select",
+    "input_text",
+    "lawn_mower",
+    "light",
+    "lock",
+    "media_player",
+    "number",
+    "remote",
+    "scene",
+    "schedule",
+    "script",
+    "select",
+    "siren",
+    "switch",
+    "text",
+    "time",
+    "timer",
+    "todo",
+    "update",
+    "vacuum",
+    "valve",
+    "water_heater",
+];
+
+/// Those that `homeassistant.toggle` and its two relatives switch.
+const SWITCHED: [&str; 7] = [
+    "fan",
+    "humidifier",
+    "input_boolean",
+    "light",
+    "remote",
+    "siren",
+    "switch",
+];
+
+/// The fields that say whom an action is for.
+const TARGET: [&str; 5] = ["area_id", "device_id", "entity_id", "floor_id", "label_id"];
 
 /// Something the home does not have, and who names it.
 pub(super) struct Missing {
@@ -44,11 +105,22 @@ impl fmt::Display for Missing {
 /// of the rules. A rule that is turned off does nothing, and so it lacks
 /// nothing.
 pub(super) fn in_home(home: &Home, rules: &[Rule]) -> Vec<Missing> {
-    let known = home.entities().list().into_iter();
-    let known = known.map(|entity| entity.entity_id).collect();
+    let entities = home.entities().list().into_iter();
     let rooms = home.areas().list().into_iter();
-    let rooms = rooms.map(|room| room.id).collect();
-    let actions = home.services().services();
+    let known = Known {
+        entities: entities.map(|entity| entity.entity_id).collect(),
+        rooms: rooms.map(|room| room.id).collect(),
+        actions: home.services().services(),
+    };
+    of(Some(&known), rules)
+}
+
+/// What does nothing in `rules`, whatever a home has.
+pub(super) fn in_every_home(rules: &[Rule]) -> Vec<Missing> {
+    of(None, rules)
+}
+
+fn of(home: Option<&Known>, rules: &[Rule]) -> Vec<Missing> {
     let mut missing: Vec<Missing> = Vec::new();
     // Where each of them is in the list.
     let mut places: HashMap<String, usize> = HashMap::new();
@@ -57,9 +129,7 @@ pub(super) fn in_home(home: &Home, rules: &[Rule]) -> Vec<Missing> {
             continue;
         }
         let mut look = Look {
-            known: &known,
-            rooms: &rooms,
-            actions: &actions,
+            home,
             found: Vec::new(),
             seen: BTreeSet::new(),
         };
@@ -84,14 +154,21 @@ pub(super) fn in_home(home: &Home, rules: &[Rule]) -> Vec<Missing> {
     missing
 }
 
+/// What a home has.
+#[derive(Default)]
+struct Known {
+    /// The ids of the entities.
+    entities: BTreeSet<String>,
+    /// Those of the rooms.
+    rooms: BTreeSet<String>,
+    /// What it can do, by domain and name.
+    actions: HashMap<String, HashMap<String, Service>>,
+}
+
 /// A look through one rule.
 struct Look<'h> {
-    /// The ids of the entities the home knows.
-    known: &'h BTreeSet<String>,
-    /// The ids of its rooms.
-    rooms: &'h BTreeSet<String>,
-    /// What the home can do, by domain and name.
-    actions: &'h HashMap<String, HashMap<String, Service>>,
+    /// `None` if nobody knows the home.
+    home: Option<&'h Known>,
     /// What the home does not have, each thing once, in the order of the rule.
     found: Vec<String>,
     seen: BTreeSet<String>,
@@ -156,7 +233,9 @@ impl Look<'_> {
                     service,
                     data,
                 } => {
-                    self.action(domain, service, data);
+                    if self.action(domain, service, data) {
+                        self.kinds(domain, service, data);
+                    }
                     self.entities_in(data);
                     self.rooms_in(data);
                 }
@@ -184,7 +263,7 @@ impl Look<'_> {
     }
 
     fn entity(&mut self, id: &str) {
-        if !self.known.contains(id) {
+        if self.home.is_some_and(|home| !home.entities.contains(id)) {
             self.miss(format!(
                 "your home does not know `{}` yet — check the name, `cave-home devices` lists \
                  them; if the device is still to come, the rule works as soon as it is there",
@@ -193,27 +272,49 @@ impl Look<'_> {
         }
     }
 
-    /// The entities under `entity_id` in `data`: one or a list. The words `all`
-    /// and `none` are no ids.
     fn entities_in(&mut self, data: &Value) {
-        let ids = match data.get("entity_id") {
-            Some(Value::Array(ids)) => ids.as_slice(),
-            Some(id) => std::slice::from_ref(id),
-            None => &[],
-        };
-        for id in ids.iter().filter_map(Value::as_str) {
-            if valid_entity_id(id) {
-                self.entity(id);
+        for id in ids_in(data) {
+            self.entity(id);
+        }
+    }
+
+    /// The home leaves out whatever is of another kind than `domain`, and the
+    /// person looks for the reason at the lamp.
+    fn kinds(&mut self, domain: &str, service: &str, data: &Value) {
+        if !KINDS.contains(&domain) {
+            return;
+        }
+        let is_for_every_kind = matches!(service, "turn_on" | "turn_off" | "toggle");
+        let mut fields = data.as_object().into_iter().flat_map(|data| data.keys());
+        // Something like `brightness` would not be for every kind.
+        let is_bare = fields.all(|name| TARGET.contains(&name.as_str()));
+        for id in ids_in(data) {
+            let kind = id.split_once('.').map_or(id, |(kind, _)| kind);
+            if kind == domain || kind == "group" {
+                continue;
             }
+            let action = short(&format!("{domain}.{service}"));
+            let mut what = format!(
+                "`{action}` does nothing for `{}`, it is for names that begin with `{domain}.`",
+                short(id)
+            );
+            if is_for_every_kind && is_bare && SWITCHED.contains(&kind) {
+                let _ = write!(
+                    what,
+                    " — write `homeassistant.{service}`, which is for every kind"
+                );
+            }
+            self.miss(what);
         }
     }
 
     /// The rooms under `area_id` in `data`. The word `none` is no room, and
     /// stands there without a list.
     fn rooms_in(&mut self, data: &Value) {
+        let Some(home) = self.home else { return };
         let rooms = data.get("area_id").and_then(Value::as_array);
         for id in rooms.into_iter().flatten().filter_map(Value::as_str) {
-            if !self.rooms.contains(id) {
+            if !home.rooms.contains(id) {
                 self.miss(format!(
                     "your home does not know the room `{}` yet — check the name; if the room is \
                      still to come, the rule works as soon as it is there",
@@ -229,17 +330,18 @@ impl Look<'_> {
         }
     }
 
-    /// The home checks the `data` as it does in a call of the action, and there
-    /// is no call.
-    fn action(&mut self, domain: &str, service: &str, data: &Value) {
-        let services = self.actions.get(domain);
+    /// Whether there is such an action, as far as anybody knows. The home checks
+    /// the `data` as it does in a call of it, and there is no call.
+    fn action(&mut self, domain: &str, service: &str, data: &Value) -> bool {
+        let Some(home) = self.home else { return true };
+        let services = home.actions.get(domain);
         let Some(action) = services.and_then(|services| services.get(service)) else {
             let name = format!("{domain}.{service}");
             self.miss(format!(
                 "your home has no action `{}` yet, and the rule stops at that step",
                 short(&name)
             ));
-            return;
+            return false;
         };
         let checked = action.schema.as_ref().map(|check| check(data));
         if let Some(Err(error)) = checked {
@@ -252,7 +354,20 @@ impl Look<'_> {
                 one_line(&why, 200)
             ));
         }
+        true
     }
+}
+
+/// The ids under `entity_id` in the `data` of an action: one or a list. The
+/// words `all` and `none` are no ids.
+fn ids_in(data: &Value) -> impl Iterator<Item = &str> {
+    let ids = match data.get("entity_id") {
+        Some(Value::Array(ids)) => ids.as_slice(),
+        Some(id) => std::slice::from_ref(id),
+        None => &[],
+    };
+    let ids = ids.iter().filter_map(Value::as_str);
+    ids.filter(|id| valid_entity_id(id))
 }
 
 /// The functions of a template that ask for an entity, by its id first.
@@ -324,10 +439,9 @@ mod tests {
     #[test]
     fn every_part_of_a_rule_is_looked_at() -> Result<(), String> {
         let file = from_text(EVERYWHERE).map_err(|problems| format!("{problems:#?}"))?;
+        let home = Known::default();
         let mut look = Look {
-            known: &BTreeSet::new(),
-            rooms: &BTreeSet::new(),
-            actions: &HashMap::new(),
+            home: Some(&home),
             found: Vec::new(),
             seen: BTreeSet::new(),
         };
