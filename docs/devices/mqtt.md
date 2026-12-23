@@ -76,6 +76,9 @@ mqtt:
   discovery_prefix: homeassistant
 ```
 
+With `discovery: false` your home adds nobody and hears nobody. Those that were
+in it before stay on the page, as not available.
+
 What else stands in `mqtt:` in Home Assistant is not used: the address and the
 sign-in of another computer, because your devices sign in to your home, and
 things that somebody has described by hand.
@@ -92,8 +95,13 @@ things that somebody has described by hand.
 The whole list is in
 [the notes for developers](../../crates/cave-home-mqtt-discovery/parity.manifest.toml).
 
-If something does not appear, the log says why, in one line that names its place:
+If your home cannot use what a device says about itself, the log says why, in one
+line that names its place:
 
 ```sh
 sudo journalctl -u cave-home | grep "cannot be shown"
 ```
+
+There is no line for a part that the device itself has marked as not needed at
+first (`enabled_by_default: false`), and it is not shown. Nor is there one for a
+device that your home has in another way already: it is on the page once.
