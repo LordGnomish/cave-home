@@ -62,7 +62,22 @@ impl Client {
 
     /// Connect as the computer with the address `from`, one of 127.0.0.0/8.
     pub async fn connect_from(from: IpAddr, address: SocketAddr) -> Result<Self, TestError> {
+        Self::connect_with(TcpSocket::new_v4()?, from, address).await
+    }
+
+    /// Connect as a computer that takes a few KB and no more while nobody
+    /// reads them.
+    pub async fn connect_with_little_room(address: SocketAddr) -> Result<Self, TestError> {
         let socket = TcpSocket::new_v4()?;
+        socket.set_recv_buffer_size(4096)?;
+        Self::connect_with(socket, THIS_COMPUTER, address).await
+    }
+
+    async fn connect_with(
+        socket: TcpSocket,
+        from: IpAddr,
+        address: SocketAddr,
+    ) -> Result<Self, TestError> {
         socket.bind(SocketAddr::new(from, 0))?;
         Ok(Self {
             stream: within(socket.connect(address)).await??,
@@ -73,6 +88,16 @@ impl Client {
     pub async fn send(&mut self, bytes: impl AsRef<[u8]>) -> TestResult {
         within(self.stream.write_all(bytes.as_ref())).await??;
         Ok(())
+    }
+
+    /// Send `bytes` and close the connection, before anybody else on this
+    /// thread can do anything.
+    pub fn send_and_leave(self, bytes: impl AsRef<[u8]>) -> TestResult {
+        let bytes = bytes.as_ref();
+        let sent = self.stream.try_write(bytes)?;
+        (sent == bytes.len())
+            .then_some(())
+            .ok_or_else(|| "there was no room for all of it".into())
     }
 
     /// Wait for more bytes. `false`: there are none any more.
@@ -182,6 +207,8 @@ pub struct Browser {
     pub from: IpAddr,
     language: &'static str,
     pub cookies: BTreeMap<String, String>,
+    /// The address each of them is for, with everything below it.
+    paths: BTreeMap<String, String>,
 }
 
 impl Browser {
@@ -191,6 +218,7 @@ impl Browser {
             from: THIS_COMPUTER,
             language,
             cookies: BTreeMap::new(),
+            paths: BTreeMap::new(),
         }
     }
 
@@ -200,14 +228,40 @@ impl Browser {
             "{line} HTTP/1.1\r\nHost: {}\r\nAccept-Language: {}\r\n",
             self.address, self.language
         );
-        if !self.cookies.is_empty() {
-            let cookies = self.cookies.iter();
-            let cookies: Vec<String> = cookies
-                .map(|(name, value)| format!("{name}={value}"))
-                .collect();
+        let address = line.split(' ').nth(1).unwrap_or_default();
+        let is_for = |path: &String| address.starts_with(path.as_str());
+        let cookies: Vec<String> = self
+            .cookies
+            .iter()
+            .filter(|(name, _)| self.paths.get(*name).is_none_or(is_for))
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
+        if !cookies.is_empty() {
             head = format!("{head}Cookie: {}\r\n", cookies.join("; "));
         }
         head
+    }
+
+    /// Do what `answer` says about cookies.
+    pub fn keep_cookies_of(&mut self, answer: &Answer) -> TestResult {
+        let headers = answer.headers.iter();
+        for (_, cookie) in headers.filter(|(name, _)| name == "set-cookie") {
+            let mut parts = cookie.split("; ");
+            let (name, value) = parts
+                .next()
+                .and_then(|pair| pair.split_once('='))
+                .ok_or("a cookie without a value")?;
+            self.cookies.insert(name.to_owned(), value.to_owned());
+            for attribute in parts {
+                if let Some(path) = attribute.strip_prefix("Path=") {
+                    self.paths.insert(name.to_owned(), path.to_owned());
+                }
+                if attribute == "Max-Age=0" {
+                    self.cookies.remove(name);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// A form with these fields, sent from the page `origin`.
@@ -231,14 +285,7 @@ impl Browser {
         let mut client = Client::connect_from(self.from, self.address).await?;
         client.send(request).await?;
         let answer = client.answer().await?;
-        if let Some(cookie) = answer.header("set-cookie") {
-            let (name, value) = cookie
-                .split(';')
-                .next()
-                .and_then(|pair| pair.split_once('='))
-                .ok_or("a cookie without a value")?;
-            self.cookies.insert(name.to_owned(), value.to_owned());
-        }
+        self.keep_cookies_of(&answer)?;
         Ok(answer)
     }
 
@@ -255,13 +302,17 @@ impl Browser {
     }
 
     /// Open the page for signing in, and send its form with this name and this
-    /// password.
+    /// password. Whoever is in already is led home, and does it from there.
     pub async fn try_to_sign_in(
         &mut self,
         name: &str,
         password: &str,
     ) -> Result<Answer, TestError> {
-        let token = self.get("/sign-in").await?.token()?;
+        let mut page = self.get("/sign-in").await?;
+        if page.leads_to() == Some("/") {
+            page = self.get("/").await?;
+        }
+        let token = page.token()?;
         let fields = [("token", &*token), ("name", name), ("password", password)];
         self.post("/sign-in", &fields).await
     }

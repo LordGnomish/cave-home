@@ -1,147 +1,275 @@
 # cave-home-notify — parity manifest.
 #
-# Phase 1 ships the notification *routing brain*: the five-level priority scale
-# (ordering + minimum-priority filter), the validated pub/sub Topic value
-# object, the Notification value model with content de-dup key, the
-# subscription/channel routing engine (per-subscriber priority filtering +
-# per-channel capability gating producing a DeliveryPlan), the de-duplication
-# window and per-topic token-bucket rate limiter (both pure over a caller-
-# supplied integer clock), and the EN/DE/TR grandma-friendly priority labels +
-# notification rendering. This is the pure logic every automation, Portal tile
-# and (Phase-1b) transport consumes. The transports and the self-hosted server
-# are network-bound and deferred to Phase 1b — each enumerated below with an
-# ADR-021 disposition.
+# The messages of the home on the phones of the family: the decisions (who gets
+# what, how loudly, how often), a server that the ntfy app reads, accounts, the
+# notify services of Home Assistant, buttons that answer, and other ways out.
+# The decisions need nothing but `std` (`default-features = false`).
 #
-# Port method: the priority scale, topic/pub-sub model, de-dup window and
-# token-bucket rate limiter follow well-known *self-hosted notification*
-# (ntfy-class) semantics but are implemented FIRST-PARTY from those public
-# concepts plus first-party routing/throttle/i18n logic. No ntfy / gotify /
-# Apprise source was read or ported (the earlier ADR-021 line-by-line plan is
-# superseded for the pure domain model; the deferred transports remain the
-# place any permissive upstream code would land).
+# Port method: a behavioural reimplementation. ADR-021 planned a line-by-line
+# port of three projects; what a phone needs is the interface that ntfy
+# documents, and that is written anew here from its documentation. Where the
+# documentation leaves something open (the numbers of the errors, the order of
+# checks, the page for information), the source of the server was read. ntfy is
+# licensed under Apache-2.0 or GPLv2, whichever one takes; it is taken under
+# Apache-2.0. gotify and Apprise were not opened.
 
 [crate]
 name             = "cave-home-notify"
-upstream_repo    = "none (first-party ntfy-class semantics)"
-port_method      = "spec-based (self-hosted notification semantics) + first-party (routing/throttle/i18n logic)"
-upstream_license = "Apache-2.0"
+upstream_repo    = "binwiederhier/ntfy + home-assistant/core"
+upstream_release = "2.39.0 + 2026.5.2"
+port_method      = "behavioural reimplementation (from the documentation, and the source where that is silent; not line-by-line)"
+upstream_license = "Apache-2.0 (ntfy: Apache-2.0 or GPL-2.0, taken under Apache-2.0)"
+adr              = "ADR-021"
 spec_sources     = [
-    "Self-hosted notification (ntfy-class) public semantics: pub/sub topics, 1..=5 priority levels, tags, click-action & attachment metadata (concepts only; no source read)",
-    "Token-bucket rate-limiting algorithm (public, textbook): burst ceiling + steady refill",
-    "First-party logic: content de-dup window, per-channel capability gating, EN/DE/TR grandma-friendly priority labels & rendering (Charter §6.3, ADR-007)",
+    "https://docs.ntfy.sh/publish/, https://docs.ntfy.sh/subscribe/api/, https://docs.ntfy.sh/config/ — the interface and the limits",
+    "ntfy 2.39.0, server/{server,server_auth,server_web,errors,config,types}.go, action/action.go, model/ — what the documentation leaves open",
+    "home-assistant/core 2026.5.2, homeassistant/components/{notify,group,mobile_app,ntfy} — services, entities, the event of a button",
+    "https://companion.home-assistant.io/docs/ — what the app of Home Assistant understands in `data`",
+    "RFC 2045, RFC 2047, RFC 3339, RFC 6455",
+    "docs/adr/ADR-021-notification.md, docs/adr/ADR-007-grandma-friendly-ux.md",
 ]
-ported_at        = "2026-05-29"
+ported_at        = "2026-12-23"
 linux_min_kernel = "7.1"
+rust_min_version = "1.85"
 
 [ratios]
-# fill_ratio is against the FULL crate scope (routing/throttle engine + i18n +
-# the self-hosted push server + the four transports + core event-bus glue).
-# The engine, throttle and i18n are implemented and tested in full; the server,
-# transports and core integration remain and are all ADR-justified Phase 1b.
-# The routing/throttle brain is done, but it is an honestly small slice of the
-# eventual transport-carrying crate, so fill stays conservative.
-fill_ratio              = 0.30
-fill_ratio_basis        = "Priority scale + Topic value object + Notification model + routing engine (priority filter + capability gating + DeliveryPlan) + dedup window + per-topic token-bucket rate limiter + EN/DE/TR UX, fully implemented & tested; server + transports + core glue deferred"
-test_port_ratio         = 0.0   # tests designed from spec, not ported
-adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-021 phase disposition
-honest_ratio            = 1.00  # 0.30 / (0.30 + unjustified_gap=0)
+# Counted, not estimated: 29 entries under [[mapped]], 15 under [[unmapped]].
+# The scope is what these two lists say, not the whole of ntfy or Home Assistant.
+fill_ratio          = 0.66
+fill_ratio_basis    = "29 [[mapped]] of 44 [[mapped]] + [[unmapped]] entries in this file"
+test_port_ratio     = 0.0   # the tests are written for this crate
+adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
+honest_ratio        = 1.00  # 0.66 / (0.66 + (1-0.66)*(1-1.00))
 
-# ---- mapped (real implementation present in this crate) --------------------
+# ---- mapped (implemented and tested in this crate) ---------------------------
 
 [[mapped]]
-spec = "Five-level priority scale (1..=5) with ordering + minimum-priority filter"
-ours = "src/priority.rs::Priority"
+upstream = "first-party — five priorities (1 to 5), ordered, with a minimum"
+ours     = "src/priority.rs::Priority"
 
 [[mapped]]
-spec = "Validated pub/sub channel name (non-empty, length-bounded, restricted charset)"
-ours = "src/topic.rs::Topic"
+upstream = "ntfy server/server.go::topicRegex — the name of a topic"
+ours     = "src/topic.rs::Topic"
 
 [[mapped]]
-spec = "Notification value model (title/body/priority/tags/click-action/attachment/created-at)"
-ours = "src/notification.rs::Notification"
+upstream = "first-party — a notification as a value, and what makes two of them the same"
+ours     = "src/notification.rs::{Notification,DedupKey}"
 
 [[mapped]]
-spec = "Content de-dup fingerprint (topic+title+body)"
-ours = "src/notification.rs::Notification::dedup_key"
+upstream = "first-party — who gets what, from which priority on"
+ours     = "src/route.rs::{Subscriber,route,DeliveryPlan}"
 
 [[mapped]]
-spec = "Subscription model (topic interest + minimum priority + receivable channels)"
-ours = "src/route.rs::Subscriber"
+upstream = "first-party — the same again within a time is left out; off unless notifications.yaml has `no_repeats_within`"
+ours     = "src/throttle.rs::DedupCache, src/runtime/services.rs"
 
 [[mapped]]
-spec = "Delivery-channel abstraction (push/email/sms/webhook) + capability gating"
-ours = "src/route.rs::{Channel,route}"
+upstream = "ntfy docs/config.md, Request limits — a burst and a steady pace for each"
+ours     = "src/throttle.rs::RateLimiter"
 
 [[mapped]]
-spec = "Routing decision producing a DeliveryPlan (priority filter + per-channel fan-out)"
-ours = "src/route.rs::DeliveryPlan"
+upstream = "first-party — words for the priorities in three languages (ADR-007)"
+ours     = "src/label.rs"
 
 [[mapped]]
-spec = "De-duplication within a caller-supplied window (pure over integer clock)"
-ours = "src/throttle.rs::DedupCache"
+upstream = "ntfy docs/config.md, Access control — read and write by topic; nothing is open by default (there it is, unless `auth-default-access` says otherwise)"
+ours     = "src/access.rs::Access"
 
 [[mapped]]
-spec = "Per-topic token-bucket rate limiter (burst + steady refill, pure over integer clock)"
-ours = "src/throttle.rs::RateLimiter"
+upstream = "ntfy docs/publish.md — a message as text with headers or parameters (title, priority, tags, click, icon, attach by address, markdown, actions, sequence id, cache, delay), RFC 2047 in headers"
+ours     = "src/runtime/server/{publish,params}.rs"
 
 [[mapped]]
-spec = "Six-language-line grandma-friendly priority labels + notification rendering (ADR-007)"
-ours = "src/label.rs::{Lang,Priority::label,Notification::render}"
+upstream = "ntfy docs/publish.md, Publish as JSON"
+ours     = "src/runtime/server/publish.rs::publish_json"
 
-# ---- unmapped (NOT in this crate; ADR-021 Phase 1b disposition) ------------
+[[mapped]]
+upstream = "ntfy docs/publish.md, Webhooks (publish via GET)"
+ours     = "src/runtime/server/mod.rs::route"
+
+[[mapped]]
+upstream = "ntfy docs/publish.md, Action buttons — the short form and the JSON list; view, http, broadcast, copy"
+ours     = "src/runtime/actions.rs"
+
+[[mapped]]
+upstream = "ntfy docs/publish.md, Updating + deleting notifications — replace, clear, delete, by sequence id"
+ours     = "src/runtime/server/publish.rs::mark, src/runtime/board.rs"
+
+[[mapped]]
+upstream = "ntfy docs/publish.md, Scheduled delivery — a Unix time, a length of time or RFC 3339; replaced and called off; over a restart"
+ours     = "src/runtime/{times,board,post}.rs"
+
+[[mapped]]
+upstream = "ntfy docs/subscribe/api.md — JSON stream, server-sent events, raw, WebSocket, several topics, open and keepalive"
+ours     = "src/runtime/server/listen.rs"
+
+[[mapped]]
+upstream = "ntfy docs/subscribe/api.md — poll, since (time, length, id, all, latest), scheduled, the five filters"
+ours     = "src/runtime/server/listen.rs, src/runtime/board.rs::since"
+
+[[mapped]]
+upstream = "ntfy docs/config.md, Message cache — twelve hours on the disk; with a limit for each topic that ntfy has not"
+ours     = "src/runtime/{board,post,journal}.rs"
+
+[[mapped]]
+upstream = "ntfy docs/publish.md, Authentication — name and password, tokens, the parameter `auth`; /<topic>/auth"
+ours     = "src/runtime/server/sign_in.rs"
+
+[[mapped]]
+upstream = "ntfy docs/config.md, Users and roles, Access tokens — accounts with a hash of the password (Argon2id here, bcrypt there) and of the tokens"
+ours     = "src/runtime/accounts.rs"
+
+[[mapped]]
+upstream = "ntfy docs/config.md, Rate limiting; server/config.go — limits for connections, streams, requests, wrong sign-ins, sizes; Retry-After; a phone that is gone gives its place back within two keepalives; the numbers of the errors (server/errors.go)"
+ours     = "src/runtime/limits.rs, src/runtime/server/{mod,connection,refusal}.rs"
+
+[[mapped]]
+upstream = "ntfy docs/config.md, Health checks; server/server_web.go::handleConfig — /v1/health and /v1/config"
+ours     = "src/runtime/server/mod.rs"
+
+[[mapped]]
+upstream = "ntfy docs/config.md, iOS instant notifications — `upstream-base-url`: SHA-256 of the address of the topic and the id of the message"
+ours     = "src/runtime/ways/mod.rs::take, src/runtime/ways/send.rs"
+
+[[mapped]]
+upstream = "homeassistant/components/notify/legacy.py — notify.<name>, notify.notify: message, title, target, data"
+ours     = "src/runtime/services.rs"
+
+[[mapped]]
+upstream = "homeassistant/components/notify/__init__.py — notify.send_message, to entities and to the rooms they are in; entities whose state is the time of the last message"
+ours     = "src/runtime/services.rs"
+
+[[mapped]]
+upstream = "homeassistant/components/group/notify.py — a service that writes to several (notify.family)"
+ours     = "src/runtime/services.rs. Other than there, the call says when somebody could not be told, after all the others have been"
+
+[[mapped]]
+upstream = "companion.home-assistant.io, Actionable notifications; homeassistant/components/mobile_app/webhook.py::webhook_fire_event — buttons, and the event mobile_app_notification_action with action, tag and action_data"
+ours     = "src/runtime/services.rs, src/runtime/notifications.rs. `person` is an addition: who has pressed it"
+
+[[mapped]]
+upstream = "companion.home-assistant.io, Notifications — tag, clear_notification, priority, importance, interruption-level, url, clickAction, image"
+ours     = "src/runtime/services.rs::Data"
+
+[[mapped]]
+upstream = "first-party — notifications.yaml and notifications-secrets.yaml, with the line of every mistake"
+ours     = "src/runtime/{settings,yaml}.rs"
+
+[[mapped]]
+upstream = "first-party — another ntfy server, a web address, e-mail over SMTP with TLS: kept on the disk, tried again with pauses that grow, one that the server has trouble with behind the others, given up with a line in the log"
+ours     = "src/runtime/ways/"
+
+# ---- unmapped (not in this crate) --------------------------------------------
 
 [[unmapped]]
-area     = "Self-hosted ntfy-class HTTP/WebSocket push server"
+area     = "Starting it in `cave-home run`"
 priority = "phase-1b"
-note     = "ADR-021: the cave-home back-end relay that satisfies Charter §9 'no third-party push relay'. Network-bound (HTTP/WebSocket listener); it publishes onto the topics this engine routes and emits the DeliveryPlan's Push deliveries. No new decision logic, just the server I/O."
+note     = "ADR-021: the program does not start the messages yet; examples/messages.rs does. The next item for this crate"
 
 [[unmapped]]
-area     = "Self-hosted mobile push transport (APNs/FCM-free control plane)"
+area     = "Encryption of the connections of the phones (TLS)"
 priority = "phase-1b"
-note     = "ADR-021 + Charter §9: the cave-home control plane must not depend on Google/Apple; the OS-level final-hop wake-token is out-of-band. This transport carries a Channel::Push delivery to the companion app. Network/device-bound I/O adapter only."
+note     = "ntfy docs/config.md, TLS/SSL: the server speaks plain HTTP, as ntfy does by default. In a home a password then goes over the Wi-Fi as the app sends it; from outside there has to be a proxy or a VPN. Behind a proxy all phones have one address, so the limits for each address count for all of them together (ntfy: `behind-proxy`)"
 
 [[unmapped]]
-area     = "SMTP / SMS / webhook transports"
+area     = "A page of the Portal for sign-ins"
 priority = "phase-1b"
-note     = "ADR-021: the actual senders behind Channel::Email / Channel::Sms / Channel::Webhook. Each consumes a Delivery from the plan and performs network I/O; no routing logic lives there. Modelled now as routing decisions only."
+note     = "ADR-007: a phone is set up from a text file; a QR code on the Portal is what the household should see. Notifications::renew_sign_in is what it would call"
 
 [[unmapped]]
-area     = "cave-home-core event-bus integration"
-priority = "phase-1b"
-note     = "ADR-021: turning core events (door opened, leak detected, alarm armed) into Notifications and feeding subscriber registries from core entities lands once cave-home-core's event API stabilises. The engine is already core-agnostic."
-
-[[unmapped]]
-area     = "Persisted subscriber registry + message history store"
+area     = "Attachments that are kept on the hub"
 priority = "phase-2"
-note     = "ADR-021: durable storage of subscriptions and a queryable notification log is a storage-bound Phase 2 concern over the same pure model; the engine takes subscribers by slice and is storage-agnostic."
+note     = "ntfy docs/publish.md, Attach local file: a picture of the doorbell needs a place and limits of its own. An address of a picture works"
 
 [[unmapped]]
-area     = "Third-party push-relay compatibility shim"
+area     = "Times in words (`tomorrow, 10am`) and the parameter `timezone`"
+priority = "phase-2"
+note     = "ntfy docs/publish.md, Scheduled delivery: such a message is refused with the number ntfy has for it"
+
+[[unmapped]]
+area     = "Templates, phone calls, e-mail for others by header, Matrix, UnifiedPush, web push, Firebase"
+priority = "deferred"
+note     = "ntfy docs/publish.md and docs/config.md: none of them is needed for a family's phones. A request for a template, a call or an e-mail is refused, so that nobody counts on it"
+
+[[unmapped]]
+area     = "The web app of ntfy, /v1/account and the pages for administrators"
 priority = "permanent"
-note     = "Charter §9 no third-party push relay + Charter §8 no-backcompat: cave-home self-hosts its push surface; it will never ship a shim that routes the control plane through a third-party relay."
+note     = "The page of the home is the Portal; accounts come from notifications.yaml"
 
-# ---- spec_test (designed from spec / first-party reference behaviour) -------
+[[unmapped]]
+area     = "X-Messages-Truncated and the daily amount of data"
+priority = "permanent"
+note     = "ntfy docs/subscribe/api.md, Replay limits: a topic holds 1 MiB at most here"
+
+[[unmapped]]
+area     = "notify.persistent_notification"
+priority = "phase-2"
+note     = "homeassistant/components/notify/__init__.py: a message on the page of the home belongs to the Portal"
+
+[[unmapped]]
+area     = "Devices, floors and labels as targets of notify.send_message"
+priority = "phase-1b"
+note     = "homeassistant/helpers/target.py: the entities of the people belong to no device, and cave-home-hub has no floors and labels"
+
+[[unmapped]]
+area     = "The state of a notify entity over a restart"
+priority = "phase-2"
+note     = "homeassistant/components/notify/__init__.py::async_internal_added_to_hass: it is `unknown` until the next message"
+
+[[unmapped]]
+area     = "Answers that are typed (`REPLY`, behavior: textInput)"
+priority = "permanent"
+note     = "The ntfy app has no field for it; the button is there without one"
+
+[[unmapped]]
+area     = "SMS, Matrix, Telegram, Signal and the other services of Apprise"
+priority = "phase-2"
+note     = "ADR-021: a web address and e-mail reach many of them; the others follow when somebody needs them"
+
+[[unmapped]]
+area     = "gotify's own interface"
+priority = "deferred"
+note     = "ADR-021 names it; the ntfy app is what the phones use"
+
+[[unmapped]]
+area     = "Reading the messages of topics in rules"
+priority = "phase-2"
+note     = "homeassistant/components/ntfy/event.py: an entity for a topic a program writes to"
+
+# ---- tests -------------------------------------------------------------------
 
 [[spec_test]]
-designed_for = "Priority ordering, 1..=5 round-trip, and minimum-priority filter"
-ours         = "src/priority.rs::tests"
+designed_for = "ntfy docs/publish.md"
+ours         = "tests/phone/publish.rs"
 
 [[spec_test]]
-designed_for = "Topic validation (empty / too-long / bad-charset boundaries)"
-ours         = "src/topic.rs::tests"
+designed_for = "ntfy docs/subscribe/api.md"
+ours         = "tests/phone/{subscribe,websocket}.rs"
 
 [[spec_test]]
-designed_for = "Notification model defaults, builders and dedup-key content scoping"
-ours         = "src/notification.rs::tests"
+designed_for = "Time: later, twelve hours, a restart"
+ours         = "tests/phone/time.rs"
 
 [[spec_test]]
-designed_for = "Multi-subscriber routing, priority filtering and channel capability gating"
-ours         = "src/route.rs::tests"
+designed_for = "Access and sign-ins"
+ours         = "tests/phone/sign_in.rs, tests/decisions/access.rs, src/runtime/accounts.rs::tests"
 
 [[spec_test]]
-designed_for = "Dedup window boundaries + per-topic token-bucket burst/refill/clamp"
-ours         = "src/throttle.rs::tests"
+designed_for = "Limits"
+ours         = "tests/phone/limits.rs, tests/decisions/pace.rs"
 
 [[spec_test]]
-designed_for = "Grandma-friendly UX carries no implementation jargon (Charter §6.3)"
-ours         = "src/label.rs::tests::ui_strings_carry_no_implementation_jargon"
+designed_for = "The services of Home Assistant, and a rule from the text of an automations.yaml that asks and waits"
+ours         = "tests/phone/home.rs"
+
+[[spec_test]]
+designed_for = "Other ways out and iPhones, against a web server and a mail server of the tests"
+ours         = "tests/phone/ways.rs"
+
+[[spec_test]]
+designed_for = "notifications.yaml, each mistake with its line"
+ours         = "src/runtime/{settings,yaml}.rs::tests"
+
+[[spec_test]]
+designed_for = "The decisions"
+ours         = "src/{priority,topic,notification,route,throttle,label}.rs::tests"

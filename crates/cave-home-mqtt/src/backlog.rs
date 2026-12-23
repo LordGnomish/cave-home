@@ -124,8 +124,8 @@ impl<T: Waits> Backlog<T> {
     /// Put `message` behind the others. `bytes` is what it is counted as while
     /// it waits: at least [`Self::PLACE`] (and [`Self::PLACE_EXPIRING`]), the
     /// buffer of its topic name twice (the message has it, and the index of the
-    /// topics), and its other buffers.
-    pub fn push(&mut self, message: T, bytes: usize) {
+    /// topics), and its other buffers. Returns its number.
+    pub fn push(&mut self, message: T, bytes: usize) -> u64 {
         let number = self.next;
         self.next += 1;
         if let Some(older) = self.newest.insert(message.topic().to_owned(), number) {
@@ -135,44 +135,68 @@ impl<T: Waits> Backlog<T> {
             .extend(message.expires().map(|expires| (expires, number)));
         self.bytes = self.bytes.saturating_add(bytes);
         self.waiting.insert(number, Waiting { message, bytes });
+        number
     }
 
-    /// Take out the first message.
-    pub fn pop(&mut self) -> Option<T> {
+    /// Give the next message that is [pushed](Self::push) `number`, or a greater
+    /// one if there has been one with that number.
+    pub fn go_on_at(&mut self, number: u64) {
+        self.next = self.next.max(number);
+    }
+
+    /// The message with this number.
+    pub fn get(&self, number: u64) -> Option<&T> {
+        Some(&self.waiting.get(&number)?.message)
+    }
+
+    /// The numbers of all messages.
+    pub fn numbers(&self) -> impl Iterator<Item = u64> + '_ {
+        self.waiting.keys().copied()
+    }
+
+    /// Take out the first message, with its number.
+    pub fn pop(&mut self) -> Option<(u64, T)> {
         let first = self.waiting.keys().next().copied()?;
-        self.remove(first)
+        Some((first, self.remove(first)?))
     }
 
     /// Drop one message to make room, the first in the order at the top of this
-    /// module. Returns it, and the message that came after it if one is left.
-    pub fn drop_one(&mut self) -> Option<(T, Option<&mut T>)> {
+    /// module. Returns its number and the message, and the message that came
+    /// after it if one is left.
+    pub fn drop_one(&mut self) -> Option<(u64, T, Option<&mut T>)> {
         let oldest = || self.waiting.keys().next().copied();
         let number = self.replaced.first().copied().or_else(oldest)?;
         let dropped = self.remove(number)?;
         let behind = self.waiting.range_mut(number..).next();
-        Some((dropped, behind.map(|(_, waiting)| &mut waiting.message)))
+        let behind = behind.map(|(_, waiting)| &mut waiting.message);
+        Some((number, dropped, behind))
     }
 
-    /// Take out the messages for which `keep` is not true.
-    pub fn retain(&mut self, keep: impl Fn(&T) -> bool) {
+    /// Take out the messages for which `keep` is not true. Returns their
+    /// numbers.
+    pub fn retain(&mut self, keep: impl Fn(&T) -> bool) -> Vec<u64> {
         let entries = self.waiting.iter();
         let gone: Vec<u64> = entries
             .filter(|(_, waiting)| !keep(&waiting.message))
             .map(|(&number, _)| number)
             .collect();
-        for number in gone {
+        for &number in &gone {
             self.remove(number);
         }
+        gone
     }
 
-    /// Drop the messages whose time is over at `now`.
-    pub fn drop_expired(&mut self, now: Instant) {
+    /// Drop the messages whose time is over at `now`. Returns their numbers.
+    pub fn drop_expired(&mut self, now: Instant) -> Vec<u64> {
+        let mut gone = Vec::new();
         while let Some(&(expires, number)) = self.expiring.first() {
             if expires > now {
-                return;
+                break;
             }
             self.remove(number);
+            gone.push(number);
         }
+        gone
     }
 
     /// Take out the message with this number.

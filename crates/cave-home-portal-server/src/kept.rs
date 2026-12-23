@@ -31,9 +31,8 @@ use crate::settings::Log;
 use crate::words;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 /// The name of the file in the data folder.
@@ -100,10 +99,16 @@ impl KeptFile {
         Ok((file, kept))
     }
 
-    /// Have `kept` in the file, unless it says nearly that already. When it
-    /// cannot be written the log is told once, and the next change tries
-    /// again.
-    pub fn save(&mut self, kept: Kept) {
+    /// Have `kept` in the file, unless it says nearly that already. A session
+    /// that is there with a later date keeps that one: it is the clock of the
+    /// hub that is behind for a while after a start. When the file cannot be
+    /// written the log is told once, and the next change tries again.
+    pub fn save(&mut self, mut kept: Kept) {
+        for (id, date) in &mut kept {
+            if let Some(before) = self.says.as_ref().and_then(|says| says.get(id)) {
+                *date = (*before).max(*date);
+            }
+        }
         if self.says.as_ref().is_some_and(|says| is_near(says, &kept)) {
             return;
         }
@@ -138,11 +143,7 @@ impl KeptFile {
             Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
             _ => {}
         }
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&unfinished)?;
+        let mut file = cave_home_files::create(&unfinished)?;
         file.write_all(&content)?;
         file.sync_all()?;
         fs::rename(&unfinished, self.folder.join(FILE_NAME))?;
@@ -245,6 +246,24 @@ mod tests {
         assert_eq!(open(&folder)?.1.len(), 1);
         file.save(sessions(3, 1000 + DAY));
         assert_eq!(open(&folder)?.1.len(), 3);
+        Ok(())
+    }
+
+    /// The clock of a hub without a battery is behind for a while after each
+    /// start, and never ahead.
+    #[test]
+    fn a_date_in_the_file_never_goes_back() -> TestResult {
+        let folder = Folder::new()?;
+        let (mut file, ..) = open(&folder)?;
+        let date = 20_000 * DAY;
+        file.save(sessions(2, date));
+        // Somebody signs in while it is 1970.
+        file.save(sessions(3, 60));
+        let kept: Vec<u64> = open(&folder)?.1.into_values().collect();
+        assert_eq!(kept, [date, date, 60]);
+        // Then the right date is there.
+        file.save(sessions(3, date + DAY));
+        assert_eq!(open(&folder)?.1, sessions(3, date + DAY));
         Ok(())
     }
 

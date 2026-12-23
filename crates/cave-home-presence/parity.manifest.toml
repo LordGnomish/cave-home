@@ -1,0 +1,120 @@
+# cave-home-presence — parity manifest.
+#
+# The home knows where it is, where the sun stands and who is there: sun.sun,
+# zones, phones and people in the home of cave-home-hub (ADR-035).
+#
+# Port method: a behavioural reimplementation. The names, attributes and
+# decisions are those of the integrations of release 2026.5.2 (Apache-2.0),
+# compared with what that release does. Nothing is transcribed line by line.
+
+[crate]
+name             = "cave-home-presence"
+upstream_repo    = "home-assistant/core"
+upstream_release = "2026.5.2"
+upstream_subpath = "homeassistant/components"
+port_method      = "behavioural reimplementation (read in the source of the release above; not line-by-line)"
+upstream_license = "Apache-2.0"
+adr              = "ADR-035"
+spec_sources     = [
+    "home-assistant/core 2026.5.2, homeassistant/components/sun/entity.py — state, attributes, when it looks",
+    "home-assistant/core 2026.5.2, homeassistant/components/zone/{__init__,trigger}.py — attributes, which zone counts, entering and leaving",
+    "home-assistant/core 2026.5.2, homeassistant/components/person/__init__.py — which device of a person counts",
+    "home-assistant/core 2026.5.2, homeassistant/components/device_tracker/{config_entry,legacy,const}.py — states and attributes of a device, consider_home",
+    "docs/CHARTER.md §5 (Home Assistant's behaviour wins), §9 (privacy), §6.3 (words for the household)",
+]
+ported_at        = "2026-12-23"
+linux_min_kernel = "7.1"
+rust_min_version = "1.85"
+
+[ratios]
+# Counted, not estimated: 7 entries under [[mapped]], 7 under [[unmapped]].
+fill_ratio          = 0.50
+fill_ratio_basis    = "7 [[mapped]] of 14 [[mapped]] + [[unmapped]] entries in this file"
+test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant
+adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
+honest_ratio        = 1.00  # 0.50 / (0.50 + (1-0.50)*(1-1.00))
+
+# ---- mapped (implemented and tested in this crate) ---------------------------
+
+[[mapped]]
+upstream = "homeassistant/components/sun/entity.py::Sun"
+ours     = "src/sun.rs — new values at the same moments; a clock that is set back is noticed within a minute"
+
+[[mapped]]
+upstream = "homeassistant/components/zone/__init__.py::Zone, zone.home"
+ours     = "src/find.rs::KnownZone. In a home without a place zone.home counts who is there and has no coordinates"
+
+[[mapped]]
+upstream = "homeassistant/components/zone/__init__.py::async_in_zones"
+ours     = "src/find.rs::locate"
+
+[[mapped]]
+upstream = "homeassistant/components/zone/trigger.py"
+ours     = "src/find.rs::passed, as events on the bus of the home"
+
+[[mapped]]
+upstream = "homeassistant/components/device_tracker/config_entry.py::{TrackerEntity,ScannerEntity}"
+ours     = "src/people.rs::Reports::view"
+
+[[mapped]]
+upstream = "homeassistant/components/device_tracker/legacy.py — consider_home"
+ours     = "src/seen.rs::Sightings, by how long the clock has been running. One phone can be in the network and have a position: the network counts first"
+
+[[mapped]]
+upstream = "homeassistant/components/person/__init__.py::Person._update_state"
+ours     = "src/people.rs::Words::person"
+
+# ---- unmapped (not here; each with a priority and a note) --------------------
+
+[[unmapped]]
+area     = "Starting it in `cave-home run`, with settings a person can write"
+priority = "phase-1b"
+note     = "A later item. What the program needs is Presence::start with a PresenceConfig."
+
+[[unmapped]]
+area     = "homeassistant/components/person: restoring where somebody was after a restart"
+priority = "deferred"
+note     = "Where somebody was is not kept (Charter §9). After a start a person is unknown until a phone is reported."
+
+[[unmapped]]
+area     = "homeassistant/components/person: people and zones that somebody edits on a page, `user_id`, pictures; `person:` in YAML"
+priority = "phase-1b"
+note     = "The program gives them. The home has no accounts that a person could belong to yet."
+
+[[unmapped]]
+area     = "homeassistant/components/zone: the attribute `icon`"
+priority = "deferred"
+note     = "It is read and changes nothing, which a note says."
+
+[[unmapped]]
+area     = "homeassistant/components/proximity"
+priority = "deferred"
+note     = "How far somebody is from a zone and whether they come closer. It tells more about a person than who is at home does."
+
+[[unmapped]]
+area     = "homeassistant/components/sun/{sensor,binary_sensor}.py; homeassistant/components/device_tracker/{device_condition,device_trigger}.py"
+priority = "deferred"
+note     = "The same numbers as entities of their own, and rules by a device instead of an entity, which the reader does not take yet."
+
+[[unmapped]]
+area     = "homeassistant/components/device_tracker: battery, ip, mac and host_name of a device; the service `see`"
+priority = "deferred"
+note     = "A report says where a phone is and nothing else about it."
+
+# ---- spec_test ---------------------------------------------------------------
+
+[[spec_test]]
+designed_for = "A day of sun.sun in Istanbul and one in Tromsø, value by value as the entity of release 2026.5.2 writes them"
+ours         = "src/sun.rs::tests"
+
+[[spec_test]]
+designed_for = "250 people with up to four devices, as release 2026.5.2 decides where they are"
+ours         = "src/people.rs::tests"
+
+[[spec_test]]
+designed_for = "A running home: a year of sunsets, clocks that are turned, two people with three devices, a phone that sleeps, everybody gone, a home without a place, nobody followed without being asked"
+ours         = "tests/home/"
+
+[[spec_test]]
+designed_for = "No line of the log says where somebody or something is"
+ours         = "tests/log.rs"

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! One connection of a browser, from its first request to its last answer.
 
+use crate::answer;
 use crate::guests::Room;
 use crate::limits::{LARGEST_HEAD, TIME_FOR_A_HEAD};
 use crate::patience::Patient;
 use crate::portal::Ending;
 use crate::site::Site;
-use hyper::header::{CONNECTION, HeaderValue};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
@@ -51,8 +51,7 @@ pub async fn serve<T>(
         async move {
             let mut answer = site.answer(address, request).await;
             if room.is_full() {
-                let close = HeaderValue::from_static("close");
-                answer.headers_mut().insert(CONNECTION, close);
+                answer = answer::last(answer);
             }
             Ok::<_, Infallible>(answer)
         }
@@ -80,6 +79,7 @@ mod tests {
     //! still while something can be done and then moves to the end of the next
     //! wait, so that what it shows is what was waited for.
 
+    use super::is_given_up;
     use crate::limits::{
         LARGEST_FORM, LARGEST_HEAD, SESSIONS, STREAMS, TIME_FOR_A_DEVICE, TIME_FOR_A_FORM,
         TIME_FOR_A_HEAD, TIME_FOR_AN_ANSWER, TIME_TO_HEAR, WAITING_DEVICES,
@@ -90,8 +90,9 @@ mod tests {
     use cave_home_hub::Attributes;
     use cave_home_portal::live::{HOME_CHANGED, STILL_THERE};
     use std::task::{Context, Poll, Waker};
-    use std::time::Duration;
+    use std::time::{Duration, SystemTime};
     use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
+    use tokio::net::{TcpListener, TcpStream};
     use tokio::time::{Instant, sleep};
 
     const MOMENT: Duration = Duration::from_millis(1);
@@ -114,6 +115,21 @@ mod tests {
         let mut rest = String::new();
         browser.read_to_string(&mut rest).await?;
         Ok((rest, begun.elapsed()))
+    }
+
+    /// What it has sent before that makes no difference.
+    #[tokio::test]
+    async fn a_browser_that_has_left_before_its_turn_is_noticed() -> TestResult {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        for (sent, has_left) in [("", false), ("", true), (REQUEST, false), (REQUEST, true)] {
+            let mut browser = TcpStream::connect(listener.local_addr()?).await?;
+            browser.write_all(sent.as_bytes()).await?;
+            let browser = (!has_left).then_some(browser);
+            let (stream, _) = listener.accept().await?;
+            assert_eq!(is_given_up(&stream).await, has_left, "{sent:?}");
+            drop(browser);
+        }
+        Ok(())
     }
 
     #[tokio::test(start_paused = true)]
@@ -374,8 +390,8 @@ mod tests {
         Ok(())
     }
 
-    /// Nobody tells the hub that a phone has left. Its stream ends when it has
-    /// not taken an event for so long.
+    /// This browser is there and does not read. When one has left without a word
+    /// it is the system that notices, after as long (`crate::socket`).
     #[tokio::test(start_paused = true)]
     async fn a_page_that_does_not_read_loses_its_stream() -> TestResult {
         let hub = Hub::new()?;
@@ -392,7 +408,40 @@ mod tests {
         Ok(())
     }
 
-    /// The page was closed: the stream is gone at once.
+    /// Have somebody new sign in.
+    async fn sign_in(hub: &Hub, browser: &mut DuplexStream) -> TestResult {
+        let visitor = Cookie::new()?;
+        let password = hub.show.site.sign_in.password();
+        let form = format!("password={password}&token={}", visitor.form_token());
+        let request = head_of_a_form("/sign-in", &visitor, form.len()) + &form;
+        browser.write_all(request.as_bytes()).await?;
+        let head = until(browser, "\r\n\r\n").await?;
+        assert!(head.contains("location: /\r\n"), "{head}");
+        Ok(())
+    }
+
+    /// A tablet on the wall has asked for nothing for longer than all the
+    /// others. A Portal that runs notices its open page also when it saves who
+    /// is signed in, which it does after every sign-in. Nobody saves here.
+    #[tokio::test(start_paused = true)]
+    async fn a_sign_in_does_not_end_the_session_of_an_open_page() -> TestResult {
+        let hub = Hub::new()?;
+        let site = &hub.show.site;
+        let today = SystemTime::now();
+        let signed_in = site.sessions.find(vec![hub.signed_in()?], today);
+        let on_the_wall = signed_in.ok_or("nobody is signed in")?.id;
+        let _page = site.streams.open(on_the_wall);
+        for _ in 1..SESSIONS {
+            sleep(MOMENT).await;
+            hub.signed_in()?;
+        }
+        sleep(MOMENT).await;
+        sign_in(&hub, &mut hub.connect(ROOM).browser).await?;
+        assert_eq!(site.sessions.to_keep(&[], today).len(), SESSIONS);
+        assert!(site.sessions.touch(on_the_wall, today));
+        Ok(())
+    }
+
     /// While the clock stands still all sessions were used at the same moment.
     /// Then it can be any of them that makes room for another one, also one
     /// with an open page.
@@ -402,33 +451,29 @@ mod tests {
         let site = &hub.show.site;
         let mut pages = Vec::new();
         for _ in 0..SESSIONS {
-            let signed_in = site.sessions.find(vec![hub.signed_in()?]);
+            let signed_in = site
+                .sessions
+                .find(vec![hub.signed_in()?], SystemTime::now());
             let id = signed_in.ok_or("nobody is signed in")?.id;
             if pages.len() < STREAMS {
                 pages.push((id, site.streams.open(id)));
             }
         }
         let mut connection = hub.connect(ROOM);
-        let browser = &mut connection.browser;
         for _ in 0..SESSIONS {
-            let visitor = Cookie::new()?;
-            let (password, token) = (site.sign_in.password(), visitor.form_token());
-            let form = format!("name=family&password={password}&token={token}");
-            let request = head_of_a_form("/sign-in", &visitor, form.len()) + &form;
-            browser.write_all(request.as_bytes()).await?;
-            let head = until(browser, "\r\n\r\n").await?;
-            assert!(head.starts_with("HTTP/1.1 303"), "{head}");
+            sign_in(&hub, &mut connection.browser).await?;
         }
         let context = Context::from_waker(Waker::noop());
         for (id, page) in &pages {
             let is_over = page.poll_next(&context) == Poll::Ready(None);
-            assert_ne!(is_over, site.sessions.touch(*id));
+            assert_ne!(is_over, site.sessions.touch(*id, SystemTime::now()));
         }
-        let is_in = |(id, _): &&(Id, Stream)| site.sessions.touch(*id);
+        let is_in = |(id, _): &&(Id, Stream)| site.sessions.touch(*id, SystemTime::now());
         assert!(pages.iter().filter(is_in).count() < STREAMS);
         Ok(())
     }
 
+    /// The page was closed: the stream is gone at once.
     #[tokio::test(start_paused = true)]
     async fn a_page_that_is_closed_ends_its_stream() -> TestResult {
         let hub = Hub::new()?;

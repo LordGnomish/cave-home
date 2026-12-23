@@ -10,6 +10,7 @@
 
 use crate::automations::FILE_NAME as RULES;
 use crate::config::{ConfigLayer, Layer, LogLevel, NodeRole};
+use cave_home_configuration::FILE_NAME as SETTINGS;
 use std::fmt;
 
 /// A fully-parsed command line.
@@ -41,8 +42,14 @@ pub enum Command {
     /// other commands that say so here: the program ends with a sentence that
     /// says it and a failing exit code.
     Status,
-    /// Check that the configuration is valid without starting anything.
-    ConfigCheck,
+    /// Look for mistakes in `configuration.yaml` and the files it includes,
+    /// without starting anything.
+    CheckConfig { flags: Box<ConfigLayer> },
+    /// Make the Hue bridge at `address` a part of the home.
+    PairHue {
+        address: String,
+        flags: Box<ConfigLayer>,
+    },
     /// Print the resolved configuration.
     ConfigShow,
     /// Join this node to an existing home (carries the invite the wizard
@@ -151,8 +158,10 @@ pub fn parse(argv: &[String]) -> Result<Command, ParseError> {
         "server" | "serve" => parse_serve(ServeRole::Server, rest),
         "agent" => parse_serve(ServeRole::Agent, rest),
         "etcd" => parse_serve(ServeRole::Etcd, rest),
-        "devices" => parse_look(rest, Look::AtDevices),
-        "check-automations" => parse_look(rest, Look::AtRules),
+        "devices" => parse_look(rest, Look::Devices),
+        "check-automations" => parse_look(rest, Look::Rules),
+        "check-config" => parse_look(rest, Look::Settings),
+        "hue" => parse_hue(rest),
         "status" => no_args(rest, Command::Status),
         "version" => no_args(rest, Command::Version),
         "help" => Ok(Command::Help {
@@ -190,7 +199,7 @@ const fn command_topic(cmd: &Command) -> Option<&'static str> {
     match cmd {
         Command::Status => Some("status"),
         Command::Version => Some("version"),
-        Command::ConfigCheck | Command::ConfigShow => Some("config"),
+        Command::ConfigShow => Some("config"),
         Command::NodeList => Some("node"),
         _ => None,
     }
@@ -277,12 +286,16 @@ fn parse_flags(rest: &[String], command: &str) -> Result<FlagParse, ParseError> 
 /// What a command looks at that needs no running home.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Look {
-    AtDevices,
+    Devices,
     /// In a file of its own, if one is named.
-    AtRules,
+    Rules,
+    Settings,
+    /// At the bridge with the address that is named.
+    Bridge,
 }
 
-/// `--data-dir`, which is that of `run`, and one file or none for the rules.
+/// `--data-dir`, which is that of `run`, and one file or none for the rules, or the
+/// address of a bridge.
 fn parse_look(rest: &[String], look: Look) -> Result<Command, ParseError> {
     let mut flags = ConfigLayer::empty(Layer::Flags);
     let mut file = None;
@@ -291,8 +304,10 @@ fn parse_look(rest: &[String], look: Look) -> Result<Command, ParseError> {
         match arg.as_str() {
             "-h" | "--help" => {
                 let topic = match look {
-                    Look::AtDevices => "devices",
-                    Look::AtRules => "check-automations",
+                    Look::Devices => "devices",
+                    Look::Rules => "check-automations",
+                    Look::Settings => "check-config",
+                    Look::Bridge => "hue",
                 };
                 return Ok(Command::Help {
                     topic: Some(topic.to_string()),
@@ -302,15 +317,35 @@ fn parse_look(rest: &[String], look: Look) -> Result<Command, ParseError> {
             other if other.starts_with('-') => {
                 return Err(ParseError::UnknownFlag(other.to_string()));
             }
-            other if look == Look::AtRules && file.is_none() => file = Some(other.to_string()),
+            other if matches!(look, Look::Rules | Look::Bridge) && file.is_none() => {
+                file = Some(other.to_string());
+            }
             other => return Err(ParseError::UnexpectedArgument(other.to_string())),
         }
     }
     let flags = Box::new(flags);
     Ok(match look {
-        Look::AtDevices => Command::Devices { flags },
-        Look::AtRules => Command::CheckAutomations { file, flags },
+        Look::Devices => Command::Devices { flags },
+        Look::Rules => Command::CheckAutomations { file, flags },
+        Look::Settings => Command::CheckConfig { flags },
+        Look::Bridge => Command::PairHue {
+            address: file.ok_or(ParseError::MissingArgument("address of your Hue bridge"))?,
+            flags,
+        },
     })
+}
+
+fn parse_hue(rest: &[String]) -> Result<Command, ParseError> {
+    let Some((sub, tail)) = rest.split_first() else {
+        return Err(ParseError::MissingArgument("hue action (pair)"));
+    };
+    match sub.as_str() {
+        "pair" => parse_look(tail, Look::Bridge),
+        other if is_help_flag(other) => Ok(Command::Help {
+            topic: Some("hue".to_string()),
+        }),
+        other => Err(ParseError::UnknownCommand(format!("hue {other}"))),
+    }
 }
 
 fn parse_config(rest: &[String]) -> Result<Command, ParseError> {
@@ -318,7 +353,8 @@ fn parse_config(rest: &[String]) -> Result<Command, ParseError> {
         return Err(ParseError::MissingArgument("config action (check or show)"));
     };
     match sub.as_str() {
-        "check" => no_args(tail, Command::ConfigCheck),
+        // Once this said that all was well without looking.
+        "check" => parse_look(tail, Look::Settings),
         "show" => no_args(tail, Command::ConfigShow),
         "-h" | "--help" => Ok(Command::Help {
             topic: Some("config".to_string()),
@@ -401,8 +437,8 @@ fn take_port(it: &mut std::slice::Iter<'_, String>, flag: &str) -> Result<u16, P
 // What the pages of the commands that start something say about their options.
 // The text begins right after the quote, or the first line loses its indent.
 
-const NAME: &str =
-    "    --name <name>        a friendly name for this home (letters, numbers, dashes)
+const NAME: &str = "    --name <name>        a name for this home (letters, numbers, dashes): the
+                         page of your home does not show it yet
 ";
 const KIND_AND_DATA: &str =
     "    --role <role>        hub, secondary, or ml (the kind of node this is)
@@ -411,7 +447,7 @@ const KIND_AND_DATA: &str =
 ";
 const OWN_PORT: &str = "    --bind <address>     the network address of your home itself (127.0.0.1
                          unless you say otherwise: only programs on this
-                         computer reach it)
+                         computer reach it, and no web page)
     --port <number>      the network port of your home itself (6443 unless you
                          say otherwise)
 ";
@@ -503,8 +539,9 @@ cave-home run — start your home
   device-sign-in.txt. The first start puts both files in the data folder.
 
   Your home follows the rules you write for it: `cave-home help
-  check-automations` says in which file. Cameras and voice control are not
-  ready yet.
+  check-automations` says in which file. Where your home is, who lives there
+  and what else is in it stands in another one: `cave-home help check-config`.
+  Cameras and voice control are not ready yet.
 
   Options:
 {NAME}{KIND_AND_DATA}{OWN_PORT}{DEVICES_PAGE_AND_DETAIL}    --plan               show which parts would start, in which order, and
@@ -542,9 +579,12 @@ cave-home check-automations [file] — look for mistakes in your rules
 
   This command reads them in the same way and says what you have to change,
   with the line and the rule. It changes nothing, and your home can keep
-  running. It cannot say whether your home has the devices in the rules: the
-  log says that when your home starts, and `cave-home devices` shows what
-  they are called.
+  running. The rules are for the user it runs as: if the system started your
+  home, put `sudo` in front.
+
+  It cannot say whether your home has the devices in the rules: the log says
+  that when your home starts, and `cave-home devices` shows what they are
+  called.
 
   It ends with a failing exit code if there is a mistake or no file.
 
@@ -555,6 +595,52 @@ cave-home check-automations [file] — look for mistakes in your rules
     )
 }
 
+/// The page about the settings of the home.
+fn settings_page() -> String {
+    format!(
+        "\
+cave-home check-config — look for mistakes in the settings of your home
+
+  Where your home is, who lives there, its rules and its devices stand in
+  the file {SETTINGS} in its data folder, or in files that are
+  named in there. It is written as in Home Assistant, and your home reads it
+  when it starts: start it again after a change. Without the file your home
+  has its devices with Tasmota, its rules and a Hue bridge that is paired.
+
+  This command reads it in the same way and says what you have to change,
+  with the file and the line. It changes nothing, and your home can keep
+  running. The settings are for the user it runs as: if the system started
+  your home, put `sudo` in front.
+
+  A mistake never stops your home: until you have corrected it, your home
+  goes on with what stood there before.
+
+  It ends with a failing exit code if there is a mistake.
+
+  Options:
+    --data-dir <path>    where your home's data is (/var/lib/cave-home unless
+                         you say otherwise)
+"
+    )
+}
+
+/// The page about a Hue bridge.
+const HUE_PAGE: &str = "\
+cave-home hue pair <address> — make your Hue bridge a part of your home
+
+  The address is the one your bridge has in your network, 192.0.2.20 for
+  example. The Hue app shows it. The command says when to press the big
+  button on the bridge.
+
+  A minute later the lamps, sensors and buttons of the bridge are in your
+  home, also if it is running. Its files are for the user it runs as: if the
+  system started your home, put `sudo` in front.
+
+  Options:
+    --data-dir <path>    where your home's data is (/var/lib/cave-home unless
+                         you say otherwise)
+";
+
 /// Grandma-friendly help text. `topic` selects a per-command page; `None` is
 /// the top-level overview. Pure: returns the string, never prints.
 #[must_use]
@@ -563,6 +649,8 @@ pub fn help_text(topic: Option<&str>) -> String {
         Some("run") => run_page(),
         Some("devices") => DEVICES_PAGE.to_string(),
         Some("check-automations") => rules_page(),
+        Some("check-config") => settings_page(),
+        Some("hue") => HUE_PAGE.to_string(),
         Some("server" | "serve") => role_page(ServeRole::Server),
         Some("agent") => role_page(ServeRole::Agent),
         Some("etcd") => role_page(ServeRole::Etcd),
@@ -576,13 +664,11 @@ cave-home status — see how your home is doing
 "
         .to_string(),
         Some("config") => "\
-cave-home config — work with your home's settings
+cave-home config — see how your home is started
 
-  config check   make sure the settings are valid (changes nothing)
-  config show    print the settings
-
-  Both are about the settings your home has when you start it without
-  options: there is no file for settings yet.
+  config show    print the addresses, ports and folders your home has when
+                 you start it without options
+  config check   the same as `cave-home check-config`
 "
         .to_string(),
         Some("node") => "\
@@ -621,8 +707,9 @@ cave-home — your home, in one place
     run                start your home and keep it running
     devices            show what your devices are called in your rules
     check-automations  look for mistakes in your rules
-    config check       make sure your settings are valid
-    config show        print your settings
+    check-config       look for mistakes in the settings of your home
+    hue pair           make your Hue bridge a part of your home
+    config show        show how your home is started
     version            show which build you are running
     help <topic>       explain one of these commands
 
@@ -875,7 +962,11 @@ mod tests {
 
     #[test]
     fn config_check_and_show_parse() -> TestResult {
-        assert_eq!(parse(&argv(&["config", "check"]))?, Command::ConfigCheck);
+        let flags = Box::new(ConfigLayer::empty(Layer::Flags));
+        assert_eq!(
+            parse(&argv(&["config", "check"]))?,
+            Command::CheckConfig { flags }
+        );
         assert_eq!(parse(&argv(&["config", "show"]))?, Command::ConfigShow);
         Ok(())
     }
@@ -1135,7 +1226,8 @@ mod tests {
             "run",
             "devices",
             "check-automations",
-            "config check",
+            "check-config",
+            "hue pair",
             "config show",
             "version",
         ] {
@@ -1151,7 +1243,15 @@ mod tests {
             let page = help_text(Some(topic));
             assert!(page.contains("Not ready yet"), "{page}");
         }
-        for topic in ["run", "devices", "check-automations", "config", "version"] {
+        for topic in [
+            "run",
+            "devices",
+            "check-automations",
+            "check-config",
+            "hue",
+            "config",
+            "version",
+        ] {
             let page = help_text(Some(topic));
             assert!(!page.contains("Not ready yet"), "{page}");
         }
@@ -1392,18 +1492,22 @@ mod tests {
 
     #[test]
     fn every_command_shows_a_page_of_its_own_when_it_is_asked_for_help() -> TestResult {
-        let commands: [(&[&str], &str); 18] = [
+        let commands: [(&[&str], &str); 21] = [
             (&["run"], "run"),
             (&["devices"], "devices"),
             (&["check-automations"], "check-automations"),
             (&["check-automations", "rules.yaml"], "check-automations"),
+            (&["check-config"], "check-config"),
+            (&["hue"], "hue"),
+            (&["hue", "pair"], "hue"),
             (&["server"], "server"),
             (&["serve"], "server"),
             (&["agent"], "agent"),
             (&["etcd"], "etcd"),
             (&["status"], "status"),
             (&["config"], "config"),
-            (&["config", "check"], "config"),
+            // Two names for one command.
+            (&["config", "check"], "check-config"),
             (&["config", "show"], "config"),
             (&["node"], "node"),
             (&["node", "list"], "node"),
@@ -1423,7 +1527,9 @@ mod tests {
             }
             assert_ne!(help_text(Some(topic)), overview, "{topic}");
             // `help` with the command as it is typed.
-            assert_eq!(help_text(Some(command[0])), help_text(Some(topic)));
+            if command != ["config", "check"] {
+                assert_eq!(help_text(Some(command[0])), help_text(Some(topic)));
+            }
         }
         Ok(())
     }
@@ -1436,6 +1542,8 @@ mod tests {
             Some("run"),
             Some("devices"),
             Some("check-automations"),
+            Some("check-config"),
+            Some("hue"),
             Some("server"),
             Some("agent"),
             Some("etcd"),
@@ -1483,8 +1591,20 @@ mod tests {
             crate::sign_in::FILE_NAME,
             "follows the rules",
             "`cave-home help check-automations`",
+            "`cave-home help check-config`",
         ] {
             assert!(intro.contains(expected), "{expected}: {intro}");
+        }
+        Ok(())
+    }
+
+    /// Until the page shows it, nobody is to wonder why it does not.
+    #[test]
+    fn the_name_of_the_home_is_said_to_be_on_no_page_yet() -> TestResult {
+        for topic in ["run", "server", "agent", "etcd"] {
+            let page = help_text(Some(topic));
+            let text = about(&page, "--name").ok_or("not explained")?;
+            assert!(text.contains("does not show it yet"), "{topic}: {text}");
         }
         Ok(())
     }
@@ -1501,6 +1621,7 @@ mod tests {
             "changes nothing",
             "failing exit code",
             "`cave-home devices`",
+            "put `sudo` in front",
         ] {
             assert!(words.contains(expected), "{expected}: {page}");
         }
@@ -1531,11 +1652,81 @@ mod tests {
         Ok(())
     }
 
-    /// `config` knows the settings a home has without options, and no others.
+    /// `config show` knows the settings a home has without options, and no others.
     #[test]
-    fn the_page_of_config_says_that_there_is_no_file_for_settings_yet() {
+    fn the_page_of_config_says_which_settings_it_shows_and_who_looks_at_the_others() {
         let page = help_text(Some("config"));
-        assert!(page.contains("no file for settings yet"), "{page}");
+        for expected in ["start it without options", "`cave-home check-config`"] {
+            assert!(page.contains(expected), "{expected}: {page}");
+        }
+    }
+
+    #[test]
+    fn the_page_about_the_settings_says_where_they_are_and_what_the_check_does() {
+        let page = help_text(Some("check-config"));
+        let words = page.split_whitespace().collect::<Vec<_>>().join(" ");
+        for expected in [
+            "configuration.yaml",
+            "in its data folder",
+            "Home Assistant",
+            "when it starts",
+            "changes nothing",
+            "failing exit code",
+            "put `sudo` in front",
+            "goes on with what stood there before",
+        ] {
+            assert!(words.contains(expected), "{expected}: {page}");
+        }
+        assert_eq!(options_on(&page), ["--data-dir"]);
+        // The words of the home, but for the names of the file and the command.
+        let lower = page.to_ascii_lowercase();
+        let lower = lower
+            .replace("configuration.yaml", "")
+            .replace("check-config", "");
+        for word in [
+            "yaml", "mqtt", "server", "node", "config", "section", "syntax",
+        ] {
+            assert!(!lower.contains(word), "`{word}` in: {page}");
+        }
+    }
+
+    #[test]
+    fn a_hue_bridge_is_paired_by_its_address() -> TestResult {
+        let command = |address: &str, data_dir: Option<&str>| {
+            let mut flags = ConfigLayer::empty(Layer::Flags);
+            flags.data_dir = data_dir.map(str::to_string);
+            Command::PairHue {
+                address: address.to_string(),
+                flags: Box::new(flags),
+            }
+        };
+        let parsed = |arguments: &[&str]| parse(&argv(&[&["hue"], arguments].concat()));
+        assert_eq!(
+            parsed(&["pair", "192.0.2.20"])?,
+            command("192.0.2.20", None)
+        );
+        assert_eq!(
+            parsed(&["pair", "--data-dir", "/srv/ch", "bridge"])?,
+            command("bridge", Some("/srv/ch"))
+        );
+        for (arguments, expected) in [
+            (&[][..], ParseError::MissingArgument("hue action (pair)")),
+            (
+                &["pair"],
+                ParseError::MissingArgument("address of your Hue bridge"),
+            ),
+            (
+                &["pair", "a", "b"],
+                ParseError::UnexpectedArgument("b".to_string()),
+            ),
+            (
+                &["forget"],
+                ParseError::UnknownCommand("hue forget".to_string()),
+            ),
+        ] {
+            assert_eq!(parsed(arguments).err(), Some(expected), "{arguments:?}");
+        }
+        Ok(())
     }
 
     #[test]

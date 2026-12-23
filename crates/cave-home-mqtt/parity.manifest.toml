@@ -57,7 +57,7 @@ linux_min_kernel = "7.1"
 # the *target slice* of a usable MQTT 5.0 broker (codec + routable
 # broker + the three listeners), fill is high. Against the entire
 # Mosquitto feature surface (clustering, $SYS tree, websockets options,
-# dynamic security plugin, persistence-to-disk, full bridge runtime with
+# dynamic security plugin, full bridge runtime with
 # reconnect/backoff, topic alias maps), substantial work remains — see
 # [[unmapped]].
 fill_ratio              = 0.78
@@ -66,7 +66,7 @@ honest_ratio        = 1.00  # computed: fill / (fill + (1-fill)*(1-adr_justified
 fill_ratio_basis        = "3.1.1+5.0 codec + routable broker core (QoS 0/1/2, retained, persistent sessions, LWT, ACL) + TCP/TLS/WS runtime + metrics/hooks/bridge-core"
 fill_ratio_full_spec    = 0.55
 test_port_ratio         = 0.0     # clean-room: tests are designed from spec, not ported
-test_count              = 777     # 470 unit/integration + 307 behind feature `runtime` (framing + e2e socket tests; CI runs them in the workspace step, where cave-home-binary enables the feature, and in a second step of its check / clippy / test jobs that names it)
+test_count              = 850     # 516 unit/integration + 334 behind feature `runtime` (framing + e2e socket tests; CI runs them in the workspace step, where cave-home-binary enables the feature, and in a second step of its check / clippy / test jobs that names it)
 tdd_pairs               = 10      # failing-test commit precedes each impl commit
 
 [[spec_section]]
@@ -170,6 +170,10 @@ ours = "src/broker/retain.rs::RetainedStore::{set_limits,apply_until,is_full} + 
 [[spec_section]]
 spec = "MQTT §3.1.3.5/§3.1.3.6 username/password auth + topic ACL"
 ours = "src/broker/auth.rs::Authenticator"
+
+[[spec_section]]
+spec = "A client that is not let in because of its sign-in (no section: what a server writes to its log is its own affair): one line with the address it comes from, in 5.0 and 3.1.1, and nothing of what the client has sent; no line for a refusal that has another reason"
+ours = "src/runtime/mod.rs::Hub::enter + src/runtime/log.rs::not_let_in (feature `runtime`)"
 
 [[spec_section]]
 spec = "What a client may hear (MQTT 5.0 §5.4.2, non-normative: who may do what is up to the server): a topic rule about subscribing is asked for the filter of a SUBSCRIBE (0x87, §3.9.3) and for the topic of every message, live, retained or a Will; who may not hear it is no matching subscriber (0x10, §3.4.2.1); a session that is continued under another user name is sent what that user may hear"
@@ -297,7 +301,7 @@ priority = "next"
 note     = "AUTH packets encode/decode; the broker accepts them but does not run a multi-step SASL-style exchange. The listeners keep the Keep Alive a client names in its CONNECT (§3.1.2.10); they do not assign one of their own in the CONNACK property Server Keep Alive."
 
 [[unmapped]]
-area     = "$SYS topic tree, disk persistence, dynamic security plugin, clustering"
+area     = "$SYS topic tree, dynamic security plugin, clustering"
 priority = "later"
 note     = "Mosquitto features beyond the core broker; out of scope for the unified-binary embedded broker."
 
@@ -310,6 +314,35 @@ note     = "The hub program (crates/cave-home-binary/src/messaging.rs) runs the 
 area     = "MQTT 5.0 message properties, No Local (§3.8.3.1) and shared subscriptions (§4.8.2) for a client inside the process"
 priority = "later"
 note     = "A Message has topic, payload, QoS and whether it was retained; the properties of a 5.0 message are left out, as for a 3.1.1 subscriber. The core knows No Local, and subscribe() of the client does not offer it. Shared subscriptions are parsed and not served for any client."
+
+[[unmapped]]
+area     = "Acknowledgements at QoS 1 and 2 that wait for the disk"
+priority = "later"
+note     = "What is kept is written after a second to a minute, or after five for what is soon replaced (src/storage, Server::with_save_times). A power cut costs that much, acknowledged or not; HANDOFF.md, After a restart, says exactly what. The hub program does not give the server a place on disk yet."
+
+[[spec_section]]
+spec = "MQTT 5.0 §4.1 Session State and §3.3.1.3 retained messages, kept over a restart; 3.1.1 §3.1.2.4, §4.1"
+ours = "src/broker/kept.rs, src/storage/, src/runtime/saving.rs"
+
+[[spec_section]]
+spec = "MQTT 5.0 §3.1.2.5, 3.1.1 §3.1.2.5 — Wills published after a subsequent restart"
+ours = "src/broker/mod.rs::Broker::restore"
+
+[[spec_section]]
+spec = "MQTT 5.0 §3.2.2.3.3, §3.3.4, §4.9 Receive Maximum of the server"
+ours = "src/broker/mod.rs::Broker::leaves_too_many"
+
+[[spec_section]]
+spec = "MQTT 5.0 §3.2.2.2, §3.9.3 Server busy and Quota exceeded; 3.1.1 §3.2.2.3, §3.9.3"
+ours = "src/runtime/seats.rs, src/broker/session.rs::Session::has_room_for"
+
+[[spec_test]]
+designed_for = "MQTT 5.0 §4.1, §4.4 — sessions, exchanges and retained messages after a stop, a power cut at any byte, a disk that fails and a calendar that is set"
+ours         = "tests/storage/, tests/runtime_storage/"
+
+[[spec_test]]
+designed_for = "MQTT 5.0 §3.2.2.2, §3.2.2.3.3, §3.3.4, §3.9.3 — limits on connections, subscriptions and unreleased messages at QoS 2"
+ours         = "tests/sessions/quota.rs, tests/runtime_sessions/connections.rs"
 
 [[spec_test]]
 designed_for = "MQTT 3.1.1 §2.2.3 var-int boundary values (0, 127, 128, 16383, 16384, 2_097_151, 2_097_152, 268_435_455)"
@@ -470,7 +503,7 @@ designed_for = "Peak resident memory while a client does not read: 64 MiB of mes
 ours         = "tests/runtime_memory_unread_publish.rs, tests/runtime_memory_unread_pingresp_tcp.rs, tests/runtime_memory_unread_pingresp_websocket.rs (+ tests/unread/mod.rs)"
 
 [[spec_test]]
-designed_for = "The sessions of devices over TCP, 5.0 and 3.1.1, their packets in bytes: 100 messages under way and one more with every PUBACK, a Receive Maximum of 1, 70 000 messages next to a silent device; PUBREL and PUBLISH with DUP 1 after a lost connection, also when more waits than the queue of the connection holds; 10 000 messages that wait for a device that is away or silent; the line in the log, its client identifier and what is not in it; sessions that end after their interval, with a DISCONNECT, and when too many are stored or too much in them; DISCONNECT 0x82; a Will that arrives after its delay, when the session ends, or not at all; a Will that is refused with its CONNECT, 0x90 and 0x87 in 5.0 and 0x05 or no answer in 3.1.1; messages that have expired; the retained messages of 50 000 topics, of which 10 000 are kept and sent to one subscriber, and their line in the log; the settings; a stop with sessions stored. With a paused clock: the one timer, to the moment, with one, two and no listeners"
+designed_for = "The sessions of devices over TCP, 5.0 and 3.1.1, their packets in bytes: 100 messages under way and one more with every PUBACK, a Receive Maximum of 1, 70 000 messages next to a silent device; PUBREL and PUBLISH with DUP 1 after a lost connection, also when more waits than the queue of the connection holds; 10 000 messages that wait for a device that is away or silent; the line in the log, its client identifier and what is not in it; that about a sign-in that is wrong, with the address of the device; sessions that end after their interval, with a DISCONNECT, and when too many are stored or too much in them; DISCONNECT 0x82; a Will that arrives after its delay, when the session ends, or not at all; a Will that is refused with its CONNECT, 0x90 and 0x87 in 5.0 and 0x05 or no answer in 3.1.1; messages that have expired; the retained messages of 50 000 topics, of which 10 000 are kept and sent to one subscriber, and their line in the log; the settings; a stop with sessions stored. With a paused clock: the one timer, to the moment, with one, two and no listeners"
 ours         = "tests/runtime_sessions/*, src/runtime/timer.rs::tests::*, src/runtime/log.rs::tests::*"
 
 [[spec_test]]

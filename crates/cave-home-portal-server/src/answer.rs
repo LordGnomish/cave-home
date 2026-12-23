@@ -2,10 +2,11 @@
 //! What the Portal answers with.
 
 use crate::events::Events;
+use crate::message::Message;
 use cave_home_portal::page::Problem;
-use cave_home_portal::serving::{EVENT_HEADERS, File, Header, PAGE_HEADERS};
+use cave_home_portal::serving::{self, EVENT_HEADERS, File, Header, PAGE_HEADERS};
 use hyper::body::{Body, Bytes, Frame, SizeHint};
-use hyper::header::{CACHE_CONTROL, HeaderValue, LOCATION, SET_COOKIE};
+use hyper::header::{CACHE_CONTROL, CONNECTION, HeaderValue, LOCATION, SET_COOKIE};
 use hyper::{Response, StatusCode};
 use std::convert::Infallible;
 use std::pin::Pin;
@@ -105,10 +106,25 @@ pub fn see_other(address: &'static str) -> Answer {
     answer
 }
 
-/// `answer`, and with it `cookie` for the browser.
+/// `answer`, and the connection ends with it.
+pub fn last(mut answer: Answer) -> Answer {
+    let close = HeaderValue::from_static("close");
+    answer.headers_mut().insert(CONNECTION, close);
+    answer
+}
+
+/// `answer`, and with it `cookie` for the browser. It may have another one with
+/// another name already.
 pub fn with_cookie(mut answer: Answer, cookie: &str) -> Answer {
     if let Ok(cookie) = HeaderValue::from_str(cookie) {
-        answer.headers_mut().insert(SET_COOKIE, cookie);
+        answer.headers_mut().append(SET_COOKIE, cookie);
     }
     answer
+}
+
+/// Back to the page for signing in, which has a `message`. The connection ends
+/// with that. One that brings a password behind the other would have a place
+/// among those who wait for as long as they last.
+pub fn sign_in_once_more(message: Message) -> Answer {
+    last(with_cookie(see_other(serving::SIGN_IN), &message.cookie()))
 }

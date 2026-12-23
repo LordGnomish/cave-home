@@ -1,0 +1,377 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The server for the ntfy app, over the interface that ntfy documents
+//! (<https://docs.ntfy.sh/publish/>, <https://docs.ntfy.sh/subscribe/api/>).
+
+mod connection;
+mod listen;
+mod params;
+mod publish;
+mod refusal;
+mod reply;
+mod sign_in;
+
+use super::accounts::Accounts;
+use super::limits::Limits;
+use super::post::Post;
+use crate::{Access, RateLimiter, Topic};
+use connection::{Patient, Seat, Seats, device};
+use http_body_util::{BodyExt, LengthLimitError, Limited};
+use hyper::body::{Bytes, Incoming};
+use hyper::http::request::Parts;
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper::{Method, Request, header};
+use hyper_util::rt::{TokioIo, TokioTimer};
+use params::Params;
+use parking_lot::Mutex;
+use refusal::Refusal;
+use reply::{Reply, empty, good, json};
+use serde_json::{Value, json};
+use sign_in::Caller;
+use std::convert::Infallible;
+use std::net::IpAddr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::net::TcpListener;
+use tokio::sync::watch;
+use tokio::task::JoinSet;
+use tokio::time::{sleep, timeout};
+
+/// The longest line of a request with its headers together. It has to hold the
+/// buttons of a message.
+const LONGEST_HEAD: usize = 32 * 1024;
+
+/// How many headers a request can have. Browsers and proxies send about
+/// twenty.
+const MOST_HEADERS: usize = 100;
+
+/// How long a stop waits for those who are being answered.
+const GOODBYE: Duration = Duration::from_secs(3);
+
+/// How often there is a new request, and a new wrong sign-in.
+const REQUEST_EVERY: u64 = 5;
+const WRONG_SIGN_IN_EVERY: u64 = 60;
+
+/// The page a pressed button calls.
+pub const ANSWER_PATH: &str = "/v1/answer";
+
+/// What the home does when a button has been pressed that says this. Returns
+/// whether it did.
+pub type Answered = Box<dyn Fn(Value) -> bool + Send + Sync>;
+
+pub struct Server {
+    pub address: String,
+    pub post: Arc<Post>,
+    pub accounts: Arc<Accounts>,
+    pub access: Access,
+    pub limits: Limits,
+    pub answered: Answered,
+    connections: Arc<Seats<IpAddr>>,
+    streams: Arc<Seats<String>>,
+    requests: Mutex<RateLimiter>,
+    wrong_sign_ins: Mutex<RateLimiter>,
+    began: Instant,
+    /// `true` when the server stops.
+    closing: watch::Receiver<bool>,
+}
+
+/// What a connection is held by: the one who answers a request, and the one
+/// who goes on with it as a WebSocket.
+type Held = Arc<Seat<IpAddr>>;
+
+impl Server {
+    pub fn new(
+        address: String,
+        post: Arc<Post>,
+        accounts: Arc<Accounts>,
+        access: Access,
+        limits: Limits,
+        answered: Answered,
+        closing: watch::Receiver<bool>,
+    ) -> Self {
+        Self {
+            address,
+            post,
+            accounts,
+            access,
+            connections: Arc::new(Seats::new(limits.connections, limits.connections_of_one)),
+            streams: Arc::new(Seats::new(limits.connections, limits.streams_of_one)),
+            requests: Mutex::new(RateLimiter::new(limits.requests, REQUEST_EVERY)),
+            wrong_sign_ins: Mutex::new(RateLimiter::new(
+                limits.wrong_sign_ins,
+                WRONG_SIGN_IN_EVERY,
+            )),
+            limits,
+            answered,
+            began: Instant::now(),
+            closing,
+        }
+    }
+
+    pub fn connections(&self) -> usize {
+        self.connections.taken()
+    }
+
+    /// Answer whoever comes to `listener`, until the server stops.
+    pub async fn run(self: Arc<Self>, listener: TcpListener) {
+        let mut open = JoinSet::new();
+        let mut closing = self.closing.clone();
+        loop {
+            let accepted = tokio::select! {
+                _ = closing.wait_for(|closing| *closing) => break,
+                accepted = listener.accept() => accepted,
+                Some(_) = open.join_next() => continue,
+            };
+            match accepted {
+                Ok((stream, from)) => {
+                    // Without a place it is closed at once.
+                    if let Some(seat) = self.connections.take(device(from.ip())) {
+                        let _ = stream.set_nodelay(true);
+                        let stream =
+                            Patient::new(stream, self.limits.patience, self.limits.keepalive);
+                        open.spawn(self.clone().talk(stream, Arc::new(seat)));
+                    }
+                }
+                // The program has no file left for one more, say. Those who
+                // are there go on, and one of them goes some time.
+                Err(_) => sleep(Duration::from_millis(100)).await,
+            }
+        }
+        drop(listener);
+        let _ = timeout(GOODBYE, async { while open.join_next().await.is_some() {} }).await;
+    }
+
+    /// Everything that is said on one connection.
+    async fn talk(self: Arc<Self>, stream: Patient, seat: Held) {
+        let mut closing = self.closing.clone();
+        let mut others = JoinSet::new();
+        {
+            let (sockets, mut new_sockets) = tokio::sync::mpsc::channel(1);
+            let answer = |request| {
+                let (server, seat, sockets) = (self.clone(), seat.clone(), sockets.clone());
+                async move { Ok::<_, Infallible>(server.answer(request, &seat, sockets).await) }
+            };
+            let connection = http1::Builder::new()
+                .timer(TokioTimer::new())
+                .header_read_timeout(self.limits.patience)
+                .max_buf_size(LONGEST_HEAD)
+                .max_headers(MOST_HEADERS)
+                .serve_connection(TokioIo::new(stream), service_fn(answer))
+                .with_upgrades();
+            tokio::pin!(connection);
+            let mut is_closing = false;
+            loop {
+                tokio::select! {
+                    // Whatever is wrong with the connection, it has ended.
+                    _ = &mut connection => break,
+                    _ = closing.wait_for(|closing| *closing), if !is_closing => {
+                        is_closing = true;
+                        connection.as_mut().graceful_shutdown();
+                    }
+                }
+            }
+            while let Ok(socket) = new_sockets.try_recv() {
+                others.spawn(listen::over_websocket(socket));
+            }
+        }
+        while others.join_next().await.is_some() {}
+        drop(seat);
+    }
+
+    /// The time for the paces, in seconds.
+    fn tick(&self) -> u64 {
+        self.began.elapsed().as_secs()
+    }
+
+    async fn answer(
+        self: Arc<Self>,
+        request: Request<Incoming>,
+        seat: &Held,
+        sockets: listen::Sockets,
+    ) -> Reply {
+        let (mut parts, body) = request.into_parts();
+        let from = *seat.of();
+        let done = self.route(&mut parts, body, from, sockets).await;
+        done.unwrap_or_else(Refusal::reply)
+    }
+
+    async fn route(
+        self: Arc<Self>,
+        request: &mut Parts,
+        body: Incoming,
+        from: IpAddr,
+        sockets: listen::Sockets,
+    ) -> Result<Reply, Refusal> {
+        let path = request.uri.path().to_owned();
+        let path: Vec<&str> = path.split('/').skip(1).collect();
+        let method = request.method.clone();
+        let is_get = method == Method::GET;
+        let writes = method == Method::POST || method == Method::PUT;
+        match path.as_slice() {
+            _ if method == Method::OPTIONS => return Ok(options()),
+            ["v1", "health"] if is_get => return Ok(json(&json!({ "healthy": true }))),
+            ["v1", "config"] if is_get => return Ok(self.information()),
+            ["v1", "answer"] if writes => return self.press(body, from).await,
+            _ => {}
+        }
+        let act = match path.as_slice() {
+            [""] if writes => Act::PublishJson,
+            [topic] if writes => Act::Publish(topic, None),
+            [topic, sequence] if writes => Act::Publish(topic, Some(sequence)),
+            [topic, "publish" | "send" | "trigger"] if is_get => Act::Publish(topic, None),
+            [topic, sequence] if method == Method::DELETE => Act::Delete(topic, sequence),
+            [topic, sequence, "delete"] if is_get => Act::Delete(topic, sequence),
+            [topic, sequence, "read" | "clear"] if is_get || method == Method::PUT => {
+                Act::Clear(topic, sequence)
+            }
+            [topics, "auth"] if is_get => Act::Check(topics),
+            [topics, form] if is_get => Act::Listen(
+                topics,
+                listen::Form::of(form).ok_or_else(Refusal::not_found)?,
+            ),
+            _ => return Err(Refusal::not_found()),
+        };
+        let caller = self.sign_in(&Params::of(request), from).await?;
+        self.count_request(&caller)?;
+        match act {
+            Act::PublishJson => self.publish_json(body, &caller).await,
+            Act::Publish(topic, sequence) => {
+                self.may_write(&caller, topic)?;
+                self.publish(request, body, topic, sequence).await
+            }
+            Act::Delete(topic, sequence) => {
+                self.may_write(&caller, topic)?;
+                self.mark(topic, sequence, super::message::Event::MessageDelete)
+                    .await
+            }
+            Act::Clear(topic, sequence) => {
+                self.may_write(&caller, topic)?;
+                self.mark(topic, sequence, super::message::Event::MessageClear)
+                    .await
+            }
+            Act::Check(topics) => {
+                self.may_read(&caller, topics)?;
+                Ok(json(&json!({ "success": true })))
+            }
+            Act::Listen(topics, form) => {
+                let topics = self.may_read(&caller, topics)?;
+                self.listen(request, &topics, form, caller, &sockets)
+            }
+        }
+    }
+
+    /// One request more of `caller`.
+    fn count_request(&self, caller: &Caller) -> Result<(), Refusal> {
+        let (key, now) = (caller.key(), self.tick());
+        let mut requests = self.requests.lock();
+        if requests.known() > self.limits.connections {
+            requests.forget_rested(now);
+        }
+        let may = requests.take(&key, now);
+        let wait = requests.wait(&key, now);
+        drop(requests);
+        if may {
+            Ok(())
+        } else {
+            Err(Refusal::too_many(42901, "too many requests", Some(wait)))
+        }
+    }
+
+    fn may_write(&self, caller: &Caller, topic: &str) -> Result<(), Refusal> {
+        if self.access.may_write(topic, caller.account()) {
+            Ok(())
+        } else {
+            Err(Refusal::forbidden())
+        }
+    }
+
+    /// The topics in `list`, with commas between them, if `caller` may read
+    /// all of them.
+    fn may_read(&self, caller: &Caller, list: &str) -> Result<Vec<String>, Refusal> {
+        let mut topics = Vec::new();
+        for topic in list.split(',').filter(|topic| !topic.is_empty()) {
+            if Topic::new(topic).is_err() {
+                return Err(Refusal::not_found());
+            }
+            if !self.access.may_read(topic, caller.account()) {
+                return Err(Refusal::forbidden());
+            }
+            // There are no more of them than topics in the home.
+            if !topics.iter().any(|known| known == topic) {
+                topics.push(topic.to_owned());
+            }
+        }
+        if topics.is_empty() {
+            return Err(Refusal::not_found());
+        }
+        Ok(topics)
+    }
+
+    /// What the server can do, for an app that asks before it shows something.
+    fn information(&self) -> Reply {
+        json(&json!({
+            "base_url": self.address,
+            "app_root": "/",
+            "enable_login": true,
+            "require_login": false,
+            "enable_signup": false,
+            "enable_payments": false,
+            "enable_calls": false,
+            "enable_emails": false,
+            "enable_reset_password": false,
+            "enable_reservations": false,
+            "enable_web_push": false,
+            "billing_contact": "",
+            "web_push_public_key": "",
+            "disallowed_topics": super::settings::PAGES,
+        }))
+    }
+
+    /// Somebody has pressed a button of a message. What it sends is known only
+    /// to those who have the message, and stands for their sign-in.
+    async fn press(&self, body: Incoming, from: IpAddr) -> Result<Reply, Refusal> {
+        self.may_try(from)?;
+        let secret = self.read(body, 256).await?;
+        let says = std::str::from_utf8(&secret).ok();
+        let says = says.and_then(|secret| self.post.answer(secret.trim()));
+        let Some(says) = says else {
+            self.count_wrong(from);
+            return Err(Refusal::not_found());
+        };
+        if (self.answered)(says) {
+            Ok(json(&json!({ "success": true })))
+        } else {
+            Err(Refusal::stopping())
+        }
+    }
+
+    /// The body of a request, which has at most `most` bytes.
+    async fn read(&self, body: Incoming, most: usize) -> Result<Bytes, Refusal> {
+        match timeout(self.limits.patience, Limited::new(body, most).collect()).await {
+            Ok(Ok(body)) => Ok(body.to_bytes()),
+            Ok(Err(error)) if error.is::<LengthLimitError>() => Err(Refusal::too_large()),
+            Ok(Err(_)) | Err(_) => Err(Refusal::too_slow()),
+        }
+    }
+}
+
+/// What somebody wants, and of which topics.
+enum Act<'p> {
+    PublishJson,
+    Publish(&'p str, Option<&'p str>),
+    Delete(&'p str, &'p str),
+    Clear(&'p str, &'p str),
+    Check(&'p str),
+    Listen(&'p str, listen::Form),
+}
+
+/// What a page of another server may ask for.
+fn options() -> Reply {
+    let mut reply = good("text/plain", empty());
+    let headers = reply.headers_mut();
+    let methods = header::HeaderValue::from_static("GET, PUT, POST, DELETE");
+    headers.insert(header::ACCESS_CONTROL_ALLOW_METHODS, methods);
+    let any = header::HeaderValue::from_static("*, Authorization");
+    headers.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, any);
+    reply
+}

@@ -13,6 +13,8 @@ upstream    = "none"
 port-method = "first-party"
 
 [dependencies]
+# Whose the files in the data folder are.
+cave-home-files   = { path = "../cave-home-files" }
 # The running home: what the pages show, and what their buttons ask for.
 cave-home-hub     = { path = "../cave-home-hub" }
 # The pages, and what a server has to send with them.
@@ -30,6 +32,9 @@ serde       = { version = "1", features = ["derive"] }
 serde_json  = "1"
 # The hub keeps only a hash of what lets a browser in.
 sha2        = "0.10"
+# Two settings of a connection that neither the standard library nor tokio has.
+# `all` is for those that not every system knows.
+socket2     = { version = "0.6.2", features = ["all"] }
 # Comparing a password in a time that does not depend on it.
 subtle      = "2"
 thiserror   = "2"

@@ -1,21 +1,17 @@
 # cave-home-solar-sunspec — parity manifest.
 #
-# Phase 1 ships the SunSpec *register-map decoder*: the point-type decoders
-# (int16 / uint16 / int32 / uint32 / acc32 / float32 / sunssf / string) with
-# their not-implemented sentinels, scale-factor application, model-chain
-# discovery (the "SunS" marker + (id, length) walk), the Common model (1) and
-# the inverter models (101/102/103 integer + 111/112/113 float), bounds-checked
-# against malformed register blocks, plus the grandma-friendly EN/DE/TR status
-# layer. This is the brain that every solar tile, automation and voice reply
-# consumes. The live Modbus-TCP/RTU transport, the polling loop, and the
-# remaining SunSpec models (meter 20x, storage 124, MPPT 160) are
-# network/hardware-bound and deferred to Phase 1b — each is enumerated below.
+# Inverters, meters and batteries that speak SunSpec over Modbus TCP, in the
+# running home: the decoders of the models, Modbus TCP as a client, and the
+# adapter between the two and the home.
 #
-# Port method: implemented from the *public* SunSpec Alliance information-model
-# specification (model definitions 1, 101-103, 111-113 and the Modbus model-
-# discovery rules). SunSpec is an open standard; no GPL pysunspec/library
-# source was read or ported. Everything here is pure byte/register logic over a
-# &[u16] — std-only, no external crates, no network, no hardware.
+# Port method: written from the public definitions of the models of the SunSpec
+# Alliance (https://github.com/sunspec/models, Apache-2.0) and from the Modbus
+# application protocol, version 1.1b3. No other implementation was opened. How
+# a device looks in the home (entities, classes, units, most names) was read in
+# Home Assistant, release 2026.5.2 (Apache-2.0), `components/fronius` and
+# `components/sensor`; nothing is transcribed.
+#
+# No real inverter has been connected yet. The devices of the tests are our own.
 
 [crate]
 name             = "cave-home-solar-sunspec"
@@ -27,20 +23,24 @@ spec_sources     = [
     "SunSpec Alliance — Modbus model-discovery rules ('SunS' 0x53756e53 identifier marker + (model_id, length) chain, 0xFFFF end sentinel)",
     "SunSpec Alliance — Common model (1): manufacturer / model / version / serial / device-address layout",
     "SunSpec Alliance — Inverter models 101/102/103 (integer + scale factor) and 111/112/113 (float32), incl. the St operating-state enumeration",
+    "github.com/sunspec/models json/model_{124,160,201,202,203,204,211,212,213,214,701,713,802}.json — the places, types and enumerations of the values",
+    "MODBUS Application Protocol Specification V1.1b3 — functions 3, 4, 6 and 16, their limits, exception codes",
+    "home-assistant/core 2026.5.2, homeassistant/components/fronius/{sensor.py,strings.json}, components/sensor/const.py — classes, units, state classes and names",
 ]
 ported_at        = "2026-05-29"
+updated_at       = "2026-12-23"
+rust_min_version = "1.85"
+adr              = "ADR-002, ADR-007, ADR-035"
 linux_min_kernel = "7.1"
 
 [ratios]
-# fill_ratio is against the FULL crate scope (decode engine + live transport +
-# polling loop + meter/storage/MPPT models + core/history integration). The
-# decode engine is implemented and tested in full; the I/O transport and the
-# extra models remain and are all ADR-justified Phase 1b/2.
-fill_ratio              = 0.28
-fill_ratio_basis        = "point-type decoders + sentinels + scale factors + model discovery + Common(1) + inverter(101-103/111-113) + bounds checks + EN/DE/TR UX, fully implemented & tested; transport + extra models deferred"
-test_port_ratio         = 0.0   # tests designed from spec, not ported
-adr_justified_ratio     = 1.00  # every unfilled item below carries a phase disposition
-honest_ratio            = 1.00  # 0.28 / (0.28 + unjustified_gap=0)
+# Counted, not estimated: 19 entries under [[mapped]], 8 that are not here
+# ([[unmapped]], [[scope_cut]]). The scope is what these lists say.
+fill_ratio          = 0.70
+fill_ratio_basis    = "19 [[mapped]] of 27 entries in this file; decoders, Modbus TCP and the adapter are here, serial lines and setting are not"
+test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of somebody else
+adr_justified_ratio = 1.00  # every entry that is not here has a priority and a note
+honest_ratio        = 1.00  # 0.70 / (0.70 + (1-0.70)*(1-1.00))
 
 # ---- mapped (real implementation present in this crate) --------------------
 
@@ -88,42 +88,44 @@ ours = "src/point.rs (OutOfBounds) + src/discovery.rs (LengthMismatch)"
 spec = "Grandma-friendly EN/DE/TR solar status + 'producing N.N kW' phrasing (Charter §6.3, ADR-007)"
 ours = "src/label.rs::{SolarStatus,describe}"
 
-# ---- unmapped (NOT in this crate; Phase 1b/2 disposition) ------------------
+[[mapped]]
+spec = "SunSpec meter models 201 to 204 and 211 to 214: power of all phases, energy imported and exported, event flags"
+ours = "src/meter.rs::MeterReading. Until 2026-12-23 model 203 and the models 111 to 113 were read from registers in which the definitions have something else"
 
-[[unmapped]]
-area     = "Live Modbus-TCP transport (read holding registers over the network)"
-priority = "phase-1b"
-note     = "ADR-019 disposition pattern: the decoder is transport-agnostic (operates on a &[u16]). A TCP reader probes SUNSPEC_BASE_REGISTERS, reads the block, and feeds discover()/decode_inverter(). Network-bound I/O only — no new decode logic. Excluded from Phase 1 because the Charter §6.3 MVP is the pure decision/decode engine."
+[[mapped]]
+spec = "SunSpec storage models 124, 802 and 713: state of charge, charge status, power, fault"
+ours = "src/battery.rs::decode_battery. The sign of the power of model 802 comes from its charge status, because the definition does not say which direction is above 0"
+
+[[mapped]]
+spec = "SunSpec model 160: name, power, energy, voltage and current of each string"
+ours = "src/strings.rs::decode_strings"
+
+[[mapped]]
+spec = "SunSpec model 701 (DER AC measurement) and the event flags of the inverter models"
+ours = "src/inverter.rs::{InverterReading::decode_der,inverter_events}"
+
+[[mapped]]
+spec = "Modbus TCP: read holding and input registers, write one and several, exceptions, the head of a message"
+ours = "src/modbus/message.rs"
+
+[[mapped]]
+spec = "One connection for each device, one question at a time, a time for each answer, reconnecting with pauses that grow"
+ours = "src/modbus/mod.rs::Client"
+
+[[mapped]]
+spec = "Discovery over the network at 40000, 50000 and 0, several devices in one chain, several units behind one address"
+ours = "src/home/chain.rs"
+
+[[mapped]]
+spec = "Sensors with the classes and units of Home Assistant; asleep at night, not available when it is gone by day"
+ours = "src/home/{mod,things}.rs"
+
+# ---- unmapped (NOT in this crate; Phase 1b/2 disposition) ------------------
 
 [[unmapped]]
 area     = "Modbus-RTU / serial transport"
 priority = "phase-1b"
 note     = "Serial-port-bound sibling of the TCP transport; same decode core. Hardware-bound, deferred with the transport layer."
-
-[[unmapped]]
-area     = "Device polling loop + caching"
-priority = "phase-1b"
-note     = "A periodic poller that refreshes readings on an interval and debounces transient sentinels. Timer/runtime-bound; lands with the transport. The decode core it drives is complete."
-
-[[unmapped]]
-area     = "SunSpec meter models (201-204)"
-priority = "phase-1b"
-note     = "Grid/consumption meter models, same point-type and scale-factor primitives as the inverter models already implemented in src/point.rs + src/scale.rs. Additive decode; deferred until the transport surfaces a meter on the chain."
-
-[[unmapped]]
-area     = "SunSpec storage / battery model (124)"
-priority = "phase-1b"
-note     = "Battery state-of-charge / charge-discharge model. Reuses the implemented point/scale primitives. Additive; deferred with the storage-inverter transport path."
-
-[[unmapped]]
-area     = "SunSpec multiple-MPPT model (160)"
-priority = "phase-1b"
-note     = "Per-string MPPT extension model. Repeating-block decode over the same primitives; additive, deferred to Phase 1b."
-
-[[unmapped]]
-area     = "cave-home-core entity/state + cave-home-history integration"
-priority = "phase-1b"
-note     = "ADR-019 pattern: surfacing readings as core State entities + writing lifetime-energy to the history database lands once those crates' APIs stabilise. The decoder is already core-agnostic (returns plain typed values)."
 
 [[unmapped]]
 area     = "Vendor-private models (64xxx) decode"
@@ -134,6 +136,31 @@ note     = "SMA / Fronius / SolarEdge vendor-extension models are non-standard a
 area     = "Pre-revision SunSpec model compatibility shims"
 priority = "permanent"
 note     = "Charter §7 always-latest + §8 no-backcompat: cave-home decodes the current public SunSpec model definitions only; no historical-snapshot or deprecated-layout mode."
+
+[[unmapped]]
+area     = "Setting something at an inverter: power limit (models 123, 704), charging of the battery (124)"
+priority = "phase-1b"
+note     = "src/modbus can write. What may be written while the household is on the grid depends on the maker and on the grid code, so it needs a decision of its own."
+
+[[unmapped]]
+area     = "Finding inverters in the network by themselves, and units behind an address"
+priority = "phase-1b"
+note     = "The household names address and units."
+
+[[unmapped]]
+area     = "Strings of model 714, the values of single phases, reactive power, power factor"
+priority = "phase-1b"
+note     = "Decoding only. Model 160 has the strings of most devices."
+
+[[unmapped]]
+area     = "Showing after a restart at night what an inverter had counted before"
+priority = "phase-1b"
+note     = "The home keeps no states. The sensors are not available until the inverter gets up."
+
+[[unmapped]]
+area     = "entity_category: status and problem as diagnostic entities"
+priority = "phase-1b"
+note     = "NewEntity of the home has no such field yet."
 
 # ---- spec_test (designed from the SunSpec spec / reference values) ---------
 
@@ -168,3 +195,23 @@ ours         = "src/label.rs::tests::ui_strings_carry_no_implementation_jargon"
 [[spec_test]]
 designed_for = "End-to-end: discover a block then decode the inverter model it contains"
 ours         = "src/lib.rs::tests::end_to_end_discover_then_decode"
+
+[[spec_test]]
+designed_for = "Registers against a device on 127.0.0.1 that speaks Modbus TCP in bytes: limits, refusals, answers that are none or come too late, one question at a time, a connection the device closes"
+ours         = "tests/home/modbus.rs"
+
+[[spec_test]]
+designed_for = "Models 124, 160, 701, 713, 802 and the event flags, at the places the definitions give"
+ours         = "tests/more_models.rs, tests/meter_model.rs"
+
+[[spec_test]]
+designed_for = "Devices in the home: inverter and meter, units, strings and battery, the three first addresses, ids over a restart"
+ours         = "tests/home/shown.rs"
+
+[[spec_test]]
+designed_for = "Days in time-lapse: evening, night, morning, gone at noon; a sunny day with a cloud, the energy balance and a rule from the text of a file that starts the washing machine"
+ours         = "tests/home/days.rs"
+
+[[spec_test]]
+designed_for = "Devices that answer badly, are something else, have no end, are named twice, or are replaced"
+ours         = "tests/home/trouble.rs"

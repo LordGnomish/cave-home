@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=cave-home, the hub of your home
+Documentation=https://github.com/LordGnomish/cave-home/blob/main/docs/install.md
+# At the start it says which address this computer has in the network. Without
+# one it starts as well, a little later.
+Wants=network-online.target
+After=network-online.target
+# After a power cut everything starts at once: never stop trying.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+# Your settings are in this file: other ports, for example. Not in this unit,
+# which an update replaces.
+Environment=CAVE_HOME_OPTIONS=
+EnvironmentFile=-/etc/default/cave-home
+ExecStart=/usr/bin/cave-home run $CAVE_HOME_OPTIONS
+Restart=always
+RestartSec=2
+# The program saves the home when it is asked to end (SIGTERM).
+TimeoutStopSec=60
+
+# Its folder is /var/lib/cave-home, where `run` keeps the home, and is for its
+# user only: one of its own, always the same, so that the home still belongs to
+# it after an update and a saved copy keeps its owner.
+User=cave-home
+StateDirectory=cave-home
+StateDirectoryMode=0700
+UMask=0077
+# Files of somebody else in it, after a start by hand with sudo or from a copy
+# made with cp, become its own again. The `+` is for this command alone: only
+# root can do that.
+ExecStartPre=+/bin/chown --recursive --no-dereference cave-home:cave-home /var/lib/cave-home
+
+# What the program does not need is closed. packaging/trial/limits.sh proves
+# each of these lines.
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
+PrivateIPC=yes
+ProtectProc=invisible
+ProtectHostname=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+# The network, and other programs on this computer that know the names of
+# devices (lamp.local).
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target
