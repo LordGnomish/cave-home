@@ -1184,6 +1184,123 @@ fn a_copy_that_cannot_be_written_is_a_line_and_stops_no_home() -> TestResult {
     Ok(())
 }
 
+// ---- rules about something the home does not have ----------------------------------------
+
+/// What a home says when it does not know an entity.
+const UNKNOWN: &str = "yet — check the name; if the device is still to come, the rule works as \
+                       soon as it is there";
+
+/// A rule without a name that begins with a number and a template, neither of
+/// them of something the home of [`home_with_stairs`] has.
+const DUSK: &str = r#"- triggers:
+    - trigger: numeric_state
+      entity_id: sensor.daylight
+      below: 20
+  conditions:
+    - "{{ is_state('sun.sun', 'below_horizon') and states('light.stairs') == 'off' }}"
+  actions:
+    - action: light.turn_on
+      target:
+        entity_id: light.stairs
+      data:
+        transition: 2
+"#;
+
+#[test]
+fn what_the_home_does_not_have_is_said_once_and_the_rules_are_followed() -> TestResult {
+    let data_dir = home_with_stairs()?;
+    let turned_off = rule("Garden").replace("light.stairs", "light.pond");
+    let text = [
+        rule("Stairs"),
+        rule("Hall").replace("light.stairs", "light.hal"),
+        rule("Attic").replace("light.toggle", "cover.open_cover"),
+        rule("Cellar").replace("light.stairs", "light.hal"),
+        rule("Porch").replace("light.stairs", "light.hal"),
+        DUSK.to_owned(),
+        turned_off + "  initial_state: false\n",
+    ]
+    .concat();
+    fs::write(data_dir.path().join(RULES), text)?;
+    for _start in 0..2 {
+        let said = about_rules(data_dir.path())?;
+        let expected = [
+            // Three rules have the same slip.
+            format!("line 10, rule \"Hall\" and 2 more rules: your home does not know `light.hal` {UNKNOWN}"),
+            "line 19, rule \"Attic\": your home has no action `cover.open_cover` yet, and the rule \
+             stops at that step"
+                .to_owned(),
+            format!("line 46, rule 6: your home does not know `sensor.daylight` {UNKNOWN}"),
+            format!("line 46, rule 6: your home does not know `sun.sun` {UNKNOWN}"),
+            "line 46, rule 6: light.turn_on does not take `transition`, and the rule stops at that \
+             step"
+                .to_owned(),
+        ];
+        let expected = expected.map(|line| format!("cave-home: automations.yaml, {line}"));
+        assert_eq!(said[..said.len() - 1], expected);
+        let last = said.last().ok_or("nothing about rules")?;
+        assert!(last.contains("follows 6 rules from"), "{said:#?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn what_the_home_has_is_not_worth_a_line() -> TestResult {
+    let data_dir = home_with_stairs()?;
+    let text = [
+        rule("Everything").replace("light.stairs", "all"),
+        rule("Nothing").replace("light.stairs", "none"),
+        rule("Both")
+            .replace("light.toggle", "homeassistant.toggle")
+            .replace("light.stairs", "[light.stairs, switch.stairs]"),
+        rule("Dim") + "      data:\n        brightness_pct: 30\n",
+    ]
+    .concat();
+    fs::write(data_dir.path().join(RULES), text)?;
+    let said = about_rules(data_dir.path())?;
+    assert_eq!(said.len(), 1, "{said:#?}");
+    assert!(said[0].contains("follows 4 rules from"), "{said:#?}");
+    Ok(())
+}
+
+#[test]
+fn nothing_is_said_about_what_the_rules_from_before_name() -> TestResult {
+    let data_dir = home_with_stairs()?;
+    let path = data_dir.path().join(RULES);
+    fs::write(&path, rule("Hall").replace("light.stairs", "light.hal"))?;
+    assert_eq!(about_rules(data_dir.path())?.len(), 2);
+    fs::write(&path, slip("Hall"))?;
+    let said = about_rules(data_dir.path())?;
+    assert_eq!(said.len(), 2, "{said:#?}");
+    expect_the_rules_from_before(&said, data_dir.path(), "1 rule")
+}
+
+#[test]
+fn a_long_list_of_what_the_home_does_not_have_is_cut() -> TestResult {
+    const MOST: usize = 50;
+    let data_dir = home_with_stairs()?;
+    let path = data_dir.path().join(RULES);
+    // A name goes on in the next line, and an id for a long time.
+    let long = "a".repeat(200);
+    for more in [0, 1, 30] {
+        let ids: Vec<String> = (1..MOST + more).map(|n| format!("light.l{n}")).collect();
+        let ids = format!("[light.{long}, {}]", ids.join(", "));
+        let text = rule("Stairs\\nand hall").replace("light.stairs", &ids);
+        fs::write(&path, text)?;
+        let said = about_rules(data_dir.path())?;
+        assert_eq!(said.len(), MOST + 1 + usize::from(more > 0), "{said:#?}");
+        let first = &said[0];
+        assert!(first.contains("rule \"Stairs and hall\": "), "{first}");
+        assert!(first.contains("`light.aaa"), "{first}");
+        assert!(first.contains("aaa…`"), "{first}");
+        assert!(first.len() < 300, "{first}");
+        if more > 0 {
+            let rest = &said[MOST];
+            assert!(rest.contains(&format!("{more} more")), "{rest}");
+        }
+    }
+    Ok(())
+}
+
 // ---- what a home says about other computers ----------------------------------------------
 
 #[test]
