@@ -427,9 +427,13 @@ impl State {
     }
 
     /// Forget a session and everything in it.
-    fn close(&mut self, place: Place) {
-        self.sides.remove(&place);
+    ///
+    /// What is returned is to be dropped when nobody holds the state any more:
+    /// a conversation that is still in it looks at the state when it ends.
+    #[must_use]
+    fn close(&mut self, place: Place) -> Option<Side> {
         self.talks.retain(|key, _| key.place != place);
+        self.sides.remove(&place)
     }
 
     /// Forget those without a session whose conversation has ended some time
@@ -523,18 +527,47 @@ impl Session {
 
     /// End the session, and tell the device if it is there.
     pub async fn close(&self) {
-        let goodbye = self.link.inner.state.lock().end(self.id);
+        let (goodbye, side) = self.link.inner.state.lock().end(self.id);
+        drop(side);
         if let Some((bytes, address)) = goodbye {
             // One that is lost is made up for: the device notices by itself
             // that nobody answers any more.
             let _ = self.link.inner.send(&bytes, address).await;
         }
     }
+
+    /// Have it end when what is returned goes before somebody says that the
+    /// session stays: whoever makes one may stop in the middle.
+    #[must_use]
+    pub(crate) const fn unless_kept(self) -> Unfinished {
+        Unfinished(Some(self))
+    }
+}
+
+/// A session that ends with this.
+pub struct Unfinished(Option<Session>);
+
+impl Unfinished {
+    pub(crate) fn keep(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        if let Some(session) = self.0.take() {
+            let (goodbye, side) = session.link.inner.state.lock().end(session.id);
+            drop(side);
+            // What says that something has arrived goes the same way.
+            session.link.inner.confirm(goodbye);
+        }
+    }
 }
 
 impl State {
-    /// End the session `id`. Returns the message that says so.
-    fn end(&mut self, id: u16) -> Option<Message> {
+    /// End the session `id`. Returns the message that says so, and what is left
+    /// of it (see [`close`](Self::close)).
+    fn end(&mut self, id: u16) -> (Option<Message>, Option<Side>) {
         let place = Place::Session(id);
         let goodbye = Payload {
             from_initiator: true,
@@ -547,8 +580,8 @@ impl State {
         };
         let sealed = self.seal(place, &goodbye);
         let address = self.sides.get(&place).map(|side| side.address);
-        self.close(place);
-        Some((sealed.ok()?.0, address?))
+        let goodbye = sealed.ok().map(|(bytes, _)| bytes).zip(address);
+        (goodbye, self.close(place))
     }
 
     /// Where the other side of `place` is, and how long to wait for it after a
@@ -737,6 +770,8 @@ enum Heard {
     New(Key, u32, Payload),
     /// Nothing, and maybe the other side is to know that.
     Nothing(Option<Message>),
+    /// The session has ended, and this is what is left of it.
+    End(Option<Side>),
 }
 
 impl Inner {
@@ -753,7 +788,7 @@ impl Inner {
 
     fn hear(self: &Arc<Self>, bytes: &[u8], from: SocketAddr) -> Result<()> {
         // There is one task that listens, so nothing comes in between.
-        let heard = self.state.lock().hear(bytes, from)?;
+        let heard = self.state.lock().hear(bytes, from, &self.calls)?;
         match heard {
             Heard::New(key, counter, payload) => {
                 let call = self.called(key, &payload)?;
@@ -769,6 +804,7 @@ impl Inner {
                 }
             }
             Heard::Nothing(ack) => self.confirm(ack),
+            Heard::End(side) => drop(side),
         }
         Ok(())
     }
@@ -813,7 +849,12 @@ async fn confirm_later(inner: Arc<Inner>, key: Key, counter: u32) {
 }
 
 impl State {
-    fn hear(&mut self, bytes: &[u8], from: SocketAddr) -> Result<Heard> {
+    fn hear(
+        &mut self,
+        bytes: &[u8],
+        from: SocketAddr,
+        calls: &mpsc::Sender<Exchange>,
+    ) -> Result<Heard> {
         let (header, rest) = Header::from_bytes(bytes)?;
         let (place, payload) = if header.session == 0 {
             let payload = Payload::from_bytes(rest)?;
@@ -831,7 +872,17 @@ impl State {
             exchange: payload.exchange,
             is_ours: !payload.from_initiator,
         };
+        let is_goodbye = payload.protocol == SECURE_CHANNEL
+            && payload.opcode == STATUS_REPORT
+            && payload.body.get(..8) == Some(&CLOSE_SESSION);
+        let is_new = !self.talks.contains_key(&key) && !key.is_ours;
         let side = self.sides.get_mut(&place).ok_or_else(closed)?;
+        let calls = side.secure.as_ref().map_or(calls, |secure| &secure.calls);
+        let needs_room = is_new && !is_goodbye && !payload.is_standalone_ack();
+        // One that there is no room for has not come. It is sent again.
+        if needs_room && calls.capacity() == 0 {
+            return Err(MatterError::Transport("there is too much to do".into()));
+        }
         if !side.seen.takes(header.counter) {
             // It has come before, so the other side does not know that we have
             // it.
@@ -841,12 +892,8 @@ impl State {
         side.last_heard = Some(Instant::now());
         // Whoever has the key is the device, wherever it is now.
         side.address = from;
-        let is_goodbye = payload.protocol == SECURE_CHANNEL
-            && payload.opcode == STATUS_REPORT
-            && payload.body.get(..8) == Some(&CLOSE_SESSION);
         if is_goodbye && matches!(place, Place::Session(_)) {
-            self.close(place);
-            return Ok(Heard::Nothing(None));
+            return Ok(Heard::End(self.close(place)));
         }
         Ok(Heard::New(key, header.counter, payload))
     }

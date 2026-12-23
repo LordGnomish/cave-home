@@ -161,7 +161,7 @@ async fn a_blind_that_moves_is_asked_now_and_then() -> TestResult {
     hub.until_it_is("cover.bedroom", "open").await?;
     blind.changes("cover:0", json!({"state": "opening"}));
     hub.until_it_is("cover.bedroom", "opening").await?;
-    assert!(blind.asked_for("Cover.GetStatus").is_empty());
+    assert_eq!(blind.asked_for("Cover.GetStatus"), [] as [Value; 0]);
     let started = std::time::Instant::now();
     blind.is_asked("Cover.GetStatus", 3).await?;
     assert!(started.elapsed() >= Duration::from_millis(600));

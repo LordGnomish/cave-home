@@ -38,17 +38,26 @@ async fn press_with(
     browser.post("/action", &fields).await
 }
 
-/// `answer` must be the page about `problem`, in English.
-fn is_about(answer: &Answer, problem: Problem) {
-    let says: Words = match problem {
+/// What a person notices of `problem`.
+pub const fn what(problem: Problem) -> Words {
+    match problem {
         Problem::NoPage => words::NO_PAGE,
         Problem::OldPage => words::OLD_PAGE,
         Problem::NoDevice => words::NO_DEVICE,
         Problem::SilentDevice => words::SILENT_DEVICE,
+        Problem::NotAll => words::NOT_ALL,
+        Problem::NoRoom => words::GONE_ROOM,
+        Problem::RoomExists => words::ROOM_EXISTS,
+        Problem::RoomWithoutName => words::ROOM_NEEDS_A_NAME,
         Problem::Hub => words::HUB_PROBLEM,
-    };
+    }
+}
+
+/// `answer` must be the page about `problem`, in English.
+fn is_about(answer: &Answer, problem: Problem) {
+    let says = what(problem).text(Lang::En);
     assert_eq!(answer.status, problem.status(), "{answer:?}");
-    assert!(answer.body.contains(says.text(Lang::En)), "{answer:?}");
+    assert!(answer.body.contains(says), "{answer:?}");
     has_headers(answer, PAGE_HEADERS);
 }
 

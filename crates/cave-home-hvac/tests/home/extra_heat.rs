@@ -2,7 +2,8 @@
 //! More heat for a while, and the way back from it.
 
 use crate::bridge::{HEATING, HOT_WATER};
-use crate::support::{Hub, TestResult, impatient, quick};
+use crate::log::{Log, own};
+use crate::support::{Hub, TestResult, impatient, quick, within};
 use crate::vitocal::{Mood, Vitocal, winter};
 use cave_home_hub::{Clock, TestClock};
 use cave_home_hvac::home::{ExtraHeat, HeatPumps, NotStarted, Open3e};
@@ -289,5 +290,122 @@ async fn the_same_wish_once_more_only_makes_it_longer() -> TestResult {
     // On its way back it is wanted warm once more.
     hub.call("heat_pump.extra_heat", EXTRA, wish()).await?;
     hub.until_it_is(HOT_WATER, "55").await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn it_is_for_a_day_at_most() -> TestResult {
+    let (mut hub, _hands, pump) = at_noon().await?;
+    let two = json!({ "duration": { "days": 2 } });
+    let why = hub.refused("heat_pump.extra_heat", EXTRA, two).await?;
+    assert!(why.contains("a day"), "{why}");
+    assert_eq!(pump.written(), Vec::<Value>::new());
+    let one = json!({ "duration": { "days": 1 } });
+    hub.call("heat_pump.extra_heat", EXTRA, one).await?;
+    hub.until_it_has(EXTRA, "until", json!("2026-02-04T12:00:00+00:00"))
+        .await?;
+    hub.stop_adapter().await?;
+    for wrong in [
+        json!({ "minutes": 1441 }),
+        json!({ "hot_water_by": -1 }),
+        json!({ "rooms_by": 1e300 }),
+    ] {
+        let mut config = hub.config(Vec::new(), quick()).await?;
+        config.extra_heat = serde_json::from_value(wrong)?;
+        let started = HeatPumps::start(config, &hub.home).await;
+        assert!(matches!(started, Err(NotStarted::ExtraHeat)));
+    }
+    hub.stop().await
+}
+
+/// Somebody has written it into the file.
+#[tokio::test]
+async fn a_note_of_the_way_back_is_for_a_day_at_most_as_well() -> TestResult {
+    let (mut hub, _hands, _pump) = at_noon().await?;
+    hub.call("switch.turn_on", EXTRA, json!({})).await?;
+    hub.stop_adapter().await?;
+    let path = hub.scratch.path().join(FILE);
+    let mut note: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+    for name in ["until", "lasts"] {
+        note["open3e"][name] = json!(4_000_000_000_i64);
+    }
+    std::fs::write(&path, note.to_string())?;
+    hub.look_after(vec![Open3e::default().table()], quick())
+        .await?;
+    hub.until_it_has(EXTRA, "until", json!("2026-02-04T12:00:00+00:00"))
+        .await?;
+    hub.stop().await
+}
+
+/// The hub was off when the time was over, and somebody has made the water
+/// cooler at the device. The first thing it says is about something else.
+#[tokio::test]
+async fn what_was_changed_while_the_hub_was_off_stays() -> TestResult {
+    let (mut hub, hands, pump) = at_noon().await?;
+    hub.call("switch.turn_on", EXTRA, json!({})).await?;
+    hub.restart(hands.clock()).await?;
+    // Until this is said, answers from before may still be on their way.
+    let mut ear = hub.server.local_client("ear").await?;
+    ear.subscribe("open3e/DomesticHotWaterTemperatureSetpoint")
+        .await?;
+    pump.changes(396, "", json!(42.0));
+    within("the new temperature", async {
+        while let Some(message) = ear.next().await {
+            if &message.payload[..] == b"42.0" {
+                break;
+            }
+        }
+    })
+    .await?;
+    hands.pass(Duration::from_secs(3 * 60 * 60));
+    hub.look_after(vec![Open3e::default().table()], quick())
+        .await?;
+    hub.until_it_is(HOT_WATER, "42").await?;
+    hub.until_it_is(EXTRA, "off").await?;
+    hub.until("the end of the file", |hub| {
+        !hub.scratch.path().join(FILE).exists()
+    })
+    .await?;
+    assert_eq!(pump.written(), [json!([[396, 52]])]);
+    hub.stop().await
+}
+
+/// The same while the box at the heat pump was without power.
+#[tokio::test]
+async fn what_was_changed_while_the_bridge_was_away_stays() -> TestResult {
+    let (hub, hands, pump) = at_noon().await?;
+    hub.call("switch.turn_on", EXTRA, json!({})).await?;
+    let mut model = pump.goes().await?;
+    hub.until_it_is(HOT_WATER, "unavailable").await?;
+    if let Some((_, target)) = model.points.get_mut(&396) {
+        *target = json!(42.0);
+    }
+    hands.pass(Duration::from_secs(3 * 60 * 60));
+    let pump = Vitocal::connect(hub.address, model).await?;
+    hub.until_it_is(HOT_WATER, "42").await?;
+    hub.until("the end of the file", |hub| {
+        !hub.scratch.path().join(FILE).exists()
+    })
+    .await?;
+    assert_eq!(pump.written(), [json!([[396, 52]])]);
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_be_written_is_said_once() -> TestResult {
+    let (log, _guard) = Log::new();
+    let (hub, _hands, pump) = at_noon().await?;
+    hub.call("switch.turn_on", EXTRA, json!({})).await?;
+    let path = hub.scratch.path().join(FILE);
+    std::fs::remove_file(&path)?;
+    std::fs::create_dir(&path)?;
+    hub.call("switch.turn_off", EXTRA, json!({})).await?;
+    // It is tried again after every tenth of a second here.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let lines = own(&log);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("check the disk"), "{lines:?}");
+    assert_eq!(pump.written().len(), 2);
+    std::fs::remove_dir(&path)?;
     hub.stop().await
 }

@@ -81,6 +81,10 @@
 //! heat pump is `unavailable`, and somebody signs in again; the adapter need not
 //! be started again for that.
 //!
+//! Who does not agree any more signs out with [`sign_out`], and switches
+//! `data_goes_to_the_maker` off. From then on nothing is asked. The client on the
+//! maker's page is removed there.
+//!
 //! # What the home gets
 //!
 //! As in Home Assistant, release 2026.5.2 (`components/vicare`), with names in
@@ -97,12 +101,17 @@
 //! A thing that the device does not have is not in the home. One that it says
 //! nothing about any more is `unavailable` until it does. Without a thermometer
 //! in the rooms a circuit shows the temperature of its water, as Home Assistant
-//! does.
+//! does. A circuit that the heat pump could have and the house does not is not in
+//! the home.
+//!
+//! A circuit that is switched on again goes on as it was before, with cooling or
+//! without. If the hub has not seen it on since its start, it heats. It cools
+//! only if somebody says so.
 //!
 //! # Extra heat
 //!
 //! `switch.<name>_extra_heat` raises the hot water, and the rooms if the
-//! settings say so ([`ExtraHeat`]), for two hours, and then goes back to what
+//! settings say so ([`ExtraHeat`]), for two hours, a day at most, and then goes back to what
 //! was set before. The service says how much and how long:
 //!
 //! ```yaml
@@ -117,7 +126,9 @@
 //!
 //! - What was set before is in a file before anything is raised. After a restart
 //!   or a power cut it goes on, or goes back at once if the time is over.
-//! - What somebody has changed meanwhile stays as they have set it.
+//! - What somebody has changed meanwhile stays as they have set it, also while
+//!   the hub was off: nothing is set back before the heat pump has said how it is
+//!   set, or has said nothing about it for five minutes.
 //! - The way back is tried until the heat pump has taken it.
 //! - A device that takes the wish of the electricity supply (`smart_grid` in a
 //!   table: SG Ready) gets that instead, unless a call names degrees. The heat
@@ -132,7 +143,10 @@
 //! is an error with a sentence that says why. A number is sent when it has
 //! rested for two seconds, and nothing that is so already is sent at all. There
 //! are five seconds from one command to the next, because the heat pump keeps
-//! what it is told in a memory that wears out.
+//! what it is told in a memory that wears out. For the same reason people and
+//! rules together set it 30 times in an hour at most, and 100 times in a day
+//! ([`MostWrites`]); after that a call is an error that says until when. The way
+//! back from extra heat is always written.
 //!
 //! # The calls of the API
 //!
@@ -140,8 +154,16 @@
 //! The home asks every 90 seconds, or less often with several heat pumps, and
 //! never with the last tenth of the calls: they are for what people want. When
 //! the maker says that there were too many, it is not asked again before the time
-//! it names; when it does not answer, the pauses grow from half a minute to half
-//! an hour. What was said last counts for a quarter of an hour.
+//! it names. When the home has used its share, what was said last goes on
+//! counting, so that people can still set something. When it does not answer, the pauses grow from half a minute to half
+//! an hour. What was said last counts for a quarter of an hour, or for three
+//! looks if those are further apart.
+//!
+//! # When it ends
+//!
+//! When the broker or the home stops, or something goes wrong in the adapter, its
+//! heat pumps are `unavailable`. The program hears of it with
+//! [`HeatPumps::ended`] and can start it again.
 //!
 //! # What is not here
 //!
@@ -162,7 +184,7 @@ mod services;
 mod table;
 
 pub use extra::ExtraHeat;
-pub use maker::{MakerPace, MakerSettings, NoMaker, Servers, SignIn, SignInError};
+pub use maker::{MakerPace, MakerSettings, NoMaker, Servers, SignIn, SignInError, sign_out};
 pub use open3e::Open3e;
 pub use point::What;
 pub use table::{Ask, CommandTo, Entry, Healthy, Online, Table, TableError};
@@ -203,6 +225,7 @@ pub struct HeatPumpConfig {
     /// Those that their maker is asked about.
     pub maker: Option<MakerSettings>,
     pub extra_heat: ExtraHeat,
+    pub most_writes: MostWrites,
     pub pace: Pace,
 }
 
@@ -216,7 +239,30 @@ impl HeatPumpConfig {
             bridge: None,
             maker: None,
             extra_heat: ExtraHeat::default(),
+            most_writes: MostWrites::default(),
             pace: Pace::default(),
+        }
+    }
+}
+
+/// How often a heat pump is set at most, by people and rules together.
+///
+/// It keeps what it is told in a memory that wears out, and a rule that goes back
+/// and forth would do that in a short time. The way back from extra heat is
+/// always written, and counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MostWrites {
+    pub in_an_hour: u32,
+    pub in_a_day: u32,
+}
+
+/// More than a household needs on a day on which it tries everything. The
+/// makers do not say how much the memory bears.
+impl Default for MostWrites {
+    fn default() -> Self {
+        Self {
+            in_an_hour: 30,
+            in_a_day: 100,
         }
     }
 }
@@ -248,6 +294,9 @@ pub struct Pace {
     pub first_pause: Duration,
     /// No pause is longer.
     pub longest_pause: Duration,
+    /// How long a heat pump that is back may take to say how it is set. Until then
+    /// nothing is set back, because somebody may have changed it.
+    pub first_words: Duration,
     /// How often the clock is looked at while there is extra heat. Somebody may
     /// set it.
     pub look_at_clock: Duration,
@@ -264,6 +313,7 @@ impl Default for Pace {
             ask_again: Duration::from_secs(3),
             first_pause: Duration::from_secs(30),
             longest_pause: Duration::from_secs(30 * 60),
+            first_words: Duration::from_secs(5 * 60),
             look_at_clock: Duration::from_secs(30),
             maker: MakerPace::default(),
         }
@@ -290,6 +340,10 @@ pub enum NotStarted {
         path.display()
     )]
     WayBack { path: PathBuf, reason: io::Error },
+    #[error(
+        "the extra heat in the settings is for a day at most, and not for colder water or rooms"
+    )]
+    ExtraHeat,
     #[error(transparent)]
     Maker(#[from] NoMaker),
     #[error("your home is not running: {0}")]
@@ -303,7 +357,24 @@ pub enum NotStarted {
 pub struct HeatPumps {
     stop: watch::Sender<()>,
     running: Vec<JoinHandle<()>>,
+    ended: watch::Receiver<bool>,
     services: Services,
+}
+
+/// Says that something has ended, however it did.
+struct Ending(watch::Sender<bool>);
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        self.0.send_replace(true);
+        if std::thread::panicking() {
+            tracing::error!(
+                target: LOG,
+                "your home does not look after the heat pump any more, by a mistake of its own — \
+                 start your home again, and tell us"
+            );
+        }
+    }
 }
 
 impl HeatPumps {
@@ -317,6 +388,9 @@ impl HeatPumps {
     /// Something in `config` cannot be used, or the home or the broker has been
     /// stopped already.
     pub async fn start(config: HeatPumpConfig, home: &Home) -> Result<Self, NotStarted> {
+        if !config.extra_heat.is_sensible() {
+            return Err(NotStarted::ExtraHeat);
+        }
         let path = config.data_dir.join(extra::FILE_NAME);
         let records =
             Records::open(path.clone()).map_err(|reason| NotStarted::WayBack { path, reason })?;
@@ -325,10 +399,12 @@ impl HeatPumps {
             language: config.language,
             pace: config.pace,
             usual: config.extra_heat,
+            most_writes: config.most_writes,
             records: records.clone(),
             orders,
         };
         let (stop, stopped) = watch::channel(());
+        let (ending, ended) = watch::channel(false);
         let mut running = Vec::new();
         let mut ways = Vec::new();
         if let Some(BridgeConfig { client, heat_pumps }) = config.bridge {
@@ -343,21 +419,42 @@ impl HeatPumps {
             let bridge = Bridge::listen(client, heat_pumps, &place(orders.clone()))
                 .await
                 .map_err(NotStarted::Topic)?;
-            running.push(tokio::spawn(bridge.run(waiting, stopped.clone())));
+            let (stopped, ending) = (stopped.clone(), Ending(ending.clone()));
+            running.push(tokio::spawn(async move {
+                let _ending = ending;
+                bridge.run(waiting, stopped).await;
+            }));
             ways.push((Some(ids), orders));
         }
         if let Some(maker) = &config.maker {
             let (orders, waiting) = mpsc::channel(WAITING_ORDERS);
             let account = Account::new(maker, &config.data_dir, place(orders.clone()))?;
-            running.push(tokio::spawn(account.run(waiting, stopped.clone())));
+            let ending = Ending(ending);
+            running.push(tokio::spawn(async move {
+                let _ending = ending;
+                account.run(waiting, stopped).await;
+            }));
             ways.push((None, orders));
         }
         let services = Services::offer(home, ways)?;
         Ok(Self {
             stop,
             running,
+            ended,
             services,
         })
+    }
+
+    /// Wait until a part of it has ended by itself: the broker or the home has
+    /// been stopped, or something has gone wrong in it. The heat pumps of that
+    /// part are not available from then on. It is to be [stopped](Self::stop)
+    /// then, and can be started again. For ever, if there is nothing to look
+    /// after.
+    pub async fn ended(&self) {
+        let mut ended = self.ended.clone();
+        if ended.wait_for(|ended| *ended).await.is_err() {
+            std::future::pending::<()>().await;
+        }
     }
 
     /// Stop looking after the heat pumps, and wait until nothing of it runs any
@@ -368,14 +465,14 @@ impl HeatPumps {
             stop,
             running,
             services,
+            ended: _,
         } = self;
         drop(services);
         // Nobody hears it if all have ended already.
         let _ = stop.send(());
         for task in running {
-            if let Err(error) = task.await {
-                tracing::error!(target: LOG, "the heat pump adapter has ended: {error}");
-            }
+            // If something went wrong in it, the log says so already.
+            let _ = task.await;
         }
     }
 }
