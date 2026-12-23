@@ -24,11 +24,12 @@
 //! same.
 
 use crate::config::LogLevel;
+use cave_home_configuration::Configuration;
 use std::collections::VecDeque;
 use std::fmt::{self, Write as _};
 use std::io::{self, Write as _};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 use tracing::field::{Field, Visit};
 use tracing::level_filters::LevelFilter;
@@ -50,6 +51,9 @@ const REMEMBERED: usize = 100;
 /// Whether the output of this process is the log ([`open`]).
 static IS_OPEN: AtomicBool = AtomicBool::new(false);
 
+/// What the home of this process has as secrets ([`hide`]).
+static HIDING: RwLock<Option<Arc<Configuration>>> = RwLock::new(None);
+
 /// Take the output of this process for the log of the home, and put into it
 /// what the parts of the home say, from `level` on. The program does that once.
 ///
@@ -59,6 +63,23 @@ pub fn open(level: LogLevel) {
     IS_OPEN.store(true, Ordering::Relaxed);
     // An error would say that the parts have a log already.
     let _ = tracing::subscriber::set_global_default(from_parts(level, log_line));
+}
+
+/// From now on nothing that is a secret in `settings` is in what the parts of the
+/// home say: its name is there instead. An adapter knows the password it signs in
+/// with, and a device may give it back.
+pub(crate) fn hide(settings: Arc<Configuration>) {
+    if IS_OPEN.load(Ordering::Relaxed) {
+        *HIDING.write().unwrap_or_else(PoisonError::into_inner) = Some(settings);
+    }
+}
+
+/// `line` without secrets.
+fn hidden(line: &str) -> String {
+    let hiding = HIDING.read().unwrap_or_else(PoisonError::into_inner);
+    hiding
+        .as_ref()
+        .map_or_else(|| line.to_owned(), |hiding| hiding.without_secrets(line))
 }
 
 /// Write `line` to the log.
@@ -130,7 +151,9 @@ impl<W: Fn(&str) + 'static> Subscriber for FromParts<W> {
     fn event(&self, event: &Event<'_>) {
         let mut said = Said::default();
         event.record(&mut said);
-        let line = one_line(&said.line(), LONGEST);
+        // In this order: a secret that is cut in two is none any more for whoever
+        // looks for it.
+        let line = one_line(&hidden(&said.line()), LONGEST);
         let is_news = *event.metadata().level() > Level::WARN || {
             let mut recent = self.recent.lock().unwrap_or_else(PoisonError::into_inner);
             recent.is_news(&line, Instant::now())
@@ -210,7 +233,6 @@ impl Recent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
     use tracing::subscriber::with_default;
 
     /// What is in a log from `level` on when `what` is done.

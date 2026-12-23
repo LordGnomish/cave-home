@@ -296,7 +296,10 @@ sun:
     let mut expected = lines(folder.path(), &mistakes);
     expected.extend(lines(
         folder.path(),
-        &["your home would start without `person`, and without what is wrong in `homeassistant`"],
+        &[
+            "your home would start without `zones`, `person` and `automaton`, and without what is \
+             wrong in `homeassistant`",
+        ],
     ));
     assert_eq!(check(folder.path())?, (expected, 1));
 
@@ -308,9 +311,12 @@ sun:
     expected.extend(lines(
         folder.path(),
         &[
-            "your home starts without `person`, and without what is wrong in `homeassistant` — \
-             correct it, check it with `sudo cave-home check-config --data-dir {}`, and start \
+            "your home starts without `zones`, `person` and `automaton`, and without what is wrong \
+             in `homeassistant` — correct it, check it with `sudo cave-home check-config --data-dir {}`, and start \
              your home again",
+            // The one who looks after the sun says that.
+            "your home does not know where it is — give it its latitude and longitude, or it \
+             cannot tell when the sun sets, and not by a position who is at home",
             "your home follows no rules yet: it looks for them in {}/automations.yaml",
         ],
     ));
@@ -325,7 +331,7 @@ async fn a_section_with_a_mistake_is_as_it_was_before() -> TestResult {
     let good = "\
 homeassistant: {latitude: 48.21, longitude: 16.37}
 zone: [{name: School, latitude: 48.22, longitude: 16.36}]
-automation: [{alias: Tea, triggers: [{trigger: sun, event: sunrise}], actions: []}]
+automation: [{alias: Tea, triggers: [{trigger: sun, event: sunrise}], actions: [{delay: 1}]}]
 ";
     let folder = home_with(&[(FILE, good)])?;
     let path = folder.path();
@@ -375,7 +381,7 @@ automation: [{alias: Tea, triggers: [{trigger: sun, event: sunrise}], actions: [
     assert_eq!(told, expected);
     assert!(knows_the_school()?);
 
-    fs::write(path.join(FILE), format!("{good}zone: \"\n"))?;
+    fs::write(path.join(FILE), format!("{good}wled: \"\n"))?;
     let told = said(path).await?;
     let expected = lines(
         path,

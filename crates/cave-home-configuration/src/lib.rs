@@ -60,6 +60,7 @@ mod yaml;
 
 pub use files::HomeFile;
 pub use findings::{Block, Findings};
+pub use nearest::nearest;
 pub use node::{Expected, Field, Node, Value};
 pub use problem::{Place, Problem};
 pub use written::{Secrets, Written, text_of};

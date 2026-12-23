@@ -50,20 +50,24 @@
 //! for a pillar.
 
 mod accept;
+mod adapters;
 pub mod apirest;
 pub mod automations;
 pub mod bootstrap;
 pub mod cli;
 pub mod config;
+pub mod configuration;
 pub mod health;
 mod household;
 pub mod http;
+mod kept;
 pub mod lifecycle;
 pub mod log;
 pub mod messaging;
 pub mod names;
 mod network;
 pub mod node;
+pub mod pairing;
 pub mod server;
 pub mod shutdown;
 pub mod sign_in;

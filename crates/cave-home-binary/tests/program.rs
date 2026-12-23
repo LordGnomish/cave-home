@@ -2032,8 +2032,8 @@ fn a_hue_bridge_that_cannot_be_used_is_a_line_and_stops_no_home() -> TestResult 
     fs::write(&path, "{}")?;
     let said = about_the_bridge(data_dir.path(), "without your Hue bridge")?;
     let line = format!(
-        "cave-home: your home starts without your Hue bridge: the Hue bridge in `{}` is damaged \
-         — pair the bridge again",
+        "cave-home: your home starts without your Hue bridge, and tries it again: the Hue bridge \
+         in `{}` is damaged — pair the bridge again",
         path.display()
     );
     assert_eq!(said, [line]);

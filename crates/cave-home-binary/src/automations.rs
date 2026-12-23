@@ -1,24 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
-//! What the home does by itself: the rules in a file of the household.
+//! What the home does by itself: the rules in the files of the household.
 //!
 //! A person writes them in [`FILE_NAME`] in the data folder, in the format of
-//! Home Assistant that [`cave_home_automation::rules`] reads. [`follow`] has
-//! the running home do what they say, once at every start: what changes in
-//! the file counts from the next start on. [`rest`] ends that before the home
-//! stops. [`check`] reads a file in the same way without a home.
+//! Home Assistant that [`cave_home_automation::rules`] reads, or in sections of
+//! `configuration.yaml` ([`crate::configuration`]), which can be in several
+//! files. [`Rules`] knows where. [`follow_those`] has the running home do what
+//! they say, once at every start: what changes in the files counts from the next
+//! start on. [`rest`] ends that before the home stops. [`check`] reads a file in
+//! the same way without a home.
 //!
 //! # A mistake in the file
 //!
-//! It never stops the home, and the home never follows a part of the file:
-//! with a mistake in it, it follows none of its rules. The log says everything
-//! a person has to change, one line for each.
+//! It never stops the home, and the home never follows a part of the rules:
+//! with a mistake in them, it follows none. The log says everything a person has
+//! to change, one line for each.
 //!
 //! Until then the home follows the rules it had when the file was last all
 //! right. For that it keeps a copy of the text in the data folder,
 //! [`COPY_NAME`], for its owner only. The copy is of the last text with rules
 //! in it: when somebody empties or removes the file, perhaps by mistake, the
 //! home follows no rules, leaves the copy as it is and says where it is. The
-//! home never changes the file itself.
+//! home never changes the file itself. Rules that stand in sections are in the
+//! copy of those ([`crate::configuration::COPY_NAME`]).
 //!
 //! # What the home does not have
 //!
@@ -30,15 +33,16 @@
 
 mod missing;
 
+use crate::configuration::Text;
+use crate::kept::keep;
 use cave_home_automation::automation::AutomationEngine;
 use cave_home_automation::rules::{self, MAX_BYTES, Note, Problem, ProblemKind, Rule, RuleFile};
 use cave_home_automation::{EventBus, InMemoryEventBus, ServiceRegistry, StateMachine};
-use cave_home_hub::{Home, Refused};
+use cave_home_configuration::Node;
+use cave_home_hub::{Clock, Home, Refused};
 use missing::Missing;
-use std::fmt::{self, Write as _};
 use std::fs::{self, File};
-use std::io::{self, ErrorKind, IsTerminal, Read, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::io::{self, ErrorKind, IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::runtime::Builder;
@@ -57,6 +61,96 @@ const MOST: u64 = MAX_BYTES as u64 + 1;
 /// How many lines there are at most about what the home does not have.
 const MOST_MISSING: usize = 50;
 
+/// Where the rules of a home stand.
+pub struct Rules {
+    pub source: Source,
+    /// Those that stood in sections when they were last all right.
+    pub before: Option<Before>,
+}
+
+pub enum Source {
+    /// In a file with nothing else in it, and `name` is what a person calls it:
+    /// [`FILE_NAME`], which need not be there, or one that a section includes.
+    File { name: String, path: PathBuf },
+    /// In sections, perhaps in several files.
+    Sections {
+        /// The file a person looks into.
+        path: PathBuf,
+        /// `None` if there is a mistake that hides the rules. It has been told.
+        now: Option<Text>,
+        /// For the copy.
+        nodes: Vec<(String, Node)>,
+        /// What a person does who has read what is wrong.
+        what_to_do: String,
+    },
+}
+
+/// The rules in the copy of the sections.
+pub struct Before {
+    pub copy: PathBuf,
+    pub text: Text,
+    pub nodes: Vec<(String, Node)>,
+}
+
+impl Rules {
+    /// Those of a home without settings: they stand in [`FILE_NAME`] in its data
+    /// folder.
+    #[must_use]
+    pub fn in_own_file(data_dir: &Path) -> Self {
+        Self {
+            source: Source::File {
+                name: FILE_NAME.to_owned(),
+                path: data_dir.join(FILE_NAME),
+            },
+            before: None,
+        }
+    }
+}
+
+/// A text with rules, for whoever has to find a line in it.
+enum Lines<'t> {
+    /// All of it is the file with this name.
+    File(&'t str),
+    /// It comes from several places.
+    Parts(&'t Text),
+}
+
+impl Lines<'_> {
+    /// `what` there is to say about a line, with the place of that in front.
+    fn say(&self, line: usize, what: &str) -> String {
+        match self {
+            Self::File(name) => format!("{name}, line {line}{what}"),
+            Self::Parts(text) => format!("{}{}", text.place(line), text.hide(what)),
+        }
+    }
+
+    fn problem(&self, problem: &Problem) -> String {
+        let kind = &problem.kind;
+        let what = problem
+            .rule
+            .as_ref()
+            .map_or_else(|| format!(": {kind}"), |rule| format!(", {rule}: {kind}"));
+        self.say(problem.line, &what)
+    }
+
+    /// The lines about a field that changes nothing.
+    fn note(&self, note: &Note) -> Vec<String> {
+        match self {
+            Self::File(name) => vec![format!("{name}: {note}")],
+            Self::Parts(_) => {
+                let what = format!(": `{}` of {} has no effect here", note.field, note.part);
+                let lines = note.lines.iter();
+                lines.map(|line| self.say(*line, &what)).collect()
+            }
+        }
+    }
+
+    fn missing(&self, missing: &Missing) -> String {
+        let (line, what) = missing.line_and_rest();
+        self.say(line, &what)
+    }
+}
+
 /// Why the home follows none of the rules in a file. The text is for the
 /// person who wrote them, one sentence to a line.
 #[derive(Debug)]
@@ -70,69 +164,50 @@ pub enum RulesError {
     /// The file is there and cannot be read for another reason.
     Unreadable { path: PathBuf, reason: io::Error },
     /// The text has another encoding, which shows in this line first.
-    OtherEncoding { path: PathBuf, line: usize },
+    OtherEncoding { line: usize },
     /// Everything in the text that a person has to change.
-    Problems {
-        path: PathBuf,
-        problems: Vec<Problem>,
-    },
+    Problems(Vec<Problem>),
     /// The home does not take the rule that begins in this line.
-    Refused {
-        path: PathBuf,
-        line: usize,
-        reason: Refused,
-    },
+    Refused { line: usize, reason: Refused },
 }
 
-impl fmt::Display for RulesError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Missing { path } => write!(f, "there is no file `{}`", path.display()),
-            Self::NoFile { path } => write!(
-                f,
+impl RulesError {
+    /// What a person reads, a line for each thing. `lines` leads to the places in
+    /// the text.
+    fn told(&self, lines: &Lines<'_>) -> Vec<String> {
+        vec![match self {
+            Self::Missing { path } => format!("there is no file `{}`", path.display()),
+            Self::NoFile { path } => format!(
                 "`{}` is not a file — move it away, and write the rules of your home in a file \
                  with this name",
                 path.display()
             ),
-            Self::Closed { path } => write!(
-                f,
+            Self::Closed { path } => format!(
                 "`{}` is closed to the user your home runs as — `sudo chmod a+r {}` opens it",
                 path.display(),
                 typed(path)
             ),
-            Self::Unreadable { path, reason } => write!(
-                f,
+            Self::Unreadable { path, reason } => format!(
                 "`{}` cannot be read ({reason}) — make it readable for cave-home",
                 path.display()
             ),
-            Self::OtherEncoding { path, line } => write!(
-                f,
-                "{}, line {line}: this text is not in UTF-8 — open the file in an editor and save \
-                 it with the encoding UTF-8",
-                name(path)
+            Self::OtherEncoding { line } => lines.say(
+                *line,
+                ": this text is not in UTF-8 — open the file in an editor and save it with the \
+                 encoding UTF-8",
             ),
-            Self::Problems { path, problems } => {
-                for (index, problem) in problems.iter().enumerate() {
-                    if index > 0 {
-                        writeln!(f)?;
-                    }
-                    write!(f, "{}, {problem}", name(path))?;
-                }
-                Ok(())
+            Self::Problems(problems) => {
+                return problems.iter().map(|one| lines.problem(one)).collect();
             }
-            Self::Refused { path, line, reason } => {
-                write!(f, "{}, line {line}: {reason}", name(path))
-            }
-        }
+            Self::Refused { line, reason } => lines.say(*line, &format!(": {reason}")),
+        }]
     }
 }
-
-impl std::error::Error for RulesError {}
 
 /// `command` for the person who reads the log. When that is not a terminal, the
 /// system has started the home, as a user of its own, and its files are closed
 /// to the person.
-fn by_hand(command: &str) -> String {
+pub(crate) fn by_hand(command: &str) -> String {
     by_hand_in(io::stdout().is_terminal(), command)
 }
 
@@ -143,7 +218,7 @@ fn by_hand_in(is_a_terminal: bool, command: &str) -> String {
 
 /// `path` as it is typed in a command: in quotes if it has more than letters,
 /// digits and what is as harmless in there.
-fn typed(path: &Path) -> String {
+pub(crate) fn typed(path: &Path) -> String {
     let path = path.display().to_string();
     let is_harmless = |c: char| c.is_alphanumeric() || "/._-".contains(c);
     if path.chars().all(is_harmless) {
@@ -153,105 +228,144 @@ fn typed(path: &Path) -> String {
     }
 }
 
-/// The name of the file at `path`, without its folder.
-fn name(path: &Path) -> std::path::Display<'_> {
-    path.file_name().map_or(path, Path::new).display()
-}
-
-/// The rules of a file that the home follows.
+/// The rules that the home follows.
 struct Followed {
-    text: String,
-    notes: Vec<Note>,
-    missing: Vec<Missing>,
+    /// What there is to say about them, a line for each thing.
+    about: Vec<String>,
     /// How many of them are turned on, and how many are not.
     on: usize,
     off: usize,
 }
 
-/// Have `home` follow the rules in the file in `data_dir`, or those from
-/// before if there is a mistake in it.
-///
-/// `log` is told about it: first what there is to say about the file, and in
-/// the last line which rules the home follows.
-pub fn follow<L: FnMut(&str)>(home: &Home, data_dir: &Path, mut log: L) {
-    let path = data_dir.join(FILE_NAME);
-    let copy = data_dir.join(COPY_NAME);
-    let verdict = match follow_file(home, &path) {
-        Ok(followed) => {
-            for note in &followed.notes {
-                log(&format!("{FILE_NAME}: {note}"));
-            }
-            for missing in followed.missing.iter().take(MOST_MISSING) {
-                log(&format!("{FILE_NAME}, {missing}"));
-            }
-            let more = followed.missing.len().saturating_sub(MOST_MISSING);
-            if more > 0 {
-                log(&format!(
-                    "{FILE_NAME}: {more} more of what these rules name is not in your home"
-                ));
-            }
-            let kept = if followed.on + followed.off > 0 {
-                keep(data_dir, &followed.text)
-            } else {
-                Ok(())
-            };
-            if let Err(reason) = kept {
-                log(&format!(
-                    "your home could not keep a copy of these rules in {} ({reason}) — with a \
-                     mistake in the file it would go back to older ones, or to none",
-                    copy.display()
-                ));
-            }
-            verdict(&path, &followed, &copy)
-        }
-        Err(RulesError::Missing { path }) if is_there(&copy) => format!(
-            "your home follows no rules: there is no file {} — {}",
-            path.display(),
-            back_from(&copy, &path)
-        ),
-        Err(RulesError::Missing { path }) => format!(
-            "your home follows no rules yet: it looks for them in {}",
-            path.display()
-        ),
-        Err(error) => {
-            for line in error.to_string().lines() {
-                log(line);
-            }
-            format!(
-                "your home follows {} until {} is all right — correct it, check it with {}, and \
-                 start your home again",
-                before(home, &copy, &mut log),
-                path.display(),
-                by_hand(&format!("cave-home check-automations {}", typed(&path)))
-            )
-        }
-    };
-    log(&verdict);
+/// Have `home` follow the rules in [`FILE_NAME`] in `data_dir`, or those from
+/// before if there is a mistake in it: [`follow_those`] for a home without
+/// settings.
+pub fn follow<L: FnMut(&str)>(home: &Home, data_dir: &Path, log: L) {
+    let _ = follow_those(home, data_dir, Rules::in_own_file(data_dir), log);
 }
 
-/// Have `home` follow the rules in its copy, and say which these are. `log`
-/// hears why, if they cannot be used.
-fn before<L: FnMut(&str)>(home: &Home, copy: &Path, log: &mut L) -> String {
-    match follow_file(home, copy) {
-        Ok(Followed { on: on @ 1.., .. }) => {
-            return format!(
-                "the {} it had before, kept in {},",
-                count(on),
-                copy.display()
-            );
+/// Have `home` follow `rules`, or those from before if there is a mistake in them.
+///
+/// `log` is told about it: first what there is to say about the files, and in the
+/// last line which rules the home follows. Returns the sections with rules that
+/// are to be kept, if they stand in sections.
+pub fn follow_those<L: FnMut(&str)>(
+    home: &Home,
+    data_dir: &Path,
+    rules: Rules,
+    mut log: L,
+) -> Vec<(String, Node)> {
+    let Rules { source, before } = rules;
+    let copy = data_dir.join(COPY_NAME);
+    // Why not these, where they stand, and what a person does then.
+    let (told, path, what_to_do) = match source {
+        Source::File { name, path } => match follow_file(home, &name, &path) {
+            Ok((text, followed)) => {
+                followed.about.iter().for_each(|line| log(line));
+                let kept = if followed.on + followed.off > 0 {
+                    keep(data_dir, COPY_NAME, &text)
+                } else {
+                    Ok(())
+                };
+                if let Err(reason) = kept {
+                    log(&format!(
+                        "your home could not keep a copy of these rules in {} ({reason}) — with a \
+                         mistake in the file it would go back to older ones, or to none",
+                        copy.display()
+                    ));
+                }
+                log(&verdict(&path, &followed, Some(&copy)));
+                return Vec::new();
+            }
+            Err(RulesError::Missing { path }) => {
+                log(&if is_there(&copy) {
+                    format!(
+                        "your home follows no rules: there is no file {} — {}",
+                        path.display(),
+                        back_from(&copy, &path)
+                    )
+                } else {
+                    format!(
+                        "your home follows no rules yet: it looks for them in {}",
+                        path.display()
+                    )
+                });
+                return Vec::new();
+            }
+            Err(error) => {
+                let command = format!("cave-home check-automations {}", typed(&path));
+                let what_to_do = format!(
+                    "correct it, check it with {}, and start your home again",
+                    by_hand(&command)
+                );
+                (error.told(&Lines::File(&name)), path, what_to_do)
+            }
+        },
+        Source::Sections {
+            path,
+            now,
+            nodes,
+            what_to_do,
+        } => {
+            let followed = now.as_ref().map(|text| follow_text(home, text));
+            match followed {
+                Some(Ok(followed)) => {
+                    followed.about.iter().for_each(|line| log(line));
+                    log(&verdict(&path, &followed, None));
+                    return nodes;
+                }
+                Some(Err(told)) => (told, path, what_to_do),
+                None => (Vec::new(), path, what_to_do),
+            }
         }
-        Ok(_) | Err(RulesError::Missing { .. }) => {}
-        Err(error) => {
-            // One line is enough: the file is the home's own, and nobody is
-            // to correct it.
-            let reason = error.to_string();
-            let reason = reason.lines().next().unwrap_or_default();
+    };
+    told.iter().for_each(|line| log(line));
+    let (instead, nodes) = instead_of_them(home, &copy, before, &mut log);
+    log(&format!(
+        "your home follows {instead} until {} is all right — {what_to_do}",
+        path.display()
+    ));
+    nodes
+}
+
+/// Have `home` follow the rules it had before, and say which these are: those
+/// from the sections, or else those in `copy`. `log` hears why, if they cannot be
+/// used. Returns the sections, which are to be kept.
+fn instead_of_them<L: FnMut(&str)>(
+    home: &Home,
+    copy: &Path,
+    before: Option<Before>,
+    log: &mut L,
+) -> (String, Vec<(String, Node)>) {
+    let kept_in = |on: usize, copy: &Path| {
+        format!(
+            "the {} it had before, kept in {},",
+            count(on),
+            copy.display()
+        )
+    };
+    let mut in_vain = |reason: Option<String>| {
+        // One line is enough: the file is the home's own, and nobody is to
+        // correct it.
+        if let Some(reason) = reason {
             log(&format!(
                 "your home cannot go back to the rules it had before: {reason}"
             ));
         }
+    };
+    if let Some(Before { copy, text, nodes }) = before {
+        match follow_text(home, &text) {
+            Ok(Followed { on: on @ 1.., .. }) => return (kept_in(on, &copy), nodes),
+            Ok(_) => {}
+            Err(told) => in_vain(told.into_iter().next()),
+        }
     }
-    "no rules".to_owned()
+    match follow_file(home, COPY_NAME, copy) {
+        Ok((_, Followed { on: on @ 1.., .. })) => return (kept_in(on, copy), Vec::new()),
+        Ok(_) | Err(RulesError::Missing { .. }) => {}
+        Err(error) => in_vain(error.told(&Lines::File(COPY_NAME)).into_iter().next()),
+    }
+    ("no rules".to_owned(), Vec::new())
 }
 
 /// Have `home` follow no rule any more, because it is about to stop.
@@ -266,7 +380,8 @@ pub fn rest(home: &Home) {
     }
 }
 
-/// What `cave-home check-automations` says about the file at `path`.
+/// What `cave-home check-automations` says about the file at `path`, for a home
+/// that goes by `clock`.
 ///
 /// The file is read as [`follow`] reads it, an engine is asked as the one of a
 /// home is, and nothing is changed, so a home can be running meanwhile. What
@@ -275,13 +390,16 @@ pub fn rest(home: &Home) {
 /// # Errors
 /// What it says about a file whose rules the home would not follow, or that has
 /// one that would do nothing.
-pub fn check(path: &Path) -> Result<String, String> {
+pub fn check(path: &Path, clock: &Clock) -> Result<String, String> {
+    let name = path.file_name().map_or(path, Path::new).display();
+    let name = name.to_string();
+    let lines = Lines::File(&name);
     let read = read(path).and_then(|(_, file)| {
-        would_be_taken(path, &file.rules)?;
+        would_be_taken(&file.rules, clock)?;
         Ok(file)
     });
     let file = read.map_err(|error| match error {
-        RulesError::Missing { .. } => error.to_string(),
+        RulesError::Missing { .. } => error.told(&lines).join("\n"),
         // Whoever asks is somebody else than the home.
         RulesError::Closed { path } => format!(
             "the rules in `{}` are for the user your home runs as: put `sudo` in front of this \
@@ -289,61 +407,131 @@ pub fn check(path: &Path) -> Result<String, String> {
             path.display()
         ),
         error => format!(
-            "{error}\nyour home would follow none of the rules in {}",
+            "{}\nyour home would follow none of the rules in {}",
+            error.told(&lines).join("\n"),
             path.display()
         ),
     })?;
-    let mut said = String::new();
-    for note in &file.notes {
-        let _ = writeln!(said, "{}: {note}", name(path));
-    }
+    let (mut said, in_vain) = about(&file, &lines);
     let (on, off) = on_and_off(&file.rules);
-    let in_vain = missing::in_every_home(&file.rules);
-    if !in_vain.is_empty() {
-        for what in in_vain.iter().take(MOST_MISSING) {
-            let _ = writeln!(said, "{}, {what}", name(path));
-        }
-        let _ = write!(
-            said,
+    if in_vain {
+        said.push(format!(
             "your home would follow {} from {}, and part of that would do nothing",
             count(on),
             path.display()
-        );
-        return Err(said);
+        ));
+        return Err(said.join("\n"));
     }
-    let _ = write!(said, "{} is all right: {}", path.display(), count(on));
-    if off > 0 {
-        let _ = write!(said, ", and {}", turned_off(off));
-    }
-    said.push_str(". Your home reads the file when it starts.");
-    Ok(said)
+    let more = if off > 0 {
+        format!(", and {}", turned_off(off))
+    } else {
+        String::new()
+    };
+    said.push(format!(
+        "{} is all right: {}{more}. Your home reads the file when it starts.",
+        path.display(),
+        count(on)
+    ));
+    Ok(said.join("\n"))
 }
 
-/// Have `home` follow the rules in the file at `path`.
-fn follow_file(home: &Home, path: &Path) -> Result<Followed, RulesError> {
+/// What `cave-home check-config` says about `rules`, for a home that goes by
+/// `clock`: a line for each thing, and then how many there are. That they would
+/// not be followed as they stand there is the error.
+pub fn look(rules: &Rules, clock: &Clock) -> (Vec<String>, Result<String, String>) {
+    let of_nobody = || "your home would follow none of these rules".to_owned();
+    let (found, lines) = match &rules.source {
+        Source::File { name, path } => {
+            (read(path).map(|(_, file)| file), Lines::File(name.as_str()))
+        }
+        Source::Sections { now: None, .. } => return (Vec::new(), Err(of_nobody())),
+        Source::Sections {
+            now: Some(text), ..
+        } => (
+            rules::from_text(text.as_str()).map_err(RulesError::Problems),
+            Lines::Parts(text),
+        ),
+    };
+    let taken = found.and_then(|file| {
+        would_be_taken(&file.rules, clock)?;
+        Ok(file)
+    });
+    let file = match taken {
+        Ok(file) => file,
+        Err(RulesError::Missing { .. }) => return (Vec::new(), Ok(count(0))),
+        Err(error) => return (error.told(&lines), Err(of_nobody())),
+    };
+    let (about, in_vain) = about(&file, &lines);
+    let (on, _) = on_and_off(&file.rules);
+    let verdict = if in_vain {
+        Err(format!(
+            "your home would follow {}, and part of that would do nothing",
+            count(on)
+        ))
+    } else {
+        Ok(count(on))
+    };
+    (about, verdict)
+}
+
+/// What there is to say about the rules in `file` whatever a home has, and whether
+/// part of them does nothing.
+fn about(file: &RuleFile, lines: &Lines<'_>) -> (Vec<String>, bool) {
+    let mut about: Vec<String> = Vec::new();
+    for note in &file.notes {
+        about.extend(lines.note(note));
+    }
+    let in_vain = missing::in_every_home(&file.rules);
+    let those = in_vain.iter().take(MOST_MISSING);
+    about.extend(those.map(|missing| lines.missing(missing)));
+    (about, !in_vain.is_empty())
+}
+
+/// Have `home` follow the rules in the file at `path`, which is called `name`.
+/// Returns its text as well.
+fn follow_file(home: &Home, name: &str, path: &Path) -> Result<(String, Followed), RulesError> {
     let (text, file) = read(path)?;
+    let followed = follow_rules(home, file, &Lines::File(name))?;
+    Ok((text, followed))
+}
+
+/// Have `home` follow the rules in `text`. The error is everything that is wrong
+/// with them, a line for each.
+fn follow_text(home: &Home, text: &Text) -> Result<Followed, Vec<String>> {
+    let lines = Lines::Parts(text);
+    let file = rules::from_text(text.as_str()).map_err(RulesError::Problems);
+    let followed = file.and_then(|file| follow_rules(home, file, &lines));
+    followed.map_err(|error| error.told(&lines))
+}
+
+fn follow_rules(home: &Home, file: RuleFile, lines: &Lines<'_>) -> Result<Followed, RulesError> {
     let (on, off) = on_and_off(&file.rules);
     let missing = missing::in_home(home, &file.rules);
-    add(home, path, file.rules)?;
-    Ok(Followed {
-        text,
-        notes: file.notes,
-        missing,
-        on,
-        off,
-    })
+    add(home, file.rules)?;
+    let mut about = Vec::new();
+    for note in &file.notes {
+        about.extend(lines.note(note));
+    }
+    let those = missing.iter().take(MOST_MISSING);
+    about.extend(those.map(|missing| lines.missing(missing)));
+    let more = missing.len().saturating_sub(MOST_MISSING);
+    if more > 0 {
+        let of = match lines {
+            Lines::File(name) => format!("{name}: "),
+            Lines::Parts(_) => String::new(),
+        };
+        about.push(format!(
+            "{of}{more} more of what these rules name is not in your home"
+        ));
+    }
+    Ok(Followed { about, on, off })
 }
 
 /// The text in the file at `path`, and what the reader makes of it.
 fn read(path: &Path) -> Result<(String, RuleFile), RulesError> {
     let text = text_in(path)?;
-    match rules::from_text(&text) {
-        Ok(file) => Ok((text, file)),
-        Err(problems) => Err(RulesError::Problems {
-            path: path.to_owned(),
-            problems,
-        }),
-    }
+    let file = rules::from_text(&text).map_err(RulesError::Problems)?;
+    Ok((text, file))
 }
 
 fn text_in(path: &Path) -> Result<String, RulesError> {
@@ -377,21 +565,18 @@ fn text_in(path: &Path) -> Result<String, RulesError> {
             rule: None,
             kind: ProblemKind::TooLong,
         };
-        return Err(RulesError::Problems {
-            path: here(),
-            problems: vec![problem],
-        });
+        return Err(RulesError::Problems(vec![problem]));
     }
     String::from_utf8(content).map_err(|error| {
         let readable = &error.as_bytes()[..error.utf8_error().valid_up_to()];
         let line = readable.split(|byte| *byte == b'\n').count();
-        RulesError::OtherEncoding { path: here(), line }
+        RulesError::OtherEncoding { line }
     })
 }
 
-/// Have `home` follow all of `rules`, those of the file at `path`, or none of
-/// them if there is one that it refuses.
-fn add(home: &Home, path: &Path, rules: Vec<Rule>) -> Result<(), RulesError> {
+/// Have `home` follow all of `rules`, or none of them if there is one that it
+/// refuses.
+fn add(home: &Home, rules: Vec<Rule>) -> Result<(), RulesError> {
     let automations = home.automations();
     let mut added: Vec<String> = Vec::new();
     for Rule { config, line, .. } in rules {
@@ -400,22 +585,18 @@ fn add(home: &Home, path: &Path, rules: Vec<Rule>) -> Result<(), RulesError> {
             for id in &added {
                 let _ = automations.remove(id);
             }
-            return Err(RulesError::Refused {
-                path: path.to_owned(),
-                line,
-                reason,
-            });
+            return Err(RulesError::Refused { line, reason });
         }
         added.push(id);
     }
     Ok(())
 }
 
-/// Whether [`add`] would have a home follow `rules`. The engine that is asked
-/// has no home: it knows no devices, its clock does not run, and it ends here.
-fn would_be_taken(path: &Path, rules: &[Rule]) -> Result<(), RulesError> {
+/// Whether [`add`] would have a home follow `rules` that goes by `clock`. The
+/// engine that is asked has no home: it knows no devices, its clock does not run,
+/// and it ends here.
+fn would_be_taken(rules: &[Rule], clock: &Clock) -> Result<(), RulesError> {
     let refused = |line: usize, reason: String| RulesError::Refused {
-        path: path.to_owned(),
         line,
         reason: Refused::Automation(reason),
     };
@@ -425,7 +606,7 @@ fn would_be_taken(path: &Path, rules: &[Rule]) -> Result<(), RulesError> {
     let _entered = runtime.enter();
     let bus: Arc<dyn EventBus> = Arc::new(InMemoryEventBus::new());
     let engine = AutomationEngine::new(
-        Arc::new(StateMachine::new(bus.clone())),
+        Arc::new(StateMachine::with_clock(bus.clone(), clock.clone())),
         Arc::new(ServiceRegistry::new(bus.clone())),
         bus,
         Arc::default(),
@@ -437,17 +618,17 @@ fn would_be_taken(path: &Path, rules: &[Rule]) -> Result<(), RulesError> {
     Ok(())
 }
 
-/// Which rules of the file at `path` the home follows. `copy` is where those
-/// from before may be.
-fn verdict(path: &Path, followed: &Followed, copy: &Path) -> String {
-    let back = || back_from(copy, path);
+/// Which rules of the file at `path` the home follows. `copy` is where those from
+/// before may be, if they were in a file of their own.
+fn verdict(path: &Path, followed: &Followed, copy: Option<&Path>) -> String {
+    let copy = copy.filter(|copy| is_there(copy));
+    let back = copy.map(|copy| back_from(copy, path));
     let path = path.display();
     match (followed.on, followed.off) {
-        (0, 0) if is_there(copy) => format!(
-            "your home follows no rules: there are none in {path} — {}",
-            back()
-        ),
-        (0, 0) => format!("your home follows no rules: there are none in {path}"),
+        (0, 0) => {
+            let back = back.map_or_else(String::new, |back| format!(" — {back}"));
+            format!("your home follows no rules: there are none in {path}{back}")
+        }
         (0, _) => format!("your home follows no rules: those in {path} are turned off"),
         (on, 0) => format!("your home follows {} from {path}", count(on)),
         (on, off) => format!(
@@ -495,40 +676,6 @@ fn turned_off(rules: usize) -> String {
 /// Whether there is a file at `path`.
 fn is_there(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|found| found.is_file())
-}
-
-/// Have `text` in the copy in `folder`. Nothing is written when it is there
-/// already, and only its owner can read it.
-///
-/// It is written in full under another name and brought to the disk before it
-/// takes the place of the one from before, so that there is a whole one at
-/// every moment.
-fn keep(folder: &Path, text: &str) -> io::Result<()> {
-    let copy = folder.join(COPY_NAME);
-    let may_be_kept = fs::metadata(&copy).is_ok_and(|found| {
-        let is_open_to_others = found.permissions().mode() & 0o077 != 0;
-        found.is_file() && found.len() == text.len() as u64 && !is_open_to_others
-    });
-    if may_be_kept && fs::read(&copy).is_ok_and(|kept| kept == text.as_bytes()) {
-        return Ok(());
-    }
-    let unfinished = folder.join(format!(".{COPY_NAME}.unfinished"));
-    // What an interrupted start has left there.
-    match fs::remove_file(&unfinished) {
-        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
-        _ => {}
-    }
-    let mut file = cave_home_files::create(&unfinished)?;
-    let written = file
-        .write_all(text.as_bytes())
-        .and_then(|()| file.sync_all())
-        .and_then(|()| fs::rename(&unfinished, &copy));
-    if let Err(error) = written {
-        let _ = fs::remove_file(&unfinished);
-        return Err(error);
-    }
-    // The new name is on the disk as well.
-    File::open(folder)?.sync_all()
 }
 
 #[cfg(test)]
@@ -618,13 +765,13 @@ mod tests {
     #[test]
     fn a_home_that_refuses_one_rule_follows_none_of_the_file() -> TestResult {
         let place = Place::new()?;
-        let path = Path::new("/data/automations.yaml");
         let mut rules = three_rules()?;
         rules[1].config.triggers = vec![Trigger::Homeassistant {
             event: "start".to_owned(),
         }];
-        let refused = add(&place.home, path, rules).err();
-        let refused = refused.ok_or("the home took every rule")?.to_string();
+        let refused = add(&place.home, rules).err();
+        let refused = refused.ok_or("the home took every rule")?;
+        let refused = refused.told(&Lines::File("automations.yaml")).join("\n");
         assert!(
             refused.starts_with("automations.yaml, line 5: "),
             "{refused}"
@@ -632,7 +779,7 @@ mod tests {
         assert!(refused.contains("`homeassistant`"), "{refused}");
         assert_eq!(place.followed(), [""; 0]);
 
-        add(&place.home, path, three_rules()?)?;
+        assert!(add(&place.home, three_rules()?).is_ok());
         assert_eq!(place.followed(), ["morning", "night", "noon"]);
         Ok(())
     }
@@ -662,13 +809,11 @@ mod tests {
         ];
         for (on, off, expected) in cases {
             let followed = Followed {
-                text: String::new(),
-                notes: Vec::new(),
-                missing: Vec::new(),
+                about: Vec::new(),
                 on,
                 off,
             };
-            let said = verdict(path, &followed, Path::new("/dev/null/copy"));
+            let said = verdict(path, &followed, Some(Path::new("/dev/null/copy")));
             assert_eq!(said, format!("your home follows {expected}"));
         }
     }
