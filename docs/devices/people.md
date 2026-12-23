@@ -125,7 +125,15 @@ automation:
   write that `zone.home` is *not* above 0: that also holds while it is
   `unknown`. As long as no part of your home sees devices, such a rule never
   starts; and give everybody who is followed a device, or `zone.home` never
-  gets to `0`.
+  gets to `0`. In a template write `is_state('zone.home', '0')`:
+  `states('zone.home') | int(0) == 0` is also true while it is `unknown`, and so
+  is a count of `persons`.
+- **Once, or each time.** While everybody is away the router may not answer for a
+  moment. Then `zone.home` is `unknown`, and `0` again after that, and
+  `below: 1` starts each time. That does no harm to a lamp. For what shall
+  happen once, a robot that cleans say, write
+  `{ trigger: state, entity_id: zone.home, from: "1", to: "0" }`. That one does
+  not start if the last one leaves while nobody can see it.
 - **Whoever is not followed is not counted.** With `followed: false` for Ben, the
   house is empty for your home when Ada has left, also while Ben sits on the
   sofa. `persons_unknown` of `zone.home` says how many people your home knows

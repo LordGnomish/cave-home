@@ -295,13 +295,39 @@ async fn who_is_not_followed_does_not_keep_the_house_full() -> TestResult {
     rig.stop().await
 }
 
-/// A home that was told of no people cannot say that nobody is there.
+/// A home that was told of no people cannot say that nobody is there. A
+/// template that takes `unknown` for a number says so all the same, and the
+/// page about people warns of it.
 #[tokio::test]
 async fn a_home_without_people() -> TestResult {
+    let rules = r#"
+- id: right
+  triggers: { trigger: event, event_type: bell }
+  conditions: "{{ is_state('zone.home', '0') }}"
+  actions: { action: light.turn_off, target: { entity_id: light.lamp } }
+- id: with_a_default
+  triggers: { trigger: event, event_type: bell }
+  conditions: "{{ states('zone.home') | int(0) == 0 }}"
+  actions: { event: rang }
+- id: by_the_list
+  triggers: { trigger: event, event_type: bell }
+  conditions: "{{ state_attr('zone.home', 'persons') | count == 0 }}"
+  actions: { event: rang }
+"#;
     let mut config = at_the_square()?;
     config.people.clear();
     config.phones.clear();
-    let rig = Rig::new(ISTANBUL, config, "")?;
+    let rig = Rig::new(ISTANBUL, config, rules)?;
+    let (origin, context) = (
+        cave_home_hub::EventOrigin::Local,
+        cave_home_hub::Context::new(),
+    );
+    rig.home
+        .bus()
+        .fire_parts("bell", Value::Null, origin, context);
+    has_run(&rig.home, "with_a_default", 1).await?;
+    has_run(&rig.home, "by_the_list", 1).await?;
+    has_run(&rig.home, "right", 0).await?;
     assert_eq!(rig.state("zone.home"), "unknown");
     assert_eq!(rig.attribute("zone.home", "persons_unknown"), 0);
     rig.stop().await

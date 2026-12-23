@@ -63,6 +63,9 @@ struct Known {
     is_running: bool,
     /// The settings are changing. Nobody moves with them.
     is_changing: bool,
+    /// The people in the home are not those of `people` for the moment, and
+    /// nobody counts them.
+    is_moving: bool,
     /// In the order of their ids.
     zones: Arc<[KnownZone]>,
     /// `None` in a home without a place.
@@ -338,9 +341,14 @@ impl Inner {
                  cannot tell when the sun sets, and not by a position who is at home"
             );
         }
-        self.known.lock().is_changing = true;
+        let is_changing = |is_changing| {
+            let mut known = self.known.lock();
+            known.is_changing = is_changing;
+            known.is_moving = is_changing;
+        };
+        is_changing(true);
         let done = self.take_over(config);
-        self.known.lock().is_changing = false;
+        is_changing(false);
         self.changed.notify_one();
         done
     }
@@ -421,6 +429,7 @@ impl Inner {
             one
         });
         known.people = people.collect();
+        known.is_moving = false;
         drop(known);
         self.follow_phones()?;
         self.rename_phones(&renamed)?;
@@ -587,6 +596,9 @@ impl Inner {
     fn show_zones(&self) {
         let states = self.home.states().all(Some(PERSON));
         let known = self.known.lock();
+        if known.is_moving {
+            return;
+        }
         let is_followed = |id: &str| {
             let person = known.people.iter().find(|one| one.entity_id == id);
             person.is_none_or(|one| one.person.is_followed)

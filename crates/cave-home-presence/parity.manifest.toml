@@ -42,7 +42,7 @@ ours     = "src/sun.rs — new values at the same moments; a clock that is set b
 
 [[mapped]]
 upstream = "homeassistant/components/zone/__init__.py::Zone, zone.home"
-ours     = "src/find.rs::KnownZone. In a home without a place zone.home counts who is there and has no coordinates. Where it is not known whether nobody is there the state is unknown, not 0, and the attribute persons_unknown says how many people are not known; release 2026.12.3 still says 0"
+ours     = "src/find.rs::KnownZone. In a home without a place zone.home counts who is there and has no coordinates. Where it is not known whether nobody is there the state is unknown, not 0, and the attribute persons_unknown says how many people are not known; release 2026.12.3 still says 0 (ADR-038)"
 
 [[mapped]]
 upstream = "homeassistant/components/zone/__init__.py::async_in_zones"

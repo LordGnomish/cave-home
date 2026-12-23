@@ -59,6 +59,11 @@
 //! place of, with those who are not followed. In Home Assistant, release
 //! 2026.12.3 as well, it is 0 in all these cases.
 //!
+//! It goes from 0 to `unknown` and back when the only device of somebody who is
+//! away cannot be reached for a while. A `numeric_state` trigger with `below: 1`
+//! starts each time it is 0 again. `trigger: state` with `from: "1"` and
+//! `to: "0"` starts once, and not if the last one leaves unseen.
+//!
 //! # Devices of other adapters
 //!
 //! A person can have any `device_tracker` of the home. Of two that say where
