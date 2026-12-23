@@ -2,7 +2,7 @@
 //! Phones that come and go, the Wi-Fi for guests, and a tablet that is paused.
 
 use crate::console::{Console, Fault, NAME, NETWORK, PASSWORD, seconds_ago};
-use crate::house::{EDDA, House, JONAS, MIRA, TELEVISION, VISITOR};
+use crate::house::{EDDA, FAMILY, House, JONAS, MIRA, TELEVISION, VISITOR};
 use crate::house::{config, named, phone, things};
 use crate::support::{
     Changes, Scratch, TestResult, call, ids, shown, state, until, until_it_is, within,
@@ -609,6 +609,45 @@ async fn somebody_who_is_away_is_known_after_a_restart_of_the_hub() -> TestResul
     .await?;
     assert_eq!(state(&home, JONASS).as_deref(), Some("not_home"));
     within("the stop", unifi.stop()).await?;
+    home.stop().await?;
+    console.stop().await?;
+    Ok(())
+}
+
+/// Jonas does not want to be followed any more, and the tablet is given away.
+/// Nothing of them is left, whether the console is there or not.
+#[tokio::test]
+async fn whoever_is_taken_out_of_the_settings_is_gone() -> TestResult {
+    let tablet = "switch.edda_s_tablet_network_access";
+    let house = House::with(things(), quick(300)).await?;
+    let home = house.home.clone();
+    until_it_is(&home, JONASS, "home").await?;
+    until_it_is(&home, tablet, "on").await?;
+    within("the stop", house.unifi.stop()).await?;
+    let mut settings = config(&house.scratch, &house.console);
+    quick(300)(&mut settings);
+    if let Some(network) = &mut settings.network {
+        network.follow = named(&FAMILY[..1]);
+        network.pausable.clear();
+    }
+    let (mind, identity, address) = house.console.stop().await?;
+    let unifi = Unifi::start(settings.clone(), &home)?;
+    assert_eq!(followed(&home), [MIRAS]);
+    assert_eq!(state(&home, tablet), None);
+    let console = Console::again(mind, identity, address).await?;
+    until_it_is(&home, MIRAS, "home").await?;
+    within("the stop", unifi.stop()).await?;
+    let kept = std::fs::read_to_string(house.scratch.path().join(FILE_NAME))?;
+    assert!(kept.contains(MIRA), "{kept}");
+    assert!(!kept.contains(JONAS) && !kept.contains(EDDA), "{kept}");
+
+    // In the end the home is to know nothing of the network.
+    settings.network = None;
+    let unifi = Unifi::start(settings, &home)?;
+    assert_eq!(followed(&home), [""; 0]);
+    within("the stop", unifi.stop()).await?;
+    let kept = std::fs::read_to_string(house.scratch.path().join(FILE_NAME))?;
+    assert!(!kept.contains(MIRA), "{kept}");
     home.stop().await?;
     console.stop().await?;
     Ok(())
