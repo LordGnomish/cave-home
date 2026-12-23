@@ -363,10 +363,13 @@ async fn a_rule_for_every_change_runs_once_for_each() -> TestResult {
 async fn rules_that_come_and_go_are_no_change_at_home() -> TestResult {
     let every = "- alias: Every\n  mode: parallel\n  triggers: { trigger: event, event_type: \
                  state_changed }\n  actions: [{ action: test.one }]\n";
-    let more: String = (0..3)
-        .map(|n| format!("- alias: More {n}\n  triggers: {{ trigger: event, event_type: go }}\n  actions: [{{ delay: 1 }}]\n"))
-        .collect();
-    let mut home = home_with(&(every.to_owned() + &more))?;
+    let more = |n: u8| {
+        format!(
+            "- alias: More {n}\n  triggers: {{ trigger: event, event_type: go }}\n  actions: [{{ \
+             delay: 1 }}]\n"
+        )
+    };
+    let mut home = home_with(&(every.to_owned() + &more(1) + &more(2) + &more(3)))?;
     home.wait(1).await;
     assert_eq!(home.called().await, NOTHING);
     for _ in 0..3 {

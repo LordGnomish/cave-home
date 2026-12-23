@@ -226,6 +226,10 @@ impl Home {
         }
     }
 
+    pub fn bus(&self) -> Arc<dyn EventBus> {
+        self.bus.clone()
+    }
+
     /// Takes the rule that was added first out of the home.
     pub fn remove_first(&mut self) {
         drop(self.rules.remove(0));

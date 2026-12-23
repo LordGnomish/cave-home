@@ -6,6 +6,7 @@ mod answers;
 mod any_text;
 mod by_hand;
 mod changes;
+mod circles;
 mod clock;
 mod courses;
 mod ends;
