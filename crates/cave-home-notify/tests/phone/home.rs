@@ -502,7 +502,7 @@ async fn a_rule_asks_and_waits_for_the_answer() -> TestResult {
     assert!(waits());
     assert!(asked.try_recv().is_err());
     assert_eq!(hub.press(&buttons[0]).await?.status(), 200);
-    let expected = Command::TurnOn { brightness: None };
+    let expected = Command::ON;
     assert_eq!(within(asked.recv()).await?, Some(expected));
     Ok(())
 }

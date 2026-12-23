@@ -2,13 +2,15 @@
 //! The program itself, `cave-home`, started as a person starts it: what it
 //! prints and how it ends.
 
+mod address;
 mod scratch;
 
+use address::own_address;
 use cave_home_binary::sign_in::FILE_NAME;
 use scratch::Scratch;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Output, Stdio};
@@ -23,40 +25,62 @@ type TestResult = Result<(), TestError>;
 /// household (Charter §6.3, ADR-007, docs/ui-language.md).
 const TECHNICAL: [&str; 6] = ["mqtt", "broker", "topic", "client", "credential", "token"];
 
-/// `cave-home server` on 127.0.0.1 with its data in `data_dir`.
-fn server(data_dir: &Path, port: u16, device_port: u16) -> Command {
-    start("server", data_dir, port, device_port)
-}
-
-/// `cave-home <name>` on 127.0.0.1 with its data in `data_dir`.
-fn start(name: &str, data_dir: &Path, port: u16, device_port: u16) -> Command {
-    start_at(
-        name,
-        data_dir,
-        (Ipv4Addr::LOCALHOST, port).into(),
-        (Ipv4Addr::LOCALHOST, device_port).into(),
-    )
-}
+/// The file with the sign-in for the people of the home.
+const FAMILY: &str = "portal-sign-in.txt";
 
 /// `cave-home <name>` with the home's own port at `api`, the one for the
-/// devices at `devices` and its data in `data_dir`.
+/// devices at `devices` and its data in `data_dir`. The page of the home is on
+/// a free port next to that for the devices.
 fn start_at(name: &str, data_dir: &Path, api: SocketAddr, devices: SocketAddr) -> Command {
+    let page = free_port_besides(devices.ip(), [api.port(), devices.port()]);
     let mut command = Command::new(env!("CARGO_BIN_EXE_cave-home"));
     command
         .args([name, "--bind", &api.ip().to_string()])
         .args(["--port", &api.port().to_string()])
         .args(["--device-bind", &devices.ip().to_string()])
         .args(["--device-port", &devices.port().to_string()])
+        .args(["--portal-bind", &devices.ip().to_string()])
+        .args(["--portal-port", &page.to_string()])
         .arg("--data-dir")
         .arg(data_dir);
     command
 }
 
-/// Two ports nobody listens on at the moment.
-fn free_ports() -> std::io::Result<(u16, u16)> {
-    let one = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    let other = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    Ok((one.local_addr()?.port(), other.local_addr()?.port()))
+/// A port on `address` that nobody listens on, and none of `others`. Without
+/// one the program says that there is none: 0 is no port.
+fn free_port_besides(address: IpAddr, others: [u16; 2]) -> u16 {
+    // All of them are open at the same time, so they differ, and one of three
+    // is none of two.
+    let open = [(); 3].map(|()| TcpListener::bind((address, 0)));
+    let places = open.iter().flatten().flat_map(TcpListener::local_addr);
+    let mut ports = places.map(|place| place.port());
+    ports.find(|port| !others.contains(port)).unwrap_or(0)
+}
+
+/// Two different ports on `address` that nobody listens on.
+fn free_places(address: Ipv4Addr) -> std::io::Result<(SocketAddr, SocketAddr)> {
+    let one = TcpListener::bind((address, 0))?;
+    let other = TcpListener::bind((address, 0))?;
+    Ok((one.local_addr()?, other.local_addr()?))
+}
+
+/// What `command` has printed when it has ended by itself. One that goes on is
+/// ended, and that is an error.
+fn output_of(command: &mut Command) -> Result<Output, TestError> {
+    let mut program = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let begun = Instant::now();
+    while program.try_wait()?.is_none() {
+        if begun.elapsed() > WAIT {
+            program.kill()?;
+            let output = program.wait_with_output()?;
+            return Err(format!("it has not ended: {output:?}").into());
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    Ok(program.wait_with_output()?)
 }
 
 /// The program ended with a failing exit code. Returns what it said.
@@ -68,11 +92,15 @@ fn refused(output: &Output) -> String {
 #[test]
 fn a_port_that_is_taken_ends_the_program_with_a_message() -> TestResult {
     let data_dir = Scratch::new()?;
-    let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    let port = taken.local_addr()?.port();
-    let (free, _) = free_ports()?;
-    let message = refused(&server(data_dir.path(), free, port).output()?);
-    assert!(message.contains(&port.to_string()), "{message}");
+    let (free, taken) = free_places(own_address())?;
+    let _listener = TcpListener::bind(taken)?;
+    let message = refused(&output_of(&mut start_at(
+        "server",
+        data_dir.path(),
+        free,
+        taken,
+    ))?);
+    assert!(message.contains(&taken.port().to_string()), "{message}");
     for word in TECHNICAL {
         assert!(!message.to_ascii_lowercase().contains(word), "{message}");
     }
@@ -82,7 +110,13 @@ fn a_port_that_is_taken_ends_the_program_with_a_message() -> TestResult {
 #[test]
 fn one_port_for_both_ends_the_program_with_a_message() -> TestResult {
     let data_dir = Scratch::new()?;
-    let message = refused(&server(data_dir.path(), 4321, 4321).output()?);
+    let one = (own_address(), 4321).into();
+    let message = refused(&output_of(&mut start_at(
+        "server",
+        data_dir.path(),
+        one,
+        one,
+    ))?);
     assert!(message.contains("4321"), "{message}");
     assert!(message.contains("--device-port"), "{message}");
     // Nothing was begun.
@@ -99,8 +133,8 @@ fn a_sign_in_that_others_can_read_ends_the_program_with_a_message() -> TestResul
     fs::write(&path, &content)?;
     fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
 
-    let (port, device_port) = free_ports()?;
-    let output = server(data_dir.path(), port, device_port).output()?;
+    let (api, devices) = free_places(own_address())?;
+    let output = output_of(&mut start_at("server", data_dir.path(), api, devices))?;
     let message = refused(&output);
     assert!(message.contains(FILE_NAME), "{message}");
     assert!(!message.contains(password));
@@ -140,10 +174,6 @@ fn config_show_names_the_address_and_the_port_of_the_home_itself() -> TestResult
 const KEPT: &str = "what your home knows about its devices and rooms is kept in";
 const SAVED: &str = "what your home knows about its devices and rooms is saved";
 
-/// How often a start is tried again because another program took one of the
-/// free ports in the meantime.
-const ATTEMPTS: usize = 20;
-
 /// The program, as soon as devices can connect. Its output belongs to the test.
 struct Started {
     program: Child,
@@ -151,41 +181,33 @@ struct Started {
     /// What it has printed so far.
     printed: String,
     /// Where the devices connect.
-    devices: String,
+    devices: SocketAddr,
 }
 
 impl Started {
-    /// `cave-home server` with its data in `data_dir`, on 127.0.0.1.
+    /// `cave-home server` with its data in `data_dir`. It also says what
+    /// happens under the hood.
     fn server(data_dir: &Path) -> Result<Self, TestError> {
-        for _ in 0..ATTEMPTS {
-            let (port, device_port) = free_ports()?;
-            let mut program = server(data_dir, port, device_port)
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()?;
-            let mut output = BufReader::new(program.stdout.take().ok_or("no output")?);
-            let mut printed = String::new();
-            let mut line = String::new();
-            while output.read_line(&mut line)? > 0 {
-                printed.push_str(&line);
-                if line.contains("your devices can connect") {
-                    let mut words = line.split_whitespace();
-                    let devices = words.find(|word| word.starts_with("127.0.0.1:"));
-                    let devices = devices.ok_or("no address")?.to_owned();
-                    return Ok(Self {
-                        program,
-                        output,
-                        printed,
-                        devices,
-                    });
-                }
-                line.clear();
+        let (api, devices) = free_places(own_address())?;
+        let mut program = start_at("server", data_dir, api, devices)
+            .args(["--log-level", "info"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let mut output = BufReader::new(program.stdout.take().ok_or("no output")?);
+        let mut printed = String::new();
+        while !printed.contains("your devices can connect") {
+            if output.read_line(&mut printed)? == 0 {
+                return Err(refused(&program.wait_with_output()?).into());
             }
-            // It ended before that: a port was taken after all.
-            let message = refused(&program.wait_with_output()?);
-            assert!(message.contains("already in use"), "{message}");
         }
-        Err("no two free ports".into())
+        assert!(printed.contains(&devices.to_string()), "{printed}");
+        Ok(Self {
+            program,
+            output,
+            printed,
+            devices,
+        })
     }
 }
 
@@ -203,7 +225,7 @@ fn a_signal_stops_the_program_in_order_and_the_password_is_never_printed() -> Te
     let data_dir = Scratch::new()?;
     let mut home = Started::server(data_dir.path())?;
     // A device that has connected and not said anything yet.
-    let mut device = TcpStream::connect(&home.devices)?;
+    let mut device = TcpStream::connect(home.devices)?;
 
     terminate(&home.program)?;
     let mut printed = home.printed;
@@ -224,9 +246,18 @@ fn a_signal_stops_the_program_in_order_and_the_password_is_never_printed() -> Te
         .find_map(|line| line.strip_prefix("password: "))
         .ok_or("no password in the file")?;
     assert!(!printed.contains(password));
+    // The same for the family.
+    let path = data_dir.path().join(FAMILY);
+    assert!(printed.contains(&*path.to_string_lossy()), "{printed}");
+    let sign_in = fs::read_to_string(&path)?;
+    let password = sign_in
+        .lines()
+        .find_map(|line| line.strip_prefix("password: "))
+        .ok_or("no password in the file")?;
+    assert!(!printed.contains(password));
 
     // The devices come after the parts they rely on, and go before them. The
-    // home itself relies on the devices.
+    // home itself relies on the devices, and its page on the home.
     let position = |text: &str| {
         printed
             .find(text)
@@ -234,7 +265,11 @@ fn a_signal_stops_the_program_in_order_and_the_password_is_never_printed() -> Te
     };
     assert!(position("apiserver listening")? < position("your devices can connect")?);
     assert!(position("your devices can connect")? < position(KEPT)?);
-    assert!(position(KEPT)? < position(SAVED)?);
+    assert!(position(KEPT)? < position("the page of your home is at")?);
+    assert!(
+        position("the page of your home is at")? < position("the page of your home is closed")?
+    );
+    assert!(position("the page of your home is closed")? < position(SAVED)?);
     assert!(position(SAVED)? < position("your devices are disconnected")?);
     assert!(position("your devices are disconnected")? < position("apiserver drained")?);
     assert!(position("apiserver drained")? < position("home stopped cleanly")?);
@@ -323,9 +358,10 @@ impl Drop for Home {
 
 impl Home {
     /// `cave-home server` with its data in `data_dir`, as soon as devices can
-    /// connect. Both ports are on 127.0.0.1.
+    /// connect. Both ports are on one address.
     fn start(data_dir: &Path) -> Result<Self, TestError> {
-        Self::start_at("server", data_dir, Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST)
+        let here = own_address();
+        Self::start_at("server", data_dir, here, here)
     }
 
     /// [`Self::start`] for `cave-home <name>`, with the home's own port on the
@@ -346,48 +382,39 @@ impl Home {
         data_dir: &Path,
         api: Ipv4Addr,
         devices: Ipv4Addr,
-        command: impl Fn(SocketAddr, SocketAddr) -> Command,
+        command: impl FnOnce(SocketAddr, SocketAddr) -> Command,
     ) -> Result<Self, TestError> {
-        for _ in 0..ATTEMPTS {
-            let (port, device_port) = free_ports()?;
-            let (api, devices) = ((api, port).into(), (devices, device_port).into());
-            let mut program = command(api, devices).stdout(Stdio::piped()).spawn()?;
-            let stdout = program.stdout.take().ok_or("no output")?;
-            let (sender, lines) = channel();
-            thread::spawn(move || {
-                for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                    if sender.send(line).is_err() {
-                        break;
-                    }
+        let (api, other) = free_places(api)?;
+        let devices = (devices, other.port()).into();
+        let mut program = command(api, devices).stdout(Stdio::piped()).spawn()?;
+        let stdout = program.stdout.take().ok_or("no output")?;
+        let (sender, lines) = channel();
+        thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if sender.send(line).is_err() {
+                    break;
                 }
-            });
-            let mut home = Self {
-                program,
-                api,
-                devices,
-                login: (String::new(), String::new()),
-                lines,
-                printed: Vec::new(),
-            };
-            if let Err(error) = home.wait_for("your devices can connect") {
-                // A port was taken after all.
-                if home.printed.iter().any(|line| line.contains("in use")) {
-                    continue;
-                }
-                return Err(error);
             }
-            let sign_in = fs::read_to_string(data_dir.join(FILE_NAME))?;
-            let value = |key: &str| {
-                sign_in
-                    .lines()
-                    .find_map(|line| line.strip_prefix(key))
-                    .map(str::to_owned)
-                    .ok_or_else(|| format!("no line with `{key}`"))
-            };
-            home.login = (value("name: ")?, value("password: ")?);
-            return Ok(home);
-        }
-        Err("no two free ports".into())
+        });
+        let mut home = Self {
+            program,
+            api,
+            devices,
+            login: (String::new(), String::new()),
+            lines,
+            printed: Vec::new(),
+        };
+        home.wait_for("your devices can connect")?;
+        let sign_in = fs::read_to_string(data_dir.join(FILE_NAME))?;
+        let value = |key: &str| {
+            sign_in
+                .lines()
+                .find_map(|line| line.strip_prefix(key))
+                .map(str::to_owned)
+                .ok_or_else(|| format!("no line with `{key}`"))
+        };
+        home.login = (value("name: ")?, value("password: ")?);
+        Ok(home)
     }
 
     /// Read what the program prints up to a line with `text` in it.
@@ -490,7 +517,6 @@ impl Home {
         terminate(&self.program)?;
         self.wait_for(SAVED)?;
         self.wait_for("your devices are disconnected")?;
-        self.wait_for("apiserver drained")?;
         self.wait_for("home stopped cleanly")?;
         let status = self.program.wait()?;
         assert!(status.success(), "{status}");
@@ -606,7 +632,7 @@ fn a_signal_stops_the_program_in_order_while_it_has_no_room_for_connections() ->
 
 #[test]
 fn each_of_the_two_ports_is_on_an_address_of_its_own() -> TestResult {
-    let (api, devices) = (Ipv4Addr::new(127, 0, 0, 2), Ipv4Addr::new(127, 0, 0, 3));
+    let (api, devices) = (own_address(), own_address());
     let data_dir = Scratch::new()?;
     let home = Home::start_at("server", data_dir.path(), api, devices)?;
     home.expect_healthy()?;
@@ -627,7 +653,7 @@ const UNDER_THE_HOOD: [&str; 5] = ["server", "node", "apiserver", "k3s", "etcd"]
 
 #[test]
 fn run_starts_the_home_and_keeps_it_running_until_it_is_told_to_stop() -> TestResult {
-    let (here, data_dir) = (Ipv4Addr::LOCALHOST, Scratch::new()?);
+    let (here, data_dir) = (own_address(), Scratch::new()?);
     let mut home = Home::start_at("run", data_dir.path(), here, here)?;
     home.expect_healthy()?;
     let mut lamp = home.lamp("lamp")?;
@@ -644,16 +670,66 @@ fn run_starts_the_home_and_keeps_it_running_until_it_is_told_to_stop() -> TestRe
     Ok(())
 }
 
+/// Everything a person reads, for a home that starts for the first time, and
+/// for one that has started before. It is about what to do next, in the words
+/// of the home, and fits on one screen.
+#[test]
+fn what_a_person_reads_from_the_start_to_the_stop() -> TestResult {
+    let (here, data_dir) = (own_address(), Scratch::new()?);
+    let file = |name: &str| data_dir.path().join(name).display().to_string();
+    for sign_in in ["a new sign-in", "the sign-in"] {
+        let mut home = Home::start_at("run", data_dir.path(), here, here)?;
+        home.wait_for("the page of your home is at")?;
+        let page = home.printed.last().and_then(|line| {
+            let words = line.split_whitespace();
+            words
+                .into_iter()
+                .find(|word| word.starts_with(&format!("http://{here}:")))
+        });
+        let page = page.ok_or("no address")?.to_owned();
+        let devices = home.devices;
+        let expected = [
+            "Starting your home (Ctrl-C to stop)…".to_owned(),
+            format!("{sign_in} for your devices is in {}", file(FILE_NAME)),
+            format!(
+                "your devices can connect to {devices} — in the settings of a device with \
+                 Tasmota: Host {}, Port {}, User home, and the password from that file",
+                devices.ip(),
+                devices.port()
+            ),
+            format!("{KEPT} {}", file(cave_home_hub::FILE_NAME)),
+            format!(
+                "your home follows no rules yet: it looks for them in {}",
+                file(RULES)
+            ),
+            format!("{sign_in} for your family is in {}", file(FAMILY)),
+            format!("the page of your home is at {page} — only this computer can open it"),
+            "the page of your home is closed".to_owned(),
+            SAVED.to_owned(),
+            "your devices are disconnected".to_owned(),
+            "home stopped cleanly".to_owned(),
+        ];
+        let printed = home.stop()?;
+        let mut printed = printed.iter().map(String::as_str);
+        assert_eq!(printed.next(), Some(&*expected[0]));
+        let lines: Vec<&str> = printed
+            .map(|line| line.strip_prefix("cave-home: ").unwrap_or(line))
+            .collect();
+        assert_eq!(lines, expected[1..]);
+    }
+    Ok(())
+}
+
 #[test]
 fn run_ends_as_server_does_when_the_home_cannot_start() -> TestResult {
-    // An address no other test uses, so that a free port there stays free.
-    let here = Ipv4Addr::new(127, 0, 0, 4);
+    let here = own_address();
     let listener = TcpListener::bind((here, 0))?;
     let taken = listener.local_addr()?;
-    let free = TcpListener::bind((here, 0))?.local_addr()?;
-    let other = TcpListener::bind((here, 0))?.local_addr()?;
+    let (free, other) = free_places(here)?;
     let (empty, damaged) = (Scratch::new()?, Scratch::new()?);
     fs::write(damaged.path().join(FILE_NAME), "name: home\n")?;
+    let strangers = Scratch::new()?;
+    fs::write(strangers.path().join(FAMILY), "name: family\n")?;
     let nameless = Scratch::new()?;
     fs::write(nameless.path().join(cave_home_hub::FILE_NAME), "")?;
 
@@ -663,11 +739,12 @@ fn run_ends_as_server_does_when_the_home_cannot_start() -> TestResult {
         ("one port for both", &empty, free, free),
         ("port 0", &empty, (here, 0).into(), free),
         ("a damaged sign-in", &damaged, free, other),
+        ("a damaged sign-in of the family", &strangers, free, other),
         ("damaged names and rooms", &nameless, free, other),
     ];
     for (case, data_dir, api, devices) in cases {
-        let run = start_at("run", data_dir.path(), api, devices).output()?;
-        let server = start_at("server", data_dir.path(), api, devices).output()?;
+        let run = output_of(&mut start_at("run", data_dir.path(), api, devices))?;
+        let server = output_of(&mut start_at("server", data_dir.path(), api, devices))?;
         assert_eq!(run.status.code(), Some(1), "{case}");
         assert!(!run.stderr.is_empty(), "{case}");
         assert_eq!(run, server, "{case}");
@@ -679,13 +756,10 @@ fn run_ends_as_server_does_when_the_home_cannot_start() -> TestResult {
 fn names_and_rooms_that_cannot_be_read_end_the_program_with_a_message() -> TestResult {
     let data_dir = Scratch::new()?;
     let path = data_dir.path().join(cave_home_hub::FILE_NAME);
-    // An address no other test uses, so that a free port there stays free.
-    let here = Ipv4Addr::new(127, 0, 0, 5);
-    let api = TcpListener::bind((here, 0))?.local_addr()?;
-    let devices = TcpListener::bind((here, 0))?.local_addr()?;
+    let (api, devices) = free_places(own_address())?;
     for (content, reason) in [("rooms", "damaged"), ("{\"version\":2}", "newer version")] {
         fs::write(&path, content)?;
-        let output = start_at("run", data_dir.path(), api, devices).output()?;
+        let output = output_of(&mut start_at("run", data_dir.path(), api, devices))?;
         let message = refused(&output);
         assert_eq!(output.status.code(), Some(1), "{message}");
         assert_eq!(message.lines().count(), 1, "{message}");
@@ -708,13 +782,10 @@ fn names_and_rooms_that_cannot_be_read_end_the_program_with_a_message() -> TestR
 #[test]
 fn a_second_home_on_the_same_data_folder_does_not_start() -> TestResult {
     let data_dir = Scratch::new()?;
-    let localhost = Ipv4Addr::LOCALHOST;
-    let mut first = Home::start_at("run", data_dir.path(), localhost, localhost)?;
-    // An address no other test uses, so that a free port there stays free.
-    let here = Ipv4Addr::new(127, 0, 0, 7);
-    let api = TcpListener::bind((here, 0))?.local_addr()?;
-    let devices = TcpListener::bind((here, 0))?.local_addr()?;
-    let second = start_at("run", data_dir.path(), api, devices).output()?;
+    let here = own_address();
+    let mut first = Home::start_at("run", data_dir.path(), here, here)?;
+    let (api, devices) = free_places(own_address())?;
+    let second = output_of(&mut start_at("run", data_dir.path(), api, devices))?;
     let message = refused(&second);
     assert_eq!(second.status.code(), Some(1), "{message}");
     assert_eq!(message.lines().count(), 1, "{message}");
@@ -733,7 +804,7 @@ fn a_second_home_on_the_same_data_folder_does_not_start() -> TestResult {
     // in the way of the next one.
     first.program.kill()?;
     first.program.wait()?;
-    let next = Home::start_at("run", data_dir.path(), localhost, localhost)?;
+    let next = Home::start_at("run", data_dir.path(), here, here)?;
     next.expect_healthy()
 }
 
@@ -753,9 +824,9 @@ const PARTS: [&str; 7] = [
 /// Both of its ports are taken all the while, by this test: a home that is
 /// started ends at once, with a message.
 fn plan(data_dir: &Path) -> Result<String, TestError> {
-    let api = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    let devices = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    let output = start_at("run", data_dir, api.local_addr()?, devices.local_addr()?)
+    let (api, devices) = free_places(own_address())?;
+    let _taken = (TcpListener::bind(api)?, TcpListener::bind(devices)?);
+    let output = start_at("run", data_dir, api, devices)
         .arg("--plan")
         .output()?;
     assert!(output.status.success(), "{output:?}");
@@ -787,6 +858,8 @@ fn the_plan_marks_what_does_not_start_yet() -> TestResult {
         "Home foundation",
         "Device messaging",
         "Automations and rules",
+        "Connected devices",
+        "Home dashboard",
     ];
     for part in PARTS {
         let line = text
@@ -808,7 +881,9 @@ fn the_plan_marks_what_does_not_start_yet() -> TestResult {
 #[test]
 fn the_plan_of_settings_that_are_not_valid_is_a_message() -> TestResult {
     let scratch = Scratch::new()?;
-    let output = start("run", scratch.path(), 0, 4002)
+    let here = own_address();
+    let (api, devices) = ((here, 0).into(), (here, 4002).into());
+    let output = start_at("run", scratch.path(), api, devices)
         .arg("--plan")
         .output()?;
     let message = refused(&output);
@@ -842,11 +917,12 @@ fn rule(alias: &str) -> String {
 }
 
 /// A data folder of a home that knows the lamp and the switch of [`rule`]
-/// from before.
+/// from before, and a room.
 fn home_with_stairs() -> Result<Scratch, TestError> {
     let data_dir = Scratch::new()?;
     let known = data_dir.path().join(cave_home_hub::FILE_NAME);
-    let content = r#"{ "version": 1, "rooms": [], "devices": [], "entities": [
+    let content = r#"{ "version": 1, "rooms": [{ "id": "hall", "name": "Hall" }],
+        "devices": [], "entities": [
         { "entity_id": "light.stairs", "platform": "test", "unique_id": "1", "name": "Stairs" },
         { "entity_id": "switch.stairs", "platform": "test", "unique_id": "2", "name": "Wall" }
     ] }"#;
@@ -858,7 +934,7 @@ fn home_with_stairs() -> Result<Scratch, TestError> {
 /// What `cave-home run` says about rules, from its start to its stop, with
 /// its data in `data_dir`.
 fn about_rules(data_dir: &Path) -> Result<Vec<String>, TestError> {
-    let here = Ipv4Addr::LOCALHOST;
+    let here = own_address();
     lines_about_rules(Home::start_at("run", data_dir, here, here)?)
 }
 
@@ -1054,7 +1130,7 @@ fn the_largest_file_is_followed_and_nothing_beyond_it_is_read() -> TestResult {
     // One byte more, a letter of two bytes that stands on the limit, and so
     // much that no computer would hold it.
     let two_bytes = text[..LARGEST - 1].to_owned() + "é";
-    let here = Ipv4Addr::LOCALHOST;
+    let here = own_address();
     for (content, size) in [
         (text + ".", LARGEST + 1),
         (two_bytes, LARGEST + 1),
@@ -1170,7 +1246,7 @@ fn the_copy_is_for_its_owner_only_and_written_when_the_text_has_changed() -> Tes
     let start = || -> Result<(u64, u32), TestError> {
         assert_eq!(about_rules(data_dir.path())?.len(), 1);
         assert_eq!(fs::read(&copy)?, fs::read(&path)?);
-        let names = [COPY, RULES, FILE_NAME, cave_home_hub::FILE_NAME];
+        let names = [COPY, RULES, FILE_NAME, cave_home_hub::FILE_NAME, FAMILY];
         assert_eq!(names_in(data_dir.path())?, names);
         let found = fs::metadata(&copy)?;
         // Another file has another number.
@@ -1240,7 +1316,7 @@ fn a_copy_that_cannot_be_used_is_a_line_and_stops_no_home() -> TestResult {
 #[test]
 fn a_copy_that_cannot_be_written_is_a_line_and_stops_no_home() -> TestResult {
     let data_dir = home_with_stairs()?;
-    let here = Ipv4Addr::LOCALHOST;
+    let here = own_address();
     // The first start writes the sign-in for the devices.
     about_rules(data_dir.path())?;
     fs::write(data_dir.path().join(RULES), rule("Stairs"))?;
@@ -1252,7 +1328,7 @@ fn a_copy_that_cannot_be_written_is_a_line_and_stops_no_home() -> TestResult {
     assert!(said[0].contains(COPY), "{said:#?}");
     assert!(said[1].contains("follows 1 rule from"), "{said:#?}");
     // Nothing that looks like the rules is left.
-    let names = [RULES, FILE_NAME, cave_home_hub::FILE_NAME];
+    let names = [RULES, FILE_NAME, cave_home_hub::FILE_NAME, FAMILY];
     assert_eq!(names_in(data_dir.path())?, names);
     Ok(())
 }
@@ -1260,8 +1336,17 @@ fn a_copy_that_cannot_be_written_is_a_line_and_stops_no_home() -> TestResult {
 // ---- rules about something the home does not have ----------------------------------------
 
 /// What a home says when it does not know an entity.
-const UNKNOWN: &str = "yet — check the name; if the device is still to come, the rule works as \
-                       soon as it is there";
+const UNKNOWN: &str = "yet — check the name, `cave-home devices` lists them; if the device is \
+                       still to come, the rule works as soon as it is there";
+
+/// The same about a room.
+const UNKNOWN_ROOM: &str = "yet — check the name; if the room is still to come, the rule works as \
+                            soon as it is there";
+
+/// [`rule`] for the room or the rooms `rooms` instead of the lamp.
+fn for_a_room(alias: &str, rooms: &str) -> String {
+    rule(alias).replace("entity_id: light.stairs", &format!("area_id: {rooms}"))
+}
 
 /// A rule without a name that begins with a number and a template, neither of
 /// them of something the home of [`home_with_stairs`] has.
@@ -1276,7 +1361,7 @@ const DUSK: &str = r#"- triggers:
       target:
         entity_id: light.stairs
       data:
-        transition: 2
+        profile: relax
 "#;
 
 #[test]
@@ -1286,10 +1371,11 @@ fn what_the_home_does_not_have_is_said_once_and_the_rules_are_followed() -> Test
     let text = [
         rule("Stairs"),
         rule("Hall").replace("light.stairs", "light.hal"),
-        rule("Attic").replace("light.toggle", "cover.open_cover"),
+        rule("Attic").replace("light.toggle", "lawn_mower.dock"),
         rule("Cellar").replace("light.stairs", "light.hal"),
         rule("Porch").replace("light.stairs", "light.hal"),
         DUSK.to_owned(),
+        for_a_room("Loft", "[loft, hall]"),
         turned_off + "  initial_state: false\n",
     ]
     .concat();
@@ -1298,20 +1384,25 @@ fn what_the_home_does_not_have_is_said_once_and_the_rules_are_followed() -> Test
         let said = about_rules(data_dir.path())?;
         let expected = [
             // Three rules have the same slip.
-            format!("line 10, rule \"Hall\" and 2 more rules: your home does not know `light.hal` {UNKNOWN}"),
-            "line 19, rule \"Attic\": your home has no action `cover.open_cover` yet, and the rule \
+            format!(
+                "line 10, rule \"Hall\" and 2 more rules: your home does not know `light.hal` {UNKNOWN}"
+            ),
+            "line 19, rule \"Attic\": your home has no action `lawn_mower.dock` yet, and the rule \
              stops at that step"
                 .to_owned(),
             format!("line 46, rule 6: your home does not know `sensor.daylight` {UNKNOWN}"),
             format!("line 46, rule 6: your home does not know `sun.sun` {UNKNOWN}"),
-            "line 46, rule 6: light.turn_on does not take `transition`, and the rule stops at that \
+            "line 46, rule 6: light.turn_on does not take `profile`, and the rule stops at that \
              step"
                 .to_owned(),
+            format!(
+                "line 58, rule \"Loft\": your home does not know the room `loft` {UNKNOWN_ROOM}"
+            ),
         ];
         let expected = expected.map(|line| format!("cave-home: automations.yaml, {line}"));
         assert_eq!(said[..said.len() - 1], expected);
         let last = said.last().ok_or("nothing about rules")?;
-        assert!(last.contains("follows 6 rules from"), "{said:#?}");
+        assert!(last.contains("follows 7 rules from"), "{said:#?}");
     }
     Ok(())
 }
@@ -1326,12 +1417,14 @@ fn what_the_home_has_is_not_worth_a_line() -> TestResult {
             .replace("light.toggle", "homeassistant.toggle")
             .replace("light.stairs", "[light.stairs, switch.stairs]"),
         rule("Dim") + "      data:\n        brightness_pct: 30\n",
+        for_a_room("Hall", "hall"),
+        for_a_room("Nowhere", "none"),
     ]
     .concat();
     fs::write(data_dir.path().join(RULES), text)?;
     let said = about_rules(data_dir.path())?;
     assert_eq!(said.len(), 1, "{said:#?}");
-    assert!(said[0].contains("follows 4 rules from"), "{said:#?}");
+    assert!(said[0].contains("follows 6 rules from"), "{said:#?}");
     Ok(())
 }
 
@@ -1520,7 +1613,7 @@ fn the_rules_can_be_checked_while_the_home_runs() -> TestResult {
     let path = data_dir.path().join(RULES);
     let folder = data_dir.path().to_string_lossy();
     fs::write(&path, rule("Stairs"))?;
-    let here = Ipv4Addr::LOCALHOST;
+    let here = own_address();
     let mut home = Home::start_at("run", data_dir.path(), here, here)?;
     home.wait_for("follows 1 rule from")?;
     let copy = fs::read(data_dir.path().join(COPY))?;
@@ -1536,13 +1629,149 @@ fn the_rules_can_be_checked_while_the_home_runs() -> TestResult {
     Ok(())
 }
 
+// ---- what the devices are called in a rule -----------------------------------------------
+
+/// A data folder of a home that knows a few things, saved by the home core.
+fn home_with_a_kitchen() -> Result<Scratch, TestError> {
+    let data_dir = Scratch::new()?;
+    let home = cave_home_hub::Home::start(cave_home_hub::HomeConfig {
+        data_dir: data_dir.path().to_owned(),
+    })?;
+    let plug = cave_home_hub::DeviceInfo {
+        name: Some("Plug".to_owned()),
+        identifiers: [("test".to_owned(), "plug".to_owned())].into(),
+        ..Default::default()
+    };
+    let add = |domain: &str, name: &str, device| {
+        home.add_entity(
+            cave_home_hub::NewEntity {
+                platform: "test".to_owned(),
+                unique_id: name.to_owned(),
+                domain: domain.to_owned(),
+                name: name.to_owned(),
+                device,
+            },
+            None,
+        )
+    };
+    let kitchen = home.areas().create("Kitchen")?;
+    let hall = home.areas().create("Hall")?;
+    // Its room is that of its device; the light has one of its own.
+    let kettle = add("switch", "Kettle", Some(plug))?;
+    let device = home
+        .entities()
+        .get(&kettle)
+        .and_then(|entity| entity.device_id);
+    let device = device.ok_or("no device")?;
+    home.devices().set_area(&device, Some(&kitchen.id))?;
+    let ceiling = add("light", "Ceiling", None)?;
+    home.entities().set_area(&ceiling, Some(&hall.id))?;
+    // Somebody has given it another name, and its id has stayed.
+    home.entities().rename(&ceiling, Some("Hall light"))?;
+    // Neither a room nor one line.
+    add("sensor", "Out\nside", None)?;
+    tokio::runtime::Runtime::new()?.block_on(home.stop())?;
+    Ok(data_dir)
+}
+
+/// What `cave-home devices` says about the home of [`home_with_a_kitchen`].
+const KITCHEN: &str = "\
+What your devices are called in a rule, and on the page of your home:
+
+  light.ceiling    Hall light, Hall
+  sensor.outside   Out side
+  switch.kettle    Kettle, Kitchen
+";
+
+/// `cave-home devices` for the home with its data in `data_dir`: what it says,
+/// and its exit code.
+fn devices(data_dir: &Path) -> Result<(String, i32), TestError> {
+    let output = Command::new(env!("CARGO_BIN_EXE_cave-home"))
+        .args(["devices", "--data-dir"])
+        .arg(data_dir)
+        .output()?;
+    let code = output.status.code().ok_or("it was ended by a signal")?;
+    let (said, nothing) = if code == 0 {
+        (output.stdout, output.stderr)
+    } else {
+        (output.stderr, output.stdout)
+    };
+    assert_eq!(String::from_utf8(nothing)?, "");
+    Ok((String::from_utf8(said)?, code))
+}
+
+#[test]
+fn the_devices_are_listed_with_what_they_are_called_in_a_rule() -> TestResult {
+    let data_dir = home_with_a_kitchen()?;
+    let before = everything_in(data_dir.path())?;
+    assert_eq!(devices(data_dir.path())?, (KITCHEN.to_owned(), 0));
+    assert_eq!(everything_in(data_dir.path())?, before);
+
+    // The home may run meanwhile, and has the folder for itself.
+    let here = own_address();
+    let home = Home::start_at("run", data_dir.path(), here, here)?;
+    assert_eq!(devices(data_dir.path())?, (KITCHEN.to_owned(), 0));
+    home.stop()?;
+    Ok(())
+}
+
+#[test]
+fn a_home_that_knows_no_device_yet_lists_none() -> TestResult {
+    let scratch = Scratch::new()?;
+    let empty = scratch.path().join("empty");
+    let without_devices = scratch.path().join("home");
+    fs::create_dir(&without_devices)?;
+    let nothing = r#"{ "version": 1, "rooms": [], "devices": [], "entities": [] }"#;
+    fs::write(without_devices.join(cave_home_hub::FILE_NAME), nothing)?;
+    for data_dir in [&empty, &without_devices] {
+        let (said, code) = devices(data_dir)?;
+        assert_eq!(code, 0, "{said}");
+        assert!(said.contains("does not know a device yet"), "{said}");
+        // Whoever has a home elsewhere sees where this one is.
+        assert!(said.contains(&*data_dir.to_string_lossy()), "{said}");
+    }
+    assert!(!empty.exists());
+    Ok(())
+}
+
+#[test]
+fn names_that_cannot_be_read_are_a_message() -> TestResult {
+    let cases: [(Put, &str); 5] = [
+        (|path| fs::write(path, "rooms"), "damaged"),
+        (|path| fs::write(path, "{ \"version\": 1 }"), "damaged"),
+        (
+            |path| fs::write(path, "{ \"version\": 2 }"),
+            "newer version",
+        ),
+        (|path| fs::create_dir(path), "cannot be read"),
+        (
+            |path| std::os::unix::fs::symlink(path, path),
+            "cannot be read",
+        ),
+    ];
+    for (put, expected) in cases {
+        let data_dir = Scratch::new()?;
+        let path = data_dir.path().join(cave_home_hub::FILE_NAME);
+        put(&path)?;
+        let (said, code) = devices(data_dir.path())?;
+        assert_eq!(code, 1, "{said}");
+        assert_eq!(said.lines().count(), 1, "{said}");
+        assert!(said.contains(expected), "{expected}: {said}");
+        assert!(said.contains(&*path.to_string_lossy()), "{said}");
+        for word in TECHNICAL.iter().chain(&UNDER_THE_HOOD) {
+            assert!(!said.to_ascii_lowercase().contains(word), "{said}");
+        }
+    }
+    Ok(())
+}
+
 // ---- what the parts of the home say ------------------------------------------------------
 
 /// The home core cannot save what it knows, and it says so itself: until the
 /// stop nobody else in the program hears of it.
 #[test]
 fn what_a_part_of_the_home_says_is_in_the_log_like_every_other_line() -> TestResult {
-    let here = Ipv4Addr::LOCALHOST;
+    let here = own_address();
     for level in [None, Some("error"), Some("trace")] {
         let data_dir = Scratch::new()?;
         // The first start writes the sign-in for the devices.
@@ -1579,14 +1808,68 @@ fn what_a_part_of_the_home_says_is_in_the_log_like_every_other_line() -> TestRes
     Ok(())
 }
 
+// ---- a Hue bridge ------------------------------------------------------------------------
+
+/// The file about the bridge that somebody has paired with the home.
+const BRIDGE: &str = "hue-bridge.json";
+
+/// What `cave-home run` says about a Hue bridge, from its start to its stop.
+fn about_the_bridge(data_dir: &Path, wait_for: &str) -> Result<Vec<String>, TestError> {
+    let here = own_address();
+    let mut home = Home::start_at("run", data_dir, here, here)?;
+    home.wait_for(wait_for)?;
+    home.expect_healthy()?;
+    let printed = home.stop()?;
+    let about = printed.into_iter().filter(|line| line.contains("bridge"));
+    Ok(about.collect())
+}
+
+/// The home starts at once and goes on without it: a bridge can have no power,
+/// or start later.
+#[test]
+fn a_hue_bridge_that_was_paired_is_a_part_of_the_home_also_when_it_is_away() -> TestResult {
+    let data_dir = Scratch::new()?;
+    // Nobody listens there.
+    let (address, _) = free_places(own_address())?;
+    let certificate = "00".repeat(32);
+    let bridge = format!(
+        r#"{{ "version": 1, "host": "{address}", "bridge_id": "00005e005308",
+              "application_key": "a-key-of-this-test", "certificate": "{certificate}" }}"#
+    );
+    let path = data_dir.path().join(BRIDGE);
+    fs::write(&path, bridge)?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    let said = about_the_bridge(data_dir.path(), "the bridge is not there")?;
+    assert_eq!(said.len(), 2, "{said:#?}");
+    assert_eq!(said[0], "cave-home: your home connects to your Hue bridge");
+    assert!(said[1].contains("the bridge is not there"), "{said:#?}");
+    assert!(!said[1].contains("a-key-of-this-test"), "{said:#?}");
+    Ok(())
+}
+
+#[test]
+fn a_hue_bridge_that_cannot_be_used_is_a_line_and_stops_no_home() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let path = data_dir.path().join(BRIDGE);
+    fs::write(&path, "{}")?;
+    let said = about_the_bridge(data_dir.path(), "without your Hue bridge")?;
+    let line = format!(
+        "cave-home: your home starts without your Hue bridge: the Hue bridge in `{}` is damaged \
+         — pair the bridge again",
+        path.display()
+    );
+    assert_eq!(said, [line]);
+    assert_eq!(fs::read_to_string(&path)?, "{}");
+    Ok(())
+}
+
 // ---- what a home says about other computers ----------------------------------------------
 
 #[test]
 fn a_home_for_this_computer_says_nothing_about_others() -> TestResult {
     let data_dir = Scratch::new()?;
     // All of 127.0.0.0/8 is this computer, not only 127.0.0.1.
-    let own = Ipv4Addr::new(127, 0, 0, 2);
-    let home = Home::start_at("run", data_dir.path(), own, Ipv4Addr::LOCALHOST)?;
+    let home = Home::start_at("run", data_dir.path(), own_address(), own_address())?;
     let printed = home.stop()?;
     assert!(
         !printed.iter().any(|line| line.contains("other computers")),
