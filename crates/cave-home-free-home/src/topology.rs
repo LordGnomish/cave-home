@@ -7,32 +7,21 @@
 //! strongly-typed [`SysAp`] → [`Device`] → [`Channel`] → [`Datapoint`] model
 //! once, so downstream code walks typed structs rather than raw JSON.
 //!
-//! The documented response shape is, abbreviated:
+//! A device and each of its channels say by number which floor and which room
+//! they are in, and the plan of the house has the names
+//! (<https://developer.eu.mybuildings.abb.com/fah_local/concepts>). A room
+//! number counts only on its floor. [`SysAp::place`] puts the two together.
 //!
-//! ```json
-//! { "<sysApId>": { "devices": {
-//!     "ABB700C12345": { "displayName": "Wohnzimmer Decke", "channels": {
-//!         "ch0003": { "functionID": "0012", "displayName": "Licht",
-//!                     "room": "Wohnzimmer", "floor": "EG",
-//!                     "outputs": { "odp0000": { "pairingID": 256, "value": "1" } },
-//!                     "inputs":  { "idp0000": { "pairingID": 1,   "value": "0" } } }
-//!     }}
-//! }}}
-//! ```
-//!
-//! To stay std-only with no external crate (Charter constraint, Phase 1), this
-//! module carries a small tolerant JSON reader sufficient for that shape:
-//! objects, strings and the scalars free@home uses. Numbers and unknown keys
-//! are read as raw strings; nothing here needs floats from JSON.
+//! What cannot be read is left out, and the rest is there all the same: one
+//! device that has something new about it does not hide the others.
 
 use std::collections::BTreeMap;
+
+use serde_json::{Map, Value as Json};
 
 use crate::function::Function;
 use crate::id::{ChannelId, DatapointId, DeviceSerial, Direction};
 use crate::pairing::Pairing;
-
-mod json;
-use json::Json;
 
 /// Why a get-all response failed to parse into a topology.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,9 +57,11 @@ pub struct Datapoint {
 pub struct Channel {
     id: ChannelId,
     function: Function,
+    name: Option<String>,
     room: Option<String>,
     floor: Option<String>,
     datapoints: Vec<Datapoint>,
+    parameters: BTreeMap<u16, String>,
 }
 
 impl Channel {
@@ -85,9 +76,11 @@ impl Channel {
         Self {
             id,
             function,
+            name: None,
             room,
             floor,
             datapoints: Vec::new(),
+            parameters: BTreeMap::new(),
         }
     }
 
@@ -101,11 +94,19 @@ impl Channel {
         self.function
     }
 
+    /// What the household calls it.
+    #[must_use]
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    /// The number of its room, for [`SysAp::place`].
     #[must_use]
     pub fn room(&self) -> Option<&str> {
         self.room.as_deref()
     }
 
+    /// The number of its floor, for [`SysAp::place`].
     #[must_use]
     pub fn floor(&self) -> Option<&str> {
         self.floor.as_deref()
@@ -121,6 +122,30 @@ impl Channel {
     pub fn datapoint_for(&self, pairing: Pairing) -> Option<&Datapoint> {
         self.datapoints.iter().find(|d| d.pairing == Some(pairing))
     }
+
+    /// Where to write a command with this meaning.
+    #[must_use]
+    pub fn input(&self, pairing: Pairing) -> Option<&Datapoint> {
+        self.point(Direction::Input, pairing)
+    }
+
+    /// Where the channel says how it is.
+    #[must_use]
+    pub fn output(&self, pairing: Pairing) -> Option<&Datapoint> {
+        self.point(Direction::Output, pairing)
+    }
+
+    fn point(&self, direction: Direction, pairing: Pairing) -> Option<&Datapoint> {
+        self.datapoints
+            .iter()
+            .find(|d| d.id.direction() == direction && d.pairing == Some(pairing))
+    }
+
+    /// The setting with this number, `0x15` for `par0015`.
+    #[must_use]
+    pub fn parameter(&self, number: u16) -> Option<&str> {
+        self.parameters.get(&number).map(String::as_str)
+    }
 }
 
 /// A device: a serial + its channels + a display name.
@@ -128,13 +153,41 @@ impl Channel {
 pub struct Device {
     pub serial: DeviceSerial,
     pub display_name: Option<String>,
+    /// The number of its floor, for [`SysAp::place`].
+    pub floor: Option<String>,
+    /// The number of its room, for [`SysAp::place`].
+    pub room: Option<String>,
+    /// The number of its model.
+    pub model: Option<String>,
+    /// The System Access Point does not reach it.
+    pub is_unresponsive: bool,
     pub channels: Vec<Channel>,
+}
+
+/// A floor of the house.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Floor {
+    pub name: String,
+    /// The names of its rooms, by their numbers.
+    pub rooms: BTreeMap<String, String>,
+}
+
+/// Where something is, by the names in the plan of the house.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Place<'a> {
+    pub floor: Option<&'a str>,
+    pub room: Option<&'a str>,
 }
 
 /// The whole installation as parsed from a get-all response.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SysAp {
     pub id: String,
+    /// What the household calls it.
+    pub name: Option<String>,
+    /// The floors, by their numbers.
+    pub floors: BTreeMap<String, Floor>,
+    /// In the order of their serials.
     pub devices: Vec<Device>,
 }
 
@@ -142,7 +195,7 @@ impl SysAp {
     /// Parse a get-all configuration response.
     ///
     /// Channels whose `functionID` is not in the curated [`Function`] set are
-    /// skipped (they are out of Phase-1 scope, not an error). Datapoints with
+    /// skipped (they are out of scope, not an error). Datapoints with
     /// an unrecognised pairing ID are kept with `pairing: None` so the raw id
     /// round-trips.
     ///
@@ -150,7 +203,8 @@ impl SysAp {
     /// Returns [`ParseError`] if the JSON is malformed or the top-level shape
     /// (a single sysAP object containing `devices`) is missing.
     pub fn parse_get_all(input: &str) -> Result<Self, ParseError> {
-        let root = Json::parse(input).map_err(ParseError::Malformed)?;
+        let root: Json =
+            serde_json::from_str(input).map_err(|e| ParseError::Malformed(e.to_string()))?;
         let top = root
             .as_object()
             .ok_or_else(|| ParseError::Shape("top level is not an object".into()))?;
@@ -158,37 +212,20 @@ impl SysAp {
             .iter()
             .next()
             .ok_or_else(|| ParseError::Shape("no sysAP entry".into()))?;
-        let sysap = sysap
+        let device_map = sysap["devices"]
             .as_object()
-            .ok_or_else(|| ParseError::Shape("sysAP entry is not an object".into()))?;
-        let device_map = sysap
-            .get("devices")
-            .and_then(Json::as_object)
             .ok_or_else(|| ParseError::Shape("missing devices object".into()))?;
-
-        let mut devices = Vec::new();
-        for (raw_serial, device_json) in device_map {
-            // A serial we cannot parse is skipped, not fatal.
-            let Ok(serial) = DeviceSerial::parse(raw_serial) else {
-                continue;
-            };
-            let Some(fields) = device_json.as_object() else {
-                continue;
-            };
-            let display_name = fields
-                .get("displayName")
-                .and_then(Json::as_str)
-                .map(str::to_string);
-            let channels = parse_channels(fields);
-            devices.push(Device {
-                serial,
-                display_name,
-                channels,
-            });
-        }
-
+        let mut devices: Vec<Device> = device_map
+            .iter()
+            .filter_map(|(serial, fields)| device(serial, fields.as_object()?))
+            .collect();
+        devices.sort_by(|a, b| a.serial.as_str().cmp(b.serial.as_str()));
         Ok(Self {
             id: sysap_id.clone(),
+            name: text(&sysap["sysapName"]),
+            floors: entries(&sysap["floorplan"]["floors"])
+                .filter_map(|(number, fields)| Some((number.clone(), floor(fields)?)))
+                .collect(),
             devices,
         })
     }
@@ -198,85 +235,141 @@ impl SysAp {
     pub fn channel_count(&self) -> usize {
         self.devices.iter().map(|d| d.channels.len()).sum()
     }
-}
 
-fn parse_channels(device_obj: &BTreeMap<String, Json>) -> Vec<Channel> {
-    let Some(channels_obj) = device_obj.get("channels").and_then(Json::as_object) else {
-        return Vec::new();
-    };
-    let mut channels = Vec::new();
-    for (channel_id_str, channel_json) in channels_obj {
-        let Ok(channel_id) = ChannelId::parse(channel_id_str) else {
-            continue;
+    /// The names of the floor and the room with these numbers.
+    #[must_use]
+    pub fn place(&self, floor: Option<&str>, room: Option<&str>) -> Place<'_> {
+        let Some(floor) = floor.and_then(|number| self.floors.get(number)) else {
+            return Place::default();
         };
-        let Some(fields) = channel_json.as_object() else {
-            continue;
-        };
-        let Some(function) = fields
-            .get("functionID")
-            .and_then(Json::as_str)
-            .and_then(|s| u16::from_str_radix(s.trim(), 16).ok())
-            .and_then(Function::from_id)
-        else {
-            // Out-of-scope or unparseable function: skip this channel.
-            continue;
-        };
-        let room = fields
-            .get("room")
-            .and_then(Json::as_str)
-            .map(str::to_string);
-        let floor = fields
-            .get("floor")
-            .and_then(Json::as_str)
-            .map(str::to_string);
-
-        let mut datapoints = Vec::new();
-        parse_datapoints(fields.get("inputs"), Direction::Input, &mut datapoints);
-        parse_datapoints(fields.get("outputs"), Direction::Output, &mut datapoints);
-
-        channels.push(Channel {
-            id: channel_id,
-            function,
-            room,
-            floor,
-            datapoints,
-        });
-    }
-    channels
-}
-
-fn parse_datapoints(group: Option<&Json>, expected: Direction, out: &mut Vec<Datapoint>) {
-    let Some(obj) = group.and_then(Json::as_object) else {
-        return;
-    };
-    for (dp_id_str, dp_json) in obj {
-        let Ok(id) = DatapointId::parse(dp_id_str) else {
-            continue;
-        };
-        // Trust the group it appeared under, but only keep ids whose own
-        // direction prefix matches — guards against a mis-filed entry.
-        if id.direction() != expected {
-            continue;
+        Place {
+            floor: Some(&floor.name),
+            room: room
+                .and_then(|number| floor.rooms.get(number))
+                .map(String::as_str),
         }
-        let Some(dp_obj) = dp_json.as_object() else {
-            continue;
-        };
-        let raw_pairing_id = dp_obj
-            .get("pairingID")
-            .and_then(Json::as_str)
-            .and_then(|s| s.trim().parse::<u16>().ok())
-            .unwrap_or(0);
-        let value = dp_obj
-            .get("value")
-            .and_then(Json::as_str)
-            .map(str::to_string);
-        out.push(Datapoint {
-            id,
-            pairing: Pairing::from_id(raw_pairing_id),
-            raw_pairing_id,
-            value,
-        });
     }
+
+    /// The device with this serial.
+    #[must_use]
+    pub fn device(&self, serial: &DeviceSerial) -> Option<&Device> {
+        let place = self.find(serial)?;
+        self.devices.get(place)
+    }
+
+    /// Write down that a datapoint has the value `value` now. Returns the one
+    /// it had, or `None` if there is no such datapoint.
+    pub fn set_value(
+        &mut self,
+        serial: &DeviceSerial,
+        channel: ChannelId,
+        datapoint: DatapointId,
+        value: &str,
+    ) -> Option<Option<String>> {
+        let place = self.find(serial)?;
+        let channels = &mut self.devices.get_mut(place)?.channels;
+        let channel = channels.iter_mut().find(|known| known.id == channel)?;
+        let mut points = channel.datapoints.iter_mut();
+        let point = points.find(|known| known.id == datapoint)?;
+        Some(point.value.replace(value.to_owned()))
+    }
+
+    fn find(&self, serial: &DeviceSerial) -> Option<usize> {
+        self.devices
+            .binary_search_by(|device| device.serial.as_str().cmp(serial.as_str()))
+            .ok()
+    }
+}
+
+/// The names and values in `json`, none if it has none.
+fn entries(json: &Json) -> impl Iterator<Item = (&String, &Json)> {
+    json.as_object().into_iter().flatten()
+}
+
+/// The text of a string or a number that is not empty.
+fn text(json: &Json) -> Option<String> {
+    let text = match json {
+        Json::String(text) => text.clone(),
+        Json::Number(number) => number.to_string(),
+        _ => return None,
+    };
+    (!text.trim().is_empty()).then_some(text)
+}
+
+fn field(fields: &Map<String, Json>, name: &str) -> Option<String> {
+    text(fields.get(name)?)
+}
+
+fn floor(fields: &Json) -> Option<Floor> {
+    let rooms = entries(&fields["rooms"]);
+    Some(Floor {
+        name: text(&fields["name"])?,
+        rooms: rooms
+            .filter_map(|(number, fields)| Some((number.clone(), text(&fields["name"])?)))
+            .collect(),
+    })
+}
+
+fn device(serial: &str, fields: &Map<String, Json>) -> Option<Device> {
+    let channels = fields.get("channels").into_iter().flat_map(entries);
+    let mut channels: Vec<Channel> = channels
+        .filter_map(|(id, fields)| channel(id, fields.as_object()?))
+        .collect();
+    channels.sort_by_key(|channel| channel.id);
+    Some(Device {
+        serial: DeviceSerial::parse(serial).ok()?,
+        display_name: field(fields, "displayName"),
+        floor: field(fields, "floor"),
+        room: field(fields, "room"),
+        model: field(fields, "deviceId"),
+        is_unresponsive: fields.get("unresponsive") == Some(&Json::Bool(true)),
+        channels,
+    })
+}
+
+fn channel(id: &str, fields: &Map<String, Json>) -> Option<Channel> {
+    let id = ChannelId::parse(id).ok()?;
+    let function = field(fields, "functionID")?;
+    let function = u16::from_str_radix(function.trim(), 16).ok()?;
+    let parameters = fields.get("parameters").into_iter().flat_map(entries);
+    let mut datapoints = Vec::new();
+    for (group, direction) in [("inputs", Direction::Input), ("outputs", Direction::Output)] {
+        let group = fields.get(group).into_iter().flat_map(entries);
+        datapoints.extend(group.filter_map(|(id, fields)| datapoint(id, direction, fields)));
+    }
+    Some(Channel {
+        id,
+        function: Function::from_id(function)?,
+        name: field(fields, "displayName"),
+        room: field(fields, "room"),
+        floor: field(fields, "floor"),
+        datapoints,
+        parameters: parameters
+            .filter_map(|(id, value)| {
+                let number = u16::from_str_radix(id.strip_prefix("par")?, 16).ok()?;
+                Some((number, text(value)?))
+            })
+            .collect(),
+    })
+}
+
+fn datapoint(id: &str, expected: Direction, fields: &Json) -> Option<Datapoint> {
+    let id = DatapointId::parse(id).ok()?;
+    // Trust the group it appeared under, but only keep ids whose own direction
+    // prefix matches — guards against a mis-filed entry.
+    if id.direction() != expected || !fields.is_object() {
+        return None;
+    }
+    let number = text(&fields["pairingID"]);
+    let raw_pairing_id = number
+        .and_then(|number| number.trim().parse().ok())
+        .unwrap_or(0);
+    Some(Datapoint {
+        id,
+        pairing: Pairing::from_id(raw_pairing_id),
+        raw_pairing_id,
+        value: text(&fields["value"]),
+    })
 }
 
 #[cfg(test)]
@@ -304,7 +397,7 @@ mod tests {
                 "functionID": "0061",
                 "room": "Wohnzimmer",
                 "inputs": { "idp0000": { "pairingID": 32, "value": "0" } },
-                "outputs": { "odp0001": { "pairingID": 133, "value": "75" } }
+                "outputs": { "odp0001": { "pairingID": 289, "value": "75" } }
               },
               "ch00ff": {
                 "functionID": "9999",

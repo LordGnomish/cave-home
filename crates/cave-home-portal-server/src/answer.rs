@@ -2,11 +2,11 @@
 //! What the Portal answers with.
 
 use crate::events::Events;
-use crate::limits::TRIES_OF_ONE_ADDRESS;
+use crate::message::Message;
 use cave_home_portal::page::Problem;
-use cave_home_portal::serving::{EVENT_HEADERS, File, Header, PAGE_HEADERS};
+use cave_home_portal::serving::{self, EVENT_HEADERS, File, Header, PAGE_HEADERS};
 use hyper::body::{Body, Bytes, Frame, SizeHint};
-use hyper::header::{CACHE_CONTROL, CONNECTION, HeaderValue, LOCATION, RETRY_AFTER, SET_COOKIE};
+use hyper::header::{CACHE_CONTROL, CONNECTION, HeaderValue, LOCATION, SET_COOKIE};
 use hyper::{Response, StatusCode};
 use std::convert::Infallible;
 use std::pin::Pin;
@@ -113,19 +113,18 @@ pub fn last(mut answer: Answer) -> Answer {
     answer
 }
 
-/// `page` for somebody who signs in while too many others do (RFC 6585, section
-/// 4). It is the last answer on its connection, because others need the place.
-pub fn not_now(page: Answer) -> Answer {
-    let seconds = TRIES_OF_ONE_ADDRESS.longest_pause.as_secs();
-    let mut answer = last(page);
-    answer.headers_mut().insert(RETRY_AFTER, seconds.into());
+/// `answer`, and with it `cookie` for the browser. It may have another one with
+/// another name already.
+pub fn with_cookie(mut answer: Answer, cookie: &str) -> Answer {
+    if let Ok(cookie) = HeaderValue::from_str(cookie) {
+        answer.headers_mut().append(SET_COOKIE, cookie);
+    }
     answer
 }
 
-/// `answer`, and with it `cookie` for the browser.
-pub fn with_cookie(mut answer: Answer, cookie: &str) -> Answer {
-    if let Ok(cookie) = HeaderValue::from_str(cookie) {
-        answer.headers_mut().insert(SET_COOKIE, cookie);
-    }
-    answer
+/// Back to the page for signing in, which has a `message`. The connection ends
+/// with that. One that brings a password behind the other would have a place
+/// among those who wait for as long as they last.
+pub fn sign_in_once_more(message: Message) -> Answer {
+    last(with_cookie(see_other(serving::SIGN_IN), &message.cookie()))
 }

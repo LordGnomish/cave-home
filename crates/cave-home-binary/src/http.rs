@@ -1,107 +1,45 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A minimal, std-only HTTP/1.1 request parser and response writer.
+//! A request to the home's own port and the answer to it, as
+//! [`crate::apirest`] sees them.
 //!
-//! The K3s apiserver speaks HTTP; our `cave-home-apiserver-rs` crate is a pure
-//! decision core with no transport (Charter §5 keeps the whole stack in one
-//! process, and the transport was deferred). This module is the smallest honest
-//! HTTP/1.1 codec that lets [`crate::server`] expose the apiserver over a real
-//! socket: it parses a request head + body and renders a response, nothing more
-//! (no chunked transfer, no keep-alive — every response sets `Connection:
-//! close`). It performs no I/O, so the framing logic is fully unit-testable.
+//! What they look like on the wire is up to hyper (`own_port`): the head line
+//! by line, the length or the chunks of a body, an answer without one to
+//! `HEAD`. Here it is about what they say.
 
-/// A parsed HTTP request.
+use hyper::http::request::Parts;
+
+/// A request that has arrived as a whole.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpRequest {
-    /// Upper-case method (`GET`, `POST`, …).
+    /// The method as it was sent (`GET`, `POST`, …). Capital letters are
+    /// another method (RFC 9110, section 9.1).
     pub method: String,
-    /// The request-target path, percent-encoding left intact, query stripped.
+    /// The path, with its percent signs read ([`plain_path`]).
     pub path: String,
-    /// The raw query string without the leading `?` (empty if none).
+    /// The query without the leading `?` (empty if there is none), as it was
+    /// sent.
     pub query: String,
-    /// Header `(name, value)` pairs in arrival order; names lower-cased.
+    /// Header `(name, value)` pairs; names in small letters.
     pub headers: Vec<(String, String)>,
-    /// The request body bytes (may be empty).
+    /// The body (may be empty).
     pub body: Vec<u8>,
 }
 
-/// Why a request could not be parsed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ParseError {
-    /// The head (request line + headers) is incomplete — need more bytes.
-    Incomplete,
-    /// The request line was malformed (not `METHOD TARGET VERSION`).
-    BadRequestLine,
-    /// A header line had no `:` separator.
-    BadHeader,
-    /// `Content-Length` was present but not a non-negative integer.
-    BadContentLength,
-}
-
-impl std::fmt::Display for ParseError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let s = match self {
-            Self::Incomplete => "incomplete request head",
-            Self::BadRequestLine => "malformed request line",
-            Self::BadHeader => "malformed header line",
-            Self::BadContentLength => "malformed Content-Length",
-        };
-        f.write_str(s)
-    }
-}
-
-impl std::error::Error for ParseError {}
-
-/// The index just past the `\r\n\r\n` that ends the request head, or `None` if
-/// the head has not fully arrived yet.
-#[must_use]
-pub fn head_end(buf: &[u8]) -> Option<usize> {
-    buf.windows(4).position(|w| w == b"\r\n\r\n").map(|i| i + 4)
-}
-
 impl HttpRequest {
-    /// Parse a complete HTTP/1.1 message (head followed by exactly the body the
-    /// `Content-Length` header declares).
-    ///
-    /// # Errors
-    /// [`ParseError`] variants describe the first framing problem found.
-    pub fn parse(buf: &[u8]) -> Result<Self, ParseError> {
-        let head_end = head_end(buf).ok_or(ParseError::Incomplete)?;
-        // The head is ASCII control text; the body that follows is opaque bytes.
-        let head = std::str::from_utf8(&buf[..head_end]).map_err(|_| ParseError::BadRequestLine)?;
-        let mut lines = head.split("\r\n");
-
-        let request_line = lines.next().ok_or(ParseError::BadRequestLine)?;
-        let mut parts = request_line.split(' ');
-        let method = parts
-            .next()
-            .filter(|s| !s.is_empty())
-            .ok_or(ParseError::BadRequestLine)?;
-        let target = parts
-            .next()
-            .filter(|s| !s.is_empty())
-            .ok_or(ParseError::BadRequestLine)?;
-        let _version = parts
-            .next()
-            .filter(|s| s.starts_with("HTTP/"))
-            .ok_or(ParseError::BadRequestLine)?;
-
-        let (path, query) = target.split_once('?').map_or((target, ""), |(p, q)| (p, q));
-
-        let mut headers = Vec::new();
-        for line in lines {
-            if line.is_empty() {
-                continue; // the terminating blank line(s)
-            }
-            let (name, value) = line.split_once(':').ok_or(ParseError::BadHeader)?;
-            headers.push((name.trim().to_ascii_lowercase(), value.trim().to_string()));
-        }
-
-        Ok(Self {
-            method: method.to_ascii_uppercase(),
-            path: path.to_string(),
-            query: query.to_string(),
-            headers,
-            body: buf[head_end..].to_vec(),
+    /// The request with this `head` and this `body`. `None` if its path has no
+    /// meaning here ([`plain_path`]).
+    #[must_use]
+    pub fn new(head: &Parts, body: Vec<u8>) -> Option<Self> {
+        let headers = head.headers.iter().map(|(name, value)| {
+            let value = String::from_utf8_lossy(value.as_bytes());
+            (name.as_str().to_owned(), value.into_owned())
+        });
+        Some(Self {
+            method: head.method.as_str().to_owned(),
+            path: plain_path(head.uri.path())?,
+            query: head.uri.query().unwrap_or_default().to_owned(),
+            headers: headers.collect(),
+            body,
         })
     }
 
@@ -115,17 +53,49 @@ impl HttpRequest {
             .map(|(_, v)| v.as_str())
     }
 
-    /// The declared body length, if a valid `Content-Length` header is present.
-    ///
-    /// # Errors
-    /// [`ParseError::BadContentLength`] if the header is present but unparseable.
-    pub fn content_length(&self) -> Result<Option<usize>, ParseError> {
-        self.header("content-length").map_or(Ok(None), |v| {
-            v.parse::<usize>()
-                .map(Some)
-                .map_err(|_| ParseError::BadContentLength)
+    /// The first value of `key` in the query, as it was sent.
+    #[must_use]
+    pub fn query_value(&self, key: &str) -> Option<&str> {
+        self.query.split('&').find_map(|pair| {
+            let (name, value) = pair.split_once('=')?;
+            (name == key).then_some(value)
         })
     }
+}
+
+/// `path` with its percent signs read: `/he%61lthz` is `/healthz` (RFC 3986,
+/// section 6.2.2.2).
+///
+/// `None` if somebody else could read it in another way: with `.` or `..` as
+/// a part of it, or with a percent sign that stands for `/`, for a percent
+/// sign, for no character or for none that can be seen. No object is called
+/// like that (Kubernetes, "Object Names and IDs", path segment names).
+#[must_use]
+pub fn plain_path(path: &str) -> Option<String> {
+    let parts = path.split('/').map(plain_part);
+    Some(parts.collect::<Option<Vec<_>>>()?.join("/"))
+}
+
+/// What stands between two `/` of a path.
+fn plain_part(part: &str) -> Option<String> {
+    let mut read = Vec::with_capacity(part.len());
+    let mut bytes = part.bytes();
+    while let Some(byte) = bytes.next() {
+        read.push(if byte == b'%' {
+            (digit(bytes.next()?)? << 4) | digit(bytes.next()?)?
+        } else {
+            byte
+        });
+    }
+    let name = String::from_utf8(read).ok()?;
+    let is_plain = |c: char| !c.is_control() && c != '/' && c != '%';
+    let is_name = name != "." && name != ".." && name.chars().all(is_plain);
+    is_name.then_some(name)
+}
+
+/// The value of a hexadecimal digit.
+fn digit(byte: u8) -> Option<u8> {
+    char::from(byte).to_digit(16)?.try_into().ok()
 }
 
 /// A response to render back onto the socket.
@@ -133,8 +103,8 @@ impl HttpRequest {
 pub struct HttpResponse {
     /// Status code (e.g. `200`).
     pub status: u16,
-    /// Header `(name, value)` pairs (excluding the framing headers this codec
-    /// always adds: `Content-Length`, `Connection`).
+    /// Header `(name, value)` pairs, without those that say how long the body
+    /// is and what becomes of the connection.
     pub headers: Vec<(String, String)>,
     /// Body bytes.
     pub body: Vec<u8>,
@@ -167,62 +137,38 @@ impl HttpResponse {
         )
     }
 
-    /// Serialize the full HTTP/1.1 response (status line, headers, blank line,
-    /// body) to bytes ready for the socket.
+    /// The same response with one more header.
     #[must_use]
-    pub fn to_bytes(&self) -> Vec<u8> {
-        use std::fmt::Write as _;
-        let mut head = format!(
-            "HTTP/1.1 {} {}\r\n",
-            self.status,
-            reason_phrase(self.status)
-        );
-        for (name, value) in &self.headers {
-            head.push_str(name);
-            head.push_str(": ");
-            head.push_str(value);
-            head.push_str("\r\n");
-        }
-        // Infallible: writing to a String never errors.
-        let _ = write!(head, "Content-Length: {}\r\n", self.body.len());
-        head.push_str("Connection: close\r\n");
-        head.push_str("\r\n");
-        let mut out = head.into_bytes();
-        out.extend_from_slice(&self.body);
-        out
-    }
-}
-
-/// The canonical reason phrase for a status code (the subset this server emits).
-#[must_use]
-pub const fn reason_phrase(status: u16) -> &'static str {
-    match status {
-        200 => "OK",
-        201 => "Created",
-        400 => "Bad Request",
-        404 => "Not Found",
-        405 => "Method Not Allowed",
-        409 => "Conflict",
-        422 => "Unprocessable Entity",
-        500 => "Internal Server Error",
-        503 => "Service Unavailable",
-        _ => "Unknown",
+    pub fn with(mut self, name: &str, value: impl Into<String>) -> Self {
+        self.headers.push((name.to_owned(), value.into()));
+        self
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hyper::Request;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-    fn req(s: &str) -> Result<HttpRequest, ParseError> {
-        HttpRequest::parse(s.as_bytes())
+    /// `method` for `target`, with one header and a body.
+    fn req(
+        method: &str,
+        target: &str,
+        (name, value): (&str, &str),
+        body: &[u8],
+    ) -> Result<HttpRequest, Box<dyn std::error::Error>> {
+        let request = Request::builder().method(method).uri(target);
+        let (head, ()) = request.header(name, value).body(())?.into_parts();
+        Ok(HttpRequest::new(&head, body.to_vec()).ok_or("no path")?)
     }
+
+    const HOST: (&str, &str) = ("Host", "x");
 
     #[test]
     fn parses_method_path_and_query() -> TestResult {
-        let r = req("GET /api/v1/nodes?limit=5 HTTP/1.1\r\nHost: x\r\n\r\n")?;
+        let r = req("GET", "/api/v1/nodes?limit=5", HOST, b"")?;
         assert_eq!(r.method, "GET");
         assert_eq!(r.path, "/api/v1/nodes");
         assert_eq!(r.query, "limit=5");
@@ -232,7 +178,7 @@ mod tests {
 
     #[test]
     fn path_without_query_has_empty_query() -> TestResult {
-        let r = req("GET /healthz HTTP/1.1\r\n\r\n")?;
+        let r = req("GET", "/healthz", HOST, b"")?;
         assert_eq!(r.path, "/healthz");
         assert_eq!(r.query, "");
         Ok(())
@@ -240,7 +186,7 @@ mod tests {
 
     #[test]
     fn header_lookup_is_case_insensitive() -> TestResult {
-        let r = req("GET / HTTP/1.1\r\nContent-Type: application/json\r\n\r\n")?;
+        let r = req("GET", "/", ("Content-Type", "application/json"), b"")?;
         assert_eq!(r.header("content-type"), Some("application/json"));
         assert_eq!(r.header("CONTENT-TYPE"), Some("application/json"));
         assert_eq!(r.header("missing"), None);
@@ -248,65 +194,67 @@ mod tests {
     }
 
     #[test]
-    fn parses_body_per_content_length() -> TestResult {
-        let r = req("POST /x HTTP/1.1\r\nContent-Length: 5\r\n\r\nhello")?;
+    fn a_request_has_its_body() -> TestResult {
+        let r = req("POST", "/x", HOST, b"hello")?;
         assert_eq!(r.method, "POST");
         assert_eq!(r.body, b"hello");
-        assert_eq!(r.content_length()?, Some(5));
         Ok(())
     }
 
     #[test]
-    fn incomplete_head_is_incomplete() {
-        assert_eq!(
-            HttpRequest::parse(b"GET / HTTP/1.1\r\nHost: x"),
-            Err(ParseError::Incomplete)
-        );
-        assert_eq!(head_end(b"GET / HTTP/1.1\r\nHost: x"), None);
-    }
-
-    #[test]
-    fn head_end_points_past_blank_line() -> TestResult {
-        let buf = b"GET / HTTP/1.1\r\n\r\nBODY";
-        let end = head_end(buf).ok_or("head_end found no blank line")?;
-        assert_eq!(&buf[end..], b"BODY");
+    fn query_value_finds_the_first_one() -> TestResult {
+        let r = req("GET", "/x?watch=true&resourceVersion=8&watch=no", HOST, b"")?;
+        assert_eq!(r.query_value("resourceVersion"), Some("8"));
+        assert_eq!(r.query_value("watch"), Some("true"));
+        let r = req("GET", "/x?a=1&b=2", HOST, b"")?;
+        assert_eq!(r.query_value("c"), None);
         Ok(())
     }
 
     #[test]
-    fn bad_request_line_is_rejected() {
-        assert_eq!(
-            HttpRequest::parse(b"GET\r\n\r\n"),
-            Err(ParseError::BadRequestLine)
-        );
+    fn a_path_is_read_in_one_way_or_not_at_all() {
+        for (path, expected) in [
+            ("/healthz", Some("/healthz")),
+            ("/he%61lthz", Some("/healthz")),
+            ("/a%2Db/c%3Ad", Some("/a-b/c:d")),
+            ("/%c3%bc", Some("/ü")),
+            ("/", Some("/")),
+            ("//a/", Some("//a/")),
+            // Dots are letters of a name, and no name alone.
+            ("/kube-root-ca.crt/...", Some("/kube-root-ca.crt/...")),
+            ("/a/./b", None),
+            ("/a/../b", None),
+            ("/a/%2e%2E/b", None),
+            ("/a/..", None),
+            // `/`, `%`, NUL, the end of a line, and half a letter.
+            ("/a%2Fb", None),
+            ("/a%2fb", None),
+            ("/a%25", None),
+            ("/a%00", None),
+            ("/a%0A", None),
+            ("/a%7f", None),
+            ("/a%c3", None),
+            // No hexadecimal number.
+            ("/a%", None),
+            ("/a%4", None),
+            ("/a%4/", None),
+            ("/a%g1", None),
+            ("/a%+1", None),
+        ] {
+            assert_eq!(plain_path(path).as_deref(), expected, "{path}");
+        }
     }
 
     #[test]
-    fn bad_content_length_is_rejected() -> TestResult {
-        let r = req("GET / HTTP/1.1\r\nContent-Length: abc\r\n\r\n")?;
-        assert_eq!(r.content_length(), Err(ParseError::BadContentLength));
-        Ok(())
-    }
-
-    #[test]
-    fn response_serializes_status_headers_and_body() -> TestResult {
-        let resp = HttpResponse::json(200, "{\"ok\":true}");
-        let bytes = resp.to_bytes();
-        let text = String::from_utf8(bytes)?;
-        assert!(text.starts_with("HTTP/1.1 200 OK\r\n"), "got: {text:?}");
-        assert!(text.contains("Content-Type: application/json\r\n"));
-        assert!(text.contains("Content-Length: 11\r\n"));
-        assert!(text.contains("Connection: close\r\n"));
-        assert!(text.ends_with("\r\n\r\n{\"ok\":true}"));
-        Ok(())
-    }
-
-    #[test]
-    fn reason_phrases_cover_documented_codes() {
-        assert_eq!(reason_phrase(200), "OK");
-        assert_eq!(reason_phrase(201), "Created");
-        assert_eq!(reason_phrase(404), "Not Found");
-        assert_eq!(reason_phrase(405), "Method Not Allowed");
-        assert_eq!(reason_phrase(500), "Internal Server Error");
+    fn a_response_has_the_headers_it_was_given() {
+        let response = HttpResponse::json(405, "{}").with("Allow", "GET");
+        assert_eq!(response.status, 405);
+        let pair = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        let expected = [
+            pair("Content-Type", "application/json"),
+            pair("Allow", "GET"),
+        ];
+        assert_eq!(response.headers, expected);
+        assert_eq!(response.body, b"{}");
     }
 }

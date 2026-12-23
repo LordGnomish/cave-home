@@ -9,7 +9,9 @@
 
 use assert_cmd::Command;
 use predicates::prelude::PredicateBooleanExt;
-use predicates::str::contains;
+use predicates::str::{contains, ends_with};
+use std::io::{Read, Write};
+use std::net::TcpListener;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -36,6 +38,38 @@ fn root_help_lists_every_subcommand() -> TestResult {
         .stdout(contains("hue"))
         .stdout(contains("knx"))
         .stdout(contains("free-home"));
+    Ok(())
+}
+
+/// It is no empty list. The home here is one that gives this answer to
+/// everybody: a sentence alone, or in an object.
+#[test]
+fn what_the_home_does_not_answer_is_said_and_is_a_failure() -> TestResult {
+    let why = "your home does not know this address: use http://127.0.0.1:6443 instead";
+    let object = format!(r#"{{"code":429,"kind":"Status","message":"{why}","reason":""}}"#);
+    for (status, kind, body) in [
+        ("403 Forbidden", "text/plain; charset=utf-8", why),
+        ("429 Too Many Requests", "application/json", &object),
+    ] {
+        let home = TcpListener::bind("127.0.0.1:0")?;
+        let address = home.local_addr()?.to_string();
+        let length = body.len();
+        let answer = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\n\r\n{body}"
+        );
+        let answers = std::thread::spawn(move || -> std::io::Result<()> {
+            let (mut stream, _) = home.accept()?;
+            let _ = stream.read(&mut [0; 1024])?;
+            stream.write_all(answer.as_bytes())
+        });
+        cavehomectl()?
+            .args(["get", "nodes", "--server", &address])
+            .assert()
+            .failure()
+            .stdout("")
+            .stderr(ends_with(format!(" {why}\n")));
+        answers.join().map_err(|_| "the home has ended")??;
+    }
     Ok(())
 }
 
