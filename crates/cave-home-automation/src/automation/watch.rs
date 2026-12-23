@@ -52,6 +52,7 @@ use crate::template::{self, Span, Stamp, Template, Variables, is_yes, states};
 const PAUSE: Duration = Duration::from_secs(1);
 
 /// What a trigger says to whoever follows it.
+#[derive(Clone)]
 pub struct Firing {
     /// That of the event it reacts to.
     pub context: Option<Context>,

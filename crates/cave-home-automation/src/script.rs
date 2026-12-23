@@ -175,7 +175,10 @@ impl Script {
         context: Option<Context>,
         given: &Map<String, Value>,
     ) -> HassResult<()> {
-        let run = run::Run::new(ctx.clone(), context.unwrap_or_default(), &self.name);
+        let context = context.unwrap_or_default();
+        let rules = ctx.sm.switched().rules_of(&ctx.sm, &context);
+        let mut run = run::Run::new(ctx.clone(), context, &self.name);
+        run.rules = rules;
         let value = |(name, value): (&String, &Value)| {
             (name.clone(), minijinja::Value::from_serialize(value))
         };

@@ -24,6 +24,7 @@ use tokio::sync::oneshot;
 
 use super::ScriptContext;
 use super::scope::Scope;
+use crate::automation::cause::Cause;
 use crate::automation::checks::{Moment, duration, is_enabled, is_true};
 use crate::automation::plan::{
     Check, Length, Named, PlannedTrigger, Rounds, Step, StepKind, Watched,
@@ -76,6 +77,8 @@ pub struct Run {
     /// It does not have its own turn yet, and does nothing that is heard of
     /// outside.
     pub is_ahead: Arc<AtomicBool>,
+    /// The rules that have led to it, its own included.
+    pub rules: Cause,
 }
 
 impl Run {
@@ -86,6 +89,7 @@ impl Run {
             name: name.to_owned(),
             is_over: Arc::default(),
             is_ahead: Arc::default(),
+            rules: Cause::default(),
         }
     }
 
@@ -259,6 +263,8 @@ impl Run {
         let bus = &self.home.bus;
         bus.in_turn(&mut || {
             let (data, context) = (data.clone(), self.context.clone());
+            let sm = &self.home.sm;
+            sm.switched().note_event(sm, event_type, &self.rules);
             bus.fire_parts(event_type, data, EventOrigin::Local, context);
         });
     }
@@ -351,7 +357,8 @@ impl Run {
         let (domain, service) = parts
             .ok_or_else(|| HassError::Other(format!("`{action}` is not the name of an action")))?;
         self.turn().await;
-        self.home.sm.switched().note(&self.home.sm, &fields);
+        let (sm, call) = (&self.home.sm, (domain, &fields));
+        sm.switched().note(sm, call, &self.context, &self.rules);
         let (data, context) = (Some(Json::Object(fields)), Some(self.context.clone()));
         let call = self
             .home

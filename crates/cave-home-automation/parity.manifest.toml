@@ -604,7 +604,7 @@ ours     = "src/automation/watch.rs::Watch::is_too_soon — once a second for bo
 
 [[mapped]]
 upstream = "homeassistant/components/automation/__init__.py — rules that start each other by way of what they switch"
-ours     = "src/automation/circles.rs — a deliberate difference: there they go on for ever; here such a rule rests for a minute after 20 starts in 10 seconds"
+ours     = "src/automation/circles.rs — a deliberate difference: there they go on for ever; here a rule that has started itself 20 times in 10 seconds by the same entity or event does not listen to that for a minute, and then once to what it said last; not through a scene, and not when a round takes longer than half a second"
 
 # ---- unmapped (NOT in this crate; tagged for follow-up) ---------------------
 

@@ -474,17 +474,24 @@ async fn the_last_step_of_a_lamp_is_not_lost() -> TestResult {
 /// nor when the lamp has changed since.
 #[tokio::test(start_paused = true)]
 async fn what_is_over_is_not_made_up_for() -> TestResult {
-    let home = around().await?;
-    let heard = home.heard_calls();
-    assert!(home.engine.disable("around"));
-    home.wait(90).await;
-    assert_eq!(heard.calls().len(), 0);
-
-    let home = around().await?;
-    let heard = home.heard_calls();
-    home.states.async_remove("light.one", None);
-    home.wait(90).await;
-    assert_eq!(heard.calls().len(), 0);
+    let text = "- id: flash\n  mode: queued\n  triggers: { trigger: state, entity_id: light.one, \
+                to: \"on\" }\n  actions:\n    - { action: light.turn_off, target: { entity_id: \
+                light.one } }\n    - { action: light.turn_on, target: { entity_id: light.one } }\n";
+    for is_turned_off in [true, false] {
+        let mut home = with_lamps()?;
+        home.set("light.one", "off")?;
+        add(&mut home, text)?;
+        home.set("light.one", "on")?;
+        home.wait(20).await;
+        let heard = home.heard_calls();
+        if is_turned_off {
+            assert!(home.engine.disable("flash") && home.engine.enable("flash"));
+        } else {
+            home.set("light.one", "off")?;
+        }
+        home.wait(90).await;
+        assert_eq!(heard.calls().len(), 0, "{is_turned_off}");
+    }
     Ok(())
 }
 
