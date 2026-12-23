@@ -122,6 +122,17 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn an_address_that_stands_there_twice_is_told() -> TestResult {
+        let (settings, told) = read(
+            "\n  - host: 192.0.2.12\n  - host: 192.0.2.13\n  - host: 192.0.2.12\n    port: 80",
+        )?;
+        assert!(settings.is_none());
+        let expected = "line 4: this address stands in configuration.yaml, line 2 already";
+        assert_eq!(told, [expected]);
+        Ok(())
+    }
+
     /// Whatever is wrong, nobody reads the password.
     #[test]
     fn a_password_is_in_no_message() -> TestResult {
@@ -131,11 +142,17 @@ mod tests {
             "{host: 192.0.2.10, password: [hunter-2]}",
             "{host: 192.0.2.10, password: {hunter-2: 1}}",
             "{host: 192.0.2.10, password: }",
+            "{host: 192.0.2.10, password:hunter-2}",
+            // Without the space it is one text for all of it.
+            "\n  host:192.0.2.12\n  password:hunter-2",
+            "\n  - host:192.0.2.12\n    password:hunter-2",
+            "\n  host: 192.0.2.12\n  password:hunter-2",
+            "\n  password:hunter-2",
         ] {
             let (settings, told) = read(section)?;
             assert!(settings.is_none(), "{section}");
             assert_eq!(told.len(), 1, "{told:?}");
-            assert!(told[0].starts_with("line 1: `"), "{told:?}");
+            assert!(told[0].starts_with("line "), "{told:?}");
             assert!(!told.concat().contains("hunter"), "{told:?}");
         }
         Ok(())

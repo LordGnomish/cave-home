@@ -282,6 +282,11 @@ mod tests {
             assert!(settings.is_none(), "{to}");
             assert_eq!(told, [expected]);
         }
+        // As Home Assistant has it: a section that says nothing is no mistake.
+        let mut empty = home_with("energy:\n")?;
+        assert!(Balance::read(&mut empty, &HomeSettings::default()).is_none());
+        let settings = empty.finish();
+        assert!(settings.checked(&cave_home_hub::Clock::system()).is_ok());
         let (settings, told) = read("  roofs: []\n")?;
         assert!(settings.is_none());
         assert!(told[0].contains("needs a sensor for one part"), "{told:?}");

@@ -140,6 +140,11 @@ mod tests {
                     ("192.0.2.11:502".to_owned(), vec![3], Duration::from_secs(5)),
                 ],
             ),
+            // Many inverters take one connection only.
+            (
+                "[{host: 192.0.2.10}, {host: 192.0.2.10, units: [240, 1]}]",
+                vec![("192.0.2.10:502".to_owned(), vec![1, 240], ten)],
+            ),
         ] {
             let (settings, told) = read(section)?;
             assert_eq!(told, [""; 0], "{section}");
@@ -179,6 +184,16 @@ mod tests {
             (
                 "{host: 192.0.2.10, units: []}",
                 "line 1: `units` needs the number of the device, which is `1` for most",
+            ),
+            (
+                "[{host: 192.0.2.10}, {host: 192.0.2.10, units: 240, scan_interval: 5}]",
+                "line 1: this address stands in configuration.yaml, line 1 already, with another \
+                 `scan_interval`",
+            ),
+            (
+                "\n  host:192.0.2.10",
+                "line 2: an inverter needs fields with a name, a colon and a space, such as \
+                 `host: 192.0.2.10`",
             ),
             (
                 "{host: 192.0.2.10, scan_interval: 0}",

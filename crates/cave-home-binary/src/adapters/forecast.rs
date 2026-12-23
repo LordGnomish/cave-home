@@ -118,7 +118,12 @@ mod tests {
                 None,
                 "line 2: the forecast needs the place of your home",
             ),
-            (&*steep, Some(place), "line 3: panel tilt must be"),
+            (&*steep, Some(place), "line 5: `declination` "),
+            (
+                "solar_forecast:\n",
+                Some(place),
+                "line 1: `roofs` is missing",
+            ),
             (
                 "solar_forecast:\n  roofs: []\n",
                 Some(place),
