@@ -4,10 +4,12 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use cave_home_automation::automation::{
     Action, AutomationConfig, AutomationEngine, AutomationHandle, Condition, Trigger,
 };
+use cave_home_automation::clock::{Clock, TestClock};
 use cave_home_automation::scene::SceneRegistry;
 use cave_home_automation::service::service_handler;
 use cave_home_automation::{
@@ -15,6 +17,7 @@ use cave_home_automation::{
     SupportsResponse,
 };
 use serde_json::Value;
+use time::OffsetDateTime;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 pub type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -42,8 +45,23 @@ pub struct Home {
 impl Home {
     /// A home whose `actions` (`light.turn_on`) write down their calls.
     pub fn with(actions: &[&str]) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::by(Clock::system(), actions)
+    }
+
+    /// The same home in `zone`, where it is `start`. Its clock goes on when
+    /// the test [waits](Self::wait).
+    pub fn at(
+        start: OffsetDateTime,
+        zone: &str,
+        actions: &[&str],
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::by(TestClock::at(start).clock().in_zone(zone)?, actions)
+    }
+
+    /// The same home by the clock `clock`.
+    pub fn by(clock: Clock, actions: &[&str]) -> Result<Self, Box<dyn std::error::Error>> {
         let bus: Arc<dyn EventBus> = Arc::new(InMemoryEventBus::new());
-        let states = Arc::new(StateMachine::new(bus.clone()));
+        let states = Arc::new(StateMachine::with_clock(bus.clone(), clock));
         let services = Arc::new(ServiceRegistry::new(bus.clone()));
         let engine = AutomationEngine::new(
             states.clone(),
@@ -108,6 +126,12 @@ impl Home {
     pub fn send(&self, event_type: &str, data: Value) {
         self.bus
             .fire_parts(event_type, data, EventOrigin::Local, Context::new());
+    }
+
+    /// Waits for `seconds`, in a test whose time stands still: they pass at
+    /// once, with everything that happens in them.
+    pub async fn wait(&self, seconds: u64) {
+        tokio::time::sleep(Duration::from_secs(seconds)).await;
     }
 
     /// The calls since the last time, without those that still wait for

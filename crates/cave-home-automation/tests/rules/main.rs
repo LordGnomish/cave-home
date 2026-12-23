@@ -5,7 +5,9 @@
 mod answers;
 mod any_text;
 mod changes;
+mod clock;
 mod forms;
+mod hours;
 mod limits;
 mod once;
 mod problems;

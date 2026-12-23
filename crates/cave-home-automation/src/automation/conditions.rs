@@ -507,19 +507,21 @@ mod tests {
         )
     }
 
+    /// `after` is not earlier than `before`, so only what lies in front of the
+    /// one and behind the other is left out, and that is nothing.
     #[test]
-    fn time_window_with_equal_bounds_never_matches() -> TestResult {
-        let never = [
-            (0, 0, 0, false),
-            (11, 59, 59, false),
-            (12, 0, 0, false),
-            (12, 0, 1, false),
-            (23, 59, 59, false),
+    fn time_window_with_equal_bounds_is_the_whole_day() -> TestResult {
+        let always = [
+            (0, 0, 0, true),
+            (11, 59, 59, true),
+            (12, 0, 0, true),
+            (12, 0, 1, true),
+            (23, 59, 59, true),
         ];
-        assert_window(Some("12:00"), Some("12:00"), &never)?;
+        assert_window(Some("12:00"), Some("12:00"), &always)?;
         // The same instant written with and without seconds.
-        assert_window(Some("12:00"), Some("12:00:00"), &never)?;
-        assert_window(Some("00:00"), Some("00:00"), &never)
+        assert_window(Some("12:00"), Some("12:00:00"), &always)?;
+        assert_window(Some("00:00"), Some("00:00"), &always)
     }
 
     #[test]
@@ -632,8 +634,9 @@ mod tests {
         let sm = empty_machine();
         assert!(time_condition(None, None).evaluate(&sm)?);
         assert!(time_condition(Some("00:00"), None).evaluate(&sm)?);
-        assert!(!time_condition(None, Some("00:00")).evaluate(&sm)?);
-        assert!(!time_condition(Some("12:00"), Some("12:00")).evaluate(&sm)?);
+        // Two bounds that are the same time leave nothing out.
+        assert!(time_condition(None, Some("00:00")).evaluate(&sm)?);
+        assert!(time_condition(Some("12:00"), Some("12:00")).evaluate(&sm)?);
         // Two same-day windows that never overlap.
         let disjoint = Condition::And {
             conditions: vec![
