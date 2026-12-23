@@ -313,7 +313,7 @@ fn seconds(time: SystemTime) -> u64 {
 mod tests {
     //! The clock is paused and moves when a test says so.
 
-    use super::{Cookie, Id, RENEWAL, Sessions};
+    use super::{Cookie, Id, RENEWAL, Sessions, seconds};
     use crate::limits::{LONGEST_ABSENCE, SESSIONS};
     use crate::testing::{TestError, TestResult};
     use hyper::HeaderMap;
@@ -516,6 +516,24 @@ mod tests {
         assert!(is_in_on(day(20_010), &sessions, &cookie));
         let used: Vec<u64> = sessions.to_keep(&[], day(20_010)).into_values().collect();
         assert_eq!(used, [20_010 * DAY.as_secs()]);
+        Ok(())
+    }
+
+    /// The dates in the file may be anything, also some that are to come.
+    #[tokio::test(start_paused = true)]
+    async fn whoever_came_since_the_start_was_there_more_recently_than_the_others() -> TestResult {
+        let before = none();
+        let mut cookies = Vec::new();
+        let mut kept = BTreeMap::new();
+        for number in 0..SESSIONS {
+            let cookie = begun(&before)?;
+            kept.insert(before.id(&cookie), seconds(day(100)) + number as u64);
+            cookies.push(cookie);
+        }
+        let sessions = started(&kept);
+        assert!(is_in_on(day(1), &sessions, &cookies[0]));
+        let ended = sessions.begin(&Cookie::new()?, &[]);
+        assert_eq!(ended, [before.id(&cookies[1])]);
         Ok(())
     }
 

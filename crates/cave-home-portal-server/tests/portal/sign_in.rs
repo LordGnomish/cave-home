@@ -569,10 +569,12 @@ async fn one_more_than_four_of_one_address_is_told_to_try_again_later() -> TestR
     for _ in 0..4 {
         waiting.push(sent(&hub, &child, &token, "please").await?);
     }
+    let lines = hub.lines.all();
     // Not even the right password is looked at now.
     let mut one_more = sent(&hub, &child, &token, &hub.password).await?;
     let answer = one_more.answer().await?;
     assert_eq!(answer.leads_to(), Some("/sign-in"), "{answer:?}");
+    assert_eq!(hub.lines.all(), lines, "nobody was wrong");
     // Its connection is for others.
     assert_eq!(answer.header("connection"), Some("close"));
     assert_eq!(one_more.rest().await?, "");
