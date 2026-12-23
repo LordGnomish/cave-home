@@ -161,6 +161,32 @@ async fn rules_use_them_and_they_are_worth_the_same_after_a_restart() -> TestRes
     Ok(())
 }
 
+/// The timer was over while the home stood still. The fan goes off all the same,
+/// because the rules are there when they hear of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rule_hears_of_a_timer_that_was_over_during_a_stop() -> TestResult {
+    let folder = folder()?;
+    let folder = folder.path();
+    let text = HOME.replace("{duration: 1}", "{duration: 3600, restore: true}");
+    write(folder, FILE, &format!("{text}{RULES}"))?;
+    let home = Program::run(folder, &[]).await?;
+    becomes(folder, "timer.bath", "active").await?;
+    home.stop().await?;
+    assert_eq!(kept(folder, "input_boolean.film").as_deref(), Some("off"));
+
+    // That was long ago.
+    let path = folder.join(cave_home_helpers::FILE_NAME);
+    let mut file: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    let end = file.pointer_mut("/states/timer.bath/attributes/finishes_at");
+    *end.ok_or("the timer has no end")? = "2024-02-03T04:05:06+00:00".into();
+    write(folder, cave_home_helpers::FILE_NAME, &file.to_string())?;
+    let home = Program::run(folder, &[]).await?;
+    becomes(folder, "input_boolean.film", "on").await?;
+    home.stop().await?;
+    assert_eq!(kept(folder, "timer.bath").as_deref(), Some("idle"));
+    Ok(())
+}
+
 /// Nobody loses the name and the room of a timer because of a slip.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_mistake_takes_nothing_out_of_the_home() -> TestResult {
