@@ -431,8 +431,8 @@ fn a_move_does_not_change_until_when_the_home_was_there() -> TestResult {
     assert_eq!(history.known_until(), end);
     history.tidy(end, true)?;
     drop(history);
-    // Also when a file of old averages has to be repaired.
-    let name = disk.names().into_iter().find(|n| n.starts_with("hours-"));
+    // Also when a file of averages has to be repaired that is from before.
+    let name = disk.names().into_iter().rfind(|n| n.starts_with("hours-"));
     let name = name.ok_or("no averages")?;
     let mut content = disk.content(&name).ok_or("no content")?;
     content[9] ^= 0xFF;
