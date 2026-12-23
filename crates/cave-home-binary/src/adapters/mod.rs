@@ -35,6 +35,7 @@ mod opensprinkler;
 mod presence;
 mod sunspec;
 mod tasmota;
+mod unifi;
 mod vacuums;
 mod zigbee;
 
@@ -70,6 +71,7 @@ const ALL: &[Entry] = &[
     entry::<esphome::Esphome>(),
     entry::<freeathome::FreeAtHome>(),
     entry::<vacuums::Robots>(),
+    entry::<unifi::Console>(),
     // These two look at the sensors of all the others.
     entry::<forecast::Forecast>(),
     entry::<energy::Balance>(),

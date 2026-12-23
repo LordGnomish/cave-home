@@ -120,7 +120,7 @@ use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 
 /// What the home has to know about the console.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnifiConfig {
     /// The data folder of the home. The adapter keeps [`FILE_NAME`] in it.
     pub data_dir: PathBuf,
