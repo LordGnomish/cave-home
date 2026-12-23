@@ -471,6 +471,44 @@ mod tests {
         assert_eq!(d.n, 7);
     }
 
+    /// What a console says is for the home, and an error may go to a log.
+    #[test]
+    fn an_error_says_where_and_not_what() {
+        #[derive(Debug, serde::Deserialize)]
+        struct List {
+            #[serde(rename = "data")]
+            _data: Vec<u8>,
+        }
+        for (body, place) in [
+            (r#"{"data":{"name":"Kestrel"}}"#, "column 8"),
+            (r#"{"data":"Kestrel"}"#, "column 17"),
+            (r#"{"data":[7,"Kestrel"]}"#, "column 20"),
+            (r#"{"data":["Kestrel"#, "column 17"),
+            ("Kestrel", "column 1"),
+        ] {
+            let answer = HttpResponse::json(200, body);
+            let error = answer.json_body::<List>().err();
+            assert!(matches!(error, Some(UnifiError::Decode(_))), "{body}");
+            let printed = error.map(|error| format!("{error} {error:?}"));
+            let printed = printed.unwrap_or_default();
+            assert!(printed.contains(place), "{printed}");
+            assert!(!printed.contains("Kestrel"), "{printed}");
+        }
+    }
+
+    #[test]
+    fn what_is_printed_of_an_answer_is_how_long_it_is() {
+        let answer = HttpResponse::json(200, r#"{"name":"Kestrel"}"#)
+            .with_header("Set-Cookie", "TOKEN=the-cookie; Path=/");
+        let printed = format!("{answer:?}");
+        for part in ["200", "set-cookie", "body_len: 18"] {
+            assert!(printed.contains(part), "{printed}");
+        }
+        for content in ["Kestrel", "the-cookie", "75"] {
+            assert!(!printed.contains(content), "{printed}");
+        }
+    }
+
     #[test]
     fn response_json_body_bad_json_is_decode_error_with_snippet() {
         let resp = HttpResponse::json(200, b"not json".to_vec());

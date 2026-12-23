@@ -606,6 +606,24 @@ mod tests {
         assert_eq!(client.transport().request_count(), 1);
     }
 
+    /// Only the reason that the console gives, and on one line of a log.
+    #[tokio::test]
+    async fn an_error_has_the_reason_and_nothing_else_of_the_answer() -> TestResult {
+        let t = MockTransport::new();
+        let long = "x".repeat(1000);
+        let answer = format!(
+            r#"{{"meta":{{"rc":"error","msg":"api.err.\nBusy {long}"}},"data":[{{"name":"Kestrel"}}]}}"#
+        );
+        t.push(HttpResponse::json(500, answer));
+        let client = ConsoleClient::new(unifi_os(), t, Credentials::api_key("K"));
+        let error = client.send(get(), "x").await.err().ok_or("no error")?;
+        let printed = format!("{error} {error:?}");
+        assert!(printed.contains("api.err. Busy"), "{printed}");
+        assert!(!printed.contains("Kestrel"), "{printed}");
+        assert!(printed.len() < 400, "{}", printed.len());
+        Ok(())
+    }
+
     #[tokio::test]
     async fn non_success_status_is_classified_with_message() {
         let t = MockTransport::new();

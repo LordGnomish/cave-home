@@ -708,6 +708,18 @@ mod tests {
         assert_eq!(req.url, "wss://h:443/proxy/protect/ws/updates");
     }
 
+    #[test]
+    fn what_is_printed_of_a_message_is_how_long_it_is() {
+        for (message, expected) in [
+            (WsMessage::Text("Kestrel".to_owned()), "Text(7 bytes)"),
+            (WsMessage::Binary(vec![77, 78]), "Binary(2 bytes)"),
+            (WsMessage::Ping(vec![77]), "Ping(1 bytes)"),
+            (WsMessage::Close, "Close"),
+        ] {
+            assert_eq!(format!("{message:?}"), expected);
+        }
+    }
+
     #[tokio::test]
     async fn pump_forwards_data_and_counts_per_pillar() {
         let metrics = Arc::new(Metrics::new());

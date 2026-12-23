@@ -73,6 +73,8 @@ pub enum Fault {
     Status(u16),
     /// No JSON.
     Garbage,
+    /// What it has to say, in a form that nobody expects.
+    OtherForm,
     /// An answer without a mistake, and more than anybody wants to read.
     TooLong,
     /// It is somewhere else.
@@ -330,6 +332,11 @@ async fn serve(mind: &Mind, acceptor: TlsAcceptor, guest: TcpStream) -> Result<(
             Some(Fault::Status(status)) => (status, String::new(), Vec::new()),
             Some(Fault::Moved) => (302, "location: /moved\r\n".to_owned(), Vec::new()),
             Some(Fault::Garbage) => (200, String::new(), b"<html>".to_vec()),
+            Some(Fault::OtherForm) => {
+                let (status, headers, answer) = mind.answer(&request, &body);
+                let answer = String::from_utf8(answer)?.replace(['[', ']'], "");
+                (status, headers, answer.into_bytes())
+            }
             Some(Fault::TooLong) => {
                 let mut answer = vec![b' '; 17 * 1024 * 1024];
                 answer.extend(br#"{"meta":{"rc":"ok"},"data":[]}"#);

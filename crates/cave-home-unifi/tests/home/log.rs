@@ -3,10 +3,10 @@
 //! sentences of one console are told by its address.
 
 use crate::console::{Console, Fault, Identity, KEY, PASSWORD, TOKEN};
-use crate::house::{House, fingerprint, things, with_key};
-use crate::support::{TestResult, call, until, until_it_is, within};
+use crate::house::{House, config, fingerprint, things, with_key};
+use crate::support::{Scratch, TestResult, call, until, until_it_is, within};
 use cave_home_unifi::Fingerprint;
-use cave_home_unifi::home::{FILE_NAME, LineStatus, Trouble};
+use cave_home_unifi::home::{FILE_NAME, LineStatus, Trouble, Unifi};
 use parking_lot::Mutex;
 use serde_json::json;
 use std::fmt;
@@ -151,6 +151,31 @@ async fn a_console_that_goes_and_comes_back_is_said_once() -> TestResult {
     assert_eq!(gone.count(), 3, "{said:?}");
     is_plain(&address);
     house.stop().await
+}
+
+/// A console of tomorrow may say things in another way. The log says that much,
+/// and not what they were.
+#[tokio::test]
+async fn an_answer_that_cannot_be_read_is_not_repeated() -> TestResult {
+    lines();
+    let scratch = Scratch::new()?;
+    let mut things = things();
+    things.wifi.truncate(1);
+    let console = Console::start(things).await?;
+    let address = console.address.to_string();
+    let wifi = "/proxy/network/api/s/default/rest/wlanconf";
+    console.mind.fails(wifi, Some(Fault::OtherForm));
+    let home = scratch.home()?;
+    let mut settings = config(&scratch, &console);
+    settings.protect = false;
+    settings.access = None;
+    let unifi = Unifi::start(settings, &home)?;
+    is_said(&address, "by their phones").await?;
+    is_plain(&address);
+    within("the stop", unifi.stop()).await?;
+    home.stop().await?;
+    console.stop().await?;
+    Ok(())
 }
 
 #[tokio::test]
