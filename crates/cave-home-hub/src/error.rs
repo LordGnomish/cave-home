@@ -31,10 +31,12 @@ pub enum HomeError {
         path.display()
     )]
     Unreadable { path: PathBuf, reason: io::Error },
-    /// The file does not hold what a home knows, or not all of it.
+    /// The file does not hold what a home knows, or not all of it. Without it
+    /// the entity ids are given anew, and those are what automations go by.
     #[error(
         "the names and rooms of your home in `{}` are damaged — put a saved copy back, or delete \
-         the file: your home then starts without the names and rooms you gave it",
+         the file: your home then starts without the names and rooms you gave it, and your \
+         automations may switch other devices until you have checked them",
         path.display()
     )]
     Damaged { path: PathBuf },
