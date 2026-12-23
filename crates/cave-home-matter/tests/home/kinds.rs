@@ -33,7 +33,12 @@ fn shown(house: &House) -> Vec<(String, String, String, String)> {
 
 fn expected(all: &[(&str, &str, &str, &str)]) -> Vec<(String, String, String, String)> {
     let one = |(id, state, class, unit): &(&str, &str, &str, &str)| {
-        ((*id).into(), (*state).into(), (*class).into(), (*unit).into())
+        (
+            (*id).into(),
+            (*state).into(),
+            (*class).into(),
+            (*unit).into(),
+        )
     };
     all.iter().map(one).collect()
 }
@@ -51,8 +56,18 @@ async fn sensors_have_the_units_of_a_household() -> TestResult {
         expected(&[
             ("sensor.example_lamp_battery", "87", "battery", "%"),
             ("sensor.example_lamp_humidity", "45.25", "humidity", "%"),
-            ("sensor.example_lamp_illuminance", "100.0", "illuminance", "lx"),
-            ("sensor.example_lamp_temperature", "-4.5", "temperature", "°C"),
+            (
+                "sensor.example_lamp_illuminance",
+                "100.0",
+                "illuminance",
+                "lx"
+            ),
+            (
+                "sensor.example_lamp_temperature",
+                "-4.5",
+                "temperature",
+                "°C"
+            ),
         ])
     );
     let class = house.attribute("sensor.example_lamp_temperature", "state_class");
@@ -81,7 +96,12 @@ async fn a_plug_measures_power_and_energy() -> TestResult {
     assert_eq!(
         shown(&house),
         expected(&[
-            ("sensor.example_lamp_active_current", "0.180", "current", "A"),
+            (
+                "sensor.example_lamp_active_current",
+                "0.180",
+                "current",
+                "A"
+            ),
             ("sensor.example_lamp_energy", "12.345678", "energy", "kWh"),
             ("sensor.example_lamp_power", "41.250", "power", "W"),
             ("sensor.example_lamp_voltage", "230.100", "voltage", "V"),
@@ -96,7 +116,10 @@ async fn a_plug_measures_power_and_energy() -> TestResult {
     device.set(at(2, 0x90, 8), Value::Null).await;
     house.is("sensor.example_lamp_power", "unknown").await?;
     house
-        .call("switch.turn_off", json!({"entity_id": "switch.example_lamp"}))
+        .call(
+            "switch.turn_off",
+            json!({"entity_id": "switch.example_lamp"}),
+        )
         .await?;
     house.is("switch.example_lamp", "off").await?;
     Ok(())
@@ -116,14 +139,26 @@ async fn doors_and_movement_are_on_and_off() -> TestResult {
         expected(&[
             // Contact is a door that is closed.
             ("binary_sensor.example_lamp_door_1", "off", "door", ""),
-            ("binary_sensor.example_lamp_occupancy", "on", "occupancy", ""),
-            ("binary_sensor.example_lamp_water_leak_3", "off", "moisture", ""),
+            (
+                "binary_sensor.example_lamp_occupancy",
+                "on",
+                "occupancy",
+                ""
+            ),
+            (
+                "binary_sensor.example_lamp_water_leak_3",
+                "off",
+                "moisture",
+                ""
+            ),
         ])
     );
     device.set(at(1, 0x45, 0), Value::Bool(false)).await;
     house.is("binary_sensor.example_lamp_door_1", "on").await?;
     device.set(at(2, 0x406, 0), Value::from(0_u8)).await;
-    house.is("binary_sensor.example_lamp_occupancy", "off").await?;
+    house
+        .is("binary_sensor.example_lamp_occupancy", "off")
+        .await?;
     Ok(())
 }
 
@@ -142,17 +177,19 @@ async fn a_button_says_what_was_done_with_it() -> TestResult {
     );
     let (house, device) = House::with(button).await?;
     let id = "event.example_lamp_button";
-    let types = ["multi_press_1", "multi_press_2", "multi_press_3", "long_press", "long_release"];
+    let types = [
+        "multi_press_1",
+        "multi_press_2",
+        "multi_press_3",
+        "long_press",
+        "long_release",
+    ];
     assert_eq!(house.attribute(id, "event_types"), json!(types));
     assert_eq!(house.attribute(id, "device_class"), json!("button"));
     assert_eq!(house.state(id).as_deref(), Some("unknown"));
 
-    let presses = |count: u8| {
-        Value::structure([
-            (0, Some(Value::from(1_u8))),
-            (1, Some(Value::from(count))),
-        ])
-    };
+    let presses =
+        |count: u8| Value::structure([(0, Some(Value::from(1_u8))), (1, Some(Value::from(count)))]);
     // It is pressed, which is no news for a button that counts.
     let pressed = Value::structure([(0, Some(Value::from(1_u8)))]);
     device.happens(1, 0x3B, 1, pressed).await;
@@ -181,7 +218,11 @@ async fn blinds_are_open_at_a_hundred() -> TestResult {
             (0x102, 0, Value::from(0_u8)),
             (0x102, 10, Value::from(0_u8)),
             (0x102, 14, Value::from(2500_u16)),
-            (0x102, 0xFFF9, Value::Array([0_u8, 1, 2, 5].map(Value::from).into())),
+            (
+                0x102,
+                0xFFF9,
+                Value::Array([0_u8, 1, 2, 5].map(Value::from).into()),
+            ),
         ],
     );
     let (house, device) = House::with(blind).await?;
@@ -217,7 +258,12 @@ async fn a_lock_is_locked_or_not() -> TestResult {
     house.is(id, "unknown").await?;
     // Who has done it.
     device
-        .happens(1, 0x101, 2, Value::structure([(1, Some(Value::from(3_u8)))]))
+        .happens(
+            1,
+            0x101,
+            2,
+            Value::structure([(1, Some(Value::from(3_u8)))]),
+        )
         .await;
     house
         .until(|house| house.attribute(id, "changed_by") == json!("Keypad"))
@@ -253,7 +299,10 @@ async fn a_thermostat_heats() -> TestResult {
     ] {
         assert_eq!(house.attribute(id, name), value, "{name}");
     }
-    assert_eq!(house.state("sensor.example_lamp_temperature").as_deref(), Some("20.5"));
+    assert_eq!(
+        house.state("sensor.example_lamp_temperature").as_deref(),
+        Some("20.5")
+    );
     device.set(at(1, 0x201, 0x1C), Value::from(0_u8)).await;
     house.is(id, "off").await?;
     Ok(())
@@ -266,7 +315,10 @@ async fn two_of_a_kind_have_their_number_in_the_name() -> TestResult {
         .with(1, &[0x010A], [(6, 0, Value::Bool(false))])
         .with(2, &[0x010A], [(6, 0, Value::Bool(true))]);
     let (house, _device) = House::with(strip).await?;
-    let ids = ["switch.example_lamp_switch_1", "switch.example_lamp_switch_2"];
+    let ids = [
+        "switch.example_lamp_switch_1",
+        "switch.example_lamp_switch_2",
+    ];
     assert_eq!(house.entities(), ids);
     let name = house.attribute(ids[1], "friendly_name");
     assert_eq!(name, json!("Example Lamp Switch (2)"));
@@ -286,7 +338,11 @@ async fn a_lamp_of_an_unknown_kind_is_known_by_its_colours() -> TestResult {
                 (0x300, 1, Value::from(0_u8)),
             ],
         )
-        .with(2, &[0x0100], [(6, 0, Value::Bool(true)), (8, 0, Value::from(9_u8))]);
+        .with(
+            2,
+            &[0x0100],
+            [(6, 0, Value::Bool(true)), (8, 0, Value::from(9_u8))],
+        );
     let (house, _device) = House::with(lamp).await?;
     let ids = ["light.example_lamp_light_1", "light.example_lamp_light_2"];
     assert_eq!(house.entities(), ids);

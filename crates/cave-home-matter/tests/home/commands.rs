@@ -12,7 +12,12 @@ use std::num::NonZeroU8;
 /// The last command the device has heard: its cluster, its number, and the
 /// numbers in its first fields.
 fn last(device: &Device) -> Option<(u32, u32, Vec<i64>)> {
-    let (Command { cluster, command, .. }, fields) = device.heard().pop()?;
+    let (
+        Command {
+            cluster, command, ..
+        },
+        fields,
+    ) = device.heard().pop()?;
     let numbers = (0..8).map_while(|name| fields.get(name)?.number());
     Some((cluster, command, numbers.collect()))
 }
@@ -29,19 +34,30 @@ async fn a_lamp_takes_a_colour() -> TestResult {
     house.matter.ask(id, with(Color::Hs(180.0, 50.0))).await?;
     house.is(id, "on").await?;
     let heard = lamp.heard();
-    let commands: Vec<_> = heard.iter().map(|(one, _)| (one.cluster, one.command)).collect();
+    let commands: Vec<_> = heard
+        .iter()
+        .map(|(one, _)| (one.cluster, one.command))
+        .collect();
     assert_eq!(commands, [(0x300, 6), (6, 1)]);
     let (_, fields) = heard.first().ok_or("nothing")?;
-    let numbers: Vec<u16> = (0..5).filter_map(|name| fields.get(name)?.number()).collect();
+    let numbers: Vec<u16> = (0..5)
+        .filter_map(|name| fields.get(name)?.number())
+        .collect();
     assert_eq!(numbers, [127, 127, 0, 1, 1]);
 
     house.matter.ask(id, with(Color::Kelvin(2700))).await?;
     let sent = lamp.heard();
-    let white = sent.iter().find(|(one, _)| one.command == 10).ok_or("no white")?;
+    let white = sent
+        .iter()
+        .find(|(one, _)| one.command == 10)
+        .ok_or("no white")?;
     assert_eq!(white.1.get(0).and_then(Value::number), Some(370_u16));
     house.matter.ask(id, with(Color::Xy(0.5, 0.25))).await?;
     let sent = lamp.heard();
-    let point = sent.iter().find(|(one, _)| one.command == 7).ok_or("no colour")?;
+    let point = sent
+        .iter()
+        .find(|(one, _)| one.command == 7)
+        .ok_or("no colour")?;
     assert_eq!(point.1.get(0).and_then(Value::number), Some(32_768_u16));
 
     let both = Wish::On {
@@ -49,7 +65,10 @@ async fn a_lamp_takes_a_colour() -> TestResult {
         color: Some(Color::Kelvin(4000)),
     };
     house.matter.ask(id, both).await?;
-    assert_eq!(last(&lamp).map(|(cluster, command, _)| (cluster, command)), Some((8, 4)));
+    assert_eq!(
+        last(&lamp).map(|(cluster, command, _)| (cluster, command)),
+        Some((8, 4))
+    );
     Ok(())
 }
 
@@ -63,7 +82,11 @@ async fn blinds_go_where_they_are_sent() -> TestResult {
             (0x102, 10, Value::from(0_u8)),
             (0x102, 14, Value::from(0_u16)),
             (0x102, 15, Value::from(0_u16)),
-            (0x102, 0xFFF9, Value::Array([0_u8, 1, 2, 5, 8].map(Value::from).into())),
+            (
+                0x102,
+                0xFFF9,
+                Value::Array([0_u8, 1, 2, 5, 8].map(Value::from).into()),
+            ),
         ],
     );
     let (house, device) = House::with(blind).await?;
@@ -79,7 +102,10 @@ async fn blinds_go_where_they_are_sent() -> TestResult {
         assert_eq!(last(&device), Some(expected), "{wish:?}");
     }
     house.is(id, "open").await?;
-    assert_eq!(house.attribute(id, "current_position"), serde_json::json!(30));
+    assert_eq!(
+        house.attribute(id, "current_position"),
+        serde_json::json!(30)
+    );
     Ok(())
 }
 
@@ -136,8 +162,20 @@ async fn a_thermostat_is_set() -> TestResult {
     assert_eq!(house.attribute(id, "temperature"), serde_json::json!(26.0));
     house.matter.ask(id, Wish::Temperature(24.0)).await?;
     assert_eq!(device.get(at(1, 0x201, 0x11)), Some(Value::Signed(2400)));
-    assert!(house.matter.ask(id, Wish::Mode("dry".into())).await.is_err());
-    assert!(house.matter.ask(id, Wish::Temperature(f64::NAN)).await.is_err());
+    assert!(
+        house
+            .matter
+            .ask(id, Wish::Mode("dry".into()))
+            .await
+            .is_err()
+    );
+    assert!(
+        house
+            .matter
+            .ask(id, Wish::Temperature(f64::NAN))
+            .await
+            .is_err()
+    );
     assert_eq!(device.written().len(), 3);
     Ok(())
 }
@@ -163,11 +201,7 @@ async fn whoever_wants_what_a_device_cannot_do_is_told() -> TestResult {
 /// A lamp that does not answer does not hold up the others.
 #[tokio::test]
 async fn a_command_for_a_lamp_without_power_ends() -> TestResult {
-    let memory = Memory {
-        latest: 1,
-        ..Memory::lamp()?
-    };
-    let (house, lamp) = House::with(memory).await?;
+    let (house, lamp) = House::with(Memory::lamp()?.talkative()).await?;
     drop(lamp.stop().await?);
     let id = "light.example_lamp";
     house.is(id, "unavailable").await?;

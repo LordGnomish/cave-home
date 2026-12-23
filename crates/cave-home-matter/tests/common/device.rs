@@ -61,7 +61,7 @@ pub struct Memory {
     next_event: u64,
     events: Vec<Value>,
     /// How many seconds it is silent at most.
-    pub latest: u16,
+    latest: u16,
 }
 
 struct State {
@@ -173,6 +173,12 @@ impl Memory {
                 (0x300, 0x400C, Value::from(500_u16)),
             ],
         ))
+    }
+
+    /// The same, and it says something every second, so that a test need not
+    /// wait for a minute to notice that it does not.
+    pub fn talkative(self) -> Self {
+        Self { latest: 1, ..self }
     }
 
     pub fn product(&self) -> &Product {

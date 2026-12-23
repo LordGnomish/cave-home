@@ -21,10 +21,14 @@ async fn the_digits_from_the_box_bring_a_lamp_into_the_home() -> TestResult {
     assert_eq!(added.entities, [LAMP]);
     assert_eq!(house.state(LAMP).as_deref(), Some("off"));
 
-    house.call("light.turn_on", json!({"entity_id": LAMP})).await?;
+    house
+        .call("light.turn_on", json!({"entity_id": LAMP}))
+        .await?;
     house.is(LAMP, "on").await?;
     assert_eq!(lamp.get(at(1, 6, 0)), Some(Value::Bool(true)));
-    house.call("light.toggle", json!({"entity_id": LAMP})).await?;
+    house
+        .call("light.toggle", json!({"entity_id": LAMP}))
+        .await?;
     house.is(LAMP, "off").await?;
     Ok(())
 }
@@ -47,11 +51,18 @@ async fn the_home_knows_what_the_device_is() -> TestResult {
     let [own, serial] = names.as_slice() else {
         return Err(format!("two names, not {names:?}").into());
     };
-    assert!(own.starts_with("deviceid_") && own.ends_with("-MatterNodeDevice"), "{own}");
+    assert!(
+        own.starts_with("deviceid_") && own.ends_with("-MatterNodeDevice"),
+        "{own}"
+    );
     assert_eq!(*serial, "serial_SN-0001");
     let entity = house.home.entities().get(LAMP).ok_or("no lamp")?;
     assert_eq!(entity.platform, "matter");
-    assert!(entity.unique_id.ends_with("-MatterNodeDevice-1-MatterLight-6-0"));
+    assert!(
+        entity
+            .unique_id
+            .ends_with("-MatterNodeDevice-1-MatterLight-6-0")
+    );
     Ok(())
 }
 

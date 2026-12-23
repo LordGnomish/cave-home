@@ -4,7 +4,7 @@
 use crate::TestResult;
 use crate::device::{DIGITS, Device, Memory, at};
 use crate::support::Folder;
-use cave_home_matter::attestation::{Maker, Trusted};
+use cave_home_matter::attestation::{Maker, Trusted, WhoSigned};
 use cave_home_matter::commissioner::{Added, Hub, JoinError};
 use cave_home_matter::discovery::Network;
 use cave_home_matter::im::Attribute;
@@ -70,9 +70,14 @@ async fn a_lamp_is_added_with_the_digits_from_its_box() -> TestResult {
 async fn a_lamp_of_a_known_maker_is_known() -> TestResult {
     let memory = Memory::lamp()?;
     let authority = X509::from_der(&memory.product().authority)?;
-    let home = Home::new(Trusted::new([authority])).await?;
+    let signer = X509::from_der(&memory.product().signer)?;
+    let home = Home::new(Trusted::new([authority, signer])).await?;
     let _lamp = Device::start(memory, &home.network).await?;
-    assert_eq!(home.add(DIGITS).await?.findings.maker, Maker::Known);
+    let findings = home.add(DIGITS).await?.findings;
+    assert_eq!(
+        (findings.maker, findings.declaration),
+        (Maker::Known, WhoSigned::Known)
+    );
     Ok(())
 }
 

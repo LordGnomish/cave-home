@@ -48,6 +48,8 @@ pub mod error;
 pub mod fabric;
 pub mod group_key;
 pub mod handshake;
+#[cfg(feature = "hub")]
+pub mod home;
 pub mod identity;
 pub mod im;
 pub mod link;

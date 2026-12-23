@@ -11,18 +11,9 @@ use std::time::Duration;
 
 const LAMP: &str = "light.example_lamp";
 
-/// A lamp that says something every second, so that a test need not wait for a
-/// minute to notice that it does not.
-fn talkative() -> TestResult<Memory> {
-    Ok(Memory {
-        latest: 1,
-        ..Memory::lamp()?
-    })
-}
-
 #[tokio::test]
 async fn a_lamp_without_power_is_not_available_and_comes_back() -> TestResult {
-    let (house, lamp) = House::with(talkative()?).await?;
+    let (house, lamp) = House::with(Memory::lamp()?.talkative()).await?;
     let mut memory = lamp.stop().await?;
     house.is(LAMP, "unavailable").await?;
     // Somebody has switched it meanwhile. It is somewhere else now, because
@@ -32,7 +23,9 @@ async fn a_lamp_without_power_is_not_available_and_comes_back() -> TestResult {
     house.is(LAMP, "on").await?;
     // The two have gone on from their last session.
     assert_eq!(lamp.sessions(), (0, 1));
-    house.call("light.turn_off", json!({"entity_id": LAMP})).await?;
+    house
+        .call("light.turn_off", json!({"entity_id": LAMP}))
+        .await?;
     house.is(LAMP, "off").await?;
     Ok(())
 }
@@ -40,7 +33,7 @@ async fn a_lamp_without_power_is_not_available_and_comes_back() -> TestResult {
 /// A lamp that is quiet for a while is still there: it says so.
 #[tokio::test]
 async fn a_quiet_lamp_stays_available() -> TestResult {
-    let (house, lamp) = House::with(talkative()?).await?;
+    let (house, lamp) = House::with(Memory::lamp()?.talkative()).await?;
     let end = tokio::time::Instant::now() + Duration::from_millis(3500);
     while tokio::time::Instant::now() < end {
         assert_eq!(house.state(LAMP).as_deref(), Some("off"));
@@ -56,7 +49,9 @@ async fn a_quiet_lamp_stays_available() -> TestResult {
 async fn a_command_reaches_a_lamp_that_has_started_again() -> TestResult {
     let (house, lamp) = House::with(Memory::lamp()?).await?;
     let lamp = Device::start(lamp.stop().await?, &house.network).await?;
-    house.call("light.turn_on", json!({"entity_id": LAMP})).await?;
+    house
+        .call("light.turn_on", json!({"entity_id": LAMP}))
+        .await?;
     house.is(LAMP, "on").await?;
     assert_eq!(lamp.get(at(1, 6, 0)), Some(Value::Bool(true)));
     Ok(())
@@ -64,7 +59,7 @@ async fn a_command_reaches_a_lamp_that_has_started_again() -> TestResult {
 
 #[tokio::test]
 async fn a_lamp_that_has_forgotten_the_session_makes_a_new_one() -> TestResult {
-    let (house, lamp) = House::with(talkative()?).await?;
+    let (house, lamp) = House::with(Memory::lamp()?.talkative()).await?;
     lamp.forget_sessions();
     until(|| lamp.is_watched()).await?;
     assert_eq!(lamp.sessions(), (2, 0));
@@ -81,11 +76,16 @@ async fn the_home_is_the_same_after_a_restart_of_the_hub() -> TestResult {
     house.home.entities().rename(LAMP, Some("Reading lamp"))?;
     let house = house.restart().await?;
     house.is(LAMP, "on").await?;
-    assert_eq!(house.attribute(LAMP, "friendly_name"), json!("Reading lamp"));
+    assert_eq!(
+        house.attribute(LAMP, "friendly_name"),
+        json!("Reading lamp")
+    );
     assert_eq!(house.entities(), [LAMP]);
     // Without showing certificates once more.
     assert_eq!(lamp.sessions(), (1, 1));
-    house.call("light.turn_off", json!({"entity_id": LAMP})).await?;
+    house
+        .call("light.turn_off", json!({"entity_id": LAMP}))
+        .await?;
     house.is(LAMP, "off").await?;
     Ok(())
 }
@@ -121,7 +121,8 @@ async fn the_last_address_is_enough() -> TestResult {
 #[tokio::test]
 async fn a_new_name_is_shown_and_the_id_stays() -> TestResult {
     let (house, lamp) = House::with(Memory::lamp()?).await?;
-    lamp.set(at(0, 0x28, 5), Value::from("Desk\u{0} \nlamp ")).await;
+    lamp.set(at(0, 0x28, 5), Value::from("Desk\u{0} \nlamp "))
+        .await;
     house
         .until(|house| house.attribute(LAMP, "friendly_name") == json!("Desk lamp"))
         .await?;
@@ -171,7 +172,7 @@ async fn a_device_that_is_removed_is_gone_everywhere() -> TestResult {
 
 #[tokio::test]
 async fn a_device_that_is_lost_can_be_removed_as_well() -> TestResult {
-    let (house, lamp) = House::with(talkative()?).await?;
+    let (house, lamp) = House::with(Memory::lamp()?.talkative()).await?;
     drop(lamp.stop().await?);
     house.is(LAMP, "unavailable").await?;
     let removed = house.matter.remove(LAMP).await?;

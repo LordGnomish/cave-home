@@ -21,7 +21,9 @@ fn lamp(name: &str, is_on: bool) -> Vec<(u32, u32, Value)> {
 
 fn bridge(lamps: u16) -> TestResult<Memory> {
     let mut memory = Memory::new(0xFFF1, 0x8000)?.with(1, &[0x000E], []);
-    memory.attributes.insert(at(0, 0x28, 5), Value::from("Attic"));
+    memory
+        .attributes
+        .insert(at(0, 0x28, 5), Value::from("Attic"));
     for number in 0..lamps {
         let name = format!("Lamp {number}");
         memory = memory.with(10 + number, &[0x0100, 0x0013], lamp(&name, number % 2 == 0));
@@ -32,7 +34,10 @@ fn bridge(lamps: u16) -> TestResult<Memory> {
 #[tokio::test]
 async fn each_lamp_behind_a_bridge_is_a_device() -> TestResult {
     let (house, device) = House::with(bridge(3)?).await?;
-    assert_eq!(house.entities(), ["light.lamp_0", "light.lamp_1", "light.lamp_2"]);
+    assert_eq!(
+        house.entities(),
+        ["light.lamp_0", "light.lamp_1", "light.lamp_2"]
+    );
     assert_eq!(house.state("light.lamp_1").as_deref(), Some("off"));
     let devices = house.home.devices().list();
     let named = |name: &str| {
@@ -44,10 +49,28 @@ async fn each_lamp_behind_a_bridge_is_a_device() -> TestResult {
     };
     let lamp = named("Lamp 1")?;
     assert_eq!(lamp.manufacturer.as_deref(), Some("Old Works"));
-    assert_eq!(lamp.via_device_id.as_ref(), Some(&named("Attic")?.id));
-    house.call("light.turn_on", json!({"entity_id": "light.lamp_1"})).await?;
+    house
+        .call("light.turn_on", json!({"entity_id": "light.lamp_1"}))
+        .await?;
     house.is("light.lamp_1", "on").await?;
     assert_eq!(device.get(at(11, 6, 0)), Some(Value::Bool(true)));
+    Ok(())
+}
+
+/// The home knows a device by what it has. A bridge that measures something
+/// itself is one, and its lamps say that they are behind it.
+#[tokio::test]
+async fn a_lamp_says_which_bridge_it_is_behind() -> TestResult {
+    let warm = [(0x402, 0, Value::Signed(3100))];
+    let (house, _device) = House::with(bridge(1)?.with(2, &[0x0302], warm)).await?;
+    assert_eq!(
+        house.entities(),
+        ["light.lamp_0", "sensor.attic_temperature"]
+    );
+    let devices = house.home.devices().list();
+    let named = |name: &str| devices.iter().find(|one| one.name.as_deref() == Some(name));
+    let (lamp, attic) = named("Lamp 0").zip(named("Attic")).ok_or("two devices")?;
+    assert_eq!(lamp.via_device_id.as_ref(), Some(&attic.id));
     Ok(())
 }
 
@@ -110,6 +133,9 @@ async fn a_device_of_several_parts_is_one_device() -> TestResult {
         ["binary_sensor.hall_occupancy", "sensor.hall_temperature"]
     );
     let device = |id: &str| house.home.entities().get(id).and_then(|one| one.device_id);
-    assert_eq!(device("sensor.hall_temperature"), device("binary_sensor.hall_occupancy"));
+    assert_eq!(
+        device("sensor.hall_temperature"),
+        device("binary_sensor.hall_occupancy")
+    );
     Ok(())
 }
