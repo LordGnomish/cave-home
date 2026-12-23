@@ -57,7 +57,10 @@ pub fn run(matches: &ArgMatches, verbose: bool) -> i32 {
         Ok(response) if !is_success(&response) => {
             let why = extract_reason(&response);
             let why = why.as_deref().unwrap_or("it gave no reason");
-            eprintln!("cavehomectl: your home at {server} did not answer that: {why}");
+            eprintln!(
+                "cavehomectl: your home at {server} did not answer that: {}",
+                harmless(why)
+            );
             1
         }
         Ok(response) => {
@@ -148,6 +151,25 @@ fn extract_names(body: &str) -> Option<Vec<String>> {
     names.collect()
 }
 
+/// `text` for a terminal: what it would carry out, or what changes the order of
+/// the letters, is written as `\u{1b}`.
+#[must_use]
+fn harmless(text: &str) -> String {
+    let is_carried_out = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    };
+    let mut shown = String::new();
+    for c in text.chars() {
+        if is_carried_out(c) {
+            shown.extend(c.escape_unicode());
+        } else {
+            shown.push(c);
+        }
+    }
+    shown
+}
+
 /// Render the resource names as a simple table (kubectl-style).
 #[must_use]
 fn render(kind: &str, names: &[String], verbose: bool) -> String {
@@ -156,7 +178,7 @@ fn render(kind: &str, names: &[String], verbose: bool) -> String {
     }
     let mut out = String::from("NAME\n");
     for name in names {
-        out.push_str(name);
+        out.push_str(&harmless(name));
         out.push('\n');
     }
     if verbose {

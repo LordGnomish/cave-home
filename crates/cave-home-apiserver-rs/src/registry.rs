@@ -164,6 +164,9 @@ pub struct Registry {
     limits: Limits,
     /// gvr -> (`store_key` -> object)
     stores: BTreeMap<GroupVersionResource, BTreeMap<String, Stored>>,
+    /// gvr -> (version -> `store_key`), for a watch that begins with the objects
+    /// in the order in which they have changed last
+    by_version: BTreeMap<GroupVersionResource, BTreeMap<u64, String>>,
     /// The bytes of all objects together.
     weight: usize,
     /// Monotonic resourceVersion counter (shared across all resources, as in
@@ -282,9 +285,12 @@ impl Registry {
             version: rv,
         };
         self.weight += stored.weight;
+        let versions = self.by_version.entry(gvr.clone()).or_default();
+        versions.insert(rv, key.clone());
         let store = self.stores.entry(gvr.clone()).or_default();
         if let Some(before) = store.insert(key, stored) {
             self.weight -= before.weight;
+            versions.remove(&before.version);
         }
         self.record(gvr, kind, object, rv);
     }
@@ -483,7 +489,9 @@ impl Registry {
     ) -> Result<Value> {
         let existing = self.get(gvr, namespace, name)?;
         let patched = patch::apply_merge_patch(&existing, patch_doc);
-        self.apply_patched(gvr, namespace, name, &existing, patched)
+        let patched = self.patched(&existing, patched);
+        self.check_room(gvr, &store_key(namespace, name), &patched)?;
+        Ok(self.store_patched(gvr, namespace, name, patched))
     }
 
     /// PATCH with an RFC 6902 JSON Patch op list.
@@ -499,35 +507,59 @@ impl Registry {
     ) -> Result<Value> {
         let existing = self.get(gvr, namespace, name)?;
         let patched = patch::apply_json_patch(&existing, ops)?;
-        self.apply_patched(gvr, namespace, name, &existing, patched)
+        let patched = self.patched(&existing, patched);
+        self.check_room(gvr, &store_key(namespace, name), &patched)?;
+        Ok(self.store_patched(gvr, namespace, name, patched))
     }
 
-    /// Store `patched` in place of `existing`: keep the stored uid, take the
-    /// next resourceVersion, bump the generation if the spec changed, and
-    /// record a Modified event. Returns the object as stored.
-    fn apply_patched(
+    /// [`Self::patch_merge`] for what the home itself has to say about an object:
+    /// where it runs, and how it is. There is always room for that, or the home
+    /// would do the same again and again. It is a few times what the object
+    /// itself takes at most, and counts like everything else, so nobody finds
+    /// room for a new object before there is some again.
+    ///
+    /// # Errors
+    /// `NotFound`.
+    pub fn patch_by_home(
         &mut self,
         gvr: &GroupVersionResource,
         namespace: &str,
         name: &str,
-        existing: &Value,
-        mut patched: Value,
+        patch_doc: &Value,
     ) -> Result<Value> {
+        let existing = self.get(gvr, namespace, name)?;
+        let patched = patch::apply_merge_patch(&existing, patch_doc);
+        let patched = self.patched(&existing, patched);
+        Ok(self.store_patched(gvr, namespace, name, patched))
+    }
+
+    /// `patched` as it takes the place of `existing`: with the stored uid, the
+    /// next resourceVersion, and another generation if the spec changed.
+    fn patched(&self, existing: &Value, mut patched: Value) -> Value {
         let current = meta::read_meta(existing);
-        let rv = self.rv + 1;
         let mut new_meta = meta::read_meta(&patched);
         new_meta.uid.clone_from(&current.uid);
-        new_meta.resource_version = rv.to_string();
+        new_meta.resource_version = (self.rv + 1).to_string();
         new_meta.generation = if meta::spec_changed(existing, &patched) {
             current.generation + 1
         } else {
             current.generation
         };
         meta::write_meta(&mut patched, &new_meta);
-        let key = store_key(namespace, name);
-        self.check_room(gvr, &key, &patched)?;
+        patched
+    }
+
+    /// Store what [`Self::patched`] has made, and record a Modified event.
+    fn store_patched(
+        &mut self,
+        gvr: &GroupVersionResource,
+        namespace: &str,
+        name: &str,
+        patched: Value,
+    ) -> Value {
+        let (key, rv) = (store_key(namespace, name), self.rv + 1);
         self.store(gvr, key, patched.clone(), WatchEventKind::Modified, rv);
-        Ok(patched)
+        patched
     }
 
     /// DELETE: finalizer-aware. If finalizers remain, the object is *not*
@@ -570,6 +602,9 @@ impl Registry {
         let store = self.stores.get_mut(gvr);
         if let Some(gone) = store.and_then(|store| store.remove(&key)) {
             self.weight -= gone.weight;
+            if let Some(versions) = self.by_version.get_mut(gvr) {
+                versions.remove(&gone.version);
+            }
         }
         self.record(gvr, WatchEventKind::Deleted, existing.clone(), rv);
         Ok((existing, true))
@@ -716,11 +751,12 @@ impl Registry {
         about: impl Fn(&Value) -> bool,
     ) -> Result<Option<(WatchEventKind, &Value)>> {
         if let Some(until) = position.objects_until {
-            let there = self.stores.get(gvr).into_iter().flat_map(BTreeMap::values);
-            let next = there
-                .filter(|stored| (position.after + 1..=until).contains(&stored.version))
-                .filter(|stored| about(&stored.object))
-                .min_by_key(|stored| stored.version);
+            let versions = self.by_version.get(gvr).into_iter();
+            let next = versions
+                .flat_map(|versions| versions.range(position.after..=until))
+                .filter(|(version, _)| **version > position.after)
+                .filter_map(|(_, key)| self.stored(gvr, key))
+                .find(|stored| about(&stored.object));
             if let Some(next) = next {
                 position.after = next.version;
                 return Ok(Some((WatchEventKind::Added, &next.object)));

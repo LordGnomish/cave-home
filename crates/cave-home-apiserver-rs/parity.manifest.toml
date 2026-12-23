@@ -126,8 +126,8 @@ spec = "WATCH verb — event stream (ADDED/MODIFIED/DELETED) replayable after a 
 ours = "src/registry.rs::{Registry::watch_since, WatchEvent, WatchEventKind}"
 
 [[mapped]]
-spec = "What a registry holds has an end: 1000 events and 8 MiB of history for each kind, 8 MiB for one object (413) and 32 MiB for all of them (507), as they lie in memory. A watch from before the history, or from before the start of the home, is 410 Expired; one without a version begins with the objects that are there (Kubernetes API Concepts, 'Semantics for watch')"
-ours = "src/registry.rs::{Limits, Registry::watch_from, Registry::watch_next}, src/json.rs::{Value::weight, Value::parse_within}"
+spec = "What a registry holds has an end: 1000 events and 8 MiB of history for each kind, 8 MiB for one object (413) and 32 MiB for all of them (507), as they lie in memory. A watch from before the history, or from before the start of the home, is 410 Expired; one without a version begins with the objects that are there (Kubernetes API Concepts, 'Semantics for watch'). What the home itself says about an object, where it runs and how it is, always finds room and counts"
+ours = "src/registry.rs::{Limits, Registry::watch_from, Registry::watch_next, Registry::patch_by_home}, src/json.rs::{Value::weight, Value::parse_within}"
 
 [[mapped]]
 spec = "Label selector parse + match: key=val, key!=val, key in (a,b), key notin (a,b), exists, !exists; comma = AND"

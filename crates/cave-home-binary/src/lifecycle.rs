@@ -34,6 +34,8 @@ use cave_home_kubelet_rs::cri::types::{
 use cave_home_kubelet_rs::cri::{CriClient, MockCriClient};
 
 use crate::server::SharedRegistry;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// The `pods` GVR (core group, v1).
 fn pods_gvr() -> GroupVersionResource {
@@ -73,7 +75,7 @@ pub fn bind_pending_pods(reg: &mut Registry, node_name: &str) -> usize {
     for (namespace, name) in pending {
         let patch = obj([("spec", obj([("nodeName", Value::from(node_name))]))]);
         if reg
-            .patch_merge(&pods_gvr(), &namespace, &name, &patch)
+            .patch_by_home(&pods_gvr(), &namespace, &name, &patch)
             .is_ok()
         {
             bound += 1;
@@ -113,23 +115,31 @@ struct PodPlan {
     containers: Vec<ContainerPlan>,
 }
 
-/// Collect the pods bound to `node_name` that are not yet `Running` — the
-/// kubelet's work-list for one sync pass.
-fn runnable_pods(reg: &Registry, node_name: &str) -> Vec<PodPlan> {
-    reg.list(&pods_gvr(), &ListOptions::default())
-        .map(|l| l.items)
-        .unwrap_or_default()
-        .iter()
-        .filter(|p| node_name_of(p) == node_name && phase_of(p) != "Running")
+/// A pod's `metadata.uid`, or `""` if unset.
+fn uid_of(pod: &Value) -> &str {
+    pod.pointer("metadata.uid")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+}
+
+/// The pods bound to `node_name`.
+fn pods_of(reg: &Registry, node_name: &str) -> Vec<Value> {
+    let pods = reg.list(&pods_gvr(), &ListOptions::default());
+    let mut pods = pods.map(|l| l.items).unwrap_or_default();
+    pods.retain(|p| node_name_of(p) == node_name);
+    pods
+}
+
+/// Collect those of `pods` that are not yet `Running` — the kubelet's work-list
+/// for one sync pass.
+fn runnable_pods(pods: &[Value]) -> Vec<PodPlan> {
+    pods.iter()
+        .filter(|p| phase_of(p) != "Running")
         .filter_map(|p| {
             Some(PodPlan {
                 namespace: namespace_of(p),
                 name: name_of(p)?,
-                uid: p
-                    .pointer("metadata.uid")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
+                uid: uid_of(p).to_string(),
                 containers: read_containers(p),
             })
         })
@@ -160,6 +170,8 @@ fn read_containers(pod: &Value) -> Vec<ContainerPlan> {
 /// The node-local kubelet runtime: owns the CRI client and converges bound pods.
 pub struct PodRuntime {
     cri: MockCriClient,
+    /// The sandbox of every pod that was started, by the uid of the pod.
+    started: Mutex<HashMap<String, String>>,
 }
 
 impl Default for PodRuntime {
@@ -174,34 +186,63 @@ impl PodRuntime {
     pub fn new() -> Self {
         Self {
             cri: MockCriClient::new(),
+            started: Mutex::default(),
         }
+    }
+
+    fn started(&self) -> MutexGuard<'_, HashMap<String, String>> {
+        self.started.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// One kubelet sync pass: run every not-yet-`Running` pod bound to
     /// `node_name` through the CRI, then write its `Running` status back to the
-    /// apiserver. Returns the number of pods newly brought up.
+    /// apiserver. Returns the number of pods newly brought up. A pod is started
+    /// once, whatever becomes of its status, and what is left of one that is gone
+    /// is removed.
     ///
     /// The registry lock is never held across an `await`: pods are snapshotted
     /// under the lock, the CRI is driven without it, and the status writeback
     /// re-takes the lock per pod.
     pub async fn reconcile(&self, reg: &SharedRegistry, node_name: &str) -> usize {
-        let plans = {
-            let r = reg.lock().await;
-            runnable_pods(&r, node_name)
-        };
+        let pods = pods_of(&*reg.lock().await, node_name);
+        self.clean_up(&pods).await;
         let mut ran = 0;
-        for plan in plans {
-            if self.run_pod(&plan).await.is_ok() {
-                let mut r = reg.lock().await;
-                mark_running(&mut r, &plan);
+        for plan in runnable_pods(&pods) {
+            let runs = self.started().contains_key(&plan.uid);
+            if !runs {
+                let Ok(sandbox) = self.run_pod(&plan).await else {
+                    continue;
+                };
+                self.started().insert(plan.uid.clone(), sandbox);
                 ran += 1;
             }
+            mark_running(&mut *reg.lock().await, &plan);
         }
         ran
     }
 
-    /// Drive one pod through the CRI sandbox + container lifecycle.
-    async fn run_pod(&self, plan: &PodPlan) -> cave_home_kubelet_rs::cri::CriResult<()> {
+    /// Remove the sandboxes of pods that are not among `pods` any more.
+    async fn clean_up(&self, pods: &[Value]) {
+        let there: HashSet<&str> = pods.iter().map(uid_of).collect();
+        let gone: Vec<(String, String)> = self
+            .started()
+            .iter()
+            .filter(|(uid, _)| !there.contains(uid.as_str()))
+            .map(|(uid, sandbox)| (uid.clone(), sandbox.clone()))
+            .collect();
+        for (uid, sandbox) in gone {
+            // It is tried again the next time if one of them fails.
+            if self.cri.stop_pod_sandbox(&sandbox).await.is_ok()
+                && self.cri.remove_pod_sandbox(&sandbox).await.is_ok()
+            {
+                self.started().remove(&uid);
+            }
+        }
+    }
+
+    /// Drive one pod through the CRI sandbox + container lifecycle, and return
+    /// its sandbox.
+    async fn run_pod(&self, plan: &PodPlan) -> cave_home_kubelet_rs::cri::CriResult<String> {
         let sandbox_cfg = PodSandboxConfig {
             metadata: PodSandboxMetadata {
                 name: plan.name.clone(),
@@ -234,7 +275,7 @@ impl PodRuntime {
                 .await?;
             self.cri.start_container(&cid).await?;
         }
-        Ok(())
+        Ok(sandbox_id)
     }
 }
 
@@ -280,7 +321,8 @@ fn mark_running(reg: &mut Registry, plan: &PodPlan) {
             ("containerStatuses", Value::Array(container_statuses)),
         ]),
     )]);
-    let _ = reg.patch_merge(&pods_gvr(), &plan.namespace, &plan.name, &patch);
+    // An error says that the pod is gone by now.
+    let _ = reg.patch_by_home(&pods_gvr(), &plan.namespace, &plan.name, &patch);
 }
 
 #[cfg(test)]

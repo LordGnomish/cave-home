@@ -152,8 +152,12 @@ spec = "While all places of the home's own port are taken, whoever the home only
 ours = "src/own_port/crowd.rs, src/own_port.rs::{serve,Port::has_left}"
 
 [[mapped]]
-spec = "A path means what it says: what stands behind the name of an object is 404, but for the log of a pod, which can only be read (405); PUT and PATCH are 400 when the kind, the name or the namespace of the object are not those of the path; an object that takes more memory than one can have is 413"
-ours = "src/apirest.rs::{handle,replace,patch,keeps_its_name}, cave-home-apiserver-rs src/handler.rs::check_place"
+spec = "A path means what it says: what stands behind the name of an object is 404, but for the log of a pod, which can only be read (405); PUT and PATCH are 400 when the kind, the name or the namespace of the object are not those of the path; an object that takes more memory than one can have is 413, and a new one whose name is none (RFC 1123) is 422"
+ours = "src/apirest.rs::{handle,create,replace,patch,keeps_its_name}, cave-home-apiserver-rs src/handler.rs::{check_place,check_new_name}"
+
+[[mapped]]
+spec = "A pod is started once, whatever becomes of its status, and what is left of one that is gone is removed"
+ours = "src/lifecycle.rs::PodRuntime::reconcile"
 
 [[mapped]]
 spec = "One sign-in for the household's devices, no anonymous access: created on the first start in <data folder>/device-sign-in.txt for its owner only, 24 characters from 19 without look-alikes (101.9 bits) from the operating system's random source, read on every later start, never overwritten, never printed; refused when damaged or open to other users"

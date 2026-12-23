@@ -266,6 +266,7 @@ impl ApiServer {
             }
             "create" => {
                 let body = decode_body(req, gvr, rp)?;
+                check_new_name(&body, gvr)?;
                 let admitted =
                     self.admit(Operation::Create, gvr, &rp.namespace, Some(body), None)?;
                 let object = admitted
@@ -465,6 +466,44 @@ pub fn check_place(object: &Value, gvr: &GroupVersionResource, rp: &ResourcePath
         )));
     }
     Ok(())
+}
+
+/// Whether a new `object` has a name that is one.
+///
+/// That is small letters, numbers, `-` and `.` (RFC 1123, and Kubernetes, "Object
+/// Names and IDs"). A namespace is a name without dots. If there is no name the
+/// registry says so.
+///
+/// # Errors
+/// `Invalid` with what a name can be.
+pub fn check_new_name(object: &Value, gvr: &GroupVersionResource) -> Result<()> {
+    let metadata = meta::read_meta(object);
+    let is_namespace = gvr.group.is_empty() && gvr.resource == "namespaces";
+    let is_name = metadata.name.is_empty()
+        || if is_namespace {
+            is_label(&metadata.name)
+        } else {
+            metadata.name.len() <= 253 && metadata.name.split('.').all(is_part)
+        };
+    if is_name && (metadata.namespace.is_empty() || is_label(&metadata.namespace)) {
+        return Ok(());
+    }
+    Err(Status::invalid(
+        "a name has small letters from a to z, numbers, `-` and `.`, and begins and ends with a \
+         letter or a number; it has 253 of them at most, and a namespace 63 and no `.`",
+    ))
+}
+
+fn is_label(name: &str) -> bool {
+    name.len() <= 63 && is_part(name)
+}
+
+/// Whether `part` can stand between two dots of a name.
+fn is_part(part: &str) -> bool {
+    let is_plain = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+    part.bytes().all(|byte| is_plain(byte) || byte == b'-')
+        && part.bytes().next().is_some_and(is_plain)
+        && part.bytes().next_back().is_some_and(is_plain)
 }
 
 /// The URL namespace is authoritative: stamp it onto the object's metadata when

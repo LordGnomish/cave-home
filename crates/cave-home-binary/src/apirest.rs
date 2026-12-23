@@ -15,7 +15,7 @@
 //! routing/serialization contract is unit-testable without a socket.
 
 use cave_home_apiserver_rs::gvk;
-use cave_home_apiserver_rs::handler::check_place;
+use cave_home_apiserver_rs::handler::{check_new_name, check_place};
 use cave_home_apiserver_rs::json::{self, ParseError, Value};
 use cave_home_apiserver_rs::path;
 use cave_home_apiserver_rs::registry::{ListOptions, ListResult, Registry};
@@ -208,6 +208,9 @@ fn create(
     // The path namespace is authoritative for namespaced resources.
     if !rp.namespace.is_empty() {
         inject_namespace(&mut object, &rp.namespace);
+    }
+    if let Err(s) = check_new_name(&object, gvr) {
+        return status_response(&s);
     }
     // Stamp a server-side creation time so the Age column is real (the registry,
     // being clock-free, preserves but never sets this).

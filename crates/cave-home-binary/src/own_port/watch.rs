@@ -178,6 +178,13 @@ impl Changes {
         let registry = self.registry.lock().await;
         let is_about = |object: &Value| self.is_about(object);
         let next = registry.watch_next(&self.of.gvr(), &mut position, is_about)?;
+        // Without room it is not written out, nor is it the next time.
+        if let (Some((_, object)), Some(reader)) = (next, &self.reader) {
+            let weight = object.weight();
+            if weight > SMALL && !reader.answers.have(reader.from, weight) {
+                return Ok(None);
+            }
+        }
         let event = next.map(|(kind, object)| line(name_of(kind), &object.to_json_string()));
         let guest = match (&event, &self.reader) {
             (Some(event), Some(reader)) if event.len() > SMALL => {
