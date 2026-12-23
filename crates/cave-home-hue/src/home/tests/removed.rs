@@ -103,3 +103,18 @@ async fn it_writes_nothing_to_what_has_its_id_now() -> TestResult {
     assert_eq!(house.state("light.lamp_1")?.state, "example");
     house.stop().await
 }
+
+/// Something new about it brings it back, and how it is as well.
+#[tokio::test]
+async fn it_comes_back_with_a_new_name_and_its_state() -> TestResult {
+    let house = House::start(house(1, &["Kitchen"])).await?;
+    house.home.remove_entity("light.lamp_1")?;
+    let name = json!([{"id": "d1", "type": "device", "metadata": {"name": "Stove"}}]);
+    house.bridge.happens("update", &name)?;
+    house.is("light.stove", "off").await?;
+    assert_eq!(
+        house.attribute("light.kitchen", "entity_id")?,
+        json!(["light.stove"])
+    );
+    house.stop().await
+}

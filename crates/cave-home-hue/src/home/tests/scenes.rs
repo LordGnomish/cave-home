@@ -225,7 +225,7 @@ async fn a_call_that_is_none_is_refused_and_a_scene_that_is_not_there_left_out()
         (
             "scene.turn_on",
             json!({"entity_id": "Relax"}),
-            "needs an `entity_id`",
+            "no entity id",
         ),
         (
             "hue.activate_scene",
@@ -264,9 +264,9 @@ async fn a_call_that_is_none_is_refused_and_a_scene_that_is_not_there_left_out()
     call(&house, "scene.turn_on", json!({"entity_id": "all"})).await?;
     assert!(house.bridge.commands().is_empty());
 
-    // The services go with the lamps.
+    // The service of the bridge goes with the lamps, and that of the home stays.
     within(house.devices.stop()).await?;
-    assert!(!house.home.services().has_service("scene", "turn_on"));
+    assert!(house.home.services().has_service("scene", "turn_on"));
     assert!(!house.home.services().has_service("hue", "activate_scene"));
     within(house.home.stop()).await??;
     Ok(())
