@@ -235,6 +235,16 @@ pub enum Watched {
         /// Whether it is the stop of the home, and not its start.
         is_stop: bool,
     },
+    /// An event in a calendar begins or ends.
+    Calendar {
+        /// The name of the trigger, for `trigger.platform`.
+        name: String,
+        aim: Aim,
+        /// Whether it is the end of the event, and not its start.
+        is_end: bool,
+        /// So many milliseconds later, or earlier if this is negative.
+        offset: i64,
+    },
     /// The triggers of a domain: `light.turned_on`.
     Entities(EntityWatch),
 }

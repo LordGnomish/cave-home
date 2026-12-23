@@ -656,7 +656,7 @@ priority = "deferred"
 note     = "The operators are calls of `src/template/python.rs` (`src/template/operators.rs` writes them) and end in an error where Python does. Here they do so where Python has an answer; the condition is not met then."
 
 [[unmapped]]
-area     = "triggers mqtt, webhook, tag, calendar, conversation, geo_location, persistent_notification; the triggers and conditions of kinds of entities that go by a number (`…_changed`, `…_crossed_threshold`) or by what a device can do (alarm_control_panel.armed_away)"
+area     = "triggers mqtt, webhook, tag, conversation, geo_location, persistent_notification; the triggers and conditions of kinds of entities that go by a number (`…_changed`, `…_crossed_threshold`) or by what a device can do (alarm_control_panel.armed_away)"
 priority = "phase-1b"
 note     = "They need parts of a home that rules do not reach yet, or more than states before and after; device is listed below."
 
