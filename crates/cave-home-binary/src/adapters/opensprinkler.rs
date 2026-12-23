@@ -11,12 +11,16 @@ use cave_home_water::opensprinkler::{
     Address, ControllerSettings, Language, OpenSprinkler, OpenSprinklerConfig, Password, VolumeUnit,
 };
 use std::collections::BTreeMap;
-use std::future::{Future, ready};
+use std::time::Duration;
 
 pub struct Garden;
 
 /// The file that keeps how long a station runs when somebody opens it.
 const FILE_NAME: &str = "opensprinkler.json";
+
+/// How long the home waits at its start for what is in the garden, so that the
+/// rules find it.
+const FIRST_ANSWER: Duration = Duration::from_secs(3);
 
 const HOST: Expected = Expected::Said("the address of your OpenSprinkler, such as `192.0.2.30`");
 
@@ -37,10 +41,7 @@ impl Adapter for Garden {
         })
     }
 
-    fn start(
-        settings: &OpenSprinklerConfig,
-        with: &With,
-    ) -> impl Future<Output = Result<OpenSprinkler, NotNow>> + Send {
+    async fn start(settings: &OpenSprinklerConfig, with: &With) -> Result<OpenSprinkler, NotNow> {
         for controller in &settings.controllers {
             let address = &controller.address;
             let line = format!("your home connects to your OpenSprinkler at {address}");
@@ -51,7 +52,9 @@ impl Adapter for Garden {
             ..settings.clone()
         };
         let started = OpenSprinkler::start(config, &with.home);
-        ready(started.map_err(|error| NotNow::Never(error.to_string())))
+        let running = started.map_err(|error| NotNow::Never(error.to_string()))?;
+        running.settled(FIRST_ANSWER).await;
+        Ok(running)
     }
 
     async fn stop(running: OpenSprinkler) {

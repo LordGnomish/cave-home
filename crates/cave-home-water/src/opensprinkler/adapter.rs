@@ -14,10 +14,12 @@ use cave_home_hub::{ControlError, Home, Refused};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 use thiserror::Error;
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
+use tokio::time::timeout;
 
 /// Why the adapter has not started.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -49,20 +51,28 @@ pub struct Shared {
     pub ways: Arc<Ways>,
     /// Who looks after which controller, by the id of that.
     pub places: Mutex<HashMap<String, usize>>,
-    statuses: Mutex<Vec<ControllerStatus>>,
+    /// Whoever waits for a change of one is told.
+    statuses: watch::Sender<Vec<ControllerStatus>>,
 }
 
 impl Shared {
     pub fn has_name(&self, place: usize, name: String) {
-        if let Some(status) = self.statuses.lock().get_mut(place) {
-            status.name = Some(name);
-        }
+        self.changes(place, |status| status.name = Some(name));
     }
 
     pub fn has_trouble(&self, place: usize, trouble: Option<Trouble>) {
-        if let Some(status) = self.statuses.lock().get_mut(place) {
-            status.trouble = trouble;
-        }
+        self.changes(place, |status| status.trouble = trouble);
+    }
+
+    fn changes(&self, place: usize, change: impl FnOnce(&mut ControllerStatus)) {
+        self.statuses.send_if_modified(|statuses| {
+            let Some(status) = statuses.get_mut(place) else {
+                return false;
+            };
+            let before = status.clone();
+            change(status);
+            *status != before
+        });
     }
 }
 
@@ -107,7 +117,7 @@ impl OpenSprinkler {
             durations: Durations::open(config.memory),
             ways: Arc::default(),
             places: Mutex::default(),
-            statuses: Mutex::new(statuses.collect()),
+            statuses: watch::Sender::new(statuses.collect()),
         });
         let services = services(home, &shared.ways)?;
         let (stop, stopped) = watch::channel(());
@@ -128,7 +138,20 @@ impl OpenSprinkler {
     /// told about them.
     #[must_use]
     pub fn controllers(&self) -> Vec<ControllerStatus> {
-        self.shared.statuses.lock().clone()
+        self.shared.statuses.borrow().clone()
+    }
+
+    /// Wait until every controller is in the home or something is the matter with
+    /// it, but not longer than `at_most`. After that, what follows the start finds
+    /// everything that there is.
+    pub async fn settled(&self, at_most: Duration) {
+        let mut statuses = self.shared.statuses.subscribe();
+        let is_settled = |statuses: &Vec<ControllerStatus>| {
+            let mut statuses = statuses.iter();
+            statuses.all(|one| one.name.is_some() || one.trouble.is_some())
+        };
+        // Neither answer changes anything: the controllers come when they come.
+        let _ = timeout(at_most, statuses.wait_for(is_settled)).await;
     }
 
     /// Stop looking after the controllers, and wait until nothing of it runs any

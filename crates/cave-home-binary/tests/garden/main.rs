@@ -154,7 +154,7 @@ opensprinkler:
         "your garden at",
         "OpenSprinkler did not end",
         "without",
-        "not in your home",
+        "does not know",
     ] {
         assert!(!is_there(wrong), "{wrong}: {printed:#?}");
     }

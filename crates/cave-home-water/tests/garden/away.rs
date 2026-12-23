@@ -157,3 +157,25 @@ async fn a_stop_is_quick_also_when_nobody_answers() -> TestResult {
     assert!(begin.elapsed() < Duration::from_secs(8));
     Ok(())
 }
+
+/// The rules of the home are read when the adapters have started. So the start
+/// waits for a garden that answers, and not long for one that does not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_waits_for_the_first_answer_but_not_for_ever() -> TestResult {
+    let garden = Controller::new().await?;
+    let hub = Hub::with(&garden)?;
+    let adapter = hub.adapter.as_ref().ok_or("no adapter")?;
+    within("the answer", adapter.settled(Duration::from_secs(600))).await?;
+    assert_eq!(hub.state("valve.lawn").as_deref(), Some("closed"));
+    assert_eq!(hub.state("switch.program_morning").as_deref(), Some("on"));
+    hub.stop().await?;
+
+    for (mood, most) in [(Mood::Gone, 600_000), (Mood::Mute, 50)] {
+        garden.change(|garden| garden.mood = mood);
+        let hub = Hub::with(&garden)?;
+        let adapter = hub.adapter.as_ref().ok_or("no adapter")?;
+        within("its silence", adapter.settled(Duration::from_millis(most))).await?;
+        hub.stop().await?;
+    }
+    Ok(())
+}

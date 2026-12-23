@@ -1,27 +1,16 @@
 # cave-home-water — parity manifest.
 #
-# Phase 1 ships the irrigation *decision engine*: the per-zone watering
-# decision (seasonal/weather runtime adjustment, soil-moisture gating,
-# rain-delay / disabled / window handling) with an explainable SkipReason, the
-# flow-fault detector (no-flow = stuck valve / cut supply; over-flow = burst
-# pipe / leak) against a tolerance band, sequential multi-zone run planning with
-# total cycle duration, and the EN/DE/TR grandma-friendly UX. This is the brain
-# every automation, Portal tile and voice reply consumes. The vendor I/O
-# adapters, the live weather/ET0 feeds, the core-state integration and the
-# real timezone-aware scheduling triggers are network / hardware / clock-bound
-# and deferred to Phase 1b — each is enumerated below with an ADR-013
-# disposition.
+# Two parts. `src/opensprinkler/` brings the controller of a garden into the
+# running home; `cave-home run` uses it. The rest is plain logic for watering and
+# leaks that nothing uses yet.
 #
-# Port method: the decision rules are implemented from the *public* Home
-# Assistant irrigation/valve domain semantics and OpenSprinkler-class
-# weather-adjustment + sensor-gating behaviour (all Apache-2.0-compatible) plus
-# first-party leak-detection logic (ADR-013). No GPL source — notably no
-# OpenSprinkler firmware — was read or ported.
+# The part for OpenSprinkler is made from the public documentation of its API.
+# No GPL source, neither of the firmware nor of the app, was read: SOURCES.md.
 
 [crate]
 name             = "cave-home-water"
-upstream_repo    = "home-assistant/core (opensprinkler, mbus, modbus integrations)"
-port_method      = "spec-based (decision engine) + first-party (leak/flow detection)"
+upstream_repo    = "none: the API documentation of OpenSprinkler, and home-assistant/core for how a valve looks in a home"
+port_method      = "clean-room (OpenSprinkler) + spec-based (decision engine) + first-party (leak/flow detection)"
 upstream_license = "Apache-2.0"
 spec_sources     = [
     "Home Assistant irrigation/valve domain semantics (valve lifecycle, sensor-gated watering) — Apache-2.0",
@@ -39,7 +28,7 @@ linux_min_kernel = "7.1"
 # is implemented and tested in full; the I/O-, weather- and clock-bound layers
 # remain and are all ADR-justified Phase 1b/2.
 fill_ratio              = 0.30
-fill_ratio_basis        = "watering decision engine (seasonal adjust, soil gating, rain-delay/disabled/window, SkipReason) + flow-fault detection + sequential run planning + zone model + EN/DE/TR UX, fully implemented & tested; vendor/weather/clock I/O deferred"
+fill_ratio_basis        = "as estimated on 2026-05-29 for the plain logic alone; it was not estimated again when the controller of a garden came"
 test_port_ratio         = 0.0   # tests designed from spec, not ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-013 phase disposition
 honest_ratio            = 1.00  # 0.30 / (0.30 + unjustified_gap=0)
@@ -78,12 +67,30 @@ ours = "src/schedule.rs::{plan_run,RunPlan}"
 spec = "Grandma-friendly EN/DE/TR labels & advice (Charter §6.3, ADR-007)"
 ours = "src/label.rs::Lang + per-module explain/alert/summary"
 
+[[mapped]]
+spec = "OpenSprinkler API: controller, options, stations, programmes, log, over HTTP with a size and a time for each answer"
+ours = "src/opensprinkler/{net,said,keeper}.rs"
+
+[[mapped]]
+spec = "A garden in the running home: valves, programmes, rain delay, sensors, water meter, and services of its own"
+ours = "src/opensprinkler/{view,shown,orders,adapter}.rs"
+
 # ---- unmapped (NOT in this crate; ADR-013 Phase 1b/2 disposition) ----------
 
 [[unmapped]]
-area     = "OpenSprinkler API-client adapter"
-priority = "phase-1b"
-note     = "ADR-013: port the OpenSprinkler open-API client (old + new generation surfaces) — NOT the GPLv3 firmware. Network-bound; maps station runtimes + rain-delay onto zone::Zone then reuses this engine."
+area     = "OpenSprinkler: making and changing programmes, names and options"
+priority = "phase-2"
+note     = "ADR-013: the household does that in the app of the controller. The home shows them, switches programmes on and off and starts them."
+
+[[unmapped]]
+area     = "OpenSprinkler: expanded sensors (/jsn), cycle and soak, current"
+priority = "phase-2"
+note     = "ADR-013: only firmware 2.2.1(5) and later has the sensors. What the controller does with them works; the home does not show it."
+
+[[unmapped]]
+area     = "OpenSprinkler: finding a controller, and changes that it tells by itself (MQTT)"
+priority = "phase-2"
+note     = "ADR-013: the address stands in the settings, and the controller is asked every five seconds."
 
 [[unmapped]]
 area     = "Rachio / B-hyve / cloud-irrigation adapters"
@@ -106,9 +113,9 @@ priority = "phase-1b"
 note     = "ADR-013: the engine takes seasonal_percent + rain_delayed as inputs; deriving them from a live forecast / ET0 model is a network-bound feed that feeds this engine unchanged. The math here is correct for any supplied percentage."
 
 [[unmapped]]
-area     = "cave-home-core entity/state integration"
+area     = "The plain logic in the running home"
 priority = "phase-1b"
-note     = "ADR-013: surfacing zones, decisions and leak alerts as core State entities + automation triggers (notification, valve shutoff) lands once cave-home-core's entity API stabilises. The engine is already core-agnostic."
+note     = "ADR-013: decisions, run plans and flow faults are for valves without a controller, and nothing asks them yet. An OpenSprinkler decides by itself. A wet floor that closes a valve is a rule, in docs/devices/opensprinkler.md."
 
 [[unmapped]]
 area     = "Real timezone-aware scheduling triggers"
@@ -150,3 +157,11 @@ ours         = "src/schedule.rs::tests"
 [[spec_test]]
 designed_for = "Grandma-friendly UX carries no implementation jargon (Charter §6.3)"
 ours         = "src/lib.rs::tests::ui_strings_carry_no_implementation_jargon"
+
+[[spec_test]]
+designed_for = "A garden in a running home, against a controller written for the tests: orders, sensors, versions, a controller that is away, a restart, rules"
+ours         = "tests/garden/"
+
+[[spec_test]]
+designed_for = "The real program with a garden in its settings"
+ours         = "../cave-home-binary/tests/garden/"
