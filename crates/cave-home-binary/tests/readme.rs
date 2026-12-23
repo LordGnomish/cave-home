@@ -48,17 +48,65 @@ fn entity(domain: &str, name: &str) -> NewEntity {
     }
 }
 
+/// The example of the settings, with the first rule next to it, has no mistake in
+/// it and nothing that the home does not know.
 #[test]
-fn the_first_rule_of_the_readme_switches_a_lamp() -> TestResult {
+fn the_settings_of_the_readme_are_all_right() -> TestResult {
+    let readme = file("README.md")?;
+    let examples = readme.split("```yaml\n").skip(1);
+    let mut examples = examples.filter_map(|rest| rest.split("```\n").next());
+    let rules = examples.next().ok_or("no rule")?;
+    let settings = examples.find(|one| one.starts_with("homeassistant:"));
+    let folder = Scratch::new()?;
+    std::fs::write(folder.path().join(FILE_NAME), rules)?;
+    let path = folder.path().join("configuration.yaml");
+    std::fs::write(&path, settings.ok_or("no settings")?)?;
+    // Whoever writes them has the folder for themselves.
+    for path in [folder.path(), &path, &folder.path().join(FILE_NAME)] {
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
+        std::fs::set_permissions(path, mode)?;
+    }
+    let said = cave_home_binary::configuration::check(folder.path())?;
+    let expected = format!(
+        "{} is all right, with 1 rule. Your home reads it when it starts.",
+        path.display()
+    );
+    assert_eq!(said, expected);
+    Ok(())
+}
+
+/// A lamp that cannot be dimmed is a `switch`. The person puts the name of their
+/// lamp into the rule and leaves the rest as it is.
+#[test]
+fn the_first_rule_of_the_readme_switches_a_lamp_of_either_kind() -> TestResult {
     let readme = file("README.md")?;
     let (_, rest) = readme.split_once("```yaml\n").ok_or("no example")?;
     let (example, about) = rest.split_once("```\n").ok_or("the example has no end")?;
+    for kind in ["light", "switch"] {
+        let rule = example.replace("light.porch", &format!("{kind}.porch"));
+        the_rule_switches_a_lamp(&rule, kind)?;
+    }
+
+    // The README names the files as they are called.
+    for name in [FILE_NAME, COPY_NAME, cave_home_hub::FILE_NAME] {
+        assert!(readme.contains(&format!("`{name}`")), "{name}");
+    }
+    // What is not possible yet is in the list it links to.
+    let list = "crates/cave-home-automation/parity.manifest.toml";
+    assert!(about.contains(&format!("]({list})")), "no link");
+    assert!(file(list)?.contains("automations.yaml"), "{list}");
+    Ok(())
+}
+
+/// The `rule` toggles the lamp at the porch, which is a `kind` for the home, when
+/// somebody presses the switch at the door.
+fn the_rule_switches_a_lamp(rule: &str, kind: &str) -> TestResult {
     let folder = Scratch::new()?;
     let data_dir = folder.path().to_owned();
-    std::fs::write(data_dir.join(FILE_NAME), example)?;
+    std::fs::write(data_dir.join(FILE_NAME), rule)?;
     let home = Home::start(HomeConfig { data_dir })?;
     let (sender, asked) = channel();
-    let lamp = home.add_entity(entity("light", "Porch"), Some(Arc::new(Lamp(sender))))?;
+    let lamp = home.add_entity(entity(kind, "Porch"), Some(Arc::new(Lamp(sender))))?;
     let switch = home.add_entity(entity("switch", "Door"), None)?;
 
     // Nothing to correct, nothing without an effect, nothing the home lacks.
@@ -75,17 +123,8 @@ fn the_first_rule_of_the_readme_switches_a_lamp() -> TestResult {
     // Somebody is.
     report(&switch, "off")?;
     report(&switch, "on")?;
-    assert_eq!(asked.recv_timeout(WAIT)?, Command::OFF);
+    assert_eq!(asked.recv_timeout(WAIT)?, Command::OFF, "{kind}");
     assert!(asked.try_recv().is_err());
-
-    // The README names the files as they are called.
-    for name in [FILE_NAME, COPY_NAME, cave_home_hub::FILE_NAME] {
-        assert!(readme.contains(&format!("`{name}`")), "{name}");
-    }
-    // What is not possible yet is in the list it links to.
-    let list = "crates/cave-home-automation/parity.manifest.toml";
-    assert!(about.contains(&format!("]({list})")), "no link");
-    assert!(file(list)?.contains("automations.yaml"), "{list}");
     Ok(())
 }
 

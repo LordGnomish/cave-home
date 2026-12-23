@@ -22,13 +22,14 @@
 //!   rest of cave-home consumes.
 //! - [`label`] — grandma-friendly EN / DE / TR labels and advice.
 //!
-//! The **vendor I/O adapters** (Viessmann `Open3EClient`, Daikin, LG `ThinQ`,
-//! Bosch, Mitsubishi, Samsung; generic Zigbee / Z-Wave / Matter thermostats),
-//! scheduling / PID tuning, and the cave-home-core entity/state integration are
-//! network/hardware-bound and are deferred to Phase 1b — every one is
-//! enumerated in `parity.manifest.toml` `[[unmapped]]` with an ADR-012
-//! disposition. They map their wire formats onto these types and then reuse this
-//! engine unchanged.
+//! The heat pump of a house comes into the running home with the module `home`,
+//! over the home's own broker or by way of the API of Viessmann. It is behind the
+//! feature `home`, which is on by default; everything named above is free of
+//! network and of dependencies without it.
+//!
+//! Other makers (Daikin, LG `ThinQ`, Bosch, Mitsubishi, Samsung), thermostats of
+//! the other radio crates, and schedules are not here: every one is enumerated in
+//! `parity.manifest.toml` `[[unmapped]]`.
 //!
 //! # Example
 //!
@@ -46,6 +47,8 @@
 //! ```
 
 pub mod control;
+#[cfg(feature = "home")]
+pub mod home;
 pub mod label;
 pub mod mode;
 pub mod setpoint;

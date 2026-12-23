@@ -35,17 +35,13 @@ ported_at        = "2026-05-29"
 linux_min_kernel = "7.1"
 
 [ratios]
-# First-party crate: fill_ratio is measured against the FULL intended scope of
-# the single-binary runtime (decision core + execution machinery), not an
-# upstream baseline. The decision core (config/cli/bootstrap/shutdown/health/
-# version) is implemented and tested in full; the execution machinery is
-# network/OS-bound and ADR-justified Phase 1b — it is removed from the honest
-# denominator, not counted as done.
-fill_ratio              = 0.35
-fill_ratio_basis        = "layered config model + validation, argv→Command parser + grandma-friendly help, bring-up plan + single-binary invariant, reverse-order shutdown plan, health aggregation, honest build/version info — all implemented & tested; runtime/launch/signals/real-start/install-upgrade-rollback deferred"
+# First-party crate: there is no upstream to count against. Counted, not
+# estimated: 45 entries under [[mapped]], 14 under [[unmapped]].
+fill_ratio              = 0.76
+fill_ratio_basis        = "45 [[mapped]] of 59 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio         = 0.0   # tests designed from Charter/ADR, not ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries a phase disposition
-honest_ratio            = 1.00  # 0.35 / (0.35 + (1-0.35)*(1-1.0)) = 1.00
+honest_ratio            = 1.00  # 0.76 / (0.76 + (1-0.76)*(1-1.0)) = 1.00
 
 # ---- mapped (real implementation present in this crate) --------------------
 
@@ -66,7 +62,7 @@ spec = "Config validation → typed errors, no panic"
 ours = "src/config.rs::{Config::validate,ConfigError}"
 
 [[mapped]]
-spec = "Hand-rolled argv → typed Command (run, run --plan, devices, check-automations, server/serve, agent, etcd, config check/show, backup, backup check/new-key/status, restore, version, help; status and node join/list are parsed and not ready yet, see below)"
+spec = "Hand-rolled argv → typed Command (run, run --plan, devices, check-automations, check-config, hue pair, server/serve, agent, etcd, config check/show, version, help; status, node join/list and backup/restore are parsed and not ready yet, see below)"
 ours = "src/cli.rs::{parse,Command}"
 
 [[mapped]]
@@ -144,6 +140,18 @@ spec = "The home's own port is for programs on this computer: 127.0.0.1:6443 by 
 ours = "src/config.rs::ConfigLayer::defaults, src/server.rs::{RuntimeConfig::server,announce,open_to_others}"
 
 [[mapped]]
+spec = "The home's own port answers programs and no web page. Before anything is done and before the body of a request is there: `Host`, or the whole address in the first line, names this computer with the port (a loopback address, localhost, the address that was reached, what stands after --bind, and the name of the computer, also with .local, when others can reach the port), or it is 403 with the address to use, alone, as `kubectl` shows it in each of its steps; `Origin` and `Sec-Fetch-Site` are those of the port itself if they are there, or it is 403, and no answer has a CORS header; POST, PUT, PATCH, and DELETE with a body, say that they have JSON, YAML or a patch, or it is 415"
+ours = "src/own_port/who.rs"
+
+[[mapped]]
+spec = "HTTP on the home's own port (RFC 9110, RFC 9112), read by hyper: one request for each connection, which ends with the answer; a request that is cut off or can be read in two ways is not carried out; a path with `..` or with percent signs that stand for `/`, `%` or no letter is 400; a method that is not known is 501, one that is not for the path 405 with `Allow`; HEAD, 100-continue, chunks"
+ours = "src/own_port/connection.rs, src/http.rs::plain_path, src/apirest.rs::handle"
+
+[[mapped]]
+spec = "How much one program can have of the home's own port, each number in one place with its reason: 128 connections, 64 of one address when others can reach the port, 32 watches; a head of 16 KiB in 10 seconds, an object of 3 MiB in 30, an answer or an event that is read in 30; two seconds for the other side to be done (RFC 9112, section 9.6), and a computer that is gone without a word is noticed. Nobody waits for the store while anything is on its way, and at the stop only answers that are on their way have a second"
+ours = "src/own_port/limits.rs, src/own_port/{patience,guests,watch}.rs, src/own_port.rs::serve, src/accept.rs::Arrivals::place"
+
+[[mapped]]
 spec = "One sign-in for the household's devices, no anonymous access: created on the first start in <data folder>/device-sign-in.txt for its owner only, 24 characters from 19 without look-alikes (101.9 bits) from the operating system's random source, read on every later start, never overwritten, never printed; refused when damaged or open to other users"
 ours = "src/sign_in.rs::SignIn"
 
@@ -156,31 +164,55 @@ spec = "The home core (Component::Core) in the hub's own process (ADR-035): Home
 ours = "src/server.rs::{RuntimeConfig::for_role,run_until_on_listeners_with_home}, src/household.rs::{PreparedHousehold,Household}"
 
 [[mapped]]
-spec = "Connected devices (Component::Integrations) in the home core of the running program: those with Tasmota that sign in to device messaging (cave-home-devices, a client inside the process), and what belongs to the Hue bridge that somebody has paired (cave-home-hue; <data folder>/hue-bridge.json). The home does not wait for a bridge, and starts without it if the file cannot be used, with a line in the log"
-ours = "src/household.rs::{start_tasmota,start_hue}, src/messaging.rs::Messaging::client"
+spec = "Connected devices (Component::Integrations) in the home core of the running program: those with Tasmota that sign in to device messaging (cave-home-devices, a client inside the process), what belongs to the Hue bridge that somebody has paired (cave-home-hue; <data folder>/hue-bridge.json), a KNX installation (cave-home-knx; section `knx`), and the messages to the phones (cave-home-notify; <data folder>/notifications.yaml)"
+ours = "src/adapters/{tasmota,hue,knx,messages}.rs, src/messaging.rs::Clients"
+
+[[mapped]]
+spec = "Where the home is, the sun, zones and people (cave-home-presence; sections `homeassistant`, `zone`, `person`, `sun`), and that the home remembers what happens, without where people are (cave-home-history; sections `recorder`, `history`), next to the home core (Component::Core)"
+ours = "src/adapters/{presence,history}.rs"
+
+[[mapped]]
+spec = "Every adapter is entered in one table: how its sections are read, how it is started and stopped, in which order. One that cannot start is a line in the log and stops no other, and one that may work later is tried again, with pauses from a second to a minute; they stop the other way round. The start and the stop wait ten seconds for one, twenty for all of them, and one for each that comes after that"
+ours = "src/adapters/mod.rs::{ALL,Adapter,Adapters}"
+
+[[mapped]]
+spec = "`configuration.yaml` in the data folder as in Home Assistant 2026.5.2, read by cave-home-configuration once at every start: `homeassistant` (latitude, longitude, elevation, radius, time_zone, language; what the home does nothing with yet is said), `automation` with and without a word behind it, and the sections of the adapters. A home without the file is as before. A section that the home does not know is a line, and one that looks like a slip is a mistake"
+ours = "src/configuration/{mod,home}.rs"
+
+[[mapped]]
+spec = "A mistake in `configuration.yaml` never stops the home and takes nothing away that worked: the section is as it was when it was last all right, from <data folder>/configuration.last-good.yaml, which has the names of the secrets and not the secrets, and says in which file the rules are if they have one of their own; without that the home starts without it, and in `homeassistant` the fields that are right count. A file in which nobody can tell where a section begins is what it was before as a whole. Everything a person has to change is a line with the file, the line in it and what to write instead, never with a secret; so is a file that other users of the computer can change, and `secrets.yaml` if they can read it"
+ours = "src/configuration/mod.rs::{Reading,Settings,Copy}, src/kept.rs"
+
+[[mapped]]
+spec = "`check-config [--data-dir <path>]`, also as `config check`, reads the settings, the rules and `notifications.yaml` as a start does and says the same about them, also in a home without configuration.yaml: it starts nothing, changes nothing, works while the home runs, and ends with exit code 0 or 1"
+ours = "src/configuration/mod.rs::check, src/automations.rs::look"
+
+[[mapped]]
+spec = "`hue pair <address> [--data-dir <path>]` makes a Hue bridge a part of the home, with somebody at its button for up to 90 seconds; a home that runs finds it within a minute. The words of the bridge for a person are in the log whenever that changes"
+ours = "src/pairing.rs, src/adapters/hue.rs::watch"
 
 [[mapped]]
 spec = "The page of the home (Component::Portal): the server of cave-home-portal-server on an address and a port of its own, 0.0.0.0 and 8123 by default, --portal-bind, --portal-port, no two of the three ports the same; on a hub with a home core. Its sign-in for the family and who is signed in are in the data folder"
 ours = "src/household.rs::{PageConfig,Page}, src/config.rs::Config::{portal_addr,portal_port}, src/cli.rs"
 
 [[mapped]]
-spec = "The order of a hub: device messaging, home core, devices, rules, page, after every port has been opened and every file has been seen to; and the other way round at the stop, whatever its reason is. The page answers whoever has pressed a button before, the home follows no rule any more when the devices go, and whoever wants something of a device meanwhile gets an answer"
+spec = "The order of a hub: device messaging, home core, history, sun and people, devices, messages, rules, page, after every port has been opened and every file has been seen to; and the other way round at the stop, whatever its reason is. The page answers whoever has pressed a button before, the home follows no rule any more when the devices go, and whoever wants something of a device meanwhile gets an answer"
 ours = "src/household.rs::{PreparedHousehold::start,Household::run_until}, src/automations.rs::rest"
 
 [[mapped]]
-spec = "The start says what to do next, in the words of the home and on one screen: where the page is, where the two sign-ins are, what to enter in a device with Tasmota (host, port, user; not the password). The address is that of this computer in its network, which the system tells a datagram socket that is connected to an address for documentation; nothing is sent. A computer without a way out of its network is called by its name"
-ours = "src/household.rs::{Devices::start,Page::start,where_the_page_is}, src/network.rs"
+spec = "The start says what to do next, in the words of the home and on one screen: where the page is, where the two sign-ins are, what to enter in a device with Tasmota (host, port, user; not the password). The address (IPv4) is that of this computer in the network of a real card, a cable or Wi-Fi, before that of a tunnel, and the one towards the internet if there are several; the line about the page names the others. The system tells its networks, and its own address in each to a datagram socket that is connected to somebody there; nothing is sent. A computer without an address is called by its name"
+ours = "src/household.rs::{Devices::start,Page::start,where_the_page_is}, src/network.rs::Addresses"
 
 [[mapped]]
 spec = "`devices [--data-dir <path>]` lists what the devices of a home are called in a rule, with the names and rooms a person knows, from the file the home core keeps; it changes nothing and works while the home runs"
 ours = "src/names.rs::list"
 
 [[mapped]]
-spec = "The rules of the household: `automations.yaml` in the data folder, in Home Assistant's format as far as the reader of cave-home-automation takes it, read once at every start after the home core and followed as a whole or not at all. The log says in one line how many rules the home follows, or where the file would be; a field without an effect is a line"
-ours = "src/automations.rs::follow, src/household.rs::PreparedHousehold::start"
+spec = "The rules of the household: `automations.yaml` in the data folder, or the sections `automation` in one or several files, in Home Assistant's format as far as the reader of cave-home-automation takes it, read once at every start after the home core and followed as a whole or not at all. The log says in one line how many rules the home follows, or where the file would be; a field without an effect is a line"
+ours = "src/automations.rs::{Rules,follow_those}, src/household.rs::PreparedHousehold::start"
 
 [[mapped]]
-spec = "A mistake in the rules never stops the home. Everything a person has to change is a line in the log with its line and rule, in the words of the reader; a file that cannot be read, is not UTF-8 or is longer than 1 MiB is a line as well. The home then follows the rules from when the file was last all right, from <data folder>/automations.last-good.yaml: the last text with rules in it, for its owner only, written in full under another name first, and only when the text has changed. Without the file or without a rule in it the home follows none, and says where the copy is"
+spec = "A mistake in the rules never stops the home. Everything a person has to change is a line in the log with its line and rule, in the words of the reader; a file that cannot be read, is not UTF-8 or is longer than 1 MiB is a line as well, and one that is closed to the user of the home comes with the command that opens it. The home then follows the rules from when the file was last all right, from <data folder>/automations.last-good.yaml: the last text with rules in it, for its owner only, written in full under another name first, and only when the text has changed. Without the file or without a rule in it the home follows none, and says where the copy is"
 ours = "src/automations.rs::{RulesError,follow,keep}"
 
 [[mapped]]
@@ -188,12 +220,16 @@ spec = "What the rules name and the home does not have, once at every start, eac
 ours = "src/automations/missing.rs::in_home"
 
 [[mapped]]
-spec = "`check-automations [file] [--data-dir <path>]` reads a file with rules as a start does and says the same about it, without a home: it starts nothing, changes nothing, works while the home runs, and ends with exit code 0 or 1"
+spec = "An action for one kind of device that names one of another kind (`light.toggle` for `switch.lamp`) does nothing, whatever comes later: a line at the start, and one of the check, which fails then. With what does it for every kind, where there is something like that"
+ours = "src/automations/missing.rs::{in_home,in_every_home}"
+
+[[mapped]]
+spec = "`check-automations [file] [--data-dir <path>]` reads a file with rules as a start does, asks an engine without a home whether it takes them, and says the same as the start: it starts nothing, changes nothing, works while the home runs, and ends with exit code 0 or 1. Whoever may not read the file is told to put `sudo` in front"
 ours = "src/automations.rs::check, src/cli.rs::parse_look, src/main.rs::say"
 
 [[mapped]]
-spec = "The log of the home on the standard output: the lines of the program, and what the home core and the engine for the rules say through `tracing`, in the same form, from the level of --log-level on (`warn` if it is left out); what the control plane does under the hood is there from `info` on. Only crates of this program are heard; a line has no control characters and at most 500 characters; the same line comes once in an hour. A log nobody reads any more does not end the home"
-ours = "src/log.rs, src/config.rs::LogLevel, src/cli.rs (--log-level)"
+spec = "The log of the home on the standard output: the lines of the program, and what the home core and the engine for the rules say through `tracing`, in the same form, from the level of --log-level on (`warn` if it is left out); what the control plane does under the hood is there from `info` on. Only crates of this program are heard; a line has no control characters and at most 500 characters; the same line comes once in an hour. A log nobody reads any more does not end the home, and one that nobody reads for a while holds up nobody: a thread writes it, a thousand lines wait and the latest hundred, and a line says how many are missing between them. Nothing that is a secret in the settings is in a line of a part"
+ours = "src/log.rs, src/log/output.rs, src/config.rs::LogLevel, src/cli.rs (--log-level)"
 
 [[mapped]]
 spec = "A start that cannot succeed (a port that is taken, a sign-in that cannot be used, names and rooms that are damaged or from a newer version, a data folder that cannot be written) ends before anything runs, with a plain message and a failing exit code; as long as a port is taken, no sign-in is made"
@@ -213,14 +249,19 @@ priority = "next"
 note     = "The file is read at the start only. `check-automations` cannot say what a home does not have: only a running home knows that, and nothing asks it from outside. The parts of the format that the reader refuses are listed in crates/cave-home-automation/parity.manifest.toml."
 
 [[unmapped]]
+area     = "Settings: a change without a new start, `name` and the units of the home, packages, the sections of Home Assistant for which there is no adapter yet"
+priority = "next"
+note     = "The files are read at the start only. The home says at every start which fields and sections it does nothing with yet."
+
+[[unmapped]]
 area     = "Cameras and voice control in the running program (Component::Cameras, Component::Voice)"
 priority = "later"
 note     = "src/bootstrap.rs plans them; src/server.rs::starts says which parts a home starts, and `run --plan` marks the others as not ready yet."
 
 [[unmapped]]
-area     = "Connected devices: a command for pairing a Hue bridge, other families, devices that find the home by themselves"
+area     = "Connected devices: other families, devices that find the home by themselves, what cave-home-finder has found"
 priority = "next"
-note     = "A bridge is connected where `PairedBridge::pair` of cave-home-hue has left its file; nothing a person can use calls that yet. In a device with Tasmota a person enters the address of the home. Whatever else speaks MQTT reaches other devices through the home, and the home does not know it. No real device has been connected so far, only simulated ones."
+note     = "The table of the adapters takes others as their crates arrive. In a device with Tasmota a person enters the address of the home. Whatever else speaks MQTT reaches other devices through the home, and the home does not know it. No real device has been connected so far, only simulated ones."
 
 [[unmapped]]
 area     = "The page over HTTPS"
@@ -240,7 +281,7 @@ note     = "`agent` starts the node-side parts next to an apiserver of its own; 
 [[unmapped]]
 area     = "What the message broker and the control plane say about themselves"
 priority = "later"
-note     = "cave-home-mqtt says nothing through `tracing`. The control plane has a line when a part starts and stops, from `info` on."
+note     = "cave-home-mqtt says when a device could not sign in and when too much waits, and not who comes and goes. The control plane has a line when a part starts and stops, from `info` on."
 
 [[unmapped]]
 area     = "Device messaging: a sign-in and rights for each device, a password of the household's own choice, an encrypted connection for devices, messages and sessions that outlive a restart"
@@ -323,7 +364,7 @@ designed_for = "Everything a person reads from the first start to the stop, line
 ours         = "tests/program.rs::what_a_person_reads_from_the_start_to_the_stop"
 
 [[spec_test]]
-designed_for = "Where others find this computer: an address that was chosen, every address of IPv4 and of IPv6, no way out, and how that is written"
+designed_for = "Where others find this computer: an address that was chosen, every address of IPv4 and of IPv6, no way out, a cable next to a tunnel and to the network of containers, two cables, and how that is written"
 ours         = "src/network.rs::tests::*"
 
 [[spec_test]]
@@ -351,7 +392,11 @@ designed_for = "The order of a stop: while the devices are stopped and one of th
 ours         = "tests/hub.rs::the_home_answers_while_a_stop_waits_for_a_device_that_does_not_read"
 
 [[spec_test]]
-designed_for = "What the home does after an error of accept(2), as in cave-home-mqtt: which error is which, the pauses, a stop in the middle of one; and what the log is told: a shortage once and its end once, ten seconds after an attempt has failed last and not before a connection has been taken, nothing about a single connection"
+designed_for = "Who is answered on the home's own port, what a request is and what is none, and how much one program can have: over real sockets, exactly at each limit and one above; how long something may take, in memory with a clock that is moved, encrypted as well"
+ours         = "tests/own_port/{who,http,limits}.rs::*, src/own_port/**::tests::*, src/http.rs::tests::*"
+
+[[spec_test]]
+designed_for = "What the home does after an error of accept(2), as in cave-home-mqtt: which error is which, the pauses, a stop in the middle of one; and what the log is told: a shortage once and its end once, ten seconds after an attempt has failed last and not before a connection has been taken, nothing about a single connection; the same when all places are taken"
 ours         = "src/accept.rs::tests::*"
 
 [[spec_test]]
@@ -367,8 +412,28 @@ designed_for = "The rules of the household in the program as a process: no file,
 ours         = "tests/program.rs (the rules in a file; a mistake in the file, and the rules from before; rules about something the home does not have), src/automations.rs::tests::*, src/automations/missing.rs::tests::*"
 
 [[spec_test]]
-designed_for = "`check-automations` as a process: exit code and output for files that are all right and that are not, the same lines as in the log, nothing changed in the folder, no file, while the home runs"
+designed_for = "`check-automations` as a process: exit code and output for files that are all right and that are not, the same lines as in the log, also for a rule that the home does not take, nothing changed in the folder, no file, while the home runs, by somebody who may not read the file; a file that is closed to the home; an action for another kind of device, at the start and in the check"
 ours         = "tests/program.rs (the rules without a home)"
+
+[[spec_test]]
+designed_for = "`configuration.yaml` in the program as a process: a home with everything in several files and a secret, read twice, and what `devices` knows then; no file; mistakes of each kind and what is not there yet, at the start and in the check; a section, and then the whole file, that is as before; secrets in no line and no file; files that others can change; rules that lose their file"
+ours         = "tests/milestone_m1/configuration.rs, tests/readme.rs::the_settings_of_the_readme_are_all_right"
+
+[[spec_test]]
+designed_for = "The adapters: the order of start and stop, one that is slow, never or later, pauses, a stop that takes too long, with a clock that the test turns; messages whose port is free later; a history that has no people in it; a KNX file with mistakes; a bridge that is not there"
+ours         = "src/adapters/mod.rs::tests::*, tests/milestone_m1/configuration.rs"
+
+[[spec_test]]
+designed_for = "A log whose output takes nothing: the home answers, and what is missing is counted; the end waits for the last line"
+ours         = "src/log/output.rs::tests::*, tests/program.rs::a_log_that_nobody_reads_for_a_while_holds_up_no_home"
+
+[[spec_test]]
+designed_for = "A home that somebody has started by hand as root, in the folder that belongs to the user of the service: every file it leaves there can be used by that user, and the next start as that user works (where the test runs as root)"
+ours         = "tests/milestone_m1/by_hand.rs"
+
+[[spec_test]]
+designed_for = "A lamp with a wrong password in the log of the program: its address once, and nothing it has sent"
+ours         = "tests/program.rs::a_lamp_with_a_wrong_password_is_one_line_in_the_log"
 
 [[spec_test]]
 designed_for = "The first rule in the README is followed by a home and toggles the lamp; whatever stands there as a command of `cave-home` is one"

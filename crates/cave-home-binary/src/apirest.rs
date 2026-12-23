@@ -23,39 +23,33 @@ use cave_home_apiserver_rs::status::{Status, StatusReason};
 use crate::http::{HttpRequest, HttpResponse};
 use crate::version::BuildInfo;
 
+/// The methods there are (RFC 9110, section 9.3; RFC 5789), whether something
+/// here takes them or not.
+const METHODS: [&str; 9] = [
+    "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "CONNECT",
+];
+
+/// What can be done with something that is only there to be read, with all
+/// objects of a kind, and with one of them.
+const TO_READ: &str = "GET, HEAD";
+const TO_A_COLLECTION: &str = "GET, HEAD, POST";
+const TO_AN_OBJECT: &str = "GET, HEAD, PUT, PATCH, DELETE";
+
 /// Route and serve one request against the registry.
+///
+/// `HEAD` is answered like `GET`. Whoever sends the answer leaves the body out
+/// (RFC 9110, section 9.3.2).
 #[must_use]
 pub fn handle(reg: &mut Registry, req: &HttpRequest) -> HttpResponse {
-    // Non-resource endpoints (liveness/readiness/version/metrics/discovery).
-    match req.path.as_str() {
-        "/healthz" | "/readyz" | "/livez" => return HttpResponse::text(200, "ok"),
-        "/version" => return version_response(),
-        "/metrics" => return metrics_response(reg),
-        "/api" => return api_versions_response(),
-        "/apis" => return api_groups_response(),
-        "/api/v1" => return resource_list_response("", "v1"),
-        _ => {}
+    let method = req.method.as_str();
+    if !METHODS.contains(&method) {
+        return refusal(501, "your home does not know this method");
     }
-    // Grouped discovery: GET /apis/{group}/{version} → its APIResourceList.
-    if let Some(rest) = req.path.strip_prefix("/apis/") {
-        let segs: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
-        if segs.len() == 2 {
-            return resource_list_response(segs[0], segs[1]);
-        }
-    }
-    // OpenAPI v3 discovery: kubectl downloads the root then each group/version's
-    // schema document before `apply`, and resolves the object's kind through the
-    // x-kubernetes-group-version-kind extension. We serve real (permissive)
-    // schemas so the GVK resolves and client-side validation passes; the legacy
-    // v2 swagger stays absent.
-    if req.path == "/openapi/v3" {
-        return openapi_v3_root_response();
-    }
-    if let Some(rest) = req.path.strip_prefix("/openapi/v3/") {
-        return openapi_v3_gv_response(rest);
-    }
-    if req.path.starts_with("/openapi") {
-        return status_response(&Status::not_found("openapi schema is not served"));
+    if let Some(document) = document(reg, &req.path) {
+        return match method {
+            "GET" | "HEAD" => document,
+            _ => not_allowed(req, TO_READ),
+        };
     }
 
     // Everything else is a resource path, dispatched by verb.
@@ -65,17 +59,60 @@ pub fn handle(reg: &mut Registry, req: &HttpRequest) -> HttpResponse {
     };
     let gvr = rp.gvr();
 
-    match req.method.as_str() {
-        "GET" => get_or_list(reg, &rp, &gvr, req.header("accept")),
-        "POST" => create(reg, &rp, &gvr, req),
-        "PUT" => replace(reg, &gvr, req),
-        "PATCH" => patch(reg, &rp, &gvr, req),
-        "DELETE" => remove(reg, &rp, &gvr),
-        other => status_response(&Status::new(
-            StatusReason::MethodNotAllowed,
-            format!("{other} is not supported on {}", req.path),
-        )),
+    match (method, rp.is_named()) {
+        ("GET" | "HEAD", _) => get_or_list(reg, &rp, &gvr, req.header("accept")),
+        ("POST", false) => create(reg, &rp, &gvr, req),
+        ("PUT", true) => replace(reg, &gvr, req),
+        ("PATCH", true) => patch(reg, &rp, &gvr, req),
+        ("DELETE", true) => remove(reg, &rp, &gvr),
+        (_, true) => not_allowed(req, TO_AN_OBJECT),
+        (_, false) => not_allowed(req, TO_A_COLLECTION),
     }
+}
+
+/// What is at `path` besides the objects: how the home is, its version, and
+/// what there is to ask for.
+fn document(reg: &Registry, path: &str) -> Option<HttpResponse> {
+    // Non-resource endpoints (liveness/readiness/version/metrics/discovery).
+    match path {
+        "/healthz" | "/readyz" | "/livez" => return Some(HttpResponse::text(200, "ok")),
+        "/version" => return Some(version_response()),
+        "/metrics" => return Some(metrics_response(reg)),
+        "/api" => return Some(api_versions_response()),
+        "/apis" => return Some(api_groups_response()),
+        "/api/v1" => return Some(resource_list_response("", "v1")),
+        _ => {}
+    }
+    // Grouped discovery: GET /apis/{group}/{version} → its APIResourceList.
+    if let Some(rest) = path.strip_prefix("/apis/") {
+        let segs: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
+        if segs.len() == 2 {
+            return Some(resource_list_response(segs[0], segs[1]));
+        }
+    }
+    // OpenAPI v3 discovery: kubectl downloads the root then each group/version's
+    // schema document before `apply`, and resolves the object's kind through the
+    // x-kubernetes-group-version-kind extension. We serve real (permissive)
+    // schemas so the GVK resolves and client-side validation passes; the legacy
+    // v2 swagger stays absent.
+    if path == "/openapi/v3" {
+        return Some(openapi_v3_root_response());
+    }
+    if let Some(rest) = path.strip_prefix("/openapi/v3/") {
+        return Some(openapi_v3_gv_response(rest));
+    }
+    path.starts_with("/openapi")
+        .then(|| status_response(&Status::not_found("openapi schema is not served")))
+}
+
+/// The answer to a method that is not for this path. It says which ones are
+/// (RFC 9110, section 15.5.6).
+fn not_allowed(req: &HttpRequest, allowed: &str) -> HttpResponse {
+    let status = Status::new(
+        StatusReason::MethodNotAllowed,
+        format!("{} is not supported on {}", req.method, req.path),
+    );
+    status_response(&status).with("Allow", allowed)
 }
 
 /// GET: a single named object, or a (optionally namespace-scoped) collection.
@@ -141,12 +178,6 @@ fn create(
     gvr: &gvk::GroupVersionResource,
     req: &HttpRequest,
 ) -> HttpResponse {
-    if rp.is_named() {
-        return status_response(&Status::new(
-            StatusReason::MethodNotAllowed,
-            "POST is not supported on an individual object path; create posts to the collection",
-        ));
-    }
     let mut object = match parse_object_body(req) {
         Ok(v) => v,
         Err(resp) => return resp,
@@ -185,17 +216,13 @@ fn patch(
     gvr: &gvk::GroupVersionResource,
     req: &HttpRequest,
 ) -> HttpResponse {
-    if !rp.is_named() {
-        return status_response(&Status::bad_request("PATCH requires a named object"));
-    }
     let ctype = req
         .header("content-type")
         .unwrap_or("application/merge-patch+json");
     if ctype.contains("json-patch") {
-        return status_response(&Status::new(
-            StatusReason::MethodNotAllowed,
-            "application/json-patch+json is not supported; use a merge patch",
-        ));
+        let why = "application/json-patch+json is not supported; use a merge patch";
+        // RFC 5789, section 2.2.
+        return refusal(415, why).with("Accept-Patch", "application/merge-patch+json");
     }
     let patch_doc = match parse_object_body(req) {
         Ok(v) => v,
@@ -213,9 +240,6 @@ fn remove(
     rp: &path::ResourcePath,
     gvr: &gvk::GroupVersionResource,
 ) -> HttpResponse {
-    if !rp.is_named() {
-        return status_response(&Status::bad_request("DELETE requires a named object"));
-    }
     match reg.delete(gvr, &rp.namespace, &rp.name) {
         Ok((obj, _removed)) => HttpResponse::json(200, obj.to_json_string()),
         Err(s) => status_response(&s),
@@ -590,15 +614,36 @@ fn metrics_response(reg: &Registry) -> HttpResponse {
 
 /// Render a `Status` failure object as its canonical JSON string.
 fn status_body(status: &Status) -> String {
+    failure(status.code, status.reason.as_str(), &status.message)
+}
+
+/// A `Status` object about a request that failed. `kubectl` shows its message.
+fn failure(code: u16, reason: &str, message: &str) -> String {
     json::obj([
         ("apiVersion", Value::from("v1")),
         ("kind", Value::from("Status")),
         ("status", Value::from("Failure")),
-        ("reason", Value::from(status.reason.as_str())),
-        ("code", Value::from(i64::from(status.code))),
-        ("message", Value::from(status.message.as_str())),
+        ("reason", Value::from(reason)),
+        ("code", Value::from(i64::from(code))),
+        ("message", Value::from(message)),
     ])
     .to_json_string()
+}
+
+/// The answer to a request that is not looked at any further, and in one
+/// sentence why.
+pub(crate) fn refusal(code: u16, why: &str) -> HttpResponse {
+    // The reasons Kubernetes has for these codes, as far as it has some.
+    let reason = match code {
+        400 => "BadRequest",
+        403 => "Forbidden",
+        408 => "Timeout",
+        413 => "RequestEntityTooLarge",
+        415 => "UnsupportedMediaType",
+        429 => "TooManyRequests",
+        _ => "",
+    };
+    HttpResponse::json(code, failure(code, reason, why))
 }
 
 /// Render a `Status` failure object as its HTTP response.
@@ -614,8 +659,13 @@ mod tests {
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-    fn get(path: &str) -> Result<HttpRequest, crate::http::ParseError> {
-        HttpRequest::parse(format!("GET {path} HTTP/1.1\r\n\r\n").as_bytes())
+    fn get(path: &str) -> Result<HttpRequest, Box<dyn std::error::Error>> {
+        request("GET", path)
+    }
+
+    /// `method` for `path`, without a body.
+    fn request(method: &str, path: &str) -> Result<HttpRequest, Box<dyn std::error::Error>> {
+        req_body(method, path, "application/json", "")
     }
 
     fn seed_node(reg: &mut Registry, name: &str) -> TestResult {
@@ -696,12 +746,10 @@ mod tests {
         path: &str,
         ctype: &str,
         body: &str,
-    ) -> Result<HttpRequest, crate::http::ParseError> {
-        let raw = format!(
-            "{method} {path} HTTP/1.1\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\n\r\n{body}",
-            body.len()
-        );
-        HttpRequest::parse(raw.as_bytes())
+    ) -> Result<HttpRequest, Box<dyn std::error::Error>> {
+        let request = hyper::Request::builder().method(method).uri(path);
+        let (head, ()) = request.header("Content-Type", ctype).body(())?.into_parts();
+        Ok(HttpRequest::new(&head, body.into()).ok_or("no path")?)
     }
 
     const POD_JSON: &str = r#"{"apiVersion":"v1","kind":"Pod","metadata":{"name":"nginx"},"spec":{"containers":[{"name":"web","image":"nginx:1.27"}]}}"#;
@@ -774,8 +822,7 @@ mod tests {
                 POD_JSON,
             )?,
         );
-        let del =
-            HttpRequest::parse(b"DELETE /api/v1/namespaces/default/pods/nginx HTTP/1.1\r\n\r\n")?;
+        let del = request("DELETE", "/api/v1/namespaces/default/pods/nginx")?;
         let resp = handle(&mut reg, &del);
         assert_eq!(resp.status, 200, "{}", String::from_utf8_lossy(&resp.body));
         assert_eq!(
@@ -958,7 +1005,7 @@ mod tests {
     #[test]
     fn unsupported_method_on_resource_is_405() -> TestResult {
         let mut reg = Registry::new();
-        let req = HttpRequest::parse(b"TRACE /api/v1/nodes HTTP/1.1\r\n\r\n")?;
+        let req = request("TRACE", "/api/v1/nodes")?;
         let resp = handle(&mut reg, &req);
         assert_eq!(resp.status, 405);
         Ok(())

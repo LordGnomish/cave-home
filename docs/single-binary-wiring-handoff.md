@@ -27,7 +27,7 @@ binary that actually boots.
 
 | File | What |
 |------|------|
-| `cave-home-binary/src/http.rs` | std-only HTTP/1.1 request parser + response writer (10 tests) |
+| `cave-home-binary/src/http.rs` | a request and an answer as `apirest` sees them; since 2026-12-23 hyper reads them from the wire (`src/own_port.rs`) |
 | `cave-home-binary/src/apirest.rs` | HTTP → `Registry` verb mapping; `/api/v1/{nodes,pods}`, `/healthz`, `/version`, `/metrics` (10 tests) |
 | `cave-home-binary/src/node.rs` | local Node self-registration object (5 tests) |
 | `cave-home-binary/src/server.rs` | tokio runtime: bind, accept loop, supervisor, graceful shutdown (5 tests incl. real-socket + boot/shutdown) |
@@ -72,8 +72,8 @@ otherwise, so `cavehomectl get nodes` finds the home without `--server`. The
 port for the devices has an address of its own, `--device-bind`, by default
 0.0.0.0. When other computers can reach the home's own port, the log says at
 the start what that means: the port asks nobody for a sign-in. `status`, `node
-list`, `node join`, `backup` and `restore` say that they are not ready yet and
-end with exit code 1.)
+list` and `node join` say that they are not ready yet and end with exit code 1.
+`backup` and `restore` do their work: docs/backup.md.)
 
 - **Single binary size (release):** ~2 MB — well under the 200 MB budget.
 - **Tests:** binary 108, cli 136+24, portal 66+ — all green.

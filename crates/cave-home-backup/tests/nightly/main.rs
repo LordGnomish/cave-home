@@ -370,12 +370,14 @@ async fn a_home_that_stops_does_not_wait_for_its_copy() -> TestResult {
     let nightly = living.start()?;
     living.hands.pass(Duration::from_secs(11 * 60));
     timeout(WAIT, async {
-        while !living.stick().join("unfinished-copy.part").exists() {
+        // The thread is faster now and then than the home that has started it.
+        while !living.stick().join("unfinished-copy.part").exists()
+            || !nightly.state().is_being_made
+        {
             sleep(Duration::from_millis(5)).await;
         }
     })
     .await?;
-    assert!(nightly.state().is_being_made);
     let error = nightly.copy_now().await.err();
     assert!(matches!(error, Some(BackupError::Busy)), "{error:?}");
 

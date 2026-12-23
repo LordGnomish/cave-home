@@ -15,25 +15,23 @@
 //! mock server in tests. The WebSocket scheme follows the origin's: `http` →
 //! `ws`, `https` → `wss`.
 
-use crate::auth::AuthMethod;
+use crate::auth::Credentials;
 
 /// Everything needed to reach one SysAP.
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
     host: String,
-    auth: AuthMethod,
-    insecure_tls: bool,
+    auth: Credentials,
     origin: Option<String>,
     sysap_uuid: Option<String>,
 }
 
 impl ClientConfig {
     /// Build a config for `host` (bare host or full URL) with `auth`.
-    pub fn new(host: impl AsRef<str>, auth: AuthMethod) -> Self {
+    pub fn new(host: impl AsRef<str>, auth: Credentials) -> Self {
         Self {
             host: normalise_host(host.as_ref()),
             auth,
-            insecure_tls: false,
             origin: None,
             sysap_uuid: None,
         }
@@ -67,28 +65,14 @@ impl ClientConfig {
         self
     }
 
-    /// Accept a self-signed SysAP certificate (LAN deployments ship one).
-    ///
-    /// Off by default; pinning/proper trust is the secure path.
-    #[must_use]
-    pub const fn with_insecure_tls(mut self, insecure: bool) -> Self {
-        self.insecure_tls = insecure;
-        self
-    }
-
     /// The normalised host (no scheme, no trailing slash).
     pub fn host(&self) -> &str {
         &self.host
     }
 
-    /// The authentication method.
-    pub const fn auth(&self) -> &AuthMethod {
+    /// The name and the password.
+    pub const fn auth(&self) -> &Credentials {
         &self.auth
-    }
-
-    /// Whether a self-signed certificate is accepted.
-    pub const fn insecure_tls(&self) -> bool {
-        self.insecure_tls
     }
 
     /// The REST API base URL, e.g. `https://<host>/fhapi/v1/api/rest`.
@@ -124,6 +108,7 @@ impl ClientConfig {
 
 /// Strip a leading `http(s)://` scheme and any trailing slash.
 fn normalise_host(raw: &str) -> String {
+    let raw = raw.trim();
     let no_scheme = raw
         .strip_prefix("https://")
         .or_else(|| raw.strip_prefix("http://"))
@@ -134,10 +119,9 @@ fn normalise_host(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::auth::AuthMethod;
 
     fn cfg(host: &str) -> ClientConfig {
-        ClientConfig::new(host, AuthMethod::basic("u", "p"))
+        ClientConfig::new(host, Credentials::new("u", "p"))
     }
 
     #[test]
@@ -167,20 +151,10 @@ mod tests {
     }
 
     #[test]
-    fn insecure_tls_default_false_with_setter() {
-        let c = cfg("h");
-        assert!(!c.insecure_tls());
-        assert!(c.with_insecure_tls(true).insecure_tls());
-    }
-
-    #[test]
     fn auth_is_accessible() {
         let c = cfg("h");
-        // cfg() uses AuthMethod::basic("u", "p") → base64("u:p") == "dTpw".
-        assert_eq!(
-            c.auth().basic_auth_header_value(),
-            Some("Basic dTpw".to_string())
-        );
+        // cfg() uses Credentials::new("u", "p") → base64("u:p") == "dTpw".
+        assert_eq!(c.auth().basic_auth_header_value(), "Basic dTpw");
     }
 
     #[test]

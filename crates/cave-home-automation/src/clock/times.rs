@@ -48,6 +48,7 @@ impl From<time::Weekday> for Weekday {
 }
 
 /// `7:05`, `07:05` or `07:05:30` as a time of day.
+#[must_use]
 pub fn time_of_day(text: &str) -> Option<Time> {
     let number = |digits: &str| -> Option<u8> {
         let is_number =

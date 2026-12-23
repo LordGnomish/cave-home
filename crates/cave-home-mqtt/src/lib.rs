@@ -24,6 +24,8 @@
 //!   [`hooks`](broker::hooks).
 //! * [`limits`] — how many properties and topic filters the decoders take
 //!   in one packet, and how much the broker keeps in its sessions.
+//! * [`storage`] — a place on disk for what the broker keeps, so that it is
+//!   there after a restart.
 //! * [`metrics`] — broker counters + Prometheus exposition.
 //! * [`bridge`] — Mosquitto-compatible bridge topic mapping.
 //! * [`runtime`] (feature `runtime`) — async TCP / TLS / WebSocket
@@ -42,6 +44,7 @@ pub mod metrics;
 pub mod packet;
 #[cfg(feature = "runtime")]
 pub mod runtime;
+pub mod storage;
 pub mod v311;
 pub mod v5;
 
