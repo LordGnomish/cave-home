@@ -73,8 +73,9 @@ my %reached = (
     'change-control-groups'    => sub { writable_mount('/sys/fs/cgroup') },
     'change-kernel-settings'   => sub { writable_mount('/proc/sys') },
     'read-kernel-modules'      => sub { -e '/usr/lib/modules/trial' },
-    # AF_NETLINK, NETLINK_ROUTE
-    'talk-to-the-kernel-network' => sub { socket my $socket, 16, SOCK_RAW, 0 },
+    # AF_PACKET: what goes over the cable. The kernel refuses that to every
+    # normal user, but with another error than the line does.
+    'ask-for-the-cable' => sub { !socket(my $socket, 17, SOCK_RAW, 0) && !$!{EAFNOSUPPORT} },
     'make-namespaces'            => sub { syscall($call{unshare}, 0x10000000) == 0 },
     # SCHED_FIFO with priority 1
     'take-the-processor' => sub { my $how = pack 'i', 1; syscall($call{scheduler}, 0, 1, $how) == 0 },
@@ -98,6 +99,8 @@ my %reached = (
 socket(my $inet, PF_INET, SOCK_DGRAM, 0)  or die "a socket for the network: $!";
 socket(my $inet6, PF_INET6, SOCK_DGRAM, 0) or $!{EAFNOSUPPORT} && !-e '/proc/net/if_inet6'
     or die "a socket for the newer network: $!";
+# In which networks this computer is (AF_NETLINK, NETLINK_ROUTE).
+socket(my $netlink, 16, SOCK_RAW, 0) or die "a socket for the list of networks: $!";
 # Names such as lamp.local are asked of another program on this computer.
 socket(my $unix, PF_UNIX, SOCK_STREAM, 0) or die "a socket on this computer: $!";
 
