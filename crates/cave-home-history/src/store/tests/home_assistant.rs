@@ -95,10 +95,25 @@ fn a_number_is_what_home_assistant_takes_for_one() -> TestResult {
     for one in list(&asked["numbers"]) {
         let text = one[0].as_str().ok_or("no text")?;
         assert_eq!(
-            Some(Number::parse(text).is_some()),
+            Some(Number::measured(text).is_some()),
             one[1].as_bool(),
             "`{text}`"
         );
+    }
+    for (text, value) in [
+        ("+5", "5"),
+        ("05.50", "5.50"),
+        (".5", "0.5"),
+        ("-.5", "-0.5"),
+        ("5.", "5"),
+        (" 5\n", "5"),
+        ("21.50", "21.50"),
+    ] {
+        let found = Number::measured(text).map(|number| number.to_string());
+        assert_eq!(found.as_deref(), Some(value), "`{text}`");
+    }
+    for text in [".", "+", "-", "+-5", "5.x", "e5"] {
+        assert_eq!(Number::measured(text), None, "`{text}`");
     }
     Ok(())
 }

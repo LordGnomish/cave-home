@@ -155,6 +155,26 @@ fn a_meter_that_begins_again_in_the_moment_of_its_last_number_counts_from_0()
     Ok(())
 }
 
+#[test]
+fn what_has_a_unit_measures_however_it_writes_its_numbers() {
+    let said = |id: &str, unit: Option<&str>, state: &str| {
+        let description = Description {
+            unit: unit.map(Into::into),
+            ..Description::default()
+        };
+        super::writer::value(id, state.into(), &description)
+    };
+    let number = |value: &Value| value.number().map(|number| number.to_string());
+    let found = said("sensor.outside", Some("°C"), "+5.0");
+    assert_eq!(number(&found).as_deref(), Some("5.0"));
+    let found = said("sensor.outside", Some("°C"), "unavailable");
+    assert_eq!(number(&found), None);
+    // Without one it may be a telephone number.
+    for word in ["+490000", "007"] {
+        assert_eq!(said("sensor.caller", None, word), Value::Word(word.into()));
+    }
+}
+
 fn report(id: &str, state: &str) -> Report {
     Report {
         entity_id: id.into(),
