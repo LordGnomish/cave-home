@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Devices that come and go, get another name or another room, or do not
+//! answer any more.
+
+use crate::house::{BATH, HALL, KITCHEN, UUID, device, dimmer, serial, switch};
+use crate::point::AccessPoint;
+use crate::support::{House, TestResult, quick};
+use serde_json::{Value, json};
+use std::time::Duration;
+
+#[tokio::test]
+async fn a_new_device_appears() -> TestResult {
+    let house = House::start().await?;
+    let lamp = device(
+        "Pantry",
+        vec![dimmer("0012", "Pantry lamp", KITCHEN, "1", "100")],
+    );
+    house.point.changes(|house| {
+        house["devices"][serial(40)] = lamp.clone();
+        json!({ "devicesAdded": [serial(40)], "devices": { serial(40): lamp } })
+    });
+    house.until_state("light.pantry_lamp", "on").await?;
+    assert_eq!(house.room("light.pantry_lamp"), "Kitchen");
+    house
+        .call("light.turn_off", "light.pantry_lamp", Value::Null)
+        .await?;
+    house.until_state("light.pantry_lamp", "off").await?;
+    house.stop().await
+}
+
+/// The access point says that it is gone, so it is gone.
+#[tokio::test]
+async fn a_device_that_was_removed_is_gone() -> TestResult {
+    let house = House::start().await?;
+    house.point.changes(|house| {
+        if let Some(devices) = house["devices"].as_object_mut() {
+            devices.remove(&serial(1));
+            devices.remove(&serial(15));
+        }
+        json!({ "devicesRemoved": [serial(1), serial(15)] })
+    });
+    let is_there = |id: &str| house.home.states().get(id).is_some();
+    house
+        .until("the weather station is gone", || {
+            !is_there("sensor.terrace_wind_speed")
+        })
+        .await?;
+    assert!(!is_there("light.kitchen_ceiling") && !is_there("binary_sensor.rain"));
+    assert!(is_there("light.reading_lamp"));
+    assert_eq!(house.home.entities().get("light.kitchen_ceiling"), None);
+    house.stop().await
+}
+
+/// What is only not in the answer may come back, with the name a person has
+/// given it. After a while it is gone.
+#[tokio::test]
+async fn a_device_that_is_missing_gets_some_time() -> TestResult {
+    let pace = cave_home_freeathome::Pace {
+        patience: Duration::from_millis(1500),
+        ..quick()
+    };
+    let house = House::with(AccessPoint::start().await?, pace).await?;
+    let id = "light.reading_lamp";
+    house.home.entities().rename(id, Some("Grandma's lamp"))?;
+    let lamp = std::cell::RefCell::new(Value::Null);
+    house.point.changes(|house| {
+        *lamp.borrow_mut() = house["devices"][serial(3)].take();
+        json!({ "devices": { serial(4): {} } })
+    });
+    house.until_state(id, "unavailable").await?;
+    house.point.changes(|house| {
+        house["devices"][serial(3)] = lamp.borrow().clone();
+        json!({ "devices": { serial(3): {} } })
+    });
+    house.until_state(id, "on").await?;
+    assert_eq!(house.attribute(id, "friendly_name"), "Grandma's lamp");
+    house.point.changes(|house| {
+        house["devices"][serial(3)].take();
+        json!({ "devices": { serial(4): {} } })
+    });
+    house
+        .until("the lamp is gone", || {
+            house.home.entities().get(id).is_none()
+        })
+        .await?;
+    house.stop().await
+}
+
+/// An empty answer is no reason to forget a whole house.
+#[tokio::test]
+async fn an_access_point_that_knows_nothing_removes_nothing() -> TestResult {
+    let house = House::start().await?;
+    let known = house.home.entities().list().len();
+    house.point.changes(|house| {
+        house["devices"] = json!({});
+        json!({ "devices": { serial(4): {} } })
+    });
+    house
+        .until_state("light.kitchen_ceiling", "unavailable")
+        .await?;
+    house
+        .point
+        .send(&json!({ UUID: { "devices": { serial(4): {} } } }).to_string());
+    tokio::time::sleep(3 * quick().patience).await;
+    assert_eq!(house.home.entities().list().len(), known);
+    house.stop().await
+}
+
+/// The id stays, because automations go by it.
+#[tokio::test]
+async fn a_device_that_is_renamed_keeps_its_id() -> TestResult {
+    let house = House::start().await?;
+    let id = "switch.coffee_machine";
+    house.point.changes(|house| {
+        let unit = &mut house["devices"][serial(2)];
+        unit["channels"]["ch0000"]["displayName"] = json!("Espresso");
+        json!({ "devices": { serial(2): unit } })
+    });
+    house
+        .until_has(id, "friendly_name", &json!("Espresso"))
+        .await?;
+    // The name of a person stays.
+    house.home.entities().rename(id, Some("Mokka"))?;
+    house.point.changes(|house| {
+        let unit = &mut house["devices"][serial(2)];
+        unit["channels"]["ch0000"]["displayName"] = json!("Kettle");
+        unit["channels"]["ch0002"]["displayName"] = json!("Fountain");
+        json!({ "devices": { serial(2): unit } })
+    });
+    house
+        .until_has("switch.garden_pump", "friendly_name", &json!("Fountain"))
+        .await?;
+    assert_eq!(house.attribute(id, "friendly_name"), json!("Mokka"));
+    assert_eq!(house.state(id), "off");
+    house.stop().await
+}
+
+#[tokio::test]
+async fn a_device_goes_with_its_room() -> TestResult {
+    let house = House::start().await?;
+    // The whole device moves.
+    house.point.changes(|house| {
+        let lamp = &mut house["devices"][serial(1)];
+        lamp["room"] = json!(HALL.1);
+        lamp["channels"]["ch0000"]["room"] = json!(HALL.1);
+        json!({ "devices": { serial(1): lamp } })
+    });
+    house
+        .until("the lamp is in the hall", || {
+            house.room("light.kitchen_ceiling") == "Hall (Ground floor)"
+        })
+        .await?;
+    // One output of the unit in the cellar.
+    house.point.changes(|house| {
+        let unit = &mut house["devices"][serial(2)];
+        unit["channels"]["ch0000"]["floor"] = json!(BATH.0);
+        unit["channels"]["ch0000"]["room"] = json!(BATH.1);
+        json!({ "devices": { serial(2): unit } })
+    });
+    house
+        .until("the coffee machine is in the bath", || {
+            house.room("switch.coffee_machine") == "Bath"
+        })
+        .await?;
+    assert_eq!(house.room("switch.hall_light"), "Hall (Ground floor)");
+    assert_eq!(house.room("switch.garden_pump"), "Garden");
+    house.stop().await
+}
+
+/// Where a person has put it in the home, it stays, until it goes to another
+/// room in the free@home app.
+#[tokio::test]
+async fn a_person_can_have_it_in_another_room() -> TestResult {
+    let house = House::start().await?;
+    let id = "switch.hall_light";
+    let attic = house.home.areas().create("Attic")?;
+    house.home.entities().set_area(id, Some(&attic.id))?;
+    house.point.changes(|house| {
+        let unit = &mut house["devices"][serial(2)];
+        unit["channels"]["ch0001"]["displayName"] = json!("Hall lamp");
+        json!({ "devices": { serial(2): unit } })
+    });
+    house
+        .until_has(id, "friendly_name", &json!("Hall lamp"))
+        .await?;
+    assert_eq!(house.room(id), "Attic");
+    let House {
+        point,
+        home,
+        free_at_home,
+        folder,
+    } = house;
+    free_at_home.stop().await;
+    home.stop().await?;
+    let house = House::again(point, folder, quick()).await?;
+    house.until_state(id, "on").await?;
+    assert_eq!(house.room(id), "Attic");
+    house.stop().await
+}
+
+#[tokio::test]
+async fn a_room_with_another_name_stays_the_same_room() -> TestResult {
+    let house = House::start().await?;
+    let before = house.home.entities().area_of("light.kitchen_ceiling");
+    let before = before.ok_or("no room")?;
+    house.point.changes(|house| {
+        house["floorplan"]["floors"]["01"]["rooms"]["01"]["name"] = json!("Galley");
+        json!({ "devices": { serial(1): {} } })
+    });
+    house
+        .until("the room has its name", || {
+            house.room("light.kitchen_ceiling") == "Galley"
+        })
+        .await?;
+    let after = house.home.entities().area_of("switch.coffee_machine");
+    assert_eq!(after.map(|area| area.id), Some(before.id));
+    // The hall upstairs is the only one now.
+    house.point.changes(|house| {
+        house["floorplan"]["floors"]["01"]["rooms"]["03"]["name"] = json!("Bath");
+        json!({ "devices": { serial(1): {} } })
+    });
+    house
+        .until("the hall has a shorter name", || {
+            house.room("cover.roof_window") == "Hall"
+        })
+        .await?;
+    assert_eq!(house.room("switch.hall_light"), "Bath (Ground floor)");
+    assert_eq!(house.room("switch.bath_fan"), "Bath (Upstairs)");
+    house.stop().await
+}
+
+/// A device without power or with an empty battery.
+#[tokio::test]
+async fn a_device_that_does_not_answer_is_not_available() -> TestResult {
+    let house = House::start().await?;
+    let answers = |is_lost: bool| {
+        house.point.changes(|house| {
+            house["devices"][serial(8)]["unresponsive"] = json!(is_lost);
+            json!({ "devices": { serial(8): { "unresponsive": is_lost } } })
+        });
+    };
+    let id = "climate.living_room_heating";
+    answers(true);
+    house.until_state(id, "unavailable").await?;
+    assert_eq!(house.state("climate.bedroom_heating"), "heat_cool");
+    house.call("climate.turn_off", id, Value::Null).await?;
+    assert_eq!(house.point.written(), []);
+    answers(false);
+    house.until_state(id, "heat_cool").await?;
+    assert_eq!(house.attribute(id, "temperature"), json!(21.5));
+    house.stop().await
+}
+
+/// Something that nobody has put into a room is not used, and is there as soon
+/// as it has one.
+#[tokio::test]
+async fn a_thing_without_a_room_waits_for_one() -> TestResult {
+    let house = House::start().await?;
+    assert_eq!(house.state("switch.unit_in_the_cellar"), "");
+    house.point.changes(|house| {
+        let spare = &mut house["devices"][serial(2)]["channels"]["ch0003"];
+        spare["floor"] = json!(BATH.0);
+        json!({ "devices": { serial(2): {} } })
+    });
+    // It has no name of its own, and no room but a floor.
+    house
+        .until_state("switch.unit_in_the_cellar", "off")
+        .await?;
+    assert_eq!(house.room("switch.unit_in_the_cellar"), "Upstairs");
+    house.stop().await
+}
+
+/// Somebody who changes many things in the app does not make the access point
+/// say everything every time.
+#[tokio::test]
+async fn many_changes_are_looked_at_once() -> TestResult {
+    let house = House::start().await?;
+    let before = house.point.looks();
+    let lamp = device("Lamp", vec![switch("0007", "Last lamp", KITCHEN, "1")]);
+    for number in 100..200 {
+        house.point.changes(|house| {
+            house["devices"][serial(number)] = lamp.clone();
+            json!({ "devicesAdded": [serial(number)] })
+        });
+    }
+    house.until_state("switch.last_lamp_100", "on").await?;
+    let looks = house.point.looks() - before;
+    assert!(looks <= 5, "{looks}");
+    house.stop().await
+}

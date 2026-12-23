@@ -11,11 +11,11 @@
 //!   wire interaction (paths, Basic auth header, body) and the decoded result.
 //! - WebSocket: a real `tokio-tungstenite` server accepts the client's live
 //!   subscription and pushes a datapoint frame; we assert the client decodes it
-//!   into a typed event and counts the state change.
+//!   into a typed event.
 //!
 //! The client is pointed at each mock via [`ClientConfig::with_origin`], so the
 //! exact same production code path runs as against a physical SysAP (minus TLS,
-//! which the SysAP terminates and which is covered by the insecure-cert seam).
+//! which the SysAP terminates and which `tests/home` has).
 
 // Tests lean on expect/unwrap/panic for clarity (workspace convention); the
 // pedantic group is relaxed for the same reason integration tests are exempt
@@ -29,9 +29,9 @@
 
 use std::time::Duration;
 
-use cave_home_free_home::DeviceKind;
+use cave_home_free_home::{DeviceKind, Pairing};
 use cave_home_freeathome::{
-    AuthMethod, ClientConfig, FreeAtHomeClient, FreeAtHomeDevice, FreeAtHomeEvent,
+    AccessPointCertificate, ClientConfig, Credentials, FreeAtHomeClient, FreeAtHomeEvent,
 };
 
 use futures_util::{SinkExt as _, StreamExt as _};
@@ -63,7 +63,7 @@ fn configuration_json() -> String {
                 "channels": {{
                   "ch0001": {{
                     "functionID": "0061",
-                    "outputs": {{ "odp0001": {{ "pairingID": 133, "value": "30" }} }}
+                    "outputs": {{ "odp0001": {{ "pairingID": 289, "value": "30" }} }}
                   }}
                 }}
               }}
@@ -78,9 +78,9 @@ fn devicelist_json() -> String {
 }
 
 fn client_for(origin: &str) -> FreeAtHomeClient {
-    let config = ClientConfig::new("unused.host", AuthMethod::basic("installer", "secret"))
+    let config = ClientConfig::new("unused.host", Credentials::new("installer", "secret"))
         .with_origin(origin);
-    FreeAtHomeClient::new(config).expect("client builds")
+    FreeAtHomeClient::new(config, &AccessPointCertificate::new(None)).expect("client builds")
 }
 
 #[tokio::test]
@@ -104,29 +104,28 @@ async fn rest_device_list_and_discovery_e2e() {
     let list = client.device_list().await.expect("device list");
     assert_eq!(list.serials(), vec!["ABB700C12345", "ABB700C22222"]);
 
-    // Discovery parses the configuration into typed, kind-projected devices.
-    let devices = client.discover().await.expect("discover");
-    assert_eq!(devices.len(), 2);
+    // The configuration is parsed into typed, kind-projected channels.
+    let house = client.configuration().await.expect("configuration");
+    assert_eq!(house.devices.len(), 2);
 
-    let light = devices
-        .iter()
-        .find(|d| d.kind() == DeviceKind::Light)
-        .expect("a light");
-    assert_eq!(light.friendly_name(), "Wohnzimmer Decke");
+    let light = &house.devices[0];
+    assert_eq!(light.display_name.as_deref(), Some("Wohnzimmer Decke"));
+    let light = &light.channels[0];
+    assert_eq!(light.function().device_kind(), DeviceKind::Light);
     assert_eq!(light.room(), Some("Wohnzimmer"));
-    assert_eq!(light.display_state(), "on");
+    let value = light.output(Pairing::InfoOnOff).expect("on or off");
+    assert_eq!(value.value.as_deref(), Some("1"));
 
-    let cover = devices
-        .iter()
-        .find(|d| d.kind() == DeviceKind::Cover)
-        .expect("a cover");
-    assert_eq!(cover.display_state(), "30");
+    let cover = &house.devices[1].channels[0];
+    assert_eq!(cover.function().device_kind(), DeviceKind::Cover);
+    let value = cover.output(Pairing::InfoBlindPosition).expect("position");
+    assert_eq!(value.value.as_deref(), Some("30"));
 
     // Two successful REST round-trips were observed.
     assert_eq!(client.metrics().latency_count(), 2);
 
     // The Basic auth header reached the wire on every request.
-    let expected = client.authorization_header().expect("basic header");
+    let expected = client.authorization_header();
     let requests = server.received_requests().await.expect("recorded requests");
     assert_eq!(requests.len(), 2);
     for req in &requests {
@@ -154,7 +153,10 @@ async fn rest_read_and_write_datapoint_e2e() {
         .and(path(format!(
             "/fhapi/v1/api/rest/datapoint/{SYSAP_UUID}/ABB700C12345.ch0000.odp0000"
         )))
-        .respond_with(ResponseTemplate::new(200).set_body_string("1"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(format!(r#"{{ "{SYSAP_UUID}": {{ "values": ["1"] }} }}"#)),
+        )
         .mount(&server)
         .await;
     // Write idp0000 = "0", asserting the PUT body.
@@ -163,7 +165,10 @@ async fn rest_read_and_write_datapoint_e2e() {
             "/fhapi/v1/api/rest/datapoint/{SYSAP_UUID}/ABB700C12345.ch0000.idp0000"
         )))
         .and(body_string("0"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("OK"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(format!(r#"{{ "{SYSAP_UUID}": {{ "result": "OK" }} }}"#)),
+        )
         .mount(&server)
         .await;
 
@@ -242,20 +247,15 @@ async fn websocket_live_event_e2e() {
     // Point the client's WS URL at the local server (http origin → ws scheme).
     let client = client_for(&format!("http://{addr}"));
 
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let sub_client = client.clone();
-    let sub = tokio::spawn(async move {
-        let _ = sub_client
-            .subscribe(move |ev| {
-                let _ = tx.send(ev);
-            })
-            .await;
-    });
-
-    let event = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+    let mut events = client.events(Duration::from_secs(20)).await.expect("open");
+    let said = tokio::time::timeout(Duration::from_secs(5), events.next())
         .await
         .expect("event within timeout")
-        .expect("an event");
+        .expect("a frame")
+        .expect("not the end");
+    let [event] = &said[..] else {
+        panic!("expected one event, got {said:?}");
+    };
 
     match event {
         FreeAtHomeEvent::DatapointUpdate(u) => {
@@ -265,9 +265,5 @@ async fn websocket_live_event_e2e() {
         other => panic!("expected a datapoint update, got {other:?}"),
     }
 
-    // The live-update path counted the state change.
-    assert!(client.metrics().state_changes() >= 1);
-
-    sub.abort();
     server.abort();
 }

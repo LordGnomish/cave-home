@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Wall switches and the door bell: events, each of them once.
+
+use crate::point::AccessPoint;
+use crate::support::{Changes, House, TestResult, quick};
+use cave_home_freeathome::FreeAtHomeStatus;
+use serde_json::{Value, json};
+
+#[tokio::test]
+async fn every_press_is_an_event() -> TestResult {
+    let house = House::start().await?;
+    for (id, name, class, presses) in [
+        (
+            "event.sink_left_wall_switch",
+            "Sink left",
+            "button",
+            vec![(1, "1", "on"), (1, "1", "on"), (1, "0", "off")],
+        ),
+        (
+            "event.sink_right_wall_switch",
+            "Sink right",
+            "button",
+            vec![
+                (1, "1", "on"),
+                (16, "9", "longpress_up"),
+                (16, "8", "longpress_up_release"),
+                (16, "1", "longpress_down"),
+                (16, "0", "longpress_down_release"),
+            ],
+        ),
+        (
+            "event.bed_wall_switch",
+            "Bed",
+            "button",
+            vec![
+                (32, "0", "move_up"),
+                (32, "1", "move_down"),
+                (33, "0", "step_up"),
+                (33, "1", "step_down"),
+            ],
+        ),
+        (
+            "event.cellar_stairs_wall_switch",
+            "Cellar stairs",
+            "button",
+            vec![(2, "1", "on"), (2, "0", "off")],
+        ),
+        (
+            "event.door_bell",
+            "Door bell",
+            "doorbell",
+            vec![(2, "1", "ring")],
+        ),
+    ] {
+        assert_eq!(house.attribute(id, "device_class"), json!(class));
+        assert_eq!(house.attribute(id, "event_type"), Value::Null);
+        // The first press of a switch that was pressed before says what the
+        // access point may only repeat.
+        house.point.says(name, presses[0].0, "?")?;
+        for (pairing, value, event) in presses {
+            let before = house.state(id);
+            // Two of them in one millisecond would look like one.
+            tokio::time::sleep(std::time::Duration::from_millis(3)).await;
+            house.point.says(name, pairing, "?")?;
+            house.point.says(name, pairing, value)?;
+            house
+                .until("the press is there", || house.state(id) != before)
+                .await?;
+            assert_eq!(house.attribute(id, "event_type"), json!(event), "{id}");
+            let types = house.attribute(id, "event_types");
+            let types = types.as_array().cloned().unwrap_or_default();
+            assert!(types.contains(&json!(event)), "{id}: {types:?}");
+        }
+    }
+    house.stop().await
+}
+
+/// A bell that stops ringing does not ring.
+#[tokio::test]
+async fn the_end_of_the_ringing_is_no_ringing() -> TestResult {
+    let house = House::start().await?;
+    let changes = Changes::of(&house.home, "event.door_bell");
+    house.point.says("Door bell", 2, "1")?;
+    house.point.says("Door bell", 2, "0")?;
+    house.until_heard().await?;
+    assert_eq!(changes.so_far().len(), 1);
+    house.stop().await
+}
+
+/// After a start the access point says once more how everything is. Nobody has
+/// pressed anything.
+#[tokio::test]
+async fn what_is_only_repeated_is_no_press() -> TestResult {
+    let point = AccessPoint::start().await?;
+    point.behave(|manners| manners.repeats = true);
+    let mut house = House::with(point, quick()).await?;
+    house.until_heard().await?;
+    let id = "event.landing_switch_wall_switch";
+    assert_eq!(house.state(id), "unknown");
+
+    // It said `1` before, and somebody presses it once more.
+    house.point.says("Landing switch", 1, "1")?;
+    house
+        .until("the press is there", || house.state(id) != "unknown")
+        .await?;
+    let pressed = house.state(id);
+
+    // The access point starts again, and the switch was not touched.
+    house.point.goes_away().await;
+    house.until_it_is(FreeAtHomeStatus::Away).await?;
+    assert_eq!(house.state(id), "unavailable");
+    house.point.comes_back().await?;
+    house.until_it_is(FreeAtHomeStatus::Connected).await?;
+    house.until_state("light.kitchen_ceiling", "on").await?;
+    house.until_heard().await?;
+    assert_eq!(house.state(id), pressed);
+    assert_eq!(house.attribute(id, "event_type"), json!("on"));
+    house.stop().await
+}

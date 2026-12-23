@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Blinds, shutters, windows and awnings: free@home counts from open to
+//! closed, the home from closed to open.
+
+use crate::support::{Changes, House, TestResult};
+use serde_json::{Value, json};
+
+#[tokio::test]
+async fn a_cover_looks_as_in_home_assistant() -> TestResult {
+    let house = House::start().await?;
+    let names = [
+        "device_class",
+        "current_position",
+        "current_tilt_position",
+        "is_closed",
+        "supported_features",
+    ];
+    for (id, class, position, tilt, is_closed, features) in [
+        ("cover.kitchen_blind", "blind", 70, json!(0), false, 143),
+        ("cover.bedroom_shutter", "shutter", 0, Value::Null, true, 15),
+        ("cover.terrace_awning", "awning", 0, Value::Null, true, 15),
+        ("cover.roof_window", "window", 100, Value::Null, false, 15),
+    ] {
+        assert_eq!(
+            house.attributes(id, &names),
+            json!({
+                "device_class": class, "current_position": position, "current_tilt_position": tilt,
+                "is_closed": is_closed, "supported_features": features,
+            }),
+            "{id}"
+        );
+    }
+    house.stop().await
+}
+
+#[tokio::test]
+async fn a_blind_opens_and_closes_and_stops() -> TestResult {
+    let house = House::start().await?;
+    let id = "cover.bedroom_shutter";
+    let changes = Changes::of(&house.home, id);
+    house.call("cover.open_cover", id, Value::Null).await?;
+    house.until_state(id, "opening").await?;
+    house.point.says("Bedroom shutter", 289, "40.3")?;
+    house.until_has(id, "current_position", &json!(60)).await?;
+    house.call("cover.stop_cover", id, Value::Null).await?;
+    house.until_state(id, "open").await?;
+    house.call("cover.close_cover", id, Value::Null).await?;
+    house.until_state(id, "closing").await?;
+    house.point.says("Bedroom shutter", 289, "100")?;
+    house.point.says("Bedroom shutter", 288, "1")?;
+    house.until_state(id, "closed").await?;
+    assert_eq!(
+        house.point.commands("Bedroom shutter"),
+        [(32, "0"), (33, "0"), (32, "1")].map(|(pairing, value)| (pairing, value.to_owned()))
+    );
+    let mut states = changes.so_far();
+    states.dedup();
+    assert_eq!(states, ["opening", "open", "closing", "closed"]);
+    house.stop().await
+}
+
+#[tokio::test]
+async fn positions_and_slats_go_the_other_way_round() -> TestResult {
+    let house = House::start().await?;
+    let id = "cover.kitchen_blind";
+    for (service, data, written) in [
+        (
+            "cover.set_cover_position",
+            json!({ "position": 25 }),
+            (35, "75"),
+        ),
+        (
+            "cover.set_cover_position",
+            json!({ "position": "100" }),
+            (35, "0"),
+        ),
+        (
+            "cover.set_cover_tilt_position",
+            json!({ "tilt_position": 10 }),
+            (36, "90"),
+        ),
+    ] {
+        house.call(service, id, data).await?;
+        let last = house.point.commands("Kitchen blind").pop();
+        assert_eq!(last, Some((written.0, written.1.to_owned())));
+    }
+    house
+        .until_has(id, "current_tilt_position", &json!(10))
+        .await?;
+    // A shutter has no slats.
+    let id = "cover.bedroom_shutter";
+    let data = json!({ "tilt_position": 10 });
+    let why = house
+        .refused("cover.set_cover_tilt_position", id, data)
+        .await?;
+    assert!(why.contains("cannot do that"), "{why}");
+    house.stop().await
+}
+
+/// An awning that is out is open, and moves up to close.
+#[tokio::test]
+async fn an_awning_counts_from_in_to_out() -> TestResult {
+    let house = House::start().await?;
+    let id = "cover.terrace_awning";
+    let moves = |pairing, value: &str| Some((pairing, value.to_owned()));
+    house.call("cover.open_cover", id, Value::Null).await?;
+    assert_eq!(
+        house.point.commands("Terrace awning").pop(),
+        moves(35, "100")
+    );
+    house.until_state(id, "opening").await?;
+    house.point.says("Terrace awning", 289, "100")?;
+    house.point.says("Terrace awning", 288, "1")?;
+    house.until_state(id, "open").await?;
+    house.until_has(id, "current_position", &json!(100)).await?;
+    let data = json!({ "position": 30 });
+    house.call("cover.set_cover_position", id, data).await?;
+    assert_eq!(
+        house.point.commands("Terrace awning").pop(),
+        moves(35, "30")
+    );
+    house.until_state(id, "closing").await?;
+    house.call("cover.stop_cover", id, Value::Null).await?;
+    assert_eq!(house.point.commands("Terrace awning").pop(), moves(33, "0"));
+    house.call("cover.close_cover", id, Value::Null).await?;
+    assert_eq!(house.point.commands("Terrace awning").pop(), moves(35, "0"));
+    house.stop().await
+}
+
+/// To a blind that stands still, a stop would be one step of the slats.
+#[tokio::test]
+async fn a_blind_that_stands_still_is_not_stopped() -> TestResult {
+    let house = House::start().await?;
+    let id = "cover.kitchen_blind";
+    house.call("cover.stop_cover", id, Value::Null).await?;
+    assert_eq!(house.point.commands("Kitchen blind"), []);
+    // It has been told to move and has not said yet that it does.
+    house
+        .point
+        .behave(|manners| manners.obeys = crate::point::Obeys::Silently);
+    house.call("cover.open_cover", id, Value::Null).await?;
+    house.call("cover.stop_cover", id, Value::Null).await?;
+    house.call("cover.stop_cover", id, Value::Null).await?;
+    let written = house.point.commands("Kitchen blind");
+    assert_eq!(written, [(32, "0".to_owned()), (33, "0".to_owned())]);
+    house.stop().await
+}
+
+#[tokio::test]
+async fn a_toggle_goes_the_other_way() -> TestResult {
+    let house = House::start().await?;
+    let id = "cover.living_room_shutter";
+    let toggle = async || {
+        house.call("cover.toggle", id, Value::Null).await?;
+        let last = house.point.commands("Living room shutter").pop();
+        last.ok_or_else(|| crate::support::TestError::from("no command"))
+    };
+    let does = |pairing, value: &str| (pairing, value.to_owned());
+    // Open: close it.
+    assert_eq!(toggle().await?, does(32, "1"));
+    house.until_state(id, "closing").await?;
+    // On its way: stop it.
+    assert_eq!(toggle().await?, does(33, "0"));
+    house.point.says("Living room shutter", 289, "50")?;
+    house.until_has(id, "current_position", &json!(50)).await?;
+    // It was closing, so now it opens.
+    house.until_state(id, "open").await?;
+    assert_eq!(toggle().await?, does(32, "0"));
+    house.until_state(id, "opening").await?;
+    house.point.says("Living room shutter", 289, "100")?;
+    house.point.says("Living room shutter", 288, "1")?;
+    house.until_state(id, "closed").await?;
+    assert_eq!(toggle().await?, does(32, "0"));
+    house.stop().await
+}
