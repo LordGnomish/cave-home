@@ -82,13 +82,13 @@ types with the same names.
 - **The other half of `cave-home-core` stays as it is** — its bus, states,
   services, automations, scenes, persons, templates and the loader — until the
   founder decides whether it is merged, moved or removed. No new code uses it.
-- **The registries were not made to be stored.** They have no way to put an
-  entry back under its id and do not say when something changes. `Home`
-  therefore keeps them to itself, hands out views that go through it, and puts
-  rooms and entities back by way of their names. For a device there is no such
-  way: its id in the registry is a new one after each start, and what it is
-  known by for ever are its identifiers. A `restore` in the three registries
-  would remove that, and most of the code for it.
+- **The registries were not made to be stored.** They do not say when
+  something changes, and only that of the areas can put an entry back under
+  its id (`restore`). `Home` therefore keeps them to itself, hands out views
+  that go through it, and puts entities back by way of their names. For a
+  device there is no such way: its id in the registry is a new one after each
+  start, and what it is known by for ever are its identifiers. A `restore` in
+  the other two registries would remove that, and most of the code for it.
 - **The engine starts its actions as tasks and keeps no hold of them.** So
   that a stop can end them, a home has a runtime of its own, on which every
   task runs that a listener of its bus starts. An engine that ends its own

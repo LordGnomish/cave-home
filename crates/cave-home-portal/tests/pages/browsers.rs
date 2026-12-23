@@ -1,0 +1,337 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The browsers of a household. The tablet on the wall is often one that gets
+//! no new browser any more.
+//!
+//! The script of the home's page is for Chrome 66, Firefox 58, Safari 12.1
+//! (iOS 12.2) and later. What only newer ones have is easily used by mistake,
+//! because the browser on the desk has it. So everything the script uses is
+//! in a list here.
+//!
+//! A style sheet is easier: a browser leaves out what it does not know. It
+//! only needs something it does know in the same place.
+
+use crate::TestResult;
+use crate::serving::{script, style_sheet};
+use std::collections::BTreeSet;
+
+/// What the script asks of a browser: signs, words, and names of others.
+///
+/// Those three browsers know all of it (MDN, browser-compat-data 8.1.14).
+/// Whoever uses something new looks up since when browsers have it, and
+/// enters it here.
+const KNOWN: [&str; 3] = [
+    "( ) [ ] { } ; , : . ... ? = => === !== ! && || - * < > >=",
+    "async await catch const delete else false finally for if in let new of \
+     return true try undefined",
+    "abort AbortController activeElement add addEventListener appendChild \
+     assign body clear clearTimeout cloneNode close closest content \
+     createElement credentials data dataset Date document DOMParser entries \
+     EventSource every fetch filter firstElementChild focus forEach \
+     FormData get getAttribute getElementById has id includes indexOf \
+     innerHTML join JSON length location Map map Math method min now Number \
+     ok onerror onmessage onopen OPEN parse parseFromString pathname \
+     performance persisted preventDefault prototype querySelector \
+     querySelectorAll readyState redirected reload removeAttribute \
+     replaceWith Request scrollTo scrollX scrollY Set set setAttribute \
+     setInterval setTimeout signal size tabIndex target text textContent \
+     URL url URLSearchParams values visibilityState WeakMap window",
+];
+
+/// Names in the script that no browser has to know.
+const NOT_NEEDED: [&str; 3] = [
+    // What a message has in it (src/live.rs).
+    "entity",
+    "html",
+    // Where it is not known, the script puts the page back.
+    "preventScroll",
+];
+
+/// A script without its remarks and its texts. The code in a template stays.
+fn code(script: &str) -> Result<String, String> {
+    let mut code = String::new();
+    // How many `{` are open in each `${` around the place we are at.
+    let mut templates: Vec<usize> = Vec::new();
+    let mut rest = script;
+    while let Some(next) = rest.chars().next() {
+        let after = &rest[next.len_utf8()..];
+        if rest.starts_with("//") {
+            rest = rest.find('\n').map_or("", |end| &rest[end..]);
+        } else if next == '"' {
+            let (text, following) = after.split_once('"').ok_or("a text without an end")?;
+            if text.contains(['\\', '\n']) {
+                return Err(format!("this reader is too simple for {text:?}"));
+            }
+            rest = following;
+        } else if next == '`' || (next == '}' && templates.last() == Some(&0)) {
+            // The words of a template, up to its end or to the code in it.
+            if next == '}' {
+                templates.pop();
+            }
+            let end = after.find('`').ok_or("a template without an end")?;
+            let inside = after.find("${").filter(|begin| *begin < end);
+            if inside.is_some() {
+                templates.push(0);
+            }
+            code.push(' ');
+            rest = inside.map_or(&after[end + 1..], |begin| &after[begin + 2..]);
+        } else {
+            match (next, templates.last_mut()) {
+                ('{', Some(open)) => *open += 1,
+                ('}', Some(open)) => *open -= 1,
+                _ => {}
+            }
+            code.push(next);
+            rest = after;
+        }
+    }
+    Ok(code)
+}
+
+const fn is_word(character: char) -> bool {
+    character.is_ascii_alphanumeric() || matches!(character, '_' | '$')
+}
+
+/// The words and the signs of `code`. Signs that follow each other are one, as
+/// they are for a browser: `?.`, `??=`.
+fn parts(code: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut rest = code.trim_start();
+    while let Some(first) = rest.chars().next() {
+        let belongs = |next: char| {
+            if is_word(first) {
+                is_word(next)
+            } else {
+                [first, next]
+                    .iter()
+                    .all(|sign| "!%&*+-./<=>?^|~".contains(*sign))
+            }
+        };
+        let after = &rest[first.len_utf8()..];
+        let end = after.find(|next| !belongs(next)).unwrap_or(after.len());
+        let (part, following) = rest.split_at(first.len_utf8() + end);
+        parts.push(part);
+        rest = following.trim_start();
+    }
+    parts
+}
+
+/// The names a script gives itself: after `const` and `let`, and in front of
+/// `=>`. What a function takes out of its argument, `({ body }) =>`, is not
+/// among them.
+fn names_of_its_own<'a>(parts: &[&'a str]) -> BTreeSet<&'a str> {
+    let mut names: BTreeSet<&str> = BTreeSet::new();
+    for (at, part) in parts.iter().enumerate() {
+        match *part {
+            "const" | "let" => {
+                let ends = |part: &&&str| !["=", "of", ";"].contains(*part);
+                names.extend(parts[at + 1..].iter().take_while(ends));
+            }
+            "=>" => {
+                let before = parts[..at].iter().rev();
+                if parts[..at].ends_with(&[")"]) {
+                    let ends = |part: &&&str| !["(", "}"].contains(*part);
+                    names.extend(before.skip(1).take_while(ends));
+                } else {
+                    names.extend(before.take(1));
+                }
+            }
+            _ => {}
+        }
+    }
+    names.retain(|name| name.starts_with(is_word));
+    names
+}
+
+/// What a browser has to know to run a script.
+fn asks_for(script: &str) -> Result<BTreeSet<String>, String> {
+    let code = code(script)?;
+    let parts = parts(&code);
+    let own = names_of_its_own(&parts);
+    let mut asked = BTreeSet::new();
+    for (at, part) in parts.iter().enumerate() {
+        let before = &parts[..at];
+        // `const { body } = document` is `document.body`.
+        let brace = before.iter().rposition(|one| ["{", "}"].contains(one));
+        let is_taken_out = brace.is_some_and(|brace| {
+            let begins = |word| before[..=brace].ends_with(&[word, "{"]);
+            (begins("const") || begins("let")) && part.starts_with(is_word)
+        });
+        let is_a_member = is_taken_out || before.ends_with(&["."]);
+        // An attribute of the page. Another test looks for these.
+        let is_on_the_page = before.ends_with(&["dataset", "."]);
+        let is_a_number = part.bytes().all(|digit| digit.is_ascii_digit());
+        let is_its_own = !is_a_member && own.contains(part);
+        if !(is_on_the_page || is_a_number || is_its_own) {
+            asked.insert((*part).to_owned());
+        }
+    }
+    Ok(asked)
+}
+
+fn known() -> BTreeSet<String> {
+    let known = KNOWN.iter().flat_map(|list| list.split_whitespace());
+    known.chain(NOT_NEEDED).map(str::to_owned).collect()
+}
+
+#[test]
+fn the_script_uses_only_what_its_oldest_browsers_know() -> TestResult {
+    let (asked, known) = (asks_for(&script()?)?, known());
+    let unknown: Vec<&String> = asked.difference(&known).collect();
+    assert!(unknown.is_empty(), "since when are there {unknown:?}?");
+    let unused: Vec<&String> = known.difference(&asked).collect();
+    assert!(unused.is_empty(), "the script does without {unused:?}");
+    Ok(())
+}
+
+#[test]
+fn what_only_newer_browsers_know_is_noticed() -> TestResult {
+    for (script, newer) in [
+        ("place?.remove();", "?."),
+        ("const a = b ?? c;", "??"),
+        ("a ??= 1;", "??="),
+        ("say(`a ${b?.c} d`);", "?."),
+        ("say(`a ${ { b: `${c ?? d}` } } e`);", "??"),
+        ("place.replaceChildren(tile);", "replaceChildren"),
+        ("fetch(a, { signal: AbortSignal.timeout(b) });", "timeout"),
+        // A name of the script does not hide that of another one.
+        ("const at = 1; list.at(at);", "at"),
+        ("const { userActivation } = navigator;", "userActivation"),
+        ("let { userActivation } = navigator;", "userActivation"),
+        ("list.map(({ isLoading }) => isLoading);", "isLoading"),
+        ("structuredClone(page);", "structuredClone"),
+        ("const many = 10_000;", "10_000"),
+        ("list.map(#one);", "#"),
+        ("import(\"/more.js\");", "import"),
+    ] {
+        assert!(asks_for(script)?.contains(newer), "{script}");
+        assert!(!known().contains(newer), "{newer}");
+    }
+    // Remarks and texts are for people.
+    let words = asks_for("// a?.b\nsay(\"a ?? b\", `c ??= d`);")?;
+    assert_eq!(
+        words,
+        BTreeSet::from(["(", ")", ",", ";", "say"].map(str::to_owned))
+    );
+    Ok(())
+}
+
+/// A browser that is too old, or lacks something after all, sends the forms as
+/// if there were no script. The script must not take a form and then fail to
+/// send it.
+#[test]
+fn a_browser_that_cannot_run_the_script_keeps_the_forms() -> TestResult {
+    let script = script()?;
+    let mut lines = script
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with("//"));
+    assert_eq!(lines.next(), Some("\"use strict\";"));
+    assert_eq!(lines.next(), Some("(() => {"));
+    let first = lines.next().ok_or("the script does nothing")?;
+    for needed in [
+        "!window.EventSource ||",
+        "!(\"signal\" in Request.prototype)",
+    ] {
+        assert!(first.contains(needed), "{first}");
+    }
+    assert!(first.ends_with(" return;"), "{first}");
+
+    let (_, press) = script
+        .split_once("addEventListener(\"submit\"")
+        .ok_or("no form is sent")?;
+    let request = press.find("new FormData(form)").ok_or("no request")?;
+    let taken = press.rfind("event.preventDefault()").ok_or("not taken")?;
+    assert!(
+        request < taken,
+        "the form is taken before there is a request"
+    );
+    Ok(())
+}
+
+/// Chrome before 72 and Firefox before 61 leave the cookie of the sign-in out
+/// if nobody tells them. The answer to every press would be the page for
+/// signing in.
+#[test]
+fn every_request_brings_the_sign_in_along_and_has_an_end() -> TestResult {
+    let script = script()?;
+    let requests: Vec<&str> = script.split("fetch(").skip(1).collect();
+    assert_ne!(requests, [] as [&str; 0]);
+    for request in requests {
+        let (options, _) = request.split_once(';').ok_or("no end")?;
+        assert!(
+            options.contains("credentials: \"same-origin\""),
+            "{options}"
+        );
+        assert!(options.contains("signal: "), "{options}");
+    }
+    Ok(())
+}
+
+/// A rule of a style sheet: for what, and its properties with their values.
+type Rule<'a> = (&'a str, Vec<(&'a str, &'a str)>);
+
+fn rules(sheet: &str) -> Vec<Rule<'_>> {
+    sheet
+        .split('}')
+        .filter_map(|rule| {
+            let (before, declarations) = rule.rsplit_once('{')?;
+            let selector = before.rsplit(['{', ';']).next()?.trim();
+            let declarations = declarations.split(';').filter_map(|one| {
+                let (property, value) = one.split_once(':')?;
+                Some((property.trim(), value.trim()))
+            });
+            Some((selector, declarations.collect()))
+        })
+        .collect()
+}
+
+/// `min()` is in Chrome 79 and Firefox 75, `dvh` and `anywhere` in Safari
+/// 15.4, and `sticky` has another name in Safari before 13.
+#[test]
+fn a_newer_value_has_an_older_one_in_front_of_it() -> TestResult {
+    let sheet = style_sheet()?;
+    let newer = ["min(", "dvh", "anywhere", "sticky"];
+    let is_new = |value: &str| {
+        let is_of_webkit = value.starts_with("-webkit-");
+        !is_of_webkit && newer.iter().any(|newer| value.contains(newer))
+    };
+    let mut found: BTreeSet<&str> = BTreeSet::new();
+    for (selector, declarations) in rules(&sheet) {
+        for (at, (property, value)) in declarations.iter().enumerate() {
+            if !is_new(value) {
+                continue;
+            }
+            found.extend(newer.into_iter().filter(|newer| value.contains(newer)));
+            let before = at.checked_sub(1).map(|at| declarations[at]);
+            let has_an_older_one =
+                before.is_some_and(|(name, value)| name == *property && !is_new(value));
+            assert!(has_an_older_one, "{selector}: {property}: {value}");
+        }
+    }
+    assert_eq!(found.len(), newer.len(), "{found:?}");
+    Ok(())
+}
+
+/// Safari before 14.1 and Chrome before 84 know `gap` in a grid and not in a
+/// row. The things in a row have margins there.
+#[test]
+fn a_row_does_without_gap() -> TestResult {
+    let sheet = style_sheet()?;
+    let (usual, older) = sheet
+        .split_once("@supports not (inset: 0) {")
+        .ok_or("nothing for older browsers")?;
+    let mut rows = BTreeSet::from([".scenes ul"]);
+    for (selector, declarations) in rules(usual) {
+        let has = |name: &str| declarations.iter().any(|(property, _)| *property == name);
+        if has("gap") && !declarations.contains(&("display", "grid")) {
+            rows.insert(selector);
+        }
+    }
+    assert!(rows.len() > 4, "{rows:?}");
+    let older = rules(older);
+    let (without, declarations) = older.first().ok_or("an empty block")?;
+    assert_eq!(*declarations, [("gap", "0")]);
+    let without: BTreeSet<&str> = without.split(',').map(str::trim).collect();
+    assert_eq!(without, rows);
+    Ok(())
+}

@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use time::OffsetDateTime;
 
+use crate::clock::Clock;
 use crate::context::Context;
 use crate::error::{HassError, HassResult};
 use crate::event_bus::{EVENT_STATE_CHANGED, EVENT_STATE_REPORTED, Event, EventBus, EventOrigin};
@@ -70,12 +71,18 @@ pub fn valid_entity_id(entity_id: &str) -> bool {
 ///
 /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::validate_state`
 pub fn validate_state(state: &str) -> HassResult<String> {
-    if state.len() > MAX_LENGTH_STATE_STATE {
+    if is_too_long(state) {
         return Err(HassError::InvalidState(format!(
             "state value longer than {MAX_LENGTH_STATE_STATE} chars"
         )));
     }
     Ok(state.to_owned())
+}
+
+/// Whether `state` has more characters than a state may have. It is
+/// characters that count, as in Python's `len`, and not their bytes.
+fn is_too_long(state: &str) -> bool {
+    state.chars().nth(MAX_LENGTH_STATE_STATE).is_some()
 }
 
 /// Object representing the state of a single entity in the state
@@ -126,8 +133,9 @@ impl State {
         })
     }
 
-    /// "Friendly name" — `attributes.friendly_name` or the object id with
-    /// underscores replaced by spaces.
+    /// What to call the entity in front of a person: its attribute
+    /// `friendly_name`. One that has none is called by what stands behind the
+    /// dot in its id, with a space for every `_`.
     ///
     /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::State.name`
     #[must_use]
@@ -324,6 +332,7 @@ pub struct StateMachine {
     states: RwLock<States>,
     reservations: RwLock<HashSet<String>>,
     bus: Arc<dyn EventBus>,
+    clock: Clock,
 }
 
 /// Payload of `EVENT_STATE_CHANGED`.
@@ -348,16 +357,32 @@ pub struct StateReportedData {
 }
 
 impl StateMachine {
-    /// New state machine wired to a shared event bus.
+    /// New state machine wired to a shared event bus. Its clock is that of
+    /// this computer.
     ///
     /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::StateMachine.__init__`
     #[must_use]
     pub fn new(bus: Arc<dyn EventBus>) -> Self {
+        Self::with_clock(bus, Clock::system())
+    }
+
+    /// The same with the clock of the home: it says when a state has changed,
+    /// and what time it is for whoever asks this state machine
+    /// ([`clock`](Self::clock)): the conditions and triggers of the rules.
+    #[must_use]
+    pub fn with_clock(bus: Arc<dyn EventBus>, clock: Clock) -> Self {
         Self {
             states: RwLock::new(States::default()),
             reservations: RwLock::new(HashSet::new()),
             bus,
+            clock,
         }
+    }
+
+    /// The clock everything in the home goes by.
+    #[must_use]
+    pub const fn clock(&self) -> &Clock {
+        &self.clock
     }
 
     /// Retrieve state of `entity_id` or `None`.
@@ -495,16 +520,16 @@ impl StateMachine {
         context: Option<Context>,
     ) -> HassResult<()> {
         let mut effective_state = new_state;
-        if effective_state.len() > MAX_LENGTH_STATE_STATE {
+        if is_too_long(&effective_state) {
             // Report the length, not the value: the value has no upper bound.
-            let state_len = effective_state.len();
+            let state_len = effective_state.chars().count();
             tracing::error!(
                 target: "cave_home_automation::state",
-                "state of {state_len} bytes for {entity_id} longer than {MAX_LENGTH_STATE_STATE}, falling back to {STATE_UNKNOWN}"
+                "state of {state_len} characters for {entity_id} longer than {MAX_LENGTH_STATE_STATE}, falling back to {STATE_UNKNOWN}"
             );
             STATE_UNKNOWN.clone_into(&mut effective_state);
         }
-        let now = OffsetDateTime::now_utc();
+        let now = self.clock.utc_now();
         let context = context.unwrap_or_default();
 
         let mut states = self.states.write();
@@ -710,6 +735,24 @@ mod tests {
             .get("sensor.test")
             .ok_or("sm.get(sensor.test) should return the stored state")?;
         assert_eq!(stored.state, STATE_UNKNOWN);
+        Ok(())
+    }
+
+    /// The limit is one of characters, however many bytes a character takes.
+    #[test]
+    fn a_state_in_another_alphabet_can_be_as_long() -> TestResult {
+        let sm = make_machine();
+        let none = BTreeMap::new;
+        for letter in ["x", "ş", "ж", "家"] {
+            let longest = letter.repeat(MAX_LENGTH_STATE_STATE);
+            sm.async_set("sensor.note", longest.clone(), none(), false, None)?;
+            assert!(sm.is_state("sensor.note", &longest), "{letter}");
+            let longer = letter.repeat(MAX_LENGTH_STATE_STATE + 1);
+            let refused = sm.async_set("sensor.note", longer.clone(), none(), false, None);
+            assert!(refused.is_err(), "{letter}");
+            sm.async_set_internal("sensor.note", longer, none(), false, None)?;
+            assert!(sm.is_state("sensor.note", STATE_UNKNOWN), "{letter}");
+        }
         Ok(())
     }
 

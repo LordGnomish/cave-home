@@ -20,8 +20,9 @@ use crate::v5::packet::{
 };
 use crate::v5::reason::ReasonCode;
 use bytes::Bytes;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use thiserror::Error;
+use tokio::task::coop::consume_budget;
 
 /// The largest packet the protocol has: one header byte, four bytes of
 /// Remaining Length and 268 435 455 bytes of body (5.0 §2.1.4, 3.1.1
@@ -69,13 +70,13 @@ pub enum LocalClientError {
 /// device has done what it was told, it says itself, in a message of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Accepted {
-    /// Some client is subscribed to the topic. It may be one whose session
-    /// the broker keeps while it is away, or the publishing client itself.
+    /// Some client is subscribed to the topic and may hear the message. It may
+    /// be one whose session the broker keeps while it is away, or the
+    /// publishing client itself.
     ForSubscribers,
-    /// No client is subscribed to the topic, and the message goes to nobody
-    /// (5.0 §3.4.2.1, Reason Code 0x10). A device a command is meant for is
-    /// not connected then. A message that is to be retained has been stored
-    /// all the same.
+    /// There is no such client, and the message goes to nobody (5.0 §3.4.2.1,
+    /// Reason Code 0x10). A device a command is meant for is not connected
+    /// then. A message that is to be retained is kept all the same.
     NoSubscribers,
 }
 
@@ -246,7 +247,8 @@ impl LocalClient {
         let Publisher {
             hub, registration, ..
         } = &self.publisher;
-        hub.enter().await.disconnect(registration);
+        consume_budget().await;
+        hub.enter(|state| state.disconnect(registration));
     }
 
     /// Bring a packet with one topic filter to the broker, and return the
@@ -255,7 +257,8 @@ impl LocalClient {
         let Publisher {
             hub, registration, ..
         } = &self.publisher;
-        hub.enter().await.request(registration, packet)
+        consume_budget().await;
+        hub.enter(|state| state.request(registration, packet))
     }
 }
 
@@ -324,6 +327,13 @@ impl Publisher {
     /// broker that is configured without retained messages
     /// ([`BrokerConfig`](crate::broker::BrokerConfig)) keeps nothing.
     ///
+    /// The broker keeps only so many
+    /// ([`Server::with_max_retained_messages`](super::Server::with_max_retained_messages)).
+    /// When it has no room for this one, the message is published all the same,
+    /// and is not there for whoever subscribes later. What is returned does not
+    /// say so; the metrics and the log do. The topics that have a message
+    /// already go on as before.
+    ///
     /// # Errors
     /// Those of [`Self::publish`].
     pub async fn publish_retained(
@@ -354,8 +364,9 @@ impl Publisher {
             properties: vec![],
             payload,
         };
-        let mut state = self.hub.enter().await;
-        state.publish_local(&self.registration, &message)
+        consume_budget().await;
+        self.hub
+            .enter(|state| state.publish_local(&self.registration, &message))
     }
 }
 
@@ -380,18 +391,19 @@ const fn packet_size(topic: usize, payload: usize, qos: QoS) -> usize {
 }
 
 impl State {
-    /// Register a client inside the process whose mailbox takes messages up
-    /// to `limit` bytes of memory.
+    /// Register a client inside the process, with a mailbox as `limits` say. It
+    /// may be the first one of all to publish something that is retained.
     fn connect_local(
         &mut self,
         name: &str,
-        limit: usize,
+        limits: Limits,
     ) -> Result<(Registration, Mailbox), LocalClientError> {
+        self.broker.set_retained_limits(limits.retained);
         let client_id = self
             .broker
             .connect_local(name)
             .ok_or(LocalClientError::NameInUse)?;
-        let (slot, mailbox) = mailbox(limit);
+        let (slot, mailbox) = mailbox(limits.max_queued_bytes);
         let registration = self.register(client_id, Destination::Mailbox(slot), KeepAlive(None));
         Ok((registration, mailbox))
     }
@@ -451,17 +463,17 @@ impl State {
 
 impl Hub {
     /// [`Server::local_client`](super::Server::local_client).
-    pub(super) async fn connect_local(
+    pub(super) fn connect_local(
         self: &Arc<Self>,
         name: &str,
         limits: Limits,
     ) -> Result<LocalClient, LocalClientError> {
-        let mut state = self.enter().await;
-        if *self.stopping.borrow() {
-            return Err(LocalClientError::Closed);
-        }
-        let (registration, mailbox) = state.connect_local(name, limits.max_queued_bytes)?;
-        drop(state);
+        let (registration, mailbox) = self.enter(|state| {
+            if *self.stopping.borrow() {
+                return Err(LocalClientError::Closed);
+            }
+            state.connect_local(name, limits)
+        })?;
         Ok(LocalClient {
             publisher: Publisher {
                 hub: self.clone(),
@@ -475,13 +487,15 @@ impl Hub {
     /// The client inside the process with this registration is being
     /// dropped: end its session.
     ///
-    /// A `drop` cannot wait for the lock of the state. If somebody else has
-    /// it, whoever takes it next ends the session before doing anything
-    /// else ([`Self::enter`]), so that nobody sees a difference.
+    /// A `drop` does not wait for the lock of the state: it can happen
+    /// anywhere, also in a hook of the broker, which is called under this very
+    /// lock. If somebody has it, whoever takes it next ends the session before
+    /// doing anything else ([`Self::enter`]), so that nobody sees a difference.
     fn leave(&self, registration: &Arc<Registration>) {
         match self.state.try_lock() {
             Ok(mut state) => state.disconnect(registration),
-            Err(_) => self.departed.add(registration.clone()),
+            Err(TryLockError::Poisoned(state)) => state.into_inner().disconnect(registration),
+            Err(TryLockError::WouldBlock) => self.departed.add(registration.clone()),
         }
     }
 }
@@ -570,34 +584,24 @@ mod tests {
         hub.subscribe("t").await?;
 
         // Somebody has the lock while the client is dropped.
-        let busy = server.hub.state.lock().await;
-        drop(hub);
-        assert!(busy.conns.contains_key("$local/hub"));
-        drop(busy);
+        server.hub.enter(|busy| {
+            drop(hub);
+            assert!(busy.conns.contains_key("$local/hub"));
+        });
         // Nobody finds it afterwards.
         let published = other.publisher().publish("t", "1", QoS::AtMostOnce).await;
         assert_eq!(published, Ok(Accepted::NoSubscribers));
-        assert!(
-            !server
-                .hub
-                .state
-                .lock()
-                .await
-                .conns
-                .contains_key("$local/hub")
-        );
+        assert!(!server.hub.state().conns.contains_key("$local/hub"));
 
         // The same for its name.
         let hub = server.local_client("hub").await?;
-        let busy = server.hub.state.lock().await;
-        drop(hub);
-        drop(busy);
+        server.hub.enter(|_| drop(hub));
         assert!(server.local_client("hub").await.is_ok());
         Ok(())
     }
 
-    /// An open lock may belong already to the one that has waited for it
-    /// longest, although that one has not had its turn yet.
+    /// Another thread waits for the lock while the client is dropped, or comes a
+    /// moment later: it does not find the client either way.
     #[tokio::test]
     async fn a_client_dropped_while_others_wait_for_the_broker_is_gone_before_their_turn()
     -> TestResult {
@@ -607,13 +611,17 @@ mod tests {
         let hub = server.local_client("hub").await?;
         hub.subscribe("t").await?;
 
-        let busy = server.hub.state.lock().await;
-        let mut waiting = Box::pin(publisher.publish("t", "1", QoS::AtMostOnce));
-        assert!(waiting.as_mut().now_or_never().is_none());
-        drop(busy);
-        drop(hub);
-        assert!(server.hub.state.try_lock().is_err());
-        assert_eq!(waiting.await, Ok(Accepted::NoSubscribers));
+        let waiting = server.hub.enter(|busy| {
+            let waiting = std::thread::spawn(move || {
+                let publish = publisher.publish("t", "1", QoS::AtMostOnce);
+                publish.now_or_never()
+            });
+            drop(hub);
+            assert!(busy.conns.contains_key("$local/hub"));
+            waiting
+        });
+        let answer = waiting.join().map_err(|_| "the thread has panicked")?;
+        assert_eq!(answer, Some(Ok(Accepted::NoSubscribers)));
         Ok(())
     }
 }
