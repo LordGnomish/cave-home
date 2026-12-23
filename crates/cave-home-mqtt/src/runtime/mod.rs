@@ -42,6 +42,7 @@
 mod accept;
 pub mod frame;
 mod local;
+mod log;
 mod mailbox;
 mod outbox;
 pub mod tls;
@@ -49,7 +50,10 @@ mod v311;
 mod ws;
 
 use crate::broker::{Action, Broker};
-pub use crate::limits::{DEFAULT_MAX_IN_FLIGHT, DEFAULT_MAX_PROPERTIES, DEFAULT_MAX_TOPIC_FILTERS};
+pub use crate::limits::{
+    DEFAULT_MAX_IN_FLIGHT, DEFAULT_MAX_PROPERTIES, DEFAULT_MAX_TOPIC_FILTERS,
+    DEFAULT_MAX_WAITING_BYTES, DEFAULT_MAX_WAITING_MESSAGES,
+};
 use crate::limits::{DecodeLimits, SessionLimits};
 use crate::v5::codec::decode_v5_within;
 use crate::v5::packet::{ConnAckV5, ConnectV5, DisconnectV5, PacketV5};
@@ -69,7 +73,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Mutex, MutexGuard, watch};
+use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout, timeout_at};
 use tokio_rustls::TlsAcceptor;
@@ -545,29 +549,39 @@ impl Hub {
         })
     }
 
-    /// Take the lock of the state. Everything that is done with the broker
-    /// and the registry begins here.
+    /// Do `work` under the lock of the state. Everything that is done with the
+    /// broker and the registry is done here.
     ///
     /// A client inside the process that was dropped while somebody else had
     /// the lock has left word of it ([`Self::leave`]), and its session is
     /// ended before anything else happens. So nothing that begins after a
     /// client has been dropped finds it.
-    async fn enter(&self) -> MutexGuard<'_, State> {
+    ///
+    /// What there is for the log is written once the lock is open again: a log
+    /// can take its time.
+    async fn enter<R>(&self, work: impl FnOnce(&mut State) -> R + Send) -> R {
         let mut state = self.state.lock().await;
         for registration in self.departed.take() {
             state.disconnect(&registration);
         }
-        state
+        let result = work(&mut state);
+        let full = state.broker.take_full_sessions();
+        drop(state);
+        for client_id in full {
+            log::session_is_full(&client_id);
+        }
+        result
     }
 
     /// Tell the listeners and the connections to end: the registered
     /// connections first ([`State::stop`]), then everything else, which
     /// waits for [`Self::stopping`].
     async fn stop(&self) {
-        let mut state = self.enter().await;
-        state.stop();
-        self.stopping.send_replace(true);
-        drop(state);
+        self.enter(|state| {
+            state.stop();
+            self.stopping.send_replace(true);
+        })
+        .await;
     }
 
     /// Wait until the server has been told to stop.
@@ -594,21 +608,24 @@ impl Hub {
         outbox: &Outbox,
         limits: Limits,
     ) -> Option<Registration> {
-        let mut state = self.enter().await;
-        if *self.stopping.borrow() {
-            return None;
-        }
-        state.connect(connect, outbox, limits)
+        self.enter(|state| {
+            if *self.stopping.borrow() {
+                return None;
+            }
+            state.connect(connect, outbox, limits)
+        })
+        .await
     }
 
     /// [`State::handle`].
     async fn handle(&self, registration: &Registration, packet: PacketV5) -> bool {
-        self.enter().await.handle(registration, packet)
+        self.enter(|state| state.handle(registration, packet)).await
     }
 
     /// [`State::keep_alive_timeout`].
     async fn keep_alive_timeout(&self, registration: &Registration) {
-        self.enter().await.keep_alive_timeout(registration);
+        self.enter(|state| state.keep_alive_timeout(registration))
+            .await;
     }
 
     /// The end of a network connection, whichever side ended it: the broker
@@ -629,7 +646,7 @@ impl Hub {
         close_timeout: Duration,
     ) {
         if let Some(registration) = registration {
-            self.enter().await.disconnect(&registration);
+            self.enter(|state| state.disconnect(&registration)).await;
         }
         if !writer_ended {
             outbox.close();
@@ -932,7 +949,8 @@ struct Limits {
     max_queued_bytes: usize,
     /// [`Server::with_close_timeout`].
     close_timeout: Duration,
-    /// [`Server::with_max_in_flight`].
+    /// [`Server::with_max_in_flight`], [`Server::with_max_waiting_messages`]
+    /// and [`Server::with_max_waiting_bytes`].
     sessions: SessionLimits,
 }
 
@@ -995,7 +1013,7 @@ impl Limits {
 /// does once it has been accepted, a TLS handshake that fails among it, ends
 /// that connection only.
 ///
-/// The server has no log and does not report that a listener waits.
+/// The server does not report that a listener waits.
 ///
 /// # Keep Alive
 ///
@@ -1027,6 +1045,15 @@ impl Limits {
 /// taken over or closed is not held to any. The listeners do not assign a
 /// Keep Alive of their own (Server Keep Alive, 5.0 §3.2.2.3.14).
 ///
+/// # The log
+///
+/// The server writes one thing to the log, as a warning and with [`tracing`]:
+/// that more messages wait for a client than its session keeps
+/// ([`with_max_waiting_messages`](Self::with_max_waiting_messages)). It says so
+/// once each time a session gets there, and not for every message. The line
+/// names the client identifier, escaped and cut off after 64 characters, and
+/// neither a topic nor a payload nor a user name.
+///
 /// # The program's own clients
 ///
 /// The program the server runs in does not connect to its own port to hear
@@ -1042,7 +1069,8 @@ impl Server {
     /// [`DEFAULT_MAX_PROPERTIES`], the [`DEFAULT_MAX_TOPIC_FILTERS`], the
     /// [`DEFAULT_CONNECT_TIMEOUT`], the [`DEFAULT_MAX_QUEUED_BYTES`], the
     /// [`DEFAULT_CLOSE_TIMEOUT`], and the limits on sessions of `broker`
-    /// ([`Broker::set_session_limits`]), which are [`DEFAULT_MAX_IN_FLIGHT`]
+    /// ([`Broker::set_session_limits`]), which are [`DEFAULT_MAX_IN_FLIGHT`],
+    /// [`DEFAULT_MAX_WAITING_MESSAGES`] and [`DEFAULT_MAX_WAITING_BYTES`]
     /// unless it has been given others.
     #[must_use]
     pub fn new(broker: Broker) -> Self {
@@ -1308,6 +1336,79 @@ impl Server {
     #[must_use]
     pub const fn max_in_flight(&self) -> u16 {
         self.limits.sessions.max_in_flight
+    }
+
+    /// Set how many messages at `QoS` 1 and 2 wait for a client at most; the
+    /// default is [`DEFAULT_MAX_WAITING_MESSAGES`]. Call it before the
+    /// listeners are started.
+    ///
+    /// Messages wait while a client is away and its session is kept, and while
+    /// it is connected and as many are under way to it as may be
+    /// ([`Self::with_max_in_flight`]). There is a second limit, on the memory
+    /// they take ([`Self::with_max_waiting_bytes`]). When either is reached,
+    /// messages are dropped:
+    ///
+    /// 1. first those for which a newer one on the same topic waits, the oldest
+    ///    of them first;
+    /// 2. when none of these is left, the oldest of all.
+    ///
+    /// So a lamp that comes back after an hour is told its last brightness, and
+    /// also the scene that was set just once, however often the brightness has
+    /// changed since. As long as a client is subscribed to no more topics than
+    /// this number, the last message of every one of them is there. What
+    /// arrives, arrives in order.
+    ///
+    /// The metrics count the messages that are dropped
+    /// ([`BrokerMetrics::deliveries_dropped`](crate::metrics::BrokerMetrics::deliveries_dropped)),
+    /// and the log has a line each time a session reaches a limit
+    /// ([`Server`](Self#the-log)). The client is not told: the protocol has
+    /// nothing to tell it with.
+    ///
+    /// The newest message always waits, so `count` is taken as 1 when it is 0.
+    /// A [`LocalClient`] acknowledges nothing, and its mailbox has a limit of
+    /// its own ([`Self::with_max_queued_bytes`]).
+    #[must_use]
+    pub const fn with_max_waiting_messages(mut self, count: usize) -> Self {
+        self.limits.sessions.max_waiting_messages = if count == 0 { 1 } else { count };
+        self
+    }
+
+    /// How many messages wait for a client at most
+    /// ([`Self::with_max_waiting_messages`]).
+    #[must_use]
+    pub const fn max_waiting_messages(&self) -> usize {
+        self.limits.sessions.max_waiting_messages
+    }
+
+    /// Set how much memory the messages at `QoS` 1 and 2 that wait for a client
+    /// take at most, in bytes; the default is [`DEFAULT_MAX_WAITING_BYTES`].
+    /// Call it before the listeners are started. What happens at the limit is
+    /// said at [`Self::with_max_waiting_messages`].
+    ///
+    /// A message is counted as the memory it takes while it waits: 432 bytes
+    /// for its place on a 64-bit target, its topic name twice, its payload and
+    /// its properties, each allocation with 32 bytes on top. A payload that
+    /// waits for several clients is counted in full for each.
+    ///
+    /// The messages that are under way are not among those that wait. They take
+    /// no more than 8 MiB
+    /// ([`DEFAULT_MAX_IN_FLIGHT_BYTES`](crate::limits::DEFAULT_MAX_IN_FLIGHT_BYTES)),
+    /// and no more than half of the
+    /// [queue of a connection](Self::with_max_queued_bytes). A single message
+    /// waits, and is under way, whatever its size.
+    ///
+    /// `bytes` is taken as 1 when it is 0: only the newest message waits.
+    #[must_use]
+    pub const fn with_max_waiting_bytes(mut self, bytes: usize) -> Self {
+        self.limits.sessions.max_waiting_bytes = if bytes == 0 { 1 } else { bytes };
+        self
+    }
+
+    /// How much memory the messages that wait for a client take at most
+    /// ([`Self::with_max_waiting_bytes`]).
+    #[must_use]
+    pub const fn max_waiting_bytes(&self) -> usize {
+        self.limits.sessions.max_waiting_bytes
     }
 
     /// Make a client of the broker inside this process, under the name

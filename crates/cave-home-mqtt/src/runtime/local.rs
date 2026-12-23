@@ -246,7 +246,7 @@ impl LocalClient {
         let Publisher {
             hub, registration, ..
         } = &self.publisher;
-        hub.enter().await.disconnect(registration);
+        hub.enter(|state| state.disconnect(registration)).await;
     }
 
     /// Bring a packet with one topic filter to the broker, and return the
@@ -255,7 +255,7 @@ impl LocalClient {
         let Publisher {
             hub, registration, ..
         } = &self.publisher;
-        hub.enter().await.request(registration, packet)
+        hub.enter(|state| state.request(registration, packet)).await
     }
 }
 
@@ -354,8 +354,8 @@ impl Publisher {
             properties: vec![],
             payload,
         };
-        let mut state = self.hub.enter().await;
-        state.publish_local(&self.registration, &message)
+        let publish = |state: &mut State| state.publish_local(&self.registration, &message);
+        self.hub.enter(publish).await
     }
 }
 
@@ -456,12 +456,13 @@ impl Hub {
         name: &str,
         limits: Limits,
     ) -> Result<LocalClient, LocalClientError> {
-        let mut state = self.enter().await;
-        if *self.stopping.borrow() {
-            return Err(LocalClientError::Closed);
-        }
-        let (registration, mailbox) = state.connect_local(name, limits.max_queued_bytes)?;
-        drop(state);
+        let connect = |state: &mut State| {
+            if *self.stopping.borrow() {
+                return Err(LocalClientError::Closed);
+            }
+            state.connect_local(name, limits.max_queued_bytes)
+        };
+        let (registration, mailbox) = self.enter(connect).await?;
         Ok(LocalClient {
             publisher: Publisher {
                 hub: self.clone(),

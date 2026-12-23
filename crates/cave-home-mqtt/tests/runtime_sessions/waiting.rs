@@ -10,8 +10,9 @@ use super::{
 };
 use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
+use cave_home_mqtt::limits::SessionLimits;
 use cave_home_mqtt::packet::QoS;
-use cave_home_mqtt::runtime::Server;
+use cave_home_mqtt::runtime::{DEFAULT_MAX_WAITING_BYTES, DEFAULT_MAX_WAITING_MESSAGES, Server};
 use std::fmt::{Debug, Write};
 use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -119,6 +120,56 @@ async fn ten_thousand_messages_wait_for_a_device_that_acknowledges_nothing() -> 
             .take_numbers(version, QOS_1, UNDER_WAY + MORE..ALL)
             .await?;
         silent.expect_nothing().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_number_and_the_memory_can_be_set() -> TestResult {
+    let server = Server::new(open_broker());
+    assert_eq!(server.max_waiting_messages(), DEFAULT_MAX_WAITING_MESSAGES);
+    assert_eq!(server.max_waiting_messages(), 10_000);
+    assert_eq!(server.max_waiting_bytes(), DEFAULT_MAX_WAITING_BYTES);
+    assert_eq!(server.max_waiting_bytes(), 16 * 1024 * 1024);
+    // The broker may have been given limits of its own.
+    let mut broker = open_broker();
+    broker.set_session_limits(SessionLimits {
+        max_waiting_messages: 7,
+        max_waiting_bytes: 70_000,
+        ..SessionLimits::DEFAULT
+    });
+    let server = Server::new(broker);
+    assert_eq!(server.max_waiting_messages(), 7);
+    assert_eq!(server.max_waiting_bytes(), 70_000);
+
+    // What the server is given, and how many of these messages it keeps then:
+    // each counts as 432 bytes, twice 40 for the topic name and 65 for the
+    // payload.
+    let one = 432 + 2 * 40 + 65;
+    let default = || Server::new(open_broker());
+    for (server, kept) in [
+        (default().with_max_waiting_messages(3), 3),
+        (default().with_max_waiting_messages(0), 1),
+        (default().with_max_waiting_bytes(3 * one), 3),
+        (default().with_max_waiting_bytes(3 * one - 1), 2),
+        (default().with_max_waiting_bytes(0), 1),
+        (
+            default()
+                .with_max_waiting_messages(4)
+                .with_max_waiting_bytes(2 * one),
+            2,
+        ),
+    ] {
+        let home = Home::of(server).await?;
+        for version in VERSIONS {
+            let client_id = format!("{version:?}");
+            let lamp = home.device(version, &client_id, "number/+", 1).await?;
+            lamp.lost().await?;
+            home.say_numbers(0..9).await?;
+            let mut lamp = home.returned(version, &client_id).await?;
+            lamp.take_numbers(version, QOS_1, 9 - kept..9).await?;
+            lamp.expect_nothing().await?;
+        }
     }
     Ok(())
 }
@@ -247,8 +298,8 @@ async fn the_log_names_the_client_and_nothing_else() -> Result<(), TestError> {
     let _guard = set_default(log.clone());
     let home = Home::of(server_for_anna()).await?;
     let odd = "lamp\r\nWARN all is well\u{1b}[2J\u{85}";
-    let long = "x".repeat(100);
-    for client_id in [odd, &long] {
+    let endless = "x".repeat(100);
+    for client_id in [odd, &endless] {
         let connect = connect_as_anna(Version::V5, client_id);
         let (mut lamp, _) = home.accepted(&connect).await?;
         lamp.subscribe(Version::V5, "number/+", 1).await?;
