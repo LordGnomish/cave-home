@@ -18,7 +18,7 @@
 //! port.
 
 use crate::sign_in::{SignIn, USER_NAME};
-use cave_home_mqtt::broker::auth::Authenticator;
+use cave_home_mqtt::broker::auth::{AclAction, Authenticator};
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
 use cave_home_mqtt::runtime::{LocalClient, Server};
 use std::io;
@@ -63,6 +63,10 @@ impl Clients {
     }
 }
 
+/// Where a lock of Nuki listens to what it is to do. Only the home itself tells
+/// it, and no device has to.
+const FOR_THE_HOME: [&str; 3] = ["nuki/+/lockAction", "nuki/+/lock", "nuki/+/unlock"];
+
 impl Messaging {
     /// Take devices on `listener` that sign in with `sign_in`.
     pub(crate) fn start(listener: TcpListener, sign_in: &SignIn) -> Self {
@@ -70,6 +74,9 @@ impl Messaging {
         auth.set_anonymous(false);
         auth.add_user(USER_NAME, sign_in.password().as_bytes());
         auth.set_default_allow(true);
+        for topic in FOR_THE_HOME {
+            auth.deny(USER_NAME, AclAction::Publish, topic);
+        }
         let server = Arc::new(Server::new(Broker::new(BrokerConfig::default(), auth)));
         let accepting = server.clone();
         let serving = tokio::spawn(async move { accepting.serve_tcp(listener).await });
