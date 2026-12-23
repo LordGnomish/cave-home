@@ -119,10 +119,10 @@ impl Device {
     /// What to ask the device now, `None` if there is nothing to ask at the
     /// moment.
     ///
-    /// To be called after every message of the device, and about once a
-    /// second in between: a question without an answer is repeated after a
-    /// while, a limited number of times. `now` is the time of a clock that
-    /// does not go back.
+    /// To be called after every message of the device, and in between when it
+    /// is [time for it](Self::next_question_at): a question without an answer
+    /// is repeated after a while, a limited number of times. `now` is the
+    /// time of a clock that does not go back.
     ///
     /// There is one question at a time, and only for what the device has not
     /// said by itself since it connected.
@@ -141,6 +141,23 @@ impl Device {
             }
         }
         None
+    }
+
+    /// When to ask for the [next question](Self::next_question) again if the
+    /// device says nothing until then: when it has had its time for the last
+    /// one. `None` if no answer is waited for.
+    ///
+    /// A hub looks at it after `next_question`. For all of its devices it
+    /// needs one timer, set to the earliest of these moments, and none when
+    /// there is none.
+    #[must_use]
+    pub fn next_question_at(&self) -> Option<Instant> {
+        if self.known.online != Some(true) {
+            return None;
+        }
+        self.questions()
+            .first()
+            .and_then(|question| self.interview.waits_until(*question))
     }
 
     /// The message that gives the device the command `name`.

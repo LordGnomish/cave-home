@@ -14,10 +14,10 @@
 //! # How a hub uses it
 //!
 //! It subscribes to [`FullTopic::filters`] and gives every message to the
-//! [`Device`] it is from. After each message, and about once a second for
-//! every device, it asks for the [next question](Device::next_question).
-//! Questions and [commands](Device::command) are published without the retain
-//! flag.
+//! [`Device`] it is from. After each message, and when it is
+//! [time for it](Device::next_question_at), it asks for the
+//! [next question](Device::next_question). Questions and
+//! [commands](Device::command) are published without the retain flag.
 //!
 //! ```
 //! use cave_home_tasmota::{Change, Command, Device, DeviceTopic, FullTopic, Outgoing, Output};

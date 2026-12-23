@@ -112,6 +112,11 @@ impl Interview {
         Turn::Ask
     }
 
+    /// Until when the answer to it is waited for, `None` if it was not asked.
+    pub fn waits_until(&self, question: Question) -> Option<Instant> {
+        self.asked.get(&question).map(|asked| asked.until)
+    }
+
     pub fn note_answers(&mut self, questions: &[Question]) {
         self.answered.extend(questions);
     }

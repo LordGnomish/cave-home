@@ -73,7 +73,7 @@ ours = "src/report.rs::Report"
 
 [[mapped]]
 spec = "What to ask a device: documented commands that change nothing, one at a time, with growing pauses and a limit"
-ours = "src/question.rs + src/device.rs::Device::next_question"
+ours = "src/question.rs + src/device.rs::Device::{next_question,next_question_at}"
 
 [[mapped]]
 spec = "Who a device is, when it is known well enough to be shown, another device at the same topic, two devices with one topic"
