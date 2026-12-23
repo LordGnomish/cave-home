@@ -45,9 +45,21 @@ pub enum Command {
     /// Look for mistakes in `configuration.yaml` and the files it includes,
     /// without starting anything.
     CheckConfig { flags: Box<ConfigLayer> },
-    /// Make the Hue bridge at `address` a part of the home.
+    /// Make the Hue bridge at `address` a part of the home, or one that is
+    /// found. With `ask_hue` it is Hue on the internet that is asked for it.
     PairHue {
-        address: String,
+        address: Option<String>,
+        ask_hue: bool,
+        flags: Box<ConfigLayer>,
+    },
+    /// List the Hue bridges in the network of the home.
+    FindHue {
+        ask_hue: bool,
+        flags: Box<ConfigLayer>,
+    },
+    /// Have the home forget a Hue bridge.
+    ForgetHue {
+        bridge: Option<String>,
         flags: Box<ConfigLayer>,
     },
     /// Print the resolved configuration.
@@ -290,15 +302,19 @@ enum Look {
     /// In a file of its own, if one is named.
     Rules,
     Settings,
-    /// At the bridge with the address that is named.
-    Bridge,
+    /// For a Hue bridge, or at the one with the address that is named.
+    Pair,
+    Find,
+    /// At the bridge that is named.
+    Forget,
 }
 
 /// `--data-dir`, which is that of `run`, and one file or none for the rules, or the
-/// address of a bridge.
+/// address or the digits of a bridge.
 fn parse_look(rest: &[String], look: Look) -> Result<Command, ParseError> {
     let mut flags = ConfigLayer::empty(Layer::Flags);
     let mut file = None;
+    let mut ask_hue = false;
     let mut it = rest.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -307,29 +323,40 @@ fn parse_look(rest: &[String], look: Look) -> Result<Command, ParseError> {
                     Look::Devices => "devices",
                     Look::Rules => "check-automations",
                     Look::Settings => "check-config",
-                    Look::Bridge => "hue",
+                    Look::Pair | Look::Find | Look::Forget => "hue",
                 };
                 return Ok(Command::Help {
                     topic: Some(topic.to_string()),
                 });
             }
             "--data-dir" => flags.data_dir = Some(take(&mut it, arg)?),
+            "--ask-hue" if matches!(look, Look::Pair | Look::Find) => ask_hue = true,
             other if other.starts_with('-') => {
                 return Err(ParseError::UnknownFlag(other.to_string()));
             }
-            other if matches!(look, Look::Rules | Look::Bridge) && file.is_none() => {
+            other if matches!(look, Look::Rules | Look::Pair | Look::Forget) && file.is_none() => {
                 file = Some(other.to_string());
             }
             other => return Err(ParseError::UnexpectedArgument(other.to_string())),
         }
+    }
+    if ask_hue && file.is_some() {
+        // Nobody has to be asked for an address that is there.
+        return Err(ParseError::UnexpectedArgument("--ask-hue".to_string()));
     }
     let flags = Box::new(flags);
     Ok(match look {
         Look::Devices => Command::Devices { flags },
         Look::Rules => Command::CheckAutomations { file, flags },
         Look::Settings => Command::CheckConfig { flags },
-        Look::Bridge => Command::PairHue {
-            address: file.ok_or(ParseError::MissingArgument("address of your Hue bridge"))?,
+        Look::Pair => Command::PairHue {
+            address: file,
+            ask_hue,
+            flags,
+        },
+        Look::Find => Command::FindHue { ask_hue, flags },
+        Look::Forget => Command::ForgetHue {
+            bridge: file,
             flags,
         },
     })
@@ -337,10 +364,14 @@ fn parse_look(rest: &[String], look: Look) -> Result<Command, ParseError> {
 
 fn parse_hue(rest: &[String]) -> Result<Command, ParseError> {
     let Some((sub, tail)) = rest.split_first() else {
-        return Err(ParseError::MissingArgument("hue action (pair)"));
+        return Err(ParseError::MissingArgument(
+            "hue action (pair, find or forget)",
+        ));
     };
     match sub.as_str() {
-        "pair" => parse_look(tail, Look::Bridge),
+        "pair" => parse_look(tail, Look::Pair),
+        "find" => parse_look(tail, Look::Find),
+        "forget" => parse_look(tail, Look::Forget),
         other if is_help_flag(other) => Ok(Command::Help {
             topic: Some("hue".to_string()),
         }),
@@ -626,17 +657,28 @@ cave-home check-config — look for mistakes in the settings of your home
 
 /// The page about a Hue bridge.
 const HUE_PAGE: &str = "\
-cave-home hue pair <address> — make your Hue bridge a part of your home
+cave-home hue pair — make your Hue bridge a part of your home
 
-  The address is the one your bridge has in your network, 192.0.2.20 for
-  example. The Hue app shows it. The command says when to press the big
-  button on the bridge.
+  The command looks for the bridge in your network and says when to press
+  the big button on it. If there are several, it asks for the number of one.
+  If it finds none, put the address behind the command, 192.0.2.20 for
+  example: the Hue app shows it.
 
   A minute later the lamps, sensors and buttons of the bridge are in your
   home, also if it is running. Its files are for the user it runs as: if the
   system started your home, put `sudo` in front.
 
+  A home can have several bridges. A new one never takes the place of
+  another one by itself.
+
+    hue find              show the bridges in your network
+    hue forget <digits>   have your home forget a bridge, by the last six
+                          digits of what is printed on it
+
   Options:
+    --ask-hue            have Hue on the internet say which bridges you have,
+                         for a network where none is found. Without it, nothing
+                         leaves your home.
     --data-dir <path>    where your home's data is (/var/lib/cave-home unless
                          you say otherwise)
 ";
@@ -709,6 +751,8 @@ cave-home — your home, in one place
     check-automations  look for mistakes in your rules
     check-config       look for mistakes in the settings of your home
     hue pair           make your Hue bridge a part of your home
+    hue find           show the Hue bridges in your network
+    hue forget         have your home forget a Hue bridge
     config show        show how your home is started
     version            show which build you are running
     help <topic>       explain one of these commands

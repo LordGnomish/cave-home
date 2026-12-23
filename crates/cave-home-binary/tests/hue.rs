@@ -19,8 +19,8 @@ use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::timeout;
 use tokio_rustls::TlsAcceptor;
+use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::rustls::pki_types::PrivateKeyDer;
-use tokio_rustls::rustls::{ServerConfig, crypto};
 
 type TestError = Box<dyn std::error::Error + Send + Sync>;
 type TestResult = Result<(), TestError>;
@@ -61,9 +61,10 @@ impl Bridge {
             let mut question = [0; 1500];
             while let Ok((length, from)) = socket.recv_from(&mut question).await {
                 let is_for_bridges = question[..length].windows(4).any(|bytes| bytes == b"_hue");
-                // Only what comes from this computer: this is no real bridge.
                 let is_question = question[2] & 0x80 == 0;
-                if is_for_bridges && is_question {
+                // Nobody else in the network has to hear of it.
+                let is_from_here = std::net::UdpSocket::bind((from.ip(), 0)).is_ok();
+                if is_for_bridges && is_question && is_from_here {
                     let _ = socket.send_to(&answer, from).await;
                 }
             }
@@ -86,9 +87,7 @@ fn certificate() -> Result<TlsAcceptor, TestError> {
     let key = rcgen::KeyPair::generate()?;
     let certificate = rcgen::CertificateParams::new(Vec::new())?.self_signed(&key)?;
     let key = PrivateKeyDer::try_from(key.serialize_der())?;
-    let provider = Arc::new(crypto::ring::default_provider());
-    let config = ServerConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()?
+    let config = ServerConfig::builder()
         .with_no_client_auth()
         .with_single_cert(vec![certificate.der().clone()], key)?;
     Ok(TlsAcceptor::from(Arc::new(config)))
