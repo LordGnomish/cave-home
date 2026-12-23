@@ -29,7 +29,7 @@ use crate::v5::packet::{
 use crate::v5::property::Property;
 use crate::v5::reason::ReasonCode;
 use bytes::Bytes;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::num::{NonZeroU16, NonZeroU32};
 use std::sync::Arc;
 
@@ -83,6 +83,8 @@ pub struct Broker {
     auth: Authenticator,
     retained: RetainedStore,
     sessions: HashMap<String, Session>,
+    /// [`Self::take_full_sessions`].
+    full: BTreeSet<String>,
     wills: HashMap<String, Will>,
     next_auto: u64,
     metrics: BrokerMetrics,
@@ -98,6 +100,7 @@ impl Broker {
             auth,
             retained: RetainedStore::default(),
             sessions: HashMap::new(),
+            full: BTreeSet::new(),
             wills: HashMap::new(),
             next_auto: 0,
             metrics: BrokerMetrics::default(),
@@ -114,8 +117,8 @@ impl Broker {
 
     /// Set what is kept for a client at most; without this call it is
     /// [`SessionLimits::DEFAULT`]. How many messages may be under way to a
-    /// client is decided when it connects, so that number applies to the
-    /// connections accepted afterwards.
+    /// client, and how much memory they may take, is decided when it connects:
+    /// these two apply to the connections accepted afterwards.
     pub const fn set_session_limits(&mut self, limits: SessionLimits) {
         self.limits = limits;
     }
@@ -124,6 +127,16 @@ impl Broker {
     #[must_use]
     pub const fn session_limits(&self) -> SessionLimits {
         self.limits
+    }
+
+    /// The client identifiers of the sessions that have reached a limit on what
+    /// waits in them since this was last called, for whoever keeps a log. Each
+    /// is named once when the first message is dropped, and not again until
+    /// everything that waited has been sent and the limit is reached anew.
+    /// The dropped messages themselves are counted in the
+    /// [metrics](BrokerMetrics::deliveries_dropped).
+    pub fn take_full_sessions(&mut self) -> BTreeSet<String> {
+        std::mem::take(&mut self.full)
     }
 
     #[must_use]
@@ -203,7 +216,7 @@ impl Broker {
 
         let session_expiry = session_expiry_from(&c.properties);
         let session_present = if c.clean_start {
-            self.sessions.remove(&client_id);
+            self.end_session(&client_id);
             false
         } else {
             self.sessions.contains_key(&client_id)
@@ -312,7 +325,7 @@ impl Broker {
             reason: ReasonCode::SessionTakenOver,
         });
         if session_ends {
-            self.sessions.remove(client_id);
+            self.end_session(client_id);
         }
         will.filter(|w| session_ends || will_delay_from(&w.properties) == 0)
     }
@@ -440,8 +453,13 @@ impl Broker {
             return;
         };
         if message.qos == QoS::AtMostOnce || sess.local {
-            if sess.connected && sess.outgoing.takes(&message) {
+            if !sess.connected {
+                return;
+            }
+            if sess.outgoing.takes(&message) {
                 actions.push(publish_to(client_id, message));
+            } else {
+                self.metrics.on_deliveries_dropped(1);
             }
             return;
         }
@@ -450,13 +468,19 @@ impl Broker {
     }
 
     /// Send `client_id` as many of the messages that wait for it as there are
-    /// places for (§4.9).
+    /// places for (§4.9), and keep of the others what the limits allow.
     fn send_next(&mut self, client_id: &str, actions: &mut Vec<Action>) {
-        if let Some(sess) = self.sessions.get_mut(client_id) {
-            while let Some(message) = sess.outgoing.next_message() {
-                actions.push(publish_to(client_id, message));
-            }
+        let Some(sess) = self.sessions.get_mut(client_id) else {
+            return;
+        };
+        while let Some(message) = sess.outgoing.next_message() {
+            actions.push(publish_to(client_id, message));
         }
+        if sess.outgoing.make_room(&self.limits) {
+            self.full.insert(client_id.to_owned());
+        }
+        let dropped = sess.outgoing.take_dropped();
+        self.metrics.on_deliveries_dropped(dropped);
     }
 
     /// `client_id` has acknowledged a message, which `ack` takes note of. The
@@ -817,8 +841,14 @@ impl Broker {
             }
         }
         if expire {
-            self.sessions.remove(client_id);
+            self.end_session(client_id);
         }
+    }
+
+    /// The session of `client_id` ends: everything that is kept for it goes.
+    fn end_session(&mut self, client_id: &str) {
+        self.sessions.remove(client_id);
+        self.full.remove(client_id);
     }
 }
 

@@ -89,6 +89,24 @@ pub const DEFAULT_MAX_IN_FLIGHT: u16 = 100;
 /// everything else the client is sent meanwhile.
 pub const DEFAULT_MAX_IN_FLIGHT_BYTES: usize = 8 * 1024 * 1024;
 
+/// How many messages wait for a client unless set otherwise: 10 000.
+///
+/// At the limit the messages go first that a newer one on the same topic
+/// replaces ([`broker::outgoing`](crate::broker::outgoing)). So a client that is
+/// subscribed to fewer topics than this gets the last message of every one of
+/// them, however long it was away. 10 000 topics are those of two hundred
+/// devices with fifty topics each.
+pub const DEFAULT_MAX_WAITING_MESSAGES: usize = 10_000;
+
+/// How much memory the messages that wait for a client may take unless set
+/// otherwise: 16 MiB.
+///
+/// It is as much as the listeners queue for one connection by default, so the
+/// retained messages a new subscription matches find as much room at `QoS` 1
+/// and 2, where they wait here, as at `QoS` 0, where they wait there. 10 000
+/// messages have it when they take 1.6 kilobytes each.
+pub const DEFAULT_MAX_WAITING_BYTES: usize = 16 * 1024 * 1024;
+
 /// What the broker keeps for a client at most
 /// ([`Broker::set_session_limits`](crate::broker::Broker::set_session_limits)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,6 +120,14 @@ pub struct SessionLimits {
     /// names, payloads and properties, and what is needed to keep them. A
     /// single message is under way whatever its size.
     pub max_in_flight_bytes: usize,
+    /// The most messages at `QoS` 1 and 2 that wait for the client to be sent,
+    /// whether it is connected or not. Which ones are dropped at the limit is
+    /// in [`broker::outgoing`](crate::broker::outgoing). The newest one is not,
+    /// so 0 is the same as 1.
+    pub max_waiting_messages: usize,
+    /// The most memory these messages take together, in bytes, counted in the
+    /// same way. A single message waits whatever its size.
+    pub max_waiting_bytes: usize,
 }
 
 impl SessionLimits {
@@ -109,6 +135,8 @@ impl SessionLimits {
     pub const DEFAULT: Self = Self {
         max_in_flight: DEFAULT_MAX_IN_FLIGHT,
         max_in_flight_bytes: DEFAULT_MAX_IN_FLIGHT_BYTES,
+        max_waiting_messages: DEFAULT_MAX_WAITING_MESSAGES,
+        max_waiting_bytes: DEFAULT_MAX_WAITING_BYTES,
     };
 }
 

@@ -234,6 +234,7 @@ fn metrics_start_at_zero_and_count_each_event() {
             messages_received: 0,
             messages_sent: 0,
             messages_dropped: 0,
+            deliveries_dropped: 0,
             bytes_received: 0,
             bytes_sent: 0,
             retained_messages: 0,
@@ -249,6 +250,9 @@ fn metrics_start_at_zero_and_count_each_event() {
     metrics.on_message_sent(8);
     metrics.on_message_sent(1);
     metrics.on_message_dropped();
+    metrics.on_deliveries_dropped(4);
+    metrics.on_deliveries_dropped(0);
+    metrics.on_deliveries_dropped(2);
     metrics.set_retained(3);
     metrics.set_subscriptions(5);
     assert_eq!(
@@ -259,6 +263,7 @@ fn metrics_start_at_zero_and_count_each_event() {
             messages_received: 2,
             messages_sent: 3,
             messages_dropped: 1,
+            deliveries_dropped: 6,
             bytes_received: 10,
             bytes_sent: 17,
             retained_messages: 3,
@@ -285,6 +290,7 @@ fn prometheus_exposition_is_byte_exact() {
         messages_received: 3,
         messages_sent: 4,
         messages_dropped: 5,
+        deliveries_dropped: 9,
         bytes_received: 6,
         bytes_sent: 7,
         retained_messages: 8,
@@ -306,6 +312,9 @@ mqtt_messages_sent_total 4
 # HELP mqtt_messages_dropped_total PUBLISH packets dropped.
 # TYPE mqtt_messages_dropped_total counter
 mqtt_messages_dropped_total 5
+# HELP mqtt_deliveries_dropped_total Messages dropped on their way to a subscriber.
+# TYPE mqtt_deliveries_dropped_total counter
+mqtt_deliveries_dropped_total 9
 # HELP mqtt_bytes_received_total Payload bytes received.
 # TYPE mqtt_bytes_received_total counter
 mqtt_bytes_received_total 6

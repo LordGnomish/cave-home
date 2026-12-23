@@ -90,6 +90,8 @@ fn a_message_that_is_too_large_holds_up_nothing() {
     assert_eq!(home.say(AtMostOnce, large), NOTHING);
     // The large one between them is passed over.
     assert_eq!(home.answer(puback(1)), ["#2 b"]);
+    // The metrics count the three as dropped on their way.
+    assert_eq!(home.broker.metrics().deliveries_dropped, 3);
 }
 
 /// The size is that of the present network connection. What was under way is
@@ -112,7 +114,9 @@ fn what_does_not_fit_on_the_next_connection_does_not_come_again() {
         super::sent(&returned[1..], "lamp"),
         ["release #3", "#2 a again", "#4 b"]
     );
-    // Nothing of the large ones is left.
+    // Nothing of the large ones is left. One was dropped when it was to come
+    // again, one before it was sent; the lamp has the third one.
+    assert_eq!(home.broker.metrics().deliveries_dropped, 2);
     for packet in [pubcomp(3), pubrec(2, ReasonCode::QuotaExceeded), puback(4)] {
         assert_eq!(home.answer(packet), NOTHING);
     }

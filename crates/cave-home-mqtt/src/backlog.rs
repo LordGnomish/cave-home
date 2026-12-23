@@ -2,9 +2,11 @@
 //! Messages that wait for a client, and which of them goes first when there are
 //! too many.
 //!
-//! A client can be slower than what is published for it, and then its messages
-//! wait. How many of them there is room for has a limit, and at the limit
-//! messages are dropped.
+//! A client can be slower than what is published for it, or away, and then its
+//! messages wait: in its session ([`Outgoing`](crate::broker::outgoing::Outgoing))
+//! when it is one on the network, at `QoS` 1 and 2, and in its mailbox when it
+//! is a client inside the process. Both have limits, and at the limit messages
+//! are dropped.
 //!
 //! # What is dropped
 //!
@@ -16,11 +18,12 @@
 //! 2. when none of these is left, the oldest of all.
 //!
 //! As long as the last message of every topic fits, it is therefore handed
-//! out, however busy other topics are. Dropping simply the oldest would let
-//! a meter that reports every second push out the one message of a door
-//! that was opened. Keeping only the last message of every topic at any time
-//! would lose one of two presses of a button in a row, although there is
-//! room for both.
+//! out, however busy other topics are: a lamp that comes back after an hour is
+//! told its last brightness and also the scene that was set just once.
+//! Dropping simply the oldest would let a meter that reports every second push
+//! out the one message of a door that was opened. Keeping only the last message
+//! of every topic at any time would lose one of two presses of a button in a
+//! row, although there is room for both.
 //!
 //! What is left is in the order in which it came.
 //!
@@ -38,6 +41,7 @@ pub trait OnTopic {
 }
 
 /// A message that waits, and what it has been counted as.
+#[derive(Debug)]
 struct Waiting<T> {
     message: T,
     bytes: usize,
@@ -45,6 +49,7 @@ struct Waiting<T> {
 
 /// The messages that wait for one client, in the order in which they came. A
 /// message is known by its number: they are numbered in that order.
+#[derive(Debug)]
 pub struct Backlog<T> {
     waiting: BTreeMap<u64, Waiting<T>>,
     /// The newest waiting message of every topic.
@@ -85,6 +90,17 @@ impl<T> Backlog<T> {
     /// The memory count of the messages that wait.
     pub const fn bytes(&self) -> usize {
         self.bytes
+    }
+
+    /// The first message.
+    pub fn front(&self) -> Option<&T> {
+        self.waiting.values().next().map(|first| &first.message)
+    }
+}
+
+impl<T> Default for Backlog<T> {
+    fn default() -> Self {
+        Self::EMPTY
     }
 }
 

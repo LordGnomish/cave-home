@@ -40,17 +40,36 @@
 //! has to fit into the queue of the new connection. A single message is under
 //! way whatever its size.
 //!
+//! # What waits has a limit
+//!
+//! Only so many messages wait, and take only so much memory together
+//! ([`SessionLimits`]), whether the client is away or slower than what is
+//! published for it. At the limit messages are dropped:
+//!
+//! 1. first those for which a newer one on the same topic waits, the oldest of
+//!    them first;
+//! 2. when none of these is left, the oldest of all.
+//!
+//! Most of what devices publish and are told are states, and of a state the
+//! last message counts. A lamp that comes back after an hour gets the last
+//! brightness it was told, and also the scene that was set just once, however
+//! often the brightness has changed since. The newest message is never the one
+//! to go, so a single one waits whatever its size. What is under way stays. What
+//! arrives, arrives in order (§4.6).
+//!
 //! # Too large for the client
 //!
 //! A message whose packet is larger than the client takes on its present
 //! connection (Maximum Packet Size, 5.0 §3.1.2.11.4) is discarded when it would
 //! be sent, "as if it had completed sending" it (`[MQTT-3.1.2-25]`).
 
+use crate::backlog::{Backlog, OnTopic};
+use crate::limits::SessionLimits;
 use crate::memory;
 use crate::v5::codec::publish_len;
 use crate::v5::packet::PublishV5;
 use crate::v5::property::Property;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap};
 use std::mem::size_of;
 use std::num::{NonZeroU16, NonZeroU32};
 
@@ -64,33 +83,36 @@ enum Step {
     Completion(u64),
 }
 
-/// A message, and what it has been counted as.
+/// A message that is under way, and what it has been counted as.
 #[derive(Debug)]
-struct Kept {
+struct Sent {
     message: PublishV5,
     bytes: usize,
 }
 
-/// The place of a message in the collections of [`Outgoing`], whatever its
-/// topic and its payload. None of them takes more than three times the size of
-/// its entries: a B-tree node is at least five elevenths full, a hash table
-/// seven sixteenths.
-const PLACE: usize = 3 * (size_of::<(u64, Kept)>() + size_of::<(u16, Step)>());
+/// The place of a message that is under way in the collections of
+/// [`Outgoing`], whatever its topic and its payload. None of them takes more
+/// than three times the size of its entries: a B-tree node is at least five
+/// elevenths full, a hash table seven sixteenths.
+const PLACE: usize = 3 * (size_of::<(u64, Sent)>() + size_of::<(u16, Step)>());
 
-impl Kept {
-    /// The message as it is kept: with everything it was published with, but
-    /// for two properties. A Topic Alias belongs to the network connection of
-    /// the publisher (5.0 §3.3.2.3.4), and a Subscription Identifier to the
-    /// subscription of a receiver (§3.3.4 `[MQTT-3.3.4-6]`).
-    fn new(mut message: PublishV5) -> Self {
-        message.properties.retain(|property| {
-            !matches!(
-                property,
-                Property::TopicAlias(_) | Property::SubscriptionIdentifier(_)
-            )
-        });
-        let bytes = PLACE + memory::publish(&message);
-        Self { message, bytes }
+/// The memory `message` takes while it is under way, in bytes.
+fn memory_under_way(message: &PublishV5) -> usize {
+    PLACE + memory::publish(message)
+}
+
+/// The place of a message that waits, in the same way.
+const PLACE_WAITING: usize = Backlog::<PublishV5>::PLACE;
+
+/// The memory `message` takes while it waits, in bytes. Its topic is there
+/// twice.
+fn memory_waiting(message: &PublishV5) -> usize {
+    PLACE_WAITING + memory::text(&message.topic) + memory::publish(message)
+}
+
+impl OnTopic for PublishV5 {
+    fn topic(&self) -> &str {
+        &self.topic
     }
 }
 
@@ -158,12 +180,12 @@ impl Quota {
 /// What is on its way to one client ([module documentation](self)).
 #[derive(Debug, Default)]
 pub struct Outgoing {
-    /// The messages that have not been sent yet, the oldest first. They have
-    /// no packet identifier.
-    waiting: VecDeque<Kept>,
+    /// The messages that have not been sent yet. They have no packet
+    /// identifier.
+    waiting: Backlog<PublishV5>,
     /// The messages whose PUBLISH has been sent and is not acknowledged, in
     /// the order they were sent.
-    sent: BTreeMap<u64, Kept>,
+    sent: BTreeMap<u64, Sent>,
     /// The packet identifiers whose PUBREL has been sent and is not
     /// acknowledged, in the order of the PUBREC packets.
     released: BTreeMap<u64, u16>,
@@ -176,6 +198,12 @@ pub struct Outgoing {
     last_number: u64,
     /// `None` while the client is away.
     quota: Option<Quota>,
+    /// Whether messages that wait have been dropped to make room, and some have
+    /// waited ever since.
+    full: bool,
+    /// How many messages have been dropped and not been asked for yet
+    /// ([`Self::take_dropped`]).
+    dropped: u64,
 }
 
 impl Outgoing {
@@ -183,6 +211,13 @@ impl Outgoing {
     #[must_use]
     pub fn waiting(&self) -> usize {
         self.waiting.len()
+    }
+
+    /// How much memory the messages that wait take, in bytes: their topic
+    /// names, payloads and properties, and what is needed to keep them.
+    #[must_use]
+    pub const fn waiting_bytes(&self) -> usize {
+        self.waiting.bytes()
     }
 
     /// How many messages have been sent and not completely acknowledged.
@@ -224,8 +259,43 @@ impl Outgoing {
 
     /// Put `message` behind the others. When it is sent is up to
     /// [`Self::next_message`].
-    pub fn push(&mut self, message: PublishV5) {
-        self.waiting.push_back(Kept::new(message));
+    ///
+    /// It is kept with everything it was published with, but for two
+    /// properties. A Topic Alias belongs to the network connection of the
+    /// publisher (5.0 §3.3.2.3.4), and a Subscription Identifier to the
+    /// subscription of a receiver (§3.3.4 `[MQTT-3.3.4-6]`).
+    pub fn push(&mut self, mut message: PublishV5) {
+        message.properties.retain(|property| {
+            !matches!(
+                property,
+                Property::TopicAlias(_) | Property::SubscriptionIdentifier(_)
+            )
+        });
+        let bytes = memory_waiting(&message);
+        self.waiting.push(message, bytes);
+    }
+
+    /// Drop messages until what waits is within `limits`, in the order the
+    /// [module documentation](self) gives. Returns whether the limit has been
+    /// reached: messages were dropped, for the first time since nothing
+    /// waited.
+    pub fn make_room(&mut self, limits: &SessionLimits) -> bool {
+        let was_full = self.full;
+        while self.waiting.len() > 1
+            && (self.waiting.len() > limits.max_waiting_messages
+                || self.waiting.bytes() > limits.max_waiting_bytes)
+        {
+            self.waiting.drop_one();
+            self.dropped += 1;
+            self.full = true;
+        }
+        self.full && !was_full
+    }
+
+    /// How many messages have been dropped since the last time somebody asked,
+    /// because of the limits or because the client does not take them.
+    pub const fn take_dropped(&mut self) -> u64 {
+        std::mem::replace(&mut self.dropped, 0)
     }
 
     /// The next PUBLISH to be sent, with its packet identifier. `None` when
@@ -241,32 +311,44 @@ impl Outgoing {
         self.discard_what_is_too_large();
         // What was sent on an earlier connection comes first.
         let quota = self.quota.as_mut()?;
-        if let Some((&number, kept)) = self.sent.range(quota.next..).next() {
-            if !quota.admits(kept.bytes) {
+        if let Some((&number, sent)) = self.sent.range(quota.next..).next() {
+            if !quota.admits(sent.bytes) {
                 return None;
             }
-            quota.take(number, kept.bytes);
+            quota.take(number, sent.bytes);
             return Some(PublishV5 {
                 dup: true,
-                ..kept.message.clone()
+                ..sent.message.clone()
             });
         }
-        if !quota.admits(self.waiting.front()?.bytes) {
+        let bytes = memory_under_way(self.waiting.front()?);
+        if !quota.admits(bytes) {
             return None;
         }
         // There is one: fewer than all places are in use, 65 535 at most.
         let packet_id = self.next_id()?;
         let number = self.next_number();
-        let mut kept = self.waiting.pop_front()?;
-        kept.message.packet_id = Some(packet_id);
+        let mut message = self.take_waiting()?;
+        message.packet_id = Some(packet_id);
         if let Some(quota) = &mut self.quota {
-            quota.take(number, kept.bytes);
+            quota.take(number, bytes);
         }
-        let message = kept.message.clone();
         self.under_way
             .insert(packet_id, Step::Acknowledgement(number));
-        self.sent.insert(number, kept);
+        let sent = Sent {
+            message: message.clone(),
+            bytes,
+        };
+        self.sent.insert(number, sent);
         Some(message)
+    }
+
+    /// Take out the first message that waits. When it was the last one, there
+    /// is room again.
+    fn take_waiting(&mut self) -> Option<PublishV5> {
+        let message = self.waiting.pop();
+        self.full &= self.waiting.len() > 0;
+        message
     }
 
     /// Discard the messages the client does not take, as far as they are the
@@ -275,20 +357,22 @@ impl Outgoing {
         let Some(Quota { intake, next, .. }) = self.quota else {
             return;
         };
-        while let Some((&number, kept)) = self.sent.range(next..).next() {
-            if intake.takes(&kept.message) {
+        while let Some((&number, sent)) = self.sent.range(next..).next() {
+            if intake.takes(&sent.message) {
                 return;
             }
-            if let Some(packet_id) = kept.message.packet_id {
+            if let Some(packet_id) = sent.message.packet_id {
                 self.under_way.remove(&packet_id);
             }
             self.sent.remove(&number);
+            self.dropped += 1;
         }
-        while let Some(kept) = self.waiting.front() {
-            if intake.takes(&kept.message) {
+        while let Some(message) = self.waiting.front() {
+            if intake.takes(message) {
                 return;
             }
-            self.waiting.pop_front();
+            self.take_waiting();
+            self.dropped += 1;
         }
     }
 
@@ -338,8 +422,8 @@ impl Outgoing {
 
     /// The PUBLISH with this number is acknowledged, and is not sent again.
     fn forget(&mut self, number: u64) {
-        if let (Some(kept), Some(quota)) = (self.sent.remove(&number), &mut self.quota) {
-            quota.free(number, kept.bytes);
+        if let (Some(sent), Some(quota)) = (self.sent.remove(&number), &mut self.quota) {
+            quota.free(number, sent.bytes);
         }
     }
 
@@ -361,13 +445,29 @@ impl Outgoing {
 
 #[cfg(test)]
 mod tests {
-    //! The packet identifiers. What is sent when is in `tests/sessions`.
+    //! The packet identifiers, and what a message counts as. What is sent when
+    //! is in `tests/sessions`.
 
-    use super::{Intake, Outgoing};
+    use super::{Intake, Outgoing, PLACE, PLACE_WAITING, memory_under_way, memory_waiting};
+    use crate::limits::SessionLimits;
     use crate::packet::QoS;
     use crate::v5::packet::PublishV5;
+    use crate::v5::property::Property;
     use bytes::Bytes;
     use std::num::NonZeroU16;
+
+    /// A message at `QoS` 1.
+    fn message(topic: &str, payload: &str) -> PublishV5 {
+        PublishV5 {
+            topic: topic.to_owned(),
+            qos: QoS::AtLeastOnce,
+            retain: false,
+            dup: false,
+            packet_id: None,
+            properties: vec![],
+            payload: Bytes::copy_from_slice(payload.as_bytes()),
+        }
+    }
 
     /// Everything a packet identifier can be is under way.
     fn full() -> Outgoing {
@@ -378,15 +478,7 @@ mod tests {
             max_packet_size: None,
         });
         for _ in 0..70_000 {
-            outgoing.push(PublishV5 {
-                topic: "t".to_owned(),
-                qos: QoS::AtLeastOnce,
-                retain: false,
-                dup: false,
-                packet_id: None,
-                properties: vec![],
-                payload: Bytes::new(),
-            });
+            outgoing.push(message("t", ""));
         }
         let given: Vec<Option<u16>> = std::iter::from_fn(|| outgoing.next_message())
             .map(|message| message.packet_id)
@@ -415,6 +507,66 @@ mod tests {
             let next = outgoing.next_message();
             assert_eq!(next.and_then(|message| message.packet_id), Some(free));
             assert_eq!(outgoing.next_id(), None);
+        }
+    }
+
+    #[test]
+    fn a_message_counts_its_place_and_its_buffers_and_its_topic_twice_while_it_waits() {
+        // 32 bytes on top for each allocation. A payload has a buffer and a
+        // reference count.
+        let empty = message("", "");
+        assert_eq!(memory_waiting(&empty), PLACE_WAITING);
+        assert_eq!(memory_under_way(&empty), PLACE);
+        let state = PublishV5 {
+            properties: vec![Property::ContentType("text/plain".to_owned())],
+            ..message("state/lamp", "21.5")
+        };
+        let property = size_of::<Property>() + 32 + 42;
+        assert_eq!(
+            memory_waiting(&state),
+            PLACE_WAITING + 2 * 42 + (4 + 64) + property
+        );
+        assert_eq!(memory_under_way(&state), PLACE + 42 + (4 + 64) + property);
+        // The numbers the documentation gives.
+        if cfg!(target_pointer_width = "64") {
+            assert_eq!((PLACE_WAITING, PLACE), (432, 384));
+        }
+    }
+
+    #[test]
+    fn as_many_messages_wait_as_the_memory_allows() {
+        let one = memory_waiting(&message("a", "1"));
+        for (max_waiting_bytes, left) in [
+            (3 * one, vec!["a", "b", "c"]),
+            // One byte less, and the oldest goes.
+            (3 * one - 1, vec!["b", "c"]),
+            (2 * one, vec!["b", "c"]),
+            (2 * one - 1, vec!["c"]),
+            // The newest always stays.
+            (one - 1, vec!["c"]),
+            (0, vec!["c"]),
+        ] {
+            let limits = SessionLimits {
+                max_waiting_bytes,
+                ..SessionLimits::DEFAULT
+            };
+            let mut outgoing = Outgoing::default();
+            for topic in ["a", "b", "c"] {
+                outgoing.push(message(topic, "1"));
+                outgoing.make_room(&limits);
+            }
+            assert_eq!(outgoing.waiting_bytes(), left.len() * one);
+            outgoing.connect(Intake {
+                places: NonZeroU16::MAX,
+                bytes: usize::MAX,
+                max_packet_size: None,
+            });
+            let sent: Vec<String> = std::iter::from_fn(|| outgoing.next_message())
+                .map(|message| message.topic)
+                .collect();
+            assert_eq!(sent, left);
+            // Nothing is left of the count.
+            assert_eq!(outgoing.waiting_bytes(), 0);
         }
     }
 }

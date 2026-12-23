@@ -2239,6 +2239,7 @@ fn prometheus_snapshot_adds_the_gauges_the_counters_do_not_track() {
             messages_received: 2,
             messages_sent: 1,
             messages_dropped: 0,
+            deliveries_dropped: 0,
             bytes_received: 5,
             bytes_sent: 3,
             retained_messages: 0,
@@ -2262,6 +2263,9 @@ mqtt_messages_sent_total 1
 # HELP mqtt_messages_dropped_total PUBLISH packets dropped.
 # TYPE mqtt_messages_dropped_total counter
 mqtt_messages_dropped_total 0
+# HELP mqtt_deliveries_dropped_total Messages dropped on their way to a subscriber.
+# TYPE mqtt_deliveries_dropped_total counter
+mqtt_deliveries_dropped_total 0
 # HELP mqtt_bytes_received_total Payload bytes received.
 # TYPE mqtt_bytes_received_total counter
 mqtt_bytes_received_total 5
