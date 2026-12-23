@@ -3,7 +3,8 @@
 //! (`helpers/target.py` and `entity_service_call` in `helpers/service.py` of
 //! Home Assistant 2026.5.2).
 
-use crate::support::{Scratch, TestError, TestResult, device, entity, notes};
+use crate::support::{Scratch, TestError, TestResult, device, entity, has_run, notes};
+use cave_home_automation::rules;
 use cave_home_hub::command::{Command, Cover};
 use cave_home_hub::feature::cover;
 use cave_home_hub::{Attributes, HassError, Home};
@@ -74,13 +75,18 @@ impl House {
         let services = self.home.services();
         let answer = services.call(domain, service, Some(data), None, false);
         let answer = answer.await;
+        let asked = self.asked();
+        answer.map(|_| asked)
+    }
+
+    /// Who has been asked for something since the last look.
+    fn asked(&mut self) -> Vec<&str> {
         let asked = self.asked.iter_mut();
         let asked = asked.filter_map(|(id, asked)| {
             let command = asked.try_recv().is_ok();
             command.then_some(id.as_str())
         });
-        let asked = asked.collect();
-        answer.map(|_| asked)
+        asked.collect()
     }
 }
 
@@ -217,6 +223,35 @@ async fn a_general_service_is_for_rooms_as_well() -> TestResult {
         let asked = house.call("homeassistant.turn_on", json!({ "area_id": room }));
         assert!(asked.await?.is_empty(), "{room}");
     }
+    Ok(())
+}
+
+/// From the text of a file to what the devices are asked for.
+#[tokio::test]
+async fn a_rule_can_be_for_a_room() -> TestResult {
+    let mut house = House::new()?;
+    let text = r#"
+- id: evening
+  triggers:
+    - trigger: state
+      entity_id: switch.board
+      to: "on"
+  actions:
+    - action: light.turn_on
+      target:
+        area_id: kitchen
+        entity_id: light.garden
+"#;
+    let file = rules::from_text(text).map_err(|problems| format!("{problems:?}"))?;
+    for rule in file.rules {
+        house.home.automations().add(rule.config)?;
+    }
+    house.home.report("switch.board", "on", Attributes::new())?;
+    has_run(&house.home, "evening", 1).await?;
+    assert_eq!(
+        house.asked(),
+        ["light.board", "light.garden", "light.stove"]
+    );
     Ok(())
 }
 

@@ -562,6 +562,36 @@ fn conditions_that_are_wrong() {
     );
 }
 
+/// For whom an action is: said twice, not at all, or with something else.
+#[test]
+fn targets_that_cannot_be_used() {
+    check(
+        &[
+            (
+                "action: light.turn_on\ntarget:\n  entity_id: light.a\ndata:\n  entity_id: light.b",
+                "line 10, rule \"A\": `entity_id` stands here a second time; the first one is in \
+                 line 8",
+            ),
+            (
+                "action: light.turn_on\ntarget:\n  area_id: attic\ndata:\n  area_id: attic",
+                "line 10, rule \"A\": `area_id` stands here a second time; the first one is in \
+                 line 8",
+            ),
+            (
+                "action: light.turn_on\ntarget:\n  area_id:\n  entity_id: []",
+                "line 8, rule \"A\": there is nothing behind `area_id`; it needs a text\n\
+                 line 9, rule \"A\": there is nothing in `entity_id`",
+            ),
+            (
+                "action: light.turn_on\ntarget:\n  area_id: [\"{{ x }}\", { a: b }]",
+                "line 8, rule \"A\": a template in `area_id` is not possible yet\n\
+                 line 8, rule \"A\": `area_id` needs a text, not a block of fields",
+            ),
+        ],
+        told_of_step,
+    );
+}
+
 #[test]
 fn steps_that_are_wrong() {
     check(
@@ -586,11 +616,6 @@ fn steps_that_are_wrong() {
                  `entity_id`?\n\
                  line 10, rule \"A\": `dta` is not a field of an `action` step; did you mean \
                  `data`?",
-            ),
-            (
-                "action: light.turn_on\ntarget:\n  entity_id: light.a\ndata:\n  entity_id: light.b",
-                "line 10, rule \"A\": `entity_id` stands here a second time; the first one is in \
-                 line 8",
             ),
             (
                 "action: light.turn_on\ndata:\n  flash: on\n  code: 0123\n  hex: 0x1F",
@@ -829,15 +854,15 @@ fn steps_that_are_not_possible_yet() {
                  possible yet",
             ),
             (
-                "action: light.turn_on\ntarget:\n  area_id: attic\n  exclude: {}",
-                "line 8, rule \"A\": choosing with `area_id` is not possible yet; name the \
+                "action: light.turn_on\ntarget:\n  label_id: old\n  exclude: {}",
+                "line 8, rule \"A\": choosing with `label_id` is not possible yet; name the \
                  entities with `entity_id`\n\
                  line 9, rule \"A\": choosing with `exclude` is not possible yet; name the \
                  entities with `entity_id`",
             ),
             (
-                "action: light.turn_on\ndata:\n  area_id: attic",
-                "line 8, rule \"A\": choosing with `area_id` is not possible yet; name the \
+                "action: light.turn_on\ndata:\n  floor_id: ground",
+                "line 8, rule \"A\": choosing with `floor_id` is not possible yet; name the \
                  entities with `entity_id`",
             ),
             (
