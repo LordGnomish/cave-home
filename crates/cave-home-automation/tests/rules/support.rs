@@ -231,6 +231,11 @@ impl Home {
         drop(self.rules.remove(0));
     }
 
+    /// The same for the one that was added last.
+    pub fn remove_last(&mut self) {
+        drop(self.rules.pop());
+    }
+
     /// The calls since the last time, without those that still wait for
     /// something. The tasks of the runtime of a test take turns, so a task
     /// that starts now is reached after the rules that have started before.
@@ -317,6 +322,66 @@ impl EventBus for Shop {
             self.turns.fetch_add(1, Ordering::SeqCst);
             step();
         }
+    }
+}
+
+type Step = Box<dyn FnOnce() + Send>;
+
+/// A bus on which somebody else can have the turn just before the next one.
+#[derive(Default)]
+pub struct Before {
+    events: InMemoryEventBus,
+    step: Mutex<Option<Step>>,
+}
+
+impl std::fmt::Debug for Before {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Before").finish_non_exhaustive()
+    }
+}
+
+impl Before {
+    pub fn once(&self, step: impl FnOnce() + Send + 'static) {
+        let mut next = self.step.lock().unwrap_or_else(PoisonError::into_inner);
+        *next = Some(Box::new(step));
+    }
+}
+
+impl EventBus for Before {
+    fn fire(&self, event: Event) {
+        self.events.fire(event);
+    }
+
+    fn async_listen_dyn(&self, event_type: &str, listener: ListenerFn) -> ListenerHandle {
+        self.events.async_listen_dyn(event_type, listener)
+    }
+
+    fn async_listen_filtered(
+        &self,
+        event_type: &str,
+        listener: ListenerFn,
+        filter: FilterFn,
+    ) -> ListenerHandle {
+        self.events
+            .async_listen_filtered(event_type, listener, filter)
+    }
+
+    fn async_listen_once_dyn(&self, event_type: &str, listener: ListenerFn) -> ListenerHandle {
+        self.events.async_listen_once_dyn(event_type, listener)
+    }
+
+    fn async_listeners(&self) -> Vec<(String, usize)> {
+        self.events.async_listeners()
+    }
+
+    fn in_turn(&self, step: &mut dyn FnMut()) {
+        let mut next = self.step.lock().unwrap_or_else(PoisonError::into_inner);
+        let first = next.take();
+        drop(next);
+        if let Some(first) = first {
+            first();
+        }
+        step();
     }
 }
 
