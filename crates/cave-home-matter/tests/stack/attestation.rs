@@ -3,11 +3,10 @@
 //! asking anybody on the internet. The certificates are the public test ones of
 //! connectedhomeip; a device of our own is made where its key is needed.
 
+use crate::factory::Product;
 use crate::{TestResult, vector};
 use cave_home_matter::attestation::{Declaration, Maker, NotGenuine, Proof, Trusted, WhoSigned};
-use cave_home_matter::crypto::KeyPair;
-use cave_home_matter::tlv::Value;
-use cave_home_matter::x509::{Profile, X509};
+use cave_home_matter::x509::X509;
 
 const PUBLISHED: &str = include_str!("../vectors/attestation.txt");
 
@@ -25,8 +24,14 @@ fn the_published_chain_holds() -> TestResult {
     assert!(device.is_signed_by(&root).is_err());
     assert!(middle.is_signed_by(&device).is_err());
     assert_eq!((root.maker(), root.product()), (Some(0xFFF1), None));
-    assert_eq!((middle.maker(), middle.product()), (Some(0xFFF1), Some(0x8000)));
-    assert_eq!((device.maker(), device.product()), (Some(0xFFF1), Some(0x8000)));
+    assert_eq!(
+        (middle.maker(), middle.product()),
+        (Some(0xFFF1), Some(0x8000))
+    );
+    assert_eq!(
+        (device.maker(), device.product()),
+        (Some(0xFFF1), Some(0x8000))
+    );
     assert!(root.is_authority() && middle.is_authority() && !device.is_authority());
     let mut bytes = vector(PUBLISHED, "DAC-FFF1-8000-0000")?;
     bytes.truncate(100);
@@ -38,7 +43,10 @@ fn the_published_chain_holds() -> TestResult {
 #[test]
 fn a_declaration_says_which_products_are_certified() -> TestResult {
     let one = Declaration::from_der(&vector(PUBLISHED, "SignedMessage01")?)?;
-    assert_eq!((one.maker, one.products.as_slice()), (0xFFF1, &[0x8000][..]));
+    assert_eq!(
+        (one.maker, one.products.as_slice()),
+        (0xFFF1, &[0x8000][..])
+    );
     assert!(one.is_for(0xFFF1, 0x8000));
     assert!(!one.is_for(0xFFF1, 0x8001));
     assert!(!one.is_for(0xFFF2, 0x8000));
@@ -56,98 +64,126 @@ fn a_declaration_says_which_products_are_certified() -> TestResult {
     Ok(())
 }
 
-/// A maker, one of its products, and what a hub has asked the product.
-struct Product {
-    root: X509,
-    middle: X509,
-    device: X509,
-    key: KeyPair,
-}
-
-impl Product {
-    fn new() -> TestResult<Self> {
-        let (root_key, middle_key, key) =
-            (KeyPair::generate(), KeyPair::generate(), KeyPair::generate());
-        let root = X509::make(&Profile::root("Test Maker", 0xFFF1), &root_key, None)?;
-        let middle = Profile::middle("Test Middle", 0xFFF1, root_key.public());
-        let middle = X509::make_for(&middle, middle_key.public(), &root_key, &root)?;
-        let device = Profile::device("Test Lamp", 0xFFF1, 0x8000, middle_key.public());
-        let device = X509::make_for(&device, key.public(), &middle_key, &middle)?;
-        Ok(Self { root, middle, device, key })
-    }
-
-    fn proof(&self, nonce: [u8; 32]) -> TestResult<Proof> {
-        let elements = Value::structure([
-            (1, Some(Value::Bytes(vector(PUBLISHED, "SignedMessage01")?))),
-            (2, Some(Value::Bytes(nonce.to_vec()))),
-            (3, Some(Value::from(0_u32))),
-        ])
-        .to_bytes();
-        let challenge = [9; 16];
-        let signature = self.key.sign(&[&elements[..], &challenge].concat())?.to_vec();
-        Ok(Proof {
-            elements,
-            signature,
-            challenge,
-            nonce,
-            device: self.device.to_der().to_vec(),
-            middle: self.middle.to_der().to_vec(),
-            maker: 0xFFF1,
-            product: 0x8000,
-        })
-    }
+/// What `product` answers in a conversation of its own.
+fn proof(product: &Product) -> TestResult<Proof> {
+    let (nonce, challenge) = ([5; 32], [9; 16]);
+    let (elements, signature) = product.answer(&nonce, &challenge)?;
+    Ok(Proof {
+        elements,
+        signature: signature.to_vec(),
+        challenge,
+        nonce,
+        device: product.device.clone(),
+        middle: product.middle.clone(),
+        maker: product.maker,
+        product: product.product,
+    })
 }
 
 #[test]
 fn a_device_of_a_maker_somebody_vouches_for_is_known() -> TestResult {
-    let product = Product::new()?;
-    let trusted = Trusted::new([product.root.clone()]);
-    let found = product.proof([5; 32])?.check(&trusted)?;
+    let product = Product::new(0x1234, 0x8000)?;
+    let (authority, signer) = (
+        X509::from_der(&product.authority)?,
+        X509::from_der(&product.signer)?,
+    );
+    let found = proof(&product)?.check(&Trusted::new([authority.clone()]))?;
     assert_eq!(found.maker, Maker::Known);
     assert_eq!(found.declaration, WhoSigned::Nobody);
-    let signer = X509::from_der(&vector(PUBLISHED, "SignerCert")?)?;
-    let trusted = Trusted::new([product.root.clone(), signer]);
-    assert_eq!(product.proof([5; 32])?.check(&trusted)?.declaration, WhoSigned::Known);
+    let found = proof(&product)?.check(&Trusted::new([authority, signer]))?;
+    assert_eq!(found.declaration, WhoSigned::Known);
     Ok(())
 }
 
 #[test]
 fn a_device_nobody_vouches_for_is_said_to_be_unknown() -> TestResult {
-    let product = Product::new()?;
-    let found = product.proof([5; 32])?.check(&Trusted::default())?;
+    let product = Product::new(0x1234, 0x8000)?;
+    let found = proof(&product)?.check(&Trusted::default())?;
     assert_eq!(found.maker, Maker::Unknown);
-    // A certificate that only says it is the one of the maker.
-    let other = Product::new()?;
-    let trusted = Trusted::new([other.root]);
-    assert_eq!(product.proof([5; 32])?.check(&trusted)?.maker, Maker::Unknown);
+    // Another authority that calls itself the same has another key.
+    let other = Product::new(0x1234, 0x8000)?;
+    let trusted = Trusted::new([X509::from_der(&other.authority)?]);
+    assert_eq!(proof(&product)?.check(&trusted)?.maker, Maker::Unknown);
+    let test = Product::new(0xFFF1, 0x8000)?;
+    assert_eq!(proof(&test)?.check(&trusted)?.maker, Maker::Test);
+    Ok(())
+}
+
+#[test]
+fn the_certificates_of_a_folder_are_trusted() -> TestResult {
+    let folder = std::env::temp_dir().join(format!("cave-home-matter-{}", std::process::id()));
+    std::fs::create_dir_all(&folder)?;
+    let product = Product::new(0x1234, 0x8000)?;
+    std::fs::write(folder.join("maker.der"), &product.authority)?;
+    std::fs::write(folder.join("broken.der"), b"nothing")?;
+    std::fs::write(folder.join("notes.txt"), b"nothing")?;
+    let pem = "text before\n-----BEGIN CERTIFICATE-----\nMIIBvTCCAWSgAwIBAgIITqjoMYLUHBwwCgYIKoZIzj0EAwIwMDEYMBYGA1UEAwwP\nTWF0dGVyIFRlc3QgUEFBMRQwEgYKKwYBBAGConwCAQwERkZGMTAgFw0yMTA2Mjgx\nNDIzNDNaGA85OTk5MTIzMTIzNTk1OVowMDEYMBYGA1UEAwwPTWF0dGVyIFRlc3Qg\nUEFBMRQwEgYKKwYBBAGConwCAQwERkZGMTBZMBMGByqGSM49AgEGCCqGSM49AwEH\nA0IABLbLY3KIfyko9brIGqnZOuJDHK2p154kL2UXfvnO2TKijs0Duq9qj8oYShpQ\nNUKWDUU/MD8fGUIddR6Pjxqam3WjZjBkMBIGA1UdEwEB/wQIMAYBAf8CAQEwDgYD\nVR0PAQH/BAQDAgEGMB0GA1UdDgQWBBRq/SJ3H1Ef7L8WQZdnENzcMaFxfjAfBgNV\nHSMEGDAWgBRq/SJ3H1Ef7L8WQZdnENzcMaFxfjAKBggqhkjOPQQDAgNHADBEAiBQ\nqoAC9NkyqaAFOPZTaK0P/8jvu8m+t9pWmDXPmqdRDgIgI7rI/g8j51RFtlM5CBpH\nmUkpxyqvChVI1A0DTVFLJd4=\n-----END CERTIFICATE-----\n";
+    std::fs::write(folder.join("test.pem"), pem)?;
+    let trusted = Trusted::from_folder(&folder);
+    let nothing = Trusted::from_folder(&folder.join("missing"));
+    std::fs::remove_dir_all(&folder)?;
+    let trusted = trusted?;
+    assert_eq!(proof(&product)?.check(&trusted)?.maker, Maker::Known);
+    assert_eq!(proof(&product)?.check(&nothing?)?.maker, Maker::Unknown);
+    let published = X509::from_der(&vector(PUBLISHED, "PAA-FFF1")?)?;
+    assert!(
+        trusted.has(&published),
+        "the one with letters is read as well"
+    );
     Ok(())
 }
 
 #[test]
 fn a_device_that_contradicts_itself_is_refused() -> TestResult {
-    let product = Product::new()?;
-    let trusted = Trusted::new([product.root.clone()]);
+    let product = Product::new(0x1234, 0x8000)?;
+    let trusted = Trusted::default();
     let check = |change: &dyn Fn(&mut Proof)| -> TestResult<Result<(), NotGenuine>> {
-        let mut proof = product.proof([5; 32])?;
+        let mut proof = proof(&product)?;
         change(&mut proof);
         Ok(proof.check(&trusted).map(|_| ()))
     };
     assert_eq!(check(&|_| {})?, Ok(()));
     // An answer to another question, or in another conversation.
-    assert_eq!(check(&|proof| proof.nonce = [6; 32])?, Err(NotGenuine::OldAnswer));
-    assert_eq!(check(&|proof| proof.challenge = [0; 16])?, Err(NotGenuine::Signature));
-    assert_eq!(check(&|proof| proof.signature = vec![1; 64])?, Err(NotGenuine::Signature));
-    // It says that it is another product.
-    assert_eq!(check(&|proof| proof.product = 0x8001)?, Err(NotGenuine::OtherProduct));
-    assert_eq!(check(&|proof| proof.maker = 0xFFF2)?, Err(NotGenuine::OtherProduct));
-    // The certificates do not belong together.
-    let other = Product::new()?;
-    let middle = other.middle.to_der().to_vec();
     assert_eq!(
-        check(&|proof| proof.middle.clone_from(&middle))?,
+        check(&|proof| proof.nonce = [6; 32])?,
+        Err(NotGenuine::OldAnswer)
+    );
+    assert_eq!(
+        check(&|proof| proof.challenge = [0; 16])?,
+        Err(NotGenuine::Signature)
+    );
+    assert_eq!(
+        check(&|proof| proof.signature = vec![1; 64])?,
+        Err(NotGenuine::Signature)
+    );
+    // It says that it is another product.
+    assert_eq!(
+        check(&|proof| proof.product = 0x8001)?,
+        Err(NotGenuine::OtherProduct)
+    );
+    assert_eq!(
+        check(&|proof| proof.maker = 0x1235)?,
+        Err(NotGenuine::OtherProduct)
+    );
+    // The certificates do not belong together.
+    let other = Product::new(0x1234, 0x8000)?;
+    assert_eq!(
+        check(&|proof| proof.middle.clone_from(&other.middle))?,
         Err(NotGenuine::Certificates)
     );
-    assert_eq!(check(&|proof| proof.device.truncate(9))?, Err(NotGenuine::Certificates));
-    assert_eq!(check(&|proof| proof.elements.truncate(9))?, Err(NotGenuine::Signature));
+    // The certificate of the maker says another product than the device.
+    let other = Product::with_middle_for(0x1234, 0x8000, Some(0x8001))?;
+    assert_eq!(
+        proof(&other)?.check(&trusted),
+        Err(NotGenuine::OtherProduct)
+    );
+    assert_eq!(
+        check(&|proof| proof.device.truncate(9))?,
+        Err(NotGenuine::Certificates)
+    );
+    assert_eq!(
+        check(&|proof| proof.elements.truncate(9))?,
+        Err(NotGenuine::Signature)
+    );
     Ok(())
 }

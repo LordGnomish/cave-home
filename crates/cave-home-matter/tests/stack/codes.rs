@@ -10,7 +10,12 @@ use cave_home_matter::setup_payload::verhoeff_compute_check;
 const DIGITS: [(&str, u8, u32, Option<(u16, u16)>); 7] = [
     ("2412950753", 0xA, 12_345_679, None),
     ("64129507530000100001", 0xA, 12_345_679, Some((1, 1))),
-    ("64129507534536714526", 0xA, 12_345_679, Some((45_367, 14_526))),
+    (
+        "64129507534536714526",
+        0xA,
+        12_345_679,
+        Some((45_367, 14_526)),
+    ),
     ("52927623630456200032", 0x5, 38_728_284, Some((4_562, 32))),
     ("40000100000000100001", 0, 1, Some((1, 1))),
     ("0000010000", 0, 1, None),
@@ -48,7 +53,10 @@ fn the_best_known_code_is_understood_however_it_is_typed() -> TestResult {
     }
     let square: SetupCode = "MT:Y.K9042C00KA0648G00".parse()?;
     assert_eq!(square.discriminator, Discriminator::Long(3840));
-    assert!(!square.discriminator.matches(3841), "it says all twelve bits");
+    assert!(
+        !square.discriminator.matches(3841),
+        "it says all twelve bits"
+    );
     Ok(())
 }
 

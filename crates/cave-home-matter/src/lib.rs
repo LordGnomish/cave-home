@@ -34,20 +34,29 @@
 //! translation lives at the UI layer (`cave-home-portal::admin::matter`).
 
 pub mod acl;
+pub mod attestation;
 pub mod case;
+pub mod cert;
 pub mod clusters;
 pub mod codes;
 pub mod commissioner;
 pub mod controller;
+pub mod crypto;
+pub mod der;
 pub mod error;
 pub mod fabric;
 pub mod group_key;
+pub mod identity;
 mod mac;
+pub mod message;
 mod num;
 pub mod ota;
 pub mod pase;
 pub mod prelude;
 pub mod setup_payload;
+pub mod spake2p;
+pub mod tlv;
 pub mod transport;
+pub mod x509;
 
 pub use error::MatterError;

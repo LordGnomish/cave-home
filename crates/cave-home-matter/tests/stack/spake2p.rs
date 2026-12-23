@@ -59,7 +59,10 @@ fn knowledge() -> TestResult<Knowledge> {
 #[test]
 fn both_sides_get_the_key_of_the_example() -> TestResult {
     let knowledge = knowledge()?;
-    assert_eq!(hex::encode(knowledge.verifier().point()), hex::encode(hex(L)?));
+    assert_eq!(
+        hex::encode(knowledge.verifier().point()),
+        hex::encode(hex(L)?)
+    );
     for example in EXAMPLES {
         let secret = |text: &str| -> TestResult<[u8; 32]> { Ok(hex(text)?.as_slice().try_into()?) };
         let hub = Party::prover_with(&knowledge, &secret(example.x)?)?;
@@ -86,7 +89,10 @@ fn the_digits_become_the_numbers_of_the_reference_device() -> TestResult {
     let verifier = Knowledge::from_passcode(20_202_021, b"SPAKE2P Key Salt", 1000)?.verifier();
     let mut bytes = verifier.w0().to_vec();
     bytes.extend(verifier.point());
-    assert_eq!(hex::encode(&bytes), "");
+    assert_eq!(
+        hex::encode(&bytes),
+        "b96170aae803346884724fe9a3b287c30330c2a660375d17bb205a8cf1aecb350457f8ab79ee253ab6a8e46bb09e543ae422736de501e3db37d441fe344920d09548e4c18240630c4ff4913c53513839b7c07fcc0627a1b8573a149fcd1fa466cf"
+    );
     let read = Verifier::from_bytes(&bytes)?;
     assert_eq!(read.point(), verifier.point());
     Ok(())

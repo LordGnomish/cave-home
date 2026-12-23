@@ -37,7 +37,10 @@ fn the_head_of_a_message_is_laid_out_as_in_the_specification() -> TestResult {
         destination: Some(0x1122_3344_5566_7788),
         ..header
     };
-    assert_eq!(answer.to_bytes(), hex("01 0000 00 04030201 8877665544332211")?);
+    assert_eq!(
+        answer.to_bytes(),
+        hex("01 0000 00 04030201 8877665544332211")?
+    );
     let answer = Payload {
         from_initiator: false,
         wants_ack: false,
@@ -80,7 +83,12 @@ fn what_is_no_message_is_refused() -> TestResult {
     ] {
         assert!(Header::from_bytes(&hex(bytes)?).is_err(), "`{bytes}`");
     }
-    for bytes in ["", "05 20 3412 00", "02 10 3412 0000 0403", "08 02 0100 0100 0300 bb"] {
+    for bytes in [
+        "",
+        "05 20 3412 00",
+        "02 10 3412 0000 0403",
+        "08 02 0100 0100 0300 bb",
+    ] {
         assert!(Payload::from_bytes(&hex(bytes)?).is_err(), "`{bytes}`");
     }
     // The payload of another maker's protocol is nobody's here.

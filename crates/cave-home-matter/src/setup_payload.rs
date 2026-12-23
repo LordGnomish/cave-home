@@ -971,7 +971,12 @@ mod tests {
         );
         // The first digit says whether the maker and the product follow. No
         // code of today begins with 8 or 9.
-        for body in ["5066932466", "14625715066552932769", "8999999999", "9000020000"] {
+        for body in [
+            "5066932466",
+            "14625715066552932769",
+            "8999999999",
+            "9000020000",
+        ] {
             let text = parse_error_text(parse_manual_pairing_code(&coded(body)))?;
             assert_eq!(text, "the first digit does not fit the length", "{body}");
         }

@@ -7,6 +7,8 @@ mod attestation;
 mod certificates;
 mod codes;
 mod crypto;
+#[path = "../common/factory.rs"]
+mod factory;
 mod messages;
 mod spake2p;
 mod tlv;

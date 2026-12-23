@@ -14,10 +14,7 @@ fn examples() -> Vec<(Value, &'static str)> {
         (Value::Signed(-17), "00 ef"),
         (Value::Unsigned(42), "04 2a"),
         (Value::Signed(-170_000), "02 f0 67 fd ff"),
-        (
-            Value::Signed(40_000_000_000),
-            "03 00 90 2f 50 09 00 00 00",
-        ),
+        (Value::Signed(40_000_000_000), "03 00 90 2f 50 09 00 00 00"),
         (Value::from("Hello!"), "0c 06 48 65 6c 6c 6f 21"),
         (Value::from("Tschüs"), "0c 07 54 73 63 68 c3 bc 73"),
         (Value::Bytes(vec![0, 1, 2, 3, 4]), "10 05 00 01 02 03 04"),

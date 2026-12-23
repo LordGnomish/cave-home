@@ -16,7 +16,14 @@ fn published(name: &str) -> TestResult<Certificate> {
 #[test]
 fn a_certificate_is_read_and_written_as_it_is() -> TestResult {
     for name in [
-        "Root01", "ICA01", "Node01_01", "Root02", "ICA02", "Node02_01", "Node02_02", "Node02_05",
+        "Root01",
+        "ICA01",
+        "Node01_01",
+        "Root02",
+        "ICA02",
+        "Node02_01",
+        "Node02_02",
+        "Node02_05",
     ] {
         let bytes = vector(PUBLISHED, &format!("{name}_Chip"))?;
         assert_eq!(published(name)?.to_bytes(), bytes, "{name}");
@@ -28,10 +35,21 @@ fn a_certificate_is_read_and_written_as_it_is() -> TestResult {
 #[test]
 fn the_other_form_of_a_certificate_is_the_published_one() -> TestResult {
     for name in [
-        "Root01", "ICA01", "Node01_01", "Root02", "ICA02", "Node02_01", "Node02_02", "Node02_05",
+        "Root01",
+        "ICA01",
+        "Node01_01",
+        "Root02",
+        "ICA02",
+        "Node02_01",
+        "Node02_02",
+        "Node02_05",
     ] {
         let x509 = vector(PUBLISHED, &format!("{name}_DER"))?;
-        assert_eq!(hex::encode(published(name)?.to_x509()?), hex::encode(x509), "{name}");
+        assert_eq!(
+            hex::encode(published(name)?.to_x509()?),
+            hex::encode(x509),
+            "{name}"
+        );
     }
     Ok(())
 }

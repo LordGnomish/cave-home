@@ -46,7 +46,9 @@ fn the_key_of_a_group_comes_from_its_epoch_key() -> TestResult {
 #[test]
 fn a_device_is_called_by_the_name_of_the_example() -> TestResult {
     let root = PublicKey::from_bytes(&hex(ROOT)?)?;
-    let key = hex("9bc61cd9c62a2df6d64dfcaa9dc472d4")?.as_slice().try_into()?;
+    let key = hex("9bc61cd9c62a2df6d64dfcaa9dc472d4")?
+        .as_slice()
+        .try_into()?;
     let random = hex("7e171231568dfa17206b3accf8faec2f4d21b580113196f47c7c4deb810a73dc")?;
     let random = random.as_slice().try_into()?;
     let node = 0xCD55_44AA_7B13_EF14;
@@ -60,7 +62,9 @@ fn a_device_is_called_by_the_name_of_the_example() -> TestResult {
 /// `test_vector_2ef53070ae20`, `src/crypto/tests/AES_CCM_128_test_vectors.h`.
 #[test]
 fn what_is_sealed_is_opened_with_the_same_key_only() -> TestResult {
-    let key: [u8; 16] = hex("0953fa93e7caac9638f58820220a398e")?.as_slice().try_into()?;
+    let key: [u8; 16] = hex("0953fa93e7caac9638f58820220a398e")?
+        .as_slice()
+        .try_into()?;
     let nonce: [u8; 13] = hex("00800000011201000012345678")?.as_slice().try_into()?;
     let plain = hex("fffd034b50057e400000010000")?;
     let sealed = seal(&key, &nonce, &[], &plain)?;
