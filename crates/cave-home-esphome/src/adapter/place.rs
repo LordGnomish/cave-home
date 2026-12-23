@@ -191,7 +191,6 @@ impl Place {
     /// Nobody speaks for the device any more.
     pub fn leave(&self) {
         for shown in self.things.values() {
-            self.directory.remove(&shown.entity_id);
             // The home may have stopped before.
             let _ = self.home.set_available(&shown.entity_id, false);
         }
