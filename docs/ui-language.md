@@ -113,7 +113,7 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | First device, step 2 | Cihazın ayarlarını aç ve şunları gir: | Open the settings of the device and enter this: | Öffne die Einstellungen des Geräts und trage das hier ein: |
 | First device, step 3 | Cihaz bundan sonra bu sayfada görünür. | The device then appears on this page. | Danach erscheint das Gerät auf dieser Seite. |
 | First device: where the home is | Adres | Address | Adresse |
-| First device: its sign-in name | Ad | Name | Name |
+| First device, sign-in | Ad | Name | Name |
 | First device, sign-in | Şifre | Password | Passwort |
 | First device: `{}` is a file name | Hub'ındaki {} dosyasında yazıyor. | It is in the file {} on your hub. | Es steht in der Datei {} auf deinem Hub. |
 | Page does not hear from the hub | Evinle bağlantı koptu. Gördüklerin güncel olmayabilir. Wi-Fi bağlantını kontrol et. | The connection to your home is lost. What you see may be out of date. Check your Wi-Fi. | Die Verbindung zu deinem Zuhause ist unterbrochen. Was du siehst, ist vielleicht nicht mehr aktuell. Prüfe dein WLAN. |
@@ -121,8 +121,8 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | Button did nothing | Olmadı. Biraz bekle ve yeniden dene. | That did not work. Wait a moment and try again. | Das hat nicht geklappt. Warte einen Moment und versuche es noch einmal. |
 | Page does not update by itself | Bu sayfa, açıldığı andaki durumu gösterir. Değişiklikleri görmek için sayfayı yenile. | This page shows how things were when it was opened. Load it again to see what has changed. | Diese Seite zeigt, wie es beim Öffnen war. Lade sie neu, um Änderungen zu sehen. |
 | Sign-in: heading, button | Giriş yap | Sign in | Anmelden |
-| Sign-in | Adın | Your name | Dein Name |
 | Sign-in: wrong name or password | Ad ya da şifre doğru değil. İkisini de kontrol et ve yeniden dene. | The name or the password is not right. Check both and try again. | Der Name oder das Passwort stimmt nicht. Prüfe beides und versuche es noch einmal. |
+| Sign-in: too many others at the same moment | Şu anda başkaları giriş yapıyor. Biraz bekle ve yeniden dene. | Others are signing in right now. Wait a moment and try again. | Gerade melden sich andere an. Warte einen Moment und versuche es noch einmal. |
 | Link on every page about a problem | Ana sayfaya dön | Back to your home | Zurück zu deinem Zuhause |
 | No page at this address | Böyle bir sayfa yok | This page does not exist | Diese Seite gibt es nicht |
 | … what to do | Ana sayfaya dön ve oradan devam et. | Go back to your home and start from there. | Geh zurück zu deinem Zuhause und fang dort an. |

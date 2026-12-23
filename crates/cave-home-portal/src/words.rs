@@ -209,14 +209,14 @@ pub const ADDRESS: Words = Words {
     tr: "Adres",
 };
 
-/// The name a device signs in with.
+/// The name a device signs in with, and the people of the home.
 pub const NAME: Words = Words {
     en: "Name",
     de: "Name",
     tr: "Ad",
 };
 
-/// The password of a device, and of a person.
+/// The password of a device, and of the people.
 pub const PASSWORD: Words = Words {
     en: "Password",
     de: "Passwort",
@@ -271,19 +271,19 @@ pub const SIGN_IN: Words = Words {
     tr: "Giriş yap",
 };
 
-/// The name of the person who signs in.
-pub const YOUR_NAME: Words = Words {
-    en: "Your name",
-    de: "Dein Name",
-    tr: "Adın",
-};
-
 /// The name and the password do not belong together. Which of the two is
 /// wrong is not said.
 pub const WRONG_ENTRY: Words = Words {
     en: "The name or the password is not right. Check both and try again.",
     de: "Der Name oder das Passwort stimmt nicht. Prüfe beides und versuche es noch einmal.",
     tr: "Ad ya da şifre doğru değil. İkisini de kontrol et ve yeniden dene.",
+};
+
+/// Too many others are signing in at the same moment.
+pub const LATER_ENTRY: Words = Words {
+    en: "Others are signing in right now. Wait a moment and try again.",
+    de: "Gerade melden sich andere an. Warte einen Moment und versuche es noch einmal.",
+    tr: "Şu anda başkaları giriş yapıyor. Biraz bekle ve yeniden dene.",
 };
 
 // ---- when something went wrong ----------------------------------------------
@@ -401,8 +401,8 @@ pub const ALL: &[Words] = &[
     FAILED,
     STANDS_STILL,
     SIGN_IN,
-    YOUR_NAME,
     WRONG_ENTRY,
+    LATER_ENTRY,
     BACK_HOME,
     NO_PAGE,
     NO_PAGE_NEXT,

@@ -16,11 +16,18 @@ fn field<'a>(page: &'a Element, name: &str) -> Result<&'a Element, String> {
         .ok_or_else(|| format!("no field {name:?}"))
 }
 
+/// What a screen reader says as soon as the page is there.
+fn message(page: &Element) -> Option<&Element> {
+    page.everything()
+        .into_iter()
+        .find(|element| element.get("role") == Some("alert"))
+}
+
 #[test]
 fn the_sign_in_asks_for_a_name_and_a_password() -> TestResult {
     for lang in Lang::ALL {
         let theme = Theme::default_in(lang);
-        let page = html::document(&pages(&theme, lang).sign_in(Entry::First))?;
+        let page = html::document(&pages(&theme, lang).sign_in(Entry::First { name: "home" }))?;
         assert_eq!(page.get("lang"), Some(lang.tag()));
         assert_eq!(page.only("h1")?.words(), words::SIGN_IN.text(lang));
         assert!(page.only("title")?.words().contains(&theme.brand));
@@ -37,17 +44,26 @@ fn the_sign_in_asks_for_a_name_and_a_password() -> TestResult {
             field(form, serving::field::TOKEN)?.get("value"),
             Some(FORM_TOKEN)
         );
-        for (name, label, kind, remembered_as) in [
-            (serving::field::NAME, words::YOUR_NAME, "text", "username"),
+        // The name is the same for everybody, so nobody has to know it.
+        for (name, label, kind, remembered_as, value) in [
+            (
+                serving::field::NAME,
+                words::NAME,
+                "text",
+                "username",
+                Some("home"),
+            ),
             (
                 serving::field::PASSWORD,
                 words::PASSWORD,
                 "password",
                 "current-password",
+                None,
             ),
         ] {
             let field = field(form, name)?;
             assert_eq!(field.get("type"), Some(kind));
+            assert_eq!(field.get("value"), value);
             // The password manager of the phone knows what to fill in.
             assert_eq!(field.get("autocomplete"), Some(remembered_as));
             assert_eq!(field.get("aria-describedby"), None);
@@ -59,7 +75,7 @@ fn the_sign_in_asks_for_a_name_and_a_password() -> TestResult {
                 .ok_or("a field without a label")?;
             assert_eq!(label_of.words(), label.text(lang));
         }
-        assert!(!page.words().contains(words::WRONG_ENTRY.text(lang)));
+        assert!(message(&page).is_none());
     }
     Ok(())
 }
@@ -69,11 +85,7 @@ fn a_wrong_entry_says_what_to_do_and_keeps_the_name() -> TestResult {
     for lang in Lang::ALL {
         let theme = Theme::default_in(lang);
         let page = html::document(&pages(&theme, lang).sign_in(Entry::Wrong { name: "Ayşe" }))?;
-        let message = page
-            .everything()
-            .into_iter()
-            .find(|element| element.get("role") == Some("alert"))
-            .ok_or("no message")?;
+        let message = message(&page).ok_or("no message")?;
         assert_eq!(message.words(), words::WRONG_ENTRY.text(lang));
         let id = message.get("id").ok_or("a message without an id")?;
         for name in [serving::field::NAME, serving::field::PASSWORD] {
@@ -86,6 +98,27 @@ fn a_wrong_entry_says_what_to_do_and_keeps_the_name() -> TestResult {
             Some("Ayşe")
         );
         assert_eq!(field(&page, serving::field::PASSWORD)?.get("value"), None);
+    }
+    Ok(())
+}
+
+/// The entry was not looked at, so no field says that something is wrong with
+/// it.
+#[test]
+fn an_entry_that_comes_with_too_many_others_says_when_to_try_again() -> TestResult {
+    for lang in Lang::ALL {
+        let theme = Theme::default_in(lang);
+        let page = html::document(&pages(&theme, lang).sign_in(Entry::Later { name: "Ayşe" }))?;
+        let message = message(&page).ok_or("no message")?;
+        assert_eq!(message.words(), words::LATER_ENTRY.text(lang));
+        for (name, value) in [
+            (serving::field::NAME, Some("Ayşe")),
+            (serving::field::PASSWORD, None),
+        ] {
+            let field = field(&page, name)?;
+            assert_eq!(field.get("value"), value);
+            assert_eq!(field.get("aria-invalid"), None);
+        }
     }
     Ok(())
 }

@@ -93,10 +93,19 @@ pub struct DeviceSignIn<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Entry<'a> {
     /// For the first time.
-    First,
+    First {
+        /// The name to sign in with. It is in its field already.
+        name: &'a str,
+    },
     /// With a name and a password that do not belong together. The name is
     /// there again, the password is not.
     Wrong {
+        /// The name as it was typed.
+        name: &'a str,
+    },
+    /// While too many others are signing in. Nobody has looked at the name and
+    /// the password. The page is sent with `429 Too Many Requests`.
+    Later {
         /// The name as it was typed.
         name: &'a str,
     },
@@ -216,7 +225,7 @@ impl Pages<'_> {
     /// The page for signing in.
     #[must_use]
     pub fn sign_in(&self, entry: Entry<'_>) -> String {
-        const MESSAGE: &str = "wrong";
+        const MESSAGE: &str = "message";
         let says = |words: Words| words.text(self.lang);
         let title = format!("{} – {}", says(words::SIGN_IN), self.theme.brand);
         self.card(&title, |main| {
@@ -239,18 +248,25 @@ impl Pages<'_> {
                 ("autocomplete", "current-password"),
                 ("required", ""),
             ];
-            if let Entry::Wrong { name: typed } = entry {
+            let (value, message) = match entry {
+                Entry::First { name } => (name, None),
+                Entry::Wrong { name } => (name, Some(words::WRONG_ENTRY)),
+                Entry::Later { name } => (name, Some(words::LATER_ENTRY)),
+            };
+            name.push(("value", value));
+            if let Some(message) = message {
                 let attributes = [("id", MESSAGE), ("class", "wrong"), ("role", "alert")];
-                main.text_in("p", &attributes, says(words::WRONG_ENTRY));
+                main.text_in("p", &attributes, says(message));
+            }
+            if let Entry::Wrong { .. } = entry {
                 for field in [&mut name, &mut password] {
                     field.extend([("aria-invalid", "true"), ("aria-describedby", MESSAGE)]);
                 }
-                name.push(("value", typed));
             }
             let form = [("method", "post"), ("action", serving::SIGN_IN)];
             main.element("form", &form, |form| {
                 hidden(form, field::TOKEN, self.form_token);
-                form.text_in("label", &[("for", field::NAME)], says(words::YOUR_NAME));
+                form.text_in("label", &[("for", field::NAME)], says(words::NAME));
                 form.void("input", &name);
                 form.text_in("label", &[("for", field::PASSWORD)], says(words::PASSWORD));
                 form.void("input", &password);
