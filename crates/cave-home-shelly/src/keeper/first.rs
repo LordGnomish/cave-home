@@ -348,7 +348,7 @@ impl Keeper {
                 waiting.hears(Err(NotDone::Password));
                 Err(End::Trouble(Trouble::WrongPassword))
             }
-            Err(NoAnswer::Strange | NoAnswer::Refused) => {
+            Err(NoAnswer::Strange) => {
                 waiting.hears(Err(NotDone::NotTaken));
                 Ok(())
             }

@@ -193,9 +193,16 @@ async fn a_box_with_two_relays_is_a_device_with_two_parts() -> TestResult {
 
 #[tokio::test]
 async fn a_relay_that_becomes_a_lamp_is_one() -> TestResult {
-    let hall = Modern::plug_in(hall()).await?;
+    let button = json!({"name": "Door bell", "type": "button"});
+    let hall = hall().having("input:5", button, json!({"state": null}));
+    let hall = Modern::plug_in(hall).await?;
     let hub = Hub::with(vec![hall.told()?])?;
     hub.until_it_is("switch.hall_output_1", "off").await?;
+    hall.press(5, "single_push");
+    let bell = "event.hall_door_bell";
+    hub.until_it_has(bell, "event_type", json!("single_push"))
+        .await?;
+    let pressed = hub.state(bell);
     hall.is_set_up(|model| {
         model.config["sys"]["ui_data"]["consumption_types"] = json!(["lights", "Lighting"]);
         model.config["switch:1"]["name"] = json!("Mirror");
@@ -206,6 +213,10 @@ async fn a_relay_that_becomes_a_lamp_is_one() -> TestResult {
         hub.home.entities().get("switch.hall_output_1").is_none()
     })
     .await?;
+    // What has happened before is still known, also after the next change.
+    hall.changes("switch:0", json!({"output": false}));
+    hub.until_it_is("light.ceiling", "off").await?;
+    assert_eq!(hub.state(bell), pressed);
     hub.stop().await
 }
 

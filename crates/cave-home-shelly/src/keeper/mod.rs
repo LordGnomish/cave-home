@@ -96,7 +96,7 @@ impl From<NoAnswer> for End {
     fn from(why: NoAnswer) -> Self {
         Self::Trouble(match why {
             NoAnswer::Silence => Trouble::Silent,
-            NoAnswer::Strange | NoAnswer::Refused => Trouble::Strange,
+            NoAnswer::Strange => Trouble::Strange,
             NoAnswer::Password => Trouble::WrongPassword,
         })
     }

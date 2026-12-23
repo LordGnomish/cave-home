@@ -37,8 +37,6 @@ pub enum NoAnswer {
     Strange,
     /// It wants a password, or another one.
     Password,
-    /// It has understood, and does not do it.
-    Refused,
 }
 
 /// Connect to the device at `address`.
@@ -103,7 +101,6 @@ async fn exchange(
         match answer.status().as_u16() {
             200..=299 => {}
             401 => return Err(NoAnswer::Password),
-            400..=499 => return Err(NoAnswer::Refused),
             _ => return Err(NoAnswer::Strange),
         }
         let body = Limited::new(answer.into_body(), MOST);
