@@ -128,7 +128,7 @@ async fn the_cookie_from_before_the_sign_in_never_opens_the_home() -> TestResult
 }
 
 #[tokio::test]
-async fn a_wrong_name_and_a_wrong_password_are_answered_alike() -> TestResult {
+async fn every_wrong_password_is_answered_alike() -> TestResult {
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
     let nearly = {
@@ -142,7 +142,7 @@ async fn a_wrong_name_and_a_wrong_password_are_answered_alike() -> TestResult {
         ("family", &*nearly),
         ("family", "acde-fhjk-mnp"),
         ("family", ""),
-        ("home", &*hub.password),
+        ("Ayşe", &*nearly),
     ] {
         let mut browser = hub.browser("en");
         let answer = browser.try_to_sign_in(name, password).await?;
@@ -174,6 +174,23 @@ async fn the_name_is_there_again_after_a_wrong_password() -> TestResult {
 
 /// A phone writes the first letter large, puts a blank behind a word it knows,
 /// and has the dash on another page of its keyboard.
+/// There is one sign-in for everybody, and the page has its name already.
+/// Whoever types their own, or the one that is there with the capital letters
+/// of another alphabet, is as right.
+#[tokio::test]
+async fn it_makes_no_difference_which_name_somebody_types() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let page = hub.browser("tr").get("/sign-in").await?.body;
+    assert!(page.contains("value=\"family\""), "{page}");
+    for name in ["family", "Ayşe", "FAMİLY", "famıly", "home", ""] {
+        let mut browser = hub.browser("tr");
+        let answer = browser.try_to_sign_in(name, &hub.password).await?;
+        assert_eq!(answer.leads_to(), Some("/"), "{name:?}");
+    }
+    hub.stop().await
+}
+
 #[tokio::test]
 async fn it_makes_no_difference_how_a_phone_writes_it() -> TestResult {
     let folder = Scratch::new()?;
@@ -281,6 +298,7 @@ async fn a_form_of_another_page_is_not_looked_at_and_changes_nothing() -> TestRe
 async fn signing_in_again_ends_what_was_before() -> TestResult {
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
+    hub.add("switch", "Fan", Some(("on", json!({}))))?;
     let mut browser = hub.signed_in("en").await?;
     let mut before = browser.clone();
     let answer = browser.try_to_sign_in("family", &hub.password).await?;
@@ -312,6 +330,27 @@ async fn the_browser_that_was_away_longest_makes_room_for_another() -> TestResul
 
 /// Somebody has two pages for signing in open, and uses one and then the
 /// other. They are in already.
+/// This address is what somebody keeps, or sends to the others.
+#[tokio::test]
+async fn the_page_for_signing_in_leads_home_for_whoever_is_in() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let mut browser = hub.browser("en");
+    // The cookie of a visitor is no reason to be led home.
+    for _ in 0..2 {
+        assert_eq!(browser.get("/sign-in").await?.status, 200);
+    }
+    let mut browser = hub.signed_in("en").await?;
+    let cookie = cookie(&browser)?;
+    let answer = browser.get("/sign-in").await?;
+    assert_eq!(answer.leads_to(), Some("/"), "{answer:?}");
+    assert_eq!(answer.header("cache-control"), Some("no-store"));
+    assert_eq!(answer.header("set-cookie"), None);
+    assert_eq!(browser.cookies.get(COOKIE), Some(&cookie));
+    assert_eq!(browser.get("/").await?.status, 200);
+    hub.stop().await
+}
+
 #[tokio::test]
 async fn an_old_page_for_signing_in_leads_home_for_whoever_is_in() -> TestResult {
     let folder = Scratch::new()?;

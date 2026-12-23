@@ -255,13 +255,17 @@ impl Browser {
     }
 
     /// Open the page for signing in, and send its form with this name and this
-    /// password.
+    /// password. Whoever is in already is led home, and does it from there.
     pub async fn try_to_sign_in(
         &mut self,
         name: &str,
         password: &str,
     ) -> Result<Answer, TestError> {
-        let token = self.get("/sign-in").await?.token()?;
+        let mut page = self.get("/sign-in").await?;
+        if page.leads_to() == Some("/") {
+            page = self.get("/").await?;
+        }
+        let token = page.token()?;
         let fields = [("token", &*token), ("name", name), ("password", password)];
         self.post("/sign-in", &fields).await
     }
