@@ -66,7 +66,7 @@ spec = "Config validation → typed errors, no panic"
 ours = "src/config.rs::{Config::validate,ConfigError}"
 
 [[mapped]]
-spec = "Hand-rolled argv → typed Command (run, run --plan, server/serve, agent, etcd, config check/show, version, help; status, node join/list and backup/restore are parsed and not ready yet, see below)"
+spec = "Hand-rolled argv → typed Command (run, run --plan, check-automations, server/serve, agent, etcd, config check/show, version, help; status, node join/list and backup/restore are parsed and not ready yet, see below)"
 ours = "src/cli.rs::{parse,Command}"
 
 [[mapped]]
@@ -120,8 +120,8 @@ spec = "Async runtime + process launch: boot the control plane in-process, serve
 ours = "src/server.rs::run"
 
 [[mapped]]
-spec = "OS signal handling (SIGTERM/SIGINT) -> dependency-ordered graceful shutdown"
-ours = "src/server.rs (signal trigger) + src/supervisor.rs (ordered wind-down)"
+spec = "OS signal handling (SIGTERM/SIGINT) -> dependency-ordered graceful shutdown; the signals are listened for before anything of the home starts, so that one during the start stops it in order as well"
+ours = "src/server.rs::run (signal trigger) + src/supervisor.rs (ordered wind-down)"
 
 [[mapped]]
 spec = "Per-component start/stop wiring with restart-on-failure + bounded restart budget"
@@ -144,8 +144,32 @@ spec = "One sign-in for the household's devices, no anonymous access: created on
 ours = "src/sign_in.rs::SignIn"
 
 [[mapped]]
+spec = "One program at a time has the data folder, for all the files in it: it is taken before the first of them is read or created, and is free when everything has stopped or the program has ended in another way. A second one ends before anything runs, with a plain message and a failing exit code. A node that keeps no files takes no folder"
+ours = "src/server.rs::take_folder; the lock is DataFolder of cave-home-hub"
+
+[[mapped]]
 spec = "The home core (Component::Core) in the hub's own process (ADR-035): Home of cave-home-hub, with devices, entities, rooms, states, services and automations, for `run` / `server` / `serve` with the component; started after device messaging, stopped before it; no home core for `agent`, `etcd` and the ml role's features. What it knows about devices and rooms is in <data folder>/names-and-rooms.json. If that cannot be saved at the stop, everything else stops in order and the exit code is a failing one"
 ours = "src/server.rs::{RuntimeConfig::for_role,prepare_home,start_home,stop_home,run_until_on_listeners_with_home}"
+
+[[mapped]]
+spec = "The rules of the household: `automations.yaml` in the data folder, in Home Assistant's format as far as the reader of cave-home-automation takes it, read once at every start after the home core and followed as a whole or not at all. The log says in one line how many rules the home follows, or where the file would be; a field without an effect is a line"
+ours = "src/automations.rs::follow, src/server.rs::run_until_on_listeners_with_home"
+
+[[mapped]]
+spec = "A mistake in the rules never stops the home. Everything a person has to change is a line in the log with its line and rule, in the words of the reader; a file that cannot be read, is not UTF-8 or is longer than 1 MiB is a line as well. The home then follows the rules from when the file was last all right, from <data folder>/automations.last-good.yaml: the last text with rules in it, for its owner only, written in full under another name first, and only when the text has changed. Without the file or without a rule in it the home follows none, and says where the copy is"
+ours = "src/automations.rs::{RulesError,follow,keep}"
+
+[[mapped]]
+spec = "What the rules name and the home does not have, once at every start, each thing in one line with the first rule that names it: entities (triggers, conditions, templates, actions, the data of an event), actions, and data an action does not take. The rules are followed all the same"
+ours = "src/automations/missing.rs::in_home"
+
+[[mapped]]
+spec = "`check-automations [file] [--data-dir <path>]` reads a file with rules as a start does and says the same about it, without a home: it starts nothing, changes nothing, works while the home runs, and ends with exit code 0 or 1"
+ours = "src/automations.rs::check, src/cli.rs::parse_check_automations, src/main.rs::check_automations"
+
+[[mapped]]
+spec = "The log of the home on the standard output: the lines of the program, and what the home core and the engine for the rules say through `tracing`, in the same form, from the level of --log-level on (`warn` if it is left out). Only crates of this program are heard; a line has no control characters and at most 500 characters; the same line comes once in an hour. A log nobody reads any more does not end the home"
+ours = "src/log.rs, src/config.rs::LogLevel, src/cli.rs (--log-level)"
 
 [[mapped]]
 spec = "A start that cannot succeed (a port that is taken, a sign-in that cannot be used, names and rooms that are damaged or from a newer version, a data folder that cannot be written) ends before anything runs, with a plain message and a failing exit code"
@@ -156,9 +180,9 @@ spec = "A home keeps running through errors of accept(2) that pass, on both of i
 ours = "src/accept.rs + src/server.rs::serve; the port of the devices: cave-home-mqtt, src/runtime/accept.rs"
 
 [[unmapped]]
-area     = "Automations and rules for the household (Component::Core)"
+area     = "Rules: devices that take part in them, a change without a new start, a page in the Portal, what is not possible of Home Assistant's format"
 priority = "next"
-note     = "The home core runs and has the engine, and nobody can give it a rule: there is no file for them and no page. Until then src/server.rs::starts leaves this part out, and the help and `run --plan` say that it is not ready yet."
+note     = "Nothing puts a device into the home core yet, so nothing starts a rule in the running program, and the help and the README say so. The file is read at the start only. `check-automations` cannot say what a home does not have: only a running home knows that, and nothing asks it from outside. The parts of the format that the reader refuses are listed in crates/cave-home-automation/parity.manifest.toml."
 
 [[unmapped]]
 area     = "The other parts of the plan in the running program: connected devices, cameras, voice control, the dashboard (Component::Integrations to Component::Portal)"
@@ -176,14 +200,14 @@ priority = "later"
 note     = "`agent` starts the node-side parts next to an apiserver of its own; `etcd` starts what `server` starts, without the port for devices. Their pages in the help say so."
 
 [[unmapped]]
-area     = "The level of detail of the log (--log-level)"
+area     = "What the message broker and the control plane say about themselves"
 priority = "later"
-note     = "Parsed, validated and shown by `config show`; nothing reads it, and the help says that it makes no difference yet."
+note     = "Only cave-home-hub and cave-home-automation say something through `tracing`, warnings and errors; cave-home-mqtt says nothing at all. So `info`, `debug` and `trace` show no more than `warn` today."
 
 [[unmapped]]
 area     = "Device messaging connected to the rest of the hub (the home core, connected devices, the Portal)"
 priority = "next"
-note     = "Milestone M1: devices reach one another through the hub; nothing inside the hub listens to them yet, so no device is in the home core. The seams are BrokerHook of cave-home-mqtt and Home::add_entity of cave-home-hub. tests/milestone_m1.rs is the beginning of the milestone's acceptance test."
+note     = "Milestone M1: devices reach one another through the hub; nothing inside the hub listens to them yet, so no device is in the home core and none takes part in a rule. The seams are Server::local_client of cave-home-mqtt and Home::add_entity of cave-home-hub. tests/milestone_m1.rs is the beginning of the milestone's acceptance test."
 
 [[unmapped]]
 area     = "Device messaging: a sign-in and rights for each device, a password of the household's own choice, an encrypted connection for devices, messages and sessions that outlive a restart"
@@ -226,8 +250,8 @@ designed_for = "Config validation rejects bad name/data-dir/port/empty-component
 ours         = "src/config.rs::tests (bad_*_rejected, pillars_without_orchestration_rejected, ml_role_without_cameras_rejected)"
 
 [[spec_test]]
-designed_for = "argv parse for each subcommand + bad args + help routing: `run` takes every option of `server`, --plan belongs to `run` only, every command shows its page with --help"
-ours         = "src/cli.rs::tests (run_*, the_plan_*, config_*, node_*, backup_*, restore_*, *help*)"
+designed_for = "argv parse for each subcommand + bad args + help routing: `run` takes every option of `server`, --plan belongs to `run` only, `check-automations` takes one file and --data-dir, every command shows its page with --help"
+ours         = "src/cli.rs::tests (run_*, the_plan_*, the_rules_to_check_*, a_check_of_the_rules_*, config_*, node_*, backup_*, restore_*, *help*)"
 
 [[spec_test]]
 designed_for = "The help says what is true: every option is explained, with the default from src/config.rs; the commands and parts that are not ready yet are marked; every `cave-home ...` in it is a command"
@@ -254,11 +278,11 @@ designed_for = "Grandma-friendly text carries no implementation jargon (Charter 
 ours         = "src/cli.rs::tests::help_text_is_grandma_friendly + src/lib.rs::tests::friendly_names_carry_no_implementation_jargon"
 
 [[spec_test]]
-designed_for = "Milestone M1, the part there is (ROADMAP.md): a fresh box boots with an empty data folder, a simulated MQTT 3.1.1 lamp and a 5.0 display sign in with the login from the file, a command and an answer go through the hub, /healthz answers; the stop sends the 5.0 client DISCONNECT 0x8B and the 3.1.1 client nothing, both ports are free; a second start accepts the same login; refused without a login, with a wrong name and a wrong password; an automation toggles a lamp from a state-change event, with a lamp that the test adds to the home core itself; names and rooms after a restart"
+designed_for = "Milestone M1, the part there is (ROADMAP.md): a fresh box boots with an empty data folder, a simulated MQTT 3.1.1 lamp and a 5.0 display sign in with the login from the file, a command and an answer go through the hub, /healthz answers; the stop sends the 5.0 client DISCONNECT 0x8B and the 3.1.1 client nothing, both ports are free; a second start accepts the same login; refused without a login, with a wrong name and a wrong password; an automation toggles a lamp from a state-change event, with a lamp that the test adds to the home core itself, and so does a rule from the file, after every start and with a mistake in the file; names and rooms after a restart"
 ours         = "tests/milestone_m1.rs::*"
 
 [[spec_test]]
-designed_for = "Which nodes open the port for devices and which have a home core, and a start or a run that does not succeed: a port that is taken is named, a damaged sign-in, damaged names and rooms, a listening socket of either port that turns out to be unusable while the home runs (the home core stops and saves then too), names and rooms that cannot be saved"
+designed_for = "Which nodes open the port for devices and which have a home core, and a start or a run that does not succeed: a port that is taken is named, a damaged sign-in, damaged names and rooms, a data folder that is taken, a listening socket of either port that turns out to be unusable while the home runs (the home core stops and saves then too), names and rooms that cannot be saved"
 ours         = "tests/milestone_m1.rs (the home itself; where no device connects; a start that does not succeed)"
 
 [[spec_test]]
@@ -274,8 +298,28 @@ designed_for = "The sign-in file: permissions from the first moment, form and st
 ours         = "tests/device_sign_in.rs::*"
 
 [[spec_test]]
-designed_for = "The commands of the program as processes: `run` starts a home that answers, takes a device and stops in order, and ends as `server` does when the home cannot start; names and rooms that are damaged or from a newer version end it with one sentence and leave the file as it is; `run --plan` shows the parts in their order with both ports taken, creates no folder and fails for a setting that is not valid; a command that is not ready yet fails with one sentence; the home's own port on 127.0.0.2 and the one for devices on 127.0.0.3, neither on the other's address"
+designed_for = "The commands of the program as processes: `run` starts a home that answers, takes a device and stops in order, and ends as `server` does when the home cannot start; names and rooms that are damaged or from a newer version end it with one sentence and leave the file as it is; a second home on the same data folder ends with one sentence, and one that was killed is in nobody's way; `run --plan` shows the parts in their order with both ports taken, creates no folder and fails for a setting that is not valid; a command that is not ready yet fails with one sentence; the home's own port on 127.0.0.2 and the one for devices on 127.0.0.3, neither on the other's address"
 ours         = "tests/program.rs (the addresses of the two ports; `run`, and its plan; commands that are not ready yet)"
+
+[[spec_test]]
+designed_for = "The rules of the household in the program as a process: no file, one rule and two, turned off, none; mistakes, other encodings, a folder, a pipe and a link to itself in the place of the file, the longest file and one byte more; the rules from before after each of them, the copy for its owner only, written when the text has changed, gone, damaged and on a full disk; what the home does not have, once, and what it has, not at all"
+ours         = "tests/program.rs (the rules in a file; a mistake in the file, and the rules from before; rules about something the home does not have), src/automations.rs::tests::*, src/automations/missing.rs::tests::*"
+
+[[spec_test]]
+designed_for = "`check-automations` as a process: exit code and output for files that are all right and that are not, the same lines as in the log, nothing changed in the folder, no file, while the home runs"
+ours         = "tests/program.rs (the rules without a home)"
+
+[[spec_test]]
+designed_for = "The first rule in the README is followed by a home and toggles the lamp; its commands are commands of the program"
+ours         = "tests/readme.rs::*"
+
+[[spec_test]]
+designed_for = "The log: a condition without an answer, a rule that still runs and one that fails, with a real home core; levels, crates, form, length, once in an hour; names and rooms that cannot be saved, in the program as a process; a home whose log nobody reads any more goes on and stops in order. A rule that is started in the program as a process is missing: no device can do that yet"
+ours         = "tests/log.rs::*, src/log.rs::tests::*, tests/program.rs (what the parts of the home say; a_home_whose_log_nobody_reads_any_more_goes_on_and_stops_in_order)"
+
+[[spec_test]]
+designed_for = "SIGTERM while the home starts, before any of its tasks has had its turn"
+ours         = "tests/stop_signal.rs::a_signal_during_the_start_stops_the_home_in_order"
 
 [[spec_test]]
 designed_for = "What the log says about a home whose own port other computers can reach: for which addresses, IPv4 in IPv6 among them, once, not when it asks for certificates, in the words of the home"

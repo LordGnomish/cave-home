@@ -15,34 +15,14 @@
 //! different. A connection is closed, its client notices and comes back. The
 //! client in the process is the home itself: it would be deaf from then on.
 //! So messages are dropped, and the next one that is handed out says how
-//! many ([`Message::missed`]).
-//!
-//! # What is dropped
-//!
-//! Most of what devices publish are states: a lamp is on, a room has 21.5
-//! degrees. Of a state the last message counts and the ones before it do
-//! not. When a message does not fit, others make room for it:
-//!
-//! 1. those for which a newer one on the same topic waits, the oldest first;
-//! 2. when none of these is left, the oldest of all.
-//!
-//! As long as the last message of every topic fits, it is therefore handed
-//! out, however busy other topics are. Dropping simply the oldest would let
-//! a meter that reports every second push out the one message of a door
-//! that was opened. Keeping only the last message of every topic at any time
-//! would lose one of two presses of a button in a row, although there is
-//! room for both.
-//!
-//! Finding the message to drop takes a time that grows with the logarithm
-//! of what waits: the broker does it under its lock, for every message
-//! while a client is stuck.
+//! many ([`Message::missed`]). Which ones, the [`backlog`](crate::backlog)
+//! decides: first those that a newer one on the same topic replaces.
 
-use super::outbox::{binary, text};
+use crate::backlog::{Backlog, Waits};
+use crate::memory::{binary, text};
 use crate::packet::QoS;
 use crate::v5::packet::PublishV5;
 use bytes::Bytes;
-use std::collections::{BTreeMap, BTreeSet};
-use std::mem::size_of;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::Poll;
 use tokio::sync::Notify;
@@ -72,15 +52,15 @@ pub struct Message {
     pub missed: u64,
 }
 
-/// The place of a message in the three collections of the mailbox, whatever
-/// its topic and its payload: 384 bytes on a 64-bit target.
-///
-/// They are B-trees. A node has room for eleven entries and is at least
-/// five full, so an entry takes up to 2.2 times its size. With the nodes
-/// above the lowest ones and what the allocator adds to each, it is less
-/// than three times the size of the three entries together.
-const PLACE: usize =
-    3 * (size_of::<(u64, Waiting)>() + size_of::<(String, u64)>() + size_of::<u64>());
+impl Waits for Message {
+    fn topic(&self) -> &str {
+        &self.topic
+    }
+}
+
+/// The place of a message in the mailbox, whatever its topic and its payload:
+/// 384 bytes on a 64-bit target.
+const PLACE: usize = Backlog::<Message>::PLACE;
 
 /// The memory `message` takes while it waits, in bytes: its place, its topic
 /// twice (the message has it, and the index of the topics), and its payload.
@@ -90,79 +70,30 @@ fn memory_of(message: &Message) -> usize {
     PLACE + 2 * text(&message.topic) + binary(&message.payload)
 }
 
-/// A message in the mailbox, and what it has been counted as.
-struct Waiting {
-    message: Message,
-    bytes: usize,
-}
-
-/// What is in a mailbox. A message is known by its number: they are numbered
-/// in the order they are posted.
+/// What is in a mailbox.
 struct Contents {
-    waiting: BTreeMap<u64, Waiting>,
-    /// The newest waiting message of every topic.
-    newest: BTreeMap<String, u64>,
-    /// The waiting messages for which a newer one on the same topic waits.
-    replaced: BTreeSet<u64>,
-    /// The number of the next message.
-    next: u64,
-    /// The memory count of all waiting messages.
-    bytes: usize,
+    waiting: Backlog<Message>,
     /// One of the two ends is gone: nothing comes in any more.
     ended: bool,
 }
 
 impl Contents {
     const EMPTY: Self = Self {
-        waiting: BTreeMap::new(),
-        newest: BTreeMap::new(),
-        replaced: BTreeSet::new(),
-        next: 0,
-        bytes: 0,
+        waiting: Backlog::EMPTY,
         ended: false,
     };
 
-    /// Put `message` behind the others.
-    fn add(&mut self, message: Message) {
-        let number = self.next;
-        self.next += 1;
-        if let Some(older) = self.newest.insert(message.topic.clone(), number) {
-            self.replaced.insert(older);
-        }
-        let bytes = memory_of(&message);
-        self.bytes = self.bytes.saturating_add(bytes);
-        self.waiting.insert(number, Waiting { message, bytes });
-    }
-
-    /// Take out the message with this number.
-    fn remove(&mut self, number: u64) -> Option<Message> {
-        let Waiting { message, bytes } = self.waiting.remove(&number)?;
-        self.bytes = self.bytes.saturating_sub(bytes);
-        self.replaced.remove(&number);
-        if self.newest.get(&message.topic) == Some(&number) {
-            self.newest.remove(&message.topic);
-        }
-        Some(message)
-    }
-
-    /// Drop one message to make room, the first in the order at the top of
-    /// this module, and have the one behind it say so.
+    /// Drop one message to make room, and have the one behind it say so.
     fn drop_one(&mut self) {
-        let oldest = || self.waiting.keys().next().copied();
-        let Some(number) = self.replaced.first().copied().or_else(oldest) else {
-            return;
-        };
-        let missed = self.remove(number).map_or(0, |message| message.missed + 1);
-        if let Some((_, behind)) = self.waiting.range_mut(number..).next() {
-            behind.message.missed += missed;
+        if let Some((dropped, Some(behind))) = self.waiting.drop_one() {
+            behind.missed += dropped.missed + 1;
         }
     }
 
     /// The first message, `None` at the end. Pending when there is none now
     /// and one may still come.
     fn take(&mut self) -> Poll<Option<Message>> {
-        let first = self.waiting.keys().next().copied();
-        match first.and_then(|number| self.remove(number)) {
+        match self.waiting.pop() {
             Some(message) => Poll::Ready(Some(message)),
             None if self.ended => Poll::Ready(None),
             None => Poll::Pending,
@@ -214,15 +145,17 @@ impl Slot {
         if contents.ended {
             return;
         }
-        contents.add(Message {
+        let message = Message {
             topic: publish.topic,
             payload: publish.payload,
             qos: publish.qos,
             retained: publish.retain,
             missed: 0,
-        });
+        };
+        let bytes = memory_of(&message);
+        contents.waiting.push(message, bytes);
         // The new message is the last one, so it is never the one to go.
-        while contents.bytes > self.0.limit && contents.waiting.len() > 1 {
+        while contents.waiting.bytes() > self.0.limit && contents.waiting.len() > 1 {
             contents.drop_one();
         }
         drop(contents);

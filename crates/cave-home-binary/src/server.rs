@@ -22,7 +22,8 @@
 //!    [`crate::tls::TlsConfig`] is supplied;
 //! 6. on a hub, starts device messaging ([`crate::messaging`]) after them, in
 //!    this process, on a port of its own, and then the home core
-//!    ([`cave_home_hub`]);
+//!    ([`cave_home_hub`]), which follows the rules of the household
+//!    ([`crate::automations`]);
 //! 7. on a shutdown signal, stops the home core, disconnects the devices, then
 //!    drains the listener and winds the components down in reverse dependency
 //!    order, one at a time, without losing the store.
@@ -46,7 +47,7 @@ use tokio::sync::{Mutex, oneshot, watch};
 
 use cave_home_apiserver_rs::gvk::GroupVersionResource;
 use cave_home_apiserver_rs::registry::Registry;
-use cave_home_hub::{Home, HomeConfig, HomeError, PreparedHome};
+use cave_home_hub::{DataFolder, Home, HomeConfig, HomeError, PreparedHome};
 use cave_home_orchestration::bringup::BringUpPlan;
 use cave_home_orchestration::component::Component;
 use cave_home_orchestration::role::NodeIntent;
@@ -54,10 +55,11 @@ use cave_home_orchestration::role::NodeIntent;
 use crate::accept::Arrivals;
 use crate::cli::ServeRole;
 use crate::config::Config;
+use crate::log::log_line;
 use crate::messaging::{Messaging, MessagingConfig};
 use crate::node::LocalNode;
 use crate::sign_in::SignIn;
-use crate::{apirest, http};
+use crate::{apirest, automations, http};
 
 /// The shared, in-process apiserver store every component reconciles against.
 pub type SharedRegistry = Arc<Mutex<Registry>>;
@@ -80,7 +82,8 @@ pub struct RuntimeConfig {
     /// `None` for a node the household's devices do not connect to.
     pub device_messaging: Option<MessagingConfig>,
     /// The home core on this node, with the devices, rooms, states and
-    /// automations of the household; `None` for a node that has none.
+    /// automations of the household; `None` for a node that has none. It
+    /// follows the rules in [`automations::FILE_NAME`] in its folder.
     pub home_core: Option<HomeConfig>,
     /// TLS material for the apiserver listener (`tls` feature). `Some` serves
     /// over HTTPS — and mutual TLS when a client CA is configured; `None` (the
@@ -218,16 +221,15 @@ pub fn planned_order(
 
 /// Whether a home starts `part` yet, as far as the household can tell.
 ///
-/// The home foundation is the control plane ([`planned_order`]), and device
-/// messaging is [`crate::messaging`]. The home core runs too
-/// ([`RuntimeConfig::home_core`]), but nobody can give it an automation or a
-/// rule yet, and those are what this part of a [`crate::bootstrap::Plan`] is
-/// for the household. Nothing of the others runs so far.
+/// The home foundation is the control plane ([`planned_order`]), device
+/// messaging is [`crate::messaging`], and the home core
+/// ([`RuntimeConfig::home_core`]) follows the rules of the household. Nothing
+/// of the others runs so far.
 #[must_use]
 pub const fn starts(part: crate::Component) -> bool {
     matches!(
         part,
-        crate::Component::Orchestration | crate::Component::Broker
+        crate::Component::Orchestration | crate::Component::Broker | crate::Component::Core
     )
 }
 
@@ -289,6 +291,9 @@ where
 /// With `None` the port in [`RuntimeConfig::device_messaging`] is bound here; a
 /// node without device messaging closes a listener it is given.
 ///
+/// The data folder is taken for this program first ([`DataFolder`]), and is free
+/// again when everything has stopped.
+///
 /// Device messaging needs its port and the sign-in, and the home core what it
 /// knows about the home, before anything of the home starts, so that a home
 /// does not run in part. Device messaging then starts after the control
@@ -300,14 +305,18 @@ where
 /// of the apiserver, the home core is stopped, the devices are disconnected
 /// and the error is returned.
 ///
+/// The rules of the household are read when the home core runs. Whatever is
+/// wrong with them, the home starts ([`automations::follow`]).
+///
 /// Other errors of `accept` stop nothing: neither one of a single connection
 /// nor that there is no room for another one at the moment.
 ///
 /// # Errors
-/// The port for the devices is taken, or their sign-in cannot be used
-/// ([`crate::sign_in::SignInError`]); the home core cannot start, or could not
-/// save everything when it stopped ([`HomeError`]); the error of `accept` that
-/// says that one of the two listening sockets cannot be used.
+/// Another home runs with the data folder; the port for the devices is taken, or
+/// their sign-in cannot be used ([`crate::sign_in::SignInError`]); the home core
+/// cannot start, or could not save everything when it stopped ([`HomeError`]);
+/// the error of `accept` that says that one of the two listening sockets cannot
+/// be used.
 pub async fn run_until_on_listeners<S>(
     cfg: RuntimeConfig,
     listener: TcpListener,
@@ -321,8 +330,8 @@ where
 }
 
 /// [`run_until_on_listeners`] for a caller who wants to use the home core:
-/// `started` is given it as soon as it runs. It is not called on a node
-/// without one.
+/// `started` is given it as soon as it runs, before the rules of the household
+/// are read. It is not called on a node without one.
 ///
 /// # Errors
 /// As [`run_until_on_listeners`].
@@ -337,8 +346,10 @@ where
     H: FnOnce(&Home),
     S: std::future::Future<Output = ()> + Send + 'static,
 {
+    // This program's until everything has stopped.
+    let folder = take_folder(&cfg)?;
     let devices = prepare_messaging(&cfg, device_listener).await?;
-    let home = prepare_home(&cfg)?;
+    let home = prepare_home(&cfg, folder.as_ref())?;
     let registry = seeded_registry(&cfg.node);
 
     let order = planned_order(cfg.intent).map_err(|e| {
@@ -387,8 +398,9 @@ where
     // that (`bootstrap::Plan`).
     let messaging = devices.map(start_messaging);
     let home = home.map(start_home);
-    if let Some(home) = &home {
+    if let (Some(home), Some(core)) = (&home, &cfg.home_core) {
         started(home);
+        automations::follow(home, &core.data_dir, log_line);
     }
 
     // When the caller's future resolves, the home core stops, then device
@@ -557,11 +569,29 @@ where
     outcome
 }
 
-/// Read what the home core knows about the home. `None` for a node without
-/// one.
-fn prepare_home(cfg: &RuntimeConfig) -> std::io::Result<Option<PreparedHome>> {
-    let prepared = cfg.home_core.clone().map(Home::prepare).transpose();
-    prepared.map_err(std::io::Error::other)
+/// Take the data folder, before anything in it is read or created: one program
+/// at a time writes the files of a home. `None` for a node that keeps none.
+fn take_folder(cfg: &RuntimeConfig) -> std::io::Result<Option<DataFolder>> {
+    let home = cfg.home_core.as_ref().map(|home| &home.data_dir);
+    let devices = cfg
+        .device_messaging
+        .as_ref()
+        .map(|devices| &devices.data_dir);
+    let taken = home.or(devices).map(DataFolder::take).transpose();
+    taken.map_err(std::io::Error::other)
+}
+
+/// Read what the home core knows about the home, from the `folder` that has
+/// been taken for it. `None` for a node without one.
+fn prepare_home(
+    cfg: &RuntimeConfig,
+    folder: Option<&DataFolder>,
+) -> std::io::Result<Option<PreparedHome>> {
+    let (Some(config), Some(folder)) = (cfg.home_core.clone(), folder) else {
+        return Ok(None);
+    };
+    let prepared = Home::prepare_in(folder, config).map_err(std::io::Error::other)?;
+    Ok(Some(prepared))
 }
 
 /// Start the home core and say where the file is that it keeps. There is none
@@ -592,51 +622,23 @@ async fn stop_home(home: Option<Home>) -> std::io::Result<()> {
 
 /// Launch with the real OS signal (Ctrl-C / SIGTERM) as the shutdown trigger.
 ///
+/// It is waited for from the beginning, before anything of the home starts, so
+/// that one that comes during the start stops the home in order as well.
+///
 /// # Errors
 /// I/O errors from the runtime or signal registration.
 pub async fn run(cfg: RuntimeConfig) -> std::io::Result<()> {
-    let (sig_tx, sig_rx) = watch::channel(false);
-    let signal_task = tokio::spawn(async move {
-        wait_for_shutdown_signal().await;
-        let _ = sig_tx.send(true);
-    });
+    use tokio::signal::unix::{SignalKind, signal};
+    // Ctrl-C, and what an init system or `kill` sends, as in K3s.
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
     let shutdown = async move {
-        let mut rx = sig_rx;
-        // Wait until the signal handler flips the flag.
-        while !*rx.borrow() {
-            if rx.changed().await.is_err() {
-                break;
-            }
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
         }
     };
-    let result = run_until(cfg, shutdown).await;
-    signal_task.abort();
-    result
-}
-
-/// Resolve when the OS asks us to stop — Ctrl-C (SIGINT) or, on unix, SIGTERM
-/// (what an init system / `kill` sends), matching K3s' shutdown handling.
-async fn wait_for_shutdown_signal() {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{SignalKind, signal};
-        match signal(SignalKind::terminate()) {
-            Ok(mut term) => {
-                tokio::select! {
-                    _ = tokio::signal::ctrl_c() => {}
-                    _ = term.recv() => {}
-                }
-            }
-            // If SIGTERM can't be registered, fall back to Ctrl-C only.
-            Err(_) => {
-                let _ = tokio::signal::ctrl_c().await;
-            }
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = tokio::signal::ctrl_c().await;
-    }
+    run_until(cfg, shutdown).await
 }
 
 /// The apiserver accept loop. Serves each connection then closes it
@@ -1153,12 +1155,6 @@ impl cave_home_controller_manager_rs::reconcile::Reconciler for NodeHeartbeat {
         }
         cave_home_controller_manager_rs::reconcile::Outcome::Requeue
     }
-}
-
-/// Emit a runtime log line. Kept in one place so the format is consistent and
-/// the call sites stay terse.
-fn log_line(msg: &str) {
-    println!("cave-home: {msg}");
 }
 
 #[cfg(test)]

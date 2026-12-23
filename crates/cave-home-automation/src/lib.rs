@@ -18,6 +18,7 @@
 //! - [`service`] — `Service`, `ServiceCall`, `ServiceRegistry`,
 //!   `SupportsResponse`.
 //! - [`automation`] — triggers, conditions, actions, engine.
+//! - [`clock`] — the time of the home, in its time zone.
 //! - [`rules`] — rules from the text of an `automations.yaml`, or what a
 //!   person has to change in it.
 //! - [`script`] — sequence runner (delay / choose / repeat / if /
@@ -33,6 +34,7 @@
 #![allow(clippy::missing_panics_doc)]
 
 pub mod automation;
+pub mod clock;
 pub mod config_entry;
 pub mod context;
 pub mod error;
@@ -58,6 +60,7 @@ pub mod prelude {
     pub use crate::template::Template;
 }
 
+pub use crate::clock::Clock;
 pub use crate::context::Context;
 pub use crate::error::{HassError, HassResult};
 pub use crate::event_bus::{Event, EventBus, EventOrigin, InMemoryEventBus, ListenerHandle};

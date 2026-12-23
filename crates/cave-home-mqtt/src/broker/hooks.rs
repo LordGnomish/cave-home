@@ -4,6 +4,12 @@
 //! lifecycle events (connect / subscribe / disconnect) and authorize or
 //! veto individual PUBLISH packets without the broker depending on any
 //! automation crate. The hook is synchronous and must not block.
+//!
+//! It is called while the broker is at work, and everybody else waits for that.
+//! So a hook does not call the broker or its server itself, nor a client inside
+//! the process: that call would wait for the hook, and the hook for the call. It
+//! leaves word of what it has seen, in a channel for example, and whoever reads
+//! that publishes.
 
 use crate::packet::QoS;
 
@@ -32,6 +38,8 @@ pub trait BrokerHook: Send + Sync {
     fn on_connect(&self, _client_id: &str) {}
     fn on_disconnect(&self, _client_id: &str) {}
     fn on_subscribe(&self, _client_id: &str, _topic_filter: &str) {}
+    /// A PUBLISH, from the network or from a client inside the process. A Will
+    /// is none, and is published without a call.
     fn on_publish(&self, _event: &PublishEvent<'_>) -> PublishDecision {
         PublishDecision::Accept
     }

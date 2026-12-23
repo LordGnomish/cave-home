@@ -442,7 +442,7 @@ impl Reader<'_> {
 
     /// A duration in one of its forms
     /// (<https://www.home-assistant.io/docs/automation/durations/>).
-    fn duration(&mut self, spot: Spot<'_>) -> Read<u64> {
+    pub(super) fn duration(&mut self, spot: Spot<'_>) -> Read<u64> {
         let seconds = match &spot.node.value {
             Value::Text { text, plain } => {
                 if *plain && is_hours_or_minutes(text) {

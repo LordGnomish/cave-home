@@ -12,13 +12,14 @@ use std::time::Duration;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::time::sleep;
+use tokio::sync::oneshot;
 
 use crate::automation::conditions::{Condition, all_met};
-use crate::automation::triggers::{Trigger, Watch};
+use crate::automation::triggers::Trigger;
+use crate::automation::watch::{Attached, Follower};
 use crate::context::Context;
 use crate::error::{HassError, HassResult};
-use crate::event_bus::{Event, EventBus, ListenerFn, MATCH_ALL};
+use crate::event_bus::EventBus;
 use crate::service::ServiceRegistry;
 use crate::state::StateMachine;
 
@@ -190,7 +191,8 @@ fn execute<'a>(
                 scene.activate(&rctx.sm, Some(context.clone()))
             }
             Action::Delay { milliseconds } => {
-                sleep(Duration::from_millis(*milliseconds)).await;
+                let time = Duration::from_millis(*milliseconds);
+                rctx.sm.clock().sleep(time).await;
                 Ok(())
             }
             Action::WaitForTrigger {
@@ -226,43 +228,41 @@ fn execute<'a>(
     })
 }
 
+/// A step that waits for a trigger, and goes on when it fires.
+struct Waiting(Mutex<Option<oneshot::Sender<()>>>);
+
+impl Follower for Waiting {
+    fn start(&self, _context: Context) {
+        // Take the sender out first so the lock is released before the waiter
+        // is woken.
+        let sender = self.0.lock().take();
+        if let Some(send) = sender {
+            let _ = send.send(());
+        }
+    }
+}
+
 async fn wait_for_trigger(
     trigger: &Trigger,
     timeout_ms: Option<u64>,
     rctx: &ScriptContext,
 ) -> HassResult<()> {
-    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-    let tx = Arc::new(Mutex::new(Some(tx)));
-    let watch = Watch::new(trigger.clone(), &rctx.sm);
-    let sm_for_listener = rctx.sm.clone();
-    let event_type = trigger.subscribed_event_type().unwrap_or(MATCH_ALL);
-    let cb: ListenerFn = {
-        let tx_for_cb = tx.clone();
-        Arc::new(move |event: &Event| {
-            if watch.reacts(event, &sm_for_listener).unwrap_or(false) {
-                // Take the sender out first so the lock is released before
-                // the waiter is woken.
-                let sender = tx_for_cb.lock().take();
-                if let Some(send) = sender {
-                    let _ = send.send(());
-                }
-            }
-        })
+    let (tx, rx) = oneshot::channel::<()>();
+    let waiting = Arc::new(Waiting(Mutex::new(Some(tx))));
+    let attached = Attached::new(trigger, &rctx.sm, &rctx.bus, waiting)?;
+    let timeout = async {
+        match timeout_ms {
+            Some(t) => rctx.sm.clock().sleep(Duration::from_millis(t)).await,
+            None => std::future::pending().await,
+        }
     };
-    let handle = rctx.bus.async_listen_dyn(event_type, cb);
-
-    let result = if let Some(t) = timeout_ms {
-        tokio::time::timeout(Duration::from_millis(t), rx).await
-    } else {
-        Ok(rx.await)
+    let result = tokio::select! {
+        biased;
+        fired = rx => fired.map_err(|_| "wait_for_trigger cancelled"),
+        () = timeout => Err("wait_for_trigger timed out"),
     };
-
-    drop(handle);
-    match result {
-        Ok(Ok(())) => Ok(()),
-        Ok(Err(_recv_err)) => Err(HassError::Other("wait_for_trigger cancelled".into())),
-        Err(_elapsed) => Err(HassError::Other("wait_for_trigger timed out".into())),
-    }
+    drop(attached);
+    result.map_err(HassError::msg)
 }
 
 #[cfg(test)]

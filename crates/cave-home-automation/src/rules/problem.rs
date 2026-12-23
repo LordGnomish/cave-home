@@ -66,6 +66,11 @@ pub enum ProblemKind {
     Missing { field: &'static str, part: Part },
     /// Neither `above` nor `below`.
     NoLimit { part: Part },
+    /// None of `fields`, of which there has to be one.
+    MissingOneOf {
+        fields: &'static [&'static str],
+        part: Part,
+    },
     /// A list without anything in it.
     Empty { field: String },
     /// A value of the wrong kind.
@@ -172,8 +177,6 @@ pub enum NotYet {
     Variables,
     /// `use_blueprint`.
     Blueprint,
-    /// `for`.
-    Lasting,
     /// `attribute`.
     Attribute,
     /// `from` or `to` without a value: any change of the state.
@@ -184,6 +187,8 @@ pub enum NotYet {
     CalculatedNumber,
     /// The id of an entity as `above` or `below`.
     LimitOfEntity { field: &'static str },
+    /// An entity whose time is meant, where a time of day belongs.
+    TimeOfEntity { field: &'static str },
     /// The id of a helper as the state to compare with.
     StateOfEntity { text: String },
     /// An event that nothing in a home sends to rules.
@@ -237,6 +242,14 @@ pub enum Expected {
     WholeNumber,
     TrueOrFalse,
     Duration,
+    /// `17:30`, with seconds or without.
+    TimeOfDay,
+    /// `mon` to `sun`.
+    Weekday,
+    /// A number from 0 to `last`, `/n` for every nth of them, `*` for all.
+    Pattern {
+        last: u8,
+    },
     Fields,
 }
 
@@ -327,6 +340,10 @@ impl fmt::Display for ProblemKind {
             ),
             Self::Missing { field, part } => write!(f, "{part} needs `{field}`"),
             Self::NoLimit { part } => write!(f, "{part} needs `above` or `below`"),
+            Self::MissingOneOf { fields, part } => {
+                write!(f, "{part} needs ")?;
+                one_of(f, fields)
+            }
             Self::Empty { field } => write!(f, "there is nothing in `{field}`"),
             Self::WrongValue {
                 field,
@@ -498,9 +515,6 @@ impl fmt::Display for NotYet {
             ),
             Self::Variables => f.write_str("variables are not possible yet"),
             Self::Blueprint => f.write_str("a rule made from a blueprint is not possible yet"),
-            Self::Lasting => f.write_str(
-                "waiting until something has lasted for a while (`for`) is not possible yet",
-            ),
             Self::Attribute => f.write_str(
                 "looking at an attribute (`attribute`) is not possible yet; a rule looks at the \
                  state",
@@ -519,6 +533,11 @@ impl fmt::Display for NotYet {
                 f,
                 "the state of another entity as the limit (`{field}`) is not possible yet; write \
                  a number"
+            ),
+            Self::TimeOfEntity { field } => write!(
+                f,
+                "taking the time from an entity (`{field}`) is not possible yet; write {}",
+                Expected::TimeOfDay
             ),
             Self::StateOfEntity { text } => {
                 write!(
@@ -593,6 +612,12 @@ impl fmt::Display for Part {
 impl fmt::Display for Expected {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::Pattern { last } => {
+                return write!(
+                    f,
+                    "a number up to {last}, `\"/5\"` for every fifth, or `\"*\"` for all"
+                );
+            }
             Self::Text => "a text",
             Self::State => "a state",
             Self::EntityId => "the id of an entity, such as `light.stairs`",
@@ -600,6 +625,8 @@ impl fmt::Display for Expected {
             Self::WholeNumber => "a whole number",
             Self::TrueOrFalse => "`true` or `false`",
             Self::Duration => "a duration such as `\"00:05:00\"` or `minutes: 5`",
+            Self::TimeOfDay => "a time of day such as `\"17:30\"`",
+            Self::Weekday => "a day of the week such as `mon`",
             Self::Fields => "fields with a name and a colon",
         })
     }

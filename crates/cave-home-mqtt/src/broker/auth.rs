@@ -4,6 +4,34 @@
 //! core keeps the verification step pluggable (a stored secret compared
 //! against the presented one) and focuses on the topic-based ACL, which
 //! is the broker-specific authorization logic.
+//!
+//! # What the topic rules are about
+//!
+//! A rule about publishing is about the topic of a message, whether it comes in
+//! a PUBLISH or is left with the broker as a Will.
+//!
+//! A rule about subscribing is about what a client may hear, however it asks
+//! for it. It is looked at twice:
+//!
+//! * for a SUBSCRIBE, with the Topic Filter in the place of a topic, level by
+//!   level. A filter that is not allowed is refused with Reason Code 0x87 (5.0
+//!   §3.9.3);
+//! * for every message, with its topic, whether it is published now, retained
+//!   or a Will. A client that may not hear it is not sent it, and does not count
+//!   among those it is for.
+//!
+//! So when `home/safe/#` is denied, a subscription to `home/safe/code` is refused.
+//! One to `home/#` is granted, and brings everything but what is below
+//! `home/safe`. When `home/+` is allowed and nothing else, it brings `home/door`
+//! and not `home/door/battery`.
+//!
+//! The rules are asked with the user name of the connection that is there now. If
+//! a session is continued under another one, it keeps its subscriptions, and what
+//! has waited in it is sent as far as that user may hear it: a client identifier
+//! alone does not give access to the messages of somebody else (5.0 §5.4.2).
+//!
+//! In a rule as in a subscription, a `#` or `+` at the beginning does not match a
+//! topic that begins with `$` (§4.7.2).
 
 use crate::broker::topic::topic_matches;
 use std::collections::HashMap;
@@ -11,7 +39,9 @@ use std::collections::HashMap;
 /// The operation an ACL rule governs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AclAction {
+    /// To publish on a topic, or to leave a Will there.
     Publish,
+    /// To hear what is published on a topic.
     Subscribe,
 }
 
