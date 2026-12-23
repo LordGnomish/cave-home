@@ -69,6 +69,8 @@ pub struct State {
     /// firmware 2.18.0 does.
     pub garbles: bool,
     pub calls: Vec<(u64, String)>,
+    /// What it answers instead, byte for byte, by what it is asked for.
+    pub says: BTreeMap<&'static str, String>,
     asked: Vec<Question>,
     signatures: BTreeSet<String>,
     now: usize,
@@ -156,6 +158,7 @@ impl Bridge {
             tells_range: true,
             garbles: false,
             calls: Vec::new(),
+            says: BTreeMap::new(),
             asked: Vec::new(),
             signatures: BTreeSet::new(),
             now: 0,
@@ -355,12 +358,12 @@ impl State {
     }
 
     /// Somebody asks `about` something. Returns the status of the answer, the
-    /// answer, and whether strange signs belong into it.
+    /// answer, and how long it takes.
     fn is_asked(
         &mut self,
         about: String,
         with: BTreeMap<String, String>,
-    ) -> (u16, Value, bool, Duration) {
+    ) -> (u16, String, Duration) {
         self.now += 1;
         self.at_once = self.at_once.max(self.now);
         let mut with = with;
@@ -372,7 +375,14 @@ impl State {
             None if !is_signed => (401, Value::Null),
             None => self.answer(&about, &with),
         };
-        let garbles = self.garbles && about == "callback/list";
+        let mut body = body.to_string();
+        if status == 200 {
+            if let Some(says) = self.says.get(about.as_str()) {
+                body.clone_from(says);
+            } else if self.garbles && about == "callback/list" {
+                body = body.replace("http:", "http\u{5}3A").replace('/', "%2F");
+            }
+        }
         let id = with.get("nukiId").and_then(|id| id.parse().ok());
         let lock = id.and_then(|id: u64| self.locks.get(&id));
         let is_missing = lock.is_some_and(|lock| !lock.is_reached);
@@ -382,7 +392,7 @@ impl State {
             Duration::ZERO
         };
         self.asked.push((about, with));
-        (status, body, garbles, takes)
+        (status, body, takes)
     }
 
     /// The status of the answer, and the answer.
@@ -499,7 +509,7 @@ async fn answer(mut stream: TcpStream, state: Arc<Mutex<State>>, news: Arc<Notif
         .filter_map(|pair| pair.split_once('='))
         .map(|(name, value)| (name.to_owned(), decoded(value)))
         .collect();
-    let (status, body, garbles, takes) = state
+    let (status, body, takes) = state
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .is_asked(about, with);
@@ -512,10 +522,6 @@ async fn answer(mut stream: TcpStream, state: Arc<Mutex<State>>, news: Arc<Notif
     }
     // Whoever asks twice at once would be seen now.
     tokio::time::sleep(Duration::from_millis(1) + takes).await;
-    let mut body = body.to_string();
-    if garbles {
-        body = body.replace("http:", "http\u{5}3A").replace('/', "%2F");
-    }
     let answer = format!(
         "HTTP/1.1 {status} Answer\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
          Connection: close\r\n\r\n{body}",
