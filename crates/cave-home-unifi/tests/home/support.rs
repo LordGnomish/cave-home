@@ -121,6 +121,8 @@ pub async fn call(home: &Home, service: &str, entity_id: &str, data: Value) -> T
 /// What the home shows, as it changes: entity ids and states.
 pub struct Changes {
     changes: UnboundedReceiver<(String, String)>,
+    /// Those that nobody has asked for yet.
+    others: Vec<(String, String)>,
     _listening: ListenerHandle,
 }
 
@@ -138,6 +140,7 @@ impl Changes {
         };
         Self {
             changes,
+            others: Vec::new(),
             _listening: home.bus().async_listen_dyn("state_changed", Arc::new(note)),
         }
     }
@@ -145,12 +148,14 @@ impl Changes {
     /// The states `entity_id` has had until now, each one that is another one
     /// than the one before.
     pub fn so_far(&mut self, entity_id: &str) -> Vec<String> {
-        let mut states: Vec<String> = Vec::new();
-        while let Ok((id, state)) = self.changes.try_recv() {
-            if id == entity_id && states.last() != Some(&state) {
-                states.push(state);
-            }
+        while let Ok(change) = self.changes.try_recv() {
+            self.others.push(change);
         }
+        let all = std::mem::take(&mut self.others).into_iter();
+        let (asked, others): (Vec<_>, _) = all.partition(|(id, _)| id == entity_id);
+        self.others = others;
+        let mut states: Vec<String> = asked.into_iter().map(|(_, state)| state).collect();
+        states.dedup();
         states
     }
 }

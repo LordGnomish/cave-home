@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The doors.
 
-use crate::console::{ACCESS, Mind};
+use crate::console::{ACCESS, Fault, Mind};
 use crate::house::{House, things};
 use crate::support::{Changes, TestError, TestResult, call, ids, shown, state, until, until_it_is};
 use cave_home_hub::Home;
@@ -251,6 +251,91 @@ async fn a_hub_tells_of_its_doors_and_a_new_door_appears() -> TestResult {
     mind.things.lock().doors.push(new);
     mind.door("door-3", &json!({"lock": "locked"}));
     until_it_is(home, "lock.garden_door", "locked").await?;
+    house.stop().await
+}
+
+/// While the home looks at all doors once more, the console says what has
+/// changed. The answer is older than that.
+#[tokio::test]
+async fn an_old_answer_does_not_undo_what_was_said_after_it() -> TestResult {
+    let house = doors().await?;
+    let (home, mind) = (&house.home, &house.console.mind);
+    until_it_is(home, OPENING, "off").await?;
+    let mut new = things().doors.remove(0);
+    new["id"] = json!("door-3");
+    new["name"] = json!("Garden door");
+    mind.things.lock().doors.push(new);
+    let list = "/api/v1/developer/doors";
+    let looks = mind.asked(list).len();
+    mind.fails(list, Some(Fault::Late));
+    let says = |id: &str, state: Value| {
+        let event = "access.data.device.location_update_v2";
+        mind.access(event, &json!({"id": id, "state": state}));
+    };
+    says("door-3", json!({"lock": "locked"}));
+    mind.is_asked(list, looks + 1).await?;
+    says("door-1", json!({"lock": "unlocked", "dps": "open"}));
+    let states = json!([{"location_id": "door-2", "lock": "unlocked"}]);
+    let hub = json!({"id": "hub-1", "location_states": states});
+    mind.access("access.data.v2.device.update", &hub);
+    until_it_is(home, LOCK, "unlocked").await?;
+    until_it_is(home, OPENING, "on").await?;
+    until_it_is(home, "lock.cellar_door", "unlocked").await?;
+
+    let mut changes = Changes::of(home);
+    mind.fails(list, None);
+    until_it_is(home, "lock.garden_door", "locked").await?;
+    assert_eq!(state(home, LOCK).as_deref(), Some("unlocked"));
+    assert_eq!(state(home, OPENING).as_deref(), Some("on"));
+    for id in [LOCK, OPENING, "lock.cellar_door"] {
+        assert_eq!(changes.so_far(id), [""; 0], "{id}");
+    }
+    house.stop().await
+}
+
+/// What was said before the look is older than the answer.
+#[tokio::test]
+async fn what_was_said_before_does_not_undo_a_new_answer() -> TestResult {
+    let house = doors().await?;
+    let (home, mind) = (&house.home, &house.console.mind);
+    let state = json!({"lock": "unlocked"});
+    let event = "access.data.device.location_update_v2";
+    mind.access(event, &json!({"id": "door-1", "state": state}));
+    until_it_is(home, LOCK, "unlocked").await?;
+    // In the list it is locked, and that is not said.
+    mind.door("door-9", &json!({"lock": "locked"}));
+    until_it_is(home, LOCK, "locked").await?;
+    house.stop().await
+}
+
+/// More than the home wants to keep while it waits for the answer. It asks
+/// again instead.
+#[tokio::test]
+async fn an_answer_that_is_too_old_is_asked_for_again() -> TestResult {
+    let house = doors().await?;
+    let (home, mind) = (&house.home, &house.console.mind);
+    let list = "/api/v1/developer/doors";
+    let looks = mind.asked(list).len();
+    mind.fails(list, Some(Fault::Late));
+    mind.door("door-9", &json!({"lock": "locked"}));
+    mind.is_asked(list, looks + 1).await?;
+    for _ in 0..2 {
+        mind.says(ACCESS, &Message::text(" ".repeat(3 * 1024 * 1024)));
+    }
+    mind.access(
+        "access.data.device.location_update_v2",
+        &json!({"id": "door-1", "state": {"lock": "unlocked"}}),
+    );
+    until_it_is(home, LOCK, "unlocked").await?;
+    let mut changes = Changes::of(home);
+    mind.fails(list, None);
+    if let Some(door) = mind.things.lock().doors.first_mut() {
+        door["door_lock_relay_status"] = json!("unlock");
+        door["door_position_status"] = json!("open");
+    }
+    until_it_is(home, OPENING, "on").await?;
+    assert_eq!(mind.asked(list).len(), looks + 2);
+    assert_eq!(changes.so_far(LOCK), [""; 0]);
     house.stop().await
 }
 

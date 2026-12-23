@@ -77,6 +77,8 @@ pub enum Fault {
     TooLong,
     /// It is somewhere else.
     Moved,
+    /// It comes when nothing goes wrong any more, and says what was so before.
+    Late,
     /// It never comes.
     Silence,
 }
@@ -332,6 +334,14 @@ async fn serve(mind: &Mind, acceptor: TlsAcceptor, guest: TcpStream) -> Result<(
                 let mut answer = vec![b' '; 17 * 1024 * 1024];
                 answer.extend(br#"{"meta":{"rc":"ok"},"data":[]}"#);
                 (200, String::new(), answer)
+            }
+            Some(Fault::Late) => {
+                let answer = mind.answer(&request, &body);
+                mind.news.notify_waiters();
+                while mind.faults.lock().keys().any(|at| path.starts_with(at)) {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                answer
             }
             Some(Fault::Silence) => {
                 mind.news.notify_waiters();

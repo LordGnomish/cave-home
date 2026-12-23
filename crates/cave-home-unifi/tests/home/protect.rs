@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The doorbell and the cameras, with the name and the password of an account.
 
-use crate::console::PROTECT;
+use crate::console::{Fault, PROTECT};
 use crate::house::{House, config, doorbell, picture, things, yard};
 use crate::support::{Changes, TestResult, call, ids, shown, state, until, until_it_is};
 use cave_home_unifi::home::{PictureError, Unifi, UnifiConfig};
@@ -379,6 +379,56 @@ async fn privacy_covers_a_camera_and_leaves_it_as_it_was() -> TestResult {
     until_it_is(home, MODE, "detections").await?;
     assert_eq!(camera("privacyZones"), Some(json!([window])));
     assert_eq!(camera("micVolume"), Some(json!(80)));
+    house.stop().await
+}
+
+/// While the home looks at all cameras once more, the console says what has
+/// changed. The answer is older than that.
+#[tokio::test]
+async fn an_old_answer_does_not_undo_what_was_said_after_it() -> TestResult {
+    let mut things = things();
+    let mut shared = yard();
+    shared["id"] = json!("cam-gate");
+    shared["mac"] = json!("00005E005315");
+    shared["name"] = json!("Gate");
+    shared["useGlobal"] = json!(true);
+    things.cameras.push(shared);
+    things.nvr["globalCameraSettings"] = json!({"recordingSettings": {"mode": "detections"}});
+    let house = House::with(things, only).await?;
+    let (home, mind) = (&house.home, &house.console.mind);
+    let gates = "select.gate_recording_mode";
+    until_it_is(home, CAMERA, "recording").await?;
+    until_it_is(home, "camera.yard", "idle").await?;
+    until_it_is(home, gates, "detections").await?;
+
+    let mut new = yard();
+    new["id"] = json!("cam-new");
+    new["mac"] = json!("00005E005313");
+    new["name"] = json!("Cellar");
+    mind.things.lock().cameras.push(new);
+    let everything = "/proxy/protect/api/bootstrap";
+    let looks = mind.asked(everything).len();
+    mind.fails(everything, Some(Fault::Late));
+    let something = json!({"isRecording": false});
+    mind.protect("update", "camera", "cam-new", &something);
+    mind.is_asked(everything, looks + 1).await?;
+    mind.protect("update", "camera", "cam-door", &something);
+    mind.protect("remove", "camera", "cam-yard", &json!({}));
+    let never = json!({"globalCameraSettings": {"recordingSettings": {"mode": "never"}}});
+    mind.protect("update", "nvr", "nvr-1", &never);
+    until_it_is(home, CAMERA, "idle").await?;
+    until_it_is(home, gates, "never").await?;
+    assert_eq!(state(home, "camera.yard"), None);
+
+    let mut changes = Changes::of(home);
+    mind.fails(everything, None);
+    until_it_is(home, "camera.cellar", "idle").await?;
+    assert_eq!(state(home, CAMERA).as_deref(), Some("idle"));
+    assert_eq!(state(home, gates).as_deref(), Some("never"));
+    assert_eq!(state(home, "camera.yard"), None);
+    for id in [CAMERA, gates, "camera.yard"] {
+        assert_eq!(changes.so_far(id), [""; 0], "{id}");
+    }
     house.stop().await
 }
 

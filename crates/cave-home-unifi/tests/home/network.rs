@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Phones that come and go, the Wi-Fi for guests, and a tablet that is paused.
 
-use crate::console::{Console, NETWORK, seconds_ago};
+use crate::console::{Console, Fault, NETWORK, seconds_ago};
 use crate::house::{EDDA, House, JONAS, MIRA, TELEVISION, VISITOR, config, phone, things};
 use crate::support::{
     Changes, Scratch, TestResult, call, ids, shown, state, until, until_it_is, within,
@@ -340,6 +340,71 @@ async fn after_a_long_restart_everybody_has_time_to_be_heard_of() -> TestResult 
     assert!(back.elapsed() > Duration::from_secs(1));
     assert_eq!(changes.so_far(MIRAS), ["home", "not_home"]);
     let house = House { console, ..house };
+    house.stop().await
+}
+
+/// While the home looks at the lists once more, the console says what has
+/// changed. The lists are older than that.
+#[tokio::test]
+async fn an_old_list_does_not_undo_what_was_said_after_it() -> TestResult {
+    let mut things = things();
+    let garden =
+        json!({"_id": "wifi-3", "name": "Garden guests", "enabled": true, "is_guest": true});
+    things.wifi.push(garden.clone());
+    let house = House::with(things, quick(300)).await?;
+    let (home, mind) = (&house.home, &house.console.mind);
+    let (guests, gardens) = ("switch.kestrel_guests", "switch.garden_guests");
+    let tablet = "switch.edda_s_tablet_network_access";
+    for id in [guests, gardens, tablet] {
+        until_it_is(home, id, "on").await?;
+    }
+    until_it_is(home, JONASS, "home").await?;
+
+    // The next one is there when the lists are.
+    let new = json!({"_id": "wifi-4", "name": "Cellar guests", "enabled": true, "is_guest": true});
+    mind.things.lock().wifi.push(new);
+    let list = "/proxy/network/api/s/default/stat/sta";
+    let looks = mind.asked(list).len();
+    mind.fails(list, Some(Fault::Late));
+    call(home, "switch.turn_off", tablet, json!({})).await?;
+    mind.is_asked(list, looks + 1).await?;
+    // Edda's tablet: paused and given back by somebody else.
+    for key in ["EVT_WC_Blocked", "EVT_WC_Unblocked"] {
+        mind.network("events", &json!({"key": key, "client": EDDA}));
+    }
+    let mut miras = phone(MIRA, "Mira's phone");
+    miras["ip"] = json!("192.0.2.77");
+    mind.network("sta:sync", &miras);
+    let added = "00:00:5e:00:53:22";
+    mind.network("sta:sync", &phone(added, "A new phone"));
+    let renamed = json!({"mac": EDDA, "name": "The tablet"});
+    mind.network("user:sync", &renamed);
+    mind.network("user:delete", &json!({"mac": JONAS}));
+    mind.network("wlanconf:delete", &garden);
+    let shed = json!({"_id": "wifi-5", "name": "Shed guests", "enabled": true, "is_guest": true});
+    mind.network("wlanconf:add", &shed);
+    mind.network("wlanconf:sync", &json!({"_id": "wifi-2", "enabled": false}));
+    until_it_is(home, guests, "off").await?;
+    until_it_is(home, tablet, "on").await?;
+    assert_eq!((state(home, gardens), state(home, JONASS)), (None, None));
+
+    let mut changes = Changes::of(home);
+    mind.fails(list, None);
+    until(home, "the lists are there", || {
+        state(home, "switch.cellar_guests").is_some()
+    })
+    .await?;
+    assert_eq!(state(home, guests).as_deref(), Some("off"));
+    assert_eq!(state(home, tablet).as_deref(), Some("on"));
+    assert_eq!((state(home, gardens), state(home, JONASS)), (None, None));
+    assert_eq!(shown(home, MIRAS)["ip"], "192.0.2.77");
+    assert_eq!(
+        shown(home, "device_tracker.edda_s_tablet")["friendly_name"],
+        "The tablet"
+    );
+    for id in [guests, gardens, tablet, JONASS, "switch.shed_guests"] {
+        assert_eq!(changes.so_far(id), [""; 0], "{id}");
+    }
     house.stop().await
 }
 
