@@ -216,6 +216,17 @@ async fn what_is_set_on_the_page_of_a_blind_arrives_there() -> TestResult {
     let half = Percent::new(50).ok_or("no percent")?;
     let slats = json!({ "current_position": 40, "current_tilt_position": 40 });
     let open = json!({ "current_position": 100 });
+    let somewhere = json!({});
+    let level = json!({
+        "current_tilt_position": 50,
+        "open_tilt_position": 50,
+        "closed_tilt_positions": [0, 100],
+    });
+    let turned = json!({
+        "current_tilt_position": 100,
+        "open_tilt_position": 50,
+        "closed_tilt_positions": [0, 100],
+    });
     let to = |cover| Some(Command::Cover(cover));
     let cases = [
         (&slats, "open", "", to(Cover::Open)),
@@ -228,6 +239,13 @@ async fn what_is_set_on_the_page_of_a_blind_arrives_there() -> TestResult {
         (&slats, "slats", "50", to(Cover::TiltPosition(half))),
         // It is as far open as it gets.
         (&open, "open", "", None),
+        // Nobody knows how far this one is.
+        (&somewhere, "open", "", to(Cover::Open)),
+        // Slats that are level in the middle, and closed on both sides.
+        (&level, "open_slats", "", None),
+        (&level, "close_slats", "", to(Cover::CloseTilt)),
+        (&turned, "open_slats", "", to(Cover::OpenTilt)),
+        (&turned, "close_slats", "", None),
     ];
     arrives("cover", "open", cases).await
 }

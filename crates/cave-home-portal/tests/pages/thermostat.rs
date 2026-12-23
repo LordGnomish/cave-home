@@ -154,6 +154,57 @@ fn a_button_is_half_a_degree() -> TestResult {
     Ok(())
 }
 
+/// Two temperatures have two buttons each. Whoever hears one of them hears for
+/// which it is, after the word that everybody sees.
+#[test]
+fn the_buttons_of_two_temperatures_have_names_of_their_own() -> TestResult {
+    let state = EntityState::on_off("heat_cool")
+        .with_number("supported_features", TWO_TEMPERATURES)
+        .with_number("target_temp_low", 19.0)
+        .with_number("target_temp_high", 24.5);
+    for (lang, names) in [
+        (
+            Lang::En,
+            [
+                "Colder: Not colder than",
+                "Warmer: Not colder than",
+                "Colder: Not warmer than",
+                "Warmer: Not warmer than",
+            ],
+        ),
+        (
+            Lang::De,
+            [
+                "Kälter: Nicht kälter als",
+                "Wärmer: Nicht kälter als",
+                "Kälter: Nicht wärmer als",
+                "Wärmer: Nicht wärmer als",
+            ],
+        ),
+        (
+            Lang::Tr,
+            [
+                "Daha soğuk: En az",
+                "Daha sıcak: En az",
+                "Daha soğuk: En çok",
+                "Daha sıcak: En çok",
+            ],
+        ),
+    ] {
+        let panel = panel(&state, lang)?;
+        let steps = panel.all_with_class("step");
+        let found: Vec<String> = steps.iter().map(|one| one.words()).collect();
+        assert_eq!(found, names);
+        for (step, name) in steps.iter().zip(names) {
+            let unseen = step.all_with_class("unseen");
+            let unseen = unseen.first().ok_or("nothing for the ear")?.words();
+            let seen = name.split(':').next().unwrap_or_default();
+            assert_eq!(format!("{seen}{unseen}"), name);
+        }
+    }
+    Ok(())
+}
+
 /// A finger can choose what the device takes, and nothing else.
 #[test]
 fn the_slider_of_a_thermostat_has_its_limits_and_steps() -> TestResult {

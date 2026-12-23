@@ -245,12 +245,13 @@ fn measured() -> Vec<Row> {
     ]
 }
 
-/// What a sensor reports with a unit, a state class or neither, and what its
-/// tile says.
+/// What a sensor reports with a unit, a state class, a class or none of them, and
+/// what its tile says.
 fn sensors() -> Vec<Row> {
     let row = |state, attributes, says| ("sensor", state, attributes, Some(says), None);
     let unit = |unit: &str| json!({ "unit_of_measurement": unit });
     let measured = || json!({ "state_class": "measurement" });
+    let class = |class: &str| json!({ "device_class": class });
     let nothing = || json!({});
     vec![
         row("61.96", unit("%"), "62 %"),
@@ -258,8 +259,16 @@ fn sensors() -> Vec<Row> {
         row("0.045", unit("kWh"), "0.045 kWh"),
         row("1E3", measured(), "1000"),
         // Not everything in digits is a number: the version of a program, the
-        // number of a key. It is one with a unit or a state class (Home
-        // Assistant, frontend, `isNumericFromAttributes`).
+        // number of a key. It is one with a unit, a state class or a class of
+        // numbers (Home Assistant, frontend, `computeStateDisplay`).
+        row("7.20", class("ph"), "7.2"),
+        row("0042", class("aqi"), "42"),
+        row("20.0", class("temperature"), "20"),
+        row("nan", class("temperature"), "Not responding"),
+        row("2026", class("date"), "2026"),
+        row("14.10", class("enum"), "14.10"),
+        row("20261224", class("timestamp"), "20261224"),
+        row("007", class("uptime"), "007"),
         row("14.10", nothing(), "14.10"),
         row("0004123456", nothing(), "0004123456"),
         row("-4.25", nothing(), "-4.25"),

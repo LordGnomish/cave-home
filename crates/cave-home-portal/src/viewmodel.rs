@@ -812,8 +812,8 @@ mod tests {
         }
     }
 
-    /// Every class of Home Assistant 2026.5.2
-    /// (`homeassistant/components/binary_sensor/__init__.py`), and what `on` and
+    /// Every class of Home Assistant
+    /// (`homeassistant/components/binary_sensor/const.py`), and what `on` and
     /// `off` mean there (`strings.json` next to it).
     #[test]
     fn a_sensor_that_is_on_or_off_says_what_that_means() {
@@ -821,8 +821,8 @@ mod tests {
             ("door garage_door opening window", "Open", "Closed"),
             ("lock", "Unlocked", "Locked"),
             (
-                "carbon_monoxide cold gas heat light moisture motion moving occupancy problem \
-                 smoke sound tamper vibration",
+                "carbon_monoxide cold gas glass_break heat light moisture motion moving \
+                 occupancy problem smoke sound tamper vibration",
                 "Detected",
                 "Nothing detected",
             ),
