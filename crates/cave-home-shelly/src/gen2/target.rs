@@ -47,6 +47,8 @@ pub enum Kind {
     /// The names to choose from, and what the device calls them.
     Choice(Vec<(String, String)>),
     Text,
+    /// A button that a household has made.
+    Button,
 }
 
 /// The shortest transition a device knows, in seconds
@@ -109,6 +111,10 @@ impl Target {
                     let (_, option) = option.ok_or(NotDone::CannotDoThat)?;
                     self.set("Enum.Set", json!({"value": option}), &["value"])
                 }
+                _ => return Err(NotDone::CannotDoThat),
+            },
+            Kind::Button => match wish {
+                Wish::Press => self.set("Button.Trigger", json!({"event": "single_push"}), &[]),
                 _ => return Err(NotDone::CannotDoThat),
             },
             Kind::Text => match wish {
@@ -261,6 +267,7 @@ mod tests {
             Wish::Set(Setting::Number(12.5)),
             Wish::Set(Setting::Option("Two".to_owned())),
             Wish::Set(Setting::Text("a".to_owned())),
+            Wish::Press,
         ];
         let mut can = Vec::new();
         for (place, wish) in wishes.iter().enumerate() {
@@ -359,6 +366,8 @@ mod tests {
         let names = names.map(|(name, own)| (name.to_owned(), own.to_owned()));
         let choice = Kind::Choice(names.to_vec());
         assert_eq!(can(&choice), [told(16, "Enum.Set", value(json!("b")))]);
+        let press = json!({"id": 3, "event": "single_push"});
+        assert_eq!(can(&Kind::Button), [told(18, "Button.Trigger", press)]);
         assert_eq!(can(&Kind::Text), [told(17, "Text.Set", value(json!("a")))]);
         let (warm, count) = (Setting::Temperature, Setting::Number);
         for (kind, setting) in [

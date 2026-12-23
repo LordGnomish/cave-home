@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 pub const PLATFORM: &str = "shelly";
 
 pub const BINARY_SENSOR: &str = "binary_sensor";
+pub const BUTTON: &str = "button";
 pub const CLIMATE: &str = "climate";
 pub const COVER: &str = "cover";
 pub const EVENT: &str = "event";

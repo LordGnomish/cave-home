@@ -40,7 +40,7 @@
 //! | temperature, humidity, light, battery | `sensor` |
 //! | water, smoke, gas, a door, movement | `binary_sensor` with the class for it |
 //! | a thermostat, the valve of a radiator | `climate`, and `number` for the position of the valve |
-//! | values the household has made | `switch`, `number`, `select`, `text`, `sensor` or `binary_sensor`, by how it wants to see them |
+//! | values and buttons the household has made | `switch`, `number`, `select`, `text`, `button`, `sensor` or `binary_sensor`, by how it wants to see them |
 //! | newer software | `update`, which only says so |
 //!
 //! Ids, names, classes and units are those of Home Assistant 2026.5.2. A box

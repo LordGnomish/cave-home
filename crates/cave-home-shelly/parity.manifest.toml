@@ -86,8 +86,8 @@ spec = "Thermostats: the valve of a radiator (generation 1, and behind a gateway
 ours = "src/gen1/{things,target}.rs, src/gen2/{things,target}.rs"
 
 [[spec_section]]
-spec = "Values of the household and of the maker: boolean, number, text, enum"
-ours = "src/gen2/things.rs, src/adapter.rs::Shelly::set"
+spec = "Values of the household and of the maker: boolean, number, text, enum; a button of the household"
+ours = "src/gen2/things.rs, src/gen2/target.rs, src/adapter.rs::Shelly::set_text"
 
 [[spec_section]]
 spec = "An update that is there"
@@ -122,14 +122,14 @@ priority = "P1"
 note     = "A later item."
 
 [[unmapped]]
-area     = "Services of the home for climate, number, select and text"
-priority = "P1"
-note     = "They belong into the hub. `Shelly::set` does it until then."
+area     = "A service of the home for a text"
+priority = "P2"
+note     = "It belongs into the hub. `Shelly::set_text` does it until then."
 
 [[unmapped]]
-area     = "`button` entities: restart, calibrate, mute an alarm, a virtual button"
-priority = "P2"
-note     = "The home has no service for a button."
+area     = "`button` entities of the device itself: restart, calibrate, mute an alarm"
+priority = "P3"
+note     = "Home Assistant puts them with the settings of a device. The home has no such place yet, and among the lamps they would be in the way."
 
 [[unmapped]]
 area     = "Installing an update, and how far it is"
@@ -139,7 +139,7 @@ note     = "The home has no service for it. The Shelly app does it."
 [[unmapped]]
 area     = "Gas and water valves (`valve`), irrigation"
 priority = "P2"
-note     = "The home has no such domain yet."
+note     = "The home can turn valves by now. Not done here yet."
 
 [[unmapped]]
 area     = "Bluetooth sensors behind a device, and a device as the ear of the home for Bluetooth"

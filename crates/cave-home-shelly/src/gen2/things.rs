@@ -739,6 +739,7 @@ impl View<'_> {
         let known = self.known;
         for (kind, word) in [
             ("boolean", words::SWITCH),
+            ("button", words::BUTTON),
             ("number", words::NUMBER),
             ("enum", words::ENUM),
             ("text", words::TEXT),
@@ -748,6 +749,10 @@ impl View<'_> {
                 let value = at(&known.status, &[key, "value"]);
                 let place = self.whole();
                 let role = text(settings, &["role"]).unwrap_or("generic");
+                let view = text(settings, &["meta", "ui", "view"]);
+                if kind == "button" && view != Some("button") {
+                    continue;
+                }
                 if role != "generic" {
                     let row = ROLES
                         .iter()
@@ -762,6 +767,7 @@ impl View<'_> {
                 let name = format!("{} {own}", place.name);
                 let (domain, shown) = made(kind, settings, value);
                 let made = match domain {
+                    thing::BUTTON => Some(Kind::Button),
                     thing::SWITCH => Some(Kind::Boolean),
                     thing::NUMBER => Some(Kind::Number {
                         least: number(settings, &["min"]).unwrap_or(f64::MIN),
@@ -945,6 +951,8 @@ fn made(
             let reading = Reading::on_off(value.and_then(Value::as_bool));
             (thing::BINARY_SENSOR, reading)
         }
+        // The device does not say when it was pressed last.
+        ("button", _) => (thing::BUTTON, Reading::of(None)),
         ("number", "field" | "slider") => {
             has("min", settings["min"].clone());
             has("max", settings["max"].clone());
@@ -1353,6 +1361,8 @@ mod tests {
             told(&[
                 ("boolean:200", view("toggle"), is_so()),
                 ("boolean:201", view("label"), is_so()),
+                ("button:200", view("button"), json!({})),
+                ("button:201", view("label"), json!({})),
                 ("enum:200", view("dropdown"), one.clone()),
                 ("enum:201", view("label"), one),
                 ("enum:202", view("label"), word.clone()),
@@ -1364,6 +1374,7 @@ mod tests {
             ]),
             [
                 "binary_sensor boolean:201-boolean_generic `Attic Switch 201` on",
+                "button button:200-button_generic `Attic Button 200` unknown",
                 "number number:200-number_generic `Attic Number 200` 3",
                 "number number:201-number_generic `Attic Number 201` 3",
                 "select enum:200-enum_generic `Attic Choice 200` a",

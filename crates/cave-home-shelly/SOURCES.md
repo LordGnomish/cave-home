@@ -19,7 +19,7 @@ there to try it with.
 | [`gen2/General/Notifications`](https://shelly-api-docs.shelly.cloud/gen2/General/Notifications) | `NotifyStatus`, `NotifyFullStatus`, `NotifyEvent`; that a device tells only those who have named themselves as `src`. |
 | [`gen2/ComponentsAndServices/Shelly`](https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/Shelly), [`Sys`](https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/Sys), [`Ws`](https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/Ws) | What a device is, its settings, its state and its components in pages; the revision of the settings; how long it sleeps; the address of a hub it calls. |
 | `Switch`, `Light`, `CCT`, `RGB`, `RGBW`, `Cover`, `Input`, `EM`, `EMData`, `Temperature`, `DevicePower`, `Smoke` and the one for water in the [same place](https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/Switch) | The fields of each and its commands. |
-| [`gen2/DynamicComponents/Virtual`](https://shelly-api-docs.shelly.cloud/gen2/DynamicComponents/Virtual/Boolean) | `Boolean`, `Number`, `Text`, `Enum`, and how each wants to be shown. |
+| [`gen2/DynamicComponents/Virtual`](https://shelly-api-docs.shelly.cloud/gen2/DynamicComponents/Virtual/Boolean) | `Boolean`, `Number`, `Text`, `Enum`, `Button`, and how each wants to be shown. |
 | [`gen2/Devices/Gen3/ShellyBluGwG3`](https://shelly-api-docs.shelly.cloud/gen2/Devices/Gen3/ShellyBluGwG3) | A gateway with the valves of radiators behind it. |
 | [`gen1`](https://shelly-api-docs.shelly.cloud/gen1/) | `/shelly`, `/settings`, `/status`, `/relay`, `/light`, `/color`, `/white`, `/roller`, `/thermostats`; `CoIoT` version 2, with its [examples](https://shelly-api-docs.shelly.cloud/docs/coiot/v2/examples). |
 

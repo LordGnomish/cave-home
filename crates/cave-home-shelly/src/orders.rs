@@ -62,6 +62,7 @@ pub enum Wish {
     CloseTilt,
     StopTilt,
     Tilt(u8),
+    Press,
     Set(Setting),
 }
 
@@ -107,14 +108,17 @@ pub struct Order {
     pub params: Fields,
     /// The part of the device it is for.
     pub part: String,
-    /// What it sets: `on`, `brightness`, `position`.
+    /// What it sets: `on`, `brightness`, `position`. Nothing for a press.
     pub sets: Vec<&'static str>,
 }
 
 impl Order {
-    /// Whether nobody would see anything of `earlier` once this is done.
+    /// Whether nobody would see anything of `earlier` once this is done. A
+    /// press sets nothing, and each one counts.
     fn covers(&self, earlier: &Self) -> bool {
-        self.part == earlier.part && earlier.sets.iter().all(|set| self.sets.contains(set))
+        self.part == earlier.part
+            && !earlier.sets.is_empty()
+            && earlier.sets.iter().all(|set| self.sets.contains(set))
     }
 }
 
@@ -301,6 +305,7 @@ impl Wish {
                 Climate::Preset(preset) => Self::Set(Setting::PresetMode(preset)),
                 _ => return Err(ControlError::NotSupported),
             },
+            Command::Press => Self::Press,
             Command::Number(number) => Self::Set(Setting::Number(number)),
             Command::Select(option) => Self::Set(Setting::Option(option)),
             _ => return Err(ControlError::NotSupported),
@@ -348,6 +353,22 @@ mod tests {
         orders.next().ok_or(NotDone::Busy)?.hears(Ok(()));
         assert_eq!(new.try_recv(), Ok(Ok(())));
         assert!(orders.next().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_button_is_pressed_as_often_as_somebody_wants() -> Result<(), NotDone> {
+        let orders = Orders::default();
+        orders.open();
+        let waiting = [
+            add(&orders, order("button:200", &[]))?,
+            add(&orders, order("button:200", &[]))?,
+        ];
+        let mut presses = 0;
+        while orders.next().is_some() {
+            presses += 1;
+        }
+        assert_eq!(presses, waiting.len());
         Ok(())
     }
 
