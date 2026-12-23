@@ -5,8 +5,10 @@ use crate::gen1::coap;
 use crate::gen2::line::{Line, Said};
 use parking_lot::Mutex;
 use std::collections::HashMap;
+use std::future::pending;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{broadcast, mpsc};
 
 /// How many messages wait for somebody who is busy. The device repeats what is
@@ -45,6 +47,19 @@ pub struct Seat {
     sender: mpsc::Sender<News>,
     pub news: mpsc::Receiver<News>,
     pub knocks: broadcast::Receiver<Knock>,
+}
+
+/// The next message of a device that nobody looks after. If more have come than
+/// there is room for, the oldest are lost and the others are heard.
+pub async fn heard(knocks: &mut broadcast::Receiver<Knock>) -> Knock {
+    loop {
+        match knocks.recv().await {
+            Ok(knock) => return knock,
+            Err(RecvError::Lagged(_)) => {}
+            // Not as long as there are places.
+            Err(RecvError::Closed) => pending().await,
+        }
+    }
 }
 
 /// All of them.
@@ -131,5 +146,33 @@ impl Places {
                 from,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::Ipv4Addr;
+
+    #[tokio::test]
+    async fn a_house_full_of_messages_hides_none_that_comes_later() {
+        let places = Places::default();
+        let mut seat = places.seat(false);
+        let said = |mac: String| coap::Said {
+            mac,
+            is_by_itself: true,
+            text: serde_json::Value::Null,
+        };
+        let from = IpAddr::from(Ipv4Addr::LOCALHOST);
+        for number in 0..60 {
+            places.told(said(format!("{number:06}")), from);
+        }
+        let first = heard(&mut seat.knocks).await;
+        assert_eq!(first.mac, "000044", "the latest are there");
+        for _ in 45..60 {
+            heard(&mut seat.knocks).await;
+        }
+        places.told(said("5E005311".to_owned()), from);
+        assert_eq!(heard(&mut seat.knocks).await.mac, "5E005311");
     }
 }

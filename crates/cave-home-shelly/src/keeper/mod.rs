@@ -14,7 +14,7 @@ use crate::gen2::line::{Line, Said};
 use crate::memory::Kept;
 use crate::net::{NoAnswer, ask};
 use crate::orders::{NotDone, Orders};
-use crate::places::{Knock, News, Seat};
+use crate::places::{Knock, News, Seat, heard};
 use crate::shown::Shown;
 use crate::{Address, LOG, Pace, Password, ShellyDevice, Trouble, gen1, gen2};
 use cave_home_hub::Refused;
@@ -255,7 +255,7 @@ impl Keeper {
                         self.try_at = self.address.is_some().then(Instant::now);
                     }
                 },
-                Ok(knock) = self.seat.knocks.recv() => self.hears(&knock),
+                knock = heard(&mut self.seat.knocks) => self.hears(&knock),
                 () = until(wake) => {}
             }
         }
@@ -309,6 +309,10 @@ impl Keeper {
         let Some(address) = &self.address else {
             return;
         };
+        if self.told == Some(Trouble::WrongPassword) {
+            // It tells how it is all the time, and the password is no better.
+            return;
+        }
         let mac = self
             .known
             .as_ref()
