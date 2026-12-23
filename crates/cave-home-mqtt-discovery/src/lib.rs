@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: Apache-2.0
+//! cave-home-mqtt-discovery — devices that introduce themselves.
+//!
+//! Many devices, and programs that speak for many of them, describe themselves
+//! on the message broker of the house: what they are, where they say how they
+//! are, and where they listen to what they are to do. Home Assistant calls it
+//! [MQTT discovery](https://www.home-assistant.io/integrations/mqtt/#mqtt-discovery),
+//! and this crate reads the same announcements for the home of the hub. A lamp
+//! that introduces itself is in the home a moment later, and nobody has to set
+//! up anything.
+//!
+//! What an announcement means, which states and attributes there are and what a
+//! device is told is what Home Assistant 2026.5.2 makes of it, read in its
+//! source (Apache-2.0). The tests compare the two: Home Assistant's own code has
+//! been given the announcements in `tests/data`, and its answers are next to
+//! them.
+//!
+//! ```no_run
+//! use cave_home_hub::{Home, HomeConfig};
+//! use cave_home_mqtt::broker::auth::Authenticator;
+//! use cave_home_mqtt::broker::{Broker, BrokerConfig};
+//! use cave_home_mqtt::runtime::Server;
+//! use cave_home_mqtt_discovery::MqttDiscovery;
+//!
+//! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
+//! let broker = Broker::new(BrokerConfig::default(), Authenticator::default());
+//! let server = Server::new(broker);
+//! let home = Home::start(HomeConfig { data_dir: "/var/lib/cave-home".into() })?;
+//! let client = server.local_client("discovery").await?;
+//! let discovery = MqttDiscovery::start(client, home.clone()).await?;
+//! // … `server.serve_tcp(listener)` lets the devices in. From then on:
+//! let data = serde_json::json!({ "entity_id": "light.reading_lamp", "brightness": 128 });
+//! home.services().call("light", "turn_on", Some(data), None, false).await?;
+//! // Who relies on something stops before it.
+//! discovery.stop().await;
+//! home.stop().await?;
+//! server.stop().await;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # What is read
+//!
+//! Announcements are at `homeassistant/<kind>/[<node>/]<object>/config`, one
+//! for each thing, or at `homeassistant/device/[<node>/]<object>/config` for a
+//! device with all its parts. The first word can be another one
+//! ([`Settings`]). Names can be short or long, and `~` stands for the
+//! beginning of topics. An empty message takes the thing away. A changed one
+//! changes it: it keeps its id, its name in the household, its room and its
+//! last state. A move from one form of announcement to the other
+//! (`migrate_discovery`) does so, too.
+//!
+//! | Kind | What there is of it |
+//! |------|---------------------|
+//! | `light` | the basic, the JSON and the template schema, with brightness, white, five forms of color and effects |
+//! | `switch`, `button`, `event` | everything |
+//! | `binary_sensor` | with `off_delay` and `expire_after` |
+//! | `sensor` | with class, unit, `state_class`, `options`, `expire_after` and `last_reset_value_template` |
+//! | `cover` | with position and tilt |
+//! | `lock` | with a code, and opening the door |
+//! | `climate` | with one temperature or two, humidity, modes, presets, fan and swing |
+//! | `number`, `select` | everything |
+//!
+//! Each of them can say in three ways whether it is there (one topic, several
+//! with `availability_mode`, or none at all), and can have attributes of its
+//! own.
+//!
+//! What is not understood is left out as a whole, never in part: a thing that
+//! is there does everything it says. The log has one line for it with the topic
+//! and the reason, and nothing else the device has said. It is not repeated
+//! while nothing changes.
+//!
+//! # In the home
+//!
+//! - **Its id** is `default_entity_id` if there is one, or made of its name and
+//!   that of the device. A thing with a `unique_id` keeps its id for ever. For
+//!   one without, the place of its announcement is what it is known by.
+//! - **Its state** is the last one the device has said, `unknown` before that.
+//!   While the device is away it is `unavailable`, and it is as it was when the
+//!   device is back.
+//! - **Assumed states.** A device that never says how it is, or wants that
+//!   nobody waits for it (`optimistic`), is what it was last told to be, with
+//!   the attribute `assumed_state`. Nothing is assumed of any other: it changes
+//!   when it says so.
+//! - **Commands** come from the services of the home, by entity, by room or by
+//!   device, and from the rules. If nobody listens at the topic of a command,
+//!   the device is not connected. That is an error for whoever asked, and
+//!   nothing has changed.
+//! - **After a restart** of the hub things that were there before are there at
+//!   once, `unavailable` until they have introduced themselves again. The order
+//!   in which the broker hands out what it has kept does not matter. When the
+//!   hub has listened everywhere it says `online` at `homeassistant/status`, and
+//!   `offline` when it stops, and both are kept for devices that connect later.
+//!   Many devices answer by saying everything again.
+//!
+//! # A device that the hub speaks to itself
+//!
+//! A Tasmota device can introduce itself here and be in the home by the adapter
+//! for Tasmota devices as well. It is in the home once, by its own adapter,
+//! which needs no set-up on the device and knows it by its hardware address. The
+//! announcement is set aside if it gives the same address, in full or by its
+//! last six digits as a name of the device. That can be later, when the
+//! other adapter finds the device; the entity from the announcement is removed
+//! then. It comes back when the other one has gone.
+//!
+//! # Templates
+//!
+//! They are read by `minijinja`, with the functions of Home Assistant for
+//! numbers, texts and JSON, and give what they give there. A template of a
+//! device sees its message and nothing of the home: one that asks for states,
+//! for the time, for a regular expression or for `this`, or that has a macro, is
+//! not understood, and neither is the announcement it is in.
+//!
+//! # Limits
+//!
+//! They are for each device, so that one with many announcements does not take
+//! the home from the others.
+//!
+//! | What | At most | Above it |
+//! |------|---------|----------|
+//! | things of one device | [`MAX_ENTITIES_OF_A_DEVICE`] | the next one is left out |
+//! | things, devices | [`MAX_ENTITIES`], [`MAX_DEVICES`] | the next one is left out; those the home knows keep their place |
+//! | an announcement | 32 KiB for one thing, 256 KiB for a device | it is left out |
+//! | any other message | 1 MiB | it is not looked at |
+//! | things that belong to no device | [`MAX_ENTITIES_WITHOUT_DEVICE`] | the next one is left out |
+//! | a template | 4096 bytes, 64 products, 10 000 steps for a message, fewer for a long one, 256 KiB of text | the announcement is left out, or the message is not used |
+//! | attributes of a thing | 128, with 16 KiB | the message is not used |
+//! | what the home is told of one thing | 20 states at once, then 5 a second | the last state is told when it is time |
+//! | topics with a wildcard | 8 for a device, 64 in all | the next thing is left out |
+//! | names of a device, rooms that devices make | 8 of a kind, 64 | the next name, or the room, is not used |
+//! | how often a thing changes its announcement | 20 at once, then 5 a second | the last one counts when it is time |
+//! | lines in the log | 256 things that are left out | one more line says that there are more |
+//!
+//! A message goes to one listener after the other, and what somebody wants of a
+//! device comes in between. If the hub fails at something a thing has said, that
+//! thing is not available until it introduces itself again, and the others go on.
+//!
+//! When more arrives than the client can hold, the broker drops some of it and
+//! says so. The adapter then asks for everything once more, after a second, and
+//! waits longer each time it happens again. How many announcements are kept for
+//! the next start is up to the broker
+//! ([`with_max_retained_messages`](cave_home_mqtt::runtime::Server::with_max_retained_messages)).
+//!
+//! # What is not here
+//!
+//! The other kinds (`fan`, `alarm_control_panel`, `camera`, `vacuum` and more),
+//! and what has no entity (`device_automation`, `tag`). Units of a sensor stay: a
+//! thermometer in degrees Fahrenheit shows those. A thing that is
+//! `enabled_by_default: false` is not shown, because the home has no way yet to
+//! switch it on. `parity.manifest.toml` has the whole list.
+
+mod abbreviations;
+mod adapter;
+mod announcement;
+mod classes;
+mod colors;
+mod control;
+mod devices;
+mod entity;
+mod fields;
+mod kinds;
+mod moments;
+mod notes;
+mod routes;
+mod template;
+mod text;
+mod wish;
+
+pub use adapter::{MqttDiscovery, Settings};
+pub use devices::{
+    MAX_DEVICES, MAX_ENTITIES, MAX_ENTITIES_OF_A_DEVICE, MAX_ENTITIES_WITHOUT_DEVICE,
+};

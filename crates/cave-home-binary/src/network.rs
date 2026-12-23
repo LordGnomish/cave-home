@@ -112,6 +112,34 @@ impl fmt::Display for Place {
     }
 }
 
+/// Where a port was found last.
+///
+/// The computer can be there before its network: after a power cut the router
+/// often takes longer. And the router can give it another address.
+#[derive(Debug)]
+pub struct Known(Place);
+
+impl Known {
+    pub const fn new(place: Place) -> Self {
+        Self(place)
+    }
+
+    pub const fn place(&self) -> &Place {
+        &self.0
+    }
+
+    /// Take in that it is at `now`, and return whether that is news for
+    /// somebody. A computer that has lost its address is no news: it is likely
+    /// to get the same one again.
+    pub fn is_now(&mut self, now: Place) -> bool {
+        let is_news = matches!(now.host, Host::Address(_)) && now != self.0;
+        if is_news {
+            self.0 = now;
+        }
+        is_news
+    }
+}
+
 /// The addresses of this computer (IPv4) that others can reach.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Addresses {
@@ -145,6 +173,16 @@ impl Addresses {
             })
         });
         Self::of(own(FAR_AWAY), &networks.collect::<Vec<_>>())
+    }
+
+    /// More addresses at which others may find what listens at `address`: there
+    /// are some if it listens everywhere.
+    pub fn others_than(address: SocketAddr) -> Vec<Ipv4Addr> {
+        if address.ip().is_unspecified() {
+            Self::of_this_computer().others
+        } else {
+            Vec::new()
+        }
     }
 
     /// `way_out` is the address the computer has for everybody far away.
@@ -429,6 +467,37 @@ mod tests {
             let place = Place { host, port: 8123 };
             assert_eq!(place.to_string(), expected);
         }
+        Ok(())
+    }
+
+    /// A power cut: the computer is there before the router, which then gives
+    /// it an address, and another one a week later.
+    #[test]
+    fn a_home_says_where_it_is_when_that_has_changed() -> TestResult {
+        let place = |own: &[&str]| -> Result<Place, Box<dyn std::error::Error>> {
+            let host = host("0.0.0.0", own)?;
+            Ok(Place { host, port: 8123 })
+        };
+        let (nowhere, first, second) =
+            (place(&[])?, place(&["192.0.2.7"])?, place(&["192.0.2.20"])?);
+        let mut known = Known::new(nowhere.clone());
+        for (now, is_news) in [
+            (&nowhere, false),
+            (&first, true),
+            (&first, false),
+            // The cable is out. Where it was is where it will be again.
+            (&nowhere, false),
+            (&first, false),
+            (&nowhere, false),
+            (&second, true),
+            (&first, true),
+        ] {
+            assert_eq!(known.is_now(now.clone()), is_news, "{now}");
+            if is_news {
+                assert_eq!(known.place(), now);
+            }
+        }
+        assert_eq!(known.place(), &first);
         Ok(())
     }
 
