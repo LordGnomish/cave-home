@@ -489,9 +489,9 @@ async fn the_log_says_each_reason_once() -> TestResult {
                    understand; restart the device";
     assert_eq!(log.news(), [strange]);
 
-    // It works for a while. The next time is a new one.
+    // The two take turns, and there is nothing new in that.
     let mut plug = bench.plug(true).await?;
-    assert_eq!(log.news(), [gone]);
+    assert_eq!(log.news(), [""; 0]);
     for _ in 0..4 {
         sleep(Duration::from_secs(19)).await;
         say(&mut plug, &PingRequest {}).await?;
@@ -503,6 +503,96 @@ async fn the_log_says_each_reason_once() -> TestResult {
         bench.pause().await?;
     }
     assert_eq!(log.news(), [""; 0]);
+    bench.end().await
+}
+
+/// It has worked for a minute, so what comes now is something new.
+#[tokio::test(start_paused = true)]
+async fn the_log_says_a_reason_again_after_a_good_minute() -> TestResult {
+    everybody_listens();
+    let log = Log::default();
+    let _listening = set_default(log.clone());
+    let mut bench = Bench::new("log-again", None)?;
+    for (minutes, count) in [(0, 1), (0, 0), (1, 1)] {
+        let mut plug = bench.plug(false).await?;
+        for _ in 0..minutes * 6 {
+            sleep(Duration::from_secs(10)).await;
+            say(&mut plug, &PingRequest {}).await?;
+        }
+        drop(plug);
+        bench.pause().await?;
+        bench.pause().await?;
+        assert_eq!(log.news().len(), count, "{minutes}");
+    }
+    bench.end().await
+}
+
+/// It answers, and says goodbye each time before it has said who it is.
+#[tokio::test(start_paused = true)]
+async fn a_goodbye_instead_of_a_hello() -> TestResult {
+    everybody_listens();
+    let log = Log::default();
+    let _listening = set_default(log.clone());
+    let mut bench = Bench::new("no-hello", None)?;
+    let mut pauses = Vec::new();
+    let mut attempt = bench.attempt().await?;
+    for _ in 0..8 {
+        let mut channel = taken(attempt).await?;
+        say(&mut channel, &DisconnectRequest {}).await?;
+        while next(&mut channel).await.is_ok() {}
+        let began = Instant::now();
+        attempt = bench.attempt().await?;
+        pauses.push(began.elapsed().as_secs());
+    }
+    assert_eq!(pauses, [2, 3, 6, 10, 19, 34, 60, 60]);
+    let news = log.news();
+    assert_eq!(news.len(), 1, "{news:?}");
+    assert!(news[0].contains("ends the connection as soon as it begins"));
+    bench.end().await
+}
+
+/// It takes in nothing any more, and the hub is to stop in the middle of a
+/// message.
+#[tokio::test(start_paused = true)]
+async fn a_stop_does_not_wait_for_a_message() -> TestResult {
+    let mut bench = Bench::new("stop-now", None)?;
+    let mut plug = bench.plug(false).await?;
+    sleep(Duration::from_secs(1)).await;
+    let way = bench.way.clone();
+    // More than there is room for on the way.
+    let orders = tokio::spawn(async move { while way.command(Command::OFF).await.is_ok() {} });
+    sleep(Duration::from_secs(1)).await;
+    let began = Instant::now();
+    bench.end().await?;
+    assert_eq!(began.elapsed(), Duration::ZERO);
+    orders.await?;
+    // Nothing comes behind the half message.
+    let mut last = 0;
+    while let Ok(number) = next(&mut plug).await {
+        last = number;
+    }
+    assert_eq!(last, SwitchCommandRequest::NUMBER);
+    Ok(())
+}
+
+/// The connection ends with an order in it. Whoever gave it hears that.
+#[tokio::test(start_paused = true)]
+async fn an_order_that_is_lost_on_the_way() -> TestResult {
+    let mut bench = Bench::new("lost", None)?;
+    let plug = bench.plug(false).await?;
+    sleep(Duration::from_secs(1)).await;
+    let way = bench.way.clone();
+    let orders = tokio::spawn(async move {
+        loop {
+            if let Err(refused) = way.command(Command::OFF).await {
+                return refused;
+            }
+        }
+    });
+    sleep(Duration::from_secs(1)).await;
+    drop(plug);
+    let gone = ControlError::Unreachable("it is not connected to your home".to_owned());
+    assert_eq!(orders.await?, gone);
     bench.end().await
 }
 

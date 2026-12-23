@@ -70,7 +70,7 @@ upstream = "Entity kinds and categories, with words for a household in English, 
 ours     = "src/entity.rs, src/label.rs"
 
 [[mapped]]
-upstream = "aioesphomeapi: api.proto — the bodies of 67 messages: hello, sign-in, device info, ping, time, goodbye, and listing, state and command of binary sensor, button, climate, cover, fan, light, lock, number, select, sensor, switch and text sensor; listing and state of ten more"
+upstream = "aioesphomeapi: api.proto — the bodies of 76 messages: hello, sign-in, device info, ping, time, goodbye, and listing, state and command of binary sensor, button, climate, cover, fan, light, lock, number, select, sensor, switch and text sensor, of valve, text, date, time, date with time, update, water heater, alarm and media player; listing and events of event"
 ours     = "src/messages.rs. Checked byte for byte against the client library (tests/bodies). Fields a home has no use for are left out and skipped"
 
 [[mapped]]
@@ -146,8 +146,8 @@ upstream = "homeassistant/components/esphome/{button,number,select}.py and the c
 ours     = "src/adapter/entities/{mod,settings}.rs. When a button was pressed is known until the hub starts again"
 
 [[mapped]]
-upstream = "homeassistant/components/esphome/{alarm_control_panel,date,datetime,event,media_player,text,time,update,valve,water_heater}.py and the components of these domains — states and attributes"
-ours     = "src/adapter/entities/shown.rs, event in mod.rs. Versions of an update are compared as numbers with points between them; other ones are only the same or not. A player that announces something is playing"
+upstream = "homeassistant/components/esphome/{alarm_control_panel,date,datetime,event,media_player,text,time,update,valve,water_heater}.py and the components of these domains — states, attributes and what they are told"
+ours     = "src/adapter/entities/{shown,commands}.rs, event in mod.rs. The state of a text that is a password is unknown here, because a state is on the page and in the history. An operation mode that comes with a temperature is told as well. Versions of an update are compared as numbers with points between them; other ones are only the same or not. A player that announces something is playing"
 
 # ---- unmapped (not in this crate) --------------------------------------------
 
@@ -167,9 +167,14 @@ priority = "phase-1b"
 note     = "Home Assistant keeps what a device has said (entry_data.py::async_save_to_store). Here a sleeping device is unavailable until it has been awake once."
 
 [[unmapped]]
-area     = "Setting valve, text, date, time, date with time, update, water heater, alarm and media player"
+area     = "A board that was replaced and keeps the entities of the one before (repairs.py, manager.py::async_replace_device)"
 priority = "phase-1b"
-note     = "They are shown. The hub has services for them, and their commands are not in src/messages.rs yet, so a call for one is refused."
+note     = "The log says how to take in the new one. Its entities have new ids next to the old ones, because the hub cannot give an entity another unique id."
+
+[[unmapped]]
+area     = "What a media player is to play: files and stations of the home, and a change into a format that the player takes (media_player.py::_get_proxy_url)"
+priority = "phase-2"
+note     = "An address on the network is passed on as it is."
 
 [[unmapped]]
 area     = "Camera, siren, infrared, radio"
