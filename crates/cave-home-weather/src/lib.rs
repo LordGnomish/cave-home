@@ -61,9 +61,15 @@
 
 mod ask;
 mod condition;
+mod error;
 mod forecast;
 mod kept;
 mod pace;
+mod service;
+mod weather;
+
+pub use error::WeatherError;
+pub use weather::Weather;
 
 use cave_home_automation::place::Place;
 
