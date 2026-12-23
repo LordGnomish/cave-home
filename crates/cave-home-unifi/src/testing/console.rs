@@ -12,6 +12,8 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+use time::OffsetDateTime;
+use time::macros::format_description;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
@@ -121,6 +123,8 @@ pub struct Mind {
     ears: Mutex<Vec<(String, UnboundedSender<Message>)>>,
     /// Whether it does what it is told and says so.
     pub obeys: Mutex<bool>,
+    /// How many seconds its clock is ahead of the right time.
+    pub ahead: Mutex<i64>,
 }
 
 /// A running console.
@@ -145,6 +149,7 @@ impl Console {
             faults: Mutex::default(),
             ears: Mutex::default(),
             obeys: Mutex::new(true),
+            ahead: Mutex::default(),
         });
         Self::run(mind, Identity::new()?, "127.0.0.1:0".parse()?).await
     }
@@ -358,7 +363,8 @@ async fn serve(mind: &Mind, acceptor: TlsAcceptor, guest: TcpStream) -> Result<(
             None => mind.answer(&request, &body),
         };
         let head = format!(
-            "HTTP/1.1 {status} X\r\ncontent-length: {}\r\n{headers}\r\n",
+            "HTTP/1.1 {status} X\r\ndate: {}\r\ncontent-length: {}\r\n{headers}\r\n",
+            date(*mind.ahead.lock())?,
             answer.len()
         );
         stream.write_all(head.as_bytes()).await?;
@@ -634,6 +640,16 @@ impl Mind {
             _ => (404, String::new(), b"{}".to_vec()),
         }
     }
+}
+
+/// The time of a clock that is this many seconds ahead, as it stands in an
+/// answer (RFC 9110, 5.6.7).
+fn date(ahead: i64) -> Result<String, TestError> {
+    let form = format_description!(
+        "[weekday repr:short], [day] [month repr:short] [year] [hour]:[minute]:[second] GMT"
+    );
+    let time = OffsetDateTime::now_utc() + time::Duration::seconds(ahead);
+    Ok(time.format(form)?)
 }
 
 /// The time by the clock of the console, in seconds since 1970, some seconds

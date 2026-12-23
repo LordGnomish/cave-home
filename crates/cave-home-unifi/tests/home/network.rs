@@ -218,6 +218,43 @@ async fn however_long_the_delay_is_the_family_is_there() -> TestResult {
     house.stop().await
 }
 
+/// Its clock is ten minutes behind or ahead, and nobody has noticed. When it has
+/// heard of a phone last it says by that clock.
+#[tokio::test]
+async fn a_console_whose_clock_is_wrong_knows_who_is_there() -> TestResult {
+    for ahead in [600_i64, -600] {
+        let by_its_clock =
+            |silent: i64| json!(seconds_ago(0).saturating_add_signed(ahead - silent));
+        let mut things = things();
+        for client in &mut things.active {
+            let is_jonas = client["mac"] == JONAS;
+            client["last_seen"] = by_its_clock(if is_jonas { 100 } else { 1 });
+        }
+        let scratch = Scratch::new()?;
+        let console = Console::start(things).await?;
+        let mind = &console.mind;
+        *mind.ahead.lock() = ahead;
+        let home = scratch.home()?;
+        let mut settings = config(&scratch, &console);
+        quick(30)(&mut settings);
+        let unifi = Unifi::start(settings, &home)?;
+        until_it_is(&home, MIRAS, "home").await?;
+        if ahead < 0 {
+            // Jonas has left before, and not ten minutes later.
+            until_it_is(&home, JONASS, "not_home").await?;
+        }
+        // Somebody puts the clock right.
+        *mind.ahead.lock() = 0;
+        mind.network("sta:sync", &phone(JONAS, "Jonas's phone"));
+        until_it_is(&home, JONASS, "home").await?;
+        assert_eq!(state(&home, MIRAS).as_deref(), Some("home"));
+        within("the stop", unifi.stop()).await?;
+        home.stop().await?;
+        console.stop().await?;
+    }
+    Ok(())
+}
+
 /// It has left in the middle of the conversation: the console thinks that it
 /// has a cable now, and that it was active a moment ago.
 #[tokio::test]
