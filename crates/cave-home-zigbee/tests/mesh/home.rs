@@ -4,7 +4,9 @@
 
 use crate::devices::Device;
 use crate::stick::Stick;
-use crate::support::{Scratch, TestError, TestResult, add, is_so, start, until, waiting};
+use crate::support::{
+    Scratch, TestError, TestResult, add, config, is_so, running, start, until, waiting,
+};
 use cave_home_automation::rules;
 use cave_home_hub::feature::light::{EFFECT, FLASH, TRANSITION};
 use cave_home_hub::{Home, HomeConfig, NewEntity, State, color};
@@ -682,11 +684,31 @@ async fn things_without_a_device_go() -> TestResult {
     assert_eq!(plug.name(), "Kettle");
     let stick = house.stop().await?;
 
+    // Both files are lost. That a new network begins is only known when the
+    // stick is there.
     std::fs::remove_file(file(DEVICES_FILE))?;
     std::fs::remove_file(file(NETWORK_FILE))?;
-    stick.with(|world| world.network = None);
-    let house = House::with(stick, &scratch, Vec::new()).await?;
+    stick.with(|world| {
+        world.network = None;
+        world.plugged = false;
+    });
+    let mesh = Mesh::start(config(&stick, &scratch))?;
+    waiting(&mesh).await?;
+    let home = Home::start(HomeConfig {
+        data_dir: scratch.path().to_owned(),
+    })?;
+    let zigbee = Zigbee::start(home.clone(), mesh.clone());
+    let house = House {
+        stick,
+        mesh,
+        home,
+        zigbee,
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(house.state("switch.plug").is_some());
+    house.stick.with(|world| world.plugged = true);
     is_so("it is gone", || house.state("switch.plug").is_none()).await?;
+    running(&house.mesh).await?;
     add(&house.stick, &house.mesh, vec![Device::lamp(LAMP)]).await?;
     house.until_it_is("light.colour_lamp", "off").await?;
     let stick = house.stop().await?;

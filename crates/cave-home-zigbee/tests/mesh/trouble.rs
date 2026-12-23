@@ -1104,14 +1104,57 @@ async fn a_device_that_missed_a_message_is_looked_for() -> TestResult {
     Ok(())
 }
 
+/// It was away for long, so it was asked less and less often. Once it is heard
+/// that is over, also for the next time.
+#[tokio::test]
+async fn the_pauses_begin_anew() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mut settings = attentive(&stick, &scratch);
+    settings.timing.look = Duration::from_millis(100);
+    let mesh = Mesh::start(settings)?;
+    running(&mesh).await?;
+    add(&stick, &mesh, vec![Device::plug(PLUG)]).await?;
+    stick.with(|world| world.device(PLUG).listens = false);
+    let told = mesh.command(Eui64(PLUG), 1, 6, 1, &[]).await;
+    assert!(told.is_err());
+    // At about 0.1, 0.3, 0.7, 1.5 and 3.1 seconds, and then not before 6.3.
+    let asked = stick.with(|world| world.lost);
+    is_so("it is asked five times", || {
+        stick.with(|world| world.lost) >= asked + 5
+    })
+    .await?;
+    stick.with(|world| {
+        world.device(PLUG).listens = true;
+        world.act(PLUG, |device| device.set(1, 6, 0, &[0]));
+    });
+    is_so("it is back", || is_available(&mesh, PLUG)).await?;
+    // Let what it is asked now be answered.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    stick.with(|world| world.device(PLUG).listens = false);
+    let told = mesh.command(Eui64(PLUG), 1, 6, 1, &[]).await;
+    assert!(told.is_err());
+    stick.with(|world| world.device(PLUG).listens = true);
+    let begin = Instant::now();
+    is_so("it is found", || is_available(&mesh, PLUG)).await?;
+    assert!(begin.elapsed() < Duration::from_millis(1200));
+    mesh.stop().await?;
+    Ok(())
+}
+
 /// The stick has seen it join, and that is all that is heard.
 #[tokio::test]
 async fn one_that_joins_without_a_word_is_asked() -> TestResult {
     let scratch = Scratch::new()?;
     let stick = Stick::new(14).await?;
-    let mesh = Mesh::start(attentive(&stick, &scratch))?;
-    running(&mesh).await?;
     for (address, is_deaf) in [(PLUG, false), (LAMP, true)] {
+        let mut settings = attentive(&stick, &scratch);
+        if !is_deaf {
+            // It is asked soon, and not at the next look.
+            settings.timing.look = Duration::from_secs(3600);
+        }
+        let mesh = Mesh::start(settings)?;
+        running(&mesh).await?;
         mesh.permit_join(Duration::from_secs(100)).await?;
         let is_in = stick.with(|world| {
             world.announcements_are_lost = true;
@@ -1131,8 +1174,8 @@ async fn one_that_joins_without_a_word_is_asked() -> TestResult {
             stick.with(|world| world.device(address).listens = true);
         }
         is_so("it is set up", || is_set_up(&mesh, address)).await?;
+        mesh.stop().await?;
     }
-    mesh.stop().await?;
     Ok(())
 }
 
@@ -1189,6 +1232,10 @@ async fn a_stick_that_falls_silent_is_missed() -> TestResult {
     let stick = Stick::new(14).await?;
     let mesh = Mesh::start(attentive(&stick, &scratch))?;
     running(&mesh).await?;
+    // Nothing is under way any more: not the question for the counter, which is
+    // asked after the start and then every ten minutes.
+    is_so("it is asked", || stick.with(|world| world.counted) > 0).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
     stick.with(|world| world.fault = Some(Fault::CutOff));
     let why = waiting(&mesh).await?;
     assert!(why.contains("does not work"), "{why}");
