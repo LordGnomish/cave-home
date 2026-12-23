@@ -29,6 +29,7 @@ use tokio::task::AbortHandle;
 
 use crate::automation::cause::Cause;
 use crate::automation::checks::Moment;
+use crate::automation::circles::Starts;
 use crate::automation::engine::{Automation, AutomationConfig, EVENT_AUTOMATION_TRIGGERED};
 use crate::automation::plan::{Exceeded, Mode, Plan};
 use crate::automation::watch::{Around, Attached, Firing, Follower};
@@ -56,6 +57,8 @@ pub struct Rule {
     place: Mutex<Place>,
     /// In the mode `queued` one run at a time holds this.
     queue: tokio::sync::Mutex<()>,
+    /// How often it has been started lately.
+    starts: Starts,
     /// What starts it, until it is taken away.
     triggers: Mutex<Vec<Attached>>,
 }
@@ -116,7 +119,7 @@ impl Follower for Rule {
         let Some(variables) = self.variables(firing.variables) else {
             return;
         };
-        if !self.is_met(&variables) {
+        if !self.is_met(&variables) || self.starts.is_resting(&self.id, &self.home.sm, &variables) {
             return;
         }
         let context = following(firing.context.as_ref());
@@ -162,6 +165,7 @@ impl Rule {
             }),
             place: Mutex::default(),
             queue: tokio::sync::Mutex::default(),
+            starts: Starts::default(),
             triggers: Mutex::default(),
         })
     }

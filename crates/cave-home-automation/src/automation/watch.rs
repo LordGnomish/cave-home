@@ -27,8 +27,8 @@ use tokio::task::AbortHandle;
 
 use super::cause::Cause;
 use super::checks::{
-    Measure, Said, duration, has_one_of, is_enabled, is_same, is_there, kind_of, said_by, targeted,
-    value_of,
+    Measure, Said, duration, has_one_of, is_enabled, is_same, is_targeted, is_there, kind_of,
+    said_by, targeted, value_of,
 };
 use super::places::zone_event;
 use super::plan::{
@@ -45,6 +45,9 @@ use crate::event_bus::{
 use crate::state::{State, StateMachine, valid_entity_id};
 use crate::template::seen::Seen;
 use crate::template::{self, Span, Stamp, Template, Variables, is_yes, states};
+
+/// How long a template that goes through many entities has between two looks.
+const PAUSE: Duration = Duration::from_secs(1);
 
 /// What a trigger says to whoever follows it.
 pub struct Firing {
@@ -151,6 +154,14 @@ impl Attached {
             watching.watch.memory.lock().armed = true;
         }
         self
+    }
+
+    /// Whether its template says `true`, in upper or lower case.
+    pub fn says_true(&self) -> bool {
+        self.watches.iter().any(|watching| {
+            let memory = watching.watch.memory.lock();
+            matches!(&memory.answer, Answer::Text(text) if text.eq_ignore_ascii_case("true"))
+        })
     }
 }
 
@@ -502,6 +513,10 @@ struct Memory {
     answer: Answer,
     /// What it looked at then.
     seen: Seen,
+    /// When it was asked last, by how long the clock has been running.
+    asked_at: Duration,
+    /// It is asked again in a moment.
+    asks_later: Option<AbortHandle>,
     waits: Waits,
     /// Nobody holds the trigger any more.
     is_over: bool,
@@ -609,6 +624,9 @@ impl Watch {
         let mut memory = self.memory.lock();
         memory.is_over = true;
         memory.end_waits();
+        if let Some(task) = memory.asks_later.take() {
+            task.abort();
+        }
         drop(memory);
     }
 
@@ -630,11 +648,12 @@ impl Watch {
         else {
             return;
         };
-        let there = targeted(aim, &self.around.sm).into_iter();
-        let there: Vec<String> = there.map(|(state, _)| state.entity_id).collect();
-        let is_there = there.iter().any(|there| there == id);
+        // Only the one that has changed is looked up: everybody waits for this.
+        let is_there = is_targeted(aim, id, &self.around.sm);
         if *which != Which::Any {
             if is_there {
+                let there = targeted(aim, &self.around.sm).into_iter();
+                let there: Vec<String> = there.map(|(state, _)| state.entity_id).collect();
                 self.see_one_of(event, aim, &there);
             }
             return;
@@ -720,6 +739,7 @@ impl Watch {
                         self.tell(&mut memory, &error);
                     }
                 }
+                memory.asked_at = self.around.sm.clock().running();
                 let goes_by_time = seen.time;
                 memory.seen = seen;
                 drop(memory);
@@ -733,6 +753,51 @@ impl Watch {
             }
             _ => {}
         }
+    }
+
+    /// How long the template has to wait with its look at a change of `id`. One
+    /// that names the entity has none; one that goes through all of a kind, or
+    /// through everything, is asked once in [`PAUSE`], because everybody in the
+    /// home waits for its answer.
+    ///
+    /// # Upstream: `homeassistant/helpers/template/render_info.py`, where one that
+    ///   goes through everything has a pause of a minute
+    fn is_too_soon(&self, id: &str) -> Duration {
+        let memory = self.memory.lock();
+        let is_named = memory.seen.names(id);
+        let asked_at = memory.asked_at;
+        drop(memory);
+        let since = self.around.sm.clock().running().saturating_sub(asked_at);
+        if is_named {
+            Duration::ZERO
+        } else {
+            PAUSE.saturating_sub(since)
+        }
+    }
+
+    /// Asks the template in `wait`, because of `event`, unless it is about to be
+    /// asked already.
+    fn ask_later(self: &Arc<Self>, wait: Duration, event: &Event) {
+        let mut memory = self.memory.lock();
+        if memory.is_over || memory.asks_later.is_some() {
+            return;
+        }
+        let pause = self.around.sm.clock().sleep(wait);
+        let (watch, event) = (Arc::downgrade(self), event.clone());
+        let task = tokio::spawn(async move {
+            pause.await;
+            let Some(watch) = watch.upgrade() else { return };
+            let sides = Sides::of(&event);
+            let mut ask = || {
+                watch.memory.lock().asks_later = None;
+                watch.judged(Some((&event, &sides)), |memory| {
+                    watch.judge_template(memory)
+                });
+            };
+            watch.safely(|| watch.around.bus.in_turn(&mut ask));
+        });
+        memory.asks_later = Some(task.abort_handle());
+        drop(memory);
     }
 
     /// Asks the template again whenever a new minute begins.
@@ -843,10 +908,15 @@ impl Watch {
             }
             Eye::Template(_) => {
                 let id = event.data.get("entity_id").and_then(Json::as_str);
-                let matters = id.is_some_and(|id| self.memory.lock().seen.has(id));
-                if matters {
+                let Some(id) = id.filter(|id| self.memory.lock().seen.has(id)) else {
+                    return;
+                };
+                let wait = self.is_too_soon(id);
+                if wait.is_zero() {
                     let sides = Sides::of(event);
                     self.judged(Some((event, &sides)), |memory| self.judge_template(memory));
+                } else {
+                    self.ask_later(wait, event);
                 }
             }
             Eye::HourOf { entity_id, .. } if is_of(entity_id) => {
@@ -1244,6 +1314,7 @@ impl Watch {
             return Verdict::NOTHING;
         };
         let (answer, seen) = Seen::of(|| template.text(&self.around.variables));
+        memory.asked_at = self.around.sm.clock().running();
         let answer = match answer {
             Ok(text) => {
                 memory.seen = seen;

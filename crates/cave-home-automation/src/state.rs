@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use time::OffsetDateTime;
 
+use crate::automation::circles::Switched;
 use crate::clock::Clock;
 use crate::context::Context;
 use crate::error::{HassError, HassResult};
@@ -337,6 +338,7 @@ pub struct StateMachine {
     clock: Clock,
     templates: Templates,
     places: OnceLock<Box<dyn Places>>,
+    switched: Switched,
 }
 
 impl fmt::Debug for StateMachine {
@@ -391,6 +393,7 @@ impl StateMachine {
             clock,
             templates: Templates::new(),
             places: OnceLock::new(),
+            switched: Switched::default(),
         }
     }
 
@@ -402,6 +405,11 @@ impl StateMachine {
 
     pub(crate) fn places(&self) -> Option<&dyn Places> {
         self.places.get().map(|places| &**places)
+    }
+
+    /// What rules have switched lately.
+    pub(crate) const fn switched(&self) -> &Switched {
+        &self.switched
     }
 
     pub(crate) const fn templates(&self) -> &Templates {

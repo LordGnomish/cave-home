@@ -348,6 +348,7 @@ impl Run {
         let (domain, service) = parts
             .ok_or_else(|| HassError::Other(format!("`{name}` is not the name of an action")))?;
         self.turn().await;
+        self.home.sm.switched().note(&self.home.sm, &fields);
         let (data, context) = (Some(Json::Object(fields)), Some(self.context.clone()));
         let call = self
             .home
@@ -505,6 +506,12 @@ impl Run {
         let mut attached = attached?;
         if wait.is_template {
             attached = attached.into_iter().map(Attached::armed).collect();
+            if attached.iter().any(Attached::says_true) {
+                // It has become so since the step has looked.
+                let remaining = until.map(|until| until.saturating_sub(clock.running()));
+                said(remaining, true, nobody());
+                return Ok(());
+            }
         }
         let timeout = async {
             match until {

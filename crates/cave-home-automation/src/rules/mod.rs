@@ -89,7 +89,9 @@
 //! They know the states, the variables of the rule, `trigger`, `this`, `wait`,
 //! `repeat` and `context`, and the rooms and devices of a home that has them.
 //! One that a trigger or a wait asks is asked again when what it has looked at
-//! changes, and every minute if it asks for the time.
+//! changes, and every minute if it asks for the time. One that goes through all
+//! lamps or all entities is asked once a second at most (in Home Assistant once
+//! a minute for all entities).
 //!
 //! # Rules that look at rules
 //!
@@ -98,6 +100,24 @@
 //! by the runs of rules, unless it names such an entity in `event_data`, and
 //! what follows from a run never starts the same rule again by way of these
 //! entities. In Home Assistant such rules start each other without an end.
+//!
+//! # Two lamps that go together
+//!
+//! Rules that make each lamp follow the other start each other for ever once
+//! the lamps are in different states. Such a rule has to look first whether the
+//! other lamp is so already:
+//!
+//! ```yaml
+//! - triggers: { trigger: state, entity_id: light.desk, to: ["on", "off"] }
+//!   conditions: "{{ not is_state('light.shelf', trigger.to_state.state) }}"
+//!   actions:
+//!     - action: "light.turn_{{ trigger.to_state.state }}"
+//!       target: { entity_id: light.shelf }
+//! ```
+//!
+//! A rule that is started more than twenty times in ten seconds by what rules
+//! have switched rests for a minute, and the log names it. Home Assistant lets
+//! it go on.
 //!
 //! # A rule in two forms
 //!
