@@ -387,6 +387,14 @@ fn what_is_put_in_the_place_of_many_items_has_a_size() {
     ] {
         assert_eq!(read(&chain(more, 5, "|length"), "a"), "Failed", "{more}");
     }
+    // Without a text of all of them as well.
+    let put = "{{ value|map('iif','abcdefghijklmnop')|list|length }}";
+    assert_eq!(read(put, &"x".repeat(256)), "256");
+    assert_eq!(read(put, &"x".repeat(300)), "Failed");
+    let nested = "{{ value_json|map('map','iif','abcdefghijklmnop')|list|length }}";
+    let lists = |count: usize| format!("[{}[1,1]]", "[1,1],".repeat(count - 1));
+    assert_eq!(read(nested, &lists(10)), "10");
+    assert_eq!(read(nested, &lists(1000)), "Failed");
     // What goes to every item is short, wherever it comes from.
     let long = "x".repeat(300);
     for (given, is_short) in [
@@ -463,6 +471,9 @@ fn all_that_a_template_looks_at_has_an_end() {
         );
         assert_eq!(read(&often, &numbers), "Failed", "{one}");
     }
+    let long = "a".repeat(100_000);
+    assert_eq!(read(&chain("|upper", 12, "|length"), &long), "100000");
+    assert_eq!(read(&chain("|upper", 13, "|length"), &long), "Failed");
     // Sorted by four names, and not by more.
     let things = list(r#"{"a":1,"b":2}"#, 3);
     let by = |names: &str| {
@@ -473,6 +484,8 @@ fn all_that_a_template_looks_at_has_an_end() {
     };
     assert_eq!(by("a,b,a,b"), "3");
     assert_eq!(by("a,b,a,b,a"), "Failed");
+    assert_eq!(by(&"a".repeat(255)), "3");
+    assert_eq!(by(&"a".repeat(256)), "Failed");
     let path = |count: usize| {
         format!(
             "{{{{ value_json|sum(attribute='{}a') }}}}",
@@ -485,6 +498,22 @@ fn all_that_a_template_looks_at_has_an_end() {
     assert_eq!(read(&parts(3), &list("1", 3000)), "3000");
     assert_eq!(read(&parts(120), &list("1", 30_000)), "Failed");
     assert_eq!(read("{{ {'a': value[0:2]}['a'] }}", "abc"), "ab");
+    let copies = |template: &str| {
+        let checked = check(template, &[]);
+        checked.map(|checked| checked.total.bytes(1_000_000) / 1_000_000)
+    };
+    for (template, count) in [
+        ("{{ value }}", 1),
+        ("{{ value[1] }}", 1),
+        ("{{ value[1:] }}", 2),
+        ("{{ value[1:][:2] }}", 3),
+        ("{{ {'a': value}['a'] }}", 1),
+        ("{{ value[{'a': 1}['a']] }}", 1),
+        ("{{ (value ~ 'a') }}", 1),
+        ("{{ [value] ~ 'a' }}", 10),
+    ] {
+        assert_eq!(copies(template), Ok(count), "{template}");
+    }
 }
 
 /// The more there is to look at in one step, the fewer steps there are.

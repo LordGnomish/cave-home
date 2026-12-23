@@ -416,6 +416,13 @@ mod tests {
         let long = |length| json!({ "payload_available": "x".repeat(length) });
         assert_eq!(count(with(1, long(4000))), Ok(1));
         assert_eq!(count(with(1, long(4096))), Err(Problem::TooLong));
+        let thing = |count| {
+            let mut says = topics(count);
+            says["command_topic"] = json!("a");
+            crate::entity::Entity::read("switch", Fields(says.as_object()?)).err()
+        };
+        assert_eq!(thing(16), None);
+        assert_eq!(thing(17), Some(Problem::Value("availability")));
         // The same for the text that `~` stands for.
         let switch = place("homeassistant/switch/a/config").ok_or("no place")?;
         let with_base = |topics: usize| {
