@@ -357,7 +357,7 @@ fn a_log_that_nobody_reads_for_a_while_holds_up_no_home() -> TestResult {
         line.split_once(" lines are missing here")?.0.parse().ok()
     });
     let missing: Vec<usize> = missing.collect();
-    assert!((1..=4).contains(&missing.len()), "{missing:?}");
+    assert!((1..=2).contains(&missing.len()), "{missing:?}");
     let there = printed.iter().filter(|line| line.contains("`number_"));
     assert!(there.count() + missing.iter().sum::<usize>() >= 5000);
     let last = printed.last().ok_or("it said nothing")?;

@@ -161,26 +161,26 @@ mod tests {
         while !output.waiting().lines.is_empty() {
             thread::yield_now();
         }
-        for number in 1..=MOST + 3 {
+        let last = MOST + LATEST + 3;
+        for number in 1..=last {
             output.put(number.to_string());
         }
         // It is not written, however long somebody waits for it.
         output.wait(Duration::from_millis(10));
-        for _ in 0..=MOST {
-            go.send(())?;
-        }
-        for number in 0..=MOST {
-            assert_eq!(lines.recv()?, number.to_string());
-        }
-        // The next one has room again, or nobody says anything any more.
-        output.put("again".to_owned());
-        for _ in 0..2 {
-            go.send(())?;
-        }
-        assert_eq!(
-            lines.recv()?,
-            "3 lines are missing here: whoever reads this log was too slow for them"
+        // The first ones are there, and so are the last ones: how it has begun, and
+        // how it has ended.
+        let numbers = |from: usize, to: usize| (from..=to).map(|number| number.to_string());
+        let mut expected: Vec<String> = numbers(0, MOST).collect();
+        expected.push(
+            "3 lines are missing here: whoever reads this log was too slow for them".to_owned(),
         );
+        expected.extend(numbers(MOST + 4, last));
+        for line in expected {
+            go.send(())?;
+            assert_eq!(lines.recv()?, line);
+        }
+        output.put("again".to_owned());
+        go.send(())?;
         assert_eq!(lines.recv()?, "again");
         Ok(())
     }
@@ -190,7 +190,7 @@ mod tests {
     fn there_are_few_lines_about_those_that_are_missing() -> TestResult {
         let (output, go, lines) = slow()?;
         output.put("first".to_owned());
-        for _ in 0..=MOST {
+        for _ in 0..=MOST + LATEST {
             output.put("more".to_owned());
         }
         // From now on somebody takes a line whenever there is another one.
@@ -209,7 +209,7 @@ mod tests {
     fn the_end_waits_for_the_last_line_and_for_the_gap() -> TestResult {
         let output: &'static Output = Box::leak(Box::new(Output::new()));
         let written = Arc::new(Mutex::new(Vec::new()));
-        for number in 0..=MOST {
+        for number in 0..=MOST + LATEST {
             output.put(number.to_string());
         }
         let lines = written.clone();
@@ -220,9 +220,12 @@ mod tests {
         })?;
         output.wait(Duration::from_secs(60));
         let lines = written.lock().unwrap_or_else(PoisonError::into_inner);
-        assert_eq!(lines.len(), MOST + 1);
-        let last = lines.last().ok_or("nothing")?;
-        assert!(last.starts_with("1 line is missing here"), "{last}");
+        assert_eq!(lines.len(), MOST + LATEST + 1);
+        assert!(
+            lines[MOST].starts_with("1 line is missing here"),
+            "{lines:?}"
+        );
+        assert_eq!(lines[MOST + LATEST], (MOST + LATEST).to_string());
         drop(lines);
         // Nothing to wait for.
         let begun = Instant::now();
