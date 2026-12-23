@@ -75,7 +75,7 @@ fn what_is_wrong_is_told_with_its_line() {
     let deep = format!("{}1{}", "[".repeat(20), "]".repeat(20));
     let in_house = |from: &str, to: &str| house().replacen(from, to, 1);
     let cases = [
-        (String::new(), "line 1: `latitude` is missing"),
+        (String::new(), "line 1: there is nothing in the file"),
         (long, "line 1: the file is too long"),
         (deep, "line 1: too many blocks"),
         ("latitude: [1".to_owned(), "this is no YAML from here on"),

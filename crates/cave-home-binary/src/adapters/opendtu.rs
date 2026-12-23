@@ -2,7 +2,8 @@
 //! `opendtu:`: microinverters behind an `OpenDTU`. It is no part of Home
 //! Assistant 2026.5.2; the fields are named as in its other parts.
 
-use super::{Adapter, NotNow, With, house};
+use super::house::{self, Addresses};
+use super::{Adapter, NotNow, With};
 use crate::configuration::{HomeSettings, Reading, Section};
 use crate::log::log_line;
 use cave_home_solar_hoymiles::home::{OpenDtu, OpenDtuConfig};
@@ -47,8 +48,9 @@ impl Adapter for Microinverters {
 
 fn settings(section: &Section<'_>, home: &HomeSettings) -> Vec<OpenDtuConfig> {
     let mut configs = Vec::new();
+    let mut addresses = Addresses::default();
     for node in section.items() {
-        let Some(block) = node.block("an OpenDTU", section.found) else {
+        let Some(block) = house::block(node, "an OpenDTU", section.found) else {
             continue;
         };
         let address = house::address(&block, PORT, section.found);
@@ -63,6 +65,9 @@ fn settings(section: &Section<'_>, home: &HomeSettings) -> Vec<OpenDtuConfig> {
         let pace = house::pace(&block);
         block.finish();
         let Some(address) = address else { continue };
+        if addresses.has(&address, pace, &node.place, false, section.found) {
+            continue;
+        }
         configs.push(OpenDtuConfig {
             password,
             site: house::site(home),
