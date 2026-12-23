@@ -25,6 +25,7 @@ mod history;
 mod house;
 mod hue;
 mod knx;
+mod matter;
 mod messages;
 mod opendtu;
 mod presence;
@@ -54,6 +55,7 @@ const ALL: &[Entry] = &[
     entry::<tasmota::Tasmota>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
+    entry::<matter::MatterDevices>(),
     entry::<sunspec::Inverters>(),
     entry::<evcc::Wallboxes>(),
     entry::<opendtu::Microinverters>(),

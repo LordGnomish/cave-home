@@ -57,6 +57,14 @@ pub enum Command {
         words: Vec<String>,
         flags: Box<ConfigLayer>,
     },
+    /// The same, for an order that cannot be taken back. The home says what it
+    /// would do, and does it when a person agrees: that is [`AGREED`] behind the
+    /// words.
+    OrderAfterAsking {
+        to: &'static str,
+        words: Vec<String>,
+        flags: Box<ConfigLayer>,
+    },
     /// Print the resolved configuration.
     ConfigShow,
     /// Join this node to an existing home (carries the invite the wizard
@@ -169,6 +177,7 @@ pub fn parse(argv: &[String]) -> Result<Command, ParseError> {
         "check-automations" => parse_look(rest, Look::Rules),
         "check-config" => parse_look(rest, Look::Settings),
         "hue" => parse_hue(rest),
+        "matter" => parse_matter(rest),
         "status" => no_args(rest, Command::Status),
         "version" => no_args(rest, Command::Version),
         "help" => Ok(Command::Help {
@@ -353,6 +362,68 @@ fn parse_hue(rest: &[String]) -> Result<Command, ParseError> {
         }),
         other => Err(ParseError::UnknownCommand(format!("hue {other}"))),
     }
+}
+
+/// The word that says in an order that a person has agreed.
+pub const AGREED: &str = "--yes";
+
+/// Whether somebody who was asked has said yes with this line.
+#[must_use]
+pub fn agrees(answer: &str) -> bool {
+    matches!(answer.trim().to_lowercase().as_str(), "y" | "yes")
+}
+
+/// What a person wants of the Matter devices. The words are for the adapter in
+/// the home that runs, which knows whether they are right.
+fn parse_matter(rest: &[String]) -> Result<Command, ParseError> {
+    let Some((sub, tail)) = rest.split_first() else {
+        return Err(ParseError::MissingArgument(
+            "matter action (add, devices or remove)",
+        ));
+    };
+    let help = || Command::Help {
+        topic: Some("matter".to_string()),
+    };
+    let sub = sub.as_str();
+    if is_help_flag(sub) {
+        return Ok(help());
+    }
+    if !matches!(sub, "add" | "devices" | "remove") {
+        return Err(ParseError::UnknownCommand(format!("matter {sub}")));
+    }
+    let mut flags = ConfigLayer::empty(Layer::Flags);
+    let (mut names, mut has_agreed) = (Vec::new(), false);
+    let mut it = tail.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "-h" | "--help" => return Ok(help()),
+            "--data-dir" => flags.data_dir = Some(take(&mut it, arg)?),
+            AGREED if sub == "remove" => has_agreed = true,
+            other if other.starts_with('-') => {
+                return Err(ParseError::UnknownFlag(other.to_string()));
+            }
+            // The digits often stand on the box in groups.
+            other if sub == "add" || (sub == "remove" && names.is_empty()) => names.push(other),
+            other => return Err(ParseError::UnexpectedArgument(other.to_string())),
+        }
+    }
+    let missing = match sub {
+        "add" => "code of the device: the digits on its box, or the text of the square code",
+        _ => "device: `cave-home matter devices` shows them",
+    };
+    if names.is_empty() && sub != "devices" {
+        return Err(ParseError::MissingArgument(missing));
+    }
+    let name = Some(names.join(" ")).filter(|name| !name.is_empty());
+    let agreed = has_agreed.then(|| AGREED.to_string());
+    let words = [Some(sub.to_string()), name, agreed];
+    let words = words.into_iter().flatten().collect();
+    let (to, flags) = ("matter", Box::new(flags));
+    Ok(if sub == "remove" && !has_agreed {
+        Command::OrderAfterAsking { to, words, flags }
+    } else {
+        Command::Order { to, words, flags }
+    })
 }
 
 fn parse_config(rest: &[String]) -> Result<Command, ParseError> {
@@ -651,6 +722,34 @@ cave-home hue pair <address> — make your Hue bridge a part of your home
                          you say otherwise)
 ";
 
+/// The page about Matter devices.
+const MATTER_PAGE: &str = "\
+cave-home matter — add Matter devices to your home, or remove them
+
+  The device has to be in your network already: at the cable, in your Wi-Fi,
+  or shared by the app that it is in now. The home has to run while you use
+  these commands, and they are for the user it runs as: if the system started
+  your home, put `sudo` in front.
+
+  matter add <code>        add the device with this code: the digits on its box
+                           or in its app, 3497-011-2332 for example. The text
+                           of the square code, which begins with MT:, works as
+                           well. Once begun, it goes on if you press Ctrl-C
+  matter devices           show your Matter devices, and which of them cannot
+                           be reached
+  matter remove <device>   remove a device and everything that belongs to it.
+                           One of its names is enough, light.porch for example.
+                           It says first what goes with it, and asks
+
+  Options:
+    --yes                only with remove: do not ask
+    --data-dir <path>    where your home's data is (/var/lib/cave-home unless
+                         you say otherwise)
+
+  If a device is not found: a code often works for some minutes only. Switch the
+  device off and on, or let its app show you a new code.
+";
+
 /// Grandma-friendly help text. `topic` selects a per-command page; `None` is
 /// the top-level overview. Pure: returns the string, never prints.
 #[must_use]
@@ -661,6 +760,7 @@ pub fn help_text(topic: Option<&str>) -> String {
         Some("check-automations") => rules_page(),
         Some("check-config") => settings_page(),
         Some("hue") => HUE_PAGE.to_string(),
+        Some("matter") => MATTER_PAGE.to_string(),
         Some("server" | "serve") => role_page(ServeRole::Server),
         Some("agent") => role_page(ServeRole::Agent),
         Some("etcd") => role_page(ServeRole::Etcd),
@@ -720,6 +820,9 @@ cave-home — your home, in one place
     check-automations  look for mistakes in your rules
     check-config       look for mistakes in the settings of your home
     hue pair           make your Hue bridge a part of your home
+    matter add         add a Matter device to your home
+    matter devices     show your Matter devices
+    matter remove      remove a Matter device
     config show        show how your home is started
     version            show which build you are running
     help <topic>       explain one of these commands

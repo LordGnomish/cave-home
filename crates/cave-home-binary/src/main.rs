@@ -10,6 +10,7 @@
 //! other K3s-style roles. `run --plan` prints the bring-up plan and boots
 //! nothing.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -95,6 +96,10 @@ fn dispatch(command: &Command) -> ExitCode {
                 let folder = Path::new(&cfg.data_dir);
                 say(orders::give(folder, to, words, |line| println!("{line}")))
             }
+            Err(code) => code,
+        },
+        Command::OrderAfterAsking { to, words, flags } => match resolve(Some(flags)) {
+            Ok(cfg) => order_after_asking(Path::new(&cfg.data_dir), to, words),
             Err(code) => code,
         },
         // The following surfaces are modelled in the pure-logic core but not
@@ -215,6 +220,25 @@ fn pair_hue(folder: &Path, address: &str) -> ExitCode {
     };
     let ask = |what: &str| println!("{what}");
     say(runtime.block_on(pairing::pair_hue(folder, address, ask)))
+}
+
+/// Give the home an order that cannot be taken back. It says first what that
+/// means, and somebody has to agree.
+fn order_after_asking(folder: &Path, to: &str, words: &[String]) -> ExitCode {
+    let give = |words: &[String]| orders::give(folder, to, words, |line| println!("{line}"));
+    match give(words) {
+        Ok(said) => println!("{said}"),
+        Err(why) => return say(Err(why)),
+    }
+    print!("Go on? Type `yes` or `no`: ");
+    let _ = std::io::stdout().flush();
+    let mut answer = String::new();
+    let _ = std::io::stdin().read_line(&mut answer);
+    if !cli::agrees(&answer) {
+        return say(Err("Nothing has been changed.".to_owned()));
+    }
+    let agreed = [words, &[cli::AGREED.to_owned()]].concat();
+    say(give(&agreed))
 }
 
 /// Print what a command has found out. What a person has to do something about
