@@ -13,8 +13,9 @@
 //! - [`Notifications`]: the server that the app talks to, the accounts, the
 //!   services of the home and the other ways out.
 //!
-//! `cave-home run` does not start the messages yet. The example `messages`
-//! does: `cargo run -p cave-home-notify --example messages -- <folder>`.
+//! `cave-home run` starts the messages when there is a `notifications.yaml` in
+//! the data folder. The example `messages` starts nothing else:
+//! `cargo run -p cave-home-notify --example messages -- <folder>`.
 //!
 //! # What a family does
 //!
