@@ -178,7 +178,7 @@ note     = "The broker inside the hub is not the way for pictures (Frigate has i
 [[unmapped]]
 area     = "Where people are, tags and messages for people (device_tracker.py, tag.py, notify.py)"
 priority = "phase-2"
-note     = "The home has no persons and no tags yet."
+note     = "Not reached in the first step. The announcement is named in the log."
 
 [[unmapped]]
 area     = "Things that are not shown until somebody wants them (`enabled_by_default: false`), and `entity_category`"
