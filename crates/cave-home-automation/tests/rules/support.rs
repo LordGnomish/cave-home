@@ -131,6 +131,12 @@ impl Home {
             .map(|call| call.action)
             .collect()
     }
+
+    /// Waits for the next call. With the clock of a test that is stopped,
+    /// the time a rule waits passes at once.
+    pub async fn next_call(&mut self) -> Option<Call> {
+        self.calls.recv().await.flatten()
+    }
 }
 
 /// A trigger for the moment `entity_id` goes on.
