@@ -7,6 +7,7 @@
 //! What a lamp shows and what it can be asked for: brightness from 1 to 255
 //! and white in Kelvin in the home, percent and mirek at the bridge.
 
+use super::scenes::Choice;
 use crate::v2::color::{
     hs_to_xy, hsv_to_rgb, kelvin_to_hs, kelvin_to_mired, mirek_to_kelvin, rgb_to_hs, xy_to_full_rgb,
 };
@@ -57,8 +58,8 @@ pub struct Now {
     effect: Option<String>,
     /// How bright it was before it went off slowly.
     before: Option<f64>,
-    /// When the home chose it last, for a scene.
-    pub chosen: Option<String>,
+    /// When it was chosen last, for a scene.
+    pub choice: Choice,
 }
 
 impl Now {

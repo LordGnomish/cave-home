@@ -45,7 +45,8 @@ pub struct Thing {
     pub look: Option<Look>,
     pub is_available: bool,
     /// `None` for a button: its state is when it was pressed last, and the
-    /// bridge does not know that.
+    /// bridge does not know that. For a scene it is when it was chosen last, in
+    /// the words of the bridge, if that says so.
     pub state: Option<String>,
     pub attributes: Attributes,
     /// The ids of the lamps in it, for a group.
@@ -395,14 +396,13 @@ impl<'a> Index<'a> {
             shown["brightness"] = json!(brightness);
             shown["is_dynamic"] = json!(has_several("color") || has_several("color_temperature"));
         }
-        // When it was chosen last, as the home writes it.
+        // When it was chosen last.
         let chosen = scene["status"]["last_recall"].as_str();
-        let chosen = chosen.and_then(|time| time.strip_suffix('Z'));
         Some(Thing {
             domain: "scene",
             name: format!("{} {own_name}", part.name),
             is_smart,
-            state: chosen.map(|time| format!("{time}+00:00")),
+            state: chosen.map(str::to_owned),
             attributes: attributes(&shown),
             ..part
         })

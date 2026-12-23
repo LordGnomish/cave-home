@@ -79,7 +79,7 @@ webpki = { package = "rustls-webpki", version = "0.103", default-features = fals
 ], optional = true }
 
 # The time of a button press, as Home Assistant writes it.
-time = { version = "0.3", features = ["formatting", "macros"], optional = true }
+time = { version = "0.3", features = ["formatting", "macros", "parsing"], optional = true }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "io-util", "test-util", "net"] }

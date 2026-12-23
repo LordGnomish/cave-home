@@ -15,8 +15,8 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
-use time::OffsetDateTime;
 use time::macros::format_description;
+use time::{OffsetDateTime, UtcOffset};
 use tokio::time::Instant;
 
 /// The event of the home for a button, as in Home Assistant
@@ -128,7 +128,7 @@ impl Shown {
 
         let mut details = press.details.clone();
         details.insert("event_type".to_owned(), json!(press.event_type));
-        entity.pressed = Some((now(), details));
+        entity.pressed = Some((written(OffsetDateTime::now_utc()), details));
         if let Some((_, attributes)) = entity.reported.clone() {
             let (state, attributes) = entity.state(None, &attributes);
             entity.report(state, attributes)?;
@@ -229,11 +229,11 @@ impl Shown {
             }
             has_changed |= if thing.is_available {
                 let (state, attributes) = if thing.is_scene() {
-                    // In the Hue app or by the home, whatever was later. Both
-                    // are written so that the later one is the greater.
-                    let chosen = entity.now.lock().chosen.clone();
-                    let state = thing.state.clone().max(chosen);
-                    (state.unwrap_or_else(|| "unknown".to_owned()), attributes)
+                    let mut now = entity.now.lock();
+                    if let Some(time) = &thing.state {
+                        now.choice.by_the_bridge(time);
+                    }
+                    (now.choice.state(), attributes)
                 } else {
                     entity.state(thing.state.as_deref(), &attributes)
                 };
@@ -262,7 +262,18 @@ impl Shown {
         } else {
             thing.target.clone().map(|target| {
                 let now = now.clone();
-                Arc::new(Way { link, target, now }) as Arc<dyn Control>
+                let lamps = thing.lamps.iter().flatten();
+                let lamps = lamps.filter_map(|lamp| {
+                    let lamp = self.entities.get(&("light".to_owned(), lamp.clone()))?;
+                    Some(lamp.now.clone())
+                });
+                let lamps = lamps.collect();
+                Arc::new(Way {
+                    link,
+                    target,
+                    now,
+                    lamps,
+                }) as Arc<dyn Control>
             })
         };
         let new = NewEntity {
@@ -408,10 +419,12 @@ fn unless_stopped(told: Result<(), Refused>) -> Result<(), Refused> {
     }
 }
 
-/// The time, as Home Assistant writes it in the state of an event.
-pub fn now() -> String {
+/// `time` as Home Assistant writes it in the state of an event.
+pub fn written(time: OffsetDateTime) -> String {
     let form = format_description!(
         "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]+00:00"
     );
-    OffsetDateTime::now_utc().format(form).unwrap_or_default()
+    time.to_offset(UtcOffset::UTC)
+        .format(form)
+        .unwrap_or_default()
 }

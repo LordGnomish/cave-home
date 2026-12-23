@@ -14,7 +14,7 @@ use super::words::Language;
 use crate::discovery::BridgeConfig;
 use crate::errors::{HueError, HueResult, from_hue_error};
 use crate::tls::{BridgeCertificate, Fingerprint};
-use crate::util::normalize_bridge_id;
+use crate::util::bridge_id;
 use crate::v2::transport::{ReqwestTransport, base_url};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
@@ -313,8 +313,21 @@ impl PairedBridge {
         }
     }
 
+    /// Keep its address in the folder `data_dir`, if this is still the bridge
+    /// that was paired last. Another one stays there.
+    pub(super) async fn keep_address(&self, data_dir: &Path) -> Result<(), PairingError> {
+        let (folder, bridge) = (data_dir.to_owned(), self.clone());
+        in_background(move || match Self::load(&folder) {
+            Ok(there) if there.at(bridge.host.clone()) == bridge => {
+                save(&folder, &bridge.to_stored())
+            }
+            _ => Ok(()),
+        })
+        .await
+    }
+
     /// Keep it in the folder `data_dir`, in the place of the one before.
-    pub(super) async fn keep(&self, data_dir: &Path) -> Result<(), PairingError> {
+    async fn keep(&self, data_dir: &Path) -> Result<(), PairingError> {
         let (folder, content) = (data_dir.to_owned(), self.to_stored());
         in_background(move || save(&folder, &content)).await
     }
@@ -347,16 +360,14 @@ async fn about(bridge: &ReqwestTransport) -> Result<About, PairingError> {
         .await
         .map_err(|_| PairingError::NotFound)?;
     let config: BridgeConfig = serde_json::from_str(&text).map_err(|_| PairingError::NotABridge)?;
+    let bridge_id = bridge_id(&config.bridge_id).ok_or(PairingError::NotABridge)?;
     // One that has the second version of the interface wants a key for it.
-    let is_new = match bridge.exchange(Method::GET, "clip/v2/resource", None).await {
-        Ok((403, _)) => true,
-        Ok((429 | 500.., _)) | Err(_) => return Err(PairingError::NoAnswer),
+    let is_new = match bridge.status(Method::GET, "clip/v2/resource").await {
+        Ok(403) => true,
+        Ok(429 | 500..) | Err(_) => return Err(PairingError::NoAnswer),
         Ok(_) => false,
     };
-    Ok(About {
-        bridge_id: normalize_bridge_id(&config.bridge_id),
-        is_new,
-    })
+    Ok(About { bridge_id, is_new })
 }
 
 async fn ask_for_key(bridge: &ReqwestTransport) -> Result<String, PairingError> {

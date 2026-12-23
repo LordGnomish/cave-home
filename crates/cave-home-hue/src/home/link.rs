@@ -180,6 +180,8 @@ pub struct Way {
     pub target: Target,
     /// How it is at the moment.
     pub now: Arc<Lock<Now>>,
+    /// The same of each lamp in it, for a room or a zone.
+    pub lamps: Vec<Arc<Lock<Now>>>,
 }
 
 impl Way {
@@ -219,10 +221,17 @@ impl Control for Way {
                     if let Some(flash) = wanted.flash {
                         return self.flash(flash).await;
                     }
-                    let before = self.now.lock().to_come_back_to();
+                    // Somebody may switch on only one of the lamps then.
+                    let all = std::iter::once(&self.now).chain(&self.lamps);
+                    let before: Vec<Option<f64>> = all
+                        .clone()
+                        .map(|now| now.lock().to_come_back_to())
+                        .collect();
                     self.send(turn_off(wanted.transition)).await?;
                     if wanted.transition.is_some() {
-                        self.now.lock().goes_off_slowly(before);
+                        for (now, before) in all.zip(before) {
+                            now.lock().goes_off_slowly(before);
+                        }
                     }
                     Ok(())
                 }

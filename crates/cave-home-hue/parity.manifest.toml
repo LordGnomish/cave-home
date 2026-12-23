@@ -316,6 +316,11 @@ priority = "phase-2"
 note     = "Home Assistant has it disabled at first. Without it a device is `unavailable`."
 
 [[unmapped]]
+area     = "The brightness of before for a room whose lamps went off slowly one after the other"
+priority = "phase-2"
+note     = "The bridge has one brightness for a room, so its lamps come back in the last, dark moment. Home Assistant has the same gap. The other way round, one lamp of a room that went off slowly, is as bright as before here."
+
+[[unmapped]]
 area     = "The single points of a light strip with several colours (`gradient`)"
 priority = "phase-2"
 note     = "Home Assistant has nothing for it either. A strip is one lamp with one colour; a scene of the Hue app gives it several."

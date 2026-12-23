@@ -11,13 +11,15 @@
 use super::pairing::{About, PairingError, look_at};
 use super::words::Language;
 use crate::discovery::{NupnpEntry, URL_NUPNP};
-use crate::util::normalize_bridge_id;
+use crate::util::bridge_id;
 use reqwest::Client;
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 use thiserror::Error;
 use tokio::task::JoinSet;
+use tokio::time::{Instant, timeout_at};
 
 pub mod mdns;
 
@@ -28,8 +30,10 @@ pub const LISTEN: Duration = Duration::from_secs(3);
 const HUE_LIMIT: Duration = Duration::from_secs(10);
 const LONGEST_LIST: usize = 64 * 1024;
 
-/// The most bridges that are looked at. A home has one or two.
-const MOST: usize = 16;
+/// The most places that are looked at, and how long all of that can take. A home
+/// has one bridge or two.
+pub const MOST: usize = 16;
+pub const LIMIT: Duration = Duration::from_secs(10);
 
 /// The model of the round bridge, which has nothing this hub could talk to.
 const ROUND: &str = "BSB001";
@@ -102,9 +106,9 @@ impl Heard {
         }
     }
 
-    /// Its id in the form the home has it in.
+    /// Its id in the form the home has it in, `None` if it says none.
     pub fn id(&self) -> Option<String> {
-        self.bridge_id.as_deref().map(normalize_bridge_id)
+        self.bridge_id.as_deref().and_then(bridge_id)
     }
 }
 
@@ -192,11 +196,14 @@ pub async fn among(heard: Vec<Heard>) -> Result<Vec<FoundBridge>, FindError> {
         });
     }
     let mut found: Vec<FoundBridge> = Vec::new();
-    while let Some(looked) = looking.join_next().await {
+    let until = Instant::now() + LIMIT;
+    while let Ok(Some(looked)) = timeout_at(until, looking.join_next()).await {
         found.extend(looked.ok().flatten());
     }
     found.sort_by(|one, other| (&one.host, &one.bridge_id).cmp(&(&other.host, &other.bridge_id)));
-    found.dedup_by(|one, other| one.bridge_id == other.bridge_id);
+    // One with a cable that is in the Wi-Fi as well has two addresses.
+    let mut ids = BTreeSet::new();
+    found.retain(|bridge| ids.insert(bridge.bridge_id.clone()));
     if found.is_empty() {
         Err(FindError::NothingFound)
     } else {

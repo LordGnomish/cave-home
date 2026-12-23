@@ -19,6 +19,7 @@ use crate::v2::controllers::base::V2Request;
 use crate::v2::events::{CONNECTION_TIMEOUT, HueEvent};
 use crate::v2::eventstream::OpenStream;
 use crate::v2::state::Resources;
+use crate::v2::transport::ReqwestTransport;
 use cave_home_hub::service::ServiceHandle;
 use cave_home_hub::{Home, Refused};
 use parking_lot::Mutex;
@@ -28,8 +29,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::oneshot;
-use tokio::task::JoinHandle;
-use tokio::time::{Instant, sleep, sleep_until};
+use tokio::task::{JoinHandle, JoinSet};
+use tokio::time::{Instant, sleep, sleep_until, timeout};
 
 /// The settings of the connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,9 +127,11 @@ pub struct Pace {
     /// missing.
     pub look_again: Duration,
     /// Where the home asks for a bridge that has another address now, how long
-    /// it listens for the answer, and how often it does so at most.
+    /// it listens for the answer, how long all of that can take, and how often
+    /// it does so at most.
     pub network: SocketAddr,
     pub listen: Duration,
+    pub search_limit: Duration,
     pub search_gap: Duration,
 }
 
@@ -143,6 +146,7 @@ impl Default for Pace {
             look_again: Duration::from_secs(10),
             network: mdns::EVERYBODY,
             listen: finding::LISTEN,
+            search_limit: finding::LIMIT,
             search_gap: Duration::from_secs(60),
         }
     }
@@ -340,10 +344,6 @@ impl Connection {
 
     /// Whether the bridge is at another address now. Then that is where it is
     /// reached from now on, also after the next start.
-    ///
-    /// Anybody can say in the home network to be this bridge. So it is asked
-    /// for something: only the one that was paired has its certificate, and no
-    /// other gets to see the key.
     async fn has_moved(&mut self) -> bool {
         let is_soon = self
             .searched_at
@@ -352,30 +352,19 @@ impl Connection {
             return false;
         }
         self.searched_at = Some(Instant::now());
-        let heard = mdns::ask(self.pace.network, self.pace.listen).await;
-        for bridge in heard.unwrap_or_default() {
-            let host = bridge.host();
-            let is_it = bridge.id().as_deref() == Some(self.paired.bridge_id());
-            if !is_it || host == self.paired.host() {
-                continue;
-            }
-            let moved = self.paired.at(host);
-            let Ok((transport, certificate)) = moved.transport() else {
-                continue;
-            };
-            if transport.get("resource/bridge").await.is_err() {
-                continue;
-            }
-            tracing::info!(target: "cave_home_hue", "the bridge has another address now");
-            if let Err(error) = moved.keep(&self.data_dir).await {
-                tracing::warn!(target: "cave_home_hue", "{error}");
-            }
-            self.shared.link.go_by(transport);
-            self.certificate = certificate;
-            self.paired = moved;
-            return true;
+        let search = search(self.paired.clone(), self.pace.network, self.pace.listen);
+        let found = timeout(self.pace.search_limit, search).await;
+        let Some((moved, transport, certificate)) = found.ok().flatten() else {
+            return false;
+        };
+        tracing::info!(target: "cave_home_hue", "the bridge has another address now");
+        if let Err(error) = moved.keep_address(&self.data_dir).await {
+            tracing::warn!(target: "cave_home_hue", "{error}");
         }
-        false
+        self.shared.link.go_by(transport);
+        self.certificate = certificate;
+        self.paired = moved;
+        true
     }
 
     /// Be connected until the connection ends.
@@ -487,6 +476,38 @@ impl Connection {
         let _ = self.shown.nothing_is_known();
         *self.shared.status.lock() = HueStatus::Stopped;
     }
+}
+
+/// Look for `paired` in the home network at an address that is not its own, by
+/// asking `network` and listening for `time`.
+///
+/// Anybody can say there to be this bridge. So it is asked for something: only
+/// the one that was paired has its certificate, and no other gets to see the
+/// key.
+async fn search(
+    paired: PairedBridge,
+    network: SocketAddr,
+    time: Duration,
+) -> Option<(PairedBridge, ReqwestTransport, Arc<BridgeCertificate>)> {
+    let mut heard = mdns::ask(network, time).await.ok()?;
+    heard.retain(|bridge| {
+        bridge.id().as_deref() == Some(paired.bridge_id()) && bridge.host() != paired.host()
+    });
+    let mut asking = JoinSet::new();
+    for bridge in heard.into_iter().take(finding::MOST) {
+        let moved = paired.at(bridge.host());
+        asking.spawn(async move {
+            let (transport, certificate) = moved.transport().ok()?;
+            transport.get("resource/bridge").await.ok()?;
+            Some((moved, transport, certificate))
+        });
+    }
+    while let Some(asked) = asking.join_next().await {
+        if let Ok(Some(found)) = asked {
+            return Some(found);
+        }
+    }
+    None
 }
 
 /// `list` if it is everything a bridge knows. A bridge knows itself: an answer

@@ -14,7 +14,9 @@ use parking_lot::Mutex;
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 /// The way to each scene, by the id of its resource.
 pub type Scenes = Arc<Mutex<HashMap<String, SceneWay>>>;
@@ -28,6 +30,64 @@ pub struct SceneWay {
     /// Whether it changes with the time of the day by itself.
     pub is_smart: bool,
     pub now: Arc<Mutex<Now>>,
+}
+
+/// How far the clocks of the home and of the bridge can be apart, together with
+/// the time a command takes.
+const APART: Duration = Duration::from_secs(10);
+
+/// When a scene was chosen last.
+///
+/// The home knows it when it has asked the bridge, and the bridge says so by its
+/// own clock, before its answer or some time later. That is one choice, and a
+/// rule for it runs once.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Choice {
+    time: Option<OffsetDateTime>,
+    /// Whether it was the home that chose it.
+    is_of_home: bool,
+    /// When the bridge has said so.
+    heard_at: Option<Instant>,
+}
+
+impl Choice {
+    /// The bridge says that it was chosen at `time`.
+    pub fn by_the_bridge(&mut self, time: &str) {
+        let Ok(time) = OffsetDateTime::parse(time, &Rfc3339) else {
+            return;
+        };
+        let is_known = self.time.is_some_and(|known| {
+            let apart = if self.is_of_home {
+                APART
+            } else {
+                Duration::ZERO
+            };
+            time <= known + apart
+        });
+        if !is_known {
+            *self = Self {
+                time: Some(time),
+                is_of_home: false,
+                heard_at: Some(Instant::now()),
+            };
+        }
+    }
+
+    /// The home has chosen it just now, by a command it began at `began`.
+    fn by_the_home(&mut self, began: Instant) {
+        // The bridge was quicker to say so.
+        let is_heard = !self.is_of_home && self.heard_at.is_some_and(|heard_at| heard_at >= began);
+        if !is_heard {
+            self.time = Some(OffsetDateTime::now_utc());
+        }
+        self.is_of_home = true;
+    }
+
+    /// As the state of the scene.
+    pub fn state(&self) -> String {
+        let state = self.time.map(super::shown::written);
+        state.unwrap_or_else(|| "unknown".to_owned())
+    }
 }
 
 /// How a scene is to be shown. What is `None` is as the scene has it.
@@ -44,6 +104,7 @@ struct Wanted {
 
 impl SceneWay {
     async fn choose(&self, wanted: Wanted) -> Result<(), ControlError> {
+        let began = Instant::now();
         if self.is_smart {
             let body = json!({"recall": {"action": "activate"}});
             self.link.send("smart_scene", &self.id, body).await?;
@@ -68,7 +129,7 @@ impl SceneWay {
             let body = json!({ "recall": recall });
             self.link.send("scene", &self.id, body).await?;
         }
-        self.now.lock().chosen = Some(super::shown::now());
+        self.now.lock().choice.by_the_home(began);
         self.link.chosen.notify_one();
         Ok(())
     }
