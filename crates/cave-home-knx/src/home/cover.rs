@@ -206,14 +206,7 @@ impl Blind {
     /// Up or down was said.
     fn moves(&mut self, direction: Direction, is_own: bool, now: Instant) {
         self.stopping = None;
-        let was_to_stop = self.stop.take().is_some();
-        // On its way there already, perhaps to a place that it finds itself. One
-        // that the hub was to stop goes to the end now.
-        let is_on_its_way = self.travel.moving(now) == Some(direction);
         let wanted = self.wanted.filter(|_| is_own);
-        if is_on_its_way && wanted.is_none() && !was_to_stop {
-            return;
-        }
         let from = self.travel.position(now);
         self.goes(direction.end(), now);
         // It may have been there while the command was on its way. If there is a
