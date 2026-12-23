@@ -117,7 +117,7 @@ async fn rules_about_zones() -> TestResult {
     let (command, _) = within(rig.asked.recv())
         .await?
         .ok_or("the home has ended")?;
-    assert_eq!(command, Command::TurnOff);
+    assert!(matches!(command, Command::TurnOff { .. }));
     presence.report(PHONE, old_town)?;
     let (command, _) = within(rig.asked.recv())
         .await?
@@ -132,7 +132,7 @@ async fn rules_about_zones() -> TestResult {
     let (command, _) = within(rig.asked.recv())
         .await?
         .ok_or("the home has ended")?;
-    assert_eq!(command, Command::TurnOff);
+    assert!(matches!(command, Command::TurnOff { .. }));
     presence.report(PHONE, TOWER)?;
     crate::support::has_run(&rig.home, "arrives", 1).await?;
     rig.stop().await

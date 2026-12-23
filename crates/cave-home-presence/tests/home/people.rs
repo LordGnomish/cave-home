@@ -110,7 +110,7 @@ async fn two_people_with_three_devices() -> TestResult {
     let (command, _) = within(rig.asked.recv())
         .await?
         .ok_or("the home has ended")?;
-    assert_eq!(command, Command::TurnOff);
+    assert!(matches!(command, Command::TurnOff { .. }));
     has_run(&rig.home, "down", 1).await?;
     assert_eq!(rig.state("zone.home"), "0");
 
@@ -151,7 +151,7 @@ async fn a_rule_finds_everything_as_it_is_now() -> TestResult {
     let (command, _) = within(rig.asked.recv())
         .await?
         .ok_or("the home has ended")?;
-    assert_eq!(command, Command::TurnOff);
+    assert!(matches!(command, Command::TurnOff { .. }));
     rig.stop().await
 }
 
