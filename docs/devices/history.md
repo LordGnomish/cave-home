@@ -105,6 +105,9 @@ sudo cave-home history remove binary_sensor.bedroom_motion
 sudo systemctl start cave-home
 ```
 
+[Copies of your home](../backup.md) from before still have it, until they are
+removed.
+
 If the device is still there, it begins anew, unless you leave it out as above. A
 device that you remove from your home keeps its history until you do this, or
 until it is too old.
