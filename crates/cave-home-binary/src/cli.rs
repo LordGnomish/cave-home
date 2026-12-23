@@ -953,10 +953,10 @@ mod tests {
     }
 
     #[test]
-    fn the_help_names_the_address_and_the_port_that_apply_without_the_option() -> TestResult {
-        let help = help_text(Some("run"));
+    fn the_help_names_what_applies_when_an_option_is_left_out() -> TestResult {
         let defaults = ConfigLayer::defaults();
         let options = [
+            ("--data-dir", defaults.data_dir),
             ("--bind", defaults.bind_addr),
             ("--port", defaults.bind_port.map(|port| port.to_string())),
             ("--device-bind", defaults.device_addr),
@@ -967,10 +967,173 @@ mod tests {
         ];
         for (option, default) in options {
             let default = default.ok_or_else(|| format!("no default for `{option}`"))?;
-            let text = about(&help, option).ok_or_else(|| format!("nothing on `{option}`"))?;
-            assert!(text.contains(&default), "{default} is not in: {text}");
+            for page in ["run", "server", "serve"] {
+                let text = about(&help_text(Some(page)), option)
+                    .ok_or_else(|| format!("{page}: nothing on `{option}`"))?;
+                assert!(text.contains(&default), "{default} is not in: {text}");
+            }
         }
         Ok(())
+    }
+
+    /// The options that `page` explains, one after the other.
+    fn options_on(page: &str) -> Vec<&str> {
+        page.lines()
+            .filter_map(|line| line.split_whitespace().next())
+            .filter(|word| word.starts_with("--"))
+            .collect()
+    }
+
+    #[test]
+    fn the_pages_of_run_and_server_explain_every_option() {
+        let options = [
+            "--name",
+            "--role",
+            "--data-dir",
+            "--bind",
+            "--port",
+            "--device-bind",
+            "--device-port",
+            "--log-level",
+        ];
+        for topic in ["server", "serve"] {
+            assert_eq!(options_on(&help_text(Some(topic))), options, "{topic}");
+        }
+        let run = help_text(Some("run"));
+        assert_eq!(options_on(&run), [&options[..], &["--plan"]].concat());
+    }
+
+    /// An option four columns from the left, what it is about in the 26th.
+    #[test]
+    fn the_options_stand_in_columns() -> TestResult {
+        for topic in ["run", "server", "agent", "etcd"] {
+            let page = help_text(Some(topic));
+            let (_, options) = page.split_once("Options:\n").ok_or("no options")?;
+            for line in options.lines().take_while(|line| !line.is_empty()) {
+                let text = line.trim_start();
+                let column = if text.starts_with("--") { 4 } else { 25 };
+                assert_eq!(line.len() - text.len(), column, "{topic}: {line}");
+            }
+        }
+        Ok(())
+    }
+
+    /// `agent` and `etcd` take every option of `server`, but only these three
+    /// make a difference to them.
+    #[test]
+    fn the_pages_of_agent_and_etcd_say_what_they_do_not_do() {
+        for (topic, not_done) in [
+            ("agent", "does not join another home yet"),
+            ("etcd", "without the port for your devices"),
+        ] {
+            let page = help_text(Some(topic));
+            assert!(page.contains(not_done), "{page}");
+            assert_eq!(options_on(&page), ["--name", "--bind", "--port"], "{page}");
+            for option in ["--role", "--data-dir", "--device-bind", "--device-port"] {
+                assert!(page.contains(&format!("`{option}`")), "{option}: {page}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_command_shows_a_page_of_its_own_when_it_is_asked_for_help() -> TestResult {
+        let commands: [(&[&str], &str); 15] = [
+            (&["run"], "run"),
+            (&["server"], "server"),
+            (&["serve"], "server"),
+            (&["agent"], "agent"),
+            (&["etcd"], "etcd"),
+            (&["status"], "status"),
+            (&["config"], "config"),
+            (&["config", "check"], "config"),
+            (&["config", "show"], "config"),
+            (&["node"], "node"),
+            (&["node", "list"], "node"),
+            (&["node", "join"], "node"),
+            (&["backup"], "backup"),
+            (&["restore"], "restore"),
+            (&["version"], "version"),
+        ];
+        let overview = help_text(None);
+        for (command, topic) in commands {
+            for flag in ["-h", "--help"] {
+                let line = [command, &[flag]].concat();
+                let help = Command::Help {
+                    topic: Some(topic.to_string()),
+                };
+                assert_eq!(parse(&argv(&line))?, help, "{line:?}");
+            }
+            assert_ne!(help_text(Some(topic)), overview, "{topic}");
+            // `help` with the command as it is typed.
+            assert_eq!(help_text(Some(command[0])), help_text(Some(topic)));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_help_only_names_commands_that_there_are() -> TestResult {
+        let mut named = 0;
+        for topic in [
+            None,
+            Some("run"),
+            Some("server"),
+            Some("agent"),
+            Some("etcd"),
+            Some("status"),
+            Some("config"),
+            Some("node"),
+            Some("backup"),
+            Some("restore"),
+            Some("version"),
+        ] {
+            let page = help_text(topic);
+            // What stands between two backquotes, on one line or on two.
+            for quoted in page.split('`').skip(1).step_by(2) {
+                let mut words = quoted.split_whitespace();
+                if words.next() == Some("cave-home") {
+                    let line: Vec<String> = words.map(str::to_string).collect();
+                    parse(&line).map_err(|error| format!("`{quoted}`: {error}"))?;
+                    named += 1;
+                }
+            }
+        }
+        assert!(named > 0, "the help names no command");
+        Ok(())
+    }
+
+    /// The program has no automations, no cameras, no voice control and no
+    /// dashboard yet (`crate::server::starts`).
+    #[test]
+    fn the_page_of_run_does_not_promise_what_is_not_there_yet() -> TestResult {
+        let page = help_text(Some("run"));
+        let (intro, _) = page.split_once("Options:").ok_or("no options")?;
+        let intro = intro.split_whitespace().collect::<Vec<_>>().join(" ");
+        for sentence in intro.split(". ") {
+            let missing = ["automation", "camera", "voice", "dashboard", "light"]
+                .iter()
+                .any(|part| sentence.to_ascii_lowercase().contains(part));
+            assert!(!missing || sentence.contains("not ready yet"), "{sentence}");
+        }
+        // What there is: devices reach one another with the sign-in.
+        assert!(intro.contains(crate::sign_in::FILE_NAME), "{intro}");
+        Ok(())
+    }
+
+    /// Nothing reads the level so far.
+    #[test]
+    fn the_help_says_that_the_level_of_detail_makes_no_difference_yet() -> TestResult {
+        for topic in ["run", "server"] {
+            let text = about(&help_text(Some(topic)), "--log-level").ok_or("not explained")?;
+            assert!(text.contains("no difference yet"), "{text}");
+        }
+        Ok(())
+    }
+
+    /// `config` knows the settings a home has without options, and no others.
+    #[test]
+    fn the_page_of_config_says_that_there_is_no_file_for_settings_yet() {
+        let page = help_text(Some("config"));
+        assert!(page.contains("no file for settings yet"), "{page}");
     }
 
     #[test]
