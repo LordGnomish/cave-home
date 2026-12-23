@@ -1201,3 +1201,253 @@ async fn a_home_that_has_stopped_is_left_alone() -> TestResult {
     house.mesh.stop().await?;
     Ok(())
 }
+
+const BLIND: u64 = 0x0200_0000_0000_00c1;
+
+/// 0 is closed in the home, and open for the blind.
+#[tokio::test]
+async fn a_blind_goes_where_it_shall() -> TestResult {
+    let scratch = Scratch::new()?;
+    let house = House::new(&scratch, vec![Device::blind(BLIND, 0x08, 0x1b)]).await?;
+    let blind = "cover.blind";
+    let state = house.until_it_is(blind, "open").await?;
+    assert_eq!(state.attributes["device_class"], json!("blind"));
+    assert_eq!(state.attributes["supported_features"], json!(255));
+    assert_eq!(state.attributes["current_position"], json!(100));
+    assert_eq!(state.attributes["current_tilt_position"], json!(100));
+    let of = json!({ "entity_id": blind });
+    house.call("cover", "close_cover", of.clone()).await?;
+    let state = house.until_it_is(blind, "closed").await?;
+    assert_eq!(state.attributes["current_position"], json!(0));
+    let to = json!({ "entity_id": blind, "position": 30 });
+    house.call("cover", "set_cover_position", to).await?;
+    house
+        .until_it_has(blind, "current_position", &json!(30))
+        .await?;
+    house.until_it_is(blind, "open").await?;
+    let to = json!({ "entity_id": blind, "tilt_position": 80 });
+    house.call("cover", "set_cover_tilt_position", to).await?;
+    house
+        .until_it_has(blind, "current_tilt_position", &json!(80))
+        .await?;
+    house.call("cover", "open_cover_tilt", of.clone()).await?;
+    house
+        .until_it_has(blind, "current_tilt_position", &json!(100))
+        .await?;
+    // The slats alone: the blind itself stays.
+    house
+        .until_it_has(blind, "current_position", &json!(30))
+        .await?;
+    house.call("cover", "stop_cover", of).await?;
+    let commands = house
+        .stick
+        .with(|world| world.device(BLIND).commands.clone());
+    let commands: Vec<_> = commands
+        .iter()
+        .filter(|(cluster, _, _)| *cluster == 0x102)
+        .map(|(_, command, payload)| (*command, payload.clone()))
+        .collect();
+    let expected = [
+        (1, vec![]),
+        (5, vec![70]),
+        (8, vec![20]),
+        (8, vec![0]),
+        (2, vec![]),
+    ];
+    assert_eq!(commands, expected);
+    house.stop().await?;
+    Ok(())
+}
+
+/// Some do not know where they are, and some have only slats.
+#[tokio::test]
+async fn a_blind_can_do_no_more_than_it_says() -> TestResult {
+    const SLATS: u64 = BLIND + 1;
+    let scratch = Scratch::new()?;
+    let simple = Device::blind(BLIND, 0x04, 0x03);
+    let house = House::new(&scratch, vec![simple, Device::blind(SLATS, 0x07, 0x13)]).await?;
+    let (curtain, slats) = ("cover.blind", "cover.blind_2");
+    house
+        .until_it_has(curtain, "supported_features", &json!(11))
+        .await?;
+    let state = house.until_it_is(curtain, "unknown").await?;
+    assert_eq!(state.attributes["device_class"], json!("curtain"));
+    house
+        .call("cover", "open_cover", json!({ "entity_id": curtain }))
+        .await?;
+    let state = house.until_it_is(slats, "open").await?;
+    assert_eq!(state.attributes["supported_features"], json!(240));
+    house
+        .call("cover", "close_cover_tilt", json!({ "entity_id": slats }))
+        .await?;
+    house.until_it_is(slats, "closed").await?;
+    house.stop().await?;
+    Ok(())
+}
+
+const VALVE: u64 = 0x0200_0000_0000_00d1;
+
+#[tokio::test]
+async fn a_radiator_is_as_warm_as_somebody_wants() -> TestResult {
+    let scratch = Scratch::new()?;
+    let house = House::new(&scratch, vec![Device::radiator(VALVE)]).await?;
+    let radiator = "climate.radiator";
+    let state = house.until_it_is(radiator, "heat").await?;
+    for (name, expected) in [
+        ("hvac_modes", json!(["off", "heat"])),
+        ("current_temperature", json!(19.5)),
+        ("temperature", json!(20.0)),
+        ("min_temp", json!(5.0)),
+        ("max_temp", json!(30.0)),
+        ("supported_features", json!(385)),
+    ] {
+        assert_eq!(state.attributes.get(name), Some(&expected), "{name}");
+    }
+    let to = json!({ "entity_id": radiator, "temperature": 21.5 });
+    house.call("climate", "set_temperature", to).await?;
+    house
+        .until_it_has(radiator, "temperature", &json!(21.5))
+        .await?;
+    house
+        .call("climate", "turn_off", json!({ "entity_id": radiator }))
+        .await?;
+    house.until_it_is(radiator, "off").await?;
+    let to = json!({ "entity_id": radiator, "temperature": 18, "hvac_mode": "heat" });
+    house.call("climate", "set_temperature", to).await?;
+    house.until_it_is(radiator, "heat").await?;
+    house
+        .until_it_has(radiator, "temperature", &json!(18.0))
+        .await?;
+    // Somebody turns its wheel.
+    house.act(VALVE, |valve| {
+        valve.set(1, 0x201, 0x12, &2300_i16.to_le_bytes())
+    });
+    house
+        .until_it_has(radiator, "temperature", &json!(23.0))
+        .await?;
+    house.until_it_is("sensor.radiator_battery", "90").await?;
+    house.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_air_conditioner_has_two_temperatures() -> TestResult {
+    let scratch = Scratch::new()?;
+    let house = House::new(&scratch, vec![Device::air_conditioner(VALVE)]).await?;
+    let cooler = "climate.air_conditioner";
+    let state = house.until_it_is(cooler, "heat").await?;
+    assert_eq!(
+        state.attributes["hvac_modes"],
+        json!(["off", "heat", "cool", "heat_cool"])
+    );
+    assert_eq!(state.attributes["supported_features"], json!(387));
+    assert_eq!(state.attributes["temperature"], json!(20.0));
+    assert_eq!(state.attributes["hvac_action"], json!("idle"));
+    let to = json!({ "entity_id": cooler, "hvac_mode": "cool" });
+    house.call("climate", "set_hvac_mode", to).await?;
+    let state = house.until_it_is(cooler, "cool").await?;
+    assert_eq!(state.attributes["temperature"], json!(26.0));
+    assert_eq!(state.attributes["min_temp"], json!(16.0));
+    // Of the one that counts now.
+    let to = json!({ "entity_id": cooler, "temperature": 24 });
+    house.call("climate", "set_temperature", to).await?;
+    house
+        .until_it_has(cooler, "temperature", &json!(24.0))
+        .await?;
+    let to = json!({ "entity_id": cooler, "hvac_mode": "heat_cool",
+        "target_temp_low": 19, "target_temp_high": 25 });
+    house.call("climate", "set_temperature", to).await?;
+    house.until_it_is(cooler, "heat_cool").await?;
+    house
+        .until_it_has(cooler, "target_temp_low", &json!(19.0))
+        .await?;
+    house
+        .until_it_has(cooler, "target_temp_high", &json!(25.0))
+        .await?;
+    house
+        .until_it_has(cooler, "temperature", &Value::Null)
+        .await?;
+    house.act(VALVE, |device| device.set(1, 0x201, 0x29, &[2, 0]));
+    house
+        .until_it_has(cooler, "hvac_action", &json!("cooling"))
+        .await?;
+    house.stop().await?;
+    Ok(())
+}
+
+const DOOR: u64 = 0x0200_0000_0000_00e1;
+
+#[tokio::test]
+async fn a_lock_obeys_whoever_knows_its_code() -> TestResult {
+    let scratch = Scratch::new()?;
+    let locks = vec![Device::lock(DOOR, true), Device::lock(DOOR + 1, false)];
+    let house = House::new(&scratch, locks).await?;
+    let (careful, simple) = ("lock.lock", "lock.lock_2");
+    let state = house.until_it_is(careful, "locked").await?;
+    assert!(state.attributes.contains_key("code_format"));
+    let unlock = |entity: &str, code: Option<&str>| {
+        let mut data = json!({ "entity_id": entity });
+        if let Some(code) = code {
+            data["code"] = json!(code);
+        }
+        house.call("lock", "unlock", data)
+    };
+    // The home itself asks for one.
+    assert!(unlock(careful, None).await.is_err());
+    assert_eq!(
+        house.stick.with(|world| world.device(DOOR).commands.len()),
+        0
+    );
+    // Whether it is right only the lock knows.
+    unlock(careful, Some("1111")).await?;
+    is_so("the lock has it", || {
+        house.stick.with(|world| world.device(DOOR).commands.len()) == 1
+    })
+    .await?;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(
+        house.state(careful).map(|state| state.state),
+        Some("locked".to_owned())
+    );
+    unlock(careful, Some("2468")).await?;
+    house.until_it_is(careful, "unlocked").await?;
+
+    let state = house.until_it_is(simple, "locked").await?;
+    assert_eq!(state.attributes.get("code_format"), None);
+    unlock(simple, None).await?;
+    house.until_it_is(simple, "unlocked").await?;
+    house
+        .call("lock", "lock", json!({ "entity_id": simple }))
+        .await?;
+    house.until_it_is(simple, "locked").await?;
+    // Somebody comes in with a key.
+    house.act(DOOR + 1, |lock| lock.set(1, 0x101, 0, &[2]));
+    house.until_it_is(simple, "unlocked").await?;
+    house.stop().await?;
+    Ok(())
+}
+
+/// The file is from a version that did not know blinds. The blind is asked once
+/// more what it can do.
+#[tokio::test]
+async fn a_blind_from_before_is_asked_what_it_can_do() -> TestResult {
+    let scratch = Scratch::new()?;
+    let house = House::new(&scratch, vec![Device::blind(BLIND, 0x00, 0x0b)]).await?;
+    house.until_it_is("cover.blind", "open").await?;
+    let stick = house.stop().await?;
+    let path = scratch.path().join(DEVICES_FILE);
+    let mut file: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+    let endpoint = file["devices"][0]["endpoints"][0].as_object_mut();
+    let endpoint = endpoint.ok_or("no endpoint")?;
+    for name in ["cover", "climate", "lock"] {
+        assert!(endpoint.remove(name).is_some(), "{name}");
+    }
+    std::fs::write(&path, serde_json::to_vec(&file)?)?;
+    let house = House::with(stick, &scratch, Vec::new()).await?;
+    house
+        .until_it_has("cover.blind", "supported_features", &json!(15))
+        .await?;
+    house.until_it_is("cover.blind", "open").await?;
+    house.stop().await?;
+    Ok(())
+}

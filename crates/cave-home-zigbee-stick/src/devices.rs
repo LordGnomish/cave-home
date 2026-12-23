@@ -190,6 +190,88 @@ impl Device {
             .with((1, 0x400, 0), 0x21, &20001_u16.to_le_bytes())
     }
 
+    /// A blind of `kind` (ZCL revision 8, Table 7-41) that is open. `status` says
+    /// whether it knows where it is (Table 7-42).
+    #[must_use]
+    pub fn blind(address: u64, kind: u8, status: u8) -> Self {
+        let endpoint = Endpoint {
+            id: 1,
+            profile: 0x0104,
+            kind: 0x0202,
+            inputs: vec![0, 3, 4, 5, 0x102],
+            outputs: vec![],
+        };
+        let mut blind = Self::new(address, "Blind", vec![endpoint])
+            .with((1, 0x102, 0), 0x30, &[kind])
+            .with((1, 0x102, 7), 0x18, &[status]);
+        for (bit, attribute) in [(0x08, 8), (0x10, 9)] {
+            if status & bit != 0 {
+                blind = blind.with((1, 0x102, attribute), 0x20, &[0]);
+            }
+        }
+        blind
+    }
+
+    /// The valve of a radiator: it heats, and sleeps in between.
+    #[must_use]
+    pub fn radiator(address: u64) -> Self {
+        let mut valve = Self::thermostat(address, "Radiator", 2).asleep();
+        valve.endpoints[0].inputs.push(1);
+        valve
+            .attributes
+            .retain(|(_, cluster, id), _| *cluster != 0x201 || ![0x11, 0x17, 0x18].contains(id));
+        valve
+    }
+
+    /// Something that heats and cools.
+    #[must_use]
+    pub fn air_conditioner(address: u64) -> Self {
+        Self::thermostat(address, "Air conditioner", 4).with((1, 0x201, 0x29), 0x19, &[0, 0])
+    }
+
+    /// `sequence` is what it can do (ZCL revision 8, Table 6-15). It is 19.5
+    /// degrees, and to be 20 when it heats and 26 when it cools.
+    fn thermostat(address: u64, model: &str, sequence: u8) -> Self {
+        let endpoint = Endpoint {
+            id: 1,
+            profile: 0x0104,
+            kind: 0x0301,
+            inputs: vec![0, 3, 0x201],
+            outputs: vec![],
+        };
+        let mut device = Self::new(address, model, vec![endpoint])
+            .with((1, 0x201, 0x1b), 0x30, &[sequence])
+            .with((1, 0x201, 0x1c), 0x30, &[4]);
+        for (attribute, hundredths) in [
+            (0x00, 1950_i16),
+            (0x11, 2600),
+            (0x12, 2000),
+            (0x15, 500),
+            (0x16, 3000),
+            (0x17, 1600),
+            (0x18, 3200),
+        ] {
+            device = device.with((1, 0x201, attribute), 0x29, &hundredths.to_le_bytes());
+        }
+        device
+    }
+
+    /// A lock at a door, which is locked. With `needs_code` it obeys nobody who
+    /// does not know "2468".
+    #[must_use]
+    pub fn lock(address: u64, needs_code: bool) -> Self {
+        let endpoint = Endpoint {
+            id: 1,
+            profile: 0x0104,
+            kind: 0x000a,
+            inputs: vec![0, 3, 0x101],
+            outputs: vec![],
+        };
+        Self::new(address, "Lock", vec![endpoint])
+            .with((1, 0x101, 0), 0x30, &[1])
+            .with((1, 0x101, 0x33), 0x10, &[u8::from(needs_code)])
+    }
+
     /// A sensor with an IAS Zone of `kind`.
     #[must_use]
     pub fn zone(address: u64, kind: u16) -> Self {
@@ -427,6 +509,41 @@ impl Device {
                 });
                 Some((0x01, records.collect()))
             }
+            0x02 if cluster == 0x201 => {
+                let mut refused = Vec::new();
+                let mut rest = payload;
+                while let [low, high, kind, more @ ..] = rest {
+                    let attribute = u16::from_le_bytes([*low, *high]);
+                    let (value, more) = more.split_at(if *kind == 0x29 { 2 } else { 1 });
+                    rest = more;
+                    let is_right = match (attribute, value) {
+                        (0x11 | 0x12, [low, high]) => {
+                            let limits = if attribute == 0x11 {
+                                [0x17, 0x18]
+                            } else {
+                                [0x15, 0x16]
+                            };
+                            let [least, most] = limits.map(|limit| {
+                                let limit = self.value(endpoint, cluster, limit);
+                                let limit = limit.and_then(|bytes| bytes.try_into().ok());
+                                limit.map_or(0, i16::from_le_bytes)
+                            });
+                            (least..=most).contains(&i16::from_le_bytes([*low, *high]))
+                        }
+                        (0x1c, [mode]) => *mode <= 9,
+                        _ => false,
+                    };
+                    match self.attributes.get_mut(&(endpoint, cluster, attribute)) {
+                        Some(kept) if is_right => kept.1 = value.to_vec(),
+                        Some(_) => refused.extend([0x87, *low, *high]),
+                        None => refused.extend([0x86, *low, *high]),
+                    }
+                }
+                if refused.is_empty() {
+                    refused.push(0);
+                }
+                Some((0x04, refused))
+            }
             0x02 => {
                 // Only the address of the hub is ever written.
                 let hub = [0x10, 0x00, 0xf0];
@@ -495,6 +612,25 @@ impl Device {
             (0x300, 0x0a, [low, high, ..]) if is_on => {
                 let mut said = self.set(endpoint, 0x300, 7, &[*low, *high]);
                 said.extend(self.set(endpoint, 0x300, 8, &[2]));
+                said
+            }
+            (0x102, 0 | 1, _) => {
+                let to = if command == 0 { 0 } else { 100 };
+                let mut said = self.set(endpoint, 0x102, 8, &[to]);
+                said.extend(self.set(endpoint, 0x102, 9, &[to]));
+                said
+            }
+            (0x102, 5, [to @ 0..=100]) => self.set(endpoint, 0x102, 8, &[*to]),
+            (0x102, 8, [to @ 0..=100]) => self.set(endpoint, 0x102, 9, &[*to]),
+            // Lock and Unlock, with a code behind its length, and the answer.
+            (0x101, 0 | 1, [_, code @ ..]) => {
+                let needs_code = self.value(endpoint, 0x101, 0x33) == Some(&[1]);
+                let obeys = !needs_code || code == b"2468";
+                let answer = vec![0x09, self.next(), command, u8::from(!obeys)];
+                let mut said = vec![(0x0104, 0x101, endpoint, answer)];
+                if obeys {
+                    said.extend(self.set(endpoint, 0x101, 0, &[command + 1]));
+                }
                 said
             }
             (0x500, 0, [0, zone]) if self.hub == Some(HUB) => {
