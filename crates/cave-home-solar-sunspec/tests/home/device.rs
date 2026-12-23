@@ -268,6 +268,10 @@ impl Model {
                 question.to_vec()
             }
             16 => {
+                let bytes = question[6..].len();
+                if usize::from(question[5]) != bytes || usize::from(second) * 2 != bytes {
+                    return refuse(3);
+                }
                 for (address, value) in (first..).zip(question[6..].chunks_exact(2)) {
                     let value = u16::from_be_bytes([value[0], value[1]]);
                     self.registers.insert((unit, address), value);

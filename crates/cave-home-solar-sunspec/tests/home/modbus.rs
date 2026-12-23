@@ -54,6 +54,9 @@ async fn more_than_fits_into_one_question_is_not_asked() -> TestResult {
     assert_eq!(client.write(1, 65_535, &[0; 2]).await, too_much);
     assert_eq!(client.write(1, 100, &[0; 123]).await, Ok(()));
     assert_eq!(device.asked().len(), 1);
+    // The last register there can be.
+    device.put(1, 65_535, &[9]);
+    assert_eq!(client.read_holding(1, 65_535, 1).await, Ok(vec![9]));
     Ok(())
 }
 
@@ -78,6 +81,8 @@ async fn a_device_says_why_it_does_not_do_something() -> TestResult {
         let answer = client.read_holding(1, 100, 1).await;
         assert_eq!(answer, Err(ModbusError::Refused(why)));
     }
+    let told = ModbusError::Refused(Refusal::Busy).to_string();
+    assert_eq!(told, "the device refuses: it is busy");
     device.is(Mood::Well);
     assert_eq!(client.read_holding(1, 100, 1).await, Ok(vec![0]));
     assert_eq!(device.connections(), (1, 1), "that is no reason to hang up");

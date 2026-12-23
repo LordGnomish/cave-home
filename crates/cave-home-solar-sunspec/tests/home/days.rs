@@ -112,6 +112,36 @@ async fn an_inverter_that_has_said_good_night_is_not_missed() -> TestResult {
     home.stop().await
 }
 
+/// Good night is a word, or no power any more. An inverter that has said
+/// neither is missed.
+#[tokio::test]
+async fn what_counts_as_good_night() -> TestResult {
+    for (power, state, after) in [
+        (0, RUNNING, "0"),
+        (3, SLEEPING, "0"),
+        (3, RUNNING, "unavailable"),
+    ] {
+        let mut device = Device::plug_in().await?;
+        device.put(1, BASE, &roof(power, 42_000, state, [300, 1000, 9000]));
+        let home = home()?;
+        let config = SunSpecConfig {
+            places: vec![place(&device, &[1])?],
+            pace: quick(),
+            ..SunSpecConfig::default()
+        };
+        let adapter = SunSpec::start(config, &home.home)?;
+        home.until_it_is("sensor.meter_power", "300").await?;
+        device.unplug().await;
+        // The meter is gone for certain, and is asked after the inverter.
+        home.until_it_is("sensor.meter_power", "unavailable")
+            .await?;
+        home.until_it_is(POWER, after).await?;
+        adapter.stop().await;
+        home.stop().await?;
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_inverter_that_is_not_there_yet_at_night_is_no_error() -> TestResult {
     let log = Log::listen();

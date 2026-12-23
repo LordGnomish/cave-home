@@ -157,6 +157,33 @@ async fn a_battery_and_the_strings_of_a_roof() -> TestResult {
     home.stop().await
 }
 
+/// It has a fault, or says what is wrong, or both.
+#[tokio::test]
+async fn an_inverter_with_a_problem() -> TestResult {
+    let device = Device::plug_in().await?;
+    let home = home()?;
+    let problem = "binary_sensor.roof_problem";
+    let shows = |state, events| {
+        let mut says = inverter(100, 1000, state);
+        says[39] = events;
+        let chain = Chain::new().who("Sunmaker", "Roof", "1");
+        device.put(1, BASE, &chain.model(103, &says).end());
+    };
+    shows(RUNNING, 0);
+    let adapter = look_after(&home, vec![place(&device, &[1])?])?;
+    home.until_it_is(problem, "off").await?;
+    shows(7, 0);
+    home.until_it_is(problem, "on").await?;
+    shows(RUNNING, 0);
+    home.until_it_is(problem, "off").await?;
+    shows(RUNNING, 1);
+    home.until_it_is(problem, "on").await?;
+    let problems = home.attribute(problem, "problems");
+    assert_eq!(problems, json!(["ground_fault"]));
+    adapter.stop().await;
+    home.stop().await
+}
+
 /// The registers begin at one of three addresses.
 #[tokio::test]
 async fn a_device_is_found_where_it_begins() -> TestResult {
