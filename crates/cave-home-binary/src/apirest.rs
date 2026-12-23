@@ -15,7 +15,8 @@
 //! routing/serialization contract is unit-testable without a socket.
 
 use cave_home_apiserver_rs::gvk;
-use cave_home_apiserver_rs::json::{self, Value};
+use cave_home_apiserver_rs::handler::check_place;
+use cave_home_apiserver_rs::json::{self, ParseError, Value};
 use cave_home_apiserver_rs::path;
 use cave_home_apiserver_rs::registry::{ListOptions, ListResult, Registry};
 use cave_home_apiserver_rs::status::{Status, StatusReason};
@@ -58,11 +59,24 @@ pub fn handle(reg: &mut Registry, req: &HttpRequest) -> HttpResponse {
         Err(s) => return status_response(&s),
     };
     let gvr = rp.gvr();
+    match (&*rp.resource, &*rp.subresource) {
+        (_, "") => {}
+        ("pods", "log") => {
+            return match method {
+                "GET" | "HEAD" => pod_log_response(reg, &rp, &gvr),
+                _ => not_allowed(req, TO_READ),
+            };
+        }
+        (resource, part) => {
+            let why = format!("your home has no \"{part}\" of {resource}");
+            return status_response(&Status::not_found(why));
+        }
+    }
 
     match (method, rp.is_named()) {
         ("GET" | "HEAD", _) => get_or_list(reg, &rp, &gvr, req.header("accept")),
         ("POST", false) => create(reg, &rp, &gvr, req),
-        ("PUT", true) => replace(reg, &gvr, req),
+        ("PUT", true) => replace(reg, &rp, &gvr, req),
         ("PATCH", true) => patch(reg, &rp, &gvr, req),
         ("DELETE", true) => remove(reg, &rp, &gvr),
         (_, true) => not_allowed(req, TO_AN_OBJECT),
@@ -126,9 +140,6 @@ fn get_or_list(
     gvr: &gvk::GroupVersionResource,
     accept: Option<&str>,
 ) -> HttpResponse {
-    if rp.is_named() && rp.subresource == "log" {
-        return pod_log_response(reg, rp, gvr);
-    }
     let as_table = crate::table::wants_table(accept);
     if rp.is_named() {
         return match reg.get(gvr, &rp.namespace, &rp.name) {
@@ -178,7 +189,7 @@ fn create(
     gvr: &gvk::GroupVersionResource,
     req: &HttpRequest,
 ) -> HttpResponse {
-    let mut object = match parse_object_body(req) {
+    let mut object = match parse_object_body(reg, req) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
@@ -195,12 +206,24 @@ fn create(
     }
 }
 
-/// PUT: replace an existing object with the request body.
-fn replace(reg: &mut Registry, gvr: &gvk::GroupVersionResource, req: &HttpRequest) -> HttpResponse {
-    let object = match parse_object_body(req) {
+/// PUT: replace an existing object with the request body, which has to be the
+/// object of the path.
+fn replace(
+    reg: &mut Registry,
+    rp: &path::ResourcePath,
+    gvr: &gvk::GroupVersionResource,
+    req: &HttpRequest,
+) -> HttpResponse {
+    let mut object = match parse_object_body(reg, req) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
+    if let Err(s) = check_place(&object, gvr, rp) {
+        return status_response(&s);
+    }
+    if !rp.namespace.is_empty() {
+        inject_namespace(&mut object, &rp.namespace);
+    }
     match reg.update(gvr, object) {
         Ok(obj) => HttpResponse::json(200, obj.to_json_string()),
         Err(s) => status_response(&s),
@@ -224,14 +247,34 @@ fn patch(
         // RFC 5789, section 2.2.
         return refusal(415, why).with("Accept-Patch", "application/merge-patch+json");
     }
-    let patch_doc = match parse_object_body(req) {
+    let patch_doc = match parse_object_body(reg, req) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
+    let is_the_same =
+        check_place(&patch_doc, gvr, rp).and_then(|()| keeps_its_name(&patch_doc, rp));
+    if let Err(s) = is_the_same {
+        return status_response(&s);
+    }
     match reg.patch_merge(gvr, &rp.namespace, &rp.name, &patch_doc) {
         Ok(obj) => HttpResponse::json(200, obj.to_json_string()),
         Err(s) => status_response(&s),
     }
+}
+
+/// Whether an object is still that of the path after `patch`, which takes away
+/// what it has a `null` for (RFC 7396).
+fn keeps_its_name(patch: &Value, rp: &path::ResourcePath) -> Result<(), Status> {
+    let Some(metadata) = patch.get("metadata") else {
+        return Ok(());
+    };
+    let keeps = |key: &str, own: &str| metadata.get(key).is_none_or(|it| it.as_str() == Some(own));
+    let is_kept = keeps("name", &rp.name) && keeps("namespace", &rp.namespace);
+    if metadata.as_object().is_some() && is_kept {
+        return Ok(());
+    }
+    let why = "an object keeps its metadata, its name and its namespace";
+    Err(Status::bad_request(why))
 }
 
 /// DELETE: remove a named object, returning the deleted object.
@@ -285,12 +328,19 @@ fn pod_log_response(
 
 /// Parse a request body into a JSON object `Value`, mapping failures onto the
 /// HTTP responses a client expects (`400` for bad bytes/JSON, `400` for a
-/// non-object top-level value).
-fn parse_object_body(req: &HttpRequest) -> Result<Value, HttpResponse> {
+/// non-object top-level value, `413` for one that takes more memory than an
+/// object can have).
+fn parse_object_body(reg: &Registry, req: &HttpRequest) -> Result<Value, HttpResponse> {
     let text = std::str::from_utf8(&req.body).map_err(|_| {
         HttpResponse::json(400, bad_request_body("request body is not valid UTF-8"))
     })?;
-    let value = Value::parse(text).map_err(|e| {
+    let most = reg.limits().object;
+    let value = Value::parse_within(text, most).map_err(|e| {
+        if e == ParseError::TooLarge {
+            let most = most / 1024;
+            let why = format!("this object is too large: one can have {most} KiB of memory");
+            return refusal(413, &why);
+        }
         HttpResponse::json(400, bad_request_body(&format!("malformed JSON body: {e}")))
     })?;
     if value.as_object().is_none() {
@@ -1151,6 +1201,7 @@ mod tests {
             (r#"{"kind":"Pod","apiVersion":"v1","spec":{"x":2}}"#, 200),
             (r#"{"metadata":{"name":"two"}}"#, 400),
             (r#"{"metadata":{"name":null}}"#, 400),
+            (r#"{"metadata":{"name":""}}"#, 400),
             (r#"{"metadata":{"namespace":"other"}}"#, 400),
             (r#"{"metadata":{"namespace":null}}"#, 400),
             (r#"{"metadata":null}"#, 400),

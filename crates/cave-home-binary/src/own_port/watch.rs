@@ -47,9 +47,13 @@ impl Watch {
             return None;
         }
         let after = request.query_value("resourceVersion");
+        let of = path::parse(&request.path).ok()?;
+        if !of.subresource.is_empty() {
+            return None;
+        }
         let changes = Changes {
             registry: registry.clone(),
-            of: path::parse(&request.path).ok()?,
+            of,
             after: after.and_then(|after| after.parse().ok()).unwrap_or(0),
             known: Vec::new().into_iter(),
             closing: closing.clone(),

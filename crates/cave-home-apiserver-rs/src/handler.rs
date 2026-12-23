@@ -406,9 +406,22 @@ fn decode_body(req: &Request, gvr: &GroupVersionResource, rp: &ResourcePath) -> 
         return Err(Status::bad_request("request body must be a JSON object"));
     }
 
+    check_place(&body, gvr, rp)?;
+    inject_namespace(&mut body, &rp.namespace);
+    Ok(body)
+}
+
+/// Whether `object` can be what a request to `rp` is about: points 2 to 4 of
+/// [`decode_body`]. A path to an object without a namespace is for one that has
+/// none.
+///
+/// # Errors
+/// `BadRequest` if the kind, the version, the name or the namespace says
+/// something else.
+pub fn check_place(object: &Value, gvr: &GroupVersionResource, rp: &ResourcePath) -> Result<()> {
     // GVK consistency: an explicit apiVersion/kind must name this endpoint's GVK.
     let expected = gvk::kind_for(gvr);
-    if let Some(kind) = body.get("kind").and_then(Value::as_str) {
+    if let Some(kind) = object.get("kind").and_then(Value::as_str) {
         if !kind.is_empty() {
             match &expected {
                 Some(gvk) if gvk.kind == kind => {}
@@ -422,7 +435,7 @@ fn decode_body(req: &Request, gvr: &GroupVersionResource, rp: &ResourcePath) -> 
             }
         }
     }
-    if let Some(api_version) = body.get("apiVersion").and_then(Value::as_str) {
+    if let Some(api_version) = object.get("apiVersion").and_then(Value::as_str) {
         if !api_version.is_empty() && api_version != gvr.group_version() {
             return Err(Status::bad_request(format!(
                 "the apiVersion of the provided object ({api_version}) does not match the apiVersion of the resource ({})",
@@ -432,7 +445,7 @@ fn decode_body(req: &Request, gvr: &GroupVersionResource, rp: &ResourcePath) -> 
     }
 
     // metadata.name consistency (named requests only).
-    let body_meta = meta::read_meta(&body);
+    let body_meta = meta::read_meta(object);
     if rp.is_named() && !body_meta.name.is_empty() && body_meta.name != rp.name {
         return Err(Status::bad_request(format!(
             "the name of the object ({}) does not match the name on the URL ({})",
@@ -442,7 +455,7 @@ fn decode_body(req: &Request, gvr: &GroupVersionResource, rp: &ResourcePath) -> 
 
     // metadata.namespace consistency: a non-empty body namespace must equal the
     // URL namespace; an empty one inherits it.
-    if !rp.namespace.is_empty()
+    if (rp.is_named() || !rp.namespace.is_empty())
         && !body_meta.namespace.is_empty()
         && body_meta.namespace != rp.namespace
     {
@@ -451,9 +464,7 @@ fn decode_body(req: &Request, gvr: &GroupVersionResource, rp: &ResourcePath) -> 
             body_meta.namespace, rp.namespace
         )));
     }
-
-    inject_namespace(&mut body, &rp.namespace);
-    Ok(body)
+    Ok(())
 }
 
 /// The URL namespace is authoritative: stamp it onto the object's metadata when
