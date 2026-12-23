@@ -171,6 +171,51 @@ async fn times_that_follow_a_pattern() -> TestResult {
     Ok(())
 }
 
+/// Somebody has set up the computer with the time of Greenwich, and puts that
+/// right. From this moment on "at seven" is seven on the clock at the wall:
+/// what has been by that clock is not made up for, and what is still to come by
+/// it comes, also when the rule has run by the other one already.
+#[tokio::test(start_paused = true)]
+async fn a_rule_goes_by_the_zone_that_somebody_has_put_right() -> TestResult {
+    for (zone, expected) in [
+        // It is just before half past ten there.
+        (
+            "Europe/Istanbul",
+            [
+                "2026-12-24 10:30:00 +03:00",
+                "2026-12-24 19:30:00 +03:00",
+                "2026-12-25 02:30:00 +03:00",
+                "2026-12-25 07:00:00 +03:00",
+            ],
+        ),
+        // It is just before half past two there.
+        (
+            "America/New_York",
+            [
+                "2026-12-24 02:30:00 -05:00",
+                "2026-12-24 07:00:00 -05:00",
+                "2026-12-24 10:30:00 -05:00",
+                "2026-12-24 19:30:00 -05:00",
+            ],
+        ),
+    ] {
+        let hands = TestClock::at(datetime!(2026-12-24 6:59:58 UTC));
+        let clock = hands.clock();
+        let mut home = Home::by(clock.clone(), &["cover.open"])?;
+        let times = vec![at("2:30"), at("7:00"), at("10:30"), at("19:30")];
+        let open = vec![call("cover", "open")];
+        home.add(rule("hens", times, vec![], open))?;
+        assert_eq!(
+            home.moments(30 * MINUTE).await,
+            ["2026-12-24 07:00:00 +00:00"]
+        );
+        hands.set_zone(zone)?;
+        assert!(clock.refresh_zone());
+        assert_eq!(home.moments(DAY).await, expected, "{zone}");
+    }
+    Ok(())
+}
+
 /// In spring an hour is left out. A rule whose time is in it does not run on
 /// that day; one that follows a pattern goes on behind it.
 #[tokio::test(start_paused = true)]

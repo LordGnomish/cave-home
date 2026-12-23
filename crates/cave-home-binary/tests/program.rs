@@ -13,7 +13,7 @@ use scratch::Scratch;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Output, Stdio};
 use std::sync::mpsc::{Receiver, channel};
@@ -1393,6 +1393,38 @@ fn the_largest_file_is_followed_and_nothing_beyond_it_is_read() -> TestResult {
         assert!(said[0].contains("up to 1048576 bytes"), "{said:#?}");
         expect_no_rules_until_corrected(&said, &path)?;
     }
+    Ok(())
+}
+
+/// Somebody finds out in the evening that the computer goes by the time of
+/// Greenwich, and puts that right. Nobody has to start the home again.
+#[test]
+fn a_home_goes_by_the_time_zone_that_somebody_has_put_right() -> TestResult {
+    let (here, data_dir, computer) = (own_address(), Scratch::new()?, Scratch::new()?);
+    // `TZ` can name a link such as `/etc/localtime`.
+    let link = computer.path().join("localtime");
+    let put_right = |zone: &str| {
+        let new = computer.path().join("new");
+        symlink(format!("/usr/share/zoneinfo/{zone}"), &new)?;
+        fs::rename(new, &link)
+    };
+    put_right("Etc/UTC")?;
+    let mut home = Home::start_as(data_dir.path(), here, here, |api, devices| {
+        let mut command = start_at("run", data_dir.path(), api, devices);
+        command.env("TZ", format!(":{}", link.display()));
+        command
+    })?;
+    put_right("Asia/Kathmandu")?;
+    home.wait_for("time zone")?;
+    let said = home.printed.last().cloned().ok_or("it said nothing")?;
+    let expected = "cave-home: the time zone of this computer has changed: it is ";
+    assert!(said.starts_with(expected), "{said}");
+    let expected = " now in Asia/Kathmandu, and your rules go by that — start your home again so \
+                    that schedules and what it counts by the day do too";
+    assert!(said.ends_with(expected), "{said}");
+    let printed = home.stop()?;
+    let about = printed.iter().filter(|line| line.contains("time zone"));
+    assert_eq!(about.count(), 1, "{printed:#?}");
     Ok(())
 }
 
