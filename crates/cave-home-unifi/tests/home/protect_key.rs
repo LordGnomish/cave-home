@@ -91,7 +91,12 @@ async fn a_key_is_enough_to_see_who_is_there() -> TestResult {
     says(&house, DEVICES, "update", &gone);
     until_it_is(home, CAMERA, "unavailable").await?;
     // About several things at once.
-    let back = json!({"ids": ["cam-door", "cam-x"], "modelKey": "camera", "state": "CONNECTED"});
+    let back = json!({"id": ["cam-door", "cam-x"], "modelKey": "camera", "state": "CONNECTED"});
+    says(&house, DEVICES, "update", &back);
+    until_it_is(home, CAMERA, "idle").await?;
+    // It is still the same camera.
+    says(&house, DEVICES, "update", &gone);
+    until_it_is(home, CAMERA, "unavailable").await?;
     says(&house, DEVICES, "update", &back);
     until_it_is(home, CAMERA, "idle").await?;
 
