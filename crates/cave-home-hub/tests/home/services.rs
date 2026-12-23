@@ -165,7 +165,11 @@ async fn brightness_is_a_number_or_a_part_of_a_hundred() -> TestResult {
         let data = json!({ "entity_id": lamp.as_str(), name: value });
         for service in ["light.turn_on", "light.toggle"] {
             call(&home, service, data.clone()).await?;
-            assert_eq!(since(&mut asked), [expected.clone()], "{service} {data}");
+            assert_eq!(
+                since(&mut asked),
+                std::slice::from_ref(&expected),
+                "{service} {data}"
+            );
         }
     }
     Ok(())
@@ -222,11 +226,6 @@ async fn a_call_that_is_not_valid_is_refused_and_nobody_is_asked() -> TestResult
             json!({ "entity_id": "light.lamp", "brightness": 5, "brightness_pct": 5 }),
         ),
         ("light.turn_on", with("colour", json!("red"))),
-        // Home Assistant has these. This home does not yet, and says so.
-        ("light.turn_on", with("transition", json!(2))),
-        ("light.turn_on", with("rgb_color", json!([1, 2, 3]))),
-        ("light.turn_on", json!({ "area_id": "kitchen" })),
-        ("light.turn_on", with("device_id", json!("1"))),
         ("light.turn_off", with("brightness", json!(5))),
         (
             "switch.turn_on",
@@ -248,9 +247,9 @@ async fn a_call_that_is_not_valid_is_refused_and_nobody_is_asked() -> TestResult
         assert_eq!(heard.try_iter().count(), 0, "{service} {data}");
     }
     // It says what it does not take.
-    let refused = call(&home, "light.turn_on", with("transition", json!(2))).await;
+    let refused = call(&home, "light.turn_on", with("profile", json!("relax"))).await;
     let message = refused.err().ok_or("it was called")?.to_string();
-    assert!(message.contains("`transition`"), "{message}");
+    assert!(message.contains("`profile`"), "{message}");
     Ok(())
 }
 
@@ -451,7 +450,7 @@ async fn the_general_services_pass_the_call_on_to_the_domains() -> TestResult {
     for (service, expected) in [("turn_on", ON), ("toggle", ON), ("turn_off", Command::OFF)] {
         let general = format!("homeassistant.{service}");
         call(&home, &general, json!({ "entity_id": ids })).await?;
-        assert_eq!(since(&mut lamp), [expected.clone()]);
+        assert_eq!(since(&mut lamp), std::slice::from_ref(&expected));
         assert_eq!(since(&mut plug), [expected]);
         let calls: Vec<(String, Value)> = heard.try_iter().collect();
         let passed_on = [
@@ -493,6 +492,16 @@ async fn these_are_the_services_of_a_home() -> TestResult {
         .collect();
     names.sort();
     let expected = [
+        "cover.close_cover",
+        "cover.close_cover_tilt",
+        "cover.open_cover",
+        "cover.open_cover_tilt",
+        "cover.set_cover_position",
+        "cover.set_cover_tilt_position",
+        "cover.stop_cover",
+        "cover.stop_cover_tilt",
+        "cover.toggle",
+        "cover.toggle_cover_tilt",
         "homeassistant.toggle",
         "homeassistant.turn_off",
         "homeassistant.turn_on",
