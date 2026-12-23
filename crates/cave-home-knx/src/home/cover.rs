@@ -410,6 +410,14 @@ impl Thing for Blind {
         }
     }
 
+    fn last_words(&self) -> Vec<Say> {
+        if self.stop.is_some() || self.stopping.is_some() {
+            self.stop().unwrap_or_default()
+        } else {
+            Vec::new()
+        }
+    }
+
     fn gives_up(&mut self, _now: Instant) -> bool {
         self.stopping.take().is_some()
     }

@@ -67,10 +67,11 @@ mod travel;
 
 use crate::LOG;
 use crate::installation::{Installation, Part};
-use crate::line::{Line, LineConfig, Way};
+use crate::line::{Line, LineConfig, LineEvent, Way};
 use cave_home_hub::{Control, Home, NewEntity, Refused};
 use house::{Entity, House};
 use orders::{Handle, Order};
+use std::collections::HashSet;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -84,6 +85,9 @@ const PLATFORM: &str = "knx";
 /// How many orders wait while the adapter is busy. Whoever has another one waits
 /// until there is room.
 const WAITING_ORDERS: usize = 16;
+
+/// How long the last telegrams may take when the adapter ends.
+const LAST_WORDS: Duration = Duration::from_secs(1);
 
 /// How long the hub waits for things on the bus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,7 +198,8 @@ impl Knx {
         })
     }
 
-    /// End the connection, and wait until nothing of it runs any more. The things
+    /// End the connection, and wait until nothing of it runs any more. A blind that
+    /// the hub was to stop on its way is stopped where it is. The things
     /// stay in the home and are `unavailable`.
     pub async fn stop(self) {
         let Self { stop, running } = self;
@@ -242,6 +247,29 @@ async fn run(
             break;
         }
     }
+    // If nobody answers, the end does not wait.
+    let _ = tokio::time::timeout(LAST_WORDS, say_the_last(&mut line, &mut house)).await;
     house.leave();
     line.close().await;
+}
+
+/// A blind that the hub was to stop is stopped now: later there is nobody who
+/// could.
+async fn say_the_last(line: &mut Line, house: &mut House) {
+    // An up or down may just be on its way.
+    while house.is_saying() {
+        let event = line.next().await;
+        // A home that has stopped does not want to know.
+        let _ = house.event(event, Instant::now());
+    }
+    let mut left = HashSet::new();
+    for (ticket, telegram) in house.last_words() {
+        left.insert(ticket);
+        line.send(ticket, telegram);
+    }
+    while !left.is_empty() {
+        if let LineEvent::Sent(ticket) | LineEvent::NotSent(ticket, _) = line.next().await {
+            left.remove(&ticket);
+        }
+    }
 }

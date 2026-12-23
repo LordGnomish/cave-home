@@ -97,6 +97,11 @@ pub trait Thing: Send {
         Vec::new()
     }
 
+    /// What is to be said when the hub ends, because nobody will say it later.
+    fn last_words(&self) -> Vec<Say> {
+        Vec::new()
+    }
+
     /// And that did not help. Returns whether anybody has to know.
     fn gives_up(&mut self, _now: Instant) -> bool {
         false

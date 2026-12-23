@@ -8,6 +8,7 @@ use super::point::{Heard, Say};
 use super::thing::Thing;
 use super::{PLATFORM, Pace};
 use crate::line::{LineEvent, NotSent, Trouble};
+use crate::value::is_invalid;
 use crate::{GroupAddress, GroupService, GroupTelegram, IndividualAddress, LOG};
 use cave_home_hub::{OwnEntity, Refused};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -88,7 +89,7 @@ struct Told {
     /// Groups nobody answers for, groups with values of another kind, groups
     /// that want a key.
     silent: HashSet<u16>,
-    unfit: HashSet<u16>,
+    unfit: HashSet<(u16, bool)>,
     secured: HashSet<Option<u16>>,
     has_lost: bool,
 }
@@ -255,13 +256,20 @@ impl House {
             for say in say {
                 self.say(say, By::House);
             }
-            if is_unfit && self.told.unfit.insert(group.raw()) {
-                self.tell(
-                    group,
-                    place,
-                    "what is told about",
-                    "is of another kind than the file says",
-                );
+            let is_missing = is_invalid(&telegram.payload);
+            if is_unfit && self.told.unfit.insert((group.raw(), is_missing)) {
+                let (before, after) = if is_missing {
+                    (
+                        "the device behind",
+                        "says that it has no value at the moment",
+                    )
+                } else {
+                    (
+                        "what is told about",
+                        "is of another kind than the file says",
+                    )
+                };
+                self.tell(group, place, before, after);
             }
             if is_news {
                 self.show(place, now)?;
@@ -529,6 +537,30 @@ impl House {
             target: LOG,
             "{what} is only for those who have a key (KNX Secure), which cave-home cannot do yet"
         );
+    }
+
+    /// Whether the line has something of which nobody knows yet what became.
+    pub const fn is_saying(&self) -> bool {
+        self.in_line.is_some()
+    }
+
+    /// The adapter ends: what is to be said before that, with tickets. Nothing
+    /// that waits goes any more.
+    pub fn last_words(&mut self) -> Vec<(u64, GroupTelegram)> {
+        let things = self.entities.iter();
+        let say: Vec<Say> = things
+            .flat_map(|entity| entity.thing.last_words())
+            .collect();
+        self.waiting.clear();
+        for say in say {
+            self.say(say, By::House);
+        }
+        let tickets = self.waiting.iter();
+        let words = tickets.filter_map(|ticket| {
+            let sent = self.under_way.get(ticket)?;
+            Some((*ticket, sent.telegram.clone()))
+        });
+        words.collect()
     }
 
     /// The adapter ends: nothing of it is there any more.

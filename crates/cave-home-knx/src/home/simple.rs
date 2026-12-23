@@ -131,12 +131,15 @@ impl Thing for Sensor {
     fn hear(&mut self, telegram: &GroupTelegram, _is_own: bool, _now: Instant) -> Heard {
         let mut heard = Heard::default();
         if telegram.service != GroupService::Read {
-            match self.kind.read(&telegram.payload) {
-                Ok(value) => {
-                    self.value = Some((value, telegram.source));
+            if let Ok(value) = self.kind.read(&telegram.payload) {
+                self.value = Some((value, telegram.source));
+                heard.is_news = true;
+            } else {
+                heard.is_unfit = true;
+                if self.kind.is_missing(&telegram.payload) {
+                    self.value = None;
                     heard.is_news = true;
                 }
-                Err(_) => heard.is_unfit = true,
             }
         }
         heard

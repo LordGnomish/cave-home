@@ -127,6 +127,12 @@ impl ValueType {
         )
     }
 
+    /// Whether a device says with `payload` that it has no value at the moment.
+    #[must_use]
+    pub fn is_missing(&self, payload: &Payload) -> bool {
+        self.main == 9 && is_invalid(payload)
+    }
+
     /// Read what a telegram says.
     ///
     /// # Errors
@@ -149,8 +155,7 @@ impl ValueType {
             (7, sub) => whole(i64::from(dpt7::decode(bytes)?) * steps(sub)),
             (8, Some(10)) => Ok(Reading::Decimal(f64::from(dpt8::decode(bytes)?) / 100.0)),
             (8, sub) => whole(i64::from(dpt8::decode(bytes)?) * steps(sub)),
-            // What a device says that has no value at the moment.
-            (9, _) if bytes.as_slice() == dpt9::INVALID => Err(self.unfit()),
+            (9, _) if self.is_missing(payload) => Err(self.unfit()),
             (9, _) => Ok(Reading::Decimal(dpt9::decode(bytes)?)),
             (12, _) => whole(i64::from(dpt12::decode(bytes)?)),
             (13, _) => whole(i64::from(dpt13::decode(bytes)?)),
@@ -174,6 +179,12 @@ impl ValueType {
     fn unfit(&self) -> KnxError {
         KnxError::Conversion(format!("this is no value of the type {}", self.name))
     }
+}
+
+/// Whether it is what stands for no value among the numbers of two bytes with a
+/// point.
+pub(crate) fn is_invalid(payload: &Payload) -> bool {
+    *payload == Payload::Bytes(dpt9::INVALID.to_vec())
 }
 
 /// Times in steps of ten and of a hundred milliseconds.
