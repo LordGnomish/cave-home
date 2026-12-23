@@ -6,6 +6,7 @@
 mod actions;
 mod client;
 mod connections;
+mod events;
 mod home_page;
 mod restart;
 mod serving;
