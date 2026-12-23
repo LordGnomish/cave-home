@@ -2,6 +2,7 @@
 //! What a home says in the log while it runs, in a process of its own and one
 //! test after the other: whoever listens there hears every home of the process.
 
+use cave_home_hub::service::{EntityService, Whom};
 use cave_home_hub::{
     BoxFuture, Command, Control, ControlError, DeviceInfo, FILE_NAME, Home, HomeConfig, NewEntity,
 };
@@ -172,6 +173,9 @@ impl Control for Obedient {
 /// Whom somebody has named and who was not asked is one line, and a word that
 /// is no colour is one, and so is a call that is for nobody. What is only found
 /// through a room and cannot do it is not worth a word.
+///
+/// What is there and of another kind is not missing, and a room is not either
+/// that somebody has called by its name.
 #[test]
 fn a_call_says_whom_it_does_not_reach() -> TestResult {
     let lines = listen();
@@ -198,58 +202,91 @@ fn a_call_says_whom_it_does_not_reach() -> TestResult {
     let mut devices: Vec<String> = devices.into_iter().map(|device| device.id).collect();
     devices.push("x1".to_owned());
     home.set_available("light.shelf", false)?;
+    // The adapter of another family has a service for its own lamps.
+    let others = Whom::Platform {
+        platform: "wled",
+        domain: "light",
+    };
+    let preset = EntityService::new("wled", "preset", others, |_| Ok(()));
+    let _preset = home.add_service(preset, |_, ()| std::future::ready(Ok(None)))?;
     let runtime = tokio::runtime::Runtime::new()?;
-    for (service, data, expected) in [
+    let cases: [(_, _, &[&str]); 13] = [
         (
             "light.turn_on",
             json!({
                 "entity_id": ["light.desk", "light.shelf", "cover.blind", "light.ghost"],
                 "area_id": ["kitchen", "attic"], "device_id": devices,
             }),
-            Some(
-                "light.turn_on: the room `attic`, the device `x1`, cover.blind, light.ghost, \
-                 light.shelf missing or not available",
-            ),
+            &[
+                "light.turn_on is not for cover.blind",
+                "light.turn_on: the room `attic`, the device `x1`, light.ghost, light.shelf \
+                 missing or not available",
+            ],
         ),
-        ("light.turn_on", json!({ "area_id": "kitchen" }), None),
-        ("light.turn_off", json!({ "entity_id": "all" }), None),
+        ("light.turn_on", json!({ "area_id": "kitchen" }), &[]),
+        ("light.turn_off", json!({ "entity_id": "all" }), &[]),
+        // The person looks for the reason at the lamp otherwise, or at the radio.
+        (
+            "cover.stop_cover",
+            json!({ "entity_id": ["light.shelf", "light.desk"] }),
+            &["cover.stop_cover is not for light.desk, light.shelf"],
+        ),
+        (
+            "wled.preset",
+            json!({ "entity_id": "light.desk" }),
+            &["wled.preset is not for light.desk"],
+        ),
+        (
+            "light.turn_off",
+            json!({ "area_id": "Kitchen" }),
+            &["light.turn_off: the room `Kitchen` is `kitchen` in a call"],
+        ),
+        (
+            "light.turn_off",
+            json!({ "area_id": ["KITCHEN", "attic", "kitchen"] }),
+            &[
+                "light.turn_off: the room `KITCHEN` is `kitchen` in a call",
+                "light.turn_off: the room `attic` missing or not available",
+            ],
+        ),
         (
             "light.toggle",
             json!({ "entity_id": "light.desk", "color_name": "blau" }),
-            Some("there is no colour called `blau`: the light is white instead"),
+            &["there is no colour called `blau`: the light is white instead"],
         ),
         (
             "light.toggle",
             json!({ "entity_id": "light.desk", "color_name": "blue" }),
-            None,
+            &[],
         ),
         (
             "homeassistant.turn_on",
             json!({ "entity_id": ["light.desk", "cover.blind"] }),
-            Some("homeassistant.turn_on is not possible for cover.blind"),
+            &["homeassistant.turn_on is not possible for cover.blind"],
         ),
         (
             "homeassistant.turn_on",
             json!({ "area_id": "kitchen" }),
-            None,
+            &[],
         ),
         (
             "homeassistant.turn_on",
             json!({ "area_id": "attic" }),
-            Some("homeassistant.turn_on is for no entity"),
+            &["homeassistant.turn_on is for no entity"],
         ),
         // The covers of the kitchen are not told of the lamp.
         (
             "homeassistant.toggle",
             json!({ "entity_id": "light.desk", "area_id": "kitchen" }),
-            None,
+            &[],
         ),
-    ] {
+    ];
+    for (service, data, expected) in cases {
         let services = home.services();
         let (domain, service) = service.split_once('.').ok_or("no service")?;
         runtime.block_on(services.call(domain, service, Some(data.clone()), None, false))?;
         let said: Vec<String> = lines.try_iter().collect();
-        assert_eq!(said, expected.into_iter().collect::<Vec<_>>(), "{data}");
+        assert_eq!(said, expected, "{data}");
     }
     drop(home);
     // The home of the next test may say something now.
