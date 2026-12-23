@@ -101,6 +101,7 @@ async fn the_nights_in_which_clocks_are_turned() -> TestResult {
         let before = start - Duration::from_secs(5);
         let rig = Rig::with_file(before, "Europe/Berlin", &calendar, "[]").await?;
         assert_eq!(rig.state(FAMILY), "off");
+        tokio::time::sleep(Duration::from_millis(50)).await;
         rig.hands.pass(Duration::from_secs(5));
         // At midnight, and not when it looks at the clock the next time.
         let begun = Instant::now();
