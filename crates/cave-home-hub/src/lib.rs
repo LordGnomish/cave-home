@@ -23,10 +23,11 @@
 //!   ([`service`]).
 //!
 //! Names, rooms and entity ids survive a restart, in one file in the data
-//! folder ([`FILE_NAME`]), which one home at a time has for itself. States do
-//! not: after a start an entity is `unavailable` until its adapter adds it
-//! again. What it can do is known all the time, from another file that nothing
-//! is lost with.
+//! folder ([`FILE_NAME`]), which one home at a time has for itself. So do those
+//! of something that its adapter has taken out, for when it is there again
+//! ([`OwnEntity::remove`]). States do not: after a start an entity is
+//! `unavailable` until its adapter adds it again. What it can do is known all
+//! the time, from another file that nothing is lost with.
 //!
 //! # An adapter
 //!
@@ -103,6 +104,7 @@ pub mod feature;
 mod folder;
 mod home;
 mod known;
+mod removed;
 mod rules;
 mod saving;
 pub mod service;
@@ -119,7 +121,7 @@ pub use entity::{NewEntity, OwnEntity};
 pub use error::{HomeError, Refused};
 pub use folder::DataFolder;
 pub use home::{Home, HomeConfig, PreparedHome};
-pub use storage::FILE_NAME;
+pub use storage::{FILE_NAME, FILE_VERSION};
 pub use views::{Areas, Devices, Entities, States};
 
 // What the interface is made of, so that an adapter needs no other crate.

@@ -35,7 +35,7 @@ impl Adapter for Wallboxes {
 }
 
 fn settings(section: &Section<'_>, home: &HomeSettings) -> Option<EvccConfig> {
-    let block = section.one()?.block("evcc", section.found)?;
+    let block = house::block(section.one()?, "evcc", section.found)?;
     let address = house::address(&block, PORT, section.found);
     block.finish();
     Some(EvccConfig {

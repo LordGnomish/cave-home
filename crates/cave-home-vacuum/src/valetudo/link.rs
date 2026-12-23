@@ -222,6 +222,7 @@ impl Link {
                 }
             } => Err(fault),
             never = self.keep_asking() => match never {},
+            never = self.look_for_its_topic() => match never {},
             never = self.follow_the_map() => match never {},
         }
     }
@@ -241,7 +242,11 @@ impl Link {
             std::mem::replace(&mut facts.says, says.clone())
         };
         self.tell_all().await;
-        if before.status != says.status {
+        // A bin that was emptied is one that was taken out.
+        let is_other = before.status != says.status
+            || before.attachments != says.attachments
+            || before.dock_parts != says.dock_parts;
+        if is_other {
             self.question.notify_one();
         }
     }
@@ -267,6 +272,32 @@ impl Link {
                 self.tell_all().await;
             }
         }
+    }
+
+    /// Somebody says that there is a robot here while it is connected. It may
+    /// talk to a broker since then, and says by which name.
+    async fn look_for_its_topic(&self) -> Infallible {
+        loop {
+            self.wake.notified().await;
+            let system = self.facts.lock().ids.system.clone().unwrap_or_default();
+            let Some(topic) = self.topic(&system).await.ok().flatten() else {
+                continue;
+            };
+            let is_new = {
+                let mut facts = self.facts.lock();
+                facts.ids.topic.replace(topic.clone()) != Some(topic)
+            };
+            if is_new {
+                self.tell_all().await;
+            }
+        }
+    }
+
+    /// Where the robot with this id is on its broker.
+    async fn topic(&self, system: &str) -> Result<Option<String>, Fault> {
+        let broker: Option<wire::MqttInterface> =
+            self.maybe("valetudo/config/interfaces/mqtt").await?;
+        Ok(broker.and_then(|broker| broker.topic(system)))
     }
 
     async fn follow_the_map(&self) -> Infallible {
@@ -334,9 +365,7 @@ impl Link {
         if !is_id(&system) {
             return Err(Fault::SomethingElse("it does not say who it is".to_owned()));
         }
-        let broker: Option<wire::MqttInterface> =
-            self.maybe("valetudo/config/interfaces/mqtt").await?;
-        let topic = broker.and_then(|broker| broker.topic(&system));
+        let topic = self.topic(&system).await?;
         if self.expected.is_some() && self.expected != topic {
             return Err(Fault::SomethingElse("it is another robot".to_owned()));
         }

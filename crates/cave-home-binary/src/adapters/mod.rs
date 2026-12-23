@@ -21,6 +21,7 @@ mod energy;
 mod esphome;
 mod evcc;
 mod forecast;
+mod freeathome;
 mod groups;
 mod helpers;
 mod history;
@@ -29,6 +30,7 @@ mod hue;
 mod knx;
 mod messages;
 mod opendtu;
+mod opensprinkler;
 mod presence;
 mod sunspec;
 mod tasmota;
@@ -55,10 +57,12 @@ const ALL: &[Entry] = &[
     entry::<tasmota::Tasmota>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
+    entry::<opensprinkler::Garden>(),
     entry::<sunspec::Inverters>(),
     entry::<evcc::Wallboxes>(),
     entry::<opendtu::Microinverters>(),
     entry::<esphome::Esphome>(),
+    entry::<freeathome::FreeAtHome>(),
     entry::<vacuums::Robots>(),
     // These two look at the sensors of all the others.
     entry::<forecast::Forecast>(),

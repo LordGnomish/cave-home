@@ -46,7 +46,7 @@ pub mod tls;
 pub use auth::Credentials;
 pub use cave_home_free_home::Lang;
 pub use client::{Events, FreeAtHomeClient};
-pub use config::ClientConfig;
+pub use config::{ClientConfig, is_address};
 pub use error::{FreeAtHomeError, Result};
 pub use event::{DatapointUpdate, FreeAtHomeEvent, parse_datapoint_address, parse_ws_frame};
 pub use home::{FreeAtHome, FreeAtHomeConfig, FreeAtHomeStatus, Pace};
