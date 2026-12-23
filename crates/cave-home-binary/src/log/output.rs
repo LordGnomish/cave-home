@@ -190,7 +190,7 @@ mod tests {
     fn there_are_few_lines_about_those_that_are_missing() -> TestResult {
         let (output, go, lines) = slow()?;
         output.put("first".to_owned());
-        for _ in 0..MOST + 1 {
+        for _ in 0..=MOST {
             output.put("more".to_owned());
         }
         // From now on somebody takes a line whenever there is another one.
