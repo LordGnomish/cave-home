@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Phones that come and go, the Wi-Fi for guests, and a tablet that is paused.
 
-use crate::console::{Console, Fault, NETWORK, seconds_ago};
+use crate::console::{Console, Fault, NAME, NETWORK, PASSWORD, seconds_ago};
 use crate::house::{EDDA, House, JONAS, MIRA, TELEVISION, VISITOR, config, phone, things};
 use crate::support::{
     Changes, Scratch, TestResult, call, ids, shown, state, until, until_it_is, within,
 };
+use cave_home_hub::Home;
+use cave_home_unifi::Credentials;
 use cave_home_unifi::home::{FILE_NAME, MAX_PHONES, NetworkSettings, Unifi, UnifiConfig};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -22,6 +24,69 @@ fn quick(seconds: u64) -> impl FnOnce(&mut UnifiConfig) {
             network.away_after = Duration::from_secs(seconds);
         }
     }
+}
+
+/// Everybody whom the home follows.
+fn followed(home: &Home) -> Vec<String> {
+    let mut ids = ids(home);
+    ids.retain(|id| id.starts_with("device_tracker."));
+    ids
+}
+
+/// To have a phone in the house is not to agree to that.
+#[tokio::test]
+async fn nobody_is_followed_until_the_settings_name_a_phone() -> TestResult {
+    let scratch = Scratch::new()?;
+    let console = Console::start(things()).await?;
+    let home = scratch.home()?;
+    // As a household has it that has said nothing about its phones.
+    let sign_in = Credentials::password(NAME, PASSWORD);
+    let settings = UnifiConfig::new(scratch.path(), console.address.to_string(), sign_in);
+    let unifi = Unifi::start(settings, &home)?;
+    let guests = "switch.kestrel_guests";
+    until_it_is(&home, guests, "on").await?;
+    // Nor is anybody who comes later.
+    let another = "00:00:5e:00:53:09";
+    let mind = &console.mind;
+    mind.network("sta:sync", &phone(another, "Another"));
+    mind.network("user:sync", &phone(another, "Another"));
+    mind.network("events", &json!({"key": "EVT_WU_Connected", "user": MIRA}));
+    let off = json!({"_id": "wifi-2", "enabled": false});
+    mind.network("wlanconf:sync", &off);
+    until_it_is(&home, guests, "off").await?;
+    assert_eq!(followed(&home), [""; 0]);
+    within("the stop", unifi.stop()).await?;
+    let kept = std::fs::read_to_string(scratch.path().join(FILE_NAME))?;
+    for address in [MIRA, JONAS, EDDA, TELEVISION, VISITOR, another] {
+        assert!(!kept.contains(address), "{kept}");
+    }
+    home.stop().await?;
+    console.stop().await?;
+    Ok(())
+}
+
+/// Hundreds of phones have been here, each for an evening.
+#[tokio::test]
+async fn many_guests_leave_no_trace_and_take_nobodys_place() -> TestResult {
+    let mut things = things();
+    let guests = (0..1500).map(|number| {
+        let address = format!("00:00:5e:00:{:02x}:{:02x}", number / 256, number % 256);
+        phone(&address, "Somebody")
+    });
+    let family = std::mem::take(&mut things.known);
+    things.known = guests.chain(family).collect();
+    let house = House::with(things, quick(300)).await?;
+    until_it_is(&house.home, MIRAS, "home").await?;
+    until_it_is(&house.home, JONASS, "home").await?;
+    let file = house.scratch.path().join(FILE_NAME);
+    let home = house.home.clone();
+    within("the stop", house.unifi.stop()).await?;
+    let kept = std::fs::read_to_string(file)?;
+    assert!(kept.contains(MIRA), "{kept}");
+    assert_eq!(kept.matches("00:00:5e:00:0").count(), 0, "{kept}");
+    home.stop().await?;
+    house.console.stop().await?;
+    Ok(())
 }
 
 #[tokio::test]
