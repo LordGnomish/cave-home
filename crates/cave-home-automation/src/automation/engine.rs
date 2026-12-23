@@ -31,7 +31,7 @@ use crate::context::Context;
 use crate::error::{HassError, HassResult};
 use crate::event_bus::EventBus;
 use crate::scene::SceneRegistry;
-use crate::script::{Action, Script, ScriptContext};
+use crate::script::{Action, Ahead, Script, ScriptContext};
 use crate::service::ServiceRegistry;
 use crate::state::StateMachine;
 
@@ -133,8 +133,9 @@ impl Rule {
         if run.as_ref().is_some_and(|run| !run.task.is_finished()) {
             return None;
         }
+        let ahead = self.script.begin(&self.home);
         let is_over = Arc::<AtomicBool>::default();
-        let task = tokio::spawn(self.clone().go(context, is_over.clone()));
+        let task = tokio::spawn(self.clone().go(context, ahead, is_over.clone()));
         *run = Some(Run {
             task: task.abort_handle(),
             is_over,
@@ -143,9 +144,29 @@ impl Rule {
         Some(task)
     }
 
+    /// The same for somebody who wants it now. `None` if its conditions count
+    /// and are not met.
+    fn begin_by_hand(
+        self: &Arc<Self>,
+        context: Context,
+        skip_condition: bool,
+    ) -> HassResult<Option<JoinHandle<HassResult<()>>>> {
+        if !skip_condition && !all_met(&self.conditions, &self.home.sm) {
+            return Ok(None);
+        }
+        let is_busy = || HassError::Other(format!("the automation is still running: {}", self.id));
+        self.begin(context).ok_or_else(is_busy).map(Some)
+    }
+
     /// The run.
-    async fn go(self: Arc<Self>, context: Context, is_over: Arc<AtomicBool>) -> HassResult<()> {
-        let done = self.script.run_until(&self.home, &context, is_over).await;
+    async fn go(
+        self: Arc<Self>,
+        context: Context,
+        ahead: Ahead,
+        is_over: Arc<AtomicBool>,
+    ) -> HassResult<()> {
+        let run = self.script.run_until(&self.home, &context, ahead, is_over);
+        let done = run.await;
         let mut automation = self.automation.write();
         match &done {
             Ok(()) => {
@@ -343,7 +364,7 @@ impl AutomationEngine {
     ///
     /// # Errors
     /// There is no such automation, it is at work already, a step has failed,
-    /// or somebody has ended it.
+    /// somebody has ended it, or the home has stopped.
     ///
     /// # Upstream: `homeassistant/components/automation/__init__.py::async_trigger`
     pub async fn run_manual(
@@ -355,12 +376,13 @@ impl AutomationEngine {
         let rule = self
             .rule(id)
             .ok_or_else(|| HassError::Other(format!("unknown automation: {id}")))?;
-        if !skip_condition && !all_met(&rule.conditions, &rule.home.sm) {
+        let context = context.unwrap_or_default();
+        let mut begun = Err(HassError::msg("nothing starts any more in this home"));
+        self.bus
+            .in_turn(&mut || begun = rule.begin_by_hand(context.clone(), skip_condition));
+        let Some(run) = begun? else {
             return Ok(false);
-        }
-        let run = rule
-            .begin(context.unwrap_or_default())
-            .ok_or_else(|| HassError::Other(format!("the automation is still running: {id}")))?;
+        };
         let ended = |_| {
             HassError::Other(format!(
                 "the automation was ended before its last step: {id}"

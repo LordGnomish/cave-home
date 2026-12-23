@@ -6,11 +6,12 @@
 //!
 //! # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/script.py`
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use futures::future::BoxFuture;
+use futures::future::{BoxFuture, FutureExt};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -146,24 +147,105 @@ impl Script {
     /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/script.py::Script.async_run`
     pub async fn run(&self, ctx: &ScriptContext, context: Option<Context>) -> HassResult<()> {
         let context = context.unwrap_or_default();
-        self.run_until(ctx, &context, Arc::default()).await
+        let ahead = Ahead::default();
+        self.run_until(ctx, &context, ahead, Arc::default()).await
     }
 
-    /// The same for a run that somebody can end. With `is_over` set there is
-    /// no further step, and this does not return any more: whoever sets it
-    /// drops the run.
+    /// What a run that starts at this moment does before its task has its first
+    /// turn: it goes as far as its first wait.
+    pub(crate) fn begin(&self, home: &ScriptContext) -> Ahead {
+        let mut ahead = Ahead::default();
+        ahead.go_through(&self.sequence, home);
+        ahead
+    }
+
+    /// The same as [`run`](Self::run) for a run that has begun with `ahead`,
+    /// and that somebody can end. With `is_over` set there is no further step,
+    /// and this does not return any more: whoever sets it drops the run.
     pub(crate) async fn run_until(
         &self,
         home: &ScriptContext,
         context: &Context,
+        ahead: Ahead,
         is_over: Arc<AtomicBool>,
     ) -> HassResult<()> {
-        let run = Run {
+        let mut run = Run {
             home,
             context,
+            ahead,
             is_over,
         };
         run.steps(&self.sequence).await
+    }
+}
+
+/// The part of a run that comes before its first turn.
+///
+/// The task of a run has to wait for that turn, and in the meantime a button
+/// that was pressed can be let go. A rule that waits for this in its first
+/// step must not miss it, so the wait begins with the run itself. If it stands
+/// inside a block, which way the run takes to it is decided then as well.
+#[derive(Default)]
+pub struct Ahead {
+    /// The [`way`] at each `if` and `choose` the run comes to.
+    ways: VecDeque<usize>,
+    wait: Option<HassResult<Wait>>,
+}
+
+impl Ahead {
+    /// Goes through `steps` up to the first that takes time. Returns whether
+    /// there is none: the run goes on behind them then.
+    fn go_through(&mut self, steps: &[Action], home: &ScriptContext) -> bool {
+        steps.iter().all(|step| match step {
+            Action::WaitForTrigger {
+                trigger,
+                timeout_ms,
+            } => {
+                self.wait = Some(Wait::begin(trigger, *timeout_ms, home));
+                false
+            }
+            Action::If { .. } | Action::Choose { .. } => {
+                let way = way(step, home);
+                self.ways.push_back(way);
+                self.go_through(steps_on(way, step), home)
+            }
+            // The first time around, and no further.
+            Action::Repeat { count, sequence } if *count > 0 => {
+                self.go_through(sequence, home);
+                false
+            }
+            Action::Repeat { .. } => true,
+            Action::Service { .. } | Action::Scene { .. } | Action::Delay { .. } => false,
+        })
+    }
+}
+
+/// The number of the way that `step` takes at this moment: of the option of a
+/// `choose`, with the default actions behind them, and 0 or 1 for the `then`
+/// or the `else` of an `if`.
+fn way(step: &Action, home: &ScriptContext) -> usize {
+    match step {
+        Action::If { condition, .. } => {
+            usize::from(!all_met(std::slice::from_ref(condition), &home.sm))
+        }
+        Action::Choose { choose, .. } => {
+            let mut options = choose.iter();
+            let fits = |option: &ChooseBranch| all_met(&option.conditions, &home.sm);
+            options.position(fits).unwrap_or(choose.len())
+        }
+        _ => 0,
+    }
+}
+
+/// The steps on that way.
+fn steps_on(way: usize, step: &Action) -> &[Action] {
+    match step {
+        Action::If { then, .. } if way == 0 => then,
+        Action::If { otherwise, .. } => otherwise,
+        Action::Choose { choose, default } => {
+            choose.get(way).map_or(default, |option| &option.sequence)
+        }
+        _ => &[],
     }
 }
 
@@ -171,11 +253,12 @@ impl Script {
 struct Run<'a> {
     home: &'a ScriptContext,
     context: &'a Context,
+    ahead: Ahead,
     is_over: Arc<AtomicBool>,
 }
 
 impl Run<'_> {
-    async fn steps(&self, steps: &[Action]) -> HassResult<()> {
+    async fn steps(&mut self, steps: &[Action]) -> HassResult<()> {
         for step in steps {
             if self.is_over.load(Ordering::SeqCst) {
                 return std::future::pending().await;
@@ -185,7 +268,7 @@ impl Run<'_> {
         Ok(())
     }
 
-    fn step<'a>(&'a self, step: &'a Action) -> BoxFuture<'a, HassResult<()>> {
+    fn step<'a>(&'a mut self, step: &'a Action) -> BoxFuture<'a, HassResult<()>> {
         let home = self.home;
         Box::pin(async move {
             match step {
@@ -213,26 +296,30 @@ impl Run<'_> {
                 Action::WaitForTrigger {
                     trigger,
                     timeout_ms,
-                } => wait_for_trigger(trigger, *timeout_ms, home).await,
+                } => {
+                    let mut wait = self.ahead.wait.take();
+                    if wait.is_none() {
+                        // In its turn, so that nothing changes between its look
+                        // at the states and the moment from which it listens.
+                        let mut begin = || wait = Some(Wait::begin(trigger, *timeout_ms, home));
+                        home.bus.in_turn(&mut begin);
+                    }
+                    match wait {
+                        Some(wait) => wait?.end().await,
+                        // The home has stopped, and ends this as well.
+                        None => std::future::pending().await,
+                    }
+                }
                 Action::Repeat { count, sequence } => {
                     for _ in 0..*count {
                         self.steps(sequence).await?;
                     }
                     Ok(())
                 }
-                Action::Choose { choose, default } => {
-                    let fits = |branch: &&ChooseBranch| all_met(&branch.conditions, &home.sm);
-                    let branch = choose.iter().find(fits);
-                    self.steps(branch.map_or(default, |branch| &branch.sequence))
-                        .await
-                }
-                Action::If {
-                    condition,
-                    then,
-                    otherwise,
-                } => {
-                    let is_met = all_met(std::slice::from_ref(condition), &home.sm);
-                    self.steps(if is_met { then } else { otherwise }).await
+                Action::If { .. } | Action::Choose { .. } => {
+                    let way = self.ahead.ways.pop_front();
+                    let way = way.unwrap_or_else(|| self::way(step, home));
+                    self.steps(steps_on(way, step)).await
                 }
             }
         })
@@ -253,27 +340,42 @@ impl Follower for Waiting {
     }
 }
 
-async fn wait_for_trigger(
-    trigger: &Trigger,
-    timeout_ms: Option<u64>,
-    rctx: &ScriptContext,
-) -> HassResult<()> {
-    let (tx, rx) = oneshot::channel::<()>();
-    let waiting = Arc::new(Waiting(Mutex::new(Some(tx))));
-    let attached = Attached::new(trigger, &rctx.sm, &rctx.bus, waiting)?;
-    let timeout = async {
-        match timeout_ms {
-            Some(t) => rctx.sm.clock().sleep(Duration::from_millis(t)).await,
-            None => std::future::pending().await,
-        }
-    };
-    let result = tokio::select! {
-        biased;
-        fired = rx => fired.map_err(|_| "wait_for_trigger cancelled"),
-        () = timeout => Err("wait_for_trigger timed out"),
-    };
-    drop(attached);
-    result.map_err(HassError::msg)
+/// A wait for a trigger that has begun.
+struct Wait {
+    fired: oneshot::Receiver<()>,
+    /// The end of the time it has, if it has not all the time in the world.
+    timeout: Option<BoxFuture<'static, ()>>,
+    trigger: Attached,
+}
+
+impl Wait {
+    fn begin(trigger: &Trigger, timeout_ms: Option<u64>, home: &ScriptContext) -> HassResult<Self> {
+        let (tx, fired) = oneshot::channel::<()>();
+        let waiting = Arc::new(Waiting(Mutex::new(Some(tx))));
+        let timeout = timeout_ms.map(Duration::from_millis);
+        Ok(Self {
+            fired,
+            timeout: timeout.map(|time| home.sm.clock().sleep(time).boxed()),
+            trigger: Attached::new(trigger, &home.sm, &home.bus, waiting)?,
+        })
+    }
+
+    /// Waits until the trigger fires.
+    async fn end(self) -> HassResult<()> {
+        let timeout = async {
+            match self.timeout {
+                Some(timeout) => timeout.await,
+                None => std::future::pending().await,
+            }
+        };
+        let result = tokio::select! {
+            biased;
+            fired = self.fired => fired.map_err(|_| "wait_for_trigger cancelled"),
+            () = timeout => Err("wait_for_trigger timed out"),
+        };
+        drop(self.trigger);
+        result.map_err(HassError::msg)
+    }
 }
 
 #[cfg(test)]
