@@ -8,8 +8,9 @@
 //! out one after the other, in their order while the server cannot be reached.
 //! One that the server has trouble with goes behind the others, and is tried
 //! again after pauses of its own. If a newer one has taken its place meanwhile it
-//! does not go out any more. A message that was on its way when the hub was
-//! stopped goes out again: it may arrive twice, and does not get lost.
+//! does not go out any more, and neither does one that was taken back. A message
+//! that was on its way when the hub was stopped goes out again: it may arrive
+//! twice, and does not get lost.
 
 mod send;
 
@@ -141,6 +142,11 @@ impl Ways {
     /// for the messages that say the same to several people at once: a way that
     /// two of them take has it once, as that of the first.
     pub fn take(&self, message: &Arc<Message>, shared: Option<u64>) {
+        if matches!(message.event, Event::MessageClear | Event::MessageDelete) {
+            for lane in self.lanes.iter().filter(|lane| lane.sender.replaces()) {
+                lane.taken_back(&message.topic, message.sequence());
+            }
+        }
         if message.event != Event::Message {
             return;
         }
@@ -327,12 +333,36 @@ impl Lane {
         let at = waiting.iter().position(|it| it.message.id == *id);
         let older = waiting.iter().take(at.unwrap_or(0));
         let older = older.filter(|it| it.message.sequence() == name);
-        let older: Vec<String> = older.map(|it| it.message.id.clone()).collect();
-        for id in older {
-            remove(&mut waiting, &id);
+        let older = older.map(|it| it.message.id.clone()).collect();
+        self.leave_out(&mut waiting, older);
+        drop(waiting);
+    }
+
+    /// The home has taken back what is called `name` on `topic`: there it would
+    /// stay, so it does not go out any more.
+    fn taken_back(&self, topic: &str, name: &str) {
+        let mut waiting = self.waiting.lock();
+        let gone = waiting.iter().map(|it| &it.message);
+        let gone = gone.filter(|it| it.topic == topic && it.sequence() == name);
+        let gone = gone.map(|it| it.id.clone()).collect();
+        self.leave_out(&mut waiting, gone);
+        drop(waiting);
+    }
+
+    fn leave_out(&self, waiting: &mut VecDeque<Parcel>, ids: Vec<String>) {
+        for id in ids {
+            remove(waiting, &id);
             self.write(&Line::Done(id));
         }
-        drop(waiting);
+    }
+
+    /// Wait until there is one that the server has not seen yet, besides
+    /// `parcel`.
+    async fn others_come(&self, parcel: &Parcel) {
+        let is_other = |it: &Parcel| it.tries == 0 && it.message.id != parcel.message.id;
+        while !self.waiting.lock().iter().any(is_other) {
+            self.added.notified().await;
+        }
     }
 
     fn give_up(&self, parcel: &Parcel, why: &str) {
@@ -411,8 +441,9 @@ impl Lane {
                 self.give_up(&parcel, "it has waited for too long");
                 continue;
             }
-            let sent = self.sender.send(&parcel.message, parcel.tries).await;
-            let Err(Failure { why, then }) = sent else {
+            let others_come = self.others_come(&parcel);
+            let sent = self.sender.send(&parcel.message, parcel.tries, others_come);
+            let Err(Failure { why, then }) = sent.await else {
                 in_vain = 0;
                 if self.sender.replaces() {
                     self.replaced(&parcel);
