@@ -28,9 +28,16 @@ fn all(values: &Value) -> Attributes {
         .collect()
 }
 
-/// One thing of nearly every kind: its state, what it can do, and what it says
-/// besides about how it is.
-fn things() -> Vec<(&'static str, &'static str, Value, Value)> {
+/// A domain, a state, what the entity can do, and what it says besides about how
+/// it is.
+type Thing = (&'static str, &'static str, Value, Value);
+
+/// One thing of nearly every kind.
+fn things() -> Vec<Thing> {
+    [in_a_room(), around_the_house()].concat()
+}
+
+fn in_a_room() -> Vec<Thing> {
     vec![
         (
             "light",
@@ -98,6 +105,11 @@ fn things() -> Vec<(&'static str, &'static str, Value, Value)> {
             json!({ "min": 1, "max": 20, "pattern": "[a-z]*", "mode": "text" }),
             json!({ "last_set_by": "Ada" }),
         ),
+    ]
+}
+
+fn around_the_house() -> Vec<Thing> {
+    vec![
         (
             "siren",
             "off",

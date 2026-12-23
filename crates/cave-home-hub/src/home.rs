@@ -95,6 +95,20 @@ struct Files {
     abilities: AbilitiesFile,
 }
 
+impl Files {
+    /// Have what is `known` in them. The error is that of the names and rooms:
+    /// the home does well without the other one.
+    fn save(&mut self, known: &RwLock<Known>) -> io::Result<()> {
+        let (names, abilities) = {
+            let known = known.read();
+            (known.to_stored(), known.able())
+        };
+        let saved = self.names.save(names);
+        self.abilities.save(abilities);
+        saved
+    }
+}
+
 impl Home {
     /// Read what the home in the folder of `config` knows. A folder without
     /// that file is a new home.
@@ -409,21 +423,12 @@ impl Inner {
         self.changed.notify_one();
     }
 
-    /// Write what the home knows, if it is not in its files already. The error
-    /// is that of the names and rooms: the home does well without the other
-    /// one.
+    /// Write what the home knows, if it is not in its files already.
     fn save(&self) -> io::Result<()> {
-        let mut files = self.files.lock();
-        let Some(files) = files.as_mut() else {
-            return Ok(());
-        };
-        let (known, able) = {
-            let known = self.known.read();
-            (known.to_stored(), known.able())
-        };
-        let saved = files.names.save(known);
-        files.abilities.save(able);
-        saved
+        let mut place = self.files.lock();
+        place
+            .as_mut()
+            .map_or(Ok(()), |files| files.save(&self.known))
     }
 
     /// See [`Home::stop`]. The error is that of the last write.

@@ -6,7 +6,7 @@ use cave_home_hub::service::{EntityService, Whom};
 use cave_home_hub::{
     BoxFuture, Command, Control, ControlError, DeviceInfo, FILE_NAME, Home, HomeConfig, NewEntity,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::fmt;
 use std::fs;
 use std::path::PathBuf;
@@ -170,19 +170,10 @@ impl Control for Obedient {
     }
 }
 
-/// Whom somebody has named and who was not asked is one line, and a word that
-/// is no colour is one, and so is a call that is for nobody. What is only found
-/// through a room and cannot do it is not worth a word.
-///
-/// What is there and of another kind is not missing, and a room is not either
-/// that somebody has called by its name.
-#[test]
-fn a_call_says_whom_it_does_not_reach() -> TestResult {
-    let lines = listen();
-    let scratch = scratch("call");
-    let home = Home::start(HomeConfig {
-        data_dir: scratch.clone(),
-    })?;
+/// A kitchen with two lamps and a blind, each of them a device of its own. The
+/// lamp on the shelf cannot be reached.
+fn kitchen(data_dir: PathBuf) -> Result<Home, Box<dyn std::error::Error + Send + Sync>> {
+    let home = Home::start(HomeConfig { data_dir })?;
     home.areas().create("Kitchen")?;
     for (domain, name) in [("light", "Desk"), ("light", "Shelf"), ("cover", "Blind")] {
         let entity = NewEntity {
@@ -198,19 +189,37 @@ fn a_call_says_whom_it_does_not_reach() -> TestResult {
         let id = home.add_entity(entity, Some(Arc::new(Obedient)))?;
         home.entities().set_area(&id, Some("kitchen"))?;
     }
+    home.set_available("light.shelf", false)?;
+    Ok(home)
+}
+
+/// A call, and the lines in the log about it.
+type Heard = (&'static str, Value, &'static [&'static str]);
+
+fn expect(home: &Home, lines: &Receiver<String>, calls: Vec<Heard>) -> TestResult {
+    let runtime = tokio::runtime::Runtime::new()?;
+    for (service, data, expected) in calls {
+        let services = home.services();
+        let (domain, service) = service.split_once('.').ok_or("no service")?;
+        runtime.block_on(services.call(domain, service, Some(data.clone()), None, false))?;
+        let said: Vec<String> = lines.try_iter().collect();
+        assert_eq!(said, expected, "{data}");
+    }
+    Ok(())
+}
+
+/// Whom somebody has named and who was not asked is one line, and a word that
+/// is no colour is one, and so is a call that is for nobody. What is only found
+/// through a room and cannot do it is not worth a word.
+#[test]
+fn a_call_says_whom_it_does_not_reach() -> TestResult {
+    let lines = listen();
+    let scratch = scratch("call");
+    let home = kitchen(scratch.clone())?;
     let devices = home.devices().list();
     let mut devices: Vec<String> = devices.into_iter().map(|device| device.id).collect();
     devices.push("x1".to_owned());
-    home.set_available("light.shelf", false)?;
-    // The adapter of another family has a service for its own lamps.
-    let others = Whom::Platform {
-        platform: "wled",
-        domain: "light",
-    };
-    let preset = EntityService::new("wled", "preset", others, |_| Ok(()));
-    let _preset = home.add_service(preset, |_, ()| std::future::ready(Ok(None)))?;
-    let runtime = tokio::runtime::Runtime::new()?;
-    let cases: [(_, _, &[&str]); 13] = [
+    let calls: Vec<Heard> = vec![
         (
             "light.turn_on",
             json!({
@@ -225,30 +234,6 @@ fn a_call_says_whom_it_does_not_reach() -> TestResult {
         ),
         ("light.turn_on", json!({ "area_id": "kitchen" }), &[]),
         ("light.turn_off", json!({ "entity_id": "all" }), &[]),
-        // The person looks for the reason at the lamp otherwise, or at the radio.
-        (
-            "cover.stop_cover",
-            json!({ "entity_id": ["light.shelf", "light.desk"] }),
-            &["cover.stop_cover is not for light.desk, light.shelf"],
-        ),
-        (
-            "wled.preset",
-            json!({ "entity_id": "light.desk" }),
-            &["wled.preset is not for light.desk"],
-        ),
-        (
-            "light.turn_off",
-            json!({ "area_id": "Kitchen" }),
-            &["light.turn_off: the room `Kitchen` is `kitchen` in a call"],
-        ),
-        (
-            "light.turn_off",
-            json!({ "area_id": ["KITCHEN", "attic", "kitchen"] }),
-            &[
-                "light.turn_off: the room `KITCHEN` is `kitchen` in a call",
-                "light.turn_off: the room `attic` missing or not available",
-            ],
-        ),
         (
             "light.toggle",
             json!({ "entity_id": "light.desk", "color_name": "blau" }),
@@ -281,15 +266,57 @@ fn a_call_says_whom_it_does_not_reach() -> TestResult {
             &[],
         ),
     ];
-    for (service, data, expected) in cases {
-        let services = home.services();
-        let (domain, service) = service.split_once('.').ok_or("no service")?;
-        runtime.block_on(services.call(domain, service, Some(data.clone()), None, false))?;
-        let said: Vec<String> = lines.try_iter().collect();
-        assert_eq!(said, expected, "{data}");
-    }
+    expect(&home, &lines, calls)?;
     drop(home);
     // The home of the next test may say something now.
+    drop(lines);
+    fs::remove_dir_all(&scratch)?;
+    Ok(())
+}
+
+/// A lamp that is there and only of another kind is not missing, and whoever
+/// reads that it is looks for the reason at the lamp. A room that somebody
+/// calls by its name is not missing either.
+#[test]
+fn what_is_there_is_not_said_to_be_missing() -> TestResult {
+    let lines = listen();
+    let scratch = scratch("there");
+    let home = kitchen(scratch.clone())?;
+    // The adapter of another family has a service for its own lamps.
+    let others = Whom::Platform {
+        platform: "wled",
+        domain: "light",
+    };
+    let preset = EntityService::new("wled", "preset", others, |_| Ok(()));
+    let _preset = home.add_service(preset, |_, ()| std::future::ready(Ok(None)))?;
+    let calls: Vec<Heard> = vec![
+        // Whether it can be reached or not.
+        (
+            "cover.stop_cover",
+            json!({ "entity_id": ["light.shelf", "light.desk"] }),
+            &["cover.stop_cover is not for light.desk, light.shelf"],
+        ),
+        (
+            "wled.preset",
+            json!({ "entity_id": "light.desk" }),
+            &["wled.preset is not for light.desk"],
+        ),
+        (
+            "light.turn_off",
+            json!({ "area_id": "Kitchen" }),
+            &["light.turn_off: the room `Kitchen` is `kitchen` in a call"],
+        ),
+        (
+            "light.turn_off",
+            json!({ "area_id": ["KITCHEN", "attic", "kitchen"] }),
+            &[
+                "light.turn_off: the room `KITCHEN` is `kitchen` in a call",
+                "light.turn_off: the room `attic` missing or not available",
+            ],
+        ),
+    ];
+    expect(&home, &lines, calls)?;
+    drop(home);
     drop(lines);
     fs::remove_dir_all(&scratch)?;
     Ok(())
