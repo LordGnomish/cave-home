@@ -30,7 +30,7 @@ impl Talk {
         for group in &groups {
             self.asking.is_asked(*group, self.now);
         }
-        groups.iter().map(|group| group.raw()).collect()
+        groups.into_iter().map(GroupAddress::raw).collect()
     }
 
     fn hears(&mut self, number: u16) {
@@ -39,7 +39,7 @@ impl Talk {
 
     fn silent(&mut self) -> Vec<u16> {
         let silent = self.asking.silent.drain(..);
-        silent.map(|group| group.raw()).collect()
+        silent.map(GroupAddress::raw).collect()
     }
 
     /// Turn the clock to the next moment something is due.

@@ -367,19 +367,14 @@ impl House {
         if !self.told.secured.insert(group.map(GroupAddress::raw)) {
             return;
         }
-        match group {
-            Some(group) => tracing::warn!(
-                target: LOG,
-                "what is said at the address {group} is only for those who have a key (KNX Secure), \
-                 which cave-home cannot do yet"
-            ),
-            None => tracing::warn!(
-                target: LOG,
-                "some of what {} say is only for those who have a key (KNX Secure), which cave-home \
-                 cannot do yet",
-                self.way
-            ),
-        }
+        let what = group.map_or_else(
+            || format!("some of what {} say", self.way),
+            |group| format!("what is said at the address {group}"),
+        );
+        tracing::warn!(
+            target: LOG,
+            "{what} is only for those who have a key (KNX Secure), which cave-home cannot do yet"
+        );
     }
 
     /// The adapter ends: nothing of it is there any more.
@@ -395,12 +390,11 @@ impl House {
 /// An entity somebody has removed from the home is no trouble. That the home has
 /// stopped is.
 fn still(result: Result<(), Refused>) -> Result<(), Refused> {
-    match result {
-        Err(Refused::Stopped) => Err(Refused::Stopped),
-        Err(error) => {
-            tracing::debug!(target: LOG, "{PLATFORM}: {error}");
-            Ok(())
-        }
-        Ok(()) => Ok(()),
+    if result == Err(Refused::Stopped) {
+        return result;
     }
+    if let Err(error) = result {
+        tracing::debug!(target: LOG, "{PLATFORM}: {error}");
+    }
+    Ok(())
 }

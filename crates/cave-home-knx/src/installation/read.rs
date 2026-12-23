@@ -55,6 +55,53 @@ enum Use {
 /// The fields of every kind.
 const COMMON: [(&str, Use); 2] = [("name", Use::Taken), ("entity_category", Use::NoEffect)];
 
+const CLIMATE: [(&str, Use); 41] = {
+    use Use::{NotYet, Taken};
+    [
+        ("temperature_address", Taken),
+        ("target_temperature_address", Taken),
+        ("target_temperature_state_address", Taken),
+        ("setpoint_shift_address", Taken),
+        ("setpoint_shift_state_address", Taken),
+        ("setpoint_shift_mode", Taken),
+        ("setpoint_shift_min", Taken),
+        ("setpoint_shift_max", Taken),
+        ("temperature_step", Taken),
+        ("min_temp", Taken),
+        ("max_temp", Taken),
+        ("operation_mode_address", Taken),
+        ("operation_mode_state_address", Taken),
+        ("operation_mode_comfort_address", Taken),
+        ("operation_mode_night_address", Taken),
+        ("operation_mode_standby_address", Taken),
+        ("operation_mode_frost_protection_address", Taken),
+        ("operation_modes", Taken),
+        ("controller_status_address", Taken),
+        ("controller_status_state_address", Taken),
+        ("controller_mode_address", Taken),
+        ("controller_mode_state_address", Taken),
+        ("controller_modes", Taken),
+        ("heat_cool_address", Taken),
+        ("heat_cool_state_address", Taken),
+        ("default_controller_mode", Taken),
+        ("on_off_address", Taken),
+        ("on_off_state_address", Taken),
+        ("on_off_invert", Taken),
+        ("active_state_address", Taken),
+        ("command_value_state_address", Taken),
+        ("humidity_state_address", Taken),
+        ("fan_speed_address", NotYet),
+        ("fan_speed_state_address", NotYet),
+        ("fan_max_step", NotYet),
+        ("fan_speed_mode", NotYet),
+        ("fan_zero_mode", NotYet),
+        ("swing_address", NotYet),
+        ("swing_state_address", NotYet),
+        ("swing_horizontal_address", NotYet),
+        ("swing_horizontal_state_address", NotYet),
+    ]
+};
+
 const fn fields(part: Part) -> &'static [(&'static str, Use)] {
     use Use::{NotYet, Taken};
     match part {
@@ -102,49 +149,7 @@ const fn fields(part: Part) -> &'static [(&'static str, Use)] {
             ("invert_angle", Taken),
             ("device_class", Taken),
         ],
-        Part::Climate => &[
-            ("temperature_address", Taken),
-            ("target_temperature_address", Taken),
-            ("target_temperature_state_address", Taken),
-            ("setpoint_shift_address", Taken),
-            ("setpoint_shift_state_address", Taken),
-            ("setpoint_shift_mode", Taken),
-            ("setpoint_shift_min", Taken),
-            ("setpoint_shift_max", Taken),
-            ("temperature_step", Taken),
-            ("min_temp", Taken),
-            ("max_temp", Taken),
-            ("operation_mode_address", Taken),
-            ("operation_mode_state_address", Taken),
-            ("operation_mode_comfort_address", Taken),
-            ("operation_mode_night_address", Taken),
-            ("operation_mode_standby_address", Taken),
-            ("operation_mode_frost_protection_address", Taken),
-            ("operation_modes", Taken),
-            ("controller_status_address", Taken),
-            ("controller_status_state_address", Taken),
-            ("controller_mode_address", Taken),
-            ("controller_mode_state_address", Taken),
-            ("controller_modes", Taken),
-            ("heat_cool_address", Taken),
-            ("heat_cool_state_address", Taken),
-            ("default_controller_mode", Taken),
-            ("on_off_address", Taken),
-            ("on_off_state_address", Taken),
-            ("on_off_invert", Taken),
-            ("active_state_address", Taken),
-            ("command_value_state_address", Taken),
-            ("humidity_state_address", Taken),
-            ("fan_speed_address", NotYet),
-            ("fan_speed_state_address", NotYet),
-            ("fan_max_step", NotYet),
-            ("fan_speed_mode", NotYet),
-            ("fan_zero_mode", NotYet),
-            ("swing_address", NotYet),
-            ("swing_state_address", NotYet),
-            ("swing_horizontal_address", NotYet),
-            ("swing_horizontal_state_address", NotYet),
-        ],
+        Part::Climate => &CLIMATE,
         Part::Sensor => &[
             ("state_address", Taken),
             ("type", Taken),
@@ -499,7 +504,6 @@ impl Reader {
                 _ => false,
             };
             match found {
-                Some((_, Use::Taken)) => {}
                 Some((name, Use::NotYet)) if !is_off => {
                     self.note(field.line, NoteKind::FieldNotYet { field: name, part });
                 }

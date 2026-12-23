@@ -3,7 +3,7 @@
 
 use crate::hub::Hub;
 use crate::interface::Interface;
-use crate::support::TestResult;
+use crate::support::{TestError, TestResult};
 use cave_home_knx::Payload;
 use cave_home_knx::dpt::dpt9;
 use cave_home_knx::knxip::Transport;
@@ -18,8 +18,7 @@ fn degrees(value: f64) -> Result<Payload, cave_home_knx::KnxError> {
 }
 
 /// A room with a temperature that is set directly and with modes.
-#[tokio::test]
-async fn a_thermostat_with_modes() -> TestResult {
+async fn bath() -> Result<(Interface, Hub), TestError> {
     let interface = Interface::start(Transport::Udp).await?;
     for (address, value) in [
         ("6/0/1", degrees(20.48)?),
@@ -60,6 +59,12 @@ climate:
     hub.until_it_is("climate.bath", "heat").await?;
     hub.until_it_has("climate.bath", "preset_mode", json!("comfort"))
         .await?;
+    Ok((interface, hub))
+}
+
+#[tokio::test]
+async fn a_thermostat_with_modes() -> TestResult {
+    let (interface, hub) = bath().await?;
     assert_eq!(
         hub.attributes("climate.bath"),
         json!({
@@ -107,7 +112,12 @@ climate:
     hub.call("climate.set_hvac_mode", "climate.bath", cool)
         .await?;
     assert_eq!(interface.command().await?, ("6/0/6".to_owned(), byte(3)));
+    hub.stop().await
+}
 
+#[tokio::test]
+async fn what_a_thermostat_cannot_do_is_an_error() -> TestResult {
+    let (_interface, hub) = bath().await?;
     for (service, data, why) in [
         (
             "climate.set_temperature",

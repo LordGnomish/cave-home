@@ -87,10 +87,10 @@ impl Thing for Lamp {
             // The brightness alone: a dimmer goes on with it.
             Wish::On {
                 brightness: Some(brightness),
-            } => match self.brightness.target() {
-                Some(to) => Ok(vec![Say::write(to, say_byte(brightness.get()))]),
-                None => switch(true),
-            },
+            } => self.brightness.target().map_or_else(
+                || switch(true),
+                |to| Ok(vec![Say::write(to, say_byte(brightness.get()))]),
+            ),
             Wish::On { brightness: None } => switch(true),
             Wish::Off => switch(false),
             _ => Err(Refusal::NotSupported),

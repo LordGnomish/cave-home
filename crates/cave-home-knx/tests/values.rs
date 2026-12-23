@@ -259,7 +259,8 @@ fn a_float_of_two_bytes_is_the_nearest_number() -> TestResult {
 /// What is written is the nearest value there is: half a step away at most.
 #[test]
 fn a_float_of_two_bytes_is_rounded_once() -> TestResult {
-    assert_eq!(dpt9::decode(&dpt9::encode(20_000.0)?)?, 19_998.72);
+    let nearest = dpt9::decode(&dpt9::encode(20_000.0)?)?;
+    assert_eq!(nearest.to_string(), "19998.72");
     for whole in 0..670_000 {
         let value = f64::from(whole);
         let bytes = dpt9::encode(value)?;

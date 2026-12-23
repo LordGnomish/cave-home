@@ -211,10 +211,10 @@ impl Thermostat {
         if self.has_controller() {
             // One that is on and does not say more does what it usually does.
             let usual = Some(self.config.default_mode);
-            return match self.does {
-                Some(mode) => hvac_mode(mode).or(usual),
-                None => usual.filter(|_| self.on.is_there()),
-            };
+            return self.does.map_or_else(
+                || usual.filter(|_| self.on.is_there()),
+                |mode| hvac_mode(mode).or(usual),
+            );
         }
         let is_heard =
             self.on.is_there() || self.temperature.value.is_some() || self.target.value.is_some();

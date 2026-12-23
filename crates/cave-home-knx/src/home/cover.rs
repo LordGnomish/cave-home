@@ -79,8 +79,8 @@ impl Blind {
         }
     }
 
-    const fn can_stop(&self) -> bool {
-        !(self.config.stop.0.is_empty() && self.config.short.0.is_empty())
+    fn can_stop(&self) -> bool {
+        !(self.config.stop.is_empty() && self.config.short.is_empty())
     }
 
     fn features(&self) -> u8 {
@@ -114,7 +114,7 @@ impl Blind {
     }
 
     /// Go to one of the ends.
-    fn to_end(&mut self, end: u8) -> Answer {
+    fn end(&mut self, end: u8) -> Answer {
         if let Some(to) = self.config.long.first() {
             self.wanted = None;
             let direction = if end == CLOSED {
@@ -138,13 +138,14 @@ impl Blind {
             return self.say_position(position);
         }
         if position == OPEN || position == CLOSED {
-            return self.to_end(position);
+            return self.end(position);
         }
         if !self.can_stop() {
             return Err(Refusal::NotSupported);
         }
         // Up or down, and a stop after the time it takes.
-        let from = self.travel.position(now).ok_or(Refusal::NotNow(
+        let from = self.travel.position(now);
+        let from = from.ok_or(Refusal::NotNow(
             "nobody knows yet where it is; open or close it once to its end",
         ))?;
         let to = self.config.long.first().ok_or(Refusal::NotSupported)?;
@@ -194,7 +195,7 @@ impl Blind {
         } else {
             !self.was_opened
         };
-        self.to_end(if opens { OPEN } else { CLOSED })
+        self.end(if opens { OPEN } else { CLOSED })
     }
 
     /// Up or down was said.
@@ -211,7 +212,8 @@ impl Blind {
             return;
         }
         self.goes(wanted.unwrap_or(end), now);
-        self.stop_at = wanted.and(self.travel.arrives_at(now));
+        let arrival = self.travel.arrives_at(now);
+        self.stop_at = arrival.filter(|_| wanted.is_some());
     }
 
     fn goes(&mut self, target: u8, now: Instant) {
@@ -300,7 +302,8 @@ impl Thing for Blind {
         };
         let features = self.features();
         let can_tilt = features & (CAN_STEP | CAN_SET_TILT) != 0;
-        let class = self.config.device_class.or(can_tilt.then_some("blind"));
+        let usual = if can_tilt { Some("blind") } else { None };
+        let class = self.config.device_class.or(usual);
         let is_closed = position.map(|position| position == CLOSED);
         let angle = self
             .angle
@@ -321,8 +324,8 @@ impl Thing for Blind {
 
     fn wish(&mut self, wish: &Wish, now: Instant) -> Answer {
         match wish {
-            Wish::Open => self.to_end(OPEN),
-            Wish::Close => self.to_end(CLOSED),
+            Wish::Open => self.end(OPEN),
+            Wish::Close => self.end(CLOSED),
             Wish::Stop => self.stop(),
             Wish::Toggle => self.toggle(now),
             Wish::Position(position) => self.go_to(100 - (*position).min(100), now),
