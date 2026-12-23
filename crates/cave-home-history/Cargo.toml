@@ -13,5 +13,36 @@ upstream    = "influxdata/influxdb (MIT, embedded default) + timescale/timescale
 port-method = "spec-based (analytics engine) + line-by-line (storage layer, deferred)"
 adr         = "ADR-023"
 
+[features]
+default  = ["recorder"]
+# The store on disk and the questions it answers.
+store    = ["dep:crc32fast", "dep:jiff", "dep:parking_lot", "dep:rustix", "dep:thiserror", "dep:tracing"]
+# The task that writes down what happens in the running home. Without it, and
+# without `store`, the crate is calculation only and depends on nothing.
+recorder = ["store", "dep:cave-home-hub", "dep:serde", "dep:serde_json", "dep:time", "dep:tokio"]
+
+[dependencies]
+cave-home-hub = { path = "../cave-home-hub", optional = true }
+# The checksum of every record and block, with the instructions of the
+# processor where it has them: a year is checked while a person waits.
+crc32fast   = { version = "1", optional = true }
+# When a day begins in the time zone of the home, also on the two days on which
+# the clock changes. It brings the zones for a computer that has none.
+jiff        = { version = "0.2", default-features = false, features = ["std", "tzdb-zoneinfo", "tzdb-bundle-always"], optional = true }
+parking_lot = { version = "0.12", optional = true }
+# How much room the disk has, and a clock that nobody sets: the standard
+# library has neither, and this has them without `unsafe` here.
+rustix      = { version = "1", features = ["fs", "time"], optional = true }
+serde       = { version = "1", optional = true }
+serde_json  = { version = "1", optional = true }
+thiserror   = { version = "2", optional = true }
+# The time in a state of the home.
+time        = { version = "0.3", features = ["serde"], optional = true }
+tokio       = { version = "1", features = ["sync"], optional = true }
+tracing     = { version = "0.1", optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+
 [lints]
 workspace = true
