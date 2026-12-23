@@ -12,7 +12,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc2822;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
 /// Limits with which the next attempt comes soon.
 fn soon() -> Limits {
@@ -436,7 +436,8 @@ async fn a_new_message_goes_out_at_once() -> TestResult {
     for _ in 0..7 {
         web.next().await?;
     }
-    // The next try is after 3200 milliseconds.
+    // The next try is after 3200 milliseconds, and the way has gone to sleep.
+    sleep(Duration::from_millis(300)).await;
     let began = Instant::now();
     tell(&hub, "ben", json!({ "message": "fire" })).await?;
     assert!(web.next().await?.body.contains("fire"));
@@ -494,6 +495,8 @@ async fn each_message_has_a_connection_of_its_own() -> TestResult {
         let answer = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
         stream.write_all(answer).await?;
         open.push(stream);
+        // There is time to put it aside for the next message.
+        sleep(Duration::from_millis(200)).await;
     }
     assert_eq!(open.len(), 2);
     Ok(())
