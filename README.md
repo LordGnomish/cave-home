@@ -117,6 +117,12 @@ rule every device has a name that never changes, and this shows yours:
 sudo cave-home devices
 ```
 
+This opens the file. Ctrl-O and Enter save it, and Ctrl-X leaves it:
+
+```sh
+sudo nano /var/lib/cave-home/automations.yaml
+```
+
 ```yaml
 - alias: "The switch at the door turns the porch light on and off"
   triggers:
@@ -219,6 +225,8 @@ corrected, that part of the file is as it was before.
   with its address, and a press on its button when the command asks for it.
 - **Messages to the phones** of the family have a file of their own,
   [`notifications.yaml`](crates/cave-home-notify/src/lib.rs).
+- **Everything else** that can be in your home has
+  [a page](docs/devices/README.md) which says what to write.
 
 ### Try it from a checkout
 

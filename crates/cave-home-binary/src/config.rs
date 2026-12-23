@@ -338,7 +338,7 @@ impl fmt::Display for ConfigError {
             Self::Missing(field) => write!(f, "configuration is missing a value for `{field}`"),
             Self::BadNodeName(n) => write!(
                 f,
-                "the home's name `{n}` is not allowed — use letters, numbers and dashes"
+                "the home's name `{n}` is not allowed — use the letters a to z, numbers and dashes"
             ),
             Self::BadDataDir(d) => {
                 write!(
@@ -573,6 +573,15 @@ mod tests {
 
     fn flags_layer() -> ConfigLayer {
         ConfigLayer::empty(Layer::Flags)
+    }
+
+    #[test]
+    fn a_name_that_is_not_allowed_comes_with_the_letters_that_are() {
+        let mut flags = flags_layer();
+        flags.node_name = Some("Zuhause-Müller".to_owned());
+        let refused = Config::from_layers(&[ConfigLayer::defaults(), flags]);
+        let said = refused.map_or_else(|error| error.to_string(), |_| String::new());
+        assert!(said.contains("the letters a to z"), "{said}");
     }
 
     #[test]

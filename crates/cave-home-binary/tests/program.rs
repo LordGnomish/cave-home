@@ -2135,8 +2135,8 @@ fn pair_a_bridge_that_is_away(data_dir: &Path) -> TestResult {
 
 /// What the person at the bridge reads about one that does not answer.
 const AWAY: &str = "cave-home: Your Hue bridge is not responding. Check that it has power and is \
-                    connected to your home network. If your home network has given it a new \
-                    address, add the bridge again.";
+                    connected to your home network. If it is and stays silent for some minutes, \
+                    add the bridge again.";
 
 /// The home starts at once and goes on without it: a bridge can have no power,
 /// or start later.
