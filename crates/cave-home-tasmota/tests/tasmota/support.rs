@@ -68,6 +68,12 @@ impl Hub {
         self.now += duration;
     }
 
+    /// How long it is until the next question if the device says nothing.
+    pub fn pause(&self) -> Option<Duration> {
+        let at = self.device.next_question_at()?;
+        Some(at.saturating_duration_since(self.now))
+    }
+
     /// Every output by its number, and whether it is on.
     pub fn outputs(&self) -> Vec<(u8, Option<bool>)> {
         self.device

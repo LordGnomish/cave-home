@@ -163,6 +163,55 @@ fn a_device_that_never_answers_is_left_alone_after_a_while() -> TestResult {
 }
 
 #[test]
+fn the_moment_of_the_next_question_is_known_before() -> TestResult {
+    // A hub that waits from one of these moments to the next asks the same as
+    // one that looks every second.
+    let mut every_second = Hub::with_online("lamp")?;
+    let expected = asks_into_silence(&mut every_second, 3600);
+
+    let mut hub = Hub::with_online("lamp")?;
+    let mut questions = BTreeMap::new();
+    let mut pauses = Vec::new();
+    loop {
+        while let Some(question) = hub.asks() {
+            *questions.entry(question).or_default() += 1;
+        }
+        let Some(pause) = hub.pause() else {
+            break;
+        };
+        pauses.push(pause.as_secs());
+        hub.waits(pause.saturating_sub(MOMENT));
+        assert_eq!(hub.asks(), None, "too early");
+        assert_eq!(hub.pause(), Some(MOMENT));
+        hub.waits(MOMENT);
+    }
+    assert_eq!(questions, expected);
+    assert_eq!(pauses, [1, 2, 4, 8, 16, 32].repeat(5));
+    Ok(())
+}
+
+#[test]
+fn there_is_no_next_question_when_everything_is_said_or_nobody_is_there() -> TestResult {
+    let mut hub = Hub::new("lamp")?;
+    assert_eq!(hub.pause(), None, "nothing is known of it");
+    hub.hears("tele/lamp/LWT", "Online")?;
+    for (question, answer) in INTERVIEW {
+        assert_eq!(hub.asks(), Some(asked(question)));
+        assert_eq!(hub.pause(), Some(SECOND));
+        hub.hears(answer.0, answer.1)?;
+    }
+    assert_eq!(hub.asks(), None);
+    assert_eq!(hub.pause(), None, "it has said everything");
+
+    hub.hears("tele/lamp/LWT", "Online")?;
+    assert_eq!(hub.asks(), Some(asked(ASK_ADDRESS)));
+    assert_eq!(hub.pause(), Some(SECOND));
+    hub.hears("tele/lamp/LWT", "Offline")?;
+    assert_eq!(hub.pause(), None, "it is away");
+    Ok(())
+}
+
+#[test]
 fn a_device_that_is_not_there_is_not_asked() -> TestResult {
     let mut hub = Hub::new("lamp")?;
     assert_eq!(hub.asks(), None, "nothing is known of it");
