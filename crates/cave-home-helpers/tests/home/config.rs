@@ -183,6 +183,32 @@ fn a_name_can_be_there_once_in_all_files() {
     assert_eq!(said.as_deref(), Some(expected));
 }
 
+/// A program that has made its texts of several files knows better where the
+/// lines come from.
+#[test]
+fn the_place_of_the_other_one_can_be_shown_in_another_way() {
+    let text = Text::configuration("a.yaml", "timer:\n  bath:\n  bath:\n  Bath:\n");
+    let problems = Config::read(&[text]).err().unwrap_or_default();
+    let others = problems.iter().map(|problem| {
+        let other = problem.other.as_ref();
+        (problem.what.as_str(), other.map(|(file, line)| (file.as_str(), *line)))
+    });
+    let others: Vec<_> = others.collect();
+    assert_eq!(others[0], ("there is one with this name already", Some(("a.yaml", 2))));
+    assert_eq!(others[1].1, None);
+}
+
+#[test]
+fn what_was_read_one_by_one_can_be_one_configuration() -> TestResult {
+    let read = |text| {
+        let read = Config::read(&[Text::configuration("a.yaml", text)]);
+        read.map_err(|problems| problems[0].to_string())
+    };
+    let both = read("timer: {bath: {}}\n")?.and(read("counter: {a: {}}\n")?);
+    assert_eq!(both.ids(), ["timer.bath", "counter.a"]);
+    Ok(())
+}
+
 #[test]
 fn what_is_wrong_with_scenes_and_scripts_is_said() {
     are_told(&[
