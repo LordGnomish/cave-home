@@ -7,15 +7,18 @@
 
 pub mod auth;
 pub mod hooks;
+pub mod outgoing;
 pub mod retain;
 pub mod session;
 pub mod topic;
 
 use crate::broker::auth::{AclAction, Authenticator};
 use crate::broker::hooks::{BrokerHook, PublishDecision, PublishEvent};
+use crate::broker::outgoing::Outgoing;
 use crate::broker::retain::{RetainedMessage, RetainedStore};
 use crate::broker::session::Session;
 use crate::broker::topic::{topic_matches, valid_topic_filter, valid_topic_name};
+use crate::limits::SessionLimits;
 use crate::metrics::BrokerMetrics;
 use crate::packet::QoS;
 use crate::v5::packet::{
@@ -27,6 +30,7 @@ use crate::v5::property::Property;
 use crate::v5::reason::ReasonCode;
 use bytes::Bytes;
 use std::collections::HashMap;
+use std::num::NonZeroU16;
 use std::sync::Arc;
 
 /// Broker-wide capabilities advertised in CONNACK and applied to `QoS` /
@@ -75,6 +79,7 @@ pub const LOCAL_CLIENT_PREFIX: &str = "$local/";
 /// The clean-room MQTT broker decision core.
 pub struct Broker {
     config: BrokerConfig,
+    limits: SessionLimits,
     auth: Authenticator,
     retained: RetainedStore,
     sessions: HashMap<String, Session>,
@@ -89,6 +94,7 @@ impl Broker {
     pub fn new(config: BrokerConfig, auth: Authenticator) -> Self {
         Self {
             config,
+            limits: SessionLimits::DEFAULT,
             auth,
             retained: RetainedStore::default(),
             sessions: HashMap::new(),
@@ -104,6 +110,20 @@ impl Broker {
     pub fn with_hook(mut self, hook: Arc<dyn BrokerHook>) -> Self {
         self.hook = Some(hook);
         self
+    }
+
+    /// Set what is kept for a client at most; without this call it is
+    /// [`SessionLimits::DEFAULT`]. How many messages may be under way to a
+    /// client is decided when it connects, so that number applies to the
+    /// connections accepted afterwards.
+    pub const fn set_session_limits(&mut self, limits: SessionLimits) {
+        self.limits = limits;
+    }
+
+    /// What is kept for a client at most ([`Self::set_session_limits`]).
+    #[must_use]
+    pub const fn session_limits(&self) -> SessionLimits {
+        self.limits
     }
 
     #[must_use]
@@ -165,6 +185,12 @@ impl Broker {
             return refuse_connect(c.client_id, ReasonCode::ClientIdentifierNotValid);
         }
 
+        // §3.1.2.11.3 — a Protocol Error, which a CONNACK may report before
+        // the connection is closed (§4.13.1 [MQTT-4.13.1-1]).
+        let Some(receive_maximum) = receive_maximum_from(&c.properties) else {
+            return refuse_connect(c.client_id, ReasonCode::ProtocolError);
+        };
+
         // §3.1.3.1 — assign a client id when the payload one is empty.
         let (client_id, assigned) = if c.client_id.is_empty() {
             (self.assign_client_id(), true)
@@ -192,6 +218,8 @@ impl Broker {
             sess.connected = true;
             sess.session_expiry_secs = session_expiry;
             sess.username = username;
+            let own_limit = NonZeroU16::new(self.limits.max_in_flight).unwrap_or(NonZeroU16::MIN);
+            sess.outgoing.connect(receive_maximum.min(own_limit));
         }
         if let Some(w) = will {
             self.wills.insert(client_id.clone(), w);
@@ -224,20 +252,7 @@ impl Broker {
         }
 
         // Deliver anything queued while the (resumed) session was offline.
-        if session_present {
-            if let Some(sess) = self.sessions.get_mut(&client_id) {
-                let queued: Vec<PublishV5> = sess.queued.drain(..).collect();
-                for p in queued {
-                    if let Some(pid) = p.packet_id {
-                        sess.outgoing_unacked.insert(pid, p.clone());
-                    }
-                    actions.push(Action::Send {
-                        client_id: client_id.clone(),
-                        packet: PacketV5::Publish(p),
-                    });
-                }
-            }
-        }
+        self.send_next(&client_id, &mut actions);
         actions
     }
 
@@ -314,7 +329,8 @@ impl Broker {
     ///   are for what comes from the network.
     /// * It has no Will, and its session ends together with its connection.
     /// * Messages to it have no packet identifier at any `QoS`, and it
-    ///   acknowledges none ([`Session::packet_id_for`]).
+    ///   acknowledges none. The identifier is there for the acknowledgement,
+    ///   and such a client has a message as soon as it is handed over.
     /// * It publishes with [`Self::publish_local`].
     pub fn connect_local(&mut self, name: &str) -> Option<String> {
         let client_id = format!("{LOCAL_CLIENT_PREFIX}{name}");
@@ -372,26 +388,9 @@ impl Broker {
             PacketV5::Unsubscribe(u) => self.on_unsubscribe(client_id, &u),
             PacketV5::Publish(p) => self.on_publish(client_id, &p),
             PacketV5::PubAck(a) => {
-                if let Some(s) = self.sessions.get_mut(client_id) {
-                    s.outgoing_unacked.remove(&a.packet_id);
-                }
-                vec![]
+                self.after_ack(client_id, |outgoing| outgoing.acknowledged(a.packet_id))
             }
-            PacketV5::PubRec(r) => {
-                // Subscriber acknowledged our QoS 2 PUBLISH: release it.
-                if let Some(s) = self.sessions.get_mut(client_id) {
-                    s.outgoing_unacked.remove(&r.packet_id);
-                    s.outgoing_pubrel.insert(r.packet_id);
-                }
-                vec![Action::Send {
-                    client_id: client_id.to_owned(),
-                    packet: PacketV5::PubRel(PubRelV5 {
-                        packet_id: r.packet_id,
-                        reason_code: ReasonCode::Success,
-                        properties: vec![],
-                    }),
-                }]
-            }
+            PacketV5::PubRec(r) => self.on_pubrec(client_id, &r),
             PacketV5::PubRel(r) => {
                 // Publisher released a QoS 2 message: complete the handshake.
                 if let Some(s) = self.sessions.get_mut(client_id) {
@@ -407,10 +406,7 @@ impl Broker {
                 }]
             }
             PacketV5::PubComp(c) => {
-                if let Some(s) = self.sessions.get_mut(client_id) {
-                    s.outgoing_pubrel.remove(&c.packet_id);
-                }
-                vec![]
+                self.after_ack(client_id, |outgoing| outgoing.completed(c.packet_id))
             }
             PacketV5::PingReq => vec![Action::Send {
                 client_id: client_id.to_owned(),
@@ -425,6 +421,67 @@ impl Broker {
             | PacketV5::PingResp
             | PacketV5::Auth(_) => vec![],
         }
+    }
+
+    // ---- Messages on their way to a client -------------------------------
+
+    /// Address `message` to `client_id`, whose subscription it matches.
+    ///
+    /// At `QoS` 1 and 2 it takes its place behind the messages that wait for
+    /// the client, and what may be sent now is sent ([`Outgoing`]). What is not
+    /// acknowledged is not kept: a message at `QoS` 0 is sent at once or, for
+    /// a client that is not connected, not at all (§4.1), and so is every
+    /// message to a client inside the process ([`Self::connect_local`]).
+    fn deliver(&mut self, client_id: &str, message: PublishV5, actions: &mut Vec<Action>) {
+        let Some(sess) = self.sessions.get_mut(client_id) else {
+            return;
+        };
+        if message.qos == QoS::AtMostOnce || sess.local {
+            if sess.connected {
+                actions.push(publish_to(client_id, message));
+            }
+            return;
+        }
+        sess.outgoing.push(message);
+        self.send_next(client_id, actions);
+    }
+
+    /// Send `client_id` as many of the messages that wait for it as there are
+    /// places for (§4.9).
+    fn send_next(&mut self, client_id: &str, actions: &mut Vec<Action>) {
+        if let Some(sess) = self.sessions.get_mut(client_id) {
+            while let Some(message) = sess.outgoing.next_message() {
+                actions.push(publish_to(client_id, message));
+            }
+        }
+    }
+
+    /// `client_id` has acknowledged a message, which `ack` takes note of. The
+    /// next one may have a place now.
+    fn after_ack(&mut self, client_id: &str, ack: impl FnOnce(&mut Outgoing)) -> Vec<Action> {
+        let mut actions = Vec::new();
+        if let Some(sess) = self.sessions.get_mut(client_id) {
+            ack(&mut sess.outgoing);
+            self.send_next(client_id, &mut actions);
+        }
+        actions
+    }
+
+    /// §4.3.3 `[MQTT-4.3.3-4]` — a PUBREC with a Reason Code below 0x80 is
+    /// answered with PUBREL, whether or not its identifier is known. With any
+    /// other one the client has refused the message, and that is the end of it
+    /// (§4.4 `[MQTT-4.4.0-2]`).
+    fn on_pubrec(&mut self, client_id: &str, r: &PubRecV5) -> Vec<Action> {
+        let accepted = !r.reason_code.is_error();
+        let next = self.after_ack(client_id, |outgoing| {
+            outgoing.received(r.packet_id, accepted);
+        });
+        let mut actions = Vec::with_capacity(1 + next.len());
+        if accepted {
+            actions.push(pubrel(client_id, r.packet_id));
+        }
+        actions.extend(next);
+        actions
     }
 
     // ---- SUBSCRIBE / UNSUBSCRIBE -----------------------------------------
@@ -484,26 +541,16 @@ impl Broker {
                 .map(|(t, m)| (t.to_owned(), m.clone()))
                 .collect();
             for (topic, msg) in hits {
-                let qos = qos_min(msg.qos, granted);
-                if let Some(sess) = self.sessions.get_mut(client_id) {
-                    let packet_id = sess.packet_id_for(qos);
-                    let p = PublishV5 {
-                        topic,
-                        qos,
-                        retain: true, // §3.3.1.3 retained delivery has RETAIN=1
-                        dup: false,
-                        packet_id,
-                        properties: msg.properties,
-                        payload: msg.payload,
-                    };
-                    if let Some(pid) = packet_id {
-                        sess.outgoing_unacked.insert(pid, p.clone());
-                    }
-                    actions.push(Action::Send {
-                        client_id: client_id.to_owned(),
-                        packet: PacketV5::Publish(p),
-                    });
-                }
+                let p = PublishV5 {
+                    topic,
+                    qos: qos_min(msg.qos, granted),
+                    retain: true, // §3.3.1.3 retained delivery has RETAIN=1
+                    dup: false,
+                    packet_id: None,
+                    properties: msg.properties,
+                    payload: msg.payload,
+                };
+                self.deliver(client_id, p, &mut actions);
             }
         }
         actions
@@ -677,35 +724,18 @@ impl Broker {
             .collect();
 
         let mut actions = Vec::new();
-        let mut delivered = 0;
+        let delivered = targets.len();
         for (id, qos, rap) in targets {
-            delivered += 1;
-            let forward_retain = retain_src && rap;
-            let Some(sess) = self.sessions.get_mut(&id) else {
-                continue;
-            };
-            let packet_id = sess.packet_id_for(qos);
             let pkt = PublishV5 {
                 topic: topic.to_owned(),
                 qos,
-                retain: forward_retain,
+                retain: retain_src && rap,
                 dup: false,
-                packet_id,
+                packet_id: None,
                 properties: properties.to_vec(),
                 payload: payload.clone(),
             };
-            if sess.connected {
-                if let Some(pid) = packet_id {
-                    sess.outgoing_unacked.insert(pid, pkt.clone());
-                }
-                actions.push(Action::Send {
-                    client_id: id,
-                    packet: PacketV5::Publish(pkt),
-                });
-            } else if qos != QoS::AtMostOnce {
-                sess.queued.push_back(pkt); // persistent session: queue QoS 1/2
-            }
-            // Offline QoS 0 is dropped (§4.1 / non-persistent fan-out).
+            self.deliver(&id, pkt, &mut actions);
         }
         for _ in 0..delivered {
             self.metrics.on_message_sent(payload.len());
@@ -771,6 +801,7 @@ impl Broker {
             Some(sess) => {
                 let was = sess.connected;
                 sess.connected = false;
+                sess.outgoing.disconnect();
                 (was, sess.session_expiry_secs == 0)
             }
             None => return,
@@ -796,6 +827,17 @@ fn session_expiry_from(props: &[Property]) -> u32 {
             _ => None,
         })
         .unwrap_or(0)
+}
+
+/// §3.1.2.11.3 — read the Receive Maximum property: how many messages at
+/// `QoS` 1 and 2 the client takes at a time (default 65 535). `None` for the
+/// value 0, which it must not have.
+fn receive_maximum_from(props: &[Property]) -> Option<NonZeroU16> {
+    let named = props.iter().find_map(|p| match p {
+        Property::ReceiveMaximum(v) => Some(*v),
+        _ => None,
+    });
+    NonZeroU16::new(named.unwrap_or(u16::MAX))
 }
 
 /// §3.1.3.2.2 — read the Will Delay Interval of the Will Properties
@@ -843,6 +885,24 @@ fn refuse_connect(client_id: String, reason_code: ReasonCode) -> Vec<Action> {
         reason: reason_code,
     };
     vec![connack, end]
+}
+
+fn publish_to(client_id: &str, message: PublishV5) -> Action {
+    Action::Send {
+        client_id: client_id.to_owned(),
+        packet: PacketV5::Publish(message),
+    }
+}
+
+fn pubrel(client_id: &str, packet_id: u16) -> Action {
+    Action::Send {
+        client_id: client_id.to_owned(),
+        packet: PacketV5::PubRel(PubRelV5 {
+            packet_id,
+            reason_code: ReasonCode::Success,
+            properties: vec![],
+        }),
+    }
 }
 
 fn pubrec(client_id: &str, packet_id: u16, reason: ReasonCode) -> Action {

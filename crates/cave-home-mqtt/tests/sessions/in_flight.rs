@@ -11,6 +11,7 @@
 
 use super::{Home, broker, connack, hello, message, open_auth, send, subscribe};
 use cave_home_mqtt::broker::{Action, Broker, BrokerConfig};
+use cave_home_mqtt::limits::{DEFAULT_MAX_IN_FLIGHT, SessionLimits};
 use cave_home_mqtt::packet::QoS::{self, AtLeastOnce, AtMostOnce, ExactlyOnce};
 use cave_home_mqtt::v5::packet::{
     ConnAckV5, ConnectV5, PacketV5, PubAckV5, PubCompV5, PubRecV5, PublishV5,
@@ -308,6 +309,33 @@ fn the_smaller_one_of_the_two_limits_counts() {
             );
         }
     }
+}
+
+#[test]
+fn the_limit_of_the_broker_can_be_set() {
+    // 0 would be no message at all. It is taken as 1.
+    for (max_in_flight, sent) in [(5, 5), (1, 1), (0, 1)] {
+        let mut home = Home::with(hello("lamp", 0), AtLeastOnce);
+        home.broker
+            .set_session_limits(SessionLimits { max_in_flight });
+        // For the connection that is there it stays as it was.
+        let payloads: Vec<String> = (1..=300).map(|number| number.to_string()).collect();
+        let before: usize = payloads
+            .iter()
+            .map(|payload| home.say(AtLeastOnce, payload).len())
+            .sum();
+        assert_eq!(before, OWN_LIMIT);
+
+        home.broker.connect(hello("lamp", 0));
+        home.broker.handle("lamp", subscribe("t", AtLeastOnce));
+        let after: usize = payloads
+            .iter()
+            .map(|payload| home.say(AtLeastOnce, payload).len())
+            .sum();
+        assert_eq!(after, sent, "{max_in_flight}");
+    }
+    assert_eq!(broker().session_limits(), SessionLimits::DEFAULT);
+    assert_eq!(usize::from(DEFAULT_MAX_IN_FLIGHT), OWN_LIMIT);
 }
 
 // ---- more messages than there are packet identifiers ------------------------------------

@@ -1,4 +1,8 @@
-//! How much of what repeats the decoders take in one control packet.
+//! How much of what repeats the decoders take in one control packet
+//! ([`DecodeLimits`]), and how much the broker keeps for a client
+//! ([`SessionLimits`]).
+//!
+//! # One control packet
 //!
 //! Two things can repeat in a control packet as often as its size allows:
 //! the properties of a property block that are allowed to repeat (MQTT 5.0
@@ -14,6 +18,15 @@
 //! Code 0x97, Quota exceeded: "An implementation or administrative imposed
 //! limit has been exceeded" (5.0 §3.2.2.2, §3.14.2.1). 3.1.1 has no code for
 //! it; a server closes the connection (3.1.1 §4.8).
+//!
+//! # One client
+//!
+//! What the broker keeps for a client is its session (5.0 and 3.1.1 §4.1).
+//! Most of it is messages at `QoS` 1 and 2 that the client has not
+//! acknowledged yet, and how many of them come to be there is up to other
+//! clients. Both standards leave the limit to the server: "The storage
+//! capabilities of Client and Server implementations will of course have
+//! limits in terms of capacity" (5.0 §4.1.1, 3.1.1 §4.1).
 
 /// The most properties in one property block unless set otherwise: 256.
 ///
@@ -50,6 +63,42 @@ impl DecodeLimits {
 }
 
 impl Default for DecodeLimits {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// How many messages at `QoS` 1 and 2 are under way to a client at a time
+/// unless set otherwise: 100.
+///
+/// A message is under way from its PUBLISH to its last acknowledgement, which
+/// takes a round trip on the network at `QoS` 1 and two at `QoS` 2. So a client
+/// can be sent this many messages in every round trip: 1000 in a second when a
+/// round trip takes a tenth of one, which is a slow connection. Two hundred
+/// devices that report once a second are a fifth of that. And when a
+/// connection is lost, these messages are what is sent a second time, and no
+/// more.
+pub const DEFAULT_MAX_IN_FLIGHT: u16 = 100;
+
+/// What the broker keeps for a client at most
+/// ([`Broker::set_session_limits`](crate::broker::Broker::set_session_limits)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SessionLimits {
+    /// The most messages at `QoS` 1 and 2 that are under way to the client at a
+    /// time: sent, and not completely acknowledged. A client that takes fewer
+    /// says so (Receive Maximum, 5.0 §3.1.2.11.3), and the smaller number
+    /// counts. 0 is taken as 1.
+    pub max_in_flight: u16,
+}
+
+impl SessionLimits {
+    /// The limits of a broker that has not been given others.
+    pub const DEFAULT: Self = Self {
+        max_in_flight: DEFAULT_MAX_IN_FLIGHT,
+    };
+}
+
+impl Default for SessionLimits {
     fn default() -> Self {
         Self::DEFAULT
     }

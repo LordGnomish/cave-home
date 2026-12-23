@@ -1,12 +1,13 @@
 //! Per-client MQTT session state (§4.1) — clean-room from spec.
 //!
-//! A session holds a client's subscriptions, its `QoS` 1/2 message-flow
-//! bookkeeping (§4.3) and, for a persistent session (§3.1.2.11 Session
-//! Expiry Interval > 0), the messages queued while it is offline.
+//! A session holds a client's subscriptions, the messages at `QoS` 1 and 2 on
+//! their way to it ([`Outgoing`]) and the identifiers of those that came from
+//! it (§4.3). For a persistent session (§3.1.2.11 Session Expiry Interval >
+//! 0) that is also while the client is offline.
 
-use crate::packet::QoS;
-use crate::v5::packet::{PublishV5, SubscriptionV5};
-use std::collections::{HashMap, HashSet, VecDeque};
+use crate::broker::outgoing::Outgoing;
+use crate::v5::packet::SubscriptionV5;
+use std::collections::HashSet;
 
 /// State retained by the broker for a single client identifier.
 #[derive(Debug)]
@@ -22,15 +23,11 @@ pub struct Session {
     /// ([`Broker::connect_local`](super::Broker::connect_local)).
     pub local: bool,
     pub subscriptions: Vec<SubscriptionV5>,
-    next_packet_id: u16,
-    /// `QoS` 1/2 PUBLISH sent to the client, awaiting PUBACK / PUBREC.
-    pub outgoing_unacked: HashMap<u16, PublishV5>,
-    /// `QoS` 2 PUBLISH we sent that reached PUBREC; PUBREL sent, awaiting PUBCOMP.
-    pub outgoing_pubrel: HashSet<u16>,
+    /// The messages at `QoS` 1 and 2 on their way to the client. There are
+    /// none for a client inside the process.
+    pub outgoing: Outgoing,
     /// `QoS` 2 PUBLISH received from the client; PUBREC sent, awaiting PUBREL.
     pub incoming_qos2: HashSet<u16>,
-    /// Messages queued while offline (delivered on resume).
-    pub queued: VecDeque<PublishV5>,
 }
 
 impl Session {
@@ -43,43 +40,9 @@ impl Session {
             connected: false,
             local: false,
             subscriptions: Vec::new(),
-            next_packet_id: 0,
-            outgoing_unacked: HashMap::new(),
-            outgoing_pubrel: HashSet::new(),
+            outgoing: Outgoing::default(),
             incoming_qos2: HashSet::new(),
-            queued: VecDeque::new(),
         }
-    }
-
-    /// §2.2.1 — allocate the next non-zero packet identifier not already
-    /// in use by an in-flight outbound message.
-    pub fn next_id(&mut self) -> u16 {
-        loop {
-            self.next_packet_id = self.next_packet_id.wrapping_add(1);
-            if self.next_packet_id == 0 {
-                self.next_packet_id = 1;
-            }
-            if !self.outgoing_unacked.contains_key(&self.next_packet_id)
-                && !self.outgoing_pubrel.contains(&self.next_packet_id)
-            {
-                return self.next_packet_id;
-            }
-        }
-    }
-
-    /// The packet identifier of a message that is sent to the client at
-    /// `qos`: [`Self::next_id`], or none at `QoS` 0 (§2.2.1
-    /// `[MQTT-2.2.1-2]`).
-    ///
-    /// None at any `QoS` for a client inside the process. The identifier is
-    /// there for the acknowledgement; such a client has the message as soon
-    /// as it is handed over and acknowledges nothing. A message without an
-    /// identifier is not kept in [`Self::outgoing_unacked`].
-    pub fn packet_id_for(&mut self, qos: QoS) -> Option<u16> {
-        if qos == QoS::AtMostOnce || self.local {
-            return None;
-        }
-        Some(self.next_id())
     }
 
     /// Add or replace a subscription by topic filter. Returns `true` if a
