@@ -137,6 +137,33 @@ async fn a_certificate_that_was_given_is_the_only_one() -> TestResult {
     Ok(())
 }
 
+/// It says whom the home follows. And a hub that has lost its power in the
+/// middle of writing has left something behind, which holds up nobody.
+#[tokio::test]
+async fn the_file_is_for_its_owner_only() -> TestResult {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = Scratch::new()?;
+    let console = Console::start(things()).await?;
+    let file = scratch.path().join(FILE_NAME);
+    std::fs::write(file.with_extension("json.new"), "{\"certificates\":")?;
+    let home = scratch.home()?;
+    let mut settings = config(&scratch, &console);
+    only_phones(&mut settings);
+    let unifi = Unifi::start(settings, &home)?;
+    until_it_is(&home, PHONE, "home").await?;
+    within("the stop", unifi.stop()).await?;
+    let mode = std::fs::metadata(&file)?.permissions().mode();
+    assert_eq!(format!("{:o}", mode & 0o777), "600");
+    let left = std::fs::read_dir(scratch.path())?;
+    let left: Vec<_> = left
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .collect();
+    assert!(!left.iter().any(|name| name.ends_with("new")), "{left:?}");
+    home.stop().await?;
+    console.stop().await?;
+    Ok(())
+}
+
 /// Without the file any console would be taken for the right one.
 #[tokio::test]
 async fn a_damaged_file_is_not_taken_for_a_new_home() -> TestResult {
