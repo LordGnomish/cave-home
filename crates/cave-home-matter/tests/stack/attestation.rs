@@ -76,7 +76,7 @@ fn proof(product: &Product) -> TestResult<Proof> {
         device: product.device.clone(),
         middle: product.middle.clone(),
         maker: product.maker,
-        product: product.product,
+        product: product.model,
     })
 }
 

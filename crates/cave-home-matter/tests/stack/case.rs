@@ -80,7 +80,7 @@ fn a_session_goes_on_without_certificates() -> TestResult {
     let home = Home::new()?;
     let (hub, device) = (home.member(1)?, home.member(2)?);
     let ((one, other), _) = meet(&hub, &device, 2, None, None)?;
-    let known = (one.resumption.clone(), other.resumption.clone());
+    let known = (one.resumption.clone(), other.resumption);
     let ((of_hub, of_device), is_resumed) = meet(&hub, &device, 2, Some(&known.0), Some(&known.1))?;
     assert!(is_resumed);
     assert_eq!(of_hub.keys, of_device.keys);

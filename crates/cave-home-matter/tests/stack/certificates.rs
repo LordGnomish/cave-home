@@ -88,7 +88,7 @@ fn a_chain_with_a_wrong_link_is_refused() -> TestResult {
     assert!(check_chain(&middle, None, &root).is_err());
     assert!(check_chain(&node, Some(&middle), &middle).is_err());
     // Something in it was changed after it was signed.
-    let mut changed = node.clone();
+    let mut changed = node;
     changed.not_after += 1;
     assert!(check_chain(&changed, Some(&middle), &root).is_err());
     Ok(())

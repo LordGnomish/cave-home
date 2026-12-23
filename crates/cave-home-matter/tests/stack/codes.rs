@@ -5,9 +5,13 @@ use crate::TestResult;
 use cave_home_matter::codes::{Discriminator, SetupCode};
 use cave_home_matter::setup_payload::verhoeff_compute_check;
 
+/// The digits, the first bits of the discriminator, the passcode, and the
+/// numbers of the maker and the product.
+type Example = (&'static str, u8, u32, Option<(u16, u16)>);
+
 /// `src/setup_payload/tests/TestManualCode.cpp`: the codes without their last
 /// digit, and what is in them.
-const DIGITS: [(&str, u8, u32, Option<(u16, u16)>); 7] = [
+const DIGITS: [Example; 7] = [
     ("2412950753", 0xA, 12_345_679, None),
     ("64129507530000100001", 0xA, 12_345_679, Some((1, 1))),
     (

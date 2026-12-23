@@ -11,7 +11,7 @@ use cave_home_matter::tlv::Value;
 /// A device as it leaves the factory, and who vouches for it.
 pub struct Product {
     pub maker: u16,
-    pub product: u16,
+    pub model: u16,
     /// The certificates of the authority, of the maker and of the device.
     pub authority: Vec<u8>,
     pub middle: Vec<u8>,
@@ -121,7 +121,7 @@ fn declaration(maker: u16, product: u16, key: &KeyPair) -> TestResult<Vec<u8>> {
         signature,
     ]
     .concat();
-    let signed = item(
+    let content = item(
         der::SEQUENCE,
         &[
             &der::integer(&[3]),
@@ -133,7 +133,7 @@ fn declaration(maker: u16, product: u16, key: &KeyPair) -> TestResult<Vec<u8>> {
             &item(der::SET, &[&item(der::SEQUENCE, &[&signer])]),
         ],
     );
-    Ok(item(der::SEQUENCE, &[&object(2), &item(0xA0, &[&signed])]))
+    Ok(item(der::SEQUENCE, &[&object(2), &item(0xA0, &[&content])]))
 }
 
 impl Product {
@@ -150,7 +150,7 @@ impl Product {
         let own_name = name("Test Device", Some(maker), Some(product));
         Ok(Self {
             maker,
-            product,
+            model: product,
             authority: certificate((&root_name, &root), &root_name, root.public(), true)?,
             middle: certificate((&root_name, &root), &middle_name, middle.public(), true)?,
             device: certificate((&middle_name, &middle), &own_name, key.public(), false)?,
