@@ -7,6 +7,7 @@ mod sign_out;
 
 use crate::answer::{self, Answer};
 use crate::asked::{self, Done};
+use crate::changes::Changes;
 use crate::events::Events;
 use crate::form::Form;
 use crate::language;
@@ -41,6 +42,7 @@ pub struct Site {
     pub sign_in: SignIn,
     pub device_sign_in: DeviceAccess,
     pub home: Home,
+    pub changes: Arc<Changes>,
     pub sessions: Sessions,
     pub streams: Arc<Streams>,
     pub tries: Tries,
@@ -189,7 +191,8 @@ impl Site {
             return answer::see_other(serving::SIGN_IN);
         }
         let token = signed_in.cookie.form_token();
-        let events = Events::new(stream, self.home.clone(), reader.lang, token);
+        let (home, changes) = (self.home.clone(), self.changes.clone());
+        let events = Events::new(stream, home, changes, reader.lang, token);
         answer::events(Some(events.of_page(page)))
     }
 

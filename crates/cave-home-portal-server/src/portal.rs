@@ -2,6 +2,7 @@
 //! The Portal from its start to its stop.
 
 use crate::accept::Arrivals;
+use crate::changes::Changes;
 use crate::connection;
 use crate::error::PortalError;
 use crate::guests::{Guests, Room};
@@ -118,10 +119,17 @@ impl PreparedPortal {
             kept,
         } = self;
         let streams = Arc::new(Streams::default());
-        let told = streams.clone();
-        let hear = Arc::new(move |event: &Event| told.hear(event));
+        let changes = Arc::new(Changes::default());
+        let told = (changes.clone(), streams.clone());
+        let hear = Arc::new(move |event: &Event| {
+            // In this order: a page that is told looks up since when it is so.
+            told.0.hear(event);
+            told.1.hear(event);
+        });
+        let listening = home.bus().async_listen_dyn(STATE_CHANGED, hear);
+        changes.begin(&home.states().all(None));
         Show {
-            _listening: home.bus().async_listen_dyn(STATE_CHANGED, hear),
+            _listening: listening,
             site: Arc::new(Site {
                 name,
                 sessions: Sessions::new(sign_in.password(), &kept),
@@ -131,6 +139,7 @@ impl PreparedPortal {
                 sign_in,
                 device_sign_in,
                 home,
+                changes,
                 streams,
             }),
             file,
