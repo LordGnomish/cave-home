@@ -237,7 +237,7 @@ mod tests {
         regs[6] = 0; // no AC power
         let payload = build_payload(&regs);
         let t = decode(&payload, Family::OnePanel)?;
-        assert_eq!(t.efficiency(), 0.0);
+        assert!(t.efficiency().abs() < f64::EPSILON);
         Ok(())
     }
 

@@ -73,6 +73,7 @@ members = [
     "crates/cave-home-garden",
     "crates/cave-home-pool",
     "crates/cave-home-wearable",
+    "crates/cave-home-energy",
     "crates/cave-home-solar-evcc",
     "crates/cave-home-solar-sunspec",
     "crates/cave-home-solar-hoymiles",
