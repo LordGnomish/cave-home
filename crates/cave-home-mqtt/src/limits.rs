@@ -119,9 +119,19 @@ pub const DEFAULT_MAX_WAITING_BYTES: usize = 16 * 1024 * 1024;
 /// them.
 pub const DEFAULT_MAX_STORED_SESSIONS: usize = 1000;
 
+/// How much memory all sessions together may take that are stored for clients
+/// that are away, unless set otherwise: 256 MiB.
+///
+/// Each of them can take 24 MiB, and 1000 are stored, which would be three
+/// times the memory of the smallest hub, 8 GB. This is a thirty-second of it.
+/// Two hundred devices that are away at the same time have 1.3 MiB each, about
+/// 1500 messages.
+pub const DEFAULT_MAX_STORED_BYTES: usize = 256 * 1024 * 1024;
+
 /// What the broker keeps in its sessions at most
 /// ([`Broker::set_session_limits`](crate::broker::Broker::set_session_limits)).
-/// All but the last limit are for each client.
+/// The first four limits are for each client, and the last two for all clients
+/// together that are away.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SessionLimits {
     /// The most messages at `QoS` 1 and 2 that are under way to the client at a
@@ -145,6 +155,10 @@ pub struct SessionLimits {
     /// is one more, the one whose client has been away longest ends (5.0
     /// §4.1.1). 0 is taken as 1.
     pub max_stored_sessions: usize,
+    /// The most memory the messages in these sessions take together, in bytes,
+    /// those that were under way when the client left among them. Above it the
+    /// session ends that takes the most.
+    pub max_stored_bytes: usize,
 }
 
 impl SessionLimits {
@@ -155,6 +169,7 @@ impl SessionLimits {
         max_waiting_messages: DEFAULT_MAX_WAITING_MESSAGES,
         max_waiting_bytes: DEFAULT_MAX_WAITING_BYTES,
         max_stored_sessions: DEFAULT_MAX_STORED_SESSIONS,
+        max_stored_bytes: DEFAULT_MAX_STORED_BYTES,
     };
 }
 

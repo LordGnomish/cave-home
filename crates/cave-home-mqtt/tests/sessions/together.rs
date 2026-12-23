@@ -9,11 +9,12 @@
 //! set otherwise. At the limit the session ends that takes the most: a lamp
 //! that has been away for a week with three messages is not in anybody's way.
 
-use super::{HUB, broker, connack, disconnect, hello, message, subscribe};
+use super::{HUB, TestResult, broker, connack, disconnect, hello, message, puback, subscribe};
 use bytes::Bytes;
 use cave_home_mqtt::broker::{Action, Broker};
+use cave_home_mqtt::limits::{DEFAULT_MAX_STORED_BYTES, SessionLimits};
 use cave_home_mqtt::packet::QoS::AtLeastOnce;
-use cave_home_mqtt::v5::packet::{ConnectV5, PublishV5, Will};
+use cave_home_mqtt::v5::packet::{ConnectV5, PacketV5, PublishV5, Will};
 use cave_home_mqtt::v5::property::Property;
 use cave_home_mqtt::v5::reason::ReasonCode;
 use std::ops::Range;
@@ -111,7 +112,143 @@ fn the_session_that_takes_the_most_ends() {
         super::sent(&lamp[1..], "lamp"),
         ["#1 on", "#2 off", "#3 on"]
     );
+    // The metrics count the messages that have gone with the session.
+    assert_eq!(broker.metrics().deliveries_dropped, 15);
 }
+
+// ---- small limits ----------------------------------------------------------------------------
+
+/// What a message with a payload of one byte on "t" counts as while it waits:
+/// its place, twice the topic name with 32 bytes on top, and the payload with
+/// twice 32.
+const ONE: usize = 552 + 2 * 33 + 65;
+
+/// A broker that stores no more than `max_stored_bytes`, with a client in its
+/// process.
+fn broker_with_room_for(max_stored_bytes: usize) -> Broker {
+    let mut broker = broker();
+    broker.connect_local("hub");
+    broker.set_session_limits(SessionLimits {
+        max_stored_bytes,
+        ..SessionLimits::DEFAULT
+    });
+    broker
+}
+
+/// A lamp that is subscribed to "t" and loses its connection.
+fn lamp_leaves(broker: &mut Broker, client_id: &str) {
+    broker.connect(hello(client_id, 3600));
+    broker.handle(client_id, subscribe("t", AtLeastOnce));
+    broker.network_disconnect(client_id);
+}
+
+#[test]
+fn at_the_limit_every_session_is_there_and_one_byte_above_it_one_is_not() -> TestResult {
+    assert_eq!(DEFAULT_MAX_STORED_BYTES, 256 * 1024 * 1024);
+    for (max_stored_bytes, left) in [
+        (3 * ONE, 3),
+        (3 * ONE - 1, 2),
+        (2 * ONE, 2),
+        (ONE, 1),
+        // The limit is on messages. A session without any takes no room.
+        (0, 0),
+    ] {
+        let mut broker = broker_with_room_for(max_stored_bytes);
+        for client_id in ["a", "b", "c"] {
+            lamp_leaves(&mut broker, client_id);
+        }
+        assert_eq!(broker.session_count(), 1 + 3);
+        let message = message("t", AtLeastOnce, None, "x");
+        let published = broker.publish_local(HUB, &message);
+        assert_eq!(published.map_err(|reason| format!("{reason:?}"))?.0, 3);
+        assert_eq!(broker.session_count(), 1 + left, "{max_stored_bytes}");
+        // They take the same, so the ones away longest have gone.
+        let back = broker.connect(hello("c", 3600));
+        assert_eq!(back[0], connack("c", left > 0, vec![]));
+    }
+    Ok(())
+}
+
+/// Whoever is sent a message acknowledges it. How many messages there were.
+fn acknowledge_all(broker: &mut Broker, actions: Vec<Action>) -> TestResult<usize> {
+    let mut messages = 0;
+    for action in actions {
+        if let Action::Send {
+            client_id,
+            packet: PacketV5::Publish(message),
+        } = action
+        {
+            let id = message.packet_id.ok_or("no packet identifier")?;
+            assert_eq!(broker.handle(&client_id, puback(id)), []);
+            messages += 1;
+        }
+    }
+    Ok(messages)
+}
+
+/// Six lamps that come and go while there are messages, in an order that is
+/// mixed up and always the same, next to a plain list of who has left with how
+/// many messages. There is room for ten.
+#[test]
+fn whoever_comes_and_goes_the_messages_are_counted() -> TestResult {
+    const ROOM: usize = 10;
+    let mut broker = broker_with_room_for(ROOM * ONE);
+    let mut connected: Vec<String> = Vec::new();
+    // In the order in which they left.
+    let mut away: Vec<(String, usize)> = Vec::new();
+    let mut state: u64 = 2026;
+    let mut next = |below: u64| {
+        // Knuth's MMIX generator; the high bits are the good ones.
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (state >> 33) % below
+    };
+    let (mut returned, mut ended) = (0, 0);
+    for _ in 0..20_000 {
+        let client_id = format!("lamp-{}", next(6));
+        if next(3) == 0 {
+            let message = message("t", AtLeastOnce, None, "x");
+            let published = broker.publish_local(HUB, &message);
+            let (subscribers, actions) = published.map_err(|reason| format!("{reason:?}"))?;
+            assert_eq!(subscribers, connected.len() + away.len());
+            assert_eq!(acknowledge_all(&mut broker, actions)?, connected.len());
+            for (_, messages) in &mut away {
+                *messages += 1;
+            }
+            while away.iter().map(|(_, messages)| messages).sum::<usize>() > ROOM {
+                let most = away.iter().map(|(_, messages)| *messages).max();
+                let at = away
+                    .iter()
+                    .position(|(_, messages)| Some(*messages) == most);
+                away.remove(at.ok_or("nobody is away")?);
+                ended += 1;
+            }
+        } else if let Some(at) = connected.iter().position(|id| *id == client_id) {
+            connected.remove(at);
+            broker.network_disconnect(&client_id);
+            away.push((client_id, 0));
+        } else {
+            let at = away.iter().position(|(id, _)| *id == client_id);
+            let messages = at.map(|at| away.remove(at).1);
+            let actions = broker.connect(hello(&client_id, 3600));
+            assert_eq!(actions[0], connack(&client_id, messages.is_some(), vec![]));
+            let taken = acknowledge_all(&mut broker, actions)?;
+            assert_eq!(taken, messages.unwrap_or(0));
+            returned += taken;
+            if messages.is_none() {
+                broker.handle(&client_id, subscribe("t", AtLeastOnce));
+            }
+            connected.push(client_id);
+        }
+        assert_eq!(broker.session_count(), 1 + connected.len() + away.len());
+    }
+    // Both have happened often.
+    assert!(returned > 1000 && ended > 1000, "{returned}, {ended}");
+    Ok(())
+}
+
+// ---- what counts -----------------------------------------------------------------------------
 
 /// What a client has been sent and has not acknowledged is kept as well, up to
 /// 8 MiB. It is stored from the moment at which the client leaves.

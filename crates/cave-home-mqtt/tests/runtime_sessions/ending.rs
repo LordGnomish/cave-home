@@ -13,7 +13,8 @@ use super::{
     packet, within,
 };
 use cave_home_mqtt::limits::SessionLimits;
-use cave_home_mqtt::runtime::{DEFAULT_MAX_STORED_SESSIONS, Server};
+use cave_home_mqtt::packet::QoS;
+use cave_home_mqtt::runtime::{DEFAULT_MAX_STORED_BYTES, DEFAULT_MAX_STORED_SESSIONS, Server};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpListener;
@@ -125,6 +126,49 @@ async fn how_many_sessions_are_stored_can_be_set() -> TestResult {
             for device in &mut back {
                 device.expect_nothing().await?;
             }
+        }
+    }
+    Ok(())
+}
+
+/// Three devices are away, and there is room for four messages. One message
+/// takes 552 bytes, twice 33 for the topic name and 65 for the payload.
+#[tokio::test]
+async fn how_much_all_sessions_together_store_can_be_set() -> TestResult {
+    const ONE: usize = 552 + 2 * 33 + 65;
+    let server = Server::new(open_broker());
+    assert_eq!(server.max_stored_bytes(), DEFAULT_MAX_STORED_BYTES);
+    assert_eq!(server.max_stored_bytes(), 256 * 1024 * 1024);
+    let mut broker = open_broker();
+    broker.set_session_limits(SessionLimits {
+        max_stored_bytes: 70_000,
+        ..SessionLimits::DEFAULT
+    });
+    assert_eq!(Server::new(broker).max_stored_bytes(), 70_000);
+    let nothing = Server::new(open_broker()).with_max_stored_bytes(0);
+    assert_eq!(nothing.max_stored_bytes(), 1);
+
+    for version in VERSIONS {
+        let server = Server::new(open_broker()).with_max_stored_bytes(4 * ONE);
+        let home = Home::of(server).await?;
+        for topic in ["a", "b", "c"] {
+            let device = home.device(version, topic, topic, 1).await?;
+            device.lost().await?;
+        }
+        // The last one is one too many, and "b" takes the most.
+        for (topic, payload) in [("a", "1"), ("b", "1"), ("b", "2"), ("a", "2"), ("b", "3")] {
+            home.say(topic, payload, QoS::AtLeastOnce).await?;
+        }
+        home.say("c", "1", QoS::AtLeastOnce).await?;
+        for (topic, waiting) in [("a", 2), ("b", 0), ("c", 1)] {
+            let (mut device, session_present) = home.accepted(&version.connect(topic)).await?;
+            assert_eq!(session_present, waiting > 0, "{version:?}, {topic}");
+            for number in 1..=waiting {
+                let payload = number.to_string();
+                let expected = version.publish(QOS_1, topic, Some(number), payload.as_bytes());
+                device.expect(&expected).await?;
+            }
+            device.expect_nothing().await?;
         }
     }
     Ok(())

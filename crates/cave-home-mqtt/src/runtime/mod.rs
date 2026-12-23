@@ -57,8 +57,9 @@ mod ws;
 
 use crate::broker::{Action, Broker};
 pub use crate::limits::{
-    DEFAULT_MAX_IN_FLIGHT, DEFAULT_MAX_PROPERTIES, DEFAULT_MAX_STORED_SESSIONS,
-    DEFAULT_MAX_TOPIC_FILTERS, DEFAULT_MAX_WAITING_BYTES, DEFAULT_MAX_WAITING_MESSAGES,
+    DEFAULT_MAX_IN_FLIGHT, DEFAULT_MAX_PROPERTIES, DEFAULT_MAX_STORED_BYTES,
+    DEFAULT_MAX_STORED_SESSIONS, DEFAULT_MAX_TOPIC_FILTERS, DEFAULT_MAX_WAITING_BYTES,
+    DEFAULT_MAX_WAITING_MESSAGES,
 };
 use crate::limits::{DecodeLimits, SessionLimits};
 use crate::v5::codec::decode_v5_within;
@@ -983,8 +984,9 @@ struct Limits {
     /// [`Server::with_close_timeout`].
     close_timeout: Duration,
     /// [`Server::with_max_in_flight`], [`Server::with_max_waiting_messages`],
-    /// [`Server::with_max_waiting_bytes`] and
-    /// [`Server::with_max_stored_sessions`].
+    /// [`Server::with_max_waiting_bytes`],
+    /// [`Server::with_max_stored_sessions`] and
+    /// [`Server::with_max_stored_bytes`].
     sessions: SessionLimits,
 }
 
@@ -1093,9 +1095,11 @@ impl Limits {
 /// * a 3.1.1 client with Clean Session 0, without an end (3.1.1 §3.1.2.4).
 ///
 /// It ends earlier when the client begins a new one with Clean Start 1 or Clean
-/// Session 1, and when too many are stored
-/// ([`with_max_stored_sessions`](Self::with_max_stored_sessions)). The server
-/// stores nothing on disk: a [stop](Self::stop) ends all of them.
+/// Session 1, and when too much is stored for clients that are away: too many
+/// sessions ([`with_max_stored_sessions`](Self::with_max_stored_sessions)) or
+/// too many messages in them
+/// ([`with_max_stored_bytes`](Self::with_max_stored_bytes)). The server stores
+/// nothing on disk: a [stop](Self::stop) ends all of them.
 ///
 /// The Will of a 5.0 client that names a Will Delay Interval is published when
 /// that has passed since the connection was lost, or when the session ends, and
@@ -1140,8 +1144,9 @@ impl Server {
     /// [`DEFAULT_CONNECT_TIMEOUT`], the [`DEFAULT_MAX_QUEUED_BYTES`], the
     /// [`DEFAULT_CLOSE_TIMEOUT`], and the limits on sessions of `broker`
     /// ([`Broker::set_session_limits`]), which are [`DEFAULT_MAX_IN_FLIGHT`],
-    /// [`DEFAULT_MAX_WAITING_MESSAGES`], [`DEFAULT_MAX_WAITING_BYTES`] and
-    /// [`DEFAULT_MAX_STORED_SESSIONS`] unless it has been given others.
+    /// [`DEFAULT_MAX_WAITING_MESSAGES`], [`DEFAULT_MAX_WAITING_BYTES`],
+    /// [`DEFAULT_MAX_STORED_SESSIONS`] and [`DEFAULT_MAX_STORED_BYTES`] unless
+    /// it has been given others.
     #[must_use]
     pub fn new(broker: Broker) -> Self {
         let limits = Limits {
@@ -1494,6 +1499,9 @@ impl Server {
     /// says that there is no session (Session Present 0), and it subscribes
     /// anew. The clients that are connected are not counted.
     ///
+    /// There is a second limit, on the memory these sessions take together
+    /// ([`Self::with_max_stored_bytes`]).
+    ///
     /// `count` is taken as 1 when it is 0.
     #[must_use]
     pub const fn with_max_stored_sessions(mut self, count: usize) -> Self {
@@ -1506,6 +1514,34 @@ impl Server {
     #[must_use]
     pub const fn max_stored_sessions(&self) -> usize {
         self.limits.sessions.max_stored_sessions
+    }
+
+    /// Set how much memory the messages in all sessions together take that are
+    /// stored for clients that are away, in bytes; the default is
+    /// [`DEFAULT_MAX_STORED_BYTES`], which gives the reason for the number. Call
+    /// it before the listeners are started.
+    ///
+    /// Each session has a limit of its own ([`Self::with_max_waiting_bytes`]),
+    /// and messages are counted in the same way. When all of them take more
+    /// than this, the session ends that takes the most, and of two that take
+    /// the same the one whose client has been away longer. So a client that is
+    /// subscribed to everything and does not come back costs the lamps of a
+    /// home nothing. A session without messages does not take any of it. The
+    /// clients that are connected are not counted.
+    ///
+    /// `bytes` is no smaller than what one session is to keep for its client.
+    /// It is taken as 1 when it is 0: no messages are stored.
+    #[must_use]
+    pub const fn with_max_stored_bytes(mut self, bytes: usize) -> Self {
+        self.limits.sessions.max_stored_bytes = if bytes == 0 { 1 } else { bytes };
+        self
+    }
+
+    /// How much memory the messages take that are stored for clients that are
+    /// away ([`Self::with_max_stored_bytes`]).
+    #[must_use]
+    pub const fn max_stored_bytes(&self) -> usize {
+        self.limits.sessions.max_stored_bytes
     }
 
     /// Make a client of the broker inside this process, under the name

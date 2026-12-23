@@ -31,7 +31,7 @@ use cave_home_mqtt::v5::property::Property;
 use cave_home_mqtt::v5::reason::ReasonCode;
 use std::collections::VecDeque;
 
-type TestResult = Result<(), Box<dyn std::error::Error>>;
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 /// Anonymous clients may do everything.
 fn open_auth() -> Authenticator {

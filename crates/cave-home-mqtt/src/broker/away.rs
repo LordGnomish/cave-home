@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The sessions that are stored for clients that are away: who has been away
-//! longest, which session ends next, and which Will is published next.
+//! longest, which session ends next, which Will is published next, and which
+//! session has to go when there is too much.
 
+use crate::limits::SessionLimits;
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Instant;
 
@@ -13,6 +16,8 @@ struct Leave {
     end: Option<Instant>,
     /// Until when its Will is held back, if it is.
     will: Option<Instant>,
+    /// How much memory the messages in its session take.
+    bytes: usize,
 }
 
 impl Leave {
@@ -34,23 +39,23 @@ pub struct Away {
     due: BTreeSet<(Instant, u64)>,
     /// The number of the last one that left.
     last: u64,
+    /// The sum of [`Leave::bytes`].
+    bytes: usize,
 }
 
 impl Away {
-    /// How many sessions are stored.
-    pub fn len(&self) -> usize {
-        self.clients.len()
-    }
-
-    /// `client_id` has left, and its session ends at `end`.
-    pub fn insert(&mut self, client_id: &str, end: Option<Instant>) {
+    /// `client_id` has left. Its session ends at `end`, and the messages in it
+    /// take `bytes` of memory.
+    pub fn insert(&mut self, client_id: &str, end: Option<Instant>, bytes: usize) {
         self.remove(client_id);
         self.last += 1;
         let leave = Leave {
             number: self.last,
             end,
             will: None,
+            bytes,
         };
+        self.bytes += bytes;
         self.order.insert(leave.number, client_id.to_owned());
         self.due.extend(leave.due());
         self.clients.insert(client_id.to_owned(), leave);
@@ -59,10 +64,21 @@ impl Away {
     /// `client_id` is back, or its session has ended.
     pub fn remove(&mut self, client_id: &str) {
         if let Some(leave) = self.clients.remove(client_id) {
+            self.bytes -= leave.bytes;
             self.order.remove(&leave.number);
             if let Some(due) = leave.due() {
                 self.due.remove(&due);
             }
+        }
+    }
+
+    /// The messages in the session of `client_id` take `bytes` now. Nothing
+    /// changes for a client that is not away.
+    pub fn set_bytes(&mut self, client_id: &str, bytes: usize) {
+        if let Some(leave) = self.clients.get_mut(client_id) {
+            self.bytes -= leave.bytes;
+            self.bytes += bytes;
+            leave.bytes = bytes;
         }
     }
 
@@ -104,9 +120,26 @@ impl Away {
         leave.is_some_and(|leave| leave.end.is_some_and(|end| end <= now))
     }
 
-    /// The client that has been away longest.
-    pub fn longest(&self) -> Option<&str> {
-        self.order.values().next().map(String::as_str)
+    /// The client whose session has to go when more is stored than `limits`
+    /// allow; `None` when it is not.
+    ///
+    /// When there are too many sessions, it is the one that has been away
+    /// longest: it is the least likely to come back. When the messages in them
+    /// take too much memory, it is the one whose session takes the most, and of
+    /// two the one that has been away longer. A client that is subscribed to
+    /// everything and stays away is in nobody's way then, and the lamps of a
+    /// home, for which a few messages wait, keep theirs.
+    pub fn surplus(&self, limits: &SessionLimits) -> Option<&str> {
+        if self.clients.len() > limits.max_stored_sessions.max(1) {
+            return self.clients().next();
+        }
+        if self.bytes <= limits.max_stored_bytes {
+            return None;
+        }
+        let takes = |leave: &Leave| (leave.bytes, Reverse(leave.number));
+        let clients = self.clients.iter();
+        let most = clients.max_by_key(|(_, leave)| takes(leave));
+        most.map(|(client_id, _)| client_id.as_str())
     }
 
     /// The clients that are away, the one that has been away longest first.

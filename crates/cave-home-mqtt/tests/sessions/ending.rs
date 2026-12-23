@@ -339,6 +339,36 @@ fn a_thousand_sessions_are_stored_for_clients_that_are_away() {
     }
 }
 
+/// The messages that waited in a session that has to go are dropped, and the
+/// metrics say so. Those of a session that ends because its client wanted it to
+/// are not: nobody waits for them.
+#[test]
+fn the_messages_of_a_session_that_has_to_go_are_counted() {
+    let start = Instant::now();
+    let mut broker = broker();
+    broker.advance(start);
+    broker.connect_local("hub");
+    broker.set_session_limits(SessionLimits {
+        max_stored_sessions: 2,
+        ..SessionLimits::DEFAULT
+    });
+    for (client_id, seconds) in [("a", 5), ("b", 3600), ("c", 3600), ("d", 3600)] {
+        broker.connect(hello(client_id, seconds));
+        broker.handle(client_id, subscribe("t", AtLeastOnce));
+    }
+    let mut dropped = Vec::new();
+    for client_id in ["a", "b", "c", "d"] {
+        broker.network_disconnect(client_id);
+        subscribers(&mut broker);
+        subscribers(&mut broker);
+        dropped.push(broker.metrics().deliveries_dropped);
+        // "a" has ended by itself when "c" leaves.
+        broker.advance(start + 5 * SECOND);
+    }
+    // "b" had four messages when "d" left.
+    assert_eq!(dropped, [0, 0, 0, 4]);
+}
+
 /// How long a client has been away is counted from the last time it left.
 #[test]
 fn a_client_that_was_back_for_a_moment_is_not_the_one_away_longest() {

@@ -23,10 +23,10 @@ pub struct BrokerMetrics {
     /// Counter — PUBLISH packets dropped (denied / no subscriber, `QoS` 0).
     pub messages_dropped: u64,
     /// Counter — messages dropped on their way to a subscriber: more waited for
-    /// it than its session keeps, or it does not take packets of that size. A
-    /// message that is dropped for two subscribers counts twice. One whose
-    /// Message Expiry Interval has passed does not count: its publisher wanted
-    /// it to go.
+    /// it than its session keeps, its session had to go because too much was
+    /// stored, or it does not take packets of that size. A message that is
+    /// dropped for two subscribers counts twice. One whose Message Expiry
+    /// Interval has passed does not count: its publisher wanted it to go.
     pub deliveries_dropped: u64,
     /// Counter — payload bytes received.
     pub bytes_received: u64,

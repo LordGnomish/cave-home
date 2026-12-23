@@ -208,6 +208,8 @@ pub struct Outgoing {
     /// The messages whose PUBLISH has been sent and is not acknowledged, in
     /// the order they were sent.
     sent: BTreeMap<u64, Sent>,
+    /// The memory count of these.
+    sent_bytes: usize,
     /// The packet identifiers whose PUBREL has been sent and is not
     /// acknowledged, in the order of the PUBREC packets.
     released: BTreeMap<u64, u16>,
@@ -235,11 +237,12 @@ impl Outgoing {
         self.waiting.len()
     }
 
-    /// How much memory the messages that wait take, in bytes: their topic
-    /// names, payloads and properties, and what is needed to keep them.
+    /// How much memory the messages take that wait and those that have been
+    /// sent and not acknowledged, in bytes: their topic names, payloads and
+    /// properties, and what is needed to keep them.
     #[must_use]
-    pub const fn waiting_bytes(&self) -> usize {
-        self.waiting.bytes()
+    pub const fn bytes(&self) -> usize {
+        self.waiting.bytes() + self.sent_bytes
     }
 
     /// How many messages have been sent and not completely acknowledged.
@@ -379,6 +382,7 @@ impl Outgoing {
             bytes,
         };
         self.sent.insert(number, sent);
+        self.sent_bytes += bytes;
         Some(message)
     }
 
@@ -395,7 +399,7 @@ impl Outgoing {
             if let Some(packet_id) = sent.message.packet_id {
                 self.under_way.remove(&packet_id);
             }
-            self.sent.remove(&number);
+            self.forget(number);
             self.dropped += 1;
         }
         while let Some(Waiting { message, .. }) = self.waiting.front() {
@@ -451,10 +455,13 @@ impl Outgoing {
         }
     }
 
-    /// The PUBLISH with this number is acknowledged, and is not sent again.
+    /// The PUBLISH with this number is not sent again.
     fn forget(&mut self, number: u64) {
-        if let (Some(sent), Some(quota)) = (self.sent.remove(&number), &mut self.quota) {
-            quota.free(number, sent.bytes);
+        if let Some(sent) = self.sent.remove(&number) {
+            self.sent_bytes -= sent.bytes;
+            if let Some(quota) = &mut self.quota {
+                quota.free(number, sent.bytes);
+            }
         }
     }
 
@@ -586,7 +593,7 @@ mod tests {
                 outgoing.push(message(topic, "1"), None);
                 outgoing.make_room(&limits, None);
             }
-            assert_eq!(outgoing.waiting_bytes(), left.len() * one);
+            assert_eq!(outgoing.bytes(), left.len() * one);
             outgoing.connect(Intake {
                 places: NonZeroU16::MAX,
                 bytes: usize::MAX,
@@ -596,8 +603,14 @@ mod tests {
                 .map(|message| message.topic)
                 .collect();
             assert_eq!(sent, left);
-            // Nothing is left of the count.
-            assert_eq!(outgoing.waiting_bytes(), 0);
+            // What has been sent counts until it is acknowledged, and then
+            // nothing is left of the count.
+            let one = memory_under_way(&message("a", "1"));
+            assert_eq!(outgoing.bytes(), left.len() * one);
+            for packet_id in 1..=u16::MAX {
+                outgoing.acknowledged(packet_id);
+            }
+            assert_eq!(outgoing.bytes(), 0);
         }
     }
 }

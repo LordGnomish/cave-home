@@ -227,6 +227,7 @@ impl Broker {
             self.publish_will_of(&client_id, &mut actions);
         }
         self.retained.drop_expired(now);
+        self.end_surplus_sessions(&mut actions);
         actions
     }
 
@@ -368,6 +369,7 @@ impl Broker {
         if let Some(w) = old_will {
             self.publish_will(&client_id, w, &mut actions);
         }
+        self.end_surplus_sessions(&mut actions);
         actions
     }
 
@@ -486,7 +488,9 @@ impl Broker {
         message: &PublishV5,
     ) -> Result<(usize, Vec<Action>), ReasonCode> {
         self.admit_publish(client_id, message)?;
-        Ok(self.take_publish(client_id, message))
+        let (subscribers, mut actions) = self.take_publish(client_id, message);
+        self.end_surplus_sessions(&mut actions);
+        Ok((subscribers, actions))
     }
 
     /// Whether the topic rules let the client `client_id` do `action` on
@@ -502,6 +506,12 @@ impl Broker {
 
     /// Dispatch a packet from an already-connected `client_id` (§3.x).
     pub fn handle(&mut self, client_id: &str, packet: PacketV5) -> Vec<Action> {
+        let mut actions = self.dispatch(client_id, packet);
+        self.end_surplus_sessions(&mut actions);
+        actions
+    }
+
+    fn dispatch(&mut self, client_id: &str, packet: PacketV5) -> Vec<Action> {
         match packet {
             PacketV5::Subscribe(s) => self.on_subscribe(client_id, &s),
             PacketV5::Unsubscribe(u) => self.on_unsubscribe(client_id, &u),
@@ -602,6 +612,7 @@ impl Broker {
         }
         let dropped = sess.outgoing.take_dropped();
         self.metrics.on_deliveries_dropped(dropped);
+        self.away.set_bytes(client_id, sess.outgoing.bytes());
     }
 
     /// `client_id` has acknowledged a message, which `ack` takes note of. The
@@ -921,9 +932,8 @@ impl Broker {
         if d.reason_code == ReasonCode::Success {
             self.wills.remove(client_id);
         }
-        let mut actions = Vec::new();
-        self.detach(client_id, &mut actions);
-        actions
+        self.detach(client_id);
+        vec![]
     }
 
     /// The network connection of `client_id` has ended: its session is stored
@@ -938,10 +948,11 @@ impl Broker {
     /// never gone.
     pub fn network_disconnect(&mut self, client_id: &str) -> Vec<Action> {
         let mut actions = Vec::new();
-        self.detach(client_id, &mut actions);
+        self.detach(client_id);
         if !self.holds_back_the_will(client_id) {
             self.publish_will_of(client_id, &mut actions);
         }
+        self.end_surplus_sessions(&mut actions);
         actions
     }
 
@@ -984,7 +995,7 @@ impl Broker {
     /// The client `client_id` is not connected any more. Its session is stored,
     /// or ends with the connection if its Session Expiry Interval is 0
     /// (§3.1.2.11.2).
-    fn detach(&mut self, client_id: &str, actions: &mut Vec<Action>) {
+    fn detach(&mut self, client_id: &str) {
         let Some(sess) = self.sessions.get_mut(client_id) else {
             return;
         };
@@ -994,29 +1005,31 @@ impl Broker {
         }
         sess.outgoing.disconnect();
         let is_stored = sess.session_expiry_secs != 0;
+        let bytes = sess.outgoing.bytes();
         self.metrics.on_client_disconnected();
         if let Some(h) = self.hook.clone() {
             h.on_disconnect(client_id);
         }
         if is_stored {
             let end = self.end_of(client_id);
-            self.away.insert(client_id, end);
-            self.end_those_away_longest(actions);
+            self.away.insert(client_id, end, bytes);
         } else {
             self.end_session(client_id);
         }
     }
 
-    /// End the sessions of the clients that have been away longest, as far as
-    /// more are stored than the limit allows (§4.1.1, non-normative: "Stored
-    /// Session State can be discarded as a result of an administrator action,
-    /// including an automated response to defined conditions"). A Will that was
-    /// held back is published then.
-    fn end_those_away_longest(&mut self, actions: &mut Vec<Action>) {
-        while self.away.len() > self.limits.max_stored_sessions.max(1) {
-            let Some(client_id) = self.away.longest().map(str::to_owned) else {
-                return;
-            };
+    /// End sessions as long as more is stored for the clients that are away
+    /// than the limits allow (§4.1.1, non-normative: "Stored Session State can
+    /// be discarded as a result of an administrator action, including an
+    /// automated response to defined conditions"). The messages that waited in
+    /// them are dropped, and a Will that was held back is published. That can be
+    /// a message for the sessions that are left, so this comes at the end of
+    /// everything that is done.
+    fn end_surplus_sessions(&mut self, actions: &mut Vec<Action>) {
+        while let Some(client_id) = self.away.surplus(&self.limits).map(str::to_owned) {
+            let session = self.sessions.get(&client_id);
+            let dropped = session.map_or(0, |sess| sess.outgoing.waiting());
+            self.metrics.on_deliveries_dropped(dropped as u64);
             self.end_session(&client_id);
             self.publish_will_of(&client_id, actions);
         }
