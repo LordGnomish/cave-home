@@ -131,3 +131,58 @@ impl Station {
         }
     }
 }
+
+/// For the tests of what does not go over the wire: a home, and a console that
+/// nobody asks.
+#[cfg(test)]
+pub mod parts {
+    use super::super::hands::Hands;
+    use super::{Arc, Console, Credentials, Gate, Memory, PathBuf, Station};
+    use crate::testing::TestError;
+    use cave_home_hub::{Home, HomeConfig};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use tokio::runtime::Handle;
+    use tokio::sync::watch;
+
+    /// Tells the folders of one test process apart.
+    static NUMBER: AtomicU32 = AtomicU32::new(0);
+
+    pub struct Parts {
+        pub home: Home,
+        pub memory: Arc<Memory>,
+        pub station: Arc<Station>,
+        pub hands: Hands,
+        folder: PathBuf,
+        _stop: watch::Sender<bool>,
+    }
+
+    impl Parts {
+        pub fn new() -> Result<Self, TestError> {
+            let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+            let name = format!("cave-home-unifi-parts-{}-{number}", std::process::id());
+            let folder = std::env::temp_dir().join(name);
+            std::fs::create_dir_all(&folder)?;
+            let home = Home::start(HomeConfig {
+                data_dir: folder.clone(),
+            })?;
+            let memory = Arc::new(Memory::open(&folder)?);
+            let console = Console::unifi_os("192.0.2.1");
+            let gate = Gate::new(console.place(), None, memory.clone())?;
+            let sign_in = Credentials::password("home", "x");
+            let (stop, stopped) = watch::channel(false);
+            Ok(Self {
+                home,
+                memory,
+                station: Arc::new(Station::new(console, sign_in, gate)?),
+                hands: Hands::new(Handle::current(), stopped),
+                folder,
+                _stop: stop,
+            })
+        }
+
+        pub async fn stop(self) -> Result<(), TestError> {
+            self.home.stop().await?;
+            Ok(std::fs::remove_dir_all(self.folder)?)
+        }
+    }
+}

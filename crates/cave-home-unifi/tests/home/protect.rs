@@ -480,6 +480,19 @@ async fn an_old_answer_does_not_undo_what_was_said_after_it() -> TestResult {
     house.stop().await
 }
 
+/// Somebody deletes what the console has recorded while it still goes on.
+#[tokio::test]
+async fn an_event_that_is_taken_away_is_over() -> TestResult {
+    let house = cameras().await?;
+    let (home, mind) = (&house.home, &house.console.mind);
+    let motion = json!({"type": "motion", "camera": "cam-door", "start": 1, "end": null});
+    mind.protect("add", "event", "m1", &motion);
+    until_it_is(home, MOTION, "on").await?;
+    mind.protect("remove", "event", "m1", &json!({}));
+    until_it_is(home, MOTION, "off").await?;
+    house.stop().await
+}
+
 /// Somebody goes while the home does not listen. Nobody says so afterwards.
 #[tokio::test]
 async fn what_has_ended_in_a_gap_is_over() -> TestResult {

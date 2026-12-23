@@ -920,3 +920,59 @@ fn documented(text: &str) -> Vec<Update> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::console::parts::Parts;
+    use super::*;
+    use crate::testing::TestResult;
+    use crate::testing::house::doorbell;
+    use std::time::Duration;
+    use tokio::time::{Instant, advance};
+
+    /// The cameras of a home, without the way to them.
+    fn side(parts: &Parts) -> std::result::Result<ProtectSide, Refused> {
+        let wire = Arc::new(ProtectWire::new(parts.station.clone()));
+        let mut side = ProtectSide::new(
+            parts.home.clone(),
+            Language::English,
+            parts.memory.clone(),
+            wire.clone(),
+            parts.hands.clone(),
+            Pictures::new(Some(wire), parts.hands.clone()),
+        );
+        let all = ProtectAll {
+            cameras: vec![doorbell()],
+            console: Value::Null,
+        };
+        side.show(all, true)?;
+        Ok(side)
+    }
+
+    /// A camera sees something, and its end is never told.
+    #[tokio::test(start_paused = true)]
+    async fn what_never_ends_is_over_after_half_an_hour() -> TestResult {
+        let parts = Parts::new()?;
+        let mut side = side(&parts)?;
+        let state = || {
+            let states = parts.home.states();
+            Some(states.get("binary_sensor.front_door_motion")?.state)
+        };
+        assert_eq!(state().as_deref(), Some("off"));
+        let item = json!({"id": "m1", "modelKey": "event", "type": "motion", "start": 1,
+            "device": "cam-door"});
+        let message = json!({"type": "add", "item": item}).to_string();
+        side.hear(&WsMessage::Text(message))?;
+        assert_eq!(state().as_deref(), Some("on"));
+        let ends = side.next_moment().ok_or("it goes on for ever")?;
+        assert_eq!((ends - Instant::now()).as_secs(), 1800);
+        advance(Duration::from_secs(1799)).await;
+        side.moment()?;
+        assert_eq!(state().as_deref(), Some("on"));
+        advance(Duration::from_secs(1)).await;
+        side.moment()?;
+        assert_eq!(state().as_deref(), Some("off"));
+        assert_eq!(side.next_moment(), None);
+        parts.stop().await
+    }
+}
