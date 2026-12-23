@@ -136,7 +136,7 @@ spec = "The home's own port is for programs on this computer: 127.0.0.1:6443 by 
 ours = "src/config.rs::ConfigLayer::defaults, src/server.rs::{RuntimeConfig::server,announce,open_to_others}"
 
 [[mapped]]
-spec = "The home's own port answers programs and no web page. Before anything is done and before the body of a request is there: `Host`, or the whole address in the first line, names this computer with the port (a loopback address, localhost, the address that was reached, what stands after --bind, and the name of the computer, also with .local, when others can reach the port), or it is 403 with the address to use, alone, as `kubectl` shows it in each of its steps; `Origin` and `Sec-Fetch-Site` are those of the port itself if they are there, or it is 403, and no answer has a CORS header; POST, PUT, PATCH, and DELETE with a body, say that they have JSON, YAML or a patch, or it is 415"
+spec = "The home's own port at 127.0.0.1 answers programs and no web page. At an address that others reach over http a page can send a plain GET that looks like that of a program, because the browser says nothing about it there: it is answered, the page cannot read the answer, and nothing is changed. Before anything is done and before the body of a request is there: `Host`, or the whole address in the first line, names this computer with the port (a loopback address, localhost, the address that was reached, what stands after --bind, and the name of the computer, also with .local, when others can reach the port), or it is 403 with the address to use, alone, as `kubectl` shows it in each of its steps; `Origin` and `Sec-Fetch-Site` are those of the port itself if they are there, or it is 403, and no answer has a CORS header; POST, PUT, PATCH, and DELETE with a body, say that they have JSON, YAML or a patch, or it is 415"
 ours = "src/own_port/who.rs"
 
 [[mapped]]
@@ -144,8 +144,16 @@ spec = "HTTP on the home's own port (RFC 9110, RFC 9112), read by hyper: one req
 ours = "src/own_port/connection.rs, src/http.rs::plain_path, src/apirest.rs::handle"
 
 [[mapped]]
-spec = "How much one program can have of the home's own port, each number in one place with its reason: 128 connections, 64 of one address when others can reach the port, 32 watches; a head of 16 KiB in 10 seconds, an object of 3 MiB in 30, an answer or an event that is read in 30; two seconds for the other side to be done (RFC 9112, section 9.6), and a computer that is gone without a word is noticed. Nobody waits for the store while anything is on its way, and at the stop only answers that are on their way have a second"
-ours = "src/own_port/limits.rs, src/own_port/{patience,guests,watch}.rs, src/own_port.rs::serve, src/accept.rs::Arrivals::place"
+spec = "How much one program can have of the home's own port, each number in one place with its reason: 128 connections and 32 watches, half of them for one address when others can reach the port; 24 MiB of large objects on their way and 64 MiB of large answers and events nobody has read, or it is 429; a head of 16 KiB in 10 seconds, an object of 3 MiB in 30, an answer or an event that is read in 30; two seconds for the other side to be done (RFC 9112, section 9.6), and a computer that is gone without a word is noticed. Nobody waits for the store while anything is on its way, and at the stop only answers that are on their way have a second"
+ours = "src/own_port/limits.rs, src/own_port/{patience,guests,watch,crowd}.rs, src/own_port.rs::serve, src/accept.rs::Arrivals::place"
+
+[[mapped]]
+spec = "While all places of the home's own port are taken, whoever the home only waits for makes way for the next one: after two seconds, and after a tenth of one when that goes on. A request that has waited in the queue of the system and whose sender is done with the connection by then is not carried out: whoever still listens hears 429"
+ours = "src/own_port/crowd.rs, src/own_port.rs::{serve,Port::has_left}"
+
+[[mapped]]
+spec = "A path means what it says: what stands behind the name of an object is 404, but for the log of a pod, which can only be read (405); PUT and PATCH are 400 when the kind, the name or the namespace of the object are not those of the path; an object that takes more memory than one can have is 413"
+ours = "src/apirest.rs::{handle,replace,patch,keeps_its_name}, cave-home-apiserver-rs src/handler.rs::check_place"
 
 [[mapped]]
 spec = "One sign-in for the household's devices, no anonymous access: created on the first start in <data folder>/device-sign-in.txt for its owner only, 24 characters from 19 without look-alikes (101.9 bits) from the operating system's random source, read on every later start, never overwritten, never printed; refused when damaged or open to other users"
@@ -263,6 +271,16 @@ note     = "The table of the adapters takes others as their crates arrive. In a 
 area     = "The page over HTTPS"
 priority = "next"
 note     = "It is plain HTTP, and so is the sign-in of the family on its way; the README says to keep the port inside the network of the home."
+
+[[unmapped]]
+area     = "What a program on this computer has given up without the home's knowing"
+priority = "later"
+note     = "A request that has not waited in the queue of the system is carried out also when its sender has closed the connection right after it: that looks like somebody who is done with sending and still listens (RFC 9112, section 9.6). Of a computer that is gone without a word nobody knows it."
+
+[[unmapped]]
+area     = "One small crate for how long and for how many the ports of the home wait"
+priority = "later"
+note     = "src/own_port/{patience,guests}.rs and the files of the same name in cave-home-portal-server do the same."
 
 [[unmapped]]
 area     = "Options for a sign-in or TLS on the home's own port"

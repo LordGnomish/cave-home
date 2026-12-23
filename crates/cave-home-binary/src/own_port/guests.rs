@@ -4,7 +4,7 @@
 //! the home counts its connections in the same way (cave-home-portal-server,
 //! `src/guests.rs`).
 
-use super::limits::CONNECTIONS;
+use super::limits::{CONNECTIONS, CONNECTIONS_OF_ONE_ADDRESS};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv6Addr};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -36,17 +36,23 @@ pub struct Guest {
 impl Guests {
     /// The connections to the port at `address`. Nobody is there yet.
     pub fn at(address: IpAddr) -> Self {
-        Self::of(CONNECTIONS, address)
+        Self::share(CONNECTIONS, CONNECTIONS_OF_ONE_ADDRESS, address)
     }
 
-    /// Everybody who shares `all` of something at the port at `address`. If only
-    /// this computer gets there, everybody comes from it and there is nobody to
-    /// share with. Otherwise an address can have half.
+    /// Everybody who shares `all` of something at the port at `address`: one of
+    /// them can have half.
     pub fn of(all: usize, address: IpAddr) -> Self {
+        Self::share(all, all / 2, address)
+    }
+
+    /// If only this computer gets to the port at `address`, everybody comes from
+    /// it and there is nobody to share with. Otherwise an address can have `most`
+    /// of `all`.
+    fn share(all: usize, most: usize, address: IpAddr) -> Self {
         let is_alone = address.to_canonical().is_loopback();
         Self {
             all,
-            most: if is_alone { all } else { all / 2 },
+            most: if is_alone { all } else { most },
             counts: Arc::default(),
         }
     }

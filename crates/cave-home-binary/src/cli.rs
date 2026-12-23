@@ -447,9 +447,13 @@ const KIND_AND_DATA: &str =
 ";
 const OWN_PORT: &str = "    --bind <address>     the network address of your home itself (127.0.0.1
                          unless you say otherwise: only programs on this
-                         computer reach it, and no web page)
+                         computer reach it, and no web page). Whoever reaches
+                         it can change your home. It answers to its address,
+                         to localhost, to what you say here and to the name of
+                         this computer, and to no other name
     --port <number>      the network port of your home itself (6443 unless you
-                         say otherwise)
+                         say otherwise). It has to have the same number for
+                         those who come from elsewhere
 ";
 const DEVICES_PAGE_AND_DETAIL: &str = "    --device-bind <address>
                          the network address your devices connect to (0.0.0.0

@@ -21,6 +21,7 @@ use std::net::TcpStream;
 use std::time::Duration;
 
 use clap::{Arg, ArgMatches, Command};
+use serde_json::Value;
 
 /// Where the apiserver listens by default (the K3s port).
 const DEFAULT_SERVER: &str = "127.0.0.1:6443";
@@ -60,8 +61,10 @@ pub fn run(matches: &ArgMatches, verbose: bool) -> i32 {
             1
         }
         Ok(response) => {
-            let body = extract_body(&response);
-            let names = extract_names(body);
+            let Some(names) = extract_names(extract_body(&response)) else {
+                eprintln!("cavehomectl: what your home at {server} has answered is no list");
+                return 1;
+            };
             print!("{}", render(kind, &names, verbose));
             0
         }
@@ -135,25 +138,14 @@ fn extract_body(response: &str) -> &str {
         .map_or("", |(_head, body)| body)
 }
 
-/// Pull every `metadata.name` out of a K8s list body. Each item carries exactly
-/// one `"name":"…"` (in its metadata); addresses/conditions use `type`/`address`
-/// keys, so a `"name"` scan uniquely identifies the resources. This is a
-/// deliberately small extractor — a full typed client is a follow-up.
+/// The `metadata.name` of every object in the body of a list, `None` if it is no
+/// list, or not all of it.
 #[must_use]
-fn extract_names(body: &str) -> Vec<String> {
-    const MARKER: &str = "\"name\":\"";
-    let mut names = Vec::new();
-    let mut rest = body;
-    while let Some(start) = rest.find(MARKER) {
-        let after = &rest[start + MARKER.len()..];
-        if let Some(end) = after.find('"') {
-            names.push(after[..end].to_string());
-            rest = &after[end + 1..];
-        } else {
-            break;
-        }
-    }
-    names
+fn extract_names(body: &str) -> Option<Vec<String>> {
+    let list: Value = serde_json::from_str(body).ok()?;
+    let items = list.get("items")?.as_array()?.iter();
+    let names = items.map(|item| item.pointer("/metadata/name")?.as_str().map(str::to_owned));
+    names.collect()
 }
 
 /// Render the resource names as a simple table (kubectl-style).
