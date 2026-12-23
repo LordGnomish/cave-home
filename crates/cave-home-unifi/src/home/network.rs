@@ -561,10 +561,11 @@ struct Lever {
 impl Control for Lever {
     fn command(&self, command: Command) -> BoxFuture<'_, std::result::Result<(), ControlError>> {
         Box::pin(async move {
-            let is_on = matches!(command, Command::TurnOn { .. });
-            if !is_on && command != Command::TurnOff {
-                return Err(ControlError::NotSupported);
-            }
+            let is_on = match command {
+                Command::TurnOn(_) => true,
+                Command::TurnOff(_) => false,
+                _ => return Err(ControlError::NotSupported),
+            };
             let (wire, switch) = (self.wire.clone(), self.switch.clone());
             let done = self.hands.work(async move {
                 let network = NetworkApi::new(&wire.station.client);

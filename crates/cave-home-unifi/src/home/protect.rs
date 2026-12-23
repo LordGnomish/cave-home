@@ -745,10 +745,11 @@ impl Curtain {
 impl Control for Curtain {
     fn command(&self, command: Command) -> BoxFuture<'_, std::result::Result<(), ControlError>> {
         Box::pin(async move {
-            let is_on = matches!(command, Command::TurnOn { .. });
-            if !is_on && command != Command::TurnOff {
-                return Err(ControlError::NotSupported);
-            }
+            let is_on = match command {
+                Command::TurnOn(_) => true,
+                Command::TurnOff(_) => false,
+                _ => return Err(ControlError::NotSupported),
+            };
             let changes = self.changes(is_on).ok_or(ControlError::NotSupported)?;
             let (wire, camera) = (self.wire.clone(), self.camera.clone());
             let done = self.hands.work(async move {

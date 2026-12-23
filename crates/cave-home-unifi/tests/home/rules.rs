@@ -33,7 +33,7 @@ struct Lamp {
 
 impl Control for Lamp {
     fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
-        let state = if command == Command::TurnOff {
+        let state = if matches!(command, Command::TurnOff(_)) {
             "off"
         } else {
             "on"
