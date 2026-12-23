@@ -259,6 +259,117 @@ fn a_template_has_an_end_and_a_size() {
     assert_eq!(read("{{ value }}", &"x".repeat(MAX_RESULT + 1)), "Failed");
 }
 
+/// `template`, with `more` in front of its last line so many `times`.
+fn again_and_again(more: &str, times: usize) -> String {
+    format!(
+        "{{% set x = value %}}{}{{{{ x | length }}}}",
+        more.repeat(times)
+    )
+}
+
+/// The work a template can cause has an end, whatever it makes out of a
+/// message.
+#[test]
+fn what_a_template_makes_on_its_way_has_a_size() {
+    // Once is what a device may need, and it is as in Home Assistant.
+    for (more, says, once) in [
+        ("{% set x = [x] | string %}", "\"'", "7"),
+        ("{% set x = x | to_json %}", "\"", "4"),
+        ("{% set x = x | replace('a', 'aa') %}", "aaa", "6"),
+        ("{% set x = x | list | join('--') %}", "aaa", "7"),
+        ("{% set x = '%s%9d' | format(x, 1) %}", "a", "10"),
+    ] {
+        assert_eq!(read(&again_and_again(more, 1), says), once, "{more}");
+        let often = read(&again_and_again(more, 60), says);
+        assert!(["Failed", "Large"].contains(&&*often), "{more}: {often}");
+    }
+    // A list joined to a text is written out by the engine itself.
+    let lists = [
+        "{% set x = [x] ~ '' %}",
+        "{% set x = x | list ~ '' %}",
+        "{% set x = {'a': x} ~ '' %}",
+        "{% set x = x.split('a') ~ '' %}",
+        "{% set x = ([x] ~ '') %}",
+    ];
+    for more in lists {
+        assert_eq!(read(&again_and_again(more, 30), "\""), "Large", "{more}");
+    }
+    // What many use has nothing of that.
+    let colors = "{{ value.split(',')[0] ~ ',' ~ value.split(',')[1] ~ ',' ~ \
+                  value.split(',')[2] ~ ',' ~ value.split(',')[3] }}";
+    assert_eq!(read(colors, "1,2,3,4"), "1,2,3,4");
+    // One step for a whole list.
+    let list = r#"{"l": [0, "", 7], "t": "ab"}"#;
+    assert_eq!(
+        read(
+            "{{ value_json.l | map('default', '-', true) | join }}",
+            list
+        ),
+        "--7"
+    );
+    for one_step in [
+        "{{ value_json.l | map('default', value_json.t, true) | join }}",
+        "{{ value_json.l | map('d', 'as long as somebody likes', true) | join }}",
+        "{{ value_json.l | map('iif', value_json.t) | join }}",
+        "{{ value_json.l | map(attribute='a', default=value_json.t) | join }}",
+        "{{ value_json.l | map(value_json.t) | join }}",
+        "{{ value_json.t | list | select('in', value_json.t) | join }}",
+        "{{ value_json.t | list | reject(value_json.t) | join }}",
+    ] {
+        assert_eq!(read(one_step, list), "Unknown", "{one_step}");
+    }
+    assert_eq!(
+        read(
+            "{{ value | list | select('in', ['a', 'b']) | join }}",
+            "abc"
+        ),
+        "ab"
+    );
+    assert_eq!(read("{{ value | trim(value) }}", "abc"), "");
+}
+
+/// The more there is to look at in one step, the fewer steps there are.
+#[test]
+fn a_template_with_more_to_do_has_fewer_steps() -> TestResult {
+    let loops = |more: &str| {
+        format!("{{% for a in value_json.l %}}{{% if a > 1 %}}{{% endif %}}{{% endfor %}}{more}1")
+    };
+    let says = |length: usize| {
+        let list = format!("[{}1]", "1,".repeat(100));
+        format!(r#"{{"l": {list}, "t": "{}"}}"#, "x".repeat(length))
+    };
+    assert_eq!(read(&loops(""), &says(10)), "1");
+    // By the length of the message,
+    assert_eq!(read(&loops(""), &says(200_000)), "Failed");
+    // of what stands in the template,
+    let joined = format!("{{% set t = {} %}}", ["value_json.t"; 20].join(" ~ "));
+    assert_eq!(read(&loops(&joined), &says(10)), "1");
+    assert_eq!(read(&loops(&joined), &says(20_000)), "Failed");
+    let long = format!("{{% set a = '{}' %}}", "x".repeat(2000));
+    let doubled = "{% set a = a ~ a %}".repeat(8);
+    assert_eq!(read(&loops(&long), &says(10)), "1");
+    assert_eq!(
+        read(&loops(&format!("{long}{doubled}")), &says(10)),
+        "Failed"
+    );
+    // how often a list is looked at to sort it,
+    let sorted = "{% for a in value_json.l | sort %}{% if a > 1 %}{% endif %}{% endfor %}1";
+    assert_eq!(read(sorted, &says(10)), "1");
+    assert_eq!(read(sorted, &says(8_000)), "Failed");
+    assert_eq!(read(&loops(""), &says(8_000)), "1");
+    // and of what a command is given.
+    let command = "{% for a in list %}{% if a > 1 %}{% endif %}{% endfor %}{{ value | length }}";
+    let command = Template::new(command, &["list"]).map_err(|fault| format!("{fault:?}"))?;
+    let write = |length: usize| {
+        let list = Variables::from([("list", Value::from(vec![1; 100]))]);
+        command.write(Value::from("x".repeat(length)), list)
+    };
+    assert_eq!(write(10).as_deref(), Ok("10"));
+    assert_eq!(write(200_000), Err(NoResult::Failed));
+    assert_eq!(write(5_000_000), Err(NoResult::Failed));
+    Ok(())
+}
+
 #[test]
 fn a_command_is_put_together_from_the_value_and_its_names() -> TestResult {
     let template = Template::new(r#"{"m": {{ value }}, "of": "{{ mode }}"}"#, &["mode"])
