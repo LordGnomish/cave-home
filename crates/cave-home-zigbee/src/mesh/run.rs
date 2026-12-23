@@ -3,6 +3,7 @@
 
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use tokio::sync::OwnedMutexGuard;
@@ -147,7 +148,17 @@ impl Inner {
             if worked {
                 pause = self.config.timing.retry;
             }
-            sleep(pause).await;
+            let is_in_the_way = matches!(
+                error,
+                MeshError::OtherNetwork
+                    | MeshError::OtherStick
+                    | MeshError::NetworkFileMissing { .. }
+            );
+            self.is_in_the_way.store(is_in_the_way, Ordering::Release);
+            tokio::select! {
+                () = sleep(pause) => {}
+                () = self.hurry.notified() => {}
+            }
             pause = (pause * 2).min(self.config.timing.retry_most);
         }
     }
@@ -246,13 +257,15 @@ impl Inner {
         let address = Eui64(ncp.eui64().await?);
         let stored = self.on_disk(|folder| folder.network()).await?;
         let other_stick = |stored: &StoredNetwork| stored.stick != address;
-        if stored.as_ref().is_some_and(other_stick) {
+        // Only once, and only for this.
+        let is_agreed = self.is_agreed.load(Ordering::Acquire);
+        let is_other = stored.as_ref().is_some_and(other_stick);
+        if is_other && !is_agreed {
             return Err(MeshError::OtherStick);
         }
-        if stored.is_none()
-            && !self.config.replace_other_network
-            && self.with(|state| !state.devices.is_empty())
-        {
+        // The network of another stick stays with that one.
+        let stored = stored.filter(|_| !is_other);
+        if stored.is_none() && !is_agreed && self.with(|state| !state.devices.is_empty()) {
             let path = self.folder.network_file();
             return Err(MeshError::NetworkFileMissing { path });
         }
@@ -263,7 +276,7 @@ impl Inner {
             let is_ours =
                 |stored: &StoredNetwork| stored.extended_pan_id.0 == there.extended_pan_id;
             if !stored.as_ref().is_some_and(is_ours) {
-                if !self.config.replace_other_network {
+                if !is_agreed {
                     return Err(MeshError::OtherNetwork);
                 }
                 ncp.leave_network().await?;
@@ -274,6 +287,8 @@ impl Inner {
             stored = Some(self.form(&ncp, &mut callbacks, address, stored).await?);
         }
         let channel = stored.map_or(0, |stored| stored.channel);
+        self.is_in_the_way.store(false, Ordering::Release);
+        self.is_agreed.store(false, Ordering::Release);
         self.with(|state| state.hub = Some(address));
         self.status.send_replace(MeshStatus::Running {
             protocol: ncp.protocol(),
@@ -860,7 +875,7 @@ impl Inner {
         let message = zdo::permit_joining(self.next_sequence(), seconds);
         // Nobody waits for its tag. It is not that of another message, because
         // it is taken from the same numbers.
-        let tag = self.tag.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tag = self.tag.fetch_add(1, Ordering::Relaxed);
         ncp.send_broadcast(ALL_ROUTERS, aps, tag, &message).await?;
         Ok(())
     }

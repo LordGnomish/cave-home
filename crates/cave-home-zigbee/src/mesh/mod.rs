@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, AtomicU16};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use parking_lot::Mutex;
@@ -80,11 +80,6 @@ pub struct MeshConfig {
     pub port: Port,
     /// The data folder.
     pub data_dir: PathBuf,
-    /// Whether a new network is formed also if one is lost with that: the one
-    /// the stick has, of which there is nothing in the data folder, or the one
-    /// of the devices that are in the data folder without the file with its
-    /// key. The devices of that network are lost then, and are forgotten.
-    pub replace_other_network: bool,
     pub timing: Timing,
 }
 
@@ -95,7 +90,6 @@ impl MeshConfig {
         Self {
             port,
             data_dir: data_dir.into(),
-            replace_other_network: false,
             timing: Timing::default(),
         }
     }
@@ -157,13 +151,14 @@ pub enum MeshError {
     )]
     StickSoftware,
     #[error(
-        "the Zigbee stick already belongs to another Zigbee network — use another stick, or have \
-         this one start anew: the devices of the other network then have to be added again"
+        "the Zigbee stick already belongs to another Zigbee network — use another stick, or start a \
+         new network with `cave-home zigbee new-network`: the devices of the other one then have \
+         to be added again"
     )]
     OtherNetwork,
     #[error(
         "this is not the Zigbee stick your devices know — plug the earlier one in, or start a new \
-         Zigbee network and add your devices again"
+         network with `cave-home zigbee new-network` and add your devices again"
     )]
     OtherStick,
     #[error(
@@ -183,10 +178,14 @@ pub enum MeshError {
     NoKey(String),
     #[error(
         "`{}` is missing, and without it your Zigbee devices cannot be reached — put a saved copy \
-         of it back",
+         of it back, or start a new network with `cave-home zigbee new-network` and add your \
+         devices again",
         path.display()
     )]
     NetworkFileMissing { path: PathBuf },
+    /// See [`Mesh::begin_anew`].
+    #[error("your Zigbee network needs no new beginning — nothing has been changed")]
+    NothingToReplace,
     #[error("the Zigbee stick is not ready — wait a minute and try again")]
     NotReady,
     #[error("adding devices is possible for 1 to 254 seconds at a time")]
@@ -287,6 +286,12 @@ struct Inner {
     sent: Mutex<HashMap<u16, oneshot::Sender<bool>>>,
     sequence: AtomicU8,
     tag: AtomicU16,
+    /// Whether the network does not start because that would lose another one,
+    /// and whether somebody has agreed to it. Neither is remembered.
+    is_in_the_way: AtomicBool,
+    is_agreed: AtomicBool,
+    /// Told when the stick is to be tried again at once.
+    hurry: Notify,
     lanes: Lanes,
     /// Held by whoever writes to the data folder.
     disk: Arc<tokio::sync::Mutex<()>>,
@@ -498,6 +503,9 @@ impl Mesh {
             sent: Mutex::default(),
             sequence: AtomicU8::new(0),
             tag: AtomicU16::new(0),
+            is_in_the_way: AtomicBool::new(false),
+            is_agreed: AtomicBool::new(false),
+            hurry: Notify::new(),
             lanes: Lanes::default(),
             disk: Arc::default(),
             changed: Notify::new(),
@@ -549,6 +557,39 @@ impl Mesh {
             state.ready()
         });
         (devices, events)
+    }
+
+    /// Form a new network although another one is lost with that: the one the
+    /// stick has, or the one of the devices that are known, whose key or whose
+    /// stick is not there any more. Those devices have to be added again.
+    ///
+    /// This is for once. It holds until the new network is there or could not be
+    /// formed, and never for the next time.
+    ///
+    /// # Errors
+    /// [`MeshError::NothingToReplace`]: nothing is in the way of the network.
+    /// [`MeshError::NotReady`]: it has not come about within a minute.
+    pub async fn begin_anew(&self) -> Result<(), MeshError> {
+        /// However this ends, also if nobody waits any more.
+        struct Agreed<'a>(&'a AtomicBool);
+        impl Drop for Agreed<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::Release);
+            }
+        }
+        const PATIENCE: Duration = Duration::from_secs(60);
+        if !self.inner.is_in_the_way.load(Ordering::Acquire) {
+            return Err(MeshError::NothingToReplace);
+        }
+        self.inner.is_agreed.store(true, Ordering::Release);
+        let _agreed = Agreed(&self.inner.is_agreed);
+        self.inner.hurry.notify_one();
+        let mut status = self.status();
+        let is_there = status.wait_for(|status| matches!(status, MeshStatus::Running { .. }));
+        match tokio::time::timeout(PATIENCE, is_there).await {
+            Ok(Ok(_)) => Ok(()),
+            _ => Err(MeshError::NotReady),
+        }
     }
 
     /// Let new devices join for `time`, up to 254 seconds. It ends by itself.

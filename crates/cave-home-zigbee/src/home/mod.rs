@@ -72,6 +72,26 @@ pub const PLATFORM: &str = "zigbee";
 /// The type of the events on the bus of the home that buttons fire.
 pub const EVENT: &str = "zigbee_event";
 
+/// The device behind the entity `entity_id`, if that is one of this family. It
+/// need not be in the network any more.
+#[must_use]
+pub fn device_of(home: &Home, entity_id: &str) -> Option<Eui64> {
+    let mut own = home.own_entities(PLATFORM).into_iter();
+    address_of(&own.find(|own| own.id().as_deref() == Some(entity_id))?)
+}
+
+/// What the home knows of the device `address`, in the order of the entity ids.
+#[must_use]
+pub fn things_of(home: &Home, address: Eui64) -> Vec<OwnEntity> {
+    let own = home.own_entities(PLATFORM).into_iter();
+    own.filter(|own| address_of(own) == Some(address)).collect()
+}
+
+/// The address with which the unique id of an entity begins.
+fn address_of(own: &OwnEntity) -> Option<Eui64> {
+    own.unique_id().get(..16)?.parse().ok()
+}
+
 /// The Zigbee devices of a home, from the start to the stop.
 ///
 /// It is to be [stopped](Self::stop), before the network and the home are. One
@@ -171,8 +191,7 @@ impl Adapter {
     /// that is from before the last start.
     fn clear(&self) -> Result<(), Refused> {
         for own in self.home.own_entities(PLATFORM) {
-            let address = own.unique_id().get(..16).and_then(|text| text.parse().ok());
-            if address.is_some_and(|address| self.mesh.is_gone(address)) {
+            if address_of(&own).is_some_and(|address| self.mesh.is_gone(address)) {
                 ended(own.remove())?;
             }
         }
