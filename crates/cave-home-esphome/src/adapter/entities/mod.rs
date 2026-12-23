@@ -26,7 +26,7 @@ use cave_home_hub::{Attributes, Command, ControlError};
 use chrono::{SecondsFormat, Utc};
 use serde_json::{Value, json};
 
-pub use naming::describe;
+pub use naming::{Identity, describe};
 
 const UNKNOWN: &str = "unknown";
 
@@ -440,7 +440,7 @@ fn assumed(attributes: &mut Attributes, is_assumed: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Thing, describe};
+    use super::{Identity, Thing, describe};
     use crate::adapter::mac::{MacAddress, NoMacAddress};
     use crate::adapter::session::Version;
     use crate::messages::{
@@ -471,7 +471,7 @@ mod tests {
                 ..DeviceInfoResponse::default()
             };
             let listed = Listed::Switch(ListEntitiesSwitchResponse::default());
-            let unique_id = describe(&listed, &info, mac).unique_id;
+            let unique_id = describe(&listed, &info, Identity { mac, known_as: mac }).unique_id;
             assert_eq!(unique_id, format!("00:00:5E:00:53:32-switch-{object_id}"));
         }
         Ok(())

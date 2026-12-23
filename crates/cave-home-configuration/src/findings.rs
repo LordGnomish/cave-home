@@ -108,6 +108,13 @@ fn in_order(mut list: Vec<Told>) -> Vec<Problem> {
     crate::problem::each_once(list.into_iter().map(|told| told.problem).collect())
 }
 
+/// Whether `text` looks like the name of a field: a few small letters. Anything
+/// else can be half of a key, and that is not repeated.
+fn is_like_a_name(text: &str) -> bool {
+    let is_small = |c: char| c.is_ascii_lowercase() || c == '_';
+    text.len() <= 40 && text.chars().all(is_small)
+}
+
 impl Display for Expected {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
@@ -149,9 +156,14 @@ impl Node {
             Value::Fields(fields) => fields.as_slice(),
             Value::Nothing => &[],
             _ => {
+                // Somebody may have pasted a key there.
+                let stands = match (&self.origin, &self.value) {
+                    (None, Value::Text { .. }) => "a text".to_owned(),
+                    _ => self.shown(),
+                };
                 let what = format!(
-                    "{} stands where {what} is expected; it needs fields with a name and a colon",
-                    self.shown()
+                    "{stands} stands where {what} is expected; it needs fields with a name and a \
+                     colon"
                 );
                 found.problem(&self.place, what);
                 return None;
@@ -224,6 +236,9 @@ impl<'n> Block<'n> {
             }
             let near = did_you_mean(nearest(&field.name, known.iter().copied()));
             let what = match self.origin {
+                None if near.is_empty() && !is_like_a_name(&field.name) => {
+                    format!("this is not a field of {}", self.what)
+                }
                 None => format!(
                     "`{}` is not a field of {}{near}",
                     shown(&field.name),

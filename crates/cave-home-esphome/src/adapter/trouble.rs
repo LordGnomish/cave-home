@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Why there is no connection to a device, in words for the household.
 
+use super::mac::MacAddress;
+
 /// Why a connection has not come about, or has ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Trouble {
@@ -22,8 +24,9 @@ pub enum Trouble {
     OtherName,
     /// It is another device than the one that was written down.
     OtherDevice,
-    /// It is another device than the one that was at this address before.
-    Replaced,
+    /// It is another device than the one that was at this address before, which
+    /// had this MAC address.
+    Replaced(MacAddress),
     /// The home reaches the same device at another address already.
     Twice,
     /// It does not say which device it is.
@@ -52,7 +55,7 @@ impl Trouble {
                 | Self::WrongPassword
                 | Self::OtherName
                 | Self::OtherDevice
-                | Self::Replaced
+                | Self::Replaced(_)
                 | Self::Twice
                 | Self::Nameless
                 | Self::TooMany
@@ -98,12 +101,15 @@ impl Trouble {
             }
             Self::OtherDevice => {
                 "has another MAC address than the one you gave for it, so your home leaves it \
-                 alone; check its address, and the MAC address if you have replaced the device"
+                 alone; check its address; if you have replaced the device, write its new MAC \
+                 address behind `mac` and the old one behind `replaces`"
             }
-            Self::Replaced => {
-                "is another device than the one that was there before, so your home leaves it \
-                 alone; check the address of the device, or start your home again if you have \
-                 replaced it"
+            Self::Replaced(before) => {
+                return format!(
+                    "the device at `{host}` is another one than before, so your home leaves it \
+                     alone; check the address of the device; if you have replaced it, write \
+                     `replaces: {before}` for it and start your home again"
+                );
             }
             Self::Twice => {
                 "is a device that your home reaches at another address already; one of the two is \

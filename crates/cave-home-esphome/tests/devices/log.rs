@@ -134,8 +134,8 @@ async fn a_device_that_does_not_belong_there() -> TestResult {
         assert_eq!(
             said(other).await?,
             "the device at `127.0.0.1` has another MAC address than the one you gave for it, so \
-             your home leaves it alone; check its address, and the MAC address if you have replaced \
-             the device"
+             your home leaves it alone; check its address; if you have replaced the device, write its \
+             new MAC address behind `mac` and the old one behind `replaces`"
         );
         let scratch = Scratch::new()?;
         let right = DeviceConfig {

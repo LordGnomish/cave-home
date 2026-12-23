@@ -129,7 +129,7 @@ x.yaml, line 9: `effect` cannot be `rian`; did you mean `rain`?
 x.yaml, line 11: there is nothing behind `port`; it needs a whole number from 1 to 65535
 x.yaml, line 12: `gain` needs a number, not a list
 x.yaml, line 13: `effect` needs `rain` or `solid`, not a block of fields
-x.yaml, line 14: `just words` stands where a light strip is expected; it needs fields with a name and a colon
+x.yaml, line 14: a text stands where a light strip is expected; it needs fields with a name and a colon
 x.yaml, line 15: a list stands where a light strip is expected; it needs fields with a name and a colon
 x.yaml, line 16: a light strip needs `host`
 x.yaml, line 18: `effect` cannot be `night`; it can be `rain` or `solid`
@@ -278,5 +278,21 @@ fn places_have_an_order() -> TestResult {
     ];
     assert!(places.is_sorted());
     assert!(places[2] < places[3]);
+    Ok(())
+}
+
+/// A key or a password can stand at the wrong place, or without the quotes it
+/// needs. The message says where, and not what.
+#[test]
+fn what_may_be_a_password_is_not_repeated() -> TestResult {
+    for text in [
+        "- host: 192.0.2.1\n  QUFBQU7x=: 1\n",
+        "- host: 192.0.2.1\n  QUFBQU7x: 1\n",
+        "- QUFBQU7x\n",
+    ] {
+        let (_, problems, _) = strips(text)?;
+        assert!(problems.starts_with("x.yaml, line "), "{problems}");
+        assert!(!problems.contains("QUFB"), "{problems}");
+    }
     Ok(())
 }

@@ -40,7 +40,7 @@
 //!
 //! Only the device says how it is. A command changes nothing until the device
 //! says what it has done; a button is the exception, whose state is when it was
-//! pressed last. Everything else a hub does at the device is seen here as well,
+//! pressed last. Something that changes all the time is shown once a second. Everything else a hub does at the device is seen here as well,
 //! because the device tells all who are connected.
 //!
 //! A device that is gone is `unavailable`. A device that sleeps most of the
@@ -56,7 +56,8 @@
 //! A device with a key is spoken to with that key and never without: a device
 //! at that address that wants to go on in the clear is left alone. So is
 //! another device than the one that has been there before, by its MAC address,
-//! until the hub starts again.
+//! until the hub starts again. Two devices of this home can swap their
+//! addresses, though. A password goes out when the device has said who it is.
 //!
 //! After 20 seconds of quiet a device is asked whether it is there, and 90
 //! seconds later it is given up. After an attempt that failed the hub waits 2,
@@ -123,6 +124,10 @@ pub struct DeviceConfig {
     /// If this is set, every other device is left alone. Without it the device
     /// that answers first is the one, until the hub starts again.
     pub mac: Option<MacAddress>,
+    /// The MAC address of the device that this one stands in for, because that
+    /// one is broken say. Its entities keep their ids, their names and their
+    /// rooms for as long as this is set.
+    pub replaces: Option<MacAddress>,
 }
 
 impl DeviceConfig {
@@ -135,6 +140,7 @@ impl DeviceConfig {
             password: None,
             name: None,
             mac: None,
+            replaces: None,
         }
     }
 }

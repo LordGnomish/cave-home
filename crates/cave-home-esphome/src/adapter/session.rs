@@ -8,6 +8,7 @@
 use super::DeviceConfig;
 use super::channel::{Channel, Greeting};
 use super::key::Password;
+use super::mac::MacAddress;
 use super::trouble::Trouble;
 use crate::messages::{
     AuthenticationRequest, DeviceInfoRequest, DeviceInfoResponse, DisconnectResponse, FromDevice,
@@ -70,18 +71,22 @@ impl From<Trouble> for End {
 }
 
 /// Sign in to the device behind `stream`, and ask it who it is and what it can
-/// do. `check` looks at what an encrypted device says about itself at first.
+/// do. `check` looks at what a device says about itself before it hears anything
+/// that is not for everybody.
 pub async fn begin<S: AsyncRead + AsyncWrite + Unpin>(
     stream: S,
     config: &DeviceConfig,
-    check: impl FnOnce(&Greeting) -> Result<(), Trouble>,
+    check: impl Fn(&Greeting) -> Result<(), Trouble> + Send + Sync,
 ) -> Result<(Channel<S>, Introduction), End> {
-    let open = Channel::open(stream, config.key.as_ref(), check);
+    let open = Channel::open(stream, config.key.as_ref(), &check);
     let mut channel = timeout_at(Instant::now() + KEYS, open)
         .await
         .map_err(|_| Trouble::Silent)??;
 
     let password = config.password.as_ref().map(Password::text);
+    // The password is for this device alone, so it waits until the device has
+    // said who it is. That needs no password (`needs_authentication`).
+    let is_first_checked = password.is_some();
     let hello = HelloRequest {
         client_info: "cave-home".to_owned(),
         api_version_major: SPOKEN.0,
@@ -90,7 +95,11 @@ pub async fn begin<S: AsyncRead + AsyncWrite + Unpin>(
     let sign_in = AuthenticationRequest {
         password: password.unwrap_or_default().to_owned(),
     };
-    channel.send(vec![hello.body(), sign_in.body()]).await?;
+    let mut first = vec![hello.body()];
+    if !is_first_checked {
+        first.push(sign_in.body());
+    }
+    channel.send(first).await?;
     let limit = Instant::now() + HELLO;
     let version = loop {
         if let (FromDevice::Hello(hello), _) = hear(&mut channel, limit).await? {
@@ -98,11 +107,28 @@ pub async fn begin<S: AsyncRead + AsyncWrite + Unpin>(
         }
     };
 
-    let questions = vec![DeviceInfoRequest {}.body(), ListEntitiesRequest {}.body()];
-    channel.send(questions).await?;
+    let (who, what) = (DeviceInfoRequest {}.body(), ListEntitiesRequest {}.body());
+    let mut info = None;
+    if is_first_checked {
+        channel.send(vec![who]).await?;
+        while info.is_none() {
+            if let (FromDevice::DeviceInfo(said), _) = hear(&mut channel, limit).await? {
+                let mac = said.mac_address.parse::<MacAddress>();
+                mac.map_err(|_| Trouble::Nameless)?;
+                check(&Greeting {
+                    name: Some(said.name.clone()),
+                    mac: Some(said.mac_address.clone()),
+                })?;
+                info = Some(said);
+            }
+        }
+        channel.send(vec![sign_in.body(), what]).await?;
+    } else {
+        channel.send(vec![who, what]).await?;
+    }
     let limit = Instant::now() + INTRODUCTION;
     let (mut things, mut unknown) = (Vec::new(), 0);
-    let (mut info, mut is_complete) = (None, false);
+    let mut is_complete = false;
     let mut length = 0;
     while info.is_none() || !is_complete {
         let (message, bytes) = hear(&mut channel, limit).await?;

@@ -30,6 +30,7 @@ what to correct, and `sudo systemctl restart cave-home` starts it again.
 | `password` | Its password. Only devices with software from before 2026 can have one. |
 | `name` | The name the device has given itself. With it your home leaves every other device at this address alone. |
 | `mac` | Its MAC address, `00:00:5E:00:53:21` say, for the same reason. Without it the device that answers first is the right one, until your home starts again. |
+| `replaces` | The MAC address of a broken device that this one stands in for. See [below](#if-you-replace-a-board). |
 
 The key stands in the settings of the device itself, in the file that the
 software for it was made of: behind `api`, `encryption` and `key`. Copy it from
@@ -37,7 +38,12 @@ there, with the `=` at its end. If Home Assistant has asked you for a key when
 you added the device, it is the same one.
 
 Neither the key nor the password is in a line of the log, also when one of them is
-wrong.
+wrong. Your home speaks to a device without a key as well, and then everybody in
+your network could listen, so give every device a key.
+
+One mistake in this section keeps all of it as it was before: either every device
+is as it stands there, or none. If there was nothing before, your home starts
+without these devices until the mistake is corrected.
 
 ## What you get
 
@@ -49,11 +55,28 @@ the names. What is `disabled_by_default` in the settings of the device is not th
   of your home it is not available until it has been awake once.
 - A text that is a password can be set, and your home shows `unknown` for it, so
   that it is neither on the page nor in the history.
-- If you replace a board, start your home again. The new one has names of its own
-  in your home, and those of the old one stay until you remove them.
+- What changes many times in a second is shown once a second.
+- If your router gives two devices the address of one another, both are the same
+  as before.
 
 If your home cannot reach a device, the log has one sentence that says why:
 `journalctl -u cave-home`.
+
+## If you replace a board
+
+Your home sees by the MAC address that another device is at the address, and
+leaves it alone. The log says which MAC address the old one had. Write that behind
+`replaces`, and start your home again:
+
+```yaml
+esphome:
+  - host: 192.0.2.30
+    replaces: 00:00:5E:00:53:20
+```
+
+The new one has the names, the rooms and the rules of the old one then, for as long
+as the line stands there. Without it the new one gets names of its own at the next
+start, and those of the old one stay without a device.
 
 ## What is not possible yet
 

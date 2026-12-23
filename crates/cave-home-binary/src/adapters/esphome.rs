@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `esphome:`: the devices with `ESPHome` in the home, a list.
 //!
+//! `replaces` is the home's own: Home Assistant asks whether a new device stands in
+//! for another one.
+//!
 //! Home Assistant 2026.5.2 asks for them in a dialogue, and `host`, `port` and
 //! `password` are its names. The key stands behind `encryption` and `key`, as in
 //! the settings of the device itself, from where somebody copies it.
@@ -15,6 +18,7 @@ use cave_home_configuration::{Expected, Field, Node, Value};
 use cave_home_esphome::adapter::{DeviceConfig, Key, MacAddress, Password};
 use std::collections::BTreeSet;
 use std::future::{Future, ready};
+use std::net::Ipv6Addr;
 
 pub struct Esphome;
 
@@ -24,6 +28,9 @@ const ONE: &str = "an ESPHome device";
 /// What to do about a key that is none.
 const NO_KEY: &str = "is not the key of an ESPHome device, which has 44 characters and ends with \
                       `=`; copy it from the settings of the device";
+
+const AN_ADDRESS: &str = "the address of the device and nothing else, such as `192.0.2.30` \
+                          (another port than the usual one stands behind `port`)";
 
 const WHERE_THE_KEY_STANDS: &str = "`encryption` needs the key of the device below it: `encryption: {key: !secret key_of_the_lamp}`";
 
@@ -76,8 +83,9 @@ fn device(node: &Node, section: &Section<'_>) -> Option<DeviceConfig> {
     let block = node.block(ONE, section.found)?;
     let host = block.needed("host", |node| {
         let host = node.to_text()?.trim();
-        let expected = Expected::Said("the address of the device, such as `192.0.2.30`");
-        (!host.is_empty()).then(|| host.to_owned()).ok_or(expected)
+        is_an_address(host)
+            .then(|| host.to_owned())
+            .ok_or(Expected::Said(AN_ADDRESS))
     });
     let port = block.take("port", |node| node.to_whole(1..=65_535));
     let key = block.field("encryption").and_then(|field| {
@@ -100,10 +108,13 @@ fn device(node: &Node, section: &Section<'_>) -> Option<DeviceConfig> {
         })
     });
     let name = block.take("name", |node| node.to_text().map(str::to_owned));
-    let mac = block.take("mac", |node| {
-        let expected = Expected::Said("a MAC address such as `00:00:5E:00:53:21`");
-        node.to_text()?.parse::<MacAddress>().map_err(|_| expected)
-    });
+    let address_of_a_device = |name| {
+        block.take(name, |node| {
+            let expected = Expected::Said("a MAC address such as `00:00:5E:00:53:21`");
+            node.to_text()?.parse::<MacAddress>().map_err(|_| expected)
+        })
+    };
+    let (mac, replaces) = (address_of_a_device("mac"), address_of_a_device("replaces"));
     block.finish();
     let mut device = DeviceConfig::new(host?);
     if let Some(port) = port.and_then(|port| u16::try_from(port).ok()) {
@@ -114,8 +125,15 @@ fn device(node: &Node, section: &Section<'_>) -> Option<DeviceConfig> {
         password,
         name,
         mac,
+        replaces,
         ..device
     })
+}
+
+/// Whether `host` is an address or a name in the network, and nothing besides.
+fn is_an_address(host: &str) -> bool {
+    let is_no_name = |c: char| c.is_whitespace() || c.is_control() || ":/@[]".contains(c);
+    !host.is_empty() && (host.parse::<Ipv6Addr>().is_ok() || !host.contains(is_no_name))
 }
 
 /// What `read` makes of the text in `field`. If it makes nothing of it, `wrong`
@@ -160,11 +178,12 @@ mod tests {
             password: Some(Password::from("7".to_owned())),
             name: Some("attic".to_owned()),
             mac: Some("00:00:5E:00:53:21".parse()?),
+            replaces: Some("00:00:5E:00:53:20".parse()?),
             ..DeviceConfig::new("attic.example.net")
         };
         let of_the_attic = format!(
             "{{host: ' attic.example.net', port: 6054, encryption: {{key: {KEY}}}, password: 7, \
-             name: attic, mac: 00005e005321}}"
+             name: attic, mac: 00005e005321, replaces: '00:00:5E:00:53:20'}}"
         );
         for (section, expected) in [
             (String::new(), None),
@@ -192,7 +211,8 @@ mod tests {
             ("\n  - port: 6053", "line 2: an ESPHome device needs `host`"),
             (
                 "\n  - host: ''",
-                "line 2: `host` needs the address of the device, such as `192.0.2.30`, not ``",
+                "line 2: `host` needs the address of the device and nothing else, such as \
+                 `192.0.2.30` (another port than the usual one stands behind `port`), not ``",
             ),
             (
                 "\n  - host: a\n    port: 70000",
@@ -216,6 +236,32 @@ mod tests {
             assert_eq!(told, [expected], "{section}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn an_address_is_only_an_address() {
+        for host in [
+            "192.0.2.30",
+            "garage.local",
+            "garage",
+            "2001:db8::30",
+            "2001:DB8::30",
+        ] {
+            assert!(is_an_address(host), "{host}");
+        }
+        for host in [
+            "",
+            "192.0.2.30:6053",
+            "garage:6053",
+            "esp://garage",
+            "http://192.0.2.30/",
+            "[2001:db8::30]:6053",
+            "192.0.2.30/24",
+            "my garage",
+            "me@garage",
+        ] {
+            assert!(!is_an_address(host), "{host}");
+        }
     }
 
     /// Somebody has copied half of it, or written it in the wrong place. It is

@@ -7,7 +7,7 @@ use super::{Claims, Device, Dial, TARGET};
 use crate::adapter::channel::Channel;
 use crate::adapter::entities::ThingKey;
 use crate::adapter::line::Way;
-use crate::adapter::{DeviceConfig, Key};
+use crate::adapter::{DeviceConfig, Key, Password};
 use crate::messages::{
     DeviceInfoRequest, DeviceInfoResponse, DisconnectRequest, DisconnectResponse, FromDevice,
     HelloRequest, HelloResponse, ListEntitiesDoneResponse, ListEntitiesRequest,
@@ -66,6 +66,14 @@ struct Bench {
 
 impl Bench {
     fn new(name: &str, key: Option<Key>) -> Result<Self, TestError> {
+        let config = DeviceConfig {
+            key,
+            ..DeviceConfig::new("plug.example.com")
+        };
+        Self::with(name, config)
+    }
+
+    fn with(name: &str, config: DeviceConfig) -> Result<Self, TestError> {
         everybody_listens();
         let folder = format!("cave-home-esphome-{name}-{}", std::process::id());
         let folder = std::env::temp_dir().join(folder);
@@ -75,10 +83,6 @@ impl Bench {
             data_dir: folder.clone(),
         })?;
         let (sender, attempts) = mpsc::unbounded_channel();
-        let config = DeviceConfig {
-            key,
-            ..DeviceConfig::new("plug.example.com")
-        };
         let claims = Arc::new(Claims::default());
         let device = Device::new(0, config, Pipes(sender), home.clone(), claims);
         let line = device.line.clone();
@@ -154,25 +158,31 @@ async fn say(channel: &mut Channel<DuplexStream>, message: &impl Numbered) -> Te
     said.map_err(|trouble| format!("{trouble:?}").into())
 }
 
+fn hello() -> HelloResponse {
+    HelloResponse {
+        api_version_major: 1,
+        api_version_minor: 14,
+        ..HelloResponse::default()
+    }
+}
+
+fn info(has_deep_sleep: bool) -> DeviceInfoResponse {
+    DeviceInfoResponse {
+        name: "plug".to_owned(),
+        mac_address: "00:00:5E:00:53:30".to_owned(),
+        has_deep_sleep,
+        ..DeviceInfoResponse::default()
+    }
+}
+
 async fn introduce(channel: &mut Channel<DuplexStream>, has_deep_sleep: bool) -> TestResult {
     loop {
         match next(channel).await? {
             HelloRequest::NUMBER => {
-                let hello = HelloResponse {
-                    api_version_major: 1,
-                    api_version_minor: 14,
-                    ..HelloResponse::default()
-                };
-                say(channel, &hello).await?;
+                say(channel, &hello()).await?;
             }
             DeviceInfoRequest::NUMBER => {
-                let info = DeviceInfoResponse {
-                    name: "plug".to_owned(),
-                    mac_address: "00:00:5E:00:53:30".to_owned(),
-                    has_deep_sleep,
-                    ..DeviceInfoResponse::default()
-                };
-                say(channel, &info).await?;
+                say(channel, &info(has_deep_sleep)).await?;
             }
             ListEntitiesRequest::NUMBER => {
                 let switch = ListEntitiesSwitchResponse {
@@ -659,5 +669,135 @@ async fn the_hub_answers_what_a_device_asks() -> TestResult {
         .map_err(|_| "it has gone")?;
     say(&mut plug, &PingRequest {}).await?;
     assert_eq!(next(&mut plug).await?, PingResponse::NUMBER);
+    bench.end().await
+}
+
+/// Another device is at the address. It hears neither the password nor a
+/// question that only the right one is to answer.
+#[tokio::test(start_paused = true)]
+async fn a_password_is_for_the_right_device_alone() -> TestResult {
+    let right = DeviceConfig {
+        password: Some(Password::from("open please".to_owned())),
+        ..DeviceConfig::new("plug.example.com")
+    };
+    let mac = |mac: &str| mac.parse().ok();
+    for (config, is_right) in [
+        (right.clone(), true),
+        (
+            DeviceConfig {
+                name: Some("plug".to_owned()),
+                mac: mac("00:00:5E:00:53:30"),
+                ..right.clone()
+            },
+            true,
+        ),
+        (
+            DeviceConfig {
+                name: Some("attic".to_owned()),
+                ..right.clone()
+            },
+            false,
+        ),
+        (
+            DeviceConfig {
+                mac: mac("00:00:5E:00:53:99"),
+                ..right
+            },
+            false,
+        ),
+    ] {
+        let mut bench = Bench::with("password", config)?;
+        let mut channel = bench.connection().await?;
+        let mut heard = Vec::new();
+        while let Ok(number) = next(&mut channel).await {
+            heard.push(number);
+            match number {
+                HelloRequest::NUMBER => say(&mut channel, &hello()).await?,
+                DeviceInfoRequest::NUMBER => say(&mut channel, &info(false)).await?,
+                ListEntitiesRequest::NUMBER => break,
+                _ => {}
+            }
+        }
+        let expected = [1, 9, 3, 11];
+        assert_eq!(
+            heard,
+            if is_right {
+                &expected[..]
+            } else {
+                &expected[..2]
+            }
+        );
+        bench.end().await?;
+    }
+    Ok(())
+}
+
+/// It has a loose contact. The home sees the first changes at once and then one
+/// in a second, and in the end how it is.
+#[tokio::test(start_paused = true)]
+async fn what_changes_all_the_time_is_shown_once_a_second() -> TestResult {
+    let mut bench = Bench::new("busy", None)?;
+    let mut plug = bench.plug(false).await?;
+    sleep(Duration::from_secs(1)).await;
+    let count = Arc::new(Mutex::new(0));
+    let counting = count.clone();
+    let note = move |_: &cave_home_hub::Event| *counting.lock() += 1;
+    let _listening = bench
+        .home
+        .bus()
+        .async_listen_dyn("state_changed", Arc::new(note));
+    let is = |state| SwitchStateResponse {
+        key: 1,
+        state,
+        device_id: 0,
+    };
+    let mut is_on = true;
+    for _ in 0..10 {
+        for _ in 0..100 {
+            is_on = !is_on;
+            say(&mut plug, &is(is_on)).await?;
+            sleep(Duration::from_millis(9)).await;
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
+    // Ten at the beginning, and ten in as many seconds.
+    let shown = *count.lock();
+    assert!((8..=21).contains(&shown), "{shown}");
+    say(&mut plug, &is(false)).await?;
+    sleep(Duration::from_secs(2)).await;
+    assert_eq!(bench.state().as_deref(), Some("off"));
+    // Slowly, every change counts.
+    sleep(Duration::from_secs(20)).await;
+    *count.lock() = 0;
+    for number in 0..30 {
+        say(&mut plug, &is(number % 2 == 0)).await?;
+        sleep(Duration::from_secs(1)).await;
+    }
+    assert_eq!(*count.lock(), 30);
+    bench.end().await
+}
+
+/// It says a lot, goes to sleep, and is not to be shown as it was in between.
+#[tokio::test(start_paused = true)]
+async fn the_last_word_before_a_sleep_counts() -> TestResult {
+    let mut bench = Bench::new("last-word", None)?;
+    let mut plug = bench.plug(true).await?;
+    for number in 0..25 {
+        let is = SwitchStateResponse {
+            key: 1,
+            state: number % 2 == 1 || number > 20,
+            device_id: 0,
+        };
+        say(&mut plug, &is).await?;
+    }
+    let off = SwitchStateResponse {
+        key: 1,
+        ..SwitchStateResponse::default()
+    };
+    say(&mut plug, &off).await?;
+    say(&mut plug, &DisconnectRequest {}).await?;
+    while next(&mut plug).await.is_ok() {}
+    drop(bench.attempt().await?);
+    assert_eq!(bench.state().as_deref(), Some("off"));
     bench.end().await
 }

@@ -226,7 +226,9 @@ async fn another_device_at_the_same_address_is_left_alone() -> TestResult {
     let line = within("the line", async {
         loop {
             let lines = log.lines();
-            let line = lines.iter().find(|line| line.contains("another device"));
+            let line = lines
+                .iter()
+                .find(|line| line.contains("is another one than before"));
             if let Some(line) = line {
                 return line.clone();
             }
@@ -235,7 +237,7 @@ async fn another_device_at_the_same_address_is_left_alone() -> TestResult {
     })
     .await?;
     assert!(
-        line.contains("start your home again if you have replaced it"),
+        line.contains("write `replaces: 00:00:5E:00:53:28` for it and start your home again"),
         "{line}"
     );
     assert_eq!(hub.state(PLUG).as_deref(), Some("unavailable"));
@@ -358,5 +360,92 @@ async fn an_address_with_a_blank() -> TestResult {
     hub.until_it_is("switch.plug", "unknown").await?;
     let twice = Esphome::start(vec![at(&node), config], hub.home.clone());
     assert_eq!(twice.err(), Some(StartError::Twice("127.0.0.1".into())));
+    hub.stop().await
+}
+
+/// The board is broken, and another one does its work. Everything keeps its id,
+/// its name and its room, also after another start.
+#[tokio::test]
+async fn a_device_that_stands_in_for_another_one() -> TestResult {
+    let scratch = Scratch::new()?;
+    let switch = |name: &str| ListEntitiesSwitchResponse {
+        key: 1,
+        name: name.into(),
+        ..ListEntitiesSwitchResponse::default()
+    };
+    let old = Setup::new("plug", "Plug", "00:00:5E:00:53:51").with(&switch("Pump"));
+    let new = Setup::new("plug", "Plug", "00:00:5E:00:53:52").with(&switch("Pump"));
+    let node = old.plug_in().await?;
+    let id = "switch.plug_pump";
+    let mut hub = Hub::start(&scratch, vec![at(&node)])?;
+    hub.until_it_is(id, "unknown").await?;
+    hub.stop_adapter().await?;
+    node.unplug().await?;
+
+    // Nobody has said yet that it is instead of the old one.
+    let mut node = new.plug_in().await?;
+    let mut config = at(&node);
+    let first = Esphome::start(vec![config.clone()], hub.home.clone())?;
+    hub.until_it_is("switch.plug_pump_2", "unknown").await?;
+    first.stop().await;
+    let all = hub.home.entities().get(id).ok_or("it is gone")?;
+
+    config.replaces = Some("00:00:5E:00:53:51".parse()?);
+    let second = Esphome::start(vec![config.clone()], hub.home.clone())?;
+    hub.until_it_is(id, "unknown").await?;
+    assert_eq!(hub.ids(), [id]);
+    let now = hub.home.entities().get(id).ok_or("it is gone")?;
+    assert_eq!(now.unique_id, all.unique_id);
+    assert_eq!(now.device_id, all.device_id);
+    assert_eq!(hub.home.devices().list().len(), 1);
+    hub.call("switch.turn_on", id, serde_json::json!({}))
+        .await?;
+    assert!(node.is_told::<SwitchCommandRequest>().await?.state);
+    second.stop().await;
+
+    // The old one is there as well: both cannot be the same thing.
+    let old = Setup::new("plug", "Plug", "00:00:5E:00:53:51").with(&switch("Pump"));
+    let old = old.plug_in().await?;
+    let (log, _listening) = Log::new();
+    let third = Esphome::start(vec![config, at(&old)], hub.home.clone())?;
+    let line = log.line(1).await?;
+    assert!(line.contains("at another address already"), "{line}");
+    third.stop().await;
+    hub.stop().await
+}
+
+/// The router has given two devices the address of the other one. Both are the
+/// same as before.
+#[tokio::test]
+async fn two_devices_swap_their_addresses() -> TestResult {
+    let scratch = Scratch::new()?;
+    let device = |name: &str, mac: &str| {
+        let switch = ListEntitiesSwitchResponse {
+            key: 1,
+            ..ListEntitiesSwitchResponse::default()
+        };
+        Setup::new(name, name, mac).with(&switch)
+    };
+    let one = device("pump", "00:00:5E:00:53:53").plug_in().await?;
+    let two = device("fan", "00:00:5E:00:53:54").plug_in().await?;
+    let hub = Hub::start(&scratch, vec![at(&one), at(&two)])?;
+    let (pump, fan) = ("switch.pump", "switch.fan");
+    hub.until_it_is(pump, "unknown").await?;
+    hub.until_it_is(fan, "unknown").await?;
+    let ids = hub.ids();
+    let ((one, first), (two, second)) = (one.unplug().await?, two.unplug().await?);
+    hub.until_it_is(pump, "unavailable").await?;
+    hub.until_it_is(fan, "unavailable").await?;
+    let mut one = one.plug_in_at(second).await?;
+    let mut two = two.plug_in_at(first).await?;
+    hub.until_it_is(pump, "unknown").await?;
+    hub.until_it_is(fan, "unknown").await?;
+    assert_eq!(hub.ids(), ids);
+    for (id, node) in [(pump, &mut one), (fan, &mut two)] {
+        hub.call("switch.turn_on", id, serde_json::json!({}))
+            .await?;
+        assert!(node.is_told::<SwitchCommandRequest>().await?.state, "{id}");
+        hub.until_it_is(id, "on").await?;
+    }
     hub.stop().await
 }

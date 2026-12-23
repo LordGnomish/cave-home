@@ -3,6 +3,7 @@
 //! the connection is over.
 
 use super::channel::{Channel, Greeting};
+use super::entities::Identity;
 use super::line::Line;
 use super::mac::MacAddress;
 use super::place::Place;
@@ -74,9 +75,18 @@ impl Dial for Network {
     }
 }
 
-/// Which device is reached by which task. A device belongs to the one that has
-/// reached it first, for as long as the adapter runs.
-pub type Claims = Mutex<HashMap<MacAddress, usize>>;
+/// The devices that have been reached since the start, by which task, and
+/// whether they are connected.
+pub type Claims = Mutex<HashMap<MacAddress, Claim>>;
+
+/// A device belongs to the task that has reached it for as long as it is
+/// connected. After that it can be found at the address of another one: the
+/// router has swapped the two.
+#[derive(Clone, Copy)]
+pub struct Claim {
+    number: usize,
+    is_there: bool,
+}
 
 /// The adapter or the home has been stopped.
 struct Stopped;
@@ -139,7 +149,9 @@ impl<D: Dial> Device<D> {
             let (end, lasted) = match opened {
                 Ok((channel, introduction)) => {
                     let began = Instant::now();
-                    match self.stay(channel, introduction, &mut stop).await {
+                    let stayed = self.stay(channel, introduction, &mut stop).await;
+                    self.let_go();
+                    match stayed {
                         Ok(end) => (end, began.elapsed()),
                         Err(Stopped) => break,
                     }
@@ -183,22 +195,58 @@ impl<D: Dial> Device<D> {
             mac: Some(info.mac_address.clone()),
         };
         self.is_expected(&greeting)?;
-        if *self.claims.lock().entry(mac).or_insert(self.number) != self.number {
-            return Err(Trouble::Twice.into());
-        }
+        self.claim(mac)?;
         self.mac = Some(mac);
         Ok((channel, introduction))
     }
 
+    /// The device `mac`, as the home knows it.
+    fn identity(&self, mac: MacAddress) -> Identity {
+        Identity {
+            mac,
+            known_as: self.config.replaces.unwrap_or(mac),
+        }
+    }
+
+    /// The device `mac` is this one's as long as it is connected, and so is the
+    /// one it stands in for.
+    fn claim(&self, mac: MacAddress) -> Result<(), Trouble> {
+        let names = [mac, self.identity(mac).known_as];
+        let own = Claim {
+            number: self.number,
+            is_there: true,
+        };
+        let mut claims = self.claims.lock();
+        let is_with_another = |name| {
+            let claim: Option<&Claim> = claims.get(name);
+            claim.is_some_and(|claim| claim.is_there && claim.number != self.number)
+        };
+        if names.iter().any(is_with_another) {
+            return Err(Trouble::Twice);
+        }
+        claims.extend(names.map(|name| (name, own)));
+        drop(claims);
+        Ok(())
+    }
+
+    /// The device is not connected any more.
+    fn let_go(&self) {
+        for claim in self.claims.lock().values_mut() {
+            claim.is_there &= claim.number != self.number;
+        }
+    }
+
     /// Whether this is the device that belongs here, as far as it has said.
     fn is_expected(&self, greeting: &Greeting) -> Result<(), Trouble> {
-        let mac = greeting.mac.as_ref().and_then(|mac| mac.parse().ok());
-        if mac.is_some() && self.mac.is_some() && mac != self.mac {
-            return Err(if self.config.mac.is_some() {
-                Trouble::OtherDevice
-            } else {
-                Trouble::Replaced
-            });
+        let mac: Option<MacAddress> = greeting.mac.as_ref().and_then(|mac| mac.parse().ok());
+        if let Some((mac, before)) = mac.zip(self.mac).filter(|(mac, before)| mac != before) {
+            if self.config.mac.is_some() {
+                return Err(Trouble::OtherDevice);
+            }
+            // One that was at another address of this home is no stranger.
+            if !self.claims.lock().contains_key(&mac) {
+                return Err(Trouble::Replaced(before));
+            }
         }
         let named = greeting.name.as_ref().zip(self.config.name.as_ref());
         if named.is_some_and(|(name, expected)| name != expected) {
@@ -219,7 +267,8 @@ impl<D: Dial> Device<D> {
         let Some(mac) = self.mac else {
             return Ok(Trouble::Nameless.into());
         };
-        self.place.settle(&self.config.host, mac, introduction)?;
+        let who = self.identity(mac);
+        self.place.settle(&self.config.host, who, introduction)?;
         let end = tokio::select! {
             biased;
             () = stopped(stop) => Err(Stopped),
@@ -274,6 +323,10 @@ impl<D: Dial> Device<D> {
                         order.answer(Ok(()));
                     }
                     sent.map_err(End::from)
+                }
+                () = until(self.place.next_moment()) => {
+                    self.place.catch_up()?;
+                    Ok(())
                 }
                 () = sleep_until(pulse.next()) => {
                     if pulse.is_over() {
@@ -347,6 +400,14 @@ impl<D: Dial> Device<D> {
 async fn stopped(stop: &mut watch::Receiver<()>) {
     // Nothing is ever sent: the other side goes away.
     while stop.changed().await.is_ok() {}
+}
+
+/// Resolves at this moment, and never without one.
+async fn until(moment: Option<Instant>) {
+    match moment {
+        Some(moment) => sleep_until(moment).await,
+        None => std::future::pending().await,
+    }
 }
 
 /// Say goodbye, so that the device has room for others at once.
