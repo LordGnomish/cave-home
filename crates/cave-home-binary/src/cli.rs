@@ -723,4 +723,56 @@ mod tests {
         let overview = help_text(None);
         assert_eq!(help_text(Some("nonsense")), overview);
     }
+
+    #[test]
+    fn the_device_port_is_an_option_of_every_start() -> TestResult {
+        for command in ["run", "server", "serve", "agent", "etcd"] {
+            let flags = match parse(&argv(&[command, "--device-port", "2883"]))? {
+                Command::Run { flags } | Command::Serve { flags, .. } => flags,
+                other => return Err(format!("{command}: got {other:?}").into()),
+            };
+            assert_eq!(flags.device_port, Some(2883), "{command}");
+            assert_eq!(flags.bind_port, None, "{command}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_device_port_that_is_no_port_errors() {
+        for value in ["", "lamp", "-1", "65536", "1883x"] {
+            assert_eq!(
+                parse(&argv(&["server", "--device-port", value])).err(),
+                Some(ParseError::BadValue {
+                    flag: "--device-port".to_string(),
+                    value: value.to_string()
+                })
+            );
+        }
+        assert_eq!(
+            parse(&argv(&["server", "--device-port"])).err(),
+            Some(ParseError::MissingValue("--device-port".to_string()))
+        );
+    }
+
+    #[test]
+    fn the_help_explains_the_device_port_in_the_words_of_the_home() {
+        let help = help_text(Some("run"));
+        assert!(help.contains("--device-port <number>"), "{help}");
+        // The words docs/ui-language.md keeps out of sight for the
+        // messages of devices, on top of those of the test above.
+        let banned = [
+            "mqtt",
+            "broker",
+            "topic",
+            "client",
+            "publish",
+            "subscribe",
+            "credential",
+            "token",
+        ];
+        let lower = help.to_ascii_lowercase();
+        for word in banned {
+            assert!(!lower.contains(word), "the help of `run` says `{word}`");
+        }
+    }
 }

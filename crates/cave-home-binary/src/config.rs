@@ -653,4 +653,121 @@ mod tests {
             assert!(!lower.contains(jargon), "jargon `{jargon}` leaked: {msg}");
         }
     }
+
+    // ---- the port for the household's devices ------------------------------
+
+    /// The configuration of these flags and the defaults.
+    fn with_flags(flags: &ConfigLayer) -> Result<Config, ConfigError> {
+        Config::resolve_standard(
+            &ConfigLayer::empty(Layer::File),
+            &ConfigLayer::empty(Layer::Env),
+            flags,
+        )
+    }
+
+    #[test]
+    fn devices_connect_to_port_1883_by_default() -> TestResult {
+        let cfg = with_flags(&flags_layer())?;
+        assert_eq!(cfg.device_port, 1883);
+        // The port of the home itself stays what it was.
+        assert_eq!(cfg.bind_port, 8123);
+        Ok(())
+    }
+
+    #[test]
+    fn the_device_port_follows_the_order_of_the_layers() -> TestResult {
+        let layer = |origin, port| ConfigLayer {
+            device_port: port,
+            ..ConfigLayer::empty(origin)
+        };
+        // File, environment, flags, and the port that counts.
+        let cases = [
+            (Some(2001), None, None, 2001),
+            (Some(2001), Some(2002), None, 2002),
+            (Some(2001), Some(2002), Some(2003), 2003),
+            (None, None, Some(2003), 2003),
+            (Some(2001), None, Some(2003), 2003),
+        ];
+        for (file, env, flags, expected) in cases {
+            let cfg = Config::resolve_standard(
+                &layer(Layer::File, file),
+                &layer(Layer::Env, env),
+                &layer(Layer::Flags, flags),
+            )?;
+            assert_eq!(cfg.device_port, expected);
+            assert_eq!(cfg.bind_port, 8123);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn device_port_zero_rejected() {
+        let mut flags = flags_layer();
+        flags.device_port = Some(0);
+        assert_eq!(with_flags(&flags).err(), Some(ConfigError::BadDevicePort));
+    }
+
+    #[test]
+    fn one_port_for_the_home_and_for_the_devices_rejected() {
+        let mut both = flags_layer();
+        both.bind_port = Some(4000);
+        both.device_port = Some(4000);
+        assert_eq!(with_flags(&both).err(), Some(ConfigError::SamePort(4000)));
+        // One of them set to what the other one is by default.
+        let mut home = flags_layer();
+        home.bind_port = Some(1883);
+        assert_eq!(with_flags(&home).err(), Some(ConfigError::SamePort(1883)));
+        let mut devices = flags_layer();
+        devices.device_port = Some(8123);
+        assert_eq!(
+            with_flags(&devices).err(),
+            Some(ConfigError::SamePort(8123))
+        );
+    }
+
+    #[test]
+    fn a_config_without_a_device_port_is_missing_a_value() {
+        let mut defaults = ConfigLayer::defaults();
+        defaults.device_port = None;
+        assert_eq!(
+            Config::from_layers(&[defaults]).err(),
+            Some(ConfigError::Missing("device_port"))
+        );
+    }
+
+    #[test]
+    fn the_summary_says_where_devices_connect_and_where_their_sign_in_is() -> TestResult {
+        let mut flags = flags_layer();
+        flags.bind_addr = Some("192.168.1.2".to_string());
+        flags.device_port = Some(2883);
+        flags.data_dir = Some("/data".to_string());
+        let summary = with_flags(&flags)?.summary();
+        assert!(summary.contains("192.168.1.2:8123"), "{summary}");
+        assert!(summary.contains("192.168.1.2:2883"), "{summary}");
+        let file = format!("/data/{}", crate::sign_in::FILE_NAME);
+        assert!(summary.contains(&file), "{summary}");
+
+        // Nothing about devices for a node they do not connect to.
+        flags.role = Some(NodeRole::Ml);
+        let summary = with_flags(&flags)?.summary();
+        assert!(!summary.contains("2883"), "{summary}");
+        assert!(!summary.contains(&file), "{summary}");
+        Ok(())
+    }
+
+    #[test]
+    fn what_a_person_reads_about_the_devices_is_free_of_technical_words() -> TestResult {
+        let texts = [
+            ConfigError::BadDevicePort.to_string(),
+            ConfigError::SamePort(1883).to_string(),
+            with_flags(&flags_layer())?.summary(),
+        ];
+        for text in texts {
+            let lower = text.to_ascii_lowercase();
+            for word in ["mqtt", "broker", "topic", "client", "credential", "token"] {
+                assert!(!lower.contains(word), "`{word}` in: {text}");
+            }
+        }
+        Ok(())
+    }
 }

@@ -901,6 +901,7 @@ mod tests {
             bind_addr: "127.0.0.1".to_string(),
             bind_port: 0,
             reconcile_interval: Duration::from_millis(20),
+            device_messaging: None,
             #[cfg(feature = "tls")]
             tls: None,
         };
