@@ -1,52 +1,49 @@
 # cave-home-solar-evcc — parity manifest.
 #
-# Phase 1 ships the solar-surplus EV *charge-control decision engine*: the four
-# charge modes, the power-balance / spare-sunshine computation (with a
-# home-battery policy), the surplus→current sizing with min/max clamp and the
-# PvOnly-pause / MinPlusPv-grid-floor rules, one-phase↔three-phase switching
-# with a hysteresis margin, the anti-flap dwell timer, the deadline charge
-# planner, and the EN/DE/TR grandma-friendly status surface. This is the brain
-# every charger adapter, Portal tile and voice reply consumes. The charger /
-# vehicle / meter I/O adapters and the core/history/tariff glue are
-# network/hardware/clock-bound and deferred to Phase 1b — each is enumerated
-# below with an ADR-001 disposition.
+# Two things: a decision engine for charging a car from the sun, first-party
+# from documented semantics, and the adapter that puts a running evcc into the
+# home. The engine is not connected to a wallbox; a household that has evcc uses
+# that one.
 #
-# Port method: the charging semantics (modes, PV-surplus tracking, phase
-# switching, anti-flap dwell, deadline planning) mirror the *documented*
-# evcc-class behaviour, but the logic is a first-party clean-room implementation
-# from those public semantics plus first-principles power electronics
-# (P = I·V·phases). No upstream (MIT) source was copied; cave-home ships
-# Apache-2.0 only (Charter §6.1, ADR-002).
+# Port method: the engine is written from the documentation of evcc and from
+# first principles. For the adapter the description of the interface of evcc was
+# read (`server/openapi.yaml`, `server/openapi.state.yaml`), and in its source
+# how the WebSocket sends changes and which numbers stand where in older
+# versions (evcc is MIT). Nothing was copied. Home Assistant has no integration
+# for evcc in release 2026.5.2: classes and units follow its rules for sensors,
+# numbers and selects.
+#
+# No real evcc has been connected yet. The one of the tests is our own.
 
 [crate]
 name             = "cave-home-solar-evcc"
-upstream_repo    = "evcc-io/evcc (semantics only — first-party clean-room implementation)"
+upstream_repo    = "evcc-io/evcc (its documentation and its interface)"
 port_method      = "spec-based"
-upstream_license = "Apache-2.0"
+upstream_license = "MIT"
 spec_sources     = [
     "evcc public documentation — charge modes (off / now / minpv / pv) and PV-surplus tracking semantics (behaviour reference only, no code)",
     "evcc public documentation — automatic 1↔3 phase switching with a configurable surplus threshold and dwell to avoid flapping",
     "IEC 61851 / common EVSE practice — 6 A minimum charge current; 16 A and 32 A common AC maxima",
     "First-principles AC power: P = I · V · phase_count (single-phase ≈ 230 V; three-phase line-to-neutral)",
+    "evcc-io/evcc server/openapi.yaml, server/openapi.state.yaml (https://docs.evcc.io/en/integrations/rest-api) — the state, and what can be set at a charge point",
+    "evcc-io/evcc server/socket.go, util/param.go, assets/js/store.ts — the messages of the WebSocket; core/site.go of 0.133, 0.200, 0.300 and 0.310 — where older versions have the battery",
+    "home-assistant/core 2026.5.2, homeassistant/components/{number,select,sensor} — attributes and services",
     "Energy arithmetic for deadline planning: needed_kWh = (target − current)/100 · capacity; deliverable_kWh = power_kW · hours",
 ]
 ported_at        = "2026-05-29"
+updated_at       = "2026-12-23"
+rust_min_version = "1.85"
+adr              = "ADR-007, ADR-035"
 linux_min_kernel = "7.1"
 
 [ratios]
-# fill_ratio is against the FULL crate scope (decision engine + charger/vehicle/
-# meter I/O adapters + core/history integration + tariff charging). The engine
-# is implemented and tested in full; the I/O adapters + glue remain and are all
-# ADR-justified Phase 1b / Phase 2.
-fill_ratio              = 0.30
-fill_ratio_basis        = "charge modes + power-balance/surplus + current sizing & clamp + phase switching w/ hysteresis + anti-flap dwell + deadline planner + EN/DE/TR UX, fully implemented & tested; charger/vehicle/meter I/O + core/tariff glue deferred"
-test_port_ratio         = 0.0   # tests designed from spec, not ported
-adr_justified_ratio     = 1.00  # every unfilled item below carries a phase disposition
-honest_ratio            = 1.00  # 0.30 / (0.30 + unjustified_gap=0)
-
-# no-backcompat: Charter §8. cave-home ships the current charging model only; no
-# legacy evcc-config-compat or historical-snapshot mode (see [[unmapped]]
-# "pre-existing evcc YAML config compatibility", priority = "permanent").
+# Counted, not estimated: 16 entries under [[mapped]], 9 that are not here
+# ([[unmapped]], [[scope_cut]]). The scope is what these lists say.
+fill_ratio          = 0.64
+fill_ratio_basis    = "16 [[mapped]] of 25 entries in this file; the engine and the adapter for a running evcc are here, wallboxes of our own are not"
+test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of somebody else
+adr_justified_ratio = 1.00  # every entry that is not here has a priority and a note
+honest_ratio        = 1.00  # 0.64 / (0.64 + (1-0.64)*(1-1.00))
 
 # ---- mapped (real implementation present in this crate) --------------------
 
@@ -98,6 +95,22 @@ ours = "src/label.rs::ChargeStatus"
 spec = "End-to-end decision (surplus → setpoint → friendly status)"
 ours = "src/lib.rs::decide"
 
+[[mapped]]
+spec = "The state of evcc over its WebSocket: everything at the start, then every change by its path; asked at /api/state where there is no WebSocket"
+ours = "src/home/{mod,state}.rs"
+
+[[mapped]]
+spec = "Grid, roof, battery and house: power, counters, state of charge"
+ours = "src/home/things.rs::house"
+
+[[mapped]]
+spec = "Each charge point: status, power, energy, car, and mode, limit and currents as things that can be set"
+ours = "src/home/things.rs::loadpoint, src/home/mod.rs::Way"
+
+[[mapped]]
+spec = "The modes of older versions (off, pv, minpv, now) and of newer ones (off, smart, now)"
+ours = "src/home/things.rs::modes"
+
 # ---- unmapped (NOT in this crate; Phase 1b/2 disposition) ------------------
 
 [[unmapped]]
@@ -109,16 +122,6 @@ note     = "ADR-001: every wallbox speaks a different network/Modbus protocol. N
 area     = "Vehicle state-of-charge adapters (manufacturer APIs / OBD)"
 priority = "phase-1b"
 note     = "ADR-001: vehicle SoC comes from cloud APIs or OBD dongles, account/network-bound. They feed current_soc into plan::PlanInputs; the planner is already SoC-source-agnostic."
-
-[[unmapped]]
-area     = "Meter / inverter adapters (grid / PV / home-battery power)"
-priority = "phase-1b"
-note     = "ADR-001: real PV/grid/battery watts come from SunSpec/Modbus/REST meters. Network/hardware-bound; they populate balance::PowerSnapshot. The engine takes watts as input by design."
-
-[[unmapped]]
-area     = "cave-home-core entity/state + cave-home-history integration"
-priority = "phase-1b"
-note     = "ADR-001: surfacing the charge decision as core State entities, automation triggers and a logged history lands once those crate APIs stabilise. The engine is already core-agnostic and does no I/O."
 
 [[unmapped]]
 area     = "Tariff / price- and CO₂-based charging (cheap-window scheduling)"
@@ -134,6 +137,26 @@ note     = "ADR-001: the same surplus signal can steer non-EV loads (heat-pump, 
 area     = "Pre-existing evcc YAML config compatibility / import"
 priority = "permanent"
 note     = "Charter §8 no-backcompat + §7 always-latest: cave-home ships its own current charge model and config; it will not import or emulate upstream evcc's historical YAML schema."
+
+[[unmapped]]
+area     = "Charging plans, energy limit for guests, phases, priorities, always charge, battery boost, tariffs and forecasts of evcc"
+priority = "phase-1b"
+note     = "The interface has them. Mode, limit and current are what a household changes every day."
+
+[[unmapped]]
+area     = "Single meters of evcc (pv, aux, ext, consumers) and its circuits"
+priority = "phase-1b"
+note     = "The sums are shown."
+
+[[unmapped]]
+area     = "An evcc behind a name and a password or behind HTTPS"
+priority = "phase-1b"
+note     = "The interface for charge points needs none; a proxy in front of it would."
+
+[[unmapped]]
+area     = "number.set_value and select.select_option of the home"
+priority = "phase-1b"
+note     = "The home has no such services yet; evcc.set_value and evcc.select_option take the same."
 
 # ---- spec_test (designed from spec / first principles) ---------------------
 
@@ -168,3 +191,15 @@ ours         = "src/error.rs::tests + per-module rejects_* tests"
 [[spec_test]]
 designed_for = "Grandma-friendly UX carries no implementation jargon (Charter §6.3)"
 ours         = "src/label.rs::tests::ui_strings_carry_no_implementation_jargon"
+
+[[spec_test]]
+designed_for = "A house with two charge points, every change, an older evcc without a WebSocket, a heat pump at a charge point"
+ours         = "tests/home/shown.rs"
+
+[[spec_test]]
+designed_for = "Mode, limit and current; what evcc does not take; a rule from the text of a file that sets the mode"
+ours         = "tests/home/setting.rs"
+
+[[spec_test]]
+designed_for = "An evcc that starts again, stands still, says nothing or too much, and the end in any order"
+ours         = "tests/home/trouble.rs"

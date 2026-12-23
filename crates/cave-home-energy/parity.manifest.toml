@@ -1,0 +1,119 @@
+# cave-home-energy — parity manifest.
+#
+# The energy balance of the house from the sensors of its home, the
+# kilowatt-hours of the day, and what the adapters of the solar crates share.
+#
+# Port method: a behavioural reimplementation for the form of the sensors and
+# for counters that begin again, read in Home Assistant, release 2026.5.2
+# (Apache-2.0). The balance itself is our own: Home Assistant has it in its
+# frontend and in what a household writes as templates.
+
+[crate]
+name             = "cave-home-energy"
+upstream_repo    = "home-assistant/core"
+upstream_release = "2026.5.2"
+upstream_subpath = "homeassistant/components/{sensor,binary_sensor,number,select}"
+port_method      = "behavioural reimplementation (read in the source of the release above; not line-by-line)"
+upstream_license = "Apache-2.0"
+adr              = "ADR-007, ADR-035"
+spec_sources     = [
+    "home-assistant/core 2026.5.2, homeassistant/components/sensor/const.py — device classes, units, state classes",
+    "home-assistant/core 2026.5.2, homeassistant/components/sensor/recorder.py::reset_detected — when a counter has begun again",
+    "home-assistant/core 2026.5.2, homeassistant/components/{number,select}/__init__.py — what set_value and select_option take",
+    "Conservation of energy: what comes into the house goes somewhere",
+]
+ported_at        = "2026-12-23"
+linux_min_kernel = "7.1"
+rust_min_version = "1.85"
+
+[ratios]
+# Counted, not estimated: 8 entries under [[mapped]], 6 under [[unmapped]].
+fill_ratio          = 0.57
+fill_ratio_basis    = "8 [[mapped]] of 14 [[mapped]] + [[unmapped]] entries in this file"
+test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant
+adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
+honest_ratio        = 1.00  # 0.57 / (0.57 + (1-0.57)*(1-1.00))
+
+# ---- mapped (implemented and tested in this crate) ---------------------------
+
+[[mapped]]
+spec = "The balance: roof, grid, battery, car and the rest; a battery behind the inverter of the roof; sun to spare; a part that is missing, a house that does not add up"
+ours = "src/balance.rs::House"
+
+[[mapped]]
+spec = "The balance in the running home, from sensors the household names, each for one part only"
+ours = "src/house.rs::Energy"
+
+[[mapped]]
+spec = "The kilowatt-hours of the day since midnight in the house, also on days of 23 and 25 hours, over a restart"
+ours = "src/day.rs::{Calendar,DaySums}, src/kept.rs"
+
+[[mapped]]
+upstream = "homeassistant/components/sensor/recorder.py::reset_detected — below nine tenths a counter has begun again, a little less is an error"
+ours     = "src/day.rs::Counter"
+
+[[mapped]]
+upstream = "homeassistant/components/sensor/const.py, components/{number,select}/__init__.py — classes, units, state classes and attributes"
+ours     = "src/shown.rs::{Kind,Board}"
+
+[[mapped]]
+upstream = "homeassistant/components/{number,select}/__init__.py — set_value and select_option, checked against limits and options"
+ours     = "src/set.rs::Settings, as services of each adapter"
+
+[[mapped]]
+spec = "One question to a device over HTTP/1.1, with a time, a size, and a name and a password"
+ours = "src/{http,address}.rs"
+
+[[mapped]]
+spec = "Pauses between tries that grow"
+ours = "src/pace.rs"
+
+# ---- unmapped (not in this crate) --------------------------------------------
+
+[[unmapped]]
+area     = "What energy costs, tariffs, and CO2"
+priority = "phase-2"
+note     = "Needs prices from somewhere."
+
+[[unmapped]]
+area     = "Energy from power, for a part without a counter (Riemann sum)"
+priority = "phase-1b"
+note     = "A part without a counter is named as missing from the day. A sum of readings would be an estimate."
+
+[[unmapped]]
+area     = "Weeks, months and years"
+priority = "phase-1b"
+note     = "Long-term statistics belong to cave-home-history."
+
+[[unmapped]]
+area     = "Other devices that are measured one by one, a heat pump say"
+priority = "phase-1b"
+note     = "They are in the rest."
+
+[[unmapped]]
+area     = "number.set_value and select.select_option for the whole home"
+priority = "phase-1b"
+note     = "They belong into cave-home-hub, next to the commands of a light."
+
+[[unmapped]]
+area     = "HTTPS to a device in the house"
+priority = "phase-2"
+note     = "Neither evcc nor OpenDTU has it by default."
+
+# ---- spec_test ----------------------------------------------------------------
+
+[[spec_test]]
+designed_for = "Everything that comes in goes somewhere; nothing is counted twice; what is missing is named"
+ours         = "tests/balance.rs"
+
+[[spec_test]]
+designed_for = "Days by the clocks of the house, counters that begin again, were away at midnight, or a clock that is set back"
+ours         = "tests/day.rs"
+
+[[spec_test]]
+designed_for = "The balance in a running home whose clock the test holds: noon, evening, a restart, midnight, a part that says nothing, a damaged file, and a rule from the text of a file that starts the washing machine after ten minutes"
+ours         = "tests/house.rs"
+
+[[spec_test]]
+designed_for = "Services, what is reported and what not, and answers over HTTP of every kind"
+ours         = "tests/{settings,board,http}.rs"

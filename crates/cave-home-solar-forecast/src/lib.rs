@@ -4,6 +4,11 @@
 //! `cave-home-solar-forecast` — a first-principles solar PV production forecast
 //! engine for cave-home.
 //!
+//! `home` reads the file in which a household describes its roofs, and shows
+//! what they will make today and tomorrow next to what really came. This is what
+//! a program starts. With `--no-default-features` the crate is the arithmetic
+//! alone, and depends on nothing.
+//!
 //! This crate is the **brain** that turns a house's location, its roof's panel
 //! array and the day's cloudiness into a production forecast a household can
 //! act on: how much power the panels are making right now, how much energy to
@@ -13,15 +18,13 @@
 //! It is built entirely from public-domain astronomy and solar-engineering
 //! math (the NOAA Solar Calculator equations, Spencer's 1971 declination /
 //! equation-of-time series, Kasten & Young's air mass, and the textbook
-//! clear-sky and plane-of-array relations). Nothing here reads the network or a
-//! clock, and nothing depends on a copyleft library — the caller supplies the
+//! clear-sky and plane-of-array relations). The arithmetic reads no network and
+//! no clock, and nothing depends on a copyleft library — the caller supplies the
 //! day-of-year and the time of day, so the engine is fully deterministic and
 //! testable against published reference values (Charter §7 always-latest, §9
 //! OSS-first, ADR-002 Apache-2.0-only).
 //!
-//! # Scope (Phase 1 MVP)
-//!
-//! Implemented, real and tested here:
+//! # The arithmetic
 //! - [`sun_position`] — solar declination, hour angle, elevation and azimuth
 //!   from latitude, day-of-year and solar time (NOAA / Spencer formulas).
 //! - [`irradiance`] — extraterrestrial + clear-sky beam/global irradiance and
@@ -30,15 +33,14 @@
 //!   AC-power conversion.
 //! - [`forecast`] — the daily energy integral, the instantaneous reading and
 //!   all input validation.
+//! - [`hours`] — what several roofs make between two moments of the clock.
+//! - [`night`] — whether it is night at the house, when inverters sleep.
 //! - [`label`] — the grandma-friendly EN / DE / TR summaries (Charter §6.3,
 //!   ADR-007).
 //!
-//! The **live weather / forecast feeds** (Forecast.Solar, Solcast, Open-Meteo,
-//! DWD), horizon/shading profiles, and cave-home-core / cave-home-history
-//! integration are network-bound and deferred to Phase 1b — each is enumerated
-//! in `parity.manifest.toml` `[[unmapped]]` with a disposition. They feed a
-//! cloud-cover (or clearness) fraction into this engine and otherwise reuse it
-//! unchanged.
+//! Nothing asks the internet for the weather, and trees and mountains are not
+//! known: see `parity.manifest.toml` `[[unmapped]]`. Clouds come from sensors of
+//! the home.
 //!
 //! # Example
 //!
