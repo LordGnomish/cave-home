@@ -84,6 +84,19 @@ impl Hiding {
         Self(all)
     }
 
+    /// Has everything that `other` hides be hidden here as well.
+    pub fn add(&mut self, other: &Self) {
+        for (first, others) in &other.0 {
+            let hidden = self.0.entry(*first).or_default();
+            for one in others {
+                if hidden.iter().all(|earlier| earlier.text != one.text) {
+                    hidden.push(one.clone());
+                }
+            }
+            hidden.sort_by_key(|found| Reverse(found.length));
+        }
+    }
+
     /// `words` with a name in the place of everything that is not to be shown.
     pub fn from(&self, words: &str) -> String {
         let mut said = String::with_capacity(words.len());

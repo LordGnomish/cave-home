@@ -487,6 +487,64 @@ zone: [{name: A, latitude: !secret alias, longitude: 1}]
     Ok(())
 }
 
+/// The section with the slip does not name the secret any more, and what counts is
+/// the one from before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_secret_from_before_is_in_no_line_either() -> TestResult {
+    let good = "knx: {tunneling: {host: !secret interface}, light: []}\n";
+    let secrets = ("secrets.yaml", "interface: 127.13.0.77\n");
+    let folder = home_with(&[(FILE, good), secrets])?;
+    let line = "your home connects to the KNX interface at the secret interface".to_owned();
+    assert!(said(folder.path()).await?.contains(&line));
+    write(&folder, FILE, "knx: {tunneling: {hots: a}, light: []}\n")?;
+    let told = said(folder.path()).await?;
+    assert!(told.contains(&line), "{told:#?}");
+    assert!(!told.join("\n").contains("127.13.0.77"), "{told:#?}");
+    Ok(())
+}
+
+/// The check of the rules does not say that the home reads a file which it does
+/// not.
+#[test]
+fn a_file_with_rules_that_nobody_reads_is_told_by_its_check() -> TestResult {
+    let rules = "- alias: Tea\n  triggers: [{trigger: time, at: \"16:00\"}]\n  actions: [{delay: \
+                 1}]\n";
+    let folder = home_with(&[
+        (FILE, "automation: !include others.yaml\n"),
+        ("others.yaml", rules),
+        ("automations.yaml", rules),
+    ])?;
+    let path = folder.path().display();
+    let place = folder.path().to_string_lossy();
+    let is_read = "Your home reads the file when it starts.";
+    let own = says(&["check-automations", "--data-dir", &place])?;
+    assert_eq!(
+        own,
+        format!(
+            "{path}/automations.yaml is all right: 1 rule. Your home does not read the file: \
+             `automation` in configuration.yaml says which rules it follows.\n"
+        )
+    );
+    let others = folder.path().join("others.yaml");
+    let others = says(&[
+        "check-automations",
+        "--data-dir",
+        &place,
+        &others.to_string_lossy(),
+    ])?;
+    assert_eq!(
+        others,
+        format!("{path}/others.yaml is all right: 1 rule. {is_read}\n")
+    );
+    write(&folder, FILE, "automation: !include automations.yaml\n")?;
+    let own = says(&["check-automations", "--data-dir", &place])?;
+    assert_eq!(
+        own,
+        format!("{path}/automations.yaml is all right: 1 rule. {is_read}\n")
+    );
+    Ok(())
+}
+
 /// Whoever can change a file has the home do something, and whoever can read
 /// the secrets knows them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

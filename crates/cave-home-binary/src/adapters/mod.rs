@@ -8,8 +8,8 @@
 //!
 //! - They start one after the other, before the rules and the page: whoever
 //!   follows what happens first, then who is there, then the devices. The next one
-//!   waits a few seconds at most ([`FIRST`]): a bridge that is away holds up
-//!   nobody.
+//!   waits for it, so that the rules find everything there is, but not longer than
+//!   [`FIRST`]. None of them waits for a bridge that is away.
 //! - One that cannot start is a line in the log, and the others go on. If it may
 //!   work later ([`NotNow::Later`]), it is tried again, with pauses that grow up
 //!   to [`LONGEST_PAUSE`].
@@ -48,7 +48,7 @@ const ALL: [Entry; 6] = [
 ];
 
 /// How long the start of the home waits for one adapter.
-const FIRST: Duration = Duration::from_secs(3);
+const FIRST: Duration = Duration::from_secs(10);
 
 /// How long the stop of the home waits for one adapter. Each of them has pauses of
 /// its own that are shorter.
@@ -457,10 +457,10 @@ mod tests {
             &diary,
             &[
                 (0, "slow tries"),
-                (3, "never tries"),
-                (3, "later tries"),
-                (3, "last tries"),
-                (3, "last runs"),
+                (10, "never tries"),
+                (10, "later tries"),
+                (10, "last tries"),
+                (10, "last runs"),
             ],
         );
         for _ in 0..30 {
@@ -470,11 +470,11 @@ mod tests {
         expect(
             &diary,
             &[
-                (4, "later tries"),
-                (6, "later tries"),
-                (10, "later tries"),
-                (18, "later tries"),
-                (18, "later runs"),
+                (11, "later tries"),
+                (13, "later tries"),
+                (17, "later tries"),
+                (25, "later tries"),
+                (25, "later runs"),
             ],
         );
         // The slow one is still at its start: it gets its time, and no more.

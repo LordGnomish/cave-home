@@ -158,6 +158,15 @@ impl Configuration {
         }))
     }
 
+    /// The same, and [`without_secrets`](Self::without_secrets) knows those of
+    /// `other` as well.
+    #[must_use]
+    pub fn with_secrets_of(&self, other: &Self) -> Self {
+        let mut both = self.clone();
+        both.hiding.add(&other.hiding);
+        both
+    }
+
     /// `words` without anything that stands in a file with secrets or comes from
     /// the environment: its name is there instead.
     ///
@@ -185,9 +194,10 @@ impl Section {
     /// Its name as it stands in the file, with the label behind it if it has one.
     #[must_use]
     pub fn key(&self) -> String {
-        let label = self.label.iter().map(String::as_str);
-        let words: Vec<&str> = [self.name.as_str()].into_iter().chain(label).collect();
-        words.join(" ")
+        let name = self.name.clone();
+        self.label
+            .as_ref()
+            .map_or_else(|| name.clone(), |label| format!("{name} {label}"))
     }
 
     fn is_called(&self, key: &str) -> bool {

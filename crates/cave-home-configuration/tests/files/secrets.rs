@@ -249,3 +249,22 @@ fn words_that_give_nothing_away_stay_where_they_are() -> TestResult {
     }
     Ok(())
 }
+
+/// What a home had before can have other secrets.
+#[test]
+fn the_secrets_of_two_files_can_be_hidden_together() -> TestResult {
+    let folder = Folder::with(&[
+        ("configuration.yaml", "x: 1\n"),
+        ("before.yaml", "x: !secret wifi\n"),
+        ("secrets.yaml", "wifi: rain-8-teapot\n"),
+    ])?;
+    let now = folder.read()?;
+    let words = "no host `rain-8-teapot`";
+    assert_eq!(now.without_secrets(words), words);
+    let before = Configuration::read_as(folder.path(), "before.yaml");
+    let before = before.map_err(|_| "it is wrong")?.ok_or("no file")?;
+    let both = now.with_secrets_of(&before);
+    assert_eq!(both.without_secrets(words), "no host `the secret wifi`");
+    assert_eq!(both.sections.len(), 1);
+    Ok(())
+}

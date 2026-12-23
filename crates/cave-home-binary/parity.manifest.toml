@@ -160,7 +160,7 @@ spec = "Where the home is, the sun, zones and people (cave-home-presence; sectio
 ours = "src/adapters/{presence,history}.rs"
 
 [[mapped]]
-spec = "Every adapter is entered in one table: how its sections are read, how it is started and stopped, in which order. The start waits three seconds for one at most; one that cannot start is a line in the log and stops no other, and one that may work later is tried again, with pauses from a second to a minute; they stop the other way round, each within ten seconds"
+spec = "Every adapter is entered in one table: how its sections are read, how it is started and stopped, in which order. The start waits ten seconds for one at most; one that cannot start is a line in the log and stops no other, and one that may work later is tried again, with pauses from a second to a minute; they stop the other way round, each within ten seconds"
 ours = "src/adapters/mod.rs::{ALL,Adapter,Adapters}"
 
 [[mapped]]

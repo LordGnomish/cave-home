@@ -212,9 +212,13 @@ impl Reading {
         &self.folder
     }
 
-    /// Whether there is a section with this name.
-    pub fn has(&self, name: &str) -> bool {
-        self.now.sections.iter().any(|one| one.name == name)
+    /// Whether the home reads its rules from the file at `path`, as far as that
+    /// is the one in which rules stand unless somebody says something else.
+    pub fn has_its_rules_in(&self, path: &Path) -> bool {
+        let is_the_usual_one = self.folder.join(automations::FILE_NAME) == path;
+        let says_where = self.now.sections.iter().any(|one| one.name == RULES);
+        let is_read = self.now.files.iter().any(|file| file.path == path);
+        !is_the_usual_one || !says_where || is_read
     }
 
     /// What `read` makes of the section `name`, `None` if there is none.
@@ -339,7 +343,7 @@ impl Reading {
         }
         about.append(&mut self.of_other_files);
         about.extend(self.open_to_others(&rules));
-        about.extend(self.not_read(&rules));
+        about.extend(self.not_read());
         Settings {
             path: self.folder.join(FILE_NAME),
             copy: self.folder.join(COPY_NAME),
@@ -351,7 +355,11 @@ impl Reading {
             partly: in_order(self.partly),
             good: self.good,
             rules,
-            hiding: self.now,
+            // What counts from before has secrets as well.
+            hiding: match self.before.flatten() {
+                Some(before) => Arc::new(self.now.with_secrets_of(&before)),
+                None => self.now,
+            },
         }
     }
 
@@ -431,11 +439,9 @@ impl Reading {
     }
 
     /// Whoever has had rules before looks for them in the file they are in.
-    fn not_read(&self, rules: &Rules) -> Option<String> {
+    fn not_read(&self) -> Option<String> {
         let own_file = self.folder.join(automations::FILE_NAME);
-        let is_read = self.now.files.iter().any(|file| file.path == own_file)
-            || matches!(&rules.source, Source::File { path, .. } if *path == own_file);
-        (!is_read && own_file.is_file()).then(|| {
+        (!self.has_its_rules_in(&own_file) && own_file.is_file()).then(|| {
             format!(
                 "{} is not read, because `{RULES}` in {FILE_NAME} says which rules your home \
                  follows",

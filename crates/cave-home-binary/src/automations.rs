@@ -381,7 +381,7 @@ pub fn rest(home: &Home) {
 }
 
 /// What `cave-home check-automations` says about the file at `path`, for a home
-/// that goes by `clock`.
+/// that goes by `clock`. `is_read` is whether that home reads it.
 ///
 /// The file is read as [`follow`] reads it, an engine is asked as the one of a
 /// home is, and nothing is changed, so a home can be running meanwhile. What
@@ -390,7 +390,7 @@ pub fn rest(home: &Home) {
 /// # Errors
 /// What it says about a file whose rules the home would not follow, or that has
 /// one that would do nothing.
-pub fn check(path: &Path, clock: &Clock) -> Result<String, String> {
+pub fn check(path: &Path, clock: &Clock, is_read: bool) -> Result<String, String> {
     let name = path.file_name().map_or(path, Path::new).display();
     let name = name.to_string();
     let lines = Lines::File(&name);
@@ -427,8 +427,14 @@ pub fn check(path: &Path, clock: &Clock) -> Result<String, String> {
     } else {
         String::new()
     };
+    let when = if is_read {
+        "Your home reads the file when it starts."
+    } else {
+        "Your home does not read the file: `automation` in configuration.yaml says which rules it \
+         follows."
+    };
     said.push(format!(
-        "{} is all right: {}{more}. Your home reads the file when it starts.",
+        "{} is all right: {}{more}. {when}",
         path.display(),
         count(on)
     ));

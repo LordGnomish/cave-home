@@ -76,8 +76,10 @@ fn dispatch(command: &Command) -> ExitCode {
                 let file = file.as_ref().map(PathBuf::from);
                 let file = file.unwrap_or_else(|| folder.join(automations::FILE_NAME));
                 // A rule by the sun needs to know where the home is.
-                let home = HomeSettings::read(&mut Reading::of(folder));
-                say(automations::check(&file, &home.clock()))
+                let mut reading = Reading::of(folder);
+                let clock = HomeSettings::read(&mut reading).clock();
+                let is_read = reading.has_its_rules_in(&file);
+                say(automations::check(&file, &clock, is_read))
             }
             Err(code) => code,
         },
