@@ -3,13 +3,16 @@
 //! Home Assistant does (`async_trigger` in `components/automation/__init__.py`
 //! of release 2026.5.2).
 
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use cave_home_automation::automation::conditions::ConditionStateValue;
 use cave_home_automation::automation::{Action, AutomationConfig, Condition};
+use cave_home_automation::clock::Clock;
 use tokio::time::timeout;
 
-use crate::support::{Home, NOTHING, TestResult, becomes_on, call, rule};
+use crate::support::{Home, NOTHING, Shop, TestResult, becomes_on, call, rule};
 
 /// Water for the garden in the morning, for half an hour and only if it does
 /// not rain.
@@ -126,5 +129,26 @@ async fn it_goes_on_when_nobody_waits_for_it() -> TestResult {
     assert_eq!(home.called().await, ["valve.open"]);
     let closed = home.next_call().await.ok_or("the valve closes")?;
     assert_eq!(closed.action, "valve.close");
+    Ok(())
+}
+
+/// It is no event that starts it, so it waits for its turn, and nothing starts
+/// where nobody has a turn any more.
+#[tokio::test(start_paused = true)]
+async fn it_begins_in_its_turn() -> TestResult {
+    let shop = Arc::new(Shop::default());
+    let mut home = Home::on(
+        shop.clone(),
+        Clock::system(),
+        &["valve.open", "valve.close"],
+    )?;
+    home.add(watering())?;
+    assert!(home.engine.run_manual("watering", None, true).await?);
+    assert_eq!(shop.turns.load(Ordering::SeqCst), 1);
+    shop.is_shut.store(true, Ordering::SeqCst);
+    let refused = home.engine.run_manual("watering", None, true).await;
+    let error = refused.err().ok_or("it was started")?;
+    assert_eq!(error.to_string(), "nothing starts any more in this home");
+    assert_eq!(home.called().await.len(), 2);
     Ok(())
 }

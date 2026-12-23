@@ -3,6 +3,7 @@
 //! they were called.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -10,6 +11,7 @@ use cave_home_automation::automation::{
     Action, AutomationConfig, AutomationEngine, AutomationHandle, Condition, Trigger,
 };
 use cave_home_automation::clock::{Clock, TestClock};
+use cave_home_automation::event_bus::{FilterFn, ListenerFn};
 use cave_home_automation::scene::SceneRegistry;
 use cave_home_automation::service::service_handler;
 use cave_home_automation::{
@@ -215,6 +217,50 @@ impl Home {
     /// the time a rule waits passes at once.
     pub async fn next_call(&mut self) -> Option<Call> {
         self.calls.recv().await.flatten()
+    }
+}
+
+/// A bus that says whose turn it is: it counts the turns, and gives none while
+/// it is shut.
+#[derive(Debug, Default)]
+pub struct Shop {
+    events: InMemoryEventBus,
+    pub is_shut: AtomicBool,
+    pub turns: AtomicUsize,
+}
+
+impl EventBus for Shop {
+    fn fire(&self, event: Event) {
+        self.events.fire(event);
+    }
+
+    fn async_listen_dyn(&self, event_type: &str, listener: ListenerFn) -> ListenerHandle {
+        self.events.async_listen_dyn(event_type, listener)
+    }
+
+    fn async_listen_filtered(
+        &self,
+        event_type: &str,
+        listener: ListenerFn,
+        filter: FilterFn,
+    ) -> ListenerHandle {
+        self.events
+            .async_listen_filtered(event_type, listener, filter)
+    }
+
+    fn async_listen_once_dyn(&self, event_type: &str, listener: ListenerFn) -> ListenerHandle {
+        self.events.async_listen_once_dyn(event_type, listener)
+    }
+
+    fn async_listeners(&self) -> Vec<(String, usize)> {
+        self.events.async_listeners()
+    }
+
+    fn in_turn(&self, step: &mut dyn FnMut()) {
+        if !self.is_shut.load(Ordering::SeqCst) {
+            self.turns.fetch_add(1, Ordering::SeqCst);
+            step();
+        }
     }
 }
 

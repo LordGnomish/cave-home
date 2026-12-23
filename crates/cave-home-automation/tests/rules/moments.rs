@@ -6,18 +6,16 @@
 //! `time_pattern.py` and `helpers/event.py` of release 2026.5.2.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use cave_home_automation::automation::{Action, Condition, Trigger, Weekday};
 use cave_home_automation::clock::TestClock;
-use cave_home_automation::event_bus::{FilterFn, ListenerFn};
-use cave_home_automation::{Event, EventBus, InMemoryEventBus, ListenerHandle};
 use time::OffsetDateTime;
 use time::macros::datetime;
 use tokio::runtime::Handle;
 
-use crate::support::{Home, NOTHING, TestResult, becomes_on, call, rule};
+use crate::support::{Home, NOTHING, Shop, TestResult, becomes_on, call, rule};
 
 const MINUTE: u64 = 60;
 const HOUR: u64 = 60 * MINUTE;
@@ -631,54 +629,11 @@ async fn time_that_passes_before_the_timer_looks_counts_too() -> TestResult {
     Ok(())
 }
 
-/// A bus that lets nobody do anything while it is shut.
-#[derive(Debug)]
-struct Shop {
-    events: InMemoryEventBus,
-    is_shut: AtomicBool,
-}
-
-impl EventBus for Shop {
-    fn fire(&self, event: Event) {
-        self.events.fire(event);
-    }
-
-    fn async_listen_dyn(&self, event_type: &str, listener: ListenerFn) -> ListenerHandle {
-        self.events.async_listen_dyn(event_type, listener)
-    }
-
-    fn async_listen_filtered(
-        &self,
-        event_type: &str,
-        listener: ListenerFn,
-        filter: FilterFn,
-    ) -> ListenerHandle {
-        self.events
-            .async_listen_filtered(event_type, listener, filter)
-    }
-
-    fn async_listen_once_dyn(&self, event_type: &str, listener: ListenerFn) -> ListenerHandle {
-        self.events.async_listen_once_dyn(event_type, listener)
-    }
-
-    fn async_listeners(&self) -> Vec<(String, usize)> {
-        self.events.async_listeners()
-    }
-
-    fn in_turn(&self, step: &mut dyn FnMut()) {
-        if !self.is_shut.load(Ordering::SeqCst) {
-            step();
-        }
-    }
-}
-
 /// What comes from a timer waits for the bus to say that it is its turn.
 #[tokio::test(start_paused = true)]
 async fn a_timer_asks_the_bus_for_its_turn() -> TestResult {
-    let shop = Arc::new(Shop {
-        events: InMemoryEventBus::new(),
-        is_shut: AtomicBool::new(true),
-    });
+    let shop = Arc::new(Shop::default());
+    shop.is_shut.store(true, Ordering::SeqCst);
     let hands = TestClock::at(datetime!(2026-12-24 6:30:00 +3));
     let clock = hands.clock().in_zone("Europe/Istanbul")?;
     let mut home = Home::on(shop.clone(), clock, &["test.time", "test.lasts"])?;
