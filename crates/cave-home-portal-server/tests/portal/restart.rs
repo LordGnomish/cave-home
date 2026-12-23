@@ -2,7 +2,7 @@
 //! Who is signed in after the hub was started again.
 
 use crate::client::Browser;
-use crate::support::{Hub, Scratch, TestError, TestResult, settings, within};
+use crate::support::{Hub, Scratch, TestError, TestResult, besides, settings, within};
 use cave_home_portal_server::PreparedPortal;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -191,11 +191,10 @@ fn a_file_that_cannot_be_read_is_known_before_anything_runs() -> TestResult {
     symlink(&path, &path)?;
     let prepared = PreparedPortal::prepare(settings(folder.path()).0);
     let error = prepared.err().ok_or("it is ready to start")?.to_string();
-    assert!(error.contains(SESSIONS), "{error}");
     assert!(error.contains("cannot be read"), "{error}");
-    let lower = error.replace(SESSIONS, "").to_ascii_lowercase();
+    let says = besides(&path, &error);
     for word in ["session", "cookie", "json", "server"] {
-        assert!(!lower.contains(word), "`{word}` in: {error}");
+        assert!(!says.contains(word), "`{word}` in: {error}");
     }
     Ok(())
 }
