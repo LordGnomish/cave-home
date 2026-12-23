@@ -8,7 +8,7 @@ use tokio::time::sleep;
 
 use super::device::{Colour, Device, Endpoint, Stage, Zone};
 use super::talk::Urgency;
-use super::{Eui64, HUB_ENDPOINT, Inner, MeshError, MeshEvent, zdo};
+use super::{Eui64, HUB_ENDPOINT, Inner, Known, MeshError, MeshEvent, zdo};
 use crate::color_control::{COLOR_CONTROL_CLUSTER_ID as COLOUR, attribute_id as colour_attribute};
 use crate::ias_zone::{
     EnrollResponseCode, IAS_ZONE_CLUSTER_ID as IAS_ZONE, IasZoneCommand,
@@ -475,11 +475,17 @@ impl Inner {
 
     /// Ask what has become of a command, once the device has had the time to
     /// carry it out, which is `lasts` and a bit more. Most report by
-    /// themselves, but not all.
+    /// themselves, but not all. After several commands it is asked once, when
+    /// the last one is done.
     pub fn look_later(self: &Arc<Self>, address: Eui64, endpoint: u8, lasts: Duration) {
         let inner = self.clone();
+        let count = move |known: &mut Known| known.commands.get(&endpoint).copied();
+        let command = self.with_known(address, count);
         self.spawn(async move {
             sleep(lasts + inner.config.timing.settle).await;
+            if inner.with_known(address, count) != command {
+                return;
+            }
             let served = inner.with_known(address, |known| {
                 let endpoint = known.device.endpoint(endpoint);
                 endpoint.map(|endpoint| endpoint.inputs.clone())
@@ -533,7 +539,7 @@ fn readable(name: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Known, Looks, Mesh, MeshConfig, Port};
+    use super::super::{Looks, Mesh, MeshConfig, Port};
     use super::*;
     use tokio::time::Instant;
 

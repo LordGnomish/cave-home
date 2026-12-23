@@ -3,7 +3,7 @@
 //! when somebody wants it to be.
 
 use crate::devices::Device;
-use crate::stick::{Stick, WELL_KNOWN};
+use crate::stick::{Fault, Stick, WELL_KNOWN};
 use crate::support::{Scratch, TestResult, add, config, is_set_up, is_so, start, waiting};
 use cave_home_zigbee::mesh::{
     DEVICES_FILE, Eui64, Kind, Mesh, MeshError, MeshEvent, MeshStatus, NETWORK_FILE, Port,
@@ -228,7 +228,7 @@ async fn a_code_lets_one_device_in_and_no_other() -> TestResult {
     assert!(matches!(refused, Err(MeshError::Stick(_))));
     stick.with(|world| {
         assert!(!world.is_open());
-        assert!(world.unknown.is_empty());
+        assert_eq!(world.unknown, [0_u16; 0]);
     });
     mesh.stop().await?;
     // An older stick has another command for this, and says so.
@@ -407,7 +407,7 @@ async fn a_lost_network_file_is_said_to_be_missing() -> TestResult {
     let (known, mut events) = mesh.subscribe();
     assert_eq!(known.len(), 1);
     crate::support::running(&mesh).await?;
-    assert!(mesh.devices().is_empty());
+    assert_eq!(mesh.devices(), []);
     assert_eq!(events.recv().await, Some(MeshEvent::Removed(Eui64(PLUG))));
     is_so("they are not kept", || {
         std::fs::read_to_string(scratch.path().join(DEVICES_FILE))
@@ -416,7 +416,33 @@ async fn a_lost_network_file_is_said_to_be_missing() -> TestResult {
     .await?;
     mesh.stop().await?;
     let mesh = start(&stick, &scratch).await?;
-    assert!(mesh.devices().is_empty());
+    assert_eq!(mesh.devices(), []);
+    mesh.stop().await?;
+    Ok(())
+}
+
+/// It is pulled out after the key of the new network is written down and before
+/// the network is there. The devices of the old one are gone all the same.
+#[tokio::test]
+async fn a_new_network_that_is_interrupted_is_a_new_one() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mesh = start(&stick, &scratch).await?;
+    add(&stick, &mesh, vec![Device::plug(PLUG)]).await?;
+    mesh.stop().await?;
+    std::fs::remove_file(scratch.path().join(NETWORK_FILE))?;
+    stick.with(|world| world.fault = Some(Fault::GoesBeforeForming));
+    let mut settings = config(&stick, &scratch);
+    settings.replace_other_network = true;
+    let mesh = Mesh::start(settings)?;
+    waiting(&mesh).await?;
+    mesh.stop().await?;
+    stick.with(|world| {
+        world.fault = None;
+        world.plugged = true;
+    });
+    let mesh = start(&stick, &scratch).await?;
+    assert_eq!(mesh.devices(), []);
     mesh.stop().await?;
     Ok(())
 }
