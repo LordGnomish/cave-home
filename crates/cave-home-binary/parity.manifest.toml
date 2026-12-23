@@ -160,8 +160,8 @@ spec = "The home core (Component::Core) in the hub's own process (ADR-035): Home
 ours = "src/server.rs::{RuntimeConfig::for_role,run_until_on_listeners_with_home}, src/household.rs::{PreparedHousehold,Household}"
 
 [[mapped]]
-spec = "Connected devices (Component::Integrations) in the home core of the running program: those with Tasmota that sign in to device messaging (cave-home-devices, a client inside the process), what belongs to the Hue bridge that somebody has paired (cave-home-hue; <data folder>/hue-bridge.json), a KNX installation (cave-home-knx; section `knx`), and the messages to the phones (cave-home-notify; <data folder>/notifications.yaml)"
-ours = "src/adapters/{tasmota,hue,knx,messages}.rs, src/messaging.rs::Clients"
+spec = "Connected devices (Component::Integrations) in the home core of the running program: those with Tasmota that sign in to device messaging (cave-home-devices, a client inside the process), what belongs to the Hue bridge that somebody has paired (cave-home-hue; <data folder>/hue-bridge.json), a KNX installation (cave-home-knx; section `knx`), light strips with WLED (cave-home-lighting-wled; section `wled`, a list of their addresses), and the messages to the phones (cave-home-notify; <data folder>/notifications.yaml)"
+ours = "src/adapters/{tasmota,hue,knx,wled,messages}.rs, src/messaging.rs::Clients"
 
 [[mapped]]
 spec = "Where the home is, the sun, zones and people (cave-home-presence; sections `homeassistant`, `zone`, `person`, `sun`), and that the home remembers what happens, without where people are (cave-home-history; sections `recorder`, `history`), next to the home core (Component::Core)"
@@ -416,8 +416,8 @@ designed_for = "`configuration.yaml` in the program as a process: a home with ev
 ours         = "tests/milestone_m1/configuration.rs, tests/readme.rs::the_settings_of_the_readme_are_all_right"
 
 [[spec_test]]
-designed_for = "The adapters: the order of start and stop, one that is slow, never or later, pauses, a stop that takes too long, with a clock that the test turns; messages whose port is free later; a history that has no people in it; a KNX file with mistakes; a bridge that is not there"
-ours         = "src/adapters/mod.rs::tests::*, tests/milestone_m1/configuration.rs"
+designed_for = "The adapters: the order of start and stop, one that is slow, never or later, pauses, a stop that takes too long, with a clock that the test turns; messages whose port is free later; a history that has no people in it; a KNX file with mistakes; a light strip that a rule switches, one without power, and addresses that are none; a bridge that is not there"
+ours         = "src/adapters/{mod,wled}.rs::tests::*, tests/milestone_m1/configuration.rs"
 
 [[spec_test]]
 designed_for = "A log whose output takes nothing: the home answers, and what is missing is counted; the end waits for the last line"

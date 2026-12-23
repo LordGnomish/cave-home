@@ -38,13 +38,13 @@ ported_at        = "2026-05-29"
 linux_min_kernel = "7.1"
 
 [ratios]
-# Counted, not estimated: 22 entries under [[spec_section]], 14 under
+# Counted, not estimated: 22 entries under [[spec_section]], 13 under
 # [[unmapped]]. The scope is what these two lists say.
-fill_ratio              = 0.61
-fill_ratio_basis        = "22 [[spec_section]] of 36 [[spec_section]] + [[unmapped]] entries in this file"
+fill_ratio              = 0.63
+fill_ratio_basis        = "22 [[spec_section]] of 35 [[spec_section]] + [[unmapped]] entries in this file"
 test_port_ratio         = 0.0   # clean-room: tests designed from the public documentation, not ported
 adr_justified_ratio     = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio            = 1.00  # 0.61 / (0.61 + (1-0.61)*(1-1.00))
+honest_ratio            = 1.00  # 0.63 / (0.63 + (1-0.63)*(1-1.00))
 
 # ---- spec_section (clean-room reimpl present in this crate) -----------------
 
@@ -141,12 +141,7 @@ ours = "src/home/services.rs, `wled.effect`. Names only and no numbers, and not 
 [[unmapped]]
 area     = "Finding strips by themselves (mDNS, `_wled._tcp`)"
 priority = "next"
-note     = "The hub is told the addresses. cave-home-finder finds the strips, and nobody tells the adapter yet."
-
-[[unmapped]]
-area     = "Starting the adapter in `cave-home run`, and a place for the addresses"
-priority = "next"
-note     = "`Wled::start` takes them. The program has one file for what is in the home, in a change of its own."
+note     = "The household writes the addresses into configuration.yaml (`wled`, crates/cave-home-binary/src/adapters/wled.rs). cave-home-finder finds the strips, and nobody tells the adapter yet."
 
 [[unmapped]]
 area     = "Settings that a call for a room or a device leaves out (`EntityCategory.CONFIG`, homeassistant/helpers/target.py): palette, speed, intensity and night light"

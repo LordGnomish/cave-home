@@ -22,6 +22,7 @@ mod knx;
 mod messages;
 mod presence;
 mod tasmota;
+mod wled;
 
 use crate::Component;
 use crate::configuration::{HomeSettings, Reading};
@@ -38,12 +39,13 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout_at};
 
 /// Every adapter, in the order in which they start.
-const ALL: [Entry; 6] = [
+const ALL: [Entry; 7] = [
     entry::<history::History>(),
     entry::<presence::WhoIsThere>(),
     entry::<tasmota::Tasmota>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
+    entry::<wled::LightStrips>(),
     entry::<messages::Messages>(),
 ];
 
