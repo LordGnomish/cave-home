@@ -522,3 +522,45 @@ const fn color_mode(abilities: Abilities, color: Option<[u8; 4]>) -> &'static st
         _ => "rgbw",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::message::Message;
+    use cave_home_hub::ControlError;
+
+    /// The home has more commands than a strip has words for, and may ask for all of
+    /// them one day.
+    #[test]
+    fn what_a_strip_has_no_word_for_it_cannot_do() -> Result<(), &'static str> {
+        let state = json!({ "on": true, "bri": 9, "seg": [{ "id": 0 }] });
+        let said = json!({ "state": state, "info": { "mac": "00005e005301" } });
+        let Message::Report(report) = Message::read(said.to_string().as_bytes()) else {
+            return Err("no report");
+        };
+        let (info, strip) = report.info.zip(report.strip).ok_or("half a report")?;
+        let (names, presets) = (Names::default(), Presets::default());
+        let known = Known {
+            info: &info,
+            strip: &strip,
+            effects: &names,
+            palettes: &names,
+            presets: &presets,
+        };
+        let faster = Effect {
+            name: None,
+            palette: None,
+            speed: Some(200),
+            intensity: None,
+        };
+        for (thing, wish) in [
+            (Thing::Part(0), Wish::Command(Command::Press)),
+            (Thing::Speed(0), Wish::Command(Command::OFF)),
+            (Thing::Strip, Wish::Effect(faster)),
+        ] {
+            let why = known.task(thing, &wish).err().ok_or("it can do that")?;
+            assert_eq!(ControlError::from(why), ControlError::NotSupported);
+        }
+        Ok(())
+    }
+}

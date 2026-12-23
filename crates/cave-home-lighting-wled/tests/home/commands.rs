@@ -2,7 +2,7 @@
 //! What the home asks of a strip.
 
 use crate::strip::{Model, Says, Strip, kitchen, television};
-use crate::support::{Changes, Hub, TestResult, call, impatient, quick, within};
+use crate::support::{Changes, Hub, TestError, TestResult, call, impatient, quick, within};
 use cave_home_lighting_wled::home::Pace;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -420,6 +420,31 @@ async fn a_command_that_is_lost_on_the_way_is_sent_again() -> TestResult {
         assert_eq!(hub.state(LIGHT).as_deref(), Some(state));
         assert_eq!(strip.commands().len(), 3 * (count + 1));
     }
+    let told = strip.commands().len();
+    let night_light = "switch.television_nightlight";
+    strip.says_once("/json/state", Says::Raw(Vec::new()));
+    hub.call("switch.turn_on", night_light, json!({})).await?;
+    assert_eq!(strip.commands().len(), told + 2);
+    hub.stop().await
+}
+
+/// Whoever has pressed a button waits for all tries together, and not for each of
+/// them.
+#[tokio::test]
+async fn a_command_has_one_time_however_often_it_is_sent() -> TestResult {
+    let strip = Strip::plug_in(television()).await?;
+    let pace = Pace {
+        answer: Duration::from_secs(1),
+        ..quick()
+    };
+    let hub = Hub::at_pace(&[&strip], pace)?;
+    hub.until_it_is(LIGHT, "on").await?;
+    // The third try would be answered.
+    for _ in 0..2 {
+        strip.says_once("/json/state", Says::Gone(Duration::from_millis(600)));
+    }
+    let why = hub.refused("light.turn_off", LIGHT, json!({})).await?;
+    assert!(why.contains("it does not answer"), "{why}");
     hub.stop().await
 }
 
@@ -495,12 +520,44 @@ async fn every_saved_look_somebody_chooses_is_chosen() -> TestResult {
     let hub = Hub::with(&[&strip])?;
     let presets = "select.kitchen_preset";
     hub.until_it_is(presets, "unknown").await?;
+    let wishes = ["Dinner", "Cooking", "Dinner", "Dinner"].map(|option| {
+        let data = json!({ "entity_id": presets, "option": option });
+        ("select.select_option", data)
+    });
+    let told = told_while_it_is_busy(&hub, &strip, wishes).await?;
+    let chosen: Vec<&Value> = told.iter().map(|command| &command["ps"]).collect();
+    assert_eq!(chosen, [2, 1, 2, 2]);
+    hub.stop().await
+}
+
+/// Somebody cannot make up their mind.
+#[tokio::test]
+async fn of_the_night_light_the_strip_hears_the_last_wish() -> TestResult {
+    let strip = Strip::plug_in(television()).await?;
+    let hub = Hub::with(&[&strip])?;
+    let night_light = "switch.television_nightlight";
+    hub.until_it_is(night_light, "off").await?;
+    let [on, off] = ["switch.turn_on", "switch.turn_off"];
+    let wishes = [on, off, on, off].map(|service| (service, json!({ "entity_id": night_light })));
+    let told = told_while_it_is_busy(&hub, &strip, wishes).await?;
+    let told: Vec<&Value> = told.iter().map(|command| &command["nl"]["on"]).collect();
+    // The first one was on its way.
+    assert_eq!(told, [true, false]);
+    assert_eq!(hub.state(night_light).as_deref(), Some("off"));
+    hub.stop().await
+}
+
+/// These calls in their order, each of which comes while the strip is busy with
+/// the first one. Returns what the strip was told.
+async fn told_while_it_is_busy<const N: usize>(
+    hub: &Hub,
+    strip: &Strip,
+    calls: [(&str, Value); N],
+) -> Result<Vec<Value>, TestError> {
     strip.answers_commands(false);
     let mut people = JoinSet::new();
-    let service = || "select.select_option".to_owned();
-    for option in ["Dinner", "Cooking", "Dinner", "Dinner"] {
-        let data = json!({ "entity_id": presets, "option": option });
-        people.spawn(call(hub.home.clone(), service(), data));
+    for (service, data) in calls {
+        people.spawn(call(hub.home.clone(), service.to_owned(), data));
         strip.is_asked(COMMAND, 1).await?;
         for _ in 0..200 {
             tokio::task::yield_now().await;
@@ -510,13 +567,7 @@ async fn every_saved_look_somebody_chooses_is_chosen() -> TestResult {
     while let Some(done) = within("all of them", people.join_next()).await? {
         done??;
     }
-    let chosen: Vec<Value> = strip
-        .commands()
-        .iter()
-        .map(|command| command["ps"].clone())
-        .collect();
-    assert_eq!(chosen, [2, 1, 2, 2]);
-    hub.stop().await
+    Ok(strip.commands())
 }
 
 /// The strip says more than the home can read in the same time. What somebody

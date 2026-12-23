@@ -482,17 +482,21 @@ async fn a_strip_that_does_not_tell_everything_is_in_the_home() -> TestResult {
     strip.says("/json/eff", Says::Text(503, r#"{"error":3}"#.to_owned()));
     strip.says("/json/pal", Says::Text(200, "x".repeat(70_000)));
     strip.says("/presets.json", Says::Text(200, "[1, 2".to_owned()));
+    let nightlight = strip.with(|model| model.state["nl"].take());
     let hub = Hub::with(&[&strip])?;
     hub.until_it_is(id, "on").await?;
     assert_eq!(hub.attribute(id, "effect_list"), json!([]));
     assert_eq!(hub.attribute(id, "effect"), Value::Null);
     let palette = "select.television_color_palette";
-    assert_eq!(hub.state(palette), None);
+    let night_light = "switch.television_nightlight";
+    assert_eq!((hub.state(palette), hub.state(night_light)), (None, None));
     // It is asked again until it does.
     strip.with(|model| model.presets = json!({ "1": { "n": "Film" } }));
     strip.is_well();
+    strip.app(|model| model.state["nl"] = nightlight);
     hub.until_it_has(id, "effect", json!("Solid")).await?;
     hub.until_it_is(palette, "Default").await?;
+    hub.until_it_is(night_light, "off").await?;
     hub.until_it_has("select.television_preset", "options", json!(["Film"]))
         .await?;
     hub.stop().await

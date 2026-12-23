@@ -31,6 +31,8 @@ pub enum Says {
     Nothing,
     /// What it always says, after this time.
     Late(Duration),
+    /// Nothing, and after this time it closes the connection.
+    Gone(Duration),
 }
 
 /// What the strip is and does.
@@ -377,6 +379,10 @@ async fn serve(shared: Arc<Shared>, mut stream: TcpStream) -> Option<()> {
         Some(Says::Raw(bytes)) => return stream.write_all(&bytes).await.ok(),
         Some(Says::Nothing) => std::future::pending().await,
         Some(Says::Late(time)) => tokio::time::sleep(time).await,
+        Some(Says::Gone(time)) => {
+            tokio::time::sleep(time).await;
+            return None;
+        }
         None => {}
     }
     let answer = match &*what {
@@ -461,8 +467,8 @@ async fn line(shared: &Shared, mut stream: TcpStream, head: &str) -> Option<()> 
     );
     stream.write_all(answer.as_bytes()).await.ok()?;
     let mut line = WebSocketStream::from_raw_socket(stream, Role::Server, None).await;
-    let _open = Open::new(shared);
     let mut news = shared.news.subscribe();
+    let _open = Open::new(shared);
     let first = shared.model.lock().report();
     line.send(Message::Text(first)).await.ok()?;
     loop {

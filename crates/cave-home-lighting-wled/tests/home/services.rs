@@ -283,7 +283,7 @@ async fn what_a_strip_cannot_do_is_said_before_anything_is_done() -> TestResult 
             "light.turn_on",
             shelf,
             json!({ "effect": "Rainbow road" }),
-            "it has no effect with the name `Rainbow road`",
+            "light.kitchen: it has no effect with the name `Rainbow road`",
         ),
         (
             "light.turn_on",
@@ -301,7 +301,7 @@ async fn what_a_strip_cannot_do_is_said_before_anything_is_done() -> TestResult 
             "wled.effect",
             shelf,
             json!({ "effect": "Blink", "palette": "Mud" }),
-            "it has no palette with the name `Mud`",
+            "light.kitchen: it has no palette with the name `Mud`",
         ),
         // A look of its own has only a part.
         (
@@ -415,7 +415,8 @@ async fn a_wish_for_a_part_that_is_gone_makes_no_new_part() -> TestResult {
     strip.answers_commands(true);
     first.await??;
     let why = second.await?.err().ok_or("it has worked")?.to_string();
-    assert!(why.contains("not there any more"), "{why}");
+    let expected = "number.kitchen_sink_speed: this part of the light strip is not there any more";
+    assert!(why.contains(expected), "{why}");
     assert_eq!(strip.commands().len(), 1);
     hub.stop().await
 }

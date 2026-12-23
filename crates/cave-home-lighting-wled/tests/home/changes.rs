@@ -167,8 +167,14 @@ async fn what_is_no_state_changes_nothing() -> TestResult {
 #[tokio::test]
 async fn a_state_without_the_parts_leaves_them_as_they_are() -> TestResult {
     let strip = Strip::plug_in(kitchen()).await?;
-    let hub = Hub::with(&[&strip])?;
+    // No older answer is on its way when it says something.
+    let pace = Pace {
+        poll: NEVER,
+        ..quick()
+    };
+    let hub = Hub::at_pace(&[&strip], pace)?;
     hub.until_it_is("light.kitchen_main", "on").await?;
+    strip.line(1).await?;
     strip.app(|model| model.state["ps"] = json!(2));
     hub.until_it_is("select.kitchen_preset", "Dinner").await?;
     let before = hub.shown();
