@@ -152,7 +152,11 @@ impl KeptFile {
     }
 
     fn remove(&self) -> io::Result<()> {
-        fs::remove_file(self.folder.join(FILE_NAME))?;
+        match fs::remove_file(self.folder.join(FILE_NAME)) {
+            // Somebody has done that already.
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            removed => removed?,
+        }
         File::open(&self.folder)?.sync_all()
     }
 

@@ -967,6 +967,14 @@ pub const NO_COOKIE_ENTRY: Words = Words {
          telefonda veya bilgisayarda aç.",
 };
 
+/// On the page for signing in, when the hub could not write down that somebody
+/// has signed out.
+pub const OUT_FOR_NOW: Words = Words {
+    en: "You are signed out, but only until your hub starts again: its disk or memory card takes nothing new. Have a look at that, and then sign out once more.",
+    de: "Du bist abgemeldet, aber nur bis dein Hub neu startet: Seine Festplatte oder Speicherkarte nimmt nichts Neues an. Sieh dort nach und melde dich dann noch einmal ab.",
+    tr: "Çıkış yapıldı, ama yalnızca merkezin yeniden başlayana kadar: diski ya da hafıza kartı yeni bir şey kaydetmiyor. Ona bir bak, sonra bir kez daha çıkış yap.",
+};
+
 // ---- signing out ------------------------------------------------------------
 
 /// The heading of the page for signing out, and the link to it.
@@ -1350,6 +1358,7 @@ pub const ALL: &[Words] = &[
     SLOW_ENTRY,
     LATER_ENTRY,
     NO_COOKIE_ENTRY,
+    OUT_FOR_NOW,
     SIGN_OUT,
     SIGN_OUT_HERE,
     SIGN_OUT_EVERYWHERE,

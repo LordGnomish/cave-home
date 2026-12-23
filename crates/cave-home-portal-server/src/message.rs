@@ -44,6 +44,8 @@ pub enum Message {
     Later,
     /// It was not the form of a page that the browser has, or not all of it.
     Failed,
+    /// Somebody has signed out, and the hub could not write that down.
+    OutForNow,
     /// On any other page: the form has led to nothing, because of this.
     Refused(Problem),
 }
@@ -51,7 +53,13 @@ pub enum Message {
 impl Message {
     /// All there are.
     fn all() -> impl Iterator<Item = Self> {
-        let of_signing_in = [Self::Wrong, Self::WrongAgain, Self::Later, Self::Failed];
+        let of_signing_in = [
+            Self::Wrong,
+            Self::WrongAgain,
+            Self::Later,
+            Self::Failed,
+            Self::OutForNow,
+        ];
         let of_the_others = Problem::ALL.into_iter().map(Self::Refused);
         of_signing_in.into_iter().chain(of_the_others)
     }
@@ -63,6 +71,7 @@ impl Message {
             Self::WrongAgain => "again",
             Self::Later => "later",
             Self::Failed => "failed",
+            Self::OutForNow => "out-for-now",
             Self::Refused(problem) => match problem {
                 Problem::NoPage => "no-page",
                 Problem::OldPage => "old-page",
@@ -98,6 +107,7 @@ impl Message {
             Self::WrongAgain => Entry::WrongAgain { name },
             Self::Later => Entry::Later { name },
             Self::Failed => Entry::Failed { name },
+            Self::OutForNow => Entry::OutForNow { name },
             Self::Refused(_) => return None,
         })
     }

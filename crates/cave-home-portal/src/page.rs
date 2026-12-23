@@ -141,6 +141,12 @@ pub enum Entry<'a> {
         /// The name to sign in with.
         name: &'a str,
     },
+    /// After signing out, when the hub could not write that down: the next start
+    /// of the hub undoes it.
+    OutForNow {
+        /// The name to sign in with.
+        name: &'a str,
+    },
 }
 
 /// What went wrong, as far as it makes a difference to a household.
@@ -404,6 +410,7 @@ impl Pages<'_> {
                 Entry::Later { name } => (name, &[words::LATER_ENTRY]),
                 Entry::Failed { name } => (name, &[words::FAILED]),
                 Entry::NoCookie { name } => (name, &[words::NO_COOKIE_ENTRY]),
+                Entry::OutForNow { name } => (name, &[words::OUT_FOR_NOW]),
             };
             name.push(("value", value));
             if !message.is_empty() {
