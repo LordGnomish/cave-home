@@ -108,6 +108,7 @@ pub mod tests {
                 name: Some("Front door".to_owned()),
                 platform: Some("UVC G4 Doorbell".to_owned()),
                 model: None,
+                addresses: vec![Ipv4Addr::new(192, 0, 2, 9)],
                 is_console: false,
             })
         );
@@ -121,6 +122,29 @@ pub mod tests {
             assert!(reply.is_console);
             assert_eq!(reply.model.as_deref(), Some("Dream Machine"));
         }
+    }
+
+    #[test]
+    fn a_console_has_a_name_for_people_and_an_address_in_each_network() {
+        let at = |last: u8, ip: [u8; 4]| [&[2, 0, 0x5e, 0xaa, 0, last][..], &ip].concat();
+        let bytes = answer(
+            [2, 9],
+            &[
+                (0x0b, b"Living-Room"),
+                (0x02, &at(0x41, [192, 0, 2, 1])),
+                (0x02, &at(0x42, [198, 51, 100, 1])),
+                // The provider, a neighbour, and an address nobody has set.
+                (0x02, &[2, 0, 0x5e, 0xbb, 0, 0x41, 203, 0, 113, 1]),
+                (0x02, &at(0x43, [0, 0, 0, 0])),
+                (0x2f, &at(0x41, [192, 0, 2, 1])),
+                (0x06, b"Living Room"),
+                (0x01, &MAC),
+            ],
+        );
+        let reply = read(&bytes).unwrap_or_default();
+        assert_eq!(reply.name.as_deref(), Some("Living Room"));
+        let expected = [[192, 0, 2, 1], [198, 51, 100, 1]].map(Ipv4Addr::from);
+        assert_eq!(reply.addresses, expected);
     }
 
     #[test]
