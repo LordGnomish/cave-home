@@ -2,7 +2,7 @@
 //! Services that another crate offers: a helper for its timers, and an adapter
 //! for its lamps.
 
-use crate::support::{Scratch, TestError, TestResult, device, entity};
+use crate::support::{Scratch, TestError, TestResult, device, entity, within};
 use cave_home_hub::service::{Asked, EntityService, Field, ServiceHandle, Whom};
 use cave_home_hub::{
     Attributes, Context, ControlError, HassError, Home, Refused, SupportsResponse,
@@ -450,10 +450,13 @@ async fn a_service_goes_with_whoever_has_offered_it() -> TestResult {
     drop(second);
     assert!(!is_there());
 
-    // One that is still held when the home stops harms nobody.
-    let (third, _) = offer()?;
+    // Also one that is still held when the home stops, with all that it owns:
+    // the task of an adapter waits until nobody can ask it for anything.
+    let (third, mut noted) = offer()?;
     home.stop().await?;
     drop(third);
+    assert!(!is_there());
+    assert!(within(noted.0.recv()).await?.is_none());
     assert_eq!(offer().err(), Some(Refused::Stopped));
     Ok(())
 }
@@ -465,11 +468,14 @@ async fn nobody_takes_the_place_of_a_service_of_the_home() -> TestResult {
         ("light", "turn_on"),
         ("cover", "toggle"),
         ("homeassistant", "turn_off"),
+        // Nobody can tell the two apart in a call.
+        ("Light", "turn_on"),
+        ("light", "Turn_ON"),
     ] {
         let service = EntityService::new(domain, name, Whom::Domain("light"), |_| Ok(()));
         let refused = kitchen.home.add_service(service, |_, ()| ready(Ok(None)));
-        let expected = Refused::OwnService(format!("{domain}.{name}"));
-        assert_eq!(refused.err(), Some(expected));
+        let own = format!("{domain}.{name}").to_lowercase();
+        assert_eq!(refused.err(), Some(Refused::OwnService(own)));
         assert!(kitchen.home.services().has_service(domain, name));
     }
     // In the same domain there is room for more.
@@ -478,6 +484,14 @@ async fn nobody_takes_the_place_of_a_service_of_the_home() -> TestResult {
     kitchen
         .call("light.wink", json!({ "entity_id": "all" }))
         .await?;
+    // One with a capital letter is one like the others, and goes like them.
+    let service = EntityService::new("Wled", "Wink", Whom::Domain("light"), |_| Ok(()));
+    let wink = kitchen.home.add_service(service, |_, ()| ready(Ok(None)))?;
+    kitchen
+        .call("wled.wink", json!({ "entity_id": "all" }))
+        .await?;
+    drop(wink);
+    assert!(!kitchen.home.services().has_service("wled", "wink"));
     Ok(())
 }
 
