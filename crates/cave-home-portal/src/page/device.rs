@@ -110,8 +110,11 @@ impl Pages<'_> {
             body.element("header", &[], |header| {
                 let label = words::WAY_BACK.text(self.lang);
                 header.element("nav", &[("aria-label", label)], |nav| {
-                    let home = [("href", serving::HOME), ANY_DIRECTION];
-                    nav.text_in("a", &home, &self.theme.brand);
+                    let home = [("href", serving::HOME)];
+                    nav.element("a", &home, |a| {
+                        a.drawing(icon::drawing("house", false));
+                        a.text_in("span", &[ANY_DIRECTION], &self.theme.brand);
+                    });
                 });
             });
             body.element("main", &[], |main| {
@@ -367,6 +370,9 @@ impl Pages<'_> {
                     }
                     if slider.follows {
                         input.push(FOLLOWS);
+                    }
+                    if slider.now.is_none() && slider.says.is_none() {
+                        input.push(("data-unknown", "yes"));
                     }
                     if let Some(says) = &slider.says {
                         input.push(("aria-valuetext", says));

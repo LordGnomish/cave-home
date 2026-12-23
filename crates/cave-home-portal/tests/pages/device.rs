@@ -519,6 +519,31 @@ fn a_slider_is_where_the_device_says_it_is() -> TestResult {
     Ok(())
 }
 
+/// A handle stands somewhere on its slider even if nobody knows where it
+/// belongs. Then it does not look like the others.
+#[test]
+fn a_slider_says_that_nobody_knows_where_it_is() -> TestResult {
+    let unknown = |domain, state: &EntityState, id: &str| -> Result<bool, String> {
+        let panel = panel(domain, state, Lang::En)?;
+        let slider = field_of(&panel, id)?;
+        assert!(slider.get("value").is_some());
+        Ok(slider.get("data-unknown").is_some())
+    };
+    assert!(!unknown(Domain::Light, &lamp(), "white")?);
+    // It shows a colour, so it has no white.
+    let blue = light("on", &["color_temp", "xy"])
+        .with_number("color_temp_kelvin", 2500.0)
+        .with_string("color_mode", "xy");
+    assert!(unknown(Domain::Light, &blue, "white")?);
+    // A light that is off is at the dark end, and says so.
+    let off = light("off", &["color_temp"]);
+    assert!(!unknown(Domain::Light, &off, "brightness")?);
+    let somewhere = EntityState::on_off("open").with_number("supported_features", 4.0);
+    assert!(unknown(Domain::Cover, &somewhere, "position")?);
+    assert!(!unknown(Domain::Cover, &blind(), "position")?);
+    Ok(())
+}
+
 /// Brightness comes from 0 to 255. What is on is never at 0 percent.
 #[test]
 fn the_brightness_is_the_one_of_home_assistant() -> TestResult {

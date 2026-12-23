@@ -98,9 +98,15 @@
       return;
     }
     if (held.has(old)) {
-      if (finger || !agree(old, fresh)) return;
-      clearTimeout(held.get(old));
-      held.delete(old);
+      if (!agree(old, fresh)) {
+        behind.add(old);
+        return;
+      }
+      behind.delete(old);
+      if (!finger) {
+        clearTimeout(held.get(old));
+        held.delete(old);
+      }
     }
     for (const name of old.getAttributeNames()) {
       if (!fresh.hasAttribute(name)) old.removeAttribute(name);
@@ -423,11 +429,15 @@
     });
   }
 
+  const fieldOf = (control) => control.querySelector("[type=range], [type=color], select");
+
   // What somebody has set and the device has not said yet. It stays as it is
   // for two seconds after the last move: what a lamp says meanwhile is where it
   // was a moment ago, and would pull the slider away from the finger. Then the
   // page shows again where the device says it is.
   const held = new Map();
+  // Those of which the device has said something else meanwhile.
+  const behind = new Set();
   const hold = (control) => {
     clearTimeout(held.get(control));
     const wait = () => {
@@ -436,12 +446,13 @@
         return;
       }
       held.delete(control);
-      load();
+      const field = fieldOf(control);
+      const isAsSaid = field.value === field.getAttribute("value");
+      if (behind.delete(control) || !isAsSaid) load();
     };
     held.set(control, setTimeout(wait, 2000));
   };
 
-  const fieldOf = (control) => control.querySelector("[type=range], [type=color], select");
   const agree = (control, fresh) => {
     const [here, there] = [control, fresh].map(fieldOf);
     return !here || !there || here.value === there.value;
@@ -477,6 +488,7 @@
   const move = (field, isLast) => {
     const control = field.closest(".control");
     hold(control);
+    field.removeAttribute("data-unknown");
     const level = control.querySelector(".level");
     if (level) {
       const says = control.dataset.says.replace("{}", field.value);

@@ -144,6 +144,11 @@ nav a {
   text-decoration: none;
 }
 
+nav svg {
+  margin-right: 0.5rem;
+  color: var(--quiet);
+}
+
 /* ---- buttons ---- */
 
 button,
@@ -235,20 +240,32 @@ ul {
   max-width: 100%;
 }
 
-/* All of the tile but its button leads to the page of the device. */
+/* All of the tile but its button leads to the page of the device. A small
+   arrow behind the name says so. */
 .tile a {
   display: block;
   color: inherit;
   text-decoration: none;
 }
 
-.tile a::after {
+.tile a::before {
   position: absolute;
   top: 0;
   right: 0;
   bottom: 0;
   left: 0;
   border-radius: 1.25rem;
+  content: "";
+}
+
+.tile a::after {
+  display: inline-block;
+  width: 0.4375em;
+  height: 0.4375em;
+  margin-left: 0.4375em;
+  border: solid var(--edge);
+  border-width: 0.125em 0.125em 0 0;
+  transform: rotate(45deg) translate(-0.125em, 0.0625em);
   content: "";
 }
 
@@ -260,7 +277,7 @@ ul {
   outline-color: transparent;
 }
 
-.tile a:focus-visible::after {
+.tile a:focus-visible::before {
   outline: 3px solid var(--ink);
   outline-offset: 2px;
 }
@@ -509,11 +526,11 @@ input[type="range"]::-moz-range-track {
   background: var(--well);
 }
 
-.white::-webkit-slider-runnable-track {
+input.white::-webkit-slider-runnable-track {
   background: linear-gradient(to right, var(--warm), var(--white), var(--cold));
 }
 
-.white::-moz-range-track {
+input.white::-moz-range-track {
   background: linear-gradient(to right, var(--warm), var(--white), var(--cold));
 }
 
@@ -526,6 +543,15 @@ input[type="range"]::-webkit-slider-thumb {
   border-radius: 50%;
   background: var(--tile);
   -webkit-appearance: none;
+}
+
+/* Nobody knows where it is: a light that shows a colour has no white. */
+input[data-unknown]::-webkit-slider-thumb {
+  opacity: 0.35;
+}
+
+input[data-unknown]::-moz-range-thumb {
+  opacity: 0.35;
 }
 
 input[type="range"]::-moz-range-thumb {
