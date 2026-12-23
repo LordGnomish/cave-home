@@ -17,11 +17,30 @@ adr         = "ADR-027"
 [dependencies]
 # The clock of the home, and in which zone it is.
 cave-home-automation = { path = "../cave-home-automation" }
+# What is kept of a calendar belongs to whoever has the folder of the home.
+cave-home-files      = { path = "../cave-home-files" }
+cave-home-hub        = { path = "../cave-home-hub" }
 # The time zones of the world, and calendar arithmetic up to the year 9999. It
 # is in the clock of the home already.
-jiff      = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-always"] }
-thiserror = "2"
-time      = { version = "0.3", features = ["formatting", "macros"] }
+jiff             = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-always"] }
+parking_lot      = "0.12"
+# A name and a password in an address are written with `%`.
+percent-encoding = "2"
+# Asks servers for calendars, as cave-home-notify and others ask theirs.
+reqwest          = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+serde            = { version = "1", features = ["derive"] }
+serde_json       = "1"
+# Tells whether an address and a content are the same without keeping them.
+sha2             = "0.10"
+thiserror        = "2"
+time             = { version = "0.3", features = ["formatting", "macros", "parsing"] }
+tokio            = { version = "1", features = ["rt", "macros", "sync", "time"] }
+tracing          = "0.1"
+
+[dev-dependencies]
+# Hears what the libraries underneath say, which some of them say with it.
+log   = { version = "0.4", features = ["std"] }
+tokio = { version = "1", features = ["rt-multi-thread", "io-util", "macros", "net", "sync", "time"] }
 
 [[test]]
 name = "feed"

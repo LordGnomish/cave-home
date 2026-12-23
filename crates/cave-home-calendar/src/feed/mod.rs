@@ -144,3 +144,8 @@ impl Calendar {
         self.found(clock, now, to, 1).1
     }
 }
+
+/// Which second it is when the clock of the home shows `wall`.
+pub(crate) fn home_second(clock: &Clock, wall: jiff::civil::DateTime) -> i64 {
+    when::When::Time(wall, when::Whose::Home).second(clock)
+}
