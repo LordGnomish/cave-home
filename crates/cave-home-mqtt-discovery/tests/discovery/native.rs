@@ -96,6 +96,40 @@ async fn a_robot_the_hub_speaks_to_itself_is_not_added_again() -> TestResult {
     hub.stop().await
 }
 
+/// The adapters for ESPHome and for `OpenDTU` start with the home, too.
+#[tokio::test]
+async fn a_device_with_esphome_and_an_inverter_are_there_once() -> TestResult {
+    let scratch = Scratch::new()?;
+    let mut hub = Hub::without_adapter(&scratch, crate::support::broker().into())?;
+    let own = |platform: &str, id: &str, connections| NewEntity {
+        platform: platform.to_owned(),
+        unique_id: format!("{id}-1"),
+        domain: "sensor".to_owned(),
+        name: platform.to_owned(),
+        device: Some(DeviceInfo {
+            identifiers: vec![(platform.to_owned(), id.to_owned())],
+            connections,
+            ..DeviceInfo::default()
+        }),
+    };
+    let mac = vec![("mac".to_owned(), ADDRESS.to_owned())];
+    hub.home
+        .add_entity(own("esphome", "00:00:5E:00:53:01", mac), None)?;
+    hub.home
+        .add_entity(own("opendtu", "114100000001", Vec::new()), None)?;
+    hub.listen().await?;
+    let device = hub.device("both").await?;
+    for id in ["00005e005301", "114100000001"] {
+        let topic = format!("homeassistant/switch/{id}/config");
+        let about = json!({ "name": id, "identifiers": id });
+        device.say(&topic, announced(&about)).await?;
+    }
+    plug_in(&hub, "reading").await?;
+    let once = ["light.reading", "sensor.esphome", "sensor.opendtu"];
+    assert_eq!(hub.ids(), once);
+    hub.stop().await
+}
+
 /// Which of the two is first is a matter of moments.
 #[tokio::test]
 async fn it_goes_when_the_hub_begins_to_speak_to_it_and_comes_back_when_it_ends() -> TestResult {
