@@ -7,7 +7,7 @@
 //! `helpers/entity_registry.py`, and the `capability_attributes` of the
 //! components, release 2026.5.2.
 
-use crate::support::{OneDevice, Scratch, TestError, TestResult, entity, notes};
+use crate::support::{OneDevice, Scratch, TestError, TestResult, entity, notes, within};
 use cave_home_hub::command::{Command, Lock, TurnOn};
 use cave_home_hub::feature::{alarm_control_panel, climate, cover, fan, light, lock, valve};
 use cave_home_hub::{Attributes, FILE_NAME, Home, Refused};
@@ -160,6 +160,13 @@ fn around_the_house() -> Vec<Thing> {
             }),
             json!({ "min": 17.5, "max": 23 }),
         ),
+        // The washing machine, which is in one of these states.
+        (
+            "sensor",
+            "spin",
+            json!({ "device_class": "enum", "options": ["wash", "spin"], "icon": "mdi:tshirt" }),
+            json!({ "supported_color_modes": ["hs"], "preset_modes": ["wool"] }),
+        ),
         (
             "event",
             "2026-02-03T07:00:00+00:00",
@@ -192,9 +199,11 @@ fn seen(home: &Home, id: &str) -> Result<(String, Value), TestError> {
 async fn what_a_device_can_do_stays_while_nobody_knows_how_it_is() -> TestResult {
     let scratch = Scratch::new()?;
     let home = scratch.home()?;
-    for (domain, state, can, is) in things() {
-        let thing = home.add(entity(domain, domain, "Thing"), None)?;
+    let mut ids = Vec::new();
+    for (number, (domain, state, can, is)) in things().into_iter().enumerate() {
+        let thing = home.add(entity(domain, &number.to_string(), "Thing"), None)?;
         let id = thing.id().ok_or("no id")?;
+        ids.push(id.clone());
         assert_eq!(seen(&home, &id)?, ("unknown".to_owned(), json!({})));
         let mut looks = all(&can);
         looks.extend(all(&is));
@@ -209,12 +218,12 @@ async fn what_a_device_can_do_stays_while_nobody_knows_how_it_is() -> TestResult
     home.stop().await?;
 
     let home = scratch.home()?;
-    for (domain, state, can, _) in things() {
-        let id = format!("{domain}.thing");
+    for (number, (domain, state, can, _)) in things().into_iter().enumerate() {
+        let id = ids[number].clone();
         let mut restored = can.clone();
         restored["restored"] = json!(true);
         assert_eq!(seen(&home, &id)?, ("unavailable".to_owned(), restored));
-        let thing = home.add(entity(domain, domain, "Thing"), None)?;
+        let thing = home.add(entity(domain, &number.to_string(), "Thing"), None)?;
         assert_eq!(seen(&home, &id)?, ("unknown".to_owned(), can));
 
         // It has become another device: what it says now is what counts. A
@@ -539,6 +548,14 @@ async fn what_devices_can_do_has_a_file_of_its_own() -> TestResult {
     lamp.set_available(false)?;
     home.stop().await?;
     assert_eq!((fs::metadata(&path)?.ino(), fs::read(&path)?), before);
+
+    // It has become a lamp that can do nothing but go on and off.
+    let home = scratch.home()?;
+    let lamp = home.add(entity("light", "1", "Thing"), None)?;
+    lamp.report("off", Attributes::new())?;
+    home.stop().await?;
+    let written: Value = serde_json::from_str(&fs::read_to_string(&path)?)?;
+    assert_eq!(written, json!({ "version": 1, "entities": [] }));
     Ok(())
 }
 
@@ -580,6 +597,12 @@ async fn a_file_that_cannot_be_read_is_no_reason_not_to_start() -> TestResult {
     home.stop().await?;
     assert_eq!(scratch.home()?.areas().list().len(), 1);
     assert!(path.is_dir());
+    // Nobody writes into this one, and whoever reads it would wait for ever.
+    fs::remove_dir(&path)?;
+    nix::unistd::mkfifo(&path, nix::sys::stat::Mode::S_IRWXU)?;
+    let config = scratch.config();
+    let start = tokio::task::spawn_blocking(move || Home::start(config).map(drop));
+    within(start).await???;
     Ok(())
 }
 
