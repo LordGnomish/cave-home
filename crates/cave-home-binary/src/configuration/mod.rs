@@ -97,7 +97,7 @@ const HOLDERS: [&str; 19] = [
 
 /// Sections of parts that this home has and that need none, and what to do
 /// instead.
-const ELSEWHERE: [(&str, &str); 3] = [
+const ELSEWHERE: [(&str, &str); 5] = [
     (
         "hue",
         "a Hue bridge needs nothing here: `cave-home hue pair` makes it a part of your home",
@@ -111,6 +111,14 @@ const ELSEWHERE: [(&str, &str); 3] = [
         "tasmota",
         "devices with Tasmota need nothing here: they are in your home as soon as they connect \
          to it",
+    ),
+    (
+        "ssdp",
+        "your home looks for devices by itself: what there is to say about that stands in `finder`",
+    ),
+    (
+        "zeroconf",
+        "your home looks for devices by itself: what there is to say about that stands in `finder`",
     ),
 ];
 
