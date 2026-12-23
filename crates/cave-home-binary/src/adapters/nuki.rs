@@ -194,6 +194,8 @@ fn people(block: &Block<'_>, found: &Findings) -> BTreeMap<u32, String> {
 mod tests {
     use super::*;
     use crate::configuration::testing::{home_with, told};
+    use std::fs;
+    use std::path::PathBuf;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -243,15 +245,96 @@ mod tests {
         Ok(())
     }
 
-    /// The mistake is somewhere else in the section.
-    #[test]
-    fn a_door_with_a_code_is_not_open_to_everybody_because_of_a_mistake() -> TestResult {
-        for (code, unlocking) in [("code: 4711, ", Unlocking::Never), ("", Unlocking::Free)] {
-            let text = format!("nuki: {{{code}bridges: [{{host: 192.0.2.30}}]}}\n");
-            let (settings, told) = read(&text, &HomeSettings::default())?;
-            assert_eq!(settings.unlocking, unlocking, "{told:?}");
-            assert!(!told.is_empty());
+    /// A home that starts again and again, while somebody changes its files.
+    struct Starts(PathBuf);
+
+    impl Starts {
+        fn new(name: &str) -> std::io::Result<Self> {
+            let name = format!("cave-home-nuki-{name}-{}", std::process::id());
+            let folder = std::env::temp_dir().join(name);
+            let _ = fs::remove_dir_all(&folder);
+            fs::create_dir_all(&folder)?;
+            Ok(Self(folder))
         }
+
+        /// Who may unlock the door after a start with these `settings` and
+        /// `secrets`. What is all right is kept for the next one.
+        fn with(&self, settings: &str, secrets: &str) -> std::io::Result<Unlocking> {
+            fs::write(self.0.join("configuration.yaml"), settings)?;
+            fs::write(self.0.join("secrets.yaml"), secrets)?;
+            let mut reading = Reading::of(&self.0);
+            let read = Nuki::read(&mut reading, &HomeSettings::default());
+            let copy = reading.finish().to_keep();
+            assert_eq!(copy.keep(&self.0, Vec::new()), None);
+            Ok(read.unwrap_or_default().unlocking)
+        }
+    }
+
+    impl Drop for Starts {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    const WITH_A_CODE: &str = "nuki:\n  code: !secret front_door\n";
+    const SECRETS: &str = "front_door: \"4711\"\n";
+
+    fn the_code() -> Result<Unlocking, cave_home_lock::CodeError> {
+        Ok(Unlocking::WithCode(LockCode::parse("4711")?))
+    }
+
+    #[test]
+    fn a_slip_in_the_file_with_the_code_leaves_nobody_to_unlock() -> TestResult {
+        let home = Starts::new("secrets")?;
+        assert_eq!(home.with(WITH_A_CODE, SECRETS)?, the_code()?);
+        for secrets in [
+            "front_door: \"4711\"\n   wrong: [\n",
+            "back_door: \"4711\"\n",
+        ] {
+            let unlocking = home.with(WITH_A_CODE, secrets)?;
+            assert_eq!(unlocking, Unlocking::Never, "{secrets}");
+        }
+        assert_eq!(home.with(WITH_A_CODE, SECRETS)?, the_code()?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_section_with_a_mistake_leaves_nobody_to_unlock() -> TestResult {
+        for text in [
+            "nuki: {code: 4711, bridges: [{host: 192.0.2.30}]}\n",
+            // Nobody knows whether a code would stand in the right one.
+            "nuki: {bridges: [{host: 192.0.2.30}]}\n",
+            "nuki: !include nuki.yaml\n",
+            "nuki:\n  code: !secrets front_door\n",
+            "nuki:\n  code: 4711\n  code: 4712\n",
+        ] {
+            let home = Starts::new("section")?;
+            assert_eq!(home.with(text, SECRETS)?, Unlocking::Never, "{text}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_code_that_is_new_next_to_a_mistake_counts_as_one() -> TestResult {
+        let home = Starts::new("new")?;
+        let bridge = "nuki:\n  bridges: [{host: 192.0.2.30, token: a1b2c3}]\n";
+        assert_eq!(home.with(bridge, SECRETS)?, Unlocking::Free);
+        let wrong = "nuki:\n  code: !secret front_door\n  bridges: [{host: 192.0.2.30}]\n";
+        assert_eq!(home.with(wrong, SECRETS)?, Unlocking::Never);
+        // One from before counts.
+        assert_eq!(home.with(WITH_A_CODE, SECRETS)?, the_code()?);
+        assert_eq!(home.with(wrong, SECRETS)?, the_code()?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_that_nobody_can_read_leaves_nobody_to_unlock() -> TestResult {
+        let broken = "nuki:\n  code: !secret front_door\nlight: [\n";
+        let home = Starts::new("file")?;
+        assert_eq!(home.with(broken, SECRETS)?, Unlocking::Never);
+        assert_eq!(home.with(WITH_A_CODE, SECRETS)?, the_code()?);
+        assert_eq!(home.with(broken, SECRETS)?, the_code()?);
+        assert_eq!(home.with("", SECRETS)?, Unlocking::Free);
         Ok(())
     }
 
