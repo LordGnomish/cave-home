@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Days in time-lapse: the test holds the clock of the home.
+
+use crate::device::Device;
+use crate::roof::{BASE, RUNNING, SLEEPING, at_pace, berlin, home, look_after, place, roof};
+use cave_home_automation::rules;
+use cave_home_energy::testing::{Log, TestHome, TestResult, quick, within};
+use cave_home_energy::{Energy, EnergyConfig, Flow, Grid, Pace, Roof};
+use cave_home_hub::{BoxFuture, Command, Control, ControlError, NewEntity};
+use cave_home_solar_sunspec::home::{SunSpec, SunSpecConfig};
+use std::sync::Arc;
+use std::time::Duration;
+use time::macros::datetime;
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+
+const fn hours(count: u64) -> Duration {
+    Duration::from_secs(count * 3600)
+}
+
+const POWER: &str = "sensor.roof_8_ac_power";
+const STATUS: &str = "sensor.roof_8_status";
+const ENERGY: &str = "sensor.roof_8_total_energy";
+
+/// The inverter has no power at night. That is no error; at noon it is one.
+#[tokio::test]
+async fn an_inverter_sleeps_and_gets_up_and_disappears_at_noon() -> TestResult {
+    let log = Log::listen();
+    let mut device = Device::plug_in().await?;
+    device.put(1, BASE, &roof(5000, 10_000, RUNNING, [0, 1000, 1000]));
+    let home = home()?;
+    let adapter = look_after(&home, vec![place(&device, &[1])?])?;
+    home.until_it_is(POWER, "5000").await?;
+
+    // Half past nine in the evening, and the last thing it says is 3 W.
+    home.clock.pass(hours(8) + hours(1) / 2);
+    device.put(1, BASE, &roof(3, 42_000, RUNNING, [300, 1000, 9000]));
+    home.until_it_is(POWER, "3").await?;
+    home.clock.pass(hours(1) / 2);
+    device.unplug().await;
+    home.until_it_is(STATUS, "sleeping").await?;
+    home.until_they_are(&[
+        (POWER, "0"),
+        (ENERGY, "42"),
+        ("sensor.roof_8_ac_voltage", "unknown"),
+        ("binary_sensor.roof_8_problem", "off"),
+        // Nobody knows what goes through the meter meanwhile.
+        ("sensor.meter_power", "unavailable"),
+    ])
+    .await?;
+
+    home.clock.pass(hours(9));
+    device.put(1, BASE, &roof(120, 42_010, RUNNING, [100, 1100, 9000]));
+    device.plug_in_again().await?;
+    home.until_they_are(&[(POWER, "120"), ("sensor.meter_power", "100")])
+        .await?;
+    let of_meter = "Meter at";
+    let lines = log.lines();
+    assert!(
+        lines.iter().all(|line| line.starts_with(of_meter)),
+        "{lines:?}"
+    );
+
+    home.clock.pass(hours(6));
+    device.unplug().await;
+    home.until_they_are(&[(POWER, "unavailable"), (ENERGY, "unavailable")])
+        .await?;
+    let said = format!(
+        "Roof 8 at {} does not answer — check that it has power",
+        device.address
+    );
+    within("a line in the log", async {
+        while !log.lines().contains(&said) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let times = log.lines().iter().filter(|line| **line == said).count();
+    assert_eq!(times, 1);
+    device.plug_in_again().await?;
+    home.until_it_is(POWER, "120").await?;
+    adapter.stop().await;
+    home.stop().await
+}
+
+/// Nobody has said where the house is.
+#[tokio::test]
+async fn an_inverter_that_has_said_good_night_is_not_missed() -> TestResult {
+    let mut device = Device::plug_in().await?;
+    device.put(1, BASE, &roof(0, 42_000, SLEEPING, [300, 1000, 9000]));
+    let home = home()?;
+    let config = SunSpecConfig {
+        places: vec![place(&device, &[1])?],
+        pace: quick(),
+        ..SunSpecConfig::default()
+    };
+    let adapter = SunSpec::start(config, &home.home)?;
+    home.until_it_is(STATUS, "sleeping").await?;
+    device.unplug().await;
+    home.until_it_is("sensor.roof_8_ac_voltage", "unknown")
+        .await?;
+    home.until_they_are(&[(POWER, "0"), (ENERGY, "42")]).await?;
+    // It sleeps for longer than any night.
+    home.clock.pass(hours(25));
+    home.until_it_is(POWER, "unavailable").await?;
+    adapter.stop().await;
+    home.stop().await
+}
+
+#[tokio::test]
+async fn an_inverter_that_is_not_there_yet_at_night_is_no_error() -> TestResult {
+    let log = Log::listen();
+    let mut device = Device::plug_in().await?;
+    device.unplug().await;
+    device.put(1, BASE, &roof(900, 42_000, RUNNING, [300, 1000, 9000]));
+    let home = TestHome::at(datetime!(2021-06-21 23:30 +2), "Europe/Berlin")?;
+    assert!(berlin()?.is_some());
+    let pace = Pace {
+        longest_pause: Duration::from_millis(10),
+        ..quick()
+    };
+    let adapter = at_pace(&home, vec![place(&device, &[1])?], pace)?;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(log.lines(), [""; 0]);
+    home.clock.pass(hours(9));
+    within("a line in the log", async {
+        while log.lines().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await?;
+    assert!(log.lines()[0].contains("does not answer"));
+    device.plug_in_again().await?;
+    home.until_it_is(POWER, "900").await?;
+    assert_eq!(log.lines().len(), 1);
+    adapter.stop().await;
+    home.stop().await
+}
+
+/// A switch that notes what it is asked for.
+struct Machine(UnboundedSender<Command>);
+
+impl Control for Machine {
+    fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
+        let noted = self.0.send(command);
+        Box::pin(async move { noted.map_err(|_| ControlError::NotSupported) })
+    }
+}
+
+const RULE: &str = r#"
+- alias: "The washing machine runs on sun"
+  triggers:
+    - trigger: numeric_state
+      entity_id: sensor.solar_power_to_spare
+      above: 1500
+      for:
+        minutes: 10
+  actions:
+    - action: switch.turn_on
+      target:
+        entity_id: switch.washing_machine
+"#;
+
+/// From the registers of the inverter to the washing machine, on a day with
+/// clouds, and what the day has brought.
+#[tokio::test]
+async fn a_sunny_day_with_a_cloud_starts_the_washing_machine() -> TestResult {
+    let device = Device::plug_in().await?;
+    let home = TestHome::at(datetime!(2021-06-21 06:00 +2), "Europe/Berlin")?;
+    let (sender, mut asked) = unbounded_channel();
+    let machine = NewEntity {
+        platform: "test".to_owned(),
+        unique_id: "machine".to_owned(),
+        domain: "switch".to_owned(),
+        name: "Washing machine".to_owned(),
+        device: None,
+    };
+    home.home
+        .add_entity(machine, Some(Arc::new(Machine(sender))))?;
+    let file = rules::from_text(RULE).map_err(|problems| format!("{problems:?}"))?;
+    for rule in file.rules {
+        home.home.automations().add(rule.config)?;
+    }
+    device.put(1, BASE, &roof(50, 100_000, RUNNING, [350, 20_000, 30_000]));
+    let adapter = look_after(&home, vec![place(&device, &[1])?])?;
+    let config = EnergyConfig {
+        grid: Some(Grid {
+            power: Flow {
+                entity: "sensor.meter_power".to_owned(),
+                inverted: false,
+            },
+            taken: Some("sensor.meter_energy_consumed".to_owned()),
+            given: Some("sensor.meter_energy_produced".to_owned()),
+        }),
+        roofs: vec![Roof {
+            power: POWER.to_owned(),
+            energy: Some(ENERGY.to_owned()),
+        }],
+        // Longer than the adapter needs to show the inverter and the meter.
+        settle: Duration::from_millis(20),
+        look: Duration::from_millis(50),
+        ..EnergyConfig::default()
+    };
+    let energy = Energy::start(config, &home.home)?;
+    home.until_they_are(&[
+        ("sensor.rest_of_the_home_power", "400"),
+        ("sensor.solar_energy_today", "0"),
+    ])
+    .await?;
+
+    let spare = "sensor.solar_power_to_spare";
+    home.clock.pass(hours(4));
+    device.put(
+        1,
+        BASE,
+        &roof(2600, 104_000, RUNNING, [-2200, 20_100, 33_000]),
+    );
+    home.until_it_is(spare, "2200").await?;
+    home.clock.pass(Duration::from_secs(7 * 60));
+    // A cloud.
+    device.put(
+        1,
+        BASE,
+        &roof(700, 104_200, RUNNING, [-300, 20_100, 33_100]),
+    );
+    home.until_it_is(spare, "300").await?;
+    home.clock.pass(Duration::from_secs(20 * 60));
+    device.put(
+        1,
+        BASE,
+        &roof(2700, 104_500, RUNNING, [-2300, 20_100, 33_200]),
+    );
+    home.until_it_is(spare, "2300").await?;
+    home.clock.pass(Duration::from_secs(8 * 60));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(asked.try_recv().is_err(), "it was eight minutes");
+    home.clock.pass(Duration::from_secs(3 * 60));
+    let command = within("the washing machine", asked.recv()).await?;
+    assert_eq!(command, Some(Command::TurnOn { brightness: None }));
+
+    home.clock.pass(hours(11));
+    device.put(1, BASE, &roof(0, 125_000, SLEEPING, [400, 21_000, 45_000]));
+    home.until_they_are(&[
+        ("sensor.solar_energy_today", "25"),
+        ("sensor.energy_from_the_grid_today", "1"),
+        ("sensor.energy_to_the_grid_today", "15"),
+        ("sensor.rest_of_the_home_today", "11"),
+    ])
+    .await?;
+    energy.stop().await;
+    adapter.stop().await;
+    home.stop().await
+}

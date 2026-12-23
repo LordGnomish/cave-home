@@ -101,11 +101,6 @@ impl Device {
         }
     }
 
-    pub fn register(&self, unit: u8, address: u16) -> Option<u16> {
-        let model = self.shared.model.lock();
-        model.registers.get(&(unit, address)).copied()
-    }
-
     /// Take all registers of `unit` away.
     pub fn clear(&self, unit: u8) {
         let mut model = self.shared.model.lock();
@@ -176,6 +171,7 @@ impl Drop for Open {
 
 async fn serve(shared: Arc<Shared>, mut stream: TcpStream) -> Option<()> {
     let _open = Open::new(shared.clone());
+    stream.set_nodelay(true).ok()?;
     loop {
         let mut head = [0; 7];
         let hang_up = shared.hang_up.notified();
