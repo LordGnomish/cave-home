@@ -287,7 +287,7 @@ async fn a_gate_is_one_until_the_household_says_something_else() -> TestResult {
     for (id, class) in [
         ("cover.motor", "gate"),
         ("cover.balcony", "awning"),
-        // The box knows better, and somebody is asked before it closes.
+        // The box knows better, and it does not close with the blinds.
         ("cover.garage", "garage"),
     ] {
         assert_eq!(house.attribute(id, "device_class"), json!(class), "{id}");

@@ -118,8 +118,8 @@ impl DeviceClass {
         Self::ALL.into_iter().find(|class| class.word() == word)
     }
 
-    /// Whether it opens the way into the house, so that somebody is asked
-    /// before it closes, and nobody decides about it but the household.
+    /// Whether it opens the way into the house. The page of the home does not
+    /// take such a thing for a blind, and asks before it closes everything.
     #[must_use]
     pub const fn is_a_way_in(self) -> bool {
         matches!(self, Self::Garage | Self::Gate | Self::Door)

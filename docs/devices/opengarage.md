@@ -43,8 +43,8 @@ opengarage:
 
 ## What is in your home then
 
-- The door, which opens and closes. It is a garage door for your home, so
-  somebody is asked before it closes.
+- The door, which opens and closes. It is a garage door for your home: "all blinds
+  down" leaves it alone, and your home asks before it closes everything.
 - Whether there is a car, if the device can tell.
 - A problem, when the door was to close and has not. The reason is with it if the
   device knows one.

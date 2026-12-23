@@ -437,7 +437,7 @@ fn cover(device: &Device, kind: &Kind, beside: &Beside) -> (String, Value) {
 }
 
 /// What it is. What the box calls a garage door or a gate stays one, so that
-/// somebody is asked before it closes.
+/// nobody closes it together with the blinds.
 pub fn class(kind: &Kind, wish: &Wish) -> DeviceClass {
     if kind.class.is_a_way_in() && !kind.is_a_guess() {
         kind.class

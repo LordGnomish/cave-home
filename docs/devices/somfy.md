@@ -60,8 +60,9 @@ somfy:
 | `devices` | the names in the app, each with a `name`, a `device_class`, or both |
 
 A `device_class` is for older motors of which the box does not know what they
-move. Until you say what such a motor moves, your home takes it for a gate and
-asks before it closes it. It can be `awning`, `blind`, `curtain`, `door`,
+move. Until you say what such a motor moves, your home takes it for a gate: "all
+blinds down" leaves it alone, and your home asks before it closes everything. It
+can be `awning`, `blind`, `curtain`, `door`,
 `garage`, `gate`, `shade`, `shutter` or `window`. What the box itself calls a
 garage door or a gate stays one.
 
