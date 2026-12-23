@@ -21,6 +21,8 @@ pub enum PresenceError {
     /// The numbers of a report or of a zone.
     #[error("this is no place: {0}")]
     NoPlace(#[from] NoPlace),
+    #[error("the accuracy of a position has to be a number of metres, 0 or more")]
+    Accuracy,
     #[error("the radius of a zone has to be a number of metres, 0 or more")]
     ZoneRadius,
     #[error("a zone needs a name")]

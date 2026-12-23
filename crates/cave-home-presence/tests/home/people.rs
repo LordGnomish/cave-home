@@ -472,10 +472,22 @@ async fn reports_that_make_no_sense() -> TestResult {
     let nowhere = Seen::At {
         latitude: 141.0,
         longitude: 28.9,
-        accuracy: f64::NAN,
+        accuracy: 5.0,
     };
     let refused = rig.presence.report(PHONE, nowhere).err().ok_or("taken")?;
-    assert!(!refused.to_string().contains("141"), "{refused}");
+    assert_eq!(
+        refused.to_string(),
+        "this is no place: the latitude has to be a number from -90 to 90"
+    );
+    for accuracy in [f64::NAN, f64::INFINITY, -1.0] {
+        let vague = Seen::At {
+            latitude: 41.0,
+            longitude: 28.9,
+            accuracy,
+        };
+        let refused = rig.presence.report(PHONE, vague);
+        assert_eq!(refused, Err(PresenceError::Accuracy));
+    }
     assert_eq!(rig.state(PHONE), "unknown");
     rig.stop().await
 }

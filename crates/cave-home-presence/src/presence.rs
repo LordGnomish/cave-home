@@ -132,7 +132,10 @@ impl Presence {
             accuracy,
         } = seen
         {
-            Place::new(latitude, longitude, accuracy)?;
+            Place::new(latitude, longitude, 0.0)?;
+            if !accuracy.is_finite() || accuracy < 0.0 {
+                return Err(PresenceError::Accuracy);
+            }
         }
         self.0.in_turn(|inner| {
             inner.known.lock().note(who, seen, &inner.home)?;
