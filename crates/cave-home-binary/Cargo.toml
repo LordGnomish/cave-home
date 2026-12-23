@@ -57,10 +57,11 @@ cave-home-hub                 = { path = "../cave-home-hub" }
 cave-home-files               = { path = "../cave-home-files" }
 
 # The devices of the household in the running home: those with Tasmota, what
-# belongs to a Hue bridge, and those with ESPHome.
+# belongs to a Hue bridge, those with ESPHome, and those with Matter.
 cave-home-devices             = { path = "../cave-home-devices" }
 cave-home-hue                 = { path = "../cave-home-hue" }
 cave-home-esphome             = { path = "../cave-home-esphome" }
+cave-home-matter              = { path = "../cave-home-matter" }
 
 # What the household writes about its home: `configuration.yaml`, with the files
 # it includes.
@@ -120,6 +121,8 @@ rustls-pemfile = { version = "2", optional = true }
 tls = ["dep:tokio-rustls", "dep:rustls", "dep:rustls-pemfile"]
 
 [dev-dependencies]
+# A lamp with Matter that tells everybody on this computer that it is there.
+cave-home-matter = { path = "../cave-home-matter", features = ["testing"] }
 # A device that answers over HTTP, for the tests with a wallbox.
 cave-home-energy = { path = "../cave-home-energy", features = ["testing"] }
 parking_lot      = "0.12"

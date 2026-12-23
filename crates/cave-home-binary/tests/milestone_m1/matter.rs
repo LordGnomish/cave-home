@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Matter devices in the home of a family: somebody types the code of a lamp, a
+//! rule switches it, and one day it goes. Everything is done with the commands
+//! of `cave-home`.
+//!
+//! The lamp is simulated. It speaks the protocol over sockets of this computer,
+//! and the home finds it as it finds every device: the lamp announces itself. No
+//! real one has been connected yet.
+
+use crate::program::{Program, says};
+use crate::scratch::Scratch;
+use crate::support::{TestError, TestResult, within};
+use cave_home_matter::discovery::Network;
+use cave_home_matter::store::FILE_NAME;
+use cave_home_matter::testing::air::OnAir;
+use cave_home_matter::testing::device::{DIGITS, Device, Memory, at};
+use cave_home_matter::tlv::Value;
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+use std::time::Duration;
+use tokio::time::sleep;
+
+const LAMP: &str = "light.example_lamp";
+const DOOR: &str = "binary_sensor.example_lamp_door";
+
+const SETTINGS: &str = "\
+automation:
+  - alias: Light when somebody comes
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.example_lamp_door
+        to: \"on\"
+    actions:
+      - action: light.turn_on
+        target:
+          entity_id: light.example_lamp
+";
+
+/// `cave-home <arguments>` for the home in `folder`, and somebody who types
+/// `answer`.
+fn asked(folder: &Path, arguments: &[&str], answer: &str) -> Result<Output, TestError> {
+    let mut process = Command::new(env!("CARGO_BIN_EXE_cave-home"))
+        .args(arguments)
+        .arg("--data-dir")
+        .arg(folder)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut keyboard = process.stdin.take().ok_or("no keyboard")?;
+    // Whoever asks nothing does not read it.
+    let _ = keyboard.write_all(answer.as_bytes());
+    drop(keyboard);
+    Ok(process.wait_with_output()?)
+}
+
+/// What it says that cannot be done.
+fn refuses(folder: &Path, arguments: &[&str], answer: &str) -> Result<String, TestError> {
+    let output = asked(folder, arguments, answer)?;
+    assert!(!output.status.success(), "{arguments:?}");
+    Ok(String::from_utf8(output.stderr)?)
+}
+
+/// What it says when it has done something.
+fn does(folder: &Path, arguments: &[&str]) -> Result<String, TestError> {
+    let folder = folder.to_str().ok_or("no text")?;
+    says(&[arguments, &["--data-dir", folder]].concat())
+}
+
+/// Wait until `what` is true.
+async fn is_so(name: &str, mut what: impl FnMut() -> Result<bool, TestError>) -> TestResult {
+    let waiting = async {
+        while !what()? {
+            sleep(Duration::from_millis(20)).await;
+        }
+        Ok(())
+    };
+    within(name, waiting).await?
+}
+
+fn is_on(lamp: &Device) -> bool {
+    lamp.get(at(1, 6, 0)) == Some(Value::Bool(true))
+}
+
+/// The lamp has a contact for a door, which is closed.
+fn lamp_with_a_door() -> Result<Memory, TestError> {
+    Ok(Memory::lamp()?
+        .talkative()
+        .with(2, &[0x0015], [(0x45, 0, Value::Bool(true))]))
+}
+
+async fn door_is_open(lamp: &Device, is_open: bool) {
+    lamp.set(at(2, 0x45, 0), Value::Bool(!is_open)).await;
+}
+
+/// No section and no file is needed: the code of the first device is enough.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lamp_comes_with_its_code_and_goes_when_somebody_says_so() -> TestResult {
+    let folder = Scratch::new()?;
+    let folder = folder.path();
+    fs::write(folder.join("configuration.yaml"), SETTINGS)?;
+    let network = Network::by_hand();
+    let _air = OnAir::new(&network)?;
+    let lamp = Device::start(lamp_with_a_door()?, &network).await?;
+
+    let home = Program::run(folder, &[]).await?;
+    let nobody = does(folder, &["matter", "devices"])?;
+    assert!(nobody.contains("cave-home matter add"), "{nobody}");
+    // One digit is another one. Nothing is made for that.
+    let why = refuses(folder, &["matter", "add", "34970112333"], "")?;
+    assert!(why.contains("code"), "{why}");
+    assert!(!folder.join(FILE_NAME).exists());
+
+    let added = does(folder, &["matter", "add", DIGITS])?;
+    assert!(added.contains(LAMP) && added.contains(DOOR), "{added}");
+    assert!(lamp.is_member());
+    let known = does(folder, &["matter", "devices"])?;
+    assert!(
+        known.contains("Example Lamp") && known.contains(LAMP),
+        "{known}"
+    );
+    assert!(!known.contains("cannot be reached"), "{known}");
+    is_so("it is among the devices of the home", || {
+        Ok(does(folder, &["devices"])?.contains(LAMP))
+    })
+    .await?;
+
+    assert!(!is_on(&lamp));
+    door_is_open(&lamp, true).await;
+    is_so("the rule switches it on", || Ok(is_on(&lamp))).await?;
+    let printed = home.stop().await?.join("\n");
+    assert!(!printed.contains("did not end in time"), "{printed}");
+    assert!(!printed.contains(DIGITS), "{printed}");
+
+    lamp.set(at(1, 6, 0), Value::Bool(false)).await;
+    door_is_open(&lamp, false).await;
+    let home = Program::run(folder, &[]).await?;
+    is_so("it is there again", || {
+        let known = does(folder, &["matter", "devices"])?;
+        Ok(known.contains(LAMP) && !known.contains("cannot be reached"))
+    })
+    .await?;
+    door_is_open(&lamp, true).await;
+    is_so("the rule switches it on again", || Ok(is_on(&lamp))).await?;
+
+    // Somebody is asked first, and thinks again.
+    let remove = ["matter", "remove", LAMP];
+    for answer in ["n\n", "", "what?\n"] {
+        let output = asked(folder, &remove, answer)?;
+        let said = String::from_utf8(output.stdout)?;
+        assert!(said.contains(LAMP) && said.contains(DOOR), "{said}");
+        assert!(!output.status.success());
+    }
+    assert!(lamp.is_member());
+    let output = asked(folder, &remove, "y\n")?;
+    let said = String::from_utf8(output.stdout)?;
+    assert!(output.status.success(), "{said}");
+    assert!(!lamp.is_member());
+    let known = does(folder, &["matter", "devices"])?;
+    assert!(!known.contains(LAMP), "{known}");
+    let why = refuses(folder, &remove, "y\n")?;
+    assert!(why.contains("no Matter device"), "{why}");
+    is_so("it is no device of the home any more", || {
+        let known = does(folder, &["devices"])?;
+        Ok(!known.contains(LAMP) && !known.contains(DOOR))
+    })
+    .await?;
+    home.stop().await?;
+    let why = refuses(folder, &["matter", "devices"], "")?;
+    assert!(why.contains("does not run at the moment"), "{why}");
+    Ok(())
+}
+
+/// The home goes on without its Matter devices, and says what to do.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_damaged_key_is_one_sentence() -> TestResult {
+    let folder = Scratch::new()?;
+    let folder = folder.path();
+    let file = folder.join(FILE_NAME);
+    fs::write(&file, "{")?;
+    let mut home = Program::run(folder, &[]).await?;
+    let line = home.said("your home starts without Matter")?;
+    assert!(line.contains("is damaged"), "{line}");
+    assert_eq!(fs::read_to_string(&file)?, "{");
+    let why = refuses(folder, &["matter", "add", DIGITS], "")?;
+    assert!(why.contains("the log of your home"), "{why}");
+    // Somebody puts it right.
+    fs::remove_file(&file)?;
+    home.wait_for("Matter works now").await?;
+    home.stop().await?;
+    Ok(())
+}
+
+/// Whoever wants to be ready for them writes `matter:`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_section_starts_it_without_a_device() -> TestResult {
+    let folder = Scratch::new()?;
+    let folder = folder.path();
+    fs::write(folder.join("configuration.yaml"), "matter:\n")?;
+    let home = Program::run(folder, &[]).await?;
+    assert!(folder.join(FILE_NAME).exists());
+    home.stop().await?;
+    Ok(())
+}

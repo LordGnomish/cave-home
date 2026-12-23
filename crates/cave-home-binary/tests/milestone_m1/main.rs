@@ -24,6 +24,7 @@ mod configuration;
 mod criterion;
 mod esphome;
 mod log;
+mod matter;
 mod program;
 mod robots;
 #[path = "../scratch/mod.rs"]

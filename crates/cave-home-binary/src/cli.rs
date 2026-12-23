@@ -1239,6 +1239,9 @@ mod tests {
             "check-automations",
             "check-config",
             "hue pair",
+            "matter add",
+            "matter devices",
+            "matter remove",
             "config show",
             "version",
         ] {
@@ -1260,6 +1263,7 @@ mod tests {
             "check-automations",
             "check-config",
             "hue",
+            "matter",
             "config",
             "version",
         ] {
@@ -1503,7 +1507,7 @@ mod tests {
 
     #[test]
     fn every_command_shows_a_page_of_its_own_when_it_is_asked_for_help() -> TestResult {
-        let commands: [(&[&str], &str); 21] = [
+        let commands: [(&[&str], &str); 23] = [
             (&["run"], "run"),
             (&["devices"], "devices"),
             (&["check-automations"], "check-automations"),
@@ -1511,6 +1515,8 @@ mod tests {
             (&["check-config"], "check-config"),
             (&["hue"], "hue"),
             (&["hue", "pair"], "hue"),
+            (&["matter"], "matter"),
+            (&["matter", "add"], "matter"),
             (&["server"], "server"),
             (&["serve"], "server"),
             (&["agent"], "agent"),
@@ -1555,6 +1561,7 @@ mod tests {
             Some("check-automations"),
             Some("check-config"),
             Some("hue"),
+            Some("matter"),
             Some("server"),
             Some("agent"),
             Some("etcd"),
@@ -1698,6 +1705,93 @@ mod tests {
             "yaml", "mqtt", "server", "node", "config", "section", "syntax",
         ] {
             assert!(!lower.contains(word), "`{word}` in: {page}");
+        }
+    }
+
+    #[test]
+    fn what_a_person_wants_of_matter_goes_to_the_home() -> TestResult {
+        let flags = |data_dir: Option<&str>| {
+            let mut flags = ConfigLayer::empty(Layer::Flags);
+            flags.data_dir = data_dir.map(str::to_string);
+            Box::new(flags)
+        };
+        let order = |words: &[&str], data_dir| Command::Order {
+            to: "matter",
+            words: argv(words),
+            flags: flags(data_dir),
+        };
+        let cases: [(&[&str], Command); 6] = [
+            // The digits as they stand on the box, in one piece or in several.
+            (
+                &["add", "3497-011-2332"],
+                order(&["add", "3497-011-2332"], None),
+            ),
+            (
+                &["add", "3497", "011", "--data-dir", "/srv/ch", "2332"],
+                order(&["add", "3497 011 2332"], Some("/srv/ch")),
+            ),
+            (&["add", "MT:Y.K9"], order(&["add", "MT:Y.K9"], None)),
+            (&["devices"], order(&["devices"], None)),
+            (
+                &["remove", "light.porch"],
+                Command::OrderAfterAsking {
+                    to: "matter",
+                    words: argv(&["remove", "light.porch"]),
+                    flags: flags(None),
+                },
+            ),
+            (
+                &["remove", "--yes", "light.porch"],
+                order(&["remove", "light.porch", "--yes"], None),
+            ),
+        ];
+        for (arguments, expected) in cases {
+            let line = [&["matter"], arguments].concat();
+            assert_eq!(parse(&argv(&line))?, expected, "{line:?}");
+        }
+        let topic = Some("matter".to_string());
+        assert_eq!(
+            parse(&argv(&["matter", "--help"]))?,
+            Command::Help { topic }
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_yes_is_a_yes() {
+        for answer in ["y\n", "yes\r\n", " Yes "] {
+            assert!(agrees(answer), "{answer:?}");
+        }
+        for answer in ["", "\n", "n", "no", "yesterday", "y n"] {
+            assert!(!agrees(answer), "{answer:?}");
+        }
+    }
+
+    #[test]
+    fn an_order_for_matter_is_complete_and_has_nothing_else() {
+        let refused = |arguments: &[&str]| parse(&argv(&[&["matter"], arguments].concat())).err();
+        for arguments in [&[][..], &["add"], &["remove"], &["remove", "--yes"]] {
+            let error = refused(arguments);
+            assert!(
+                matches!(error, Some(ParseError::MissingArgument(_))),
+                "{arguments:?}: {error:?}"
+            );
+        }
+        assert_eq!(
+            refused(&["leave"]),
+            Some(ParseError::UnknownCommand("matter leave".to_string()))
+        );
+        for arguments in [["add", "--yes"], ["devices", "--yes"]] {
+            assert_eq!(
+                refused(&arguments),
+                Some(ParseError::UnknownFlag("--yes".to_string()))
+            );
+        }
+        for arguments in [&["devices", "lamp"][..], &["remove", "a", "lamp"]] {
+            assert_eq!(
+                refused(arguments),
+                Some(ParseError::UnexpectedArgument("lamp".to_string()))
+            );
         }
     }
 
