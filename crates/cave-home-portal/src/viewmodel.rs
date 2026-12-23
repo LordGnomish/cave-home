@@ -438,6 +438,57 @@ mod tests {
     }
 
     #[test]
+    fn a_device_that_has_not_reported_is_not_shown_in_a_state() {
+        let silent = [
+            EntityState::on_off(""),
+            EntityState::on_off("unknown"),
+            EntityState::on_off("unavailable"),
+            EntityState::on_off("Unavailable"),
+        ];
+        for domain in Domain::ALL.into_iter().filter(|d| *d != Domain::Scene) {
+            for state in &silent {
+                let t = tile(&ent(domain), state, Lang::En);
+                assert_eq!(t.status, "Not responding", "{domain:?}, {state:?}");
+                assert!(!t.active, "{domain:?}, {state:?}");
+                assert_eq!(t.actions, [] as [Action; 0], "{domain:?}, {state:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_scene_that_never_ran_can_be_run() {
+        // The state of a scene is when it ran last, and nobody knows that of
+        // a new one.
+        for state in ["", "unknown"] {
+            let t = tile(&ent(Domain::Scene), &EntityState::on_off(state), Lang::En);
+            assert_eq!(t.actions.len(), 1, "{state:?}");
+            assert_eq!(t.status, "", "{state:?}");
+        }
+        let gone = tile(
+            &ent(Domain::Scene),
+            &EntityState::on_off("unavailable"),
+            Lang::En,
+        );
+        assert_eq!(gone.status, "Not responding");
+        assert_eq!(gone.actions, [] as [Action; 0]);
+    }
+
+    #[test]
+    fn a_number_is_written_the_way_its_language_writes_it() {
+        let e = ent(Domain::Sensor);
+        let power = EntityState::on_off("")
+            .with_number("value", 4.25)
+            .with_string("unit", "kW");
+        assert_eq!(tile(&e, &power, Lang::En).status, "4.2 kW");
+        assert_eq!(tile(&e, &power, Lang::De).status, "4,2 kW");
+        assert_eq!(tile(&e, &power, Lang::Tr).status, "4,2 kW");
+        let whole = EntityState::on_off("").with_number("value", 62.0);
+        for lang in Lang::ALL {
+            assert_eq!(tile(&e, &whole, lang).status, "62");
+        }
+    }
+
+    #[test]
     fn scene_offers_only_a_run_action() {
         let e = ent(Domain::Scene);
         let t = tile(&e, &EntityState::on_off("idle"), Lang::Tr);

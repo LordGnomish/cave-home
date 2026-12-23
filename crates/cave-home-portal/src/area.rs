@@ -264,6 +264,18 @@ mod tests {
     }
 
     #[test]
+    fn a_device_whose_room_does_not_exist_has_no_room() {
+        let mut h = sample();
+        h.add_entity(Entity::new("fan", "Fan", Domain::Switch, Some("attic")));
+        let names: Vec<_> = h.unassigned().iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["Garage plug", "Fan"]);
+        // The room arrives later: the device is in it and no longer without.
+        h.add_area(Area::new("attic", "Attic", "door"));
+        assert_eq!(h.unassigned().len(), 1);
+        assert_eq!(h.entities_in("attic").len(), 1);
+    }
+
+    #[test]
     fn area_lookup_works() {
         let h = sample();
         assert_eq!(h.area("bed").map(|a| a.name.as_str()), Some("Bedroom"));
