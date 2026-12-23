@@ -256,5 +256,18 @@
  "a plan goes forward": "refused",
  "the times of a plan do not overlap": "refused",
  "a time in a plan has an end": "refused",
- "data of a plan is simple": "refused"
+ "data of a plan is simple": "refused",
+ "scenes know when they were turned on": [
+  {"states": {"input_boolean.a": {"state": "on", "attributes": {"editable": false}}, "scene.cok_gec": {"state": "unknown", "attributes": {"entity_id": [], "id": "7", "friendly_name": "Çok geç"}}, "scene.film": {"state": "unknown", "attributes": {"entity_id": ["input_boolean.a", "light.none"], "id": "1666", "icon": "mdi:movie", "friendly_name": "Film"}}, "scene.the_evening": {"state": "2026-01-01T07:00:00+00:00", "attributes": {"entity_id": ["input_boolean.a"], "friendly_name": "The evening"}}}, "events": []},
+  {"states": {"input_boolean.a": {"state": "on", "attributes": {"editable": false}}, "scene.cok_gec": {"state": "unknown", "attributes": {"entity_id": [], "id": "7", "friendly_name": "Çok geç"}}, "scene.film": {"state": "2026-03-02T10:00:00+00:00", "attributes": {"entity_id": ["input_boolean.a", "light.none"], "id": "1666", "icon": "mdi:movie", "friendly_name": "Film"}}, "scene.the_evening": {"state": "2026-01-01T07:00:00+00:00", "attributes": {"entity_id": ["input_boolean.a"], "friendly_name": "The evening"}}}, "events": []},
+  {"states": {"input_boolean.a": {"state": "on", "attributes": {"editable": false}}, "scene.cok_gec": {"state": "unknown", "attributes": {"entity_id": [], "id": "7", "friendly_name": "Çok geç"}}, "scene.film": {"state": "2026-03-02T10:00:00+00:00", "attributes": {"entity_id": ["input_boolean.a", "light.none"], "id": "1666", "icon": "mdi:movie", "friendly_name": "Film"}}, "scene.the_evening": {"state": "2026-01-01T07:00:00+00:00", "attributes": {"entity_id": ["input_boolean.a"], "friendly_name": "The evening"}}}, "events": []},
+  {"states": {"input_boolean.a": {"state": "on", "attributes": {"editable": false}}, "scene.cok_gec": {"state": "unknown", "attributes": {"entity_id": [], "id": "7", "friendly_name": "Çok geç"}}, "scene.film": {"state": "2026-03-02T10:00:01+00:00", "attributes": {"entity_id": ["input_boolean.a", "light.none"], "id": "1666", "icon": "mdi:movie", "friendly_name": "Film"}}, "scene.the_evening": {"state": "2026-03-02T10:00:01+00:00", "attributes": {"entity_id": ["input_boolean.a"], "friendly_name": "The evening"}}}, "events": []},
+  {"states": {"input_boolean.a": {"state": "on", "attributes": {"editable": false}}, "scene.cok_gec": {"state": "unknown", "attributes": {"entity_id": [], "id": "7", "friendly_name": "Çok geç"}}, "scene.film": {"state": "2026-03-02T10:00:01+00:00", "attributes": {"entity_id": ["input_boolean.a", "light.none"], "id": "1666", "icon": "mdi:movie", "friendly_name": "Film"}}, "scene.the_evening": {"state": "2026-03-02T10:00:01+00:00", "attributes": {"entity_id": ["input_boolean.a"], "friendly_name": "The evening"}}}, "events": [], "error": true},
+  {"states": {"input_boolean.a": {"state": "on", "attributes": {"editable": false}}, "scene.cok_gec": {"state": "unknown", "attributes": {"entity_id": [], "id": "7", "friendly_name": "Çok geç"}}, "scene.film": {"state": "2026-03-02T10:00:01+00:00", "attributes": {"entity_id": ["input_boolean.a", "light.none"], "id": "1666", "icon": "mdi:movie", "friendly_name": "Film"}}, "scene.the_evening": {"state": "2026-03-02T10:00:01+00:00", "attributes": {"entity_id": ["input_boolean.a"], "friendly_name": "The evening"}}}, "events": [], "error": true}
+ ],
+ "a scene needs a name": "refused",
+ "a scene needs entities": "refused",
+ "a scene has ids of entities": "refused",
+ "a state in a scene is a text": "refused",
+ "an entity in a scene has a state": "refused"
 }

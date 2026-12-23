@@ -461,3 +461,33 @@
 - {name: the times of a plan do not overlap, config: "schedule: {a: {name: A, monday: [{from: '10:00', to: '12:00'}, {from: '11:00', to: '13:00'}]}}"}
 - {name: a time in a plan has an end, config: "schedule: {a: {name: A, monday: [{from: '10:00'}]}}"}
 - {name: data of a plan is simple, config: "schedule: {a: {name: A, monday: [{from: '10:00', to: '11:00', data: {a: [1]}}]}}"}
+
+# ---- scene
+- name: scenes know when they were turned on
+  config: |
+    input_boolean:
+      a: {initial: true}
+    scene:
+      - name: Film
+        id: "1666"
+        icon: mdi:movie
+        entities: {input_boolean.a: on, light.none: {state: "off", brightness: 3}}
+        metadata: {}
+      - name: The evening
+        entities: {input_boolean.a: "on"}
+      - id: 7
+        name: Çok geç
+        entities: {}
+  before:
+    scene.the_evening: {state: "2026-01-01T07:00:00+00:00"}
+  steps:
+    - {call: scene.turn_on, for: scene.film}
+    - {pass: 1}
+    - {call: scene.turn_on, for: [scene.film, scene.the_evening], data: {transition: 2}}
+    - {call: scene.turn_on, for: scene.film, data: {transition: fast}}
+    - {call: scene.turn_on, for: scene.film, data: {speed: 1}}
+- {name: a scene needs a name, config: "scene: [{entities: {light.a: 'on'}}]"}
+- {name: a scene needs entities, config: "scene: [{name: A}]"}
+- {name: a scene has ids of entities, config: "scene: [{name: A, entities: {lamp: 'on'}}]"}
+- {name: a state in a scene is a text, config: "scene: [{name: A, entities: {input_number.a: 5}}]"}
+- {name: an entity in a scene has a state, config: "scene: [{name: A, entities: {light.a: {brightness: 5}}}]"}

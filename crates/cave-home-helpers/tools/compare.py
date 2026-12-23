@@ -192,6 +192,9 @@ class Case:
             for name in config:
                 is_right &= await async_setup_component(hass, name, config)
             await self.settle()
+            if "scene" in config:
+                # A scene that is wrong is only left out there.
+                is_right &= bool(hass.states.async_entity_ids("scene"))
             if not is_right:
                 return "refused"
             self.show()
@@ -246,6 +249,42 @@ class Case:
         self.show(**more)
 
 
+async def calls_of_scene(case, folder):
+    """The services that are called to bring what is `there` into a `scene`."""
+    from homeassistant.core import State
+    from homeassistant.helpers.state import async_reproduce_state
+
+    hass, calls = await new_home(folder, "UTC"), {}
+
+    async def note(call):
+        data = dict(call.data)
+        name = data.pop("entity_id")
+        calls.setdefault(name, []).append([call.service, data])
+
+    services = (
+        "turn_on turn_off lock unlock open set_value set_options select_option "
+        "set_datetime start pause cancel set_cover_position open_cover close_cover "
+        "set_cover_tilt_position open_cover_tilt close_cover_tilt set_percentage "
+        "set_preset_mode oscillate set_direction set_hvac_mode set_temperature "
+        "set_swing_mode set_swing_horizontal_mode set_fan_mode set_humidity"
+    ).split()
+    for name, there in case["there"].items():
+        hass.states.async_set(name, there["state"], there.get("attributes", {}))
+        for service in services:
+            hass.services.async_register(name.split(".")[0], service, note)
+    wanted = []
+    for name, info in case["scene"].items():
+        info = dict(info) if isinstance(info, dict) else {"state": info}
+        state = info.pop("state")
+        state = {True: "on", False: "off"}.get(state, state)
+        wanted.append(State(name, state, info))
+    options = {"transition": case["transition"]} if "transition" in case else {}
+    await async_reproduce_state(hass, wanted, reproduce_options=options)
+    await hass.async_block_till_done()
+    await hass.async_stop(force=True)
+    return [{name: calls.get(name, [])} for name in case["scene"]]
+
+
 def play(case):
     loop = Loop()
     asyncio.set_event_loop(loop)
@@ -254,6 +293,8 @@ def play(case):
     os.environ["TZ"] = case.get("zone", "UTC")
     time.tzset()
     with tempfile.TemporaryDirectory() as folder:
+        if "scene" in case:
+            return loop.run_until_complete(calls_of_scene(case, folder))
         return loop.run_until_complete(Case(case, loop).play(folder))
 
 

@@ -5,6 +5,7 @@
 mod config;
 mod files;
 mod rules;
+mod scenes;
 mod support;
 mod timers;
 mod turns;
