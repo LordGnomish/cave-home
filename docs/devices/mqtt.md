@@ -102,6 +102,9 @@ line that names its place:
 sudo journalctl -u cave-home | grep "cannot be shown"
 ```
 
+One device can have 256 things in your home, and one announcement up to 512 parts.
+What goes beyond that is left out, and the log says so.
+
 There is no line for a part that the device itself has marked as not needed at
 first (`enabled_by_default: false`), and it is not shown. Nor is there one for a
 device that your home has in another way already: it is on the page once.

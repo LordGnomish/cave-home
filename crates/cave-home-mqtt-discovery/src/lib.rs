@@ -129,9 +129,11 @@
 //! | things of one device | [`MAX_ENTITIES_OF_A_DEVICE`] | the next one is left out |
 //! | things, devices | [`MAX_ENTITIES`], [`MAX_DEVICES`] | the next one is left out; those the home knows keep their place |
 //! | an announcement | 32 KiB for one thing, 256 KiB for a device | it is left out |
+//! | what all parts of a device have in common | 4 KiB, 16 topics that say whether they are there, 512 parts | it is left out |
+//! | what `~` puts into the topics of a thing | 64 KiB | it is left out |
 //! | any other message | 1 MiB | it is not looked at |
 //! | things that belong to no device | [`MAX_ENTITIES_WITHOUT_DEVICE`] | the next one is left out |
-//! | a template | 4096 bytes, 64 products, 10 000 steps, fewer the more there is to look at, 256 KiB of text; its filters can add four times what it is given, or 4 KiB | the announcement is left out, or the message is not used |
+//! | a template | 4096 bytes, 64 products, 10 000 steps, fewer the more there is to look at, 256 KiB of text; its filters can add four times what it is given, or 4 KiB, and look at 20 000 items; what goes to every item of a list has 255 bytes; a list is sorted by four names | the announcement is left out, or the message is not used |
 //! | a word that a device says of itself | 255 bytes | it is not used |
 //! | attributes of a thing | 128, with 16 KiB | the message is not used |
 //! | what the home is told of one thing | 20 states at once, then 5 a second | the last state is told when it is time |
