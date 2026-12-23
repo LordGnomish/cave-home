@@ -595,7 +595,7 @@ mod tests {
     ) -> Result<Whereabouts, std::net::AddrParseError> {
         let port = |port| {
             let listens_at = SocketAddr::new("0.0.0.0".parse()?, port);
-            Ok((listens_at, Known::new(at("hub", port))))
+            Ok((listens_at, Known::new(at("hub", port), false)))
         };
         Ok(Whereabouts {
             devices: devices
@@ -619,7 +619,12 @@ mod tests {
             let tunnel = Ipv4Addr::new(198, 51, 100, 2);
             let mut look = |host: &str| {
                 let find = |listens_at: SocketAddr| (at(host, listens_at.port()), true);
-                whereabouts.look(find, |_| vec![tunnel], |line| said.push(line.to_owned()))
+                whereabouts.look(
+                    find,
+                    |_| vec![tunnel],
+                    |_| false,
+                    |line| said.push(line.to_owned()),
+                )
             };
             assert_eq!(look("hub"), None);
             assert_eq!(look("192.0.2.7").as_deref(), Some(expected));
@@ -653,7 +658,12 @@ mod tests {
         for host in ["192.0.2.7", "192.0.2.20"] {
             said.clear();
             let find = |listens_at: SocketAddr| (at(host, listens_at.port()), true);
-            whereabouts.look(find, |_| vec![], |line| said.push(line.to_owned()));
+            whereabouts.look(
+                find,
+                |_| vec![],
+                |_| false,
+                |line| said.push(line.to_owned()),
+            );
         }
         let [devices, page] = &said[..] else {
             return Err(format!("{said:?}").into());
@@ -675,6 +685,46 @@ mod tests {
             page.contains("no longer at http://192.0.2.7:8123"),
             "{page}"
         );
+        Ok(())
+    }
+
+    /// A hub on Wi-Fi gets a cable as well. The lamps still find it at the
+    /// address they have.
+    #[test]
+    fn an_address_that_is_still_there_is_not_called_gone() -> TestResult {
+        let mut whereabouts = without_an_address(Some(1883), 8123)?;
+        let mut said = Vec::new();
+        for host in ["192.0.2.7", "192.0.2.20"] {
+            said.clear();
+            let find = |listens_at: SocketAddr| (at(host, listens_at.port()), true);
+            whereabouts.look(
+                find,
+                |_| vec![],
+                |_| true,
+                |line| said.push(line.to_owned()),
+            );
+        }
+        let [devices, page] = &said[..] else {
+            return Err(format!("{said:?}").into());
+        };
+        assert!(
+            devices.contains("can connect to 192.0.2.20:1883"),
+            "{devices}"
+        );
+        assert!(page.contains("is at http://192.0.2.20:8123 "), "{page}");
+        for line in &said {
+            for gone in ["instead of", "no longer", "do not find", "192.0.2.7"] {
+                assert!(!line.contains(gone), "`{gone}`: {line}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn this_computer_knows_which_addresses_it_has() -> TestResult {
+        assert!(is_still_here("127.0.0.1".parse()?));
+        // One for documentation, which nobody has (RFC 5737).
+        assert!(!is_still_here("192.0.2.7".parse()?));
         Ok(())
     }
 

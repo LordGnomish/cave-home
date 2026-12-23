@@ -513,7 +513,7 @@ mod tests {
         };
         let (nowhere, first, second) =
             (place(&[])?, place(&["192.0.2.7"])?, place(&["192.0.2.20"])?);
-        let mut known = Known::new(nowhere.clone());
+        let mut known = Known::new(nowhere.clone(), false);
         let tunnel = place(&["198.51.100.2"])?;
         for (now, is_sure, is_news) in [
             (&nowhere, false, false),
@@ -538,6 +538,34 @@ mod tests {
             }
         }
         assert_eq!(known.place(), &first);
+        Ok(())
+    }
+
+    /// A computer in a container has no real card, and one with IPv6 alone
+    /// none that is known. Every address counts there, but not after a sure one.
+    #[test]
+    fn without_a_sure_address_every_other_one_is_news() -> TestResult {
+        let place = |own: &str| -> Result<Place, Box<dyn std::error::Error>> {
+            let host = host("0.0.0.0", &[own])?;
+            Ok(Place { host, port: 8123 })
+        };
+        let (first, second, third) = (
+            place("192.0.2.7")?,
+            place("192.0.2.20")?,
+            place("192.0.2.30")?,
+        );
+        let mut known = Known::new(first.clone(), false);
+        assert_eq!(known.is_now(second.clone(), false), Some(first.clone()));
+        assert_eq!(known.is_now(first.clone(), false), Some(second.clone()));
+        assert_eq!(known.is_now(second.clone(), true), Some(first.clone()));
+        assert_eq!(known.is_now(third.clone(), false), None);
+        // The same address, and a real card has it now.
+        let mut known = Known::new(first.clone(), false);
+        assert_eq!(known.is_now(first.clone(), true), None);
+        assert_eq!(known.is_now(third.clone(), false), None);
+        // It was sure at the start.
+        let mut known = Known::new(first, true);
+        assert_eq!(known.is_now(third, false), None);
         Ok(())
     }
 

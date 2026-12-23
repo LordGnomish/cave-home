@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The settings of the household, in the file of the package.
 
+mod scratch;
+
 use cave_home_binary::config::{Config, ConfigLayer, Layer};
-use cave_home_binary::options::{Trouble, in_text, refused_port, words_in};
+use cave_home_binary::options::{Trouble, in_text, read, refused_port, words_in};
+use scratch::Scratch;
 use std::path::Path;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -55,6 +58,15 @@ fn the_options_are_those_the_service_gets() -> TestResult {
         ("export CAVE_HOME_OPTIONS=--a", ""),
         ("CAVE_HOME_OPTIONS=\"--name a;b\"", "--name|a;b"),
         ("; CAVE_HOME_OPTIONS=--a", ""),
+        // A space from a web page is no space for systemd.
+        ("CAVE_HOME_OPTIONS=\"--name\u{a0}home\"", "--name\u{a0}home"),
+        ("CAVE_HOME_OPTIONS=--name home\u{a0}", "--name|home\u{a0}"),
+        // The end of a line in a file of long ago.
+        ("CAVE_HOME_OPTIONS=\"--name a\rb\"", "--name|a|b"),
+        ("CAVE_HOME_OPTIONS=--name a\r--plan", "--name|a"),
+        ("CAVE_HOME_OPTIONS=\"--name a\"\r--x", "--name|a"),
+        ("# c\rCAVE_HOME_OPTIONS=--name cr", "--name|cr"),
+        (r"CAVE_HOME_OPTIONS=--name a\ b", "--name|a|b"),
     ] {
         let text = packed()?.replace("CAVE_HOME_OPTIONS=\"\"", line);
         assert_eq!(words_in(&text).join("|"), words, "{line}");
@@ -93,6 +105,15 @@ fn a_slip_is_named() -> TestResult {
         ("CAVE_HOME_OPTIONS=\"--portal-prot 8124\"", "--portal-prot"),
         ("CAVE_HOME_OPTIONS=\"--portal-port lamp\"", "lamp"),
         ("CAVE_HOME_OPTIONS=\"--portal-port\"", "--portal-port"),
+        (
+            "CAVE_HOME_OPTIONS=\"--portal-port\u{a0}8124\"",
+            "--portal-port",
+        ),
+        // systemd 252 takes the second line for a part of the first.
+        (
+            "# C:\\\nCAVE_HOME_OPTIONS=\"--portal-port 8124\"",
+            "`# C:\\`",
+        ),
         // These start nothing, or something else.
         ("CAVE_HOME_OPTIONS=\"--plan\"", "--plan"),
         ("CAVE_HOME_OPTIONS=\"--help\"", "--help"),
@@ -102,5 +123,20 @@ fn a_slip_is_named() -> TestResult {
         };
         assert!(trouble.to_string().contains(named), "{trouble}");
     }
+    Ok(())
+}
+
+/// A remark from an old editor, and nothing wrong with the options.
+#[test]
+fn a_letter_that_cannot_be_read_does_not_hide_the_options() -> TestResult {
+    let folder = Scratch::new()?;
+    let path = folder.path().join("options");
+    std::fs::write(
+        &path,
+        b"# caf\xe9\nCAVE_HOME_OPTIONS=\"--portal-port 8124\"\n",
+    )?;
+    let settings = read(&path)?.ok_or("there is a file")?;
+    assert_eq!(settings.portal_port, Some(8124));
+    assert_eq!(read(&folder.path().join("none"))?, None);
     Ok(())
 }
