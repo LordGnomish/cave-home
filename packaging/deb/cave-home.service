@@ -43,7 +43,13 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
-PrivateDevices=yes
+# Of the devices of this computer only those that Zigbee sticks show up as, at
+# /dev/ttyUSB… (188) and /dev/ttyACM… (166). In numbers, because the names are
+# known to the system only when the first stick is in it. They belong to the
+# group dialout.
+DeviceAllow=char-188 rw
+DeviceAllow=char-166 rw
+SupplementaryGroups=dialout
 PrivateUsers=yes
 PrivateIPC=yes
 ProtectProc=invisible

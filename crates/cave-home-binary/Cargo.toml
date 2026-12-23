@@ -69,6 +69,9 @@ cave-home-esphome             = { path = "../cave-home-esphome" }
 # it includes.
 cave-home-configuration       = { path = "../cave-home-configuration" }
 
+# What else the household can write there: a KNX installation, its place and its
+# people, what the roof gives and the house takes, timers, scenes and scripts,
+# and that the home remembers what happens; and in a file of its own, who
 # What else the household can write there: a free@home system, a KNX installation,
 # its place and its people, what the roof gives and the house takes, and that the
 # home remembers what happens; and in a file of its own, who
@@ -79,11 +82,13 @@ cave-home-solar-forecast      = { path = "../cave-home-solar-forecast" }
 cave-home-solar-hoymiles      = { path = "../cave-home-solar-hoymiles" }
 cave-home-solar-sunspec       = { path = "../cave-home-solar-sunspec" }
 cave-home-core                = { path = "../cave-home-core" }
+cave-home-helpers             = { path = "../cave-home-helpers" }
 cave-home-freeathome          = { path = "../cave-home-freeathome" }
 cave-home-history             = { path = "../cave-home-history" }
 cave-home-knx                 = { path = "../cave-home-knx" }
 cave-home-notify              = { path = "../cave-home-notify" }
 cave-home-presence            = { path = "../cave-home-presence" }
+cave-home-zigbee              = { path = "../cave-home-zigbee" }
 cave-home-water               = { path = "../cave-home-water" }
 
 # The robot vacuums of the household.
@@ -93,6 +98,9 @@ cave-home-vacuum              = { path = "../cave-home-vacuum" }
 # they are made of. The data of their actions are JSON values.
 cave-home-automation          = { path = "../cave-home-automation" }
 serde_json                    = "1"
+
+# The calendars of the household, from files and from the internet.
+cave-home-calendar            = { path = "../cave-home-calendar" }
 
 # What the parts of the home say about themselves, for the log.
 tracing                       = "0.1"
@@ -125,6 +133,8 @@ rustls-pemfile = { version = "2", optional = true }
 tls = ["dep:tokio-rustls", "dep:rustls", "dep:rustls-pemfile"]
 
 [dev-dependencies]
+# The Zigbee stick of the family in the tests.
+cave-home-zigbee-stick = { path = "../cave-home-zigbee-stick" }
 # A device that answers over HTTP, for the tests with a wallbox.
 cave-home-energy = { path = "../cave-home-energy", features = ["testing"] }
 parking_lot      = "0.12"

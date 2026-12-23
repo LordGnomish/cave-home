@@ -2,11 +2,13 @@
 //! What several adapters read in the same way: where a device in the house is,
 //! how often it is asked, and what the home as a whole says about itself.
 
-use crate::configuration::HomeSettings;
+use crate::configuration::{HomeSettings, Section};
 use cave_home_configuration::{Block, Findings, Node, Place, Value};
 use cave_home_energy::{Address, Lang, Pace};
 use cave_home_solar_forecast::Site;
 use std::time::Duration;
+
+const NO_HOST: &str = "`host` is missing: the address of the device";
 
 /// The fields of `node`, which is `what`: `an inverter`. Without the space behind
 /// a colon there are none, and the whole line is one text. That can have a
@@ -25,6 +27,18 @@ pub fn block<'n>(node: &'n Node, what: &'static str, found: &'n Findings) -> Opt
         return None;
     }
     node.block(what, found)
+}
+
+/// The devices in a section, each with an address. Without anything below its name
+/// the address is missing; an empty list is a home without such a device.
+pub fn devices<'r>(section: &Section<'r>) -> impl Iterator<Item = &'r Node> + use<'r> {
+    for node in &section.nodes {
+        if matches!(node.value, Value::Nothing) {
+            section.found.problem(&node.place, NO_HOST);
+        }
+    }
+    let nodes = section.nodes.clone().into_iter();
+    nodes.flat_map(Node::items)
 }
 
 /// The addresses that have been read, and where they stand. A device that is
@@ -69,10 +83,7 @@ pub fn address(block: &Block<'_>, usual: u16, found: &Findings) -> Option<Addres
     let port = block.take("port", |node| node.to_whole(1..=65_535));
     let port = port.and_then(|port| u16::try_from(port).ok());
     let Some(field) = block.field("host") else {
-        found.problem(
-            block.place(),
-            "`host` is missing: the address of the device",
-        );
+        found.problem(block.place(), NO_HOST);
         return None;
     };
     let place = &field.value.place;

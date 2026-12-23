@@ -42,7 +42,7 @@ fn a_function_has_several_numbers() {
         (Function::BlindSensor, &[0x0003, 0x1040, 0x1048]),
         (Function::StaircaseLightSensor, &[0x0004, 0x1020, 0x1205]),
         (Function::Scene, &[0x4800, 0x4801, 0x4804]),
-        (Function::HeatingActuator, &[0x0027]),
+        (Function::HeatingActuator, &[0x0027, 0x00e6]),
         (Function::CoolingActuator, &[0x0024, 0x00e8]),
         (Function::HeatingCoolingActuator, &[0x0029, 0x00ea]),
         (Function::AirQualitySensor, &[0x00bd, 0x00f3, 0x0110]),
