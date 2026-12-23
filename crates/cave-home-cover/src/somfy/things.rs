@@ -56,6 +56,20 @@ pub struct Order {
     pub way: Option<Way>,
     /// Where it is then, from 0 for closed to 100, if it goes somewhere.
     pub goal: Option<u8>,
+    /// Which part of the device it is for.
+    pub part: Part,
+}
+
+/// The part of a device that an order is for. A blind with slats has two, and one
+/// motor for both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    /// The blind itself, and where it is then in the words of the box.
+    Whole(Option<u8>),
+    /// Its slats, the same.
+    Slats(Option<u8>),
+    /// Whatever it does at the moment: a stop, or a position with everything.
+    All,
 }
 
 /// What is known about a device besides what it says itself.
@@ -528,6 +542,7 @@ pub fn order(
             parameters: parameters.iter().map(|one| json!(one)).collect(),
             way,
             goal: None,
+            part: Part::All,
         })
     };
     let to = |axis: Option<&Axis>, percent: u8| {
@@ -542,32 +557,46 @@ pub fn order(
             parameters: vec![json!(axis.turned(percent))],
             way,
             goal: None,
+            part: Part::All,
         })
     };
     let goes_to = |goal: u8, order: Option<Order>| {
         let goal = Some(goal);
         order.map(|order| Order { goal, ..order })
     };
+    let for_part = |part: Part, order: Option<Order>| order.map(|order| Order { part, ..order });
     let order = match (command, &Kind::wished(device, wish)) {
         (Command::Press, _) => saved(device).map(|(command, parameters)| Order {
             command,
             parameters,
             way: None,
             goal: None,
+            part: Part::All,
         }),
         (Command::Cover(command), Some(kind)) => {
             let slats = kind.slats.as_ref();
+            let raw = |goal: u8| kind.place.as_ref().map(|axis| axis.turned(goal));
+            let whole = |goal: u8, order| for_part(Part::Whole(raw(goal)), goes_to(goal, order));
             match command {
-                Cover::Open => goes_to(100, plain(Some((kind.open, &[])), Some(Way::Opening))),
-                Cover::Close => goes_to(0, plain(Some((kind.close, &[])), Some(Way::Closing))),
+                Cover::Open => whole(100, plain(Some((kind.open, &[])), Some(Way::Opening))),
+                Cover::Close => whole(0, plain(Some((kind.close, &[])), Some(Way::Closing))),
                 Cover::Stop | Cover::StopTilt => plain(Some(("stop", &[])), None),
                 Cover::Position(percent) => {
-                    goes_to(percent.get(), to(kind.place.as_ref(), percent.get()))
+                    let percent = percent.get();
+                    whole(percent, to(kind.place.as_ref(), percent))
                 }
-                Cover::OpenTilt => plain(slats.and_then(|one| one.open), Some(Way::Opening)),
-                Cover::CloseTilt => plain(slats.and_then(|one| one.close), Some(Way::Closing)),
+                Cover::OpenTilt => {
+                    let order = plain(slats.and_then(|one| one.open), Some(Way::Opening));
+                    for_part(Part::Slats(None), order)
+                }
+                Cover::CloseTilt => {
+                    let order = plain(slats.and_then(|one| one.close), Some(Way::Closing));
+                    for_part(Part::Slats(None), order)
+                }
                 Cover::TiltPosition(percent) => {
-                    to(slats.and_then(|one| one.place.as_ref()), percent.get())
+                    let axis = slats.and_then(|one| one.place.as_ref());
+                    let raw = axis.map(|axis| axis.turned(percent.get()));
+                    for_part(Part::Slats(raw), to(axis, percent.get()))
                 }
             }
         }
@@ -584,6 +613,28 @@ pub fn order(
         order.parameters.push(json!(0));
     }
     Ok(order)
+}
+
+/// The command that moves a blind and its slats at once.
+const BOTH: &str = "setClosureAndOrientation";
+
+/// An order that brings `device` and its slats to where they are to be at once,
+/// in the words of the box. `None` if it has no such command, or the words are
+/// not about the same two things.
+pub fn both(device: &Device, whole: u8, slats: u8, way: Option<Way>) -> Option<Order> {
+    let kind = Kind::wished(device, None)?;
+    let is_plain = kind.place.is_some_and(|axis| axis.set == "setClosure")
+        && kind
+            .slats
+            .and_then(|slats| slats.place)
+            .is_some_and(|axis| axis.set == "setOrientation");
+    (is_plain && device.can(BOTH)).then(|| Order {
+        command: BOTH,
+        parameters: vec![json!(whole), json!(slats)],
+        way,
+        goal: kind.place.map(|axis| axis.turned(whole)),
+        part: Part::Whole(Some(whole)),
+    })
 }
 
 /// Those in the wishes of the household that no device answers to, by the names

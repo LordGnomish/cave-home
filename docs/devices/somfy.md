@@ -2,8 +2,9 @@
 
 Your home speaks with the box from Somfy that you have already: a TaHoma, a
 TaHoma Switch or a Connexoon. It does that inside the house, and nothing goes
-through the internet. Everything the app shows is in your home a moment after it
-has started, with the names it has there.
+through the internet. What opens and closes, and the sensors for the weather, are
+in your home a moment after it has started, with the names they have in the app.
+Lights, plugs, locks and heating behind the box are not in your home yet.
 
 The very first TaHoma, the square one, and the Connectivity Kit cannot do this.
 [Somfy's own page](https://github.com/Somfy-Developer/Somfy-TaHoma-Developer-Mode)
@@ -112,6 +113,9 @@ automation:
       - trigger: state
         entity_id: cover.terrace_awning
         to: [open, opening]
+      - trigger: state
+        entity_id: cover.terrace_awning
+        from: unavailable
     conditions:
       - condition: or
         conditions:
@@ -136,10 +140,12 @@ The awning comes in for three reasons:
 - The wind rises above that.
 - The sensor is silent for five minutes, because its battery is empty say. Nobody
   knows then how the wind blows.
-- Somebody opens the awning while one of the two is so.
+- Somebody opens the awning while one of the two is so, or the box is back after it
+  was away.
 
-If the box itself does not answer, your home cannot move the awning
-at all. It looks at the wind again as soon as the box is back.
+If the box itself does not answer, your home cannot move the awning at all. That is
+what the last trigger is for: it looks at the wind again when the box is back, also
+for a motor that never says where it is.
 
 ## If something does not work
 

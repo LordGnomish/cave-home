@@ -12,7 +12,7 @@ use super::Pace;
 use super::failures::Failure;
 use super::line::{Failed, Line};
 use super::said::{Device, Progress};
-use super::things::{self, Order, Way, Wish};
+use super::things::{self, Order, Part, Way, Wish};
 use crate::shown::now;
 use cave_home_hub::{BoxFuture, Command, Control, ControlError};
 use parking_lot::Mutex;
@@ -57,9 +57,9 @@ pub struct Runs {
     going: HashMap<String, Run>,
     /// How those go on that nobody knows yet.
     early: VecDeque<(String, Progress)>,
-    /// The number of the last order for each device. An older one that has not
-    /// gone out yet is not to go out any more.
-    last: HashMap<String, u64>,
+    /// The number of the last order for each device, and for its slats. An older
+    /// one that has not gone out yet is not to go out any more.
+    last: HashMap<(String, bool), u64>,
     count: u64,
     /// Why the last order for a device came to nothing, and where it was to go.
     problems: HashMap<String, (String, Option<u8>)>,
@@ -69,6 +69,7 @@ pub struct Runs {
 
 struct Run {
     device: String,
+    part: Part,
     number: u64,
     way: Option<Way>,
     goal: Option<u8>,
@@ -77,16 +78,40 @@ struct Run {
     tell: Option<oneshot::Sender<Result<(), String>>>,
 }
 
+/// Whether an order is for the slats alone.
+const fn is_of_slats(part: Part) -> bool {
+    matches!(part, Part::Slats(_))
+}
+
 impl Runs {
-    /// Somebody wants something of `device`. Returns the number of the order.
-    fn wanted(&mut self, device: &str) -> u64 {
+    /// Somebody wants something of a `part` of `device`. Returns the number of
+    /// the order.
+    fn wanted(&mut self, device: &str, part: Part) -> u64 {
         self.count += 1;
-        self.last.insert(device.to_owned(), self.count);
+        let of_slats = is_of_slats(part);
+        self.last.insert((device.to_owned(), of_slats), self.count);
+        if part == Part::All {
+            self.last.insert((device.to_owned(), true), self.count);
+        }
         self.count
     }
 
-    fn is_last(&self, device: &str, number: u64) -> bool {
-        self.last.get(device) == Some(&number)
+    fn is_last(&self, device: &str, part: Part, number: u64) -> bool {
+        let last = self.last.get(&(device.to_owned(), is_of_slats(part)));
+        last == Some(&number)
+    }
+
+    /// The last order that brings all of `device` somewhere, if the motor is
+    /// still at it: where that is in the words of the box, and which way.
+    fn is_on_its_way(&self, device: &str) -> Option<(Option<u8>, Option<Way>)> {
+        self.going.values().find_map(|run| match run.part {
+            Part::Whole(to)
+                if run.device == device && self.is_last(device, run.part, run.number) =>
+            {
+                Some((to, run.way))
+            }
+            _ => None,
+        })
     }
 
     /// The box does something under this id from now on.
@@ -126,7 +151,7 @@ impl Runs {
         };
         let run = self.going.remove(id)?;
         // The end of an older order says nothing about the last one.
-        if self.is_last(&run.device, run.number) {
+        if self.is_last(&run.device, run.part, run.number) {
             match &result {
                 Ok(()) => drop(self.problems.remove(&run.device)),
                 Err(why) => drop(
@@ -144,7 +169,7 @@ impl Runs {
     pub fn way(&self, device: &str) -> Option<Way> {
         let mut going = self.going.values();
         going
-            .find(|run| run.device == device && self.is_last(device, run.number))
+            .find(|run| run.device == device && self.is_last(device, run.part, run.number))
             .and_then(|run| run.way)
     }
 
@@ -224,8 +249,28 @@ impl Shared {
     /// is lost is not given again: the motor may be running already.
     async fn give(&self, url: &str, command: Command) -> Result<(), ControlError> {
         let device = self.device(url)?.1;
-        let order = things::order(&device, self.wish(&device).class, &command)?;
-        let number = self.runs.lock().wanted(url);
+        let mut order = things::order(&device, self.wish(&device).class, &command)?;
+        let mut number = self.runs.lock().wanted(url, order.part);
+        // One motor moves a blind and its slats, and would stop for the second
+        // order: it gets both in one, or the slats wait until it has arrived.
+        while let Part::Slats(slats) = order.part {
+            let Some((whole, way)) = self.runs.lock().is_on_its_way(url) else {
+                break;
+            };
+            let together = whole.zip(slats);
+            let together =
+                together.and_then(|(whole, slats)| things::both(&device, whole, slats, way));
+            if let Some(both) = together {
+                // It takes the place of the first one.
+                order = both;
+                number = self.runs.lock().wanted(url, order.part);
+                break;
+            }
+            sleep(self.pace.ask_soon).await;
+            if !self.runs.lock().is_last(url, order.part, number) {
+                return Ok(());
+            }
+        }
         let mut pause = self.pace.busy_pause;
         let mut left = self.pace.busy_times;
         let answer = loop {
@@ -235,7 +280,14 @@ impl Shared {
                     sleep(pause).await;
                     pause *= 2;
                 }
-                Err(refusal) => return Err(refusal.into()),
+                // Somebody has wanted something else of it since. Before or
+                // after it has gone out makes no difference to whoever asked.
+                Err(Refusal::Late) => return Ok(()),
+                Err(Refusal::Busy) => {
+                    let why = "your Somfy box has too much to do at the moment, try it again later";
+                    return Err(ControlError::Unsuitable(why.to_owned()));
+                }
+                Err(Refusal::Other(error)) => return Err(error),
                 Ok(answer) => break answer,
             }
         };
@@ -273,7 +325,7 @@ impl Shared {
             self.room.acquire().await.ok()
         };
         let (line, device) = self.device(url).map_err(Refusal::Other)?;
-        if !self.runs.lock().is_last(url, number) {
+        if !self.runs.lock().is_last(url, order.part, number) {
             return Err(Refusal::Late);
         }
         let id = line.apply(&device, order.command, &order.parameters).await;
@@ -289,6 +341,7 @@ impl Shared {
         let (tell, answer) = oneshot::channel();
         let run = Run {
             device: url.to_owned(),
+            part: order.part,
             number,
             way: order.way,
             goal: order.goal,
@@ -311,17 +364,6 @@ enum Refusal {
     /// Somebody has wanted something else of the same device meanwhile.
     Late,
     Other(ControlError),
-}
-
-impl From<Refusal> for ControlError {
-    fn from(refusal: Refusal) -> Self {
-        let why = match refusal {
-            Refusal::Other(error) => return error,
-            Refusal::Busy => "your Somfy box has too much to do at the moment, try it again later",
-            Refusal::Late => "somebody has wanted something else of it in the meantime",
-        };
-        Self::Unsuitable(why.to_owned())
-    }
 }
 
 /// The way from the home to one device.
