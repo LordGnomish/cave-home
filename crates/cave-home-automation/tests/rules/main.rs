@@ -4,3 +4,4 @@
 mod changes;
 mod limits;
 mod support;
+mod waits;

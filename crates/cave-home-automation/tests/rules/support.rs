@@ -11,7 +11,8 @@ use cave_home_automation::automation::{
 use cave_home_automation::scene::SceneRegistry;
 use cave_home_automation::service::service_handler;
 use cave_home_automation::{
-    EventBus, InMemoryEventBus, ServiceRegistry, StateMachine, SupportsResponse,
+    Context, EventBus, EventOrigin, InMemoryEventBus, ServiceRegistry, StateMachine,
+    SupportsResponse,
 };
 use serde_json::Value;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -32,6 +33,7 @@ pub struct Home {
     pub states: Arc<StateMachine>,
     pub engine: AutomationEngine,
     services: Arc<ServiceRegistry>,
+    bus: Arc<dyn EventBus>,
     write: UnboundedSender<Option<Call>>,
     calls: UnboundedReceiver<Option<Call>>,
     rules: Vec<AutomationHandle>,
@@ -46,7 +48,7 @@ impl Home {
         let engine = AutomationEngine::new(
             states.clone(),
             services.clone(),
-            bus,
+            bus.clone(),
             Arc::new(SceneRegistry::new()),
         );
         let (write, calls) = unbounded_channel();
@@ -54,6 +56,7 @@ impl Home {
             states,
             engine,
             services,
+            bus,
             write,
             calls,
             rules: Vec::new(),
@@ -100,6 +103,11 @@ impl Home {
         self.states
             .async_set(entity_id, state, attributes, false, None)?;
         Ok(())
+    }
+
+    pub fn send(&self, event_type: &str, data: Value) {
+        self.bus
+            .fire_parts(event_type, data, EventOrigin::Local, Context::new());
     }
 
     /// The calls since the last time, without those that still wait for
