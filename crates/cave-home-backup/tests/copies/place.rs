@@ -2,10 +2,13 @@
 //! Where the copies are.
 
 use crate::support::{TestResult, about, chosen, copies, file_of, names, small_home, write};
-use cave_home_backup::{Backup, BackupError, check};
+use cave_home_backup::{Backup, BackupError, Copying, Part, check};
 use cave_home_hub::TestClock;
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::fs::{self, OpenOptions};
+use std::io;
+use std::os::unix::fs::{FileExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 use time::macros::datetime;
 
@@ -139,6 +142,50 @@ fn a_folder_without_rights_is_said_and_the_copies_in_it_stay() -> TestResult {
         assert_eq!(names(&scratch.stick())?.len(), 2);
     }
     check(&file_of(&good), &key, "1.4.0")?;
+    Ok(())
+}
+
+/// A stick that does not keep what it is given, without an error.
+struct WornOut(PathBuf);
+
+impl Part for WornOut {
+    fn name(&self) -> &'static str {
+        "the test"
+    }
+
+    fn owns(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    /// While the copy is written, one bit of what is on the stick changes.
+    fn copy(&self, into: &mut Copying<'_>) -> Result<(), BackupError> {
+        into.file(Path::new("large"), 0o600, 400_000, &mut io::repeat(1))?;
+        let change = || -> io::Result<()> {
+            let stick = OpenOptions::new().read(true).write(true).open(&self.0)?;
+            let mut byte = [0];
+            stick.read_exact_at(&mut byte, 100_000)?;
+            stick.write_all_at(&[byte[0] ^ 1], 100_000)
+        };
+        change().map_err(|reason| BackupError::Unreadable {
+            path: self.0.clone(),
+            reason,
+        })
+    }
+}
+
+#[test]
+fn a_copy_that_the_stick_has_not_kept_is_noticed_at_once() -> TestResult {
+    let scratch = small_home()?;
+    let (backup, _) = chosen(&scratch)?;
+    let good = backup.make()?;
+    let part = WornOut(scratch.stick().join("unfinished-copy.part"));
+    let error = backup.with_part(Arc::new(part)).make().err();
+    assert!(
+        matches!(error, Some(BackupError::NotAsWritten { .. })),
+        "{error:?}"
+    );
+    assert_eq!(copies(&scratch.stick())?, [good.name.as_str()]);
+    assert_eq!(names(&scratch.stick())?.len(), 2);
     Ok(())
 }
 
