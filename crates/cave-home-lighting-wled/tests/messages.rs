@@ -311,7 +311,7 @@ fn presets_and_playlists_are_told_apart() -> TestResult {
     .ok_or("no presets")?;
     // Two of one name can be told apart by their number.
     assert_eq!(
-        presets.presets.list(),
+        presets.presets.sorted(),
         ["Calm", "Evening (1)", "Evening (9)", "Preset 7"]
     );
     assert_eq!(presets.presets.id("Evening (9)"), Some(9));
@@ -402,22 +402,23 @@ fn a_command_for_the_whole_strip_names_no_part() {
 /// Of many commands only those count that leave something behind.
 #[test]
 fn a_later_command_covers_an_earlier_one_with_nothing_of_its_own() {
+    type Set = fn(&mut Change);
     let on = Change {
         on: true,
         ..Change::default()
     };
     let bright = Change {
         brightness: Some(9),
-        ..on.clone()
+        ..on
     };
     let brighter = Change {
         brightness: Some(90),
         transition: Some(4),
-        ..on.clone()
+        ..on
     };
     let effect = Change {
         effect: Some(1),
-        ..on.clone()
+        ..on
     };
     let off = Change::default();
     assert!(brighter.covers(&bright) && bright.covers(&brighter));
@@ -427,7 +428,7 @@ fn a_later_command_covers_an_earlier_one_with_nothing_of_its_own() {
     assert!(off.covers(&off) && on.covers(&off) && off.covers(&on));
     // The strip would come back with another brightness.
     assert!(!off.covers(&bright));
-    let fields: [(&str, fn(&mut Change)); 6] = [
+    let fields: [(&str, Set); 6] = [
         ("color", |change| change.color = Some([0; 4])),
         ("temperature", |change| change.temperature = Some(0)),
         ("effect", |change| change.effect = Some(0)),
@@ -436,7 +437,7 @@ fn a_later_command_covers_an_earlier_one_with_nothing_of_its_own() {
         ("intensity", |change| change.intensity = Some(0)),
     ];
     for (name, set) in fields {
-        let mut change = bright.clone();
+        let mut change = bright;
         set(&mut change);
         assert!(!bright.covers(&change), "{name}");
         assert!(change.covers(&bright), "{name}");
