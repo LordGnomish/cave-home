@@ -572,3 +572,14 @@ async fn time_that_a_test_lets_pass_starts_rules() -> TestResult {
     assert_eq!(home.moments(0).await, ["2026-12-24 07:59:01 +03:00"]);
     Ok(())
 }
+
+/// The time counts from the moment in which a rule is made, not from the
+/// first look of the timer, which may be a little later.
+#[tokio::test(start_paused = true)]
+async fn time_that_passes_before_the_timer_looks_counts_too() -> TestResult {
+    let hands = TestClock::at(datetime!(2026-12-24 6:30:00 +3));
+    let mut home = hens_by(&hands, vec![at("07:00")])?;
+    hands.pass(Duration::from_secs(45 * MINUTE));
+    assert_eq!(home.moments(0).await, ["2026-12-24 07:15:00 +03:00"]);
+    Ok(())
+}
