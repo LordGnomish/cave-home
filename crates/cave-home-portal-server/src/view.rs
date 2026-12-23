@@ -111,17 +111,26 @@ fn reported(domain: Domain, state: &State) -> EntityState {
     let (name, value) = match domain {
         Domain::Light => return light(shown, state),
         Domain::Cover => return cover(shown, state),
-        Domain::Climate => ("current_temperature", number("current_temperature")),
+        Domain::Lock => {
+            return match text("code_format") {
+                Some(format) => shown.with_string("code_format", format),
+                None => shown,
+            };
+        }
+        Domain::Climate => return thermostat(shown, state),
+        Domain::MediaPlayer => ("supported_features", number("supported_features")),
         // The state of a sensor is text. Home Assistant takes it for a number
         // if it has a unit or a state class (frontend 20260429.4,
         // src/common/number/format_number.ts, `isNumericFromAttributes`): the
-        // version "14.10" stays as it is. Rust reads `nan` and `inf` as
-        // numbers too.
+        // version "14.10" stays as it is.
         Domain::Sensor => {
             let is_measured = text("unit_of_measurement").or_else(|| text("state_class"));
-            let value = state.state.parse().ok();
-            let value = value.filter(|value: &f64| value.is_finite());
-            ("value", is_measured.and(value))
+            let value: Option<f64> = is_measured.and_then(|_| state.state.parse().ok());
+            if value.is_some_and(|value| !value.is_finite()) {
+                // `nan` or `inf`: a thermometer that has lost its probe.
+                return EntityState::on_off("unknown");
+            }
+            ("value", value)
         }
         _ => return shown,
     };
@@ -150,6 +159,25 @@ fn with_numbers(shown: EntityState, state: &State, names: &[(&str, &str)]) -> En
     })
 }
 
+/// `shown` with the texts of `state` that have one of these `names`.
+fn with_texts(shown: EntityState, state: &State, names: &[&str]) -> EntityState {
+    names
+        .iter()
+        .fold(shown, |shown, name| match text(state, name) {
+            Some(text) => shown.with_string(name, text),
+            None => shown,
+        })
+}
+
+/// `shown` with the lists of texts of `state` that have one of these `names`.
+fn with_lists(shown: EntityState, state: &State, names: &[&str]) -> EntityState {
+    names.iter().fold(shown, |shown, name| {
+        let list = state.attributes.get(*name).and_then(Value::as_array);
+        let list = list.into_iter().flatten().filter_map(Value::as_str);
+        shown.with_list(name, list)
+    })
+}
+
 /// How a light shines, and what it can do.
 fn light(shown: EntityState, state: &State) -> EntityState {
     let numbers = [
@@ -159,21 +187,30 @@ fn light(shown: EntityState, state: &State) -> EntityState {
         "max_color_temp_kelvin",
         "supported_features",
     ];
-    let mut shown = with_numbers(shown, state, &numbers.map(|name| (name, name)));
-    for name in ["color_mode", "effect"] {
-        if let Some(text) = text(state, name) {
-            shown = shown.with_string(name, text);
-        }
+    let shown = with_numbers(shown, state, &numbers.map(|name| (name, name)));
+    let shown = with_texts(shown, state, &["color_mode", "effect"]);
+    let shown = with_lists(shown, state, &["supported_color_modes", "effect_list"]);
+    match colour(state) {
+        Some(colour) => shown.with_string("colour", &colour.to_string()),
+        None => shown,
     }
-    if let Some(colour) = colour(state) {
-        shown = shown.with_string("colour", &colour.to_string());
-    }
-    for name in ["supported_color_modes", "effect_list"] {
-        let list = state.attributes.get(name).and_then(Value::as_array);
-        let list = list.into_iter().flatten().filter_map(Value::as_str);
-        shown = shown.with_list(name, list);
-    }
-    shown
+}
+
+/// How warm it is, how warm it is to be, and what a thermostat can do.
+fn thermostat(shown: EntityState, state: &State) -> EntityState {
+    let numbers = [
+        "current_temperature",
+        "temperature",
+        "target_temp_low",
+        "target_temp_high",
+        "min_temp",
+        "max_temp",
+        "target_temp_step",
+        "supported_features",
+    ];
+    let shown = with_numbers(shown, state, &numbers.map(|name| (name, name)));
+    let shown = with_texts(shown, state, &["hvac_action", "preset_mode", "fan_mode"]);
+    with_lists(shown, state, &["hvac_modes", "preset_modes", "fan_modes"])
 }
 
 /// The colour a light shows, `None` if it says none. It may say it in any of

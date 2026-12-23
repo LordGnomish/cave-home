@@ -129,7 +129,7 @@ x.yaml, line 9: `effect` cannot be `rian`; did you mean `rain`?
 x.yaml, line 11: there is nothing behind `port`; it needs a whole number from 1 to 65535
 x.yaml, line 12: `gain` needs a number, not a list
 x.yaml, line 13: `effect` needs `rain` or `solid`, not a block of fields
-x.yaml, line 14: `just words` stands where a light strip is expected; it needs fields with a name and a colon
+x.yaml, line 14: a text stands where a light strip is expected; it needs fields with a name and a colon
 x.yaml, line 15: a list stands where a light strip is expected; it needs fields with a name and a colon
 x.yaml, line 16: a light strip needs `host`
 x.yaml, line 18: `effect` cannot be `night`; it can be `rain` or `solid`
@@ -296,9 +296,13 @@ fn what_is_more_than_an_address_is_told_as_a_text() -> TestResult {
         node.to_parsed::<Ipv4Addr>("an address such as `192.0.2.1`")
     });
     assert_eq!(host, None);
+    // The same where one of a few words is expected.
+    let way = block.take("host", |node| node.to_word(&["tcp", "udp"]));
+    assert_eq!(way, None);
     assert_eq!(
         told(&found.finish().0),
-        "configuration.yaml, line 1: `host` needs an address such as `192.0.2.1`, not a text"
+        "configuration.yaml, line 1: `host` needs an address such as `192.0.2.1`, not a text\n\
+         configuration.yaml, line 1: `host` needs `tcp` or `udp`, not a text"
     );
     Ok(())
 }
