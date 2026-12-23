@@ -3,9 +3,8 @@
 //! A [`Notification`] is a plain value object: a title, a body, a priority, a
 //! topic, optional tags, and optional click-action / attachment metadata. It
 //! carries its creation time as an integer tick supplied by the caller — this
-//! crate never reads the clock itself (Charter: pure logic, std-only, no time
-//! crate). The wire-format / transport details (how it reaches a phone) live in
-//! the deferred Phase-1b transports; this is the in-memory shape they carry.
+//! model never reads the clock itself. How a message looks on its way to a phone
+//! is another matter.
 
 use crate::priority::Priority;
 use crate::topic::Topic;
@@ -29,9 +28,8 @@ pub enum ClickAction {
 
 /// A file attached to a notification, described by metadata only.
 ///
-/// The bytes themselves are out of scope for the pure model (a transport
-/// fetches/streams them in Phase 1b); here we carry just enough to render and
-/// route a message that has one.
+/// The bytes themselves are not part of the model; it carries just enough to
+/// render and route a message that has one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attachment {
     /// A short, human name for the file ("doorbell.jpg").
