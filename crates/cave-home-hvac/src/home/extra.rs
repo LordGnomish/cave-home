@@ -28,7 +28,7 @@ const NORMAL: &str = "normal";
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ExtraHeat {
-    /// How long, in minutes. It is over earlier when the switch is turned off.
+    /// How long, in minutes, and a day at most. It is over earlier when the switch is turned off.
     pub minutes: u32,
     /// How many degrees warmer the hot water.
     pub hot_water_by: f64,
@@ -66,10 +66,22 @@ pub struct Record {
     pub raised: Vec<Raised>,
 }
 
+impl ExtraHeat {
+    /// Whether it makes sense: for a day at most, and warmer rather than colder.
+    pub(super) fn is_sensible(&self) -> bool {
+        let is_so = |degrees: f64| (0.0..=50.0).contains(&degrees);
+        i64::from(self.minutes) * 60 <= A_DAY && is_so(self.hot_water_by) && is_so(self.rooms_by)
+    }
+}
+
+/// Nobody means more than that, in seconds.
+pub const A_DAY: i64 = 24 * 60 * 60;
+
 impl Record {
     /// Whether it is over at `now`. The clock of a small computer may have been
     /// wrong until just before, and nothing lasts longer than was wished.
     pub fn is_over(&mut self, now: i64) -> bool {
+        self.lasts = self.lasts.clamp(0, A_DAY);
         self.until = self.until.min(now.saturating_add(self.lasts));
         now >= self.until
     }

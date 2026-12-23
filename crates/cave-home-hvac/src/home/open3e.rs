@@ -11,7 +11,7 @@
 //! one by itself, and one without an answer is not in the home.
 
 use super::point::What;
-use super::table::{Ask, CommandTo, Entry, Healthy, Online, Table, VALUE};
+use super::table::{Ask, CommandTo, Entry, Healthy, Online, Table, UNUSED, VALUE};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 use std::collections::BTreeMap;
@@ -108,6 +108,8 @@ const PROGRAMS: &[(&str, &str)] = &[
     ("Cooling Reduced", "reducedCooling"),
     ("Cooling Normal", "normalCooling"),
     ("Cooling Comfort", "comfortCooling"),
+    // A circuit that the device could have and the house does not.
+    ("No request", UNUSED),
 ];
 
 /// `State` of the refrigerant circuit (`RefrigerationCircuitOperationModes`).
@@ -482,10 +484,7 @@ impl Open3e {
             field: of.field.map(str::to_owned),
             words: words.collect(),
             times: 1.0,
-            healthy: of.name.ends_with("TemperatureSensor").then(|| Healthy {
-                field: "SensorStatus.Text".to_owned(),
-                says: "no_error".to_owned(),
-            }),
+            healthy: healthy(&of.name),
             ask: Some(Ask {
                 topic: self.commands.clone(),
                 payload: self.request("read", &json!([of.did])),
@@ -588,6 +587,22 @@ impl Open3e {
             step: 1.0,
         }
     }
+}
+
+/// How the sensor with this data point says that it is all right. Those in the
+/// rooms have a number for it, and the others a word (`SensorStates`).
+fn healthy(name: &str) -> Option<Healthy> {
+    let (field, says) = if name.ends_with("RoomTemperatureSensor") {
+        ("Error", "0")
+    } else if name.ends_with("TemperatureSensor") || name == "DomesticHotWaterSensor" {
+        ("SensorStatus.Text", "no_error")
+    } else {
+        return None;
+    };
+    Some(Healthy {
+        field: field.to_owned(),
+        says: says.to_owned(),
+    })
 }
 
 /// `number` as Python writes it for `form`: `04d`, `03X`, or nothing.

@@ -65,6 +65,9 @@ pub fn drawing(name: &str, on: bool) -> &'static str {
             r#"<rect x="5.8" y="2.8" width="12.4" height="18.4" rx="2.8"/>"#,
             r#"<circle cx="12" cy="14.6" r="3.2"/><path d="M12 7h.1"/>"#
         ),
+        // ---- buttons ----
+        ("minus", _) => r#"<path d="M5.6 12h12.8"/>"#,
+        ("plus", _) => r#"<path d="M5.6 12h12.8M12 5.6v12.8"/>"#,
         // ---- rooms ----
         ("sofa", _) => concat!(
             r#"<path d="M5.4 10.6V7.8a3 3 0 0 1 3-3h7.2a3 3 0 0 1 3 3v2.8"/>"#,
