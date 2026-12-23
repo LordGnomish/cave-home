@@ -39,8 +39,10 @@ impl Automations<'_> {
         Ok(())
     }
 
-    /// Remove the automation `id`. Returns whether there was one. What it has
-    /// begun already comes to its end.
+    /// Remove the automation `id`. Returns whether there was one. What it is
+    /// doing ends in the middle, as when it is [replaced](Self::add) or
+    /// [turned off](Self::set_enabled): there is no step after the one it is
+    /// at.
     #[must_use]
     pub fn remove(&self, id: &str) -> bool {
         // With the turn it is not started any more once this has returned.
@@ -52,8 +54,13 @@ impl Automations<'_> {
     }
 
     /// Have the automation `id` work or pause. Returns whether there is one.
+    /// One that is paused does not go on with what it was doing, and begins
+    /// with its first step again afterwards.
     #[must_use]
     pub fn set_enabled(&self, id: &str, enabled: bool) -> bool {
+        let Ok(_turn) = self.0.turn() else {
+            return false;
+        };
         if self.get(id).is_none() {
             return false;
         }
