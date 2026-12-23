@@ -683,16 +683,45 @@ fn sort(value: &Value, given: &Given) -> Answer {
     let is_reverse = given
         .get("reverse")
         .is_some_and(|reverse| reverse.is_true());
-    let mut items = items(value)?;
-    let mut failed = None;
-    items.sort_by(|a, b| {
-        let (a, b) = (sorted_by(a), sorted_by(b));
-        let order = order("<", &a, &b).unwrap_or_else(|err| {
-            failed.get_or_insert(err);
-            None
-        });
-        let order = order.unwrap_or(Ordering::Equal);
-        if is_reverse { order.reverse() } else { order }
-    });
-    failed.map_or_else(|| Ok(Value::from(items)), Err)
+    let first = if is_reverse {
+        Ordering::Greater
+    } else {
+        Ordering::Less
+    };
+    let items = items(value)?.into_iter();
+    let items = items.map(|item| (sorted_by(&item), item)).collect();
+    let is_before =
+        |a: &(Value, Value), b: &(Value, Value)| Ok(order("<", &a.0, &b.0)? == Some(first));
+    let sorted = in_order(items, &is_before)?;
+    Ok(sorted.into_iter().map(|(_, item)| item).collect())
+}
+
+/// `items` in the order in which one `is_before` another, those that are alike
+/// as they stood. The first error ends it.
+///
+/// The sort of the standard library is not for this: it takes an answer that
+/// does not fit the others, as there is for `nan` and behind an error, for a
+/// mistake in the program and panics.
+fn in_order<T>(
+    mut items: Vec<T>,
+    is_before: &impl Fn(&T, &T) -> Result<bool, Error>,
+) -> Result<Vec<T>, Error> {
+    if items.len() < 2 {
+        return Ok(items);
+    }
+    let right = items.split_off(items.len() / 2);
+    let mut all = Vec::with_capacity(items.len() + right.len());
+    let mut left = in_order(items, is_before)?.into_iter().peekable();
+    let mut right = in_order(right, is_before)?.into_iter().peekable();
+    while let (Some(a), Some(b)) = (left.peek(), right.peek()) {
+        let next = if is_before(b, a)? {
+            right.next()
+        } else {
+            left.next()
+        };
+        all.extend(next);
+    }
+    all.extend(left);
+    all.extend(right);
+    Ok(all)
 }
