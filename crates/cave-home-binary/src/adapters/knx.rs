@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `knx:`: a KNX installation. What is in the house stands there as in Home
-//! Assistant 2026.5.2 (<https://www.home-assistant.io/integrations/knx/>), and is
+//! Assistant (<https://www.home-assistant.io/integrations/knx/>), and is
 //! read by [`cave_home_knx::installation`].
 //!
 //! How the home reaches the bus stands there as well, in the fields that Home
@@ -138,8 +138,8 @@ fn way(node: &Node, section: &Section<'_>) -> Option<Way> {
         let address = if way.field("host").is_some() {
             house::address(&way, KNXIP_PORT, section.found)
         } else {
-            // What there is besides is right.
-            let _ = way.field("port");
+            // A port that is wrong is told at once.
+            let _ = port(&way, "port");
             way.needed("host", |_| Ok(())).and(None)
         };
         let place = address.map(|address| (address.host().to_owned(), address.port()));

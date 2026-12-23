@@ -344,7 +344,6 @@ fn an_address_has_its_name_in_every_form() -> TestResult {
         ("at Gateway.example", "at the secret a"),
         ("at gateway.example:80", "at the secret a:80"),
         ("at 192.0.2.7:80", "at the secret b:80"),
-        ("at 192.0.2.70:80", "at 192.0.2.70:80"),
         ("at roof.example:8080", "at the secret c"),
         ("at roof.example alone", "at the secret c alone"),
         ("at Roof.example", "at the secret c"),

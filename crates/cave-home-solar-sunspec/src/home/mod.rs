@@ -522,6 +522,11 @@ impl Station {
         if device.misses < MISSES {
             return Ok(());
         }
+        let owner = self.owners.lock().get(&device.key).copied();
+        if owner.is_some_and(|owner| owner != (self.number, unit)) {
+            // Who does not show it says nothing about it.
+            return Ok(());
+        }
         let has_inverter = device.found.inverter().is_some();
         let now = self.now();
         if has_inverter && may_sleep(self.site, device.good_night, now) {

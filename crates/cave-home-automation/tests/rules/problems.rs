@@ -336,8 +336,9 @@ fn a_missing_space_is_told_where_it_is_missing() {
             format!("line 1, rule 1: {space}"),
         ),
         (
-            "- alias: A\n  mode: single\n- alias:B\n  mode: single\n",
-            format!("line 3, rule 2: {space}"),
+            "- alias: A\n  triggers: {trigger: state, entity_id: light.a}\n  actions: \
+             {delay: 5}\n- alias:B\n  mode: single\n",
+            format!("line 4, rule 2: {space}"),
         ),
         // A colon belongs to an address, and the line below it is wrong.
         (
