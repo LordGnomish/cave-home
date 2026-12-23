@@ -66,8 +66,9 @@
 //! the home wants to know. Of those that wait the ones that a later one covers
 //! are left out, and whoever wanted them hears what became of the later one; a
 //! saved look is never left out. A command that is lost on the way, or for which
-//! the strip has no time, goes out again twice. One that a strip did not take is
-//! an error of the service call.
+//! the strip has no time, goes out again twice; a saved look does not if the
+//! strip may have heard it. One that a strip did not take is an error of the
+//! service call.
 //!
 //! A strip that does not answer twice is not available, and is asked again
 //! after pauses that grow.

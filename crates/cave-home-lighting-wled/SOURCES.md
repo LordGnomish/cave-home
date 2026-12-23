@@ -2,9 +2,11 @@
 
 This crate is a clean-room implementation (Charter §6.1, ADR-002, ADR-014).
 What a strip says and understands is from the public documentation of WLED,
-<https://kno.wled.ge>. The firmware, its repository, its issues, its web page
-and other implementations of its messages were not opened. The messages in the
-tests are our own: they share the names of the fields with the documentation.
+<https://kno.wled.ge>. The firmware, its repository, its issues and its web page
+were not opened. Of other implementations of its messages only the client library
+that Home Assistant uses was read (`python-wled`, MIT), for the facts in the
+second table. The messages in the tests are our own: they share the names of the
+fields with the documentation.
 
 If you want to change this crate: work from these pages, add what you take to
 the table, and do not look anything up in the firmware. If you have read the
@@ -14,24 +16,36 @@ firmware, choose another crate (CONTRIBUTING.md, "The clean-room rule").
 
 | Page | What was taken from it |
 |---|---|
-| [`interfaces/json-api/`](https://kno.wled.ge/interfaces/json-api/) | The addresses `/json/si`, `/json/eff`, `/json/pal` and `/json/state`. The fields of the state, of a segment and of the device, with their ranges. `v` asks for the state as the answer to a command, `tt` is the transition of one command. A segment whose end is not behind its start is none. Names of effects that a device does not have. The three bits of what a segment can show, and that the others can have any value. White from 0 to 255 or in Kelvin, and that a new value goes in the form of the old one. Commands go one after the other. |
-| [`interfaces/websocket/`](https://kno.wled.ge/interfaces/websocket/) | The address `/ws`. The state and the device come when the connection opens and after every change, about once a second at most. `{"v":true}` asks for the state. The other short answers. A device has room for three or eight connections and closes the oldest one. `ws` is -1 for a build without it. |
-| [`features/presets/`](https://kno.wled.ge/features/presets/) | The file `/presets.json`, the numbers 1 to 250, the name of a preset that has none. |
+| [`interfaces/json-api/`](https://kno.wled.ge/interfaces/json-api/) | The addresses `/json/si`, `/json/eff`, `/json/pal` and `/json/state`. The fields of the state, of a segment, of the night light and of the device, with their ranges. `v` asks for the state as the answer to a command, `tt` is the transition of one command. A segment whose end is not behind its start is none. A color can be a text of six digits. Names of effects that a device does not have. The numbers of the palettes that somebody has made and of those of add-ons, before 16.0.0 and since; `cpalmax` is there since 16.0.0. The three bits of what a segment can show, and that the others can have any value. White from 0 to 255 or in Kelvin, and that a new value goes in the form of the old one. Commands go one after the other. |
+| [`interfaces/websocket/`](https://kno.wled.ge/interfaces/websocket/) | The address `/ws`. The state and the device come when the connection opens and after every change, about once a second at most. `{"v":true}` asks for the state. The other short answers, and that a device with error 3 has no memory at the moment and is to be asked again. A device has room for three or eight connections and closes the oldest one. `ws` is -1 for a build without it. |
+| [`features/presets/`](https://kno.wled.ge/features/presets/) | The file `/presets.json`, the numbers 1 to 250, the name of a preset that has none. What is saved can be a part of a look or a command, also one that does something else the second time. |
 | [`features/segments/`](https://kno.wled.ge/features/segments/) | At most 64 segments. |
+
+## The client library, release 0.22.0 (MIT)
+
+Read in [`python-wled`](https://github.com/frenck/python-wled/tree/v0.22.0/src/wled),
+and written anew:
+
+| File | What was taken from it |
+|---|---|
+| `models.py` | Small devices without palettes answer `null`. A color that is a text can have a `#` before it. Palettes that somebody has made are called "Custom 1", "Custom 2" and so on. |
+| `wled.py` | A question goes out up to three times when the connection is lost. |
 
 ## The behaviour in the home
 
 Read in Home Assistant, release 2026.5.2 (Apache-2.0), and written anew:
 
-- `homeassistant/components/wled/{light,select,number,coordinator,entity,helpers,const}.py`
-  and `translations/{en,de,tr}.json`: which entities a strip has, their unique
-  ids and names, when there is a light for the whole strip, how the brightness
-  of the only segment is made, which color modes a segment has, the limits of
-  the white, when the effects, the palettes and the presets are read again.
-- `homeassistant/components/light/__init__.py`,
-  `homeassistant/components/select/__init__.py`: attributes, the fields of the
-  services.
-- `homeassistant/util/color.py`: colors with and without white.
+- `homeassistant/components/wled/{light,select,number,switch,coordinator,entity,helpers,const}.py`
+  and `translations/{en,de,tr}.json` as they are in the package: which entities a
+  strip has, their unique ids, names and attributes, when there is a light for the
+  whole strip, how the brightness of the only segment is made, which color modes a
+  segment has, the limits of the white, when the effects, the palettes and the
+  presets are read again.
+- `homeassistant/components/{light,number}/__init__.py`: the attributes, and what
+  a color looks like in the state in each form.
+- `homeassistant/helpers/target.py`: a call for a room or a device leaves out what
+  is a setting (`EntityCategory.CONFIG`), the night light for example.
+- `homeassistant/components/wled/services.yaml` of release 2023.12.0, the last ones
+  in which there were `wled.effect` and its fields.
 
-The client library that integration uses (`python-wled`, MIT) was not needed
-and not opened.
+The arithmetic of colors is that of `cave-home-hub`.

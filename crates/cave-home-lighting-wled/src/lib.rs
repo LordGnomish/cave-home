@@ -14,14 +14,15 @@
 //!
 //! The second one is `home`, behind the feature `home`, which is on by
 //! default: the adapter that puts strips into the running home (ADR-035). A
-//! strip has a light for each of its segments there, follows what somebody
-//! does in the app, and is switched by the services of the home and by its
-//! automations.
+//! strip has a light for each of its segments there, its palettes, presets,
+//! playlists and its night light. It follows what somebody does in the app, and
+//! is switched by the services of the home and by its automations.
 //!
 //! # Clean room (Charter §6.1 / ADR-014)
 //!
-//! The messages are from the public documentation of WLED and from nothing
-//! else; its source was not read. `SOURCES.md` lists the pages, and what was
+//! The messages are from the public documentation of WLED, and a few facts about
+//! them from the client library that Home Assistant uses (MIT). The source of
+//! WLED was not read. `SOURCES.md` lists the pages and the files, and what was
 //! read in Home Assistant about the behaviour in the home.
 //! `parity.manifest.toml` says what is missing.
 //!

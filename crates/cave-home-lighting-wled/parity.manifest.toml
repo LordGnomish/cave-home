@@ -9,7 +9,8 @@
 # Two parts: what a strip says and understands, and the adapter that puts strips
 # into the running home (feature `home`, on by default). How a strip is shown
 # there was read in Home Assistant, release 2026.5.2 (Apache-2.0), and written
-# anew. SOURCES.md lists every page and file. What is missing is under
+# anew; a few facts about the messages are from its client library, python-wled
+# 0.22.0 (MIT). SOURCES.md lists every page and file. What is missing is under
 # [[unmapped]] below.
 
 [crate]
@@ -23,7 +24,8 @@ spec_sources     = [
     "WLED JSON API public documentation — nightlight fields: on / dur / tbri / mode",
     "WLED public effect & palette index — built-in effect/palette ids and names (curated subset)",
     "WLED JSON API, WebSocket, presets and segments public documentation — SOURCES.md",
-    "home-assistant/core 2026.5.2, homeassistant/components/{wled,light,select} and util/color.py — how a strip is shown in a home",
+    "home-assistant/core 2026.5.2, homeassistant/components/{wled,light,number} and helpers/target.py — how a strip is shown in a home, and what a call for a room leaves out",
+    "frenck/python-wled 0.22.0 (MIT), src/wled/{models,wled}.py — palettes that somebody has made, devices without palettes, how often a question goes out",
     "docs/adr/ADR-035-one-home-core.md — an adapter adds entities to the one home and creates no bus and no states of its own",
     "Tanner Helland public colour-temperature → RGB polynomial approximation (1000 K..40000 K)",
     "Standard textbook HSV↔RGB sextant conversion (public algorithm)",
@@ -36,13 +38,13 @@ ported_at        = "2026-05-29"
 linux_min_kernel = "7.1"
 
 [ratios]
-# Counted, not estimated: 18 entries under [[spec_section]], 14 under
+# Counted, not estimated: 22 entries under [[spec_section]], 14 under
 # [[unmapped]]. The scope is what these two lists say.
-fill_ratio              = 0.56
-fill_ratio_basis        = "18 [[spec_section]] of 32 [[spec_section]] + [[unmapped]] entries in this file"
+fill_ratio              = 0.61
+fill_ratio_basis        = "22 [[spec_section]] of 36 [[spec_section]] + [[unmapped]] entries in this file"
 test_port_ratio         = 0.0   # clean-room: tests designed from the public documentation, not ported
 adr_justified_ratio     = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio            = 1.00  # 0.56 / (0.56 + (1-0.56)*(1-1.00))
+honest_ratio            = 1.00  # 0.61 / (0.61 + (1-0.61)*(1-1.00))
 
 # ---- spec_section (clean-room reimpl present in this crate) -----------------
 
@@ -87,19 +89,19 @@ spec = "Grandma-friendly EN/DE/TR wording — colour word, brightness percent, o
 ours = "src/{label.rs,command.rs::headline}"
 
 [[spec_section]]
-spec = "What a strip answers: state, segments with white, names and temperature, device, abilities of a segment (`lc`, `seglc`), success and error"
-ours = "src/message.rs::{Message,Report,Strip,Part,Info,Abilities}"
+spec = "What a strip answers: state, night light, segments with white, names and temperature, colors as numbers or as a text, device, abilities of a segment (`lc`, `seglc`), success, error, and the error of a device without memory"
+ours = "src/message.rs::{Message,Report,Strip,Nightlight,Part,Info,Abilities}"
 
 [[spec_section]]
-spec = "The lists of effects and palettes of a device, without the reserved ones; presets and playlists from `presets.json`"
-ours = "src/message.rs::{Names,Presets}"
+spec = "The lists of effects and palettes of a device, without the reserved ones; the palettes that somebody has made and those of add-ons, by their numbers before 16.0.0 and since; presets and playlists from `presets.json`"
+ours = "src/message.rs::{Names,Presets,Info::palettes}"
 
 [[spec_section]]
-spec = "Setting new values: `on`, `bri`, `tt`, `v`, `ps`, and `on`, `bri`, `col`, `cct`, `fx`, `pal`, `sx`, `ix` of a segment"
-ours = "src/change.rs::{Change,preset}"
+spec = "Setting new values: `on`, `bri`, `tt`, `v`, `ps`, `nl.on`, and `on`, `bri`, `col`, `cct`, `fx`, `pal`, `sx`, `ix` of a segment"
+ours = "src/change.rs::{Change,preset,nightlight}"
 
 [[spec_section]]
-spec = "The JSON API over HTTP, with a time for every answer and a limit for its size"
+spec = "The JSON API over HTTP, with a time for every answer and a limit for its size; once more, twice at most, when the connection is lost or the device has no memory"
 ours = "src/home/way.rs::ask"
 
 [[spec_section]]
@@ -108,42 +110,58 @@ ours = "src/home/way.rs::Line, src/home/device.rs"
 
 [[spec_section]]
 spec = "homeassistant/components/wled/light.py, coordinator.py — a light for each segment and one for the strip, segments that come and go, availability, a device that is renamed or updated"
-ours = "src/home/{device,entities}.rs. A segment has the name the household gave it in the app; a light that has both colors and white shows which of the two it shows; a strip is not available after the second question without an answer, not after the first"
+ours = "src/home/{device,entities}.rs. A segment has the name the household gave it in the app; a light that has both colors and white shows which of the two it shows; a strip is not available after the second question without an answer, not after the first; what somebody removes stays away until the adapter starts again"
 
 [[spec_section]]
-spec = "homeassistant/components/wled/select.py::{WLEDPresetSelect,WLEDPlaylistSelect}"
-ours = "src/home/entities.rs, `wled.select_option` in src/home/services.rs. Two presets of one name have their numbers behind it"
+spec = "homeassistant/components/light/__init__.py::LightEntity.{state_attributes,capability_attributes,_light_internal_convert_color} — the color in every form, `null` while the light is off"
+ours = "src/home/entities.rs::Known::state, with the arithmetic of cave-home-hub"
 
 [[spec_section]]
-spec = "homeassistant/components/light/__init__.py, turn_on and turn_off — brightness, rgb_color, rgbw_color, color_temp_kelvin, effect, transition"
-ours = "`wled.turn_on` and `wled.turn_off` in src/home/services.rs, with palette, speed and intensity; `light.turn_on` of the home with brightness"
+spec = "homeassistant/components/wled/light.py::{WLEDMainLight,WLEDSegmentLight}.{async_turn_on,async_turn_off} — brightness, color, white from warm to cold, effect, transition"
+ours = "src/home/entities.rs::Known::task, by `light.turn_on` and `light.turn_off` of the home. A transition is at most 65 seconds, the longest a strip takes; an effect that the strip does not have is an error; a segment with colors shows its white when it is asked for one"
+
+[[spec_section]]
+spec = "homeassistant/components/wled/select.py::{WLEDPresetSelect,WLEDPlaylistSelect,WLEDPaletteSelect}"
+ours = "src/home/entities.rs, by `select.select_option` of the home. Two presets of one name have their numbers behind it, and one without a name is called as in the app; there is no choice where there is nothing to choose"
+
+[[spec_section]]
+spec = "homeassistant/components/wled/number.py::NUMBERS — speed and intensity"
+ours = "src/home/entities.rs, by `number.set_value` of the home"
+
+[[spec_section]]
+spec = "homeassistant/components/wled/switch.py::WLEDNightlightSwitch, with its duration and its brightness at the end"
+ours = "src/home/entities.rs, by `switch.turn_on` and `switch.turn_off` of the home. It belongs to no device: see `EntityCategory` below"
+
+[[spec_section]]
+spec = "homeassistant/components/wled/services.yaml, release 2023.12.0: effect — an effect, a palette, a speed and an intensity in one message"
+ours = "src/home/services.rs, `wled.effect`. Names only and no numbers, and not `reverse`"
 
 # ---- unmapped (NOT in this crate; ADR-014 / ROADMAP M8 disposition) ---------
 
 [[unmapped]]
 area     = "Finding strips by themselves (mDNS, `_wled._tcp`)"
 priority = "next"
-note     = "The hub is told the addresses. A later item of the owner."
+note     = "The hub is told the addresses. cave-home-finder finds the strips, and nobody tells the adapter yet."
 
 [[unmapped]]
 area     = "Starting the adapter in `cave-home run`, and a place for the addresses"
 priority = "next"
-note     = "`Wled::start` takes them. A later item of the owner."
+note     = "`Wled::start` takes them. The program has one file for what is in the home, in a change of its own."
 
 [[unmapped]]
-area     = "Colors, effects and transitions in `light.turn_on` of the home"
+area     = "Settings that a call for a room or a device leaves out (`EntityCategory.CONFIG`, homeassistant/helpers/target.py): palette, speed, intensity and night light"
 priority = "next"
-note     = "`Command::TurnOn` of cave-home-hub has a brightness and nothing else. Until it has more, `wled.turn_on` takes them."
+note     = "The home has no such categories yet. A call for a room finds palettes, speeds and intensities, and there is hardly one that means them. `homeassistant.turn_on` for a room would start the night light, so that one belongs to no device and to no room, until somebody places it."
 
 [[unmapped]]
-area     = "The palette, speed and intensity as entities of their own (homeassistant/components/wled/{select,number}.py)"
+area     = "How long the night light takes, how it fades and how bright it is at the end"
 priority = "later"
-note     = "They are attributes of the light and fields of `wled.turn_on`. The home has no services for `number`."
+note     = "Shown, but for the way it fades, and set in the app, as in Home Assistant."
 
 [[unmapped]]
-area     = "Nightlight, sync, reverse, freeze and live override (homeassistant/components/wled/{switch,select}.py)"
+area     = "Sync, reverse, freeze and live override (homeassistant/components/wled/{switch,select}.py)"
 priority = "later"
-note     = "Not shown and not set by the adapter. The nightlight can be written with src/state.rs."
+note     = "Settings as well, and switches: whoever switches everything off in a room would turn a strip around. They wait for the categories."
 
 [[unmapped]]
 area     = "Restart button, sensors about the device, updates of its software (homeassistant/components/wled/{button,sensor,update}.py)"
@@ -151,9 +169,9 @@ priority = "later"
 note     = "The version of the software is shown with the device."
 
 [[unmapped]]
-area     = "Names of custom palettes and of those of add-ons"
+area     = "White lamps that somebody sets by hand (`LightCapability.MANUAL_WHITE`, the fourth bit of `lc` and `seglc`)"
 priority = "later"
-note     = "A strip that shows one has no `palette` in the home. The documentation gives their numbers another meaning from version 16.0.0 on."
+note     = "Home Assistant has the color mode `white` or `rgbw` for it, from the client library. The documentation of WLED calls that bit reserved, with any value, so it means nothing here."
 
 [[unmapped]]
 area     = "The option of Home Assistant to keep the light for the whole strip when there is one segment"
