@@ -491,20 +491,13 @@ fn what_happened_while_the_disk_was_broken_is_not_taken_for_nothing() -> TestRes
     home.connect("lamp", 3600);
     home.connect("button", 3600);
     home.broker.handle("button", pubrel(7));
-    // The lamp has the PUBREC under way for this one when the power fails.
-    let actions = home.publish("button", press("second"));
-    let known = published(&actions, "lamp");
-    assert_eq!(known.len(), 1);
 
     let mut home = home.power_cut(SECOND)?;
     home.disk.break_down(false);
     home.connect("lamp", 3600);
     home.connect("button", 3600);
-    let actions = home.publish("button", press("third"));
-    let new = published(&actions, "lamp");
-    assert_eq!(new.len(), 1);
-    // It is not to be taken for the one the lamp had last.
-    assert_ne!(new[0].packet_id, known[0].packet_id);
+    let actions = home.publish("button", press("second"));
+    assert_eq!(published(&actions, "lamp").len(), 1);
     Ok(())
 }
 

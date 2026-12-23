@@ -176,7 +176,8 @@ impl Disk for Card {
     fn keep(&mut self) -> io::Result<String> {
         let mut contents = self.contents();
         contents.step()?;
-        contents.aside = contents.file.clone();
+        let file = contents.file.clone();
+        contents.aside = file;
         drop(contents);
         Ok("card/messages.unreadable".to_owned())
     }

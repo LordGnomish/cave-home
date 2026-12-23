@@ -12,14 +12,16 @@
 //! disk ([`Disk::replace`]).
 //!
 //! After an error nobody knows what is in the file. It is left as it is, which
-//! is good up to its last mark, and the next attempt begins a new one.
+//! is good up to its last mark, and the next attempt begins a new one. Only when
+//! there is no room for a new one, the old one is as it was, and goes on.
 
 use super::record::{
-    self, Body, FRONT, HEAD, VERSION, key_and_value, put_record, session_keys, version_in,
+    self, Body, FRONT, HEAD, MARK, VERSION, key_and_value, put_record, session_keys, session_of,
+    version_in,
 };
 use super::{Disk, Found, InUse, StorageError};
 use crate::broker::kept::{Change, Kept};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read};
 use std::mem;
@@ -112,6 +114,17 @@ pub(super) struct Journal {
     is_open: bool,
     /// What the last mark says ([`Kept::stopped`]).
     stopped: bool,
+    /// The file is whole, and `index` and `size` are those of it, or `old`.
+    is_whole: bool,
+    /// The same of the file that is there while a new one is written, if that is
+    /// whole.
+    old: Option<(Index, u64)>,
+    /// While everything there is goes behind what is in the file: the keys that
+    /// have been named. The others are gone.
+    named: Option<BTreeSet<Vec<u8>>>,
+    /// There was no room for a new file. It is not tried again before the old one
+    /// has this length.
+    again_at: u64,
 }
 
 impl Journal {
@@ -125,12 +138,16 @@ impl Journal {
             let folder = disk.folder();
             return Err(StorageError::InUse { folder, by });
         }
-        let read = match disk.read() {
-            Ok(None) => Ok((Reader::default(), Found::Nothing)),
-            Ok(Some(file)) => Reader::read(file),
-            Err(error) => Err(Unreadable::Error(error)),
-        };
+        let mut read = read_from(&mut *disk);
+        if matches!(read, Err(Unreadable::Disk(_))) {
+            // That says nothing about the file, and may be over.
+            read = read_from(&mut *disk);
+        }
         let (reader, found) = match read {
+            Ok((reader, Found::Damaged { .. })) => {
+                let kept_as = disk.keep().ok();
+                (reader, Found::Damaged { kept_as })
+            }
             Ok(read) => read,
             Err(Unreadable::Newer(version)) => {
                 return Err(StorageError::Newer {
@@ -138,24 +155,26 @@ impl Journal {
                     version,
                 });
             }
-            Err(Unreadable::Error(error)) => {
+            Err(Unreadable::Disk(error) | Unreadable::Damaged(error)) => {
                 // If it cannot be moved either, it is replaced when a new file
                 // can be written.
                 let kept_as = disk.set_aside().ok();
                 (Reader::default(), Found::Unreadable { error, kept_as })
             }
         };
+        let is_whole = matches!(found, Found::Whole);
         let journal = Self {
             disk,
             size: reader.size,
             index: reader.index,
             buffer: Vec::new(),
-            goes: match found {
-                Found::Whole => Goes::Behind,
-                _ => Goes::Anew,
-            },
+            goes: if is_whole { Goes::Behind } else { Goes::Anew },
             is_open: false,
             stopped: reader.kept.stopped,
+            is_whole,
+            old: None,
+            named: None,
+            again_at: 0,
         };
         Ok((journal, reader.kept, found))
     }
@@ -178,8 +197,21 @@ impl Journal {
 
     /// Whether the next changes have to be everything there is: they go into a
     /// new file.
-    pub(super) const fn wants_all(&self) -> bool {
-        matches!(self.goes, Goes::Anew) || self.size > 2 * self.index.bytes + SPARE
+    ///
+    /// That is so when much of what is in the file is not needed any more, and
+    /// earlier when there would soon be no room for a new one next to it.
+    pub(super) fn wants_all(&self) -> bool {
+        if self.goes == Goes::Anew {
+            return true;
+        }
+        let needed = self.index.bytes;
+        if self.size <= needed + SPARE || self.size < self.again_at {
+            return false;
+        }
+        let is_too_long = self.size > 2 * needed + SPARE;
+        self.disk.room().map_or(is_too_long, |room| {
+            room >= needed && (is_too_long || room < needed + SPARE)
+        })
     }
 
     /// Have the next changes go into a new file.
@@ -194,6 +226,31 @@ impl Journal {
         self.buffer = Vec::new();
         self.index = Index::default();
         self.size = 0;
+        self.is_whole = false;
+        self.old = None;
+        self.named = None;
+        self.again_at = 0;
+    }
+
+    /// Whether a new file has not found room, which `error` says, and what is
+    /// written next goes behind what is in the old one after all. It has to be
+    /// everything there is, up to the next [`Self::commit`].
+    pub(super) fn goes_on_with_the_old(&mut self, error: &io::Error) -> bool {
+        use io::ErrorKind::{QuotaExceeded, StorageFull};
+        if !matches!(error.kind(), StorageFull | QuotaExceeded) {
+            return false;
+        }
+        let Some((index, size)) = self.old.take() else {
+            return false;
+        };
+        self.index = index;
+        self.size = size;
+        self.buffer = Vec::new();
+        self.goes = Goes::Behind;
+        self.is_open = false;
+        self.named = Some(BTreeSet::new());
+        self.again_at = size + SPARE;
+        true
     }
 
     /// Write `changes`. They hold when [`Self::commit`] has returned.
@@ -202,7 +259,8 @@ impl Journal {
     /// Those of the disk. Call [`Self::is_lost`] then.
     pub(super) fn write(&mut self, changes: &[Change]) -> io::Result<()> {
         if self.goes == Goes::Anew {
-            self.index = Index::default();
+            let index = mem::take(&mut self.index);
+            self.old = self.is_whole.then_some((index, self.size));
             self.disk.begin()?;
             self.goes = Goes::IntoNew;
             self.is_open = true;
@@ -237,6 +295,9 @@ impl Journal {
                 self.record(&Body::Remove { key: &key }.encode());
                 return;
             };
+            if let Some(named) = &mut self.named {
+                named.insert(key.clone());
+            }
             if self.index.has(&key, &value) {
                 return;
             }
@@ -247,6 +308,28 @@ impl Journal {
             body
         };
         self.record(&body);
+    }
+
+    /// Whatever has not been named is gone.
+    fn remove_the_others(&mut self) {
+        let Some(named) = self.named.take() else {
+            return;
+        };
+        let others = |index: &Index| -> Vec<Vec<u8>> {
+            let keys = index.entries.keys();
+            keys.filter(|key| !named.contains(*key)).cloned().collect()
+        };
+        for key in others(&self.index) {
+            if let Some(client_id) = session_of(&key) {
+                self.index.end(&client_id);
+                let client_id = &client_id;
+                self.record(&Body::Ended { client_id }.encode());
+            }
+        }
+        for key in others(&self.index) {
+            self.index.remove(&key);
+            self.record(&Body::Remove { key: &key }.encode());
+        }
     }
 
     fn record(&mut self, body: &[u8]) {
@@ -271,6 +354,7 @@ impl Journal {
     /// # Errors
     /// Those of the disk. Call [`Self::is_lost`] then.
     pub(super) fn commit(&mut self, written: u64, stopped: bool) -> io::Result<bool> {
+        self.remove_the_others();
         if !self.is_open && self.stopped == stopped {
             return Ok(false);
         }
@@ -279,7 +363,10 @@ impl Journal {
         if self.goes == Goes::IntoNew {
             self.disk.replace()?;
             self.goes = Goes::Behind;
+            self.again_at = 0;
         }
+        self.is_whole = true;
+        self.old = None;
         self.is_open = false;
         self.stopped = stopped;
         Ok(true)
@@ -289,7 +376,24 @@ impl Journal {
 /// Why there is nothing to be had from a file.
 enum Unreadable {
     Newer(u16),
-    Error(io::Error),
+    /// The disk has not given it.
+    Disk(io::Error),
+    /// It is not one of these files, or its first bytes are damaged.
+    Damaged(io::Error),
+}
+
+impl From<io::Error> for Unreadable {
+    fn from(error: io::Error) -> Self {
+        Self::Disk(error)
+    }
+}
+
+/// Read the file `disk` has.
+fn read_from(disk: &mut dyn Disk) -> Result<(Reader, Found), Unreadable> {
+    let Some(file) = disk.read()? else {
+        return Ok((Reader::default(), Found::Nothing));
+    };
+    Reader::read(file)
 }
 
 /// What has been read of a file.
@@ -308,35 +412,45 @@ impl Reader {
         let version = match read {
             Ok(()) => version_in(&head),
             Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => None,
-            Err(error) => return Err(Unreadable::Error(error)),
+            Err(error) => return Err(error.into()),
         };
         match version {
             Some(VERSION) => {}
             Some(version) if version > VERSION => return Err(Unreadable::Newer(version)),
             _ => {
                 let error = io::Error::new(io::ErrorKind::InvalidData, "the file is damaged");
-                return Err(Unreadable::Error(error));
+                return Err(Unreadable::Damaged(error));
             }
         }
         let mut reader = Self {
             size: HEAD as u64,
             ..Self::default()
         };
-        let found = reader.records(&mut file);
+        let found = reader.records(&mut file)?;
         Ok((reader, found))
     }
 
     /// Read records up to the end, or up to one that is damaged. What is read
     /// counts from mark to mark.
-    fn records(&mut self, file: &mut impl Read) -> Found {
+    ///
+    /// # Errors
+    /// Those of the disk.
+    fn records(&mut self, file: &mut impl Read) -> io::Result<Found> {
         let mut open: Vec<(Vec<u8>, u64)> = Vec::new();
         let mut size = self.size;
         let mut body = Vec::new();
         let is_whole = loop {
-            match next_record(file, &mut body) {
-                Ok(true) => {}
-                Ok(false) => break open.is_empty(),
-                Err(_) => break false,
+            match next_record(file, &mut body)? {
+                Next::Record => {}
+                Next::End => break open.is_empty(),
+                Next::Damaged(front) => {
+                    // Its length may be what is damaged, and the next ones in it.
+                    let read = [&front[..], &body].concat();
+                    if has_mark(&mut read.chain(file))? {
+                        return Ok(Found::Damaged { kept_as: None });
+                    }
+                    break false;
+                }
             }
             let bytes = (FRONT + body.len()) as u64;
             size += bytes;
@@ -355,11 +469,11 @@ impl Reader {
         };
         // Not even the first mark is there.
         let has_mark = self.size > HEAD as u64;
-        if is_whole && has_mark {
+        Ok(if is_whole && has_mark {
             Found::Whole
         } else {
             Found::CutOff
-        }
+        })
     }
 
     fn apply(&mut self, body: &[u8], bytes: u64) {
@@ -385,27 +499,61 @@ impl Reader {
     }
 }
 
-/// Read the next record into `body`. Returns `false` at the end of the file.
+/// What comes next in a file.
+enum Next {
+    /// A record.
+    Record,
+    /// Nothing.
+    End,
+    /// Something that is damaged or not whole, with the first bytes of it. The
+    /// others are where the record would be.
+    Damaged(Vec<u8>),
+}
+
+/// Read the next record into `body`.
 ///
 /// # Errors
-/// Those of the disk, and one for a record that is damaged or not whole.
-fn next_record(file: &mut impl Read, body: &mut Vec<u8>) -> io::Result<bool> {
-    let damaged = || io::Error::from(io::ErrorKind::InvalidData);
+/// Those of the disk.
+fn next_record(file: &mut impl Read, body: &mut Vec<u8>) -> io::Result<Next> {
     let mut front = Vec::with_capacity(FRONT);
+    body.clear();
     file.take(FRONT as u64).read_to_end(&mut front)?;
     if front.is_empty() {
-        return Ok(false);
+        return Ok(Next::End);
     }
-    let (length, crc) = front.split_first_chunk::<4>().ok_or_else(damaged)?;
-    body.clear();
+    let Some((length, crc)) = front.split_first_chunk::<4>() else {
+        return Ok(Next::Damaged(front));
+    };
     // The buffer grows with what is there and not with what a damaged length
     // says.
     let wanted = u32::from_be_bytes(*length);
     file.take(u64::from(wanted)).read_to_end(body)?;
     let is_whole = u32::try_from(body.len()) == Ok(wanted);
     if is_whole && record::crc32(&[length, body]).to_be_bytes() == crc {
-        Ok(true)
+        Ok(Next::Record)
     } else {
-        Err(damaged())
+        Ok(Next::Damaged(front))
+    }
+}
+
+/// Whether there is a mark in `file`, wherever it begins.
+///
+/// What a power cut has caught has none behind it: that is written last.
+///
+/// # Errors
+/// Those of the disk.
+fn has_mark(file: &mut impl Read) -> io::Result<bool> {
+    let mut bytes = Vec::new();
+    loop {
+        let read = file.take(1 << 16).read_to_end(&mut bytes)?;
+        if bytes.windows(MARK).any(record::is_mark) {
+            return Ok(true);
+        }
+        if read == 0 {
+            return Ok(false);
+        }
+        // One may have begun at the end.
+        let done = bytes.len().saturating_sub(MARK - 1);
+        bytes.drain(..done);
     }
 }

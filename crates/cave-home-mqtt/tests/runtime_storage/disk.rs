@@ -313,7 +313,7 @@ async fn a_panic_while_something_is_written_costs_nothing() -> TestResult {
         let home = Home::on(Folder::at(&scratch.0), QUICK).await?;
         let mut client = home.server.local_client("panel").await?;
         client.subscribe("#").await?;
-        for _ in 0..1 + usize::from(happens) {
+        for _ in 0..=usize::from(happens) {
             within("a retained message", client.next()).await?;
         }
         home.stop().await?;

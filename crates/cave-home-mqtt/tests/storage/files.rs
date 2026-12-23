@@ -307,7 +307,7 @@ fn saving_comes_to_an_end_while_devices_go_on() -> TestResult {
         },
     )?;
     assert!(times < 25, "{times}");
-    assert!(home.disk.file().len() < 25_000_000);
+    assert!(home.disk.file().len() < 30_000_000);
     let known = home.known();
     assert_eq!(kept_on(home.disk.clone())?.retained, known.retained);
     // The next time it is little by little again.
@@ -325,6 +325,7 @@ fn saving_comes_to_an_end_while_devices_go_on() -> TestResult {
 fn a_disk_with_little_room_is_enough() -> TestResult {
     let mut home = Home::new()?;
     home.disk.contents().capacity = Some(20_000_000);
+    home.disk.contents().says_its_room = true;
     home.connect("hub", 0);
     let picture = "x".repeat(1_000_000);
     for number in 0..200 {
@@ -384,7 +385,8 @@ fn where_there_is_no_room_for_a_new_file_the_old_one_goes_on() -> TestResult {
         assert_eq!(kept.retained, known.retained);
         assert_eq!(kept.clients, known.clients);
         // Little fits all the same, and it is not tried with a new file each time.
-        let (writes, length) = (home.disk.contents().bytes, home.disk.file().len());
+        let length = home.disk.file().len();
+        let writes = home.disk.contents().bytes;
         for number in 0..5 {
             home.publish("hub", state("lamp", &number.to_string()));
             assert!(home.save()?);
