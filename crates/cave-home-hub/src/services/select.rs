@@ -4,9 +4,9 @@
 //!
 //! After the last one comes the first, unless `cycle` is `false`.
 
-use super::fields::{Fields, text};
-use super::{Entity, Kind, Service, plain};
-use crate::Command;
+use super::{Kind, Service, plain};
+use crate::service::{Entity, Fields};
+use crate::{Command, ControlError};
 use serde_json::Value;
 
 pub const SELECT: Kind = Kind {
@@ -18,7 +18,7 @@ pub const SELECT: Kind = Kind {
             takes: &[&["option"]],
             needs: &[],
             read: |fields| {
-                let option = text("option", fields.need("option")?)?;
+                let option = fields.need("option")?.text()?;
                 Ok(Box::new(move |device| {
                     let option = device.one_of("options", "option", &option)?;
                     Ok(Command::Select(option))
@@ -67,20 +67,25 @@ pub const SELECT: Kind = Kind {
 
 /// Whether the last option is followed by the first one.
 fn cycles(fields: Fields<'_>) -> Result<bool, String> {
-    match fields.get("cycle") {
-        None => Ok(true),
-        Some(Value::Bool(cycles)) => Ok(*cycles),
-        Some(_) => Err("takes `true` or `false` for `cycle`".to_owned()),
+    let Some(field) = fields.get("cycle") else {
+        return Ok(true);
+    };
+    match field.value() {
+        Value::Bool(cycles) => Ok(*cycles),
+        _ => Err(field.takes("`true` or `false`")),
     }
 }
 
 /// The option of `device` at the place that `of` finds from the place of the
 /// one it has now, if that is known, and from the last place.
-fn pick(device: &Entity, of: impl Fn(Option<usize>, usize) -> usize) -> Result<Command, String> {
+fn pick(
+    device: &Entity,
+    of: impl Fn(Option<usize>, usize) -> usize,
+) -> Result<Command, ControlError> {
     let options = device.words("options");
     let now = options.iter().position(|option| device.is(option));
     let last = options.len().checked_sub(1);
     let option = last.and_then(|last| options.get(of(now, last)));
-    let option = option.ok_or("the device has no `options`")?;
-    Ok(Command::Select((*option).to_owned()))
+    let option = option.map(|option| Command::Select((*option).to_owned()));
+    option.ok_or_else(|| ControlError::Unsuitable("the device has no `options`".to_owned()))
 }

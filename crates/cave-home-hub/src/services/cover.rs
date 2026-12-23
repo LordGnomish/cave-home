@@ -3,13 +3,13 @@
 //! `position` from 0 (closed) to 100, `toggle`, and the same for the slats
 //! (`components/cover/__init__.py`).
 
-use super::fields::percent;
-use super::{Ask, Entity, Kind, Service, plain};
+use super::{Choose, Kind, Service, plain};
 use crate::Command;
 use crate::command::Cover;
 use crate::feature::cover::{
     CLOSE, CLOSE_TILT, OPEN, OPEN_TILT, SET_POSITION, SET_TILT_POSITION, STOP, STOP_TILT,
 };
+use crate::service::Entity;
 
 pub const COVER: Kind = Kind {
     domain: "cover",
@@ -25,12 +25,7 @@ pub const COVER: Kind = Kind {
             name: "set_cover_position",
             takes: &[&["position"]],
             needs: &[SET_POSITION],
-            read: |fields| {
-                Ok(always(Cover::Position(percent(
-                    "position",
-                    fields.need("position")?,
-                )?)))
-            },
+            read: |fields| Ok(always(Cover::Position(fields.need("position")?.percent()?))),
         },
         plain("open_cover_tilt", &[OPEN_TILT], |_| {
             Ok(always(Cover::OpenTilt))
@@ -56,15 +51,15 @@ pub const COVER: Kind = Kind {
             takes: &[&["tilt_position"]],
             needs: &[SET_TILT_POSITION],
             read: |fields| {
-                let tilt = fields.need("tilt_position")?;
-                Ok(always(Cover::TiltPosition(percent("tilt_position", tilt)?)))
+                let tilt = fields.need("tilt_position")?.percent()?;
+                Ok(always(Cover::TiltPosition(tilt)))
             },
         },
     ],
 };
 
 /// Whatever the cover does at the moment.
-fn always(command: Cover) -> Ask {
+fn always(command: Cover) -> Choose {
     Box::new(move |_| Ok(Command::Cover(command)))
 }
 

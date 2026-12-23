@@ -32,7 +32,6 @@ mod button;
 mod climate;
 mod cover;
 mod fan;
-mod fields;
 mod general;
 mod light;
 mod lock;
@@ -43,15 +42,15 @@ mod switch;
 mod target;
 
 use crate::home::Inner;
+use crate::service::{Asked, Entity, Field, Fields, Whom};
 use crate::{Command, Control, ControlError, Refused};
-use cave_home_automation::service::{ServiceResponse, service_handler};
-use cave_home_automation::{
-    HassError, HassResult, ServiceCall, ServiceRegistry, State, SupportsResponse,
-};
-use fields::Fields;
-use futures::future::join_all;
+use cave_home_automation::service::{ServiceHandler, ServiceResponse, service_handler};
+use cave_home_automation::{HassError, HassResult, ServiceCall, ServiceRegistry, SupportsResponse};
+use futures::future::{BoxFuture, join_all};
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
+use std::time::Duration;
 use target::Target;
 
 /// The services of all domains that have entities.
@@ -76,7 +75,8 @@ struct Kind {
     features: fn(&Entity) -> u32,
 }
 
-/// A service for the entities of one domain.
+/// A service of the home for the entities of one domain. It asks them with a
+/// [`Command`].
 struct Service {
     name: &'static str,
     /// What it takes besides whom it is for, in groups.
@@ -85,18 +85,18 @@ struct Service {
     /// of the domain can do it if there is none.
     needs: &'static [u32],
     /// Read what a call says.
-    read: fn(Fields<'_>) -> Result<Ask, String>,
+    read: fn(Fields<'_>) -> Result<Choose, String>,
 }
 
-/// What a call asks of one entity, or why it cannot.
-type Ask = Box<dyn Fn(&Entity) -> Result<Command, String> + Send + Sync>;
+/// What an entity is asked for, or why it cannot be.
+type Choose = Box<dyn Fn(&Entity) -> Result<Command, ControlError> + Send + Sync>;
 
 /// A service that takes nothing besides whom it is for, and for which an entity
 /// needs all of one of `needs`.
 const fn plain(
     name: &'static str,
     needs: &'static [u32],
-    read: fn(Fields<'_>) -> Result<Ask, String>,
+    read: fn(Fields<'_>) -> Result<Choose, String>,
 ) -> Service {
     Service {
         name,
@@ -106,90 +106,111 @@ const fn plain(
     }
 }
 
-/// An entity as its device has reported it.
-struct Entity {
-    state: State,
-    /// Whether it last moved down (`_cover_is_last_toggle_direction_open`,
-    /// `components/cover/__init__.py`).
-    was_closing: bool,
+/// `value`, which is at least 0, as a byte.
+fn byte(value: f64) -> u8 {
+    (0..=u8::MAX)
+        .rev()
+        .find(|byte| f64::from(*byte) <= value)
+        .unwrap_or_default()
 }
 
-impl Entity {
-    fn is(&self, state: &str) -> bool {
-        self.state.state == state
-    }
-
-    fn number(&self, attribute: &str) -> Option<f64> {
-        self.state.attributes.get(attribute)?.as_f64()
-    }
-
-    fn features(&self) -> Option<u32> {
-        let features = self.state.attributes.get("supported_features")?.as_u64()?;
-        u32::try_from(features).ok()
-    }
-
-    /// Whether it has said that it can do `feature`.
-    fn can(&self, feature: u32) -> bool {
-        self.features()
-            .is_some_and(|features| features & feature != 0)
-    }
-
-    /// The words in the attribute `name`, a list.
-    fn words(&self, name: &str) -> Vec<&str> {
-        let list = self.state.attributes.get(name).and_then(Value::as_array);
-        let words = list.into_iter().flatten().filter_map(Value::as_str);
-        words.collect()
-    }
-
-    /// `word`, the field `name`, if it is in the attribute `list`.
-    fn one_of(&self, list: &str, name: &str, word: &str) -> Result<String, String> {
-        let known = self.words(list);
-        if known.is_empty() {
-            Err(format!("the device has no `{list}`"))
-        } else if known.contains(&word) {
-            Ok(word.to_owned())
-        } else {
-            let known = known.join("`, `");
-            Err(format!("the device takes `{known}` for `{name}`"))
-        }
-    }
-
-    /// `value`, the field `name`, if it is not beyond the limits that are in
-    /// the attributes `least` and `most`, or the ones given here.
-    fn within(
-        &self,
-        name: &str,
-        value: f64,
-        least: (&str, f64),
-        most: (&str, f64),
-    ) -> Result<f64, String> {
-        let limit = |(attribute, usual)| self.number(attribute).unwrap_or(usual);
-        let (least, most) = (limit(least), limit(most));
-        if (least..=most).contains(&value) {
-            Ok(value)
-        } else {
-            Err(format!("the device takes {least} to {most} for `{name}`"))
-        }
-    }
+/// The seconds in `field`: at least none, and not more than a light and a scene
+/// of Home Assistant can have (`VALID_TRANSITION`,
+/// `components/light/__init__.py`).
+fn transition(field: Field<'_>) -> Result<Duration, String> {
+    let seconds = field.number()?.clamp(0.0, 6553.0);
+    Ok(Duration::from_secs_f64(seconds))
 }
+
+/// A service for entities, whoever offers it.
+pub struct Offer {
+    pub domain: &'static str,
+    pub name: &'static str,
+    pub whom: Whom,
+    pub takes: Vec<&'static str>,
+    pub needs: &'static [u32],
+    pub features: fn(&Entity) -> u32,
+    pub answers: SupportsResponse,
+    /// Whether an entity is asked through its [`Control`], so that one without
+    /// any cannot do it.
+    pub is_a_command: bool,
+    pub read: Read,
+}
+
+/// Read what a call says.
+pub type Read = Box<dyn Fn(Fields<'_>) -> Result<Ask, String> + Send + Sync>;
+/// Ask one entity. What depends on its state is decided at once, and
+/// everything else is done by the answer.
+pub type Ask = Box<dyn Fn(Asked, Option<Arc<dyn Control>>) -> Answer + Send + Sync>;
+pub type Answer = BoxFuture<'static, Result<ServiceResponse, ControlError>>;
 
 /// Register the services of `home` with `services`.
 pub fn register(services: &ServiceRegistry, home: &Weak<Inner>) {
     for kind in KINDS {
         for service in kind.services {
-            let home = home.clone();
-            services.register(
-                kind.domain,
-                service.name,
-                service_handler(move |call| ask(home.clone(), kind, service, call)),
-                Some(Arc::new(move |data| {
-                    checked(service, data).map_err(|why| invalid(kind.domain, service.name, &why))
-                })),
-                SupportsResponse::None,
-            );
+            let own = Offer {
+                domain: kind.domain,
+                name: service.name,
+                whom: Whom::Domain(kind.domain),
+                takes: service.takes.concat(),
+                needs: service.needs,
+                features: kind.features,
+                answers: SupportsResponse::None,
+                is_a_command: true,
+                read: Box::new(|fields| (service.read)(fields).map(by_command)),
+            };
+            offer(services, home, own);
         }
     }
     general::register(services, home);
+}
+
+/// Whether `domain.name` is a service of the home itself.
+pub fn is_own(domain: &str, name: &str) -> bool {
+    let mut kinds = KINDS.iter().filter(|kind| kind.domain == domain);
+    general::is_own(domain, name)
+        || kinds.any(|kind| kind.services.iter().any(|service| service.name == name))
+}
+
+/// Ask with the command that `choose` finds.
+fn by_command(choose: Choose) -> Ask {
+    Box::new(move |asked, control| {
+        // Now, as long as the entity is as it says.
+        let command = choose(&asked.entity);
+        Box::pin(async move {
+            let command = match command {
+                // Nobody has meant it.
+                Err(ControlError::NotSupported) if !asked.is_named => return Ok(None),
+                command => command?,
+            };
+            let control = control.ok_or(ControlError::NotSupported)?;
+            control.command(command).await?;
+            Ok(None)
+        })
+    })
+}
+
+/// Register `offer` with `services`. Returns the handler, which tells it from
+/// another one under the same name.
+pub fn offer(services: &ServiceRegistry, home: &Weak<Inner>, offer: Offer) -> ServiceHandler {
+    let (domain, name, answers) = (offer.domain, offer.name, offer.answers);
+    let offer = Arc::new(offer);
+    let handler = {
+        let (home, offer) = (home.clone(), offer.clone());
+        service_handler(move |call| carry_out(home.clone(), offer.clone(), call))
+    };
+    let check = move |data: &Value| {
+        let checked = checked(&offer, data);
+        checked.map_err(|why| invalid(domain, name, &why))
+    };
+    services.register(
+        domain,
+        name,
+        handler.clone(),
+        Some(Arc::new(check)),
+        answers,
+    );
+    handler
 }
 
 /// The error for a call of `domain.service` that is none.
@@ -197,21 +218,18 @@ fn invalid(domain: &str, service: &str, why: &str) -> HassError {
     HassError::ServiceValidationError(format!("{domain}.{service} {why}"))
 }
 
-/// The `data` of a call of `service`, with whom it is for in one form.
-fn checked(service: &Service, data: &Value) -> Result<Value, String> {
+/// The `data` of a call of `offer`, with whom it is for in one form.
+fn checked(offer: &Offer, data: &Value) -> Result<Value, String> {
     let mut fields = named_values(data)?;
-    let groups = service.takes.iter().copied().chain([&target::TARGETS[..]]);
-    let unknown = fields
-        .keys()
-        .find(|name| !groups.clone().any(|group| group.contains(&name.as_str())));
-    if let Some(name) = unknown {
+    let is_known = |name: &str| offer.takes.contains(&name) || target::TARGETS.contains(&name);
+    if let Some(name) = fields.keys().find(|name| !is_known(name)) {
         return Err(format!("does not take `{name}`"));
     }
     let target = Target::read(&fields)?.ok_or_else(|| {
         "needs an `entity_id`, an `area_id` or a `device_id`: whom it is for".to_owned()
     })?;
     // Only whether it can be read.
-    drop((service.read)(Fields::new(&fields))?);
+    drop((offer.read)(Fields::new(&fields))?);
     target.write(&mut fields);
     Ok(Value::Object(fields))
 }
@@ -225,68 +243,50 @@ fn named_values(data: &Value) -> Result<Map<String, Value>, String> {
     }
 }
 
-/// What one device is asked for.
-struct Asked {
-    entity_id: String,
-    control: Arc<dyn Control>,
-    command: Result<Command, String>,
-}
-
-/// Carry out a call of `service`.
-async fn ask(
+/// Carry out a call of `offer`. The answer has that of each entity by its id.
+async fn carry_out(
     home: Weak<Inner>,
-    kind: &'static Kind,
-    service: &'static Service,
+    offer: Arc<Offer>,
     call: ServiceCall,
 ) -> HassResult<ServiceResponse> {
-    // The home is not held while the devices are asked.
-    let commands = commands(&*running(&home)?, kind, service, &call)?;
-    let answers = join_all(commands.into_iter().map(|asked| async move {
-        let answer = match asked.command {
-            Ok(command) => {
-                let answer = asked.control.command(command).await;
-                answer.map_err(|error| error.to_string())
-            }
-            Err(why) => Err(why),
-        };
-        answer.map_err(|why| format!("{}: {why}", asked.entity_id))
-    }))
-    .await;
-    let failed: Vec<String> = answers.into_iter().filter_map(Result::err).collect();
+    // The home is not held while the entities are asked.
+    let asked = asked(&*running(&home)?, &offer, &call)?;
+    if call.return_response && asked.is_empty() {
+        let why = "has nobody to give an answer".to_owned();
+        return Err(invalid(offer.domain, offer.name, &why));
+    }
+    let answers = asked.into_iter();
+    let answers = answers.map(|(id, answer)| async move { (id, answer.await) });
+    let (mut said, mut failed) = (Map::new(), Vec::new());
+    for (id, answer) in join_all(answers).await {
+        match answer {
+            Ok(answer) => drop(said.insert(id, answer.unwrap_or_default())),
+            Err(error) => failed.push(format!("{id}: {error}")),
+        }
+    }
     if failed.is_empty() {
-        Ok(None)
+        Ok(call.return_response.then_some(Value::Object(said)))
     } else {
         Err(HassError::Other(failed.join("; ")))
     }
 }
 
-/// The devices that `call` is for, and what each of them is asked for.
-fn commands(
-    home: &Inner,
-    kind: &Kind,
-    service: &Service,
-    call: &ServiceCall,
-) -> HassResult<Vec<Asked>> {
-    let refused = |why: String| invalid(kind.domain, service.name, &why);
+/// The entities that `call` is for, each with what it is asked for.
+fn asked(home: &Inner, offer: &Offer, call: &ServiceCall) -> HassResult<Vec<(String, Answer)>> {
+    let refused = |why: String| invalid(offer.domain, offer.name, &why);
     let fields = named_values(&call.data).map_err(refused)?;
     let target = Target::read(&fields).map_err(refused)?;
     let target = target.ok_or_else(|| refused("is for nobody".to_owned()))?;
-    let command = (service.read)(Fields::checked(&fields)).map_err(refused)?;
+    let ask = (offer.read)(Fields::checked(&fields)).map_err(refused)?;
 
     // What is asked may go by the state, which must not change meanwhile.
     let _turn = home.turn().map_err(HassError::msg)?;
     let (named, mut missing) = target.entities(home);
-    let adapters = home.adapters.lock();
-    let wanted = named.unwrap_or_else(|| adapters.keys().map(|id| (id.clone(), false)).collect());
+    let wanted = named.unwrap_or_else(|| home.everything());
     let mut there = Vec::new();
     for (id, is_named) in wanted {
-        let is_of_kind = id
-            .split_once('.')
-            .is_some_and(|(domain, _)| domain == kind.domain);
-        let adapter = adapters.get(&id).filter(|_| is_of_kind);
-        let state = home.states.get(&id).filter(|_| home.is_available(&id));
-        if let Some((adapter, state)) = adapter.zip(state) {
-            there.push((id, is_named, adapter, state));
+        if let Some((entity, control)) = home.reachable(&id, offer.whom) {
+            there.push((entity, is_named, control));
         } else if is_named {
             missing.push(id);
         }
@@ -295,33 +295,63 @@ fn commands(
         tracing::warn!(
             target: "cave_home_hub",
             "{}.{}: {} missing or not available",
-            kind.domain,
-            service.name,
+            offer.domain,
+            offer.name,
             missing.join(", ")
         );
     }
-    let mut commands = Vec::new();
-    for (entity_id, is_named, adapter, state) in there {
-        let was_closing = adapter.was_closing;
-        let entity = Entity { state, was_closing };
-        let features = entity
-            .features()
-            .unwrap_or_else(|| (kind.features)(&entity));
-        let mut needs = service.needs.iter();
-        let can = service.needs.is_empty() || needs.any(|needs| features & needs == *needs);
-        if let Some(control) = adapter.control.as_ref().filter(|_| can) {
-            commands.push(Asked {
-                entity_id,
-                control: control.clone(),
-                command: command(&entity),
-            });
+    let mut asked = Vec::new();
+    for (entity, is_named, control) in there {
+        let features = entity.features();
+        let features = features.unwrap_or_else(|| (offer.features)(&entity));
+        let mut needs = offer.needs.iter();
+        let can = offer.needs.is_empty() || needs.any(|needs| features & needs == *needs);
+        let id = entity.id.clone();
+        if can && (control.is_some() || !offer.is_a_command) {
+            let one = Asked {
+                entity,
+                is_named,
+                context: call.context.clone(),
+                wants_answer: call.return_response,
+            };
+            asked.push((id, ask(one, control)));
         } else if is_named {
             let error = ControlError::NotSupported;
-            return Err(HassError::Other(format!("{entity_id}: {error}")));
+            return Err(HassError::Other(format!("{id}: {error}")));
         }
     }
-    drop(adapters);
-    Ok(commands)
+    Ok(asked)
+}
+
+impl Inner {
+    /// Every entity that has been added, none of them named.
+    fn everything(&self) -> BTreeMap<String, bool> {
+        let adapters = self.adapters.lock();
+        adapters.keys().map(|id| (id.clone(), false)).collect()
+    }
+
+    /// The entity `id` and the way to it, if it is one of `whom` and can be
+    /// reached.
+    fn reachable(&self, id: &str, whom: Whom) -> Option<(Entity, Option<Arc<dyn Control>>)> {
+        let known = self.known.read().entities.get(id)?;
+        let is_one = match whom {
+            Whom::Domain(domain) => known.domain == domain,
+            Whom::Platform { platform, domain } => {
+                known.domain == domain && known.platform == platform
+            }
+        };
+        let state = self.states.get(id).filter(|_| self.is_available(id));
+        let state = state.filter(|_| is_one)?;
+        let adapter = self.adapters.lock().get(id).cloned()?;
+        let entity = Entity {
+            id: known.entity_id,
+            platform: known.platform,
+            unique_id: known.unique_id,
+            state,
+            was_closing: adapter.was_closing,
+        };
+        Some((entity, adapter.control))
+    }
 }
 
 /// The home, unless it is gone.

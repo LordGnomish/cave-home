@@ -13,11 +13,11 @@
 //!
 //! A speed of 0 is off.
 
-use super::fields::{Fields, byte, percent, text, yes_or_no};
-use super::{Ask, Entity, Kind, Service, plain};
+use super::{Choose, Kind, Service, byte, plain};
 use crate::Command;
 use crate::command::{Direction, Fan, Percent};
 use crate::feature::fan::{DIRECTION, OSCILLATE, PRESET_MODE, SET_SPEED, TURN_OFF, TURN_ON};
+use crate::service::{Entity, Field, Fields};
 
 pub const FAN: Kind = Kind {
     domain: "fan",
@@ -39,10 +39,7 @@ pub const FAN: Kind = Kind {
             name: "set_percentage",
             takes: &[&["percentage"]],
             needs: &[SET_SPEED],
-            read: |fields| {
-                let speed = percent("percentage", fields.need("percentage")?)?;
-                Ok(always(at(speed)))
-            },
+            read: |fields| Ok(always(at(fields.need("percentage")?.percent()?))),
         },
         Service {
             name: "increase_speed",
@@ -61,7 +58,7 @@ pub const FAN: Kind = Kind {
             takes: &[&["preset_mode"]],
             needs: &[SET_SPEED, PRESET_MODE],
             read: |fields| {
-                let mode = text("preset_mode", fields.need("preset_mode")?)?;
+                let mode = fields.need("preset_mode")?.text()?;
                 Ok(Box::new(move |fan| {
                     let mode = fan.one_of("preset_modes", "preset_mode", &mode)?;
                     Ok(Command::Fan(Fan::Preset(mode)))
@@ -73,7 +70,7 @@ pub const FAN: Kind = Kind {
             takes: &[&["oscillating"]],
             needs: &[OSCILLATE],
             read: |fields| {
-                let oscillating = yes_or_no("oscillating", fields.need("oscillating")?)?;
+                let oscillating = fields.need("oscillating")?.yes_or_no()?;
                 Ok(always(Fan::Oscillate(oscillating)))
             },
         },
@@ -82,10 +79,11 @@ pub const FAN: Kind = Kind {
             takes: &[&["direction"]],
             needs: &[DIRECTION],
             read: |fields| {
-                let direction = match fields.need("direction")?.as_str() {
+                let field = fields.need("direction")?;
+                let direction = match field.value().as_str() {
                     Some("forward") => Direction::Forward,
                     Some("reverse") => Direction::Reverse,
-                    _ => return Err("takes `forward` or `reverse` for `direction`".to_owned()),
+                    _ => return Err(field.takes("`forward` or `reverse`")),
                 };
                 Ok(always(Fan::Direction(direction)))
             },
@@ -100,7 +98,7 @@ const ON: Fan = Fan::On {
 };
 
 /// Whatever the fan does at the moment.
-fn always(command: Fan) -> Ask {
+fn always(command: Fan) -> Choose {
     Box::new(move |_| Ok(Command::Fan(command.clone())))
 }
 
@@ -114,13 +112,9 @@ const fn at(speed: Percent) -> Fan {
 
 /// `FanEntity.async_handle_turn_on_service`. A fan that has no speeds is not
 /// asked for one.
-fn on(fields: Fields<'_>) -> Result<Ask, String> {
-    let speed = fields.get("percentage");
-    let speed = speed
-        .map(|value| percent("percentage", value))
-        .transpose()?;
-    let preset = fields.get("preset_mode");
-    let preset = preset.map(|value| text("preset_mode", value)).transpose()?;
+fn on(fields: Fields<'_>) -> Result<Choose, String> {
+    let speed = fields.get("percentage").map(Field::percent).transpose()?;
+    let preset = fields.get("preset_mode").map(Field::text).transpose()?;
     Ok(Box::new(move |fan| {
         let preset = preset.as_deref();
         let preset = preset.map(|mode| fan.one_of("preset_modes", "preset_mode", mode));
@@ -150,9 +144,8 @@ impl Way {
 
 /// `FanEntity._async_adjust_speed`: by as much as the call wants, or to the
 /// next of the speeds the fan has.
-fn by_a_step(way: Way, fields: Fields<'_>) -> Result<Ask, String> {
-    let step = fields.get("percentage_step");
-    let step = step.map(|value| percent("percentage_step", value));
+fn by_a_step(way: Way, fields: Fields<'_>) -> Result<Choose, String> {
+    let step = fields.get("percentage_step").map(Field::percent);
     let step = step.transpose()?.map(|step| f64::from(step.get()));
     Ok(Box::new(move |fan| {
         let now = fan.number("percentage").unwrap_or(0.0);

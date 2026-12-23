@@ -13,6 +13,7 @@ mod fans;
 mod hours;
 mod lights;
 mod locks;
+mod own_services;
 mod restart;
 mod rooms;
 mod services;

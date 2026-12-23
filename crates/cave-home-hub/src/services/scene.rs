@@ -2,8 +2,7 @@
 //! `scene.turn_on` with a `transition` in seconds, for the scenes that a device
 //! has (`components/scene/__init__.py`).
 
-use super::fields::transition;
-use super::{Kind, Service};
+use super::{Kind, Service, transition};
 use crate::Command;
 
 pub const SCENE: Kind = Kind {
@@ -14,10 +13,7 @@ pub const SCENE: Kind = Kind {
         takes: &[&["transition"]],
         needs: &[],
         read: |fields| {
-            let time = fields.get("transition");
-            let time = time
-                .map(|value| transition("transition", value))
-                .transpose()?;
+            let time = fields.get("transition").map(transition).transpose()?;
             Ok(Box::new(move |_| Ok(Command::Activate(time))))
         },
     }],

@@ -18,12 +18,12 @@
 //!
 //! On with a brightness of 0 is off.
 
-use super::fields::{Fields, byte, list, number, text, transition, whole, within};
-use super::{Ask, Entity, Kind, Service};
+use super::{Choose, Kind, Service, byte, transition};
 use crate::Command;
 use crate::color::{self, Whites};
 use crate::command::{Color, Flash, TurnOff, TurnOn};
 use crate::feature::light::{EFFECT, FLASH, TRANSITION};
+use crate::service::{Entity, Field, Fields};
 use serde_json::Value;
 use std::num::NonZeroU8;
 
@@ -80,7 +80,7 @@ pub const LIGHT: Kind = Kind {
     ],
 };
 
-fn toggle(fields: Fields<'_>) -> Result<Ask, String> {
+fn toggle(fields: Fields<'_>) -> Result<Choose, String> {
     let wanted = Wanted::read(fields)?;
     Ok(Box::new(move |light| {
         Ok(if light.is("on") {
@@ -120,7 +120,7 @@ enum Paint {
 
 impl Wanted {
     fn read(fields: Fields<'_>) -> Result<Self, String> {
-        let effect = fields.get("effect").map(|value| text("effect", value));
+        let effect = fields.get("effect").map(Field::text);
         Ok(Self {
             level: read_level(fields)?,
             color: read_color(fields)?,
@@ -196,51 +196,58 @@ fn turn_off(off: TurnOff, light: &Entity) -> Command {
 }
 
 fn read_off(fields: Fields<'_>) -> Result<TurnOff, String> {
-    let time = fields.get("transition");
-    let time = time.map(|value| transition("transition", value));
-    let flash = fields.get("flash").map(|value| match value.as_str() {
-        Some("short") => Ok(Flash::Short),
-        Some("long") => Ok(Flash::Long),
-        _ => Err("takes `short` or `long` for `flash`".to_owned()),
-    });
+    let flash = fields
+        .get("flash")
+        .map(|field| match field.value().as_str() {
+            Some("short") => Ok(Flash::Short),
+            Some("long") => Ok(Flash::Long),
+            _ => Err(field.takes("`short` or `long`")),
+        });
     Ok(TurnOff {
-        transition: time.transpose()?,
+        transition: fields.get("transition").map(transition).transpose()?,
         flash: flash.transpose()?,
     })
 }
 
 fn read_level(fields: Fields<'_>) -> Result<Option<Level>, String> {
-    let Some((name, value)) = fields.one_of(&LEVELS)? else {
+    let Some(field) = fields.one_of(&LEVELS)? else {
         return Ok(None);
     };
-    Ok(Some(match name {
-        "brightness" => Level::To(byte(whole(name, value)?)),
+    Ok(Some(match field.name() {
+        "brightness" => Level::To(channel(field.whole()?)),
         "brightness_pct" => {
-            let percent = within(name, number(name, value)?, 0.0..=100.0)?;
+            let percent = field.number_in(0.0..=100.0)?;
             // As Python rounds: from the middle to the even neighbour.
             Level::To(byte((255.0 * percent / 100.0).round_ties_even()))
         }
-        "brightness_step" => Level::By(whole(name, value)?.clamp(-255.0, 255.0)),
-        _ => Level::ByPercent(number(name, value)?.clamp(-100.0, 100.0)),
+        "brightness_step" => {
+            let step = i16::try_from(field.whole()?.clamp(-255, 255));
+            Level::By(step.unwrap_or_default().into())
+        }
+        _ => Level::ByPercent(field.number()?.clamp(-100.0, 100.0)),
     }))
 }
 
+/// `whole`, or the nearest a channel of a lamp can be.
+fn channel(whole: i64) -> u8 {
+    u8::try_from(whole.clamp(0, 255)).unwrap_or(u8::MAX)
+}
+
 fn read_color(fields: Fields<'_>) -> Result<Option<Paint>, String> {
-    let Some((name, value)) = fields.one_of(&COLORS)? else {
+    let Some(field) = fields.one_of(&COLORS)? else {
         return Ok(None);
     };
-    let part = |value: &Value, most: f64| within(name, number(name, value)?, 0.0..=most);
-    let bytes = |value: &Value| within(name, whole(name, value)?, 0.0..=255.0).map(byte);
-    let color = match name {
+    let of_255 = |field: Field<'_>| field.whole_in(0..=255).map(channel);
+    let color = match field.name() {
         "color_temp_kelvin" => {
-            let kelvin = whole(name, value)?;
-            if kelvin < 0.0 {
-                return Err(format!("takes no number below 0 for `{name}`"));
+            let kelvin = field.whole()?;
+            if kelvin < 0 {
+                return Err(field.takes("no number below 0"));
             }
-            Color::Kelvin(color::whole(kelvin).max(1))
+            Color::Kelvin(u32::try_from(kelvin).unwrap_or(u32::MAX).max(1))
         }
         "color_name" => {
-            let wanted = text(name, value)?;
+            let wanted = field.text()?;
             let known = color::named(&wanted);
             if known.is_none() {
                 fields.note(|| {
@@ -251,30 +258,33 @@ fn read_color(fields: Fields<'_>) -> Result<Option<Paint>, String> {
             Color::Rgb(red, green, blue)
         }
         "hs_color" => {
-            let [hue, saturation] = list(name, value)?;
-            Color::Hs(part(hue, 360.0)?, part(saturation, 100.0)?)
+            let [hue, saturation] = field.numbers()?;
+            Color::Hs(
+                hue.number_in(0.0..=360.0)?,
+                saturation.number_in(0.0..=100.0)?,
+            )
         }
         "rgb_color" => {
-            let [red, green, blue] = list(name, value)?;
-            Color::Rgb(bytes(red)?, bytes(green)?, bytes(blue)?)
+            let [red, green, blue] = field.numbers()?;
+            Color::Rgb(of_255(red)?, of_255(green)?, of_255(blue)?)
         }
         "rgbw_color" => {
-            let [red, green, blue, white] = list(name, value)?;
-            Color::Rgbw(bytes(red)?, bytes(green)?, bytes(blue)?, bytes(white)?)
+            let [red, green, blue, white] = field.numbers()?;
+            Color::Rgbw(of_255(red)?, of_255(green)?, of_255(blue)?, of_255(white)?)
         }
         "rgbww_color" => {
-            let [red, green, blue, cold, warm] = list(name, value)?;
-            let (red, green, blue) = (bytes(red)?, bytes(green)?, bytes(blue)?);
-            Color::Rgbww(red, green, blue, bytes(cold)?, bytes(warm)?)
+            let [red, green, blue, cold, warm] = field.numbers()?;
+            let (red, green, blue) = (of_255(red)?, of_255(green)?, of_255(blue)?);
+            Color::Rgbww(red, green, blue, of_255(cold)?, of_255(warm)?)
         }
         "xy_color" => {
-            let [x, y] = list(name, value)?;
-            Color::Xy(part(x, 1.0)?, part(y, 1.0)?)
+            let [x, y] = field.numbers()?;
+            Color::Xy(x.number_in(0.0..=1.0)?, y.number_in(0.0..=1.0)?)
         }
         _ => {
-            let level = match value {
+            let level = match field.value() {
                 Value::Bool(true) => None,
-                level => Some(byte(whole(name, level)?)),
+                _ => Some(channel(field.whole()?)),
             };
             return Ok(Some(Paint::White(level)));
         }

@@ -13,13 +13,13 @@
 //! What is beyond the limits of a device, and a mode it has not reported, is an
 //! error. Temperatures are in °C, those of the devices as well.
 
-use super::fields::{Fields, byte, number, text, whole};
-use super::{Ask, Entity, Kind, Service, plain};
-use crate::command::{Climate, HvacMode, Percent, Temperature};
+use super::{Choose, Kind, Service, plain};
+use crate::command::{Climate, HvacMode, Temperature};
 use crate::feature::climate::{
     FAN_MODE, PRESET_MODE, SWING_HORIZONTAL_MODE, SWING_MODE, TARGET_HUMIDITY, TARGET_TEMPERATURE,
     TARGET_TEMPERATURE_RANGE, TURN_OFF, TURN_ON,
 };
+use crate::service::{Entity, Field, Fields};
 use crate::{Command, ControlError};
 
 const TO: &str = "temperature";
@@ -61,11 +61,10 @@ pub const CLIMATE: Kind = Kind {
             takes: &[&["humidity"]],
             needs: &[TARGET_HUMIDITY],
             read: |fields| {
-                let humidity = whole("humidity", fields.need("humidity")?)?;
+                let humidity = fields.need("humidity")?.percent()?;
                 Ok(Box::new(move |device| {
                     let (least, most) = (("min_humidity", 30.0), ("max_humidity", 99.0));
-                    let humidity = device.within("humidity", humidity, least, most)?;
-                    let humidity = Percent::new(byte(humidity)).ok_or("takes a part of 100")?;
+                    device.within("humidity", humidity.get().into(), least, most)?;
                     Ok(Command::Climate(Climate::Humidity(humidity)))
                 }))
             },
@@ -122,8 +121,8 @@ fn one_of(
     name: &'static str,
     fields: Fields<'_>,
     command: fn(String) -> Climate,
-) -> Result<Ask, String> {
-    let mode = text(name, fields.need(name)?)?;
+) -> Result<Choose, String> {
+    let mode = fields.need(name)?.text()?;
     Ok(Box::new(move |device| {
         let mode = device.one_of(list, name, &mode)?;
         Ok(Command::Climate(command(mode)))
@@ -131,19 +130,19 @@ fn one_of(
 }
 
 fn mode(fields: Fields<'_>) -> Result<Option<HvacMode>, String> {
-    let Some(value) = fields.get("hvac_mode") else {
+    let Some(field) = fields.get("hvac_mode") else {
         return Ok(None);
     };
-    let known = value.as_str().and_then(HvacMode::from_word);
+    let known = field.value().as_str().and_then(HvacMode::from_word);
     known.map(Some).ok_or_else(|| {
         let words = HvacMode::ALL.map(HvacMode::word).join("`, `");
-        format!("takes `{words}` for `hvac_mode`")
+        field.takes(&format!("`{words}`"))
     })
 }
 
 /// `SET_TEMPERATURE_SCHEMA` and `async_service_temperature_set`.
-fn temperature(fields: Fields<'_>) -> Result<Ask, String> {
-    let degrees = |name| fields.get(name).map(|value| number(name, value));
+fn temperature(fields: Fields<'_>) -> Result<Choose, String> {
+    let degrees = |name| fields.get(name).map(Field::number);
     let (to, low, high) = (degrees(TO), degrees(LOW), degrees(HIGH));
     let to = match (to.transpose()?, low.transpose()?, high.transpose()?) {
         (Some(to), None, None) => Temperature::To(to),
@@ -174,7 +173,7 @@ fn temperature(fields: Fields<'_>) -> Result<Ask, String> {
             }
         };
         if !device.can(needs) {
-            return Err(ControlError::NotSupported.to_string());
+            return Err(ControlError::NotSupported);
         }
         Ok(Command::Climate(Climate::Temperature { to, mode }))
     }))
