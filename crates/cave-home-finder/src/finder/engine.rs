@@ -469,6 +469,9 @@ impl Engine {
             Command::SetKnown(known) => {
                 self.book.set_known(known);
                 self.update(now);
+                // Whoever has taken a device in looks at the list again.
+                let soon = now + SAVE_SOON;
+                self.save_at = self.save_at.map(|at| at.min(soon));
             }
             Command::LookAgain => {
                 self.listener.look_again(now);

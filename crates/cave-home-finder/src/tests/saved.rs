@@ -64,6 +64,29 @@ async fn what_the_home_has_is_in_the_file_as_such() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_device_that_is_taken_in_is_at_home_in_the_list_within_seconds() -> TestResult {
+    let (folder, ports) = (Folder::new()?, ports()?);
+    let _devices = Announcers::start(ports, vec![strip()])?;
+    let finder = Finder::start(config(&folder, ports))?;
+    list(&finder, |list| list.len() == 1).await?;
+    until(|| matches!(saved::list(folder.path()), Ok(Some(list)) if list.len() == 1)).await?;
+    finder.set_known(vec![crate::Known {
+        id: Some("02005eaa0001".to_owned()),
+        ..crate::Known::default()
+    }]);
+    let is_at_home = || {
+        let there = saved::list(folder.path())
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        there.iter().any(|one| one.standing == Standing::AtHome)
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(15), until(is_at_home)).await??;
+    finder.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn news_comes_once_and_not_again_after_a_restart() -> TestResult {
     let (folder, ports) = (Folder::new()?, ports()?);
     let devices = Announcers::start(ports, vec![strip()])?;
