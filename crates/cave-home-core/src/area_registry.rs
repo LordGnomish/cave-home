@@ -9,6 +9,7 @@
 use crate::util::{ensure_unique_string, slugify};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 use thiserror::Error;
@@ -38,14 +39,28 @@ pub struct AreaEntry {
     pub picture: Option<String>,
 }
 
-/// Normalise a name for duplicate detection. HA's area registry compares
-/// names after folding case, whitespace and punctuation — the same fold the
-/// slug id uses — so `"Living Room"`, `"living-room"` and `"Living  Room!"`
-/// are all the same area name. So are `"Büro"` and `"Buro"`: marks on letters
-/// are folded as well.
+/// What the names of one area have in common: the size of the letters and the
+/// spaces make no other name of it, and everything else does. `"Büro"` and
+/// `"BÜRO"` are one name, `"Büro"` and `"Buro"` are two, and so are `"1. Kat"`
+/// and `"-1. Kat"`, whose ids differ only in a number.
+///
+/// Port of `homeassistant.helpers.normalized_name_base_registry.normalize_name`
+/// (release 2026.5.2), which is `name.casefold().replace(" ", "")`. A letter
+/// that is made small, large and small again is what `casefold` makes of it,
+/// `ß` is `ss` for instance, but for the `ı` of Turkish: it is small, and its
+/// large letter is also that of `i`.
 #[must_use]
 fn normalize_name(name: &str) -> String {
-    slugify(name)
+    let mut normalized = String::with_capacity(name.len());
+    for c in name.chars().filter(|c| *c != ' ') {
+        if c == 'ı' {
+            normalized.push(c);
+        } else {
+            let large = c.to_lowercase().flat_map(char::to_uppercase);
+            normalized.extend(large.flat_map(char::to_lowercase));
+        }
+    }
+    normalized
 }
 
 #[derive(Default)]
@@ -74,10 +89,11 @@ impl AreaRegistry {
     /// [`AreaError::DuplicateName`] if it normalises to an existing area.
     pub fn create(&self, name: impl Into<String>) -> Result<AreaEntry, AreaError> {
         let name = name.into();
-        let normalized = normalize_name(&name);
-        if normalized.is_empty() {
+        let slug = slugify(&name);
+        if slug.is_empty() {
             return Err(AreaError::EmptyName);
         }
+        let normalized = normalize_name(&name);
         let mut guard = self.inner.write();
         if guard
             .areas
@@ -87,7 +103,7 @@ impl AreaRegistry {
             return Err(AreaError::DuplicateName(name));
         }
         let existing: HashSet<String> = guard.areas.keys().cloned().collect();
-        let id = ensure_unique_string(&slugify(&name), &existing);
+        let id = ensure_unique_string(&slug, &existing);
         let entry = AreaEntry {
             id: id.clone(),
             name,
@@ -96,6 +112,27 @@ impl AreaRegistry {
         guard.areas.insert(id, entry.clone());
         drop(guard);
         Ok(entry)
+    }
+
+    /// Put `entry` back under the id it has, as Home Assistant does with what
+    /// it has stored (`async_load`): its name is not asked for again, neither
+    /// what the id would be today nor whether another area has it.
+    ///
+    /// Returns whether it is there now. It is not if its id is taken or is
+    /// none that this registry gives, or if its name slugs to nothing.
+    #[must_use]
+    pub fn restore(&self, entry: AreaEntry) -> bool {
+        let is_id = !entry.id.is_empty() && slugify(&entry.id) == entry.id;
+        if !is_id || slugify(&entry.name).is_empty() {
+            return false;
+        }
+        match self.inner.write().areas.entry(entry.id.clone()) {
+            Entry::Vacant(place) => {
+                place.insert(entry);
+                true
+            }
+            Entry::Occupied(_) => false,
+        }
     }
 
     /// `async_get_area`.
@@ -117,27 +154,26 @@ impl AreaRegistry {
     }
 
     /// `async_update` — replace the mutable fields of an existing area.
-    /// Renaming to a name that collides with a *different* area is rejected.
+    /// Renaming to a name that collides with a *different* area is rejected;
+    /// writing the name it has in another way is not.
     ///
     /// # Errors
     /// [`AreaError::UnknownId`] if `id` is not registered;
     /// [`AreaError::EmptyName`] / [`AreaError::DuplicateName`] on a bad rename.
     pub fn update(&self, id: &str, changes: AreaUpdate) -> Result<AreaEntry, AreaError> {
         let mut guard = self.inner.write();
-        if !guard.areas.contains_key(id) {
+        let Some(before) = guard.areas.get(id) else {
             return Err(AreaError::UnknownId(id.to_owned()));
-        }
+        };
         // A rename must not collide with a *different* area's normalised name.
         if let Some(new_name) = &changes.name {
-            let normalized = normalize_name(new_name);
-            if normalized.is_empty() {
+            if slugify(new_name).is_empty() {
                 return Err(AreaError::EmptyName);
             }
-            if guard
-                .areas
-                .iter()
-                .any(|(other_id, a)| other_id != id && normalize_name(&a.name) == normalized)
-            {
+            let normalized = normalize_name(new_name);
+            let is_new = normalize_name(&before.name) != normalized;
+            let is_taken = |area: &AreaEntry| normalize_name(&area.name) == normalized;
+            if is_new && guard.areas.values().any(is_taken) {
                 return Err(AreaError::DuplicateName(new_name.clone()));
             }
         }
