@@ -157,6 +157,60 @@ async fn what_a_bridge_announces_is_in_the_home_and_after_a_restart() -> TestRes
     Ok(())
 }
 
+/// A press on the remote control sets the fan going.
+const PRESSED: &str = "
+- alias: Fresh air
+  triggers:
+    - trigger: state
+      entity_id: event.remote_control_button_1_short_press
+  actions:
+    - action: fan.turn_on
+      target:
+        entity_id: fan.window
+      data:
+        percentage: 40
+";
+
+/// A button that is there for rules alone, and a fan.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_button_of_a_remote_control_begins_a_rule() -> TestResult {
+    let folder = Scratch::new()?;
+    fs::write(folder.path().join("automations.yaml"), PRESSED)?;
+    let home = Program::run(folder.path(), &[]).await?;
+    let mut phone = Phone::new(home.page()?);
+    phone.sign_in(&home.for_people()?).await?;
+    let mut page = phone.leave_open().await?;
+    let mut bridge = Bridge::plug_in(&home.for_devices()?, "homeassistant").await?;
+    bridge.0.subscribe("bridge/fan/+").await?;
+    let button = json!({
+        "automation_type": "trigger", "type": "short_press", "subtype": "button_1",
+        "topic": "bridge/remote", "payload": "one",
+        "device": { "identifiers": ["remote"], "name": "Remote control" },
+    });
+    let fan = json!({
+        "name": "Window", "command_topic": "bridge/fan/on", "state_topic": "bridge/fan",
+        "percentage_command_topic": "bridge/fan/speed",
+    });
+    for (kind, says) in [("device_automation", button), ("fan", fan)] {
+        let topic = format!("homeassistant/{kind}/bridge/other/config");
+        bridge.0.publish(&topic, &says.to_string(), true).await?;
+    }
+    for (state, shown) in [("ON", "On"), ("OFF", "Off")] {
+        // The home hears this after all that was said before, and has done by
+        // then what the last press began.
+        bridge.says("lamp", &json!({ "state": state })).await?;
+        phone.sees(&mut page, "Porch lamp", shown).await?;
+        bridge.0.publish("bridge/remote", "two", false).await?;
+        bridge.0.publish("bridge/remote", "one", false).await?;
+        for (topic, payload) in [("bridge/fan/on", "ON"), ("bridge/fan/speed", "40")] {
+            let told = bridge.hears().await?;
+            assert_eq!((&*told.topic, &*told.payload), (topic, payload));
+        }
+    }
+    home.stop().await?;
+    page.wait_for_the_end().await
+}
+
 /// Somebody wants another word in front, and later none of them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_household_says_whether_and_where() -> TestResult {
