@@ -4,9 +4,9 @@
 //!
 //! An output can stop taking lines, and nobody finds out before the next one: a
 //! terminal in which somebody has pressed Ctrl-S, or a pipe whose reader looks at
-//! something. Whoever has something to say does not wait for that. The lines wait,
-//! up to [`MOST`] of them. What comes then is left out and counted, until there is
-//! room for more than a line about that ([`ROOM_AGAIN`]).
+//! something. Whoever has something to say does not wait for that. The lines wait:
+//! the next [`MOST`] of them, and the [`LATEST`] that somebody has said. What is
+//! between these is left out and counted.
 
 use std::collections::VecDeque;
 use std::io;
@@ -17,8 +17,9 @@ use std::time::Duration;
 /// How many lines wait. A home says so many in weeks.
 const MOST: usize = 1000;
 
-/// How many still wait when others can join them again.
-const ROOM_AGAIN: usize = MOST / 2;
+/// How many wait of those that have come after them, the latest ones: they say how
+/// it is now, and how it has ended.
+const LATEST: usize = 100;
 
 /// The lines that have not been written yet.
 pub struct Output {
@@ -28,9 +29,12 @@ pub struct Output {
 }
 
 struct Waiting {
+    /// The next ones.
     lines: VecDeque<String>,
-    /// How many had no room behind the last one of them.
+    /// How many are missing behind them.
     missing: usize,
+    /// Those behind that. There are none as long as there is room before.
+    latest: VecDeque<String>,
     /// Whether one is being written that is not among them any more.
     is_writing: bool,
 }
@@ -41,6 +45,7 @@ impl Output {
             waiting: Mutex::new(Waiting {
                 lines: VecDeque::new(),
                 missing: 0,
+                latest: VecDeque::new(),
                 is_writing: false,
             }),
             changed: Condvar::new(),
@@ -65,28 +70,13 @@ impl Output {
 
     /// `line` is to be written. This does not wait for that.
     pub fn put(&self, line: String) {
-        let mut waiting = self.waiting();
-        let most = if waiting.missing > 0 {
-            ROOM_AGAIN
-        } else {
-            MOST
-        };
-        if waiting.lines.len() >= most {
-            waiting.missing += 1;
-            return;
-        }
-        let gap = waiting.gap();
-        waiting.lines.extend(gap);
-        waiting.lines.push_back(line);
-        drop(waiting);
+        self.waiting().put(line);
         self.changed.notify_all();
     }
 
     /// Waits until everything is written, but not longer than `patience`.
     pub fn wait(&self, patience: Duration) {
-        let is_there_more = |waiting: &mut Waiting| {
-            !waiting.lines.is_empty() || waiting.missing > 0 || waiting.is_writing
-        };
+        let is_there_more = |waiting: &mut Waiting| !waiting.lines.is_empty() || waiting.is_writing;
         // Whoever has given up knows as much as whoever has not.
         drop(
             self.changed
@@ -100,8 +90,7 @@ impl Output {
         waiting.is_writing = false;
         self.changed.notify_all();
         loop {
-            let line = waiting.lines.pop_front().or_else(|| waiting.gap());
-            if let Some(line) = line {
+            if let Some(line) = waiting.next() {
                 waiting.is_writing = true;
                 return line;
             }
@@ -116,6 +105,30 @@ impl Output {
 }
 
 impl Waiting {
+    fn put(&mut self, line: String) {
+        if self.latest.is_empty() && self.lines.len() < MOST {
+            self.lines.push_back(line);
+            return;
+        }
+        self.latest.push_back(line);
+        if self.latest.len() > LATEST {
+            self.latest.pop_front();
+            self.missing += 1;
+        }
+    }
+
+    /// The next line, and nothing behind it is forgotten: when it is the last one
+    /// before the gap, the gap is the next one, and then come the latest.
+    fn next(&mut self) -> Option<String> {
+        let line = self.lines.pop_front();
+        if self.lines.is_empty() {
+            let gap = self.gap();
+            self.lines.extend(gap);
+            self.lines.append(&mut self.latest);
+        }
+        line
+    }
+
     /// The line that stands for those that had no room, if there are any.
     fn gap(&mut self) -> Option<String> {
         let missing = std::mem::take(&mut self.missing);

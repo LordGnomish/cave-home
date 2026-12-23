@@ -212,7 +212,7 @@ spec = "`check-automations [file] [--data-dir <path>]` reads a file with rules a
 ours = "src/automations.rs::check, src/cli.rs::parse_look, src/main.rs::say"
 
 [[mapped]]
-spec = "The log of the home on the standard output: the lines of the program, and what the home core and the engine for the rules say through `tracing`, in the same form, from the level of --log-level on (`warn` if it is left out); what the control plane does under the hood is there from `info` on. Only crates of this program are heard; a line has no control characters and at most 500 characters; the same line comes once in an hour. A log nobody reads any more does not end the home, and one that nobody reads for a while holds up nobody: a thread writes it, a thousand lines wait, and a line says how many are missing. Nothing that is a secret in the settings is in a line of a part"
+spec = "The log of the home on the standard output: the lines of the program, and what the home core and the engine for the rules say through `tracing`, in the same form, from the level of --log-level on (`warn` if it is left out); what the control plane does under the hood is there from `info` on. Only crates of this program are heard; a line has no control characters and at most 500 characters; the same line comes once in an hour. A log nobody reads any more does not end the home, and one that nobody reads for a while holds up nobody: a thread writes it, a thousand lines wait and the latest hundred, and a line says how many are missing between them. Nothing that is a secret in the settings is in a line of a part"
 ours = "src/log.rs, src/log/output.rs, src/config.rs::LogLevel, src/cli.rs (--log-level)"
 
 [[mapped]]
