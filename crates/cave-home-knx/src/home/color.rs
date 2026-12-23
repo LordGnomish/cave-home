@@ -472,9 +472,10 @@ impl Paint {
     fn bright_parts(&self, has_brightness: bool) -> Option<Vec<u8>> {
         let parts = self.parts()?;
         let most = parts.iter().copied().max().unwrap_or(0);
-        if has_brightness || most == 0 {
+        if has_brightness {
             return Some(parts);
         }
+        // Black stays black: nothing by nothing is 0 as a byte.
         let scaled = parts.into_iter().map(|part| {
             let part = f64::from(part) * 255.0 / f64::from(most);
             part.round_ties_even() as u8
