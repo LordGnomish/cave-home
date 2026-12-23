@@ -135,7 +135,7 @@ mod tests {
     #[test]
     fn surplus_is_pv_minus_house() -> TestResult {
         let s = snap(5000.0, 1200.0, 0.0, 0.0)?;
-        assert_eq!(s.surplus_watts(BatteryPolicy::HoldForHouse), 3800.0);
+        assert!((s.surplus_watts(BatteryPolicy::HoldForHouse) - 3800.0).abs() < f64::EPSILON);
         Ok(())
     }
 
@@ -145,14 +145,14 @@ mod tests {
         // car drawing 2kW -> spare as if unplugged is 5 - 3.2 + 2 = 3.8kW,
         // matching the 3.8kW the no-car case sees.
         let s = snap(5000.0, 3200.0, 0.0, 2000.0)?;
-        assert_eq!(s.surplus_watts(BatteryPolicy::HoldForHouse), 3800.0);
+        assert!((s.surplus_watts(BatteryPolicy::HoldForHouse) - 3800.0).abs() < f64::EPSILON);
         Ok(())
     }
 
     #[test]
     fn deficit_clamps_to_zero() -> TestResult {
         let s = snap(800.0, 2000.0, 0.0, 0.0)?;
-        assert_eq!(s.surplus_watts(BatteryPolicy::HoldForHouse), 0.0);
+        assert!(s.surplus_watts(BatteryPolicy::HoldForHouse).abs() < f64::EPSILON);
         Ok(())
     }
 
@@ -160,7 +160,7 @@ mod tests {
     fn charging_battery_reduces_surplus() -> TestResult {
         // PV 5kW, house 1kW, battery soaking 2kW -> only 2kW left for the car.
         let s = snap(5000.0, 1000.0, 2000.0, 0.0)?;
-        assert_eq!(s.surplus_watts(BatteryPolicy::HoldForHouse), 2000.0);
+        assert!((s.surplus_watts(BatteryPolicy::HoldForHouse) - 2000.0).abs() < f64::EPSILON);
         Ok(())
     }
 
@@ -168,7 +168,7 @@ mod tests {
     fn discharging_battery_held_for_house_does_not_help_car() -> TestResult {
         // Battery discharging 2kW; HoldForHouse ignores it.
         let s = snap(1000.0, 1500.0, -2000.0, 0.0)?;
-        assert_eq!(s.surplus_watts(BatteryPolicy::HoldForHouse), 0.0);
+        assert!(s.surplus_watts(BatteryPolicy::HoldForHouse).abs() < f64::EPSILON);
         Ok(())
     }
 
@@ -176,7 +176,7 @@ mod tests {
     fn discharging_battery_assist_car_adds_to_surplus() -> TestResult {
         // PV 1kW, house 1.5kW (deficit 0.5kW), battery lending 2kW.
         let s = snap(1000.0, 1500.0, -2000.0, 0.0)?;
-        assert_eq!(s.surplus_watts(BatteryPolicy::AssistCar), 1500.0);
+        assert!((s.surplus_watts(BatteryPolicy::AssistCar) - 1500.0).abs() < f64::EPSILON);
         Ok(())
     }
 
