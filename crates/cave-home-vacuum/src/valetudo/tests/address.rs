@@ -227,7 +227,7 @@ async fn a_robot_that_is_found_again_is_tried_at_once() -> TestResult {
         ..super::support::pace()
     };
     let house = House::start_at(with_robot(&robot)?, patient)?;
-    house.until_status(Status::Away).await?;
+    house.until_status(Status::Unclear).await?;
     robot.works_again("valetudo");
     let address = Address::parse(&robot.address.to_string())?;
     house.vacuums()?.found(address).await;

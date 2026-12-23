@@ -44,7 +44,7 @@
 //! | | |
 //! |---|---|
 //! | rule | `id`, `alias`, `description`, `mode` with `max` and `max_exceeded`, `initial_state`, `variables`, `trigger_variables`, `triggers`, `conditions`, `actions` |
-//! | trigger | `state` (`from`, `to`, `not_from`, `not_to`, `attribute`), `numeric_state` (`above`, `below`, `attribute`, `value_template`), `template`, these three with `for`; `time` (`at` as a time, an entity or a template, `weekday`), `time_pattern`, `event` (`event_type`, `event_data`, `context`), `sun` (`event`, `offset`), `zone` (`zone`, `event`), `homeassistant`; `light.turned_on` and the others that go from one state to another; each with `id`, `alias`, `variables` |
+//! | trigger | `state` (`from`, `to`, `not_from`, `not_to`, `attribute`), `numeric_state` (`above`, `below`, `attribute`, `value_template`), `template`, these three with `for`; `time` (`at` as a time, an entity or a template, `weekday`), `time_pattern`, `event` (`event_type`, `event_data`, `context`), `sun` (`event`, `offset`), `zone` (`zone`, `event`), `calendar` (`event`, `offset`), `homeassistant`; `light.turned_on` and the others that go from one state to another; each with `id`, `alias`, `variables` |
 //! | condition | `state` (`match`, `for`, `attribute`), `numeric_state`, `time`, `template`, `trigger`, `sun`, `zone`, `and`, `or`, `not`, their short forms, `light.is_on` and its like |
 //! | step | `action` (`target`, `data`, `response_variable`), `delay`, `wait_template`, `wait_for_trigger`, `choose`, `if`, `repeat` (`count`, `while`, `until`, `for_each`), `parallel`, `sequence`, `variables`, `event`, `scene`, `stop`, a condition; `continue_on_error` on each |
 //! | any part | `enabled`, also as a template |
@@ -105,6 +105,7 @@
 //! of it that are simple enough for them, for whoever looks for the entities
 //! and actions in a rule. Without a plan the lists say everything.
 
+mod calendars;
 mod conditions;
 mod domains;
 mod findings;

@@ -21,4 +21,5 @@ mod support;
 mod thermostats;
 mod trouble;
 mod trust;
+mod valves;
 mod walls;

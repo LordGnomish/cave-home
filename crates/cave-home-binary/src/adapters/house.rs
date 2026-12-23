@@ -3,10 +3,62 @@
 //! how often it is asked, and what the home as a whole says about itself.
 
 use crate::configuration::HomeSettings;
-use cave_home_configuration::{Block, Findings};
+use cave_home_configuration::{Block, Findings, Node, Place, Value};
 use cave_home_energy::{Address, Lang, Pace};
 use cave_home_solar_forecast::Site;
 use std::time::Duration;
+
+/// The fields of `node`, which is `what`: `an inverter`. Without the space behind
+/// a colon there are none, and the whole line is one text. That can have a
+/// password in it, so it is told without the text.
+pub fn block<'n>(node: &'n Node, what: &'static str, found: &'n Findings) -> Option<Block<'n>> {
+    let is_without_space = match &node.value {
+        Value::Text { .. } => true,
+        Value::Fields(fields) => fields.iter().any(|field| field.name.contains(':')),
+        _ => false,
+    };
+    if is_without_space {
+        let what = format!(
+            "{what} needs fields with a name, a colon and a space, such as `host: 192.0.2.10`"
+        );
+        found.problem(&node.place, what);
+        return None;
+    }
+    node.block(what, found)
+}
+
+/// The addresses that have been read, and where they stand. A device that is
+/// asked twice may answer once only.
+#[derive(Default)]
+pub struct Addresses<'n>(Vec<(Address, Pace, &'n Place)>);
+
+impl<'n> Addresses<'n> {
+    /// Whether `address` stands there already. With another pace, or if it `can`
+    /// not be there `twice` at all, that is told at `place`, without the address.
+    pub fn has(
+        &mut self,
+        address: &Address,
+        asked: Pace,
+        place: &'n Place,
+        can_be_twice: bool,
+        found: &Findings,
+    ) -> bool {
+        let known = self.0.iter().find(|(known, ..)| known == address);
+        let Some((_, before, first)) = known else {
+            self.0.push((address.clone(), asked, place));
+            return false;
+        };
+        if !can_be_twice {
+            let what = format!("this address stands in {first} already");
+            found.problem(place, what);
+        } else if *before != asked {
+            let what =
+                format!("this address stands in {first} already, with another `scan_interval`");
+            found.problem(place, what);
+        }
+        true
+    }
+}
 
 /// The address in `host` and `port`. Without a port it is `usual`, as it is with
 /// one behind the `host`.

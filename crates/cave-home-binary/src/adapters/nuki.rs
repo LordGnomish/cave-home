@@ -37,7 +37,8 @@ impl Adapter for Nuki {
         let mut settings = reading.section("nuki", settings).unwrap_or_default();
         // There may be a code that nobody can read. The door is not open to
         // everybody because of that.
-        if settings.unlocking == Unlocking::Free && reading.is_in_doubt("nuki") {
+        let is_in_doubt = reading.is_in_doubt("nuki") || reading.is_as_before("nuki");
+        if settings.unlocking == Unlocking::Free && is_in_doubt {
             settings.unlocking = Unlocking::Never;
         }
         settings.language = language(home);
@@ -322,6 +323,9 @@ mod tests {
         assert_eq!(home.with(WITH_A_CODE, SECRETS)?, the_code()?);
         assert_eq!(home.with(broken, SECRETS)?, the_code()?);
         assert_eq!(home.with("", SECRETS)?, Unlocking::Free);
+        // Nobody can tell that the code is new.
+        assert_eq!(home.with("nuki: {}\n", SECRETS)?, Unlocking::Free);
+        assert_eq!(home.with(broken, SECRETS)?, Unlocking::Never);
         Ok(())
     }
 
