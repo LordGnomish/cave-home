@@ -315,7 +315,7 @@ fn with_a_full_log(data_dir: &Path) -> Result<Child, TestError> {
         thread::sleep(Duration::from_millis(5));
         answer.clear();
         if let Ok(mut home) = connect(api) {
-            home.write_all(b"GET /healthz HTTP/1.1\r\nHost: hub\r\nConnection: close\r\n\r\n")?;
+            write!(home, "GET /healthz HTTP/1.1\r\nHost: {api}\r\n\r\n")?;
             let _ = home.read_to_string(&mut answer);
         }
     }
