@@ -406,4 +406,33 @@ mod tests {
         assert_eq!(now, known);
         Ok(())
     }
+
+    #[test]
+    fn what_is_kept_of_a_device_has_a_size() -> Result<(), &'static str> {
+        let info = Info::read(&info()).ok_or("no device")?;
+        let names = |from: usize| -> Fields {
+            let names = (from..from + 5000).map(|id| (format!("name_{id}"), json!(1)));
+            Fields::from_iter([("humidity:0".to_owned(), Value::Object(names.collect()))])
+        };
+        let size = |known: &Known| known.status.to_string().len() + known.config.to_string().len();
+        let mut known = Known::new(info, Fields::new(), Fields::new());
+        for round in 0..40 {
+            known.is_now(names(round * 5000));
+        }
+        assert!(size(&known) < 600 * 1024, "{}", size(&known));
+        // A whole status takes the place of what was there.
+        let small = Fields::from_iter([("humidity:0".to_owned(), json!({"rh": 50.0}))]);
+        known.is_wholly(small);
+        assert_eq!(known.status, json!({"humidity:0": {"rh": 50.0}}));
+        known.is_now(names(0));
+        assert_eq!(known.status["humidity:0"]["name_1"], json!(1));
+        let long = "x".repeat(20_000);
+        for id in 200..300 {
+            let one = json!({"key": format!("text:{id}"), "status": {"value": long}});
+            known.learn(&[one]);
+        }
+        assert!(size(&known) < 600 * 1024, "{}", size(&known));
+        assert!(known.parts("text").count() > 5);
+        Ok(())
+    }
 }

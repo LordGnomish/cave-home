@@ -646,4 +646,12 @@ mod tests {
         assert_eq!((parts(BLOCKS), parts(BLOCKS + 1)), (Some(BLOCKS), None));
         Ok(())
     }
+
+    #[test]
+    fn a_value_is_no_book() -> Result<(), &'static str> {
+        let mut known = known().ok_or("nothing is known")?;
+        known.is_now(&json!({"G": [[0, 11, 1], [0, 12, "x".repeat(10_000)]]}));
+        assert_eq!(known.values.len(), 1);
+        Ok(())
+    }
 }

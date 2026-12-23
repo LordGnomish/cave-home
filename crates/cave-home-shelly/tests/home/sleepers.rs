@@ -2,8 +2,8 @@
 //! Battery sensors of the second generation and later, which call the hub
 //! when they wake up.
 
-use crate::classic::{Classic, Fault};
-use crate::modern::{Model, Modern};
+use crate::classic::{Classic, Fault as Broken};
+use crate::modern::{Fault, Model, Modern};
 use crate::support::{Hub, TestResult, impatient, settings, within};
 use cave_home_shelly::{Pace, ShellyConfig};
 use futures::SinkExt;
@@ -298,7 +298,7 @@ async fn sensors_with_an_address_remember_which_they_are() -> TestResult {
     assert!(!kept.contains("net of the house"), "{kept}");
     assert!(!kept.contains("has_update"), "{kept}");
     // Both sleep now, and say nothing.
-    attic.with(|model| model.fault = Some(Fault::Never));
+    attic.with(|model| model.fault = Some(Broken::Never));
     let devices = devices()?;
     drop(bath);
     hub.look_after(config(devices)?)?;
@@ -698,21 +698,166 @@ async fn an_older_sensor_that_is_back_and_asleep_again_is_no_trouble() -> TestRe
         device.1["heard"] = json!(heard - 129);
     }
     std::fs::write(&memory, kept.to_string())?;
-    attic.with(|model| model.fault = Some(Fault::Never));
+    attic.with(|model| model.fault = Some(Broken::Never));
     hub.look_after(config()?)?;
     hub.until_it_is("sensor.attic_humidity", "51.5").await?;
     hub.until_it_is("sensor.attic_humidity", "unavailable")
         .await?;
     hub.until_there_is_trouble().await?;
     // It wakes up, and is asleep before everything is read.
-    attic.with(|model| model.fault = Some(Fault::NeverFor("/settings")));
+    attic.with(|model| model.fault = Some(Broken::NeverFor("/settings")));
     let asked = attic.asked_for("/settings").len();
     attic.tells(hub.changes()?).await?;
     attic.is_asked("/settings", asked + 1).await?;
     tokio::time::sleep(impatient().answer * 2).await;
-    attic.with(|model| model.fault = Some(Fault::Never));
+    attic.with(|model| model.fault = Some(Broken::Never));
     attic.tells(hub.changes()?).await?;
     hub.until_it_is("sensor.attic_humidity", "51.5").await?;
     hub.until_there_is_no_trouble().await?;
+    hub.stop().await
+}
+
+/// Whether the first device has had no trouble for `pause`.
+async fn is_fine_for(hub: &Hub, pause: Duration) -> TestResult {
+    let until = std::time::Instant::now() + pause;
+    while std::time::Instant::now() < until {
+        assert_eq!(hub.trouble(), None);
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_sensor_whose_address_somebody_else_has_is_no_trouble() -> TestResult {
+    let mut model = bath();
+    model.status["sys"]["wakeup_period"] = json!(1);
+    let mut place = Modern::plug_in(model).await?;
+    let mut hub = Hub::empty()?;
+    let memory = hub.scratch.path().join("shelly.json");
+    let mut told = place.told()?;
+    told.mac = Some("00005E005371".to_owned());
+    let config = |devices| -> Result<ShellyConfig, crate::support::TestError> {
+        Ok(ShellyConfig {
+            memory: Some(memory.clone()),
+            pace: impatient(),
+            ..settings(devices)?
+        })
+    };
+    hub.look_after(config(vec![told.clone()])?)?;
+    hub.until_it_is("sensor.bath_humidity", "55.0").await?;
+    // The router has given its address to another one.
+    place.unplug().await;
+    place.with(|model| *model = Model::new("shellyhtg3", "S3SN-0U12A", "00005E0053EE"));
+    place.plug_in_again().await?;
+    hub.until_it_has_trouble(cave_home_shelly::Trouble::OtherDevice)
+        .await?;
+    let bath = Modern::plug_in(bath()).await?;
+    let is_back = async { hub.until_it_is("sensor.bath_humidity", "55.0").await };
+    bath.wakes_up(hub.visitors()?, is_back).await?;
+    place.unplug().await;
+    hub.until_there_is_no_trouble().await?;
+    // Also when the time is over that it had at its old address.
+    tokio::time::sleep(Duration::from_millis(2300)).await;
+    is_fine_for(&hub, Duration::from_millis(400)).await?;
+    let mut hub = hub.restart().await?;
+    hub.look_after(config(vec![told])?)?;
+    hub.until_it_is("sensor.bath_humidity", "55.0").await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_sensor_with_an_old_and_a_new_address_is_found() -> TestResult {
+    let mut model = bath();
+    model.status["sys"]["wakeup_period"] = json!(1);
+    let mut old = Modern::plug_in(model).await?;
+    let mut new = Modern::plug_in(bath()).await?;
+    let told = vec![old.told()?, new.told()?];
+    new.unplug().await;
+    let hub = Hub::set_up(ShellyConfig {
+        pace: impatient(),
+        ..settings(told)?
+    })?;
+    hub.until_it_is("sensor.bath_humidity", "55.0").await?;
+    old.unplug().await;
+    hub.until_it_is("sensor.bath_humidity", "unavailable")
+        .await?;
+    new.plug_in_again().await?;
+    hub.until_it_is("sensor.bath_humidity", "55.0").await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_relay_is_in_trouble_until_the_home_has_it() -> TestResult {
+    let mut boiler = Modern::plug_in(crate::relays::boiler()).await?;
+    let told = boiler.told()?;
+    boiler.unplug().await;
+    let hub = Hub::set_up(ShellyConfig {
+        pace: Pace {
+            first_pause: Duration::from_millis(400),
+            longest_pause: Duration::from_secs(600),
+            ..impatient()
+        },
+        ..settings(vec![told])?
+    })?;
+    hub.until_there_is_trouble().await?;
+    // It calls first, and is slow.
+    let caller = Modern::plug_in(crate::relays::boiler()).await?;
+    let slow = Fault::Slow(Duration::from_millis(450));
+    caller.with(|model| {
+        for name in ["Shelly.GetConfig", "Shelly.GetComponents"] {
+            model.answers.insert(name.to_owned(), slow.clone());
+        }
+    });
+    let steps = async {
+        caller.is_asked("Shelly.GetDeviceInfo", 1).await?;
+        boiler.plug_in_again().await?;
+        boiler.is_asked("Shelly.GetDeviceInfo", 1).await?;
+        for _ in 0..20 {
+            let is_there = hub.state("switch.boiler").as_deref() == Some("off");
+            assert!(is_there || hub.trouble().is_some());
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        std::future::pending::<TestResult>().await
+    };
+    let answer = caller.wakes_up(hub.visitors()?, steps).await;
+    assert!(answer.is_err());
+    // A moment later, and not after the longest pause.
+    hub.until_it_is("switch.boiler", "off").await?;
+    assert_eq!(hub.trouble(), None);
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn what_answers_at_its_address_comes_first() -> TestResult {
+    let mut boiler = Modern::plug_in(crate::relays::boiler()).await?;
+    let told = boiler.told()?;
+    boiler.unplug().await;
+    let hub = Hub::set_up(ShellyConfig {
+        pace: impatient(),
+        ..settings(vec![told])?
+    })?;
+    hub.until_there_is_trouble().await?;
+    // Something with its name has called, and sleeps.
+    let mut model = Model::new("shellyplus1pm", "SNSW-001P16EU", "00005E005301")
+        .called("Guest")
+        .having("humidity:0", json!({"name": null}), json!({"rh": 55.0}));
+    model.status["sys"]["wakeup_period"] = json!(7200);
+    let guest = Modern::plug_in(model).await?;
+    let is_there = async { hub.until_it_is("sensor.guest_humidity", "55.0").await };
+    guest.wakes_up(hub.visitors()?, is_there).await?;
+    boiler.plug_in_again().await?;
+    hub.until_it_is("switch.boiler", "off").await?;
+    boiler.changes("switch:0", json!({"output": true}));
+    hub.until_it_is("switch.boiler", "on").await?;
+    assert_eq!(hub.state("sensor.guest_humidity"), None);
+    // It calls again, and that changes nothing.
+    let mut line = guest.calls(hub.visitors()?).await?;
+    let params = guest.with(|model| model.status.clone());
+    let id = "shellyplus1pm-00005e005301";
+    let call = json!({"src": id, "method": "NotifyFullStatus", "params": params});
+    line.send(Message::Text(call.to_string())).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(hub.state("switch.boiler").as_deref(), Some("on"));
+    assert_eq!(hub.state("sensor.guest_humidity"), None);
     hub.stop().await
 }
