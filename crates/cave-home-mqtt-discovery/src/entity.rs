@@ -87,7 +87,7 @@ enum Slot {
 }
 
 /// How a thing is shown.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum View {
     /// It cannot be reached.
     Away,

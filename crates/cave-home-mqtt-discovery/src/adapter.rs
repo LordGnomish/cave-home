@@ -7,7 +7,7 @@ use crate::devices::{Devices, Now, not_connected};
 use crate::wish::{AskError, Wish};
 use cave_home_hub::{Event, Home, ListenerHandle, Refused};
 use cave_home_mqtt::packet::QoS;
-use cave_home_mqtt::runtime::{Accepted, LocalClient, LocalClientError, Publisher};
+use cave_home_mqtt::runtime::{Accepted, LocalClient, LocalClientError, Message, Publisher};
 use serde_json::Value;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -67,7 +67,8 @@ pub struct MqttDiscovery {
 
 impl MqttDiscovery {
     /// Listens on `client` and keeps `home` up to date until it is stopped or
-    /// the broker ends.
+    /// the broker ends. When this returns, whatever a device announces from
+    /// now on is heard, and what the broker has kept is on its way.
     ///
     /// It runs on the runtime this is called on. Devices that were there
     /// before are found by what the broker has kept of them, so it does not
@@ -94,28 +95,28 @@ impl MqttDiscovery {
         if !is_topic(&settings.prefix) || !is_topic(&settings.status_topic) {
             return Err(LocalClientError::InvalidTopic);
         }
-        let places: Vec<String> = filters(&settings.prefix).collect();
-        // The first one now, so that a broker that has ended is an error.
-        if let Some(place) = places.first() {
-            client.subscribe(place).await?;
-        }
         let (orders, waiting) = mpsc::channel(WAITING_ORDERS);
         let (stop, stopped) = oneshot::channel();
         let devices = Devices::new(home.clone(), settings.prefix.clone(), orders.clone());
         let news = Arc::new(Notify::new());
         let listening = listen(&home, news.clone());
         let services = Services::add_to(&home, &orders);
-        let running = Running {
+        let mut running = Running {
             publisher: client.publisher(),
             client,
             devices,
-            to_ask_for: places.iter().skip(1).cloned().collect(),
-            places,
+            to_ask_for: filters(&settings.prefix).collect(),
+            places: filters(&settings.prefix).collect(),
             status_topic: settings.status_topic,
             has_said_hello: false,
             catch_up: None,
             patience: SOON,
         };
+        if let Err(error) = running.begin().await {
+            drop(listening);
+            services.remove_from(&home);
+            return Err(error);
+        }
         Ok(Self {
             stop,
             orders,
@@ -196,11 +197,56 @@ enum Next {
     Order(Order),
     Look,
     Moment,
-    Message(cave_home_mqtt::runtime::Message),
+    Message(Message),
     Ask,
 }
 
 impl Running {
+    /// Listen wherever something can be announced. What the broker has kept
+    /// there is taken in at once, so that it does not all wait together.
+    async fn begin(&mut self) -> Result<(), LocalClientError> {
+        while !self.to_ask_for.is_empty() {
+            self.ask_for_more().await?;
+            loop {
+                let message = tokio::select! {
+                    biased;
+                    message = self.client.next() => message,
+                    () = std::future::ready(()) => None,
+                };
+                let Some(message) = message else {
+                    break;
+                };
+                if self.hear(&message).await.is_err() {
+                    // The home has stopped. The task ends with the next
+                    // message.
+                    break;
+                }
+            }
+            tokio::task::yield_now().await;
+        }
+        Ok(())
+    }
+
+    async fn hear(&mut self, message: &Message) -> Result<(), Refused> {
+        self.note_missed(message.missed);
+        let (topic, payload) = (&message.topic, &message.payload);
+        let heard = self.devices.hear(topic, payload, message.retained, now());
+        self.listen().await;
+        heard
+    }
+
+    /// Ask the broker for what somebody has begun to listen to. From then on
+    /// everything a new thing says is heard.
+    async fn listen(&mut self) {
+        // It fails if the broker has ended. The next message says so as well.
+        for filter in self.devices.routes.take_over() {
+            let _ = self.client.unsubscribe(&filter).await;
+        }
+        while let Some(filter) = self.devices.routes.next_new() {
+            let _ = self.client.subscribe(&filter).await;
+        }
+    }
+
     /// Everything the devices and the home want of each other, one after the
     /// other, until `stopped` resolves, or the broker or the home has ended.
     async fn run(
@@ -231,12 +277,12 @@ impl Running {
                     self.devices.has_changed(now().0);
                     Ok(())
                 }
-                Next::Moment => self.pass(),
-                Next::Message(message) => {
-                    self.note_missed(message.missed);
-                    self.devices
-                        .hear(&message.topic, &message.payload, message.retained, now())
+                Next::Moment => {
+                    let passed = self.pass();
+                    self.listen().await;
+                    passed
                 }
+                Next::Message(message) => self.hear(&message).await,
                 Next::Ask => {
                     // It fails if the broker has ended. The next message says
                     // so as well.
@@ -265,15 +311,12 @@ impl Running {
         !self.has_said_hello || !self.to_ask_for.is_empty() || self.devices.routes.is_waiting()
     }
 
-    /// Ask the broker for one more of the topics that somebody listens to. When
-    /// there is none left, say that the hub is there.
+    /// Ask the broker for one more of the topics that it is to be asked for one
+    /// after the other. When there is none left, say that the hub is there.
     async fn ask_for_more(&mut self) -> Result<(), LocalClientError> {
-        for filter in self.devices.routes.take_over() {
-            self.client.unsubscribe(&filter).await?;
-        }
         // The announcements first: they say which topics there are.
         let filter = self.to_ask_for.pop_front();
-        if let Some(filter) = filter.or_else(|| self.devices.routes.next()) {
+        if let Some(filter) = filter.or_else(|| self.devices.routes.next_again()) {
             return self.client.subscribe(&filter).await;
         }
         if !self.has_said_hello {
@@ -341,7 +384,8 @@ impl Running {
             };
             match self.tell(&asked).await {
                 Ok(()) => {
-                    done = done.and(self.devices.was_told(asked.number, asked.then, now().0));
+                    let told = self.devices.was_told(asked.number, asked.then, now().0);
+                    done = done.and(told);
                 }
                 Err(error) if is_one => {
                     order.answer(Err(error));

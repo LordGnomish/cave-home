@@ -115,7 +115,7 @@ pub struct Cover {
     position: Option<u8>,
     tilt: Option<i32>,
     /// Where it moved last.
-    opened_last: bool,
+    last: Movement,
 }
 
 impl Kind for Cover {
@@ -204,7 +204,7 @@ impl Kind for Cover {
             movement: None,
             position: None,
             tilt: None,
-            opened_last: true,
+            last: Movement::Opening,
         })
     }
 
@@ -255,9 +255,9 @@ impl Kind for Cover {
 
     fn ask(&mut self, wish: &Wish, around: &Around<'_>) -> Result<Vec<Told>, AskError> {
         let told = match wish {
-            Wish::Open => self.tell(&self.open, OPEN)?,
-            Wish::Close => self.tell(&self.close, CLOSE)?,
-            Wish::Stop => self.tell(&self.stop, STOP)?,
+            Wish::Open => self.tell(self.open.as_ref(), OPEN)?,
+            Wish::Close => self.tell(self.close.as_ref(), CLOSE)?,
+            Wish::Stop => self.tell(self.stop.as_ref(), STOP)?,
             Wish::Toggle => {
                 let wish = self.toggled();
                 return self.ask(&wish, around);
@@ -302,7 +302,7 @@ impl Kind for Cover {
         self.movement = before.movement;
         self.position = before.position;
         self.tilt = before.tilt;
-        self.opened_last = before.opened_last;
+        self.last = before.last;
     }
 }
 
@@ -346,7 +346,7 @@ impl Cover {
         self.is_closed = is_closed;
         self.movement = movement;
         if let Some(movement) = movement {
-            self.opened_last = movement == Movement::Opening;
+            self.last = movement;
         }
         Some(())
     }
@@ -399,9 +399,9 @@ impl Cover {
         i32::try_from(text::whole(percent)?).ok()
     }
 
-    fn tell(&self, word: &Option<String>, feature: u32) -> Result<Told, AskError> {
+    fn tell(&self, word: Option<&String>, feature: u32) -> Result<Told, AskError> {
         let is_there = self.features & feature != 0;
-        let told = self.command_topic.clone().zip(word.clone());
+        let told = self.command_topic.clone().zip(word.cloned());
         told.filter(|_| is_there).ok_or(AskError::NotSupported)
     }
 
@@ -412,7 +412,10 @@ impl Cover {
             Wish::Stop
         } else if self.is_closed == Some(true) || is_closing {
             Wish::Open
-        } else if self.position == Some(100) || self.movement.is_some() || self.opened_last {
+        } else if self.position == Some(100)
+            || self.movement.is_some()
+            || self.last == Movement::Opening
+        {
             Wish::Close
         } else {
             Wish::Open

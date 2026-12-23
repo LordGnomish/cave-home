@@ -64,22 +64,22 @@ pub fn rgb_to_hs(rgb: [f64; 3]) -> HueSaturation {
 
 /// `color_hs_to_RGB`
 pub fn hs_to_rgb([hue, saturation]: HueSaturation) -> Rgb {
-    let (h, s) = (hue / 360.0, saturation / 100.0);
-    let sector = (h * 6.0).trunc();
-    let f = h.mul_add(6.0, -sector);
-    let p = 1.0 - s;
-    let q = s.mul_add(-f, 1.0);
-    let t = s.mul_add(-(1.0 - f), 1.0);
-    let channels = if s == 0.0 {
+    let (hue, saturation) = (hue / 360.0 * 6.0, saturation / 100.0);
+    let sector = hue.trunc();
+    let place = hue - sector;
+    let least = 1.0 - saturation;
+    let falling = saturation.mul_add(-place, 1.0);
+    let rising = saturation.mul_add(-(1.0 - place), 1.0);
+    let channels = if saturation == 0.0 {
         [1.0; 3]
     } else {
         match byte(sector.rem_euclid(6.0)) {
-            0 => [1.0, t, p],
-            1 => [q, 1.0, p],
-            2 => [p, 1.0, t],
-            3 => [p, q, 1.0],
-            4 => [t, p, 1.0],
-            _ => [1.0, p, q],
+            0 => [1.0, rising, least],
+            1 => [falling, 1.0, least],
+            2 => [least, 1.0, rising],
+            3 => [least, falling, 1.0],
+            4 => [rising, least, 1.0],
+            _ => [1.0, least, falling],
         }
     };
     channels.map(|channel| byte((channel * 255.0).round_ties_even()))
@@ -90,7 +90,7 @@ pub fn rgb_to_xy(rgb: Rgb) -> Xy {
     if rgb == [0; 3] {
         return [0.0, 0.0];
     }
-    let [r, g, b] = rgb.map(|channel| {
+    let linear = rgb.map(|channel| {
         let channel = f64::from(channel) / 255.0;
         if channel > 0.04045 {
             ((channel + 0.055) / (1.0 + 0.055)).powf(2.4)
@@ -98,9 +98,12 @@ pub fn rgb_to_xy(rgb: Rgb) -> Xy {
             channel / 12.92
         }
     });
-    let x = sum([r, g, b], [0.664_511, 0.154_324, 0.162_028]);
-    let y = sum([r, g, b], [0.283_881, 0.668_433, 0.047_685]);
-    let z = sum([r, g, b], [0.000_088, 0.072_310, 0.986_039]);
+    let parts = [
+        [0.664_511, 0.154_324, 0.162_028],
+        [0.283_881, 0.668_433, 0.047_685],
+        [0.000_088, 0.072_310, 0.986_039],
+    ];
+    let [x, y, z] = parts.map(|parts| sum(linear, parts));
     let all = x + y + z;
     [round(x / all, 3), round(y / all, 3)]
 }
@@ -223,15 +226,19 @@ mod tests {
         let asked: Vec<Asked> = serde_json::from_str(include_str!("../tests/data/colors.json"))?;
         assert_eq!(asked.len(), 500);
         for color in asked {
-            assert_eq!(rgb_to_hs(color.rgb.map(f64::from)), color.rgb_to_hs);
-            assert_eq!(rgb_to_xy(color.rgb), color.rgb_to_xy);
+            // As texts, because what is meant is that nothing is different.
+            let same = |one: [f64; 2], other: [f64; 2]| {
+                assert_eq!(format!("{one:?}"), format!("{other:?}"));
+            };
+            same(rgb_to_hs(color.rgb.map(f64::from)), color.rgb_to_hs);
+            same(rgb_to_xy(color.rgb), color.rgb_to_xy);
             assert_eq!(hs_to_rgb(color.hs), color.hs_to_rgb, "{:?}", color.hs);
             assert_eq!(xy_to_rgb(color.xy), color.xy_to_rgb, "{:?}", color.xy);
             assert_eq!(rgbw_to_rgb(color.rgbw), color.rgbw_to_rgb);
             let rgb = rgbww_to_rgb(color.rgbww, 2000, 6535);
             assert_eq!(rgb, color.rgbww_to_rgb, "{:?}", color.rgbww);
             let white = rgb_to_hs(temperature_to_rgb(f64::from(color.kelvin)));
-            assert_eq!(white, color.temperature_to_hs, "{}", color.kelvin);
+            same(white, color.temperature_to_hs);
         }
         Ok(())
     }

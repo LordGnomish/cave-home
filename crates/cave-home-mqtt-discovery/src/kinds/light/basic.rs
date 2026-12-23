@@ -192,7 +192,7 @@ impl Basic {
             .collect()
     }
 
-    pub const fn state(&self) -> &State {
+    pub(super) const fn state(&self) -> &State {
         &self.state
     }
 

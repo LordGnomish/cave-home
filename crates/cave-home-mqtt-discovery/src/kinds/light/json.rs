@@ -8,7 +8,7 @@ use crate::fields::{Fields, Problem, needed};
 use crate::template::Said;
 use crate::text;
 use crate::wish::{AskError, Color, Flash, LightWish, Wish};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 /// The most bytes the name of an effect can have.
 const LONGEST_EFFECT: usize = 255;
@@ -80,7 +80,7 @@ impl Json {
         self.state_topic.iter().map(|topic| (&**topic, 0)).collect()
     }
 
-    pub const fn state(&self) -> &State {
+    pub(super) const fn state(&self) -> &State {
         &self.state
     }
 
@@ -272,33 +272,27 @@ impl Json {
         if !self.can.has(mode) {
             return Err(AskError::NotSupported);
         }
-        let mut level = u8::MAX;
-        if !self.has_brightness && !matches!(mode, Mode::Hs | Mode::Xy) {
-            level = brightness.take().unwrap_or(u8::MAX);
-        }
+        let is_dark = !self.has_brightness && !matches!(mode, Mode::Hs | Mode::Xy);
+        let level = if is_dark { brightness.take() } else { None };
+        let level = level.unwrap_or(u8::MAX);
         let dark = |channel: u8| byte(f64::from(channel) / 255.0 * f64::from(level)).unwrap_or(0);
-        let named = |parts: &[(&str, Value)]| {
+        let named = |names: &str, values: &[Value]| {
             let mut color = Message::default();
-            for (name, value) in parts {
+            for (name, value) in names.split(' ').zip(values) {
                 color.say(name, value.clone());
             }
             color.done()
         };
-        let text = match color {
-            Color::Hs([h, s]) => named(&[("h", json!(h)), ("s", json!(s))]),
-            Color::Xy([x, y]) => named(&[("x", json!(x)), ("y", json!(y))]),
-            Color::Rgb(color) => {
-                let [r, g, b] = color.map(|channel| json!(dark(channel)));
-                named(&[("r", r), ("g", g), ("b", b)])
-            }
-            Color::Rgbw(color) => {
-                let [r, g, b, w] = color.map(|channel| json!(dark(channel)));
-                named(&[("r", r), ("g", g), ("b", b), ("w", w)])
-            }
-            Color::Rgbww(color) => {
-                let [r, g, b, c, w] = color.map(|channel| json!(dark(channel)));
-                named(&[("r", r), ("g", g), ("b", b), ("c", c), ("w", w)])
-            }
+        let channels = |names: &str, color: &[u8]| {
+            let values: Vec<Value> = color.iter().map(|channel| dark(*channel).into()).collect();
+            named(names, &values)
+        };
+        let text = match &color {
+            Color::Hs(color) => named("h s", &color.map(Value::from)),
+            Color::Xy(color) => named("x y", &color.map(Value::from)),
+            Color::Rgb(color) => channels("r g b", color),
+            Color::Rgbw(color) => channels("r g b w", color),
+            Color::Rgbww(color) => channels("r g b c w", color),
         };
         message.say_json("color", &text);
         if self.is_assumed {
@@ -335,7 +329,9 @@ impl Message {
 
     fn say_json(&mut self, name: &str, value: &str) {
         self.0.push(if self.0.is_empty() { '{' } else { ',' });
-        self.0.push_str(&format!("\"{name}\":{value}"));
+        for part in ["\"", name, "\":", value] {
+            self.0.push_str(part);
+        }
     }
 
     fn done(mut self) -> String {

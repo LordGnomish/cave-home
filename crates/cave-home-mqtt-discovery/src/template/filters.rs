@@ -13,12 +13,20 @@ use std::cmp::Ordering;
 /// The most bytes a filter makes.
 const MAX_MADE: usize = 1024 * 1024;
 
+/// Have `engine` know everything a template can use.
 pub fn add_to(engine: &mut Environment<'static>) {
+    add_filters(engine);
+    add_functions(engine);
+    add_tests(engine);
+    engine.set_unknown_method_callback(method);
+}
+
+fn add_filters(engine: &mut Environment<'static>) {
     engine.add_filter("abs", filters::abs);
     engine.add_filter(
         "add",
         |value: &Value, more: &Value, default: Option<Value>| {
-            calculated("add", value, more, default, |a, b| a + b)
+            calculated(value, more, default, |a, b| a + b)
         },
     );
     engine.add_filter("average", average);
@@ -35,15 +43,22 @@ pub fn add_to(engine: &mut Environment<'static>) {
     engine.add_filter("d", filters::default);
     engine.add_filter("dictsort", filters::dictsort);
     engine.add_filter("first", filters::first);
-    engine.add_filter("float", float);
+    engine.add_filter(
+        "float",
+        |value: &Value, more: Rest<Value>, named: Kwargs| float(value, &more, &named),
+    );
     engine.add_filter("format", format);
     engine.add_filter("from_json", |text: &str| {
         serde_json::from_str::<serde_json::Value>(text)
             .map(|json| Value::from_serialize(&json))
             .map_err(|_| failed("this is not JSON"))
     });
-    engine.add_filter("iif", choice);
-    engine.add_filter("int", int);
+    engine.add_filter("iif", |value: &Value, more: Rest<Value>| {
+        choice(value, &more)
+    });
+    engine.add_filter("int", |value: &Value, more: Rest<Value>, named: Kwargs| {
+        int(value, &more, &named)
+    });
     engine.add_filter("is_number", |value: &Value| is_number(value));
     engine.add_filter("items", filters::items);
     engine.add_filter("join", join);
@@ -58,7 +73,7 @@ pub fn add_to(engine: &mut Environment<'static>) {
     engine.add_filter(
         "multiply",
         |value: &Value, more: &Value, default: Option<Value>| {
-            calculated("multiply", value, more, default, |a, b| a * b)
+            calculated(value, more, default, |a, b| a * b)
         },
     );
     engine.add_filter("reject", filters::reject);
@@ -66,7 +81,10 @@ pub fn add_to(engine: &mut Environment<'static>) {
         replace(&text::value(value), &text::value(from), &text::value(to))
     });
     engine.add_filter("reverse", filters::reverse);
-    engine.add_filter("round", round);
+    engine.add_filter(
+        "round",
+        |value: &Value, more: Rest<Value>, named: Kwargs| round(value, &more, &named),
+    );
     engine.add_filter("select", filters::select);
     engine.add_filter("sort", filters::sort);
     engine.add_filter("split", filters::split);
@@ -79,11 +97,20 @@ pub fn add_to(engine: &mut Environment<'static>) {
     engine.add_filter(TO_JSON_SPACED, |value: &Value| as_json(value, true));
     engine.add_filter("trim", |value: &Value| text::value(value).trim().to_owned());
     engine.add_filter("upper", |value: &Value| text::value(value).to_uppercase());
+}
 
+fn add_functions(engine: &mut Environment<'static>) {
     engine.add_function("bool", truth);
-    engine.add_function("float", float);
-    engine.add_function("iif", choice);
-    engine.add_function("int", int);
+    engine.add_function(
+        "float",
+        |value: &Value, more: Rest<Value>, named: Kwargs| float(value, &more, &named),
+    );
+    engine.add_function("iif", |value: &Value, more: Rest<Value>| {
+        choice(value, &more)
+    });
+    engine.add_function("int", |value: &Value, more: Rest<Value>, named: Kwargs| {
+        int(value, &more, &named)
+    });
     engine.add_function("is_number", |value: &Value| is_number(value));
     engine.add_function("max", |state: &State, values: Rest<Value>| {
         filters::max(state, all(&values))
@@ -104,7 +131,9 @@ pub fn add_to(engine: &mut Environment<'static>) {
     engine.add_function("_at_least", |a: &Value, b: &Value| {
         Ok::<_, Error>(compare(a, b)?.is_ge())
     });
+}
 
+fn add_tests(engine: &mut Environment<'static>) {
     engine.add_test("defined", tests::is_defined);
     engine.add_test("undefined", tests::is_undefined);
     engine.add_test("none", tests::is_none);
@@ -124,8 +153,6 @@ pub fn add_to(engine: &mut Environment<'static>) {
     engine.add_test("ne", tests::is_ne);
     engine.add_test("in", tests::is_in);
     engine.add_test("is_number", |value: &Value| is_number(value));
-
-    engine.set_unknown_method_callback(method);
 }
 
 fn failed(what: &'static str) -> Error {
@@ -166,22 +193,18 @@ fn or_default(
         .ok_or_else(|| failed("this is no number, and nothing is given in its place"))
 }
 
-fn float(value: &Value, arguments: Rest<Value>, named: Kwargs) -> Result<Value, Error> {
-    let default = option(&arguments, 0, &named, "default")?;
+fn float(value: &Value, arguments: &[Value], named: &Kwargs) -> Result<Value, Error> {
+    let default = option(arguments, 0, named, "default")?;
     named.assert_all_used()?;
     or_default(value, number(value).map(Value::from), default)
 }
 
-fn int(value: &Value, arguments: Rest<Value>, named: Kwargs) -> Result<Value, Error> {
-    let default = option(&arguments, 0, &named, "default")?;
-    let base = option(&arguments, 1, &named, "base")?;
+fn int(value: &Value, arguments: &[Value], named: &Kwargs) -> Result<Value, Error> {
+    let default = option(arguments, 0, named, "default")?;
+    let base = option(arguments, 1, named, "base")?;
     named.assert_all_used()?;
-    let base = match base {
-        Some(base) => u32::try_from(base)
-            .ok()
-            .filter(|base| (2..=36).contains(base)),
-        None => Some(10),
-    };
+    let base = base.map_or(Some(10), |base| u32::try_from(base).ok());
+    let base = base.filter(|base| (2..=36).contains(base));
     let base = base.ok_or_else(|| failed("there are no numbers like that"))?;
     let in_text = |text: &str| {
         let digits = text.trim();
@@ -216,10 +239,10 @@ fn truth(value: &Value, default: Option<Value>) -> Result<Value, Error> {
 }
 
 /// `value | round(precision, method, default)`.
-fn round(value: &Value, arguments: Rest<Value>, named: Kwargs) -> Result<Value, Error> {
-    let precision = option(&arguments, 0, &named, "precision")?;
-    let method = option(&arguments, 1, &named, "method")?;
-    let default = option(&arguments, 2, &named, "default")?;
+fn round(value: &Value, arguments: &[Value], named: &Kwargs) -> Result<Value, Error> {
+    let precision = option(arguments, 0, named, "precision")?;
+    let method = option(arguments, 1, named, "method")?;
+    let default = option(arguments, 2, named, "default")?;
     named.assert_all_used()?;
     let precision = precision.map_or(Ok(0), i32::try_from)?;
     if !(-15..=15).contains(&precision) {
@@ -238,16 +261,13 @@ fn round(value: &Value, arguments: Rest<Value>, named: Kwargs) -> Result<Value, 
                     |digits| text::rounded(number, digits),
                 ),
             };
-            match text::whole(rounded).filter(|_| precision == 0) {
-                Some(whole) => Value::from(whole),
-                None => Value::from(rounded),
-            }
+            let whole = text::whole(rounded).filter(|_| precision == 0);
+            whole.map_or_else(|| Value::from(rounded), Value::from)
         });
     or_default(value, result, default)
 }
 
 fn calculated(
-    _name: &str,
     value: &Value,
     more: &Value,
     default: Option<Value>,
@@ -272,7 +292,7 @@ fn average(values: &Value) -> Result<f64, Error> {
 }
 
 /// `iif(value, if_true, if_false, if_none)`.
-fn choice(value: &Value, choices: Rest<Value>) -> Value {
+fn choice(value: &Value, choices: &[Value]) -> Value {
     let given = |place: usize| choices.get(place).cloned();
     if value.is_none() {
         if let Some(other) = given(2) {
@@ -434,7 +454,7 @@ fn method(state: &State, value: &Value, name: &str, given: &[Value]) -> Result<V
                     entry
                 })
             }
-            ("items", []) => state.apply_filter("items", &[value.clone()]),
+            ("items", []) => state.apply_filter("items", std::slice::from_ref(value)),
             ("keys", []) => Ok(value.try_iter()?.collect()),
             ("values", []) => value
                 .try_iter()?

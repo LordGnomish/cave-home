@@ -306,13 +306,10 @@ fn check_names(domain: &str, service: &str, data: &Value) -> Result<(), String> 
         _ => &[],
     };
     let names = data.as_object().into_iter().flat_map(|data| data.keys());
-    match names
-        .into_iter()
-        .find(|name| *name != "entity_id" && !known.contains(&&***name))
-    {
-        Some(name) => Err(format!("does not take `{name}`")),
-        None => Ok(()),
-    }
+    let mut others = names.filter(|name| *name != "entity_id" && !known.contains(&&***name));
+    others
+        .next()
+        .map_or(Ok(()), |name| Err(format!("does not take `{name}`")))
 }
 
 /// The names and values of a call.

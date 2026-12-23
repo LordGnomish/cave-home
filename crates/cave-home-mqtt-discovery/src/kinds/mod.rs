@@ -56,7 +56,7 @@ impl Around<'_> {
 }
 
 /// How a thing looks in the home.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Look {
     /// `None` if it is not known.
     pub state: Option<String>,
@@ -205,7 +205,7 @@ pub enum Thing {
     Sensor(sensor::Sensor),
     Cover(cover::Cover),
     Lock(lock::Lock),
-    Climate(climate::Climate),
+    Climate(Box<climate::Climate>),
     Button(button::Button),
     Number(number::Number),
     Select(select::Select),
@@ -232,21 +232,6 @@ macro_rules! each {
 }
 
 impl Thing {
-    /// The domains of the home that a device can announce something for.
-    pub const DOMAINS: [&'static str; 11] = [
-        "switch",
-        "light",
-        "binary_sensor",
-        "sensor",
-        "cover",
-        "lock",
-        "climate",
-        "button",
-        "number",
-        "select",
-        "event",
-    ];
-
     pub fn read(domain: &str, fields: Fields<'_>) -> Result<Self, Problem> {
         Ok(match domain {
             "switch" => Self::Switch(Kind::read(fields)?),
@@ -255,7 +240,7 @@ impl Thing {
             "sensor" => Self::Sensor(Kind::read(fields)?),
             "cover" => Self::Cover(Kind::read(fields)?),
             "lock" => Self::Lock(Kind::read(fields)?),
-            "climate" => Self::Climate(Kind::read(fields)?),
+            "climate" => Self::Climate(Box::new(Kind::read(fields)?)),
             "button" => Self::Button(Kind::read(fields)?),
             "number" => Self::Number(Kind::read(fields)?),
             "select" => Self::Select(Kind::read(fields)?),
@@ -282,11 +267,18 @@ impl Thing {
         }
     }
 
-    pub fn own_attributes(&self) -> &'static [&'static str] {
-        const fn of<K: Kind>(_: &K) -> &'static [&'static str] {
-            K::OWN_ATTRIBUTES
+    pub const fn own_attributes(&self) -> &'static [&'static str] {
+        match self {
+            Self::Light(_) => light::Light::OWN_ATTRIBUTES,
+            Self::Sensor(_) => sensor::Sensor::OWN_ATTRIBUTES,
+            Self::Cover(_) => cover::Cover::OWN_ATTRIBUTES,
+            Self::Lock(_) => lock::Lock::OWN_ATTRIBUTES,
+            Self::Climate(_) => climate::Climate::OWN_ATTRIBUTES,
+            Self::Number(_) => number::Number::OWN_ATTRIBUTES,
+            Self::Select(_) => select::Select::OWN_ATTRIBUTES,
+            Self::Event(_) => event::Event::OWN_ATTRIBUTES,
+            Self::Switch(_) | Self::BinarySensor(_) | Self::Button(_) => &[],
         }
-        each!(self, kind => of(kind))
     }
 
     pub fn topics(&self) -> Vec<(&str, u8)> {

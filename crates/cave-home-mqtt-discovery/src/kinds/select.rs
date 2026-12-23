@@ -83,16 +83,15 @@ impl Select {
             Wish::Choose(option) => options.iter().find(|known| *known == option),
             Wish::ChooseFirst => options.first(),
             Wish::ChooseLast => options.last(),
-            Wish::ChooseNext { is_circle } => match place {
-                None => options.first(),
-                Some(place) => options.get(place + 1).or_else(|| {
-                    if *is_circle {
-                        options.first()
-                    } else {
-                        options.last()
-                    }
-                }),
-            },
+            Wish::ChooseNext { is_circle } => {
+                let behind = place.map_or(Some(0), |place| place.checked_add(1));
+                let end = if *is_circle {
+                    options.first()
+                } else {
+                    options.last()
+                };
+                behind.and_then(|place| options.get(place)).or(end)
+            }
             Wish::ChoosePrevious { is_circle } => match place {
                 None => options.last(),
                 Some(0) if *is_circle => options.last(),

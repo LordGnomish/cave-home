@@ -188,7 +188,10 @@ impl Devices {
                 return Ok(());
             }
         };
-        self.notes.forget(topic);
+        if parts.iter().all(|part| part.name.is_some()) {
+            // What is wrong with one of them is said by its name.
+            self.notes.forget(topic);
+        }
         for Part { id, name, says } in parts {
             let what = name.map_or_else(|| topic.to_owned(), |name| named(topic, &name));
             let done = match says {
@@ -669,12 +672,14 @@ impl Devices {
                 for entity_id in entity_ids {
                     let number = self.by_entity_id.get(entity_id).copied();
                     let is_of_domain = entity_id.split_once('.').map(|(of, _)| of) == Some(domain);
-                    match number.filter(|number| is_of_domain && is_there(*number)) {
-                        Some(number) => named.push(number),
-                        None => tracing::warn!(
+                    if let Some(number) = number.filter(|number| is_of_domain && is_there(*number))
+                    {
+                        named.push(number);
+                    } else {
+                        tracing::warn!(
                             target: "cave_home_mqtt_discovery",
                             "{domain}.{service} is not possible for {entity_id}"
-                        ),
+                        );
                     }
                 }
                 Ok(named)
@@ -723,7 +728,7 @@ impl Devices {
     }
 
     /// Nobody listens to the devices any more.
-    pub fn leave(&mut self) {
+    pub fn leave(&self) {
         for held in self.held.values() {
             if let Some(entity_id) = &held.entity_id {
                 // The home may have stopped before.

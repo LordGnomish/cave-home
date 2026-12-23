@@ -38,10 +38,6 @@ impl Token<'_> {
         self.kind == Kind::Name && self.text == name
     }
 
-    pub const fn opens(&self) -> bool {
-        matches!(self.kind, Kind::Sign('(' | '[' | '{'))
-    }
-
     pub const fn closes(&self) -> bool {
         matches!(self.kind, Kind::Sign(')' | ']' | '}'))
     }
@@ -63,13 +59,13 @@ pub fn blocks(template: &str) -> Vec<Block<'_>> {
     while let Some(found) = template[place..].find('{') {
         place += found + 1;
         let rest = &template[place..];
-        let (is_tag, end) = if rest.starts_with('#') {
-            place += rest[1..].find("#}").map_or(rest.len(), |end| end + 3);
+        let (is_tag, end) = if let Some(remark) = rest.strip_prefix('#') {
+            place += remark.find("#}").map_or(rest.len(), |end| end + 3);
             continue;
         } else if rest.starts_with('{') {
             (false, "}}")
-        } else if rest.starts_with('%') {
-            if let Some(raw) = after_tag(&rest[1..], "raw") {
+        } else if let Some(tag) = rest.strip_prefix('%') {
+            if let Some(raw) = after_tag(tag, "raw") {
                 place = template.len() - after_raw(raw).len();
                 continue;
             }

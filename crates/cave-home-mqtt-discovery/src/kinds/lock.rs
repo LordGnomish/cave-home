@@ -31,7 +31,8 @@ const STATES: [(&str, &str, &str); 7] = [
 pub struct Lock {
     command_topic: String,
     command_template: Option<Template>,
-    lock: String,
+    /// The word to lock it, and the one to unlock it.
+    shut: String,
     unlock: String,
     /// `None` if it has no latch to pull.
     open: Option<String>,
@@ -72,7 +73,7 @@ impl Kind for Lock {
         Ok(Self {
             command_topic: needed("command_topic", fields.told_on("command_topic")?)?,
             command_template: fields.template_with("command_template", &["code"])?,
-            lock: fields.text_or("payload_lock", "LOCK")?,
+            shut: fields.text_or("payload_lock", "LOCK")?,
             unlock: fields.text_or("payload_unlock", "UNLOCK")?,
             open: fields.text("payload_open")?,
             code,
@@ -116,7 +117,7 @@ impl Kind for Lock {
 
     fn ask(&mut self, wish: &Wish, around: &Around<'_>) -> Result<Vec<Told>, AskError> {
         let (word, code, state) = match wish {
-            Wish::Lock { code } => (&self.lock, code, "locked"),
+            Wish::Lock { code } => (&self.shut, code, "locked"),
             Wish::Unlock { code } => (&self.unlock, code, "unlocked"),
             Wish::Unlatch { code } => (
                 self.open.as_ref().ok_or(AskError::NotSupported)?,

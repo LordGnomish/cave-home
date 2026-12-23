@@ -30,8 +30,10 @@ struct Listener {
 pub struct Routes {
     topics: HashMap<String, Vec<Listener>>,
     wildcards: HashMap<String, Vec<Listener>>,
-    /// The filters the broker has still to be asked for.
-    waiting: VecDeque<String>,
+    /// The filters the broker has still to be asked for: those that are new,
+    /// and those it is asked for once more.
+    new: VecDeque<String>,
+    again: VecDeque<String>,
     /// Those nobody listens to any more.
     over: Vec<String>,
 }
@@ -96,13 +98,9 @@ impl Routes {
                 is_new: true,
             });
             self.over.retain(|over| over != filter);
-            self.ask_for(filter.clone());
-        }
-    }
-
-    fn ask_for(&mut self, filter: String) {
-        if !self.waiting.contains(&filter) {
-            self.waiting.push_back(filter);
+            if !self.new.contains(filter) {
+                self.new.push_back(filter.clone());
+            }
         }
     }
 
@@ -116,16 +114,27 @@ impl Routes {
             filters.push(filter.clone());
         }
         filters.sort_unstable();
-        self.waiting = filters.into();
+        self.again = filters.into();
     }
 
+    /// Whether there is something to be asked for once more.
     pub fn is_waiting(&self) -> bool {
-        !self.waiting.is_empty() || !self.over.is_empty()
+        !self.again.is_empty()
     }
 
-    /// The next filter to ask the broker for.
-    pub fn next(&mut self) -> Option<String> {
-        while let Some(filter) = self.waiting.pop_front() {
+    /// The next filter that somebody has just begun to listen to.
+    pub fn next_new(&mut self) -> Option<String> {
+        while let Some(filter) = self.new.pop_front() {
+            if self.table(&filter).contains_key(&filter) {
+                return Some(filter);
+            }
+        }
+        None
+    }
+
+    /// The next filter to ask the broker for once more.
+    pub fn next_again(&mut self) -> Option<String> {
+        while let Some(filter) = self.again.pop_front() {
             if self.table(&filter).contains_key(&filter) {
                 return Some(filter);
             }
@@ -188,13 +197,13 @@ mod tests {
     fn what_was_kept_is_for_those_who_are_new() {
         let mut routes = Routes::default();
         routes.listen(1, &filters(&["a", "b"]), &[]);
-        assert_eq!(routes.next().as_deref(), Some("a"));
-        assert_eq!(routes.next().as_deref(), Some("b"));
-        assert_eq!(routes.next(), None);
+        assert_eq!(routes.next_new().as_deref(), Some("a"));
+        assert_eq!(routes.next_new().as_deref(), Some("b"));
+        assert_eq!(routes.next_new(), None);
         assert_eq!(numbers(&mut routes, "a", true), [1]);
         assert!(numbers(&mut routes, "a", true).is_empty());
         routes.listen(2, &filters(&["a"]), &[]);
-        assert_eq!(routes.next().as_deref(), Some("a"));
+        assert_eq!(routes.next_new().as_deref(), Some("a"));
         assert_eq!(numbers(&mut routes, "a", true), [2]);
         assert_eq!(numbers(&mut routes, "a", false), [1, 2]);
         // Something new was said on b before what was kept arrived.
@@ -202,7 +211,11 @@ mod tests {
         assert!(numbers(&mut routes, "b", true).is_empty());
         routes.ask_again();
         assert_eq!(numbers(&mut routes, "a", true), [1, 2]);
-        assert_eq!([routes.next(), routes.next()].iter().flatten().count(), 2);
+        assert_eq!(routes.next_new(), None);
+        assert_eq!(routes.next_again().as_deref(), Some("a"));
+        assert!(routes.is_waiting());
+        assert_eq!(routes.next_again().as_deref(), Some("b"));
+        assert!(!routes.is_waiting());
     }
 
     #[test]
@@ -210,9 +223,7 @@ mod tests {
         let mut routes = Routes::default();
         routes.listen(1, &filters(&["a", "b/+"]), &[]);
         routes.listen(2, &filters(&["a"]), &[]);
-        assert!(routes.is_waiting());
-        while routes.next().is_some() {}
-        assert!(!routes.is_waiting());
+        while routes.next_new().is_some() {}
         routes.listen(1, &filters(&["c"]), &filters(&["a", "b/+"]));
         assert_eq!(routes.take_over(), ["b/+"]);
         assert!(numbers(&mut routes, "b/1", false).is_empty());

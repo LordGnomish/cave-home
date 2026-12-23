@@ -125,7 +125,7 @@ impl<'t> Place<'t> {
 pub type Id = (&'static str, String);
 
 /// What an announcement says about one thing.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Part {
     pub id: Id,
     /// The name of the part in its device, for the log.
@@ -133,7 +133,7 @@ pub struct Part {
     pub says: Says,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Says {
     /// This is what it is.
     Is(Map<String, Value>),
@@ -142,7 +142,7 @@ pub enum Says {
 }
 
 /// What was announced at one place.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Announcement {
     /// Everything that was announced here is gone.
     Gone,
@@ -187,10 +187,11 @@ pub fn read(place: Place<'_>, payload: &str) -> Result<Announcement, Problem> {
         return parts(place, says).map(Announcement::Parts);
     }
     let component = component(place.component).ok_or(Problem::Kind)?;
-    let id = match place.node {
-        Some(node) => format!("{node} {}", place.object),
-        None => place.object.to_owned(),
-    };
+    let node = place
+        .node
+        .map(|node| format!("{node} "))
+        .unwrap_or_default();
+    let id = format!("{node}{}", place.object);
     let says = if says.is_empty() {
         Says::Gone
     } else {
@@ -224,6 +225,10 @@ fn parts(place: Place<'_>, mut says: Map<String, Value>) -> Result<Vec<Part>, Pr
     let Some(Value::Object(components)) = says.remove("components") else {
         return Err(Problem::Missing("components"));
     };
+    let node = place
+        .node
+        .map(|node| format!("{node} "))
+        .unwrap_or_default();
     let mut parts = Vec::with_capacity(components.len());
     for (name, part) in components {
         let Value::Object(mut part) = part else {
@@ -236,10 +241,7 @@ fn parts(place: Place<'_>, mut says: Map<String, Value>) -> Result<Vec<Part>, Pr
         if !part.is_empty() && !has_id && !WITHOUT_ID.contains(&platform) {
             return Err(Problem::Missing("unique_id"));
         }
-        let id = match place.node {
-            Some(node) => format!("{} {node} {name}", place.object),
-            None => format!("{} {name}", place.object),
-        };
+        let id = format!("{} {node}{name}", place.object);
         let says = if part.is_empty() {
             Says::Gone
         } else {
