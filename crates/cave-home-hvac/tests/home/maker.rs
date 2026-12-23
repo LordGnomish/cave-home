@@ -906,3 +906,23 @@ async fn odd_numbers_in_the_files_do_no_harm() -> TestResult {
     hub.until_it_is(HOT_WATER, "50").await?;
     hub.stop().await
 }
+
+/// The circuit rests and the hot water goes on: that is off already, and is not
+/// made more off.
+#[tokio::test]
+async fn a_circuit_that_is_off_in_its_own_way_stays_so() -> TestResult {
+    let mut model = winter();
+    model.set(
+        "heating.circuits.0.operating.modes.active",
+        "value",
+        json!("dhw"),
+    );
+    let mut hub = Hub::empty().await?;
+    let portal = Portal::open(model).await?;
+    sign_in(&hub, &portal).await?;
+    hub.start(config(&hub, &portal)).await?;
+    hub.until_it_is(HEATING, "off").await?;
+    hub.call("climate.turn_off", HEATING, json!({})).await?;
+    assert_eq!(portal.commands(), []);
+    hub.stop().await
+}

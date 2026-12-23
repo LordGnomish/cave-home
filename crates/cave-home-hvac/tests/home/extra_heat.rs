@@ -2,6 +2,7 @@
 //! More heat for a while, and the way back from it.
 
 use crate::bridge::{HEATING, HOT_WATER};
+use crate::log::{Log, own};
 use crate::support::{Hub, TestResult, impatient, quick};
 use crate::vitocal::{Mood, Vitocal, winter};
 use cave_home_hub::{Clock, TestClock};
@@ -354,5 +355,45 @@ async fn what_was_changed_while_the_hub_was_off_stays() -> TestResult {
     })
     .await?;
     assert_eq!(pump.written(), [json!([[396, 52]])]);
+    hub.stop().await
+}
+
+/// The same while the box at the heat pump was without power.
+#[tokio::test]
+async fn what_was_changed_while_the_bridge_was_away_stays() -> TestResult {
+    let (hub, hands, pump) = at_noon().await?;
+    hub.call("switch.turn_on", EXTRA, json!({})).await?;
+    let mut model = pump.goes().await?;
+    hub.until_it_is(HOT_WATER, "unavailable").await?;
+    if let Some((_, target)) = model.points.get_mut(&396) {
+        *target = json!(42.0);
+    }
+    hands.pass(Duration::from_secs(3 * 60 * 60));
+    let pump = Vitocal::connect(hub.address, model).await?;
+    hub.until_it_is(HOT_WATER, "42").await?;
+    hub.until("the end of the file", |hub| {
+        !hub.scratch.path().join(FILE).exists()
+    })
+    .await?;
+    assert_eq!(pump.written(), [json!([[396, 52]])]);
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_be_written_is_said_once() -> TestResult {
+    let (log, _guard) = Log::new();
+    let (hub, _hands, pump) = at_noon().await?;
+    hub.call("switch.turn_on", EXTRA, json!({})).await?;
+    let path = hub.scratch.path().join(FILE);
+    std::fs::remove_file(&path)?;
+    std::fs::create_dir(&path)?;
+    hub.call("switch.turn_off", EXTRA, json!({})).await?;
+    // It is tried again after every tenth of a second here.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let lines = own(&log);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("check the disk"), "{lines:?}");
+    assert_eq!(pump.written().len(), 2);
+    std::fs::remove_dir(&path)?;
     hub.stop().await
 }

@@ -1062,6 +1062,27 @@ mod tests {
         Ok(())
     }
 
+    /// The hub was gone just after it had raised the water, and the maker still
+    /// says how it was before that. That is no reason to leave it warm.
+    #[tokio::test]
+    async fn the_way_back_is_written_whatever_the_device_says() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("last-word")?;
+        let mut now = Instant::now();
+        pump.learn(warm())?;
+        let on = Wish::Command(Command::ON);
+        assert_eq!(switched(&mut pump, &mut now, on, 47.0)?, [52.0]);
+        if let Some(mut record) = pump.record.clone() {
+            record.until = 0;
+            pump.place.records.keep("1", Some(record))?;
+        }
+        let mut after = Pump::new(pump.about.clone(), pump.place.clone());
+        after.learn(warm())?;
+        let write = after.next_write(now).ok_or("nothing")?;
+        assert_eq!(write.value, Value::Number(47.0));
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn the_same_wish_of_many_is_written_once() -> Result<(), Box<dyn Error>> {
         let (mut pump, folder) = pump("many")?;
@@ -1075,12 +1096,10 @@ mod tests {
             waiting.push(answered);
             writes += usize::from(pump.next_write(now).is_some());
         }
-        for _ in 0..6 {
-            pump.written(&Ok(()));
-            now += std::time::Duration::from_secs(10);
-            writes += usize::from(pump.next_write(now).is_some());
-        }
         assert_eq!(writes, 1);
+        pump.written(&Ok(()));
+        now += std::time::Duration::from_secs(10);
+        assert_eq!(pump.next_write(now), None);
         for answered in waiting {
             assert_eq!(answered.await?, Ok(()));
         }
@@ -1133,6 +1152,25 @@ mod tests {
         assert_eq!(set(&mut pump, 45.0, minutes(70))?, Ok(()));
         assert!(set(&mut pump, 46.0, minutes(140))?.is_err());
         assert_eq!(set(&mut pump, 46.0, minutes(25 * 60))?, Ok(()));
+        // What is older than a day is not kept.
+        assert_eq!(pump.writes.len(), 2);
+        // The longer of the two pauses is the one that is named.
+        pump.place.most_writes = MostWrites {
+            in_an_hour: 1,
+            in_a_day: 1,
+        };
+        let day = std::time::Duration::from_secs(24 * 60 * 60);
+        let early = pump
+            .place
+            .hour_in(day - std::time::Duration::from_secs(20 * 60));
+        let refused = set(&mut pump, 47.0, minutes(25 * 60 + 20))?;
+        let late = pump
+            .place
+            .hour_in(day - std::time::Duration::from_secs(19 * 60));
+        let Err(NotDone::Enough(hour)) = refused else {
+            return Err(format!("{refused:?}").into());
+        };
+        assert!([early, late].contains(&hour), "{hour}");
         std::fs::remove_dir_all(folder)?;
         Ok(())
     }
