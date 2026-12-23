@@ -285,8 +285,9 @@ fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bo
             // A sensor shows its value + unit, e.g. "62 %", "415 W".
             let status = match state.number("value") {
                 Some(v) => {
-                    let number = trim_float(v, lang);
-                    match state.text("unit") {
+                    let unit = state.text("unit");
+                    let number = trim_float(v, unit, lang);
+                    match unit {
                         Some(unit) => format!("{number} {unit}"),
                         None => number,
                     }
@@ -386,16 +387,30 @@ fn format_temperature(celsius: f64) -> String {
     format!("{}°", rounded(celsius, 0))
 }
 
-/// Render a float with one decimal, or with none where that would be a zero
-/// ("62" not "62.0"): "4.2" in English, "4,2" in German and Turkish.
-fn trim_float(v: f64, lang: Lang) -> String {
+/// Render a measured value with as many decimals as say something ("62" not
+/// "62.0"): "4.2" in English, "4,2" in German and Turkish.
+fn trim_float(v: f64, unit: Option<&str>, lang: Lang) -> String {
     if !v.is_finite() {
         return String::new();
     }
-    let number = rounded(v, 1);
+    let number = rounded(v, decimals(v, unit));
     match lang {
         Lang::En => number,
         Lang::De | Lang::Tr => number.replace('.', ","),
+    }
+}
+
+/// How many decimals a measured value has at most.
+///
+/// One, but an amount below one has two digits that say something, down to a
+/// thousandth: a plug that has used 0.045 kWh has not used nothing. A
+/// temperature close to zero is no small amount.
+fn decimals(v: f64, unit: Option<&str>) -> usize {
+    let is_a_temperature = unit.is_some_and(|unit| ["°C", "°F", "K"].contains(&unit));
+    match v.abs() {
+        amount if is_a_temperature || amount >= 1.0 => 1,
+        amount if amount >= 0.1 => 2,
+        _ => 3,
     }
 }
 
@@ -405,10 +420,12 @@ fn trim_float(v: f64, lang: Lang) -> String {
 /// is just below zero is 0 and not -0.
 fn rounded(v: f64, decimals: usize) -> String {
     let number = format!("{v:.decimals$}");
-    match number.strip_suffix(".0").unwrap_or(&number) {
-        "-0" => "0".to_owned(),
-        short => short.to_owned(),
-    }
+    let short = if number.contains('.') {
+        number.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        &number
+    };
+    if short == "-0" { "0" } else { short }.to_owned()
 }
 
 /// The logical icon name for a domain, as an owned string (frontend-agnostic).
