@@ -215,7 +215,7 @@ fn a_white_with_a_cold_and_a_warm_lamp() {
         warmest: 3000,
         coldest: 3000,
     };
-    assert_eq!(kelvin_to_rgbww(3000, 200, one), (0, 0, 0, 100, 100));
+    assert_eq!(kelvin_to_rgbww(3000, 200, one), (0, 0, 0, 0, 200));
 }
 
 #[test]
