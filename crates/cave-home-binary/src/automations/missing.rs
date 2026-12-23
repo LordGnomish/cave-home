@@ -186,8 +186,8 @@ impl Look<'_> {
     fn entity(&mut self, id: &str) {
         if !self.known.contains(id) {
             self.miss(format!(
-                "your home does not know `{}` yet — check the name; if the device is still to \
-                 come, the rule works as soon as it is there",
+                "your home does not know `{}` yet — check the name, `cave-home devices` lists \
+                 them; if the device is still to come, the rule works as soon as it is there",
                 short(id)
             ));
         }
