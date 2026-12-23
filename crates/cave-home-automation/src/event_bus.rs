@@ -258,6 +258,26 @@ struct BusInner {
     next_id: u64,
 }
 
+impl BusInner {
+    /// Takes the listener `id` out of the list and hands it back.
+    fn take(&mut self, event_type: &str, id: u64) -> Option<Listener> {
+        let listeners = self.listeners.get_mut(event_type)?;
+        let place = listeners.iter().position(|listener| listener.id == id)?;
+        let listener = listeners.remove(place);
+        if listeners.is_empty() && event_type != MATCH_ALL {
+            self.listeners.remove(event_type);
+        }
+        Some(listener)
+    }
+}
+
+/// Removes the listener `id`. It is dropped when the bus is open again: what
+/// it owns goes with it, and may use the bus while it does.
+fn remove(inner: &Mutex<BusInner>, event_type: &str, id: u64) {
+    let listener = inner.lock().take(event_type, id);
+    drop(listener);
+}
+
 /// In-process synchronous event bus. The default implementation of
 /// [`EventBus`] used by all four built-in subsystems.
 pub struct InMemoryEventBus {
@@ -350,15 +370,7 @@ impl EventBus for InMemoryEventBus {
             id
         };
         let inner_for_drop = inner;
-        ListenerHandle::new(move || {
-            let mut g = inner_for_drop.lock();
-            if let Some(vec) = g.listeners.get_mut(&event_type_owned) {
-                vec.retain(|l| l.id != id);
-                if vec.is_empty() && event_type_owned != MATCH_ALL {
-                    g.listeners.remove(&event_type_owned);
-                }
-            }
-        })
+        ListenerHandle::new(move || remove(&inner_for_drop, &event_type_owned, id))
     }
 
     fn async_listen_filtered(
@@ -385,15 +397,7 @@ impl EventBus for InMemoryEventBus {
             id
         };
         let inner_for_drop = inner;
-        ListenerHandle::new(move || {
-            let mut g = inner_for_drop.lock();
-            if let Some(vec) = g.listeners.get_mut(&event_type_owned) {
-                vec.retain(|l| l.id != id);
-                if vec.is_empty() && event_type_owned != MATCH_ALL {
-                    g.listeners.remove(&event_type_owned);
-                }
-            }
-        })
+        ListenerHandle::new(move || remove(&inner_for_drop, &event_type_owned, id))
     }
 
     fn async_listen_once_dyn(&self, event_type: &str, listener: ListenerFn) -> ListenerHandle {
@@ -416,13 +420,7 @@ impl EventBus for InMemoryEventBus {
                 }
                 user_cb(evt);
                 // Self-remove after firing.
-                let mut g = inner_for_cb.lock();
-                if let Some(vec) = g.listeners.get_mut(&event_type_for_cb) {
-                    vec.retain(|l| l.id != id);
-                    if vec.is_empty() && event_type_for_cb != MATCH_ALL {
-                        g.listeners.remove(&event_type_for_cb);
-                    }
-                }
+                remove(&inner_for_cb, &event_type_for_cb, id);
             });
             g.listeners
                 .entry(event_type_owned.clone())
@@ -441,13 +439,7 @@ impl EventBus for InMemoryEventBus {
             if fired_for_drop.swap(true, std::sync::atomic::Ordering::SeqCst) {
                 return;
             }
-            let mut g = inner_for_drop.lock();
-            if let Some(vec) = g.listeners.get_mut(&event_type_owned) {
-                vec.retain(|l| l.id != id);
-                if vec.is_empty() && event_type_owned != MATCH_ALL {
-                    g.listeners.remove(&event_type_owned);
-                }
-            }
+            remove(&inner_for_drop, &event_type_owned, id);
         })
     }
 

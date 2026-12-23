@@ -131,13 +131,16 @@ impl ServiceRegistry {
             schema,
             supports_response,
         };
-        {
+        let replaced = {
             let mut services = self.services.write();
             services
                 .entry(domain.clone())
                 .or_default()
-                .insert(service.clone(), svc);
-        }
+                .insert(service.clone(), svc)
+        };
+        // Not under the lock: what a handler owns goes with it, and may ask
+        // for a service while it does.
+        drop(replaced);
         self.bus.fire_parts(
             EVENT_SERVICE_REGISTERED,
             serde_json::json!({"domain": domain, "service": service}),
@@ -154,9 +157,7 @@ impl ServiceRegistry {
         let service = service.to_ascii_lowercase();
         let removed = {
             let mut services = self.services.write();
-            let removed = services
-                .get_mut(&domain)
-                .is_some_and(|m| m.remove(&service).is_some());
+            let removed = services.get_mut(&domain).and_then(|m| m.remove(&service));
             if let Some(m) = services.get(&domain) {
                 if m.is_empty() {
                     services.remove(&domain);
@@ -164,7 +165,8 @@ impl ServiceRegistry {
             }
             removed
         };
-        if removed {
+        // The handler goes at the end of this function, without the lock.
+        if removed.is_some() {
             self.bus.fire_parts(
                 EVENT_SERVICE_REMOVED,
                 serde_json::json!({"domain": domain, "service": service}),
