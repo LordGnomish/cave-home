@@ -28,6 +28,10 @@ const COLOURS: [&str; 6] = [
 const FLOOR: &str = "#dddddd";
 const WALL: &str = "#555555";
 
+/// How many cells apart two rooms are next to each other: mostly there is a wall
+/// between them.
+const NEAR: usize = 4;
+
 /// What is in a cell: nothing, or a number that begins with 1.
 type Cell = u16;
 const EMPTY: Cell = 0;
@@ -130,11 +134,11 @@ impl Grid {
                 }
             }
         };
-        // Mostly there is a wall between them.
-        const NEAR: usize = 4;
         for line in self.lines() {
             for near in line.windows(NEAR) {
-                near.iter().for_each(|other| meet(near[0], *other));
+                for other in near {
+                    meet(near[0], *other);
+                }
             }
         }
         for (at, cell) in self.cells.iter().enumerate() {
@@ -145,10 +149,10 @@ impl Grid {
             }
         }
         let mut colours: Vec<usize> = Vec::new();
-        for room in 0..rooms {
+        for (room, near) in neighbours.iter().enumerate() {
             let is_free = |colour: &usize| {
                 let mut others = colours.iter().enumerate();
-                !others.any(|(other, taken)| neighbours[room][other] && taken == colour)
+                !others.any(|(other, taken)| near[other] && taken == colour)
             };
             let colour = (0..COLOURS.len()).find(is_free);
             colours.push(colour.unwrap_or(room % COLOURS.len()));

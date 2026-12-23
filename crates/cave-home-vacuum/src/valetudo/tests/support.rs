@@ -200,7 +200,11 @@ impl House {
     }
 
     /// Wait until `is_so`.
-    pub async fn until(&self, what: &str, is_so: impl Fn(&Self) -> bool + Send) -> TestResult {
+    pub async fn until(
+        &self,
+        what: &str,
+        is_so: impl Fn(&Self) -> bool + Send + Sync,
+    ) -> TestResult {
         let news = Arc::new(Notify::new());
         let teller = news.clone();
         let _listening = self

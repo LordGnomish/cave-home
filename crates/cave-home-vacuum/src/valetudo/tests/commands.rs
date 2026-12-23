@@ -8,149 +8,134 @@ use crate::valetudo::VacuumConfig;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-#[tokio::test]
-async fn every_command_reaches_the_robot() -> TestResult {
+/// Ask for each of `cases` (a service, an entity, more in the call), and see the
+/// robot asked for what stands next to it (below which path, and the body).
+async fn ask_for(cases: Vec<(&str, &str, Value, &str, Value)>) -> TestResult {
     let mut robot = TestRobot::start(robbie()).await?;
     let house = House::start(with_robot(&robot)?)?;
     house.until_it_is("vacuum.robbie", "docked").await?;
-    let action = |action: &str| json!({"action": action});
-    let none = || json!({});
-    for (service, entity_id, data, path, body) in [
-        (
-            "vacuum.start",
-            "vacuum.robbie",
-            none(),
-            "BasicControlCapability",
-            action("start"),
-        ),
-        (
-            "vacuum.pause",
-            "vacuum.robbie",
-            none(),
-            "BasicControlCapability",
-            action("pause"),
-        ),
-        (
-            "vacuum.stop",
-            "vacuum.robbie",
-            none(),
-            "BasicControlCapability",
-            action("stop"),
-        ),
-        (
-            "vacuum.return_to_base",
-            "vacuum.robbie",
-            none(),
-            "BasicControlCapability",
-            action("home"),
-        ),
-        (
-            "vacuum.locate",
-            "vacuum.robbie",
-            none(),
-            "LocateCapability",
-            action("locate"),
-        ),
-        (
-            "vacuum.set_fan_speed",
-            "vacuum.robbie",
-            json!({"fan_speed": "max"}),
-            "FanSpeedControlCapability/preset",
-            json!({"name": "max"}),
-        ),
-        (
-            "select.select_option",
-            "select.robbie_suction",
-            json!({"option": "low"}),
-            "FanSpeedControlCapability/preset",
-            json!({"name": "low"}),
-        ),
-        (
-            "select.select_option",
-            "select.robbie_water",
-            json!({"option": "high"}),
-            "WaterUsageControlCapability/preset",
-            json!({"name": "high"}),
-        ),
-        (
-            "select.select_option",
-            "select.robbie_cleaning_mode",
-            json!({"option": "mop"}),
-            "OperationModeControlCapability/preset",
-            json!({"name": "mop"}),
-        ),
-        (
-            "button.press",
-            "button.robbie_main_brush_is_new",
-            none(),
-            "ConsumableMonitoringCapability/brush/main",
-            action("reset"),
-        ),
-        (
-            "button.press",
-            "button.robbie_empty_the_dust_bin",
-            none(),
-            "AutoEmptyDockManualTriggerCapability",
-            action("trigger"),
-        ),
-        (
-            "button.press",
-            "button.robbie_wash_the_mop",
-            none(),
-            "MopDockCleanManualTriggerCapability",
-            action("start"),
-        ),
-        (
-            "button.press",
-            "button.robbie_stop_washing_the_mop",
-            none(),
-            "MopDockCleanManualTriggerCapability",
-            action("stop"),
-        ),
-        (
-            "button.press",
-            "button.robbie_dry_the_mop",
-            none(),
-            "MopDockDryManualTriggerCapability",
-            action("start"),
-        ),
-        (
-            "button.press",
-            "button.robbie_stop_drying_the_mop",
-            none(),
-            "MopDockDryManualTriggerCapability",
-            action("stop"),
-        ),
-        (
-            "switch.turn_on",
-            "switch.robbie_more_suction_on_carpets",
-            none(),
-            "CarpetModeControlCapability",
-            action("enable"),
-        ),
-        (
-            "valetudo.clean_zone",
-            "vacuum.robbie",
-            json!({"zone": [[500, 500, 600, 650]], "repeats": 2}),
-            "ZoneCleaningCapability",
-            json!({"action": "clean", "iterations": 2, "zones": [{"points": {
-                "pA": {"x": 500, "y": 500}, "pB": {"x": 600, "y": 500},
-                "pC": {"x": 600, "y": 650}, "pD": {"x": 500, "y": 650},
-            }}]}),
-        ),
-        (
-            "valetudo.go_to",
-            "vacuum.robbie",
-            json!({"x": 700, "y": "510"}),
-            "GoToLocationCapability",
-            json!({"action": "goto", "coordinates": {"x": 700, "y": 510}}),
-        ),
-    ] {
+    for (service, entity_id, data, path, body) in cases {
         house.call(service, entity_id, data).await?;
         assert_eq!(robot.order().await?, (capability(path), body), "{service}");
     }
     assert_eq!(robot.orders_so_far(), []);
     house.stop().await
+}
+
+fn action(action: &str) -> Value {
+    json!({"action": action})
+}
+
+#[tokio::test]
+async fn the_robot_can_be_sent_and_called_back() -> TestResult {
+    let basic = "BasicControlCapability";
+    let robbie = "vacuum.robbie";
+    let zone = json!({"zone": [[500, 500, 600, 650]], "repeats": 2});
+    let points = json!({
+        "pA": {"x": 500, "y": 500}, "pB": {"x": 600, "y": 500},
+        "pC": {"x": 600, "y": 650}, "pD": {"x": 500, "y": 650},
+    });
+    let clean = json!({"action": "clean", "iterations": 2, "zones": [{"points": points}]});
+    let go = json!({"action": "goto", "coordinates": {"x": 700, "y": 510}});
+    ask_for(vec![
+        ("vacuum.start", robbie, json!({}), basic, action("start")),
+        ("vacuum.pause", robbie, json!({}), basic, action("pause")),
+        ("vacuum.stop", robbie, json!({}), basic, action("stop")),
+        (
+            "vacuum.return_to_base",
+            robbie,
+            json!({}),
+            basic,
+            action("home"),
+        ),
+        (
+            "vacuum.locate",
+            robbie,
+            json!({}),
+            "LocateCapability",
+            action("locate"),
+        ),
+        (
+            "valetudo.clean_zone",
+            robbie,
+            zone,
+            "ZoneCleaningCapability",
+            clean,
+        ),
+        (
+            "valetudo.go_to",
+            robbie,
+            json!({"x": 700, "y": "510"}),
+            "GoToLocationCapability",
+            go,
+        ),
+    ])
+    .await
+}
+
+#[tokio::test]
+async fn the_robot_can_be_told_how_to_clean() -> TestResult {
+    let select = "select.select_option";
+    let option = |option: &str| json!({"option": option});
+    let name = |name: &str| json!({"name": name});
+    let fan = "FanSpeedControlCapability/preset";
+    ask_for(vec![
+        (
+            "vacuum.set_fan_speed",
+            "vacuum.robbie",
+            json!({"fan_speed": "max"}),
+            fan,
+            name("max"),
+        ),
+        (
+            select,
+            "select.robbie_suction",
+            option("low"),
+            fan,
+            name("low"),
+        ),
+        (
+            select,
+            "select.robbie_water",
+            option("high"),
+            "WaterUsageControlCapability/preset",
+            name("high"),
+        ),
+        (
+            select,
+            "select.robbie_cleaning_mode",
+            option("mop"),
+            "OperationModeControlCapability/preset",
+            name("mop"),
+        ),
+        (
+            "switch.turn_on",
+            "switch.robbie_more_suction_on_carpets",
+            json!({}),
+            "CarpetModeControlCapability",
+            action("enable"),
+        ),
+    ])
+    .await
+}
+
+#[tokio::test]
+async fn the_robot_and_its_dock_have_buttons() -> TestResult {
+    let wash = "MopDockCleanManualTriggerCapability";
+    let dry = "MopDockDryManualTriggerCapability";
+    let brush = "ConsumableMonitoringCapability/brush/main";
+    let empty = "AutoEmptyDockManualTriggerCapability";
+    let buttons = [
+        ("button.robbie_main_brush_is_new", brush, "reset"),
+        ("button.robbie_empty_the_dust_bin", empty, "trigger"),
+        ("button.robbie_wash_the_mop", wash, "start"),
+        ("button.robbie_stop_washing_the_mop", wash, "stop"),
+        ("button.robbie_dry_the_mop", dry, "start"),
+        ("button.robbie_stop_drying_the_mop", dry, "stop"),
+    ];
+    let cases =
+        buttons.map(|(button, path, word)| ("button.press", button, json!({}), path, action(word)));
+    ask_for(cases.into()).await
 }
 
 /// The robot is asked, and is as it was until it says something else.

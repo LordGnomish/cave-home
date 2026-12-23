@@ -47,7 +47,7 @@ pub struct Robots {
     reached: Arc<Reached>,
     lang: Lang,
     /// By what the home knows them by.
-    robots: BTreeMap<String, Robot>,
+    all: BTreeMap<String, Robot>,
 }
 
 /// An error only if the home has stopped. Anything else is about one thing,
@@ -147,7 +147,7 @@ impl Robots {
             home,
             reached,
             lang,
-            robots: BTreeMap::new(),
+            all: BTreeMap::new(),
         }
     }
 
@@ -157,13 +157,13 @@ impl Robots {
     /// # Errors
     /// [`Refused::Stopped`]
     pub fn hear(&mut self, id: &WayId, way: Way, facts: Option<Facts>) -> Result<(), Refused> {
-        let mut holders = self.robots.iter();
+        let mut holders = self.all.iter();
         let before = holders.find(|(_, robot)| robot.ways.contains_key(id));
         let before = before.map(|(name, _)| name.clone());
         let now = facts.as_ref().map(|facts| self.whose(&facts.ids));
         if let Some(before) = before.filter(|before| now.as_ref() != Some(before)) {
             // Another robot is there now, or none.
-            if let Some(robot) = self.robots.get_mut(&before) {
+            if let Some(robot) = self.all.get_mut(&before) {
                 robot.ways.remove(id);
             }
             self.show(&before)?;
@@ -171,9 +171,9 @@ impl Robots {
         let (Some(now), Some(facts)) = (now, facts) else {
             return Ok(());
         };
-        let robot = self.robots.entry(now.clone()).or_default();
-        robot.ids.system = facts.ids.system.clone().or(robot.ids.system.take());
-        robot.ids.topic = facts.ids.topic.clone().or(robot.ids.topic.take());
+        let robot = self.all.entry(now.clone()).or_default();
+        robot.ids.system = facts.ids.system.clone().or_else(|| robot.ids.system.take());
+        robot.ids.topic = facts.ids.topic.clone().or_else(|| robot.ids.topic.take());
         robot.ways.insert(id.clone(), (way, facts));
         self.take_over(&now)?;
         self.show(&now)
@@ -181,7 +181,7 @@ impl Robots {
 
     /// Whether the robot with this topic can be reached at an address.
     pub fn has_address(&self, topic: &str) -> bool {
-        let mut robots = self.robots.values();
+        let mut robots = self.all.values();
         robots.any(|robot| {
             robot.ids.topic.as_deref() == Some(topic)
                 && robot
@@ -193,7 +193,7 @@ impl Robots {
 
     /// What the home knows the robot with these `ids` by.
     fn whose(&self, ids: &Ids) -> String {
-        let mut robots = self.robots.iter();
+        let mut robots = self.all.iter();
         // Its own id says more than a topic.
         let by_id = robots
             .clone()
@@ -203,14 +203,14 @@ impl Robots {
             return known.clone();
         }
         let topic = ids.topic.as_deref().map(last_word);
-        self.from_before(ids)
+        self.known_before(ids)
             .or_else(|| ids.system.clone())
             .or_else(|| topic.map(str::to_owned))
             .unwrap_or_default()
     }
 
     /// What the home knows it by from before this start.
-    fn from_before(&self, ids: &Ids) -> Option<String> {
+    fn known_before(&self, ids: &Ids) -> Option<String> {
         let topic = ids.topic.as_deref().map(last_word);
         let entities = self.home.entities().list();
         let ours = entities.iter().filter(|entity| entity.platform == PLATFORM);
@@ -240,18 +240,18 @@ impl Robots {
     /// The robot `now` has turned out to be the one on its topic. Whatever was
     /// taken for another robot because of that is this one.
     fn take_over(&mut self, now: &str) -> Result<(), Refused> {
-        let ids = self.robots.get(now).map(|robot| robot.ids.clone());
+        let ids = self.all.get(now).map(|robot| robot.ids.clone());
         let Some(topic) = ids.and_then(|ids| ids.topic) else {
             return Ok(());
         };
         let others: Vec<String> = self
-            .robots
+            .all
             .iter()
             .filter(|(name, robot)| *name != now && robot.ids.topic.as_ref() == Some(&topic))
             .map(|(name, _)| name.clone())
             .collect();
         for other in others {
-            let Some(robot) = self.robots.get_mut(&other) else {
+            let Some(robot) = self.all.get_mut(&other) else {
                 continue;
             };
             robot.ids.topic = None;
@@ -261,12 +261,12 @@ impl Robots {
                 for shown in robot.shown.values() {
                     unless_stopped(shown.entity.remove())?;
                 }
-                self.robots.remove(&other);
+                self.all.remove(&other);
                 self.reached.set(&other, None);
             } else {
                 self.show(&other)?;
             }
-            if let (Some((id, way)), Some(robot)) = (way, self.robots.get_mut(now)) {
+            if let (Some((id, way)), Some(robot)) = (way, self.all.get_mut(now)) {
                 robot.ways.entry(id).or_insert(way);
             }
         }
@@ -275,7 +275,7 @@ impl Robots {
 
     /// Have the home show `name` as it is.
     fn show(&mut self, uid: &str) -> Result<(), Refused> {
-        let Some(robot) = self.robots.get_mut(uid) else {
+        let Some(robot) = self.all.get_mut(uid) else {
             return Ok(());
         };
         let Some((way, facts)) = robot.ways.values().next().cloned() else {
@@ -364,7 +364,7 @@ impl Robots {
                 continue;
             }
             unless_stopped(entity.remove())?;
-            if let Some(robot) = self.robots.get_mut(uid) {
+            if let Some(robot) = self.all.get_mut(uid) {
                 robot.shown.remove(&(domain.to_owned(), part.to_owned()));
             }
         }
@@ -373,7 +373,7 @@ impl Robots {
 
     /// Nobody speaks for the robots any more.
     pub fn leave(&mut self) {
-        for (uid, robot) in &mut self.robots {
+        for (uid, robot) in &mut self.all {
             self.reached.set(uid, None);
             if robot.hide(&[]).is_err() {
                 // The home has stopped before.

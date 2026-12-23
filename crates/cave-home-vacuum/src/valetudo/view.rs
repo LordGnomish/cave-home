@@ -278,15 +278,19 @@ fn bins(facts: &Facts) -> Vec<Thing> {
     things
 }
 
+/// Something to choose: its part, its name, the words there are, the one it is,
+/// and what the robot is asked for.
+type Choice<'f> = (
+    &'static str,
+    Label,
+    &'f Vec<String>,
+    &'f Option<String>,
+    fn(String) -> Order,
+);
+
 /// What there is to choose from.
 fn choices(can: &Can, says: &Says) -> Vec<Thing> {
-    let choices: [(
-        &str,
-        Label,
-        &Vec<String>,
-        &Option<String>,
-        fn(String) -> Order,
-    ); 3] = [
+    let choices: [Choice<'_>; 3] = [
         ("fan", Label::Fan, &can.fan, &says.fan, Order::Fan),
         ("water", Label::Water, &can.water, &says.water, Order::Water),
         ("mode", Label::Mode, &can.mode, &says.mode, Order::Mode),

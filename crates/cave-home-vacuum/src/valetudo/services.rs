@@ -101,7 +101,7 @@ fn room<'r>(rooms: &'r [Room], word: &str) -> Option<&'r Room> {
         .or_else(|| rooms.iter().find(by_id))
 }
 
-fn unsuitable(why: String) -> ControlError {
+const fn unsuitable(why: String) -> ControlError {
     ControlError::Unsuitable(why)
 }
 

@@ -206,7 +206,7 @@ mod tests {
                 {"type": "segment", "metaData": {"segmentId": 17, "name": "17"},
                  "compressedPixels": [20, 2, 1]},
                 {"type": "segment", "metaData": {}, "compressedPixels": [30, 2, 1]},
-                {"type": "wall", "compressedPixels": [8190, 1, 2, 8190, 1, 3, 1, 8192, 1, 4294967295_u32, 1, 9]},
+                {"type": "wall", "compressedPixels": [8190, 1, 2, 8190, 1, 3, 1, 8192, 1, 4_294_967_295_u32, 1, 9]},
                 {"type": "lawn"},
             ],
             "entities": [

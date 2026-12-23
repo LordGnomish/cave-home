@@ -85,11 +85,7 @@ impl Statuses {
     }
 
     pub fn list(&self) -> Vec<(String, Status)> {
-        let statuses = self.0.lock();
-        let statuses = statuses.iter();
-        statuses
-            .map(|(address, status)| (address.clone(), *status))
-            .collect()
+        self.0.lock().clone().into_iter().collect()
     }
 
     /// Note `status`, and have the log say it if it is news.

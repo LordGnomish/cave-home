@@ -205,9 +205,7 @@ impl Heard {
 
     fn parts(&self, node: &str) -> BTreeMap<Part, Unit> {
         // `brush-main/reset` is there as well, and is no word.
-        let known: Vec<_> = self.list(&format!("{node}/$properties")).collect();
-        known
-            .into_iter()
+        self.list(&format!("{node}/$properties"))
             .filter_map(|word| {
                 let unit = match self.value(&format!("{node}/{word}/$unit")) {
                     Some("%") => Unit::Percent,
@@ -422,11 +420,13 @@ impl Broker {
                 }
             };
             let Some(message) = message else { break };
-            let mut filters = self.hear(&message);
-            if message.missed > 0 {
+            let new = self.hear(&message);
+            let filters = if message.missed > 0 {
                 // What was retained comes once more.
-                filters = self.filters.iter().cloned().collect();
-            }
+                self.filters.iter().cloned().collect()
+            } else {
+                new
+            };
             for filter in filters {
                 if let Err(error) = client.subscribe(&filter).await {
                     tracing::debug!(target: "cave_home_vacuum", "{filter}: {error}");

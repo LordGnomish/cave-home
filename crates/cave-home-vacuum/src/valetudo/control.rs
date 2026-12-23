@@ -42,9 +42,11 @@ impl Reached {
 
     /// The rooms of all robots that are there.
     pub fn rooms(&self) -> Vec<Room> {
-        let reached = self.0.read();
-        let rooms = reached.values().flat_map(|reach| reach.rooms.iter());
-        rooms.cloned().collect()
+        let all: Vec<Arc<Vec<Room>>> = {
+            let reached = self.0.read();
+            reached.values().map(|reach| reach.rooms.clone()).collect()
+        };
+        all.iter().flat_map(|rooms| rooms.iter().cloned()).collect()
     }
 }
 
