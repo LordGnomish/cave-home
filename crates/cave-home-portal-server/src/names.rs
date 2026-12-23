@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What happens when somebody gives a device or a room another name, or a
-//! device another room.
+//! device another room, or removes a room that nobody needs any more.
 //!
 //! The ids stay, and so do the rules and scenes that go by them. A room is
 //! made before anything else is done: it is the one thing that can be refused,
@@ -61,6 +61,31 @@ pub fn of_a_room(home: &Home, id: &str, form: &Form) -> Result<(), Problem> {
     let name = name(form, field::NAME)?;
     let renamed = home.areas().rename(id, &name);
     renamed.map(drop).map_err(|why| problem(&why))
+}
+
+/// Whether nothing at all is in the room `id`, also nothing that no page has a
+/// tile for.
+pub fn is_empty(home: &Home, id: &str) -> bool {
+    let entities = home.entities().list();
+    let is_here = |entity_id: &str| {
+        let room = home.entities().area_of(entity_id);
+        room.is_some_and(|room| room.id == id)
+    };
+    let mut devices = home.devices().list().into_iter();
+    !entities.iter().any(|entity| is_here(&entity.entity_id))
+        && !devices.any(|device| device.area_id.as_deref() == Some(id))
+}
+
+/// Remove the room `id`. One that has something in it has no button for that.
+///
+/// # Errors
+/// [`Problem::NoRoom`] and [`Problem::OldPage`].
+pub fn remove_room(home: &Home, id: &str) -> Result<(), Problem> {
+    home.areas().get(id).ok_or(Problem::NoRoom)?;
+    if !is_empty(home, id) {
+        return Err(Problem::OldPage);
+    }
+    home.areas().remove(id).map_err(|why| problem(&why))
 }
 
 /// What somebody has written into the field `field`, without what nobody sees.

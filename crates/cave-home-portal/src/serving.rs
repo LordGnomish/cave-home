@@ -13,6 +13,7 @@
 //! | `POST` [`Address::Room`] with the fields of [`ACTION`] | `303 See Other` to the same address, or as for [`ACTION`] |
 //! | `POST` [`ACTION`] or [`Address::Room`] with a word of [`Together`] as its [`field::ACTION`], [`field::TOKEN`], and [`field::NAMED`] for everything closed | the same, for everything in the home or in the room |
 //! | `POST` [`Address::Room`] with [`RENAME`] as its [`field::ACTION`], [`field::NAME`], [`field::TOKEN`] | the same |
+//! | `POST` [`Address::Room`] with [`REMOVE_ROOM`] as its [`field::ACTION`], and [`field::TOKEN`] | `303 See Other` to [`HOME`], or as for [`ACTION`] |
 //! | `GET` [`SIGN_OUT`] | [`Pages::sign_out`], with [`PAGE_HEADERS`] |
 //! | `POST` [`SIGN_OUT`] with a word of [`SignOut`] as its [`field::ACTION`], and [`field::TOKEN`] | `303 See Other` to [`SIGN_IN`], or as for [`ACTION`] |
 //! | `GET` [`EVENTS`] | the events of [`crate::live`] for the home, with [`EVENT_HEADERS`] |
@@ -71,6 +72,9 @@ pub const SIGN_OUT: &str = "/sign-out";
 /// The word that gives a device or a room another name, in
 /// [`field::ACTION`].
 pub const RENAME: &str = "rename";
+
+/// The word that removes a room with nothing in it, in [`field::ACTION`].
+pub const REMOVE_ROOM: &str = "remove_room";
 
 /// The id of the part of a page that has the form for [`RENAME`].
 pub const NAMES: &str = "names";

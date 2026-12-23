@@ -2,6 +2,7 @@
 //! The page of a room, and the buttons for everything of one kind at once.
 
 use crate::html::Element;
+use crate::serving::script;
 use crate::{FORM_TOKEN, States, TestResult, furnished, page_of, page_of_a_room};
 use cave_home_portal::area::{Area, Domain, Entity, Home};
 use cave_home_portal::label::Lang;
@@ -123,7 +124,9 @@ fn a_room_with_nothing_in_it_says_how_that_changes() -> TestResult {
         let says = words::EMPTY_ROOM.text(lang);
         assert!(page.only("main")?.words().contains(says), "{says:?}");
         // It can still get another name.
-        page.only("form")?;
+        let forms = page.all("form").into_iter();
+        let mut words = forms.map(|form| hidden(form, field::ACTION));
+        assert!(words.any(|word| word == Some(serving::RENAME)));
     }
     Ok(())
 }
@@ -156,6 +159,28 @@ fn an_empty_room_can_be_removed() -> TestResult {
         assert_eq!(button.get("type"), Some("submit"));
         assert_eq!(button.words(), says);
     }
+    Ok(())
+}
+
+/// The open page hears that the room is gone before the browser is at the next
+/// one. It must not take the browser back to a page that is not there.
+#[test]
+fn whoever_removes_a_room_is_on_the_way_home() -> TestResult {
+    let script = script()?;
+    let (_, gone) = script
+        .split_once("answer.status === 404")
+        .ok_or("nobody asks whether the page is still there")?;
+    let (when, _) = gone.split_once('{').ok_or("no end")?;
+    assert_eq!(when, " && performance.now() - left > inTime) ");
+    let (_, sent) = script
+        .split_once("addEventListener(\"submit\"")
+        .ok_or("no form is sent")?;
+    let (by_itself, _) = sent.split_once("return;").ok_or("no end")?;
+    assert!(by_itself.contains("if (!place) {"), "{by_itself}");
+    assert!(
+        by_itself.contains("left = performance.now();"),
+        "{by_itself}"
+    );
     Ok(())
 }
 
@@ -214,6 +239,7 @@ fn a_room_on_the_home_leads_to_its_page() -> TestResult {
         ("Zimmer-A", Some("/room/living")),
         ("Zimmer-B", Some("/room/bed")),
         ("Other", None),
+        ("Empty rooms", None),
     ];
     assert_eq!(rooms, expected.map(|(name, link)| (name.to_owned(), link)));
     Ok(())

@@ -219,10 +219,11 @@ impl Site {
         };
         match asked::carry_out(&self.home, &page, &form).await {
             Ok(done) => {
-                if done == Done::Named {
+                if done != Done::Asked {
                     self.streams.home_has_changed();
                 }
-                answer::see_other(&path)
+                let is_gone = done == Done::Removed;
+                answer::see_other(if is_gone { serving::HOME } else { &path })
             }
             Err(refusal) => {
                 self.refusals.tell(&refusal);

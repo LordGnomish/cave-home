@@ -195,6 +195,20 @@ pub const EMPTY_ROOM: Words = Words {
     tr: "Bu odada henüz bir şey yok. Bir cihazı aç ve orada bu odayı seç.",
 };
 
+/// At the end of the home, above the names of the rooms without a device.
+pub const EMPTY_ROOMS: Words = Words {
+    en: "Empty rooms",
+    de: "Leere Räume",
+    tr: "Boş odalar",
+};
+
+/// The button on the page of such a room.
+pub const REMOVE_ROOM: Words = Words {
+    en: "Remove this room",
+    de: "Diesen Raum entfernen",
+    tr: "Bu odayı kaldır",
+};
+
 /// A button for all lights of a room, or of the home.
 pub const LIGHTS_OFF: Words = Words {
     en: "All lights off",
@@ -961,6 +975,8 @@ pub const ALL: &[Words] = &[
     CHECK_BATTERY,
     DEVICES,
     EMPTY_ROOM,
+    EMPTY_ROOMS,
+    REMOVE_ROOM,
     LIGHTS_OFF,
     BLINDS_DOWN,
     CLOSE_THESE_TOO,

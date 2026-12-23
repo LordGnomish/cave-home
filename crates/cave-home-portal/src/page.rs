@@ -258,11 +258,11 @@ impl Pages<'_> {
     /// The page of the home: its favourites and scenes, then its rooms, one
     /// tile for each device.
     ///
-    /// What the dashboard names and the home does not have is left out, and so
-    /// is a room without a device. So are the cards nothing is drawn for yet:
-    /// the summary of a room, the voice assistant and everything for
-    /// developers. A home with nothing to show says how its first device gets
-    /// in.
+    /// What the dashboard names and the home does not have is left out. So are
+    /// the cards nothing is drawn for yet: the summary of a room, the voice
+    /// assistant and everything for developers. A room without a device is a
+    /// link at the end. A home with nothing to show says how its first device
+    /// gets in.
     #[must_use]
     pub fn home(&self, view: &HomeView<'_>) -> String {
         let dashboard = view.dashboard.for_mode(view.mode);
@@ -282,6 +282,7 @@ impl Pages<'_> {
                     for section in &sections {
                         self.section(main, section, view.states, &address);
                     }
+                    self.empty_rooms(main, view.home);
                 }
             });
             self.below(body, &address);

@@ -165,6 +165,7 @@ fn room_page_with(name: &str, lang: Lang) -> Result<Element, Box<dyn std::error:
         room: &room,
         devices: &devices.iter().collect::<Vec<_>>(),
         states: &states,
+        is_empty: false,
     });
     Ok(html::document(&page)?)
 }

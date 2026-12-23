@@ -254,6 +254,7 @@ fn printed(arguments: &[String]) -> Option<String> {
             room: home.area("living")?,
             devices: &home.entities_in("living"),
             states: &states,
+            is_empty: false,
         }),
         "event" => home
             .entities()

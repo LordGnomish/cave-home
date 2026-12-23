@@ -158,6 +158,12 @@ nav svg {
   color: var(--quiet);
 }
 
+/* The rooms without a device have a heading. */
+nav h2 {
+  flex: 1 0 100%;
+  margin: 0.75rem 0 0;
+}
+
 /* ---- buttons ---- */
 
 button,
@@ -290,9 +296,14 @@ button[aria-disabled="true"] {
 
 /* ---- names and rooms ---- */
 
-.names {
+.names,
+.remove {
   max-width: 26rem;
   margin-top: 1.5rem;
+}
+
+.names + .remove {
+  margin-top: 0.625rem;
 }
 
 .names form {

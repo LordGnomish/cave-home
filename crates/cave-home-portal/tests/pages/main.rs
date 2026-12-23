@@ -90,6 +90,7 @@ fn page_of_a_room(
         room: home.area(id).ok_or("no such room")?,
         devices: &home.entities_in(id),
         states,
+        is_empty: home.entities_in(id).is_empty(),
     }))
 }
 

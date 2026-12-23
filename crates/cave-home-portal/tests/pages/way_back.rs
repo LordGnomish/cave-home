@@ -41,6 +41,7 @@ fn pages_after(refused: Option<Problem>, lang: Lang) -> Result<Vec<Element>, Str
             room,
             devices: &home.entities_in(&room.id),
             states: &states,
+            is_empty: false,
         }),
         pages.device(&DeviceView {
             device,

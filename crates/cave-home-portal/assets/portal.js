@@ -198,6 +198,9 @@
 
   // ---- the page once more ----
 
+  // When a form was sent that leaves the page: one for a name, or one that
+  // removes a room.
+  let left = -inTime;
   // What came while the page was loading, or nothing if it is not.
   let loading;
   let again = false;
@@ -223,8 +226,9 @@
       if (!done && answer.ok) {
         take(await answer.text());
         done = true;
-      } else if (answer.status === 404) {
+      } else if (answer.status === 404 && performance.now() - left > inTime) {
         // What the page is about is gone. The home has a page that says so.
+        // Whoever has removed it here is on the way to the next page.
         location.reload();
       }
     } catch {
@@ -412,7 +416,10 @@
     const form = event.target;
     // A form for a name leaves the page, as every form does by itself.
     const place = form.closest("[data-entity], .together");
-    if (!place) return;
+    if (!place) {
+      left = performance.now();
+      return;
+    }
     if (form.querySelector("button").getAttribute("aria-disabled")) {
       event.preventDefault();
       return;

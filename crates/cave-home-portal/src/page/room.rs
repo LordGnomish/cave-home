@@ -3,10 +3,10 @@
 //! which the home has as well.
 
 use super::{ANY_DIRECTION, Pages, Section, hidden, name_in, shown};
-use crate::area::{Area, Entity};
+use crate::area::{Area, Entity, Home};
 use crate::html::Markup;
 use crate::icon;
-use crate::serving::{Address, field};
+use crate::serving::{Address, REMOVE_ROOM, field};
 use crate::together::{Kinds, Together};
 use crate::viewmodel::EntityState;
 use crate::words::{self, Words};
@@ -22,6 +22,9 @@ pub struct RoomView<'a> {
     /// The state of each device, by its id. One without a state is shown like
     /// one that does not answer.
     pub states: &'a HashMap<String, EntityState>,
+    /// Whether nothing at all is in it, not even something that no page has a
+    /// tile for. Then it can be removed.
+    pub is_empty: bool,
 }
 
 /// The id of the part with the buttons for everything of one kind.
@@ -35,6 +38,7 @@ impl Pages<'_> {
             room,
             devices,
             states,
+            is_empty,
         } = *view;
         let address = Address::Room(room.id.clone());
         let name = shown(&room.name, words::ROOM_WITHOUT_NAME.text(self.lang));
@@ -60,6 +64,19 @@ impl Pages<'_> {
                     self.section(main, &everything, states, &address);
                 }
                 self.name_of_a_room(main, room, &address);
+                if is_empty {
+                    let form = [
+                        ("class", "remove"),
+                        ("method", "post"),
+                        ("action", &*address.forms()),
+                    ];
+                    main.element("form", &form, |form| {
+                        hidden(form, field::ACTION, REMOVE_ROOM);
+                        hidden(form, field::TOKEN, self.form_token);
+                        let remove = words::REMOVE_ROOM.text(self.lang);
+                        form.text_in("button", &[("type", "submit")], remove);
+                    });
+                }
             });
             self.below(body, &address);
         })
@@ -130,6 +147,28 @@ impl Pages<'_> {
                     form(question, everything, None, words::EVERYTHING_CLOSED);
                 });
             });
+        });
+    }
+
+    /// Links to the rooms of `home` that have no device. There is no other way
+    /// to them.
+    pub(super) fn empty_rooms(&self, main: &mut Markup, home: &Home) {
+        const HEADING: &str = "empty-rooms";
+        let rooms = home.areas().iter();
+        let empty: Vec<&Area> = rooms
+            .filter(|room| home.entities_in(&room.id).is_empty())
+            .collect();
+        if empty.is_empty() {
+            return;
+        }
+        main.element("nav", &[("aria-labelledby", HEADING)], |nav| {
+            let heading = words::EMPTY_ROOMS.text(self.lang);
+            nav.text_in("h2", &[("id", HEADING)], heading);
+            for room in empty {
+                let name = shown(&room.name, words::ROOM_WITHOUT_NAME.text(self.lang));
+                let page = Address::Room(room.id.clone()).path();
+                nav.text_in("a", &[("href", &page), ANY_DIRECTION], name);
+            }
         });
     }
 

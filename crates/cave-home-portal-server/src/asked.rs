@@ -10,7 +10,7 @@ use crate::refusal::Refusal;
 use crate::{action, names, together, wish};
 use cave_home_hub::Home;
 use cave_home_portal::page::Problem;
-use cave_home_portal::serving::{Address, RENAME, field};
+use cave_home_portal::serving::{Address, REMOVE_ROOM, RENAME, field};
 use cave_home_portal::together::Together;
 
 /// What has come of it.
@@ -21,6 +21,8 @@ pub enum Done {
     /// Something has another name, or is in another room. The home does not say
     /// that to anybody.
     Named,
+    /// A room is gone, and its page with it. The home does not say that either.
+    Removed,
 }
 
 /// Do what `form` asks for on `page`.
@@ -42,6 +44,10 @@ pub async fn carry_out(home: &Home, page: &Address, form: &Form) -> Result<Done,
             (None, None) => return Err(Problem::OldPage.into()),
         }
         return Ok(Done::Named);
+    }
+    if let (REMOVE_ROOM, Some(id)) = (word, room) {
+        names::remove_room(home, id)?;
+        return Ok(Done::Removed);
     }
     if one_device.is_some() {
         let (value, code) = (field(field::VALUE), field(field::CODE));
