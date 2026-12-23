@@ -169,6 +169,9 @@ impl Home {
     /// an adapter that does reports `unknown` together with it at once, so that
     /// the device can be asked for that before it has said how it is.
     ///
+    /// If its device cannot be reached at the moment, this is for
+    /// [`add_unavailable`](Self::add_unavailable).
+    ///
     /// `control` is the way to its device; without one, for a sensor say, no
     /// service can ask it for anything.
     ///
@@ -183,10 +186,40 @@ impl Home {
         entity: NewEntity,
         control: Option<Arc<dyn Control>>,
     ) -> Result<OwnEntity, Refused> {
+        self.add_as(entity, control, true)
+    }
+
+    /// As [`add`](Self::add), for a device that cannot be reached at the moment.
+    /// It is `unavailable` from the beginning on.
+    ///
+    /// With [`add`](Self::add) it would be `unknown` first and then go away. If it
+    /// was away before the last start as well, nothing has happened to it, and a
+    /// rule that says when it goes away would say so at every start.
+    ///
+    /// # Errors
+    /// As for [`add`](Self::add).
+    pub fn add_unavailable(
+        &self,
+        entity: NewEntity,
+        control: Option<Arc<dyn Control>>,
+    ) -> Result<OwnEntity, Refused> {
+        let _turn = self.inner.turn()?;
+        let own = self.add_as(entity, control, false)?;
+        // One that is added again was there until now, perhaps.
+        own.set_available(false)?;
+        Ok(own)
+    }
+
+    fn add_as(
+        &self,
+        entity: NewEntity,
+        control: Option<Arc<dyn Control>>,
+        is_available: bool,
+    ) -> Result<OwnEntity, Refused> {
         let platform = entity.platform.clone();
         let (domain, unique_id) = (entity.domain.clone(), entity.unique_id.clone());
         Ok(OwnEntity {
-            id_then: self.add_entity(entity, control)?,
+            id_then: self.add_entity_as(entity, control, is_available)?,
             home: self.clone(),
             platform,
             domain,
@@ -226,6 +259,15 @@ impl Home {
         entity: NewEntity,
         control: Option<Arc<dyn Control>>,
     ) -> Result<String, Refused> {
+        self.add_entity_as(entity, control, true)
+    }
+
+    fn add_entity_as(
+        &self,
+        entity: NewEntity,
+        control: Option<Arc<dyn Control>>,
+        is_available: bool,
+    ) -> Result<String, Refused> {
         let home = &*self.inner;
         let _turn = home.turn()?;
         let id = home.known.write().add(entity)?;
@@ -236,14 +278,14 @@ impl Home {
             let adapter = Adapter {
                 control,
                 was_closing: before.is_some_and(|before| before.was_closing),
-                is_available: before.is_none_or(|before| before.is_available),
+                is_available: before.map_or(is_available, |before| before.is_available),
             };
             adapters.insert(id.clone(), adapter)
         };
         if before.is_some() {
             home.show_name(&id);
         } else {
-            home.write(&id, STATE_UNKNOWN, home.abilities(&id));
+            home.write(&id, unreported(is_available), home.abilities(&id));
         }
         home.let_go(before);
         Ok(id)
@@ -285,13 +327,9 @@ impl Home {
             if let Some(adapter) = self.inner.adapters.lock().get_mut(entity_id) {
                 adapter.is_available = available;
             }
-            let state = if available {
-                STATE_UNKNOWN
-            } else {
-                STATE_UNAVAILABLE
-            };
             let abilities = self.inner.abilities(entity_id);
-            self.inner.write(entity_id, state, abilities);
+            self.inner
+                .write(entity_id, unreported(available), abilities);
         }
         Ok(())
     }
@@ -322,6 +360,16 @@ impl Home {
         home.states.async_remove(entity_id, None);
         home.let_go(before);
         Ok(())
+    }
+}
+
+/// The state of an entity whose device has not reported one yet, or not since it
+/// is there again.
+const fn unreported(is_available: bool) -> &'static str {
+    if is_available {
+        STATE_UNKNOWN
+    } else {
+        STATE_UNAVAILABLE
     }
 }
 

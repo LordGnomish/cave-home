@@ -57,8 +57,8 @@ upstream = "homeassistant/core.py::HomeAssistant — one bus, one state machine,
 ours     = "src/home.rs::{Home,PreparedHome,HomeConfig}"
 
 [[mapped]]
-upstream = "homeassistant/helpers/entity.py::Entity.{async_write_ha_state,__async_calculate_state} — the state is what the device reports; `unknown` before that, `unavailable` when it cannot be reached, both with what the entity is and can do and without its other attributes; the name is the one of the registry"
-ours     = "src/entity.rs::Home::{report,set_available}. Other than there, the last state does not come back when the device does, only with its next report. `entity_picture`, `attribution` and `assumed_state` are gone until then, and what has become new about a device that cannot be reached is seen then"
+upstream = "homeassistant/helpers/entity.py::Entity.{add_to_platform_finish,async_write_ha_state,__async_calculate_state} — the state is what the device reports; `unknown` before that, `unavailable` when it cannot be reached, from the beginning on if it is so then, both with what the entity is and can do and without its other attributes; the name is the one of the registry"
+ours     = "src/entity.rs::Home::{report,add_unavailable,set_available}. Other than there, the last state does not come back when the device does, only with its next report. `entity_picture`, `attribution` and `assumed_state` are gone until then, and what has become new about a device that cannot be reached is seen then"
 
 [[mapped]]
 upstream = "homeassistant/helpers/entity_registry.py::RegistryEntry.{capabilities,supported_features,original_device_class,original_icon,unit_of_measurement}, and capability_attributes of the components — what an entity is and can do is known while its device cannot be reached, and after a restart"
