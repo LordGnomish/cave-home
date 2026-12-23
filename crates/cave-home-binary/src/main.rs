@@ -46,7 +46,11 @@ fn dispatch(command: &Command) -> ExitCode {
             ExitCode::SUCCESS
         }
         Command::ConfigCheck => match of_the_household() {
-            Ok(_) => {
+            Ok(cfg) => {
+                if let Some(refused) = options::refused_port(&cfg, options::first_port()) {
+                    eprintln!("cave-home: in {}: {refused}", options::PATH);
+                    return ExitCode::FAILURE;
+                }
                 println!("Your settings look good.");
                 ExitCode::SUCCESS
             }
