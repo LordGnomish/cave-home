@@ -13,7 +13,18 @@ upstream    = "Koenkk/zigbee2mqtt"
 port-method = "clean-room"
 spec-source = "Zigbee 3.0 spec (CSA) + ZCL spec + zigbee-herdsman public API docs"
 
+[features]
+default = ["home"]
+# The devices in the running home. Without it, the crate is the protocol and
+# the network alone.
+home = ["dep:cave-home-automation", "dep:cave-home-hub", "dep:time"]
+
 [dependencies]
+# The running home, and what a service of it is made of.
+cave-home-automation = { path = "../cave-home-automation", optional = true }
+cave-home-hub        = { path = "../cave-home-hub", optional = true }
+time                 = { version = "0.3", features = ["formatting", "macros"], optional = true }
+
 async-trait = "0.1"
 # The block cipher of the install code hash: pure Rust, MIT or Apache-2.0.
 aes         = "0.8"
@@ -34,6 +45,11 @@ rustix      = { version = "1", features = ["event", "fs", "termios"] }
 # Two ends of a line that behaves as a serial port does.
 rustix = { version = "1", features = ["pty"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "io-util", "fs", "net", "test-util"] }
+
+# Its devices are looked at through the home.
+[[test]]
+name              = "mesh"
+required-features = ["home"]
 
 [lints]
 workspace = true

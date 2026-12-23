@@ -5,13 +5,13 @@
 use std::fmt;
 use std::io;
 use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use rustix::event::{PollFd, PollFlags, Timespec};
-use rustix::fs::{Mode, OFlags};
+use rustix::event::{PollFd, PollFlags};
+use rustix::fs::{FlockOperation, Mode, OFlags};
 use rustix::io::Errno;
 use rustix::termios::{ControlModes, InputModes, OptionalActions, QueueSelector};
 use tokio::io::{
@@ -26,13 +26,6 @@ const SPEED: u32 = 115_200;
 
 /// How much may be on its way between a serial port and its reader.
 const ON_THE_WAY: usize = 4096;
-
-/// How often a thread that waits for a serial port looks whether it is still
-/// needed: every fifth of a second.
-const LOOK: Timespec = Timespec {
-    tv_sec: 0,
-    tv_nsec: 200_000_000,
-};
 
 /// How long a stick on the network may take to answer the call.
 const CONNECT: Duration = Duration::from_secs(10);
@@ -114,6 +107,9 @@ fn open_serial(path: &Path, flow_control: bool) -> io::Result<DuplexStream> {
     let flags = OFlags::RDWR | OFlags::NOCTTY | OFlags::NONBLOCK | OFlags::CLOEXEC;
     let port = rustix::fs::open(path, flags, Mode::empty())?;
     rustix::termios::ioctl_tiocexcl(&port)?;
+    // That does not keep out who may do everything, and this does. It lasts
+    // until both threads are done with the port.
+    rustix::fs::flock(&port, FlockOperation::NonBlockingLockExclusive)?;
     let mut settings = rustix::termios::tcgetattr(&port)?;
     settings.make_raw();
     settings.set_speed(SPEED)?;
@@ -130,35 +126,42 @@ fn open_serial(path: &Path, flow_control: bool) -> io::Result<DuplexStream> {
     let (to_port, from_port) = tokio::io::split(threads);
     let runtime = Handle::try_current().map_err(io::Error::other)?;
     let port = Arc::new(port);
-    let closed = Arc::new(AtomicBool::new(false));
+    // Each thread holds one end, so each notices at once that the other has
+    // ended.
+    let (reader_end, writer_end) = UnixStream::pair()?;
     let (reader, writer) = (port.clone(), port);
-    let (reader_runtime, reader_closed) = (runtime.clone(), closed.clone());
+    let reader_runtime = runtime.clone();
     std::thread::Builder::new()
         .name("zigbee-read".to_owned())
         .spawn(move || {
+            let mut from_port = from_port;
             // Either way the line ends, which is all there is to say.
-            let _ = read_port(&reader, from_port, &reader_runtime, &reader_closed);
-            reader_closed.store(true, Ordering::Release);
+            let _ = read_port(&reader, &mut from_port, &reader_runtime, &reader_end);
+            let _ = reader_runtime.block_on(from_port.shutdown());
         })?;
     std::thread::Builder::new()
         .name("zigbee-write".to_owned())
         .spawn(move || {
-            let _ = write_port(&writer, to_port, &runtime, &closed);
-            closed.store(true, Ordering::Release);
+            let _ = write_port(&writer, to_port, &runtime, &writer_end);
         })?;
     Ok(line)
 }
 
-/// Wait until the port is ready for `what`, or `closed` is set.
-fn wait(port: &OwnedFd, what: PollFlags, closed: &AtomicBool) -> io::Result<()> {
-    while !closed.load(Ordering::Acquire) {
-        let mut ports = [PollFd::new(port, what)];
-        match rustix::event::poll(&mut ports, Some(&LOOK)) {
-            Ok(0) | Err(Errno::INTR) => {}
-            Ok(_) if ports[0].revents().contains(what) => return Ok(()),
+/// Wait until the port is ready for `what`, or the thread at the other end of
+/// `other` has ended.
+fn wait(port: &OwnedFd, what: PollFlags, other: &UnixStream) -> io::Result<()> {
+    loop {
+        let mut both = [
+            PollFd::new(port, what),
+            PollFd::new(other, PollFlags::empty()),
+        ];
+        match rustix::event::poll(&mut both, None) {
+            Err(Errno::INTR) => {}
+            Err(error) => return Err(error.into()),
+            Ok(_) if !both[1].revents().is_empty() => break,
+            Ok(_) if both[0].revents().contains(what) => return Ok(()),
             // It has been pulled out.
             Ok(_) => break,
-            Err(error) => return Err(error.into()),
         }
     }
     Err(io::ErrorKind::BrokenPipe.into())
@@ -166,13 +169,13 @@ fn wait(port: &OwnedFd, what: PollFlags, closed: &AtomicBool) -> io::Result<()> 
 
 fn read_port(
     port: &OwnedFd,
-    mut line: WriteHalf<DuplexStream>,
+    line: &mut WriteHalf<DuplexStream>,
     runtime: &Handle,
-    closed: &AtomicBool,
+    other: &UnixStream,
 ) -> io::Result<()> {
     let mut buffer = [0_u8; 1024];
     loop {
-        wait(port, PollFlags::IN, closed)?;
+        wait(port, PollFlags::IN, other)?;
         match rustix::io::read(port, &mut buffer) {
             Ok(0) => return Ok(()),
             Ok(count) => runtime.block_on(line.write_all(&buffer[..count]))?,
@@ -186,7 +189,7 @@ fn write_port(
     port: &OwnedFd,
     mut line: ReadHalf<DuplexStream>,
     runtime: &Handle,
-    closed: &AtomicBool,
+    other: &UnixStream,
 ) -> io::Result<()> {
     let mut buffer = [0_u8; 1024];
     loop {
@@ -196,7 +199,7 @@ fn write_port(
         }
         let mut rest = &buffer[..count];
         while !rest.is_empty() {
-            wait(port, PollFlags::OUT, closed)?;
+            wait(port, PollFlags::OUT, other)?;
             match rustix::io::write(port, rest) {
                 Ok(written) => rest = &rest[written..],
                 Err(Errno::AGAIN | Errno::INTR) => {}

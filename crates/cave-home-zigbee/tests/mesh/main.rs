@@ -3,7 +3,6 @@
 
 mod ash;
 mod devices;
-#[cfg(feature = "home")]
 mod home;
 mod network;
 mod stick;

@@ -73,11 +73,8 @@ async fn the_key_is_its_owners_alone_and_nowhere_else() -> TestResult {
     );
     let text = std::fs::read_to_string(&path)?;
     let key = stick.with(|world| world.network.clone().map(|network| network.key));
-    let key: String = key
-        .ok_or("no network")?
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let key: [u8; 16] = key.ok_or("no network")?.try_into().map_err(|_| "no key")?;
+    let key = format!("{:032x}", u128::from_be_bytes(key));
     assert!(text.contains(&key));
     let devices = scratch.path().join(DEVICES_FILE);
     assert_eq!(

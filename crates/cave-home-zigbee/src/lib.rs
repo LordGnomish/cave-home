@@ -45,6 +45,8 @@ pub mod error;
 pub mod events;
 pub mod ezsp;
 pub mod groups;
+#[cfg(feature = "home")]
+pub mod home;
 pub mod ias_zone;
 pub mod level_control;
 pub mod mesh;

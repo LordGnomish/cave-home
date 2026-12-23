@@ -130,7 +130,8 @@ async fn a_lamp_is_switched_and_dimmed() -> TestResult {
         .stick
         .with(|world| world.device(LAMP).value(11, 8, 0).map(<[u8]>::to_vec));
     assert_eq!(level, Some(vec![127]));
-    // As dark as it can be is not off.
+    // As dark as it can be is not off, which the lowest level would be (ZCL
+    // revision 8, 3.10.2.1.2). The next one is 2.
     house
         .call(
             "light",
@@ -138,7 +139,7 @@ async fn a_lamp_is_switched_and_dimmed() -> TestResult {
             json!({ "entity_id": lamp, "brightness": 1 }),
         )
         .await?;
-    house.until_it_has(lamp, "brightness", &json!(1)).await?;
+    house.until_it_has(lamp, "brightness", &json!(2)).await?;
     house
         .call("light", "turn_off", json!({ "entity_id": lamp }))
         .await?;
@@ -225,7 +226,7 @@ async fn a_plug_is_a_switch() -> TestResult {
     house.act(PLUG, |device| device.set(1, 6, 0, &[0]));
     house.until_it_is(plug, "off").await?;
 
-    house.stick.with(|world| world.device(PLUG).powered = false);
+    house.stick.with(|world| world.device(PLUG).listens = false);
     let refused = house
         .call("switch", "turn_on", json!({ "entity_id": plug }))
         .await;
@@ -352,7 +353,7 @@ async fn somebody_is_in_the_room() -> TestResult {
 }
 
 /// As a person writes it into `automations.yaml`.
-const RULES: &str = r#"
+const RULES: &str = r"
 - id: hall
   alias: The button in the hall
   triggers:
@@ -379,7 +380,7 @@ const RULES: &str = r#"
         entity_id: light.colour_lamp
       data:
         brightness: 10
-"#;
+";
 
 /// Milestone M2 (ROADMAP.md): devices pair, report, and are controllable via
 /// the automation engine.

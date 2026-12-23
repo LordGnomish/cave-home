@@ -146,7 +146,7 @@ async fn a_question_waits_until_a_sleeping_device_wakes_up() -> TestResult {
     .await?;
     let asked = stick.with(|world| {
         let device = world.device(CLIMATE);
-        device.awake = false;
+        device.listens = false;
         device.asked
     });
     let reader = mesh.clone();
@@ -161,7 +161,7 @@ async fn a_question_waits_until_a_sleeping_device_wakes_up() -> TestResult {
     // It wakes up to say how warm it is.
     stick.with(|world| {
         world.act(CLIMATE, |device| {
-            device.awake = true;
+            device.listens = true;
             device.set(1, 0x402, 0, &[0, 8])
         })
     });
@@ -282,7 +282,7 @@ async fn a_device_without_power_is_noticed() -> TestResult {
     let mut settings = config(&stick, &scratch);
     settings.timing.look = Duration::from_millis(50);
     settings.timing.silence = Duration::from_millis(200);
-    settings.timing.sleeper_silence = Duration::from_millis(3000);
+    settings.timing.sleeper_silence = Duration::from_secs(3);
     let mesh = Mesh::start(settings)?;
     running(&mesh).await?;
     add(
@@ -291,20 +291,20 @@ async fn a_device_without_power_is_noticed() -> TestResult {
         vec![Device::plug(PLUG), Device::climate(CLIMATE)],
     )
     .await?;
-    stick.with(|world| world.device(CLIMATE).awake = false);
+    stick.with(|world| world.device(CLIMATE).listens = false);
     // A device that is there answers, however long it says nothing by itself.
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert!(is_available(&mesh, PLUG));
     let start = Instant::now();
-    stick.with(|world| world.device(PLUG).powered = false);
+    stick.with(|world| world.device(PLUG).listens = false);
     is_so("the plug is gone", || !is_available(&mesh, PLUG)).await?;
     is_so("the sensor is gone", || !is_available(&mesh, CLIMATE)).await?;
-    assert!(start.elapsed() >= Duration::from_millis(1000));
+    assert!(start.elapsed() >= Duration::from_secs(1));
 
     // Each is back as soon as it says something, and is asked how it is.
     let (_, mut events) = mesh.subscribe();
     stick.with(|world| {
-        world.device(PLUG).powered = true;
+        world.device(PLUG).listens = true;
         world.act(PLUG, |device| device.set(1, 6, 0, &[1]));
     });
     let on = value(&mut events, PLUG, (6, 0)).await?;
@@ -320,7 +320,7 @@ async fn a_command_that_does_not_arrive_is_an_error() -> TestResult {
     let stick = Stick::new(14).await?;
     let mesh = start(&stick, &scratch).await?;
     add(&stick, &mesh, vec![Device::plug(PLUG)]).await?;
-    stick.with(|world| world.device(PLUG).powered = false);
+    stick.with(|world| world.device(PLUG).listens = false);
     let sent = mesh.command(Eui64(PLUG), 1, 6, 1, &[]).await;
     assert!(matches!(sent, Err(MeshError::NoAnswer)));
     assert!(!is_available(&mesh, PLUG));
@@ -361,7 +361,7 @@ async fn getting_to_know_a_device_goes_on_where_it_stopped() -> TestResult {
     mesh.permit_join(Duration::from_secs(100)).await?;
     // It falls asleep before anybody has asked it anything.
     let mut device = Device::zone(DOOR, 0x0015);
-    device.awake = false;
+    device.listens = false;
     assert!(stick.with(|world| world.join(device)));
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(mesh.devices().is_empty());
@@ -390,14 +390,17 @@ async fn a_device_that_is_removed_leaves() -> TestResult {
     add(&stick, &mesh, vec![Device::plug(PLUG), Device::lamp(LAMP)]).await?;
     let (_, mut events) = mesh.subscribe();
     assert!(mesh.remove(Eui64(PLUG)).await?);
-    assert!(!stick.with(|world| world.device(PLUG).joined));
+    assert_eq!(
+        stick.with(|world| world.device(PLUG).short),
+        crate::devices::NOWHERE
+    );
     let removed = hear(&mut events, |event| match event {
         MeshEvent::Removed(address) => Some(address),
         _ => None,
     })
     .await?;
     assert_eq!(removed, Eui64(PLUG));
-    stick.with(|world| world.device(LAMP).powered = false);
+    stick.with(|world| world.device(LAMP).listens = false);
     assert!(!mesh.remove(Eui64(LAMP)).await?);
     assert!(mesh.devices().is_empty());
     let again = mesh.remove(Eui64(LAMP)).await;

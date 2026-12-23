@@ -8,7 +8,7 @@
 //! them. A real stick has not been asked.
 
 use crate::ash::{Ash, Heard};
-use crate::devices::{Device, Said};
+use crate::devices::{Device, NOWHERE, Said};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -21,7 +21,7 @@ use tokio::task::JoinHandle;
 /// How long a sleeping device is waited for. Real sticks take much longer.
 const ASLEEP: Duration = Duration::from_millis(40);
 
-/// The key every device knows before it joins ("ZigBeeAlliance09").
+/// The key every device knows before it joins (`ZigBeeAlliance09`).
 pub const WELL_KNOWN: [u8; 16] = *b"ZigBeeAlliance09";
 
 /// How bad the line is: one frame in so many is lost, doubled, or damaged.
@@ -70,10 +70,19 @@ pub struct World {
     /// Messages that wait for their time.
     later: VecDeque<(Instant, Callback)>,
     pending_security: Option<Network>,
-    agreed: bool,
-    is_up: bool,
+    stage: Stage,
     random: u32,
     next_short: u16,
+}
+
+/// How far the hub has got since the stick has started.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Stage {
+    Fresh,
+    /// It has named the right version.
+    Agreed,
+    /// And the network is up.
+    Up,
 }
 
 enum Callback {
@@ -112,7 +121,7 @@ impl Drop for Stick {
 }
 
 impl World {
-    fn is_wide(&self) -> bool {
+    const fn is_wide(&self) -> bool {
         self.protocol >= 14
     }
 
@@ -172,7 +181,6 @@ impl World {
 
     fn announce(&mut self, address: u64, status: u8) {
         let device = self.device(address);
-        device.joined = true;
         let mut message = vec![1];
         message.extend(device.short.to_le_bytes());
         message.extend(address.to_le_bytes());
@@ -195,7 +203,7 @@ impl World {
         );
     }
 
-    fn new_short(&mut self) -> u16 {
+    const fn new_short(&mut self) -> u16 {
         self.next_short = self.next_short.wrapping_add(0x0101);
         self.next_short
     }
@@ -232,12 +240,12 @@ impl World {
     /// short address.
     pub fn rejoin(&mut self, address: u64) {
         self.device(address).short = self.new_short();
-        self.device(address).awake = true;
+        self.device(address).listens = true;
         self.announce(address, 0);
     }
 
     pub fn leave(&mut self, address: u64) {
-        self.device(address).joined = false;
+        self.device(address).short = NOWHERE;
         self.at(
             Duration::ZERO,
             Callback::Update {
@@ -360,24 +368,18 @@ impl World {
         let mut answer = self.ok();
         match id {
             0x0000 => {
-                self.agreed = parameters == [self.protocol];
+                if parameters == [self.protocol] {
+                    self.stage = self.stage.max(Stage::Agreed);
+                }
                 return Some(vec![self.protocol, 2, 0x00, 0x74]);
             }
             0x0002 => self.endpoints = parameters.to_vec(),
             0x0017 if self.network.is_some() => {
-                self.is_up = true;
+                self.stage = Stage::Up;
                 self.at(Duration::from_millis(5), Callback::StackUp);
             }
             0x0017 => return Some(self.status(0x93, 0x17)),
-            0x001a => {
-                let mask = u32::from_le_bytes(parameters.get(1..5)?.try_into().ok()?);
-                for channel in (11..=26).filter(|channel| mask >> channel & 1 == 1) {
-                    // It is quietest on 20.
-                    let rssi = if channel == 20 { -90 } else { -60 };
-                    self.at(Duration::ZERO, Callback::Energy(channel, rssi));
-                }
-                self.at(Duration::from_millis(2), Callback::Scanned);
-            }
+            0x001a => self.scan(u32::from_le_bytes(parameters.get(1..5)?.try_into().ok()?)),
             0x001e => {
                 let mut network = self.pending_security.take()?;
                 network.extended_pan_id = parameters.get(..8)?.to_vec();
@@ -385,12 +387,12 @@ impl World {
                 network.channel = parameters[11];
                 self.network = Some(network);
                 self.formed += 1;
-                self.is_up = true;
+                self.stage = Stage::Up;
                 self.at(Duration::from_millis(5), Callback::StackUp);
             }
             0x0020 => {
                 self.network = None;
-                self.is_up = false;
+                self.stage = Stage::Agreed;
                 self.at(Duration::ZERO, Callback::StackDown);
             }
             0x0022 => {
@@ -414,10 +416,8 @@ impl World {
             0x0055 => {
                 self.policy.insert(parameters[0], parameters[1]);
             }
+            // It has a table entry for none of them.
             0x0061 => {
-                let short = u16::from_le_bytes([parameters[0], parameters[1]]);
-                // Only those it has a table entry for: none.
-                let _ = short;
                 answer = self.status(0x01, 0x01);
                 answer.extend([0; 8]);
             }
@@ -459,6 +459,15 @@ impl World {
             }
         }
         Some(answer)
+    }
+
+    fn scan(&mut self, channels: u32) {
+        for channel in (11..=26).filter(|channel| channels >> channel & 1 == 1) {
+            // It is quietest on 20.
+            let rssi = if channel == 20 { -90 } else { -60 };
+            self.at(Duration::ZERO, Callback::Energy(channel, rssi));
+        }
+        self.at(Duration::from_millis(2), Callback::Scanned);
     }
 
     fn send(&mut self, broadcast: bool, parameters: &[u8]) -> Option<Vec<u8>> {
@@ -516,11 +525,8 @@ impl World {
             }
             return Some([self.ok(), vec![0]].concat());
         }
-        let there = self
-            .devices
-            .iter_mut()
-            .find(|device| device.short == short && device.joined);
-        let hears = there.filter(|device| device.powered && device.awake);
+        let there = self.devices.iter_mut().find(|device| device.short == short);
+        let hears = there.filter(|device| device.listens);
         let sent = |arrived| Callback::Sent {
             short,
             aps: aps.clone(),
@@ -545,7 +551,7 @@ impl World {
     fn ezsp(&mut self, frame: &[u8]) -> Option<Vec<u8>> {
         let sequence = *frame.first()?;
         // Before anything else the version, in the old form and then in ours.
-        if !self.agreed && frame.len() == 4 && frame[1..3] == [0, 0] {
+        if self.stage == Stage::Fresh && frame.len() == 4 && frame[1..3] == [0, 0] {
             let mut answer = vec![sequence, 0x80, 0];
             answer.extend(self.command(0, &frame[3..])?);
             return Some(answer);
@@ -555,17 +561,68 @@ impl World {
             return None;
         };
         let id = u16::from_le_bytes([*low, *high]);
-        let answered = if self.agreed || id == 0 {
+        let answered = if self.stage > Stage::Fresh || id == 0 {
             self.command(id, parameters)
         } else {
             None
         };
         // `invalidCommand` with "Invalid Frame ID" for what it does not know.
-        let (id, answer) = answered.map_or((0x0058, vec![0x36]), |answer| (id, answer));
+        let (id, answer) = answered.map_or_else(|| (0x0058, vec![0x36]), |answer| (id, answer));
         let mut out = vec![sequence, 0x80, 1];
         out.extend(id.to_le_bytes());
         out.extend(answer);
         Some(out)
+    }
+
+    /// What the stick writes at the moment. `None` if it has been pulled out.
+    fn written(
+        &mut self,
+        ash: &mut Ash,
+        held: &mut VecDeque<(u16, Vec<u8>)>,
+        sequence: u8,
+    ) -> Option<Vec<u8>> {
+        if !self.plugged {
+            return None;
+        }
+        held.extend(self.due());
+        let is_held = ash.held_until.is_some_and(|until| Instant::now() < until);
+        while !is_held && ash.has_room() {
+            let Some((id, parameters)) = held.pop_front() else {
+                break;
+            };
+            // "Asynchronous callback"
+            let mut frame = vec![sequence, 0x90, 1];
+            frame.extend(id.to_le_bytes());
+            frame.extend(parameters);
+            ash.send(frame);
+        }
+        ash.tick();
+        let frames = std::mem::take(&mut ash.output);
+        let frames = frames.into_iter().flat_map(|frame| self.line(frame));
+        Some(frames.flatten().collect())
+    }
+
+    /// Take what the hub has written.
+    fn read(&mut self, ash: &mut Ash, bytes: &[u8], sequence: &mut u8) {
+        let heard = self.line(bytes.to_vec()).concat();
+        for heard in ash.hear(&heard) {
+            match heard {
+                Heard::Reset => {
+                    self.stage = Stage::Fresh;
+                    self.policy.clear();
+                    self.endpoints.clear();
+                    self.keys.clear();
+                    self.open_until = None;
+                    self.later.clear();
+                }
+                Heard::Data(frame) => {
+                    *sequence = frame[0];
+                    if let Some(answer) = self.ezsp(&frame) {
+                        ash.send(answer);
+                    }
+                }
+            }
+        }
     }
 
     fn due(&mut self) -> Vec<(u16, Vec<u8>)> {
@@ -574,9 +631,12 @@ impl World {
         let (due, later) = later.into_iter().partition(|(at, _)| *at <= now);
         self.later = later;
         let due: VecDeque<(Instant, Callback)> = due;
-        let (is_up, agreed) = (self.is_up, self.agreed);
+        let stage = self.stage;
         due.into_iter()
-            .filter(|(_, callback)| agreed && (is_up || !matches!(callback, Callback::Said { .. })))
+            .filter(|(_, callback)| {
+                stage == Stage::Up
+                    || (stage == Stage::Agreed && !matches!(callback, Callback::Said { .. }))
+            })
             .filter_map(|(_, callback)| self.callback(callback))
             .collect()
     }
@@ -608,8 +668,7 @@ impl Stick {
             no_room: 0,
             later: VecDeque::new(),
             pending_security: None,
-            agreed: false,
-            is_up: false,
+            stage: Stage::Fresh,
             random: 1,
             next_short: 0x1000,
         }));
@@ -651,27 +710,8 @@ async fn serve(mut socket: TcpStream, world: &Mutex<World>, wake: &Notify) -> st
     let mut sequence = 0;
     let mut held: VecDeque<(u16, Vec<u8>)> = VecDeque::new();
     loop {
-        let line = {
-            let mut world = lock(world);
-            if !world.plugged {
-                return Ok(());
-            }
-            held.extend(world.due());
-            let is_held = ash.held_until.is_some_and(|until| Instant::now() < until);
-            while !is_held && ash.has_room() {
-                let Some((id, parameters)) = held.pop_front() else {
-                    break;
-                };
-                // "Asynchronous callback"
-                let mut frame = vec![sequence, 0x90, 1];
-                frame.extend(id.to_le_bytes());
-                frame.extend(parameters);
-                ash.send(frame);
-            }
-            ash.tick();
-            let frames = std::mem::take(&mut ash.output);
-            let frames = frames.into_iter().flat_map(|frame| world.line(frame));
-            frames.flatten().collect::<Vec<u8>>()
+        let Some(line) = lock(world).written(&mut ash, &mut held, sequence) else {
+            return Ok(());
         };
         socket.write_all(&line).await?;
         let pause = if held.is_empty() { 5 } else { 1 };
@@ -681,28 +721,7 @@ async fn serve(mut socket: TcpStream, world: &Mutex<World>, wake: &Notify) -> st
                 if count == 0 {
                     return Ok(());
                 }
-                let mut world = lock(world);
-                let heard: Vec<u8> = world.line(buffer[..count].to_vec()).concat();
-                for heard in ash.hear(&heard) {
-                    match heard {
-                        Heard::Reset => {
-                            world.agreed = false;
-                            world.is_up = false;
-                            world.policy.clear();
-                            world.endpoints.clear();
-                            world.keys.clear();
-                            world.open_until = None;
-                            world.later.clear();
-                            held.clear();
-                        }
-                        Heard::Data(frame) => {
-                            sequence = frame[0];
-                            if let Some(answer) = world.ezsp(&frame) {
-                                ash.send(answer);
-                            }
-                        }
-                    }
-                }
+                lock(world).read(&mut ash, &buffer[..count], &mut sequence);
             }
             () = tokio::time::sleep(Duration::from_millis(pause)) => {}
             () = wake.notified() => {}

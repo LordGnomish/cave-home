@@ -6,6 +6,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
+/// The short address of a device that is in no network.
+pub const NOWHERE: u16 = 0xfffe;
+
 /// An attribute: its type and its bytes.
 type Attribute = (u8, Vec<u8>);
 
@@ -21,12 +24,11 @@ pub struct Endpoint {
 pub struct Device {
     pub address: u64,
     pub short: u16,
-    pub router: bool,
+    /// Whether it sleeps. One that does not passes on messages of others.
     pub sleepy: bool,
-    /// Whether it listens at the moment. One that sleeps does not.
-    pub awake: bool,
-    /// Whether it has power.
-    pub powered: bool,
+    /// Whether it hears anything at the moment. One that sleeps does not, nor
+    /// one without power.
+    pub listens: bool,
     /// How long it thinks before it answers.
     pub delay: Duration,
     /// The key from the code on its label, if it joins with that alone.
@@ -39,7 +41,6 @@ pub struct Device {
     pub reporting: BTreeSet<(u8, u16, u16)>,
     /// The number the hub has given its sensor.
     pub zone: Option<u8>,
-    pub joined: bool,
     /// How many questions it has been asked.
     pub asked: u32,
     /// The commands it has got: cluster, command, payload.
@@ -66,11 +67,9 @@ impl Device {
         }
         Self {
             address,
-            short: 0xfffe,
-            router: true,
+            short: NOWHERE,
             sleepy: false,
-            awake: true,
-            powered: true,
+            listens: true,
             delay: Duration::ZERO,
             code_key: None,
             reports: true,
@@ -79,7 +78,6 @@ impl Device {
             bindings: BTreeSet::new(),
             reporting: BTreeSet::new(),
             zone: None,
-            joined: false,
             asked: 0,
             commands: Vec::new(),
             sequence: 0,
@@ -92,7 +90,6 @@ impl Device {
     }
 
     fn asleep(mut self) -> Self {
-        self.router = false;
         self.sleepy = true;
         // It is awake while it joins.
         self.with((1, 1, 0x21), 0x20, &[180])
@@ -186,7 +183,7 @@ impl Device {
             .map(|(_, bytes)| bytes.as_slice())
     }
 
-    fn next(&mut self) -> u8 {
+    const fn next(&mut self) -> u8 {
         self.sequence = self.sequence.wrapping_add(1);
         self.sequence
     }
@@ -259,7 +256,7 @@ impl Device {
         self.bindings.clear();
         self.reporting.clear();
         self.zone = None;
-        self.joined = false;
+        self.short = NOWHERE;
     }
 
     /// What it says to a message of the hub.
@@ -275,7 +272,9 @@ impl Device {
             return Vec::new();
         };
         let mut said = Vec::new();
-        let answer = if control & 3 == 0 {
+        let answer = if control.trailing_zeros() >= 2 {
+            // Frame type 0, a command of the foundation.
+
             self.general(cluster, endpoint, *command, payload)
         } else {
             self.commands.push((cluster, *command, payload.to_vec()));
@@ -304,7 +303,7 @@ impl Device {
                 answer.extend(short);
                 // Logical type, band, capabilities, a manufacturer code of
                 // nobody, sizes and masks.
-                answer.push(if self.router { 1 } else { 2 });
+                answer.push(if self.sleepy { 2 } else { 1 });
                 answer.push(0x40);
                 answer.push(if self.sleepy { 0x80 } else { 0x8e });
                 answer.extend([0xff, 0xff, 82, 82, 0, 0, 0, 82, 0, 0]);
