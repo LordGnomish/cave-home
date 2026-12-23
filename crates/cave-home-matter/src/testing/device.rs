@@ -91,11 +91,13 @@ pub struct Memory {
     pause_ms: u32,
     /// Where it says that it is, if it is reached by a detour.
     pub seen_at: Option<SocketAddr>,
-    /// What it is too busy to tell.
-    pub hides: Vec<Attribute>,
+    /// What it does not tell, and the status it says instead.
+    pub hides: BTreeMap<Attribute, u8>,
     /// Whether it is in the home of somebody else as well. That is number 1 of
     /// its homes, and ours number 2.
     pub has_other_home: bool,
+    /// Why it takes no other home, as the number it says then.
+    pub has_no_room_for_us: Option<u8>,
     /// The number it is told by while it waits ([`DISCRIMINATOR`]).
     pub discriminator: u16,
 }
@@ -120,6 +122,8 @@ struct State {
     told: Option<Vec<u8>>,
     asked: usize,
     given_up: usize,
+    /// How many paths each question for some attributes had.
+    questions: Vec<usize>,
     /// How long it may be silent, for whoever has subscribed last.
     wanted: u16,
     full: usize,
@@ -179,8 +183,9 @@ impl Memory {
             habits: BTreeSet::new(),
             pause_ms: 100,
             seen_at: None,
-            hides: Vec::new(),
+            hides: BTreeMap::new(),
             has_other_home: true,
+            has_no_room_for_us: None,
             discriminator: DISCRIMINATOR,
         })
     }
@@ -292,6 +297,7 @@ impl Device {
             challenge: [0; 16],
             told: None,
             asked: 0,
+            questions: Vec::new(),
             wanted: 0,
             given_up: 0,
             full: 0,
@@ -407,7 +413,19 @@ impl Device {
 
     /// Be too busy to tell this.
     pub fn hide(&self, at: Attribute) {
-        self.shared.state.lock().memory.hides.push(at);
+        self.hide_with(at, BUSY);
+    }
+
+    /// Say `status` in place of this.
+    pub fn hide_with(&self, at: Attribute, status: u8) {
+        let mut state = self.shared.state.lock();
+        state.memory.hides.insert(at, status);
+    }
+
+    /// How many paths each question had that it was asked for some attributes.
+    #[must_use]
+    pub fn questions(&self) -> Vec<usize> {
+        self.shared.state.lock().questions.clone()
     }
 
     /// Have the time to tell everything again.
@@ -514,14 +532,17 @@ fn attribute_report(one: Attribute, value: Value) -> Value {
     named([(1, data)])
 }
 
-/// It is busy (`BUSY`), and does not say how it is.
-fn hidden(one: Attribute) -> Value {
+/// It has no time at the moment (8.10).
+const BUSY: u8 = 0x9C;
+
+/// It does not say how it is, for the reason `status`.
+fn hidden(one: Attribute, status: u8) -> Value {
     let path = Value::list([
         (2, Some(Value::from(one.endpoint))),
         (3, Some(Value::from(one.cluster))),
         (4, Some(Value::from(one.attribute))),
     ]);
-    let status = named([(0, Value::from(0x9C_u8))]);
+    let status = named([(0, Value::from(status))]);
     named([(0, named([(0, path), (1, status)]))])
 }
 
@@ -595,6 +616,8 @@ impl Shared {
             (SECURE_CHANNEL, steps::SIGMA1) => self.meet(call, first).await,
             (INTERACTION, opcode::READ_REQUEST) => {
                 let request = Value::from_bytes(&first.body)?;
+                let paths = request.get(0).and_then(Value::items).unwrap_or_default();
+                self.state.lock().questions.push(paths.len());
                 let reports = self.read(&request);
                 send_report(&mut call, None, reports, vec![]).await
             }
@@ -736,11 +759,11 @@ impl Shared {
             .into_iter()
             .filter(|(one, _)| is_asked(*one))
             .map(|(one, value)| {
-                if self.state.lock().memory.hides.contains(&one) {
-                    hidden(one)
-                } else {
-                    attribute_report(one, value)
-                }
+                let hidden_by = self.state.lock().memory.hides.get(&one).copied();
+                hidden_by.map_or_else(
+                    || attribute_report(one, value),
+                    |status| hidden(one, status),
+                )
             })
             .collect()
     }
@@ -1044,6 +1067,10 @@ impl Shared {
             (0x3E, 0x0B) => {
                 self.state.lock().new_root = bytes(0).map(<[u8]>::to_vec);
                 return Ok(Ok(None));
+            }
+            (0x3E, 6) if self.state.lock().memory.has_no_room_for_us.is_some() => {
+                let why = self.state.lock().memory.has_no_room_for_us;
+                (8, named([(0, Value::from(why.unwrap_or_default()))]))
             }
             (0x3E, 6) => {
                 let key = self.state.lock().new_key.take().ok_or("no key")?;
