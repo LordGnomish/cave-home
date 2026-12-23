@@ -25,5 +25,9 @@ attestation       = "Implemented from the documentation; source not read. SOURCE
 serde_json = "1"
 thiserror  = "2"
 
+[dev-dependencies]
+# 1.12 needs a newer Rust than the workspace allows (1.85).
+proptest = { version = "1.11", default-features = false, features = ["std"] }
+
 [lints]
 workspace = true

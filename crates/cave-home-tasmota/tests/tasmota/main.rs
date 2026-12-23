@@ -9,6 +9,7 @@
 mod commands;
 mod getting_known;
 mod messages;
+mod properties;
 mod simulated;
 mod stories;
 mod support;
