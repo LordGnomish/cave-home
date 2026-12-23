@@ -100,12 +100,16 @@ async fn an_answer_that_is_none_is_not_taken() -> TestResult {
         ("fewer values than it says", &[0, 0, 0, 4, 1, 3, 2, 0]),
         ("a refusal without a reason", &[0, 0, 0, 2, 1, 0x83]),
     ];
+    let began = Instant::now();
     for (count, (what, bytes)) in strange.into_iter().enumerate() {
         device.is(Mood::Says(bytes.to_vec()));
         let answer = client.read_holding(1, 100, 1).await;
         assert_eq!(answer, Err(ModbusError::Strange), "{what}");
         assert_eq!(device.connections().1, count + 1, "{what}");
     }
+    // 10, 20 and 40 milliseconds before the second to the fourth connection,
+    // and 80 before each later one.
+    assert!(began.elapsed() >= Duration::from_millis(470));
     // What was written is not what the device says it has written.
     device.is(Mood::Says(vec![0, 0, 0, 6, 1, 6, 0, 100, 0, 8]));
     let answer = client.write_one(1, 100, 7).await;
@@ -179,6 +183,20 @@ async fn a_connection_the_device_has_closed_is_opened_again() -> TestResult {
         device.hang_up();
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    Ok(())
+}
+
+/// An order goes out on a connection that is open.
+#[tokio::test]
+async fn an_order_after_a_while_is_carried_out() -> TestResult {
+    let device = counting().await?;
+    let client = client(&device)?;
+    assert_eq!(client.read_holding(1, 100, 1).await, Ok(vec![0]));
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    device.hang_up();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(client.write_one(1, 100, 5).await, Ok(()));
+    assert_eq!(client.read_holding(1, 100, 1).await, Ok(vec![5]));
     Ok(())
 }
 

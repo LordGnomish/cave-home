@@ -82,7 +82,7 @@ async fn walk(client: &Client, unit: u8, mut at: u16) -> Result<Vec<Found>, Trou
     for _ in 0..MOST_MODELS {
         let head = match client.read_holding(unit, at, 2).await {
             // Not every device has something behind its last model.
-            Err(ModbusError::Refused(Refusal::NoSuchAddress)) if !found.is_empty() => break,
+            Err(ModbusError::Refused(Refusal::NoSuchAddress)) => break,
             head => head?,
         };
         let [model, length] = head[..] else {

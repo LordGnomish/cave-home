@@ -197,6 +197,34 @@ async fn a_device_that_is_no_inverter_is_told_in_the_log_once() -> TestResult {
     home.stop().await
 }
 
+/// Some have nothing behind their last model, and some have zeros.
+#[tokio::test]
+async fn a_chain_can_end_without_saying_so() -> TestResult {
+    let [short, zeros] = [Device::plug_in().await?, Device::plug_in().await?];
+    let chain = |name| {
+        let chain = Chain::new()
+            .who("Sunmaker", name, name)
+            .model(103, &inverter(10, 1000, RUNNING));
+        let mut chain = chain.end();
+        chain.truncate(chain.len() - 2);
+        chain
+    };
+    short.put(1, BASE, &chain("Short"));
+    let mut long = chain("Zeros");
+    long.resize(long.len() + 500, 0);
+    zeros.put(1, BASE, &long);
+    let home = home()?;
+    let places = vec![place(&short, &[1])?, place(&zeros, &[1])?];
+    let adapter = look_after(&home, places)?;
+    home.until_it_is("sensor.short_ac_power", "10").await?;
+    home.until_it_is("sensor.zeros_ac_power", "10").await?;
+    let heads = zeros.asked().into_iter();
+    let beyond = heads.filter(|asked| asked.2 > BASE + 130).count();
+    assert!(beyond <= 1, "{beyond}");
+    adapter.stop().await;
+    home.stop().await
+}
+
 /// A chain that goes round and round, and one that goes beyond the last
 /// register.
 #[tokio::test]
