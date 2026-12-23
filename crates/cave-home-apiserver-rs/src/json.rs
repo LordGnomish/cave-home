@@ -849,6 +849,20 @@ mod tests {
         Ok(())
     }
 
+    /// An object can be as large as 3 MiB, and nearly all of it one string:
+    /// a file in a `ConfigMap`, for example.
+    #[test]
+    fn the_time_for_a_string_grows_like_its_length() -> TestResult {
+        let text = "\u{fc}x\u{1f600}".repeat(200_000);
+        let begun = std::time::Instant::now();
+        let value = Value::parse(&format!("\"{text}\\n{text}\""))?;
+        // A few milliseconds, or seconds on a very busy computer. If it grew
+        // like the square of the length it would be minutes.
+        assert!(begun.elapsed().as_secs() < 20, "{:?}", begun.elapsed());
+        assert_eq!(value, Value::from(format!("{text}\n{text}")));
+        Ok(())
+    }
+
     #[test]
     fn parse_array_and_object_with_whitespace() -> TestResult {
         let v = Value::parse("  [1, 2, 3]  ")?;
