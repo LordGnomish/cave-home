@@ -185,8 +185,11 @@ impl Keeper {
         let all = things(said, name, goes, problem.as_deref(), &control);
         self.shown.show(all)?;
         let before = std::mem::replace(&mut *self.status.lock(), GarageStatus::Connected);
-        if before != GarageStatus::Connected {
-            tracing::info!(target: LOG, "connected to your OpenGarage");
+        match before {
+            GarageStatus::Connected => {}
+            GarageStatus::Connecting => tracing::info!(target: LOG, "connected to your OpenGarage"),
+            // Whoever has read what was the matter is to read this as well.
+            _ => tracing::warn!(target: LOG, "the OpenGarage at your garage door is there again"),
         }
         Ok(())
     }

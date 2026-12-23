@@ -3,9 +3,8 @@
 
 use cave_home_freeathome::Fingerprint;
 use serde::{Deserialize, Serialize};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write as _};
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 
 /// The file in the data folder that says which box is the one of this home.
@@ -37,9 +36,12 @@ pub fn save(folder: &Path, certificate: Fingerprint) -> io::Result<()> {
     let mut content = serde_json::to_vec_pretty(&stored)?;
     content.push(b'\n');
     let unfinished = folder.join(format!(".{FILE_NAME}.unfinished"));
-    let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true).mode(0o600);
-    let written = options.open(&unfinished).and_then(|mut file| {
+    // What an interrupted start has left there.
+    match fs::remove_file(&unfinished) {
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let written = cave_home_files::create(&unfinished).and_then(|mut file| {
         file.write_all(&content)?;
         file.sync_all()?;
         fs::rename(&unfinished, folder.join(FILE_NAME))

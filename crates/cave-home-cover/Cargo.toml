@@ -30,6 +30,8 @@ subpath = "pyoverkiz"
 # The running home, and what it knows of a device.
 cave-home-hub  = { path = "../cave-home-hub" }
 cave-home-core = { path = "../cave-home-core" }
+# Whose the files in the data folder are.
+cave-home-files = { path = "../cave-home-files" }
 # A certificate that is remembered at the first connection, and pauses that
 # grow: the box of Somfy needs both as the access point of free@home does.
 cave-home-freeathome = { path = "../cave-home-freeathome" }

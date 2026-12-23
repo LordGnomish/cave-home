@@ -21,7 +21,9 @@ mod history;
 mod hue;
 mod knx;
 mod messages;
+mod opengarage;
 mod presence;
+mod somfy;
 mod tasmota;
 
 use crate::Component;
@@ -45,6 +47,8 @@ const ALL: &[Entry] = &[
     entry::<tasmota::Tasmota>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
+    entry::<somfy::Somfy>(),
+    entry::<opengarage::OpenGarage>(),
     entry::<messages::Messages>(),
 ];
 

@@ -11,6 +11,8 @@ its name leads there.
 | Lamps, plugs and blinds with Tasmota | nothing: they [sign in](../../README.md#from-a-fresh-box-to-the-first-lamp) at your home |
 | Philips Hue | nothing: `sudo cave-home hue pair 192.0.2.21` |
 | KNX | `knx:` |
+| Awnings, blinds, gates and garage doors of Somfy | [`somfy:`](somfy.md) |
+| A garage door with OpenGarage | [`opengarage:`](opengarage.md) |
 | Who is at home, zones, the sun | `person:`, `zone:`, `sun:`, `device_tracker:` |
 | What has happened | `recorder:` |
 | Messages to your phones | [`notifications.yaml`](../../crates/cave-home-notify/src/lib.rs) |

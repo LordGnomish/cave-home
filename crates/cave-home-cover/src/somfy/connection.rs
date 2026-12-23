@@ -236,8 +236,11 @@ impl Connection {
         self.shared.connected_by(Some(line.clone()));
         self.take(setup)?;
         let before = std::mem::replace(&mut *self.status.lock(), SomfyStatus::Connected);
-        if before != SomfyStatus::Connected {
-            tracing::info!(target: LOG, "connected to your Somfy box");
+        match before {
+            SomfyStatus::Connected => {}
+            SomfyStatus::Connecting => tracing::info!(target: LOG, "connected to your Somfy box"),
+            // Whoever has read what was the matter is to read this as well.
+            _ => tracing::warn!(target: LOG, "your Somfy box is there again"),
         }
         Ok(())
     }
