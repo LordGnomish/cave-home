@@ -6,7 +6,7 @@ license.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 repository.workspace   = true
-description = "cave-home-portal — Lovelace-class dashboard view-model + layout engine (first-party, spec-informed by the Lovelace UX concept)"
+description = "cave-home-portal — Lovelace-class dashboard: view-model, layout engine and pages (first-party, spec-informed by the Lovelace UX concept)"
 
 [package.metadata.cave-home]
 # First-party design. We took the *concept* of a card-based, area-organised
