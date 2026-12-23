@@ -414,12 +414,20 @@ upstream = "homeassistant/helpers/template/__init__.py::AllStates"
 ours     = "src/template.rs::states_function"
 
 [[mapped]]
-upstream = "homeassistant/helpers/template/__init__.py::is_state"
-ours     = "src/template.rs::is_state_function"
+upstream = "homeassistant/helpers/template/extensions/state.py::{is_state,state_attr,has_value,states} as functions, filters and tests"
+ours     = "src/template/python.rs::register_states"
 
 [[mapped]]
-upstream = "homeassistant/helpers/template/__init__.py::state_attr"
-ours     = "src/template.rs::state_attr_function"
+upstream = "homeassistant/helpers/template/extensions/type_cast.py::{forgiving_float,forgiving_int,is_number}"
+ours     = "src/template/python.rs::{float,int,real}"
+
+[[mapped]]
+upstream = "homeassistant/helpers/template/extensions/math.py::forgiving_round"
+ours     = "src/template/python.rs::round"
+
+[[mapped]]
+upstream = "homeassistant/helpers/template/__init__.py::_IS_NUMERIC"
+ours     = "src/template.rs::is_number_but_zero"
 
 [[mapped]]
 upstream = "homeassistant/helpers/template/__init__.py::now"
@@ -546,9 +554,14 @@ priority = "phase-1b"
 note     = "An action is aimed at entities. The rest needs the registries of devices and rooms."
 
 [[unmapped]]
-area     = "homeassistant/helpers/template/__init__.py functions has_value, is_number, `int` with a default, `bool`, `states.light`, a list in is_state"
+area     = "homeassistant/helpers/template/ `bool`, `states.light`, `is_state_attr`, `expand`, `int` with a base, and the functions of areas, devices, dates and lists"
 priority = "phase-1b"
-note     = "The reader looks up every name in a template with the engine and refuses those it does not have, or has with another meaning."
+note     = "The reader looks up every name in a template with the engine, also those in quotes behind `map` and `select`, and refuses the ones it does not have, or has with another meaning."
+
+[[unmapped]]
+area     = "Python's operators in templates where they do more than calculate and compare: `%` that formats a text, and `a < b < c` that does not look at `c` when `a < b` does not hold"
+priority = "deferred"
+note     = "The operators are calls of `src/template/python.rs` (`src/template/operators.rs` writes them) and end in an error where Python does. In these two cases they do so where Python has an answer; the condition is not met then."
 
 [[unmapped]]
 area     = "triggers mqtt, webhook, tag, calendar, conversation, geo_location, persistent_notification, and the triggers and conditions of integrations (`light.turned_on`, `light.is_on`)"
@@ -779,3 +792,7 @@ ours         = "tests/rules/problems.rs"
 [[spec_test]]
 designed_for = "Any text has an answer, and nothing a person wrote is left out without a word"
 ours         = "tests/rules/any_text.rs"
+
+[[spec_test]]
+designed_for = "conditions/template and triggers/template: templates give the answers of release 2026.5.2, which was asked with the same states"
+ours         = "tests/rules/templates.rs"
