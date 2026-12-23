@@ -767,13 +767,10 @@ impl Reader {
         // The first one in the file, and whatever comes after it.
         let kind = |field: &Field| {
             let name = field.name.as_str();
-            let is_there = !matches!(field.value.value, Value::Nothing);
             let state = STATES.iter().position(|state| *state == name);
             let hue = HUE.contains(&name).then_some(KINDS.len() - 1);
             let of = KINDS.iter().position(|kind| *kind == name);
-            of.or_else(|| state.map(|state| state + 1))
-                .or(hue)
-                .filter(|_| is_there)
+            of.or_else(|| state.map(|state| state + 1)).or(hue)
         };
         let kinds = given.fields.iter();
         let mut kinds = kinds.filter_map(|field| Some((kind(field)?, field)));

@@ -525,8 +525,8 @@ impl Paint {
                 say_xyy(point, color)
             }
             (Way::HueAndSaturation { hue, saturation }, Color::Hs(degrees, part)) => {
-                let angle = degrees.round_ties_even().clamp(0.0, 360.0) / 360.0 * 255.0;
-                let part = part.round_ties_even().clamp(0.0, 100.0) as u8;
+                let angle = degrees.round_ties_even() / 360.0 * 255.0;
+                let part = part.round_ties_even() as u8;
                 Some(vec![
                     Say::write(hue.target()?, say_byte(angle.round_ties_even() as u8)),
                     Say::write(saturation.target()?, say_percent(part)),

@@ -92,9 +92,7 @@ impl Lamp {
             if let Some(say) = own_brightness {
                 return Ok(vec![say]);
             }
-            let in_color = brightness
-                .and_then(|brightness| self.paint()?.dim(brightness))
-                .filter(|_| self.brightness.target().is_none());
+            let in_color = brightness.and_then(|brightness| self.paint()?.dim(brightness));
             return in_color.map_or_else(|| self.turn(true), Ok);
         };
         let has_brightness = self.brightness.target().is_some();
