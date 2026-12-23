@@ -48,6 +48,33 @@ fn entity(domain: &str, name: &str) -> NewEntity {
     }
 }
 
+/// The example of the settings, with the first rule next to it, has no mistake in
+/// it and nothing that the home does not know.
+#[test]
+fn the_settings_of_the_readme_are_all_right() -> TestResult {
+    let readme = file("README.md")?;
+    let examples = readme.split("```yaml\n").skip(1);
+    let mut examples = examples.filter_map(|rest| rest.split("```\n").next());
+    let rules = examples.next().ok_or("no rule")?;
+    let settings = examples.find(|one| one.starts_with("homeassistant:"));
+    let folder = Scratch::new()?;
+    std::fs::write(folder.path().join(FILE_NAME), rules)?;
+    let path = folder.path().join("configuration.yaml");
+    std::fs::write(&path, settings.ok_or("no settings")?)?;
+    // Whoever writes them has the folder for themselves.
+    for path in [folder.path(), &path, &folder.path().join(FILE_NAME)] {
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
+        std::fs::set_permissions(path, mode)?;
+    }
+    let said = cave_home_binary::configuration::check(folder.path())?;
+    let expected = format!(
+        "{} is all right, with 1 rule. Your home reads it when it starts.",
+        path.display()
+    );
+    assert_eq!(said, expected);
+    Ok(())
+}
+
 /// A lamp that cannot be dimmed is a `switch`. The person puts the name of their
 /// lamp into the rule and leaves the rest as it is.
 #[test]
