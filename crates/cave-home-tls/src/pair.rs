@@ -62,6 +62,18 @@ impl Pair {
         Self::of(&chain, key, files)
     }
 
+    /// [`read`](Self::read) for somebody who wants to show it `now`.
+    ///
+    /// # Errors
+    /// As there, and also if the certificate has ended.
+    pub fn read_in_time(files: &Files, now: SystemTime) -> Result<Self, Trouble> {
+        let pair = Self::read(files)?;
+        if pair.has_ended(now) {
+            return Err(Trouble::Ended(files.certificate.clone(), pair.ends));
+        }
+        Ok(pair)
+    }
+
     /// `chain` with its `key`, which stand in `files`.
     pub(crate) fn of(
         chain: &[CertificateDer<'static>],

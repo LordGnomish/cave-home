@@ -159,13 +159,7 @@ impl Household {
     /// The certificate to be shown, `None` if there is none that can be.
     fn look(&mut self, now: SystemTime, is_first: bool, say: impl FnMut(String)) -> Option<Pair> {
         let path = self.files.certificate.clone();
-        let read = Pair::read(&self.files).and_then(|pair| {
-            if pair.has_ended(now) {
-                return Err(Trouble::Ended(path.clone(), pair.ends()));
-            }
-            Ok(pair)
-        });
-        let trouble = match read {
+        let trouble = match Pair::read_in_time(&self.files, now) {
             Ok(pair) => {
                 self.before = None;
                 let ends = pair.ends();

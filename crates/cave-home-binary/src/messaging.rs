@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Device messaging: the broker of `cave-home-mqtt`, inside this process.
 //!
-//! The household's devices connect to it over plain TCP, on the address of
-//! `--device-bind` and the port of `--device-port`, and sign in with the one
-//! [`SignIn`] of the home. Nobody connects without it, and whoever has it
+//! The household's devices connect to it on the address of `--device-bind`, over
+//! plain TCP on the port of `--device-port` and encrypted on another one
+//! ([`DeviceSettings`](crate::configuration::DeviceSettings)), and sign in with the
+//! one [`SignIn`] of the home. Nobody connects without it, and whoever has it
 //! may send and receive everything: there are no rights for single devices
 //! yet.
 //!
@@ -17,6 +18,7 @@
 //! that, because the [`Server`] does not report it; it does for the home's own
 //! port.
 
+use crate::configuration::Unencrypted;
 use crate::sign_in::{SignIn, USER_NAME};
 use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
@@ -26,6 +28,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio::task::{JoinError, JoinHandle};
+use tokio_rustls::TlsAcceptor;
 
 /// What device messaging needs to know.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +39,13 @@ pub struct MessagingConfig {
     pub bind_port: u16,
     /// The data folder, where the sign-in is.
     pub data_dir: PathBuf,
+}
+
+/// The ports for the devices, of which there is one at least.
+pub(crate) struct Ports {
+    /// The one without encryption, and who can use it.
+    pub plain: Option<(TcpListener, Unencrypted)>,
+    pub encrypted: Option<(TcpListener, TlsAcceptor)>,
 }
 
 /// Device messaging, running.
@@ -64,15 +74,35 @@ impl Clients {
 }
 
 impl Messaging {
-    /// Take devices on `listener` that sign in with `sign_in`.
-    pub(crate) fn start(listener: TcpListener, sign_in: &SignIn) -> Self {
+    /// Take devices on `ports` that sign in with `sign_in`.
+    pub(crate) fn start(ports: Ports, sign_in: &SignIn) -> Self {
         let mut auth = Authenticator::default();
         auth.set_anonymous(false);
         auth.add_user(USER_NAME, sign_in.password().as_bytes());
         auth.set_default_allow(true);
         let server = Arc::new(Server::new(Broker::new(BrokerConfig::default(), auth)));
         let accepting = server.clone();
-        let serving = tokio::spawn(async move { accepting.serve_tcp(listener).await });
+        let serving = tokio::spawn(async move {
+            let Ports { plain, encrypted } = ports;
+            let plain = async {
+                match plain {
+                    None => Ok(()),
+                    Some((listener, Unencrypted::From(networks))) => {
+                        let may_come =
+                            move |address| networks.iter().any(|network| network.has(address));
+                        accepting.serve_tcp_for(listener, may_come).await
+                    }
+                    Some((listener, _)) => accepting.serve_tcp(listener).await,
+                }
+            };
+            let encrypted = async {
+                match encrypted {
+                    None => Ok(()),
+                    Some((listener, acceptor)) => accepting.serve_tls(listener, acceptor).await,
+                }
+            };
+            tokio::try_join!(plain, encrypted).map(|_| ())
+        });
         Self {
             server,
             serving,

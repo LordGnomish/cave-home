@@ -33,9 +33,13 @@
 //! Home Assistant sees what is still to come. A name that looks like one it knows
 //! is a mistake.
 
+mod devices;
 mod home;
+mod page;
 
+pub use devices::{DeviceSettings, Unencrypted};
 pub use home::HomeSettings;
+pub use page::PageSettings;
 
 use crate::automations::{self, Before, Rules, Source, by_hand, typed};
 use crate::config::ConfigLayer;
@@ -45,11 +49,13 @@ use cave_home_configuration::{
     text_of,
 };
 use cave_home_hub::Clock;
+use cave_home_tls::Pair;
 use std::cell::OnceCell;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 /// The name of the copy of the sections that were all right, in the data folder.
 pub const COPY_NAME: &str = "configuration.last-good.yaml";
@@ -774,8 +780,21 @@ pub fn check(folder: &Path) -> Result<String, String> {
     }
     let mut reading = Reading::of(folder);
     let home = HomeSettings::read(&mut reading);
+    let page = PageSettings::read(&mut reading);
+    let _ = DeviceSettings::read(&mut reading);
     let _ = crate::adapters::read(&mut reading, &home, |_| true);
     let checked = reading.finish().checked(&home.clock());
+    let certificate = page.certificate;
+    let certificate = certificate.map(|files| Pair::read_in_time(&files, SystemTime::now()));
+    let checked = match (checked, certificate) {
+        (Ok(mut lines) | Err(mut lines), Some(Err(trouble))) => {
+            lines.push(format!(
+                "{trouble} — with that, your home would show a certificate of its own"
+            ));
+            Err(lines)
+        }
+        (checked, _) => checked,
+    };
     checked
         .map(|lines| lines.join("\n"))
         .map_err(|lines| lines.join("\n"))

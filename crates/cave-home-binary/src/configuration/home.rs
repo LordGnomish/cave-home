@@ -7,9 +7,11 @@
 //! told without the number.
 
 use super::{HOME, Reading, Section};
+use crate::encryption::host_in;
 use cave_home_automation::place::Place;
 use cave_home_configuration::{Expected, Node};
 use cave_home_hub::Clock;
+use cave_home_tls::Name;
 
 /// The settings of the home as a whole. What nobody has written is not there.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -21,15 +23,15 @@ pub struct HomeSettings {
     pub time_zone: Option<String>,
     /// As people write it: `de`, `en-GB`.
     pub language: Option<String>,
+    /// The names in the addresses of its page, `internal_url` and `external_url`.
+    pub names: Vec<Name>,
 }
 
 /// What Home Assistant has as well, and this home does nothing with yet.
-const UNUSED: [&str; 17] = [
+const UNUSED: [&str; 15] = [
     "name",
     "country",
     "currency",
-    "internal_url",
-    "external_url",
     "customize",
     "customize_domain",
     "customize_glob",
@@ -116,6 +118,15 @@ impl HomeSettings {
                 })
             }),
             language: block.take("language", |node| node.to_text().map(str::to_owned)),
+            names: ["internal_url", "external_url"]
+                .into_iter()
+                .filter_map(|name| {
+                    block.take(name, |node| {
+                        let what = "the address of your page, such as `https://home.example.org`";
+                        host_in(node.to_text()?.trim()).ok_or(Expected::Said(what))
+                    })
+                })
+                .collect(),
         };
         block.unused(&UNUSED);
         block.finish();
@@ -153,12 +164,14 @@ mod tests {
     #[test]
     fn a_home_has_a_place_a_time_zone_and_a_language() -> TestResult {
         let fields = "latitude: -33.86, longitude: \"151.21\", elevation: 58, radius: 40, \
-                      time_zone: Australia/Sydney, language: en-GB, unit_system: Metric";
+                      time_zone: Australia/Sydney, language: en-GB, unit_system: Metric, \
+                      external_url: \"https://home.example.org:8123\"";
         let expected = HomeSettings {
             place: Some(Place::new(-33.86, 151.21, 58.0)?),
             radius: Some(40.0),
             time_zone: Some("Australia/Sydney".to_owned()),
             language: Some("en-GB".to_owned()),
+            names: vec!["home.example.org".parse()?],
         };
         let (settings, told) = read(fields)?;
         assert_eq!(settings, expected);

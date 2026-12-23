@@ -15,6 +15,7 @@ use std::process::ExitCode;
 
 use cave_home_binary::automations;
 use cave_home_binary::bootstrap::Plan;
+use cave_home_binary::certificate;
 use cave_home_binary::cli::{self, Command, ServeRole};
 use cave_home_binary::config::{Config, ConfigLayer, Layer};
 use cave_home_binary::configuration::{self, HomeSettings, Reading};
@@ -85,6 +86,18 @@ fn dispatch(command: &Command) -> ExitCode {
             Err(code) => code,
         },
         Command::CheckConfig { flags } => check_config(flags),
+        Command::Certificate { language, flags } => {
+            // The page is where the service has it, unless it is another home.
+            let cfg = if flags.data_dir.is_none() {
+                of_the_household()
+            } else {
+                resolve(Some(flags))
+            };
+            match cfg {
+                Ok(cfg) => say(certificate::explain(&cfg, *language)),
+                Err(code) => code,
+            }
+        }
         Command::PairHue { address, flags } => match resolve(Some(flags)) {
             Ok(cfg) => pair_hue(Path::new(&cfg.data_dir), address),
             Err(code) => code,

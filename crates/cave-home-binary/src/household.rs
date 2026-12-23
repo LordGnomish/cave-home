@@ -20,25 +20,30 @@
 use crate::Component;
 use crate::adapters::{self, Adapters, Part, With};
 use crate::automations;
-use crate::configuration::{HomeSettings, Reading, Settings};
+use crate::config::ConfigLayer;
+use crate::configuration::{
+    DeviceSettings, HomeSettings, PageSettings, Reading, Settings, Unencrypted,
+};
+use crate::encryption::Encryption;
 use crate::log::{hide, log_line};
-use crate::messaging::{Messaging, MessagingConfig};
+use crate::messaging::{Messaging, MessagingConfig, Ports};
 use crate::network::{Addresses, Host, Known, Place};
 use crate::server::{RuntimeConfig, bind};
 use crate::sign_in::{FILE_NAME, SignIn, USER_NAME};
 use cave_home_hub::{DataFolder, Home, HomeError, PreparedHome};
 use cave_home_portal_server::{
-    DeviceAccess, HubAddress, Log, Portal, PortalConfig, PreparedPortal,
+    DeviceAccess, Entrance, HubAddress, Log, Portal, PortalConfig, PreparedPortal,
 };
 use std::future::Future;
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::time::sleep;
+use tokio_rustls::TlsAcceptor;
 
 /// The port a device connects to unless a person tells it another one, that of
 /// MQTT.
@@ -77,6 +82,34 @@ pub struct PreparedHousehold {
     core: Option<Core>,
     page: Option<Page>,
     whereabouts: Whereabouts,
+    encryption: Option<Encryption>,
+    /// What there is to say about the ports and the certificates.
+    lines: Vec<String>,
+}
+
+/// What the household has written, as far as it is needed before anything runs.
+#[derive(Default)]
+struct Written {
+    reading: Option<Reading>,
+    home: HomeSettings,
+    page: PageSettings,
+    devices: DeviceSettings,
+}
+
+impl Written {
+    /// What stands in `folder`, that of a home. A node without one has none.
+    fn read(folder: Option<&Path>) -> Self {
+        let Some(folder) = folder else {
+            return Self::default();
+        };
+        let mut reading = Reading::of(folder);
+        Self {
+            home: HomeSettings::read(&mut reading),
+            page: PageSettings::read(&mut reading),
+            devices: DeviceSettings::read(&mut reading),
+            reading: Some(reading),
+        }
+    }
 }
 
 /// What the home core starts with, and what comes into it.
@@ -93,10 +126,19 @@ struct Core {
 
 /// What device messaging starts with.
 struct Devices {
-    listener: TcpListener,
-    /// Where they find this computer.
+    ports: DevicePorts,
+    /// Where they find this computer: without encryption, if that is possible for
+    /// any of them.
     place: Place,
+    /// Where they find it with encryption, if that is another port.
+    encrypted: Option<Place>,
     sign_in: SignIn,
+}
+
+/// The open ports for the devices, of which there is one at least.
+struct DevicePorts {
+    plain: Option<(TcpListener, Unencrypted)>,
+    encrypted: Option<TcpListener>,
 }
 
 /// What the page of the home starts with.
@@ -107,6 +149,7 @@ struct Page {
     /// More addresses of this computer that it is on.
     others: Vec<Ipv4Addr>,
     portal: PreparedPortal,
+    entrance: Entrance,
 }
 
 impl PreparedHousehold {
@@ -123,33 +166,34 @@ impl PreparedHousehold {
         for_devices: Option<TcpListener>,
         for_the_page: Option<TcpListener>,
     ) -> io::Result<Self> {
+        let written = Written::read(cfg.home_core.as_ref().map(|core| &*core.data_dir));
+        let mut lines = Vec::new();
+        let mut say = |line| lines.push(line);
         // The ports first: as long as one of them is taken, no file is created.
         let devices = match &cfg.device_messaging {
             Some(config) => {
-                let (address, port) = (&config.bind_addr, config.bind_port);
-                let listener = open(for_devices, address, port, "--device-port").await?;
-                Some((config, listener))
+                let ports = DevicePorts::open(config, &written.devices, for_devices, &mut say);
+                Some((config, ports.await?))
             }
             None => None,
         };
         let page = match &cfg.page {
             Some(config) => {
-                let (address, port) = (&config.bind_addr, config.bind_port);
-                let listener = open(for_the_page, address, port, "--portal-port").await?;
+                let listener = open_the_page(config, &written.page, for_the_page, &mut say).await?;
                 Some((config, listener))
             }
             None => None,
         };
-        let devices = devices.map(|(config, listener)| Devices::prepare(config, listener));
+        let devices = devices.map(|(config, ports)| Devices::prepare(config, ports));
         let devices = devices.transpose()?;
-        let core = match (&cfg.home_core, folder) {
-            (Some(core), Some(taken)) => {
+        let core = match (&cfg.home_core, folder, written.reading) {
+            (Some(core), Some(taken), Some(reading)) => {
                 let home = Home::prepare_in(taken, core.clone()).map_err(io::Error::other)?;
                 let page = cfg.page.as_ref();
                 let address = page.map_or("0.0.0.0", |page| &page.bind_addr);
                 Some(Core::prepare(
                     home,
-                    &core.data_dir,
+                    (reading, &written.home),
                     cfg.connected_devices,
                     address,
                 ))
@@ -157,12 +201,34 @@ impl PreparedHousehold {
             _ => None,
         };
         let page = page.map(|(config, listener)| Page::prepare(config, listener, devices.as_ref()));
-        let page = page.transpose()?;
+        let mut page = page.transpose()?;
+        let data_dir = cfg.page.as_ref().map(|page| &page.data_dir);
+        let data_dir =
+            data_dir.or_else(|| cfg.device_messaging.as_ref().map(|config| &config.data_dir));
+        let encryption = match data_dir {
+            Some(data_dir) => {
+                let bound = bound(devices.as_ref(), page.as_ref())?;
+                let names = written.home.names;
+                Some(Encryption::prepare(
+                    data_dir,
+                    written.page,
+                    names,
+                    bound,
+                    say,
+                )?)
+            }
+            None => None,
+        };
+        if let (Some(page), Some(encryption)) = (&mut page, &encryption) {
+            page.entrance = encryption.entrance(&page.place);
+        }
         Ok(Self {
             whereabouts: Whereabouts::of(devices.as_ref(), page.as_ref())?,
             page,
             devices,
             core,
+            encryption,
+            lines,
         })
     }
 
@@ -174,9 +240,16 @@ impl PreparedHousehold {
             core,
             page,
             whereabouts,
+            encryption,
+            lines,
         } = self;
+        for line in lines {
+            log_line(&line);
+        }
+        let acceptor = encryption.as_ref().map(Encryption::acceptor);
         let mut household = Household {
-            messaging: devices.map(Devices::start),
+            messaging: devices.map(|devices| devices.start(acceptor)),
+            encryption,
             home: None,
             adapters: Adapters::default(),
             page: None,
@@ -205,23 +278,27 @@ impl PreparedHousehold {
         if let Some(line) = copy.keep(&core.folder, rules) {
             log_line(&line);
         }
-        household.page = page.map(|page| page.start(home));
+        let encryption = household.encryption.as_ref();
+        household.page = page.map(|page| page.start(home, encryption));
         household
     }
 }
 
 impl Core {
-    /// Reads what the household has written about `home` in `folder`. Without
-    /// `connected_devices` it is a home of its own, and nothing brings devices
-    /// into it.
-    fn prepare(home: PreparedHome, folder: &Path, connected_devices: bool, address: &str) -> Self {
-        let mut reading = Reading::of(folder);
-        let about = HomeSettings::read(&mut reading);
+    /// Has everybody read what the household has written about `home`, whose `about`
+    /// has been read already. Without `connected_devices` it is a home of its own, and
+    /// nothing brings devices into it.
+    fn prepare(
+        home: PreparedHome,
+        (mut reading, about): (Reading, &HomeSettings),
+        connected_devices: bool,
+        address: &str,
+    ) -> Self {
         let is_there = |part| connected_devices || part != Component::Integrations;
-        let parts = adapters::read(&mut reading, &about, is_there);
+        let parts = adapters::read(&mut reading, about, is_there);
         Self {
             home: home.with_clock(about.clock()),
-            folder: folder.to_owned(),
+            folder: reading.folder().to_owned(),
             settings: reading.finish(),
             parts,
             address: address.to_owned(),
@@ -243,11 +320,105 @@ async fn open(
     }
 }
 
+/// The address and the port of the page, for which the options of the program say
+/// `address` and `port`. What the household has `written` counts where these are the
+/// usual ones.
+pub fn address_of_the_page(address: &str, port: u16, written: &PageSettings) -> (String, u16) {
+    let usual = ConfigLayer::defaults();
+    let is_usual = usual.portal_addr.as_deref() == Some(address);
+    let host = written.host.filter(|_| is_usual);
+    let host = host.map_or_else(|| address.to_owned(), |host| host.to_string());
+    let is_usual = usual.portal_port == Some(port);
+    let written = written.port.filter(|_| is_usual);
+    (host, written.unwrap_or(port))
+}
+
+/// The port of the page: `listener`, or the one that `config` or the household has
+/// chosen. An option of the program comes before what stands in the settings, and if
+/// the port of those cannot be opened, the page is where it is without them: nobody
+/// is to look for it in vain.
+async fn open_the_page(
+    config: &PageConfig,
+    written: &PageSettings,
+    listener: Option<TcpListener>,
+    mut say: impl FnMut(String),
+) -> io::Result<TcpListener> {
+    const OPTION: &str = "--portal-port";
+    let (address, port) = address_of_the_page(&config.bind_addr, config.bind_port, written);
+    let is_written = (&address, port) != (&config.bind_addr, config.bind_port);
+    if listener.is_none() && is_written {
+        match bind(&address, port, "server_port").await {
+            Ok(listener) => return Ok(listener),
+            Err(error) => say(format!(
+                "{error} — until `http` in configuration.yaml is corrected, the page of your home \
+                 is at its usual port, {}",
+                config.bind_port
+            )),
+        }
+    }
+    open(listener, &config.bind_addr, config.bind_port, OPTION).await
+}
+
+/// The addresses that somebody has chosen for a port.
+fn bound(devices: Option<&Devices>, page: Option<&Page>) -> io::Result<Vec<IpAddr>> {
+    let ports = devices.map(|devices| &devices.ports);
+    let plain = ports.and_then(|ports| ports.plain.as_ref().map(|(listener, _)| listener));
+    let encrypted = ports.and_then(|ports| ports.encrypted.as_ref());
+    let page = page.map(|page| &page.listener);
+    let listeners = plain.into_iter().chain(encrypted).chain(page);
+    listeners
+        .map(|listener| Ok(listener.local_addr()?.ip()))
+        .collect()
+}
+
+impl DevicePorts {
+    /// Open them as `config` and the household say, but for the plain one if it is
+    /// given.
+    ///
+    /// # Errors
+    /// No device could connect. When only the encrypted port cannot be opened, that is
+    /// told, and the home starts without it.
+    async fn open(
+        config: &MessagingConfig,
+        written: &DeviceSettings,
+        given: Option<TcpListener>,
+        mut say: impl FnMut(String),
+    ) -> io::Result<Self> {
+        let address = &config.bind_addr;
+        let plain = match &written.unencrypted {
+            Unencrypted::None => None,
+            who => {
+                let listener = open(given, address, config.bind_port, "--device-port").await?;
+                Some((listener, who.clone()))
+            }
+        };
+        let encrypted = bind(address, written.encrypted_port, "encrypted_port").await;
+        let encrypted = match encrypted {
+            Ok(listener) => Some(listener),
+            Err(error) if plain.is_some() => {
+                say(format!("your devices cannot connect encrypted: {error}"));
+                None
+            }
+            Err(error) => return Err(error),
+        };
+        Ok(Self { plain, encrypted })
+    }
+}
+
 impl Devices {
-    fn prepare(config: &MessagingConfig, listener: TcpListener) -> io::Result<Self> {
+    fn prepare(config: &MessagingConfig, ports: DevicePorts) -> io::Result<Self> {
+        let place = |listener: &TcpListener| Ok::<_, io::Error>(Place::of(listener.local_addr()?));
+        let plain = ports.plain.as_ref().map(|(listener, _)| place(listener));
+        let encrypted = ports.encrypted.as_ref().map(place).transpose()?;
+        let (place, encrypted) = match (plain.transpose()?, encrypted) {
+            (Some(plain), encrypted) => (plain, encrypted),
+            (None, Some(encrypted)) => (encrypted, None),
+            (None, None) => return Err(io::Error::other("your devices have no port")),
+        };
         Ok(Self {
-            place: Place::of(listener.local_addr()?),
-            listener,
+            ports,
+            place,
+            encrypted,
             sign_in: SignIn::load_or_create(&config.data_dir).map_err(io::Error::other)?,
         })
     }
@@ -255,14 +426,29 @@ impl Devices {
     /// Start device messaging, and say where the sign-in of the devices is and
     /// what a person enters in one. The words are those on the page of a device
     /// with Tasmota. What the password is, is not said.
-    fn start(self) -> Messaging {
-        let messaging = Messaging::start(self.listener, &self.sign_in);
+    fn start(self, acceptor: Option<TlsAcceptor>) -> Messaging {
+        let DevicePorts { plain, encrypted } = self.ports;
+        let is_plain = plain.is_some();
+        let ports = Ports {
+            plain,
+            encrypted: encrypted.zip(acceptor),
+        };
+        let messaging = Messaging::start(ports, &self.sign_in);
         log_line(&sign_in_is_in(
             "devices",
             self.sign_in.is_new(),
             self.sign_in.path(),
         ));
-        log_line(&where_devices_connect(&self.place));
+        let mut line = where_devices_connect(&self.place);
+        if !is_plain {
+            line.push_str("; they have to encrypt the connection");
+        } else if let Some(place) = &self.encrypted {
+            line = format!(
+                "{line}; one that can encrypt its connection takes port {}",
+                place.port
+            );
+        }
+        log_line(&line);
         messaging
     }
 }
@@ -295,17 +481,23 @@ impl Page {
             place,
             others: Addresses::others_than(address),
             portal: portal.map_err(io::Error::other)?,
+            entrance: Entrance::default(),
         })
     }
 
     /// Show `home`, and say where, and where the sign-in for the family is. What
     /// that is, is not said.
-    fn start(self, home: &Home) -> Portal {
+    fn start(self, home: &Home, encryption: Option<&Encryption>) -> Portal {
         let sign_in = self.portal.sign_in();
         let where_it_is = sign_in_is_in("family", sign_in.is_new(), sign_in.path());
-        let page = self.portal.start(self.listener, home.clone());
+        let portal = self.portal.with_entrance(self.entrance);
+        let page = portal.start(self.listener, home.clone());
         log_line(&where_it_is);
-        log_line(&where_the_page_is(&self.place, &self.others));
+        let line = where_the_page_is(&self.place, &self.others);
+        log_line(&encryption.map_or_else(|| line.clone(), |known| known.corrected(&line)));
+        if let Some(line) = encryption.and_then(|known| known.about_the_page(&self.place)) {
+            log_line(&line);
+        }
         page
     }
 }
@@ -323,7 +515,11 @@ impl Whereabouts {
         let known = |listener: &TcpListener, place: &Place| {
             io::Result::Ok((listener.local_addr()?, Known::new(place.clone())))
         };
-        let devices = devices.map(|devices| known(&devices.listener, &devices.place));
+        let devices = devices.and_then(|devices| {
+            let DevicePorts { plain, encrypted } = &devices.ports;
+            let plain = plain.as_ref().map(|(listener, _)| listener);
+            Some(known(plain.or(encrypted.as_ref())?, &devices.place))
+        });
         let page = page.map(|page| known(&page.listener, &page.place));
         Ok(Self {
             devices: devices.transpose()?,
@@ -332,11 +528,19 @@ impl Whereabouts {
     }
 
     /// Look again and again, and say it in the log and on the page when this
-    /// computer has another address. This does not end.
-    async fn follow(mut self, on_the_page: Option<HubAddress>) {
+    /// computer has another address. The `encryption` is looked at each time as well.
+    /// This does not end.
+    async fn follow(mut self, on_the_page: Option<HubAddress>, mut encryption: Option<Encryption>) {
         loop {
             sleep(LOOK_AGAIN).await;
-            let moved = self.look(Place::of, Addresses::others_than, log_line);
+            let moved = self.look(Place::of, Addresses::others_than, |line| {
+                let known = encryption.as_ref();
+                log_line(&known.map_or_else(|| line.to_owned(), |known| known.corrected(line)));
+            });
+            if let Some(encryption) = &mut encryption {
+                let page = self.page.as_ref().map(|(_, known)| known.place());
+                encryption.look(page, |line| log_line(&line));
+            }
             if let (Some(on_the_page), Some(address)) = (&on_the_page, moved) {
                 on_the_page.is_now(address);
             }
@@ -444,6 +648,7 @@ pub struct Household {
     adapters: Adapters,
     page: Option<Portal>,
     whereabouts: Whereabouts,
+    encryption: Option<Encryption>,
 }
 
 impl Household {
@@ -463,6 +668,7 @@ impl Household {
             adapters,
             page,
             whereabouts,
+            encryption,
         } = self;
         let on_the_page = page.as_ref().map(Portal::hub_address);
         let (close, closing) = oneshot::channel::<()>();
@@ -475,7 +681,7 @@ impl Household {
             () = end => {}
             () = ends_by_itself(&mut messaging) => {}
             ended = &mut page => shown = Some(ended),
-            () = whereabouts.follow(on_the_page) => {}
+            () = whereabouts.follow(on_the_page, encryption) => {}
         }
 
         let _ = close.send(());
@@ -542,7 +748,6 @@ async fn stop_home(home: Option<Home>) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::IpAddr;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 

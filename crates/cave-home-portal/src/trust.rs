@@ -7,7 +7,6 @@
 //! have their own words for it. They stand here in quotes, as a person reads them
 //! there; every other word is one of the home. docs/ui-language.md has all of them.
 
-use crate::label::Lang;
 use crate::page::Pages;
 use crate::serving::TRUST_FILE;
 use crate::words::Words;
@@ -138,12 +137,6 @@ impl Pages<'_> {
     }
 }
 
-/// How the letters and digits are compared, for the command.
-#[must_use]
-pub const fn compare(lang: Lang) -> &'static str {
-    COMPARE_AT_THE_HUB.text(lang)
-}
-
 macro_rules! words {
     ($($(#[$about:meta])* $name:ident = $en:literal, $de:literal, $tr:literal;)*) => {
         $($(#[$about])* pub const $name: Words = Words { en: $en, de: $de, tr: $tr };)*
@@ -174,6 +167,21 @@ words! {
         "The page and your phone have to show the same letters and digits:",
         "Die Seite und dein Handy müssen dieselben Buchstaben und Ziffern zeigen:",
         "Sayfa ve telefonun aynı harfleri ve rakamları göstermeli:";
+    /// In front of the address of this page, for the command.
+    OPEN =
+        "Open this page on the phone, tablet or computer:",
+        "Öffne diese Seite auf dem Handy, Tablet oder Computer:",
+        "Telefonda, tablette ya da bilgisayarda bu sayfayı aç:";
+    /// For the command. `{}` is the name of a file.
+    FOR_DEVICES =
+        "For devices that want the certificate of the authority: {}",
+        "Für Geräte, die das Zertifikat der Zertifizierungsstelle wollen: {}",
+        "Sertifika yetkilisinin sertifikasını isteyen cihazlar için: {}";
+    /// For the command, in a home with a certificate from the internet.
+    KNOWN_ALREADY =
+        "Every phone, tablet and computer trusts your home already. There is nothing to do.",
+        "Jedes Handy, Tablet und jeder Computer vertraut deinem Zuhause schon. Es gibt nichts zu tun.",
+        "Her telefon, tablet ve bilgisayar evine zaten güveniyor. Yapacak bir şey yok.";
     /// In front of the address of the encrypted page.
     THEN =
         "Then open your home here, and sign in once more:",
@@ -299,6 +307,9 @@ pub fn all() -> Vec<Words> {
         COMPARE,
         COMPARE_AT_THE_HUB,
         THEN,
+        OPEN,
+        FOR_DEVICES,
+        KNOWN_ALREADY,
         UNKNOWN_NAME,
         KNOWN_NAME,
         NEW_NAME,
