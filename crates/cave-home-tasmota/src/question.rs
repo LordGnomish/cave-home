@@ -118,12 +118,12 @@ impl Interview {
         self.asked.get(&question).map(|asked| asked.until)
     }
 
-    /// Whether to ask a question that has its answer once more, for somebody
-    /// else to hear it too: once, and not if it was asked often enough before.
-    /// No answer is waited for.
+    /// Whether to ask a question that is closed once more, for somebody else
+    /// to hear it too: once, and not if it was asked often enough before. No
+    /// answer is waited for.
     pub fn asks_once_more(&mut self, question: Question) -> bool {
         let times = self.asked.get(&question).map_or(0, |asked| asked.times);
-        let asks = self.is_answered(question) && !self.has_asked_once_more && times < ATTEMPTS;
+        let asks = !self.has_asked_once_more && times < ATTEMPTS;
         self.has_asked_once_more |= asks;
         asks
     }

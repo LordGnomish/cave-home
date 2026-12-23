@@ -662,6 +662,10 @@ const KEPT_REPORT: Message = (
     r#"{"Uptime":"0T00:05:00","POWER":"ON","Dimmer":90}"#,
 );
 
+fn brightness(hub: &Hub) -> Option<u8> {
+    hub.device.light()?.brightness
+}
+
 #[test]
 fn a_kept_report_is_not_the_answer_to_a_question() -> TestResult {
     for is_online_first in [true, false] {
@@ -673,8 +677,7 @@ fn a_kept_report_is_not_the_answer_to_a_question() -> TestResult {
             assert_eq!(hub.finds(topic, payload)?, [], "nothing of it is new");
         }
         assert_eq!(hub.outputs(), [(1, Some(false))]);
-        let brightness = hub.device.light().and_then(|light| light.brightness);
-        assert_eq!(brightness, Some(40));
+        assert_eq!(brightness(&hub), Some(40));
         go_through(&mut hub, &INTERVIEW[..5])?;
     }
     Ok(())
@@ -686,12 +689,14 @@ fn a_kept_report_is_used_until_the_device_has_answered() -> TestResult {
     hub.finds("tele/lamp/LWT", "Online")?;
     hub.finds(KEPT_REPORT.0, KEPT_REPORT.1)?;
     assert_eq!(hub.outputs(), [(1, Some(true))]);
+    assert_eq!(brightness(&hub), Some(90));
     // It is not said to be all there is, so nobody adds it to the home yet.
     go_through(&mut hub, &INTERVIEW[..3])?;
     assert!(!hub.device.is_ready());
     go_through(&mut hub, &INTERVIEW[3..4])?;
     assert!(hub.device.is_ready());
     assert_eq!(hub.outputs(), [(1, Some(false))]);
+    assert_eq!(brightness(&hub), Some(40));
     Ok(())
 }
 
@@ -699,11 +704,12 @@ fn a_kept_report_is_used_until_the_device_has_answered() -> TestResult {
 fn what_was_kept_only_fills_gaps() -> TestResult {
     let mut hub = Hub::with_online("lamp")?;
     // One of two outputs has spoken.
-    hub.hears("stat/lamp/RESULT", r#"{"POWER1":"OFF"}"#)?;
-    let kept = r#"{"POWER1":"ON","POWER2":"ON","POWER3":"ON"}"#;
+    hub.hears("stat/lamp/RESULT", r#"{"POWER1":"OFF","Dimmer":40}"#)?;
+    let kept = r#"{"POWER1":"ON","POWER2":"ON","POWER3":"ON","Dimmer":90}"#;
     hub.finds("tele/lamp/STATE", kept)?;
     let states = [(1, Some(false)), (2, Some(true)), (3, Some(true))];
     assert_eq!(hub.outputs(), states);
+    assert_eq!(brightness(&hub), Some(40));
     // Now it says that there are two, and what it is called.
     hub.hears("tele/lamp/STATE", r#"{"POWER1":"OFF","POWER2":"OFF"}"#)?;
     hub.hears(DEVICE_NAME.0, DEVICE_NAME.1)?;
@@ -730,7 +736,9 @@ fn a_kept_model_is_used_until_the_device_says_what_it_is() -> TestResult {
     // the last time, or the one that had this topic before.
     let mut hub = Hub::with_online("lamp")?;
     let kept = r#"{"Module":"Desk lamp","Version":"9.1.0"}"#;
-    hub.finds("tele/lamp/INFO1", kept)?;
+    let changes = hub.finds("tele/lamp/INFO1", kept)?;
+    assert_eq!(changes, [Change::Model, Change::Firmware]);
+    hub.finds(KEPT_REPORT.0, KEPT_REPORT.1)?;
     assert_eq!(hub.device.model(), Some("Desk lamp"));
     assert_eq!(hub.device.firmware(), Some("9.1.0"));
 
