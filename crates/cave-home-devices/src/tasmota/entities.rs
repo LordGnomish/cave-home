@@ -10,8 +10,8 @@
 //! is off. `rgb_color`, `xy_color` and the color of a white, which Home
 //! Assistant works out from the others, are not here.
 
-use cave_home_hub::{Attributes, DeviceEntry, DeviceInfo, NewEntity};
-use cave_home_tasmota::{Device, Light, LightKind, MacAddress, Output};
+use cave_home_hub::{Attributes, DeviceEntry, DeviceInfo, NewEntity, color};
+use cave_home_tasmota::{Color, Device, Light, LightKind, MacAddress, Output};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -198,6 +198,22 @@ fn color_mode(kind: LightKind, light: Light) -> Option<&'static str> {
 /// (`color_temperature_mired_to_kelvin`, `util/color.py`).
 fn kelvin(mireds: u16) -> u32 {
     1_000_000 / u32::from(mireds)
+}
+
+/// The temperature in mireds for one in Kelvin, as warm or as cold as there is.
+pub fn mireds(kelvin: u32) -> u16 {
+    let mireds = u16::try_from(color::kelvin_to_mired(kelvin));
+    mireds.unwrap_or(WARMEST).clamp(COLDEST, WARMEST)
+}
+
+/// The color for a hue from 0 to 360 and a saturation from 0 to 100. A device
+/// takes whole numbers only.
+pub fn on_the_wheel(hue: f64, saturation: f64) -> Color {
+    let whole = |value: f64| format!("{value:.0}");
+    Color {
+        hue: whole(hue).parse().unwrap_or_default(),
+        saturation: whole(saturation).parse().unwrap_or_default(),
+    }
 }
 
 /// The brightness from 0 to 255 for one in percent, rounded as Python does it:
