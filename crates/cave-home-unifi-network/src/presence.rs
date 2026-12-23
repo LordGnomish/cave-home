@@ -163,6 +163,17 @@ mod tests {
         assert_eq!(stay.leaves_at(), Some(at(799)));
     }
 
+    #[test]
+    fn a_delay_without_an_end_has_none() {
+        let mut stay = Stay::default();
+        stay.connected(at(1), Duration::MAX);
+        stay.may_be_leaving(at(2), Duration::MAX);
+        stay.heard_of(at(3), at(0), Duration::MAX);
+        assert_eq!(stay.leaves_at(), Some(Duration::MAX));
+        assert!(!stay.check(at(u64::MAX / 2)));
+        assert_eq!(stay.presence(), Presence::Home);
+    }
+
     fn client_seen_at(tick: u64) -> NetworkClient {
         NetworkClient::new("aa:bb", "Phone")
             .wireless("Home", "ap-1")

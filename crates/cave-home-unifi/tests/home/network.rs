@@ -203,6 +203,21 @@ async fn a_phone_that_sleeps_does_not_leave_the_house() -> TestResult {
     house.stop().await
 }
 
+/// Somebody has written down a delay that has no end.
+#[tokio::test]
+async fn however_long_the_delay_is_the_family_is_there() -> TestResult {
+    let house = House::with(things(), |config| {
+        quick(0)(config);
+        if let Some(network) = &mut config.network {
+            network.away_after = Duration::MAX;
+        }
+    })
+    .await?;
+    until_it_is(&house.home, MIRAS, "home").await?;
+    until_it_is(&house.home, "switch.kestrel_guests", "on").await?;
+    house.stop().await
+}
+
 /// It has left in the middle of the conversation: the console thinks that it
 /// has a cable now, and that it was active a moment ago.
 #[tokio::test]
