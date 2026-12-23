@@ -176,6 +176,13 @@ impl Board {
         &self.home
     }
 
+    /// Whether `thing` has been shown before.
+    #[must_use]
+    pub fn has(&self, thing: &Thing) -> bool {
+        let key = (thing.kind.domain(), thing.unique_id.clone());
+        self.added.contains_key(&key)
+    }
+
     /// Show `thing` of `device`: `state`, or that it is unknown, and `more`
     /// next to the attributes of its kind. Returns its entity id.
     ///

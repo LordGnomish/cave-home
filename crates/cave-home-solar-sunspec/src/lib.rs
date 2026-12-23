@@ -73,6 +73,8 @@ pub mod battery;
 pub mod common;
 pub mod discovery;
 pub mod fault;
+#[cfg(feature = "home")]
+pub mod home;
 pub mod inverter;
 pub mod label;
 pub mod meter;
