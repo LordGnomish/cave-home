@@ -136,6 +136,29 @@ async fn a_bridge_of_ones_own_is_described_in_a_table() -> TestResult {
     hub.stop().await
 }
 
+/// Somebody wishes for more heat twice while the supply has a wish of its own.
+#[tokio::test]
+async fn the_wish_of_the_supply_comes_back_as_it_was() -> TestResult {
+    let mut hub = Hub::empty().await?;
+    hub.look_after(vec![table()?], quick()).await?;
+    let mut box_ = hub.server.local_client("box").await?;
+    box_.subscribe("cellar/sg/set").await?;
+    let extra = "switch.cellar_extra_heat";
+    hub.says("cellar/sg", "must").await?;
+    hub.until_it_is(extra, "off").await?;
+    hub.call("switch.turn_on", extra, json!({})).await?;
+    let heard = box_.next().await.ok_or("the broker has ended")?;
+    assert_eq!(&heard.payload[..], b"please");
+    hub.says("cellar/sg", "please").await?;
+    hub.until_it_is(extra, "on").await?;
+    // A rule may say so every few minutes. It is that way already.
+    hub.call("switch.turn_on", extra, json!({})).await?;
+    hub.call("switch.turn_off", extra, json!({})).await?;
+    let heard = box_.next().await.ok_or("the broker has ended")?;
+    assert_eq!(&heard.payload[..], b"must");
+    hub.stop().await
+}
+
 #[test]
 fn a_mistake_in_a_table_is_named() -> TestResult {
     let wrong = |values: serde_json::Value| -> Result<String, crate::support::TestError> {

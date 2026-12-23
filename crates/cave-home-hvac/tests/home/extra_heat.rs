@@ -270,3 +270,24 @@ async fn how_much_it_is_usually_is_in_the_settings() -> TestResult {
     hub.restart(Clock::system()).await?;
     hub.stop().await
 }
+
+/// A rule that looks at the sun every few minutes wishes the same again and
+/// again. That makes it longer, and nothing is written for it.
+#[tokio::test]
+async fn the_same_wish_once_more_only_makes_it_longer() -> TestResult {
+    let (hub, hands, pump) = at_noon().await?;
+    let wish = || json!({ "duration": "00:30:00", "hot_water": 55 });
+    for _ in 0..4 {
+        hub.call("heat_pump.extra_heat", EXTRA, wish()).await?;
+        hub.until_it_is(EXTRA, "on").await?;
+        hands.pass(Duration::from_secs(20 * 60));
+    }
+    assert_eq!(pump.written(), [json!([[396, 55]])]);
+    assert_eq!(hub.state(HOT_WATER).as_deref(), Some("55"));
+    hands.pass(Duration::from_secs(10 * 60));
+    hub.until_it_is(HOT_WATER, "47").await?;
+    // On its way back it is wanted warm once more.
+    hub.call("heat_pump.extra_heat", EXTRA, wish()).await?;
+    hub.until_it_is(HOT_WATER, "55").await?;
+    hub.stop().await
+}

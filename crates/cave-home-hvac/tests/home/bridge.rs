@@ -396,3 +396,22 @@ async fn there_is_a_pause_from_one_command_to_the_next() -> TestResult {
     assert_eq!(pump.written().len(), 3);
     hub.stop().await
 }
+
+/// A bridge says everything once a minute. The history of the home is not to be
+/// filled with that.
+#[tokio::test]
+async fn what_is_the_same_as_before_is_not_reported_again() -> TestResult {
+    let hub = Hub::with_open3e().await?;
+    let pump = Vitocal::connect(hub.address, winter()).await?;
+    hub.until_it_is(HOT_WATER, "47").await?;
+    let mut repeated = Changes::repeated(&hub.home);
+    let mut changed = Changes::of(&hub.home);
+    for _ in 0..3 {
+        pump.changes(396, "", json!(47.0));
+    }
+    pump.changes(396, "", json!(48.0));
+    hub.until_it_is(HOT_WATER, "48").await?;
+    assert_eq!(repeated.so_far(HOT_WATER), Vec::<String>::new());
+    assert_eq!(changed.so_far(HOT_WATER), ["48"]);
+    hub.stop().await
+}

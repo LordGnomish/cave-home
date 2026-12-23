@@ -2,7 +2,7 @@
 //! What does not go as it should between the home and a bridge.
 
 use crate::bridge::{HEATING, HOT_WATER};
-use crate::support::{Hub, TestResult, impatient, quick, within};
+use crate::support::{Changes, Hub, TestResult, impatient, quick, within};
 use crate::vitocal::{Mood, Vitocal, winter, word};
 use cave_home_hvac::home::{NotStarted, Open3e, TableError, What};
 use cave_home_mqtt::packet::QoS;
@@ -26,10 +26,12 @@ async fn a_command_that_is_not_carried_out_is_an_error() -> TestResult {
         model.mood = mood;
         let pump = Vitocal::connect(hub.address, model).await?;
         hub.until_it_is(HOT_WATER, "47").await?;
+        let began = std::time::Instant::now();
         let why = hub
             .refused("number.set_value", HOT_WATER, json!({ "value": 50 }))
             .await?;
         assert!(why.contains("has not done it"), "{why}");
+        assert!(began.elapsed() < Duration::from_secs(12));
         assert_eq!(hub.state(HOT_WATER).as_deref(), Some("47"));
         // The next one is not held up by it.
         pump.with(|model| model.mood = Mood::Willing);
@@ -106,23 +108,22 @@ async fn a_sensor_that_is_not_connected_has_no_value() -> TestResult {
 async fn nonsense_is_not_shown() -> TestResult {
     let hub = Hub::with_open3e().await?;
     let pump = Vitocal::connect(hub.address, winter()).await?;
+    let supply = "sensor.heat_pump_supply_temperature";
     hub.until_it_is(HOT_WATER, "47").await?;
     hub.until_it_is(HEATING, "auto").await?;
-    let topic = "open3e/DomesticHotWaterTemperatureSetpoint";
+    hub.until_it_is(supply, "31.4").await?;
+    let mut changes = Changes::of(&hub.home);
     // Longer than anything a heat pump says: nobody looks at it.
     let long = format!("51.0{}", " ".repeat(70_000));
-    hub.says(topic, &long).await?;
-    hub.says("open3e/FlowTemperatureSensor", "{\"Actual\":")
-        .await?;
-    hub.says(topic, "warm").await?;
+    pump.changes(396, "", json!(long));
+    pump.changes(268, "", json!("{\"Actual\":"));
+    pump.changes(396, "", json!("warm"));
     hub.until_it_is(HOT_WATER, "unknown").await?;
-    hub.says(topic, "NaN").await?;
+    pump.changes(396, "", json!("NaN"));
     pump.changes(396, "", json!(48.0));
     hub.until_it_is(HOT_WATER, "48").await?;
-    assert_eq!(
-        hub.state("sensor.heat_pump_supply_temperature").as_deref(),
-        Some("31.4")
-    );
+    assert_eq!(changes.so_far(HOT_WATER), ["unknown", "48"]);
+    assert_eq!(hub.state(supply).as_deref(), Some("31.4"));
     // A word that nobody knows yet.
     pump.changes(1415, "/Mode", word(77, "Something new"));
     hub.until_it_is(HEATING, "unknown").await?;
@@ -195,6 +196,33 @@ async fn what_the_heat_pump_does_not_have_is_not_asked_for_again_and_again() -> 
     assert!(count(1416) <= 3, "{}", count(1416));
     hub.stop().await?;
     within("the end of the answers", answering).await??;
+    Ok(())
+}
+
+/// `Open3E` can say everything by itself, with `-r` and `-t`. Then it need not be
+/// asked.
+#[tokio::test]
+async fn a_bridge_that_speaks_by_itself_is_not_asked() -> TestResult {
+    tokio::time::pause();
+    let mut hub = Hub::empty().await?;
+    let mut box_ = hub.server.local_client("open3e").await?;
+    box_.subscribe("open3e/cmnd").await?;
+    hub.look_after(vec![Open3e::default().table()], quick())
+        .await?;
+    let says = box_.publisher();
+    for _ in 0..40 {
+        let topic = "open3e/DomesticHotWaterTemperatureSetpoint";
+        says.publish(topic, "47.0", QoS::AtMostOnce).await?;
+        tokio::time::sleep(Duration::from_secs(20)).await;
+    }
+    hub.stop().await?;
+    let mut asked = 0;
+    while let Some(message) = box_.next().await {
+        let request: Value = serde_json::from_slice(&message.payload)?;
+        asked += u32::from(request["data"][0] == 396);
+    }
+    // Once, before it had said anything.
+    assert!(asked <= 1, "{asked}");
     Ok(())
 }
 
