@@ -27,7 +27,6 @@ use tokio::sync::oneshot;
 
 use crate::automation::conditions::Condition;
 use crate::automation::places;
-use crate::automation::plan::Check;
 use crate::automation::plan::Plan;
 use crate::automation::rule::{No, Rule};
 use crate::automation::services;
@@ -301,10 +300,9 @@ impl AutomationEngine {
         if config.plan.is_none() {
             config.triggers.iter().try_for_each(Trigger::check)?;
         }
-        let of_plan = config.plan.iter().flat_map(|plan| &plan.conditions);
-        let conditions: Vec<Condition> = of_plan.flat_map(Check::simple_parts).collect();
-        let conditions = [config.conditions.clone(), conditions].concat();
-        places::can_be_followed(&config.triggers, &conditions, &shared.sm)?;
+        let of_lists = || Plan::of_lists(&config.triggers, &config.conditions, &config.actions);
+        let plan = config.plan.as_deref().cloned().unwrap_or_else(of_lists);
+        places::can_be_followed(&plan, &shared.sm)?;
         let id = config.id.clone();
         let entity_id = shared.entity_for(&config);
         let rule = Rule::new(config, entity_id.clone(), self.home());
