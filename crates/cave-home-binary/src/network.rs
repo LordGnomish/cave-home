@@ -290,16 +290,13 @@ mod tests {
     /// card, the network, its mask and the flags. The system writes an address
     /// as one number.
     fn table(ways: &[(&str, [u8; 4], [u8; 4], u16)]) -> String {
-        let mut table =
-            "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\n".to_owned();
-        for (card, network, mask, flags) in ways {
+        let head = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\n";
+        let ways = ways.iter().map(|(card, network, mask, flags)| {
             let [network, mask] = [network, mask].map(|number| u32::from_ne_bytes(*number));
             let gateway = if flags & 2 == 0 { 0 } else { network | 1 };
-            table += &format!(
-                "{card}\t{network:08X}\t{gateway:08X}\t{flags:04X}\t0\t0\t50\t{mask:08X}\t0\n"
-            );
-        }
-        table
+            format!("{card}\t{network:08X}\t{gateway:08X}\t{flags:04X}\t0\t0\t50\t{mask:08X}\t0\n")
+        });
+        head.to_owned() + &ways.collect::<String>()
     }
 
     #[test]

@@ -269,15 +269,16 @@ fn where_the_page_is(place: &Place, others: &[Ipv4Addr]) -> String {
     let next = match &place.host {
         host if host.is_only_here() => "only this computer can open it".to_owned(),
         Host::Address(address) => {
-            let mut next = "open it on a phone, a tablet or a computer".to_owned();
-            if !others.is_empty() {
-                let others: Vec<String> = others.iter().map(ToString::to_string).collect();
-                next += &format!(
+            let others: Vec<String> = others.iter().map(ToString::to_string).collect();
+            let instead = if others.is_empty() {
+                String::new()
+            } else {
+                format!(
                     "; if it does not open there, try {} instead of {address}",
                     others.join(" or ")
-                );
-            }
-            next
+                )
+            };
+            format!("open it on a phone, a tablet or a computer{instead}")
         }
         Host::Name(name) => format!(
             "open it on a phone, a tablet or a computer; this one does not know its address in \
