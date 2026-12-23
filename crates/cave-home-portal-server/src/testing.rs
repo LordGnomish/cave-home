@@ -80,7 +80,7 @@ pub struct Hub {
     pub show: Show,
     /// What the log was told.
     pub lines: Lines,
-    _folder: Folder,
+    pub folder: Folder,
 }
 
 /// A connection to a [`Hub`] that is only in memory.
@@ -113,7 +113,7 @@ impl Hub {
             show: prepared.show(home.clone()),
             home,
             lines,
-            _folder: folder,
+            folder,
         })
     }
 

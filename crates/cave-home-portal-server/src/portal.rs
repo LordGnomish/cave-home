@@ -127,6 +127,7 @@ impl PreparedPortal {
             }),
             file,
             log,
+            today: Box::new(SystemTime::now),
         }
     }
 }
@@ -206,7 +207,11 @@ pub struct Show {
     _listening: ListenerHandle,
     file: KeptFile,
     log: Log,
+    today: Calendar,
 }
+
+/// What date it is. The tests have one of their own.
+type Calendar = Box<dyn Fn() -> SystemTime + Send + Sync>;
 
 impl Show {
     /// Take what arrives at `listener` until the Portal is `stopping` or the
@@ -217,6 +222,7 @@ impl Show {
             site: self.site.clone(),
             file: Arc::new(Mutex::new(self.file)),
             log: self.log.clone(),
+            today: self.today,
         };
         let keeper = tokio::spawn(keeper.keep(finishing));
         let (close, closing) = Ending::new();
@@ -273,6 +279,7 @@ struct Keeper {
     site: Arc<Site>,
     file: Arc<Mutex<KeptFile>>,
     log: Log,
+    today: Calendar,
 }
 
 impl Keeper {
@@ -297,7 +304,7 @@ impl Keeper {
     /// it may be the date that is wrong, and somebody has to know.
     fn end_unused(&self) {
         let in_use = self.site.streams.sessions();
-        if self.site.sessions.end_unused(&in_use, SystemTime::now()) {
+        if self.site.sessions.end_unused(&in_use, (self.today)()) {
             let days = LONGEST_ABSENCE.as_secs() / (24 * 60 * 60);
             self.log.line(&words::nobody_came_for(days));
         }
@@ -306,7 +313,7 @@ impl Keeper {
     /// A session with an open page is used all the time.
     async fn save(&self) {
         let in_use = self.site.streams.sessions();
-        let kept = self.site.sessions.to_keep(&in_use, SystemTime::now());
+        let kept = self.site.sessions.to_keep(&in_use, (self.today)());
         let file = self.file.clone();
         // It waits for the disk.
         let _ = spawn_blocking(move || file.lock().save(kept)).await;
@@ -316,9 +323,70 @@ impl Keeper {
 #[cfg(test)]
 mod tests {
     use super::{EVERY_NOW_AND_THEN, Ending, LONGEST_ABSENCE};
-    use crate::testing::{Hub, TestResult};
+    use crate::kept::FILE_NAME;
+    use crate::sessions::Id;
+    use crate::streams::Stream;
+    use crate::testing::{Hub, TestError, TestResult};
+    use serde_json::Value;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
     use tokio::net::TcpListener;
-    use tokio::time::sleep;
+    use tokio::time::{Instant, sleep};
+
+    const HOUR: Duration = Duration::from_secs(60 * 60);
+    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+    /// The session of a browser that has a page open and asks for nothing.
+    fn open_page(hub: &Hub) -> Result<(Id, Stream), TestError> {
+        let site = &hub.show.site;
+        let signed_in = site
+            .sessions
+            .find(vec![hub.signed_in()?], SystemTime::now());
+        let id = signed_in.ok_or("nobody is signed in")?.id;
+        Ok((id, site.streams.open(id)))
+    }
+
+    /// A tablet on the wall, for example.
+    #[tokio::test(start_paused = true)]
+    async fn whoever_has_a_page_open_stays_signed_in() -> TestResult {
+        let hub = Hub::new()?;
+        let (id, _page) = open_page(&hub)?;
+        let site = hub.show.site.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let (stop, stopping) = Ending::new();
+        let serving = tokio::spawn(hub.show.serve(listener, stopping));
+        sleep(2 * LONGEST_ABSENCE).await;
+        assert!(site.sessions.touch(id, SystemTime::now()));
+        assert_eq!(hub.lines.take(), [""; 0]);
+        stop.send(true)?;
+        serving.await??;
+        Ok(())
+    }
+
+    /// So the date in the file is not much older than the last use, also when
+    /// the power fails.
+    #[tokio::test(start_paused = true)]
+    async fn the_file_follows_an_open_page_once_a_day() -> TestResult {
+        let mut hub = Hub::new()?;
+        let _page = open_page(&hub)?;
+        let path = hub.folder.path().join(FILE_NAME);
+        let begun = Instant::now();
+        let first = UNIX_EPOCH + 20_000 * DAY;
+        hub.show.today = Box::new(move || first + begun.elapsed());
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let (stop, stopping) = Ending::new();
+        let serving = tokio::spawn(hub.show.serve(listener, stopping));
+        for (waits, days) in [(23 * HOUR, 20_000), (2 * HOUR, 20_001), (DAY, 20_002)] {
+            sleep(waits).await;
+            let list: Value = serde_json::from_str(&std::fs::read_to_string(&path)?)?;
+            let sessions = list["sessions"].as_object().ok_or("no list")?;
+            let dates: Vec<_> = sessions.values().filter_map(Value::as_u64).collect();
+            assert_eq!(dates.len(), 1, "{list}");
+            assert_eq!(dates[0] / DAY.as_secs(), days);
+        }
+        stop.send(true)?;
+        serving.await??;
+        Ok(())
+    }
 
     /// Everybody finds the page for signing in then, also when it is the date
     /// of the hub that is wrong.

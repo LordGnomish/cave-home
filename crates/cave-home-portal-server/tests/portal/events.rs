@@ -304,6 +304,27 @@ async fn the_streams_of_a_session_end_with_it() -> TestResult {
     hub.stop().await
 }
 
+/// It has asked for nothing for longer than all the others, but its page is
+/// open.
+#[tokio::test]
+async fn a_browser_with_an_open_page_does_not_make_room_for_another() -> TestResult {
+    const SIGNED_IN: usize = 64;
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let lamp = hub.add("light", "Lamp", Some(("off", json!({}))))?;
+    let on_the_wall = hub.signed_in("en").await?;
+    let mut stream = listen(&hub, &on_the_wall).await?;
+    let mut others = Vec::new();
+    for _ in 0..SIGNED_IN {
+        others.push(hub.signed_in("en").await?);
+    }
+    hub.report(&lamp, "on", json!({}))?;
+    assert_eq!(next_change(&mut stream).await?.0, lamp);
+    assert_eq!(others[0].get("/").await?.leads_to(), Some("/sign-in"));
+    assert_eq!(others[1].get("/").await?.status, 200);
+    hub.stop().await
+}
+
 #[tokio::test]
 async fn a_stop_ends_every_stream() -> TestResult {
     let folder = Scratch::new()?;
