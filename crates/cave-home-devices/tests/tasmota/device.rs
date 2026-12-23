@@ -8,8 +8,10 @@ use crate::support::{Hub, TestError, TestResult, within};
 use crate::wire::{Heard, Hello, Wire};
 use serde_json::{Map, Value, json};
 use std::net::SocketAddr;
+use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
+use tokio::time::sleep;
 
 /// A device with its settings, and how it is at the moment.
 #[derive(Clone, Debug)]
@@ -37,6 +39,9 @@ pub struct Device {
     pub obeys: bool,
     /// Whether it says who it is and nothing else when it is asked.
     pub is_taciturn: bool,
+    /// Whether it takes its time for an answer, so that one from another
+    /// device comes before it.
+    pub is_slow: bool,
 }
 
 /// A lamp on a relay.
@@ -54,6 +59,7 @@ pub fn lamp() -> Device {
         is_kept: true,
         obeys: true,
         is_taciturn: false,
+        is_slow: false,
     }
 }
 
@@ -213,9 +219,46 @@ enum Act {
     Listen,
     /// It says something of its own.
     Say(String, String),
+    /// It says something else in the place of its last will.
+    LastWill(String),
     /// It says goodbye.
     Leave,
 }
+
+/// How a device leaves its topic when it gets another one: what it says in the
+/// place of its last will, if anything, and whether it is cut off, so that the
+/// broker says `Offline` there for it.
+#[derive(Clone, Copy, Debug)]
+pub struct Farewell {
+    pub says: Option<&'static str>,
+    pub is_cut_off: bool,
+}
+
+/// It takes its last will away (`SetOption10 0`, which every device has unless
+/// somebody changes it), says `Offline` (`SetOption10 1`), or says nothing. The
+/// documentation does not say how the connection ends.
+pub const FAREWELLS: [Farewell; 5] = [
+    Farewell {
+        says: Some(""),
+        is_cut_off: false,
+    },
+    Farewell {
+        says: Some(""),
+        is_cut_off: true,
+    },
+    Farewell {
+        says: Some("Offline"),
+        is_cut_off: false,
+    },
+    Farewell {
+        says: None,
+        is_cut_off: true,
+    },
+    Farewell {
+        says: None,
+        is_cut_off: false,
+    },
+];
 
 /// A device that is connected to the broker, on its own from here on.
 pub struct Plugged {
@@ -280,6 +323,9 @@ async fn live(
                     return Ok(device);
                 };
                 let message = wire.take_in(packet).await?;
+                if device.is_slow {
+                    sleep(Duration::from_millis(100)).await;
+                }
                 let name = message.topic.rsplit('/').next().unwrap_or_default();
                 let answers = device.answer(name, &message.payload);
                 for (topic, payload) in answers {
@@ -295,6 +341,10 @@ async fn live(
                 }
                 Some(Act::Report) => vec![device.report()],
                 Some(Act::Say(topic, payload)) => vec![(topic, payload)],
+                Some(Act::LastWill(payload)) => {
+                    wire.publish(&device.last_will(), &payload, true).await?;
+                    Vec::new()
+                }
                 Some(Act::Listen) => {
                     wire.subscribe(&format!("cmnd/{}/#", device.topic)).await?;
                     Vec::new()
@@ -347,6 +397,23 @@ impl Plugged {
     pub async fn leaves(self) -> Result<Device, TestError> {
         self.acts.send(Act::Leave)?;
         within("the goodbye of a device", self.running).await??
+    }
+
+    /// Somebody gives it the topic `topic`: it leaves the one it had, and is to
+    /// be plugged in again.
+    pub async fn gets_topic(self, topic: &str, leaves: Farewell) -> Result<Device, TestError> {
+        if let Some(payload) = leaves.says {
+            self.acts.send(Act::LastWill(payload.to_owned()))?;
+        }
+        let device = if leaves.is_cut_off {
+            self.unplug().await?
+        } else {
+            self.leaves().await?
+        };
+        Ok(Device {
+            topic: topic.to_owned(),
+            ..device
+        })
     }
 
     /// The next thing it has heard, and answered.
