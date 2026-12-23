@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A `UniFi` console in the home, end to end: a home in a folder of its own,
-//! the adapter, and a console on 127.0.0.1 that speaks HTTPS and WebSocket.
+//! the adapter, and a console on this computer that speaks HTTPS and WebSocket.
 //!
 //! The family and the house are invented, and the addresses are those for
 //! documentation (RFC 7042, RFC 5737). No test waits for a fixed time: it waits

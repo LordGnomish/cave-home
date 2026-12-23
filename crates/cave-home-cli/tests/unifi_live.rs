@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `cavehomectl unifi live` with a console on 127.0.0.1: which console it talks
+//! `cavehomectl unifi live` with a console on this computer: which one it talks
 //! to, and what it says about any other.
 
 use assert_cmd::Command;

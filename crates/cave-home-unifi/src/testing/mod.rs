@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! For the tests of whoever talks to a console: one that runs on 127.0.0.1, and
+//! For the tests of whoever talks to a console: one that runs on this computer, and
 //! the house it knows.
 
 pub mod console;

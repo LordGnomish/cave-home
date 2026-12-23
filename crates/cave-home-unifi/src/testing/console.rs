@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A console for the tests: HTTPS and WebSocket on 127.0.0.1.
+//! A console for the tests: HTTPS and WebSocket on an address of this computer.
 //!
 //! Its certificate is made for the run. It checks who asks, as a console does,
 //! knows the things of the house, does what it is told and says what changes.
@@ -9,9 +9,10 @@ use futures_util::{SinkExt, StreamExt};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::SocketAddr;
+use std::io::ErrorKind;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::time::Duration;
 use time::OffsetDateTime;
 use time::macros::format_description;
@@ -20,6 +21,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinSet;
+use tokio::time::sleep;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer;
@@ -128,6 +130,38 @@ pub struct Mind {
     pub ahead: Mutex<i64>,
 }
 
+/// An address of this computer for one console.
+///
+/// All of 127.0.0.0/8 is this computer, and nearly everybody uses 127.0.0.1. There
+/// any connection can take the port that a console has let go, and the console
+/// could not start again at its place.
+fn own_address() -> Ipv4Addr {
+    /// Tells the addresses of one test process apart.
+    static NUMBER: AtomicU8 = AtomicU8::new(1);
+    let [.., high, low] = std::process::id().to_be_bytes();
+    let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+    Ipv4Addr::new(127, high & 0x3f | 0x40, low, number)
+}
+
+/// Listen at `address`.
+///
+/// A console that starts again may have to wait for its port: a process that another
+/// test has just begun has everything open that this one had, until it runs its own
+/// program.
+async fn listen(address: SocketAddr) -> Result<TcpListener, TestError> {
+    let listening = async {
+        loop {
+            match TcpListener::bind(address).await {
+                Err(error) if error.kind() == ErrorKind::AddrInUse => {
+                    sleep(Duration::from_millis(5)).await;
+                }
+                listener => return listener,
+            }
+        }
+    };
+    Ok(within("the port of the console", listening).await??)
+}
+
 /// A running console.
 pub struct Console {
     pub mind: Arc<Mind>,
@@ -152,7 +186,7 @@ impl Console {
             obeys: Mutex::new(true),
             ahead: Mutex::default(),
         });
-        Self::run(mind, Identity::new()?, "127.0.0.1:0".parse()?).await
+        Self::run(mind, Identity::new()?, (own_address(), 0).into()).await
     }
 
     /// Start a console again at the same place, with this certificate.
@@ -169,7 +203,7 @@ impl Console {
         identity: Identity,
         address: SocketAddr,
     ) -> Result<Self, TestError> {
-        let listener = TcpListener::bind(address).await?;
+        let listener = listen(address).await?;
         let address = listener.local_addr()?;
         let acceptor = identity.acceptor()?;
         let (stop, mut stopped) = watch::channel(false);
