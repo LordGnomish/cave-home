@@ -1,39 +1,55 @@
 // SPDX-License-Identifier: Apache-2.0
-// CLEAN-ROOM: Zigbee 3.0 spec + zigbee-herdsman API doc reference only; Z2M source NOT consulted
-//! cave-home-zigbee — Zigbee 3.0 stack.
+//! cave-home-zigbee — a Zigbee network of the household's own.
 //!
-//! Clean-room reimplementation per Charter §6.1 + ADR-002. The upstream
-//! `Koenkk/zigbee2mqtt` is GPL-3.0; this crate is implemented strictly
-//! from public specifications (Zigbee 3.0, ZCL, IEEE 802.15.4, Silicon
-//! Labs EZSP UG100, deCONZ serial protocol) and the `zigbee-herdsman`
-//! npm package public README + `.d.ts` type signatures. The upstream
-//! source has not been read.
+//! A radio stick of Silicon Labs in the hub, or one on the home network that
+//! passes on its serial port, becomes the centre of a Zigbee network
+//! ([`mesh`]), and the devices in it become lamps, switches, buttons and
+//! sensors of the home (the module `home`, with the feature of that name, which
+//! is on by default).
 //!
-//! Phase 1 MVP scope:
-//! - [`transport`]  — abstracted USB UART + TCP socket transport.
-//! - [`ezsp`]       — EZSP frame layer + ASH transport for Silicon Labs
-//!   NCPs (Sonoff ZBDongle-E + SMLIGHT SLZB-06).
-//! - [`deconz`]     — deCONZ serial protocol + SLIP framer for the
-//!   dresden-elektronik `ConBee` II.
-//! - [`coordinator`] — coordinator init / form-network entry point.
-//! - [`network`]    — NWK + APS layers + routing table.
-//! - [`zcl`]        — ZCL frame format + Foundation commands.
-//! - [`onoff`]      — `OnOff` cluster (0x0006) commands + state.
-//! - [`level_control`] — Level Control cluster (0x0008) dimming.
-//! - [`color_control`] — Color Control cluster (0x0300) colour/temperature.
-//! - [`ias_zone`]   — IAS Zone cluster (0x0500) security sensors.
-//! - [`occupancy_sensing`] — Occupancy Sensing cluster (0x0406) presence.
-//! - [`pairing`]    — network steering / `InstallCode` / Touchlink.
-//! - [`attribute_reporting`] — Configure / Read / Report attributes.
-//! - [`groups`]     — Groups cluster (0x0004).
-//! - [`scenes`]     — Scenes cluster (0x0005).
-//! - [`ota`]        — OTA Upgrade cluster (0x0019) signal handler + queue.
-//! - [`events`]     — outbound event stream (`DeviceJoined` / Report / …).
-//! - [`error`]      — crate-wide error type.
-//! - [`prelude`]    — re-exports for downstream callers.
+//! ```no_run
+//! # #[cfg(feature = "home")]
+//! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
+//! use cave_home_hub::{Home, HomeConfig};
+//! use cave_home_zigbee::home::Zigbee;
+//! use cave_home_zigbee::mesh::{Mesh, MeshConfig, Port};
+//! use std::time::Duration;
 //!
-//! Out-of-scope items are enumerated in `parity.manifest.toml` under
-//! `[[unmapped]]`.
+//! let home = Home::start(HomeConfig { data_dir: "/var/lib/cave-home".into() })?;
+//! let port = Port::from_text("/dev/serial/by-id/usb-example");
+//! let mesh = Mesh::start(MeshConfig::new(port, "/var/lib/cave-home"))?;
+//! let zigbee = Zigbee::start(home.clone(), mesh.clone());
+//! // Somebody presses "add a device", and then resets a lamp.
+//! mesh.permit_join(Duration::from_secs(180)).await?;
+//! // … and it is in `home.states()`. At the end, whoever relies on something
+//! // stops before it.
+//! zigbee.stop().await;
+//! mesh.stop().await?;
+//! home.stop().await?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # Clean room
+//!
+//! Charter §6.1 and ADR-002: everything here is from public documents, which
+//! `parity.manifest.toml` lists. `Koenkk/zigbee2mqtt` and the libraries it is
+//! made of are copyleft and have not been read, nor have `zigpy` and `bellows`.
+//!
+//! **Nothing here has met a real stick yet.** It has been tried with one that is
+//! written for the tests.
+//!
+//! # What runs, and what is only a model
+//!
+//! What runs is [`mesh`] on top of [`ezsp`] ([`ezsp::ncp`], [`ezsp::link`],
+//! [`ezsp::port`]), with the messages of [`zcl`] and the clusters [`onoff`],
+//! [`level_control`], [`color_control`], [`ias_zone`] and
+//! [`occupancy_sensing`].
+//!
+//! The rest is an earlier model of a stack that nothing which runs uses:
+//! [`coordinator`], [`network`], [`transport`], [`deconz`], [`events`],
+//! [`groups`], [`scenes`], [`ota`]. What is missing is listed in
+//! `parity.manifest.toml` under `[[unmapped]]`.
 
 #![doc(html_root_url = "https://docs.rs/cave-home-zigbee")]
 
@@ -45,8 +61,11 @@ pub mod error;
 pub mod events;
 pub mod ezsp;
 pub mod groups;
+#[cfg(feature = "home")]
+pub mod home;
 pub mod ias_zone;
 pub mod level_control;
+pub mod mesh;
 pub mod network;
 pub mod occupancy_sensing;
 pub mod onoff;

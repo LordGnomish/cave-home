@@ -127,7 +127,8 @@ impl Server {
                     // Without a place it is closed at once.
                     if let Some(seat) = self.connections.take(device(from.ip())) {
                         let _ = stream.set_nodelay(true);
-                        let stream = Patient::new(stream, self.limits.patience);
+                        let stream =
+                            Patient::new(stream, self.limits.patience, self.limits.keepalive);
                         open.spawn(self.clone().talk(stream, Arc::new(seat)));
                     }
                 }

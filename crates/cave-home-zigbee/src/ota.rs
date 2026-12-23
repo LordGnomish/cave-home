@@ -178,7 +178,7 @@ impl OtaQueue {
     /// provider and queue a job if a newer image is available.
     ///
     /// # Errors
-    /// Returns [`ZigbeeError::Pairing`] when the provider errors out
+    /// Returns [`ZigbeeError::Pairing`](crate::error::ZigbeeError::Pairing) when the provider errors out
     /// (it shouldn't in practice; we still propagate so the caller can
     /// log it).
     pub async fn on_query_next_image(
