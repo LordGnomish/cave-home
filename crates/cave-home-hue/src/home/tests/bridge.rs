@@ -158,6 +158,16 @@ impl TestBridge {
         Ok(())
     }
 
+    /// The bridge has another address from now on.
+    pub async fn moves(&mut self) -> Result<(), TestError> {
+        self.goes_away().await;
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        self.address = listener.local_addr()?;
+        let served = serve(listener, self.acceptor.clone(), self.inner.clone());
+        self.running = Some(tokio::spawn(served));
+        Ok(())
+    }
+
     /// Another device is at the address of the bridge from now on.
     pub async fn is_replaced(&mut self) -> Result<(), TestError> {
         self.acceptor = new_certificate()?;
@@ -253,6 +263,12 @@ impl Inner {
                 let known = self.resources.lock().clone();
                 let everything = json!({"errors": [], "data": known}).to_string();
                 (200, manners.resources.unwrap_or(everything))
+            }
+            ("GET", path) if path.starts_with("/clip/v2/resource/") => {
+                let kind = path.trim_start_matches("/clip/v2/resource/");
+                let mut known = self.resources.lock().clone();
+                known.retain(|resource| resource["type"] == json!(kind));
+                (200, json!({"errors": [], "data": known}).to_string())
             }
             ("PUT", path) => {
                 if manners.obeys == Obeys::Never {

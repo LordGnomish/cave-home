@@ -5,6 +5,7 @@ mod away;
 mod bridge;
 mod commands;
 mod effects;
+mod finding;
 mod house;
 mod lamps;
 mod pairing;

@@ -8,6 +8,7 @@ use crate::home::devices::Pace;
 use crate::home::{HueConfig, HueDevices, Language, PairedBridge};
 use cave_home_hub::{Home, HomeConfig, State};
 use serde_json::{Value, json};
+use std::net::SocketAddr;
 use std::time::Duration;
 
 /// The rooms of the large house, each with an even share of the lamps.
@@ -302,6 +303,9 @@ pub fn quick() -> Pace {
         first_pause: Duration::from_millis(20),
         longest_pause: Duration::from_millis(200),
         look_again: Duration::from_millis(200),
+        // Nobody is there, and nobody outside of this computer is asked.
+        network: SocketAddr::from(([127, 0, 0, 1], 9)),
+        listen: Duration::from_millis(20),
         ..Pace::default()
     }
 }
