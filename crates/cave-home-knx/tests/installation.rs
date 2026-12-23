@@ -51,7 +51,7 @@ knx:
   switch:
     name: Coffee machine
     address: 2561
-    state_address: 1/2563
+    state_address: 1/515
     invert: no
     respond_to_read: true
     device_class: outlet
@@ -124,7 +124,7 @@ knx:
       reset_after: 1.5
   scene:
     - name: "Dinner"
-      address: "8/8/8"
+      address: "8/7/8"
       scene_number: 23
 "#;
 
@@ -140,7 +140,7 @@ fn a_house_with_one_of_each() -> TestResult {
             thing("sensor", "Outside", "6/2/30", 66),
             thing("sensor", "Wind", "6/2/31", 73),
             thing("binary_sensor", "Window", "6/2/40", 77),
-            thing("scene", "Dinner", "8/8/8_23", 84),
+            thing("scene", "Dinner", "8/7/8_23", 84),
         ]
     );
     assert_eq!(notes(HOUSE)?, [""; 0]);
@@ -173,7 +173,13 @@ fn the_first_line_may_be_missing() -> TestResult {
     let without = "switch:\n  - {name: A, address: 1/1/1}\n";
     assert_eq!(things(with)?.len(), 1);
     assert_eq!(things(without)?.len(), 1);
-    for nothing in ["", "# nothing yet\n", "knx:\n", "knx:\n  light:\n", "light: []\n"] {
+    for nothing in [
+        "",
+        "# nothing yet\n",
+        "knx:\n",
+        "knx:\n  light:\n",
+        "light: []\n",
+    ] {
         assert_eq!(things(nothing)?, [], "{nothing}");
     }
     Ok(())
@@ -204,7 +210,7 @@ knx:
       invert: perhaps
   scene:
     - name: Dinner
-      address: 8/8/8
+      address: 8/7/8
       scene_number: 65
 ";
     assert_eq!(
@@ -239,7 +245,10 @@ fn addresses_that_are_none() {
         ("", "there is nothing behind `address`"),
         ("[]", "there is nothing in `address`"),
         ("{a: 1}", "`address` needs a group address, not fields"),
-        ("[1/2/3, [1/2/4]]", "`address` needs a group address, not a list"),
+        (
+            "[1/2/3, [1/2/4]]",
+            "`address` needs a group address, not a list",
+        ),
         (
             "i-lamp",
             "`i-lamp` is an address inside Home Assistant, which is not possible here yet",
@@ -321,8 +330,7 @@ fn numbers_and_words_have_their_limits() {
             "climate:\n  name: A\n  temperature_address: 1/1/1\n  \
              target_temperature_state_address: 1/1/2\n  {field}: {value}\n"
         );
-        let expected =
-            format!("line 5, thermostat \"A\": `{field}` needs {why}, not `{value}`");
+        let expected = format!("line 5, thermostat \"A\": `{field}` needs {why}, not `{value}`");
         assert_eq!(problems(&text), [expected]);
     }
     let modes = "
@@ -409,7 +417,10 @@ knx:
              sensor works without it",
         ]
     );
-    let names: Vec<String> = things(text)?.into_iter().map(|(_, name, _, _)| name).collect();
+    let names: Vec<String> = things(text)?
+        .into_iter()
+        .map(|(_, name, _, _)| name)
+        .collect();
     assert_eq!(names, ["Ceiling", "Office", "Meter", "Button"]);
     // What is switched off is not missed.
     let off = "sensor: {name: A, state_address: 1/1/1, type: energy, always_callback: false}\n";

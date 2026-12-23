@@ -27,12 +27,17 @@ default = ["runtime"]
 # Without it (`--no-default-features`) the crate is the codec alone, which needs
 # nothing but the standard library.
 runtime = [
+    "dep:granit-parser",
     "dep:socket2",
     "dep:tokio",
     "dep:tracing",
 ]
 
 [dependencies]
+# Reads YAML into events that know their lines. Pure Rust without `unsafe`, kept
+# up, for Rust 1.81; cave-home-automation reads `automations.yaml` with it. Only
+# `src/installation/yaml.rs` knows it.
+granit-parser = { version = "3", default-features = false, features = ["std"], optional = true }
 # Routing shares its port with other programs on the hub (SO_REUSEADDR), which
 # neither the standard library nor tokio can set before a socket is bound.
 # tokio is built on it.
