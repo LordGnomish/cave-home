@@ -14,7 +14,7 @@ use core::fmt;
 #[non_exhaustive]
 pub enum EsphomeError {
     /// The frame began with `0x01`, the indicator for a Noise-encrypted frame.
-    /// Phase-1 ships the plaintext helper only; encryption is Phase-1b.
+    /// The adapter of the home speaks that; this codec is for plain frames.
     EncryptedFrame,
     /// The frame began with a byte that is neither `0x00` (plaintext) nor
     /// `0x01` (Noise). The stream is not a native-API frame stream.
@@ -23,6 +23,9 @@ pub enum EsphomeError {
     /// `u32`, i.e. it would overflow 32 bits. A malformed or oversized length /
     /// message-type field.
     VarintOverflow,
+    /// The frame says that its message is longer than the reader takes:
+    /// this many bytes ([`crate::ApiFrame::decode_within`]).
+    TooLong(usize),
 }
 
 impl fmt::Display for EsphomeError {
@@ -35,6 +38,9 @@ impl fmt::Display for EsphomeError {
                 write!(f, "not an ESPHome connection (unexpected first byte 0x{b:02x})")
             }
             Self::VarintOverflow => f.write_str("malformed ESPHome frame (length field too large)"),
+            Self::TooLong(length) => {
+                write!(f, "the device sent a message of {length} bytes, which is too long")
+            }
         }
     }
 }

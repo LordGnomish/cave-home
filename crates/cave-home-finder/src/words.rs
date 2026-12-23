@@ -76,6 +76,8 @@ impl FinderError {
 pub enum Trouble {
     /// This computer is in no network of the home.
     NoNetwork,
+    /// The system does not say in which networks this computer is.
+    NetworksUnknown { reason: String },
     /// It cannot listen in a network, mostly because another program has the
     /// port for itself.
     CannotListen { network: String, reason: String },
@@ -100,6 +102,20 @@ impl Trouble {
                      Wi-Fi bağlantısını kontrol et",
                 ])
                 .to_owned(),
+            Self::NetworksUnknown { reason } => match language {
+                Language::English => format!(
+                    "your hub cannot see your home network ({reason}), so it does not find any \
+                     devices; it keeps trying"
+                ),
+                Language::German => format!(
+                    "dein Hub kann dein Heimnetz nicht sehen ({reason}) und findet deshalb keine \
+                     Geräte; er versucht es weiter"
+                ),
+                Language::Turkish => format!(
+                    "hub'ın ev ağını göremiyor ({reason}), bu yüzden cihaz bulamıyor; denemeye \
+                     devam ediyor"
+                ),
+            },
             Self::CannotListen { network, reason } => match language {
                 Language::English => format!(
                     "your hub may not notice every new device ({network}: {reason}) — another \
@@ -183,6 +199,9 @@ mod tests {
         ];
         let troubles = [
             Trouble::NoNetwork,
+            Trouble::NetworksUnknown {
+                reason: "no".to_owned(),
+            },
             Trouble::CannotListen {
                 network: "eth0".to_owned(),
                 reason: "no".to_owned(),

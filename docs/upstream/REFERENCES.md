@@ -128,7 +128,7 @@ phases (M3.5 Tier 1 → M5 Tier 2 in ROADMAP.md).
 
 | Upstream                                        | Licence              | Lang   | cave-home role                                                              | Port method                                                          |
 | ----------------------------------------------- | -------------------- | ------ | --------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| evcc-io/evcc                                    | Apache-2.0           | Go     | Solar surplus management + EV charge + heat-pump load shifting              | line-by-line                                                         |
+| evcc-io/evcc                                    | MIT                  | Go     | Solar surplus management + EV charge + heat-pump load shifting              | line-by-line                                                         |
 | SunSpec Alliance models                         | Public spec          | spec   | Vendor-agnostic inverter monitoring via Modbus (SMA / Fronius / SolarEdge / Huawei / Goodwe / Kostal) | spec-based                                                  |
 | Hoymiles HM/HMS/HMT (refs: lumapu/ahoy + OpenDTU) | GPL-3.0 (refs only) | C++    | Hoymiles microinverter support                                              | **clean-room** (Hoymiles wire protocol + AhoyDTU public API docs)    |
 | Forecast.Solar / PVGIS                          | Public API           | —      | Solar production forecasting                                                | API client                                                           |

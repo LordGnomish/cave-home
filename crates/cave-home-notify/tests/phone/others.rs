@@ -55,16 +55,52 @@ impl Web {
         Self::at(TcpListener::bind(("127.0.0.1", 0)).await?, statuses)
     }
 
-    pub fn at(listener: TcpListener, statuses: &[&str]) -> Result<Self, TestError> {
+    /// One that answers each request with the status `status` has for it.
+    pub async fn with(
+        status: impl FnMut(&Request) -> String + Send + 'static,
+    ) -> Result<Self, TestError> {
+        Self::serve(TcpListener::bind(("127.0.0.1", 0)).await?, status)
+    }
+
+    /// One with a certificate of its own, which is in no list.
+    pub async fn with_tls(scratch: &Scratch) -> Result<Self, TestError> {
+        let tls = acceptor(scratch)?;
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
         let address = listener.local_addr()?;
-        let mut statuses: VecDeque<String> = statuses.iter().map(|&it| it.to_owned()).collect();
         let (sender, requests) = unbounded_channel();
         let mut tasks = JoinSet::new();
         tasks.spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                let status = statuses.pop_front().unwrap_or_else(|| "200 OK".to_owned());
+                if let Ok(stream) = tls.accept(stream).await {
+                    let _ = answer(stream, &mut |_| "200 OK".to_owned(), &sender).await;
+                }
+            }
+        });
+        Ok(Self {
+            address,
+            requests,
+            _tasks: tasks,
+        })
+    }
+
+    pub fn at(listener: TcpListener, statuses: &[&str]) -> Result<Self, TestError> {
+        let mut statuses: VecDeque<String> = statuses.iter().map(|&it| it.to_owned()).collect();
+        Self::serve(listener, move |_| {
+            statuses.pop_front().unwrap_or_else(|| "200 OK".to_owned())
+        })
+    }
+
+    fn serve(
+        listener: TcpListener,
+        mut status: impl FnMut(&Request) -> String + Send + 'static,
+    ) -> Result<Self, TestError> {
+        let address = listener.local_addr()?;
+        let (sender, requests) = unbounded_channel();
+        let mut tasks = JoinSet::new();
+        tasks.spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
                 // Nobody else is served meanwhile.
-                let _ = answer(stream, &status, &sender).await;
+                let _ = answer(stream, &mut status, &sender).await;
             }
         });
         Ok(Self {
@@ -81,7 +117,7 @@ impl Web {
 
 async fn answer<S: AsyncRead + AsyncWrite + Unpin>(
     stream: S,
-    status: &str,
+    status: &mut (dyn FnMut(&Request) -> String + Send),
     requests: &UnboundedSender<Request>,
 ) -> std::io::Result<()> {
     let mut stream = BufReader::new(stream);
@@ -101,6 +137,7 @@ async fn answer<S: AsyncRead + AsyncWrite + Unpin>(
     let mut body = vec![0; length.unwrap_or(0)];
     stream.read_exact(&mut body).await?;
     request.body = String::from_utf8_lossy(&body).into_owned();
+    let status = status(&request);
     let _ = requests.send(request);
     if status == "silence" {
         // Until the other side has had enough.
@@ -112,7 +149,20 @@ async fn answer<S: AsyncRead + AsyncWrite + Unpin>(
     stream.shutdown().await
 }
 
-/// What the encryption of the mail server is made of. rustls has functions
+/// Encryption with a new certificate, which is in the file `certificate.pem`
+/// from now on.
+fn acceptor(scratch: &Scratch) -> Result<TlsAcceptor, TestError> {
+    let made = rcgen::generate_simple_self_signed(["127.0.0.1".to_owned()])?;
+    scratch.write("certificate.pem", &made.cert.pem())?;
+    let key = PrivateKeyDer::try_from(made.key_pair.serialize_der())?;
+    let config = ServerConfig::builder_with_provider(Arc::new(provider()))
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(vec![made.cert.der().clone()], key)?;
+    Ok(TlsAcceptor::from(Arc::new(config)))
+}
+
+/// What the encryption of these servers is made of. rustls has functions
 /// that return the same, and is about to remove them.
 fn provider() -> CryptoProvider {
     CryptoProvider {
@@ -172,14 +222,7 @@ impl Mail {
         starttls: bool,
         answers: &[&str],
     ) -> Result<Self, TestError> {
-        let made = rcgen::generate_simple_self_signed(["127.0.0.1".to_owned()])?;
-        scratch.write("certificate.pem", &made.cert.pem())?;
-        let key = PrivateKeyDer::try_from(made.key_pair.serialize_der())?;
-        let config = ServerConfig::builder_with_provider(Arc::new(provider()))
-            .with_safe_default_protocol_versions()?
-            .with_no_client_auth()
-            .with_single_cert(vec![made.cert.der().clone()], key)?;
-        let tls = TlsAcceptor::from(Arc::new(config));
+        let tls = acceptor(scratch)?;
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
         let address = listener.local_addr()?;
         let mut answers: VecDeque<String> = answers.iter().map(|&it| it.to_owned()).collect();

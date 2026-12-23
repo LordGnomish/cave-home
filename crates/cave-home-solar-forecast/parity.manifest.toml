@@ -1,21 +1,14 @@
 # cave-home-solar-forecast — parity manifest.
 #
-# Phase 1 ships the solar *forecast engine*: a first-principles solar-position
-# model (NOAA / Spencer), a clear-sky irradiance model (extraterrestrial +
-# Kasten-Young air mass + broadband transmittance), the plane-of-array →
-# AC-power conversion for a validated panel array, a daily-energy integral, and
-# the three-band grandma-friendly EN/DE/TR summaries. This is the brain every
-# automation, Portal tile and voice reply consumes once a cloud-cover (or
-# clearness) fraction is supplied. The live weather/forecast feeds
-# (Forecast.Solar / Solcast / Open-Meteo / DWD), horizon/shading profiles, and
-# cave-home-core + cave-home-history integration are network-bound and deferred
-# to Phase 1b — each is enumerated below with a disposition.
+# What the roofs of a house will make today and tomorrow, hour by hour: solar
+# position (NOAA, Spencer), a clear-sky model, the light on a tilted roof, and
+# the adapter that shows it in the home next to what really came.
 #
-# Port method: the astronomy and irradiance math are implemented from *public-
-# domain standards / textbook formulas* (NOAA Solar Calculator; Spencer 1971;
-# Kasten & Young 1989; Duffie & Beckman plane-of-array geometry), all
-# Apache-2.0-compatible. No GPL/AGPL solar library was read or ported (ADR-002,
-# Charter §9).
+# Port method: the arithmetic is from public-domain standards and textbooks. The
+# sensors are those of Home Assistant's `components/forecast_solar`, release
+# 2026.5.2 (Apache-2.0), read and written anew. No solar library was read.
+#
+# It asks nobody on the internet. Clouds come from sensors of the home.
 
 [crate]
 name             = "cave-home-solar-forecast"
@@ -27,24 +20,26 @@ spec_sources     = [
     "Spencer (1971) Fourier series for solar declination + equation of time (via Iqbal, Introduction to Solar Radiation)",
     "Spencer (1971) Earth-Sun-distance / orbital-eccentricity correction on the solar constant",
     "Kasten & Young (1989) relative optical air-mass formula",
+    "home-assistant/core 2026.5.2, homeassistant/components/forecast_solar/{sensor.py,strings.json} — which sensors, their names, and the names of the fields for a roof",
+    "PVGIS user manual of the European Commission — 14 % for what is lost between the panels and the house, when nobody knows better",
     "WMO/ASTM solar constant ~1361 W/m^2; broadband clear-sky transmittance (Meinel/Laue form)",
     "Duffie & Beckman, Solar Engineering of Thermal Processes — beam-on-tilted-surface (plane-of-array) angle-of-incidence relation",
     "Kasten-Czeplak cloud-cover transmission model (diffuse-floor derate)",
 ]
 ported_at        = "2026-05-29"
+updated_at       = "2026-12-23"
+rust_min_version = "1.85"
+adr              = "ADR-007, ADR-035"
 linux_min_kernel = "7.1"
 
 [ratios]
-# fill_ratio is against the FULL crate scope (forecast engine + live weather/
-# forecast-feed adapters + horizon/shading + core/history integration). The
-# pure-logic engine is implemented and tested in full; the network-bound feeds,
-# shading profiles and integration glue remain and are all justified Phase 1b /
-# Phase 2 below.
-fill_ratio              = 0.45
-fill_ratio_basis        = "solar-position + clear-sky irradiance + plane-of-array AC power + daily-energy integral + input validation + EN/DE/TR UX, fully implemented & tested (61 unit tests + doctest, asserted against published reference values); live feeds + shading + core/history integration deferred"
-test_port_ratio         = 0.0   # tests designed from spec, not ported
-adr_justified_ratio     = 1.00  # every unfilled item below carries a phase disposition + note
-honest_ratio            = 1.00  # 0.45 / (0.45 + unjustified_gap=0)
+# Counted, not estimated: 20 entries under [[mapped]], 6 that are not here
+# ([[unmapped]], [[scope_cut]]). The scope is what these lists say.
+fill_ratio          = 0.77
+fill_ratio_basis    = "20 [[mapped]] of 26 entries in this file; the arithmetic and the adapter are here, weather from the internet and shadows are not"
+test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of somebody else
+adr_justified_ratio = 1.00  # every entry that is not here has a priority and a note
+honest_ratio        = 1.00  # 0.77 / (0.77 + (1-0.77)*(1-1.00))
 
 # ---- mapped (real implementation present in this crate) --------------------
 
@@ -108,6 +103,26 @@ ours = "src/forecast.rs::{Site::new,instant_at,forecast_day}"
 spec = "Three-band grandma-friendly outlook + EN/DE/TR headlines, peak-time phrase and daily summary (Charter 6.3, ADR-007)"
 ours = "src/label.rs::{SolarOutlook,peak_time_phrase,daily_summary}"
 
+[[mapped]]
+spec = "Energy between two moments of the clock for several roofs, and when they give most"
+ours = "src/hours.rs"
+
+[[mapped]]
+spec = "Whether it is night at the house, and whether an inverter that says nothing may be asleep"
+ours = "src/night.rs"
+
+[[mapped]]
+spec = "A file in which the household describes its roofs, with the line of what is wrong"
+ours = "src/home/file.rs"
+
+[[mapped]]
+spec = "The sensors of forecast_solar: today, the rest of today, tomorrow, this hour and the next, power now, time of the peak; each hour as an attribute"
+ours = "src/home/mod.rs::Keeper::forecast"
+
+[[mapped]]
+spec = "What really came on the day, by hour, next to what was expected until now"
+ours = "src/home/mod.rs::Keeper::really"
+
 # ---- unmapped (NOT in this crate; phase-disposition) -----------------------
 
 [[unmapped]]
@@ -129,11 +144,6 @@ note     = "Solar ADR: Open-Meteo (and DWD for the German persona-1 home) provid
 area     = "Horizon / shading profile model"
 priority = "phase-1b"
 note     = "Solar ADR: terrain/building horizon masks and near-field shading clip the clear-sky beam at low sun. Geometry-only but needs a per-site horizon profile (survey or DEM-derived); layers on top of the existing sun-position output."
-
-[[unmapped]]
-area     = "cave-home-core entity/state + cave-home-history integration"
-priority = "phase-1b"
-note     = "Solar ADR / ADR-023: surfacing forecasts as core State entities, automation triggers (run loads on solar surplus) and persisting actuals to cave-home-history lands once those crates' APIs stabilise. The engine is already core-agnostic and clock-free."
 
 [[unmapped]]
 area     = "Machine-learning production correction from historical actuals"
@@ -188,3 +198,19 @@ ours         = "src/forecast.rs::tests::{daily_energy_is_in_plausible_kwh_range,
 [[spec_test]]
 designed_for = "Grandma-friendly UX carries no implementation jargon (Charter 6.3); EN/DE/TR coverage"
 ours         = "src/label.rs::tests::{ui_strings_carry_no_implementation_jargon,all_outlooks_have_three_language_headlines,daily_summary_is_friendly_and_localized}"
+
+[[spec_test]]
+designed_for = "Every day of 800 years has its number in the year; the sun against the almanac for Berlin; when an inverter may be asleep"
+ours         = "tests/night.rs"
+
+[[spec_test]]
+designed_for = "The hours of a day are the day, roofs to the east and to the west, clouds and night"
+ours         = "tests/hours.rs"
+
+[[spec_test]]
+designed_for = "The file: a house with two roofs, and twenty mistakes with their lines"
+ours         = "tests/home/file.rs"
+
+[[spec_test]]
+designed_for = "A clear day in June, a day of 23 hours, clouds from sensors, what really came over a restart and midnight"
+ours         = "tests/home/days.rs"

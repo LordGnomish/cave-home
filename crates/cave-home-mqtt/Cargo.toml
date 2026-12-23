@@ -31,6 +31,9 @@ runtime = [
 [dependencies]
 bytes     = "1"
 thiserror = "2"
+# A lock on a file (flock), which the standard library has from Rust 1.89 on;
+# cave-home-history has the same crate.
+rustix    = { version = "1", features = ["fs"] }
 
 tokio = { version = "1", default-features = false, features = [
     "rt", "rt-multi-thread", "net", "io-util", "sync", "macros", "time",

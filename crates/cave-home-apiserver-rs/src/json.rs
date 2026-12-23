@@ -671,12 +671,16 @@ impl<'a> ValueParser<'a> {
                     });
                 }
                 _ => {
-                    // Decode one UTF-8 scalar from the remaining bytes.
-                    let rest = std::str::from_utf8(&self.bytes[self.pos..])
-                        .map_err(|_| ParseError::InvalidEscape)?;
-                    let ch = rest.chars().next().ok_or(ParseError::UnexpectedEof)?;
-                    out.push(ch);
-                    self.pos += ch.len_utf8();
+                    // Everything up to the next byte that means something is
+                    // taken at once. These are ASCII, so none of them is a part
+                    // of another character.
+                    let rest = &self.bytes[self.pos..];
+                    let means_something = |b: &u8| matches!(b, b'"' | b'\\' | 0x00..=0x1F);
+                    let end = rest.iter().position(means_something);
+                    let plain = &rest[..end.unwrap_or(rest.len())];
+                    let text = std::str::from_utf8(plain).map_err(|_| ParseError::InvalidEscape)?;
+                    out.push_str(text);
+                    self.pos += plain.len();
                 }
             }
         }
@@ -846,6 +850,20 @@ mod tests {
         assert_eq!(Value::parse(r#""Aé""#)?, Value::from("Aé"));
         // surrogate pair → 😀
         assert_eq!(Value::parse(r#""😀""#)?, Value::from("😀"));
+        Ok(())
+    }
+
+    /// An object can be as large as 3 MiB, and nearly all of it one string:
+    /// a file in a `ConfigMap`, for example.
+    #[test]
+    fn the_time_for_a_string_grows_like_its_length() -> TestResult {
+        let text = "\u{fc}x\u{1f600}".repeat(200_000);
+        let begun = std::time::Instant::now();
+        let value = Value::parse(&format!("\"{text}\\n{text}\""))?;
+        // A few milliseconds, or seconds on a very busy computer. If it grew
+        // like the square of the length it would be minutes.
+        assert!(begun.elapsed().as_secs() < 20, "{:?}", begun.elapsed());
+        assert_eq!(value, Value::from(format!("{text}\n{text}")));
         Ok(())
     }
 

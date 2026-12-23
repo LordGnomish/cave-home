@@ -25,7 +25,7 @@
 
 use super::ConnMsg;
 use crate::memory::{self, allocation, binary, properties, text};
-use crate::v5::packet::{PacketV5, SubscriptionV5};
+use crate::v5::packet::{PacketV5, PublishV5, SubscriptionV5};
 use crate::v5::reason::ReasonCode;
 use std::mem::size_of;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -34,7 +34,35 @@ use tokio::sync::{Notify, mpsc};
 /// One value in the channel, and what it has been counted as.
 struct Queued {
     message: ConnMsg,
-    bytes: usize,
+    bytes: Bytes,
+}
+
+/// What a packet has been counted as: no more than 4 GiB, which no packet comes
+/// near.
+#[derive(Clone, Copy)]
+struct Bytes {
+    count: u32,
+    /// Whether it is counted with the messages that were offered.
+    is_offered: bool,
+}
+
+impl Bytes {
+    /// Of what is no packet.
+    const NONE: Self = Self {
+        count: 0,
+        is_offered: false,
+    };
+
+    fn of(packet: &PacketV5, is_offered: bool) -> Self {
+        Self {
+            count: u32::try_from(memory_of(packet)).unwrap_or(u32::MAX),
+            is_offered,
+        }
+    }
+
+    const fn count(self) -> usize {
+        self.count as usize
+    }
 }
 
 /// What is known of a queue besides its contents.
@@ -42,6 +70,10 @@ struct Account {
     /// The memory count of the packets that wait and of the one the writer
     /// has taken and not finished writing.
     bytes: usize,
+    /// The same of the messages that were offered ([`Outbox::offer`]). They have
+    /// a limit of their own, which is as high, so that they are never the reason
+    /// why something else does not fit.
+    offered: usize,
     /// The connection is being closed: nothing more is taken.
     closed: bool,
 }
@@ -82,7 +114,7 @@ pub(super) struct Inbox {
     queue: mpsc::UnboundedReceiver<Queued>,
     shared: Arc<Shared>,
     /// The memory count of the packet the writer has taken last.
-    writing: usize,
+    writing: Bytes,
 }
 
 /// The queue of a new network connection, for packets that take up to
@@ -93,6 +125,7 @@ pub(super) fn outbox(limit: usize) -> (Outbox, Inbox) {
         limit,
         account: Mutex::new(Account {
             bytes: 0,
+            offered: 0,
             closed: false,
         }),
         closing: Notify::new(),
@@ -104,7 +137,7 @@ pub(super) fn outbox(limit: usize) -> (Outbox, Inbox) {
     let inbox = Inbox {
         queue: receiver,
         shared,
-        writing: 0,
+        writing: Bytes::NONE,
     };
     (outbox, inbox)
 }
@@ -135,20 +168,48 @@ impl Outbox {
         self.queue_within(usize::MAX, packet)
     }
 
+    /// Queue `message` for the connection's writer if it fits next to the other
+    /// ones that were offered; otherwise it is left out, and nothing else
+    /// happens. Returns whether it has been queued.
+    ///
+    /// This is for the retained messages at `QoS` 0 that a subscription brings.
+    /// All of them come at once, so that they do not fit does not say that the
+    /// client is slow. Their payloads are those of the broker, not copies: what
+    /// they take on top of what is retained is a fraction of what they count as.
+    pub(super) fn offer(&self, message: PublishV5) -> bool {
+        let packet = PacketV5::Publish(message);
+        let bytes = Bytes::of(&packet, true);
+        let mut account = self.shared.account();
+        if account.closed {
+            return true;
+        }
+        let room = self.shared.limit.saturating_sub(account.offered);
+        if account.offered > 0 && bytes.count() > room {
+            return false;
+        }
+        account.offered = account.offered.saturating_add(bytes.count());
+        let queued = Queued {
+            message: ConnMsg::Packet(Box::new(packet)),
+            bytes,
+        };
+        account.closed = self.queue.send(queued).is_err();
+        true
+    }
+
     /// Queue `packet` if it fits into a queue of `limit` bytes next to what
     /// waits.
     fn queue_within(&self, limit: usize, packet: PacketV5) -> Result<(), Full> {
-        let bytes = memory_of(&packet);
+        let bytes = Bytes::of(&packet, false);
         let message = ConnMsg::Packet(Box::new(packet));
         let mut account = self.shared.account();
         if account.closed {
             return Ok(());
         }
-        if account.bytes > 0 && bytes > limit.saturating_sub(account.bytes) {
+        if account.bytes > 0 && bytes.count() > limit.saturating_sub(account.bytes) {
             self.close_account(&mut account);
             return Err(Full);
         }
-        account.bytes = account.bytes.saturating_add(bytes);
+        account.bytes = account.bytes.saturating_add(bytes.count());
         // The writer has ended when the channel takes nothing.
         if self.queue.send(Queued { message, bytes }).is_err() {
             account.closed = true;
@@ -164,7 +225,7 @@ impl Outbox {
         if !account.closed {
             let _ = self.queue.send(Queued {
                 message: ConnMsg::V311,
-                bytes: 0,
+                bytes: Bytes::NONE,
             });
         }
     }
@@ -184,7 +245,7 @@ impl Outbox {
         account.closed = true;
         let _ = self.queue.send(Queued {
             message: ConnMsg::Close,
-            bytes: 0,
+            bytes: Bytes::NONE,
         });
         self.shared.closing.notify_one();
     }
@@ -218,11 +279,17 @@ impl Inbox {
 
     /// Take the packet the writer took last out of the count.
     fn written(&mut self) {
-        let bytes = std::mem::take(&mut self.writing);
-        if bytes > 0 {
-            let mut account = self.shared.account();
-            account.bytes = account.bytes.saturating_sub(bytes);
+        let bytes = std::mem::replace(&mut self.writing, Bytes::NONE);
+        if bytes.count == 0 {
+            return;
         }
+        let mut account = self.shared.account();
+        let together = if bytes.is_offered {
+            &mut account.offered
+        } else {
+            &mut account.bytes
+        };
+        *together = together.saturating_sub(bytes.count());
     }
 }
 
