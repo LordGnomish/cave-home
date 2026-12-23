@@ -271,7 +271,7 @@ async fn a_sunny_day_with_a_cloud_starts_the_washing_machine() -> TestResult {
     assert!(asked.try_recv().is_err(), "it was eight minutes");
     home.clock.pass(Duration::from_secs(3 * 60));
     let command = within("the washing machine", asked.recv()).await?;
-    assert_eq!(command, Some(Command::TurnOn { brightness: None }));
+    assert_eq!(command, Some(Command::ON));
 
     home.clock.pass(hours(11));
     device.put(1, BASE, &roof(0, 125_000, SLEEPING, [400, 21_000, 45_000]));

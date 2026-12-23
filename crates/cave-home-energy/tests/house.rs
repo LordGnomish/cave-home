@@ -433,7 +433,7 @@ async fn the_washing_machine_starts_when_there_is_sun_to_spare() -> TestResult {
     assert!(asked.try_recv().is_err(), "it was six minutes");
     home.clock.pass(minutes(5));
     let command = within("the washing machine", asked.recv()).await?;
-    assert_eq!(command, Some(Command::TurnOn { brightness: None }));
+    assert_eq!(command, Some(Command::ON));
     energy.stop().await;
     home.stop().await
 }
