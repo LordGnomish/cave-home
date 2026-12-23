@@ -160,7 +160,7 @@ async fn a_home_that_has_no_calendars_any_more() -> TestResult {
     rig.calendars.stop().await;
     Calendars::forget(&home).await?;
     assert!(home.states().all(Some("calendar")).is_empty());
-    assert!(!kept.exists());
+    assert_eq!(std::fs::read_dir(&kept)?.count(), 0);
     let own = rig.scratch.path().join("family.ics");
     assert!(own.exists(), "the file of the family is theirs");
     // There is nothing to forget any more.

@@ -146,8 +146,6 @@ impl Shelf {
                 let _ = fs::remove_file(&path);
             }
         }
-        // It is still there if something else is in it.
-        let _ = fs::remove_dir(&self.folder);
     }
 }
 
