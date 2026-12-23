@@ -325,6 +325,12 @@ class Manifests(Case):
         self.assertEqual((row["ours"], row["newest"]), ("cannot be read: the one of June", "3.0.1"))
         self.assertEqual(self.red, [])
 
+    def test_a_release_behind_its_project_that_cannot_be_read_is_shown(self):
+        for says in ('upstream_repo = "example/lamps 2.x (MIT)"', 'upstream_repo = "example/lamps"\nupstream_release = "2.x"'):
+            with self.subTest(says=says):
+                self.follows(says)
+                self.assertEqual(self.row("porch", "example/lamps")["ours"], "cannot be read: 2.x")
+
     def test_more_releases_than_projects_are_shown(self):
         self.follows('upstream_repo = "example/lamps + example/heating"\nupstream_release = "1.0.0, 2.0.0, 3.0.0"')
         for upstream in ("example/lamps", "example/heating"):
@@ -994,6 +1000,9 @@ class Report(Case):
         row = self.row("porch", "example/lamps")
         self.assertEqual((row["ours"], row["newest"]), ("names no release", "not asked"))
         self.assertIn("2 crates of the program do not say which release they follow: attic, porch.", self.text)
+        self.home.crate("attic", 'upstream_repo = "none"')
+        self.look()
+        self.assertIn("1 crate of the program does not say which release it follows: porch.", self.text)
 
     def test_words_from_elsewhere_stay_in_their_cell(self):
         self.home.crate("porch", 'upstream_repo = "example/lamps"\nupstream_release = "a | b\\n::warning::c <b>"')

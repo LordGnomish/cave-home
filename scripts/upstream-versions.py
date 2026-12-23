@@ -22,7 +22,8 @@ quarter of the projects, or of the libraries, that could not be asked for.
 was old there is told and no more. The exit code is 1 for what the pull request
 makes older itself, and for what it starts with an old release.
 
-GitHub is asked only with a GITHUB_TOKEN. Python is all that is needed.
+GitHub is asked only with a GITHUB_TOKEN. An exit code of 2 means that a file of
+this repository is not clear. Python is all that is needed.
 """
 
 import argparse
@@ -290,8 +291,11 @@ def follows(crate, manifest, known):
         named, alone, odd = [], [], False
         for project, is_known, behind in known.projects(written(repository)):
             named.append(about(project or behind, not is_known))
-            if project and behind and numbers(behind):
-                say(named[-1], behind)
+            if project and behind:
+                if numbers(behind):
+                    say(named[-1], behind)
+                else:
+                    named[-1].trouble = f"cannot be read: {behind}"
         for project, is_known, behind in known.projects(written(release)):
             if not behind or not numbers(behind):
                 odd = True
@@ -617,6 +621,7 @@ class Row:
 
 
 def count(number, one, more=None):
+    """`1 day` and `2 days`, or with words of their own for more than one."""
     return f"{number} {one if number == 1 else more or one + 's'}"
 
 
@@ -643,7 +648,8 @@ def compare(row, found, ours, exception, today, line_of):
     # The days begin with the first newer release. With the newest one, a project
     # that has a new one each week would never be late.
     since = min((release.day for release in newer if release.day), default=None)
-    row.since, row.far = str(since or "not known"), count(len({line_of(release.numbers) for release in newer}), "release")
+    row.since = str(since or "not known")
+    row.far = count(len({line_of(release.numbers) for release in newer}), "release")
     if since:
         row.days = (today - since).days
         row.far += f", {count(row.days, 'day')}"
@@ -723,7 +729,7 @@ def late(rows, libraries, known):
     for row in filter(Row.red, rows):
         claim = row.of
         if row.state == LATE:
-            since = "nobody knows since when" if row.since == "not known" else f"the first newer one is from {row.since}"
+            since = f"the first newer one is from {row.since}".replace("from not known", "from a day that is not known")
             words = f"{claim.upstream} {ours(claim, known)}: the newest release is {row.newest}, {since}"
         elif row.state == LOOK:
             words = f"{claim.upstream}, {ours(claim, known)}: {row.far} whether there is a newer edition"
@@ -732,7 +738,8 @@ def late(rows, libraries, known):
         reasons.setdefault(words, []).append(claim.crate)
     yield from (f"{words} ({short(names)})" for words, names in reasons.items())
     if old := [f"{row.of.library} {row.of.ours()} ({row.newest})" for row in filter(Row.red, libraries)]:
-        yield f"{count(len(old), 'Rust library', 'Rust libraries')} with a newer version (in brackets): {', '.join(old)}"
+        old_ones = count(len(old), "Rust library", "Rust libraries")
+        yield f"{old_ones} with a newer version, in brackets: {', '.join(old)}"
 
 
 def older(rows, before):
@@ -741,15 +748,16 @@ def older(rows, before):
     was = {(claim.crate, claim.upstream): claim for claim in before}
     for row in rows:
         claim = row.of
+        project = f"{claim.upstream} {claim.ours()}"
         old = was.get((claim.crate, claim.upstream)) or was.get((claim.crate, "-"))
         if old is None and row.state == LATE:
-            yield f"{claim.crate} starts with an old release: {claim.upstream} {claim.ours()}, and the newest is {row.newest}"
+            yield f"{claim.crate} starts with an old release: {project}, and the newest is {row.newest}"
         elif old is None and row.state == HOLE:
             yield f"{claim.crate}: {hole(claim)}"
         elif old and old.oldest() and not claim.oldest():
             yield f"{claim.crate} no longer says which release of {claim.upstream} it follows. It was {old.ours()}"
         elif old and old.oldest() and claim.oldest() < old.oldest():
-            yield f"{claim.crate} goes back to an older release: {claim.upstream} {claim.ours()}. It was {old.ours()}"
+            yield f"{claim.crate} goes back to an older release: {project}. It was {old.ours()}"
 
 
 def older_libraries(rows, before):
@@ -757,15 +765,16 @@ def older_libraries(rows, before):
     for already: two versions of one library in the program are no better."""
     for row in rows:
         wish = row.of
+        library = f"{wish.library} {wish.ours()}"
         there = [other for other in before if other.library == wish.library and other.numbers and wish.numbers]
         newer = [other for other in there if step(other.numbers) > step(wish.numbers)]
         shared = any(step(other.numbers) == step(wish.numbers) for other in there)
         for crate in sorted(wish.crates):
             own = [other for other in there if crate in other.crates]
             if own and all(other in newer for other in own):
-                yield f"{crate} goes back to an older version: {wish.library} {wish.ours()}. It was {own[0].ours()}"
+                yield f"{crate} goes back to an older version: {library}. It was {own[0].ours()}"
             elif not own and not shared and (newer or row.state == LATE):
-                yield f"{crate} starts with an old version: {wish.library} {wish.ours()}, and the newest is {row.newest}"
+                yield f"{crate} starts with an old version: {library}, and the newest is {row.newest}"
 
 
 # ---- the text ---------------------------------------------------------------
@@ -780,26 +789,57 @@ def table(columns, rows):
     """A table for a page that can be read in a log too."""
     rows = [columns, *([cell(text) for text in row] for row in rows)]
     wide = [max(len(row[at]) for row in rows) for at in range(len(columns) - 1)]
-    lines = ["| " + " | ".join([*(text.ljust(width) for text, width in zip(row, wide)), row[-1]]) + " |" for row in rows]
-    return [lines[0], "|" + "|".join("-" * (width + 2) for width in wide) + "| --- |", *lines[1:]]
+    lines = ["| " + " | ".join([*map(str.ljust, row, wide), row[-1]]) + " |" for row in rows]
+    lines.insert(1, "|" + "|".join("-" * (width + 2) for width in wide) + "| --- |")
+    return "\n".join(lines)
+
+
+def about_projects(rows, known, names):
+    """The first table, and below it the crates that say nothing."""
+    yield "### Other projects"
+    yield table(["crate", "program", "upstream", "ours", "newest", "behind since", "how far behind"], (
+        [row.of.crate, "yes" if row.used else "no", row.of.upstream, ours(row.of, known), row.newest, row.since,
+         row.far] for row in rows))
+    if quiet := {row.of.crate for row in rows if row.used and row.state == SILENT and not row.of.oldest()}:
+        yield (count(len(quiet), "crate of the program does not say which release it follows",
+                     "crates of the program do not say which release they follow") + f": {short(quiet)}.")
+    if free := names - {row.of.crate for row in rows}:
+        yield f"These follow no other project: {', '.join(sorted(free))}."
+
+
+def about_libraries(rows):
+    """The second table. A library that is up to date and the same everywhere is
+    only counted."""
+    shown = [row for row in rows if row.state != FINE or row.far != "-"]
+    if rows:
+        yield "### Rust libraries"
+    if shown:
+        yield table(["library", "program", "asked for", "newest", "behind since", "how far behind", "by"], (
+            [row.of.library, "yes" if row.used else "no", row.of.ours(), row.newest, row.since, row.far, row.of.by()]
+            for row in shown))
+    if fine := {row.of.library for row in rows} - {row.of.library for row in shown}:
+        yield count(len(fine), "library is asked for in its newest version",
+                    "libraries are asked for in their newest version") + "."
 
 
 def unasked(answers, what):
     """How many did not answer, in words, and whether that is too many."""
     failed = sum(isinstance(answer, Unasked) for answer in answers)
-    words = f"{failed} of {len(answers)} {what} could not be asked for their newest release" if failed else ""
-    return words, 4 * failed > len(answers)
+    words = f"{failed} of {len(answers)} {what} could not be asked for their newest release"
+    return words if failed else "", 4 * failed > len(answers)
 
 
 def check(root, before=None, today=None, token=None):
     """The text about a checkout, and the reasons why the run is red."""
     known, depends = Known(root / LIST, today), list(dependencies(root))
     said, wanted, used = claims(root, known), wishes(depends), program(depends)
+
+    # Each project is asked for once, as far back as the oldest release of it.
     followed = {claim.upstream: [] for claim in said if claim.upstream in known.releases}
     for claim in said:
         if claim.releases and claim.upstream in followed:
             followed[claim.upstream].append(claim.oldest())
-    questions = {project: (*known.releases[project], min(ours, default=None)) for project, ours in followed.items()}
+    questions = {project: (*known.releases[project], min(oldest, default=None)) for project, oldest in followed.items()}
     questions |= {("library", wish.library): (crates_io, wish.library, None) for wish in wanted}
     answers = ask_all(questions, token)
 
@@ -812,40 +852,19 @@ def check(root, before=None, today=None, token=None):
     silent = [unasked([answers[project] for project in followed], "projects"),
               unasked([answers[question] for question in questions if question not in followed], "libraries")]
     if before:
+        red = [*older(rows, claims(before, known)), *older_libraries(libraries, wishes(dependencies(before)))]
         verdict = "This pull request makes nothing older. What was old before stands below."
-        red = [*older(rows, claims(before, known)), *older_libraries(libraries, wishes(list(dependencies(before))))]
     else:
-        verdict = "The program follows no release that is late."
         red = [*late(rows, libraries, known), *(words for words, many in silent if many)]
+        verdict = "The program follows no release that is late."
 
-    lines = [f"## What cave-home follows, {today}", ""]
     if red:
-        lines += ["**This is red.** What to do about it stands in CONTRIBUTING.md, \"Always-latest mandate\".", "",
-                  *(f"- {cell(reason)}" for reason in red)]
-    else:
-        lines += [verdict]
-    lines += ["", "### Other projects", "", *table(
-        ["crate", "program", "upstream", "ours", "newest", "behind since", "how far behind"],
-        ([row.of.crate, "yes" if row.used else "no", row.of.upstream, ours(row.of, known), row.newest, row.since,
-          row.far] for row in rows))]
-    mute = {row.of.crate for row in rows if row.used and row.state == SILENT and not row.of.oldest()}
-    free = {folder.name for folder in crates(root)} - {claim.crate for claim in said}
-    lines += ["", f"{count(len(mute), 'crate')} of the program do not say which release they follow: {short(mute)}."] if mute else []
-    lines += ["", f"{silent[0][0]}."] if silent[0][0] and silent[0][0] not in red else []
-    lines += ["", f"These follow no other project: {', '.join(sorted(free))}."] if free else []
-
-    shown = [row for row in libraries if row.state != FINE or row.far != "-"]
-    fine = {wish.library for wish in wanted} - {row.of.library for row in shown}
-    if wanted:
-        lines += ["", "### Rust libraries", ""]
-    if shown:
-        lines += [*table(["library", "program", "asked for", "newest", "behind since", "how far behind", "by"],
-                         ([row.of.library, "yes" if row.used else "no", row.of.ours(), row.newest, row.since, row.far,
-                           row.of.by()] for row in shown)), ""]
-    if fine:
-        lines += [f"{count(len(fine), 'library is', 'libraries are')} asked for in {'its' if len(fine) == 1 else 'their'} newest version."]
-    lines += ["", f"{silent[1][0]}."] if silent[1][0] and silent[1][0] not in red else []
-    return "\n".join(lines).rstrip("\n") + "\n", red
+        verdict = ("**This is red.** What to do about it stands in CONTRIBUTING.md, \"Always-latest mandate\".\n\n"
+                   + "\n".join(f"- {cell(reason)}" for reason in red))
+    text = [f"## What cave-home follows, {today}", verdict,
+            *(f"{words}." for words, _ in silent if words and words not in red),
+            *about_projects(rows, known, {folder.name for folder in crates(root)}), *about_libraries(libraries)]
+    return "\n\n".join(text) + "\n", red
 
 
 def main(arguments=None):
