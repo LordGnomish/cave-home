@@ -661,6 +661,12 @@ fn expect_damage<const N: usize>(cases: [(&str, String); N]) -> TestResult {
             "{case}: {message}"
         );
         assert!(message.contains("delete the file"), "{case}: {message}");
+        // The ids of the devices go with it, and automations go by those.
+        assert!(
+            message
+                .ends_with("your automations may switch other devices until you have checked them"),
+            "{case}: {message}"
+        );
         assert_eq!(fs::read_to_string(&path)?, content, "{case}");
         assert_eq!(files(scratch.path())?, [FILE_NAME], "{case}");
     }
