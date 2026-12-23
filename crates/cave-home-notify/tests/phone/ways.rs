@@ -10,7 +10,9 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc2822;
-use tokio::net::TcpListener;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
+use tokio::time::timeout;
 
 /// Limits with which the next attempt comes soon.
 fn soon() -> Limits {
@@ -39,6 +41,15 @@ async fn tell(hub: &Hub, service: &str, data: Value) -> TestResult {
         .call("notify", service, Some(data), None, false)
         .await?;
     Ok(())
+}
+
+/// Wait until a request with `word` comes.
+async fn comes(web: &mut Web, word: &str) -> TestResult {
+    within(async {
+        while !web.next().await?.body.contains(word) {}
+        Ok(())
+    })
+    .await?
 }
 
 #[tokio::test]
@@ -192,22 +203,25 @@ async fn a_message_follows_nobody_elsewhere() -> TestResult {
 #[tokio::test]
 async fn the_pauses_grow() -> TestResult {
     log();
-    let mut web = Web::new(&["503 Down"; 4]).await?;
-    let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
-    let limits = Limits {
-        first_pause: Duration::from_millis(100),
-        ..wide()
-    };
-    let hub = Hub::with(&with_way("down", &fields), limits).await?;
-    tell(&hub, "ben", json!({ "message": "a" })).await?;
-    web.next().await?;
-    let began = Instant::now();
-    for _ in 0..4 {
+    for status in ["503 Down", "429 Slowly"] {
+        let mut web = Web::new(&[status; 4]).await?;
+        let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+        let limits = Limits {
+            first_pause: Duration::from_millis(100),
+            ..wide()
+        };
+        let hub = Hub::with(&with_way("down", &fields), limits).await?;
+        tell(&hub, "ben", json!({ "message": "a" })).await?;
         web.next().await?;
+        let began = Instant::now();
+        for _ in 0..4 {
+            web.next().await?;
+        }
+        // 100, 200, 400 and 800 milliseconds, all but the time the first answer
+        // took.
+        let waited = began.elapsed();
+        assert!(waited > Duration::from_millis(1400), "{status}: {waited:?}");
     }
-    // 100, 200, 400 and 800 milliseconds, all but the time the first answer
-    // took.
-    assert!(began.elapsed() > Duration::from_millis(1400));
     Ok(())
 }
 
@@ -375,12 +389,113 @@ async fn each_message_has_pauses_of_its_own() -> TestResult {
             web.next().await?;
         }
         tell(&hub, "ben", json!({ "message": "fire" })).await?;
-        while !web.next().await?.body.contains("fire") {}
+        comes(&mut web, "fire").await?;
         let began = Instant::now();
-        while !web.next().await?.body.contains("fire") {}
+        comes(&mut web, "fire").await?;
         let waited = began.elapsed();
         assert!(waited < Duration::from_millis(700), "{trouble}: {waited:?}");
     }
+    Ok(())
+}
+
+/// The pauses for all of them begin small again after any other answer.
+#[tokio::test]
+async fn the_pauses_for_all_begin_again() -> TestResult {
+    for answer in ["200 OK", "500 Broken", "403 No"] {
+        let slowly = "429 Slowly";
+        let statuses = [slowly, slowly, slowly, slowly, slowly, answer, slowly];
+        let mut web = Web::new(&statuses).await?;
+        let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+        let hub = hub(Scratch::new()?, "again", &fields).await?;
+        for text in ["one", "two"] {
+            tell(&hub, "ben", json!({ "message": text })).await?;
+        }
+        for _ in 0..statuses.len() {
+            web.next().await?;
+        }
+        let began = Instant::now();
+        assert!(web.next().await?.body.contains("two"));
+        // It was at 1600 milliseconds.
+        let waited = began.elapsed();
+        assert!(waited < Duration::from_millis(800), "{answer}: {waited:?}");
+    }
+    Ok(())
+}
+
+/// Who is new does not wait until it is the turn of one that was tried.
+#[tokio::test]
+async fn a_new_message_goes_out_at_once() -> TestResult {
+    let mut web = Web::with(|request| {
+        let is_bad = request.body.contains("poison");
+        if is_bad { "500 Broken" } else { "200 OK" }.to_owned()
+    })
+    .await?;
+    let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+    let hub = hub(Scratch::new()?, "prompt", &fields).await?;
+    tell(&hub, "ben", json!({ "message": "poison" })).await?;
+    for _ in 0..7 {
+        web.next().await?;
+    }
+    // The next try is after 3200 milliseconds.
+    let began = Instant::now();
+    tell(&hub, "ben", json!({ "message": "fire" })).await?;
+    assert!(web.next().await?.body.contains("fire"));
+    let waited = began.elapsed();
+    assert!(waited < Duration::from_millis(1600), "{waited:?}");
+    Ok(())
+}
+
+/// Whoever does not even take the connection is away, however long that takes to
+/// find out.
+#[tokio::test]
+async fn a_server_that_takes_no_connection_is_away() -> TestResult {
+    let socket = TcpSocket::new_v4()?;
+    socket.bind(SocketAddr::from(([127, 0, 0, 1], 0)))?;
+    let listener = socket.listen(1)?;
+    let address = listener.local_addr()?;
+    // Nobody takes these, and there is no place for more.
+    let mut open = Vec::new();
+    let short = Duration::from_millis(300);
+    while let Ok(stream) = timeout(short, TcpStream::connect(address)).await {
+        open.push(stream?);
+        assert!(open.len() < 20);
+    }
+    let fields = format!("    type: webhook\n    address: http://{address}/\n");
+    let limits = Limits {
+        delivery_patience: Duration::from_millis(500),
+        ..soon()
+    };
+    log();
+    let hub = Hub::with(&with_way("full_house", &fields), limits).await?;
+    tell(&hub, "ben", json!({ "message": "a" })).await?;
+    let line = log().line("`full_house`", "have to wait").await?;
+    assert!(line.contains("cannot be reached"), "{line}");
+    Ok(())
+}
+
+/// A connection from before may lead nowhere, so there is a new one each time.
+#[tokio::test]
+async fn each_message_has_a_connection_of_its_own() -> TestResult {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let fields = format!(
+        "    type: webhook\n    address: http://{}/\n",
+        listener.local_addr()?
+    );
+    let hub = hub(Scratch::new()?, "keeper", &fields).await?;
+    let mut open = Vec::new();
+    for text in ["one", "two"] {
+        tell(&hub, "ben", json!({ "message": text })).await?;
+        let (mut stream, _) = within(listener.accept()).await??;
+        let mut request = Vec::new();
+        while !String::from_utf8_lossy(&request).contains(text) {
+            assert!(within(stream.read_buf(&mut request)).await?? > 0);
+        }
+        // This server would keep the connection.
+        let answer = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+        stream.write_all(answer).await?;
+        open.push(stream);
+    }
+    assert_eq!(open.len(), 2);
     Ok(())
 }
 
@@ -398,7 +513,7 @@ async fn the_log_says_what_waits() -> TestResult {
     for text in ["poison", "fire"] {
         tell(&hub, "ben", json!({ "message": text })).await?;
     }
-    while !web.next().await?.body.contains("fire") {}
+    comes(&mut web, "fire").await?;
     let line = log().line("`moody`", "answer 500").await?;
     assert!(line.contains("a message by `moody` has to wait"), "{line}");
     // Now it is all of them.
@@ -456,6 +571,25 @@ async fn a_server_says_when_to_come_again() -> TestResult {
         let waited = began.elapsed();
         assert!(waited > Duration::from_millis(1900), "{status}: {waited:?}");
         assert!(again.body.contains("\"a\""), "{}", again.body);
+    }
+    Ok(())
+}
+
+/// Whoever asks for time means all of them, also in words nobody can read.
+#[tokio::test]
+async fn a_time_that_cannot_be_read_is_for_all() -> TestResult {
+    let mut web = Web::new(&["503 Later\r\nRetry-After: soon"]).await?;
+    let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+    let limits = Limits {
+        first_pause: Duration::from_millis(500),
+        ..wide()
+    };
+    let hub = Hub::with(&with_way("vague", &fields), limits).await?;
+    for text in ["one", "two"] {
+        tell(&hub, "ben", json!({ "message": text })).await?;
+    }
+    for text in ["one", "one", "two"] {
+        assert!(web.next().await?.body.contains(text), "{text}");
     }
     Ok(())
 }
