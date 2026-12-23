@@ -12,7 +12,6 @@ use crate::configuration::{HomeSettings, Reading, Section};
 use cave_home_configuration::{Block, Expected, Findings, Node, Value};
 use cave_home_lock::home::{BRIDGE_PORT, BridgeConfig, NukiConfig, Token, Unlocking};
 use cave_home_lock::{Lang, LockCode};
-use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 
@@ -35,26 +34,14 @@ impl Adapter for Nuki {
     type Running = cave_home_lock::home::Nuki;
 
     fn read(reading: &mut Reading, home: &HomeSettings) -> Option<Settings> {
-        let wants_code = Cell::new(false);
-        let settings = reading.section("nuki", |section| {
-            let nodes = section.nodes.iter();
-            wants_code.set(nodes.filter_map(|node| node.field("code")).count() > 0);
-            settings(section)
-        });
-        // Something is wrong in the section, and there is none from before. The
-        // door is not open to everybody because of that.
-        let without = || Settings {
-            unlocking: if wants_code.get() {
-                Unlocking::Never
-            } else {
-                Unlocking::Free
-            },
-            ..Settings::default()
-        };
-        Some(Settings {
-            language: language(home),
-            ..settings.unwrap_or_else(without)
-        })
+        let mut settings = reading.section("nuki", settings).unwrap_or_default();
+        // There may be a code that nobody can read. The door is not open to
+        // everybody because of that.
+        if settings.unlocking == Unlocking::Free && reading.is_in_doubt("nuki") {
+            settings.unlocking = Unlocking::Never;
+        }
+        settings.language = language(home);
+        Some(settings)
     }
 
     async fn start(settings: &Settings, with: &With) -> Result<Self::Running, NotNow> {

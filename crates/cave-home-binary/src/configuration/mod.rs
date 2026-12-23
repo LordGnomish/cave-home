@@ -260,6 +260,16 @@ impl Reading {
         made.value.filter(|_| counts_in_part)
     }
 
+    /// Whether nobody can tell what the household wants in the section `name`,
+    /// which somebody has read: it has a mistake, or the whole file cannot be
+    /// read and there is nothing from before. What [`section`](Self::section)
+    /// returns then may leave out something that was written.
+    #[must_use]
+    pub fn is_in_doubt(&self, name: &str) -> bool {
+        let mut wrong = self.as_before.iter().chain(&self.left_out);
+        self.state == State::Lost || wrong.any(|(_, known)| known == name)
+    }
+
     /// A `file` with settings of its own cannot be used, and that is told, a line
     /// for each thing.
     pub fn other_file(&mut self, file: &str, told: &str) {
