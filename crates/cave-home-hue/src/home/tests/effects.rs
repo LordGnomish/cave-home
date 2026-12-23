@@ -283,3 +283,44 @@ async fn a_lamp_flashes_and_is_told_nothing_else_with_it() -> TestResult {
     );
     house.stop().await
 }
+
+/// The lamps of a room go off with it, and each of them has been as bright as
+/// it was.
+#[tokio::test]
+async fn a_lamp_of_a_room_that_went_off_slowly_is_as_bright_as_before() -> TestResult {
+    let house = House::start(with_effects()).await?;
+    let (on, off) = (json!({"on": true}), json!({"on": false}));
+    asked(&house, "turn_on", LAMP, json!({"brightness": 204})).await?;
+    has(&house, "brightness", json!(204)).await?;
+    house.is("light.kitchen", "off").await?;
+    asked(&house, "turn_on", "light.lamp_2", json!({"brightness": 51})).await?;
+    house.is("light.lamp_2", "on").await?;
+    assert_eq!(
+        asked(
+            &house,
+            "turn_off",
+            "light.kitchen",
+            json!({"transition": 3})
+        )
+        .await?,
+        one(
+            "grouped_light/r1-lamps",
+            json!({"on": off, "dynamics": {"duration": 3000}})
+        )
+    );
+    for (id, resource) in [(LAMP, "l1"), ("light.lamp_2", "l2")] {
+        house.is(id, "off").await?;
+        let dark = json!([{"id": resource, "type": "light", "dimming": {"brightness": 1.0}}]);
+        house.bridge.happens("update", &dark)?;
+    }
+    for (id, resource, percent) in [(LAMP, "l1", 80.0), ("light.lamp_2", "l2", 20.0)] {
+        assert_eq!(
+            asked(&house, "turn_on", id, json!({})).await?,
+            one(
+                &format!("light/{resource}"),
+                json!({"on": on, "dimming": {"brightness": percent}})
+            )
+        );
+    }
+    house.stop().await
+}

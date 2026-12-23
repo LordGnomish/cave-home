@@ -5,14 +5,14 @@ use super::bridge::TestBridge;
 use super::house::{House, connect, house, quick};
 use super::support::{TestError, TestResult, within};
 use crate::home::devices::Pace;
-use crate::home::finding::{FindError, FoundBridge, among, directory, mdns};
+use crate::home::finding::{FindError, FoundBridge, Heard, among, directory, mdns};
 use crate::home::{HueStatus, PairedBridge};
 use parking_lot::Mutex;
 use serde_json::json;
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
 use tokio::task::JoinHandle;
@@ -132,6 +132,25 @@ async fn a_bridge_in_the_home_network_is_found() -> TestResult {
     let mut expected = vec![found(&bridge), round];
     expected.sort_by(|one, other| one.host.cmp(&other.host));
     assert_eq!(within(among(heard)).await??, expected);
+    // One of them has a cable and is in the Wi-Fi as well: it is one bridge.
+    let twice = |port: u16| Heard {
+        ip: address.ip(),
+        port,
+        bridge_id: None,
+        model: None,
+    };
+    let other = TestBridge::start(Vec::new()).await?;
+    other.behave(|manners| {
+        manners.config = Some(json!({"bridgeid": "00005EFFFE005304"}).to_string());
+    });
+    let second = TestBridge::start(Vec::new()).await?;
+    let mut ports = Vec::new();
+    for bridge in [&bridge, &other, &second] {
+        ports.push(bridge.host().parse::<SocketAddr>()?.port());
+    }
+    let several = within(among(ports.into_iter().map(twice).collect())).await??;
+    let ids: Vec<&str> = several.iter().map(|one| one.bridge_id.as_str()).collect();
+    assert_eq!(ids.len(), 2, "{ids:?}");
     // Nobody has been asked for a key.
     assert!(bridge.seen().iter().all(|request| request.method == "GET"));
     assert!(bridge.seen().iter().all(|request| request.key.is_none()));
@@ -293,4 +312,132 @@ fn a_person_reads_what_the_matter_is() {
             assert!(texts.insert(label), "twice: {label}");
         }
     }
+}
+
+/// The one that was paired last counts, also while the home still speaks to
+/// the one before.
+#[tokio::test]
+async fn a_bridge_that_was_paired_meanwhile_stays() -> TestResult {
+    let mut house = House::start(house(1, &["Kitchen"])).await?;
+    within(house.devices.stop()).await?;
+    let network = Network::of(Vec::new()).await?;
+    let pace = Pace {
+        network: network.address,
+        listen: LISTEN,
+        search_gap: Duration::from_millis(100),
+        ..quick()
+    };
+    house.devices = connect(&house.folder, &house.home, pace)?;
+    house.is("light.lamp_1", "off").await?;
+    let other = TestBridge::start(Vec::new()).await?;
+    other.behave(|manners| {
+        manners.pressed = true;
+        manners.config = Some(json!({"bridgeid": "00005EFFFE005304"}).to_string());
+    });
+    let paired = within(PairedBridge::pair(house.folder.path(), &other.host())).await??;
+
+    house.bridge.goes_away().await;
+    house.is("light.lamp_1", "unavailable").await?;
+    house.bridge.moves().await?;
+    let address = house.bridge.host().parse()?;
+    let answer = announcement(address, "00005EFFFE005301", "BSB002");
+    network.answers.lock().push(answer);
+    house.is("light.lamp_1", "off").await?;
+    assert_eq!(PairedBridge::load(house.folder.path())?, paired);
+    house.stop().await
+}
+
+/// The search for a bridge has a limit, however many places are named.
+#[tokio::test]
+async fn a_search_is_over_soon() -> TestResult {
+    let mut house = House::start(house(1, &["Kitchen"])).await?;
+    within(house.devices.stop()).await?;
+    // They take a connection and say nothing.
+    let mut silent = Vec::new();
+    for _ in 0..20 {
+        silent.push(TcpListener::bind("127.0.0.1:0").await?);
+    }
+    let mut answers = Vec::new();
+    for listener in &silent {
+        let address = listener.local_addr()?;
+        answers.push(announcement(address, "00005EFFFE005301", "BSB002"));
+    }
+    let network = Network::of(answers.clone()).await?;
+    let pace = Pace {
+        network: network.address,
+        listen: LISTEN,
+        search_limit: Duration::from_secs(1),
+        ..quick()
+    };
+    house.devices = connect(&house.folder, &house.home, pace)?;
+    house.is("light.lamp_1", "off").await?;
+    house.bridge.goes_away().await;
+    house.is("light.lamp_1", "unavailable").await?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    house.bridge.comes_back().await?;
+    let back = Instant::now();
+    house.is("light.lamp_1", "off").await?;
+    assert!(
+        back.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        back.elapsed()
+    );
+
+    // It is found among them when it is one of the first.
+    house.bridge.goes_away().await;
+    house.is("light.lamp_1", "unavailable").await?;
+    within(house.devices.stop()).await?;
+    house.bridge.moves().await?;
+    let address = house.bridge.host().parse()?;
+    answers.insert(3, announcement(address, "00005EFFFE005301", "BSB002"));
+    network.answers.lock().clone_from(&answers);
+    house.devices = connect(&house.folder, &house.home, pace)?;
+    house.is("light.lamp_1", "off").await?;
+    house.stop().await
+}
+
+#[tokio::test]
+async fn an_id_of_a_bridge_has_12_or_16_digits() -> TestResult {
+    let bridge = TestBridge::start(Vec::new()).await?;
+    let heard = |id: &str| Heard {
+        ip: std::net::Ipv4Addr::LOCALHOST.into(),
+        port: 443,
+        bridge_id: Some(id.to_owned()),
+        model: None,
+    };
+    for (id, read) in [
+        ("00005EFFFE005301", Some("00005e005301")),
+        ("00005E005301", Some("00005e005301")),
+        ("00:00:5E:00:53:01", Some("00005e005301")),
+        ("0123456789ABCDEF", Some("0123456789abcdef")),
+        ("", None),
+        ("00005E00530", None),
+        ("00005E00530x", None),
+        ("0:0005E:00530:1:0", None),
+        ("00005e005301\nanother line", None),
+    ] {
+        assert_eq!(heard(id).id().as_deref(), read, "{id}");
+        bridge.behave(|manners| manners.config = Some(json!({"bridgeid": id}).to_string()));
+        let host: SocketAddr = bridge.host().parse()?;
+        let place = Heard {
+            port: host.port(),
+            ..heard(id)
+        };
+        let found = within(among(vec![place])).await?;
+        let ids = found
+            .unwrap_or_default()
+            .into_iter()
+            .map(|one| one.bridge_id);
+        assert_eq!(ids.collect::<Vec<_>>(), Vec::from_iter(read), "{id}");
+    }
+    // A bridge says it in a few words.
+    let long = json!({"bridgeid": "00005EFFFE005301", "name": "x".repeat(100_000)});
+    bridge.behave(|manners| manners.config = Some(long.to_string()));
+    let host: SocketAddr = bridge.host().parse()?;
+    let place = Heard {
+        port: host.port(),
+        ..heard("00005EFFFE005301")
+    };
+    assert!(within(among(vec![place])).await?.is_err());
+    Ok(())
 }

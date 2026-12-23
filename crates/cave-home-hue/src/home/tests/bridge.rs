@@ -43,6 +43,8 @@ pub struct Manners {
     pub refusal: Option<(u16, Value)>,
     /// What it does with commands.
     pub obeys: Obeys,
+    /// It says of a scene that it was chosen at this time.
+    pub recalled: Option<String>,
     /// It waits so long before it answers a request for everything.
     pub delay: Duration,
 }
@@ -281,7 +283,11 @@ impl Inner {
                 if let Some((status, body)) = manners.refusal {
                     return (status, body.to_string());
                 }
-                self.obey(path, &request.body, manners.obeys == Obeys::Aloud)
+                let mut told = request.body.clone();
+                if let Some(time) = manners.recalled.filter(|_| told.get("recall").is_some()) {
+                    told["status"] = json!({"active": "static", "last_recall": time});
+                }
+                self.obey(path, &told, manners.obeys == Obeys::Aloud)
             }
             _ => (
                 404,

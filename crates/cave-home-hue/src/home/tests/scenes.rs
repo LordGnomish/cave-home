@@ -3,8 +3,11 @@
 
 use super::house::{House, group, house};
 use super::support::{TestError, TestResult, within};
+use crate::home::shown::written;
 use cave_home_automation::rules;
 use serde_json::{Value, json};
+use std::time::Duration;
+use time::OffsetDateTime;
 
 const RELAX: &str = "scene.kitchen_relax";
 
@@ -305,5 +308,74 @@ async fn a_rule_chooses_a_scene() -> TestResult {
                 .any(|command| command.path.ends_with("/scene/sc1"))
         })
         .await?;
+    house.stop().await
+}
+
+/// The time of the bridge, so many `milliseconds` ahead of that of the home.
+fn by_the_bridge(milliseconds: i64) -> String {
+    let time = OffsetDateTime::now_utc() + time::Duration::milliseconds(milliseconds);
+    written(time).replace("+00:00", "Z")
+}
+
+/// The home knows it from its own command and from the bridge, whichever comes
+/// first and whatever clock is ahead.
+#[tokio::test]
+async fn one_choice_of_a_scene_is_one_change() -> TestResult {
+    let house = House::start(with_scenes()).await?;
+    let text = "
+- alias: Whenever it is chosen
+  triggers:
+    - trigger: state
+      entity_id: scene.kitchen_relax
+  actions:
+    - action: light.toggle
+      target:
+        entity_id: light.lamp_2
+";
+    let file = rules::from_text(text).map_err(|found| format!("{found:?}"))?;
+    for rule in file.rules {
+        house.home.automations().add(rule.config)?;
+    }
+    let runs = || {
+        let rules = house.home.automations().list();
+        rules.first().map_or(0, |rule| rule.run_count)
+    };
+    let mut times = 0;
+    // What the bridge says comes before its answer, and long after it.
+    for (is_soon, ahead) in [(true, 200), (true, -200), (false, 200), (false, -200)] {
+        let recalled = by_the_bridge(ahead);
+        house.bridge.behave(|manners| {
+            manners.recalled = is_soon.then(|| recalled.clone());
+        });
+        call(&house, "scene.turn_on", json!({ "entity_id": RELAX })).await?;
+        times += 1;
+        house.until("the rule runs", || runs() == times).await?;
+        if !is_soon {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            let status = json!({"active": "static", "last_recall": recalled});
+            house.bridge.happens(
+                "update",
+                &json!([{"id": "sc1", "type": "scene", "status": status}]),
+            )?;
+        }
+        // Whatever comes of it is there before this is.
+        let is_on = times % 2 == 1;
+        house.bridge.happens(
+            "update",
+            &json!([{"id": "l1", "type": "light", "on": {"on": is_on}}]),
+        )?;
+        let state = if is_on { "on" } else { "off" };
+        house.is("light.lamp_1", state).await?;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(runs(), times, "{is_soon} {ahead}");
+    }
+
+    // Later on somebody chooses it in the Hue app.
+    let status = json!({"active": "static", "last_recall": by_the_bridge(60_000)});
+    house.bridge.happens(
+        "update",
+        &json!([{"id": "sc1", "type": "scene", "status": status}]),
+    )?;
+    house.until("the rule runs", || runs() == times + 1).await?;
     house.stop().await
 }
