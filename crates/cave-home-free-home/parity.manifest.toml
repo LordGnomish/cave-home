@@ -34,10 +34,10 @@ ported_at        = "2026-05-29"
 linux_min_kernel = "7.1"
 
 [ratios]
-# fill_ratio is an estimate against the documented model: 25 functions with 112
+# fill_ratio is an estimate against the documented model: 29 functions with 120
 # numbers and 39 datapoint roles are known of the several hundred there are.
 fill_ratio              = 0.35
-fill_ratio_basis        = "id scheme + function/pairing tables + value codec + command validation + topology parser + device-kind mapping + EN/DE/TR UX, implemented & tested; colours, media, energy, fans, valves and access control are not known"
+fill_ratio_basis        = "id scheme + function/pairing tables + value codec + command validation + topology parser + device-kind mapping + EN/DE/TR UX, implemented & tested; colours, media, energy, fans and access control are not known"
 test_port_ratio         = 0.0   # tests designed from the public API shape, not ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-011 phase disposition
 honest_ratio            = 1.00  # 0.35 / (0.35 + unjustified_gap=0)
@@ -49,7 +49,7 @@ spec = "free@home id scheme: device serial / channel (chXXXX) / datapoint (idpXX
 ours = "src/id.rs::{DeviceSerial,ChannelId,DatapointId,Direction}"
 
 [[mapped]]
-spec = "Curated documented function-ID table (lights, switches, blinds, awnings, thermostats, movement, windows, weather, smoke, door entry, triggers, wall switches, scenes), several numbers for one function"
+spec = "Curated documented function-ID table (lights, switches, blinds, awnings, thermostats, movement, windows, weather, smoke, air quality, valves, door entry, triggers, wall switches, scenes), several numbers for one function"
 ours = "src/function.rs::Function"
 
 [[mapped]]
@@ -65,7 +65,7 @@ spec = "Control command construction + validation against the pairing role's val
 ours = "src/command.rs::SetDatapoint"
 
 [[mapped]]
-spec = "channel function -> cave-home device kind projection (light / cover / climate / switch / lock / button / scene / sensor)"
+spec = "channel function -> cave-home device kind projection (light / cover / climate / switch / lock / button / valve / scene / sensor)"
 ours = "src/mapping.rs::{DeviceKind,channel_kind}"
 
 [[mapped]]
@@ -89,7 +89,7 @@ priority = "phase-1b"
 note     = "ADR-011: free@home rides on KNX-IP. The KNX carrier lives in the sibling cave-home-knx crate; bridging a free@home channel to its underlying KNX group object is integration work across that boundary. This crate deliberately does NOT depend on cave-home-knx."
 
 [[unmapped]]
-area     = "The other functions and datapoints: colours, media players, energy and charging, fans and air conditioners, heating valves, air quality, forced positions, intrusion alarm"
+area     = "The other functions and datapoints: colours, media players, energy and charging, fans and air conditioners, forced positions, intrusion alarm"
 priority = "phase-2"
 note     = "ADR-011: a function the table does not know is left out of the topology, and nothing else suffers from it. Adding one is a variant, its numbers and its kind."
 

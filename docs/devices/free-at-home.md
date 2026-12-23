@@ -64,7 +64,8 @@ says so in the log, with the line to write below `freeathome:`. It begins with
 | Dimmers, also with warm and cold white | `light` |
 | Blinds, shutters, awnings, roof windows | `cover` |
 | Thermostats | `climate` |
-| Movement, windows, wind, rain, smoke and the like | `binary_sensor`, `sensor` |
+| Movement, windows, wind, rain, smoke, the air and the like | `binary_sensor`, `sensor` |
+| Valves of a heating or a cooling | `valve`; a thermostat sets its own again |
 | Door openers | `lock` |
 | Triggers, the light of the stairs for example | `button` |
 | Wall switches and the door bell | `event` |
@@ -75,5 +76,5 @@ a name or a room that you have chosen in your home stays.
 ## What is not possible yet
 
 - Start a scene: the local API of free@home cannot do that.
-- Colours, fans, valves, music, energy.
+- Colours, fans, music, energy.
 - More than one free@home system in a home, and finding it by itself.

@@ -40,6 +40,8 @@ it, and what becomes of it in [`cave-home-hub`](../cave-home-hub).
 | Window and door contact | `binary_sensor` (window), `sensor` (closed, tilted, open) if it knows |
 | Weather station | `sensor` for brightness, temperature, wind speed and force; `binary_sensor` for rain, frost, strong wind, bright light |
 | Smoke and carbon monoxide detector | `binary_sensor` |
+| Air quality sensor | `sensor` for carbon dioxide, humidity and an index for the air; `binary_sensor` when there is too much of something |
+| Valve of a heating or a cooling | `valve` with a position; one that belongs to a thermostat is set by that again |
 | Door opener | `lock`: unlocked for as long as it opens |
 | Trigger | `button` |
 | Wall switch, door bell | `event` with the type of the press |
@@ -60,8 +62,8 @@ it, and what becomes of it in [`cave-home-hub`](../cave-home-hub).
 
 ## Services
 
-They are those of the home: `light`, `switch`, `cover`, `climate`, `lock` and
-`button.press`. A thermostat goes on, off and to a temperature, and saves energy
+They are those of the home: `light`, `switch`, `cover`, `climate`, `lock`,
+`valve` and `button.press`. A thermostat goes on, off and to a temperature, and saves energy
 with the preset `eco`. A door opener takes no code and has no latch to pull. The
 state of a button is when it was pressed last from here.
 
@@ -91,8 +93,8 @@ is one step of the slats.
 
 - **Start a scene.** The documentation of the vendor says that the local API
   cannot: a scene is linked with a switch in the app, and the switch starts it.
-- Colours, fans, media players, energy, valves, forced
-  positions, the LEDs of wall switches.
+- Colours, fans, media players, energy, forced positions, the LEDs of wall
+  switches. The public documentation does not say what their values mean.
 - Find the access point by itself; more than one access point in a home.
 - Tell a press in the first minute after a start from what the access point only
   repeats, if it says the same as the last one.

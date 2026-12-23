@@ -16,7 +16,7 @@ use crate::error::FreeAtHomeError;
 use cave_home_free_home::{
     Channel, ChannelId, DatapointId, DeviceSerial, Function, Pairing, Value,
 };
-use cave_home_hub::command::{Climate, Color, Cover, HvacMode, Lock, Temperature, TurnOn};
+use cave_home_hub::command::{Climate, Color, Cover, HvacMode, Lock, Temperature, TurnOn, Valve};
 use cave_home_hub::{BoxFuture, Command, Control, ControlError};
 use parking_lot::Mutex;
 use std::sync::Arc;
@@ -130,6 +130,8 @@ pub struct Target {
     inputs: Vec<(Pairing, DatapointId)>,
     /// The warmest and the coldest white of a lamp, in kelvin.
     whites: Option<(f64, f64)>,
+    /// Where a valve is set. A channel can have two of them.
+    valve: Option<Pairing>,
 }
 
 impl Target {
@@ -144,7 +146,14 @@ impl Target {
                 .filter_map(|point| Some((point.pairing?, point.id)))
                 .collect(),
             whites: whites(channel),
+            valve: None,
         }
+    }
+
+    /// The valve of the channel that is set at `pairing`.
+    pub const fn valve(mut self, pairing: Pairing) -> Self {
+        self.valve = Some(pairing);
+        self
     }
 }
 
@@ -168,6 +177,8 @@ pub enum Wish {
     Lock,
     Unlock,
     Press,
+    /// How far a valve is to be open, in percent.
+    Valve(u8),
 }
 
 /// The commands for a thing that take the place of each other.
@@ -511,6 +522,10 @@ impl Target {
             (F::DoorOpener, Wish::Lock | Wish::Unlock) => {
                 (Pairing::TimedStartStop, Value::Bool(*wish == Wish::Unlock))
             }
+            (
+                F::HeatingActuator | F::CoolingActuator | F::HeatingCoolingActuator,
+                Wish::Valve(open),
+            ) => (self.valve.ok_or(ControlError::NotSupported)?, part(*open)),
             (F::Trigger, Wish::Press) => (Pairing::TimedStartStop, Value::Bool(true)),
             _ => return Err(ControlError::NotSupported),
         };
@@ -529,6 +544,7 @@ impl Control for Way {
                 Command::Lock(Lock::Lock, _) => self.ask(&Wish::Lock).await,
                 Command::Lock(Lock::Unlock, _) => self.ask(&Wish::Unlock).await,
                 Command::Press => self.press().await,
+                Command::Valve(Valve::Position(open)) => self.ask(&Wish::Valve(open.get())).await,
                 _ => Err(ControlError::NotSupported),
             }
         };
