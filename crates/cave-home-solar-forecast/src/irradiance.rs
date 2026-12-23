@@ -165,21 +165,16 @@ mod tests {
 
     #[test]
     fn dni_is_zero_at_night() {
-        assert_eq!(
-            clear_sky_dni_w_m2(-5.0, 172, DEFAULT_CLEAR_SKY_TRANSMITTANCE),
-            0.0
+        assert!(
+            clear_sky_dni_w_m2(-5.0, 172, DEFAULT_CLEAR_SKY_TRANSMITTANCE).abs() < f64::EPSILON
         );
-        assert_eq!(
-            clear_sky_dni_w_m2(0.0, 172, DEFAULT_CLEAR_SKY_TRANSMITTANCE),
-            0.0
-        );
+        assert!(clear_sky_dni_w_m2(0.0, 172, DEFAULT_CLEAR_SKY_TRANSMITTANCE).abs() < f64::EPSILON);
     }
 
     #[test]
     fn ghi_is_zero_at_night() {
-        assert_eq!(
-            clear_sky_ghi_w_m2(-1.0, 172, DEFAULT_CLEAR_SKY_TRANSMITTANCE),
-            0.0
+        assert!(
+            clear_sky_ghi_w_m2(-1.0, 172, DEFAULT_CLEAR_SKY_TRANSMITTANCE).abs() < f64::EPSILON
         );
     }
 
@@ -224,7 +219,7 @@ mod tests {
         let full = cloud_derate(900.0, 1.0);
         assert!(full < half && half < clear, "{full} < {half} < {clear}");
         // Out-of-range cover is clamped, not panicked on.
-        assert_eq!(cloud_derate(900.0, -1.0), clear);
-        assert_eq!(cloud_derate(900.0, 2.0), full);
+        assert!((cloud_derate(900.0, -1.0) - clear).abs() < f64::EPSILON);
+        assert!((cloud_derate(900.0, 2.0) - full).abs() < f64::EPSILON);
     }
 }

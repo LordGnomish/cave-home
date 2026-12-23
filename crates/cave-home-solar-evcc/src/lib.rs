@@ -217,7 +217,7 @@ mod tests {
             BatteryPolicy::HoldForHouse,
         )?;
         assert_eq!(d.status, ChargeStatus::ChargingFast);
-        assert_eq!(d.setpoint.amps(), 16.0);
+        assert!((d.setpoint.amps() - 16.0).abs() < f64::EPSILON);
         Ok(())
     }
 

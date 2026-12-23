@@ -253,8 +253,8 @@ mod tests {
         let arr = south_array()?;
         let midnight = sun_position_at(49.7, 172, 0.0);
         let poa = arr.plane_of_array_w_m2(midnight, 172, 0.75);
-        assert_eq!(poa, 0.0);
-        assert_eq!(arr.ac_power_kw(poa, 0.0), 0.0);
+        assert!(poa.abs() < f64::EPSILON);
+        assert!(arr.ac_power_kw(poa, 0.0).abs() < f64::EPSILON);
         Ok(())
     }
 
