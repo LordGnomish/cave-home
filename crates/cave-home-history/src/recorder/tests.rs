@@ -160,6 +160,7 @@ fn report(id: &str, state: &str) -> Report {
         entity_id: id.into(),
         steady: 0,
         state: Some(state.into()),
+        is_password: None,
         description: Arc::default(),
         parts: Vec::new(),
     }
@@ -242,6 +243,20 @@ fn who_is_recorded_is_decided_as_home_assistant_does() {
         chosen(&include, &exclude),
         ["light.a", "light.b", "sensor.a_1", "lock.c"]
     );
+    // What is private is not, whoever wants it.
+    for id in [
+        "person.ada",
+        "device_tracker.ada",
+        "zone.home",
+        "notify.ada",
+    ] {
+        let (kind, _) = id.split_once('.').unwrap_or_default();
+        let include = choice(&[id], &[kind], &["*"]);
+        assert!(
+            !wants(&include, &none, id) && !wants(&none, &none, id),
+            "{id}"
+        );
+    }
     // And ids alone.
     let include = choice(&["light.a"], &[], &[]);
     let exclude = choice(&["light.a", "lock.c"], &[], &[]);

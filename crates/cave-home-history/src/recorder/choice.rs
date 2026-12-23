@@ -30,16 +30,32 @@ impl Choice {
 }
 
 /// What the entity `id` is: the part before the point.
-pub fn kind(id: &str) -> &str {
+fn kind(id: &str) -> &str {
     id.split('.').next().unwrap_or(id)
+}
+
+/// The kinds of entities of which there is never a history, whatever the
+/// settings say: where somebody is, how many people are in a zone, which is the
+/// same in a home with one person, and when somebody was written to.
+const PRIVATE: [&str; 4] = ["device_tracker", "notify", "person", "zone"];
+
+/// Whether an entity `id` is of a kind of which there is never a history. It
+/// can be the kind itself.
+#[must_use]
+pub fn is_private(id: &str) -> bool {
+    PRIVATE.contains(&kind(id))
 }
 
 /// Whether the entity `id` is to be recorded, as the recorder of Home
 /// Assistant decides it (`helpers/entityfilter.py`, release 2026.5.2): an id
 /// that is named decides before a pattern and a pattern before a kind, and an
 /// entity that is named nowhere is recorded unless something is included by
-/// kind or by pattern, or nothing is excluded.
+/// kind or by pattern, or nothing is excluded. What [is private](is_private)
+/// never is.
 pub fn wants(include: &Choice, exclude: &Choice, id: &str) -> bool {
+    if is_private(id) {
+        return false;
+    }
     if include.entity_ids.contains(id) {
         return true;
     }
