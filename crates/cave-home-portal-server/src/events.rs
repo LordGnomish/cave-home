@@ -144,12 +144,14 @@ mod tests {
 
     use super::{Events, LOOK_AGAIN};
     use crate::testing::{Hub, TestResult};
-    use cave_home_hub::Attributes;
+    use cave_home_hub::{Attributes, TestClock};
     use cave_home_portal::label::Lang;
     use cave_home_portal::live::{HOME_CHANGED, LONGEST_SILENCE, STILL_THERE};
+    use cave_home_portal::serving::Address;
     use std::future::poll_fn;
     use std::io;
     use std::time::{Duration, SystemTime};
+    use time::macros::datetime;
     use tokio::time::{Instant, advance};
 
     fn new_events(hub: &Hub) -> io::Result<Events> {
@@ -238,6 +240,30 @@ mod tests {
         assert_eq!(next(&mut events).await, home_changed());
         hub.home.areas().remove(&room.id)?;
         assert_eq!(next(&mut events).await, home_changed());
+        Ok(())
+    }
+
+    /// It says "yesterday" by the clock of the home. That of the tablet on the wall
+    /// may be ahead or behind.
+    #[tokio::test(start_paused = true)]
+    async fn the_page_of_a_device_loads_itself_again_on_another_day() -> TestResult {
+        let hands = TestClock::at(datetime!(2026-12-23 22:59:50 UTC));
+        let hub = Hub::by_the_clock(hands.clock().in_zone("Europe/Berlin")?)?;
+        let lamp = hub.add_lamp("Lamp")?;
+        let mut of_the_lamp = events(&hub).await?.of_page(Address::Device(lamp));
+        let mut of_the_home = events(&hub).await?;
+        assert_eq!(next(&mut of_the_lamp).await, still_there(LONGEST_SILENCE));
+        hands.pass(Duration::from_secs(10));
+        let (event, took) = next(&mut of_the_lamp).await;
+        assert_eq!(event, HOME_CHANGED);
+        assert!(took <= LOOK_AGAIN, "{took:?}");
+        for _ in 0..3 {
+            assert_eq!(next(&mut of_the_lamp).await, still_there(LONGEST_SILENCE));
+        }
+        // No tile has a day on it.
+        for _ in 0..3 {
+            assert_eq!(next(&mut of_the_home).await.0, STILL_THERE);
+        }
         Ok(())
     }
 

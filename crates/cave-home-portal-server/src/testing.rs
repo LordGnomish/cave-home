@@ -8,7 +8,8 @@ use crate::portal::{Ending, PreparedPortal, Show};
 use crate::sessions::Cookie;
 use crate::settings::{DeviceAccess, Log, PortalConfig};
 use cave_home_hub::{
-    Attributes, BoxFuture, Command, Control, ControlError, Home, HomeConfig, NewEntity,
+    Attributes, BoxFuture, Clock, Command, Control, ControlError, Home, HomeConfig, NewEntity,
+    PreparedHome,
 };
 use parking_lot::Mutex;
 use std::net::{IpAddr, Ipv4Addr};
@@ -95,6 +96,15 @@ pub struct Connection {
 
 impl Hub {
     pub fn new() -> Result<Self, TestError> {
+        Self::prepared(|home| home)
+    }
+
+    /// A home that goes by this clock.
+    pub fn by_the_clock(clock: Clock) -> Result<Self, TestError> {
+        Self::prepared(|home| home.with_clock(clock))
+    }
+
+    fn prepared(set: impl FnOnce(PreparedHome) -> PreparedHome) -> Result<Self, TestError> {
         let folder = Folder::new()?;
         let lines = Lines::default();
         let prepared = PreparedPortal::prepare(PortalConfig {
@@ -107,9 +117,10 @@ impl Hub {
             },
             log: lines.log(),
         })?;
-        let home = Home::start(HomeConfig {
+        let home = Home::prepare(HomeConfig {
             data_dir: folder.path().to_owned(),
         })?;
+        let home = set(home).start();
         Ok(Self {
             show: prepared.show(home.clone()),
             home,
