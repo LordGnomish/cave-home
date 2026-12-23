@@ -14,6 +14,9 @@ let free_at_home = FreeAtHome::start(&config, &home)?;
 free_at_home.stop().await;
 ```
 
+`cave-home run` starts it from the section `freeathome:` of `configuration.yaml`:
+[what to write there](../../docs/devices/free-at-home.md).
+
 [`cave-home-free-home`](../cave-home-free-home) knows what free@home means:
 functions, datapoints, values, the plan of the house. This crate is the way to
 it, and what becomes of it in [`cave-home-hub`](../cave-home-hub).

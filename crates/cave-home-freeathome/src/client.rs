@@ -18,7 +18,7 @@ use reqwest::header::{
     AUTHORIZATION, CONNECTION, HeaderValue, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY,
     SEC_WEBSOCKET_VERSION, UPGRADE,
 };
-use reqwest::{StatusCode, Upgraded, Url};
+use reqwest::{StatusCode, Upgraded};
 use serde_json::Value as Json;
 use tokio::time::{Instant, timeout, timeout_at};
 use tokio_tungstenite::WebSocketStream;
@@ -78,15 +78,10 @@ impl FreeAtHomeClient {
     /// Build a client from a connection config, for the access point with this
     /// `certificate`.
     pub fn new(config: ClientConfig, certificate: &Arc<AccessPointCertificate>) -> Result<Self> {
-        let host = config.host();
-        let is_plain = !host.is_empty() && !host.contains(['/', '\\', '?', '#', '@']);
-        Url::parse(&config.rest_base_url())
-            .ok()
-            .filter(|url| is_plain && url.has_host())
-            .ok_or_else(|| {
-                let host = without_sign_in(config.host());
-                FreeAtHomeError::Config(format!("`{host}` is no address"))
-            })?;
+        if !config.has_address() {
+            let host = without_sign_in(config.host());
+            return Err(FreeAtHomeError::Config(format!("`{host}` is no address")));
+        }
         let failed = |e: rustls::Error| FreeAtHomeError::Config(e.to_string());
         let http = reqwest::Client::builder()
             .use_preconfigured_tls(certificate.client().map_err(failed)?)
