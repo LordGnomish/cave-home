@@ -110,7 +110,8 @@ type Seen = BTreeMap<(Kind, String), Announcement>;
 #[derive(Clone)]
 pub struct Network {
     seen: Arc<watch::Sender<Seen>>,
-    _looking: Option<Arc<Looking>>,
+    /// Kept for as long as somebody asks for devices.
+    looking: Option<Arc<Looking>>,
 }
 
 /// Whoever listens to the network. It ends with the last clone.
@@ -143,7 +144,7 @@ impl Network {
     pub fn by_hand() -> Self {
         Self {
             seen: Arc::new(watch::Sender::new(Seen::new())),
-            _looking: None,
+            looking: None,
         }
     }
 
@@ -192,7 +193,7 @@ impl Network {
                 }
             }));
         }
-        network._looking = Some(Arc::new(looking));
+        network.looking = Some(Arc::new(looking));
         Ok(network)
     }
 
@@ -209,12 +210,11 @@ impl Network {
     /// The devices that wait to be added and that `code` can belong to.
     #[must_use]
     pub fn waiting(&self, code: &SetupCode) -> Vec<Announcement> {
-        let seen = self.seen.borrow();
-        let waiting = seen.iter().filter(|((kind, _), _)| *kind == Kind::Waiting);
-        let devices = waiting.map(|(_, device)| device);
-        devices
-            .filter(|device| device.fits(code))
-            .cloned()
+        self.seen
+            .borrow()
+            .iter()
+            .filter(|((kind, _), device)| *kind == Kind::Waiting && device.fits(code))
+            .map(|(_, device)| device.clone())
             .collect()
     }
 

@@ -558,7 +558,7 @@ pub fn entities(picture: &Picture, endpoint: u16) -> Vec<Kind> {
     let mut taken = Vec::new();
     let mut found = Vec::new();
     for kind in KINDS {
-        let mut attributes = [kind.about].into_iter().chain(kind.also.iter().copied());
+        let mut attributes = std::iter::once(kind.about).chain(kind.also.iter().copied());
         if attributes.any(|one| taken.contains(&one)) || !kind.fits(picture, endpoint, &kinds) {
             continue;
         }

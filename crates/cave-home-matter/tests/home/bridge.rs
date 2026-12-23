@@ -45,7 +45,10 @@ async fn each_lamp_behind_a_bridge_is_a_device() -> TestResult {
             let device: &cave_home_hub::DeviceEntry = device;
             device.name.as_deref() == Some(name)
         };
-        devices.iter().find(is_it).ok_or(format!("no `{name}`"))
+        devices
+            .iter()
+            .find(is_it)
+            .ok_or_else(|| format!("no `{name}`"))
     };
     let lamp = named("Lamp 1")?;
     assert_eq!(lamp.manufacturer.as_deref(), Some("Old Works"));

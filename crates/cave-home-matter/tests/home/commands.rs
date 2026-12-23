@@ -3,7 +3,7 @@
 
 use crate::TestResult;
 use crate::device::{Device, Memory, at};
-use crate::support::House;
+use crate::support::{House, until};
 use cave_home_matter::home::{Color, Wish};
 use cave_home_matter::im::Command;
 use cave_home_matter::tlv::Value;
@@ -156,12 +156,14 @@ async fn a_thermostat_is_set() -> TestResult {
     let (house, device) = House::with(thermostat).await?;
     let id = "climate.example_lamp";
     house.matter.ask(id, Wish::Temperature(19.5)).await?;
-    assert_eq!(device.get(at(1, 0x201, 0x12)), Some(Value::Signed(1950)));
+    until(|| device.get(at(1, 0x201, 0x12)) == Some(Value::Signed(1950))).await?;
     house.matter.ask(id, Wish::Mode("cool".into())).await?;
     house.is(id, "cool").await?;
-    assert_eq!(house.attribute(id, "temperature"), serde_json::json!(26.0));
+    house
+        .until(|house| house.attribute(id, "temperature") == serde_json::json!(26.0))
+        .await?;
     house.matter.ask(id, Wish::Temperature(24.0)).await?;
-    assert_eq!(device.get(at(1, 0x201, 0x11)), Some(Value::Signed(2400)));
+    until(|| device.get(at(1, 0x201, 0x11)) == Some(Value::Signed(2400))).await?;
     assert!(
         house
             .matter

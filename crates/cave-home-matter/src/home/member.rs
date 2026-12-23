@@ -115,10 +115,10 @@ impl Member {
     /// `first` is a session with a device that has just been added.
     pub async fn run(mut self, first: Option<(Session, mpsc::Receiver<Exchange>)>) {
         let mut picture = Picture::default();
-        let mut connection = None;
-        if let Some((session, calls)) = first {
-            connection = self.watch(session, calls, &mut picture).await.ok();
-        }
+        let mut connection = match first {
+            Some((session, calls)) => self.watch(session, calls, &mut picture).await.ok(),
+            None => None,
+        };
         // The home has stopped if anything here says so.
         let _ = self.look_after(&mut picture, &mut connection).await;
         if let Some(connection) = &connection {
@@ -170,19 +170,14 @@ impl Member {
                 // A lamp that goes on after somebody has given up would do so
                 // for no reason that can be seen.
                 Next::Order(order) if order.answer.is_closed() => {}
-                Next::Order(order) => match connection {
-                    Some(connection) => {
-                        let tells = tell(picture, order.endpoint, order.way, &order.wish);
-                        current = Some(Box::pin(carry_out(
-                            connection.session.clone(),
-                            order,
-                            tells,
-                        )));
-                    }
-                    None => {
+                Next::Order(order) => {
+                    if let Some(connection) = connection {
+                        let session = connection.session.clone();
+                        current = Some(carry_out(session, order, picture));
+                    } else {
                         let _ = order.answer.send(Err(away()));
                     }
-                },
+                }
                 Next::Done(order, Ok(())) => {
                     let _ = order.answer.send(Ok(()));
                 }
@@ -190,30 +185,12 @@ impl Member {
                     let _ = order.answer.send(Err(error));
                 }
                 Next::Done(order, Err(Failed::Lost)) => {
-                    // The device may have started again and know nothing of the
-                    // session. Whoever wants something of it does not have to
-                    // care about that.
-                    self.connect_again(picture, connection).await?;
-                    let answer = match connection {
-                        Some(connection) => {
-                            let tells = tell(picture, order.endpoint, order.way, &order.wish);
-                            let session = connection.session.clone();
-                            let (order, done) = carry_out(session, order, tells).await;
-                            let done = done.map_err(|failed| match failed {
-                                Failed::Refused(error) => error,
-                                Failed::Lost => away(),
-                            });
-                            let _ = order.answer.send(done);
-                            continue;
-                        }
-                        None => Err(away()),
-                    };
-                    let _ = order.answer.send(answer);
+                    self.once_more(order, picture, connection).await?;
                 }
                 Next::Call(call) => {
                     is_lost = !self.hear(call, picture, connection).await?;
                 }
-                Next::Silent => is_lost = true,
+                Next::Silent | Next::Again => is_lost = true,
                 Next::Network => {
                     let now = self.shared.hub.network.member(&self.instance);
                     let has_moved = now.is_some() && now != address;
@@ -222,16 +199,13 @@ impl Member {
                         pause = FIRST_PAUSE;
                         // It has said that it is there, after it has started
                         // maybe. If there is a session, does it still know it?
-                        is_lost = match connection {
-                            Some(connection) => !is_alive(&connection.session).await,
-                            None => {
-                                again = Instant::now();
-                                false
-                            }
-                        };
+                        if let Some(connection) = connection {
+                            is_lost = !is_alive(&connection.session).await;
+                        } else {
+                            again = Instant::now();
+                        }
                     }
                 }
-                Next::Again => is_lost = true,
             }
             if is_lost {
                 self.connect_again(picture, connection).await?;
@@ -243,6 +217,30 @@ impl Member {
                 }
             }
         }
+    }
+
+    /// Carry out an order in a new session. The device may have started again
+    /// and know nothing of the old one, and whoever wants something of it does
+    /// not have to care about that.
+    async fn once_more(
+        &mut self,
+        order: Order,
+        picture: &mut Picture,
+        connection: &mut Option<Connection>,
+    ) -> Result<(), Refused> {
+        self.connect_again(picture, connection).await?;
+        let Some(connection) = connection else {
+            let _ = order.answer.send(Err(away()));
+            return Ok(());
+        };
+        let session = connection.session.clone();
+        let (order, done) = carry_out(session, order, picture).await;
+        let done = done.map_err(|failed| match failed {
+            Failed::Refused(error) => error,
+            Failed::Lost => away(),
+        });
+        let _ = order.answer.send(done);
+        Ok(())
     }
 
     /// Make a new session in the place of the one there was, and hide the
@@ -335,7 +333,8 @@ impl Member {
 
     /// Keep what is known of the device for the next start.
     fn remember(&self) {
-        if let Err(error) = self.shared.store.lock().put(self.known.clone()) {
+        let kept = self.shared.store.lock().put(self.known.clone());
+        if let Err(error) = kept {
             tracing::error!(target: LOG, "{error}");
         }
     }
@@ -467,34 +466,41 @@ async fn is_alive(session: &Session) -> bool {
 }
 
 /// Tell the device what it has to do for `order`, one thing after the other.
-async fn carry_out(
+fn carry_out(
     session: Session,
     order: Order,
-    tells: Result<Vec<Tell>, ControlError>,
-) -> (Order, Result<(), Failed>) {
-    let done = async {
-        for tell in tells.map_err(Failed::Refused)? {
-            let told = match tell {
-                Tell::Do(command, fields) => session.invoke(command, fields).await.map(|_| ()),
-                Tell::DoAtOnce(command, fields) => {
-                    session.invoke_timed(command, fields).await.map(|_| ())
-                }
-                Tell::Set(at, value) => session.write(at, value).await,
-            };
-            told.map_err(|error| match error {
-                MatterError::Status { .. } => {
-                    tracing::debug!(target: LOG, "{error}");
-                    Failed::Refused(ControlError::Unreachable(
-                        "it is there and does not want to".to_owned(),
-                    ))
-                }
-                _ => Failed::Lost,
-            })?;
-        }
-        Ok(())
-    };
-    let done = done.await;
-    (order, done)
+    picture: &Picture,
+) -> BoxFuture<'static, (Order, Result<(), Failed>)> {
+    let tells = tell(picture, order.endpoint, order.way, &order.wish);
+    Box::pin(async move {
+        let done = match tells {
+            Ok(tells) => say(&session, tells).await,
+            Err(error) => Err(Failed::Refused(error)),
+        };
+        (order, done)
+    })
+}
+
+async fn say(session: &Session, tells: Vec<Tell>) -> Result<(), Failed> {
+    for tell in tells {
+        let told = match tell {
+            Tell::Do(command, fields) => session.invoke(command, fields).await.map(|_| ()),
+            Tell::DoAtOnce(command, fields) => {
+                session.invoke_timed(command, fields).await.map(|_| ())
+            }
+            Tell::Set(at, value) => session.write(at, value).await,
+        };
+        told.map_err(|error| match error {
+            MatterError::Status { .. } => {
+                tracing::debug!(target: LOG, "{error}");
+                Failed::Refused(ControlError::Unreachable(
+                    "it is there and does not want to".to_owned(),
+                ))
+            }
+            _ => Failed::Lost,
+        })?;
+    }
+    Ok(())
 }
 
 /// The error for a device that cannot be told anything at the moment.

@@ -229,7 +229,7 @@ impl Things {
         let gone: Vec<Key> = self.entities.keys().copied().collect();
         for key in gone.into_iter().filter(|key| !there.contains(key)) {
             if let Some(entity) = self.entities.remove(&key) {
-                unless_stopped(self.home.remove_entity(&entity.id))?;
+                unless_stopped(&self.home.remove_entity(&entity.id))?;
             }
         }
         if !self.is_tidy {
@@ -340,7 +340,7 @@ impl Things {
                 let (_, mut attributes) = shown(picture, endpoint, &entity.kind);
                 attributes.extend(details);
                 attributes.insert("event_type".to_owned(), json!(kind));
-                unless_stopped(report(&self.home, entity, (Some(now()), attributes)))
+                unless_stopped(&report(&self.home, entity, (Some(now()), attributes)))
             }
             _ => Ok(()),
         }
@@ -353,7 +353,7 @@ impl Things {
     pub fn hide(&mut self) -> Result<(), Refused> {
         for entity in self.entities.values_mut() {
             entity.reported = None;
-            unless_stopped(self.home.set_available(&entity.id, false))?;
+            unless_stopped(&self.home.set_available(&entity.id, false))?;
         }
         Ok(())
     }
@@ -369,7 +369,7 @@ impl Things {
         let ids: BTreeSet<_> = self.entities.values().map(|one| &one.id).collect();
         for known in self.home.entities().list() {
             if self.is_ours(&known.platform, &known.unique_id) && !ids.contains(&known.entity_id) {
-                unless_stopped(self.home.remove_entity(&known.entity_id))?;
+                unless_stopped(&self.home.remove_entity(&known.entity_id))?;
             }
         }
         Ok(())
@@ -383,7 +383,7 @@ impl Things {
         self.entities.clear();
         for known in self.home.entities().list() {
             if self.is_ours(&known.platform, &known.unique_id) {
-                unless_stopped(self.home.remove_entity(&known.entity_id))?;
+                unless_stopped(&self.home.remove_entity(&known.entity_id))?;
             }
         }
         Ok(())
@@ -402,7 +402,7 @@ fn report(home: &Home, entity: &mut Entity, shown: Shown) -> Result<(), Refused>
 
 /// An error only if the home has stopped. If it does not know an entity any
 /// more, somebody else has removed it.
-fn unless_stopped(told: Result<(), Refused>) -> Result<(), Refused> {
+const fn unless_stopped(told: &Result<(), Refused>) -> Result<(), Refused> {
     match told {
         Err(Refused::Stopped) => Err(Refused::Stopped),
         _ => Ok(()),

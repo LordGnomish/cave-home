@@ -186,6 +186,19 @@ impl Memory {
     }
 }
 
+impl State {
+    fn give_up(&mut self) {
+        self.new_member = None;
+        self.new_root = None;
+        self.new_key = None;
+    }
+
+    fn stay(&mut self) {
+        self.memory.member = self.new_member.take();
+        self.is_waiting = false;
+    }
+}
+
 impl Device {
     /// Switch it on. `network` is where it says that it is there.
     pub async fn start(memory: Memory, network: &Network) -> TestResult<Self> {
@@ -286,7 +299,8 @@ impl Device {
 
     /// Whether somebody is kept up to date.
     pub fn is_watched(&self) -> bool {
-        !self.shared.state.lock().subscriptions.is_empty()
+        let state = self.shared.state.lock();
+        state.subscriptions.values().any(Session::is_open)
     }
 }
 
@@ -343,10 +357,19 @@ fn success() -> Value {
 }
 
 impl Shared {
+    /// What it calls itself while it waits to be added.
+    fn waits_as(&self) -> Result<String, MatterError> {
+        Ok(format!("{:016X}", self.link.address()?.port()))
+    }
+
     fn announce(&self) -> Result<(), MatterError> {
         let addresses = vec![self.link.address()?];
-        let state = self.state.lock();
-        if let Some(member) = &state.memory.member {
+        let (member, waiting) = {
+            let state = self.state.lock();
+            let product = || state.memory.product.clone();
+            (state.memory.member.clone(), state.is_waiting.then(product))
+        };
+        if let Some(member) = member {
             let home = u64::from_be_bytes(member.home_name()?);
             self.network.announce(
                 Kind::Member,
@@ -357,8 +380,7 @@ impl Shared {
                 },
             );
         }
-        if state.is_waiting {
-            let product = &state.memory.product;
+        if let Some(product) = waiting {
             let text = BTreeMap::from([
                 ("D".to_owned(), DISCRIMINATOR.to_string()),
                 ("CM".to_owned(), "1".to_owned()),
@@ -370,7 +392,7 @@ impl Shared {
             self.network.announce(
                 Kind::Waiting,
                 Announcement {
-                    instance: format!("{:016X}", addresses[0].port()),
+                    instance: self.waits_as()?,
                     addresses,
                     text,
                 },
@@ -508,19 +530,18 @@ impl Shared {
     }
 
     fn read(&self, request: &Value) -> Vec<Value> {
-        let state = self.state.lock();
         let paths = request
             .get(0)
             .or_else(|| request.get(3))
             .and_then(Value::items)
             .unwrap_or_default();
-        let mut reports = Vec::new();
-        for (one, value) in &state.memory.attributes {
-            if paths.iter().any(|path| matches(path, *one)) {
-                reports.push(attribute_report(*one, value.clone()));
-            }
-        }
-        reports
+        let is_asked = |one| paths.iter().any(|path| matches(path, one));
+        let attributes = self.state.lock().memory.attributes.clone();
+        attributes
+            .into_iter()
+            .filter(|(one, _)| is_asked(*one))
+            .map(|(one, value)| attribute_report(one, value))
+            .collect()
     }
 
     async fn subscribe(&self, mut call: Exchange, request: Payload) -> TestResult {
@@ -568,11 +589,7 @@ impl Shared {
 
     /// Tell everybody who wants to know.
     async fn tell(&self, reports: Vec<Value>, events: Vec<Value>) {
-        let all: Vec<_> = {
-            let state = self.state.lock();
-            let all = state.subscriptions.iter();
-            all.map(|(id, session)| (*id, session.clone())).collect()
-        };
+        let all = self.state.lock().subscriptions.clone();
         for (id, session) in all {
             let told = async {
                 let mut call = session.exchange()?;
@@ -585,25 +602,26 @@ impl Shared {
         }
     }
 
+    /// What was there before.
+    fn keep(&self, one: Attribute, value: Value) -> Option<Value> {
+        self.state.lock().memory.attributes.insert(one, value)
+    }
+
     async fn change(&self, changes: Vec<(Attribute, Value)>) {
-        let reports = {
-            let mut state = self.state.lock();
-            let mut reports = Vec::new();
-            for (one, value) in changes {
-                let before = state.memory.attributes.insert(one, value.clone());
-                if before.as_ref() != Some(&value) {
-                    reports.push(attribute_report(one, value));
-                }
+        let mut reports = Vec::new();
+        for (one, value) in changes {
+            let before = self.keep(one, value.clone());
+            if before.as_ref() != Some(&value) {
+                reports.push(attribute_report(one, value));
             }
-            reports
-        };
+        }
         if !reports.is_empty() {
             self.tell(reports, vec![]).await;
         }
     }
 
     async fn happens(&self, endpoint: u16, cluster: u32, event: u32, data: Value) {
-        let report = {
+        let event = {
             let mut state = self.state.lock();
             let number = state.memory.next_event;
             state.memory.next_event += 1;
@@ -620,9 +638,9 @@ impl Shared {
                 (7, data),
             ]);
             state.memory.events.push(event.clone());
-            named([(1, event)])
+            event
         };
-        self.tell(vec![], vec![report]).await;
+        self.tell(vec![], vec![named([(1, event)])]).await;
     }
 
     /// Do what a command or a change asks for.
@@ -659,14 +677,12 @@ impl Shared {
             command: number(2).ok_or("?")?,
         };
         let fields = one.get(1).cloned().unwrap_or(Value::Null);
-        let refused = {
-            let mut state = self.state.lock();
-            state.heard.push((command, fields.clone()));
-            let refused = state.refuses.get(&(command.cluster, command.command));
-            // A door is opened only by a command that was announced.
-            let too_slow = command.cluster == 0x101 && !is_timed;
-            refused.copied().or_else(|| too_slow.then_some(0xC6))
-        };
+        self.state.lock().heard.push((command, fields.clone()));
+        let name = (command.cluster, command.command);
+        let refused = self.state.lock().refuses.get(&name).copied();
+        // A door is opened only by a command that was announced.
+        let too_slow = command.cluster == 0x101 && !is_timed;
+        let refused = refused.or_else(|| too_slow.then_some(0xC6));
         let (answer, changes) = match refused {
             Some(status) => (Err(status), vec![]),
             None if command.endpoint == 0 => (self.join(command, &fields)?, vec![]),
@@ -700,11 +716,16 @@ impl Shared {
 
     /// What a command changes at a device that does what it is told.
     fn effect(&self, command: Command, fields: &Value) -> Vec<(Attribute, Value)> {
-        let state = self.state.lock();
         let endpoint = command.endpoint;
         let field = |name| fields.get(name).cloned().unwrap_or(Value::Null);
-        let is_on = state.memory.attributes.get(&at(endpoint, 6, 0)) == Some(&Value::Bool(true));
-        drop(state);
+        let before = self
+            .state
+            .lock()
+            .memory
+            .attributes
+            .get(&at(endpoint, 6, 0))
+            .cloned();
+        let is_on = before == Some(Value::Bool(true));
         let is_now = |cluster, attribute, value| (at(endpoint, cluster, attribute), value);
         match (command.cluster, command.command) {
             (6, 0) => vec![is_now(6, 0, Value::Bool(false))],
@@ -739,25 +760,23 @@ impl Shared {
     fn join(&self, command: Command, fields: &Value) -> TestResult<Answered> {
         let bytes = |name| fields.get(name).and_then(Value::bytes);
         let fine = || named([(0, Value::from(0_u8)), (1, Value::from(""))]);
-        let mut state = self.state.lock();
-        let challenge = state.challenge;
-        let product = state.memory.product.clone();
+        let (challenge, product) = {
+            let state = self.state.lock();
+            (state.challenge, state.memory.product.clone())
+        };
         Ok(Ok(Some(match (command.cluster, command.command) {
             (0x30, 0) => {
                 if fields.get(0).and_then(Value::number) == Some(0_u16) {
                     // Whoever has begun has given up.
-                    state.new_member = None;
-                    state.new_root = None;
-                    state.new_key = None;
+                    self.state.lock().give_up();
                 }
                 (1, fine())
             }
             (0x30, 2) => (3, fine()),
             (0x30, 4) => {
-                state.memory.member = state.new_member.take();
-                state.is_waiting = false;
-                drop(state);
+                self.state.lock().stay();
                 self.announce()?;
+                self.network.is_gone(Kind::Waiting, &self.waits_as()?);
                 (5, fine())
             }
             (0x3E, 0) => {
@@ -782,27 +801,25 @@ impl Shared {
                     (2, Value::from(bytes(0).ok_or("no nonce")?)),
                 ])
                 .to_bytes();
-                state.new_key = Some(key);
+                self.state.lock().new_key = Some(key);
                 let signature = product.sign(&elements, &challenge)?;
                 let signature = Value::from(&signature[..]);
                 (5, named([(0, Value::Bytes(elements)), (1, signature)]))
             }
             (0x3E, 0x0B) => {
-                state.new_root = bytes(0).map(<[u8]>::to_vec);
+                self.state.lock().new_root = bytes(0).map(<[u8]>::to_vec);
                 return Ok(Ok(None));
             }
             (0x3E, 6) => {
-                let key = state.new_key.take().ok_or("no key")?;
-                let root = state.new_root.take().ok_or("no root")?;
+                let key = self.state.lock().new_key.take().ok_or("no key")?;
+                let root = self.state.lock().new_root.take().ok_or("no root")?;
                 let certificate = bytes(0).ok_or("no certificate")?.to_vec();
                 let middle = bytes(1).map(<[u8]>::to_vec);
                 let epoch = bytes(2).ok_or("no key")?.try_into()?;
                 let member = Membership::new(&root, certificate, middle, key, &epoch)?;
-                state.new_member = Some(member);
-                let member = state.new_member.as_ref().ok_or("no member")?;
                 let home = u64::from_be_bytes(member.home_name()?);
                 let instance = format!("{home:016X}-{:016X}", member.node());
-                drop(state);
+                self.state.lock().new_member = Some(member);
                 self.network.announce(
                     Kind::Member,
                     Announcement {
@@ -815,7 +832,7 @@ impl Shared {
             }
             (0x3E, 9) => (8, named([(0, Value::from(0_u8))])),
             (0x3E, 0x0A) => {
-                state.memory.member = None;
+                self.state.lock().memory.member = None;
                 (8, named([(0, Value::from(0_u8))]))
             }
             _ => return Ok(Err(0x81)),

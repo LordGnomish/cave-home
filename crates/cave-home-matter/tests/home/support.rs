@@ -130,7 +130,7 @@ impl House {
     }
 
     /// Wait until `is_so`.
-    pub async fn until(&self, is_so: impl Fn(&Self) -> bool) -> TestResult {
+    pub async fn until(&self, is_so: impl Fn(&Self) -> bool + Sync) -> TestResult {
         until(|| is_so(self)).await
     }
 

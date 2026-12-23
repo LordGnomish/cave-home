@@ -13,7 +13,7 @@ fn plain() -> TestResult<Memory> {
     Memory::new(0xFFF1, 0x8000)
 }
 
-fn signed(number: i64) -> Value {
+const fn signed(number: i64) -> Value {
     Value::Signed(number)
 }
 
@@ -191,8 +191,8 @@ async fn a_button_says_what_was_done_with_it() -> TestResult {
     let presses =
         |count: u8| Value::structure([(0, Some(Value::from(1_u8))), (1, Some(Value::from(count)))]);
     // It is pressed, which is no news for a button that counts.
-    let pressed = Value::structure([(0, Some(Value::from(1_u8)))]);
-    device.happens(1, 0x3B, 1, pressed).await;
+    let down = Value::structure([(0, Some(Value::from(1_u8)))]);
+    device.happens(1, 0x3B, 1, down).await;
     device.happens(1, 0x3B, 6, presses(2)).await;
     house
         .until(|house| house.attribute(id, "event_type") == json!("multi_press_2"))

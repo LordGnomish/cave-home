@@ -230,8 +230,8 @@ fn read(service: &str, data: &Value) -> Result<(BTreeSet<String>, Wish), HassErr
             Wish::Mode(data.needed("hvac_mode", mode)?)
         }
     };
-    match data.rest.keys().next() {
-        Some(name) => Err(data.invalid(&format!("does not take `{name}`"))),
-        None => Ok((ids, wish)),
+    if let Some(name) = data.rest.keys().next() {
+        return Err(data.invalid(&format!("does not take `{name}`")));
     }
+    Ok((ids, wish))
 }

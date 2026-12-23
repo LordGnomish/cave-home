@@ -386,7 +386,8 @@ impl Matter {
             .map_err(|_| RemoveError::Stopped)?;
         let has_heard = answered.await.map_err(|_| RemoveError::Stopped)?;
         let _ = way.running.await;
-        if let Err(error) = inner.shared.store.lock().forget(node) {
+        let forgotten = inner.shared.store.lock().forget(node);
+        if let Err(error) = forgotten {
             tracing::error!(target: LOG, "{error}");
         }
         Ok(if has_heard {

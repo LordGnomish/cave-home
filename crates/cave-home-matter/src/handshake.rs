@@ -11,6 +11,7 @@ use crate::message::Payload;
 use crate::pase::Commissioner;
 use crate::session::Timing;
 use std::net::SocketAddr;
+use std::time::Duration;
 use tokio::sync::mpsc;
 
 /// The kinds of messages (4.11.1).
@@ -28,6 +29,9 @@ pub mod opcode {
 
 /// The status report of a session that is there (4.11.1.3).
 pub const ESTABLISHED: [u8; 8] = [0; 8];
+
+/// How long a device has to say how its passcode is made into a key.
+const FIRST_ANSWER: Duration = Duration::from_secs(10);
 
 /// The body of `message`, which is to be of the kind `expected`.
 fn body(message: Payload, expected: u8) -> Result<Vec<u8>> {
@@ -73,9 +77,11 @@ pub async fn with_passcode(
     let reserved = link.reserve()?;
     let mut exchange = link.call(address, timing);
     let (hub, request) = Commissioner::begin(passcode, reserved.id());
-    let send = |opcode, body| exchange.send(SECURE_CHANNEL, opcode, body);
-    send(opcode::PBKDF_PARAM_REQUEST, request).await?;
-    let response = exchange.receive(PATIENCE).await?;
+    exchange
+        .send(SECURE_CHANNEL, opcode::PBKDF_PARAM_REQUEST, request)
+        .await?;
+    // There is nothing to compute for this answer yet.
+    let response = exchange.receive(FIRST_ANSWER).await?;
     let response = body(response, opcode::PBKDF_PARAM_RESPONSE)?;
     // It counts to a hundred thousand if the device wants that.
     let agreed = tokio::task::spawn_blocking(move || hub.on_response(&response)).await;
