@@ -40,7 +40,7 @@
 //! | `reachable` | a `binary_sensor`: whether it answers to `OpenDTU` |
 //! | `limit` | a `number` in percent, if the password of `OpenDTU` is known |
 //!
-//! `opendtu.set_value` sets the limit. It is the one that the inverter forgets
+//! `number.set_value` sets the limit. It is the one that the inverter forgets
 //! in the night: the documentation names the number for no other one, and
 //! nothing is written to the memory of the inverter each time a rule changes
 //! it.
@@ -56,10 +56,8 @@ mod message;
 mod things;
 
 use cave_home_energy::http::{Login, NoAnswer, Question, ask};
-use cave_home_energy::{
-    Address, Allowed, Board, Lang, NotDone, Pace, Pauses, Places, Settable, Settings, Wish,
-};
-use cave_home_hub::{BoxFuture, DeviceInfo, Home, Refused};
+use cave_home_energy::{Address, Board, Lang, Pace, Pauses};
+use cave_home_hub::{BoxFuture, Command, Control, ControlError, DeviceInfo, Home, Refused};
 use cave_home_solar_forecast::Site;
 use cave_home_solar_forecast::night::may_sleep;
 use message::{Inverter, inverters, is_taken, limit};
@@ -139,7 +137,6 @@ pub struct NoRuntime;
 pub struct OpenDtu {
     stop: oneshot::Sender<()>,
     running: JoinHandle<()>,
-    settings: Settings,
 }
 
 impl OpenDtu {
@@ -152,11 +149,9 @@ impl OpenDtu {
     /// There is no such runtime.
     pub fn start(config: OpenDtuConfig, home: &Home) -> Result<Self, NoRuntime> {
         let runtime = Handle::try_current().map_err(|_| NoRuntime)?;
-        let settings = Settings::register(home.services().clone(), PLATFORM);
         let (stop, stopped) = oneshot::channel();
         let asker = Asker {
             board: Board::new(home.clone(), PLATFORM),
-            places: settings.places(),
             seen: BTreeMap::new(),
             misses: 0,
             is_said: Vec::new(),
@@ -165,19 +160,13 @@ impl OpenDtu {
         Ok(Self {
             stop,
             running: runtime.spawn(asker.run(stopped)),
-            settings,
         })
     }
 
     /// Stop asking, and wait until nothing of it runs any more. The inverters
     /// stay in the home and are not available.
     pub async fn stop(self) {
-        let Self {
-            stop,
-            running,
-            settings,
-        } = self;
-        drop(settings);
+        let Self { stop, running } = self;
         // Nobody hears it if it has ended already.
         let _ = stop.send(());
         if let Err(error) = running.await {
@@ -200,7 +189,6 @@ struct Seen {
 struct Asker {
     config: OpenDtuConfig,
     board: Board,
-    places: Places,
     /// By serial number.
     seen: BTreeMap<String, Seen>,
     /// How often in a row `OpenDTU` has not answered.
@@ -352,19 +340,18 @@ impl Asker {
             }
             let state = shown.state.as_deref();
             let more = shown.more.clone();
-            let id = self.board.show(info, &shown.thing, state, more)?;
             let is_limit =
                 |serial: &&String| shown.thing.unique_id == format!("{serial}_{LIMIT_ID}");
-            if let Some(serial) = serial.filter(is_limit) {
-                let way = Way {
+            let serial = serial.filter(is_limit);
+            let way = serial.map(|serial| -> Arc<dyn Control> {
+                Arc::new(Way {
                     address: self.config.address.clone(),
                     login: self.config.login(),
                     within: self.config.pace.answer,
                     serial: serial.clone(),
-                };
-                let allowed = Allowed::Between(0.0, 100.0);
-                self.places.put(&id, allowed, Arc::new(way));
-            }
+                })
+            });
+            self.board.show_with(info, &shown.thing, state, more, way)?;
         }
         Ok(())
     }
@@ -420,11 +407,11 @@ struct Way {
     serial: String,
 }
 
-impl Settable for Way {
-    fn set(&self, wish: Wish) -> BoxFuture<'_, Result<(), NotDone>> {
+impl Control for Way {
+    fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
         Box::pin(async move {
-            let Wish::Number(percent) = wish else {
-                return Err(NotDone::NotTaken);
+            let Command::Number(percent) = command else {
+                return Err(ControlError::NotSupported);
             };
             let order = Question {
                 path: "/api/limit/config".to_owned(),
@@ -437,7 +424,7 @@ impl Settable for Way {
             if is_taken(&answer) {
                 Ok(())
             } else {
-                Err(NotDone::NotTaken)
+                Err(NoAnswer::Refused.into())
             }
         })
     }

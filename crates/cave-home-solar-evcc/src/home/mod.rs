@@ -17,7 +17,7 @@
 //! // … the charge points are in `home.states()` a moment later. For one that
 //! // the household calls Garage:
 //! let data = serde_json::json!({ "entity_id": "select.garage_mode", "option": "now" });
-//! home.services().call("evcc", "select_option", Some(data), None, false).await?;
+//! home.services().call("select", "select_option", Some(data), None, false).await?;
 //! evcc.stop().await;
 //! home.stop().await?;
 //! # Ok(())
@@ -46,11 +46,8 @@
 //! or `off`, `smart` and `now` for newer versions. A limit of 0 is none; evcc
 //! forgets it when the car leaves.
 //!
-//! # Services
-//!
-//! `evcc.select_option` takes `option`, `evcc.set_value` takes `value`, for as
-//! long as the adapter runs. evcc says afterwards what has become of it, and
-//! that is what the home shows.
+//! `select.select_option` and `number.set_value` set them. evcc says afterwards
+//! what has become of it, and that is what the home shows.
 //!
 //! # The connection
 //!
@@ -62,10 +59,8 @@ mod state;
 mod things;
 
 use cave_home_energy::http::{self, Question, ask};
-use cave_home_energy::{
-    Address, Board, Lang, NotDone, Pace, Pauses, Places, Settable, Settings, Wish, number,
-};
-use cave_home_hub::{BoxFuture, Home, Refused};
+use cave_home_energy::{Address, Board, Lang, Pace, Pauses, number};
+use cave_home_hub::{BoxFuture, Command, Control, ControlError, Home, Refused};
 use futures::{SinkExt, StreamExt};
 use state::State;
 use std::collections::BTreeSet;
@@ -134,7 +129,6 @@ pub struct NoRuntime;
 pub struct Evcc {
     stop: oneshot::Sender<()>,
     running: JoinHandle<()>,
-    settings: Settings,
 }
 
 impl Evcc {
@@ -147,11 +141,9 @@ impl Evcc {
     /// There is no such runtime.
     pub fn start(config: EvccConfig, home: &Home) -> Result<Self, NoRuntime> {
         let runtime = Handle::try_current().map_err(|_| NoRuntime)?;
-        let settings = Settings::register(home.services().clone(), PLATFORM);
         let (stop, stopped) = oneshot::channel();
         let listener = Listener {
             board: Board::new(home.clone(), PLATFORM),
-            places: settings.places(),
             state: State::default(),
             shown: BTreeSet::new(),
             misses: 0,
@@ -161,19 +153,13 @@ impl Evcc {
         Ok(Self {
             stop,
             running: runtime.spawn(listener.run(stopped)),
-            settings,
         })
     }
 
     /// Stop listening, and wait until nothing of it runs any more. What it has
     /// shown stays in the home and is not available.
     pub async fn stop(self) {
-        let Self {
-            stop,
-            running,
-            settings,
-        } = self;
-        drop(settings);
+        let Self { stop, running } = self;
         // Nobody hears it if it has ended already.
         let _ = stop.send(());
         if let Err(error) = running.await {
@@ -185,7 +171,6 @@ impl Evcc {
 struct Listener {
     config: EvccConfig,
     board: Board,
-    places: Places,
     state: State,
     /// What the unique ids of the devices that are shown begin with.
     shown: BTreeSet<String>,
@@ -328,18 +313,17 @@ impl Listener {
                     continue;
                 }
                 let state = shown.state.as_deref();
-                let id = self
-                    .board
-                    .show(&shelf.info, &shown.thing, state, shown.more)?;
-                if let (Some((knob, allowed)), Some(place)) = (shown.knob, shelf.loadpoint) {
-                    let way = Way {
-                        address: self.config.address.clone(),
-                        within: self.config.pace.answer,
+                let knob = shown.knob.zip(shelf.loadpoint);
+                let way = knob.map(|(knob, place)| -> Arc<dyn Control> {
+                    Arc::new(Way {
+                        address: config.address.clone(),
+                        within: config.pace.answer,
                         place,
                         knob,
-                    };
-                    self.places.put(&id, allowed, Arc::new(way));
-                }
+                    })
+                });
+                self.board
+                    .show_with(&shelf.info, &shown.thing, state, shown.more, way)?;
             }
         }
         self.shown = now;
@@ -376,13 +360,19 @@ struct Way {
     knob: Knob,
 }
 
-impl Settable for Way {
-    fn set(&self, wish: Wish) -> BoxFuture<'_, Result<(), NotDone>> {
+impl Control for Way {
+    fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
         Box::pin(async move {
-            let value = match wish {
-                Wish::Option(option) => option,
-                Wish::Number(value) => number(value).ok_or(NotDone::NotTaken)?,
+            let value = match command {
+                Command::Select(option) => Some(option),
+                Command::Number(value) if self.knob == Knob::LimitSoc && value.fract() != 0.0 => {
+                    let why = "the limit is a number without a fraction";
+                    return Err(ControlError::Unsuitable(why.to_owned()));
+                }
+                Command::Number(value) => number(value),
+                _ => None,
             };
+            let value = value.ok_or(ControlError::NotSupported)?;
             // In the interface the charge points are counted from 1.
             let place = self.place + 1;
             let order = Question {

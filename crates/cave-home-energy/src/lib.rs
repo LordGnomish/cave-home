@@ -63,8 +63,8 @@
 //! # For the adapters
 //!
 //! [`Board`] shows sensors with the classes and the units of Home Assistant,
-//! [`Settings`] has the services with which something is set, [`http`] asks a
-//! device in the house one question, and [`Pace`] says how long to wait.
+//! [`http`] asks a device in the house one question, and [`Pace`] says how long
+//! to wait.
 
 pub mod address;
 pub mod balance;
@@ -73,7 +73,6 @@ mod house;
 pub mod http;
 mod kept;
 mod pace;
-pub mod set;
 mod shown;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -82,5 +81,4 @@ pub use address::{Address, NoAddress};
 pub use house::{Battery, Car, Energy, EnergyConfig, EnergyError, Flow, Grid, Roof};
 pub use kept::Kept;
 pub use pace::{Pace, Pauses};
-pub use set::{Allowed, NotDone, Places, Settable, Settings, Wish};
 pub use shown::{Board, Kind, Lang, Name, Thing, moment, number, on_off, read_number, tidy};

@@ -19,7 +19,7 @@ adr              = "ADR-007, ADR-035"
 spec_sources     = [
     "home-assistant/core 2026.5.2, homeassistant/components/sensor/const.py — device classes, units, state classes",
     "home-assistant/core 2026.5.2, homeassistant/components/sensor/recorder.py::reset_detected — when a counter has begun again",
-    "home-assistant/core 2026.5.2, homeassistant/components/{number,select}/__init__.py — what set_value and select_option take",
+    "home-assistant/core 2026.5.2, homeassistant/components/{number,select}/__init__.py — the attributes of a number and of a select",
     "Conservation of energy: what comes into the house goes somewhere",
 ]
 ported_at        = "2026-12-23"
@@ -57,10 +57,6 @@ upstream = "homeassistant/components/sensor/const.py, components/{number,select}
 ours     = "src/shown.rs::{Kind,Board}"
 
 [[mapped]]
-upstream = "homeassistant/components/{number,select}/__init__.py — set_value and select_option, checked against limits and options"
-ours     = "src/set.rs::Settings, as services of each adapter"
-
-[[mapped]]
 spec = "One question to a device over HTTP/1.1, with a time, a size, and a name and a password"
 ours = "src/{http,address}.rs"
 
@@ -89,11 +85,6 @@ note     = "Long-term statistics belong to cave-home-history."
 area     = "Other devices that are measured one by one, a heat pump say"
 priority = "phase-1b"
 note     = "They are in the rest."
-
-[[unmapped]]
-area     = "number.set_value and select.select_option for the whole home"
-priority = "phase-1b"
-note     = "They belong into cave-home-hub, next to the commands of a light."
 
 [[unmapped]]
 area     = "HTTPS to a device in the house"

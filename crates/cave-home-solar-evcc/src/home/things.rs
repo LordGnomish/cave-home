@@ -2,7 +2,7 @@
 //! What evcc says, as things to show in the home, and what of it can be set.
 
 use super::state::{Said, State};
-use cave_home_energy::{Allowed, Kind, Lang, Name, Thing, number, tidy};
+use cave_home_energy::{Kind, Lang, Name, Thing, number, tidy};
 use cave_home_hub::{Attributes, DeviceInfo};
 use serde_json::json;
 
@@ -38,17 +38,17 @@ impl Knob {
 }
 
 /// Something to show, and how it is.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shown {
     pub thing: Thing,
     pub state: Option<String>,
     pub more: Attributes,
     /// How it is set, if it can be.
-    pub knob: Option<(Knob, Allowed)>,
+    pub knob: Option<Knob>,
 }
 
 /// A device with its things.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shelf {
     /// What the unique ids of its things begin with.
     pub prefix: String,
@@ -85,12 +85,9 @@ impl Shelf {
         knob: Knob,
         name: Name,
         (class, unit): (&str, &str),
-        (allowed, step): (Allowed, f64),
+        (least, most, step): (f64, f64, f64),
         value: Option<f64>,
     ) {
-        let (Allowed::Between(least, most) | Allowed::Whole(least, most)) = allowed else {
-            return;
-        };
         let shown = self.put(knob.path(), Kind::Setting, name, value.and_then(number));
         let more = [
             ("min", json!(least)),
@@ -102,7 +99,7 @@ impl Shelf {
         ];
         let more = more.into_iter().filter(|(_, value)| *value != "");
         shown.more = more.map(|(name, value)| (name.to_owned(), value)).collect();
-        shown.knob = Some((knob, allowed));
+        shown.knob = Some(knob);
     }
 }
 
@@ -211,8 +208,7 @@ fn loadpoint(says: Said<'_>, place: usize, id: &str, language: Lang) -> Shelf {
     let mode = says.text("mode").filter(|mode| modes.contains(mode));
     let choice = shelf.put("mode", Kind::Choice, MODE, mode.map(str::to_owned));
     choice.more = Attributes::from([("options".to_owned(), json!(modes))]);
-    let options = modes.iter().map(|mode| (*mode).to_owned()).collect();
-    choice.knob = Some((Knob::Mode, Allowed::OneOf(options)));
+    choice.knob = Some(Knob::Mode);
 
     // A heat pump at a charge point has degrees where a car has percent, and
     // a socket that is only switched has no current.
@@ -223,7 +219,7 @@ fn loadpoint(says: Said<'_>, place: usize, id: &str, language: Lang) -> Shelf {
             Knob::LimitSoc,
             LIMIT,
             ("", "%"),
-            (Allowed::Whole(0.0, 100.0), 1.0),
+            (0.0, 100.0, 1.0),
             says.number("limitSoc"),
         );
     }
@@ -233,20 +229,14 @@ fn loadpoint(says: Said<'_>, place: usize, id: &str, language: Lang) -> Shelf {
             Knob::MinCurrent,
             LEAST_CURRENT,
             ("current", "A"),
-            (
-                Allowed::Between(LEAST_AMPERES, most.unwrap_or(MOST_AMPERES)),
-                LEAST_AMPERES,
-            ),
+            (LEAST_AMPERES, most.unwrap_or(MOST_AMPERES), LEAST_AMPERES),
             least,
         );
         shelf.setting(
             Knob::MaxCurrent,
             MOST_CURRENT,
             ("current", "A"),
-            (
-                Allowed::Between(least.unwrap_or(LEAST_AMPERES), MOST_AMPERES),
-                1.0,
-            ),
+            (least.unwrap_or(LEAST_AMPERES), MOST_AMPERES, 1.0),
             most,
         );
     }

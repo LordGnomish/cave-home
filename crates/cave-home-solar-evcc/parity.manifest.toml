@@ -153,11 +153,6 @@ area     = "An evcc behind a name and a password or behind HTTPS"
 priority = "phase-1b"
 note     = "The interface for charge points needs none; a proxy in front of it would."
 
-[[unmapped]]
-area     = "number.set_value and select.select_option of the home"
-priority = "phase-1b"
-note     = "The home has no such services yet; evcc.set_value and evcc.select_option take the same."
-
 # ---- spec_test (designed from spec / first principles) ---------------------
 
 [[spec_test]]

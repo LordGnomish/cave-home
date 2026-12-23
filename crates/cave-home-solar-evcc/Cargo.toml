@@ -31,7 +31,7 @@ home = [
 ]
 
 [dependencies]
-# Sensors as Home Assistant has them, HTTP, and services to set something.
+# Sensors as Home Assistant has them, and HTTP.
 cave-home-energy = { path = "../cave-home-energy", optional = true }
 cave-home-hub    = { path = "../cave-home-hub", optional = true }
 futures    = { version = "0.3", optional = true }

@@ -109,6 +109,8 @@ async fn what_somebody_has_removed_stays_away() -> TestResult {
     show(&mut board, &device, "7")?;
     device.name = Some("House".to_owned());
     show(&mut board, &device, "8")?;
+    assert_eq!(home.state("sensor.house_roof"), None);
+    assert_eq!(home.home.own_entities("test").len(), 1);
     assert_eq!(home.state("sensor.roof").as_deref(), Some("1"));
     board.take_away("")?;
     assert_eq!(home.state("sensor.roof").as_deref(), Some("1"));

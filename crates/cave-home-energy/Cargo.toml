@@ -23,15 +23,14 @@ subpath = "homeassistant/components/{sensor,binary_sensor,number,select}"
 [features]
 # A home in a folder of its own and a device that answers over HTTP, for the
 # tests of the adapters.
-testing = ["tokio/io-util", "tokio/macros"]
+testing = ["dep:futures", "dep:parking_lot", "tokio/io-util", "tokio/macros"]
 
 [dependencies]
-cave-home-automation = { path = "../cave-home-automation" }
-cave-home-hub        = { path = "../cave-home-hub" }
+cave-home-hub  = { path = "../cave-home-hub" }
 # Name and password for a device that asks for them (HTTP Basic). In the
 # workspace already.
 base64         = "0.22"
-futures        = "0.3"
+futures        = { version = "0.3", optional = true }
 # HTTP to one address in the house: no TLS, no proxy of the system and no
 # redirects, which a larger client brings along.
 http-body-util = "0.1"
@@ -40,7 +39,7 @@ hyper-util     = { version = "0.1", default-features = false, features = ["tokio
 # When a day of the household begins: the version and the features
 # cave-home-automation has, whose clock does not say that.
 jiff           = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-always"] }
-parking_lot    = "0.12"
+parking_lot    = { version = "0.12", optional = true }
 serde          = { version = "1", features = ["derive"] }
 serde_json     = "1"
 thiserror      = "2"
@@ -49,7 +48,9 @@ tokio          = { version = "1", features = ["macros", "net", "rt", "sync", "ti
 tracing        = "0.1"
 
 [dev-dependencies]
+cave-home-automation = { path = "../cave-home-automation" }
 cave-home-energy = { path = ".", features = ["testing"] }
+parking_lot = "0.12"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 
 [lints]

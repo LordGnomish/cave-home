@@ -7,6 +7,7 @@
 use crate::Address;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use cave_home_hub::ControlError;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Bytes;
 use hyper::client::conn::http1;
@@ -33,6 +34,19 @@ pub enum NoAnswer {
     Locked,
     /// The device does not do it.
     Refused,
+}
+
+/// What somebody is told who wanted to set something.
+impl From<NoAnswer> for ControlError {
+    fn from(why: NoAnswer) -> Self {
+        match why {
+            NoAnswer::Silence => Self::Unreachable("check that it has power".to_owned()),
+            NoAnswer::Locked => Self::Unsuitable("it wants another password".to_owned()),
+            NoAnswer::Strange | NoAnswer::Refused => {
+                Self::Unsuitable("it did not take this value".to_owned())
+            }
+        }
+    }
 }
 
 /// The name and the password for the page of a device.

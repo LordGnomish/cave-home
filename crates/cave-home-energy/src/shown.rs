@@ -2,9 +2,10 @@
 //! What an adapter shows in the home, in the form Home Assistant gives it
 //! (`components/{sensor,binary_sensor,number,select}`, release 2026.5.2).
 
-use cave_home_hub::{Attributes, DeviceInfo, Home, NewEntity, Refused};
+use cave_home_hub::{Attributes, Control, DeviceInfo, Home, NewEntity, OwnEntity, Refused};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use time::macros::format_description;
 use time::{OffsetDateTime, UtcOffset};
 
@@ -160,9 +161,11 @@ pub struct Thing {
     pub name: String,
 }
 
-/// The entities of one adapter: each is added when it is shown for the first
-/// time, and again when its name has changed. One that is as it was is not
-/// reported again.
+/// The entities of one adapter.
+///
+/// Each is added when it is shown for the first time, and again when its name
+/// has changed. One that is as it was is not reported again, and one that
+/// somebody has removed from the home stays away until the next start.
 #[derive(Debug)]
 pub struct Board {
     home: Home,
@@ -173,7 +176,7 @@ pub struct Board {
 
 #[derive(Debug)]
 struct Added {
-    id: String,
+    entity: OwnEntity,
     name: String,
     /// What the home has, `None` if it is not available.
     last: Option<(String, Attributes)>,
@@ -202,7 +205,7 @@ impl Board {
     }
 
     /// Show `thing` of `device`: `state`, or that it is unknown, and `more`
-    /// next to the attributes of its kind. Returns its entity id.
+    /// next to the attributes of its kind.
     ///
     /// # Errors
     /// The home has stopped, or `device` has nothing to tell it by.
@@ -212,7 +215,23 @@ impl Board {
         thing: &Thing,
         state: Option<&str>,
         more: Attributes,
-    ) -> Result<String, Refused> {
+    ) -> Result<(), Refused> {
+        self.show_with(device, thing, state, more, None)
+    }
+
+    /// The same for something that can be set: `way` is the way to it. The
+    /// limits and the options the home goes by are in `more`.
+    ///
+    /// # Errors
+    /// As for [`show`](Self::show).
+    pub fn show_with(
+        &mut self,
+        device: &DeviceInfo,
+        thing: &Thing,
+        state: Option<&str>,
+        more: Attributes,
+        way: Option<Arc<dyn Control>>,
+    ) -> Result<(), Refused> {
         let Thing {
             unique_id,
             kind,
@@ -224,6 +243,10 @@ impl Board {
         let mut attributes = kind.attributes();
         attributes.extend(more);
         let now = (state.unwrap_or("unknown").to_owned(), attributes);
+        let known = self.added.get(&key);
+        if known.is_some_and(|added| added.entity.id().is_none()) {
+            return Ok(());
+        }
         let known = self.added.remove(&key);
         let known = known.filter(|added| added.name == name);
         let mut added = if let Some(added) = known {
@@ -236,21 +259,19 @@ impl Board {
                 name: name.clone(),
                 device: Some(device.clone()),
             };
-            let id = self.home.add_entity(entity, None)?;
             Added {
-                id,
+                entity: self.home.add(entity, way)?,
                 name,
                 last: None,
             }
         };
         if added.last.as_ref() != Some(&now) {
             let (state, attributes) = &now;
-            self.home.report(&added.id, state, attributes.clone())?;
+            is_there(added.entity.report(state, attributes.clone()))?;
             added.last = Some(now);
         }
-        let id = added.id.clone();
         self.added.insert(key, added);
-        Ok(id)
+        Ok(())
     }
 
     /// Have everything whose unique id begins with `prefix` not available.
@@ -268,11 +289,19 @@ impl Board {
     pub fn take_away_if(&mut self, is_meant: impl Fn(&str) -> bool) -> Result<(), Refused> {
         for ((_, unique_id), added) in &mut self.added {
             if is_meant(unique_id) && added.last.is_some() {
-                self.home.set_available(&added.id, false)?;
+                is_there(added.entity.set_available(false))?;
                 added.last = None;
             }
         }
         Ok(())
+    }
+}
+
+/// That somebody has removed an entity is no reason to end.
+fn is_there(answer: Result<(), Refused>) -> Result<(), Refused> {
+    match answer {
+        Err(Refused::Removed(_)) => Ok(()),
+        answer => answer,
     }
 }
 
