@@ -74,8 +74,12 @@ spec = "`run --plan` prints the bring-up plan, marks the parts a home does not s
 ours = "src/main.rs::show_plan, src/server.rs::starts, src/cli.rs::Command::Plan"
 
 [[mapped]]
-spec = "A command that is not ready yet (status, node list, node join, backup, restore) says so in one sentence on the error output, names what has not happened, and ends with exit code 1; the help marks it"
+spec = "A command that is not ready yet (status, node list, node join) says so in one sentence on the error output, names what has not happened, and ends with exit code 1; the help marks it"
 ours = "src/main.rs::not_ready, src/cli.rs::help_text"
+
+[[mapped]]
+spec = "`backup` makes a locked copy of the home in the folder that was named once, shows a new key once, and looks at a copy; `restore` puts the home back from one, all of it or nothing (cave-home-backup). `run` does not make copies by itself yet"
+ours = "src/copies.rs, src/main.rs::about_copies"
 
 [[mapped]]
 spec = "Arg-parse error cases → typed errors, no panic"
@@ -160,8 +164,10 @@ spec = "The home core (Component::Core) in the hub's own process (ADR-035): Home
 ours = "src/server.rs::{RuntimeConfig::for_role,run_until_on_listeners_with_home}, src/household.rs::{PreparedHousehold,Household}"
 
 [[mapped]]
-spec = "Connected devices (Component::Integrations) in the home core of the running program: those with Tasmota that sign in to device messaging (cave-home-devices, a client inside the process), what belongs to the Hue bridge that somebody has paired (cave-home-hue; <data folder>/hue-bridge.json), a KNX installation (cave-home-knx; section `knx`), robot vacuums with Valetudo (cave-home-vacuum; those at device messaging by themselves, others in the section `valetudo`), and the messages to the phones (cave-home-notify; <data folder>/notifications.yaml)"
-ours = "src/adapters/{tasmota,hue,knx,vacuums,messages}.rs, src/messaging.rs::Clients"
+spec = "Connected devices (Component::Integrations) in the home core of the running program: those with Tasmota that sign in to device messaging (cave-home-devices, a client inside the process), what belongs to the Hue bridge that somebody has paired (cave-home-hue; <data folder>/hue-bridge.json), a KNX installation (cave-home-knx; section `knx`), a free@home system (cave-home-freeathome; section `freeathome`, <data folder>/free-at-home.json), robot vacuums with Valetudo (cave-home-vacuum; those at device messaging by themselves, others in the section `valetudo`), and the messages to the phones (cave-home-notify; <data folder>/notifications.yaml)"
+ours = "src/adapters/{tasmota,hue,knx,freeathome,vacuums,messages}.rs, src/messaging.rs::Clients"
+spec = "Connected devices (Component::Integrations) in the home core of the running program: those with Tasmota that sign in to device messaging (cave-home-devices, a client inside the process), what belongs to the Hue bridge that somebody has paired (cave-home-hue; <data folder>/hue-bridge.json), a KNX installation (cave-home-knx; section `knx`), robot vacuums with Valetudo (cave-home-vacuum; those at device messaging by themselves, others in the section `valetudo`), the controller of a garden (cave-home-water; section `opensprinkler`), and the messages to the phones (cave-home-notify; <data folder>/notifications.yaml)"
+ours = "src/adapters/{tasmota,hue,knx,opensprinkler,vacuums,messages}.rs, src/messaging.rs::Clients"
 
 [[mapped]]
 spec = "Where the home is, the sun, zones and people (cave-home-presence; sections `homeassistant`, `zone`, `person`, `sun`), and that the home remembers what happens, without where people are (cave-home-history; sections `recorder`, `history`), next to the home core (Component::Core)"
@@ -300,9 +306,9 @@ priority = "phase-1b"
 note     = "ADR-005: the binary is the unit of install/upgrade/rollback. The atomic-swap + health-gated rollback mechanics are filesystem/OS-bound and land with the deployment-bootstrap work; the health verdict they gate on is implemented here."
 
 [[unmapped]]
-area     = "Live `status` / `node list` / `node join` / `backup` / `restore` execution"
+area     = "Live `status` / `node list` / `node join` execution"
 priority = "phase-1b"
-note     = "These verbs parse to typed Commands today; their action needs a client to the running home (state to read, nodes to enumerate, snapshots to take). Until then each of them says that it is not ready yet and ends with exit code 1."
+note     = "These verbs parse to typed Commands today; their action needs a client to the running home (state to read, nodes to enumerate). Until then each of them says that it is not ready yet and ends with exit code 1."
 
 [[unmapped]]
 area     = "Pre-7.1-kernel / 32-bit / legacy compatibility shims"
@@ -374,6 +380,10 @@ ours         = "tests/program.rs (a Hue bridge)"
 [[spec_test]]
 designed_for = "A robot vacuum in the program as a process: it stands in configuration.yaml with a secret password, a rule sends it off, and one that does not answer is a line with what to do. What else such a robot does is tested in cave-home-vacuum"
 ours         = "tests/milestone_m1/robots.rs::*, src/adapters/vacuums.rs::tests::*"
+
+[[spec_test]]
+designed_for = "An OpenSprinkler in the program as a process: it stands in configuration.yaml with a secret password, rules open and close a station, a wrong password and mistakes are sentences without it. What else a garden does is tested in cave-home-water"
+ours         = "tests/garden/main.rs::*, src/adapters/opensprinkler.rs::tests::*"
 
 [[spec_test]]
 designed_for = "The service for systemd, the steps in the README and the program agree on where the program and its data are, and it starts `run` with the default settings"

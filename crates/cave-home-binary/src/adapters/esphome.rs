@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: Apache-2.0
+//! `esphome:`: the devices with `ESPHome` in the home, a list.
+//!
+//! Home Assistant 2026.5.2 asks for them in a dialogue, and `host`, `port` and
+//! `password` are its names. The key stands behind `encryption` and `key`, as in
+//! the settings of the device itself, from where somebody copies it.
+//!
+//! What stands behind `key` and `password` is in no message, also if it is wrong
+//! and also if it is no secret: whoever reads the log is not to see it.
+
+use super::{Adapter, NotNow, With};
+use crate::configuration::{HomeSettings, Reading, Section};
+use crate::log::log_line;
+use cave_home_configuration::{Expected, Field, Node, Value};
+use cave_home_esphome::adapter::{DeviceConfig, Key, MacAddress, Password};
+use std::collections::BTreeSet;
+use std::future::{Future, ready};
+
+pub struct Esphome;
+
+/// What one of them is, in a message.
+const ONE: &str = "an ESPHome device";
+
+/// What to do about a key that is none.
+const NO_KEY: &str = "is not the key of an ESPHome device, which has 44 characters and ends with \
+                      `=`; copy it from the settings of the device";
+
+const WHERE_THE_KEY_STANDS: &str = "`encryption` needs the key of the device below it: `encryption: {key: !secret key_of_the_lamp}`";
+
+impl Adapter for Esphome {
+    const NAME: &'static str = "your ESPHome devices";
+    type Settings = Vec<DeviceConfig>;
+    type Running = cave_home_esphome::adapter::Esphome;
+
+    fn read(reading: &mut Reading, _: &HomeSettings) -> Option<Vec<DeviceConfig>> {
+        reading.section("esphome", settings)
+    }
+
+    fn start(
+        settings: &Vec<DeviceConfig>,
+        with: &With,
+    ) -> impl Future<Output = Result<Self::Running, NotNow>> + Send {
+        log_line(&match settings.len() {
+            1 => "your home connects to your ESPHome device".to_owned(),
+            count => format!("your home connects to your {count} ESPHome devices"),
+        });
+        let started = Self::Running::start(settings.clone(), with.home.clone());
+        ready(started.map_err(|error| NotNow::Never(error.to_string())))
+    }
+
+    async fn stop(running: Self::Running) {
+        running.stop().await;
+    }
+}
+
+fn settings(section: &Section<'_>) -> Option<Vec<DeviceConfig>> {
+    let mut places = BTreeSet::new();
+    let mut devices = Vec::new();
+    for node in section.items() {
+        let Some(device) = device(node, section) else {
+            continue;
+        };
+        if !places.insert((device.host.to_lowercase(), device.port)) {
+            let what = "this ESPHome device stands there twice; remove one of the two";
+            section.found.problem(&node.place, what);
+        }
+        devices.push(device);
+    }
+    // Without one there is nothing to start.
+    (!devices.is_empty()).then_some(devices)
+}
+
+/// The device that `node` describes. If something about it is wrong, that is
+/// told.
+fn device(node: &Node, section: &Section<'_>) -> Option<DeviceConfig> {
+    let block = node.block(ONE, section.found)?;
+    let host = block.needed("host", |node| {
+        let host = node.to_text()?.trim();
+        let expected = Expected::Said("the address of the device, such as `192.0.2.30`");
+        (!host.is_empty()).then(|| host.to_owned()).ok_or(expected)
+    });
+    let port = block.take("port", |node| node.to_whole(1..=65_535));
+    let key = block.field("encryption").and_then(|field| {
+        let Value::Fields(_) = field.value.value else {
+            section.found.problem(&field.place, WHERE_THE_KEY_STANDS);
+            return None;
+        };
+        let encryption = field.value.block("`encryption`", section.found)?;
+        let Some(key) = encryption.field("key") else {
+            section.found.problem(&field.place, WHERE_THE_KEY_STANDS);
+            return None;
+        };
+        encryption.finish();
+        secret(key, section, NO_KEY, |text| text.parse::<Key>().ok())
+    });
+    let password = block.field("password").and_then(|field| {
+        let what = "needs the password of the device";
+        secret(field, section, what, |text| {
+            Some(Password::from(text.to_owned()))
+        })
+    });
+    let name = block.take("name", |node| node.to_text().map(str::to_owned));
+    let mac = block.take("mac", |node| {
+        let expected = Expected::Said("a MAC address such as `00:00:5E:00:53:21`");
+        node.to_text()?.parse::<MacAddress>().map_err(|_| expected)
+    });
+    block.finish();
+    let mut device = DeviceConfig::new(host?);
+    if let Some(port) = port.and_then(|port| u16::try_from(port).ok()) {
+        device.port = port;
+    }
+    Some(DeviceConfig {
+        key,
+        password,
+        name,
+        mac,
+        ..device
+    })
+}
+
+/// What `read` makes of the text in `field`. If it makes nothing of it, `wrong`
+/// says so without the text.
+fn secret<T>(
+    field: &Field,
+    section: &Section<'_>,
+    wrong: &str,
+    read: impl FnOnce(&str) -> Option<T>,
+) -> Option<T> {
+    let text = field.value.to_text().ok().map(str::trim);
+    let found = text.filter(|text| !text.is_empty()).and_then(read);
+    if found.is_none() {
+        let what = format!("`{}` {wrong}", field.name);
+        section.found.problem(&field.place, what);
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::configuration::testing::{home_with, told};
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// 32 times the letter A.
+    const KEY: &str = "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE=";
+
+    fn read(section: &str) -> std::io::Result<(Option<Vec<DeviceConfig>>, Vec<String>)> {
+        let mut reading = home_with(&format!("esphome:{section}\n"))?;
+        let settings = Esphome::read(&mut reading, &HomeSettings::default());
+        Ok((settings, told(reading)))
+    }
+
+    #[test]
+    fn a_device_is_its_address_and_what_there_is_to_know_about_it() -> TestResult {
+        let garage = DeviceConfig::new("192.0.2.30");
+        let attic = DeviceConfig {
+            port: 6054,
+            key: Some(Key::from([b'A'; 32])),
+            password: Some(Password::from("7".to_owned())),
+            name: Some("attic".to_owned()),
+            mac: Some("00:00:5E:00:53:21".parse()?),
+            ..DeviceConfig::new("attic.example.net")
+        };
+        let of_the_attic = format!(
+            "{{host: ' attic.example.net', port: 6054, encryption: {{key: {KEY}}}, password: 7, \
+             name: attic, mac: 00005e005321}}"
+        );
+        for (section, expected) in [
+            (String::new(), None),
+            (" []".to_owned(), None),
+            // One of them needs no list.
+            (
+                "\n  host: 192.0.2.30".to_owned(),
+                Some(vec![garage.clone()]),
+            ),
+            (
+                format!("\n  - host: 192.0.2.30\n  - {of_the_attic}"),
+                Some(vec![garage, attic]),
+            ),
+        ] {
+            let (settings, told) = read(&section)?;
+            assert_eq!(settings, expected, "{section}");
+            assert_eq!(told, [""; 0], "{section}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_mistake_is_a_sentence_with_its_line() -> TestResult {
+        for (section, expected) in [
+            ("\n  - port: 6053", "line 2: an ESPHome device needs `host`"),
+            (
+                "\n  - host: ''",
+                "line 2: `host` needs the address of the device, such as `192.0.2.30`, not ``",
+            ),
+            (
+                "\n  - host: a\n    port: 70000",
+                "line 3: `port` needs a whole number from 1 to 65535, not `70000`",
+            ),
+            (
+                "\n  - host: a\n    mac: garage",
+                "line 3: `mac` needs a MAC address such as `00:00:5E:00:53:21`, not `garage`",
+            ),
+            (
+                "\n  - host: a\n    adress: b",
+                "line 3: `adress` is not a field of an ESPHome device",
+            ),
+            (
+                "\n  - host: garage\n  - host: b\n  - host: Garage",
+                "line 4: this ESPHome device stands there twice; remove one of the two",
+            ),
+        ] {
+            let (settings, told) = read(section)?;
+            assert_eq!(settings, None, "{section}");
+            assert_eq!(told, [expected], "{section}");
+        }
+        Ok(())
+    }
+
+    /// Somebody has copied half of it, or written it in the wrong place. It is
+    /// still the key of a door.
+    #[test]
+    fn a_key_or_a_password_that_is_wrong_is_not_in_the_message() -> TestResult {
+        let no_key = format!("line 3: `key` {NO_KEY}");
+        let no_place = format!("line 3: {WHERE_THE_KEY_STANDS}");
+        for (field, expected) in [
+            ("encryption: {key: QUFBQUFB}", &*no_key),
+            ("encryption: {key: [QUFBQUFB]}", &*no_key),
+            ("encryption: {key: null}", &*no_key),
+            ("encryption: QUFBQUFB", &*no_place),
+            ("encryption: 'key:QUFBQUFB'", &*no_place),
+            ("encryption: [QUFBQUFB]", &*no_place),
+            ("encryption: {}", &*no_place),
+            ("encryption:", &*no_place),
+            (
+                "password: [QUFBQUFB]",
+                "line 3: `password` needs the password of the device",
+            ),
+            (
+                "password: ''",
+                "line 3: `password` needs the password of the device",
+            ),
+        ] {
+            let (settings, told) = read(&format!("\n  - host: a\n    {field}"))?;
+            assert_eq!(settings, None, "{field}");
+            assert_eq!(told, [expected], "{field}");
+        }
+        let (settings, _) = read(&format!("\n  - {{host: a, encryption: {{key: {KEY}}}}}"))?;
+        let printed = format!("{settings:?}");
+        assert!(
+            printed.contains("host") && !printed.contains(KEY),
+            "{printed}"
+        );
+        Ok(())
+    }
+}

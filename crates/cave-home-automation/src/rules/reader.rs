@@ -13,6 +13,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::automation::AutomationConfig;
+use crate::automation::plan::Plan;
 use crate::state::valid_entity_id;
 use crate::template::Names;
 
@@ -51,7 +52,11 @@ const RULE: Shape = Shape {
         "alias",
         "description",
         "mode",
+        "max",
+        "max_exceeded",
         "initial_state",
+        "variables",
+        "trigger_variables",
         "triggers",
         "conditions",
         "actions",
@@ -61,13 +66,8 @@ const RULE: Shape = Shape {
         ("condition", "conditions"),
         ("action", "actions"),
     ],
-    // `max` counts for the modes a home here does not have.
-    no_effect: &["max", "max_exceeded", "trace", "hide_entity"],
-    not_yet: &[
-        ("variables", NotYet::Variables),
-        ("trigger_variables", NotYet::Variables),
-        ("use_blueprint", NotYet::Blueprint),
-    ],
+    no_effect: &["trace", "hide_entity"],
+    not_yet: &[("use_blueprint", NotYet::Blueprint)],
 };
 
 /// The fields a part was given, under the names they have today.
@@ -120,8 +120,27 @@ impl<'n> From<&'n Field> for Spot<'n> {
 pub(super) struct Reader<'f> {
     pub found: &'f mut Findings,
     names: Names,
+    /// The variables of the rule that is read, those of its blocks as well.
+    variables: BTreeSet<String>,
     pairs: usize,
+    /// It reads a trigger that a step waits for, which knows what has started
+    /// the rule.
+    pub(super) is_in_run: bool,
 }
+
+/// When a template is asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Asked {
+    /// While the rule is at work, or its triggers are.
+    InRun,
+    /// Once, when the home begins to follow the rule: without its states.
+    Before,
+    /// There can be no template.
+    Never,
+}
+
+/// What the engine itself gives to the templates of a rule.
+const GIVEN: [&str; 5] = ["trigger", "this", "context", "wait", "repeat"];
 
 /// The rules of `document`.
 pub(super) fn rules(document: &Document, found: &mut Findings) -> Vec<Rule> {
@@ -163,7 +182,9 @@ impl<'f> Reader<'f> {
         Self {
             found,
             names: Names::new(),
+            variables: BTreeSet::new(),
             pairs: 0,
+            is_in_run: false,
         }
     }
 }
@@ -182,30 +203,38 @@ impl Reader<'_> {
         };
         let alias = words("alias");
         let description = words("description");
-        if let Some(field) = given.get("mode") {
-            self.mode(field.into());
-        }
+        self.variables = GIVEN.map(str::to_owned).into();
+        variables_in(node, &mut self.variables);
+        let mut plan = Plan::default();
+        self.beside(&given, &mut plan);
+        let named = self.named(&given, "variables", Asked::InRun);
+        plan.variables = named.unwrap_or_default();
+        let named = self.named(&given, "trigger_variables", Asked::Before);
+        plan.trigger_variables = named.unwrap_or_default();
         let enabled = given
             .get("initial_state")
             .is_none_or(|field| self.yes_or_no(field.into()).unwrap_or(true));
         // A blueprint brings its triggers and actions along.
         let is_whole = node.field("use_blueprint").is_none();
-        let mut triggers = Vec::new();
         if is_whole || given.get("triggers").is_some() {
             if let Ok(field) = self.need(&given, "triggers") {
-                self.triggers(field.into(), &mut triggers);
+                plan.triggers = self.triggers(field.into());
             }
         }
-        let conditions = given
+        plan.conditions = given
             .get("conditions")
             .map(|field| self.conditions(field.into()))
             .unwrap_or_default();
-        let mut actions = Vec::new();
         if is_whole || given.get("actions").is_some() {
             if let Ok(field) = self.need(&given, "actions") {
-                actions = self.some_steps(field.into(), 0);
+                plan.steps = self.some_steps(field.into(), 0);
             }
         }
+        let plan = plan.simplified();
+        let (triggers, conditions, actions) = plan.lists();
+        // A rule that its lists say as well needs no more than them.
+        let is_simple = Plan::of_lists(&triggers, &conditions, &actions).is_same(&plan);
+        let plan = (!is_simple).then(|| Box::new(plan));
         let (id, place) = id.unzip();
         Some(Draft {
             rule: Rule {
@@ -216,6 +245,7 @@ impl Reader<'_> {
                     conditions,
                     actions,
                     enabled,
+                    plan,
                 },
                 description,
                 line: node.at.line,
@@ -269,22 +299,19 @@ impl Reader<'_> {
         Ok(id.to_owned())
     }
 
-    fn mode(&mut self, spot: Spot<'_>) {
-        let Ok(mode) = self.word(spot) else { return };
-        if mode == "single" {
-            return;
+    /// One of the words for a mode.
+    pub(super) fn mode<'n>(&mut self, spot: Spot<'n>) -> Read<&'n str> {
+        let mode = self.word(spot)?;
+        if MODES.contains(&mode) {
+            return Ok(mode);
         }
-        let problem = if MODES.contains(&mode) {
-            ProblemKind::NotYet(NotYet::Mode(mode.to_owned()))
-        } else {
-            ProblemKind::WrongWord {
-                field: "mode",
-                word: cut(mode),
-                words: &MODES,
-                nearest: nearest(mode, MODES),
-            }
+        let problem = ProblemKind::WrongWord {
+            field: "mode",
+            word: cut(mode),
+            words: &MODES,
+            nearest: nearest(mode, MODES),
         };
-        self.tell(spot.at, problem);
+        Err(self.tell(spot.at, problem))
     }
 
     pub(super) fn tell(&mut self, at: Place, kind: ProblemKind) -> Told {
@@ -328,9 +355,6 @@ impl Reader<'_> {
             } else if let Some(name) = shape.no_effect.iter().copied().find(is) {
                 self.found.note(shape.part, name, field.at.line);
             } else if let Some((_, what)) = shape.not_yet.iter().find(|(name, _)| is(name)) {
-                if matches!(what, NotYet::Repeat(_)) {
-                    given.meant.push("count");
-                }
                 self.tell(field.at, ProblemKind::NotYet(what.clone()));
             } else {
                 given.meant.extend(self.unknown_field(field, shape));
@@ -372,7 +396,7 @@ impl Reader<'_> {
         part: Part,
         field: &'static str,
         kinds: &'static [&'static str],
-    ) {
+    ) -> Told {
         if let Value::Fields(fields) = &node.value {
             for slip in fields.iter().take(100) {
                 if let Some(nearest) = nearest(&slip.name, kinds.iter().copied()) {
@@ -381,12 +405,11 @@ impl Reader<'_> {
                         part,
                         nearest: Some(nearest),
                     };
-                    self.tell(slip.at, problem);
-                    return;
+                    return self.tell(slip.at, problem);
                 }
             }
         }
-        self.tell(node.at, ProblemKind::Missing { field, part });
+        self.tell(node.at, ProblemKind::Missing { field, part })
     }
 
     pub(super) fn need<'n>(&mut self, given: &Given<'n>, name: &'static str) -> Read<&'n Field> {
@@ -426,7 +449,37 @@ impl Reader<'_> {
     /// whatever else it says.
     pub(super) fn is_off(&mut self, node: &Node) -> bool {
         let enabled = node.field("enabled").map(Spot::from);
+        let enabled = enabled.filter(|spot| match &spot.node.value {
+            Value::Text { text, .. } => !is_template(text),
+            _ => true,
+        });
         enabled.is_some_and(|spot| self.yes_or_no(spot).is_ok_and(|enabled| !enabled))
+    }
+
+    /// The template in `enabled`, if one says whether this part counts.
+    pub(super) fn enabled(&mut self, given: &Given<'_>) -> Read<Option<String>> {
+        let field = given.get("enabled");
+        let enabled = field.map(|field| self.enabled_in(field.into()));
+        enabled.unwrap_or(Ok(None))
+    }
+
+    pub(super) fn enabled_in(&mut self, spot: Spot<'_>) -> Read<Option<String>> {
+        match &spot.node.value {
+            Value::Text { text, .. } if is_template(text) => {
+                self.template(spot, "enabled", Asked::Before).map(Some)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// What `read` gives while templates can use `name` as well.
+    pub(super) fn with_variable<T>(&mut self, name: &str, read: impl FnOnce(&mut Self) -> T) -> T {
+        let is_new = self.variables.insert(name.to_owned());
+        let given = read(self);
+        if is_new {
+            self.variables.remove(name);
+        }
+        given
     }
 
     /// Counts what a list makes with another one.
@@ -599,18 +652,57 @@ impl Reader<'_> {
     }
 
     /// A template that can be used when it is asked.
-    pub(super) fn template(&mut self, spot: Spot<'_>, field: &'static str) -> Read<String> {
+    pub(super) fn template(
+        &mut self,
+        spot: Spot<'_>,
+        field: &'static str,
+        asked: Asked,
+    ) -> Read<String> {
         let Value::Text { text, .. } = &spot.node.value else {
             return Err(self.wrong(spot, Expected::Text));
         };
         if !is_template(text) {
             return Err(self.tell(spot.at, ProblemKind::NoTemplate { field }));
         }
+        self.checked(spot.at, text, asked)?;
+        Ok(text.clone())
+    }
+
+    /// Tells what keeps `template`, which stands at `at`, from being used.
+    pub(super) fn checked(&mut self, at: Place, template: &str, asked: Asked) -> Read<()> {
+        let before: &[&str] = if self.is_in_run { &[] } else { &GIVEN };
+        let names = template::Known {
+            names: &self.names,
+            variables: &self.variables,
+            before: (asked == Asked::Before).then_some(before),
+        };
         let mut told = None;
-        for problem in template::check(&self.names, text) {
-            told = Some(self.tell(spot.at, problem));
+        for problem in template::check(names, template) {
+            told = Some(self.tell(at, problem));
         }
-        told.map_or_else(|| Ok(text.clone()), Err)
+        told.map_or(Ok(()), Err)
+    }
+}
+
+/// The names that `node` and everything in it gives a value.
+fn variables_in(node: &Node, names: &mut BTreeSet<String>) {
+    match &node.value {
+        Value::List(items) => items.iter().for_each(|item| variables_in(item, names)),
+        Value::Fields(fields) => {
+            for field in fields {
+                match (field.name.as_str(), &field.value.value) {
+                    ("variables" | "trigger_variables", Value::Fields(own)) => {
+                        names.extend(own.iter().map(|named| named.name.clone()));
+                    }
+                    ("response_variable", Value::Text { text, .. }) => {
+                        names.insert(text.trim().to_owned());
+                    }
+                    _ => {}
+                }
+                variables_in(&field.value, names);
+            }
+        }
+        _ => {}
     }
 }
 
