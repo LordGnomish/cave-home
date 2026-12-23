@@ -306,6 +306,14 @@ impl Broker {
             return refuse_connect(c.client_id, ReasonCode::ProtocolError);
         };
 
+        // §3.1.3.3 — the Will is a message the client gives to the broker now.
+        // When it is published nobody is there who could be told.
+        if let Some(will) = &c.will {
+            if let Err(reason_code) = self.admit_will(username.as_deref(), will) {
+                return refuse_connect(c.client_id, reason_code);
+            }
+        }
+
         // §3.1.3.1 — assign a client id when the payload one is empty.
         let (client_id, assigned) = if c.client_id.is_empty() {
             (self.assign_client_id(), true)
@@ -371,6 +379,26 @@ impl Broker {
         }
         self.end_surplus_sessions(&mut actions);
         actions
+    }
+
+    /// Whether the broker takes `will` from a client that has signed in as
+    /// `username`: its topic is a Topic Name, and the topic rules let the client
+    /// publish there. The Reason Codes are those a PUBLISH is answered with
+    /// ([`Self::admit_publish`]); a CONNACK has them as well (§3.2.2.2).
+    ///
+    /// # Errors
+    /// The Reason Code of a Will that is not taken.
+    fn admit_will(&self, username: Option<&str>, will: &Will) -> Result<(), ReasonCode> {
+        if !valid_topic_name(&will.topic) {
+            return Err(ReasonCode::TopicNameInvalid);
+        }
+        if !self
+            .auth
+            .authorize(username, AclAction::Publish, &will.topic)
+        {
+            return Err(ReasonCode::NotAuthorized);
+        }
+        Ok(())
     }
 
     /// A client identifier for a client that has none (§3.1.3.1
