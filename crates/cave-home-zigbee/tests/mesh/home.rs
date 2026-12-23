@@ -501,6 +501,37 @@ async fn a_lamp_runs_through_its_colours() -> TestResult {
     Ok(())
 }
 
+/// The first wish takes several commands. Those of the second come after all of
+/// them, and what the lamp does then is the second.
+#[tokio::test]
+async fn two_wishes_do_not_mix() -> TestResult {
+    let scratch = Scratch::new()?;
+    let house = House::new(&scratch, vec![Device::lamp(LAMP)]).await?;
+    let lamp = "light.colour_lamp";
+    house.until_it_is(lamp, "off").await?;
+    told(&house);
+    let first = json!({
+        "entity_id": lamp, "xy_color": [0.7, 0.3], "effect": "colorloop", "flash": "short",
+    });
+    let second = json!({ "entity_id": lamp, "xy_color": [0.2, 0.2], "brightness": 100 });
+    let (one, other) = tokio::join!(
+        house.call("light", "turn_on", first),
+        house.call("light", "turn_on", second)
+    );
+    one?;
+    other?;
+    let commands: Vec<(u16, u8)> = told(&house)
+        .iter()
+        .map(|(cluster, command, _)| (*cluster, *command))
+        .collect();
+    let first = [(6, 1), (0x300, 0x07), (0x300, 0x44), (3, 0)];
+    let second = [(8, 4), (0x300, 0x44), (0x300, 0x07)];
+    assert_eq!(commands, [&first[..], &second[..]].concat());
+    house.until_it_has(lamp, "effect", &json!("off")).await?;
+    house.stop().await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_lamp_flashes() -> TestResult {
     let scratch = Scratch::new()?;
@@ -627,9 +658,18 @@ async fn a_plug_that_does_not_report_is_asked() -> TestResult {
 #[tokio::test]
 async fn a_removed_entity_speaks_for_nobody_else() -> TestResult {
     let scratch = Scratch::new()?;
-    let house = House::new(&scratch, vec![Device::plug(PLUG), Device::lamp(LAMP)]).await?;
+    let devices = vec![
+        Device::plug(PLUG),
+        Device::lamp(LAMP),
+        Device::climate(CLIMATE),
+    ];
+    let house = House::new(&scratch, devices).await?;
     house.until_it_is("switch.plug", "off").await?;
+    house
+        .until_it_is("sensor.climate_illuminance", "100")
+        .await?;
     house.home.remove_entity("switch.plug")?;
+    house.home.remove_entity("sensor.climate_temperature")?;
     let other = house.home.add(
         NewEntity {
             platform: "example".to_owned(),
@@ -655,7 +695,11 @@ async fn a_removed_entity_speaks_for_nobody_else() -> TestResult {
     let home = house.home.clone();
     house.zigbee.stop().await;
     assert!(home.states().is_state("switch.plug", "off"));
-    assert!(home.states().is_state("light.colour_lamp", "unavailable"));
+    // Neither the other things of the same device nor those of others are
+    // forgotten because of that.
+    for other in ["light.colour_lamp", "sensor.climate_illuminance"] {
+        assert!(home.states().is_state(other, "unavailable"), "{other}");
+    }
     house.mesh.stop().await?;
     home.stop().await?;
     Ok(())

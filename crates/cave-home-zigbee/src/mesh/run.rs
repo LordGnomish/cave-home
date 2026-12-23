@@ -103,9 +103,6 @@ const STRANGER_MESSAGES: usize = 8;
 /// How long a removed device is not listened to: it may say a last word after it
 /// has left, and that does not bring it back.
 const FAREWELL: Duration = Duration::from_secs(60);
-/// The longest time between two questions to a silent device whether it is there.
-/// One that has power again says so itself.
-const SELDOM: Duration = Duration::from_secs(15 * 60);
 /// How long a repeat of a command with the same number is no new one.
 const REPEAT: Duration = Duration::from_secs(2);
 
@@ -440,9 +437,7 @@ impl Inner {
                 if let Some(known) = state.devices.get_mut(address) {
                     let looks = &mut known.looks;
                     looks.open = true;
-                    // Twice as long each time.
-                    let pause = timing.look.saturating_mul(1 << looks.count.min(16));
-                    looks.next = Some(now + pause.min(SELDOM));
+                    looks.next = Some(now + looks.pause(timing.look));
                     looks.count += 1;
                 }
             }
@@ -517,7 +512,7 @@ impl Inner {
 
     /// The device `address` has the address `short` now. Returns whether it is
     /// one to listen to.
-    fn at(&self, address: Eui64, short: u16) -> bool {
+    pub fn at(&self, address: Eui64, short: u16) -> bool {
         let is_news = self.with(|state| {
             let now = Instant::now();
             let is_over = |at: &Instant| now.saturating_duration_since(*at) >= FAREWELL;
@@ -562,7 +557,6 @@ impl Inner {
             };
             known.heard = Some(Instant::now());
             known.looks.count = 0;
-            known.looks.next = None;
             let had_left = std::mem::replace(&mut known.device.left, false);
             known.awake.notify_waiters();
             let back = known.is_ready() && !known.available;
@@ -856,9 +850,7 @@ impl Inner {
         self.with(|state| {
             if let Some(known) = state.devices.remove(&address) {
                 let short = known.device.short;
-                if state.shorts.get(&short) == Some(&address) {
-                    state.shorts.remove(&short);
-                }
+                state.shorts.remove(&short);
                 state.removed.insert(address, Instant::now());
                 state.tell(&MeshEvent::Removed(address));
             }

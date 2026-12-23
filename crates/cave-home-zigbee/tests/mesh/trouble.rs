@@ -899,6 +899,25 @@ async fn one_without_power_is_not_asked_all_the_time() -> TestResult {
             assert!(asked > 2, "{asked} questions");
             stick.with(|world| world.device(PLUG).listens = true);
             is_so("it is found", || is_available(&mesh, PLUG)).await?;
+            // It is gone again, and that is a new beginning.
+            stick.with(|world| {
+                world.device(PLUG).listens = false;
+                world.lost = 0;
+            });
+            is_so("it is missed", || !is_available(&mesh, PLUG)).await?;
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            assert!(stick.with(|world| world.lost) > 2);
+            // And nobody asks while a question is open.
+            stick.with(|world| world.device(PLUG).listens = true);
+            is_so("it is found", || is_available(&mesh, PLUG)).await?;
+            stick.with(|world| {
+                world.patience = Duration::from_secs(20);
+                world.device(PLUG).listens = false;
+                world.lost = 0;
+            });
+            is_so("it is asked", || stick.with(|world| world.lost) == 1).await?;
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            assert_eq!(stick.with(|world| world.lost), 1);
         }
         mesh.stop().await?;
     }
@@ -993,9 +1012,12 @@ async fn a_command_goes_to_nobody_else() -> TestResult {
     };
     is_so("it is known", || has(other) == Some(short)).await?;
     assert!(!is_available(&mesh, PLUG));
+    let lost = stick.with(|world| world.lost);
     let told = mesh.command(Eui64(PLUG), 1, 6, 1, &[]).await;
     assert!(matches!(told, Err(MeshError::NoAnswer)));
     assert!(!mesh.remove(Eui64(PLUG)).await?);
+    // Not even tried: there is no address to send it to.
+    assert_eq!(stick.with(|world| world.lost), lost);
     assert!(!is_on(&stick, other));
     // The removed one has taken nothing with it.
     mesh.command(Eui64(other), 1, 6, 1, &[]).await?;

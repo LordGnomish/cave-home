@@ -277,15 +277,20 @@ fn a_quick_line_is_waited_for_less_long() -> TestResult {
 #[test]
 fn a_repeated_frame_does_not_change_the_timeout() -> TestResult {
     let mut bench = Bench::connected()?;
+    for number in 0..40_u8 {
+        bench.link.send(vec![1; 5], bench.now);
+        bench.wait(Duration::from_millis(10));
+        bench.hear(&ack((number + 1) % 8));
+    }
+    // The timeout is 0.4 s by now, and 0.8 s after the miss.
     bench.link.send(vec![1; 5], bench.now);
-    bench.wait(Duration::from_millis(1600));
+    bench.wait(Duration::from_millis(400));
     bench.wait(Duration::from_millis(10));
     bench.hear(&ack(1));
-    bench.written()?;
-    // It is 3.2 s after the miss, and 2.8 s if those 10 ms counted.
+    // It would be 0.905 s if the 410 ms counted.
     bench.link.send(vec![2; 5], bench.now);
     bench.written()?;
-    bench.wait(Duration::from_millis(3199));
+    bench.wait(Duration::from_millis(799));
     assert_eq!(bench.written()?, []);
     bench.wait(Duration::from_millis(1));
     assert_eq!(bench.written()?, [data(1, 0, true, 2)]);

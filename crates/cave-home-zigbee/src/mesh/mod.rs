@@ -37,7 +37,6 @@ pub use file::{DEVICES_FILE, Eui64, NETWORK_FILE, NoAddress};
 use crate::ezsp::ncp::{Incoming, Ncp, NcpError};
 use crate::pairing::InstallCode;
 use crate::zcl::data_type::AttributeValue;
-use device::NOWHERE;
 use file::Folder;
 use talk::Urgency;
 
@@ -356,6 +355,17 @@ struct Looks {
     next: Option<Instant>,
 }
 
+/// The longest time between two of them. A device that has power again says so
+/// itself.
+const SELDOM: Duration = Duration::from_secs(15 * 60);
+
+impl Looks {
+    /// How long it is until the next one: `look`, and twice as long each time.
+    fn pause(&self, look: Duration) -> Duration {
+        look.saturating_mul(1 << self.count.min(16)).min(SELDOM)
+    }
+}
+
 impl Known {
     fn new(device: Device) -> Self {
         Self {
@@ -420,9 +430,7 @@ impl Mesh {
         folder.network()?;
         let mut state = State::default();
         for device in folder.devices()? {
-            if device.short != NOWHERE {
-                state.shorts.insert(device.short, device.address);
-            }
+            state.shorts.insert(device.short, device.address);
             state.devices.insert(device.address, Known::new(device));
         }
         let inner = Arc::new(Inner {

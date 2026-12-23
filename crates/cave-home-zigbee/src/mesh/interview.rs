@@ -533,19 +533,66 @@ fn readable(name: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Known, Mesh, MeshConfig, Port};
+    use super::super::{Known, Looks, Mesh, MeshConfig, Port};
     use super::*;
+    use tokio::time::Instant;
+
+    fn mesh(folder: &std::path::Path) -> Result<Mesh, MeshError> {
+        let port = Port::Network {
+            // Nobody listens there.
+            address: "127.0.0.1:1".to_owned(),
+        };
+        Mesh::start(MeshConfig::new(port, folder))
+    }
+
+    /// One, two, four minutes, and never more than fifteen.
+    #[test]
+    fn a_silent_device_is_asked_less_and_less_often() {
+        let minutes = [0, 1, 2, 3, 4, 40].map(|count| {
+            let looks = Looks {
+                count,
+                ..Looks::default()
+            };
+            looks.pause(Duration::from_secs(60)).as_secs() / 60
+        });
+        assert_eq!(minutes, [1, 2, 4, 8, 15, 15]);
+    }
+
+    /// Nothing is heard of it for a minute, neither what it says itself nor what
+    /// it was asked before.
+    #[tokio::test]
+    async fn a_removed_device_is_not_listened_to_for_a_while()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = std::env::temp_dir().join(format!("cave-home-gone-{}", std::process::id()));
+        let mesh = mesh(&folder)?;
+        let address = Eui64(7);
+        let (_, mut events) = mesh.subscribe();
+        let removed = |seconds| {
+            let at = Instant::now().checked_sub(Duration::from_secs(seconds));
+            mesh.inner.with(|state| {
+                state.removed.extend(at.map(|at| (address, at)));
+            });
+        };
+        removed(59);
+        assert!(!mesh.inner.at(address, 1));
+        let values = [(FIRST, AttributeValue::Uint8(1))];
+        mesh.inner.tell_values(address, 1, LEVEL, &values);
+        assert!(events.try_recv().is_err());
+        removed(61);
+        assert!(mesh.inner.at(address, 1));
+        mesh.inner.tell_values(address, 1, LEVEL, &values);
+        assert!(events.try_recv().is_ok());
+        mesh.stop().await?;
+        std::fs::remove_dir_all(&folder)?;
+        Ok(())
+    }
 
     /// It has left between its last answer and the moment that is written down.
     #[tokio::test]
     async fn a_device_that_leaves_while_it_is_set_up_has_left()
     -> Result<(), Box<dyn std::error::Error>> {
         let folder = std::env::temp_dir().join(format!("cave-home-left-{}", std::process::id()));
-        let port = Port::Network {
-            // Nobody listens there.
-            address: "127.0.0.1:1".to_owned(),
-        };
-        let mesh = Mesh::start(MeshConfig::new(port, &folder))?;
+        let mesh = mesh(&folder)?;
         let address = Eui64(7);
         let mut found = Device::new(address, 0x1234);
         found.stage = Stage::Described;
