@@ -235,16 +235,29 @@ async fn a_cookie_of_the_plain_page_opens_nothing_over_https() -> TestResult {
         .ask(&with(format!("a=b; cave-home-session={cookie}")))
         .await?;
     assert!(answer.contains("location: /sign-in"), "{answer}");
-    // The value itself is right: only the way it came is not.
-    let answer = house
-        .ask(&with(format!("a=b; __Host-cave-home-session={cookie}")))
-        .await?;
-    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    // Nor under the name that a cookie has over HTTPS: whoever has read it on the way
+    // can write any name in front of it.
+    for name in ["__Host-cave-home-session", "__Secure-cave-home-session"] {
+        let answer = house.ask(&with(format!("{name}={cookie}"))).await?;
+        assert!(answer.contains("location: /sign-in"), "{name}: {answer}");
+    }
+    // On the plain page it is as good as before.
+    assert_eq!(browser.get("/").await?.status, 200);
     // And the other way round.
     let secure = house.sign_in().await?;
-    let mut client = house.hub.client().await?;
-    client.send(with(secure)).await?;
-    assert_eq!(client.answer().await?.leads_to(), Some("/sign-in"));
+    let value = secure.split_once('=').ok_or("no value")?.1.to_owned();
+    for cookie in [secure.clone(), format!("cave-home-session={value}")] {
+        let mut client = house.hub.client().await?;
+        client.send(with(cookie)).await?;
+        assert_eq!(client.answer().await?.leads_to(), Some("/sign-in"));
+    }
+    // A name that no page of the home gives does not count, whatever is behind it.
+    let answer = house
+        .ask(&with(format!("__Secure-cave-home-session={value}")))
+        .await?;
+    assert!(answer.contains("location: /sign-in"), "{answer}");
+    let answer = house.ask(&with(secure)).await?;
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
     house.hub.stop().await
 }
 

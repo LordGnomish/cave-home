@@ -176,21 +176,29 @@ async fn a_proxy_that_has_https_is_not_led_on() -> TestResult {
     for (from, line, status) in [
         (PROXY, said("198.51.100.7", "https"), 200),
         (PROXY, said("198.51.100.7", "http"), 307),
-        // It would lead back to itself.
-        (PROXY, "X-Forwarded-For: 198.51.100.7\r\n".to_owned(), 200),
-        (PROXY, String::new(), 200),
+        // It does not say how somebody came, so nobody knows whether others can read
+        // along. And somebody who has the address of a proxy can open the page too.
+        (PROXY, "X-Forwarded-For: 198.51.100.7\r\n".to_owned(), 307),
+        (PROXY, String::new(), 307),
+        (PROXY, "X-Forwarded-Proto: https\r\n".to_owned(), 307),
         ("127.0.0.1", said("198.51.100.7", "https"), 307),
     ] {
         let mut one = Through::new(&hub, from, &line)?;
         let answer = one.get("/sign-in").await?;
         assert_eq!(answer.status, status, "{from} {line}");
-        if status == 307 && from == PROXY {
+        if status == 307 && line.contains("X-Forwarded-Host") && from == PROXY {
             let expected = "https://home.example.org/sign-in";
             assert_eq!(answer.header("location"), Some(expected));
         }
         let remembers = answer.header("strict-transport-security").is_some();
-        assert_eq!(remembers, status == 200 && line.contains("https"), "{line}");
+        assert_eq!(remembers, status == 200, "{line}");
     }
+    // The person at the hub can do something about that, and hears of it once.
+    let lines = hub.lines.all();
+    let about = lines
+        .iter()
+        .filter(|line| line.contains("X-Forwarded-Proto"));
+    assert_eq!(about.count(), 1, "{lines:?}");
     hub.stop().await
 }
 
