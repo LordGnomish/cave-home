@@ -340,25 +340,44 @@ fn the_style_sheet_has_no_colour_of_its_own() -> TestResult {
     Ok(())
 }
 
+/// The widths are in `em`: whoever has set a larger text in the browser has
+/// fewer tiles side by side, and the words still fit on their buttons.
 #[test]
 fn the_columns_are_those_of_the_theme() -> TestResult {
     let sheet = style_sheet()?;
-    let mut widths = Vec::new();
-    for rule in sheet.split("@media (min-width: ").skip(1) {
-        let (width, rest) = rule.split_once("px)").ok_or("not in px")?;
-        let width: u32 = width.parse()?;
-        let columns = rest
-            .split_once("--columns: ")
-            .and_then(|(_, rest)| rest.split_once(';'))
-            .ok_or("no columns")?
-            .0;
+    let rules: Vec<&str> = sheet.split("@media (min-width: ").skip(1).collect();
+    let widths = [600, 1024];
+    assert_eq!(rules.len(), widths.len());
+    for (rule, width) in rules.into_iter().zip(widths) {
         let here = Breakpoint::from_width(width);
         assert_ne!(here, Breakpoint::from_width(width - 1), "{width}");
+        let columns = rule
+            .strip_prefix(&format!("{}em) {{", f64::from(width) / 16.0))
+            .and_then(|rest| rest.split_once("--columns: "))
+            .and_then(|(_, rest)| rest.split_once(';'))
+            .ok_or_else(|| format!("no columns from {width} px"))?
+            .0;
         assert_eq!(columns.parse::<u8>()?, here.columns());
-        widths.push(width);
     }
-    assert_eq!(widths.len(), 2, "{widths:?}");
     assert_eq!(Breakpoint::Mobile.columns(), 1);
+    Ok(())
+}
+
+/// With a large text there is no room for a slider between its buttons, none
+/// for a button next to another, and none for a field next to its words.
+#[test]
+fn a_large_text_has_one_thing_in_a_row() -> TestResult {
+    let sheet = style_sheet()?;
+    let (_, narrow) = sheet
+        .split_once("@media (max-width: 19em) {")
+        .ok_or("nothing for a large text")?;
+    let (narrow, _) = narrow.split_once("\n}").ok_or("no end")?;
+    for rule in [
+        "\n  .slide {\n    grid-row: 1;\n    grid-column: 1 / -1;\n  }",
+        "\n  .moves,\n  .colours,\n  .other {\n    grid-template-columns: minmax(0, 1fr);\n  }",
+    ] {
+        assert!(narrow.contains(rule), "no {rule}");
+    }
     Ok(())
 }
 
