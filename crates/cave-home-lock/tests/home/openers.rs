@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The Opener at the intercom.
+
+use crate::bridge::{Bridge, Does, FRONT, OPENER, front_door, opener};
+use crate::support::{Events, FRONT_DOOR, Hub, Scratch, TestResult, error};
+use serde_json::json;
+
+const STREET: &str = "lock.street";
+const BELL: &str = "event.street_doorbell";
+
+#[tokio::test]
+async fn an_opener_opens_for_the_next_one_or_for_everybody() -> TestResult {
+    let scratch = Scratch::new()?;
+    let bridge = Bridge::start(&[(OPENER, opener())]).await?;
+    let hub = Hub::with(&scratch, bridge.config()).await?;
+    hub.until_it_is(STREET, "locked").await?;
+    let expected = json!({ "supported_features": 1, "continuous_mode": false });
+    assert_eq!(hub.attributes(STREET), expected);
+
+    let told = |hub_state: &str, action: &str| -> TestResult {
+        let asked = bridge.asked("lockAction").pop().ok_or("no command")?;
+        assert_eq!(asked["action"], action, "{hub_state}");
+        assert_eq!(asked["deviceType"], "2");
+        Ok(())
+    };
+    bridge.state().does = Does::Its(3);
+    hub.call("lock.unlock", STREET, json!({})).await?;
+    hub.until_it_is(STREET, "unlocked").await?;
+    told("unlocked", "1")?;
+    bridge.state().does = Does::Its(1);
+    hub.call("lock.lock", STREET, json!({})).await?;
+    hub.until_it_is(STREET, "locked").await?;
+    told("locked", "2")?;
+    bridge.state().does = Does::Its(5);
+    hub.call("lock.open", STREET, json!({})).await?;
+    hub.until_it_is(STREET, "open").await?;
+    told("open", "3")?;
+
+    bridge.state().does = Does::Its(1);
+    hub.call(
+        "nuki.set_continuous_mode",
+        STREET,
+        json!({ "enable": true }),
+    )
+    .await?;
+    told("continuous", "4")?;
+    bridge.happens(OPENER, "mode", 3);
+    hub.until_it_is(STREET, "unlocked").await?;
+    assert_eq!(hub.attributes(STREET)["continuous_mode"], true);
+    // Locking ends that as well.
+    hub.call("lock.lock", STREET, json!({})).await?;
+    told("locked", "5")?;
+    bridge.happens(OPENER, "mode", 2);
+    hub.until_it_is(STREET, "locked").await?;
+    hub.call(
+        "nuki.set_continuous_mode",
+        STREET,
+        json!({ "enable": false }),
+    )
+    .await?;
+    told("locked", "5")?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_ring_is_an_event_and_only_once() -> TestResult {
+    let scratch = Scratch::new()?;
+    let bridge = Bridge::start(&[(OPENER, opener())]).await?;
+    let hub = Hub::with(&scratch, bridge.config()).await?;
+    let mut rings = Events::of(&hub.home, "nuki_event");
+    hub.until_it_is(STREET, "locked").await?;
+    assert_eq!(
+        hub.state(BELL).as_deref(),
+        Some("unknown"),
+        "nobody has rung since"
+    );
+    let expected =
+        json!({ "device_class": "doorbell", "event_types": ["ring"], "event_type": null });
+    assert_eq!(hub.attributes(BELL), expected);
+
+    bridge.happens(OPENER, "ringactionTimestamp", "2026-12-23T18:00:00+00:00");
+    assert_eq!(
+        rings.next().await?,
+        json!({ "entity_id": STREET, "type": "ring" })
+    );
+    let first = hub.state(BELL).ok_or("no bell")?;
+    assert!(
+        first.starts_with("20") && first.ends_with("+00:00"),
+        "{first}"
+    );
+    assert_eq!(hub.attributes(BELL)["event_type"], "ring");
+    // The same ring again, and an older one.
+    bridge.is_asked("list", 3).await?;
+    bridge.happens(OPENER, "ringactionTimestamp", "2026-12-23T17:00:00+00:00");
+    bridge.is_asked("list", 3).await?;
+    assert!(rings.so_far().is_empty());
+    assert_eq!(hub.state(BELL), Some(first));
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_lock_is_no_opener_and_an_opener_is_no_lock() -> TestResult {
+    let scratch = Scratch::new()?;
+    let bridge = Bridge::start(&[(FRONT, front_door()), (OPENER, opener())]).await?;
+    let hub = Hub::with(&scratch, bridge.config()).await?;
+    hub.until_it_is(STREET, "locked").await?;
+    hub.until_it_is(FRONT_DOOR, "locked").await?;
+    let data = json!({ "enable": true });
+    for (service, entity, data) in [
+        ("nuki.set_continuous_mode", FRONT_DOOR, data),
+        ("nuki.lock_n_go", STREET, json!({})),
+    ] {
+        let said = error(hub.call(service, entity, data).await);
+        assert!(said.contains("cannot"), "{said}");
+    }
+    let said = error(
+        hub.call("nuki.set_continuous_mode", STREET, json!({}))
+            .await,
+    );
+    assert!(said.contains("enable"), "{said}");
+    assert_eq!(bridge.asked("lockAction").len(), 0);
+    hub.stop().await
+}

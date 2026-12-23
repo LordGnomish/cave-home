@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Locks behind a bridge.
+
+use crate::bridge::{Bridge, Does, FRONT, front_door};
+use crate::lock::{Lock, front_door as says};
+use crate::support::{Events, FRONT_DOOR, Hub, Scratch, TestResult, error, pace};
+use cave_home_lock::home::Pace;
+use serde_json::json;
+use std::time::Duration;
+
+/// A home with the front door behind a bridge.
+async fn house(pace: Pace) -> Result<(Scratch, Bridge, Hub), crate::support::TestError> {
+    let scratch = Scratch::new()?;
+    let bridge = Bridge::start(&[(FRONT, front_door())]).await?;
+    let hub = Hub::with(&scratch, bridge.at(pace)).await?;
+    hub.until_it_is(FRONT_DOOR, "locked").await?;
+    Ok((scratch, bridge, hub))
+}
+
+#[tokio::test]
+async fn a_lock_behind_a_bridge_is_in_the_home() -> TestResult {
+    let (_scratch, bridge, hub) = house(pace()).await?;
+    let mut shown = hub.shown();
+    shown.sort();
+    let expected = [
+        ("binary_sensor.front_door", "off"),
+        ("binary_sensor.front_door_battery", "off"),
+        ("binary_sensor.front_door_battery_charging", "off"),
+        (FRONT_DOOR, "locked"),
+        ("sensor.front_door_battery", "61"),
+    ];
+    assert_eq!(
+        shown,
+        expected.map(|(id, state)| (id.to_owned(), state.to_owned()))
+    );
+    bridge.happens(FRONT, "doorsensorState", 3);
+    hub.until_it_is("binary_sensor.front_door", "on").await?;
+    bridge.happens(FRONT, "state", 3);
+    hub.until_it_is(FRONT_DOOR, "unlocked").await?;
+    assert_eq!(
+        hub.has("changed_by"),
+        json!(null),
+        "a bridge does not say who"
+    );
+    // The lock itself is asked once. The rest is what the bridge remembers.
+    bridge.is_asked("list", 5).await?;
+    assert_eq!(bridge.asked("lockState").len(), 1);
+    hub.stop().await?;
+    assert_eq!(bridge.state().at_once, 1, "it can do one thing at a time");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lock_behind_a_bridge_does_what_the_home_wants() -> TestResult {
+    let (_scratch, bridge, hub) = house(pace()).await?;
+    for (service, data, does, state, action) in [
+        ("lock.unlock", json!({}), 3, "unlocked", "1"),
+        ("lock.lock", json!({}), 1, "locked", "2"),
+        ("lock.open", json!({}), 5, "open", "3"),
+        ("nuki.lock_n_go", json!({}), 6, "unlocked", "4"),
+        ("nuki.lock_n_go", json!({ "unlatch": true }), 5, "open", "5"),
+    ] {
+        bridge.state().does = Does::Its(does);
+        hub.call(service, FRONT_DOOR, data).await?;
+        hub.until_it_is(FRONT_DOOR, state).await?;
+        assert_eq!(hub.has("changed_by"), "Your home", "{service}");
+        let asked = bridge.asked("lockAction").pop().ok_or("no command")?;
+        let expected = [
+            ("action", action),
+            ("deviceType", "4"),
+            ("nowait", "0"),
+            ("nukiId", "721482180"),
+        ];
+        let expected = expected.map(|(name, value)| (name.to_owned(), value.to_owned()));
+        assert_eq!(asked, expected.into());
+    }
+    assert_eq!(bridge.asked("lockAction").len(), 5);
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_bridge_says_that_something_failed_and_the_lock_says_why() -> TestResult {
+    let (_scratch, bridge, hub) = house(pace()).await?;
+    bridge.state().does = Does::Fails(254);
+    let said = error(hub.call("lock.lock", FRONT_DOOR, json!({})).await);
+    assert!(said.contains("the lock is jammed"), "{said}");
+    assert_eq!(hub.state(FRONT_DOOR).as_deref(), Some("jammed"));
+    bridge.state().does = Does::Fails(3);
+    let said = error(hub.call("lock.lock", FRONT_DOOR, json!({})).await);
+    assert!(said.contains("the lock has not done it"), "{said}");
+    assert_eq!(hub.state(FRONT_DOOR).as_deref(), Some("unlocked"));
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_busy_bridge_is_asked_again_for_as_long_as_somebody_expects_it() -> TestResult {
+    let fresh = Duration::from_millis(1200);
+    let (_scratch, bridge, hub) = house(Pace { fresh, ..pace() }).await?;
+    {
+        let mut state = bridge.state();
+        state.does = Does::Its(3);
+        state.is_busy = 1;
+    }
+    hub.call("lock.unlock", FRONT_DOOR, json!({})).await?;
+    hub.until_it_is(FRONT_DOOR, "unlocked").await?;
+    bridge.state().is_busy = 1000;
+    let said = error(hub.call("lock.lock", FRONT_DOOR, json!({})).await);
+    assert!(
+        said.contains("does not reach the lock, or is busy, so nothing was done"),
+        "{said}"
+    );
+    let commands = bridge.asked("lockAction").len();
+    bridge.state().is_busy = 0;
+    bridge.is_asked("list", 3).await?;
+    assert_eq!(
+        bridge.asked("lockAction").len(),
+        commands,
+        "it is not tried later"
+    );
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_bridge_that_does_not_answer_a_command_leaves_it_open() -> TestResult {
+    let action = Duration::from_millis(300);
+    let (_scratch, bridge, hub) = house(Pace { action, ..pace() }).await?;
+    bridge.state().does = Does::Hangs;
+    let first = hub.asks("lock.unlock", json!({}));
+    bridge
+        .until("the command", |bridge| {
+            !bridge.asked("lockAction").is_empty()
+        })
+        .await?;
+    let said = error(first.await?);
+    assert!(
+        said.contains("has not said whether it has done it"),
+        "{said}"
+    );
+    assert_eq!(bridge.asked("lockAction").len(), 1, "it is not told twice");
+    bridge.is_asked("list", 2).await?;
+    assert_eq!(
+        hub.state(FRONT_DOOR).as_deref(),
+        Some("locked"),
+        "the lock says so"
+    );
+    hub.stop().await
+}
+
+/// A bridge remembers `locked` for ever.
+#[tokio::test]
+async fn a_lock_without_batteries_is_not_locked() -> TestResult {
+    let silence = Duration::from_millis(300);
+    let (_scratch, bridge, hub) = house(Pace { silence, ..pace() }).await?;
+    bridge.is_asked("list", 10).await?;
+    assert_eq!(
+        bridge.asked("lockState").len(),
+        1,
+        "the bridge hears it all the time"
+    );
+    bridge.reaches(FRONT, false);
+    hub.until_it_is(FRONT_DOOR, "unavailable").await?;
+    bridge.happens(FRONT, "state", 3);
+    bridge.reaches(FRONT, true);
+    hub.until_it_is(FRONT_DOOR, "unlocked").await?;
+    hub.stop().await
+}
+
+/// The hub starts, and the bridge remembers something from last week.
+#[tokio::test]
+async fn what_a_bridge_remembers_is_not_how_it_is() -> TestResult {
+    let scratch = Scratch::new()?;
+    let bridge = Bridge::start(&[(FRONT, front_door())]).await?;
+    bridge.reaches(FRONT, false);
+    let hub = Hub::with(&scratch, bridge.config()).await?;
+    hub.until_it_is(FRONT_DOOR, "unavailable").await?;
+    bridge.is_asked("list", 3).await?;
+    assert_eq!(hub.state(FRONT_DOOR).as_deref(), Some("unavailable"));
+    hub.stop().await
+}
+
+/// It does not say which locks it hears. So the lock is asked, now and then.
+#[tokio::test]
+async fn a_bridge_that_does_not_say_what_it_hears_is_no_reason_to_trust_it() -> TestResult {
+    let scratch = Scratch::new()?;
+    let bridge = Bridge::start(&[(FRONT, front_door())]).await?;
+    bridge.state().tells_range = false;
+    let silence = Duration::from_millis(300);
+    let hub = Hub::with(&scratch, bridge.at(Pace { silence, ..pace() })).await?;
+    hub.until_it_is(FRONT_DOOR, "locked").await?;
+    bridge.is_asked("lockState", 2).await?;
+    assert_eq!(hub.state(FRONT_DOOR).as_deref(), Some("locked"));
+    bridge.reaches(FRONT, false);
+    hub.until_it_is(FRONT_DOOR, "unavailable").await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_bridge_that_starts_again_changes_nothing_if_it_is_quick() -> TestResult {
+    let trust = Duration::from_secs(30);
+    let (_scratch, bridge, hub) = house(Pace { trust, ..pace() }).await?;
+    let mut changes = Events::of(&hub.home, "state_changed");
+    let off = bridge.loses_power().await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let bridge = Bridge::back(off).await?;
+    bridge.happens(FRONT, "batteryChargeState", 60);
+    hub.until_it_is("sensor.front_door_battery", "60").await?;
+    assert_eq!(changes.states_of(FRONT_DOOR), [""; 0]);
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_bridge_without_power_knows_nothing() -> TestResult {
+    let (_scratch, bridge, hub) = house(pace()).await?;
+    let off = bridge.loses_power().await;
+    hub.until_it_is(FRONT_DOOR, "unavailable").await?;
+    let bridge = Bridge::back(off).await?;
+    let before = bridge.asked("lockState").len();
+    hub.until_it_is(FRONT_DOOR, "locked").await?;
+    assert!(
+        bridge.asked("lockState").len() > before,
+        "the lock itself says so"
+    );
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_lock_that_the_bridge_has_forgotten_is_gone() -> TestResult {
+    let (_scratch, bridge, hub) = house(pace()).await?;
+    bridge.state().locks.clear();
+    hub.until_it_is(FRONT_DOOR, "unavailable").await?;
+    hub.stop().await
+}
+
+/// A lock of the third generation can have both. Its own connection says who
+/// was at the door.
+#[tokio::test]
+async fn a_lock_that_is_reached_in_two_ways_is_there_once() -> TestResult {
+    let (_scratch, bridge, hub) = house(pace()).await?;
+    let mut lock = Lock::connect(&hub, &says()).await?;
+    hub.until_it_is("sensor.front_door_battery", "74").await?;
+    assert_eq!(hub.home.devices().list().len(), 1);
+    // The bridge has nothing to say any more, and its lock is not asked.
+    let asked = bridge.asked("lockState").len();
+    bridge.happens(FRONT, "state", 3);
+    bridge.is_asked("list", 3).await?;
+    assert_eq!(hub.state(FRONT_DOOR).as_deref(), Some("locked"));
+    assert_eq!(bridge.asked("lockState").len(), asked);
+    let call = hub.asks("lock.unlock", json!({}));
+    assert_eq!(lock.is_told().await?, "1");
+    lock.tells("commandResponse", "0").await?;
+    call.await??;
+    assert_eq!(bridge.asked("lockAction").len(), 0);
+    // It loses its connection, and the bridge still reaches it.
+    lock.loses_connection();
+    hub.until_it_is(FRONT_DOOR, "unlocked").await?;
+    assert_eq!(
+        hub.state("sensor.front_door_battery").as_deref(),
+        Some("61")
+    );
+    bridge.state().does = Does::Its(1);
+    hub.call("lock.lock", FRONT_DOOR, json!({})).await?;
+    hub.until_it_is(FRONT_DOOR, "locked").await?;
+    hub.stop().await
+}
