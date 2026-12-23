@@ -1,0 +1,29 @@
+[package]
+name              = "cave-home-configuration"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+repository.workspace   = true
+description = "cave-home-configuration — the files in which a household writes what is in its home: configuration.yaml with everything it includes, secrets and all, as sections that know their places, and what is wrong in them in plain words"
+
+[package.metadata.cave-home]
+upstream    = "home-assistant/core, home-assistant-libs/annotatedyaml"
+# What the tags mean, which files they read and where a secret is looked for, as
+# Home Assistant does it, written anew: nothing is transcribed line by line.
+port-method = "behavioural-reimplementation"
+
+# The release whose source (Apache-2.0) the behaviour was read from.
+[package.metadata.upstream]
+repo    = "home-assistant/core"
+release = "2026.5.2"
+subpath = "homeassistant/{config.py,util/yaml}, annotatedyaml 1.0.2"
+
+[dependencies]
+# Reads YAML into events that know their lines; the reader of rules in
+# cave-home-automation uses it as well.
+granit-parser = { version = "3", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

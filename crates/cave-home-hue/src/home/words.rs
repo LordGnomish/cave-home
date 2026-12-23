@@ -33,6 +33,8 @@ pub enum Part {
     LightLevel,
     Battery,
     Opening,
+    Tamper,
+    Doorbell,
     /// One of several, by its number.
     Button(u64),
     Dial,
@@ -47,6 +49,8 @@ impl Part {
             Self::LightLevel => ["Light level", "Helligkeit", "Işık düzeyi"],
             Self::Battery => ["Battery", "Batterie", "Pil"],
             Self::Opening => ["Opening", "Öffnung", "Açılma"],
+            Self::Tamper => ["Tamper", "Manipulation", "Kurcalama"],
+            Self::Doorbell => ["Doorbell", "Türklingel", "Kapı zili"],
             Self::Button(_) => ["Button", "Taste", "Düğme"],
             Self::Dial => ["Dial", "Drehregler", "Döner düğme"],
         });

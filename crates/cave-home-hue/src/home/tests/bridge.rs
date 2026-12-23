@@ -43,6 +43,8 @@ pub struct Manners {
     pub refusal: Option<(u16, Value)>,
     /// What it does with commands.
     pub obeys: Obeys,
+    /// It says of a scene that it was chosen at this time.
+    pub recalled: Option<String>,
     /// It waits so long before it answers a request for everything.
     pub delay: Duration,
 }
@@ -158,6 +160,16 @@ impl TestBridge {
         Ok(())
     }
 
+    /// The bridge has another address from now on.
+    pub async fn moves(&mut self) -> Result<(), TestError> {
+        self.goes_away().await;
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        self.address = listener.local_addr()?;
+        let served = serve(listener, self.acceptor.clone(), self.inner.clone());
+        self.running = Some(tokio::spawn(served));
+        Ok(())
+    }
+
     /// Another device is at the address of the bridge from now on.
     pub async fn is_replaced(&mut self) -> Result<(), TestError> {
         self.acceptor = new_certificate()?;
@@ -254,6 +266,12 @@ impl Inner {
                 let everything = json!({"errors": [], "data": known}).to_string();
                 (200, manners.resources.unwrap_or(everything))
             }
+            ("GET", path) if path.starts_with("/clip/v2/resource/") => {
+                let kind = path.trim_start_matches("/clip/v2/resource/");
+                let mut known = self.resources.lock().clone();
+                known.retain(|resource| resource["type"] == json!(kind));
+                (200, json!({"errors": [], "data": known}).to_string())
+            }
             ("PUT", path) => {
                 if manners.obeys == Obeys::Never {
                     return std::future::pending().await;
@@ -265,7 +283,11 @@ impl Inner {
                 if let Some((status, body)) = manners.refusal {
                     return (status, body.to_string());
                 }
-                self.obey(path, &request.body, manners.obeys == Obeys::Aloud)
+                let mut told = request.body.clone();
+                if let Some(time) = manners.recalled.filter(|_| told.get("recall").is_some()) {
+                    told["status"] = json!({"active": "static", "last_recall": time});
+                }
+                self.obey(path, &told, manners.obeys == Obeys::Aloud)
             }
             _ => (
                 404,
@@ -302,6 +324,19 @@ impl Inner {
                     warmth["mirek_valid"] = json!(true);
                 } else if change.get("color").is_some() {
                     change["color_temperature"] = json!({"mirek_valid": false});
+                }
+            }
+            // What it is told is an effect, and what it says is how it is.
+            let ended = change.get("effects_v2").is_some();
+            if let Some(change) = change.as_object_mut() {
+                change.remove("effects_v2");
+                if ended {
+                    change.insert("effects".to_owned(), json!({"effect": "no_effect"}));
+                }
+            }
+            for name in ["effects", "timed_effects"] {
+                if let Some(effect) = change.get(name).map(|told| told["effect"].clone()) {
+                    change[name] = json!({ "status": effect });
                 }
             }
             change["id"] = json!(id);

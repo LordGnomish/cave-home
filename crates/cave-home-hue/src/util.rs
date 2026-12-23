@@ -26,7 +26,8 @@
 ///    of a 16-character string. We splice them out.
 /// 3. SSDP / Hue API — already a 12-character lowercase hex string.
 ///
-/// Anything that doesn't match warns and passes through.
+/// Anything that doesn't match passes through. Upstream writes it into the log
+/// as well, which this does not: anybody can send one.
 #[must_use]
 pub fn normalize_bridge_id(bridge_id: &str) -> String {
     let bridge_id = bridge_id.to_lowercase();
@@ -43,14 +44,25 @@ pub fn normalize_bridge_id(bridge_id: &str) -> String {
         return format!("{head}{tail}");
     }
 
-    // SSDP / API form: 12 lowercase hex chars.
-    if bridge_id.len() == 12 {
-        return bridge_id;
-    }
-
-    // unexpected — log and pass through, matching upstream behaviour.
-    tracing::warn!(received = %bridge_id, "Received unexpected bridge id");
+    // SSDP / API form: 12 lowercase hex chars; or something unexpected.
     bridge_id
+}
+
+/// The id of a bridge in the form of [`normalize_bridge_id`], `None` for a text
+/// that is none: an id has 12 or 16 hexadecimal digits, or 12 with a colon
+/// behind every second one.
+#[must_use]
+pub fn bridge_id(text: &str) -> Option<String> {
+    let has_colons = text.len() == 17;
+    let is_id = [12, 16, 17].contains(&text.len())
+        && text.bytes().enumerate().all(|(place, byte)| {
+            if has_colons && place % 3 == 2 {
+                byte == b':'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        });
+    is_id.then(|| normalize_bridge_id(text))
 }
 
 /// Parse a MAC address from a normalised bridge ID.

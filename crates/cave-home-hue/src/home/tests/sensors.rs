@@ -2,7 +2,7 @@
 //! Motion, temperature, light, battery, doors and buttons, and the rules that
 //! go by them.
 
-use super::house::{House, group, house, sensors, until};
+use super::house::{House, group, house, sensors, until, watched};
 use super::support::{TestError, TestResult, within};
 use cave_home_hub::Event;
 use serde_json::{Value, json};
@@ -244,5 +244,125 @@ async fn rules_from_a_file_switch_the_lamps() -> TestResult {
         .await?;
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
+    house.stop().await
+}
+
+#[tokio::test]
+async fn whatever_notices_somebody_is_a_sensor() -> TestResult {
+    let mut known = house(1, &["Kitchen"]);
+    known.extend(sensors());
+    known.extend(watched());
+    let house = House::start(known).await?;
+    let motion = json!({"device_class": "motion"});
+    for (id, name, state, attributes) in [
+        ("binary_sensor.porch_motion", "Porch Motion", "off", &motion),
+        ("binary_sensor.at_the_stove", "At the stove", "off", &motion),
+        (
+            "binary_sensor.outside_motion",
+            "Outside Motion",
+            "off",
+            &motion,
+        ),
+        (
+            "binary_sensor.porch_tamper",
+            "Porch Tamper",
+            "off",
+            &json!({"device_class": "tamper"}),
+        ),
+        (
+            "binary_sensor.film_night",
+            "Film night",
+            "off",
+            &json!({"device_class": "running"}),
+        ),
+        (
+            "sensor.outside_light_level",
+            "Outside Light level",
+            "100",
+            &json!({"device_class": "illuminance", "light_level": 20001}),
+        ),
+        (
+            "event.porch_doorbell",
+            "Porch Doorbell",
+            "unknown",
+            &json!({"device_class": "doorbell", "event_type": null}),
+        ),
+    ] {
+        let found = house.state(id)?;
+        assert_eq!(
+            (found.name(), found.state.as_str()),
+            (name.to_owned(), state)
+        );
+        for (attribute, value) in attributes.as_object().into_iter().flatten() {
+            assert_eq!(&house.attribute(id, attribute)?, value, "{id} {attribute}");
+        }
+    }
+    assert_eq!(
+        house.room("binary_sensor.at_the_stove").as_deref(),
+        Some("Kitchen")
+    );
+    // One of a kind is a group for nobody, and the easy half of a motion area
+    // says nothing by itself.
+    let sensors = house.home.states().all(Some("binary_sensor"));
+    assert_eq!(sensors.len(), 7);
+    let levels = house.home.states().all(Some("sensor"));
+    assert!(
+        !levels
+            .iter()
+            .any(|sensor| sensor.name().contains("Kitchen"))
+    );
+
+    let moves = json!({"motion_report": {"changed": "2026-12-23T10:00:00Z", "motion": true}});
+    house.bridge.happens(
+        "update",
+        &json!([
+            {"id": "camera", "type": "camera_motion", "motion": moves},
+            {"id": "area-safe", "type": "security_area_motion", "motion": moves},
+            {"id": "outside-motion", "type": "grouped_motion", "motion": moves},
+            {"id": "films", "type": "entertainment_configuration", "status": "active"},
+            {"id": "tamper", "type": "tamper", "tamper_reports": [
+                {"changed": "2026-12-23T10:00:00Z", "source": "battery_door", "state": "tampered"},
+            ]},
+        ]),
+    )?;
+    for id in [
+        "porch_motion",
+        "at_the_stove",
+        "outside_motion",
+        "film_night",
+        "porch_tamper",
+    ] {
+        house.is(&format!("binary_sensor.{id}"), "on").await?;
+    }
+    house.bridge.happens(
+        "update",
+        &json!([{"id": "area", "type": "motion_area_configuration", "name": "Hot plate"}]),
+    )?;
+    until("the area has its new name", || {
+        house
+            .state("binary_sensor.at_the_stove")
+            .is_ok_and(|sensor| sensor.name() == "Hot plate")
+    })
+    .await?;
+    house.stop().await
+}
+
+#[tokio::test]
+async fn somebody_is_at_the_door() -> TestResult {
+    let mut known = house(1, &["Kitchen"]);
+    known.extend(watched());
+    let house = House::start(known).await?;
+    let report = json!({"updated": "2026-12-23T10:00:00Z", "event": "initial_press"});
+    house.bridge.happens(
+        "update",
+        &json!([{"id": "bell", "type": "bell_button", "button": {"button_report": report}}]),
+    )?;
+    until("the bell has rung", || {
+        house
+            .attribute("event.porch_doorbell", "event_type")
+            .is_ok_and(|kind| kind == json!("initial_press"))
+    })
+    .await?;
+    assert!(house.state("event.porch_doorbell")?.state.starts_with("20"));
     house.stop().await
 }
