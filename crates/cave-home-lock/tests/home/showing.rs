@@ -384,3 +384,54 @@ async fn a_keypad_that_was_there_once_is_still_there() -> TestResult {
     hub.until_it_is(KEYPAD, "off").await?;
     hub.stop().await
 }
+
+/// A lock that connects again says little more than that it is there, and the
+/// broker of a hub that has started again knows nothing of it.
+#[tokio::test]
+async fn a_lock_that_only_says_that_it_is_there_is_known_from_before() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let lock = Lock::at(&hub).await?;
+    hub.stop().await?;
+    lock.loses_connection();
+
+    let hub = Hub::start(&scratch).await?;
+    assert_eq!(hub.state(FRONT_DOOR).as_deref(), Some("unavailable"));
+    let mut lock = Lock::connect(&hub, &Vec::new()).await?;
+    hub.until_it_is(FRONT_DOOR, "unknown").await?;
+    hub.until_it_is(DOOR, "unknown").await?;
+    let devices = hub.home.devices().list();
+    let [device] = &devices[..] else {
+        return Err(format!("one device: {devices:?}").into());
+    };
+    assert_eq!(device.name.as_deref(), Some("Front door"));
+    assert_eq!(device.sw_version.as_deref(), Some("4.9.3"));
+    assert_eq!(
+        device.model.as_deref(),
+        Some("Smart Lock (3rd or 4th generation)")
+    );
+    lock.says("state", "3").await?;
+    hub.until_it_is(FRONT_DOOR, "unlocked").await?;
+    lock.says("doorsensorState", "3").await?;
+    hub.until_it_is(DOOR, "on").await?;
+    hub.stop().await
+}
+
+/// Somebody has changed the device behind the number, and it says so.
+#[tokio::test]
+async fn what_a_lock_says_about_itself_goes_before_what_is_remembered() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    Lock::at(&hub).await?.loses_connection();
+    hub.stop().await?;
+    let hub = Hub::start(&scratch).await?;
+    let strange = [("deviceType", "9".to_owned()), ("state", "1".to_owned())];
+    let _lock = Lock::connect(&hub, &strange.to_vec()).await?;
+    let _other = Lock::arrive(&hub, "77", true).await?;
+    for (name, value) in [("connected", "true"), ("deviceType", "4"), ("state", "1")] {
+        hub.says(&format!("nuki/77/{name}"), value, false).await?;
+    }
+    hub.until_it_is("lock.nuki_77", "locked").await?;
+    assert_eq!(hub.state(FRONT_DOOR).as_deref(), Some("unavailable"));
+    hub.stop().await
+}

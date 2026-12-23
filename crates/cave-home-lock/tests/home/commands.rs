@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a lock that is connected to the home is told, and what becomes of it.
 
-use crate::lock::{ID, Lock, front_door};
+use crate::lock::{ID, Lock, but, front_door};
 use crate::support::{FRONT_DOOR, Hub, Scratch, TestResult, error};
 use cave_home_lock::home::{NukiConfig, Pace};
 use serde_json::json;
@@ -267,5 +267,55 @@ async fn whoever_waits_when_the_adapter_stops_is_told() -> TestResult {
         said.contains("does not listen to the lock any more"),
         "{said}"
     );
+    hub.stop().await
+}
+
+/// A lock that is so already answers that it is done, and tells of no state.
+#[tokio::test]
+async fn a_lock_that_nobody_knows_is_as_it_has_answered() -> TestResult {
+    for (service, code, state) in [
+        ("lock.lock", "2", "locked"),
+        ("lock.unlock", "1", "unlocked"),
+    ] {
+        let scratch = Scratch::new()?;
+        let hub = Hub::start(&scratch).await?;
+        let mut lock = Lock::connect(&hub, &but(front_door(), &[("state", "")])).await?;
+        hub.until_it_is(FRONT_DOOR, "unknown").await?;
+        let asked = hub.asks(service, json!({}));
+        assert_eq!(lock.is_told().await?, code);
+        lock.tells("commandResponse", "0").await?;
+        asked.await??;
+        hub.until_it_is(FRONT_DOOR, state).await?;
+        lock.says("state", "254").await?;
+        hub.until_it_is(FRONT_DOOR, "jammed").await?;
+        hub.stop().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_answer_that_may_be_for_something_else_says_nothing_about_the_door() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::with(&scratch, hurried(10_000, 300)).await?;
+    let mut lock = Lock::connect(&hub, &but(front_door(), &[("state", "")])).await?;
+    hub.until_it_is(FRONT_DOOR, "unknown").await?;
+    // Neither an error nor something that leads to more than one state.
+    for (service, answer) in [("lock.lock", "66"), ("lock.open", "0")] {
+        let asked = hub.asks(service, json!({}));
+        lock.is_told().await?;
+        lock.tells("commandResponse", answer).await?;
+        let _ = asked.await?;
+    }
+    // The first one has not been answered, and the answer can be for either.
+    let first = hub.asks("lock.unlock", json!({}));
+    lock.is_told().await?;
+    assert!(error(first.await?).contains("has not said"));
+    let second = hub.asks("lock.lock", json!({}));
+    lock.is_told().await?;
+    lock.tells("commandResponse", "0").await?;
+    second.await??;
+    lock.says("batteryChargeState", "50").await?;
+    hub.until_it_is("sensor.front_door_battery", "50").await?;
+    assert_eq!(hub.state(FRONT_DOOR).as_deref(), Some("unknown"));
     hub.stop().await
 }

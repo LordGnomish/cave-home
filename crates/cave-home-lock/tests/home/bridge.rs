@@ -59,6 +59,8 @@ pub struct State {
     /// How many questions about one lock it is too busy for.
     pub is_busy: usize,
     pub does: Does,
+    /// How long it looks for a lock that it does not reach.
+    pub searches: Duration,
     /// Whether `/info` says which locks it hears.
     pub tells_range: bool,
     /// Whether it writes strange signs into the list of its calls, as the
@@ -122,6 +124,7 @@ impl Bridge {
             status: None,
             is_busy: 0,
             does: Does::Its(1),
+            searches: Duration::ZERO,
             tells_range: true,
             garbles: false,
             calls: Vec::new(),
@@ -299,7 +302,11 @@ impl State {
 
     /// Somebody asks `about` something. Returns the status of the answer, the
     /// answer, and whether strange signs belong into it.
-    fn is_asked(&mut self, about: String, with: BTreeMap<String, String>) -> (u16, Value, bool) {
+    fn is_asked(
+        &mut self,
+        about: String,
+        with: BTreeMap<String, String>,
+    ) -> (u16, Value, bool, Duration) {
         self.now += 1;
         self.at_once = self.at_once.max(self.now);
         let mut with = with;
@@ -310,8 +317,16 @@ impl State {
             None => self.answer(&about, &with),
         };
         let garbles = self.garbles && about == "callback/list";
+        let id = with.get("nukiId").and_then(|id| id.parse().ok());
+        let lock = id.and_then(|id: u64| self.locks.get(&id));
+        let is_missing = lock.is_some_and(|lock| !lock.is_reached);
+        let takes = if is_missing {
+            self.searches
+        } else {
+            Duration::ZERO
+        };
         self.asked.push((about, with));
-        (status, body, garbles)
+        (status, body, garbles, takes)
     }
 
     /// The status of the answer, and the answer.
@@ -428,7 +443,7 @@ async fn answer(mut stream: TcpStream, state: Arc<Mutex<State>>, news: Arc<Notif
         .filter_map(|pair| pair.split_once('='))
         .map(|(name, value)| (name.to_owned(), decoded(value)))
         .collect();
-    let (status, body, garbles) = state
+    let (status, body, garbles, takes) = state
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .is_asked(about, with);
@@ -440,7 +455,7 @@ async fn answer(mut stream: TcpStream, state: Arc<Mutex<State>>, news: Arc<Notif
         return is_done();
     }
     // Whoever asks twice at once would be seen now.
-    tokio::time::sleep(Duration::from_millis(1)).await;
+    tokio::time::sleep(Duration::from_millis(1) + takes).await;
     let mut body = body.to_string();
     if garbles {
         body = body.replace("http:", "http\u{5}3A").replace('/', "%2F");

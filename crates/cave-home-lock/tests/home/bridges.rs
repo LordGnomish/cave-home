@@ -321,3 +321,53 @@ async fn a_lock_that_is_reached_in_two_ways_is_there_once() -> TestResult {
     hub.until_it_is(FRONT_DOOR, "locked").await?;
     hub.stop().await
 }
+
+/// A house with a second lock, in the cellar.
+fn two_locks() -> [(u64, Behind); 2] {
+    let cellar = Behind {
+        name: "Cellar",
+        ..front_door()
+    };
+    [(7, cellar), (FRONT, front_door())]
+}
+
+/// The battery of the lock in the cellar is empty, and the bridge looks for it
+/// for a long time whenever it is asked.
+#[tokio::test]
+async fn nobody_waits_at_the_door_because_another_lock_is_gone() -> TestResult {
+    let scratch = Scratch::new()?;
+    let bridge = Bridge::start(&two_locks()).await?;
+    let pace = Pace {
+        silence: Duration::from_millis(300),
+        fresh: Duration::from_secs(5),
+        ..pace()
+    };
+    let hub = Hub::with(&scratch, bridge.at(pace)).await?;
+    hub.until_it_is("lock.cellar", "locked").await?;
+    hub.until_it_is(FRONT_DOOR, "locked").await?;
+    bridge.state().searches = Duration::from_secs(20);
+    bridge.reaches(7, false);
+    bridge.is_asked("lockState", 1).await?;
+    bridge.state().does = Does::Its(3);
+    hub.call("lock.unlock", FRONT_DOOR, json!({})).await?;
+    hub.until_it_is(FRONT_DOOR, "unlocked").await?;
+    // The question for the other one is not forgotten.
+    bridge.state().searches = Duration::ZERO;
+    hub.until_it_is("lock.cellar", "unavailable").await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_bridge_that_has_looked_for_long_is_not_asked_to_look_again() -> TestResult {
+    let scratch = Scratch::new()?;
+    let bridge = Bridge::start(&two_locks()).await?;
+    bridge.reaches(7, false);
+    bridge.state().searches = Duration::from_millis(1200);
+    let hub = Hub::with(&scratch, bridge.config()).await?;
+    hub.until_it_is(FRONT_DOOR, "locked").await?;
+    let asked = bridge.asked("lockState").into_iter();
+    let asked = asked.filter(|with| with["nukiId"] == "7");
+    assert_eq!(asked.count(), 1);
+    assert_eq!(hub.state("lock.cellar").as_deref(), Some("unavailable"));
+    hub.stop().await
+}

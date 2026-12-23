@@ -60,7 +60,7 @@ impl Lock {
         Ok(lock)
     }
 
-    /// Connect, listen to commands, and say everything.
+    /// Connect, listen to commands, and say everything in `says`.
     pub async fn connect(hub: &Hub, says: &Says) -> Result<Self, TestError> {
         let mut lock = Self::arrive(hub, ID, true).await?;
         lock.listen().await?;
