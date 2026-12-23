@@ -163,6 +163,9 @@ pub enum Problem {
     NotPossible,
     /// The lock wants another code.
     WrongCode,
+    /// The lock has had so many codes that did not work that it takes none at
+    /// the moment.
+    TooManyCodes,
     /// Something was to open that people come in by, and nobody has said yes to
     /// that.
     AskFirst,
@@ -178,7 +181,7 @@ pub enum Problem {
 
 impl Problem {
     /// Every problem there is a page for.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::NoPage,
         Self::OldPage,
         Self::NoDevice,
@@ -186,6 +189,7 @@ impl Problem {
         Self::NotAll,
         Self::NotPossible,
         Self::WrongCode,
+        Self::TooManyCodes,
         Self::AskFirst,
         Self::NoRoom,
         Self::RoomExists,
@@ -202,6 +206,7 @@ impl Problem {
             Self::OldPage => 403,
             Self::RoomExists | Self::AskFirst => 409,
             Self::RoomWithoutName | Self::NotPossible | Self::WrongCode => 422,
+            Self::TooManyCodes => 429,
             Self::SilentDevice | Self::NotAll => 503,
             Self::Hub => 500,
         }
@@ -217,6 +222,7 @@ impl Problem {
             Self::NotAll => (words::NOT_ALL, words::NOT_ALL_NEXT),
             Self::NotPossible => (words::NOT_POSSIBLE, words::NOT_POSSIBLE_NEXT),
             Self::WrongCode => (words::WRONG_CODE, words::WRONG_CODE_NEXT),
+            Self::TooManyCodes => (words::NO_CODE_NOW, words::NO_CODE_NOW_NEXT),
             Self::AskFirst => (words::ASK_FIRST, words::ASK_FIRST_NEXT),
             Self::NoRoom => (words::GONE_ROOM, words::NO_PAGE_NEXT),
             Self::RoomExists => (words::ROOM_EXISTS, words::OTHER_NAME_NEXT),

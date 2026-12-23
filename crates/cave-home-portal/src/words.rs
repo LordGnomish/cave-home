@@ -1111,6 +1111,20 @@ pub const WRONG_CODE_NEXT: Words = Words {
     tr: "Kontrol et ve yeniden dene.",
 };
 
+/// The lock has had five codes that did not work.
+pub const NO_CODE_NOW: Words = Words {
+    en: "The lock takes no code at the moment",
+    de: "Das Schloss nimmt gerade keinen Code an",
+    tr: "Kilit şu anda kod kabul etmiyor",
+};
+
+/// What to do then.
+pub const NO_CODE_NOW_NEXT: Words = Words {
+    en: "After five that did not work it waits for a minute. Then try again.",
+    de: "Nach fünf, die nicht funktioniert haben, wartet es eine Minute. Versuche es dann noch einmal.",
+    tr: "İşe yaramayan beş koddan sonra bir dakika bekler. Sonra yeniden dene.",
+};
+
 /// A page of before has sent a form that lets people in, without the question.
 pub const ASK_FIRST: Words = Words {
     en: "Nothing has opened yet",
@@ -1335,6 +1349,8 @@ pub const ALL: &[Words] = &[
     NOT_POSSIBLE_NEXT,
     WRONG_CODE,
     WRONG_CODE_NEXT,
+    NO_CODE_NOW,
+    NO_CODE_NOW_NEXT,
     ASK_FIRST,
     ASK_FIRST_NEXT,
     ANSWER_FIRST,

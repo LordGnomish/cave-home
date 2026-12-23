@@ -107,7 +107,7 @@ spec = "Sentences of the pages in EN/DE/TR (docs/ui-language.md, 'Words on the p
 ours = "src/words.rs"
 
 [[mapped]]
-spec = "The page of the home as HTML: favourites, scenes, rooms, a tile and a form for every device, a home without a device; the page for signing in; the pages for twelve problems. A tile has the buttons that its device can do, and one that has not said how it is those for both ways. Works without a script"
+spec = "The page of the home as HTML: favourites, scenes, rooms, a tile and a form for every device, a home without a device; the page for signing in; the pages for thirteen problems. A tile has the buttons that its device can do, and one that has not said how it is those for both ways. Works without a script"
 ours = "src/page.rs::{Pages,HomeView,DeviceSignIn,Entry,Problem} + src/html.rs + src/icon.rs + assets/portal.css"
 
 [[mapped]]

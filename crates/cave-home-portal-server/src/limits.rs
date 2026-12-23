@@ -161,6 +161,17 @@ pub const WAITING_TRIES: usize = 32;
 /// After this long without a wrong try the ones before are forgotten.
 pub const WRONG_TRIES_COUNT_FOR: Duration = Duration::from_secs(15 * 60);
 
+/// So many codes a lock takes one after the other before it has moved. Five are
+/// for a person who has to look twice, as for a password.
+pub const CODES_IN_A_ROW: u32 = TRIES_OF_ONE_ADDRESS.free;
+
+/// After those it takes one in this time. Somebody who mistypes has a moment to
+/// look the code up, and all codes of four digits take a week.
+pub const PAUSE_BETWEEN_CODES: Duration = Duration::from_secs(60);
+
+/// After this long without a code the ones before are forgotten.
+pub const CODES_COUNT_FOR: Duration = WRONG_TRIES_COUNT_FOR;
+
 /// The addresses whose wrong tries are remembered. For one more the one is
 /// forgotten that tried longest ago; the pace of all together stays.
 pub const REMEMBERED_ADDRESSES: usize = 256;
@@ -177,6 +188,10 @@ const _: () = {
     assert!(TRIES_OF_ONE_ADDRESS.free < TRIES_OF_ALL.free);
     assert!(WAITING_TRIES_OF_ONE_ADDRESS < WAITING_TRIES / 2);
     assert!(WAITING_TRIES == CONNECTIONS / 4);
+    // To wait until the codes are forgotten is no faster than one a minute.
+    let forgotten = CODES_COUNT_FOR.as_secs() / CODES_IN_A_ROW as u64;
+    assert!(forgotten > PAUSE_BETWEEN_CODES.as_secs());
+    assert!(10_000 * PAUSE_BETWEEN_CODES.as_secs() / (24 * 60 * 60) >= 6);
 };
 
 #[cfg(test)]

@@ -112,6 +112,10 @@ async fn whoever_types_another_code_is_told_so() -> TestResult {
     let mut browser = hub.signed_in("en").await?;
     let before = hub.lines.all().len();
     for code in ["", "25801", "abcdef"] {
+        // Somebody turns it with the key, so that it takes five more.
+        for state in ["unlocked", "locked"] {
+            hub.report(&door, state, wants_a_code())?;
+        }
         is_not_right(&mut browser, &door, code).await?;
     }
     // Nobody has turned it.

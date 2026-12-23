@@ -9,6 +9,7 @@
 //! The code of a lock goes from the form into that call and nowhere else.
 
 use crate::action;
+use crate::codes::Codes;
 use crate::refusal::Refusal;
 use crate::view;
 use cave_home_hub::Home;
@@ -19,21 +20,37 @@ use cave_home_portal::viewmodel::{self, ActionKind};
 use cave_home_portal::warmth::Warm;
 use serde_json::{Value, json};
 
-/// Do what `word` and `value` say with the device `id`, for a lock with this
-/// `code`. All of them come from a form. `is_sure` is whether somebody has
-/// answered the question. A code is an answer as well: nobody types one by
-/// mistake.
+/// What a form on the page of a device says.
+pub struct Asked<'a> {
+    /// What is to be done.
+    pub word: &'a str,
+    /// How bright, how far, how warm.
+    pub value: &'a str,
+    /// What somebody has typed for a lock.
+    pub code: &'a str,
+    /// Whether somebody has answered the question. A code is an answer as well:
+    /// nobody types one by mistake.
+    pub is_sure: bool,
+}
+
+/// Do with the device `id` what somebody has asked for. `codes` are those that
+/// the locks have had.
 ///
 /// # Errors
-/// Those of [`action::carry_out`], and [`Problem::WrongCode`].
+/// Those of [`action::carry_out`], [`Problem::WrongCode`] and
+/// [`Problem::TooManyCodes`].
 pub async fn carry_out(
     home: &Home,
+    codes: &Codes,
     id: &str,
-    word: &str,
-    value: &str,
-    code: &str,
-    is_sure: bool,
+    asked: &Asked<'_>,
 ) -> Result<(), Refusal> {
+    let &Asked {
+        word,
+        value,
+        code,
+        is_sure,
+    } = asked;
     let state = home.states().get(id).ok_or(Problem::NoDevice)?;
     let (device, reported) = view::tile(&state).ok_or(Problem::NoDevice)?;
     let Some(wish) = Wish::read(device.domain, &reported, word, value) else {
@@ -54,6 +71,9 @@ pub async fn carry_out(
     let (service, mut data) = call(&wish);
     data["entity_id"] = json!(device.id);
     if let Wish::WithCode(_) = wish {
+        if !codes.takes_one(&device.id, state.last_changed) {
+            return Err(Refusal::no_more_codes(&device.id));
+        }
         data["code"] = json!(code);
         let asked = action::call(home, &state.domain, service, data, &device.id);
         return asked
@@ -101,7 +121,8 @@ fn call(wish: &Wish) -> (&'static str, Value) {
 
 #[cfg(test)]
 mod tests {
-    use super::carry_out;
+    use super::{Asked, carry_out};
+    use crate::codes::Codes;
     use crate::testing::{Hub, TestResult};
     use crate::view;
     use cave_home_hub::{BoxFuture, Command, Control, ControlError, NewEntity, State};
@@ -248,6 +269,7 @@ mod tests {
         };
         let covers = covers().into_iter().chain(locks());
         let everything = lights().into_iter().chain(covers).chain(thermostats());
+        let codes = Codes::default();
         let mut asked = 0;
         for (domain, state, attributes) in everything {
             let id = add(domain)?;
@@ -259,7 +281,13 @@ mod tests {
                 let (entity, reported) = view::tile(&state).ok_or("no tile")?;
                 let wish = Wish::read(entity.domain, &reported, word, value);
                 let before = *device.0.lock();
-                let done = carry_out(&hub.home, &id, word, value, CODE, true).await;
+                let asked_for = Asked {
+                    word,
+                    value,
+                    code: CODE,
+                    is_sure: true,
+                };
+                let done = carry_out(&hub.home, &codes, &id, &asked_for).await;
                 let times = *device.0.lock() - before;
                 let what = format!("{word} of a {domain} with {said}");
                 match wish {

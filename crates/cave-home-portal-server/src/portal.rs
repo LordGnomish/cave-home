@@ -3,6 +3,7 @@
 
 use crate::accept::Arrivals;
 use crate::changes::Changes;
+use crate::codes::Codes;
 use crate::connection;
 use crate::error::PortalError;
 use crate::guests::{Guests, Room};
@@ -145,6 +146,7 @@ impl PreparedPortal {
                 tries: Tries::new(log.clone()),
                 origins: Origins::new(log.clone()),
                 refusals: Refusals::new(log.clone()),
+                codes: Codes::default(),
                 sign_in,
                 hub_address: HubAddress::new(device_sign_in.address),
                 device_name: device_sign_in.name,

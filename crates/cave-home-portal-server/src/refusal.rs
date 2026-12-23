@@ -55,6 +55,15 @@ impl Refusal {
         Self { problem, reason }
     }
 
+    /// The lock `id` has had too many codes, and was not asked with the next one.
+    pub fn no_more_codes(id: &str) -> Self {
+        let why = "it has had five codes that did not work, so the next one has to wait";
+        Self {
+            problem: Problem::TooManyCodes,
+            reason: Some(format!("{id}: {why}")),
+        }
+    }
+
     /// Why the device `id` was not asked: the error of a service that is for
     /// this device alone.
     pub fn of_a_device(id: &str, error: &HassError) -> Self {
