@@ -276,3 +276,31 @@ async fn that_there_is_no_room_for_retained_messages_is_in_the_log_once() -> Tes
     }
     Ok(())
 }
+
+/// Some devices of the household cannot encrypt, and all others have to.
+#[tokio::test]
+async fn a_device_that_has_to_encrypt_is_not_let_in_without_and_told_once() -> TestResult {
+    let log = installed();
+    let server = Arc::new(Server::new(open_broker()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let (lamp, other) = (Ipv4Addr::new(127, 0, 9, 1), Ipv4Addr::new(127, 0, 9, 2));
+    let serving = server.clone();
+    let serving =
+        tokio::spawn(async move { serving.serve_tcp_for(listener, |from| from == lamp).await });
+    for (from, is_let_in) in [(lamp, true), (other, false), (other, false), (lamp, true)] {
+        let socket = TcpSocket::new_v4()?;
+        socket.bind((from, 0).into())?;
+        let mut device = Device(BufReader::new(socket.connect(address).await?));
+        // It may be closed before all of this has been sent.
+        let _ = device.send(&Version::V311.connect("lamp")).await;
+        assert_eq!(device.next().await?.is_some(), is_let_in, "{from}");
+    }
+    let lines = log.lines("127.0.9.2");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("without encryption"), "{lines:?}");
+    assert!(log.lines("127.0.9.1").is_empty());
+    server.stop().await;
+    serving.await??;
+    Ok(())
+}

@@ -392,17 +392,18 @@ async fn a_certificate_changes_while_phones_are_connected() -> TestResult {
     house.hub.stop().await
 }
 
+/// The beginning of a handshake (RFC 8446, section 5.1) with this content.
+fn record(content: &[u8]) -> Vec<u8> {
+    let length = u16::try_from(content.len())
+        .unwrap_or_default()
+        .to_be_bytes();
+    [&[22, 3, 1], &length[..], content].concat()
+}
+
 /// Begins that lead nowhere: each ends by itself, and the page is there for others.
 #[tokio::test]
 async fn whoever_cannot_agree_on_the_encryption_is_told_and_nobody_else_notices() -> TestResult {
     let house = House::start(Plain::Answered).await?;
-    /// The beginning of a handshake (RFC 8446, section 5.1) with this content.
-    fn record(content: &[u8]) -> Vec<u8> {
-        let length = u16::try_from(content.len())
-            .unwrap_or_default()
-            .to_be_bytes();
-        [&[22, 3, 1], &length[..], content].concat()
-    }
     // A hello of TLS 1.0 with one old cipher (RFC 2246, section 7.4.1.2).
     let body = [&[3, 1][..], &[7; 32], &[0, 0, 2, 0, 0x2f, 1, 0]].concat();
     let old = [&[1, 0, 0, u8::try_from(body.len())?][..], &body].concat();
