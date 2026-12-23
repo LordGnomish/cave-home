@@ -532,16 +532,12 @@ impl Robots {
     /// Whether what the broker says at `id` is about another robot than `uid`,
     /// because it names the address where that one is, or was last.
     fn is_of_another(&self, uid: &str, id: &WayId) -> bool {
-        let was_at = |uid: &str, addresses: &[IpAddr]| {
-            let place = self.all.get(uid).and_then(|robot| robot.place);
-            place.is_some_and(|place| addresses.contains(&place))
-        };
         let mut others = self.all.iter().filter(|(other, _)| *other != uid);
         others.any(|(other, robot)| {
             robot.ways.get(id).is_some_and(|(_, facts)| {
                 let addresses = &facts.addresses;
                 self.at(addresses).map_or_else(
-                    || was_at(other, addresses) && !was_at(uid, addresses),
+                    || robot.place.is_some_and(|place| addresses.contains(&place)),
                     |there| there == other,
                 )
             })

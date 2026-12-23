@@ -344,11 +344,8 @@ impl Broker {
         let Some((name, below)) = topic.and_then(|topic| topic.split_once('/')) else {
             return Vec::new();
         };
-        if !self.robots.contains_key(name) {
-            let is_robot = is_id(name) && below == KIND && message.payload == OURS.as_bytes();
-            if !is_robot || !self.has_room() {
-                return Vec::new();
-            }
+        if !is_id(name) || (!self.robots.contains_key(name) && !self.has_room()) {
+            return Vec::new();
         }
         let robot = self.robots.entry(name.to_owned()).or_default();
         if below == MAP {
