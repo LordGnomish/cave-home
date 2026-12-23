@@ -123,12 +123,11 @@ struct Course {
 
 impl Course {
     fn begin(watch: &Watch) -> Self {
-        let clock = watch.around.sm.clock();
-        let now = clock.utc_now();
+        let (now, running) = watch.around.sm.clock().look();
         Self {
             since: now,
             shown: now,
-            running: clock.running(),
+            running,
             begun: Vec::new(),
             is_told: false,
         }
@@ -141,7 +140,7 @@ impl Course {
             return None;
         };
         let clock = watch.around.sm.clock();
-        let (now, running) = (clock.utc_now(), clock.running());
+        let (now, running) = clock.look();
         let elapsed = running.saturating_sub(self.running);
         let back = self.shown + elapsed - now;
         (self.shown, self.running) = (now, running);

@@ -631,8 +631,10 @@ impl Asker<'_> {
             Ok(client) => client,
             Err(trouble) => return self.fail(&trouble.to_string()),
         };
+        let mut asked = self.clock.running();
         loop {
-            self.clock.sleep(pause).await;
+            rest(self.clock, asked, pause).await;
+            asked = self.clock.running();
             pause = match self.ask(&client).await {
                 Ok(new) => {
                     self.succeed();

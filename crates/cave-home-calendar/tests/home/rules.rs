@@ -3,9 +3,37 @@
 
 use crate::support::{Rig, TestResult, minutes, text, until};
 use cave_home_calendar::home::Calendars;
-use serde_json::json;
+use cave_home_hub::{Event, ListenerHandle};
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use time::macros::datetime;
+
+/// What the events of one kind have said since somebody began to listen.
+struct Heard {
+    all: Arc<Mutex<Vec<Value>>>,
+    _listening: ListenerHandle,
+}
+
+impl Heard {
+    fn new(rig: &Rig, event_type: &str) -> Self {
+        let all = Arc::<Mutex<Vec<Value>>>::default();
+        let list = all.clone();
+        let note = move |event: &Event| {
+            if let Ok(mut list) = list.lock() {
+                list.push(event.data.clone());
+            }
+        };
+        Self {
+            all,
+            _listening: rig.home.bus().async_listen_dyn(event_type, Arc::new(note)),
+        }
+    }
+
+    fn all(&self) -> Vec<Value> {
+        self.all.lock().map(|all| all.clone()).unwrap_or_default()
+    }
+}
 
 /// The evening before the bins are collected.
 const EVENING: &str = "
@@ -37,27 +65,40 @@ fn bins() -> String {
     )
 }
 
-/// At seven in the evening before, in the zone of the home, and on no other
-/// evening.
+/// At seven in the evening before, in the zone of the home.
 #[tokio::test]
 async fn the_evening_before_the_bins() -> TestResult {
-    let start = datetime!(2027-01-04 15:00 UTC);
+    let start = datetime!(2027-01-04 15:59 UTC);
     let mut rig = Rig::with_file(start, "Europe/Istanbul", &bins(), EVENING).await?;
-    let mut days = Vec::new();
-    for _ in 0..(15 * 24 * 2) {
-        rig.hands.pass(minutes(30));
-        // Everybody has a look at the clock before it goes on.
-        tokio::time::sleep(Duration::from_millis(4)).await;
-        while let Ok((_, moment)) = rig.asked.try_recv() {
-            days.push(format!(
-                "{} {:02}:{:02}",
-                moment.date(),
-                moment.hour(),
-                moment.minute()
-            ));
-        }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(rig.asked.try_recv().is_err(), "a minute before");
+    rig.hands.pass(minutes(1));
+    let moment = rig.asked_at().await?;
+    assert_eq!((moment.hour(), moment.minute()), (19, 0));
+    rig.stop().await?;
+    Ok(())
+}
+
+/// Every evening before the bins, and no other one, however quickly the days
+/// go by: a week is left out, and glass is something else.
+#[tokio::test]
+async fn three_weeks_of_evenings() -> TestResult {
+    let rule = EVENING.replace(
+        "- action: light.turn_on\n      target: { entity_id: light.lamp }",
+        "- event: bins\n      event_data: { day: \"{{ trigger.calendar_event.start }}\" }",
+    );
+    let rule = rule.replace("- alias: Bins", "- alias: Bins\n  mode: queued");
+    let start = datetime!(2027-01-04 15:00 UTC);
+    let rig = Rig::with_file(start, "Europe/Istanbul", &bins(), &rule).await?;
+    let heard = Heard::new(&rig, "bins");
+    for _ in 0..(22 * 4) {
+        rig.hands.pass(minutes(6 * 60));
+        tokio::time::sleep(Duration::from_millis(2)).await;
     }
-    assert_eq!(days, ["2027-01-04 19:00", "2027-01-18 19:00"]);
+    until(|| heard.all().len() >= 3).await?;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let days: Vec<_> = heard.all().iter().map(|data| data["day"].clone()).collect();
+    assert_eq!(days, ["2027-01-05", "2027-01-19", "2027-01-26"]);
     rig.stop().await?;
     Ok(())
 }
@@ -88,23 +129,12 @@ async fn what_a_rule_knows_of_the_event() -> TestResult {
 ";
     let start = datetime!(2027-01-11 19:29:30 UTC);
     let rig = Rig::with_file(start, "Europe/Istanbul", &calendar, rule).await?;
-    let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let list = heard.clone();
-    let note = move |event: &cave_home_hub::Event| {
-        if let Ok(mut list) = list.lock() {
-            list.push(event.data.clone());
-        }
-    };
-    let _listening = rig
-        .home
-        .bus()
-        .async_listen_dyn("heard", std::sync::Arc::new(note));
+    let heard = Heard::new(&rig, "heard");
     rig.hands.pass(Duration::from_secs(30));
-    until(|| heard.lock().is_ok_and(|heard| !heard.is_empty())).await?;
-    let first = heard.lock().ok().and_then(|heard| heard.first().cloned());
+    until(|| !heard.all().is_empty()).await?;
     assert_eq!(
-        first,
-        Some(json!({
+        heard.all(),
+        [json!({
             "event": {
                 "start": "2027-01-11T21:00:00+03:00",
                 "end": "2027-01-11T22:30:00+03:00",
@@ -116,7 +146,7 @@ async fn what_a_rule_knows_of_the_event() -> TestResult {
                 "all_day": false,
             },
             "of": "calendar.family end",
-        }))
+        })]
     );
     rig.stop().await?;
     Ok(())
