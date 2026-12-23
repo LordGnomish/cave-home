@@ -49,7 +49,7 @@ impl Adapter for Microinverters {
 fn settings(section: &Section<'_>, home: &HomeSettings) -> Vec<OpenDtuConfig> {
     let mut configs = Vec::new();
     let mut addresses = Addresses::default();
-    for node in section.items() {
+    for node in house::devices(section, "opendtu") {
         let Some(block) = house::block(node, "an OpenDTU", section.found) else {
             continue;
         };
@@ -135,6 +135,17 @@ mod tests {
         assert!(settings.is_none());
         let expected = "line 4: this address stands in configuration.yaml, line 2 already";
         assert_eq!(told, [expected]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_section_that_says_nothing_misses_the_address() -> TestResult {
+        let (settings, told) = read("")?;
+        assert!(settings.is_none());
+        let expected = "line 1: `host` is missing: the address of the device; if there is none \
+                        any more, take `opendtu:` out";
+        assert_eq!(told, [expected]);
+        assert_eq!(read("[]")?.1, [""; 0]);
         Ok(())
     }
 

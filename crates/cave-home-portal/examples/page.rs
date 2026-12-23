@@ -151,7 +151,8 @@ const DEVICES: [Device; 14] = [
 /// The state of the devices when nothing else is asked for.
 fn usual_state(id: &str) -> EntityState {
     match id {
-        "light.ceiling" | "media.speaker" => EntityState::on_off("on"),
+        "light.ceiling" => EntityState::on_off("on"),
+        "media.speaker" => EntityState::on_off("playing").with_number("supported_features", 384.0),
         "cover.window" => EntityState::on_off("open").with_number("position", 60.0),
         "sensor.power" => EntityState::on_off("")
             .with_number("value", 0.4)
@@ -253,6 +254,7 @@ fn printed(arguments: &[String]) -> Option<String> {
             room: home.area("living")?,
             devices: &home.entities_in("living"),
             states: &states,
+            is_empty: false,
         }),
         "event" => home
             .entities()

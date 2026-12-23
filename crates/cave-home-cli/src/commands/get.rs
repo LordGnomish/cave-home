@@ -21,6 +21,7 @@ use std::net::TcpStream;
 use std::time::Duration;
 
 use clap::{Arg, ArgMatches, Command};
+use serde_json::Value;
 
 /// Where the apiserver listens by default (the K3s port).
 const DEFAULT_SERVER: &str = "127.0.0.1:6443";
@@ -56,12 +57,17 @@ pub fn run(matches: &ArgMatches, verbose: bool) -> i32 {
         Ok(response) if !is_success(&response) => {
             let why = extract_reason(&response);
             let why = why.as_deref().unwrap_or("it gave no reason");
-            eprintln!("cavehomectl: your home at {server} did not answer that: {why}");
+            eprintln!(
+                "cavehomectl: your home at {server} did not answer that: {}",
+                harmless(why)
+            );
             1
         }
         Ok(response) => {
-            let body = extract_body(&response);
-            let names = extract_names(body);
+            let Some(names) = extract_names(extract_body(&response)) else {
+                eprintln!("cavehomectl: what your home at {server} has answered is no list");
+                return 1;
+            };
             print!("{}", render(kind, &names, verbose));
             0
         }
@@ -135,25 +141,33 @@ fn extract_body(response: &str) -> &str {
         .map_or("", |(_head, body)| body)
 }
 
-/// Pull every `metadata.name` out of a K8s list body. Each item carries exactly
-/// one `"name":"…"` (in its metadata); addresses/conditions use `type`/`address`
-/// keys, so a `"name"` scan uniquely identifies the resources. This is a
-/// deliberately small extractor — a full typed client is a follow-up.
+/// The `metadata.name` of every object in the body of a list, `None` if it is no
+/// list, or not all of it.
 #[must_use]
-fn extract_names(body: &str) -> Vec<String> {
-    const MARKER: &str = "\"name\":\"";
-    let mut names = Vec::new();
-    let mut rest = body;
-    while let Some(start) = rest.find(MARKER) {
-        let after = &rest[start + MARKER.len()..];
-        if let Some(end) = after.find('"') {
-            names.push(after[..end].to_string());
-            rest = &after[end + 1..];
+fn extract_names(body: &str) -> Option<Vec<String>> {
+    let list: Value = serde_json::from_str(body).ok()?;
+    let items = list.get("items")?.as_array()?.iter();
+    let names = items.map(|item| item.pointer("/metadata/name")?.as_str().map(str::to_owned));
+    names.collect()
+}
+
+/// `text` for a terminal: what it would carry out, or what changes the order of
+/// the letters, is written as `\u{1b}`.
+#[must_use]
+fn harmless(text: &str) -> String {
+    let is_carried_out = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    };
+    let mut shown = String::new();
+    for c in text.chars() {
+        if is_carried_out(c) {
+            shown.extend(c.escape_unicode());
         } else {
-            break;
+            shown.push(c);
         }
     }
-    names
+    shown
 }
 
 /// Render the resource names as a simple table (kubectl-style).
@@ -164,7 +178,7 @@ fn render(kind: &str, names: &[String], verbose: bool) -> String {
     }
     let mut out = String::from("NAME\n");
     for name in names {
-        out.push_str(name);
+        out.push_str(&harmless(name));
         out.push('\n');
     }
     if verbose {
@@ -232,13 +246,41 @@ mod tests {
     #[test]
     fn extracts_node_name_from_a_nodelist() {
         let body = r#"{"apiVersion":"v1","items":[{"kind":"Node","metadata":{"name":"cave-home","uid":"uid-1"},"status":{"addresses":[{"address":"10.0.0.5","type":"InternalIP"}],"conditions":[{"type":"Ready"}]}}],"kind":"NodeList"}"#;
-        assert_eq!(extract_names(body), vec!["cave-home".to_string()]);
+        assert_eq!(extract_names(body), Some(vec!["cave-home".to_string()]));
     }
 
     #[test]
     fn empty_list_yields_no_names() {
         let body = r#"{"apiVersion":"v1","items":[],"kind":"PodList"}"#;
-        assert_eq!(extract_names(body), Vec::<String>::new());
+        assert_eq!(extract_names(body), Some(Vec::<String>::new()));
+    }
+
+    /// Its containers, its volumes and its labels have names as well.
+    #[test]
+    fn a_pod_has_one_name() {
+        let body = r#"{"apiVersion":"v1","items":[
+            {"metadata":{"labels":{"name":"label"},"name":"web","namespace":"default"},
+             "spec":{"containers":[{"image":"x","name":"c"}],"volumes":[{"name":"v"}]},
+             "status":{"containerStatuses":[{"name":"c"}]}},
+            {"metadata":{"name":"a \"b\""}}
+        ],"kind":"PodList"}"#;
+        let names = ["web", "a \"b\""].map(str::to_owned);
+        assert_eq!(extract_names(body), Some(names.to_vec()));
+    }
+
+    /// Half of an answer is no empty list.
+    #[test]
+    fn what_is_no_list_has_no_names() {
+        for body in [
+            "",
+            "ok",
+            "{}",
+            r#"{"items":[{"metadata":{"name":"web"}}"#,
+            r#"{"items":[{"metadata":{}}]}"#,
+            r#"{"items":"web"}"#,
+        ] {
+            assert_eq!(extract_names(body), None, "{body}");
+        }
     }
 
     #[test]
@@ -270,5 +312,14 @@ mod tests {
             render("nodes", &names, true),
             "NAME\ncave-home\nworker-2\n(2 nodes)\n"
         );
+    }
+
+    /// They could move the cursor or change the colours.
+    #[test]
+    fn what_a_terminal_would_carry_out_is_shown() {
+        let names = ["a\u{1b}[31mb\r\u{9b}c\u{202e}d \u{fc}".to_owned()];
+        let shown = "NAME\na\\u{1b}[31mb\\u{d}\\u{9b}c\\u{202e}d \u{fc}\n";
+        assert_eq!(render("pods", &names, false), shown);
+        assert_eq!(harmless("a\nb"), "a\\u{a}b");
     }
 }
