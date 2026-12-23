@@ -314,10 +314,11 @@ impl NetworkSide {
         let Some(client) = self.clients.get(&address) else {
             return Ok(());
         };
-        let device = client.pausable.as_ref().map(|name| DeviceInfo {
+        let name = client.followed.as_ref().or(client.pausable.as_ref());
+        let device = name.map(|name| DeviceInfo {
             connections: vec![("mac".to_owned(), address.to_string())],
             manufacturer: text(&client.fields, "oui").and_then(one_line),
-            name: Some(client.followed.as_ref().unwrap_or(name).clone()),
+            name: Some(name.clone()),
             ..DeviceInfo::default()
         });
         if let Some(name) = &client.pausable {
