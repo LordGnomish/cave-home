@@ -14,19 +14,19 @@ async fn mode_limit_and_current_are_set() -> TestResult {
     home.until_it_is("select.carport_mode", "off").await?;
     let set = |id: &str, value: f64| json!({ "entity_id": id, "value": value });
     let choose = |option| json!({ "entity_id": "select.garage_mode", "option": option });
-    home.call("evcc.select_option", choose("now")).await?;
+    home.call("select.select_option", choose("now")).await?;
     home.until_it_is("select.garage_mode", "now").await?;
     let limit = "number.carport_charge_limit";
-    home.call("evcc.set_value", set(limit, 65.0)).await?;
+    home.call("number.set_value", set(limit, 65.0)).await?;
     home.until_it_is(limit, "65").await?;
     let least = "number.garage_minimum_current";
-    home.call("evcc.set_value", set(least, 8.5)).await?;
+    home.call("number.set_value", set(least, 8.5)).await?;
     home.until_it_is(least, "8.5").await?;
     // The highest cannot be less than the lowest from now on.
     let most = "number.garage_maximum_current";
-    let told = home.refused("evcc.set_value", set(most, 8.0)).await?;
-    assert!(told.contains("takes 8.5 to 64, and not 8"), "{told}");
-    home.call("evcc.set_value", set(most, 32.0)).await?;
+    let told = home.refused("number.set_value", set(most, 8.0)).await?;
+    assert!(told.contains("takes 8.5 to 64"), "{told}");
+    home.call("number.set_value", set(most, 32.0)).await?;
     home.until_it_is(most, "32").await?;
     assert_eq!(
         evcc.orders(),
@@ -37,13 +37,14 @@ async fn mode_limit_and_current_are_set() -> TestResult {
             "POST /api/loadpoints/1/maxcurrent/32",
         ]
     );
-    let told = home.refused("evcc.select_option", choose("pv")).await?;
-    assert!(told.contains("has no `pv`"), "{told}");
-    let half = home.refused("evcc.set_value", set(limit, 65.5)).await?;
+    let told = home.refused("select.select_option", choose("pv")).await?;
+    assert!(told.contains("takes `off`, `smart`, `now`"), "{told}");
+    let half = home.refused("number.set_value", set(limit, 65.5)).await?;
     assert!(half.contains("without a fraction"), "{half}");
     assert_eq!(evcc.orders().len(), 4);
     adapter.stop().await;
-    assert!(!home.home.services().has_service("evcc", "set_value"));
+    home.call("number.set_value", set(limit, 70.0)).await?;
+    assert_eq!(evcc.orders().len(), 4);
     home.stop().await
 }
 
@@ -56,15 +57,15 @@ async fn an_order_that_is_not_taken_is_an_error() -> TestResult {
     home.until_it_is("select.garage_mode", "smart").await?;
     let now = json!({ "entity_id": "select.garage_mode", "option": "now" });
     evcc.refuses(Some(400));
-    let told = home.refused("evcc.select_option", now.clone()).await?;
+    let told = home.refused("select.select_option", now.clone()).await?;
     assert!(told.contains("it did not take this value"), "{told}");
     evcc.refuses(Some(401));
-    let told = home.refused("evcc.select_option", now.clone()).await?;
+    let told = home.refused("select.select_option", now.clone()).await?;
     assert!(told.contains("it wants another password"), "{told}");
     assert_eq!(home.state("select.garage_mode").as_deref(), Some("smart"));
     evcc.device.unplug().await;
-    let told = home.refused("evcc.select_option", now).await?;
-    assert!(told.contains("it does not answer"), "{told}");
+    let told = home.refused("select.select_option", now).await?;
+    assert!(told.contains("check that it has power"), "{told}");
     adapter.stop().await;
     home.stop().await
 }
@@ -80,7 +81,7 @@ const RULE: &str = r#"
       entity_id: select.garage_mode
       state: "now"
   actions:
-    - action: evcc.select_option
+    - action: select.select_option
       target:
         entity_id: select.garage_mode
       data:

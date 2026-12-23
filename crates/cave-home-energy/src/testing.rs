@@ -228,7 +228,7 @@ impl TestHome {
         Ok(())
     }
 
-    /// Call a service of the home, `evcc.set_value` say, as somebody who is not
+    /// Call a service of the home, `number.set_value` say, as somebody who is not
     /// the test.
     ///
     /// # Errors
