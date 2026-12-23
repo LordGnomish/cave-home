@@ -1,0 +1,344 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The connections that arrive at the home's own port.
+
+#[cfg(test)]
+mod tests {
+    //! The clock of the tests about time is paused: it stands still while
+    //! something can be done and then moves to the end of the next wait, so
+    //! that what it shows is what was waited for, to the millisecond.
+
+    use super::{Arrivals, CAN_AGAIN, CANNOT, Next, after};
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use std::fs::File;
+    use std::future::{Future, pending};
+    use std::io;
+    use std::net::{TcpListener, TcpStream, UdpSocket};
+    use std::os::fd::OwnedFd;
+    use std::time::Duration;
+    use tokio::runtime::Runtime;
+    use tokio::time::{Instant, sleep, sleep_until};
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    // ---- which error is which -----------------------------------------------
+
+    /// The errors accept(2) ties to one connection, and the words the system
+    /// has for each: a connection that was aborted, a call that was
+    /// interrupted before there was one, and the network errors of a new
+    /// TCP/IP connection.
+    const OF_ONE_CONNECTION: [(i32, &str); 11] = [
+        (4, "Interrupted system call"),            // EINTR
+        (64, "Machine is not on the network"),     // ENONET
+        (71, "Protocol error"),                    // EPROTO
+        (92, "Protocol not available"),            // ENOPROTOOPT
+        (100, "Network is down"),                  // ENETDOWN
+        (101, "Network is unreachable"),           // ENETUNREACH
+        (103, "Software caused connection abort"), // ECONNABORTED
+        (104, "Connection reset by peer"),         // ECONNRESET
+        (110, "Connection timed out"),             // ETIMEDOUT
+        (112, "Host is down"),                     // EHOSTDOWN
+        (113, "No route to host"),                 // EHOSTUNREACH
+    ];
+
+    /// The errors that say that there is no file descriptor, no buffer or no
+    /// memory at the moment.
+    const OF_THE_MOMENT: [(i32, &str); 4] = [
+        (12, "Cannot allocate memory"),        // ENOMEM
+        (23, "Too many open files in system"), // ENFILE
+        (24, "Too many open files"),           // EMFILE
+        (105, "No buffer space available"),    // ENOBUFS
+    ];
+
+    /// The errors that say that the listening socket cannot be used.
+    const OF_THE_LISTENING_SOCKET: [(i32, &str); 5] = [
+        (9, "Bad file descriptor"),             // EBADF
+        (14, "Bad address"),                    // EFAULT
+        (22, "Invalid argument"),               // EINVAL
+        (88, "Socket operation on non-socket"), // ENOTSOCK
+        (95, "Operation not supported"),        // EOPNOTSUPP
+    ];
+
+    const NO_ROOM: i32 = 24;
+    const CONNECTION_ABORTED: i32 = 103;
+    const NOT_LISTENING: i32 = 22;
+
+    /// Every error of `errors` must be followed by `next`.
+    fn expect_after(errors: &[(i32, &str)], next: Next) {
+        for (number, words) in errors {
+            let error = io::Error::from_raw_os_error(*number);
+            // The number is the one that is meant. The words are those of the
+            // GNU C library.
+            if cfg!(target_env = "gnu") {
+                assert!(error.to_string().starts_with(words), "{number}: {error}");
+            }
+            assert_eq!(after(&error), next, "{error}");
+        }
+    }
+
+    #[test]
+    fn after_an_error_of_one_connection_the_home_goes_on_at_once() {
+        expect_after(&OF_ONE_CONNECTION, Next::AtOnce);
+    }
+
+    #[test]
+    fn an_error_of_the_moment_is_waited_out() {
+        expect_after(&OF_THE_MOMENT, Next::AfterAPause);
+    }
+
+    #[test]
+    fn an_error_of_the_listening_socket_is_the_end() {
+        expect_after(&OF_THE_LISTENING_SOCKET, Next::End);
+    }
+
+    #[test]
+    fn every_other_error_of_the_system_is_waited_out() {
+        let known: Vec<i32> = OF_ONE_CONNECTION
+            .iter()
+            .chain(&OF_THE_LISTENING_SOCKET)
+            .map(|(number, _)| *number)
+            .collect();
+        for number in (1..=133).filter(|number| !known.contains(number)) {
+            let error = io::Error::from_raw_os_error(number);
+            assert_eq!(after(&error), Next::AfterAPause, "{error}");
+        }
+    }
+
+    #[test]
+    fn what_the_system_says_of_something_that_does_not_listen_is_the_end() -> TestResult {
+        let listening = TcpListener::bind("127.0.0.1:0")?;
+        let not_listening = [
+            OwnedFd::from(File::open("/dev/null")?),
+            OwnedFd::from(UdpSocket::bind("127.0.0.1:0")?),
+            OwnedFd::from(TcpStream::connect(listening.local_addr()?)?),
+        ];
+        for socket in not_listening {
+            let accepted = TcpListener::from(socket).accept();
+            let error = accepted.err().ok_or("a connection was accepted")?;
+            assert_eq!(after(&error), Next::End, "{error}");
+        }
+        Ok(())
+    }
+
+    /// Tokio's own error, not one of the system: the listener belongs to a
+    /// runtime that is no more.
+    #[test]
+    fn a_listener_without_its_runtime_is_the_end() -> TestResult {
+        let gone = Runtime::new()?;
+        let listener = gone.block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))?;
+        drop(gone);
+        let accepted = Runtime::new()?.block_on(listener.accept());
+        let error = accepted.err().ok_or("a connection was accepted")?;
+        assert_eq!(error.raw_os_error(), None, "{error}");
+        assert_eq!(after(&error), Next::End, "{error}");
+        Ok(())
+    }
+
+    // ---- the next connection ------------------------------------------------
+
+    /// A listener whose `accept` returns what the test says, and then waits
+    /// for a connection that does not come.
+    #[derive(Default)]
+    struct Script {
+        results: RefCell<VecDeque<io::Result<u8>>>,
+        /// When `accept` was called.
+        calls: RefCell<Vec<Instant>>,
+    }
+
+    impl Script {
+        /// Next come `errors`, each the number of an error of the system.
+        fn fails(&self, errors: impl IntoIterator<Item = i32>) -> &Self {
+            let errors = errors
+                .into_iter()
+                .map(|number| Err(io::Error::from_raw_os_error(number)));
+            self.results.borrow_mut().extend(errors);
+            self
+        }
+
+        /// Next comes a connection.
+        fn accepts(&self, connection: u8) -> &Self {
+            self.results.borrow_mut().push_back(Ok(connection));
+            self
+        }
+
+        fn accept(&self) -> impl Future<Output = io::Result<u8>> {
+            self.calls.borrow_mut().push(Instant::now());
+            let result = self.results.borrow_mut().pop_front();
+            async {
+                match result {
+                    Some(result) => result,
+                    None => pending().await,
+                }
+            }
+        }
+
+        /// The time between one call of `accept` and the next, since this
+        /// was asked last.
+        fn pauses(&self) -> Vec<u128> {
+            let calls = self.calls.take();
+            let pairs = calls.iter().zip(calls.iter().skip(1));
+            pairs
+                .map(|(call, next)| next.duration_since(*call).as_millis())
+                .collect()
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn errors_of_connections_take_no_time_and_are_not_worth_a_line() -> TestResult {
+        let script = Script::default();
+        let errors = OF_ONE_CONNECTION.map(|(number, _)| number);
+        script.fails(errors).accepts(7);
+        let said = RefCell::new(Vec::new());
+        let mut arrivals = Arrivals::new(|line: &str| said.borrow_mut().push(line.to_owned()));
+        let begun = Instant::now();
+        let connection = arrivals.next(|| script.accept(), pending()).await?;
+        assert_eq!(connection, Some(7));
+        assert_eq!(begun.elapsed(), Duration::ZERO);
+        assert_eq!(*said.borrow(), [""; 0]);
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_pause_grows_to_a_second_and_is_short_again_after_a_connection() -> TestResult {
+        let script = Script::default();
+        let mut arrivals = Arrivals::new(|_: &str| {});
+        script.fails([NO_ROOM; 10]).accepts(1);
+        let connection = arrivals.next(|| script.accept(), pending()).await?;
+        assert_eq!(connection, Some(1));
+        assert_eq!(
+            script.pauses(),
+            [10, 20, 40, 80, 160, 320, 640, 1000, 1000, 1000]
+        );
+
+        // An error of one connection in between changes nothing.
+        script
+            .fails([NO_ROOM, CONNECTION_ABORTED, NO_ROOM])
+            .accepts(2);
+        let connection = arrivals.next(|| script.accept(), pending()).await?;
+        assert_eq!(connection, Some(2));
+        assert_eq!(script.pauses(), [10, 0, 20]);
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_is_noticed_at_once_in_the_middle_of_a_pause() -> TestResult {
+        let script = Script::default();
+        script.fails([NO_ROOM; 100]);
+        let mut arrivals = Arrivals::new(|_: &str| {});
+        let begun = Instant::now();
+        // The eighth pause lasts from 1.27 to 2.27 seconds.
+        let stop = sleep(Duration::from_millis(1500));
+        let connection = arrivals.next(|| script.accept(), stop).await?;
+        assert_eq!(connection, None);
+        assert_eq!(begun.elapsed(), Duration::from_millis(1500));
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_error_of_the_listening_socket_is_returned() -> TestResult {
+        let script = Script::default();
+        script.fails([NO_ROOM, CONNECTION_ABORTED, NOT_LISTENING]);
+        let mut arrivals = Arrivals::new(|_: &str| {});
+        let ended = arrivals.next(|| script.accept(), pending()).await;
+        let error = ended.err().ok_or("the home went on")?;
+        assert_eq!(error.raw_os_error(), Some(NOT_LISTENING));
+        Ok(())
+    }
+
+    // ---- what the log is told -----------------------------------------------
+
+    /// At its limit a home has room for a connection in one moment and none
+    /// in the next. That is one shortage.
+    #[tokio::test(start_paused = true)]
+    async fn the_log_is_told_of_a_shortage_once_and_of_its_end_once() -> TestResult {
+        let begun = Instant::now();
+        let said = RefCell::new(Vec::new());
+        let mut arrivals = Arrivals::new(|line: &str| {
+            let moment = begun.elapsed().as_millis();
+            said.borrow_mut().push((moment, line.to_owned()));
+        });
+        let script = Script::default();
+        // Attempts at 0, 10 and 30 ms fail, the one at 70 ms does not; the
+        // last one that fails is that at 90 ms.
+        script.fails([NO_ROOM; 3]).accepts(1);
+        script.fails([NO_ROOM]).accepts(2);
+        script.fails([NO_ROOM; 2]).accepts(3).accepts(4);
+
+        let mut taken = Vec::new();
+        let an_hour = begun + Duration::from_secs(3600);
+        while let Some(connection) = arrivals
+            .next(|| script.accept(), sleep_until(an_hour))
+            .await?
+        {
+            taken.push(connection);
+        }
+        assert_eq!(taken, [1, 2, 3, 4]);
+        // Ten seconds in which nothing failed end it.
+        let expected = [(0, CANNOT.to_owned()), (10_090, CAN_AGAIN.to_owned())];
+        assert_eq!(*said.borrow(), expected);
+
+        // The next shortage is another one.
+        said.borrow_mut().clear();
+        script.fails([NO_ROOM]).accepts(5);
+        let two_hours = begun + Duration::from_secs(7200);
+        while let Some(connection) = arrivals
+            .next(|| script.accept(), sleep_until(two_hours))
+            .await?
+        {
+            taken.push(connection);
+        }
+        assert_eq!(taken, [1, 2, 3, 4, 5]);
+        let expected = [
+            (3_600_000, CANNOT.to_owned()),
+            (3_610_000, CAN_AGAIN.to_owned()),
+        ];
+        assert_eq!(*said.borrow(), expected);
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_log_is_not_told_of_an_end_before_a_connection_has_been_taken() -> TestResult {
+        let said = RefCell::new(Vec::new());
+        let mut arrivals = Arrivals::new(|line: &str| said.borrow_mut().push(line.to_owned()));
+        let script = Script::default();
+        script.fails([NO_ROOM]);
+        let an_hour = sleep(Duration::from_secs(3600));
+        let connection = arrivals.next(|| script.accept(), an_hour).await?;
+        assert_eq!(connection, None);
+        assert_eq!(*said.borrow(), [CANNOT]);
+
+        script.accepts(1);
+        let connection = arrivals.next(|| script.accept(), pending()).await?;
+        assert_eq!(connection, Some(1));
+        let a_moment = sleep(Duration::from_millis(1));
+        let connection = arrivals.next(|| script.accept(), a_moment).await?;
+        assert_eq!(connection, None);
+        assert_eq!(*said.borrow(), [CANNOT, CAN_AGAIN]);
+        Ok(())
+    }
+
+    /// Charter §6.3, docs/ui-language.md: what is wrong and what a person can
+    /// do about it, in the words of the home.
+    #[test]
+    fn the_log_uses_the_words_of_the_home() {
+        for line in [CANNOT, CAN_AGAIN] {
+            let lower = line.to_ascii_lowercase();
+            assert!(lower.contains("your home"), "{line}");
+            for word in [
+                "accept",
+                "apiserver",
+                "client",
+                "descriptor",
+                "errno",
+                "file",
+                "limit",
+                "memory",
+                "socket",
+                "tcp",
+            ] {
+                assert!(!lower.contains(word), "`{word}` in: {line}");
+            }
+        }
+        assert!(CANNOT.contains("restart"), "{CANNOT}");
+    }
+}
