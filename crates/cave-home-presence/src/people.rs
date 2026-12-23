@@ -138,3 +138,70 @@ impl Words {
             .with_some("source", word.device.clone())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cave_home_automation::place::Circle;
+    use time::macros::datetime;
+
+    /// `people.txt` has 250 people with up to four devices. Each device is its
+    /// state, its source, whether it knows where it is, and when it was heard of
+    /// last; behind the `=` stand the state, the source, the latitude and the
+    /// accuracy that Home Assistant 2026.5.2 gives the person.
+    #[test]
+    fn a_person_is_where_home_assistant_says() -> Result<(), Box<dyn std::error::Error>> {
+        let home = KnownZone {
+            entity_id: "zone.home".to_owned(),
+            name: "Home".to_owned(),
+            is_home: true,
+            is_passive: false,
+            radius: 100.0,
+            circle: Some(Circle {
+                latitude: 1.0,
+                longitude: 2.0,
+                radius: 100.0,
+            }),
+        };
+        let zones = [home];
+        let mut people = 0;
+        for line in include_str!("../tests/people.txt").lines() {
+            let (devices, expected) = line.split_once(" = ").ok_or(line)?;
+            let mut words = Words::default();
+            for (index, device) in (0_i32..).zip(devices.split(' ')) {
+                let parts: Vec<&str> = device.split(',').collect();
+                let [state, source, place, heard] = parts.as_slice() else {
+                    return Err(line.into());
+                };
+                let mut view = View::new(state).with(SOURCE_TYPE, *source);
+                if *place == "at" {
+                    let number = f64::from(index);
+                    view = view
+                        .with(LATITUDE, 10.0 + number)
+                        .with(LONGITUDE, 20.0 + number)
+                        .with(GPS_ACCURACY, number);
+                }
+                let heard =
+                    datetime!(2021-06-01 0:00 UTC) + time::Duration::minutes(heard.parse()?);
+                words.hear(Some(&format!("device_tracker.d{index}")), &view, heard);
+            }
+            let view = words.person(&zones);
+            let shown = |name: &str| match view.attributes.get(name) {
+                Some(Value::String(text)) => text.clone(),
+                Some(value) => value.to_string(),
+                None => "-".to_owned(),
+            };
+            let accuracy = shown(GPS_ACCURACY).replace(".0", "");
+            let found = [
+                view.state.clone(),
+                shown("source"),
+                shown(LATITUDE),
+                accuracy,
+            ];
+            assert_eq!(found.join(" "), expected, "{line}");
+            people += 1;
+        }
+        assert_eq!(people, 250);
+        Ok(())
+    }
+}
