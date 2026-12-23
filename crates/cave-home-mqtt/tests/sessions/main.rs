@@ -9,6 +9,7 @@
 //! both versions, is in `runtime_sessions`.
 
 mod identifiers;
+mod in_flight;
 mod repeated;
 
 use bytes::Bytes;
@@ -20,6 +21,8 @@ use cave_home_mqtt::v5::packet::{
 };
 use cave_home_mqtt::v5::property::Property;
 use cave_home_mqtt::v5::reason::ReasonCode;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 /// Anonymous clients may do everything.
 fn open_auth() -> Authenticator {
@@ -93,4 +96,69 @@ fn connack(client_id: &str, session_present: bool, properties: Vec<Property>) ->
             properties,
         }),
     )
+}
+
+/// What `client_id` is sent, in short. "#3 on" is a PUBLISH with packet
+/// identifier 3 and the payload "on", and "#3 on again" the same one with DUP
+/// 1. A PUBLISH at `QoS` 0 is its payload, "release #3" a PUBREL. Any other
+/// packet is written out.
+fn sent(actions: &[Action], client_id: &str) -> Vec<String> {
+    let mut sent = Vec::new();
+    for action in actions {
+        match action {
+            Action::Send {
+                client_id: receiver,
+                packet,
+            } if receiver == client_id => sent.push(match packet {
+                PacketV5::Publish(message) => {
+                    let id = message.packet_id.map(|id| format!("#{id} "));
+                    let payload = String::from_utf8_lossy(&message.payload);
+                    let again = if message.dup { " again" } else { "" };
+                    format!("{}{payload}{again}", id.unwrap_or_default())
+                }
+                PacketV5::PubRel(release) => format!("release #{}", release.packet_id),
+                other => format!("{other:?}"),
+            }),
+            _ => {}
+        }
+    }
+    sent
+}
+
+/// The client inside the process that publishes in a [`Home`].
+const HUB: &str = "$local/hub";
+
+/// A broker with the client "lamp", which is subscribed to "t", and one that
+/// publishes there.
+struct Home {
+    broker: Broker,
+}
+
+impl Home {
+    /// The lamp connects with `lamp` and subscribes at `qos`.
+    fn with(lamp: ConnectV5, qos: QoS) -> Self {
+        let mut broker = broker();
+        broker.connect_local("hub");
+        broker.connect(lamp);
+        broker.handle("lamp", subscribe("t", qos));
+        Self { broker }
+    }
+
+    /// Publish `payload` on "t". What the broker does then.
+    fn publish(&mut self, qos: QoS, payload: &str) -> Vec<Action> {
+        let message = message("t", qos, None, payload);
+        self.broker
+            .publish_local(HUB, &message)
+            .map_or_else(|_| vec![], |(_, actions)| actions)
+    }
+
+    /// Publish `payload` on "t". What the lamp is sent then.
+    fn say(&mut self, qos: QoS, payload: &str) -> Vec<String> {
+        sent(&self.publish(qos, payload), "lamp")
+    }
+
+    /// The lamp sends `packet`. What it is sent then.
+    fn answer(&mut self, packet: PacketV5) -> Vec<String> {
+        sent(&self.broker.handle("lamp", packet), "lamp")
+    }
 }
