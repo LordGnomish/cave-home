@@ -18,7 +18,9 @@ pub struct Window {
     pub mean: Number,
     pub smallest: Number,
     pub largest: Number,
-    /// By how much a meter has grown; 0 for anything else.
+    /// By how much a meter has grown; 0 for anything else. Of an angle it is
+    /// how far the directions agree: 1 for always the same, 0 for from
+    /// everywhere.
     pub growth: Number,
 }
 
@@ -33,9 +35,8 @@ pub struct Standing {
     pub number: Option<Number>,
 }
 
-/// How the growth of a number is counted, as the statistics of Home Assistant
-/// do for the classes of the same names (`sensor/recorder.py`, release
-/// 2026.5.2).
+/// How a number is counted, as the statistics of Home Assistant do for the
+/// classes of the same names (`sensor/recorder.py`, release 2026.5.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Meter {
     /// It is no meter, but a temperature say.
@@ -44,6 +45,9 @@ pub enum Meter {
     Total,
     /// It only grows, and may begin again at 0: `total_increasing`.
     Increasing,
+    /// It is a direction in degrees, `measurement_angle`: between 350 and 10
+    /// is 0 and not 180.
+    Angle,
 }
 
 impl Meter {
@@ -51,6 +55,7 @@ impl Meter {
         match description.and_then(|about| about.state_class.as_deref()) {
             Some("total") => Self::Total,
             Some("total_increasing") => Self::Increasing,
+            Some("measurement_angle") => Self::Angle,
             _ => Self::None,
         }
     }
@@ -58,11 +63,32 @@ impl Meter {
     /// By how much a meter has grown that says `now` after `before`.
     fn growth(self, before: f64, now: f64) -> f64 {
         match self {
-            Self::None => 0.0,
+            Self::None | Self::Angle => 0.0,
             // It has begun again when a tenth is missing. Less than that is a
             // meter that is not exact.
             Self::Increasing if now < before * 0.9 => now,
             Self::Total | Self::Increasing => now - before,
+        }
+    }
+}
+
+/// How the averages of a number are made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rule {
+    pub meter: Meter,
+    /// When the meter has begun again at 0 and said so (`last_reset`).
+    pub resets: Vec<i64>,
+    /// By how much the windows begin later than whole multiples of their
+    /// width: where the clock is half an hour off, so are the hours.
+    pub later: i64,
+}
+
+impl From<Meter> for Rule {
+    fn from(meter: Meter) -> Self {
+        Self {
+            meter,
+            resets: Vec::new(),
+            later: 0,
         }
     }
 }
@@ -73,85 +99,129 @@ const ALL: u8 = u8::MAX;
 /// Averages added up to a longer one.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sum {
+    meter: Meter,
     pub covered: i64,
     pub changes: u32,
-    /// The value times the milliseconds for which it was the value.
-    area: f64,
+    /// The value times the milliseconds for which it was the value; of an
+    /// angle its way to the east and to the north.
+    area: (f64, f64),
     pub smallest: f64,
     pub largest: f64,
-    pub growth: f64,
+    growth: f64,
     /// The most decimals a number in it had, [`ALL`] for one that is an `f64`.
     decimals: u8,
 }
 
-impl Default for Sum {
-    fn default() -> Self {
+impl Sum {
+    pub const fn new(meter: Meter) -> Self {
         Self {
+            meter,
             covered: 0,
             changes: 0,
-            area: 0.0,
+            area: (0.0, 0.0),
             smallest: f64::INFINITY,
             largest: f64::NEG_INFINITY,
             growth: 0.0,
             decimals: 0,
         }
     }
-}
 
-impl Sum {
     pub fn add(&mut self, window: &Window) {
-        self.hold(window.mean.value(), window.covered);
-        self.covered += window.covered;
+        let share = match self.meter {
+            Meter::Angle => window.growth.value(),
+            _ => {
+                self.growth += window.growth.value();
+                1.0
+            }
+        };
+        self.hold(window.mean.value(), window.covered, share);
         self.changes = self.changes.saturating_add(window.changes);
-        self.smallest = self.smallest.min(window.smallest.value());
-        self.largest = self.largest.max(window.largest.value());
-        self.growth += window.growth.value();
         for number in [window.smallest, window.largest] {
-            self.decimals = self.decimals.max(number.decimals().unwrap_or(ALL));
+            self.meet(number);
         }
     }
 
-    fn hold(&mut self, value: f64, time: i64) {
-        // A plain product and a sum: the same on every processor.
-        let area = value * i64_to_f64(time);
-        self.area += area;
+    /// The number was this for so many milliseconds, or in so far as `share`
+    /// says.
+    fn hold(&mut self, value: f64, time: i64, share: f64) {
+        // Plain products and sums: the same on every processor.
+        let time_held = i64_to_f64(time) * share;
+        let (a, b) = if self.meter == Meter::Angle {
+            let (sin, cos) = value.to_radians().sin_cos();
+            (sin * time_held, cos * time_held)
+        } else {
+            (value * time_held, 0.0)
+        };
+        self.area.0 += a;
+        self.area.1 += b;
+        self.covered += time;
+    }
+
+    fn meet(&mut self, number: Number) {
+        self.smallest = self.smallest.min(number.value());
+        self.largest = self.largest.max(number.value());
+        self.decimals = self.decimals.max(number.decimals().unwrap_or(ALL));
     }
 
     /// The average, `None` if there was no value.
     pub fn mean(&self) -> Option<f64> {
-        (self.covered > 0).then(|| self.area / i64_to_f64(self.covered))
+        if self.covered <= 0 {
+            None
+        } else if self.meter == Meter::Angle {
+            let (east, north) = self.area;
+            let angle = east.atan2(north).to_degrees().rem_euclid(360.0);
+            // A hair less than 0 is rounded to 360.
+            Some(if angle < 360.0 { angle } else { 0.0 })
+        } else {
+            Some(self.area.0 / i64_to_f64(self.covered))
+        }
+    }
+
+    /// By how much a meter has grown; 0 for what is none.
+    pub const fn growth(&self) -> f64 {
+        self.growth
     }
 
     /// It as the window that begins at `start`. The average has two decimals
     /// more than the device says, and the growth as many as the device.
     pub fn window(&self, start: i64) -> Option<Window> {
         let short = |value| Number::rounded(value, self.decimals);
+        let mean = Number::rounded(self.mean()?, self.decimals.saturating_add(2));
+        let is_full_circle = self.meter == Meter::Angle && mean.value() >= 360.0;
         Some(Window {
             start,
             covered: self.covered,
             changes: self.changes,
-            mean: Number::rounded(self.mean()?, self.decimals.saturating_add(2)),
+            mean: if is_full_circle { short(0.0) } else { mean },
             smallest: short(self.smallest),
             largest: short(self.largest),
-            growth: short(self.growth),
+            growth: if self.meter == Meter::Angle {
+                let (east, north) = self.area;
+                Number::rounded(east.hypot(north) / i64_to_f64(self.covered), 6)
+            } else {
+                short(self.growth)
+            },
         })
     }
 }
 
 /// The windows of `width` milliseconds of a number from the time `from` to
 /// `to`: `before` was the state until the first of `states`, and each of
-/// those is until the next one. There is none for a time without a number.
+/// those is until the next one. There is none for a time without a number,
+/// and the first one begins at `from`, also where that is within a window.
 pub fn windows_of(
     before: Option<&Standing>,
     states: &[Entry],
     (from, to): (i64, i64),
     width: i64,
-    meter: Meter,
+    rule: &Rule,
 ) -> Vec<Window> {
+    let end_of = |at: i64| bucket_start(at - rule.later, width) + width + rule.later;
     let mut windows = Vec::new();
-    let mut sum = Sum::default();
-    let mut start = bucket_start(from, width);
-    let mut last = before.and_then(|before| before.number);
+    let mut sum = Sum::new(rule.meter);
+    let (mut start, mut end) = (from, end_of(from));
+    // The last number, and a time at which it was that.
+    let mut last = before.and_then(|before| Some((before.since, before.number?)));
     let mut now = before.and_then(|before| before.value.number());
     let mut at = from;
     let changes = states.iter().filter(|state| (from..to).contains(&state.at));
@@ -159,33 +229,55 @@ pub fn windows_of(
     for (until, next) in changes.chain([(to, None)]) {
         // Hold the value up to there, window by window.
         while at < until {
-            let end = (start + width).min(until);
+            let held = end.min(until);
             if let Some(number) = now {
-                let value = number.value();
-                sum.hold(value, end - at);
-                sum.covered += end - at;
-                sum.smallest = sum.smallest.min(value);
-                sum.largest = sum.largest.max(value);
-                sum.decimals = sum.decimals.max(number.decimals().unwrap_or(ALL));
-                at = end;
+                sum.hold(number.value(), held - at, 1.0);
+                sum.meet(number);
+                at = held;
             } else {
                 at = until;
             }
-            if at >= start + width {
+            if at >= end {
                 windows.extend(sum.window(start));
-                sum = Sum::default();
-                start = bucket_start(at, width);
+                sum = Sum::new(rule.meter);
+                end = end_of(at);
+                start = (end - width).max(from);
             }
         }
         now = next.and_then(Value::number);
         if let Some(number) = now {
             sum.changes = sum.changes.saturating_add(1);
-            if let Some(last) = last {
-                sum.growth += meter.growth(last.value(), number.value());
+            if let Some((since, last)) = last {
+                let has_begun_again = rule
+                    .resets
+                    .iter()
+                    .any(|at| (since + 1..=until).contains(at));
+                sum.growth += if has_begun_again {
+                    number.value()
+                } else {
+                    rule.meter.growth(last.value(), number.value())
+                };
             }
-            last = now;
+            last = Some((until, number));
         }
     }
     windows.extend(sum.window(start));
     windows
+}
+
+/// When a meter has begun again, by what it said of that (`last_reset`):
+/// `before` was that until the first of `states`. Saying it for the first time
+/// is none, nor is saying the same again.
+pub fn resets(before: Option<&Value>, states: &[Entry]) -> Vec<i64> {
+    let mut last = before.filter(|value| **value != Value::Nothing);
+    let mut resets = Vec::new();
+    for state in states.iter().filter(|state| state.value != Value::Nothing) {
+        if last
+            .replace(&state.value)
+            .is_some_and(|last| *last != state.value)
+        {
+            resets.push(state.at);
+        }
+    }
+    resets
 }

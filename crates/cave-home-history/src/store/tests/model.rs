@@ -250,10 +250,10 @@ fn compare_days(history: &History, model: &Model, now: i64) -> TestResult {
                 "{id} on {day}"
             );
             assert!(
-                close(found.growth, expected.growth, 0.006),
+                close(found.growth, expected.growth(), 0.006),
                 "{id} on {day}: {} {}",
                 found.growth,
-                expected.growth
+                expected.growth()
             );
             assert_eq!(found.changes, expected.changes, "{id} on {day}");
         }

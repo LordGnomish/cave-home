@@ -6,7 +6,7 @@ use super::disk::{Disk, Folder};
 use super::hot::Hot;
 use super::log::{LOG, Log, Op, Reading, UNFINISHED, log_name, read_log};
 use super::segment::{DAY, Segment, Unreadable, read_name};
-use super::value::{Change, Description, Value};
+use super::value::{Change, Description, LAST_RESET, Value, split};
 use super::{HistoryError, Settings};
 use parking_lot::{Mutex, RwLock};
 use std::collections::BTreeMap;
@@ -280,10 +280,12 @@ impl History {
     /// because the home was off, or will be. They stay unknown until something
     /// is [recorded](Self::record) again.
     pub fn break_off(&self, at: i64) {
-        let entities = self.entities().into_iter();
-        let is_known = |entity: &super::Entity| self.state_at(&entity.entity_id, at).is_some();
-        let changes = entities.filter(is_known).map(|entity| Change {
-            entity_id: entity.entity_id,
+        let ids: Vec<Arc<str>> = self.view.read().entities.keys().cloned().collect();
+        // When a meter began again stays true.
+        let is_known =
+            |id: &Arc<str>| split(id).1 != Some(LAST_RESET) && self.state_at(id, at).is_some();
+        let changes = ids.into_iter().filter(is_known).map(|entity_id| Change {
+            entity_id,
             at,
             value: Value::Nothing,
             description: None,

@@ -195,7 +195,7 @@ mod tests;
 
 pub use history::{FOLDER_NAME, History};
 pub use query::{Entity, EntityStates, Event, Known, Point, StateAt, Statistics};
-pub use value::{Change, Description, Entry, Number, Value};
+pub use value::{Change, Description, Entry, LAST_RESET, Number, Value, part, split};
 pub use zone::{Period, Zone};
 
 use crate::retention::{RetentionPolicy, Tier};
@@ -206,6 +206,9 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     pub keep: Keep,
+    /// The time zone of the home: its days and hours are those of the averages
+    /// that are kept for years.
+    pub zone: Zone,
     /// How many bytes all files together may have. When there are more, the
     /// oldest details go first, then the oldest averages. A little more is
     /// possible for a moment: a day is written anew before it is removed.
@@ -220,6 +223,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             keep: Keep::default(),
+            zone: Zone::utc(),
             limit: 2_000_000_000,
             keep_free: 100_000_000,
         }

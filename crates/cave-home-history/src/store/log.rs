@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The version of every file this program writes, and the newest it reads.
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 
 /// The first bytes of a log.
 const MAGIC: [u8; 4] = *b"CHHL";
@@ -471,7 +471,8 @@ fn read_header(content: &[u8]) -> std::result::Result<u64, Reading> {
     }
     let number = bytes.array().map(u64::from_le_bytes);
     let number = number.ok_or(Reading::Damaged)?;
-    if content.get(..HEADER) == Some(&header(number)) {
+    let expected = content.get(16..HEADER);
+    if expected == Some(&crc32fast::hash(&content[..16]).to_le_bytes()[..]) {
         Ok(number)
     } else {
         Err(Reading::Damaged)

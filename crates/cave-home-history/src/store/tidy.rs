@@ -12,7 +12,9 @@ use super::log::{UNFINISHED, log_name};
 use super::segment::{About, DAY, Entity, FIVE_MINUTES, HOUR, Kind, Listed, Segment};
 use super::segment::{SegmentWriter, Unreadable};
 use super::value::{Description, Entry, Value};
-use super::window::{Meter, Standing, Sum, Window, windows_of};
+use super::value::{LAST_RESET, part};
+use super::window::{Meter, Rule, Standing, Sum, Window, resets, windows_of};
+use super::zone::Zone;
 use crate::retention::Disposition;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Error, ErrorKind, Result};
@@ -466,7 +468,8 @@ impl History {
             about.replaces = old.iter().map(|s| s.about.number).collect();
             about.replaces.extend(unfinished.left.keys());
             let entities = detail.entities().iter();
-            let entities = entities.filter_map(|listed| averages(detail, listed, kind));
+            let entities =
+                entities.filter_map(|listed| averages(detail, listed, kind, &self.settings.zone));
             let new = self.write(about, entities)?;
             self.replace(unfinished, vec![new], &old)?;
         }
@@ -665,7 +668,8 @@ fn gather(id: &Arc<str>, sources: &[Arc<Segment>], group: Option<i64>) -> Entity
     entity.states = in_order(states);
     entity.descriptions.sort_by_key(|(at, _)| *at);
     entity.descriptions.dedup_by(|b, a| a.1 == b.1);
-    entity.windows = add_up(entity.windows);
+    let known = entity.descriptions.last().map(|(_, known)| &**known);
+    entity.windows = add_up(entity.windows, Meter::of(known));
     entity
 }
 
@@ -684,13 +688,13 @@ pub fn in_order(mut states: Vec<(u64, Entry)>) -> Vec<Entry> {
 }
 
 /// `windows` in the order of their times. Two of the same time become one.
-pub fn add_up(mut windows: Vec<Window>) -> Vec<Window> {
+pub fn add_up(mut windows: Vec<Window>, meter: Meter) -> Vec<Window> {
     windows.sort_by_key(|window| window.start);
     let mut once: Vec<Window> = Vec::with_capacity(windows.len());
     for window in windows {
         match once.last_mut() {
             Some(last) if last.start == window.start => {
-                let mut sum = Sum::default();
+                let mut sum = Sum::new(meter);
                 sum.add(last);
                 sum.add(&window);
                 // It was not known for longer than there is time.
@@ -721,17 +725,27 @@ pub fn closing(opening: Option<&Standing>, states: &[Entry]) -> Option<Standing>
 
 /// The averages of one entity of `detail`, and for the averages of an hour
 /// the states that are no numbers.
-fn averages(detail: &Segment, listed: &Listed, kind: Kind) -> Option<Entity> {
+fn averages(detail: &Segment, listed: &Listed, kind: Kind, zone: &Zone) -> Option<Entity> {
     let mut entity = whole(detail, listed);
     let day = detail.about.first_day;
     let known = entity.descriptions.last().map(|(_, known)| &**known);
     let width = kind.width();
+    let start = day * DAY;
+    let reset = detail.entity(&part(&listed.id, LAST_RESET));
+    let rule = Rule {
+        meter: Meter::of(known),
+        resets: reset.map_or_else(Vec::new, |reset| {
+            let before = reset.opening.as_ref().map(|opening| &opening.value);
+            resets(before, &detail.states(reset, start, start + DAY))
+        }),
+        later: if width == HOUR { zone.later(start) } else { 0 },
+    };
     entity.windows = windows_of(
         entity.opening.as_ref(),
         &entity.states,
-        (day * DAY, (day + 1) * DAY),
+        (start, start + DAY),
         width,
-        Meter::of(known),
+        &rule,
     );
     if width == HOUR {
         // And the first number after one that is none: it says until when

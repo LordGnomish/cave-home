@@ -209,3 +209,23 @@ pub struct Change {
     /// known before.
     pub description: Option<Arc<Description>>,
 }
+
+/// Between the id of an entity and the name of an attribute that has a
+/// history of its own: `light.hall#brightness`. No entity has it in its id.
+pub const OF: char = '#';
+
+/// The attribute by which a meter says when it began again.
+pub const LAST_RESET: &str = "last_reset";
+
+/// The id under which the attribute `name` of an entity is kept.
+#[must_use]
+pub fn part(entity_id: &str, name: &str) -> String {
+    format!("{entity_id}{OF}{name}")
+}
+
+/// The id of the entity and the name of the attribute that `id` is of.
+#[must_use]
+pub fn split(id: &str) -> (&str, Option<&str>) {
+    id.split_once(OF)
+        .map_or((id, None), |(entity, name)| (entity, Some(name)))
+}
