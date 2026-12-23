@@ -297,7 +297,9 @@ async fn sensors_with_an_address_remember_which_they_are() -> TestResult {
     hub.until_it_is("sensor.attic_humidity", "51.5").await?;
     hub.until_it_is("sensor.bath_humidity", "55.0").await?;
     let adapter = hub.adapter.as_ref().ok_or("no adapter")?;
-    assert_eq!(adapter.devices().len(), 2);
+    let names = adapter.devices().into_iter().map(|device| device.name);
+    let names: Vec<_> = names.flatten().collect();
+    assert_eq!(names, ["Attic", "Bath"]);
     hub.stop().await
 }
 

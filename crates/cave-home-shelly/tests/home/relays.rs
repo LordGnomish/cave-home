@@ -95,6 +95,8 @@ async fn a_relay_is_in_the_home_with_what_it_measures() -> TestResult {
         })
     );
     assert_eq!(hub.home.devices().list().len(), 1);
+    let adapter = format!("{:?}", hub.adapter);
+    assert!(adapter.contains("name: Some(\"Boiler\")"), "{adapter}");
     hub.stop().await
 }
 
