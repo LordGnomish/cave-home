@@ -166,51 +166,6 @@ fn measured() -> Vec<Row> {
             None,
         ),
         (
-            "sensor",
-            "61.96",
-            json!({ "unit_of_measurement": "%" }),
-            Some("62 %"),
-            None,
-        ),
-        (
-            "sensor",
-            "3",
-            json!({ "unit_of_measurement": "kW" }),
-            Some("3 kW"),
-            None,
-        ),
-        (
-            "sensor",
-            "0.045",
-            json!({ "unit_of_measurement": "kWh" }),
-            Some("0.045 kWh"),
-            None,
-        ),
-        (
-            "sensor",
-            "1E3",
-            json!({ "state_class": "measurement" }),
-            Some("1000"),
-            None,
-        ),
-        // Not everything in digits is a number: the version of a program, the
-        // number of a key. It is one with a unit or a state class (Home
-        // Assistant, frontend, `isNumericFromAttributes`).
-        ("sensor", "14.10", nothing(), Some("14.10"), None),
-        ("sensor", "0004123456", nothing(), Some("0004123456"), None),
-        ("sensor", "-4.25", nothing(), Some("-4.25"), None),
-        (
-            "sensor",
-            "007",
-            json!({ "unit_of_measurement": "" }),
-            Some("007"),
-            None,
-        ),
-        ("sensor", "Rain", nothing(), Some("Rain"), None),
-        // A number to a computer, and none to a person.
-        ("sensor", "nan", nothing(), Some("nan"), None),
-        ("sensor", "Infinity", nothing(), Some("Infinity"), None),
-        (
             "binary_sensor",
             "on",
             json!({ "device_class": "window" }),
@@ -247,12 +202,42 @@ fn measured() -> Vec<Row> {
     ]
 }
 
+/// What a sensor reports with a unit, a state class or neither, and what its
+/// tile says.
+fn sensors() -> Vec<Row> {
+    let row = |state, attributes, says| ("sensor", state, attributes, Some(says), None);
+    let unit = |unit: &str| json!({ "unit_of_measurement": unit });
+    let measured = || json!({ "state_class": "measurement" });
+    let nothing = || json!({});
+    vec![
+        row("61.96", unit("%"), "62 %"),
+        row("3", unit("kW"), "3 kW"),
+        row("0.045", unit("kWh"), "0.045 kWh"),
+        row("1E3", measured(), "1000"),
+        // Not everything in digits is a number: the version of a program, the
+        // number of a key. It is one with a unit or a state class (Home
+        // Assistant, frontend, `isNumericFromAttributes`).
+        row("14.10", nothing(), "14.10"),
+        row("0004123456", nothing(), "0004123456"),
+        row("-4.25", nothing(), "-4.25"),
+        row("007", unit(""), "007"),
+        row("Rain", nothing(), "Rain"),
+        // A number to a computer, and none to a person. A thermometer that has
+        // lost its probe has a unit all the same.
+        row("nan", nothing(), "nan"),
+        row("nan", unit("°C"), "nan"),
+        row("Infinity", nothing(), "Infinity"),
+        row("-inf", measured(), "-inf"),
+    ]
+}
+
 #[tokio::test]
 async fn every_kind_of_device_says_what_it_has_reported() -> TestResult {
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
     let mut rows = reports();
     rows.extend(measured());
+    rows.extend(sensors());
     let mut ids = Vec::new();
     for (number, (domain, state, attributes, ..)) in rows.iter().enumerate() {
         let name = format!("Thing {number}");
