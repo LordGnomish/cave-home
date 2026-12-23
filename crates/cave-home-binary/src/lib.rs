@@ -32,12 +32,14 @@
 //! in reverse bring-up order; `server` is the same start, `agent` and `etcd`
 //! are the other K3s-style roles. On a hub [`messaging`] runs the message
 //! broker for the household's devices in the same process; they sign in with
-//! the one [`sign_in`] of the home. The other parts of the plan (automations,
-//! connected devices, cameras, voice, the Portal) are not started yet
-//! ([`server::starts`]). That, install / upgrade / rollback mechanics and the
-//! config file/env loaders are enumerated in `parity.manifest.toml`
-//! `[[unmapped]]`. The planning modules above perform no I/O so the decisions
-//! stay fully unit-testable.
+//! the one [`sign_in`] of the home. After it comes the home core, `Home` of
+//! cave-home-hub: devices, rooms, states, services and automations. Nothing is
+//! connected to it yet, neither a device nor a person who could give it an
+//! automation. The other parts of the plan (connected devices, cameras, voice,
+//! the Portal) are not started at all ([`server::starts`]). That, install /
+//! upgrade / rollback mechanics and the config file/env loaders are enumerated
+//! in `parity.manifest.toml` `[[unmapped]]`. The planning modules above perform
+//! no I/O so the decisions stay fully unit-testable.
 //!
 //! # Single-binary invariant
 //!
@@ -88,7 +90,8 @@ pub enum Component {
     /// through it, so it precedes them.
     Broker,
     /// The HA-core port: state machine + event bus + automation engine
-    /// (`cave-home-core` / `cave-home-automation`) — the behavioural heart.
+    /// (`cave-home-automation`) and the registries (`cave-home-core`), put
+    /// together by `cave-home-hub` (ADR-035) — the behavioural heart.
     Core,
     /// Device protocol stacks (`Zigbee` / `Matter` / `Z-Wave` / `ESPHome` / `MQTT`).
     Integrations,

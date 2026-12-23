@@ -49,6 +49,10 @@ cave-home-klipper-lb-rs       = { path = "../cave-home-klipper-lb-rs" }
 # hub opens the TCP one).
 cave-home-mqtt                = { path = "../cave-home-mqtt", features = ["runtime"] }
 
+# The running home: its devices, entities and rooms, their states, the services
+# and the automations (ADR-035).
+cave-home-hub                 = { path = "../cave-home-hub" }
+
 # The household-facing Portal view-model, mounted alongside the control plane.
 cave-home-portal              = { path = "../cave-home-portal" }
 

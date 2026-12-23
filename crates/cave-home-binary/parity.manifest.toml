@@ -144,17 +144,26 @@ spec = "One sign-in for the household's devices, no anonymous access: created on
 ours = "src/sign_in.rs::SignIn"
 
 [[mapped]]
-spec = "A start that cannot succeed (a port that is taken, a sign-in that cannot be used, a data folder that cannot be written) ends before anything runs, with a plain message and a failing exit code"
-ours = "src/server.rs::{bind,prepare_messaging}"
+spec = "The home core (Component::Core) in the hub's own process (ADR-035): Home of cave-home-hub, with devices, entities, rooms, states, services and automations, for `run` / `server` / `serve` with the component; started after device messaging, stopped before it; no home core for `agent`, `etcd` and the ml role's features. What it knows about devices and rooms is in <data folder>/names-and-rooms.json. If that cannot be saved at the stop, everything else stops in order and the exit code is a failing one"
+ours = "src/server.rs::{RuntimeConfig::for_role,prepare_home,start_home,stop_home,run_until_on_listeners_with_home}"
+
+[[mapped]]
+spec = "A start that cannot succeed (a port that is taken, a sign-in that cannot be used, names and rooms that are damaged or from a newer version, a data folder that cannot be written) ends before anything runs, with a plain message and a failing exit code"
+ours = "src/server.rs::{bind,prepare_messaging,prepare_home}"
 
 [[mapped]]
 spec = "A home keeps running through errors of accept(2) that pass, on both of its ports: one of a single connection, and that there is no room for another connection at the moment, which is waited out in pauses of 10 ms to a second. Only an error of the listening socket itself stops the home, with a failing exit code; the devices are disconnected first. For the home's own port the log says once that it cannot take new connections at the moment and once that it can again, in the words of the home (Charter §6.3)"
 ours = "src/accept.rs + src/server.rs::serve; the port of the devices: cave-home-mqtt, src/runtime/accept.rs"
 
 [[unmapped]]
-area     = "The other parts of the plan in the running program: automations and rules, connected devices, cameras, voice control, the dashboard (Component::Core to Component::Portal)"
+area     = "Automations and rules for the household (Component::Core)"
 priority = "next"
-note     = "Milestone M1 needs the automations and the dashboard. src/bootstrap.rs plans all of them; src/server.rs::starts says which parts a home starts, and `run --plan` marks the others as not ready yet."
+note     = "The home core runs and has the engine, and nobody can give it a rule: there is no file for them and no page. Until then src/server.rs::starts leaves this part out, and the help and `run --plan` say that it is not ready yet."
+
+[[unmapped]]
+area     = "The other parts of the plan in the running program: connected devices, cameras, voice control, the dashboard (Component::Integrations to Component::Portal)"
+priority = "next"
+note     = "Milestone M1 needs the dashboard. src/bootstrap.rs plans all of them; src/server.rs::starts says which parts a home starts, and `run --plan` marks the others as not ready yet."
 
 [[unmapped]]
 area     = "Options for a sign-in or TLS on the home's own port"
@@ -172,9 +181,9 @@ priority = "later"
 note     = "Parsed, validated and shown by `config show`; nothing reads it, and the help says that it makes no difference yet."
 
 [[unmapped]]
-area     = "Device messaging connected to the rest of the hub (automations, connected devices, the Portal)"
+area     = "Device messaging connected to the rest of the hub (the home core, connected devices, the Portal)"
 priority = "next"
-note     = "Milestone M1: devices reach one another through the hub; nothing inside the hub listens to them yet. The seam is BrokerHook of cave-home-mqtt. tests/milestone_m1.rs is the beginning of the milestone's acceptance test."
+note     = "Milestone M1: devices reach one another through the hub; nothing inside the hub listens to them yet, so no device is in the home core. The seams are BrokerHook of cave-home-mqtt and Home::add_entity of cave-home-hub. tests/milestone_m1.rs is the beginning of the milestone's acceptance test."
 
 [[unmapped]]
 area     = "Device messaging: a sign-in and rights for each device, a password of the household's own choice, an encrypted connection for devices, messages and sessions that outlive a restart"
@@ -245,15 +254,15 @@ designed_for = "Grandma-friendly text carries no implementation jargon (Charter 
 ours         = "src/cli.rs::tests::help_text_is_grandma_friendly + src/lib.rs::tests::friendly_names_carry_no_implementation_jargon"
 
 [[spec_test]]
-designed_for = "Milestone M1, the part there is (ROADMAP.md): a fresh box boots with an empty data folder, a simulated MQTT 3.1.1 lamp and a 5.0 display sign in with the login from the file, a command and an answer go through the hub, /healthz answers; the stop sends the 5.0 client DISCONNECT 0x8B and the 3.1.1 client nothing, both ports are free; a second start accepts the same login; refused without a login, with a wrong name and a wrong password"
+designed_for = "Milestone M1, the part there is (ROADMAP.md): a fresh box boots with an empty data folder, a simulated MQTT 3.1.1 lamp and a 5.0 display sign in with the login from the file, a command and an answer go through the hub, /healthz answers; the stop sends the 5.0 client DISCONNECT 0x8B and the 3.1.1 client nothing, both ports are free; a second start accepts the same login; refused without a login, with a wrong name and a wrong password; an automation toggles a lamp from a state-change event, with a lamp that the test adds to the home core itself; names and rooms after a restart"
 ours         = "tests/milestone_m1.rs::*"
 
 [[spec_test]]
-designed_for = "Which nodes open the port for devices, and a start or a run that does not succeed: a port that is taken is named, a damaged sign-in, a listening socket of either port that turns out to be unusable while the home runs"
-ours         = "tests/milestone_m1.rs (where no device connects; a start that does not succeed)"
+designed_for = "Which nodes open the port for devices and which have a home core, and a start or a run that does not succeed: a port that is taken is named, a damaged sign-in, damaged names and rooms, a listening socket of either port that turns out to be unusable while the home runs (the home core stops and saves then too), names and rooms that cannot be saved"
+ours         = "tests/milestone_m1.rs (the home itself; where no device connects; a start that does not succeed)"
 
 [[spec_test]]
-designed_for = "The order of a stop: while the devices are stopped and one of them does not read, /healthz is still answered"
+designed_for = "The order of a stop: while the devices are stopped and one of them does not read, the home core has stopped already and /healthz is still answered"
 ours         = "tests/milestone_m1.rs::the_home_answers_while_a_stop_waits_for_a_device_that_does_not_read"
 
 [[spec_test]]
@@ -265,7 +274,7 @@ designed_for = "The sign-in file: permissions from the first moment, form and st
 ours         = "tests/device_sign_in.rs::*"
 
 [[spec_test]]
-designed_for = "The commands of the program as processes: `run` starts a home that answers, takes a device and stops in order, and ends as `server` does when the home cannot start; `run --plan` shows the parts in their order with both ports taken, creates no folder and fails for a setting that is not valid; a command that is not ready yet fails with one sentence; the home's own port on 127.0.0.2 and the one for devices on 127.0.0.3, neither on the other's address"
+designed_for = "The commands of the program as processes: `run` starts a home that answers, takes a device and stops in order, and ends as `server` does when the home cannot start; names and rooms that are damaged or from a newer version end it with one sentence and leave the file as it is; `run --plan` shows the parts in their order with both ports taken, creates no folder and fails for a setting that is not valid; a command that is not ready yet fails with one sentence; the home's own port on 127.0.0.2 and the one for devices on 127.0.0.3, neither on the other's address"
 ours         = "tests/program.rs (the addresses of the two ports; `run`, and its plan; commands that are not ready yet)"
 
 [[spec_test]]
@@ -273,7 +282,7 @@ designed_for = "What the log says about a home whose own port other computers ca
 ours         = "src/server.rs::tests (a_home_that_*, the_log_says_*, what_a_home_says_*), tests/program.rs::a_home_for_this_computer_says_nothing_about_others"
 
 [[spec_test]]
-designed_for = "The program as a process: exit codes and messages, SIGTERM stops the devices first and then the control plane, the password in no output; started with room for few connections and given more, on either port, it goes on, serves the device that is signed in, takes a new one and answers /healthz when the connections are gone, says so once in its log, and stops in order on SIGTERM in the meantime"
+designed_for = "The program as a process: exit codes and messages, the home core starts after the devices can connect, SIGTERM stops it first, then the devices and then the control plane, the password in no output; started with room for few connections and given more, on either port, it goes on, serves the device that is signed in, takes a new one and answers /healthz when the connections are gone, says so once in its log, and stops in order on SIGTERM in the meantime"
 ours         = "tests/program.rs::*"
 
 [[spec_test]]

@@ -21,10 +21,11 @@
 //!    over TLS / mutual TLS when the `tls` feature is built and a
 //!    [`crate::tls::TlsConfig`] is supplied;
 //! 6. on a hub, starts device messaging ([`crate::messaging`]) after them, in
-//!    this process, on a port of its own;
-//! 7. on a shutdown signal, disconnects the devices, then drains the listener
-//!    and winds the components down in reverse dependency order, one at a time,
-//!    without losing the store.
+//!    this process, on a port of its own, and then the home core
+//!    ([`cave_home_hub`]);
+//! 7. on a shutdown signal, stops the home core, disconnects the devices, then
+//!    drains the listener and winds the components down in reverse dependency
+//!    order, one at a time, without losing the store.
 //!
 //! In between it keeps running: an error of `accept` that passes, a single
 //! connection's or that there is no room for another one at the moment, stops
@@ -45,6 +46,7 @@ use tokio::sync::{Mutex, oneshot, watch};
 
 use cave_home_apiserver_rs::gvk::GroupVersionResource;
 use cave_home_apiserver_rs::registry::Registry;
+use cave_home_hub::{Home, HomeConfig, HomeError, PreparedHome};
 use cave_home_orchestration::bringup::BringUpPlan;
 use cave_home_orchestration::component::Component;
 use cave_home_orchestration::role::NodeIntent;
@@ -77,6 +79,9 @@ pub struct RuntimeConfig {
     /// Device messaging on this node, on an address and a port of its own;
     /// `None` for a node the household's devices do not connect to.
     pub device_messaging: Option<MessagingConfig>,
+    /// The home core on this node, with the devices, rooms, states and
+    /// automations of the household; `None` for a node that has none.
+    pub home_core: Option<HomeConfig>,
     /// TLS material for the apiserver listener (`tls` feature). `Some` serves
     /// over HTTPS — and mutual TLS when a client CA is configured; `None` (the
     /// default) serves plain HTTP, exactly as before.
@@ -86,7 +91,8 @@ pub struct RuntimeConfig {
 
 impl RuntimeConfig {
     /// A server-role config for the home's own port at 127.0.0.1:6443, where
-    /// the default settings have it too, and without device messaging.
+    /// the default settings have it too, without device messaging and without
+    /// a home core.
     #[must_use]
     pub fn server(node: LocalNode) -> Self {
         Self {
@@ -96,6 +102,7 @@ impl RuntimeConfig {
             bind_port: 6443,
             reconcile_interval: Duration::from_secs(1),
             device_messaging: None,
+            home_core: None,
             #[cfg(feature = "tls")]
             tls: None,
         }
@@ -105,7 +112,9 @@ impl RuntimeConfig {
     ///
     /// The household's devices connect to a `server` whose features contain
     /// [`Component::Broker`](crate::Component::Broker), which by default are
-    /// those of a hub and of its secondary, and to no other node.
+    /// those of a hub and of its secondary, and to no other node. In the same
+    /// way the home core runs on a `server` whose features contain
+    /// [`Component::Core`](crate::Component::Core).
     #[must_use]
     pub fn for_role(role: ServeRole, cfg: &Config) -> Self {
         let intent = match role {
@@ -121,8 +130,8 @@ impl RuntimeConfig {
             "0.0.0.0" | "::" | "" => "127.0.0.1".to_string(),
             other => other.to_string(),
         };
-        let takes_devices =
-            role == ServeRole::Server && cfg.components.contains(&crate::Component::Broker);
+        let runs = |part| role == ServeRole::Server && cfg.components.contains(&part);
+        let data_dir = PathBuf::from(&cfg.data_dir);
         Self {
             intent,
             node: LocalNode::new(cfg.node_name.clone(), internal_ip),
@@ -131,11 +140,12 @@ impl RuntimeConfig {
             // A snappy reconcile cadence so a freshly-applied pod is scheduled
             // and run within a second or two rather than up to a tick later.
             reconcile_interval: Duration::from_secs(1),
-            device_messaging: takes_devices.then(|| MessagingConfig {
+            device_messaging: runs(crate::Component::Broker).then(|| MessagingConfig {
                 bind_addr: cfg.device_addr.clone(),
                 bind_port: cfg.device_port,
-                data_dir: PathBuf::from(&cfg.data_dir),
+                data_dir: data_dir.clone(),
             }),
+            home_core: runs(crate::Component::Core).then_some(HomeConfig { data_dir }),
             // TLS is opt-in via config (a follow-up CLI flag will populate
             // this); the default boot serves plain HTTP exactly as before.
             #[cfg(feature = "tls")]
@@ -206,11 +216,13 @@ pub fn planned_order(
     Ok(plan.order().to_vec())
 }
 
-/// Whether a home starts `part` yet.
+/// Whether a home starts `part` yet, as far as the household can tell.
 ///
 /// The home foundation is the control plane ([`planned_order`]), and device
-/// messaging is [`crate::messaging`]. Nothing of the other parts of a
-/// [`crate::bootstrap::Plan`] runs so far.
+/// messaging is [`crate::messaging`]. The home core runs too
+/// ([`RuntimeConfig::home_core`]), but nobody can give it an automation or a
+/// rule yet, and those are what this part of a [`crate::bootstrap::Plan`] is
+/// for the household. Nothing of the others runs so far.
 #[must_use]
 pub const fn starts(part: crate::Component) -> bool {
     matches!(
@@ -277,21 +289,25 @@ where
 /// With `None` the port in [`RuntimeConfig::device_messaging`] is bound here; a
 /// node without device messaging closes a listener it is given.
 ///
-/// Device messaging needs its port and the sign-in before anything of the home
-/// starts, so that a home does not run in part. It then starts after the
-/// control plane's components and is stopped before them: the devices are
-/// disconnected first, while the apiserver still answers. Should its listening
-/// socket turn out to be unusable while the home runs, the home stops in the
-/// same order and returns the error. If that is the socket of the apiserver,
-/// the devices are disconnected and the error is returned.
+/// Device messaging needs its port and the sign-in, and the home core what it
+/// knows about the home, before anything of the home starts, so that a home
+/// does not run in part. Device messaging then starts after the control
+/// plane's components and the home core after device messaging, and they are
+/// stopped the other way round: first the home core, then the devices are
+/// disconnected, while the apiserver still answers. Should the listening
+/// socket for the devices turn out to be unusable while the home runs, the
+/// home stops in the same order and returns the error. If that is the socket
+/// of the apiserver, the home core is stopped, the devices are disconnected
+/// and the error is returned.
 ///
 /// Other errors of `accept` stop nothing: neither one of a single connection
 /// nor that there is no room for another one at the moment.
 ///
 /// # Errors
 /// The port for the devices is taken, or their sign-in cannot be used
-/// ([`crate::sign_in::SignInError`]); the error of `accept` that says that one
-/// of the two listening sockets cannot be used.
+/// ([`crate::sign_in::SignInError`]); the home core cannot start, or could not
+/// save everything when it stopped ([`HomeError`]); the error of `accept` that
+/// says that one of the two listening sockets cannot be used.
 pub async fn run_until_on_listeners<S>(
     cfg: RuntimeConfig,
     listener: TcpListener,
@@ -301,7 +317,28 @@ pub async fn run_until_on_listeners<S>(
 where
     S: std::future::Future<Output = ()> + Send + 'static,
 {
+    run_until_on_listeners_with_home(cfg, listener, device_listener, |_| {}, shutdown).await
+}
+
+/// [`run_until_on_listeners`] for a caller who wants to use the home core:
+/// `started` is given it as soon as it runs. It is not called on a node
+/// without one.
+///
+/// # Errors
+/// As [`run_until_on_listeners`].
+pub async fn run_until_on_listeners_with_home<H, S>(
+    cfg: RuntimeConfig,
+    listener: TcpListener,
+    device_listener: Option<TcpListener>,
+    started: H,
+    shutdown: S,
+) -> std::io::Result<()>
+where
+    H: FnOnce(&Home),
+    S: std::future::Future<Output = ()> + Send + 'static,
+{
     let devices = prepare_messaging(&cfg, device_listener).await?;
+    let home = prepare_home(&cfg)?;
     let registry = seeded_registry(&cfg.node);
 
     let order = planned_order(cfg.intent).map_err(|e| {
@@ -346,12 +383,18 @@ where
         supervisors.push((*component, stop_tx, handle));
     }
 
-    // Device messaging comes after the control plane (`bootstrap::Plan`).
+    // Device messaging comes after the control plane, and the home core after
+    // that (`bootstrap::Plan`).
     let messaging = devices.map(start_messaging);
+    let home = home.map(start_home);
+    if let Some(home) = &home {
+        started(home);
+    }
 
-    // When the caller's future resolves, device messaging stops, and only then
-    // the flag flips. `serving` is dropped when the apiserver ends for a reason
-    // of its own, or with this whole future: nothing waits for the caller then.
+    // When the caller's future resolves, the home core stops, then device
+    // messaging, and only then the flag flips. `serving` is dropped when the
+    // apiserver ends for a reason of its own, or with this whole future: nothing
+    // waits for the caller then.
     let (serving, serving_ended) = oneshot::channel::<()>();
     let shutdown_task = tokio::spawn(async move {
         let end = async {
@@ -360,9 +403,11 @@ where
                 _ = serving_ended => {}
             }
         };
-        let outcome = messaging_until(messaging, end).await;
+        let mut saved = Ok(());
+        let home_stops = async { saved = stop_home(home).await };
+        let outcome = messaging_until(messaging, end, home_stops).await;
         let _ = tx.send(true);
-        outcome
+        outcome.and(saved)
     });
 
     // Serve until the top-level shutdown flag flips — the listener drains first,
@@ -491,18 +536,58 @@ fn start_messaging(devices: Devices) -> Messaging {
 }
 
 /// Run device messaging, if the node has it, until `end` resolves or its
-/// listening socket cannot be used, and have it stopped when this returns.
-async fn messaging_until<E>(messaging: Option<Messaging>, end: E) -> std::io::Result<()>
+/// listening socket cannot be used, then wait for `before`, and have it
+/// stopped when this returns.
+async fn messaging_until<E, B>(
+    messaging: Option<Messaging>,
+    end: E,
+    before: B,
+) -> std::io::Result<()>
 where
     E: std::future::Future<Output = ()>,
+    B: std::future::Future<Output = ()>,
 {
     let Some(messaging) = messaging else {
         end.await;
+        before.await;
         return Ok(());
     };
-    let outcome = messaging.run_until(end).await;
+    let outcome = messaging.run_until(end, before).await;
     log_line("your devices are disconnected");
     outcome
+}
+
+/// Read what the home core knows about the home. `None` for a node without
+/// one.
+fn prepare_home(cfg: &RuntimeConfig) -> std::io::Result<Option<PreparedHome>> {
+    let prepared = cfg.home_core.clone().map(Home::prepare).transpose();
+    prepared.map_err(std::io::Error::other)
+}
+
+/// Start the home core and say where the file is that it keeps. There is none
+/// before the home knows something.
+fn start_home(prepared: PreparedHome) -> Home {
+    let home = prepared.start();
+    log_line(&format!(
+        "what your home knows about its devices and rooms is kept in {}",
+        home.file_path().display()
+    ));
+    home
+}
+
+/// Stop the home core, if the node has one. The log says at once when
+/// something could not be saved: the stop goes on, and may end with another
+/// error than this one.
+async fn stop_home(home: Option<Home>) -> std::io::Result<()> {
+    let Some(home) = home else {
+        return Ok(());
+    };
+    let stopped: Result<(), HomeError> = home.stop().await;
+    match &stopped {
+        Ok(()) => log_line("what your home knows about its devices and rooms is saved"),
+        Err(error) => log_line(&error.to_string()),
+    }
+    stopped.map_err(std::io::Error::other)
 }
 
 /// Launch with the real OS signal (Ctrl-C / SIGTERM) as the shutdown trigger.
@@ -1326,6 +1411,7 @@ mod tests {
             bind_port: 0,
             reconcile_interval: Duration::from_millis(20),
             device_messaging: None,
+            home_core: None,
             #[cfg(feature = "tls")]
             tls: None,
         };

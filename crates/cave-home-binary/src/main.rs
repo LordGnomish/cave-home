@@ -5,9 +5,9 @@
 //! point is intentionally thin: it parses the command line and dispatches into
 //! the tested pure-logic library ([`cave_home_binary`]). `run` boots the real
 //! in-process runtime (tokio + apiserver + reconcile loop, and on a hub device
-//! messaging) via [`server::run`]; `server` is the same start, `agent` and
-//! `etcd` are the other K3s-style roles. `run --plan` prints the bring-up plan
-//! and boots nothing.
+//! messaging and the home core) via [`server::run`]; `server` is the same
+//! start, `agent` and `etcd` are the other K3s-style roles. `run --plan` prints
+//! the bring-up plan and boots nothing.
 
 use std::process::ExitCode;
 
