@@ -35,6 +35,7 @@ pub mod bridge;
 pub mod broker;
 pub mod codec;
 pub mod limits;
+mod memory;
 pub mod metrics;
 pub mod packet;
 #[cfg(feature = "runtime")]

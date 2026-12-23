@@ -37,7 +37,7 @@
 //! of what waits: the broker does it under its lock, for every message
 //! while a client is stuck.
 
-use super::outbox::{binary, text};
+use crate::memory::{binary, text};
 use crate::packet::QoS;
 use crate::v5::packet::PublishV5;
 use bytes::Bytes;

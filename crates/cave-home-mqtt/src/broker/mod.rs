@@ -159,9 +159,9 @@ impl Broker {
 
     // ---- CONNECT ---------------------------------------------------------
 
-    /// §3.1 — process a CONNECT, returning the CONNACK plus any takeover
-    /// drop, the Will of the connection that was taken over, and
-    /// queued-message deliveries.
+    /// §3.1 — process a CONNECT, returning any takeover drop, the CONNACK,
+    /// what a session that continues has not had acknowledged and what has
+    /// waited in it, and the Will of the connection that was taken over.
     pub fn connect(&mut self, mut c: ConnectV5) -> Vec<Action> {
         let mut actions = Vec::new();
         let username = c.username.clone();
@@ -219,7 +219,9 @@ impl Broker {
             sess.session_expiry_secs = session_expiry;
             sess.username = username;
             let own_limit = NonZeroU16::new(self.limits.max_in_flight).unwrap_or(NonZeroU16::MIN);
-            sess.outgoing.connect(receive_maximum.min(own_limit));
+            let places = receive_maximum.min(own_limit);
+            sess.outgoing
+                .connect(places, self.limits.max_in_flight_bytes);
         }
         if let Some(w) = will {
             self.wills.insert(client_id.clone(), w);
@@ -243,16 +245,20 @@ impl Broker {
             }),
         });
 
-        // The Will of a connection that was taken over, after the CONNACK:
-        // a session that continues may itself be subscribed to its topic,
-        // and the CONNACK is the first packet for the new connection
-        // ([MQTT-3.2.0-1]). A session that ended has no subscriptions left.
+        // §4.4 [MQTT-4.4.0-1] — a session that continues: what the client has
+        // not acknowledged, and then what has waited for it. The CONNACK is
+        // the first packet for the new connection ([MQTT-3.2.0-1]).
+        if let Some(sess) = self.sessions.get(&client_id) {
+            actions.extend(sess.outgoing.released().map(|id| pubrel(&client_id, id)));
+        }
+        self.send_next(&client_id, &mut actions);
+
+        // The Will of a connection that was taken over is newer than all of
+        // that, and the session may itself be subscribed to its topic. A
+        // session that ended has no subscriptions left.
         if let Some(w) = old_will {
             actions.extend(self.publish_will(&client_id, &w));
         }
-
-        // Deliver anything queued while the (resumed) session was offline.
-        self.send_next(&client_id, &mut actions);
         actions
     }
 
@@ -761,14 +767,17 @@ impl Broker {
         vec![]
     }
 
-    /// Ungraceful network loss (§3.1.2.5): publish the Will, then detach.
+    /// The network connection of `client_id` has ended: its session is stored
+    /// or ends with it, and then the Will is published, unless a DISCONNECT has
+    /// discarded it (§3.1.2.5 `[MQTT-3.1.2-8]`: "after the Network Connection is
+    /// subsequently closed"). If the stored session is subscribed to the Will,
+    /// it waits there like any other message.
     pub fn network_disconnect(&mut self, client_id: &str) -> Vec<Action> {
-        let mut actions = Vec::new();
-        if let Some(will) = self.wills.remove(client_id) {
-            actions.extend(self.publish_will(client_id, &will));
-        }
         self.detach(client_id);
-        actions
+        match self.wills.remove(client_id) {
+            Some(will) => self.publish_will(client_id, &will),
+            None => vec![],
+        }
     }
 
     /// §3.1.2.5 — publish `will`, the Will Message of `client_id`: stored if

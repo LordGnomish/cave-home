@@ -80,6 +80,15 @@ impl Default for DecodeLimits {
 /// more.
 pub const DEFAULT_MAX_IN_FLIGHT: u16 = 100;
 
+/// How much memory the messages that are under way to a client may take unless
+/// set otherwise: 8 MiB.
+///
+/// They come again all at once when the client comes back to its session, and
+/// have to fit into the queue of its connection then. This is half of what the
+/// listeners queue for one connection by default; the other half is left for
+/// everything else the client is sent meanwhile.
+pub const DEFAULT_MAX_IN_FLIGHT_BYTES: usize = 8 * 1024 * 1024;
+
 /// What the broker keeps for a client at most
 /// ([`Broker::set_session_limits`](crate::broker::Broker::set_session_limits)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,12 +98,17 @@ pub struct SessionLimits {
     /// says so (Receive Maximum, 5.0 §3.1.2.11.3), and the smaller number
     /// counts. 0 is taken as 1.
     pub max_in_flight: u16,
+    /// The most memory these messages take together, in bytes: their topic
+    /// names, payloads and properties, and what is needed to keep them. A
+    /// single message is under way whatever its size.
+    pub max_in_flight_bytes: usize,
 }
 
 impl SessionLimits {
     /// The limits of a broker that has not been given others.
     pub const DEFAULT: Self = Self {
         max_in_flight: DEFAULT_MAX_IN_FLIGHT,
+        max_in_flight_bytes: DEFAULT_MAX_IN_FLIGHT_BYTES,
     };
 }
 

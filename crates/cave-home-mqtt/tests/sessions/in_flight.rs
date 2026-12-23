@@ -292,8 +292,10 @@ fn the_limit_of_the_broker_can_be_set() {
     // 0 would be no message at all. It is taken as 1.
     for (max_in_flight, sent) in [(5, 5), (1, 1), (0, 1)] {
         let mut home = Home::with(hello("lamp", 0), AtLeastOnce);
-        home.broker
-            .set_session_limits(SessionLimits { max_in_flight });
+        home.broker.set_session_limits(SessionLimits {
+            max_in_flight,
+            ..SessionLimits::DEFAULT
+        });
         // For the connection that is there it stays as it was.
         let payloads: Vec<String> = (1..=300).map(|number| number.to_string()).collect();
         let before: usize = payloads

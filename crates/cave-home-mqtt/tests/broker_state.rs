@@ -161,7 +161,7 @@ fn packet_identifiers_count_up_from_one_and_skip_zero_when_wrapping() {
 #[test]
 fn packet_identifiers_skip_those_still_in_flight() {
     let mut session = Session::new("c".to_owned(), 0);
-    session.outgoing.connect(NonZeroU16::MAX);
+    session.outgoing.connect(NonZeroU16::MAX, usize::MAX);
     assert_eq!(sent(&mut session, QoS::AtLeastOnce), Some(1));
     assert_eq!(sent(&mut session, QoS::AtLeastOnce), Some(2));
     // 3 has reached PUBREC and waits for the PUBCOMP.
