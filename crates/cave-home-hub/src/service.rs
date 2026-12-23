@@ -8,7 +8,8 @@
 //! other. The rest is as for the services of the home itself:
 //!
 //! - An entity that is named and does not exist, is not available or is none of
-//!   those the service is for is left out, with a line in the log.
+//!   those the service is for is left out, with a line in the log that says
+//!   which.
 //! - One that is named and cannot do it is an error, and one that is only found
 //!   through a room or a device is left out without a word.
 //! - A field the service does not take, or cannot use, is an error before
@@ -76,7 +77,7 @@ pub use fields::{Field, Fields};
 
 use crate::home::Inner;
 use crate::services::{self, Answer, Offer};
-use crate::{ControlError, Home, Refused};
+use crate::{ControlError, Home, Refused, RegistryEntry};
 use cave_home_automation::service::{ServiceFuture, ServiceResponse};
 use cave_home_automation::{Context, ServiceCall, SupportsResponse};
 use std::fmt;
@@ -93,6 +94,18 @@ pub enum Whom {
         platform: &'static str,
         domain: &'static str,
     },
+}
+
+impl Whom {
+    /// Whether the entity `known` is one of these.
+    pub(crate) fn has(self, known: &RegistryEntry) -> bool {
+        match self {
+            Self::Domain(domain) => known.domain == domain,
+            Self::Platform { platform, domain } => {
+                known.domain == domain && known.platform == platform
+            }
+        }
+    }
 }
 
 /// A service for entities, that takes `T` besides whom it is for. A home offers

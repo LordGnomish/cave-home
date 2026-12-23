@@ -43,6 +43,20 @@ pub enum Target {
 /// the entity itself.
 pub type Named = BTreeMap<String, bool>;
 
+/// Whom a target stands for in a home.
+#[derive(Default)]
+pub struct Found {
+    /// The entities, of whatever domain. `None` for all of them.
+    pub entities: Option<Named>,
+    /// The rooms and devices it names that the home does not have, as a person
+    /// reads it.
+    pub missing: Vec<String>,
+    /// The rooms that it calls by their names, each with its id. They are not
+    /// taken for the rooms: a name is another one as soon as somebody changes
+    /// it, and a call goes by what stays, as in Home Assistant.
+    pub by_name: Vec<(String, String)>,
+}
+
 impl Target {
     /// The target in `fields`, `None` if there is none.
     ///
@@ -101,16 +115,15 @@ impl Target {
         }
     }
 
-    /// The entities it is for, of whatever domain, `None` for all of them, and
-    /// what it names and `home` does not know, as a person reads it.
-    pub fn entities(&self, home: &Inner) -> (Option<Named>, Vec<String>) {
+    /// Whom it stands for in `home`.
+    pub fn found(&self, home: &Inner) -> Found {
         let Self::These {
             entities,
             rooms,
             devices,
         } = self
         else {
-            return (None, Vec::new());
+            return Found::default();
         };
         let known = home.known.read();
         let mut found = Named::new();
@@ -126,14 +139,21 @@ impl Target {
             }
         }
         found.extend(entities.iter().map(|id| (id.clone(), true)));
-        let missing_rooms = rooms.iter().filter(|id| known.areas.get(id).is_none());
+        let (mut missing, mut by_name) = (Vec::new(), Vec::new());
+        for room in rooms.iter().filter(|id| known.areas.get(id).is_none()) {
+            match known.areas.get_by_name(room) {
+                Some(called) => by_name.push((room.clone(), called.id)),
+                None => missing.push(format!("the room `{room}`")),
+            }
+        }
         let missing_devices = devices.iter().filter(|id| known.devices.get(id).is_none());
-        let missing = missing_rooms
-            .map(|id| format!("the room `{id}`"))
-            .chain(missing_devices.map(|id| format!("the device `{id}`")))
-            .collect();
+        missing.extend(missing_devices.map(|id| format!("the device `{id}`")));
         drop(known);
-        (Some(found), missing)
+        Found {
+            entities: Some(found),
+            missing,
+            by_name,
+        }
     }
 }
 

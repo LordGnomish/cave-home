@@ -13,8 +13,9 @@
 //!   `device_id` are one id or a list.
 //! - Of the entities that are named, those that do not exist, belong to
 //!   another domain or are not available are left out. The log names them, and
-//!   the call goes on for the others. One that cannot do what the call is about
-//!   is an error, and nobody is asked then.
+//!   says which of them are only of another kind, and the call goes on for the
+//!   others. One that cannot do what the call is about is an error, and nobody
+//!   is asked then.
 //! - Of those that are found through a room or a device, whatever cannot do it
 //!   is left out without a word: whoever opens the covers of a room does not
 //!   mean its lamps. That a device itself says so when it is asked is the same.
@@ -54,7 +55,7 @@ mod water_heater;
 
 use crate::home::Inner;
 use crate::service::{Asked, Entity, Field, Fields, Whom};
-use crate::{Attributes, Clock, Command, Control, ControlError, Refused};
+use crate::{Attributes, Clock, Command, Control, ControlError, Refused, RegistryEntry};
 use cave_home_automation::service::{ServiceHandler, ServiceResponse, service_handler};
 use cave_home_automation::{HassError, HassResult, ServiceCall, ServiceRegistry, SupportsResponse};
 use futures::future::{BoxFuture, join_all};
@@ -344,24 +345,31 @@ fn asked(home: &Inner, offer: &Offer, call: &ServiceCall) -> HassResult<Vec<Wait
 
     // What is asked may go by the state, which must not change meanwhile.
     let _turn = home.turn().map_err(HassError::msg)?;
-    let (named, mut missing) = target.entities(home);
-    let wanted = named.unwrap_or_else(|| home.everything());
-    let mut there = Vec::new();
+    let found = target.found(home);
+    let wanted = found.entities.unwrap_or_else(|| home.everything());
+    let (mut there, mut of_others, mut missing) = (Vec::new(), Vec::new(), found.missing);
     for (id, is_named) in wanted {
-        if let Some((entity, control)) = home.reachable(&id, offer.whom) {
+        let known = home.known.read().entities.get(&id);
+        let is_of_others = known.as_ref().is_some_and(|known| !offer.whom.has(known));
+        if is_of_others {
+            of_others.extend(is_named.then_some(id));
+        } else if let Some((entity, control)) = known.and_then(|known| home.reachable(known)) {
             there.push((entity, is_named, control));
-        } else if is_named {
-            missing.push(id);
+        } else {
+            missing.extend(is_named.then_some(id));
         }
     }
+    let warn = |what: String| {
+        tracing::warn!(target: "cave_home_hub", "{}.{}{what}", offer.domain, offer.name);
+    };
+    if !of_others.is_empty() {
+        warn(format!(" is not for {}", of_others.join(", ")));
+    }
+    for (name, id) in found.by_name {
+        warn(format!(": the room `{name}` is `{id}` in a call"));
+    }
     if !missing.is_empty() {
-        tracing::warn!(
-            target: "cave_home_hub",
-            "{}.{}: {} missing or not available",
-            offer.domain,
-            offer.name,
-            missing.join(", ")
-        );
+        warn(format!(": {} missing or not available", missing.join(", ")));
     }
     let mut asked = Vec::new();
     for (entity, is_named, control) in there {
@@ -397,18 +405,10 @@ impl Inner {
         adapters.keys().map(|id| (id.clone(), false)).collect()
     }
 
-    /// The entity `id` and the way to it, if it is one of `whom` and can be
-    /// reached.
-    fn reachable(&self, id: &str, whom: Whom) -> Option<(Entity, Option<Arc<dyn Control>>)> {
-        let known = self.known.read().entities.get(id)?;
-        let is_one = match whom {
-            Whom::Domain(domain) => known.domain == domain,
-            Whom::Platform { platform, domain } => {
-                known.domain == domain && known.platform == platform
-            }
-        };
-        let state = self.states.get(id).filter(|_| self.is_available(id));
-        let state = state.filter(|_| is_one)?;
+    /// The entity `known` and the way to it, if it can be reached.
+    fn reachable(&self, known: RegistryEntry) -> Option<(Entity, Option<Arc<dyn Control>>)> {
+        let id = known.entity_id.as_str();
+        let state = self.states.get(id).filter(|_| self.is_available(id))?;
         let adapter = self.adapters.lock().get(id).cloned()?;
         let entity = Entity {
             id: known.entity_id,

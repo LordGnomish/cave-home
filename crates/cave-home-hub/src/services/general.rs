@@ -67,7 +67,7 @@ async fn pass_on(home: Weak<Inner>, call: ServiceCall) -> HassResult<ServiceResp
     let target = Target::read(&fields).map_err(refused)?;
     let (services, found) = {
         let home = running(&home)?;
-        let found = target.as_ref().map(|target| target.entities(&home).0);
+        let found = target.map(|target| target.found(&home).entities);
         (home.services.clone(), found.flatten().unwrap_or_default())
     };
     if found.is_empty() {

@@ -98,7 +98,7 @@ ours     = "src/services/mod.rs::checked, src/services/target.rs::Target::{read,
 
 [[mapped]]
 upstream = "homeassistant/helpers/target.py::{TargetSelection,async_extract_referenced_entity_ids,SelectedEntities.log_missing} — a call is for entities, rooms (area_id) and devices (device_id) together; what is named and missing is said"
-ours     = "src/services/target.rs::Target::entities"
+ours     = "src/services/target.rs::Target::found, src/services/mod.rs::asked. Other than there, what is there and only of another kind is not said to be missing, and a room that a call names by its name is said with its id"
 
 [[mapped]]
 upstream = "homeassistant/components/light/__init__.py::{LIGHT_TURN_ON_SCHEMA,LIGHT_TURN_OFF_SCHEMA,preprocess_turn_on_alternatives,process_turn_on_params,filter_turn_on_params,filter_turn_off_params,async_handle_light_on_service,async_handle_light_off_service,async_handle_toggle_service} — a brightness, a step of it, a colour in eight ways, effect, transition, flash; the colour converted into a way the light knows, what it cannot do left out; a brightness of 0 switches off"
