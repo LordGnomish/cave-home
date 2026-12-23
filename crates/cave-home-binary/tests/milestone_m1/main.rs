@@ -9,6 +9,8 @@
 //! phone ([`browser`]). They get to know what a person gets to know, and from
 //! the same places: the lines the program prints and the files it names.
 //!
+//! The home of [`stop`] runs in the process of the test, which looks inside.
+//!
 //! No real device has been connected yet.
 
 mod browser;
@@ -16,6 +18,7 @@ mod criterion;
 mod program;
 #[path = "../scratch/mod.rs"]
 mod scratch;
+mod stop;
 mod support;
 mod tasmota;
 mod wire;

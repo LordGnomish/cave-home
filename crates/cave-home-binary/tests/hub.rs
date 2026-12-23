@@ -48,6 +48,9 @@ type TestResult = Result<(), TestError>;
 /// Upper bound for any single step.
 const WAIT: Duration = Duration::from_secs(60);
 
+/// The file with the sign-in for the people of the home.
+const FAMILY: &str = "portal-sign-in.txt";
+
 /// Take `step`, or fail the test when it is not done within [`WAIT`].
 async fn within<F: Future>(what: &str, step: F) -> Result<F::Output, TestError> {
     timeout(WAIT, step)
@@ -65,17 +68,23 @@ fn settings(role: NodeRole, data_dir: &Path) -> ConfigLayer {
     flags.data_dir = Some(data_dir.to_string_lossy().into_owned());
     flags.bind_addr = Some("127.0.0.1".to_owned());
     flags.device_addr = Some("127.0.0.1".to_owned());
+    flags.portal_addr = Some("127.0.0.1".to_owned());
     flags
 }
 
-/// What `cave-home <role>` starts with these settings.
+/// What `cave-home <role>` starts with these settings, with the page of the
+/// home on a free port if none is given.
 fn runtime_config(role: ServeRole, flags: &ConfigLayer) -> Result<RuntimeConfig, TestError> {
     let config = Config::resolve_standard(
         &ConfigLayer::empty(Layer::File),
         &ConfigLayer::empty(Layer::Env),
         flags,
     )?;
-    Ok(RuntimeConfig::for_role(role, &config))
+    let mut config = RuntimeConfig::for_role(role, &config);
+    if let (Some(page), None) = (&mut config.page, flags.portal_port) {
+        page.bind_port = 0;
+    }
+    Ok(config)
 }
 
 /// The sign-in for the household's devices, as a person reads it in the
@@ -102,9 +111,14 @@ impl Login {
     }
 }
 
-/// The open ports of a hub: its own one, and the one for the devices.
+/// The open ports of a hub: its own one, and the one for the devices. That of
+/// its page it opens itself.
 const fn ports(own: TcpListener, devices: Option<TcpListener>) -> Listeners {
-    Listeners { own, devices }
+    Listeners {
+        own,
+        devices,
+        page: None,
+    }
 }
 
 /// A running hub.
@@ -113,6 +127,8 @@ struct Home {
     api: SocketAddr,
     /// Where the devices connect.
     devices: SocketAddr,
+    /// Where its page is.
+    page: SocketAddr,
     login: Login,
     /// The home core that runs in it.
     core: cave_home_hub::Home,
@@ -127,13 +143,19 @@ impl Home {
         // Bound here, so that the test knows the ports.
         let api_listener = TcpListener::bind("127.0.0.1:0").await?;
         let device_listener = TcpListener::bind("127.0.0.1:0").await?;
+        let page_listener = TcpListener::bind("127.0.0.1:0").await?;
         let api = api_listener.local_addr()?;
         let devices = device_listener.local_addr()?;
+        let page = page_listener.local_addr()?;
         let (stop, stopped) = oneshot::channel();
         let (sender, core) = oneshot::channel();
+        let listeners = Listeners {
+            page: Some(page_listener),
+            ..ports(api_listener, Some(device_listener))
+        };
         let running = tokio::spawn(run_until_on_listeners_with_home(
             config,
-            ports(api_listener, Some(device_listener)),
+            listeners,
             |core: &cave_home_hub::Home| {
                 let _ = sender.send(core.clone());
             },
@@ -146,6 +168,7 @@ impl Home {
         Ok(Self {
             api,
             devices,
+            page,
             // Written before the hub answers anything.
             login: Login::read_from(data_dir)?,
             core: within("the start of the home core", core).await??,
@@ -158,9 +181,10 @@ impl Home {
     async fn stop(self) -> TestResult {
         let _ = self.stop.send(());
         within("the stop of the hub", self.running).await???;
-        // Both ports are free at once.
-        TcpListener::bind(self.api).await?;
-        TcpListener::bind(self.devices).await?;
+        // Its ports are free at once.
+        for address in [self.api, self.devices, self.page] {
+            TcpListener::bind(address).await?;
+        }
         Ok(())
     }
 }
@@ -742,6 +766,50 @@ async fn only_a_hub_with_device_messaging_opens_a_port_for_devices() -> TestResu
     Ok(())
 }
 
+/// The home core has to be there for a page, and nothing else: whoever has no
+/// devices sees an empty home.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_a_hub_with_a_home_core_has_a_page() -> TestResult {
+    let data_dir = Scratch::new()?;
+    // Whoever wants a page does not start: something else has its port.
+    let taken = TcpListener::bind("127.0.0.1:0").await?;
+    let on = |role, components: Option<&[Component]>| {
+        let mut flags = settings(role, data_dir.path());
+        flags.portal_port = taken.local_addr().ok().map(|address| address.port());
+        flags.components = components.map(|components| components.iter().copied().collect());
+        flags
+    };
+    let (foundation, core) = (Component::Orchestration, Component::Core);
+    let hub = on(NodeRole::Hub, None);
+    let without = [
+        (ServeRole::Agent, hub.clone()),
+        (ServeRole::Etcd, hub.clone()),
+        (ServeRole::Server, on(NodeRole::Secondary, None)),
+        (ServeRole::Server, on(NodeRole::Ml, None)),
+        (
+            ServeRole::Server,
+            on(NodeRole::Hub, Some(&[foundation, core])),
+        ),
+        (
+            ServeRole::Server,
+            on(NodeRole::Hub, Some(&[foundation, Component::Portal])),
+        ),
+    ];
+    for (role, flags) in &without {
+        has_a_home_core(*role, flags).await?;
+    }
+    // None of them made a sign-in for the family either.
+    assert!(!data_dir.path().join(FAMILY).exists());
+
+    let alone = on(NodeRole::Hub, Some(&[foundation, core, Component::Portal]));
+    for flags in [hub, alone] {
+        let refused = has_a_home_core(ServeRole::Server, &flags).await;
+        let error = refused.err().ok_or("it has started")?;
+        assert!(error.to_string().contains("`--portal-port`"), "{error}");
+    }
+    Ok(())
+}
+
 // ---- a start that does not succeed ------------------------------------------------------
 
 /// Run a hub that is expected not to start, and return why.
@@ -786,15 +854,40 @@ async fn a_port_that_is_taken_stops_the_start_and_is_named() -> TestResult {
     assert!(message.contains(&port.to_string()), "{message}");
     assert!(message.contains("--port"), "{message}");
 
-    // Neither start got as far as a sign-in.
-    assert!(!data_dir.path().join(FILE_NAME).exists());
+    // The one of its page.
+    let mut config = runtime_config(ServeRole::Server, &hub)?;
+    config.bind_port = 0;
+    if let Some(messaging) = &mut config.device_messaging {
+        messaging.bind_port = 0;
+    }
+    if let Some(page) = &mut config.page {
+        page.bind_port = port;
+    }
+    let error = start_is_refused(config).await?;
+    assert_eq!(error.kind(), ErrorKind::AddrInUse);
+    let message = error.to_string();
+    assert!(message.contains(&port.to_string()), "{message}");
+    assert!(message.contains("`--portal-port`"), "{message}");
+
+    // None of these starts got as far as a sign-in.
+    for file in [FILE_NAME, FAMILY] {
+        assert!(!data_dir.path().join(file).exists(), "{file}");
+    }
     Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sign_in_that_cannot_be_used_stops_the_start() -> TestResult {
+    // The one for the devices, and the one for the family.
+    for file in [FILE_NAME, FAMILY] {
+        a_damaged_file_stops_the_start(file).await?;
+    }
+    Ok(())
+}
+
+async fn a_damaged_file_stops_the_start(file: &str) -> TestResult {
     let data_dir = Scratch::new()?;
-    std::fs::write(data_dir.path().join(FILE_NAME), "name: home\n")?;
+    std::fs::write(data_dir.path().join(file), "name: home\n")?;
     let config = runtime_config(ServeRole::Server, &settings(NodeRole::Hub, data_dir.path()))?;
     let api_listener = TcpListener::bind("127.0.0.1:0").await?;
     let device_listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -808,7 +901,7 @@ async fn a_sign_in_that_cannot_be_used_stops_the_start() -> TestResult {
         .await?
         .err()
         .ok_or("the hub started")?;
-    assert!(error.to_string().contains(FILE_NAME), "{error}");
+    assert!(error.to_string().contains(file), "{error}");
     // Nothing of the hub is left running.
     TcpListener::bind(api).await?;
     TcpListener::bind(devices).await?;
@@ -885,21 +978,32 @@ async fn a_hub_that_cannot_save_names_and_rooms_stops_in_order_with_an_error() -
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_hub_that_ends_by_itself_stops_its_home_core_as_well() -> TestResult {
-    // The socket for the devices cannot be used, or that of the hub itself.
-    for devices_fail in [true, false] {
+    // One of its three sockets cannot be used. The error of the hub's own one
+    // has no words of the home yet.
+    let says = [
+        "",
+        "your devices can no longer connect",
+        "the page of your home",
+    ];
+    for (fails, says) in says.into_iter().enumerate() {
         let data_dir = Scratch::new()?;
         let config = runtime_config(ServeRole::Server, &settings(NodeRole::Hub, data_dir.path()))?;
+        let mut sockets = Vec::new();
+        for _ in 0..3 {
+            sockets.push(TcpListener::bind("127.0.0.1:0").await?);
+        }
         let (failing, address) = unusable_listener()?;
-        let working = TcpListener::bind("127.0.0.1:0").await?;
-        let (own, for_devices) = if devices_fail {
-            (working, failing)
-        } else {
-            (failing, working)
+        sockets[fails] = failing;
+        let mut sockets = sockets.into_iter();
+        let listeners = Listeners {
+            own: sockets.next().ok_or("no socket")?,
+            devices: sockets.next(),
+            page: sockets.next(),
         };
         let (sender, core) = oneshot::channel();
         let running = tokio::spawn(run_until_on_listeners_with_home(
             config,
-            ports(own, Some(for_devices)),
+            listeners,
             |core: &cave_home_hub::Home| {
                 let _ = sender.send(core.clone());
             },
@@ -909,7 +1013,8 @@ async fn a_hub_that_ends_by_itself_stops_its_home_core_as_well() -> TestResult {
         core.areas().create("Kitchen")?;
         std::net::UdpSocket::bind("127.0.0.1:0")?.send_to(b"hello", address)?;
         let ended = within("the end of the hub", running).await??;
-        assert!(ended.is_err());
+        let error = ended.err().ok_or("the hub stopped without an error")?;
+        assert!(error.to_string().contains(says), "{error}");
         // It has stopped in order: what it knew is saved.
         assert_eq!(core.areas().create("Hall"), Err(Refused::Stopped));
         assert!(data_dir.path().join(cave_home_hub::FILE_NAME).exists());
@@ -1011,6 +1116,7 @@ async fn the_home_answers_while_a_stop_waits_for_a_device_that_does_not_read() -
     let Home {
         api,
         devices,
+        page,
         core,
         stop,
         running,
@@ -1021,8 +1127,10 @@ async fn the_home_answers_while_a_stop_waits_for_a_device_that_does_not_read() -
     // The display is disconnected: the devices are being stopped, and that
     // lasts as long as the lamp is given to read, five seconds.
     display.expect_end_after(&[0xe0, 0x02, 0x8b, 0x00]).await?;
-    // The home core, which speaks to the devices, has stopped before them.
+    // The home core, which speaks to the devices, has stopped before them, and
+    // the page, which shows the home, before that.
     assert_eq!(core.areas().create("Hall"), Err(Refused::Stopped));
+    assert!(TcpStream::connect(page).await.is_err());
     // The data folder is not free before everything has.
     assert!(DataFolder::take(data_dir.path()).is_err());
     // One of them is for a hub that stops everything else at the same time

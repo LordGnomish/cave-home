@@ -199,8 +199,15 @@ impl Plugged {
         commands
     }
 
-    /// Wait until the home has closed its connection. Returns the device as it
+    /// Pull its plug: it has no time for a goodbye. Returns the device as it
     /// was last, with everything a person has entered in it.
+    pub async fn unplug(self) -> Result<Device, TestError> {
+        drop(self.hand);
+        within("the end of a device", self.running).await??
+    }
+
+    /// Wait until the home has closed its connection. Returns the device as
+    /// [`unplug`](Self::unplug) does.
     pub async fn wait_for_the_end(self) -> Result<Device, TestError> {
         within("the end of the connection", self.running).await??
     }

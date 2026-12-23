@@ -138,8 +138,7 @@ impl Program {
             let value = words.nth(1).map(|value| value.trim_end_matches([',', '.']));
             value.ok_or_else(|| format!("no {word} in: {line}"))
         };
-        let file = self.said("sign-in for your devices is in")?;
-        let sign_in = SignIn::in_the_file_of(file)?;
+        let sign_in = SignIn::read(&path_in(self.said("sign-in for your devices is in")?)?)?;
         // The name is in the line as well, and is the same.
         assert_eq!(after("User")?, sign_in.name);
         Ok(Access {
@@ -150,7 +149,7 @@ impl Program {
 
     /// The sign-in for the people of the home.
     pub fn for_people(&self) -> Result<SignIn, TestError> {
-        SignIn::in_the_file_of(self.said("sign-in for your family is in")?)
+        SignIn::read(&path_in(self.said("sign-in for your family is in")?)?)
     }
 
     /// Press Ctrl-C, and wait until it has stopped in order. Returns everything
@@ -168,7 +167,15 @@ impl Program {
     }
 }
 
-/// A name and a password as they stand in a file, and where that is.
+/// The file that `line` ends with.
+fn path_in(line: &str) -> Result<PathBuf, TestError> {
+    let start = line
+        .find('/')
+        .ok_or_else(|| format!("no file in: {line}"))?;
+    Ok(PathBuf::from(&line[start..]))
+}
+
+/// A name and a password as they stand in a file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignIn {
     pub name: String,
@@ -176,10 +183,9 @@ pub struct SignIn {
 }
 
 impl SignIn {
-    /// Those in the file that `line` ends with.
-    fn in_the_file_of(line: &str) -> Result<Self, TestError> {
-        let path = line.find('/').map(|start| PathBuf::from(&line[start..]));
-        let text = std::fs::read_to_string(path.ok_or("no file")?)?;
+    /// Those in the file at `path`.
+    pub fn read(path: &Path) -> Result<Self, TestError> {
+        let text = std::fs::read_to_string(path)?;
         let value = |key: &str| {
             let value = text.lines().find_map(|line| line.strip_prefix(key));
             value
