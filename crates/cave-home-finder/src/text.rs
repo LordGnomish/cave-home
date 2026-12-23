@@ -16,7 +16,7 @@ pub fn clean(text: &str) -> Option<String> {
     (!short.is_empty()).then(|| short.to_owned())
 }
 
-const fn is_hidden(character: char) -> bool {
+fn is_hidden(character: char) -> bool {
     character.is_control()
         || matches!(character,
             '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
