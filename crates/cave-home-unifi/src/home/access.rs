@@ -28,7 +28,7 @@ use cave_home_hub::{
 use cave_home_unifi_access::{DoorPosition, LockState};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -44,8 +44,14 @@ const EVENT: &str = "event";
 /// How many doors the home has room for.
 pub const MAX_DOORS: usize = 128;
 
-/// The console may tell of one passage in two ways, one right behind the other.
-const TWICE: Duration = Duration::from_secs(3);
+/// The console may tell of one passage in two ways. How long after the first one
+/// the second one may come: both say when the passage was
+/// (`_ACCESS_EVENT_DEDUP_WINDOW` of Home Assistant), or one of them does not.
+const TWICE: Duration = Duration::from_secs(10);
+const TWICE_WITHOUT_A_TIME: Duration = Duration::from_secs(3);
+
+/// How many passages at one door are remembered for that.
+const PASSAGES: usize = 16;
 
 /// The way to Access. It has a port, a certificate and a token of its own.
 pub struct AccessWire {
@@ -129,10 +135,44 @@ struct Door {
     has_hub: bool,
     /// Who was let in last.
     opened_by: Option<String>,
-    /// The last passage, and which kind of message told of it.
-    passage: Option<(Instant, &'static str, Attributes)>,
+    /// The last passages, the oldest first.
+    passages: VecDeque<Passage>,
     /// The last call at the door.
     call: Option<String>,
+}
+
+/// Somebody was let in at a door, or was not.
+struct Passage {
+    /// When the home has heard of it.
+    heard: Instant,
+    /// Which kind of message has told of it.
+    told: &'static str,
+    /// When it was, by the clock of the console, if that says so.
+    time: Option<i64>,
+    details: Attributes,
+}
+
+impl Passage {
+    /// The console tells of it now.
+    fn told(told: &'static str, time: &Value, details: Attributes) -> Self {
+        Self {
+            heard: Instant::now(),
+            told,
+            time: time.as_i64().filter(|time| *time != 0),
+            details,
+        }
+    }
+
+    /// Whether `later`, which was told after this one, is the same.
+    fn is_same(&self, later: &Self) -> bool {
+        let after = later.heard.saturating_duration_since(self.heard);
+        let is_same_time = match (self.time, later.time) {
+            (Some(before), Some(now)) => before == now && after < TWICE,
+            _ => self.told != later.told && after < TWICE_WITHOUT_A_TIME,
+        };
+        let is_same = |what: &str| self.details.get(what) == later.details.get(what);
+        is_same_time && is_same("actor") && is_same("result")
+    }
 }
 
 /// What the home has of Access.
@@ -255,29 +295,19 @@ impl AccessSide {
         Ok(Next::Listen)
     }
 
-    /// Somebody was let in at the door `id`, or was not. `told`: the kind of
-    /// message.
-    fn hear_passage(
-        &mut self,
-        id: &str,
-        told: &'static str,
-        details: Attributes,
-    ) -> std::result::Result<Next, Refused> {
+    /// Somebody was let in at the door `id`, or was not.
+    fn hear_passage(&mut self, id: &str, passage: Passage) -> std::result::Result<Next, Refused> {
         let Some(door) = self.doors.get_mut(id) else {
             return Ok(Next::LookAgain);
         };
-        let now = Instant::now();
-        let is_same = door.passage.as_ref().is_some_and(|(at, before, known)| {
-            let what = |details: &Attributes| {
-                let who = details.get("actor").cloned();
-                (who, details.get("result").cloned())
-            };
-            *before != told && now - *at < TWICE && what(known) == what(&details)
-        });
-        door.passage = Some((now, told, details.clone()));
-        if is_same {
+        if door.passages.iter().any(|known| known.is_same(&passage)) {
             return Ok(Next::Listen);
         }
+        let details = passage.details.clone();
+        if door.passages.len() >= PASSAGES {
+            door.passages.pop_front();
+        }
+        door.passages.push_back(passage);
         let is_granted = details.get("result") == Some(&json!("ACCESS"));
         let kind = if is_granted {
             door.opened_by = details
@@ -396,7 +426,8 @@ impl AccessSide {
                 };
                 let mut next = Next::Listen;
                 for door in doors.iter().filter(|door| !door.is_empty()).take(MAX_DOORS) {
-                    if self.hear_passage(door, "insight", details.clone())? == Next::LookAgain {
+                    let passage = Passage::told("insight", &data["published"], details.clone());
+                    if self.hear_passage(door, passage)? == Next::LookAgain {
                         next = Next::LookAgain;
                     }
                 }
@@ -422,7 +453,8 @@ impl AccessSide {
                     &log["event"]["result"],
                     &way.unwrap_or(&Value::Null)["display_name"],
                 );
-                self.hear_passage(&door, "log", details)
+                let passage = Passage::told("log", &log["event"]["published"], details);
+                self.hear_passage(&door, passage)
             }
             _ => Ok(Next::Listen),
         }
@@ -503,8 +535,8 @@ impl Side for AccessSide {
                 continue;
             };
             let known = before.remove(&id);
-            let (opened_by, passage, call) = known
-                .map(|door| (door.opened_by, door.passage, door.call))
+            let (opened_by, passages, call) = known
+                .map(|door| (door.opened_by, door.passages, door.call))
                 .unwrap_or_default();
             let door = Door {
                 name,
@@ -512,7 +544,7 @@ impl Side for AccessSide {
                 position: wire.door_position(),
                 has_hub: wire.is_bind_hub.unwrap_or(true),
                 opened_by,
-                passage,
+                passages,
                 call,
             };
             self.doors.insert(id, door);
