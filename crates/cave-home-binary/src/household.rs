@@ -82,7 +82,7 @@ pub struct PreparedHousehold {
     core: Option<Core>,
     page: Option<Page>,
     whereabouts: Whereabouts,
-    encryption: Option<Encryption>,
+    encryption: Option<Box<Encryption>>,
     /// What there is to say about the ports and the certificates.
     lines: Vec<String>,
 }
@@ -209,13 +209,13 @@ impl PreparedHousehold {
             Some(data_dir) => {
                 let bound = bound(devices.as_ref(), page.as_ref())?;
                 let names = written.home.names;
-                Some(Encryption::prepare(
+                Some(Box::new(Encryption::prepare(
                     data_dir,
                     written.page,
                     names,
                     bound,
                     say,
-                )?)
+                )?))
             }
             None => None,
         };
@@ -246,7 +246,7 @@ impl PreparedHousehold {
         for line in lines {
             log_line(&line);
         }
-        let acceptor = encryption.as_ref().map(Encryption::acceptor);
+        let acceptor = encryption.as_deref().map(Encryption::acceptor);
         let mut household = Household {
             messaging: devices.map(|devices| devices.start(acceptor)),
             encryption,
@@ -278,7 +278,7 @@ impl PreparedHousehold {
         if let Some(line) = copy.keep(&core.folder, rules) {
             log_line(&line);
         }
-        let encryption = household.encryption.as_ref();
+        let encryption = household.encryption.as_deref();
         household.page = page.map(|page| page.start(home, encryption));
         household
     }
@@ -530,7 +530,11 @@ impl Whereabouts {
     /// Look again and again, and say it in the log and on the page when this
     /// computer has another address. The `encryption` is looked at each time as well.
     /// This does not end.
-    async fn follow(mut self, on_the_page: Option<HubAddress>, mut encryption: Option<Encryption>) {
+    async fn follow(
+        mut self,
+        on_the_page: Option<HubAddress>,
+        mut encryption: Option<Box<Encryption>>,
+    ) {
         loop {
             sleep(LOOK_AGAIN).await;
             let moved = self.look(Place::of, Addresses::others_than, |line| {
@@ -648,7 +652,7 @@ pub struct Household {
     adapters: Adapters,
     page: Option<Portal>,
     whereabouts: Whereabouts,
-    encryption: Option<Encryption>,
+    encryption: Option<Box<Encryption>>,
 }
 
 impl Household {
