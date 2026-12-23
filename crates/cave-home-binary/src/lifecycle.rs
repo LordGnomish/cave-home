@@ -27,7 +27,7 @@
 
 use cave_home_apiserver_rs::gvk::GroupVersionResource;
 use cave_home_apiserver_rs::json::{Value, obj};
-use cave_home_apiserver_rs::registry::{ListOptions, Registry};
+use cave_home_apiserver_rs::registry::Registry;
 use cave_home_kubelet_rs::cri::types::{
     ContainerConfig, ContainerMetadata, ImageSpec, PodSandboxConfig, PodSandboxMetadata,
 };
@@ -63,10 +63,7 @@ fn phase_of(pod: &Value) -> &str {
 /// pod's generation, exactly as a real Bind subresource write would).
 pub fn bind_pending_pods(reg: &mut Registry, node_name: &str) -> usize {
     let pending: Vec<(String, String)> = reg
-        .list(&pods_gvr(), &ListOptions::default())
-        .map(|l| l.items)
-        .unwrap_or_default()
-        .iter()
+        .objects(&pods_gvr())
         .filter(|p| node_name_of(p).is_empty())
         .filter_map(|p| Some((namespace_of(p), name_of(p)?)))
         .collect();
@@ -123,17 +120,15 @@ fn uid_of(pod: &Value) -> &str {
 }
 
 /// The pods bound to `node_name`.
-fn pods_of(reg: &Registry, node_name: &str) -> Vec<Value> {
-    let pods = reg.list(&pods_gvr(), &ListOptions::default());
-    let mut pods = pods.map(|l| l.items).unwrap_or_default();
-    pods.retain(|p| node_name_of(p) == node_name);
-    pods
+fn pods_of<'a>(reg: &'a Registry, node_name: &'a str) -> impl Iterator<Item = &'a Value> {
+    let pods = reg.objects(&pods_gvr());
+    pods.filter(move |p| node_name_of(p) == node_name)
 }
 
-/// Collect those of `pods` that are not yet `Running` — the kubelet's work-list
-/// for one sync pass.
-fn runnable_pods(pods: &[Value]) -> Vec<PodPlan> {
-    pods.iter()
+/// Collect the pods bound to `node_name` that are not yet `Running` — the
+/// kubelet's work-list for one sync pass.
+fn runnable_pods(reg: &Registry, node_name: &str) -> Vec<PodPlan> {
+    pods_of(reg, node_name)
         .filter(|p| phase_of(p) != "Running")
         .filter_map(|p| {
             Some(PodPlan {
@@ -204,10 +199,13 @@ impl PodRuntime {
     /// under the lock, the CRI is driven without it, and the status writeback
     /// re-takes the lock per pod.
     pub async fn reconcile(&self, reg: &SharedRegistry, node_name: &str) -> usize {
-        let pods = pods_of(&*reg.lock().await, node_name);
-        self.clean_up(&pods).await;
+        let objects = reg.lock().await;
+        let gone = self.gone(&pods_of(&objects, node_name).map(uid_of).collect());
+        let plans = runnable_pods(&objects, node_name);
+        drop(objects);
+        self.clean_up(gone).await;
         let mut ran = 0;
-        for plan in runnable_pods(&pods) {
+        for plan in plans {
             let runs = self.started().contains_key(&plan.uid);
             if !runs {
                 let Ok(sandbox) = self.run_pod(&plan).await else {
@@ -221,15 +219,18 @@ impl PodRuntime {
         ran
     }
 
-    /// Remove the sandboxes of pods that are not among `pods` any more.
-    async fn clean_up(&self, pods: &[Value]) {
-        let there: HashSet<&str> = pods.iter().map(uid_of).collect();
-        let gone: Vec<(String, String)> = self
-            .started()
+    /// The pods that were started and are not `there` any more, with their
+    /// sandboxes.
+    fn gone(&self, there: &HashSet<&str>) -> Vec<(String, String)> {
+        self.started()
             .iter()
             .filter(|(uid, _)| !there.contains(uid.as_str()))
             .map(|(uid, sandbox)| (uid.clone(), sandbox.clone()))
-            .collect();
+            .collect()
+    }
+
+    /// Remove the sandboxes of the pods that are `gone`.
+    async fn clean_up(&self, gone: Vec<(String, String)>) {
         for (uid, sandbox) in gone {
             // It is tried again the next time if one of them fails.
             if self.cri.stop_pod_sandbox(&sandbox).await.is_ok()

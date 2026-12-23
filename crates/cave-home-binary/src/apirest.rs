@@ -659,9 +659,7 @@ fn metrics_response(reg: &Registry) -> HttpResponse {
     out.push_str("# TYPE cave_home_apiserver_objects gauge\n");
     for resource in ["nodes", "pods", "namespaces"] {
         let gvr = GroupVersionResource::new("", "v1", resource);
-        let count = reg
-            .list(&gvr, &ListOptions::default())
-            .map_or(0, |l| l.items.len());
+        let count = reg.objects(&gvr).count();
         let _ = writeln!(
             out,
             "cave_home_apiserver_objects{{resource=\"{resource}\"}} {count}"

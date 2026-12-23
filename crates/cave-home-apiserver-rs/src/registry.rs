@@ -665,6 +665,16 @@ impl Registry {
         })
     }
 
+    /// All objects of a kind, by namespace and name, without a copy of them. None
+    /// for an unknown resource.
+    pub fn objects<'a>(
+        &'a self,
+        gvr: &GroupVersionResource,
+    ) -> impl Iterator<Item = &'a Value> + use<'a> {
+        let there = self.stores.get(gvr).into_iter().flat_map(BTreeMap::values);
+        there.map(|stored| &stored.object)
+    }
+
     /// WATCH replay: every event for `gvr` strictly newer than
     /// `after_resource_version`, in order.
     ///
