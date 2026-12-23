@@ -207,7 +207,7 @@ note     = "Only cave-home-hub and cave-home-automation say something through `t
 [[unmapped]]
 area     = "Device messaging connected to the rest of the hub (the home core, connected devices, the Portal)"
 priority = "next"
-note     = "Milestone M1: devices reach one another through the hub; nothing inside the hub listens to them yet, so no device is in the home core and none takes part in a rule. The seams are Server::local_client of cave-home-mqtt and Home::add_entity of cave-home-hub. tests/milestone_m1.rs is the beginning of the milestone's acceptance test."
+note     = "Milestone M1: devices reach one another through the hub; nothing inside the hub listens to them yet, so no device is in the home core and none takes part in a rule. The seams are Server::local_client of cave-home-mqtt and Home::add_entity of cave-home-hub. tests/hub.rs is the beginning of the milestone's acceptance test."
 
 [[unmapped]]
 area     = "Device messaging: a sign-in and rights for each device, a password of the household's own choice, an encrypted connection for devices, messages and sessions that outlive a restart"
@@ -279,15 +279,15 @@ ours         = "src/cli.rs::tests::help_text_is_grandma_friendly + src/lib.rs::t
 
 [[spec_test]]
 designed_for = "Milestone M1, the part there is (ROADMAP.md): a fresh box boots with an empty data folder, a simulated MQTT 3.1.1 lamp and a 5.0 display sign in with the login from the file, a command and an answer go through the hub, /healthz answers; the stop sends the 5.0 client DISCONNECT 0x8B and the 3.1.1 client nothing, both ports are free; a second start accepts the same login; refused without a login, with a wrong name and a wrong password; an automation toggles a lamp from a state-change event, with a lamp that the test adds to the home core itself, and so does a rule from the file, after every start and with a mistake in the file; names and rooms after a restart"
-ours         = "tests/milestone_m1.rs::*"
+ours         = "tests/hub.rs::*"
 
 [[spec_test]]
 designed_for = "Which nodes open the port for devices and which have a home core, and a start or a run that does not succeed: a port that is taken is named, a damaged sign-in, damaged names and rooms, a data folder that is taken, a listening socket of either port that turns out to be unusable while the home runs (the home core stops and saves then too), names and rooms that cannot be saved"
-ours         = "tests/milestone_m1.rs (the home itself; where no device connects; a start that does not succeed)"
+ours         = "tests/hub.rs (the home itself; where no device connects; a start that does not succeed)"
 
 [[spec_test]]
 designed_for = "The order of a stop: while the devices are stopped and one of them does not read, the home core has stopped already and /healthz is still answered"
-ours         = "tests/milestone_m1.rs::the_home_answers_while_a_stop_waits_for_a_device_that_does_not_read"
+ours         = "tests/hub.rs::the_home_answers_while_a_stop_waits_for_a_device_that_does_not_read"
 
 [[spec_test]]
 designed_for = "What the home does after an error of accept(2), as in cave-home-mqtt: which error is which, the pauses, a stop in the middle of one; and what the log is told: a shortage once and its end once, ten seconds after an attempt has failed last and not before a connection has been taken, nothing about a single connection"

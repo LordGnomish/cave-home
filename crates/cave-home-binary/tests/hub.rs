@@ -1,23 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The beginning of the acceptance test of milestone M1 (ROADMAP.md): "a
-//! fresh box boots, a Tasmota lamp pairs over MQTT, the Portal shows it, and
-//! an automation can toggle it from a state-change event".
-//!
-//! What is covered so far: a fresh box boots with an empty data folder, a
-//! simulated lamp signs in and talks to another device through the hub, and
-//! an automation, also one from the file of the household, toggles a lamp
-//! when the state of something else changes. That lamp is not the one that
-//! signs in yet: the test adds it to the home itself ([`Lamp`]), as the
-//! adapter of a device family will. The next steps have their place in
-//! [`Home`] (what a running hub offers) and [`Device`] (what something in
-//! the household does).
+//! A hub from its start to its stop, inside the process of the test: its
+//! ports, its files, and in which order its parts start and stop. The whole of
+//! milestone M1, with the program as a process, is in `milestone_m1`.
 //!
 //! The hub is the real runtime with real sockets on free ports of
 //! 127.0.0.1. The devices are simulated here: their packets are written out
 //! in bytes from the packet layouts of the two OASIS Standards, "3.1.1"
 //! (29 October 2014) and "5.0" (7 March 2019), and what they receive is
 //! compared byte by byte. The topics are those of the public documentation
-//! of Tasmota: `cmnd/…` for commands, `stat/…` for answers.
+//! of Tasmota: `cmnd/…` for commands, `stat/…` for answers. A lamp that the
+//! home itself asks for something is added by the test ([`Lamp`]).
 //!
 //! No test expects anything to happen quickly: [`WAIT`] is the upper bound
 //! of every step.
