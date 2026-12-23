@@ -1451,6 +1451,7 @@ mod tests {
             r.delete(&pods(), "default", &name)?;
         }
         assert_eq!(r.weight(), 0);
+        assert!(r.by_version.values().all(BTreeMap::is_empty));
         let history = r.history_weight(&pods());
         assert!(history <= limits.history, "{history}");
         Ok(())
