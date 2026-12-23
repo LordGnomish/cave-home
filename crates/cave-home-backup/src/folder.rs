@@ -316,8 +316,30 @@ fn is_cache(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::fits;
+    use super::{Found, Group, fits};
+    use crate::steady::Stamp;
     use std::path::{Path, PathBuf};
+
+    /// The history says so by its name, a database by what is next to it.
+    #[test]
+    fn some_folders_have_to_fit_together() -> std::io::Result<()> {
+        let stamp = Stamp::of(&std::fs::metadata("/dev/null")?);
+        for (folder, file, expected) in [
+            ("history", "history/log-1", true),
+            ("messages", "messages/messages", false),
+            ("things", "things/things.db-wal", true),
+            ("things", "things/deep/things.db-journal", true),
+            ("things", "things/journal", false),
+        ] {
+            let group = Group::Folder(folder.into());
+            let found = Found::from([(file.into(), stamp)]);
+            assert_eq!(group.has_to_fit(&found), expected, "{file}");
+        }
+        let beside = Found::from([("things.db-wal".into(), stamp)]);
+        assert!(Group::Loose.has_to_fit(&beside));
+        assert!(!Group::Loose.has_to_fit(&Found::new()));
+        Ok(())
+    }
 
     #[test]
     fn a_folder_fits_when_nothing_or_only_the_last_file_is_other() {

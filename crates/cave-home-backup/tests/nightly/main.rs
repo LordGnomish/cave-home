@@ -378,6 +378,18 @@ async fn a_home_that_stops_does_not_wait_for_its_copy() -> TestResult {
     assert!(nightly.state().is_being_made);
     let error = nightly.copy_now().await.err();
     assert!(matches!(error, Some(BackupError::Busy)), "{error:?}");
+
+    // A drive that does not answer looks like this as well.
+    living.hands.pass(5 * HOUR);
+    sleep(QUIET).await;
+    let problem = living.until_state(PROBLEM, |_| true).await?;
+    assert_eq!(problem.state, "off");
+    living.hands.pass(HOUR + Duration::from_secs(60));
+    let problem = living
+        .until_state(PROBLEM, |state| state.state == "on")
+        .await?;
+    let reason = problem.attributes["reason"].as_str().ok_or("no reason")?;
+    assert!(reason.contains("unusually long"), "{reason}");
     timeout(WAIT, nightly.stop()).await?;
     assert_eq!(living.copies()?, [""; 0]);
     assert!(!living.stick().join("unfinished-copy.part").exists());

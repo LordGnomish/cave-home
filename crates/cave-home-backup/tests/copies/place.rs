@@ -2,7 +2,7 @@
 //! Where the copies are.
 
 use crate::support::{TestResult, about, chosen, copies, file_of, names, small_home, write};
-use cave_home_backup::{Backup, BackupError, Copying, Part, check};
+use cave_home_backup::{Backup, BackupError, Copying, Keep, Part, check};
 use cave_home_hub::TestClock;
 use std::fs::{self, OpenOptions};
 use std::io;
@@ -142,6 +142,32 @@ fn a_folder_without_rights_is_said_and_the_copies_in_it_stay() -> TestResult {
         assert_eq!(names(&scratch.stick())?.len(), 2);
     }
     check(&file_of(&good), &key, "1.4.0")?;
+    Ok(())
+}
+
+/// A copy every noon, of which the last of each of two days is to stay. Those of
+/// the last two days always do, and what a person has put there as well.
+#[test]
+fn copies_that_are_too_many_go_from_the_stick() -> TestResult {
+    let scratch = small_home()?;
+    let (backup, _) = chosen(&scratch)?;
+    backup.keep(Keep {
+        daily: 2,
+        weekly: 0,
+        monthly: 0,
+    })?;
+    let hands = TestClock::at(datetime!(2027-06-01 12:00 UTC));
+    let backup = backup.by_clock(hands.clock().in_zone("UTC")?);
+    let by_hand = scratch.stick().join("cave-home-before-the-holidays.age");
+    write(&by_hand, "mine")?;
+    let mut made = Vec::new();
+    for _ in 0..5 {
+        made.push(backup.make()?.name);
+        hands.pass(Duration::from_secs(24 * 3_600));
+    }
+    let mut expected = made.split_off(3);
+    expected.push("cave-home-before-the-holidays.age".to_owned());
+    assert_eq!(copies(&scratch.stick())?, expected);
     Ok(())
 }
 
