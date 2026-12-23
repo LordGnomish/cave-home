@@ -187,7 +187,9 @@ fn there_is_an_end_to_what_one_sender_and_all_together_can_fill() {
         assert!(neighbours.roots.len() <= (usize::from(sender) + 1) * MOST_OF_ONE);
     }
     assert_eq!(neighbours.roots.len(), MOST);
-    assert!(neighbours.fetch(now).len() <= MOST_AT_ONCE);
+    assert_eq!(neighbours.fetch(now).len(), MOST_AT_ONCE);
+    // The others wait for these, and until then there is nothing to do.
+    assert!(neighbours.wake() > Some(now));
 }
 
 // --- descriptions ------------------------------------------------------------

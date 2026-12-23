@@ -300,6 +300,14 @@ fn an_address_alone_is_enough_and_an_id_is_better() {
 }
 
 #[test]
+fn an_id_without_a_letter_or_a_digit_is_none() {
+    let mut scene = Scene::new();
+    scene.book.set_known(vec![known(" - ", "192.0.2.50")]);
+    let page = one(Kind::Tasmota, "tasmota", "192.0.2.9").id("service", "?");
+    assert_eq!(scene.settled(&[page])[0].standing, Standing::New);
+}
+
+#[test]
 fn a_stick_is_known_by_its_path() {
     let mut scene = Scene::new();
     scene.book.set_known(vec![Known {
