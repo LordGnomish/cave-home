@@ -24,6 +24,8 @@ mod configuration;
 mod criterion;
 mod esphome;
 mod log;
+#[path = "../ports/mod.rs"]
+mod ports;
 mod program;
 mod robots;
 #[path = "../scratch/mod.rs"]
