@@ -68,6 +68,9 @@ cave-home-esphome             = { path = "../cave-home-esphome" }
 # The devices and bridges that introduce themselves at that broker.
 cave-home-mqtt-discovery      = { path = "../cave-home-mqtt-discovery" }
 
+# Looks around at home for devices that are not in it yet.
+cave-home-finder              = { path = "../cave-home-finder" }
+
 # What the household writes about its home: `configuration.yaml`, with the files
 # it includes.
 cave-home-configuration       = { path = "../cave-home-configuration" }
