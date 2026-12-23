@@ -64,6 +64,33 @@ async fn a_number_and_a_word_are_set() -> TestResult {
     home.stop().await
 }
 
+/// A household with two of the same kind has one service for both, until the
+/// last one has ended.
+#[tokio::test]
+async fn two_adapters_of_one_kind_share_the_services() -> TestResult {
+    let (home, first, notes) = house()?;
+    let registry = home.home.services().clone();
+    let second = Settings::register(registry.clone(), "test");
+    let of_second = Arc::new(Notes::default());
+    let allowed = Allowed::Between(0.0, 10.0);
+    second
+        .places()
+        .put("number.other", allowed, of_second.clone());
+    let both = json!({ "entity_id": "number.limit, number.other", "value": 5 });
+    home.call("test.set_value", both.clone()).await?;
+    assert_eq!(*notes.0.lock(), [Wish::Number(5.0)]);
+    assert_eq!(*of_second.0.lock(), [Wish::Number(5.0)]);
+    drop(first);
+    home.call("test.set_value", both).await?;
+    assert_eq!(notes.0.lock().len(), 1);
+    assert_eq!(of_second.0.lock().len(), 2);
+    drop(second);
+    assert!(!registry.has_service("test", "set_value"));
+    let _third = Settings::register(registry.clone(), "test");
+    assert!(registry.has_service("test", "set_value"));
+    home.stop().await
+}
+
 #[tokio::test]
 async fn what_cannot_be_is_told_before_anybody_is_asked() -> TestResult {
     let (home, _settings, notes) = house()?;

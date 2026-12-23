@@ -340,6 +340,34 @@ async fn a_damaged_file_begins_anew() -> TestResult {
     home.stop().await
 }
 
+/// Many hubs have their files on a card that wears out by writing.
+#[tokio::test]
+async fn the_file_is_not_written_at_every_change() -> TestResult {
+    let home = home_at(datetime!(2021-06-01 12:00 +2))?;
+    say(&home, NOON)?;
+    let config = config(&home);
+    let file = config.file.clone().ok_or("no file")?;
+    let energy = Energy::start(config, &home.home)?;
+    home.until_it_is("sensor.solar_energy_today", "0").await?;
+    within("the first file", async {
+        while !file.exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await?;
+    let first = std::fs::read_to_string(&file)?;
+    for energy in 1..6 {
+        let counter = format!("{}", 9_000_000 + energy * 1000);
+        home.says("sensor.roof_total", &counter, "Wh")?;
+        home.until_it_is("sensor.solar_energy_today", &energy.to_string())
+            .await?;
+    }
+    assert_eq!(std::fs::read_to_string(&file)?, first);
+    energy.stop().await;
+    assert_ne!(std::fs::read_to_string(&file)?, first);
+    home.stop().await
+}
+
 /// A switch that notes what it is asked for.
 struct Machine(UnboundedSender<Command>);
 
