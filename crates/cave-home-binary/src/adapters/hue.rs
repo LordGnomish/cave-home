@@ -6,11 +6,13 @@
 use super::{Adapter, NotNow, With};
 use crate::configuration::{HomeSettings, Reading};
 use crate::log::log_line;
+use cave_home_finder::{Kind, Known};
 use cave_home_hue::home::{
     BridgeState, HueConfig, HueDevices, HueStatus, Language, PairedBridge, StoredError, digits,
 };
 use std::collections::BTreeMap;
 use std::future::{Future, ready};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinHandle;
@@ -48,6 +50,18 @@ impl Adapter for Hue {
         with: &With,
     ) -> impl Future<Output = Result<Running, NotNow>> + Send {
         ready(connect(*language, with))
+    }
+
+    /// The bridges that somebody has paired, also while the home runs. Each by its
+    /// own id: a home can have several, so another one is new.
+    fn known(_: &Language, folder: &Path) -> Vec<Known> {
+        let paired = PairedBridge::all(folder).into_iter().flatten();
+        let known = paired.map(|bridge| Known {
+            kind: Some(Kind::HueBridge),
+            id: Some(bridge.bridge_id().to_owned()),
+            ..Known::default()
+        });
+        known.collect()
     }
 
     async fn stop(running: Running) {
@@ -207,6 +221,34 @@ mod tests {
             let read = Hue::read(&mut home_with("")?, &home);
             assert_eq!(read, Some(expected), "{language:?}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn the_bridges_that_are_paired_are_nothing_new() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = std::env::temp_dir().join(format!("cave-home-paired-{}", std::process::id()));
+        std::fs::create_dir_all(&folder)?;
+        assert_eq!(Hue::known(&Language::English, &folder), []);
+        let certificate = "ab".repeat(32);
+        for (file, id) in [
+            ("hue-bridge.json", "02005eaa0001"),
+            ("hue-bridge-02005eaa0002.json", "02005eaa0002"),
+        ] {
+            let content = format!(
+                r#"{{"version": 1, "host": "192.0.2.21", "bridge_id": "{id}",
+                "application_key": "example", "certificate": "{certificate}"}}"#
+            );
+            std::fs::write(folder.join(file), content)?;
+        }
+        let known = Hue::known(&Language::English, &folder);
+        std::fs::remove_dir_all(&folder)?;
+        // Not the kind alone: a third one is still new.
+        let expected = ["02005eaa0001", "02005eaa0002"].map(|id| Known {
+            kind: Some(Kind::HueBridge),
+            id: Some(id.to_owned()),
+            ..Known::default()
+        });
+        assert_eq!(known, expected);
         Ok(())
     }
 }

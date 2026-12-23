@@ -12,10 +12,12 @@ use super::{Adapter, NotNow, With};
 use crate::configuration::{HomeSettings, Reading, Section};
 use crate::log::log_line;
 use cave_home_configuration::{Block, Expected, Node, Value};
+use cave_home_finder::{Kind, Known};
 use cave_home_freeathome::{
     Credentials, Fingerprint, FreeAtHomeConfig, FreeAtHomeError, FreeAtHomeStatus, Lang, is_address,
 };
 use std::future::{Future, ready};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinHandle;
@@ -71,6 +73,14 @@ impl Adapter for FreeAtHome {
         with: &With,
     ) -> impl Future<Output = Result<Running, NotNow>> + Send {
         ready(connect(settings, with))
+    }
+
+    /// A home can have one, so nobody has to add another.
+    fn known(_: &Settings, _: &Path) -> Vec<Known> {
+        vec![Known {
+            kind: Some(Kind::FreeAtHome),
+            ..Known::default()
+        }]
     }
 
     async fn stop(running: Running) {
