@@ -189,11 +189,9 @@ script: {evening: {sequence: [{action: scene.turn_on, target: {entity_id: scene.
     fn what_is_empty_is_no_mistake_and_others_are_none_of_these() -> TestResult {
         let empty = "script: []\nscene:\nscene more: []\ninput_text: {}\ntimer:\n";
         assert_eq!(read(home_with(empty)?), (Vec::new(), Vec::new()));
-        let mut others = String::new();
         let names = ["cover", "sensor", "switch", "light", "group", "template"];
-        for name in names {
-            others += &format!("{name}: [{{platform: x}}]\n");
-        }
+        let others = names.map(|name| format!("{name}: [{{platform: x}}]\n"));
+        let others = others.concat();
         let (_, told) = read(home_with(&others)?);
         let expected = names.iter().enumerate().map(|(index, name)| {
             let line = index + 1;
