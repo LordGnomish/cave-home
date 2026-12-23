@@ -3,6 +3,8 @@
 
 use crate::mdns::Wanted;
 use std::net::IpAddr;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -159,4 +161,30 @@ fn record(name: &[u8], kind: u16, is_the_only_one: bool, ttl: u32, data: &[u8]) 
         data,
     ]
     .concat()
+}
+
+/// A folder for one test. It is gone when the test is over.
+#[derive(Debug)]
+pub struct Folder(PathBuf);
+
+impl Folder {
+    pub fn new() -> std::io::Result<Self> {
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let number = COUNT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("cave-home-finder-{}-{number}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&path)?;
+        Ok(Self(path))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        // What stays behind is in the folder for temporary files.
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }

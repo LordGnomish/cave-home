@@ -9,6 +9,7 @@ mod net;
 mod pace;
 mod sighting;
 mod ssdp;
+mod sticks;
 mod table;
 mod text;
 mod unifi;
