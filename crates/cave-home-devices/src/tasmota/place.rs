@@ -10,7 +10,10 @@
 //! as it is back.
 
 use super::control::{Order, Outlet};
-use super::entities::{LIGHT, PLATFORM, attributes, belongs_to, entities, one_line, percent};
+use super::entities::{
+    LIGHT, PLATFORM, attributes, belongs_to, entities, mireds, on_the_wheel, one_line, percent,
+};
+use cave_home_hub::command::{Color, TurnOn};
 use cave_home_hub::{Attributes, Command, ControlError, Home, NewEntity, Refused};
 use cave_home_tasmota::{
     Change, Command as Tell, Device, DeviceTopic, FullTopic, Incoming, LightKind, MacAddress,
@@ -328,13 +331,13 @@ impl Place {
     ) -> Result<Vec<Outgoing>, ControlError> {
         let commands = match command {
             Command::TurnOff(_) => vec![Tell::Off(output)],
-            // First how bright, so that it does not go on as it was before.
-            // Then on, because a light can be set not to go on by itself
-            // (`SetOption20`).
+            // First how it is to be, so that it does not go on as it was
+            // before. Then on, because a light can be set not to go on by
+            // itself (`SetOption20`).
             Command::TurnOn(on) => {
-                let brightness = on.brightness.filter(|_| self.light(output).is_some());
-                let brightness = brightness.map(|value| Tell::Brightness(percent(value.get())));
-                brightness.into_iter().chain([Tell::On(output)]).collect()
+                let mut commands = self.look(output, on)?;
+                commands.push(Tell::On(output));
+                commands
             }
             _ => return Err(ControlError::NotSupported),
         };
@@ -344,6 +347,39 @@ impl Place {
             .map(|command| device.command(command))
             .collect::<Result<_, _>>()
             .map_err(|_| ControlError::NotSupported)
+    }
+
+    /// What to tell the light at `output` so that it is as `wanted` says. An
+    /// output that is no light any more takes no notice of that.
+    fn look(&self, output: Output, wanted: &TurnOn) -> Result<Vec<Tell>, ControlError> {
+        let light = self.introduced().light();
+        let Some(light) = light.filter(|light| light.output == output) else {
+            return Ok(Vec::new());
+        };
+        let brightness = wanted.brightness.map(|value| percent(value.get()));
+        // A color and the white lamp are told together with how bright they
+        // are. A light keeps that while it is off.
+        let or_as_it_is = || {
+            let now = light.brightness.filter(|now| *now > 0);
+            brightness.or(now).unwrap_or(100)
+        };
+        let color = match wanted.color {
+            None => None,
+            Some(Color::Kelvin(kelvin)) => Some(Tell::WhiteTemperature(mireds(kelvin))),
+            Some(Color::Hs(hue, saturation)) => {
+                return Ok(vec![Tell::Color {
+                    color: on_the_wheel(hue, saturation),
+                    brightness: or_as_it_is(),
+                }]);
+            }
+            Some(Color::White) => return Ok(vec![Tell::White(or_as_it_is())]),
+            // It has not said that it knows any of these.
+            Some(Color::Xy(..) | Color::Rgb(..) | Color::Rgbw(..) | Color::Rgbww(..)) => {
+                return Err(ControlError::NotSupported);
+            }
+        };
+        let brightness = brightness.map(Tell::Brightness);
+        Ok(brightness.into_iter().chain(color).collect())
     }
 }
 

@@ -25,7 +25,7 @@ adr              = "ADR-035, ADR-036"
 spec_sources     = [
     "home-assistant/core 2026.5.2, homeassistant/components/tasmota/{__init__,discovery,entity,light,switch,const}.py — how a device becomes entities, when it is available, what a light can do",
     "home-assistant/core 2026.5.2, homeassistant/components/light/{__init__,const}.py — the attributes of a light, also of one that is off",
-    "home-assistant/core 2026.5.2, homeassistant/util/color.py — color_temperature_mired_to_kelvin",
+    "home-assistant/core 2026.5.2, homeassistant/util/color.py — color_temperature_mired_to_kelvin; the way back is in cave-home-hub",
     "home-assistant/core 2026.5.2, homeassistant/helpers/device_registry.py — format_mac",
     "crates/cave-home-tasmota — what the devices say and understand (SOURCES.md lists the pages of the documentation)",
     "docs/adr/ADR-035-one-home-core.md — an adapter adds entities to the one home and creates no bus and no states of its own",
@@ -71,8 +71,8 @@ upstream = "homeassistant/components/light/__init__.py::LightEntity.{capability_
 ours     = "src/tasmota/entities.rs::attributes"
 
 [[mapped]]
-upstream = "homeassistant/components/tasmota/light.py::{scale_brightness,TasmotaLight.async_turn_on,TasmotaLight.async_turn_off} — brightness from 1 to 255 in percent and back"
-ours     = "src/tasmota/entities.rs::{percent,of_255}, src/tasmota/place.rs::Place::messages"
+upstream = "homeassistant/components/tasmota/light.py::{scale_brightness,TasmotaLight.async_turn_on,TasmotaLight.async_turn_off} — brightness from 1 to 255 in percent and back, a color, the white lamp, a temperature"
+ours     = "src/tasmota/entities.rs::{percent,of_255,mireds,on_the_wheel}, src/tasmota/place.rs::Place::{messages,look}. In which of these ways a light is asked, the home decides"
 
 [[mapped]]
 upstream = "homeassistant/components/tasmota/switch.py::TasmotaSwitch — on and off"
@@ -100,9 +100,9 @@ priority = "phase-1b"
 note     = "cave-home-tasmota does not read them yet. One that switches an output of its own device is seen by that output."
 
 [[unmapped]]
-area     = "Colors, white, color temperature, transitions and effects as commands (light.py, async_turn_on)"
+area     = "Transitions and effects as commands (light.py, async_turn_on)"
 priority = "phase-1b"
-note     = "cave-home-tasmota has the commands; Command::TurnOn of the home has only the brightness. They are shown, not set."
+note     = "cave-home-tasmota has no commands for them. A light does not say that it can, so the home does not ask."
 
 [[unmapped]]
 area     = "The attributes rgb_color, xy_color, effect, effect_list and supported_features, and the hs_color of a white"
@@ -155,7 +155,7 @@ designed_for = "States: a press at the wall, a command that is not obeyed, words
 ours         = "tests/tasmota/states.rs"
 
 [[spec_test]]
-designed_for = "The five kinds of light, on and off; color and white of one light; every percent there and back, and all 255 values; what is not known yet"
+designed_for = "The five kinds of light, on and off; color and white of one light, seen and told; every percent there and back, and all 255 values; what is not known yet"
 ours         = "tests/tasmota/lights.rs"
 
 [[spec_test]]
