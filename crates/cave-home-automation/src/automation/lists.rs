@@ -9,7 +9,7 @@ use serde_json::{Value as Json, json};
 use super::conditions::{Condition, ConditionStateValue};
 use super::places::zone_event;
 use super::plan::{
-    At, Check, Length, Limit, Plan, PlannedTrigger, Rounds, Side, Step, StepKind, Watched,
+    At, Check, Choice, Length, Limit, Plan, PlannedTrigger, Rounds, Side, Step, StepKind, Watched,
 };
 use super::triggers::Trigger;
 use crate::clock::Weekday;
@@ -31,6 +31,14 @@ impl Plan {
     pub(crate) fn is_same(&self, other: &Self) -> bool {
         let (a, b) = (serde_json::to_value(self), serde_json::to_value(other));
         matches!((a, b), (Ok(a), Ok(b)) if a == b)
+    }
+
+    /// The steps as a list, for whoever runs a [`Script`](crate::Script).
+    /// `None` if a list says less than they do: it would leave out a condition,
+    /// say, and do what stands behind it all the same.
+    #[must_use]
+    pub fn whole_steps(&self) -> Option<Vec<Action>> {
+        are_whole(&self.steps, 0).then(|| actions(&self.steps, 0))
     }
 
     /// The simple parts.
@@ -334,6 +342,67 @@ fn has_template(value: &Json) -> bool {
         Json::Object(fields) => fields
             .iter()
             .any(|(name, value)| is_template(name) || has_template(value)),
+        _ => false,
+    }
+}
+
+/// Whether [`actions`] leaves nothing out of `steps`.
+fn are_whole(steps: &[Step], depth: usize) -> bool {
+    let conditions = steps.iter().scan(depth, |depth, step| {
+        let here = *depth;
+        // What stands behind a condition is a block in it.
+        *depth += usize::from(matches!(step.kind, StepKind::Check(_)));
+        Some((step, here))
+    });
+    conditions
+        .into_iter()
+        .all(|(step, depth)| step.enabled.is_none() && !step.goes_on && is_whole(&step.kind, depth))
+}
+
+fn is_whole(kind: &StepKind, depth: usize) -> bool {
+    let inside = |steps: &[Step]| are_whole(steps, depth + 1);
+    let simple_all = |checks: &[Check]| checks.iter().all(|check| simple(check).is_some());
+    match kind {
+        StepKind::Check(check) => depth < DEEPEST && simple(check).is_some(),
+        StepKind::Call {
+            action,
+            target: Json::Null,
+            data,
+            response_variable: None,
+        } => !is_template(action) && !has_template(data) && action.contains('.'),
+        StepKind::Scene(_) | StepKind::Delay(Length::Milliseconds(_)) => true,
+        StepKind::WaitForTrigger {
+            triggers,
+            timeout,
+            goes_on,
+        } => {
+            let is_simple = |trigger: &PlannedTrigger| {
+                let has_more = trigger.id.is_some() || !trigger.variables.is_empty();
+                let found = watched(&trigger.watched);
+                !has_more && trigger.enabled.is_none() && found.is_some_and(|all| all.len() == 1)
+            };
+            let ends = match timeout {
+                None => true,
+                Some(Length::Milliseconds(_)) => !goes_on,
+                Some(Length::Asked(_)) => false,
+            };
+            ends && triggers.len() == 1 && triggers.iter().all(is_simple)
+        }
+        StepKind::Repeat {
+            rounds: Rounds::Count(count),
+            steps,
+        } => count.as_u64().is_some_and(|n| u32::try_from(n).is_ok()) && inside(steps),
+        StepKind::Choose { options, default } => {
+            let is_option =
+                |option: &Choice| simple_all(&option.conditions) && inside(&option.steps);
+            options.iter().all(is_option) && inside(default)
+        }
+        StepKind::If {
+            conditions,
+            then,
+            otherwise,
+        } => simple_all(conditions) && inside(then) && inside(otherwise),
+        StepKind::Sequence(steps) => inside(steps),
         _ => false,
     }
 }

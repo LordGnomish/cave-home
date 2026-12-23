@@ -17,7 +17,7 @@
 //!
 //! # Upstream: `home-assistant/core@456202325ac4:homeassistant/components/automation/__init__.py`
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
 use minijinja::value::Value;
@@ -32,6 +32,7 @@ use crate::automation::plan::Plan;
 use crate::automation::rule::{No, Rule};
 use crate::automation::services;
 use crate::automation::triggers::Trigger;
+use crate::automation::watch::Follower;
 use crate::context::Context;
 use crate::error::{HassError, HassResult};
 use crate::event_bus::EventBus;
@@ -65,7 +66,9 @@ pub struct AutomationConfig {
     pub enabled: bool,
     /// Everything the rule says, if it says more than the lists can, or comes
     /// from a file. The engine goes by this alone then, and the lists name
-    /// the simple parts of it for those who look through a rule.
+    /// the simple parts of it for those who look through a rule. The lists next
+    /// to a plan are not to be run: a condition may be missing in them. Whoever
+    /// runs the steps asks the plan ([`Plan::whole_steps`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<Box<Plan>>,
 }
@@ -156,19 +159,15 @@ impl Shared {
     /// already, this one gets a number behind it.
     fn entity_for(&self, config: &AutomationConfig) -> Option<String> {
         let wanted = self.entity_id.as_ref()?(config);
-        // The id of each entity, and of the rule that has it.
-        let entities: BTreeMap<String, String> = self
-            .entities
-            .lock()
-            .iter()
-            .map(|(id, rule)| (id.clone(), rule.automation().config.id))
-            .collect();
-        let is_free = |id: &String| entities.get(id).is_none_or(|holder| *holder == config.id);
+        // Asked for one id at a time: there can be thousands of rules.
+        let is_free = |id: &String| {
+            let holder = self.entities.lock().get(id).cloned();
+            holder.is_none_or(|holder| holder.id() == config.id)
+        };
         // One that takes the place of another keeps its entity.
-        let own = entities
-            .iter()
-            .find(|(id, holder)| **holder == config.id && id.starts_with(&wanted))
-            .map(|(id, _)| id.clone());
+        let before = self.rule(&config.id);
+        let own = before.and_then(|rule| rule.entity_id().map(str::to_owned));
+        let own = own.filter(|id| id.starts_with(&wanted) && is_free(id));
         own.or_else(|| {
             let numbered = (2..).map(|number| format!("{wanted}_{number}"));
             std::iter::once(wanted.clone())
