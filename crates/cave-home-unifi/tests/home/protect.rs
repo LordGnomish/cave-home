@@ -2,9 +2,9 @@
 //! The doorbell and the cameras, with the name and the password of an account.
 
 use crate::console::PROTECT;
-use crate::house::{House, doorbell, picture, things, yard};
+use crate::house::{House, config, doorbell, picture, things, yard};
 use crate::support::{Changes, TestResult, call, ids, shown, state, until, until_it_is};
-use cave_home_unifi::home::{PictureError, UnifiConfig};
+use cave_home_unifi::home::{PictureError, Unifi, UnifiConfig};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -376,6 +376,31 @@ async fn privacy_covers_a_camera_and_leaves_it_as_it_was() -> TestResult {
     assert_eq!(camera("privacyZones"), Some(json!([window])));
     assert_eq!(camera("micVolume"), Some(json!(80)));
     house.stop().await
+}
+
+/// The hub starts anew while the camera is covered. How it was before is known.
+#[tokio::test]
+async fn privacy_is_remembered_over_a_restart_of_the_hub() -> TestResult {
+    let house = cameras().await?;
+    call(&house.home, "switch.turn_on", PRIVACY, json!({})).await?;
+    until_it_is(&house.home, PRIVACY, "on").await?;
+    house.unifi.stop().await;
+    house.home.stop().await?;
+    let home = house.scratch.home()?;
+    let mut settings = config(&house.scratch, &house.console);
+    only(&mut settings);
+    let unifi = Unifi::start(settings, &home)?;
+    until_it_is(&home, PRIVACY, "on").await?;
+    call(&home, "switch.turn_off", PRIVACY, json!({})).await?;
+    until_it_is(&home, PRIVACY, "off").await?;
+    let camera = house.console.mind.things.lock().cameras.first().cloned();
+    let camera = camera.ok_or("no camera")?;
+    assert_eq!(camera["micVolume"], 80);
+    assert_eq!(camera["recordingSettings"]["mode"], "always");
+    unifi.stop().await;
+    home.stop().await?;
+    house.console.stop().await?;
+    Ok(())
 }
 
 #[tokio::test]

@@ -13,6 +13,7 @@ mod certificate;
 mod console;
 mod ending;
 mod house;
+mod log;
 mod network;
 mod protect;
 mod protect_key;
