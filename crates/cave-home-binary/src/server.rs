@@ -205,6 +205,19 @@ pub fn planned_order(
     Ok(plan.order().to_vec())
 }
 
+/// Whether a home starts `part` yet.
+///
+/// The home foundation is the control plane ([`planned_order`]), and device
+/// messaging is [`crate::messaging`]. Nothing of the other parts of a
+/// [`crate::bootstrap::Plan`] runs so far.
+#[must_use]
+pub const fn starts(part: crate::Component) -> bool {
+    matches!(
+        part,
+        crate::Component::Orchestration | crate::Component::Broker
+    )
+}
+
 /// Run the full node until `shutdown` resolves, then wind down in reverse order.
 ///
 /// This is the testable core: callers supply their own shutdown future (a real

@@ -27,14 +27,17 @@
 //!
 //! The async runtime, real component launch, and OS signal handling live in
 //! [`server`] (with [`supervisor`], [`lifecycle`], [`http`], [`apirest`]):
-//! `cave-home serve <role>` boots the K3s-class control plane, the apiserver
-//! HTTP surface, and the reconcile loop in-process and shuts them down
-//! gracefully in reverse bring-up order. On a hub [`messaging`] runs the
-//! message broker for the household's devices in the same process; they sign
-//! in with the one [`sign_in`] of the home. Still open — install / upgrade /
-//! rollback mechanics and the config file/env loaders — is enumerated in
-//! `parity.manifest.toml` `[[unmapped]]`. The planning modules above perform
-//! no I/O so the decisions stay fully unit-testable.
+//! `cave-home run` boots the K3s-class control plane, the apiserver HTTP
+//! surface, and the reconcile loop in-process and shuts them down gracefully
+//! in reverse bring-up order; `server` is the same start, `agent` and `etcd`
+//! are the other K3s-style roles. On a hub [`messaging`] runs the message
+//! broker for the household's devices in the same process; they sign in with
+//! the one [`sign_in`] of the home. The other parts of the plan (automations,
+//! connected devices, cameras, voice, the Portal) are not started yet
+//! ([`server::starts`]). That, install / upgrade / rollback mechanics and the
+//! config file/env loaders are enumerated in `parity.manifest.toml`
+//! `[[unmapped]]`. The planning modules above perform no I/O so the decisions
+//! stay fully unit-testable.
 //!
 //! # Single-binary invariant
 //!

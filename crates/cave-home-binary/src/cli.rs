@@ -12,9 +12,14 @@ use std::fmt;
 /// A fully-parsed command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    /// Start the home (the long-running process). Carries the CLI-flag config
-    /// layer so [`crate::config`] can merge it on top of file + env.
+    /// Start the home and keep it running: the start of [`Serve`](Self::Serve)
+    /// in the role [`ServeRole::Server`], under the name the household knows.
+    /// Carries the CLI-flag config layer so [`crate::config`] can merge it on
+    /// top of file + env.
     Run { flags: Box<ConfigLayer> },
+    /// Show which parts [`Run`](Self::Run) would start, in which order, and
+    /// start nothing (`run --plan`).
+    Plan { flags: Box<ConfigLayer> },
     /// Boot the cluster runtime in a K3s-style role (`cmd/k3s server|agent|etcd`).
     /// Carries the same CLI-flag config layer as [`Run`](Self::Run).
     Serve {
@@ -172,39 +177,46 @@ fn command_topic(cmd: &Command) -> Option<String> {
 fn parse_run(rest: &[String]) -> Result<Command, ParseError> {
     match parse_flags(rest, "run")? {
         FlagParse::Help(topic) => Ok(Command::Help { topic: Some(topic) }),
-        FlagParse::Flags(flags) => Ok(Command::Run {
-            flags: Box::new(flags),
-        }),
+        FlagParse::Flags { flags, plan } => {
+            let flags = Box::new(flags);
+            Ok(if plan {
+                Command::Plan { flags }
+            } else {
+                Command::Run { flags }
+            })
+        }
     }
 }
 
 fn parse_serve(role: ServeRole, rest: &[String]) -> Result<Command, ParseError> {
     match parse_flags(rest, role.as_str())? {
         FlagParse::Help(topic) => Ok(Command::Help { topic: Some(topic) }),
-        FlagParse::Flags(flags) => Ok(Command::Serve {
+        FlagParse::Flags { flags, .. } => Ok(Command::Serve {
             role,
             flags: Box::new(flags),
         }),
     }
 }
 
-/// The outcome of parsing a flag list: either a help request or the merged
-/// config layer.
+/// The outcome of parsing a flag list: either a help request, or the merged
+/// config layer and whether `--plan` was there.
 enum FlagParse {
     Help(String),
-    Flags(ConfigLayer),
+    Flags { flags: ConfigLayer, plan: bool },
 }
 
 /// Parse the shared `--name/--role/--data-dir/--bind/--port/--device-bind/
 /// --device-port/--log-level` flags used by both `run` and the K3s-style
-/// `server/agent/etcd` commands.
-fn parse_flags(rest: &[String], help_topic: &str) -> Result<FlagParse, ParseError> {
+/// `server/agent/etcd` commands, and `--plan`, which only `run` has.
+/// `command` is also the topic of its help page.
+fn parse_flags(rest: &[String], command: &str) -> Result<FlagParse, ParseError> {
     let mut flags = ConfigLayer::empty(Layer::Flags);
+    let mut plan = false;
     let mut it = rest.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "-h" | "--help" => {
-                return Ok(FlagParse::Help(help_topic.to_string()));
+                return Ok(FlagParse::Help(command.to_string()));
             }
             "--name" => flags.node_name = Some(take(&mut it, arg)?),
             "--role" => {
@@ -228,13 +240,14 @@ fn parse_flags(rest: &[String], help_topic: &str) -> Result<FlagParse, ParseErro
                 })?;
                 flags.log_level = Some(lvl);
             }
+            "--plan" if command == "run" => plan = true,
             other if other.starts_with('-') => {
                 return Err(ParseError::UnknownFlag(other.to_string()));
             }
             other => return Err(ParseError::UnexpectedArgument(other.to_string())),
         }
     }
-    Ok(FlagParse::Flags(flags))
+    Ok(FlagParse::Flags { flags, plan })
 }
 
 fn parse_config(rest: &[String]) -> Result<Command, ParseError> {
@@ -347,6 +360,8 @@ cave-home run — start your home
                          the network port your devices connect to (1883 unless
                          you say otherwise)
     --log-level <level>  how much detail to record (error, warn, info, debug, trace)
+    --plan               show which parts would start, in which order, and
+                         start nothing
 "
         .to_string(),
         Some("status") => "\
