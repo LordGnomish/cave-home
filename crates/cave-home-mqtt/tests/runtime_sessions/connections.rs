@@ -353,25 +353,28 @@ async fn a_whole_home_that_comes_back_finds_its_places() -> TestResult {
 /// nobody reads from it. There are only so many of these at a time.
 #[tokio::test]
 async fn connections_that_are_being_closed_have_a_limit_as_well() -> TestResult {
-    let server = server()
-        .with_max_connections(1)
-        .with_close_timeout(Duration::from_secs(24 * 3600));
-    let home = Home::of(server).await?;
-    // Far more than the system takes for a client that does not read.
-    let publisher = home.hub.publisher();
-    publisher
-        .publish_retained("picture", vec![0x5a; 8_000_000], QoS::AtLeastOnce)
-        .await?;
-    let mut there = Vec::new();
-    for _ in 0..50 {
-        let device = from(HERE, home.address).await?;
-        let Ok((mut device, Some(0))) = answer(device, Version::V5, "app").await else {
-            break;
-        };
-        device.subscribe(Version::V5, "picture", 0).await?;
-        there.push(device);
+    for (altogether, per_address) in [(1, 100), (100, 1)] {
+        let server = server()
+            .with_max_connections(altogether)
+            .with_max_connections_per_address(per_address)
+            .with_close_timeout(Duration::from_secs(24 * 3600));
+        let home = Home::of(server).await?;
+        // Far more than the system takes for a client that does not read.
+        let publisher = home.hub.publisher();
+        publisher
+            .publish_retained("picture", vec![0x5a; 8_000_000], QoS::AtLeastOnce)
+            .await?;
+        let mut there = Vec::new();
+        for _ in 0..50 {
+            let device = from(HERE, home.address).await?;
+            let Ok((mut device, Some(0))) = answer(device, Version::V5, "app").await else {
+                break;
+            };
+            device.subscribe(Version::V5, "picture", 0).await?;
+            there.push(device);
+        }
+        // Twice the limit, and those that are heard out.
+        assert_eq!(there.len(), 2 + 32, "{altogether} {per_address}");
     }
-    // Twice the limit, and those that are heard out.
-    assert_eq!(there.len(), 2 + 32);
     Ok(())
 }
