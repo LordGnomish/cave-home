@@ -30,7 +30,9 @@
 
 mod missing;
 
+use cave_home_automation::automation::AutomationEngine;
 use cave_home_automation::rules::{self, MAX_BYTES, Note, Problem, ProblemKind, Rule, RuleFile};
+use cave_home_automation::{EventBus, InMemoryEventBus, ServiceRegistry, StateMachine};
 use cave_home_hub::{Home, Refused};
 use missing::Missing;
 use std::fmt::{self, Write as _};
@@ -38,6 +40,8 @@ use std::fs::{self, File};
 use std::io::{self, ErrorKind, IsTerminal, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tokio::runtime::Builder;
 
 /// The name of the file in the data folder, the one it has in Home Assistant.
 pub const FILE_NAME: &str = "automations.yaml";
@@ -271,7 +275,11 @@ pub fn rest(home: &Home) {
 /// What it says about a file whose rules the home would not follow, or that has
 /// one that would do nothing.
 pub fn check(path: &Path) -> Result<String, String> {
-    let (_, file) = read(path).map_err(|error| match error {
+    let read = read(path).and_then(|(_, file)| {
+        would_be_taken(path, &file.rules)?;
+        Ok(file)
+    });
+    let file = read.map_err(|error| match error {
         RulesError::Missing { .. } => error.to_string(),
         // Whoever asks is somebody else than the home.
         RulesError::Closed { path } => format!(
@@ -398,6 +406,32 @@ fn add(home: &Home, path: &Path, rules: Vec<Rule>) -> Result<(), RulesError> {
             });
         }
         added.push(id);
+    }
+    Ok(())
+}
+
+/// Whether [`add`] would have a home follow `rules`. The engine that is asked
+/// has no home: it knows no devices, its clock does not run, and it ends here.
+fn would_be_taken(path: &Path, rules: &[Rule]) -> Result<(), RulesError> {
+    let refused = |line: usize, reason: String| RulesError::Refused {
+        path: path.to_owned(),
+        line,
+        reason: Refused::Automation(reason),
+    };
+    // A rule by the clock waits in a runtime for its time.
+    let runtime = Builder::new_current_thread().enable_time().build();
+    let runtime = runtime.map_err(|error| refused(1, error.to_string()))?;
+    let _entered = runtime.enter();
+    let bus: Arc<dyn EventBus> = Arc::new(InMemoryEventBus::new());
+    let engine = AutomationEngine::new(
+        Arc::new(StateMachine::new(bus.clone())),
+        Arc::new(ServiceRegistry::new(bus.clone())),
+        bus,
+        Arc::default(),
+    );
+    for Rule { config, line, .. } in rules {
+        let taken = engine.register(config.clone());
+        taken.map_err(|error| refused(*line, error.to_string()))?;
     }
     Ok(())
 }
