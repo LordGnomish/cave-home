@@ -571,3 +571,152 @@ fn two_devices_with_one_topic_are_noticed() -> TestResult {
     assert_eq!(hub.asks(), Some(asked(ASK_DEVICE_NAME)));
     Ok(())
 }
+
+/// The mistake is usually made with a second device while the first one has
+/// been there for weeks. The new one says that it is there before it listens
+/// (SOURCES.md, "What the documentation leaves open", 10), and a hub that asks
+/// at once is heard by the first one only.
+#[test]
+fn a_second_device_that_did_not_hear_the_first_question_is_noticed() -> TestResult {
+    let mut hub = known_lamp()?;
+    hub.hears("tele/lamp/LWT", "Online")?;
+    for (question, answer) in &INTERVIEW[..5] {
+        assert_eq!(hub.asks(), Some(asked(*question)));
+        assert!(
+            !hub.hears(answer.0, answer.1)?
+                .contains(&Change::SharedTopic)
+        );
+    }
+    // Everybody listens by now.
+    assert_eq!(hub.asks(), Some(asked(ASK_ADDRESS)));
+    assert_eq!(hub.hears(ADDRESS.0, ADDRESS.1)?, []);
+    assert_eq!(
+        hub.hears(OTHER_ADDRESS.0, OTHER_ADDRESS.1)?,
+        [Change::SharedTopic]
+    );
+    assert_eq!(hub.device.address(), Some("00:00:5E:00:53:01".parse()?));
+    assert_eq!(hub.asks(), None);
+    assert!(asks_into_silence(&mut hub, 3600).is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_first_device_that_starts_again_next_to_a_second_one_is_noticed_too() -> TestResult {
+    // This time the second one hears the question alone, and looks like
+    // another device in the place of the first.
+    let mut hub = known_lamp()?;
+    hub.hears("tele/lamp/LWT", "Online")?;
+    assert_eq!(hub.asks(), Some(asked(ASK_ADDRESS)));
+    let was: MacAddress = "00:00:5E:00:53:01".parse()?;
+    let changes = hub.hears(OTHER_ADDRESS.0, OTHER_ADDRESS.1)?;
+    assert_eq!(changes.first(), Some(&Change::Replaced { was }));
+    go_through(&mut hub, &INTERVIEW[1..5])?;
+    assert_eq!(hub.asks(), Some(asked(ASK_ADDRESS)));
+    assert_eq!(
+        hub.hears(ADDRESS.0, ADDRESS.1)?,
+        [Change::SharedTopic],
+        "it is still there"
+    );
+    Ok(())
+}
+
+#[test]
+fn who_else_is_there_is_asked_once_and_not_more_often_than_anything_else() -> TestResult {
+    // Nobody has to answer: the device itself has done so before.
+    let mut hub = Hub::with_online("lamp")?;
+    go_through(&mut hub, &INTERVIEW[..5])?;
+    assert_eq!(hub.asks(), Some(asked(ASK_ADDRESS)));
+    assert_eq!(hub.pause(), None, "no answer is waited for");
+    assert!(asks_into_silence(&mut hub, 3600).is_empty());
+
+    // The first question got its answer at the last attempt. Whoever is
+    // there has heard one of the six.
+    let mut hub = Hub::with_online("lamp")?;
+    for _ in 0..5 {
+        assert_eq!(hub.asks(), Some(asked(ASK_ADDRESS)));
+        hub.waits(16 * SECOND);
+    }
+    go_through(&mut hub, &INTERVIEW[..5])?;
+    assert!(asks_into_silence(&mut hub, 3600).is_empty());
+
+    // One that does not say who it is, is not asked again for that.
+    let mut hub = Hub::with_online("lamp")?;
+    asks_into_silence(&mut hub, 64);
+    go_through(&mut hub, &INTERVIEW[2..5])?;
+    assert!(asks_into_silence(&mut hub, 3600).is_empty());
+    Ok(())
+}
+
+// ---- what the broker has kept ----------------------------------------------------------------
+
+/// The report of some time ago, from a device that is set to have it kept
+/// (Commands, `StateRetain`). A hub that subscribes hears it next to `Online`,
+/// in any order.
+const KEPT_REPORT: Message = (
+    "tele/lamp/STATE",
+    r#"{"Uptime":"0T00:05:00","POWER":"ON","Dimmer":90}"#,
+);
+
+#[test]
+fn a_kept_report_is_not_the_answer_to_a_question() -> TestResult {
+    for is_online_first in [true, false] {
+        // Known as off, with a brightness of 40.
+        let mut hub = known_lamp()?;
+        let kept = [("tele/lamp/LWT", "Online"), KEPT_REPORT];
+        for index in if is_online_first { [0, 1] } else { [1, 0] } {
+            let (topic, payload) = kept[index];
+            assert_eq!(hub.finds(topic, payload)?, [], "nothing of it is new");
+        }
+        assert_eq!(hub.outputs(), [(1, Some(false))]);
+        let brightness = hub.device.light().and_then(|light| light.brightness);
+        assert_eq!(brightness, Some(40));
+        go_through(&mut hub, &INTERVIEW[..5])?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_kept_report_is_used_until_the_device_has_answered() -> TestResult {
+    let mut hub = Hub::new("lamp")?;
+    hub.finds("tele/lamp/LWT", "Online")?;
+    hub.finds(KEPT_REPORT.0, KEPT_REPORT.1)?;
+    assert_eq!(hub.outputs(), [(1, Some(true))]);
+    // It is not said to be all there is, so nobody adds it to the home yet.
+    go_through(&mut hub, &INTERVIEW[..3])?;
+    assert!(!hub.device.is_ready());
+    go_through(&mut hub, &INTERVIEW[3..4])?;
+    assert!(hub.device.is_ready());
+    assert_eq!(hub.outputs(), [(1, Some(false))]);
+    Ok(())
+}
+
+#[test]
+fn what_was_kept_only_fills_gaps() -> TestResult {
+    let mut hub = Hub::with_online("lamp")?;
+    // One of two outputs has spoken.
+    hub.hears("stat/lamp/RESULT", r#"{"POWER1":"OFF"}"#)?;
+    let kept = r#"{"POWER1":"ON","POWER2":"ON","POWER3":"ON"}"#;
+    hub.finds("tele/lamp/STATE", kept)?;
+    let states = [(1, Some(false)), (2, Some(true)), (3, Some(true))];
+    assert_eq!(hub.outputs(), states);
+    // Now it says that there are two, and what it is called.
+    hub.hears("tele/lamp/STATE", r#"{"POWER1":"OFF","POWER2":"OFF"}"#)?;
+    hub.hears(DEVICE_NAME.0, DEVICE_NAME.1)?;
+    hub.finds("tele/lamp/STATE", kept)?;
+    hub.finds("stat/lamp/RESULT", r#"{"DeviceName":"Old name"}"#)?;
+    assert_eq!(hub.outputs(), [(1, Some(false)), (2, Some(false))]);
+    assert_eq!(hub.device.name(), Some("Reading lamp"));
+    Ok(())
+}
+
+#[test]
+fn a_kept_address_does_not_say_who_is_there() -> TestResult {
+    // It can be that of the device that had this topic before.
+    let mut hub = Hub::with_online("lamp")?;
+    assert_eq!(hub.finds(OTHER_ADDRESS.0, OTHER_ADDRESS.1)?, []);
+    assert_eq!(hub.device.address(), None);
+    go_through(&mut hub, &INTERVIEW[..5])?;
+    assert_eq!(hub.finds(OTHER_ADDRESS.0, OTHER_ADDRESS.1)?, []);
+    assert_eq!(hub.device.address(), Some("00:00:5E:00:53:01".parse()?));
+    Ok(())
+}
