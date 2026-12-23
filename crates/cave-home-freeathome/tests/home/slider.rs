@@ -85,6 +85,41 @@ async fn what_belongs_to_another_slider_is_not_passed_over() -> TestResult {
     house.stop().await
 }
 
+/// One person switches the heating off while another one chooses how warm it
+/// is to be: both of them get what they want.
+#[tokio::test]
+async fn off_and_a_temperature_are_two_wishes() -> TestResult {
+    let house = House::start().await?;
+    house
+        .point
+        .behave(|manners| manners.slow_command = Duration::from_millis(100));
+    let id = "climate.living_room_heating";
+    let warm = |degrees| {
+        let data = json!({ "temperature": degrees });
+        house.call("climate.set_temperature", id, data)
+    };
+    let (first, off, last, eco) = tokio::join!(
+        warm(19),
+        house.call("climate.turn_off", id, Value::Null),
+        warm(20),
+        house.call(
+            "climate.set_preset_mode",
+            id,
+            json!({ "preset_mode": "eco" })
+        ),
+    );
+    first?;
+    off?;
+    last?;
+    eco?;
+    let written = house.point.commands("Living room heating");
+    for command in [(66, "0"), (320, "20.0"), (58, "1")] {
+        let command = (command.0, command.1.to_owned());
+        assert!(written.contains(&command), "{command:?}: {written:?}");
+    }
+    house.stop().await
+}
+
 /// Each press of a button counts.
 #[tokio::test]
 async fn presses_are_not_passed_over() -> TestResult {
