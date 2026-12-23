@@ -23,22 +23,25 @@ use futures::future::FutureExt;
 use minijinja::value::Value as Jinja;
 use parking_lot::{Mutex, RwLock};
 use serde_json::{Value, json};
+use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio::task::AbortHandle;
 
+use crate::automation::cause::Cause;
 use crate::automation::checks::Moment;
 use crate::automation::engine::{Automation, AutomationConfig, EVENT_AUTOMATION_TRIGGERED};
 use crate::automation::plan::{Exceeded, Mode, Plan};
 use crate::automation::watch::{Around, Attached, Firing, Follower};
 use crate::context::Context;
 use crate::error::HassResult;
-use crate::event_bus::{Event, EventBus, EventOrigin};
+use crate::event_bus::{Event, EventOrigin};
 use crate::script::ScriptContext;
 use crate::script::run::{Run, asked};
 use crate::template::{self, Stamp, Variables, states};
 
 /// How a run has ended, for somebody who waits for that.
 pub type Done = oneshot::Sender<HassResult<()>>;
+type Tell = Option<Done>;
 
 pub struct Rule {
     id: String,
@@ -107,7 +110,7 @@ impl Follower for Rule {
     }
 
     fn start(self: Arc<Self>, firing: Firing) {
-        if !self.is_on() {
+        if !self.is_on() || Cause::now().has(&self.id) {
             return;
         }
         let Some(variables) = self.variables(firing.variables) else {
@@ -266,6 +269,7 @@ impl Rule {
             variables,
             is_over,
             done,
+            cause: Cause::now().and(&self.id),
         };
         beginner.begin();
         Ok(())
@@ -303,7 +307,7 @@ impl Rule {
     }
 
     /// The run, from its first step to its last.
-    async fn run(self: Arc<Self>, run: Run, variables: Variables, tell: Option<Done>) {
+    async fn run(self: Arc<Self>, run: Run, variables: Variables, (cause, tell): (Cause, Tell)) {
         let turn = match self.plan.mode {
             Mode::Queued => Some(self.queue.lock().await),
             _ => None,
@@ -326,10 +330,21 @@ impl Rule {
             }
         }
         drop(automation);
-        self.show();
-        if let Some(tell) = tell {
-            // It is no matter if nobody waits any more.
-            let _ = tell.send(done);
+        let rule = self.clone();
+        let end = move || {
+            cause.of(|| rule.show());
+            if let Some(tell) = tell {
+                // It is no matter if nobody waits any more.
+                let _ = tell.send(done);
+            }
+        };
+        // Whoever has started the run is still telling the home something. The
+        // end of the run is news of its own, and has its turn after that.
+        match Handle::try_current() {
+            Ok(home) if run.is_ahead.load(Ordering::SeqCst) => {
+                home.spawn(async move { end() });
+            }
+            _ => end(),
         }
     }
 
@@ -425,6 +440,8 @@ struct Beginner {
     variables: Variables,
     is_over: Arc<AtomicBool>,
     done: Option<Done>,
+    /// The rules that have led to this run, itself included.
+    cause: Cause,
 }
 
 thread_local! {
@@ -447,17 +464,19 @@ impl Beginner {
         let row = Row;
         for number in 0.. {
             let news = |all: &Option<Vec<Self>>| Some(all.as_ref()?.get(number)?.news());
-            let Some((rule, bus, event)) = BEGINNERS.with_borrow(news) else {
+            let Some((rule, cause, event)) = BEGINNERS.with_borrow(news) else {
                 break;
             };
-            bus.fire(event);
-            rule.automation.write().last_triggered = Some(rule.home.sm.clock().utc_now());
-            rule.show();
+            cause.of(|| {
+                rule.home.bus.fire(event);
+                rule.automation.write().last_triggered = Some(rule.home.sm.clock().utc_now());
+                rule.show();
+            });
         }
         row.end().into_iter().for_each(Self::go);
     }
 
-    fn news(&self) -> (Arc<Rule>, Arc<dyn EventBus>, Event) {
+    fn news(&self) -> (Arc<Rule>, Cause, Event) {
         let rule = &self.rule;
         let mut data = json!({ "name": rule.name });
         if let Some(entity_id) = &rule.entity_id {
@@ -469,7 +488,7 @@ impl Beginner {
             EventOrigin::Local,
             self.context.clone(),
         );
-        (rule.clone(), rule.home.bus.clone(), event)
+        (rule.clone(), self.cause.clone(), event)
     }
 
     /// Goes as far as the first step that takes time, and leaves the rest to a
@@ -484,7 +503,8 @@ impl Beginner {
         let is_ahead = run.is_ahead.clone();
         is_ahead.store(true, Ordering::SeqCst);
         let variables = std::mem::take(&mut self.variables);
-        let mut steps = rule.clone().run(run, variables, self.done.take()).boxed();
+        let tell = (self.cause.clone(), self.done.take());
+        let mut steps = rule.clone().run(run, variables, tell).boxed();
         let is_done = steps
             .as_mut()
             .poll_unpin(&mut Turn::from_waker(Waker::noop()))

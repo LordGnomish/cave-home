@@ -5,6 +5,7 @@
 //!
 //! # Upstream: `home-assistant/core@456202325ac4:homeassistant/components/automation/__init__.py`
 
+pub(crate) mod cause;
 pub(crate) mod checks;
 pub mod conditions;
 pub mod engine;

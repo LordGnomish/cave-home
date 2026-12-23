@@ -24,6 +24,7 @@ use serde_json::Value as Json;
 use time::OffsetDateTime;
 use tokio::task::AbortHandle;
 
+use super::cause::Cause;
 use super::checks::{
     Measure, Said, duration, has_one_of, is_enabled, is_same, is_there, kind_of, said_by, targeted,
     value_of,
@@ -555,6 +556,8 @@ struct Wait {
     /// On the clock of the home, by how long it has been running.
     until: Duration,
     firing: Firing,
+    /// The rules that had led to it.
+    cause: Cause,
 }
 
 /// The two sides of a change of a state.
@@ -845,6 +848,7 @@ impl Watch {
                 context,
             } => {
                 let is_it = event.event_type == *event_type
+                    && !is_about_a_run(event, data.as_ref())
                     && data.as_ref().is_none_or(|data| fits(data, &event.data))
                     && context
                         .as_ref()
@@ -1128,7 +1132,15 @@ impl Watch {
         let waits = &mut memory.waits.next;
         // The lengths can differ, so the next one is not always the last.
         let place = waits.partition_point(|wait| wait.until <= until);
-        waits.insert(place, Wait { until, firing });
+        let cause = Cause::now();
+        waits.insert(
+            place,
+            Wait {
+                until,
+                firing,
+                cause,
+            },
+        );
         if place == 0 {
             if let Some(timer) = memory.waits.timer.take() {
                 timer.abort();
@@ -1163,8 +1175,8 @@ impl Watch {
             }
             let wait = memory.waits.next.pop_front();
             drop(memory);
-            if let Some(Wait { firing, .. }) = wait {
-                self.fire(firing.context, firing.variables);
+            if let Some(Wait { firing, cause, .. }) = wait {
+                cause.of(|| self.fire(firing.context, firing.variables));
             }
         }
     }
@@ -1246,6 +1258,21 @@ impl Watch {
             fires: holds && armed,
         }
     }
+}
+
+/// Whether `event` only says that a rule has begun or ended a run. A rule for
+/// every change at home means those of its devices, and would hear of its own
+/// runs and those of all others. One that names the entity in `wanted`, the
+/// data it asks for, hears of them.
+fn is_about_a_run(event: &Event, wanted: Option<&Json>) -> bool {
+    let id = event.data.get("entity_id").and_then(Json::as_str);
+    let state = |side: &str| event.data.get(side)?.get("state")?.as_str();
+    let (old, new) = (state("old_state"), state("new_state"));
+    event.event_type == EVENT_STATE_CHANGED
+        && id.is_some_and(|id| id.starts_with("automation."))
+        && old.is_some()
+        && old == new
+        && wanted.is_none_or(|wanted| wanted.get("entity_id").is_none())
 }
 
 fn to_the_second(moment: OffsetDateTime) -> OffsetDateTime {
