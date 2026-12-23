@@ -13,7 +13,7 @@
 //! device is told is what Home Assistant 2026.5.2 makes of it, read in its
 //! source (Apache-2.0). The tests compare the two: Home Assistant's own code has
 //! been given the announcements in `tests/data`, and its answers are next to
-//! them.
+//! them. Where the two differ, the tests say why.
 //!
 //! ```no_run
 //! use cave_home_hub::{Home, HomeConfig};
@@ -59,7 +59,15 @@
 //! | `cover` | with position and tilt |
 //! | `lock` | with a code, and opening the door |
 //! | `climate` | with one temperature or two, humidity, modes, presets, fan and swing |
-//! | `number`, `select` | everything |
+//! | `number`, `select`, `text` | everything |
+//! | `fan` | with speeds, presets, turning and direction |
+//! | `valve` | with a position |
+//! | `siren` | with tones, duration and volume |
+//! | `vacuum` | without its rooms |
+//! | `humidifier`, `water_heater` | with modes |
+//! | `alarm_control_panel` | with a code, that is compared here or by the device |
+//! | `update` | with what is new, and beginning it |
+//! | `device_automation` | a trigger, as an `event` that a rule can wait for |
 //!
 //! Each of them can say in three ways whether it is there (one topic, several
 //! with `availability_mode`, or none at all), and can have attributes of its
@@ -143,10 +151,11 @@
 //!
 //! # What is not here
 //!
-//! The other kinds (`fan`, `alarm_control_panel`, `camera`, `vacuum` and more),
-//! and what has no entity (`device_automation`, `tag`). Units of a sensor stay: a
-//! thermometer in degrees Fahrenheit shows those. A thing that is
-//! `enabled_by_default: false` is not shown, because the home has no way yet to
+//! The other kinds (`camera`, `date`, `lawn_mower`, `scene` and more), and what
+//! has no entity (`tag`). A rule cannot say `trigger: device` for a button yet;
+//! it waits for the event. Units of a sensor stay: a thermometer in degrees
+//! Fahrenheit shows those. A thing that is `enabled_by_default: false` is not
+//! shown, because the home has no way yet to
 //! switch it on. `parity.manifest.toml` has the whole list.
 
 mod abbreviations;

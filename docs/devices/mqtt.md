@@ -37,6 +37,32 @@ your home.
 Nobody has tried this with a real device yet. The announcements that your home
 has been tested with are our own.
 
+## What your home understands
+
+Lamps, plugs, blinds, valves, locks, fans, heatings, water heaters, humidifiers,
+vacuum cleaners, sirens, alarm systems, sensors, buttons, and what else can be
+set on a device: a number, a choice, a text. It also shows whether there is a
+newer program for a device, and starts the update when you ask for it.
+
+A button of a remote control is an event in your home. It shows when it was
+pressed last, and a rule can wait for it. `sudo cave-home devices` shows what it
+is called in a rule:
+
+```yaml
+automation:
+  - alias: Fresh air
+    triggers:
+      - trigger: state
+        entity_id: event.remote_control_button_1_short_press
+    actions:
+      - action: fan.turn_on
+        target:
+          entity_id: fan.window
+```
+
+If a device wants a code that is not right, or cannot do what you ask of it, it
+is told nothing, and you see an error.
+
 ## What you can write
 
 Nothing of this is needed. The words are those of Home Assistant.
@@ -56,7 +82,9 @@ things that somebody has described by hand.
 ## What is not possible yet
 
 - Things that somebody has described by hand in `configuration.yaml`.
-- Cameras and pictures.
+- Cameras and pictures, lawn mowers, dates and times, and scenes that a device
+  keeps.
+- A rule with `trigger: device`. Use the event of the button.
 - When you remove a device from your home and it still introduces itself, it is
   there again after the next start.
 
