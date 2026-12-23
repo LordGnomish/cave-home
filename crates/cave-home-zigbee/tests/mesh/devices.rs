@@ -42,6 +42,8 @@ pub struct Device {
     pub reports: bool,
     /// Commands of the foundation that it takes and never answers.
     pub ignores: Vec<u8>,
+    /// Commands of clusters that it does not know, with their cluster.
+    pub refuses: Vec<(u16, u8)>,
     pub endpoints: Vec<Endpoint>,
     pub attributes: BTreeMap<(u8, u16, u16), Attribute>,
     pub bindings: BTreeSet<(u8, u16)>,
@@ -87,6 +89,7 @@ impl Device {
             code_key: None,
             reports: true,
             ignores: Vec::new(),
+            refuses: Vec::new(),
             endpoints,
             attributes,
             bindings: BTreeSet::new(),
@@ -123,13 +126,27 @@ impl Device {
         Self::new(address, "Colour lamp", vec![endpoint])
             .with((11, 6, 0), 0x10, &[0])
             .with((11, 8, 0), 0x20, &[254])
+            .with((11, 8, 2), 0x20, &[1])
             .with((11, 0x300, 3), 0x21, &[0x00, 0x60])
             .with((11, 0x300, 4), 0x21, &[0x00, 0x60])
             .with((11, 0x300, 7), 0x21, &[0x72, 0x01])
             .with((11, 0x300, 8), 0x30, &[2])
+            .with((11, 0x300, 0x4002), 0x20, &[0])
             .with((11, 0x300, 0x400a), 0x19, &[0x1f, 0])
             .with((11, 0x300, 0x400b), 0x21, &[153, 0])
             .with((11, 0x300, 0x400c), 0x21, &[0xf4, 0x01])
+    }
+
+    /// One from the time before points of the CIE diagram: it knows hue and
+    /// saturation alone, no whites and no effects.
+    pub fn older_lamp(address: u64) -> Self {
+        let mut lamp = Self::lamp(address);
+        lamp.attributes
+            .retain(|(_, cluster, _), _| *cluster != 0x300);
+        lamp.with((11, 0x300, 0), 0x20, &[0])
+            .with((11, 0x300, 1), 0x20, &[0])
+            .with((11, 0x300, 8), 0x30, &[0])
+            .with((11, 0x300, 0x400a), 0x19, &[0x01, 0])
     }
 
     pub fn plug(address: u64) -> Self {
@@ -314,9 +331,14 @@ impl Device {
             self.general(cluster, endpoint, *command, payload)
         } else {
             self.commands.push((cluster, *command, payload.to_vec()));
-            said = self.obey(cluster, endpoint, *command, payload);
-            // "Disable Default Response"
-            (control & 0x10 == 0).then(|| (0x0b, vec![*command, 0]))
+            if self.refuses.contains(&(cluster, *command)) {
+                // There is no such command (ZCL revision 8, Table 2-12).
+                Some((0x0b, vec![*command, 0x81]))
+            } else {
+                said = self.obey(cluster, endpoint, *command, payload);
+                // "Disable Default Response"
+                (control & 0x10 == 0).then(|| (0x0b, vec![*command, 0]))
+            }
         };
         if let Some((command, payload)) = answer {
             let mut message = vec![0x18, *sequence, command];
@@ -449,6 +471,18 @@ impl Device {
                 if command == 4 {
                     said.extend(self.set(endpoint, 6, 0, &[u8::from(*level > 1)]));
                 }
+                said
+            }
+            // Color Loop Set, with "Update Action" alone. While it is active no
+            // other command changes the colour (5.2.2.3.1, 5.2.2.3.19).
+            (0x300, 0x44, [1, action, 0, 0, 0, 0, 0]) if is_on => {
+                self.set(endpoint, 0x300, 0x4002, &[u8::from(*action > 0)])
+            }
+            (0x300, _, _) if self.value(endpoint, 0x300, 0x4002) == Some(&[1]) => Vec::new(),
+            (0x300, 0x06, [hue, saturation, ..]) if is_on => {
+                let mut said = self.set(endpoint, 0x300, 0, &[*hue]);
+                said.extend(self.set(endpoint, 0x300, 1, &[*saturation]));
+                said.extend(self.set(endpoint, 0x300, 8, &[0]));
                 said
             }
             (0x300, 0x07, [x0, x1, y0, y1, ..]) if is_on => {
