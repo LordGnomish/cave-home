@@ -76,7 +76,7 @@
 //!
 //! | | |
 //! |---|---|
-//! | `vacuum.clean_area` | `cleaning_area_id`: rooms of the home, as in Home Assistant 2026.5.2. They are the rooms of the robot with the same name, or those in [`VacuumConfig::rooms`]. |
+//! | `vacuum.clean_area` | `cleaning_area_id`: rooms of the home, as in Home Assistant. They are the rooms of the robot with the same name, or those in [`VacuumConfig::rooms`]. |
 //! | `valetudo.clean_rooms` | `rooms`: names or numbers on the map of the robot; `repeats`, `in_order` |
 //! | `valetudo.clean_zone` | `zone`: `[left, top, right, bottom]` or a list of them, in centimetres of its map; `repeats` |
 //! | `valetudo.go_to` | `x`, `y`, in centimetres of its map |
