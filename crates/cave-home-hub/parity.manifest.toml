@@ -1,0 +1,224 @@
+# cave-home-hub — parity manifest.
+#
+# The running home (ADR-035): one event bus, one state machine, one service
+# registry and one automation engine, those of cave-home-automation, with the
+# registries of devices, entities and areas of cave-home-core. This crate puts
+# them together, starts and stops them, keeps names and rooms in a file and has
+# the services. It has no network code.
+#
+# Port method: a behavioural reimplementation. Where a person or an automation
+# meets the home, it does what Home Assistant does; that was read in the
+# documentation and the source of release 2026.5.2 (Apache-2.0), and the module
+# or the test that depends on it names the file. Nothing is transcribed line by
+# line. How the parts are kept together, the file and the stop are this
+# project's own.
+
+[crate]
+name             = "cave-home-hub"
+upstream_repo    = "home-assistant/core"
+upstream_release = "2026.5.2"
+upstream_subpath = "homeassistant"
+port_method      = "behavioural reimplementation (read in the source of the release above; not line-by-line)"
+upstream_license = "Apache-2.0"
+adr              = "ADR-035"
+spec_sources     = [
+    "home-assistant/core 2026.5.2, homeassistant/core.py — StateMachine.async_set_internal",
+    "home-assistant/core 2026.5.2, homeassistant/helpers/entity.py — ToggleEntity.async_toggle, the attributes of an entity that is not available",
+    "home-assistant/core 2026.5.2, homeassistant/helpers/{entity,device,area}_registry.py — ids, a device that suggests its area, an area that is removed, entities from before a restart",
+    "home-assistant/core 2026.5.2, homeassistant/helpers/{service,target,config_validation}.py — which entities a call is for, what a call may contain",
+    "home-assistant/core 2026.5.2, homeassistant/components/{light,switch,homeassistant}/__init__.py — turn_on, turn_off, toggle",
+    "home-assistant/core 2026.5.2, homeassistant/helpers/script.py — running scripts end when the program stops",
+    "docs/adr/ADR-035-one-home-core.md — which crate provides what",
+    "docs/CHARTER.md §5 (one process; Home Assistant's behaviour wins), §6.3 (words for the household)",
+]
+ported_at        = "2026-12-23"
+linux_min_kernel = "7.1"
+rust_min_version = "1.85"
+
+[ratios]
+# Counted, not estimated: 16 entries under [[mapped]], 17 under [[unmapped]].
+# The scope is what these two lists say, not the whole of Home Assistant.
+fill_ratio          = 0.48
+fill_ratio_basis    = "16 [[mapped]] of 33 [[mapped]] + [[unmapped]] entries in this file"
+test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant
+adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
+honest_ratio        = 1.00  # 0.48 / (0.48 + (1-0.48)*(1-1.00))
+
+# ---- mapped (implemented and tested in this crate) ---------------------------
+
+[[mapped]]
+upstream = "homeassistant/core.py::HomeAssistant — one bus, one state machine, one service registry for everything in the process"
+ours     = "src/home.rs::{Home,PreparedHome,HomeConfig}"
+
+[[mapped]]
+upstream = "homeassistant/helpers/entity.py::Entity.async_write_ha_state — the state is what the device reports; `unknown` before that, `unavailable` without its attributes when it cannot be reached; the name is the one of the registry"
+ours     = "src/entity.rs::Home::{report,set_available}. Other than there, the last state does not come back when the device does, only with its next report"
+
+[[mapped]]
+upstream = "homeassistant/helpers/entity_registry.py::EntityRegistry.async_get_or_create — the same entity id for a platform, a domain and a unique id; made from the name, or from platform and unique id; the entity moves to the device its adapter names"
+ours     = "src/known.rs::Known::add, src/entity.rs::Home::{add_entity,remove_entity}"
+
+[[mapped]]
+upstream = "homeassistant/helpers/entity_registry.py::RegistryEntry.write_unavailable_state — an entity from before the restart is `unavailable` with the attribute `restored` until it is added again"
+ours     = "src/entity.rs::Inner::show_known"
+
+[[mapped]]
+upstream = "homeassistant/helpers/device_registry.py::DeviceRegistry.async_get_or_create — found by an identifier, then by a connection; the suggested area is taken up when the device is new"
+ours     = "src/known.rs::Known::add_device; an identifier belongs to one device"
+
+[[mapped]]
+upstream = "homeassistant/helpers/area_registry.py + async_clear_area_id of the other two registries — a removed area leaves its things without one"
+ours     = "src/known.rs::Known::remove_area, src/views.rs::Areas"
+
+[[mapped]]
+upstream = "homeassistant/helpers/target.py — an entity without an area of its own is in that of its device"
+ours     = "src/known.rs::Known::area_of, src/views.rs::Entities::area_of"
+
+[[mapped]]
+upstream = "homeassistant/helpers/storage.py::Store — JSON with a version, written some time after a change and at the stop, in full under another name and then renamed"
+ours     = "src/storage.rs — one file for the three registries, in a format of its own; one that is damaged or newer ends the start"
+
+[[mapped]]
+upstream = "homeassistant/helpers/service.py::entity_service_call — the entities of the domain that are available, a warning for the others that were named, all devices at the same time, the error after all of them"
+ours     = "src/services.rs::{ask,commands}"
+
+[[mapped]]
+upstream = "homeassistant/helpers/config_validation.py::{comp_entity_ids,entity_ids,make_entity_service_schema} — one id, several, `all`, `none`; nothing that is not known"
+ours     = "src/services.rs::{checked,checked_ids,entity_ids}"
+
+[[mapped]]
+upstream = "homeassistant/components/light/__init__.py — turn_on, turn_off, toggle; brightness and brightness_pct; a brightness of 0 switches off"
+ours     = "src/services.rs::{brightness,commands}"
+
+[[mapped]]
+upstream = "homeassistant/components/switch/__init__.py — turn_on, turn_off, toggle"
+ours     = "src/services.rs::register"
+
+[[mapped]]
+upstream = "homeassistant/components/homeassistant/__init__.py::async_handle_turn_service — the general turn_on, turn_off, toggle"
+ours     = "src/services.rs::pass_on"
+
+[[mapped]]
+upstream = "homeassistant/helpers/entity.py::ToggleEntity.async_toggle — by the state that is known"
+ours     = "src/services.rs::commands; an adapter has no toggle to implement"
+
+[[mapped]]
+upstream = "homeassistant/components/automation/__init__.py — the home holds its automations: added, replaced, paused, removed"
+ours     = "src/automations.rs::Automations; what they do is the engine of cave-home-automation"
+
+[[mapped]]
+upstream = "homeassistant/helpers/script.py::_async_stop_scripts_at_shutdown — what an automation is doing ends when the home stops"
+ours     = "src/home.rs::Home::stop, src/bus.rs — a runtime of the home's own, because the engine keeps no hold of its tasks"
+
+# ---- unmapped (not in this crate) --------------------------------------------
+
+[[unmapped]]
+area     = "Rooms, devices, floors and labels as the target of a service call (area_id, device_id, floor_id, label_id)"
+priority = "phase-1b"
+note     = "Refused by name today. A room is what a person means most often: \"switch off the kitchen\"."
+
+[[unmapped]]
+area     = "The rest of light.turn_on: colour, colour temperature, transition, flash, effect, profile, brightness_step"
+priority = "phase-1b"
+note     = "Refused by name today. Each of them is a new field of Command::TurnOn, which every adapter then has to decide on."
+
+[[unmapped]]
+area     = "What a light can do (supported_color_modes, filter_turn_on_params)"
+priority = "phase-1b"
+note     = "A light that cannot be dimmed is given the brightness all the same; its Control takes no notice of it, as the documentation of Command says."
+
+[[unmapped]]
+area     = "Other domains with services of their own: cover, climate, lock, scene, script, and the rest"
+priority = "phase-1b"
+note     = "Entities of any domain can be added and report; only light and switch can be asked for something."
+
+[[unmapped]]
+area     = "Automations that begin at a time, or when the home starts or stops (triggers time, time_pattern, homeassistant)"
+priority = "phase-1b"
+note     = "Refused when they are added: the engine leaves it to others to tell it the time and to fire homeassistant_start and homeassistant_stop, and nothing does. As the trigger a script waits for (wait_for_trigger) they are not refused, and never come."
+
+[[unmapped]]
+area     = "Automations that a person gives the home, and that are there after a restart"
+priority = "phase-1b"
+note     = "The next item: automations from a file. Until then only code can add one, and `cave-home run --plan` says that this part is not ready."
+
+[[unmapped]]
+area     = "Scenes"
+priority = "phase-1b"
+note     = "A scene of cave-home-automation writes states instead of asking devices (ADR-035), so the home has none. An automation with the action `scene` fails when it runs."
+
+[[unmapped]]
+area     = "The context of a service call on the state that follows it (Entity.async_set_context, CONTEXT_RECENT_TIME_SECONDS)"
+priority = "phase-1b"
+note     = "Every report has a context of its own. In Home Assistant a state that follows a call within five seconds says what caused it."
+
+[[unmapped]]
+area     = "Events for a change of the registries (entity_registry_updated, device_registry_updated, area_registry_updated)"
+priority = "phase-1b"
+note     = "A new name of an entity is in its state, and so in an event. A new room or a new name of a device is seen by whoever looks."
+
+[[unmapped]]
+area     = "Ids of devices that survive a restart"
+priority = "phase-1b"
+note     = "The registry of cave-home-core gives new ones and has no way to put an entry back (ADR-035). A device is known by its identifiers."
+
+[[unmapped]]
+area     = "Entries of the registries beyond names and rooms: disabled, hidden, categories, icons, aliases, floors, pictures"
+priority = "phase-2"
+note     = "Nothing sets them, so they are not in the file. A field that is added to it needs a new version number."
+
+[[unmapped]]
+area     = "A limit on the commands of a platform at the same time (parallel_updates)"
+priority = "phase-2"
+note     = "All devices of a call are asked at once. An adapter whose devices do not bear that has to queue."
+
+[[unmapped]]
+area     = "States that survive a restart (helpers/restore_state.py)"
+priority = "phase-2"
+note     = "A state is what a device has said since the start. History is cave-home-history."
+
+[[unmapped]]
+area     = "What a person may do: users and permissions in service calls"
+priority = "phase-2"
+note     = "The home does what its callers ask. Who may ask is for the Portal to decide first."
+
+[[unmapped]]
+area     = "The length of an entity id (MAX_LENGTH_STATE_ENTITY_ID, 255 characters)"
+priority = "phase-2"
+note     = "Home Assistant cuts the id off. Here a very long name gives a very long id."
+
+[[unmapped]]
+area     = "A home that moves to another node (Charter §5, active-passive)"
+priority = "phase-2"
+note     = "One process, one home, one file (ADR-035). The rest belongs to ADR-005."
+
+[[unmapped]]
+area     = "Files of Home Assistant (.storage)"
+priority = "permanent"
+note     = "The file is this project's own; nothing reads or writes Home Assistant's."
+
+# ---- spec_test ----------------------------------------------------------------
+
+[[spec_test]]
+designed_for = "Entities: unknown, reported, unavailable and back; the same id for ever; ids for names without a Latin letter; devices shared, changed and gone; what is refused; a listener that uses the home; no report lost while the entity is renamed at the same time"
+ours         = "tests/home/entities.rs"
+
+[[spec_test]]
+designed_for = "Names and rooms: which name wins, the room of an entity and of its device, a room renamed and removed, a room that a device suggests"
+ours         = "tests/home/rooms.rs"
+
+[[spec_test]]
+designed_for = "The restart: names, rooms and ids; a literal file of version 1 with every field; permissions; written soon, whole, and not when nothing has changed; damage of every kind and a newer version, each left as it is; homes in which things happen by chance, each known again after every restart"
+ours         = "tests/home/restart.rs"
+
+[[spec_test]]
+designed_for = "Services: the state follows the report and not the call; toggle; brightness, with the rounding of Python; calls that are not valid; who is asked and who is left out; errors of a device; the general services; the list of services"
+ours         = "tests/home/services.rs"
+
+[[spec_test]]
+designed_for = "Automations: a lamp that goes on when somebody passes a sensor, a button that toggles it (milestone M1), replaced, removed, paused, refused; a report from a thread without a runtime; an event of the bus"
+ours         = "tests/home/automations.rs"
+
+[[spec_test]]
+designed_for = "The stop: it ends what waits for a device and what waits for an hour, nothing holds the bus or the services afterwards, nothing changes any more, several stops at once, a home that is dropped, an adapter that keeps the thread"
+ours         = "tests/home/stop.rs"
