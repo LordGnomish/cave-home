@@ -168,8 +168,7 @@ pub fn tell(
 }
 
 fn light(picture: &Picture, endpoint: u16, on: &TurnOn) -> Result<Vec<Tell>, ControlError> {
-    let time = on.transition.filter(|_| has_time(picture, endpoint));
-    let time = tenths(time.unwrap_or_default());
+    let time = tenths(on.transition.unwrap_or_default());
     let command = |cluster, command| Command {
         endpoint,
         cluster,
@@ -180,9 +179,7 @@ fn light(picture: &Picture, endpoint: u16, on: &TurnOn) -> Result<Vec<Tell>, Con
     if let Some(color) = on.color {
         all.push(paint(endpoint, color, time.clone())?);
     }
-    let can_dim = picture.get(endpoint, LEVEL, 0).is_some()
-        && picture.kinds(endpoint) != [super::kinds::ON_OFF_LIGHT];
-    if let Some(brightness) = on.brightness.filter(|_| can_dim) {
+    if let Some(brightness) = on.brightness {
         let (least, most) = levels(picture, endpoint);
         let part = f64::from(brightness.get()) / 255.0;
         let level: u8 = rounded(part.mul_add(most - least, least));

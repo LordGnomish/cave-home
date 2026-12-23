@@ -227,6 +227,9 @@ async fn a_thermostat_is_set() -> TestResult {
     house.is(id, "off").await?;
     set("turn_on", json!({})).await?;
     assert_eq!(written()[8..], [(0x1C, 0), (0x1C, 1)]);
+    let cool = json!({"temperature": 23, "hvac_mode": "cool"});
+    set("set_temperature", cool).await?;
+    assert_eq!(written()[10..], [(0x1C, 3), (0x11, 2300)]);
     Ok(())
 }
 
