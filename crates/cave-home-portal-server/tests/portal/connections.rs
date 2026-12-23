@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: Apache-2.0
+//! How many browsers the home talks to at once.
+
+use crate::client::Client;
+use crate::support::{Hub, Scratch, TestError, TestResult};
+use std::net::{IpAddr, Ipv4Addr};
+
+const REQUEST: &str = "GET /attic HTTP/1.1\r\nHost: hub\r\n\r\n";
+
+/// The most connections the home has, and the most of one address.
+const AT_ONCE: usize = 128;
+const OF_ONE_ADDRESS: usize = 64;
+
+const fn computer(number: u8) -> IpAddr {
+    IpAddr::V4(Ipv4Addr::new(127, 0, 0, number))
+}
+
+/// Ask on `client` and wait for the answer: the home talks to it.
+async fn is_served(client: &mut Client) -> TestResult {
+    client.send(REQUEST).await?;
+    let answer = client.answer().await?;
+    if answer.status == 404 {
+        Ok(())
+    } else {
+        Err(format!("{answer:?}").into())
+    }
+}
+
+/// `count` connections from `computer` that the home talks to.
+async fn connected(hub: &Hub, computer: IpAddr, count: usize) -> Result<Vec<Client>, TestError> {
+    let mut clients = Vec::new();
+    for _ in 0..count {
+        let mut client = Client::connect_from(computer, hub.address).await?;
+        is_served(&mut client).await?;
+        clients.push(client);
+    }
+    Ok(clients)
+}
+
+#[tokio::test]
+async fn one_more_than_there_is_room_for_waits_and_nobody_else_does() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let mut clients = connected(&hub, computer(1), OF_ONE_ADDRESS).await?;
+    clients.extend(connected(&hub, computer(2), AT_ONCE - OF_ONE_ADDRESS).await?);
+
+    let mut waiting = Client::connect_from(computer(3), hub.address).await?;
+    waiting.send(REQUEST).await?;
+    for client in &mut clients {
+        is_served(client).await?;
+    }
+    assert!(!waiting.has_heard()?, "there was room for one more");
+
+    drop(clients.pop());
+    assert_eq!(waiting.answer().await?.status, 404);
+    for client in &mut clients {
+        is_served(client).await?;
+    }
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn one_address_never_has_more_than_half_of_the_room() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let mut clients = connected(&hub, computer(1), OF_ONE_ADDRESS).await?;
+    let mut one_more = Client::connect_from(computer(1), hub.address).await?;
+    assert_eq!(one_more.rest().await?, "", "one more was let in");
+
+    // Others are not concerned, and neither are those that are there.
+    connected(&hub, computer(2), 1).await?;
+    for client in &mut clients {
+        is_served(client).await?;
+    }
+    // One that leaves makes room for one that comes.
+    let mut last = clients.pop().ok_or("nobody is there")?;
+    last.send("GET /attic HTTP/1.1\r\nHost: hub\r\nConnection: close\r\n\r\n")
+        .await?;
+    last.rest().await?;
+    drop(last);
+    connected(&hub, computer(1), 1).await?;
+    hub.stop().await
+}

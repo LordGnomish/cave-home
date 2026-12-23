@@ -1,0 +1,80 @@
+# cave-home-sign-in — parity manifest.
+#
+# The sign-ins a home makes up at its first start: a name and a password for
+# each purpose, in a file of its own in the data folder that only its owner can
+# read. The code is that of the sign-in for the household's devices, which was
+# in cave-home-binary (src/sign_in.rs), with a purpose as its parameter.
+#
+# Port method: first-party. There is no upstream; the shape follows the Charter
+# (§6.3, words for the household).
+
+[crate]
+name             = "cave-home-sign-in"
+upstream_repo    = "none"
+port_method      = "first-party"
+upstream_license = "n/a"
+spec_sources     = [
+    "docs/CHARTER.md §6.3 / ADR-007 — what a person reads is in the words of the home",
+    "random(4) — /dev/random waits until the system has collected enough randomness, and never afterwards",
+    "link(2) — a hard link does not replace a file that is there",
+]
+ported_at        = "2026-12-23"
+linux_min_kernel = "7.1"
+rust_min_version = "1.85"
+
+[ratios]
+# Counted, not estimated: 5 entries under [[mapped]], 3 under [[unmapped]].
+fill_ratio          = 0.63
+fill_ratio_basis    = "5 [[mapped]] of 8 [[mapped]] + [[unmapped]] entries in this file"
+test_port_ratio     = 0.0   # the tests are written for this crate and for cave-home-binary
+adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
+honest_ratio        = 1.00  # 0.63 / (0.63 + (1-0.63)*(1-1.00))
+
+# ---- mapped (implemented and tested) -----------------------------------------
+
+[[mapped]]
+spec = "One sign-in for each purpose: a file name, a user name, the length of the password, a remark in the file and words for the messages. Each is a type of its own, so that one is never taken for the other"
+ours = "src/lib.rs::{Purpose,SignIn}"
+
+[[mapped]]
+spec = "Made at the first start, read at every later one, never overwritten; a file that is damaged, for another purpose or open to other users is refused and left as it is"
+ours = "src/lib.rs::{SignIn::load_or_create,read,password_in}"
+
+[[mapped]]
+spec = "The file is for its owner only from the first moment and never there in part; of several starts at the same moment one makes it"
+ours = "src/lib.rs::{create,write_private}"
+
+[[mapped]]
+spec = "Passwords from the operating system's random source, in groups of four from 19 characters without look-alikes, 17 bits each group"
+ours = "src/lib.rs::{new_password,random_characters,random}"
+
+[[mapped]]
+spec = "What is wrong and what to do about it as a sentence for the person at the hub, without what is in the file"
+ours = "src/lib.rs::SignInError"
+
+# ---- unmapped (not in this crate) --------------------------------------------
+
+[[unmapped]]
+area     = "A sign-in for each person and each device"
+priority = "phase-1b"
+note     = "There is one for all devices and one for all people. More than one needs a place to add and to remove them, which is a page of the Portal and not a file."
+
+[[unmapped]]
+area     = "A password of the household's own choice"
+priority = "phase-1b"
+note     = "The file only takes passwords of the form made here, so that one that lost a character is noticed. One that a person chooses must not be kept as plain text, as it may be the password of something else too."
+
+[[unmapped]]
+area     = "The remark in the file and the messages in Turkish and German"
+priority = "phase-2"
+note     = "The program's log is English as well. The page for signing in is in three languages (cave-home-portal)."
+
+# ---- spec_test ---------------------------------------------------------------
+
+[[spec_test]]
+designed_for = "What a purpose decides: the file name, the user name, the remark word for word, the length of the password, whose sign-in the messages speak of; the file of one purpose is refused in the place of another; two purposes in one folder"
+ours         = "tests/purposes/main.rs::*"
+
+[[spec_test]]
+designed_for = "The devices of the household as one purpose: permissions from the first moment, form and strength of the password, reuse, damaged and open files refused and left alone, a missing and an unwritable data folder, eight starts at the same moment"
+ours         = "crates/cave-home-binary/tests/device_sign_in.rs::*"

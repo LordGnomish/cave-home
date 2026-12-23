@@ -61,6 +61,9 @@ serde_json                    = "1"
 # What the parts of the home say about themselves, for the log.
 tracing                       = "0.1"
 
+# The sign-in for the household's devices: made at the first start, in a file.
+cave-home-sign-in             = { path = "../cave-home-sign-in" }
+
 # The household-facing Portal view-model, mounted alongside the control plane.
 cave-home-portal              = { path = "../cave-home-portal" }
 

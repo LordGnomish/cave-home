@@ -1,0 +1,318 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The Portal from its start to its stop.
+
+use crate::accept::Arrivals;
+use crate::connection;
+use crate::error::PortalError;
+use crate::guests::Guests;
+use crate::kept::{Kept, KeptFile};
+use crate::limits::{CONNECTIONS, TIME_TO_FINISH};
+use crate::sessions::Sessions;
+use crate::settings::{DeviceAccess, Log, PortalConfig};
+use crate::sign_in::SignIn;
+use crate::site::Site;
+use crate::streams::Streams;
+use crate::tries::Tries;
+use crate::words;
+use cave_home_hub::{Event, Home, ListenerHandle};
+use parking_lot::Mutex;
+use std::fmt;
+use std::future::{Future, ready};
+use std::io;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+use tokio::net::TcpListener;
+use tokio::sync::{Semaphore, watch};
+use tokio::task::{JoinHandle, JoinSet, spawn_blocking};
+use tokio::time::{sleep, timeout};
+
+/// How often the Portal looks whether a session has come to its end, and
+/// whether its file is still near what is true.
+const EVERY_NOW_AND_THEN: Duration = Duration::from_secs(60 * 60);
+
+/// What the home calls the event that a state is another one.
+const STATE_CHANGED: &str = "state_changed";
+
+/// A Portal that can start: its files are there, and nothing of it runs yet.
+#[derive(Debug)]
+#[must_use = "the Portal has not been started"]
+pub struct PreparedPortal {
+    sign_in: SignIn,
+    device_sign_in: DeviceAccess,
+    log: Log,
+    file: KeptFile,
+    kept: Kept,
+}
+
+/// The running Portal.
+///
+/// It is to be stopped, by [`run_until`](Self::run_until) or
+/// [`stop`](Self::stop). One that is only dropped ends as well, a moment
+/// later.
+pub struct Portal {
+    stop: watch::Sender<bool>,
+    serving: JoinHandle<io::Result<()>>,
+}
+
+impl PreparedPortal {
+    /// See to the files of the Portal in the data folder. The first start
+    /// makes up the sign-in for the people of the home. With a new one nobody
+    /// is signed in.
+    ///
+    /// # Errors
+    /// The Portal cannot start, for a reason that is a sentence for the person
+    /// at the hub. A file that is there has not been changed.
+    pub fn prepare(config: PortalConfig) -> Result<Self, PortalError> {
+        let PortalConfig {
+            data_dir,
+            device_sign_in,
+            log,
+        } = config;
+        let sign_in = SignIn::load_or_create(&data_dir)?;
+        let (file, mut kept) = KeptFile::open(data_dir, log.clone())?;
+        if sign_in.is_new() {
+            kept.clear();
+        }
+        Ok(Self {
+            sign_in,
+            device_sign_in,
+            log,
+            file,
+            kept,
+        })
+    }
+
+    /// The sign-in for the people of the home: where its file is, and whether
+    /// this start has made it.
+    #[must_use]
+    pub const fn sign_in(&self) -> &SignIn {
+        &self.sign_in
+    }
+
+    /// Show `home` to everybody who connects to `listener` and signs in.
+    ///
+    /// # Panics
+    /// Outside a runtime of tokio.
+    #[must_use = "a Portal that nobody holds ends"]
+    pub fn start(self, listener: TcpListener, home: Home) -> Portal {
+        let (stop, stopping) = Ending::new();
+        let serving = tokio::spawn(self.show(home).serve(listener, stopping));
+        Portal { stop, serving }
+    }
+
+    /// [`start`](Self::start) without the socket.
+    pub(crate) fn show(self, home: Home) -> Show {
+        let Self {
+            sign_in,
+            device_sign_in,
+            log,
+            file,
+            kept,
+        } = self;
+        let streams = Arc::new(Streams::default());
+        let told = streams.clone();
+        let hear = Arc::new(move |event: &Event| told.hear(event));
+        Show {
+            _listening: home.bus().async_listen_dyn(STATE_CHANGED, hear),
+            site: Arc::new(Site {
+                sessions: Sessions::new(sign_in.password(), &kept, SystemTime::now()),
+                tries: Tries::new(log.clone()),
+                sign_in,
+                device_sign_in,
+                home,
+                streams,
+            }),
+            file,
+            log,
+        }
+    }
+}
+
+impl Portal {
+    /// Run until `end` resolves or the listening socket cannot be used any
+    /// more, and stop: no browser gets in, open pages lose their stream,
+    /// requests that are being answered have a few seconds, and then every
+    /// connection is closed. When this returns the port is free and nothing of
+    /// the Portal runs any more.
+    ///
+    /// # Errors
+    /// The listening socket could not be used, as a sentence for the person at
+    /// the hub.
+    pub async fn run_until<E>(self, end: E) -> io::Result<()>
+    where
+        E: Future<Output = ()>,
+    {
+        let Self { stop, mut serving } = self;
+        let ended_early = tokio::select! {
+            () = end => None,
+            ended = &mut serving => Some(ended),
+        };
+        let ended = if let Some(ended) = ended_early {
+            ended
+        } else {
+            let _ = stop.send(true);
+            serving.await
+        };
+        // A panic, or an error of the listening socket.
+        ended
+            .map_err(io::Error::other)
+            .and_then(std::convert::identity)
+            .map_err(|error| io::Error::new(error.kind(), words::page_is_gone(&error)))
+    }
+
+    /// Stop now, as [`run_until`](Self::run_until) does at its end.
+    ///
+    /// # Errors
+    /// The listening socket could not be used some time before.
+    pub async fn stop(self) -> io::Result<()> {
+        self.run_until(ready(())).await
+    }
+}
+
+impl fmt::Debug for Portal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Portal").finish_non_exhaustive()
+    }
+}
+
+/// Tells everybody who has one when something ends.
+#[derive(Clone)]
+pub struct Ending(watch::Receiver<bool>);
+
+impl Ending {
+    /// Send `true` to begin the end. To drop the sender has the same effect.
+    pub fn new() -> (watch::Sender<bool>, Self) {
+        let (sender, receiver) = watch::channel(false);
+        (sender, Self(receiver))
+    }
+
+    pub fn has_begun(&self) -> bool {
+        *self.0.borrow() || self.0.has_changed().is_err()
+    }
+
+    /// Wait until it begins.
+    pub async fn begins(&mut self) {
+        let _ = self.0.wait_for(|ends| *ends).await;
+    }
+}
+
+/// Everything of a running Portal but its port.
+pub struct Show {
+    pub site: Arc<Site>,
+    /// Tells the open pages what happens in the home, until this is dropped.
+    _listening: ListenerHandle,
+    file: KeptFile,
+    log: Log,
+}
+
+impl Show {
+    /// Take what arrives at `listener` until the Portal is `stopping` or the
+    /// socket cannot be used, and then end everything that has come from it.
+    async fn serve(self, listener: TcpListener, mut stopping: Ending) -> io::Result<()> {
+        let (finish, finishing) = Ending::new();
+        let keeper = Keeper {
+            site: self.site.clone(),
+            file: Arc::new(Mutex::new(self.file)),
+        };
+        let keeper = tokio::spawn(keeper.keep(finishing));
+        let (close, closing) = Ending::new();
+        let room = Arc::new(Semaphore::new(CONNECTIONS));
+        let guests = Guests::default();
+        let mut arrivals = Arrivals::new(self.log);
+        let mut connections = JoinSet::new();
+        let ended = loop {
+            while connections.try_join_next().is_some() {}
+            // Whoever comes while there is no room waits at the system, in the
+            // queue of the listening socket.
+            let arrival = async {
+                let place = room.clone().acquire_owned().await;
+                let (stream, address) = arrivals.next(|| listener.accept()).await?;
+                Ok((stream, address.ip(), place))
+            };
+            let (stream, address, place) = tokio::select! {
+                biased;
+                () = stopping.begins() => break Ok(()),
+                arrival = arrival => match arrival {
+                    Ok(arrival) => arrival,
+                    Err(error) => break Err(error),
+                },
+            };
+            let Some(guest) = guests.welcome(address) else {
+                continue;
+            };
+            // An event is small, and nothing is to wait for a second one.
+            let _ = stream.set_nodelay(true);
+            let (site, closing) = (self.site.clone(), closing.clone());
+            connections.spawn(async move {
+                connection::serve(stream, address, site, closing).await;
+                drop((guest, place));
+            });
+        };
+        drop(listener);
+        let _ = close.send(true);
+        self.site.streams.end();
+        let finished = async { while connections.join_next().await.is_some() {} };
+        if timeout(TIME_TO_FINISH, finished).await.is_err() {
+            connections.shutdown().await;
+        }
+        // Now nobody signs in any more.
+        let _ = finish.send(true);
+        let _ = keeper.await;
+        ended
+    }
+}
+
+/// Keeps the file with who is signed in.
+struct Keeper {
+    site: Arc<Site>,
+    file: Arc<Mutex<KeptFile>>,
+}
+
+impl Keeper {
+    /// Keep the file up to date until the Portal is `finishing`, and see to it
+    /// once more then.
+    async fn keep(self, mut finishing: Ending) {
+        loop {
+            self.save().await;
+            tokio::select! {
+                biased;
+                () = finishing.begins() => break,
+                () = self.site.sessions.changed() => {}
+                () = sleep(EVERY_NOW_AND_THEN) => {}
+            }
+        }
+        self.save().await;
+    }
+
+    /// A session with an open page is used all the time.
+    async fn save(&self) {
+        let in_use = self.site.streams.sessions();
+        let kept = self.site.sessions.to_keep(&in_use, SystemTime::now());
+        let file = self.file.clone();
+        // It waits for the disk.
+        let _ = spawn_blocking(move || file.lock().save(kept)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Ending;
+    use crate::testing::TestResult;
+
+    #[tokio::test]
+    async fn it_begins_to_end_when_somebody_says_so_or_nobody_can_any_more() -> TestResult {
+        let (says_so, mut ending) = Ending::new();
+        assert!(!ending.has_begun());
+        says_so.send(true)?;
+        assert!(ending.has_begun());
+        ending.begins().await;
+        drop(says_so);
+        assert!(ending.has_begun());
+
+        let (is_gone, mut ending) = Ending::new();
+        drop(is_gone);
+        assert!(ending.has_begun());
+        ending.begins().await;
+        Ok(())
+    }
+}
