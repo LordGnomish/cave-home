@@ -10,12 +10,15 @@
 //! nobody.
 //!
 //! On a computer that goes everywhere through a tunnel that is the address of
-//! the tunnel. A person can name another one with `--portal-bind` and
-//! `--device-bind`. One that knows no way out of its network is called by its
-//! name.
+//! the tunnel, where no phone and no lamp of the home is. So the system is
+//! asked for its networks as well (proc(5), `/proc/net/route`), and one behind a
+//! real card, for a cable or for Wi-Fi, comes first ([`Addresses`]). Whoever
+//! wants another address names it with `--portal-bind` and `--device-bind`. A
+//! computer without any is called by its name.
 
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
+use std::path::Path;
 
 const FAR_AWAY: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 1);
 const FAR_AWAY_V6: Ipv6Addr = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1);
@@ -38,7 +41,14 @@ pub enum Host {
 impl Host {
     /// Where others reach a port that is open on `address`.
     pub fn of(address: IpAddr) -> Self {
-        Self::found(address, own_address, name_of_this_computer)
+        let own = |far: IpAddr| {
+            if far.is_ipv4() {
+                Addresses::of_this_computer().in_the_home.map(IpAddr::V4)
+            } else {
+                own_address(far)
+            }
+        };
+        Self::found(address, own, name_of_this_computer)
     }
 
     /// `own` finds the address of this computer that has a way to the given one.
@@ -100,6 +110,97 @@ impl fmt::Display for Place {
             Host::Name(name) => write!(f, "{name}:{}", self.port),
         }
     }
+}
+
+/// The addresses of this computer (IPv4) that others can reach.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Addresses {
+    /// The one in the network of the home, as far as that can be told.
+    pub in_the_home: Option<Ipv4Addr>,
+    /// Those in other networks of real cards, and the one of a tunnel through
+    /// which the computer goes out.
+    pub others: Vec<Ipv4Addr>,
+}
+
+/// A network this computer is in.
+struct Network {
+    /// Its own address there.
+    address: Ipv4Addr,
+    /// Whether the card is one for a cable or for Wi-Fi, and not made up by a
+    /// program: a tunnel, or the network of its containers.
+    is_real: bool,
+}
+
+impl Addresses {
+    pub fn of_this_computer() -> Self {
+        let own = |far: Ipv4Addr| match own_address(far.into()) {
+            Some(IpAddr::V4(own)) => Some(own),
+            _ => None,
+        };
+        let table = std::fs::read_to_string("/proc/net/route").unwrap_or_default();
+        let networks = networks_in(&table).filter_map(|(card, somebody)| {
+            Some(Network {
+                address: own(somebody)?,
+                is_real: is_real(Path::new("/sys/class/net"), card),
+            })
+        });
+        Self::of(own(FAR_AWAY), &networks.collect::<Vec<_>>())
+    }
+
+    /// `way_out` is the address the computer has for everybody far away.
+    fn of(way_out: Option<Ipv4Addr>, networks: &[Network]) -> Self {
+        let real = networks.iter().filter(|network| network.is_real);
+        let real: Vec<Ipv4Addr> = real.map(|network| network.address).collect();
+        let is_in_the_home = way_out.filter(|address| real.contains(address));
+        let in_the_home = is_in_the_home.or_else(|| real.first().copied());
+        let in_the_home = in_the_home.or(way_out);
+        let mut others = Vec::new();
+        for address in real.into_iter().chain(way_out) {
+            if Some(address) != in_the_home && !others.contains(&address) {
+                others.push(address);
+            }
+        }
+        Self {
+            in_the_home,
+            others,
+        }
+    }
+}
+
+/// The networks in `table` that are reached without a router: the card that
+/// leads there, and the first address in each, whoever has that.
+fn networks_in(table: &str) -> impl Iterator<Item = (&str, Ipv4Addr)> {
+    /// The way is open; it goes over a router, to a single computer, nowhere.
+    const UP: u32 = 0x0001;
+    const OTHERS: u32 = 0x0002 | 0x0004 | 0x0200;
+    table.lines().filter_map(|way| {
+        let mut fields = way.split_whitespace();
+        let card = fields.next()?;
+        let mut number = |place| {
+            let field: &str = fields.nth(place)?;
+            u32::from_str_radix(field, 16).ok()
+        };
+        let (network, flags, mask) = (number(0)?, number(1)?, number(3)?);
+        // The bytes are in the order in which they stand in an address.
+        let network = u32::from(Ipv4Addr::from(network.to_ne_bytes()));
+        let is_near = flags & UP != 0 && flags & OTHERS == 0 && mask != 0;
+        is_near.then(|| (card, Ipv4Addr::from(network | 1)))
+    })
+}
+
+/// Whether `card` is a device, or stands for one below it as a bridge does
+/// (sysfs(5); `cards` is `/sys/class/net`).
+fn is_real(cards: &Path, card: &str) -> bool {
+    let card = cards.join(card);
+    if card.join("device").exists() {
+        return true;
+    }
+    let below = std::fs::read_dir(card).into_iter().flatten().flatten();
+    below.into_iter().any(|entry| {
+        let name = entry.file_name();
+        let below = name.to_str().and_then(|name| name.strip_prefix("lower_"));
+        below.is_some_and(|below| is_real(cards, below))
+    })
 }
 
 /// The address of this computer that has a way to `far`, `None` if there is no
