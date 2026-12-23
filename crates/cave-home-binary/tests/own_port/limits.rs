@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! How much one program can have, and that the others have the home meanwhile.
 //! How long something may take is tested in the crate, where the clock can be
-//! moved (src/own_port/connection.rs).
+//! moved (`src/own_port/connection.rs`).
 
 use crate::client::Client;
 use crate::support::{Home, PODS, TestError, TestResult, pod, within};
@@ -46,25 +46,32 @@ impl Home {
     }
 }
 
+/// So many programs that have connected and say nothing.
+async fn silent(home: &Home, count: usize) -> Result<Vec<Client>, TestError> {
+    let mut clients = Vec::new();
+    for _ in 0..count {
+        clients.push(Client::connect(home.address).await?);
+    }
+    Ok(clients)
+}
+
 #[tokio::test]
 async fn one_more_than_there_is_room_for_waits_until_somebody_leaves() -> TestResult {
     let home = Home::start().await?;
-    let mut silent = Vec::new();
-    for _ in 1..AT_ONCE {
-        silent.push(Client::connect(home.address).await?);
-    }
+    let silent = silent(&home, AT_ONCE - 1).await?;
     // One place is left, for one after the other.
     for _ in 0..3 {
         home.is_well().await?;
     }
-    silent.push(Client::connect(home.address).await?);
+    let last = Client::connect(home.address).await?;
     let mut waits = Client::connect(home.address).await?;
     waits.send(home.head("GET /healthz", "")).await?;
     let answered = timeout(A_WHILE, waits.head()).await;
     assert!(answered.is_err(), "there was room for one more");
 
-    silent.pop();
+    drop(last);
     assert_eq!(waits.answer().await?.status, 200);
+    drop(silent);
     home.stop().await
 }
 

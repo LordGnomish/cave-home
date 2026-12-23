@@ -211,7 +211,7 @@ fn is_an_object(headers: &HeaderMap) -> bool {
 
 #[cfg(test)]
 mod tests {
-    //! What the tests over a real socket cannot show (tests/own_port/who.rs):
+    //! What the tests over a real socket (`tests/own_port/who.rs`) cannot show:
     //! a port that other computers reach, and one that is encrypted.
 
     use super::{Here, Names, Refusal};

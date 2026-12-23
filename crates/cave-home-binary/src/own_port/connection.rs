@@ -21,7 +21,7 @@ use hyper::service::service_fn;
 use hyper::{Request, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use std::convert::Infallible;
-use std::future::poll_fn;
+use std::future::{Future, poll_fn};
 use std::net::SocketAddr;
 use std::pin::{Pin, pin};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -75,26 +75,21 @@ impl Port {
             Ok::<_, Infallible>(self.answer(request, here, &progress).await)
         });
         let patient = Patient::new(stream, &progress.is_watched, self.closing.clone());
-        let connection = http1::Builder::new()
-            .timer(TokioTimer::new())
+        let mut http = http1::Builder::new();
+        http.timer(TokioTimer::new())
             .header_read_timeout(TIME_FOR_A_HEAD)
             .max_header_size(LARGEST_HEAD)
             .keep_alive(false)
             // Whoever is done with sending may still want to hear the answer.
             .half_close(true)
-            .title_case_headers(true)
-            .serve_connection(TokioIo::new(patient), answers);
-        let mut connection = pin!(connection);
-        tokio::select! {
-            biased;
-            () = flips(&self.closing) => {}
-            // An error concerns nobody but the other side, which knows by now.
-            _ = connection.as_mut() => return,
-        }
-        // Whoever has not said by now what it wants is not waited for.
-        if progress.has_asked.load(Ordering::Relaxed) {
-            let _ = connection.await;
-        }
+            .title_case_headers(true);
+        // An error concerns nobody but the other side, which knows by now.
+        let _ = until_it_ends(
+            http.serve_connection(TokioIo::new(patient), answers),
+            flips(&self.closing),
+            &progress.has_asked,
+        )
+        .await;
     }
 
     /// The answer to `request`. Nobody waits for the registry while anything is
@@ -123,6 +118,26 @@ impl Port {
         let response = apirest::handle(&mut registry, &request);
         drop(registry);
         answer(response)
+    }
+}
+
+/// Go on with `connection` to its end. When the port `closes`, whoever has not
+/// said yet what it wants is not waited for, and that is `None`.
+async fn until_it_ends<C: Future>(
+    connection: C,
+    closes: impl Future<Output = ()>,
+    has_asked: &AtomicBool,
+) -> Option<C::Output> {
+    let mut connection = pin!(connection);
+    tokio::select! {
+        biased;
+        () = closes => {}
+        ended = connection.as_mut() => return Some(ended),
+    }
+    if has_asked.load(Ordering::Relaxed) {
+        Some(connection.await)
+    } else {
+        None
     }
 }
 
@@ -417,7 +432,7 @@ mod tests {
             let _ = writes.shutdown().await;
         };
         let mut heard = String::new();
-        let (_, read) = tokio::join!(sends, reads.read_to_string(&mut heard));
+        let ((), read) = tokio::join!(sends, reads.read_to_string(&mut heard));
         read?;
         let beginning: String = heard.chars().take(300).collect();
         assert!(is_answer(&heard, status), "{beginning}");
@@ -448,8 +463,8 @@ mod tests {
         let much = (usize::MAX / 2, 413, Duration::ZERO);
         for (bytes, status, waits) in [within, above, much] {
             let mut connection = connect(ROOM)?;
-            let head = head_of_an_object(&format!("Content-Length: {bytes}"));
-            connection.program.write_all(head.as_bytes()).await?;
+            let beginning = head_of_an_object(&format!("Content-Length: {bytes}"));
+            connection.program.write_all(beginning.as_bytes()).await?;
             let (heard, took) = connection.rest().await?;
             assert!(is_answer(&heard, status), "{bytes}: {heard}");
             assert_eq!(took, waits, "{bytes}");
@@ -461,14 +476,14 @@ mod tests {
     async fn a_body_that_is_there_in_the_last_moment_is_taken_and_a_later_one_is_not() -> TestResult
     {
         let object = pod_of(200, "web");
-        let head = head_of_an_object("Content-Length: 200");
+        let beginning = head_of_an_object("Content-Length: 200");
         for (comes_after, status) in [
             (TIME_FOR_A_BODY.saturating_sub(MOMENT), 201),
             (TIME_FOR_A_BODY + MOMENT, 408),
         ] {
             let mut connection = connect(ROOM)?;
-            connection.program.write_all(head.as_bytes()).await?;
-            // It comes byte by byte, and the time is for all of it.
+            connection.program.write_all(beginning.as_bytes()).await?;
+            // It comes piece by piece, and the time is for all of it.
             let (last, first) = object.as_bytes().split_last().ok_or("no object")?;
             let mut pieces = first.chunks(20);
             let pause = comes_after / 10;
