@@ -854,7 +854,11 @@ async fn a_wrong_password_for_an_older_device_is_not_tried_over_and_over() -> Te
     })?;
     hub.until_it_has_trouble(Trouble::WrongPassword).await?;
     let asked = washer.asked_for("/").len();
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // It goes on telling how it is.
+    for _ in 0..3 {
+        washer.tells(hub.changes()?).await?;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     assert_eq!(washer.asked_for("/").len(), asked);
     hub.stop().await
 }
@@ -936,5 +940,24 @@ async fn a_device_that_tells_is_asked_less_often() -> TestResult {
     let asked = washer.asked_for("/status").len();
     tokio::time::sleep(quick().ask * 4).await;
     assert_eq!(washer.asked_for("/status").len(), asked);
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_long_message_is_heard_to_its_end() -> TestResult {
+    let mut model = washer();
+    // The last value is behind some thousand characters.
+    model.values.remove(0);
+    for _ in 0..300 {
+        model = model.having("relay_0", "something", "", json!(12.5));
+    }
+    let model = model.having("relay_0", "output", "", json!(1));
+    let washer = Classic::plug_in(model).await?;
+    let mut config = settings(vec![washer.told()?])?;
+    config.pace.ask = Duration::from_secs(600);
+    let hub = Hub::set_up(config)?;
+    hub.until_it_is("switch.washer", "off").await?;
+    washer.tells(hub.changes()?).await?;
+    hub.until_it_is("switch.washer", "on").await?;
     hub.stop().await
 }
