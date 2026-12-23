@@ -3,8 +3,9 @@
 
 use super::Net;
 use if_addrs::{IfAddr, Interface};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::path::Path;
 
 /// Where to look for devices.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -100,6 +101,19 @@ pub fn links(interfaces: &Interfaces) -> io::Result<Vec<Link>> {
         link.nets.sort();
     }
     Ok(links.into_values().collect())
+}
+
+/// Where Linux has a folder for each network, with its name.
+pub const NAMES: &str = "/sys/class/net";
+
+/// The names of all networks of this computer: those in `folder`, where they are
+/// without a cable as well, and those with an address.
+pub fn names_in(folder: &Path) -> BTreeSet<String> {
+    let folders = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let folders = folders.filter_map(|entry| entry.file_name().into_string().ok());
+    let with_address = if_addrs::get_if_addrs().unwrap_or_default();
+    let with_address = with_address.into_iter().map(|interface| interface.name);
+    folders.chain(with_address).collect()
 }
 
 #[cfg(test)]

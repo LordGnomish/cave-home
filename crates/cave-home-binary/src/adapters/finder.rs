@@ -21,11 +21,14 @@ use cave_home_finder::{
 };
 use cave_home_hub::Home;
 use std::net::IpAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior, interval};
+
+/// The section.
+const NAME: &str = "finder";
 
 pub struct LooksAround;
 
@@ -55,7 +58,7 @@ impl Adapter for LooksAround {
     type Running = Option<Running>;
 
     fn read(reading: &mut Reading, _: &HomeSettings) -> Option<Wanted> {
-        match reading.section("finder", wanted) {
+        match reading.section(NAME, wanted) {
             None => Some(Wanted::Usual),
             Some(Wanted::Nothing) => None,
             wanted => wanted,
@@ -96,6 +99,19 @@ impl Adapter for LooksAround {
             finder.stop().await;
         }
     }
+}
+
+/// Where the settings in `folder` say that the home does not look around, if they
+/// do.
+#[must_use]
+pub fn where_it_is_off(folder: &Path) -> Option<String> {
+    let mut reading = Reading::of(folder);
+    let read = reading.section(NAME, |section| {
+        let place = section.nodes.first()?.place.to_string();
+        Some((wanted(section)?, place))
+    });
+    let (wanted, place) = read?;
+    (wanted == Wanted::Nothing).then_some(place)
 }
 
 fn wanted(section: &Section<'_>) -> Option<Wanted> {

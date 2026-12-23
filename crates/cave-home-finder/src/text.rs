@@ -19,11 +19,14 @@ pub fn clean(text: &str) -> Option<String> {
 fn is_hidden(character: char) -> bool {
     character.is_control()
         || matches!(character,
-            '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+            // Letters of Korean without a shape.
+            '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}'
+            | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
 }
 
 /// `text` as one word that a person can type: letters, digits and `-_.:@`, and
-/// `-` for everything else.
+/// `-` for everything else. Letters that show nothing are left out: nobody could
+/// type them.
 pub fn word(text: &str) -> String {
     let plain = |c: char| {
         if c.is_alphanumeric() || "-_.:@".contains(c) {
@@ -32,7 +35,9 @@ pub fn word(text: &str) -> String {
             '-'
         }
     };
-    text.chars().take(LONGEST).map(plain).collect()
+    let is_seen = |c: &char| !(c.is_alphanumeric() && is_hidden(*c));
+    let seen = text.chars().filter(is_seen);
+    seen.take(LONGEST).map(plain).collect()
 }
 
 /// The hexadecimal digits of `text` in small letters, if there are `count` of

@@ -97,6 +97,8 @@ impl FinderError {
 pub enum Trouble {
     /// This computer is in no network of the home.
     NoNetwork,
+    /// The settings name a network that this computer does not have.
+    NoSuchNetwork { network: String },
     /// The system does not say in which networks this computer is.
     NetworksUnknown { reason: String },
     /// It cannot listen in a network, mostly because another program has the
@@ -123,6 +125,20 @@ impl Trouble {
                      Wi-Fi bağlantısını kontrol et",
                 ])
                 .to_owned(),
+            Self::NoSuchNetwork { network } => match language {
+                Language::English => format!(
+                    "`finder` in configuration.yaml names the network `{network}`, and your hub \
+                     has none of that name — `ip link` shows the names of those it has"
+                ),
+                Language::German => format!(
+                    "`finder` in configuration.yaml nennt das Netzwerk `{network}`, und dein Hub \
+                     hat keines mit diesem Namen — `ip link` zeigt die Namen von denen, die er hat"
+                ),
+                Language::Turkish => format!(
+                    "configuration.yaml içindeki `finder`, `{network}` ağını söylüyor, ama \
+                     hub'ında bu adda bir ağ yok — `ip link` hub'ındaki ağların adlarını gösterir"
+                ),
+            },
             Self::NetworksUnknown { reason } => match language {
                 Language::English => format!(
                     "your hub cannot see your home network ({reason}), so it does not find any \

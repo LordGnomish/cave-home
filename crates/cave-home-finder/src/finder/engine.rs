@@ -7,7 +7,7 @@ use crate::book::Book;
 use crate::found::Change;
 use crate::kind::Kind;
 use crate::mdns::Listener;
-use crate::net::{Heard, Link, Sockets, Way, links};
+use crate::net::{Heard, Interfaces, Link, NAMES, Sockets, Way, links, names_in};
 use crate::pace::Pace;
 use crate::sighting::Sighting;
 use crate::ssdp::{Description, Job, Neighbours, fetch};
@@ -16,8 +16,9 @@ use crate::words::{FinderError, Trouble};
 use crate::{knx, table, unifi};
 use fastrand::Rng;
 use parking_lot::Mutex;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -325,7 +326,7 @@ impl Engine {
         }
         if self.networks.is_empty() {
             self.lonely_since.get_or_insert(now);
-            troubles.push(Trouble::NoNetwork);
+            troubles.extend(self.why_there_is_none(&names_in(Path::new(NAMES))));
         } else {
             self.lonely_since = None;
         }
@@ -334,6 +335,26 @@ impl Engine {
         }
         self.network_troubles = troubles;
         self.tell_troubles();
+    }
+
+    /// Why there is no network to look in, on a computer that has networks with
+    /// the names `there`.
+    fn why_there_is_none(&self, there: &BTreeSet<String>) -> Vec<Trouble> {
+        let Interfaces::Only(names) = &self.config.interfaces else {
+            return vec![Trouble::NoNetwork];
+        };
+        let is_nowhere = |name: &&String| !there.contains(*name);
+        let mut troubles: Vec<Trouble> = names
+            .iter()
+            .filter(is_nowhere)
+            .map(|network| Trouble::NoSuchNetwork {
+                network: network.clone(),
+            })
+            .collect();
+        if troubles.len() < names.len() || names.is_empty() {
+            troubles.push(Trouble::NoNetwork);
+        }
+        troubles
     }
 
     /// A network is there: it is new, or it was there before.
@@ -509,7 +530,9 @@ impl Engine {
             .is_some_and(|since| since.elapsed() < GRACE);
         let mut logged = Vec::new();
         for trouble in troubles {
-            if trouble == Trouble::NoNetwork && is_too_early {
+            let is_no_network =
+                matches!(trouble, Trouble::NoNetwork | Trouble::NoSuchNetwork { .. });
+            if is_no_network && is_too_early {
                 continue;
             }
             if !self.logged.contains(&trouble) {
@@ -626,7 +649,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::net::{Interfaces, Net};
+    use crate::net::Net;
     use crate::testing::{Answer, Folder, LINK, TestResult, at};
     use std::io;
 

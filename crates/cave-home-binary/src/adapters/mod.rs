@@ -38,6 +38,8 @@ mod tasmota;
 mod vacuums;
 mod zigbee;
 
+pub use finder::where_it_is_off;
+
 use crate::Component;
 use crate::configuration::{HomeSettings, Reading};
 use crate::log::log_line;
@@ -178,12 +180,16 @@ impl AtHome {
 
 /// An adapter in the list of all of them.
 struct Entry {
+    #[cfg(test)]
+    name: &'static str,
     component: Component,
     read: fn(&mut Reading, &HomeSettings) -> Option<Box<dyn Part>>,
 }
 
 const fn entry<A: Adapter>() -> Entry {
     Entry {
+        #[cfg(test)]
+        name: A::NAME,
         component: A::COMPONENT,
         read: |reading, home| {
             let settings = A::read(reading, home)?;
