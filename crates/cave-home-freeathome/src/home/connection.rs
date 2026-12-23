@@ -9,7 +9,7 @@
 
 use super::shown::Shown;
 use super::stored;
-use super::things::{View, press, things};
+use super::things::{Thing, View, press, things};
 use super::way::Link;
 use super::{FreeAtHomeConfig, FreeAtHomeStatus, LOG};
 use crate::client::{Events, FreeAtHomeClient};
@@ -18,7 +18,7 @@ use crate::error::{FreeAtHomeError, Result as ClientResult};
 use crate::event::{DatapointUpdate, FreeAtHomeEvent};
 use crate::reconnect::Backoff;
 use crate::tls::{AccessPointCertificate, Fingerprint};
-use cave_home_free_home::{ChannelId, DatapointId, DeviceSerial, SysAp};
+use cave_home_free_home::{Channel, ChannelId, DatapointId, DeviceSerial, Lang, SysAp};
 use cave_home_hub::{Home, Refused};
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -283,15 +283,17 @@ impl Connection {
         let pace = self.config.pace;
         let client = self.shared.client.clone();
         let link = self.shared.link.clone();
+        client.certificate().try_again();
         let mut events = client.events(pace.ping).await?;
         let mut repeats = Repeats {
             until: Instant::now() + pace.repeats,
             heard: HashSet::new(),
         };
-        let house = Self::first_look(&client, &mut events, &mut repeats).await?;
+        let (house, presses) = Self::first_look(&client, &mut events, &mut repeats).await?;
         let mut looked_at = Instant::now();
         let mut look_at = looked_at + self.take(house).await?;
         self.has_looked = true;
+        self.press(&presses)?;
 
         let mut look: Option<(Look, Since)> = None;
         loop {
@@ -329,20 +331,29 @@ impl Connection {
         }
     }
 
-    /// Ask for everything, and listen in the meantime.
+    /// Ask for everything, and listen in the meantime. Returns as well what
+    /// has changed since the answer was made: somebody may have rung.
     async fn first_look(
         client: &FreeAtHomeClient,
         events: &mut Events,
         repeats: &mut Repeats,
-    ) -> Result<SysAp, End> {
+    ) -> Result<(SysAp, Vec<DatapointUpdate>), End> {
         let mut since = Since::default();
+        let mut said_so_far = Vec::new();
         let mut answer = std::pin::pin!(client.configuration());
         loop {
             tokio::select! {
                 house = &mut answer => {
                     let mut house = house?;
+                    said_so_far.retain(|update: &DatapointUpdate| {
+                        let (channel, point) = (update.channel(), update.datapoint());
+                        let before =
+                            house.set_value(update.serial(), channel, point, update.value());
+                        !point.is_input()
+                            && before.is_some_and(|before| before.as_deref() != Some(update.value()))
+                    });
                     since.onto(&mut house);
-                    return Ok(house);
+                    return Ok((house, said_so_far));
                 }
                 said = events.next() => {
                     let Some(said) = said? else {
@@ -350,7 +361,10 @@ impl Connection {
                         return Err(FreeAtHomeError::WebSocket(error).into());
                     };
                     let updates = said.iter().filter_map(FreeAtHomeEvent::as_datapoint_update);
-                    repeats.heard.extend(updates.map(address));
+                    for update in updates {
+                        repeats.heard.insert(address(update));
+                        said_so_far.push(update.clone());
+                    }
                     since.hear(&said);
                 }
             }
@@ -435,7 +449,7 @@ impl Connection {
                         continue;
                     };
                     if !repeats.has(update, before.as_deref()) && !point.is_input() {
-                        presses.push(update);
+                        presses.push(update.clone());
                     }
                     changed.insert((serial.to_string(), channel), serial.clone());
                 }
@@ -449,18 +463,30 @@ impl Connection {
             }
         }
         let language = self.config.language;
-        let find = |serial: &DeviceSerial, id: ChannelId| {
-            let device = house.device(serial)?;
-            let channel = device.channels.iter().find(|channel| channel.id() == id)?;
-            Some((channel, things(device, channel, language)))
-        };
         for ((_, channel), serial) in &changed {
-            for thing in find(serial, *channel).into_iter().flat_map(|found| found.1) {
+            for thing in find(house, serial, *channel, language)
+                .into_iter()
+                .flat_map(|found| found.1)
+            {
                 self.shown.refresh(&thing)?;
             }
         }
-        for update in presses {
-            let Some((channel, things)) = find(update.serial(), update.channel()) else {
+        self.press(&presses)?;
+        Ok(look)
+    }
+
+    /// Report what `updates` say that somebody has pressed.
+    fn press(&mut self, updates: &[DatapointUpdate]) -> Result<(), Refused> {
+        let Some(house) = &self.house else {
+            return Ok(());
+        };
+        for update in updates {
+            let Some((channel, things)) = find(
+                house,
+                update.serial(),
+                update.channel(),
+                self.config.language,
+            ) else {
                 continue;
             };
             let mut points = channel.datapoints().iter();
@@ -473,7 +499,7 @@ impl Connection {
                 }
             }
         }
-        Ok(look)
+        Ok(())
     }
 
     /// The access point cannot be reached, for the reason `error`.
@@ -504,6 +530,18 @@ impl Connection {
         let _ = self.shown.end();
         *self.shared.status.lock() = FreeAtHomeStatus::Stopped;
     }
+}
+
+/// A channel, and the things it is in the home.
+fn find<'h>(
+    house: &'h SysAp,
+    serial: &DeviceSerial,
+    id: ChannelId,
+    language: Lang,
+) -> Option<(&'h Channel, Vec<Thing>)> {
+    let device = house.device(serial)?;
+    let channel = device.channels.iter().find(|channel| channel.id() == id)?;
+    Some((channel, things(device, channel, language)))
 }
 
 /// When somebody may look at everything, having done so at `looked_at`: soon,

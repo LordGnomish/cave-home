@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::sync::{Mutex as Turn, Notify, Semaphore};
-use tokio::time::Instant;
+use tokio::time::{Instant, timeout};
 
 /// How many commands are on their way to the access point at once. "All lamps
 /// off" is one for each lamp, and the access point is a small computer.
@@ -33,9 +33,17 @@ const AT_ONCE: usize = 4;
 /// point had closed, so it is made once more.
 const STALE: Duration = Duration::from_secs(1);
 
-/// So long after a command to move, a blind is taken for one that moves even
-/// if nobody has said so yet.
-const STARTS_WITHIN: Duration = Duration::from_secs(3);
+/// How long a command may take until the access point has taken it, with the
+/// time it waits for others.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// So long after a command the access point may still say how a blind was
+/// before.
+const SETTLES_WITHIN: Duration = Duration::from_secs(3);
+
+/// So long after a command a blind may move without anybody saying so. A large
+/// awning takes about two minutes.
+const LONGEST_WAY: Duration = Duration::from_secs(180);
 
 /// The way of all commands to one access point.
 pub struct Link {
@@ -168,6 +176,47 @@ struct Lane {
     wire: Turn<(u64, Option<Result<(), ControlError>>)>,
 }
 
+/// What is known about how a blind moves.
+#[derive(Default)]
+struct Motion {
+    /// The access point says that it does.
+    is_shown: bool,
+    /// When somebody asked it to, unless it has been there since.
+    asked_at: Option<Instant>,
+    /// Whether the access point has said since that it moves.
+    has_started: bool,
+    /// When it was stopped, unless it has gone on since.
+    stopped_at: Option<Instant>,
+}
+
+impl Motion {
+    fn is_asked(&mut self) {
+        self.asked_at = Some(Instant::now());
+        self.has_started = false;
+        self.stopped_at = None;
+    }
+
+    /// The access point has said how it is.
+    fn is_told(&mut self, moves: bool) {
+        let is_long_ago = |at: Instant| at.elapsed() >= SETTLES_WITHIN;
+        self.is_shown = moves;
+        if moves {
+            self.has_started = true;
+            self.stopped_at = self.stopped_at.filter(|at| !is_long_ago(*at));
+        } else {
+            let is_over = |at| self.has_started || is_long_ago(at);
+            self.asked_at = self.asked_at.filter(|at| !is_over(*at));
+            self.stopped_at = None;
+        }
+    }
+
+    /// Whether it may move, so that a stop is no step of the slats.
+    fn may_move(&self) -> bool {
+        let is_on_its_way = |at: Instant| at.elapsed() < LONGEST_WAY;
+        self.stopped_at.is_none() && (self.is_shown || self.asked_at.is_some_and(is_on_its_way))
+    }
+}
+
 /// The way from the home to one thing.
 pub struct Way {
     link: Arc<Link>,
@@ -178,8 +227,9 @@ pub struct Way {
     /// thermostat.
     fine: Lane,
     eco: Lane,
-    /// When somebody wanted a blind to move last.
-    moved_at: Mutex<Option<Instant>>,
+    motion: Mutex<Motion>,
+    /// Held while a stop is on its way.
+    stopping: Turn<()>,
     /// How the home shows the thing.
     state: Mutex<String>,
     /// When the button was pressed, until the home shows it.
@@ -194,7 +244,8 @@ impl Way {
             main: Lane::default(),
             fine: Lane::default(),
             eco: Lane::default(),
-            moved_at: Mutex::default(),
+            motion: Mutex::default(),
+            stopping: Turn::default(),
             state: Mutex::default(),
             pressed: Mutex::default(),
         }
@@ -202,6 +253,9 @@ impl Way {
 
     /// The home shows the thing as `state` from now on.
     pub fn is_shown(&self, state: &str) {
+        self.motion
+            .lock()
+            .is_told(["opening", "closing"].contains(&state));
         state.clone_into(&mut self.state.lock());
     }
 
@@ -210,11 +264,27 @@ impl Way {
         self.pressed.lock().take()
     }
 
-    /// Whether the blind moves, or somebody has just asked it to.
-    fn moves(&self) -> bool {
-        let is_moving = ["opening", "closing"].contains(&self.state.lock().as_str());
-        let moved_at = *self.moved_at.lock();
-        is_moving || moved_at.is_some_and(|at| at.elapsed() < STARTS_WITHIN)
+    /// Stop the blind, once for each time it moves. To one that stands still it
+    /// would be one step of the slats.
+    async fn stop(&self) -> Result<(), ControlError> {
+        // Whoever comes second learns first what has become of the first one.
+        let _turn = self.stopping.lock().await;
+        let asked_at = {
+            let motion = self.motion.lock();
+            if !motion.may_move() {
+                return Ok(());
+            }
+            motion.asked_at
+        };
+        self.ask(&Wish::Stop).await?;
+        let mut motion = self.motion.lock();
+        // Somebody may have it move again already.
+        if motion.asked_at == asked_at {
+            motion.asked_at = None;
+            motion.stopped_at = Some(Instant::now());
+        }
+        drop(motion);
+        Ok(())
     }
 
     /// Have the lamp go on as `wanted`. What else there is in it the home does
@@ -242,9 +312,7 @@ impl Way {
         let wish = match command {
             Cover::Open => Wish::Open,
             Cover::Close => Wish::Close,
-            // To a blind that stands still it would be one step.
-            Cover::Stop if !self.moves() => return Ok(()),
-            Cover::Stop => Wish::Stop,
+            Cover::Stop => return self.stop().await,
             Cover::Position(open) => Wish::Position(open.get()),
             Cover::OpenTilt => Wish::Slats(100),
             Cover::CloseTilt => Wish::Slats(0),
@@ -290,13 +358,8 @@ impl Way {
     /// Ask for `wish`. It is done when the access point has taken it.
     async fn ask(&self, wish: &Wish) -> Result<(), ControlError> {
         let (pairing, value) = self.target.command(wish)?;
-        let moves = match wish {
-            Wish::Open | Wish::Close | Wish::Position(_) => Some(Some(Instant::now())),
-            Wish::Stop => Some(None),
-            _ => None,
-        };
-        if let Some(at) = moves {
-            *self.moved_at.lock() = at;
+        if let Wish::Open | Wish::Close | Wish::Position(_) = wish {
+            self.motion.lock().is_asked();
         }
         match wish {
             // Every press counts.
@@ -327,7 +390,9 @@ impl Way {
         }
         let (newest, wanted) = *lane.newest.lock();
         let (pairing, value) = wanted.ok_or(ControlError::NotSupported)?;
-        let answer = self.write(pairing, &value, true).await;
+        // A second stop would be a step.
+        let can_repeat = pairing != Pairing::StopStep;
+        let answer = self.write(pairing, &value, can_repeat).await;
         *wire = (newest, Some(answer.clone()));
         drop(wire);
         answer
@@ -429,7 +494,7 @@ impl Target {
 
 impl Control for Way {
     fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
-        Box::pin(async move {
+        let done = async move {
             match command {
                 Command::TurnOn(wanted) => self.turn_on(&wanted).await,
                 Command::TurnOff(_) => self.ask(&Wish::Off).await,
@@ -440,6 +505,12 @@ impl Control for Way {
                 Command::Press => self.press().await,
                 _ => Err(ControlError::NotSupported),
             }
+        };
+        Box::pin(async move {
+            timeout(PATIENCE, done).await.unwrap_or_else(|_| {
+                self.link.troubled.notify_one();
+                Err(gone())
+            })
         })
     }
 }

@@ -64,7 +64,9 @@ state of a button is when it was pressed last from here.
 
 A command changes the state when the access point says so, and not before. A
 command that fails is the error of the call. For each thing one command is on
-its way at a time, and only the newest one waits behind it.
+its way at a time, and only the newest one waits behind it. One that has no
+answer after ten seconds has failed. A blind is stopped once for each time it
+moves, because to one that stands still a stop is one step of the slats.
 
 ## The connection
 
@@ -90,6 +92,7 @@ its way at a time, and only the newest one waits behind it.
 - Find the access point by itself; more than one access point in a home.
 - Tell a press in the first minute after a start from what the access point only
   repeats, if it says the same as the last one.
+- Hear a press while there is no connection.
 
 It has not been tried with a real access point yet.
 

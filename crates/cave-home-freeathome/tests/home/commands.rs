@@ -3,6 +3,7 @@
 
 use crate::point::{Line, Obeys};
 use crate::support::{Changes, House, TestResult, within};
+use futures_util::future::join_all;
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -284,5 +285,53 @@ async fn a_command_that_was_cut_off_is_tried_once_more() -> TestResult {
     let why = house.refused("button.press", id, Value::Null).await?;
     assert!(why.contains("free@home is not responding"), "{why}");
     assert_eq!(house.point.commands("Stairs light").len(), 1);
+    house.stop().await
+}
+
+/// Everything in the house, and an access point that never answers: nobody
+/// waits longer because others wait as well.
+#[tokio::test]
+async fn many_commands_without_an_answer_end_together() -> TestResult {
+    let house = House::start().await?;
+    house.point.behave(|manners| manners.obeys = Obeys::Never);
+    let ids: Vec<String> = ["light", "switch", "cover"]
+        .into_iter()
+        .flat_map(|domain| house.home.states().all(Some(domain)))
+        .map(|state| state.entity_id)
+        .collect();
+    assert!(ids.len() > 8, "{ids:?}");
+    let started = std::time::Instant::now();
+    let asked = ids.iter().map(|id| async {
+        let service = if id.starts_with("cover") {
+            "cover.open_cover"
+        } else {
+            "homeassistant.turn_on"
+        };
+        house.refused(service, id, Value::Null).await
+    });
+    for why in join_all(asked).await {
+        let why = why?;
+        assert!(why.contains("free@home is not responding"), "{why}");
+    }
+    assert!(started.elapsed() < Duration::from_secs(15));
+    house.stop().await
+}
+
+/// The access point is a small computer.
+#[tokio::test]
+async fn four_commands_at_once_are_the_most() -> TestResult {
+    let house = House::start().await?;
+    house
+        .point
+        .behave(|manners| manners.slow_command = Duration::from_millis(100));
+    house.call("switch.turn_on", "all", Value::Null).await?;
+    house.call("cover.open_cover", "all", Value::Null).await?;
+    let (switches, covers) = tokio::join!(
+        house.call("switch.turn_off", "all", Value::Null),
+        house.call("cover.close_cover", "all", Value::Null),
+    );
+    switches?;
+    covers?;
+    assert_eq!(house.point.most_at_once(), 4);
     house.stop().await
 }

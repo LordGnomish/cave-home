@@ -4,10 +4,12 @@
 use crate::point::{AccessPoint, PASSWORD, USER};
 use crate::support::{House, Scratch, TestResult, config, quick, within};
 use cave_home_freeathome::home::FILE_NAME;
-use cave_home_freeathome::{Credentials, FreeAtHome, FreeAtHomeStatus};
+use cave_home_freeathome::{Credentials, FreeAtHome, FreeAtHomeStatus, Pace};
 use cave_home_hub::{Home, HomeConfig};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt as _;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 #[tokio::test]
@@ -162,4 +164,83 @@ async fn nobody_reads_the_password_in_the_settings() -> TestResult {
     let text = format!("{settings:?} {:?}", house.free_at_home);
     assert!(text.contains(USER) && !text.contains(PASSWORD), "{text}");
     house.stop().await
+}
+
+/// A password does not become right by trying it often.
+#[tokio::test]
+async fn a_refused_password_is_not_tried_again_soon() -> TestResult {
+    let mut house = House::start().await?;
+    house.free_at_home.stop().await;
+    let pace = Pace {
+        longest_pause: Duration::from_secs(60),
+        ..quick()
+    };
+    let mut config = config(&house.point, house.folder.path(), pace);
+    config.credentials = Credentials::new(USER, "another-word");
+    house.free_at_home = FreeAtHome::start(&config, &house.home)?;
+    house.until_it_is(FreeAtHomeStatus::NotSignedIn).await?;
+    let before = house.point.signed().len();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(house.point.signed().len(), before);
+    house.stop().await
+}
+
+/// Another device was at the address, and now nobody is.
+#[tokio::test]
+async fn nobody_at_the_address_is_not_another_access_point() -> TestResult {
+    let mut house = House::start().await?;
+    house.point.is_replaced().await?;
+    house
+        .until_it_is(FreeAtHomeStatus::OtherAccessPoint)
+        .await?;
+    let found = house.free_at_home.certificate();
+    house.point.goes_away().await;
+    house.until_it_is(FreeAtHomeStatus::Away).await?;
+    // A person can still say that it was the right one.
+    assert_eq!(house.free_at_home.certificate(), found);
+    house.stop().await
+}
+
+/// Reads along with everything that the libraries write into the log.
+struct Reader {
+    lines: AtomicUsize,
+    found: Mutex<Option<String>>,
+}
+
+static READER: Reader = Reader {
+    lines: AtomicUsize::new(0),
+    found: Mutex::new(None),
+};
+
+impl log::Log for Reader {
+    fn enabled(&self, _: &log::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        self.lines.fetch_add(1, Ordering::Relaxed);
+        let text = record.args().to_string();
+        let encoded = Credentials::new(USER, PASSWORD).basic_auth_header_value();
+        if text.contains(PASSWORD) || text.contains(&encoded) {
+            *self.found.lock() = Some(text);
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+#[tokio::test]
+async fn nobody_reads_the_password_in_the_log() -> TestResult {
+    log::set_logger(&READER)?;
+    log::set_max_level(log::LevelFilter::Trace);
+    let house = House::start().await?;
+    house
+        .call("light.turn_off", "light.kitchen_ceiling", Value::Null)
+        .await?;
+    house.until_heard().await?;
+    house.stop().await?;
+    log::set_max_level(log::LevelFilter::Off);
+    assert!(READER.lines.load(Ordering::Relaxed) > 0);
+    assert_eq!(*READER.found.lock(), None);
+    Ok(())
 }

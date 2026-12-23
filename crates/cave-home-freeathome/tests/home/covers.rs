@@ -201,3 +201,87 @@ async fn slats_open_and_close() -> TestResult {
     }
     house.stop().await
 }
+
+/// Nobody hears that it moves, because the connection is dead and nobody has
+/// noticed yet. It can be stopped for as long as it may move.
+#[tokio::test]
+async fn a_blind_that_says_nothing_can_be_stopped() -> TestResult {
+    let house = House::start().await?;
+    let id = "cover.bedroom_shutter";
+    house
+        .point
+        .behave(|manners| manners.obeys = crate::point::Obeys::Silently);
+    house.call("cover.open_cover", id, Value::Null).await?;
+    tokio::time::sleep(std::time::Duration::from_millis(3200)).await;
+    house.call("cover.stop_cover", id, Value::Null).await?;
+    let written = || house.point.commands("Bedroom shutter");
+    assert_eq!(written().pop(), Some((33, "0".to_owned())));
+    assert_eq!(written().len(), 2);
+    // It has moved, and says that it is there.
+    house.call("cover.open_cover", id, Value::Null).await?;
+    house.point.says("Bedroom shutter", 288, "2")?;
+    house.until_state(id, "opening").await?;
+    house.point.says("Bedroom shutter", 289, "0")?;
+    house.point.says("Bedroom shutter", 288, "1")?;
+    house.until_state(id, "open").await?;
+    house.call("cover.stop_cover", id, Value::Null).await?;
+    assert_eq!(written().len(), 3);
+    // It is asked to and says some time later that it stands still.
+    house.call("cover.open_cover", id, Value::Null).await?;
+    tokio::time::sleep(std::time::Duration::from_millis(3200)).await;
+    house.point.says("Bedroom shutter", 288, "1")?;
+    house.until_heard().await?;
+    house.call("cover.stop_cover", id, Value::Null).await?;
+    assert_eq!(written().len(), 4);
+    house.stop().await
+}
+
+/// A second stop would turn the slats by one step.
+#[tokio::test]
+async fn a_blind_is_stopped_once() -> TestResult {
+    let house = House::start().await?;
+    let id = "cover.kitchen_blind";
+    let stops = || {
+        let mut written = house.point.commands("Kitchen blind");
+        written.retain(|(pairing, _)| *pairing == 33);
+        written.len()
+    };
+    house.point.says("Kitchen blind", 288, "3")?;
+    house.until_state(id, "closing").await?;
+    let obeys = |obeys| house.point.behave(|manners| manners.obeys = obeys);
+    // Two at once, and one more before it says that it stands still.
+    obeys(crate::point::Obeys::Silently);
+    house
+        .point
+        .behave(|manners| manners.slow_command = std::time::Duration::from_millis(50));
+    let stop = || house.call("cover.stop_cover", id, Value::Null);
+    let (one, two) = tokio::join!(stop(), stop());
+    one?;
+    two?;
+    stop().await?;
+    assert_eq!(stops(), 1);
+    // It goes on all the same, and says so much later.
+    tokio::time::sleep(std::time::Duration::from_millis(3200)).await;
+    house.point.says("Kitchen blind", 289, "80")?;
+    house.until_has(id, "current_position", &json!(20)).await?;
+    stop().await?;
+    assert_eq!(stops(), 2);
+    house.point.says("Kitchen blind", 288, "1")?;
+    house.until_state(id, "open").await?;
+    // The connection ends after the access point has taken the stop.
+    house.point.says("Kitchen blind", 288, "3")?;
+    house.until_state(id, "closing").await?;
+    obeys(crate::point::Obeys::HangsUpAfterwards);
+    let _ = stop().await;
+    house.until_state(id, "open").await?;
+    assert_eq!(stops(), 3);
+    // One that was refused can be tried again.
+    house.point.says("Kitchen blind", 288, "3")?;
+    house.until_state(id, "closing").await?;
+    obeys(crate::point::Obeys::Not);
+    house.refused("cover.stop_cover", id, Value::Null).await?;
+    obeys(crate::point::Obeys::Aloud);
+    stop().await?;
+    assert_eq!(stops(), 5);
+    house.stop().await
+}

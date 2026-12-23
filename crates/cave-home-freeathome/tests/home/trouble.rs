@@ -123,3 +123,39 @@ fn a_person_reads_how_it_is() {
         }
     }
 }
+
+/// The same in frames that are not too long themselves.
+#[tokio::test]
+async fn a_message_in_too_many_parts_ends_the_connection() -> TestResult {
+    let house = House::start().await?;
+    house.point.behave(|manners| manners.says_in_parts = true);
+    // One in parts is read like any other.
+    house.until_heard().await?;
+    assert_eq!(house.point.looks(), 1);
+    house.point.send(&"x".repeat(3 << 20));
+    house
+        .until("the connection is made again", || house.point.looks() == 2)
+        .await?;
+    // Nobody took it for a message that is not understood.
+    let opened = house.point.paths();
+    let opened = opened.iter().filter(|path| path.ends_with("/ws")).count();
+    assert_eq!(opened, 2);
+    house.until_heard().await?;
+    house.stop().await
+}
+
+/// Nobody follows the access point to another place.
+#[tokio::test]
+async fn another_place_is_not_asked() -> TestResult {
+    let house = House::start().await?;
+    let place = "/fhapi/v1/api/rest/another-place";
+    house
+        .point
+        .behave(|manners| manners.configuration = Some((302, place.to_owned())));
+    house
+        .point
+        .changes(|house| json!({ "devices": house["devices"] }));
+    house.until_it_is(FreeAtHomeStatus::Away).await?;
+    assert!(!house.point.paths().contains(&place.to_owned()));
+    house.stop().await
+}

@@ -14,16 +14,18 @@ use std::time::Duration;
 use cave_home_free_home::{ChannelId, DatapointId, DeviceSerial, SysAp};
 use futures_util::{SinkExt as _, StreamExt as _};
 use parking_lot::Mutex;
-use reqwest::Url;
+use reqwest::header::{
+    AUTHORIZATION, CONNECTION, HeaderValue, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY,
+    SEC_WEBSOCKET_VERSION, UPGRADE,
+};
+use reqwest::{StatusCode, Upgraded, Url};
 use serde_json::Value as Json;
-use tokio::net::TcpStream;
 use tokio::time::{Instant, timeout, timeout_at};
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
-use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode};
-use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
-use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
-use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::handshake::client::generate_key;
+use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
+use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 
 use crate::config::ClientConfig;
 use crate::error::{FreeAtHomeError, Result};
@@ -57,7 +59,6 @@ pub struct FreeAtHomeClient {
     http: reqwest::Client,
     config: ClientConfig,
     certificate: Arc<AccessPointCertificate>,
-    socket_tls: Arc<rustls::ClientConfig>,
     metrics: Arc<Metrics>,
     /// The resolved SysAP UUID (datapoint/device paths are addressed by it).
     /// Seeded from the config override, otherwise learned from the first
@@ -96,7 +97,6 @@ impl FreeAtHomeClient {
             http,
             config,
             certificate: certificate.clone(),
-            socket_tls: Arc::new(certificate.client().map_err(failed)?),
             metrics: Arc::new(Metrics::new()),
             sysap_uuid: Arc::new(Mutex::new(seed)),
         })
@@ -122,6 +122,14 @@ impl FreeAtHomeClient {
         self.config.auth().basic_auth_header_value()
     }
 
+    /// The same, for nobody to print.
+    fn signature(&self) -> Result<HeaderValue> {
+        let mut value = HeaderValue::from_str(&self.authorization_header())
+            .map_err(|e| FreeAtHomeError::Config(e.to_string()))?;
+        value.set_sensitive(true);
+        Ok(value)
+    }
+
     /// Issue one REST request and return the response body.
     pub async fn send_rest(&self, request: RestRequest) -> Result<String> {
         let url = request.url(&self.config.rest_base_url());
@@ -138,7 +146,7 @@ impl FreeAtHomeClient {
         };
         let start = Instant::now();
         let answer = builder
-            .header(reqwest::header::AUTHORIZATION, self.authorization_header())
+            .header(AUTHORIZATION, self.signature()?)
             .timeout(limit)
             .send()
             .await;
@@ -253,35 +261,46 @@ impl FreeAtHomeClient {
     /// connection is lost when there has been none of either for three times
     /// as long.
     pub async fn events(&self, ping: Duration) -> Result<Events> {
-        let failed = |e: SocketError| match e {
-            SocketError::Http(answer)
-                if [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN].contains(&answer.status()) =>
-            {
+        let key = generate_key();
+        // It begins as a request like any other: `wss` is `https` until then.
+        let url = self.config.ws_url().replacen("ws", "http", 1);
+        let request = self
+            .http
+            .get(url)
+            .header(AUTHORIZATION, self.signature()?)
+            .header(CONNECTION, "Upgrade")
+            .header(UPGRADE, "websocket")
+            .header(SEC_WEBSOCKET_VERSION, "13")
+            .header(SEC_WEBSOCKET_KEY, &key);
+        let opening = async {
+            let answer = request.send().await.map_err(|e| failed(&e))?;
+            let status = answer.status();
+            if let StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN = status {
                 self.metrics.record_auth_failure();
-                FreeAtHomeError::Auth(format!("SysAP rejected credentials ({})", answer.status()))
+                return Err(FreeAtHomeError::Auth(format!(
+                    "SysAP rejected credentials ({status})"
+                )));
             }
-            e => FreeAtHomeError::WebSocket(e.to_string()),
+            let accepted = answer.headers().get(SEC_WEBSOCKET_ACCEPT);
+            let is_fine = accepted.is_some_and(|accepted| {
+                accepted.as_bytes() == derive_accept_key(key.as_bytes()).as_bytes()
+            });
+            if status != StatusCode::SWITCHING_PROTOCOLS || !is_fine {
+                return Err(FreeAtHomeError::WebSocket(format!(
+                    "SysAP returned {status}"
+                )));
+            }
+            answer.upgrade().await.map_err(|e| failed(&e))
         };
-        let mut request = self.config.ws_url().into_client_request().map_err(failed)?;
-        let value = HeaderValue::from_str(&self.authorization_header())
-            .map_err(|e| FreeAtHomeError::WebSocket(e.to_string()))?;
-        request.headers_mut().insert(AUTHORIZATION, value);
+        let stream = timeout(ANSWER_LIMIT, opening)
+            .await
+            .map_err(|_| FreeAtHomeError::WebSocket("no answer in time".to_string()))??;
         let limits = WebSocketConfig {
             max_message_size: Some(LONGEST_MESSAGE),
             max_frame_size: Some(LONGEST_MESSAGE),
             ..WebSocketConfig::default()
         };
-        let connector = Connector::Rustls(self.socket_tls.clone());
-        let opening = tokio_tungstenite::connect_async_tls_with_config(
-            request,
-            Some(limits),
-            true,
-            Some(connector),
-        );
-        let (socket, _) = timeout(ANSWER_LIMIT, opening)
-            .await
-            .map_err(|_| FreeAtHomeError::WebSocket("no answer in time".to_string()))?
-            .map_err(failed)?;
+        let socket = WebSocketStream::from_raw_socket(stream, Role::Client, Some(limits)).await;
         let now = Instant::now();
         Ok(Events {
             socket,
@@ -334,7 +353,7 @@ fn failed(error: &reqwest::Error) -> FreeAtHomeError {
 /// What the access point says on the WebSocket. The connection ends when this
 /// is dropped.
 pub struct Events {
-    socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    socket: WebSocketStream<Upgraded>,
     ping: Duration,
     /// When the last frame came, whatever was in it.
     heard_at: Instant,

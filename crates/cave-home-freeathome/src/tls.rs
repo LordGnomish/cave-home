@@ -85,6 +85,8 @@ struct Seen {
     is_settled: bool,
     /// The one of the last connection.
     last: Option<Fingerprint>,
+    /// Whether that was another one, since somebody tried last.
+    is_other: bool,
 }
 
 impl AccessPointCertificate {
@@ -96,6 +98,7 @@ impl AccessPointCertificate {
                 expected: known,
                 is_settled: known.is_some(),
                 last: None,
+                is_other: false,
             }),
             algorithms: ALGORITHMS,
         })
@@ -108,12 +111,11 @@ impl AccessPointCertificate {
         self.seen.lock().last
     }
 
-    /// Whether the last connection was refused because the other end has
-    /// another certificate.
+    /// Whether the last attempt has failed because the other end has another
+    /// certificate.
     #[must_use]
     pub fn is_other(&self) -> bool {
-        let seen = self.seen.lock();
-        seen.last.is_some() && seen.last != seen.expected
+        self.seen.lock().is_other
     }
 
     /// The access point has taken the name and the password: the certificate
@@ -122,6 +124,11 @@ impl AccessPointCertificate {
         let mut seen = self.seen.lock();
         let is_new = !std::mem::replace(&mut seen.is_settled, true);
         seen.expected.filter(|_| is_new)
+    }
+
+    /// Somebody tries to connect from here on.
+    pub(crate) fn try_again(&self) {
+        self.seen.lock().is_other = false;
     }
 
     /// The first connection has come to nothing, so another one may be the
@@ -158,7 +165,8 @@ impl ServerCertVerifier for AccessPointCertificate {
         let is_other = {
             let mut seen = self.seen.lock();
             seen.last = Some(found);
-            *seen.expected.get_or_insert(found) != found
+            seen.is_other = *seen.expected.get_or_insert(found) != found;
+            seen.is_other
         };
         if is_other {
             let refused = CertificateError::ApplicationVerificationFailure;

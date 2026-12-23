@@ -141,3 +141,36 @@ async fn what_is_only_repeated_is_no_press() -> TestResult {
     house.until_has(id, "event_type", &json!("off")).await?;
     house.stop().await
 }
+
+/// Somebody rings while the home still asks how everything is.
+#[tokio::test]
+async fn a_ring_while_the_home_starts_is_heard() -> TestResult {
+    let point = AccessPoint::start().await?;
+    point.behave(|manners| manners.slow = std::time::Duration::from_millis(400));
+    let folder = crate::support::Scratch::new()?;
+    let data_dir = folder.path().to_owned();
+    let home = cave_home_hub::Home::start(cave_home_hub::HomeConfig { data_dir })?;
+    let config = crate::support::config(&point, folder.path(), quick());
+    let free_at_home = cave_home_freeathome::FreeAtHome::start(&config, &home)?;
+    let house = House {
+        point,
+        home,
+        free_at_home,
+        folder,
+    };
+    house
+        .until("somebody asks", || house.point.looks() == 1)
+        .await?;
+    // What it only says once more is no ring.
+    house.point.repeats();
+    house.point.says("Door bell", 2, "1")?;
+    house.point.says("Door bell", 2, "0")?;
+    house.until_it_is(FreeAtHomeStatus::Connected).await?;
+    house
+        .until_has("event.door_bell", "event_type", &json!("ring"))
+        .await?;
+    house.until_heard().await?;
+    assert_eq!(house.state("event.sink_left_wall_switch"), "unknown");
+    assert_eq!(house.state("event.bed_wall_switch"), "unknown");
+    house.stop().await
+}

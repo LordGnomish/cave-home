@@ -24,6 +24,8 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::Role;
+use tokio_tungstenite::tungstenite::protocol::frame::Frame;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::{Data, OpCode};
 
 pub const USER: &str = "example-user";
 pub const PASSWORD: &str = "example-word";
@@ -39,6 +41,8 @@ pub struct Manners {
     pub slow: Duration,
     /// It takes so long for a command.
     pub slow_command: Duration,
+    /// It says long things in several frames.
+    pub says_in_parts: bool,
     /// What it does with commands.
     pub obeys: Obeys,
     /// What it does with connections.
@@ -72,6 +76,8 @@ pub enum Obeys {
     Never,
     /// It ends the connection instead of an answer, and behaves again.
     HangsUpOnce,
+    /// The same, after it has done what it was told.
+    HangsUpAfterwards,
 }
 
 /// A command that has reached the access point: the name of the channel, the
@@ -89,8 +95,11 @@ struct Inner {
     written: Mutex<Vec<(Instant, Written)>>,
     /// How often somebody has asked for the configuration.
     looks: Mutex<usize>,
-    /// The `Authorization` of every request.
+    /// The `Authorization` of every request, and the path.
     signed: Mutex<Vec<String>>,
+    paths: Mutex<Vec<String>>,
+    /// How many commands it is busy with, and the most there ever were.
+    busy: Mutex<(usize, usize)>,
     says: broadcast::Sender<String>,
 }
 
@@ -114,6 +123,8 @@ impl AccessPoint {
             written: Mutex::default(),
             looks: Mutex::default(),
             signed: Mutex::default(),
+            paths: Mutex::default(),
+            busy: Mutex::default(),
             says: broadcast::channel(4096).0,
         });
         let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -159,6 +170,15 @@ impl AccessPoint {
 
     pub fn signed(&self) -> Vec<String> {
         self.inner.signed.lock().clone()
+    }
+
+    pub fn paths(&self) -> Vec<String> {
+        self.inner.paths.lock().clone()
+    }
+
+    /// The most commands it was ever busy with at once.
+    pub fn most_at_once(&self) -> usize {
+        self.inner.busy.lock().1
     }
 
     /// Something in the house says `value`, and everybody hears of it.
@@ -295,6 +315,7 @@ impl Inner {
             let request = next_request(&mut socket, &mut read).await?;
             let signed = request.headers.get("authorization").cloned();
             self.signed.lock().push(signed.clone().unwrap_or_default());
+            self.paths.lock().push(request.path.clone());
             let encoded =
                 base64::engine::general_purpose::STANDARD.encode(format!("{USER}:{PASSWORD}"));
             let is_known = signed == Some(format!("Basic {encoded}"));
@@ -305,8 +326,14 @@ impl Inner {
             } else {
                 self.answer(&request).await?
             };
+            // Another place, if that is the answer.
+            let (body, place) = if status == 302 {
+                (String::new(), format!("Location: {body}\r\n"))
+            } else {
+                (body, String::new())
+            };
             let head = format!(
-                "HTTP/1.1 {status} Example\r\nContent-Type: application/json\r\n\
+                "HTTP/1.1 {status} Example\r\nContent-Type: application/json\r\n{place}\
                  Content-Length: {}\r\n\r\n",
                 body.len()
             );
@@ -339,7 +366,16 @@ impl Inner {
                 std::future::pending::<()>().await;
             }
             tokio::select! {
-                text = said.recv() => socket.send(Message::Text(text.ok()?)).await.ok()?,
+                text = said.recv() => {
+                    let text = text.ok()?;
+                    if self.manners.lock().says_in_parts {
+                        for frame in in_parts(&text) {
+                            socket.send(Message::Frame(frame)).await.ok()?;
+                        }
+                    } else {
+                        socket.send(Message::Text(text)).await.ok()?;
+                    }
+                }
                 frame = socket.next() => {
                     // Whoever listens may only listen, and ping.
                     match frame?.ok()? {
@@ -436,7 +472,13 @@ impl Inner {
             return Some((404, "Not Found".to_owned()));
         };
         self.written.lock().push((Instant::now(), written.clone()));
+        {
+            let mut busy = self.busy.lock();
+            busy.0 += 1;
+            busy.1 = busy.1.max(busy.0);
+        }
         tokio::time::sleep(manners.slow_command).await;
+        self.busy.lock().0 -= 1;
         match manners.obeys {
             Obeys::Never => std::future::pending().await,
             Obeys::Error => return Some((502, "Bad Gateway".to_owned())),
@@ -445,6 +487,11 @@ impl Inner {
             }
             Obeys::HangsUpOnce => {
                 self.manners.lock().obeys = Obeys::Aloud;
+                return None;
+            }
+            Obeys::HangsUpAfterwards => {
+                self.manners.lock().obeys = Obeys::Aloud;
+                self.obey(&written);
                 return None;
             }
             Obeys::Silently => {}
@@ -533,6 +580,21 @@ fn find<'a>(
         }
     }
     None
+}
+
+/// `text` as one message in frames of a megabyte.
+fn in_parts(text: &str) -> Vec<Frame> {
+    let parts: Vec<&[u8]> = text.as_bytes().chunks(1 << 20).collect();
+    let last = parts.len().saturating_sub(1);
+    let frame = |(place, part): (usize, &[u8])| {
+        let kind = if place == 0 {
+            Data::Text
+        } else {
+            Data::Continue
+        };
+        Frame::message(part.to_vec(), OpCode::Data(kind), place == last)
+    };
+    parts.into_iter().enumerate().map(frame).collect()
 }
 
 /// A message that says that a datapoint has a value.
