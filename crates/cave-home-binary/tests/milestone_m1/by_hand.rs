@@ -12,6 +12,17 @@ use std::os::unix::fs::{MetadataExt, chown};
 /// The user the home runs as when the system starts it.
 const SERVICE: u32 = 64_997;
 
+const RULE: &str = r#"
+- alias: "Light for whoever gets up first"
+  triggers:
+    - trigger: time
+      at: "06:30"
+  actions:
+    - action: light.turn_on
+      target:
+        entity_id: light.reading_lamp
+"#;
+
 /// Everything the home saves meanwhile belongs to whoever has its folder. If it
 /// were root's, the service could not read it, and would never start again.
 ///
@@ -20,7 +31,7 @@ const SERVICE: u32 = 64_997;
 async fn a_home_that_somebody_runs_as_root_leaves_no_file_of_root_behind() -> TestResult {
     let folder = Scratch::new()?;
     let rules = folder.path().join("automations.yaml");
-    fs::write(&rules, "- alias: Later\n  triggers: []\n  actions: []\n")?;
+    fs::write(&rules, RULE)?;
     if fs::metadata(folder.path())?.uid() == 0 {
         for path in [folder.path(), &rules] {
             chown(path, Some(SERVICE), Some(SERVICE))?;

@@ -27,6 +27,8 @@ subpath = "homeassistant"
 cave-home-automation = { path = "../cave-home-automation" }
 # The registries of devices, entities and areas.
 cave-home-core       = { path = "../cave-home-core" }
+# Whose the files in the data folder are.
+cave-home-files      = { path = "../cave-home-files" }
 futures     = "0.3"
 # The lock on the data folder (flock(2)). The standard library has one from Rust
 # 1.89 on.

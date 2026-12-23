@@ -31,9 +31,8 @@ use crate::settings::Log;
 use crate::words;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 /// The name of the file in the data folder.
@@ -138,11 +137,7 @@ impl KeptFile {
             Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
             _ => {}
         }
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&unfinished)?;
+        let mut file = cave_home_files::create(&unfinished)?;
         file.write_all(&content)?;
         file.sync_all()?;
         fs::rename(&unfinished, self.folder.join(FILE_NAME))?;

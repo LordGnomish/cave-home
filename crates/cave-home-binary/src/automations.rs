@@ -32,9 +32,9 @@ use cave_home_automation::rules::{self, MAX_BYTES, Note, Problem, ProblemKind, R
 use cave_home_hub::{Home, Refused};
 use missing::Missing;
 use std::fmt::{self, Write as _};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 /// The name of the file in the data folder, the one it has in Home Assistant.
@@ -417,11 +417,7 @@ fn keep(folder: &Path, text: &str) -> io::Result<()> {
         Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
         _ => {}
     }
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&unfinished)?;
+    let mut file = cave_home_files::create(&unfinished)?;
     let written = file
         .write_all(text.as_bytes())
         .and_then(|()| file.sync_all())
