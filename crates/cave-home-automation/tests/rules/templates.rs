@@ -85,6 +85,33 @@ fn a_text_and_a_number_have_no_order() -> TestResult {
     ])
 }
 
+/// The same when a list is long and has the other thing somewhere in it, a
+/// thermometer that is gone say. `nan` is a number without an order: nobody
+/// says where it comes, and it is no error.
+#[test]
+fn a_long_list_is_in_order_or_it_is_an_error() -> TestResult {
+    let mixed_up = |other: &str| {
+        let item = |n: u32| match n % 6 {
+            4 => other.to_owned(),
+            _ => (n * 37 % 101).to_string(),
+        };
+        (0..100).map(item).collect::<Vec<_>>().join(", ")
+    };
+    let (texts, nothing) = (mixed_up("'warm'"), mixed_up("none"));
+    let (numbers, nan) = (mixed_up("7"), mixed_up("'nan' | float"));
+    let sorted = |list: &str, rest: &str| format!("([{list}] | sort{rest}");
+    let cases = [
+        (sorted(&texts, " | length) == 100"), Error),
+        (sorted(&nothing, " | length) == 100"), Error),
+        (sorted(&nothing, "(reverse=true) | length) == 100"), Error),
+        (sorted(&nan, " | length) == 100"), Met),
+        (sorted(&numbers, "(reverse=true) | first) == 100"), Met),
+        (sorted(&numbers, " | first) == 0"), Met),
+    ];
+    let cases: Vec<(&str, Answer)> = cases.iter().map(|(t, a)| (t.as_str(), *a)).collect();
+    check(&cases)
+}
+
 /// A lamp without a brightness is not darker than another one.
 #[test]
 fn nothing_is_less_than_no_number() -> TestResult {
