@@ -7,6 +7,7 @@
 //! has no point in it, and of a number with one the part behind it is left out.
 //! Only `true` and `false` are no numbers here, which Python takes for 1 and 0.
 
+use crate::Clock;
 use crate::command::Percent;
 use serde_json::{Map, Value};
 use std::ops::RangeInclusive;
@@ -16,24 +17,37 @@ use std::time::Duration;
 #[derive(Debug, Clone, Copy)]
 pub struct Fields<'a> {
     values: &'a Map<String, Value>,
+    clock: &'a Clock,
     is_checked: bool,
 }
 
 impl<'a> Fields<'a> {
-    /// Those of a call that nobody has read yet.
-    pub(crate) const fn new(values: &'a Map<String, Value>) -> Self {
+    /// Those of a call that nobody has read yet, in a home with this `clock`.
+    pub(crate) const fn new(values: &'a Map<String, Value>, clock: &'a Clock) -> Self {
         Self {
             values,
+            clock,
             is_checked: false,
         }
     }
 
     /// Those of a call that has been checked, and is carried out now.
-    pub(crate) const fn checked(values: &'a Map<String, Value>) -> Self {
+    pub(crate) const fn checked(values: &'a Map<String, Value>, clock: &'a Clock) -> Self {
         Self {
             values,
+            clock,
             is_checked: true,
         }
+    }
+
+    /// Those that are in one field of this call.
+    pub(crate) const fn inside(self, values: &'a Map<String, Value>) -> Self {
+        Self { values, ..self }
+    }
+
+    /// The clock that somebody means who says a time.
+    pub(crate) const fn clock(self) -> &'a Clock {
+        self.clock
     }
 
     /// Have the log say `what` is odd about the call and no error. Every call
@@ -305,6 +319,7 @@ mod tests {
     fn numbers_and_words() {
         let least_to_most = |x: Field<'_>| x.number_in(-0.5..=1.0);
         assert_eq!(field(&json!("-0.5"), least_to_most), Ok(-0.5));
+        assert_eq!(field(&json!(" 7.5 "), Field::number), Ok(7.5));
         let wrong = "takes -0.5 to 1 for `x`".to_owned();
         assert_eq!(field(&json!(1.01), least_to_most), Err(wrong));
         for value in [json!("inf"), json!("nan"), json!([1]), json!(false)] {
@@ -335,6 +350,7 @@ mod tests {
             (json!(90), 90_000),
             (json!("1.5"), 1_500),
             (json!("01:30"), 5_400_000),
+            (json!(" 1 : 30 "), 5_400_000),
             (json!("0:0:2.5"), 2_500),
             (json!("00:90:00"), 5_400_000),
             (json!({ "minutes": 1, "seconds": "30" }), 90_000),
@@ -365,8 +381,8 @@ mod tests {
     #[test]
     fn one_field_or_another() {
         let values = json!({ "a": 1, "b": 2 });
-        let empty = Map::new();
-        let fields = Fields::new(values.as_object().unwrap_or(&empty));
+        let (empty, clock) = (Map::new(), Clock::system());
+        let fields = Fields::new(values.as_object().unwrap_or(&empty), &clock);
         let name = |names| fields.one_of(names).map(|one| one.map(Field::name));
         assert_eq!(name(&["b", "c"]), Ok(Some("b")));
         assert_eq!(name(&["c", "d"]), Ok(None));

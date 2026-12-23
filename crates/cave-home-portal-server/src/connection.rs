@@ -408,6 +408,40 @@ mod tests {
         Ok(())
     }
 
+    /// Have somebody new sign in.
+    async fn sign_in(hub: &Hub, browser: &mut DuplexStream) -> TestResult {
+        let visitor = Cookie::new()?;
+        let password = hub.show.site.sign_in.password();
+        let form = format!("password={password}&token={}", visitor.form_token());
+        let request = head_of_a_form("/sign-in", &visitor, form.len()) + &form;
+        browser.write_all(request.as_bytes()).await?;
+        let head = until(browser, "\r\n\r\n").await?;
+        assert!(head.contains("location: /\r\n"), "{head}");
+        Ok(())
+    }
+
+    /// A tablet on the wall has asked for nothing for longer than all the
+    /// others. A Portal that runs notices its open page also when it saves who
+    /// is signed in, which it does after every sign-in. Nobody saves here.
+    #[tokio::test(start_paused = true)]
+    async fn a_sign_in_does_not_end_the_session_of_an_open_page() -> TestResult {
+        let hub = Hub::new()?;
+        let site = &hub.show.site;
+        let today = SystemTime::now();
+        let signed_in = site.sessions.find(vec![hub.signed_in()?], today);
+        let on_the_wall = signed_in.ok_or("nobody is signed in")?.id;
+        let _page = site.streams.open(on_the_wall);
+        for _ in 1..SESSIONS {
+            sleep(MOMENT).await;
+            hub.signed_in()?;
+        }
+        sleep(MOMENT).await;
+        sign_in(&hub, &mut hub.connect(ROOM).browser).await?;
+        assert_eq!(site.sessions.to_keep(&[], today).len(), SESSIONS);
+        assert!(site.sessions.touch(on_the_wall, today));
+        Ok(())
+    }
+
     /// While the clock stands still all sessions were used at the same moment.
     /// Then it can be any of them that makes room for another one, also one
     /// with an open page.
@@ -426,15 +460,8 @@ mod tests {
             }
         }
         let mut connection = hub.connect(ROOM);
-        let browser = &mut connection.browser;
         for _ in 0..SESSIONS {
-            let visitor = Cookie::new()?;
-            let (password, token) = (site.sign_in.password(), visitor.form_token());
-            let form = format!("name=family&password={password}&token={token}");
-            let request = head_of_a_form("/sign-in", &visitor, form.len()) + &form;
-            browser.write_all(request.as_bytes()).await?;
-            let head = until(browser, "\r\n\r\n").await?;
-            assert!(head.starts_with("HTTP/1.1 303"), "{head}");
+            sign_in(&hub, &mut connection.browser).await?;
         }
         let context = Context::from_waker(Waker::noop());
         for (id, page) in &pages {

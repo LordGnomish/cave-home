@@ -55,7 +55,7 @@ linux_min_kernel = "7.1"
 # anew with them: 0.25 is the model alone.
 fill_ratio              = 0.25
 fill_ratio_basis        = "area/hierarchy model + typed card model + auto-dashboard generator + entity→tile view-model (light/switch/lock/cover/climate/sensor/scene/camera) + EN/DE/TR labels + Developer-view gate + theme/responsive model, all implemented & tested; the pages of 2026-12-23 (home, sign-in, problems, events, files, headers) are implemented & tested and not counted yet; the server, the sign-in and the subscription to the states are in cave-home-portal-server; REST API, editor persistence, other pages deferred"
-test_count              = 235   # 106 unit + 127 integration + 2 doc tests; what the script does is not among them, see [[unmapped]]
+test_count              = 237   # 106 unit + 129 integration + 2 doc tests; what the script does is not among them, see [[unmapped]]
 test_port_ratio         = 0.0   # tests designed first-party, none ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-019 phase disposition
 honest_ratio            = 1.00  # 0.25 / (0.25 + (1-0.25)*(1-1.00)) = 1.00
@@ -153,7 +153,7 @@ note     = "ADR-019: battery_charging, connectivity, plug, power, running and up
 [[unmapped]]
 area     = "HTML for the models that have none yet"
 priority = "phase-1b"
-note     = "ADR-019: energy, Hue, UniFi and the voice assistant have a page model and no page; the cards of the Developer view, the summary of a room and the picture of a camera are left out of the home's page. The page of a device has no control yet for the temperature of a thermostat, the code of a lock and the volume of a speaker, and no line of the last day. Names and rooms cannot be changed on a page yet."
+note     = "ADR-019: energy, Hue, UniFi and the voice assistant have a page model and no page; the cards of the Developer view, the summary of a room and the picture of a camera are left out of the home's page. The page of a device has no control yet for the temperature of a thermostat, the code of a lock and the volume of a speaker, and no line of the last day."
 
 [[unmapped]]
 area     = "Live entity-state streaming"

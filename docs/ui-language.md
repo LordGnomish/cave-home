@@ -125,7 +125,7 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | First device: `{}` is a file name | Hub'ındaki {} dosyasında yazıyor. | It is in the file {} on your hub. | Es steht in der Datei {} auf deinem Hub. |
 | Page does not hear from the hub | Evinle bağlantı koptu. Gördüklerin güncel olmayabilir. Wi-Fi bağlantını kontrol et. | The connection to your home is lost. What you see may be out of date. Check your Wi-Fi. | Die Verbindung zu deinem Zuhause ist unterbrochen. Was du siehst, ist vielleicht nicht mehr aktuell. Prüfe dein WLAN. |
 | Page hears from the hub again | Evinle yeniden bağlantı kuruldu. | Connected to your home again. | Wieder mit deinem Zuhause verbunden. |
-| Button did nothing | Olmadı. Biraz bekle ve yeniden dene. | That did not work. Wait a moment and try again. | Das hat nicht geklappt. Warte einen Moment und versuche es noch einmal. |
+| Button or sign-in did nothing | Olmadı. Biraz bekle ve yeniden dene. | That did not work. Wait a moment and try again. | Das hat nicht geklappt. Warte einen Moment und versuche es noch einmal. |
 | Page does not update by itself | Bu sayfa, açıldığı andaki durumu gösterir. Değişiklikleri görmek için sayfayı yenile. | This page shows how things were when it was opened. Load it again to see what has changed. | Diese Seite zeigt, wie es beim Öffnen war. Lade sie neu, um Änderungen zu sehen. |
 | Links at the top of a page: to the home and to the room | Geri | Back | Zurück |
 | Device: since when it is as it is | Son değişiklik: {} | Last change: {} | Letzte Änderung: {} |
@@ -181,7 +181,9 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | Room: opens the form for its name | Odanın adını değiştir | Rename this room | Raum umbenennen |
 | Sign-in: heading, button | Giriş yap | Sign in | Anmelden |
 | Sign-in: wrong password | Şifre doğru değil. Kontrol et ve yeniden dene. | The password is not right. Check it and try again. | Das Passwort stimmt nicht. Prüfe es und versuche es noch einmal. |
+| … after some others, so that the next try has to wait | Bir sonraki deneme birkaç saniye sürebilir. | The next try can take a few seconds. | Der nächste Versuch kann ein paar Sekunden dauern. |
 | Sign-in: too many others at the same moment | Şu anda başkaları giriş yapıyor. Biraz bekle ve yeniden dene. | Others are signing in right now. Wait a moment and try again. | Gerade melden sich andere an. Warte einen Moment und versuche es noch einmal. |
+| Sign-in: the browser has not sent back the cookie of the page | Olmadı. Yeniden dene. Yine olursa bu sayfayı başka bir uygulamayla ya da başka bir telefonda veya bilgisayarda aç. | That did not work. Try again. If it happens again, open this page in another app, or on another phone or computer. | Das hat nicht geklappt. Versuche es noch einmal. Wenn es wieder passiert, öffne diese Seite mit einer anderen App oder auf einem anderen Handy oder Computer. |
 | Sign-out: heading, link at the end of the home | Çıkış yap | Sign out | Abmelden |
 | … button for this phone, tablet or computer | Buradan çıkış yap | Sign out here | Hier abmelden |
 | … button for all of them | Her yerden çıkış yap | Sign out everywhere | Überall abmelden |

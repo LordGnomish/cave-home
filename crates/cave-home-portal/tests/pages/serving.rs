@@ -29,12 +29,14 @@ fn every_page() -> Result<Pages, Box<dyn std::error::Error>> {
     let first = Entry::First { name: "x" };
     let wrong = Entry::Wrong { name: "x" };
     let later = Entry::Later { name: "x" };
+    let no_cookie = Entry::NoCookie { name: "x" };
     let mut pages = vec![
         ("home", page_of(&home, &states, Lang::En)?),
         ("start", page_of(&Home::new(), &States::new(), Lang::En)?),
         ("sign-in", html::document(&pages.sign_in(first))?),
         ("wrong entry", html::document(&pages.sign_in(wrong))?),
         ("later entry", html::document(&pages.sign_in(later))?),
+        ("no cookie", html::document(&pages.sign_in(no_cookie))?),
         ("problem", html::document(&pages.problem(Problem::Hub))?),
         ("sign-out", html::document(&pages.sign_out())?),
         ("room", page_of_a_room(&home, &states, "living", Lang::En)?),

@@ -75,6 +75,9 @@ sudo journalctl -u cave-home -o cat --no-pager
 sudo cat /var/lib/cave-home/portal-sign-in.txt
 ```
 
+If another program has one of the ports, the log says so: put the option for
+another one into the file `/etc/default/cave-home`, which explains itself.
+
 **4. Add the lamp.** It has a web page of its own. Enter this under
 *Configuration*, *Configure MQTT*, and save. A few seconds later the lamp is on
 the page of your home, with a button.
@@ -87,10 +90,22 @@ the page of your home, with a button.
 | Password | the one that `sudo cat /var/lib/cave-home/device-sign-in.txt` shows |
 | Topic | a word that no other device has, `porch` for example |
 
+**If the lamp does not appear** within a minute, look at the last lines of the
+log, with the first command of step 3:
+
+- *A device … could not sign in*: the user or the password in the lamp is
+  wrong. The dashes belong to the password, and it is not the one for your
+  family.
+- No such line: the lamp has not found your home. Look at Host and Port, and
+  at the *Console* on the page of the lamp, which says what it tries.
+- It signs in and does not appear all the same: *Full Topic*, below *Topic*,
+  has to be `%prefix%/%topic%/`, as it is in a new lamp.
+
 The page and the connection of the devices are **not encrypted yet**: keep the
 ports 8123 and 1883 inside the network of your home. Everything your home
 knows is in `/var/lib/cave-home`: the two sign-ins, the names of your devices
-(`names-and-rooms.json`) and your rules. Copy that folder to have a backup.
+(`names-and-rooms.json`) and your rules.
+[Save a copy of it](docs/install.md#save-your-home) now and then.
 
 ### Write the first rule
 
@@ -110,19 +125,21 @@ sudo cave-home devices
       from: "off"
       to: "on"
   actions:
-    - action: light.toggle
+    - action: homeassistant.toggle
       target:
         entity_id: light.porch
 ```
 
 Whenever `switch.door` goes from off to on, the home toggles `light.porch`.
 With `from: "off"` nothing happens when the switch only comes back after a
-power cut. A lamp that cannot be dimmed is a `switch` for your home, and its
-action is `switch.toggle`.
+power cut. A lamp that cannot be dimmed is a `switch` for your home, and
+`homeassistant.toggle` is for both. Other actions are for one kind alone:
+`light.turn_on` with a brightness for a `light`, `switch.turn_on` for a
+`switch`.
 
-A rule can be for a whole room: with `area_id: kitchen` in the place of
-`entity_id: light.porch` it is for every light in the kitchen. The rooms stand
-in `names-and-rooms.json` in the data folder, each with its `id`.
+A rule can be for a whole room: with `light.toggle` and `area_id: kitchen` in
+the place of `entity_id: light.porch` it is for every light in the kitchen. The
+rooms stand in `names-and-rooms.json` in the data folder, each with its `id`.
 
 The home reads the file when it starts. Look for mistakes first, the home can
 keep running meanwhile:

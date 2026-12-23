@@ -99,6 +99,7 @@ impl Hub {
         let lines = Lines::default();
         let prepared = PreparedPortal::prepare(PortalConfig {
             data_dir: folder.path().to_owned(),
+            name: None,
             device_sign_in: DeviceAccess {
                 address: "192.0.2.7".to_owned(),
                 name: "lamps".to_owned(),

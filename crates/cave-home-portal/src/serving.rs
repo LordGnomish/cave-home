@@ -18,7 +18,7 @@
 //! | `GET` [`EVENTS`] | the events of [`crate::live`] for the home, with [`EVENT_HEADERS`] |
 //! | `GET` [`Address::events`] | the events for that page |
 //! | `GET` [`SIGN_IN`] | [`Pages::sign_in`], with [`PAGE_HEADERS`] |
-//! | `POST` [`SIGN_IN`] with [`field::NAME`], [`field::PASSWORD`], [`field::TOKEN`] | `303 See Other` to [`HOME`], or [`Pages::sign_in`] again |
+//! | `POST` [`SIGN_IN`] with [`field::NAME`], [`field::PASSWORD`], [`field::TOKEN`] | `303 See Other` to [`HOME`], or back to [`SIGN_IN`], where [`Pages::sign_in`] says once what was wrong |
 //! | `GET` of an address [`file()`] knows | the file, with [`File::headers`]; without a sign-in, the page for signing in needs them too |
 //!
 //! Somebody who has to sign in first is sent to [`SIGN_IN`] with `303 See
@@ -26,6 +26,11 @@
 //! the script of the page follows and opens the sign-in. It makes no difference
 //! whether a form comes from the script or from the browser itself; the answer
 //! is the same.
+//!
+//! No page is the answer to a password: a browser could not go back to it
+//! later. There is one exception. A browser that keeps no cookies cannot be
+//! told on the next page what was wrong, so it gets that page as the answer,
+//! with `403 Forbidden`.
 //!
 //! [`Together`]: crate::together::Together
 //! [`Pages::device`]: crate::page::Pages::device
