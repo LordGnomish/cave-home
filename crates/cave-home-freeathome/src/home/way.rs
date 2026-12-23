@@ -595,4 +595,15 @@ mod tests {
         motion.asks.iter_mut().for_each(|ask| ask.at = long_ago);
         assert!(!motion.may_move());
     }
+
+    #[test]
+    fn what_was_asked_before_is_not_kept() {
+        let mut motion = Motion::default();
+        for _ in 0..3 {
+            let number = motion.ask();
+            motion.is_taken(number);
+        }
+        assert_eq!(motion.asks.len(), 1);
+        assert_eq!(motion.last(), Some(3));
+    }
 }
