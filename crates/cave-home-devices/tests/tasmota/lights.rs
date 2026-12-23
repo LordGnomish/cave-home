@@ -133,6 +133,101 @@ async fn a_light_with_colors_changes_over_to_white_and_back() -> TestResult {
     hub.stop().await
 }
 
+#[tokio::test]
+async fn a_light_is_told_the_color_or_the_white_it_has() -> TestResult {
+    // What it is like, what somebody wants, and what it is told before it is
+    // told to go on.
+    for (values, wanted) in [
+        (
+            json!({ "Dimmer": 80, "Color": "6666", "CT": 300 }),
+            // In mireds, and no warmer or colder than there is.
+            &[
+                (json!({ "color_temp_kelvin": 4000 }), &[("CT", "250")][..]),
+                (
+                    json!({ "color_temp_kelvin": 1000, "brightness_pct": 30 }),
+                    &[("Dimmer", "30"), ("CT", "500")],
+                ),
+                (json!({ "color_temp_kelvin": 10000 }), &[("CT", "153")]),
+            ][..],
+        ),
+        (
+            json!({ "Dimmer": 60, "Color": "004C99", "HSBColor": "210,100,60" }),
+            // How bright it is, is said with the color. It stays as it is if
+            // nobody wants it otherwise.
+            &[
+                (
+                    json!({ "hs_color": [359.6, 49.5] }),
+                    &[("HSBColor", "360,50,60")],
+                ),
+                (
+                    json!({ "color_name": "blue", "brightness_pct": 30 }),
+                    &[("HSBColor", "240,100,30")],
+                ),
+            ],
+        ),
+        (
+            json!({ "Dimmer": 60, "Color": "00000099", "HSBColor": "0,0,0", "White": 60 }),
+            &[
+                (json!({ "white": true }), &[("White", "60")]),
+                (json!({ "white": 128 }), &[("White", "50")]),
+                (
+                    json!({ "rgb_color": [255, 0, 0] }),
+                    &[("HSBColor", "0,100,60")],
+                ),
+            ],
+        ),
+        (
+            json!({
+                "Dimmer": 60, "Color": "004C990000", "HSBColor": "210,100,60",
+                "White": 0, "CT": 153,
+            }),
+            &[
+                (json!({ "color_temp_kelvin": 4000 }), &[("CT", "250")]),
+                (
+                    json!({ "xy_color": [0.701, 0.299] }),
+                    &[("HSBColor", "0,100,60")],
+                ),
+            ],
+        ),
+        (
+            json!({ "Dimmer": 60 }),
+            &[(json!({ "color_name": "blue" }), &[])],
+        ),
+    ] {
+        let scratch = Scratch::new()?;
+        let (hub, mut lamp) = home_with(&scratch, &values).await?;
+        for (data, told) in wanted {
+            hub.call("light.turn_on", LAMP, data.clone()).await?;
+            for (name, payload) in *told {
+                let command = lamp.command().await?;
+                assert_eq!(command.topic, format!("cmnd/lamp/{name}"), "{data}");
+                assert_eq!(command.payload, *payload, "{data}");
+            }
+            let command = lamp.command().await?;
+            assert_eq!(command.topic, "cmnd/lamp/POWER1", "{data}");
+            assert_eq!(command.payload, "1", "{data}");
+        }
+        hub.stop().await?;
+    }
+    Ok(())
+}
+
+/// A lamp keeps how bright it was while it is off, also if that is not at all.
+#[tokio::test]
+async fn a_color_is_seen_on_a_light_that_was_dimmed_to_nothing() -> TestResult {
+    let scratch = Scratch::new()?;
+    let values = json!({ "Dimmer": 0, "Color": "000000", "HSBColor": "210,100,0" });
+    let hub = Hub::start(&scratch).await?;
+    let mut lamp = light(&values).plug_in(&hub).await?;
+    hub.until_it_is(LAMP, "off").await?;
+    hub.call("light.turn_on", LAMP, json!({ "color_name": "blue" }))
+        .await?;
+    let command = lamp.command().await?;
+    assert_eq!(command.topic, "cmnd/lamp/HSBColor");
+    assert_eq!(command.payload, "240,100,100");
+    hub.stop().await
+}
+
 /// It has said how bright it is, and not whether it shows a color or white.
 #[tokio::test]
 async fn a_light_does_not_say_that_it_is_white_before_it_has() -> TestResult {
