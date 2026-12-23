@@ -33,12 +33,12 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 12 entries under [[mapped]], 12 under [[unmapped]].
-fill_ratio          = 0.50
-fill_ratio_basis    = "12 [[mapped]] of 24 [[mapped]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 12 entries under [[mapped]], 11 under [[unmapped]].
+fill_ratio          = 0.52
+fill_ratio_basis    = "12 [[mapped]] of 23 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.50 / (0.50 + (1-0.50)*(1-1.00))
+honest_ratio        = 1.00  # 0.52 / (0.52 + (1-0.52)*(1-1.00))
 
 # ---- mapped (implemented and tested) -----------------------------------------
 
@@ -63,7 +63,7 @@ spec = "One sign-in for the people of the home, made at the first start; compare
 ours = "src/sign_in.rs::{People,is_right}, on cave-home-sign-in"
 
 [[mapped]]
-spec = "Wrong tries slow down the next ones, for one address and for all together. Four tries of one address wait, and 32 altogether; one more is told at once to try again in a moment and does not count. After a try that did not succeed the browser is sent back to the page for signing in (303), which says why, once, so that somebody can go back to every page. A line in the log now and then. What was typed is in neither"
+spec = "Wrong tries slow down the next ones, for one address and for all together. Four tries of one address wait, and 32 altogether; one more is told at once to try again in a moment and does not count. After a try that did not succeed the browser is sent back to the page for signing in (303), which says why, once, and when the next try has to wait; so somebody can go back to every page. A browser that has not sent back its cookie is told at once what else to try. A line in the log now and then. What was typed is in neither"
 ours = "src/tries.rs::Tries, src/message.rs::Message"
 
 [[mapped]]
@@ -121,11 +121,6 @@ note     = "One name and one password for everybody, and the name makes no diffe
 area     = "Signing out"
 priority = "phase-1b"
 note     = "cave-home-portal has no button for it and no list of the browsers that are signed in. Until then a new portal-sign-in.txt signs everybody out."
-
-[[unmapped]]
-area     = "Two moments of the page for signing in"
-priority = "phase-1b"
-note     = "It says nothing to a browser that takes no cookies, which sees the empty page again, and nothing while a try waits after wrong ones. cave-home-portal has no words for either."
 
 [[unmapped]]
 area     = "Events about rooms"

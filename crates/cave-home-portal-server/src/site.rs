@@ -98,10 +98,11 @@ impl Site {
         if self.find(reader.cookies.clone()).is_some() {
             return answer::see_other(serving::HOME);
         }
-        let page = reader.entrance(StatusCode::OK, reader.message);
-        if reader.message.is_none() {
-            return page;
-        }
+        let Some(message) = reader.message else {
+            let name = People::USER_NAME;
+            return reader.entrance(StatusCode::OK, Entry::First { name });
+        };
+        let page = reader.entrance(StatusCode::OK, message.entry());
         answer::with_cookie(page, &Message::no_cookie())
     }
 
@@ -198,17 +199,23 @@ impl Site {
         }
         let Some(form) = form(request, &reader.cookies).await else {
             // Whoever is in already has only opened an old page.
-            return if self.find(reader.cookies.clone()).is_some() {
-                answer::see_other(serving::HOME)
-            } else {
-                reader.entrance(StatusCode::FORBIDDEN, None)
-            };
+            if self.find(reader.cookies.clone()).is_some() {
+                return answer::see_other(serving::HOME);
+            }
+            // A browser that keeps no cookies would not bring the message to
+            // the next page either, so this one has it.
+            if reader.cookies.is_empty() {
+                let name = People::USER_NAME;
+                return reader.entrance(StatusCode::FORBIDDEN, Entry::NoCookie { name });
+            }
+            return answer::sign_in_once_more(Message::Failed);
         };
         let password = form.field(field::PASSWORD).unwrap_or_default();
         let is_right = || sign_in::is_right(&self.sign_in, password);
         match self.tries.look_at(address, is_right).await {
             Tried::Right => {}
             Tried::Wrong => return answer::sign_in_once_more(Message::Wrong),
+            Tried::WrongAgain => return answer::sign_in_once_more(Message::WrongAgain),
             // Its connection ends with that, because others need the place.
             Tried::NotNow => return answer::last(answer::sign_in_once_more(Message::Later)),
         }
@@ -230,15 +237,9 @@ impl Site {
 }
 
 impl Reader {
-    /// The page for signing in, with the name that everybody has. Its form
-    /// belongs to the cookie of the browser, or to a new one if it has none.
-    fn entrance(&self, status: StatusCode, message: Option<Message>) -> Answer {
-        let name = People::USER_NAME;
-        let entry = match message {
-            None => Entry::First { name },
-            Some(Message::Wrong) => Entry::Wrong { name },
-            Some(Message::Later) => Entry::Later { name },
-        };
+    /// The page for signing in. Its form belongs to the cookie of the browser,
+    /// or to a new one if it has none.
+    fn entrance(&self, status: StatusCode, entry: Entry<'_>) -> Answer {
         let page = |cookie: &Cookie| {
             let pages = Pages {
                 theme: &self.theme,

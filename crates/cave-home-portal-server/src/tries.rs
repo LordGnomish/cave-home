@@ -45,6 +45,8 @@ const BETWEEN_LINES: Duration = Duration::from_secs(60);
 pub enum Tried {
     Right,
     Wrong,
+    /// The same, and the next one of this address has to wait.
+    WrongAgain,
     /// Too many others are waiting. Nobody has looked at it.
     NotNow,
 }
@@ -175,8 +177,13 @@ impl Tries {
         }
         of_one.was_wrong(now);
         self.say(address, &mut of_one, now);
+        let has_to_wait = of_one.next(&TRIES_OF_ONE_ADDRESS).is_some();
         drop(of_one);
-        Tried::Wrong
+        if has_to_wait {
+            Tried::WrongAgain
+        } else {
+            Tried::Wrong
+        }
     }
 
     /// A place for a try of `address`, `None` if too many wait already.
@@ -268,9 +275,9 @@ mod tests {
     /// Have `address` try once and return how long it waited, in milliseconds.
     async fn waited(tries: &Tries, address: IpAddr, is_right: bool) -> u128 {
         let begun = Instant::now();
-        let tried = tries.look_at(address, || is_right).await;
-        assert_ne!(tried, Tried::NotNow);
-        assert_eq!(tried == Tried::Right, is_right);
+        let outcome = tries.look_at(address, || is_right).await;
+        assert_ne!(outcome, Tried::NotNow);
+        assert_eq!(outcome == Tried::Right, is_right);
         begun.elapsed().as_millis()
     }
 

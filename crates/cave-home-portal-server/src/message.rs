@@ -11,7 +11,10 @@
 //! nothing about it, and nothing that somebody has typed goes along.
 
 use crate::cookies;
+use crate::sign_in::People;
+use cave_home_portal::page::Entry;
 use cave_home_portal::serving::SIGN_IN;
+use cave_home_sign_in::Purpose;
 use hyper::HeaderMap;
 use std::time::Duration;
 
@@ -27,27 +30,49 @@ const LASTS: Duration = Duration::from_secs(60);
 pub enum Message {
     /// The password was wrong.
     Wrong,
+    /// The same, and the next try has to wait.
+    WrongAgain,
     /// Nobody has looked at it, because too many others were waiting.
     Later,
+    /// It was not the form of a page that the browser has, or not all of it.
+    Failed,
 }
 
 impl Message {
+    const ALL: [Self; 4] = [Self::Wrong, Self::WrongAgain, Self::Later, Self::Failed];
+
+    /// The value of the cookie.
+    const fn value(self) -> &'static str {
+        match self {
+            Self::Wrong => "wrong",
+            Self::WrongAgain => "again",
+            Self::Later => "later",
+            Self::Failed => "failed",
+        }
+    }
+
     /// The one that a request brings.
     pub fn of(headers: &HeaderMap) -> Option<Self> {
-        cookies::values(headers, NAME).find_map(|value| match value {
-            b"wrong" => Some(Self::Wrong),
-            b"later" => Some(Self::Later),
-            _ => None,
-        })
+        let is = |message: &Self, value| message.value().as_bytes() == value;
+        cookies::values(headers, NAME)
+            .find_map(|value| Self::ALL.into_iter().find(|message| is(message, value)))
+    }
+
+    /// What the page for signing in shows then, with the name that everybody
+    /// has.
+    pub const fn entry(self) -> Entry<'static> {
+        let name = People::USER_NAME;
+        match self {
+            Self::Wrong => Entry::Wrong { name },
+            Self::WrongAgain => Entry::WrongAgain { name },
+            Self::Later => Entry::Later { name },
+            Self::Failed => Entry::Failed { name },
+        }
     }
 
     /// The header `Set-Cookie` for the way to the page.
     pub fn cookie(self) -> String {
-        let value = match self {
-            Self::Wrong => "wrong",
-            Self::Later => "later",
-        };
-        with(value, LASTS)
+        with(self.value(), LASTS)
     }
 
     /// The header `Set-Cookie` for the page that says it.
@@ -75,7 +100,7 @@ mod tests {
             headers.insert(COOKIE, HeaderValue::from_str(cookie)?);
             Ok(Message::of(&headers))
         };
-        for message in [Message::Wrong, Message::Later] {
+        for message in Message::ALL {
             let cookie = message.cookie();
             let pair = cookie.split(';').next().unwrap_or_default();
             assert_eq!(of(pair)?, Some(message));
