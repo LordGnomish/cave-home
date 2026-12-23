@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The services of the home that write to phones, and the answers.
 
+use crate::others::log;
 use crate::support::{HOUSEHOLD, Hub, TestError, TestResult, refused, send, texts, wide, within};
 use cave_home_automation::rules;
 use cave_home_hub::{
@@ -224,6 +225,38 @@ async fn a_message_goes_out_without_what_a_phone_cannot_show() -> TestResult {
             .as_str()
             .is_some_and(|title| title.len() <= 1024)
     );
+    Ok(())
+}
+
+/// A rule that runs every minute does not fill the log.
+#[tokio::test]
+async fn what_is_left_out_is_said_once() -> TestResult {
+    log();
+    let hub = Hub::new().await?;
+    for _ in 0..3 {
+        let data = json!({ "message": "a", "data": { "led_pattern": "x" } });
+        hub.call("anna", data).await?;
+    }
+    let lines = log().about("`led_pattern`");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("`anna`"), "{lines:?}");
+    Ok(())
+}
+
+/// A person is shown with their name, whatever the service is called.
+#[tokio::test]
+async fn an_entity_has_the_name_of_its_person() -> TestResult {
+    let settings = "people:\n  - name: Anna\n  - name: Zoë Çelik\n    id: zoe\n";
+    let hub = Hub::with(settings, wide()).await?;
+    let hub = Hub::start(hub.stop().await?, settings, wide()).await?;
+    for (id, name) in [("notify.zoe", "Zoë Çelik"), ("notify.anna", "Anna")] {
+        let state = hub.home.states().get(id).ok_or("no entity")?;
+        assert_eq!(state.name(), name);
+    }
+    hub.call("zoe", json!({ "message": "a" })).await?;
+    let data = json!({ "entity_id": "notify.zoe", "message": "b" });
+    hub.call("send_message", data).await?;
+    assert_eq!(texts(&hub.all("zoe").await?), ["a", "b"]);
     Ok(())
 }
 
@@ -500,6 +533,38 @@ async fn the_home_has_a_pace_for_each_person() -> TestResult {
     // One of the two is reached, and that is said of the other.
     assert!(hub.call("family", json!({ "message": "c" })).await.is_err());
     assert_eq!(texts(&hub.all("ben").await?), ["b", "c"]);
+    Ok(())
+}
+
+/// A program that ends without a stop leaves nobody waiting.
+#[tokio::test]
+async fn messages_that_are_dropped_end() -> TestResult {
+    let hub = Hub::new().await?;
+    let mut phone = hub.stream("anna", "/anna/json").await?;
+    let Hub {
+        home,
+        notifications,
+        http,
+        address,
+        scratch,
+    } = hub;
+    drop(notifications);
+    while phone.line().await?.is_some() {}
+    within(async {
+        while http
+            .get(format!("http://{address}/v1/health"))
+            .send()
+            .await
+            .is_ok()
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    let data = Some(json!({ "message": "a" }));
+    let call = home.services().call("notify", "anna", data, None, false);
+    assert!(call.await.is_err());
+    drop(scratch);
     Ok(())
 }
 
