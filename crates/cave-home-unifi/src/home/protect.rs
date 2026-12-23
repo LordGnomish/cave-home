@@ -554,8 +554,12 @@ impl ProtectSide {
         let known = event["smartDetectTypes"].as_array().into_iter().flatten();
         let known = known.filter_map(|name| SmartDetectType::parse(name.as_str()?));
         let changes = match (event["type"].as_str(), update.action) {
-            (Some("ring"), Action::Add) => {
-                self.hear_ring(&update.id, &view)?;
+            // Something short may be told in one message when it is over
+            // (`_synthesize_born_closed_event` of `uiprotect`).
+            (Some("ring"), action) => {
+                if action == Action::Add || !event["end"].is_null() {
+                    self.hear_ring(&update.id, &view)?;
+                }
                 return Ok(Next::Listen);
             }
             (Some("motion"), Action::Add) => {
