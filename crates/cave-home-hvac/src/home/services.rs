@@ -3,11 +3,13 @@
 //! same name.
 
 use super::entities::{PLATFORM, Thing};
+use super::extra::{A_DAY, seconds};
 use super::orders::{MoreHeat, Order, Way, Wish};
 use super::pump::device_with_more_heat;
 use cave_home_hub::service::{EntityService, Field, Fields, ServiceHandle, Whom};
 use cave_home_hub::{ControlError, Home, Refused};
 use std::collections::BTreeSet;
+use std::time::Duration;
 use tokio::sync::mpsc;
 
 /// Which devices take their orders where, `None` for all others.
@@ -55,13 +57,21 @@ impl Services {
     }
 }
 
+fn at_most_a_day(field: Field<'_>) -> Result<Duration, String> {
+    let lasts = field.duration()?;
+    if seconds(lasts) > A_DAY {
+        return Err(field.takes("a day at most"));
+    }
+    Ok(lasts)
+}
+
 fn more_heat(fields: Fields<'_>) -> Result<MoreHeat, String> {
     let degrees = |name, range| {
         let field = fields.get(name);
         field.map(|field| field.number_in(range)).transpose()
     };
     Ok(MoreHeat {
-        lasts: fields.get("duration").map(Field::duration).transpose()?,
+        lasts: fields.get("duration").map(at_most_a_day).transpose()?,
         // `VICARE_TEMP_WATER_MIN` and `VICARE_TEMP_WATER_MAX` of Home Assistant.
         hot_water: degrees("hot_water", 10.0..=60.0)?,
         rooms_by: degrees("rooms_by", 0.0..=5.0)?,

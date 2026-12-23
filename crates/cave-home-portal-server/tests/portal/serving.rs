@@ -20,6 +20,7 @@ fn files() -> Vec<String> {
         theme: &Theme::cave_home_default(),
         lang: Lang::En,
         form_token: "",
+        refused: None,
     }
     .home(&HomeView {
         home: &home,

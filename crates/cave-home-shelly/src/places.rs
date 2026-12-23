@@ -122,6 +122,13 @@ impl Places {
         owners.retain(|_, owner| owner.seat != seat.number);
     }
 
+    /// Whether the device `mac` has found the hub by itself, and somebody looks
+    /// after it.
+    pub fn is_visitor(&self, mac: &str) -> bool {
+        let owners = self.owners.lock();
+        owners.get(mac).is_some_and(|owner| owner.is_visitor)
+    }
+
     /// Whoever looks after the device `mac`.
     pub fn owner(&self, mac: &str) -> Option<mpsc::Sender<News>> {
         Some(self.owners.lock().get(mac)?.news.clone())

@@ -46,6 +46,12 @@ impl Colour {
         Some(Self::new(part(0)?, part(2)?, part(4)?))
     }
 
+    /// Red, green and blue.
+    #[must_use]
+    pub const fn parts(self) -> [u8; 3] {
+        [self.red, self.green, self.blue]
+    }
+
     /// The contrast ratio of two colours, 1 to 21 (WCAG 2.2, "contrast
     /// ratio").
     #[must_use]
@@ -85,6 +91,15 @@ impl Colour {
         )
     }
 }
+
+/// The whites of a light, from the warmest over the plain one to the coldest,
+/// as they look on a page. They stand behind a slider, and nobody has to read
+/// anything on them.
+pub(crate) const WHITES: [Colour; 3] = [
+    Colour::new(0xff, 0xb0, 0x66),
+    Colour::new(0xff, 0xff, 0xff),
+    Colour::new(0xb4, 0xd0, 0xff),
+];
 
 /// How much of the accent colour is in the tile of something that is on, in
 /// 100. More of it, and the quiet text on the tile of a home with a black or a

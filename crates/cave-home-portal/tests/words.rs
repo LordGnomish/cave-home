@@ -25,7 +25,16 @@ fn every_text_is_there_in_every_language() {
 /// translate, or one of these.
 #[test]
 fn no_text_is_a_copy_of_another_language() {
-    let the_same_in_english_and_german = ["Name"];
+    let the_same_in_english_and_german = [
+        "April",
+        "August",
+        "Name",
+        "November",
+        "Orange",
+        "Pink",
+        "September",
+        "Warm",
+    ];
     for text in words::ALL {
         let [en, de, tr] = Lang::ALL.map(|lang| text.text(lang));
         assert!(

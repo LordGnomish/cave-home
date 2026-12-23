@@ -165,6 +165,14 @@ pub struct DedupKey {
     body: String,
 }
 
+impl DedupKey {
+    /// Whose it is.
+    #[must_use]
+    pub fn topic(&self) -> &str {
+        &self.topic
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

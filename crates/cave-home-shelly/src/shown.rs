@@ -4,10 +4,11 @@
 use crate::orders::{Orders, Way};
 use crate::thing::{PLATFORM, Reading, Target, Thing};
 use crate::words::Language;
-use cave_home_hub::{Attributes, Context, Control, Event, EventOrigin, Home, NewEntity, Refused};
-use parking_lot::Mutex;
+use cave_home_hub::{
+    Attributes, Context, Control, Event, EventOrigin, Home, NewEntity, OwnEntity, Refused,
+};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use time::OffsetDateTime;
 use time::macros::format_description;
@@ -25,14 +26,12 @@ pub struct Shown {
     pub language: Language,
     orders: Arc<Orders>,
     entities: BTreeMap<Key, Entity>,
-    ways: Ways,
 }
 
-/// The way to each entity that takes commands, by its id.
-pub type Ways = Arc<Mutex<HashMap<String, Arc<Way>>>>;
-
 struct Entity {
-    id: String,
+    /// The way to tell the home about it, and about nothing else that may have
+    /// its entity id one day.
+    own: OwnEntity,
     /// What the home was told when it was added last.
     added: NewEntity,
     target: Option<Target>,
@@ -55,13 +54,12 @@ pub struct Press {
 }
 
 impl Shown {
-    pub const fn new(home: Home, language: Language, orders: Arc<Orders>, ways: Ways) -> Self {
+    pub const fn new(home: Home, language: Language, orders: Arc<Orders>) -> Self {
         Self {
             home,
             language,
             orders,
             entities: BTreeMap::new(),
-            ways,
         }
     }
 
@@ -83,7 +81,7 @@ impl Shown {
             }
         }
         for (key, mut entity) in before {
-            entity.hide(&self.home)?;
+            entity.hide()?;
             self.entities.insert(key, entity);
         }
         Ok(())
@@ -104,16 +102,17 @@ impl Shown {
                     let orders = self.orders.clone();
                     Arc::new(Way { target, orders })
                 });
-                let control = way.clone().map(|way| way as Arc<dyn Control>);
-                let id = self.home.add_entity(new.clone(), control)?;
-                if let Some(way) = way {
-                    self.ways.lock().insert(id.clone(), way);
-                }
+                let control = way.map(|way| way as Arc<dyn Control>);
+                // The home has forgotten how it was if somebody has removed it.
+                let is_there = before
+                    .as_ref()
+                    .is_some_and(|before| before.own.id().is_some());
+                let own = self.home.add(new.clone(), control)?;
                 let (reported, pressed) = before
-                    .map(|before| (before.reported, before.pressed))
+                    .map(|before| (before.reported.filter(|_| is_there), before.pressed))
                     .unwrap_or_default();
                 Entity {
-                    id,
+                    own,
                     added: new,
                     target: thing.target,
                     reported,
@@ -123,13 +122,13 @@ impl Shown {
         };
         let mut attributes = thing.attributes;
         match thing.reading {
-            Reading::Away => entity.hide(&self.home)?,
-            Reading::Is(state) => entity.report(&self.home, state, attributes)?,
+            Reading::Away => entity.hide()?,
+            Reading::Is(state) => entity.report(state, attributes)?,
             Reading::Pressed => {
                 let (time, kind) = entity.pressed.clone().unzip();
                 attributes.insert("event_type".to_owned(), json!(kind));
                 let state = time.unwrap_or_else(|| crate::thing::UNKNOWN.to_owned());
-                entity.report(&self.home, state, attributes)?;
+                entity.report(state, attributes)?;
             }
         }
         Ok(entity)
@@ -153,21 +152,18 @@ impl Shown {
         };
         let start = format!("{mac}-");
         let mut gone = Vec::new();
-        for entry in self.home.entities().list() {
-            let is_of_this = entry.platform == PLATFORM && entry.unique_id.starts_with(&start);
-            if is_of_this
-                && !there(&entry.domain, &entry.unique_id)
-                && is_gone(&entry.domain, &entry.unique_id)
+        for own in self.home.own_entities(PLATFORM) {
+            if own.unique_id().starts_with(&start)
+                && !there(own.domain(), own.unique_id())
+                && is_gone(own.domain(), own.unique_id())
             {
-                gone.push(entry.entity_id);
+                gone.push(own);
             }
         }
-        for id in &gone {
-            self.ways.lock().remove(id);
-            match self.home.remove_entity(id) {
-                Err(Refused::Stopped) => return Err(Refused::Stopped),
-                _ => self.entities.retain(|_, entity| entity.id != *id),
-            }
+        for own in gone {
+            unless_stopped(own.remove())?;
+            self.entities
+                .retain(|(domain, id), _| *domain != own.domain() || id != own.unique_id());
         }
         Ok(())
     }
@@ -178,7 +174,7 @@ impl Shown {
     /// [`Refused::Stopped`]
     pub fn hide(&mut self) -> Result<(), Refused> {
         let mut entities = self.entities.values_mut();
-        entities.try_for_each(|entity| entity.hide(&self.home))
+        entities.try_for_each(Entity::hide)
     }
 
     /// Hide everything and know nothing of it any more: another device may be
@@ -201,7 +197,8 @@ impl Shown {
         let Some(entity) = self.entities.get_mut(&key) else {
             return Ok(());
         };
-        let known = self.home.entities().get(&entity.id);
+        let id = entity.own.id();
+        let known = id.and_then(|id| self.home.entities().get(&id));
         let data = json!({
             "device_id": known.and_then(|entity| entity.device_id),
             "device": press.device,
@@ -216,32 +213,41 @@ impl Shown {
         entity.pressed = Some((time.clone(), press.kind));
         if let Some((_, mut attributes)) = entity.reported.clone() {
             attributes.insert("event_type".to_owned(), Value::from(press.kind));
-            entity.report(&self.home, time, attributes)?;
+            entity.report(time, attributes)?;
         }
         Ok(())
     }
 }
 
 impl Entity {
-    fn report(
-        &mut self,
-        home: &Home,
-        state: String,
-        attributes: Attributes,
-    ) -> Result<(), Refused> {
+    fn report(&mut self, state: String, attributes: Attributes) -> Result<(), Refused> {
         let new = Some((state, attributes));
         if self.reported != new {
             if let Some((state, attributes)) = &new {
-                home.report(&self.id, state, attributes.clone())?;
+                unless_stopped(self.own.report(state, attributes.clone()))?;
             }
             self.reported = new;
         }
         Ok(())
     }
 
-    fn hide(&mut self, home: &Home) -> Result<(), Refused> {
+    fn hide(&mut self) -> Result<(), Refused> {
         self.reported = None;
-        home.set_available(&self.id, false)
+        unless_stopped(self.own.set_available(false))
+    }
+}
+
+/// An error only if the home has stopped. Anything else is about one entity,
+/// which somebody has removed: it stays away as long as the device is there,
+/// and the others stay as they are.
+fn unless_stopped<T>(told: Result<T, Refused>) -> Result<(), Refused> {
+    match told {
+        Err(Refused::Stopped) => Err(Refused::Stopped),
+        Err(refused) => {
+            tracing::debug!(target: crate::LOG, "{refused}");
+            Ok(())
+        }
+        Ok(_) => Ok(()),
     }
 }
 
