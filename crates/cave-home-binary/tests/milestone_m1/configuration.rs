@@ -255,11 +255,32 @@ async fn a_home_without_the_file_is_as_it_was() -> TestResult {
     );
     assert_eq!(said(folder.path()).await?, expected);
     assert!(!folder.path().join(COPY).exists());
-    let expected = lines(
-        folder.path(),
-        &["there is no file `{}/configuration.yaml`: your home starts without one"],
+    let without = "there is no file {}/configuration.yaml: your home starts without one";
+    let expected = lines(folder.path(), &[&format!("{without}, with no rules.")]);
+    assert_eq!(check(folder.path())?, (expected, 0));
+    // One command is enough for everything that a start reads.
+    let rule =
+        "- {alias: Tea, triggers: [{trigger: time, at: \"16:00\"}], actions: [{delay: 1}]}\n";
+    write(&folder, "automations.yaml", rule)?;
+    let expected = lines(folder.path(), &[&format!("{without}, with 1 rule.")]);
+    assert_eq!(check(folder.path())?, (expected, 0));
+    write(&folder, "automations.yaml", &rule.replace("alias", "alais"))?;
+    let (said, code) = check(folder.path())?;
+    let expected = [
+        "automations.yaml, line 1, rule 1: `alais` is not a field of a rule; did you mean \
+         `alias`?",
+        "your home would follow none of these rules",
+    ];
+    assert_eq!((said, code), (expected.map(str::to_owned).to_vec(), 1));
+
+    let nowhere = folder.path().join("nowhere");
+    assert_eq!(
+        refused(&["check-config", "--data-dir", &nowhere.to_string_lossy()])?,
+        format!(
+            "There is no home in `{}` yet. Start it once, or say where it is with `--data-dir`.\n",
+            nowhere.display()
+        )
     );
-    assert_eq!(check(folder.path())?, (expected, 1));
     Ok(())
 }
 
