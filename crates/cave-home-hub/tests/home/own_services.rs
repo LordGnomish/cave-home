@@ -347,6 +347,54 @@ async fn an_answer_has_that_of_every_entity() -> TestResult {
 }
 
 /// Also when the adapter has started again before the one before it was gone.
+/// What a service does may depend on what the entity has said.
+#[tokio::test]
+async fn a_service_sees_what_an_entity_has_reported() -> TestResult {
+    let kitchen = Kitchen::new()?;
+    let look = EntityService::new("timer", "look", Whom::Domain("timer"), |_| Ok(()));
+    let look = look.answers(SupportsResponse::Optional);
+    let _handle = kitchen.home.add_service(look, |asked, ()| {
+        let timer = asked.entity;
+        let can = [1, 2, 3, 6, 9].map(|features| timer.can(features));
+        ready(Ok(Some(json!({
+            "is": [timer.is("active"), timer.is("idle")],
+            "left": timer.number("left"),
+            "sounds": timer.words("sounds"),
+            "features": timer.features(),
+            "can": can,
+        }))))
+    })?;
+    let looks = [
+        ("supported_features", json!(6)),
+        ("left", json!(12.5)),
+        ("sounds", json!(["bell", 3, "horn"])),
+    ];
+    let looks = looks.map(|(name, value)| (name.to_owned(), value));
+    kitchen
+        .home
+        .report("timer.egg", "active", Attributes::from(looks))?;
+    // More than there are is nonsense.
+    let nonsense = [("supported_features".to_owned(), json!(0x1_0000_0006_u64))];
+    kitchen
+        .home
+        .report("timer.tea", "idle", Attributes::from(nonsense))?;
+    let both = json!({ "entity_id": ["timer.egg", "timer.tea"] });
+    let answer = kitchen.ask("timer.look", both, true).await?;
+    let expected = json!({
+        "timer.egg": {
+            "is": [true, false], "left": 12.5, "sounds": ["bell", "horn"], "features": 6,
+            // Any of them is enough.
+            "can": [false, true, true, true, false],
+        },
+        "timer.tea": {
+            "is": [false, true], "left": null, "sounds": [], "features": null,
+            "can": [false, false, false, false, false],
+        },
+    });
+    assert_eq!(answer, Some(expected));
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_service_goes_with_whoever_has_offered_it() -> TestResult {
     let kitchen = Kitchen::new()?;
