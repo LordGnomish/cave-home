@@ -109,6 +109,12 @@ impl State {
             .sum()
     }
 
+    /// The name of `file`, which may be another one than when it was opened.
+    fn check_file(&self, file: usize) -> Result<()> {
+        let mut names = self.seen.iter().filter(|(_, known)| **known == file);
+        names.try_for_each(|(name, _)| self.check(name))
+    }
+
     fn check(&self, name: &str) -> Result<()> {
         match &self.broken {
             Some(broken) if name.contains(broken.as_str()) => {
@@ -225,7 +231,6 @@ impl TestDisk {
 struct Open {
     disk: TestDisk,
     file: usize,
-    name: String,
 }
 
 impl Disk for TestDisk {
@@ -248,7 +253,6 @@ impl Disk for TestDisk {
         Ok(Box::new(Open {
             disk: self.clone(),
             file,
-            name: name.to_owned(),
         }))
     }
 
@@ -259,7 +263,6 @@ impl Disk for TestDisk {
         Ok(Box::new(Open {
             disk: self.clone(),
             file,
-            name: name.to_owned(),
         }))
     }
 
@@ -301,7 +304,7 @@ impl Disk for TestDisk {
 impl Output for Open {
     fn write_at(&mut self, at: u64, bytes: &[u8]) -> Result<()> {
         let mut state = self.disk.state();
-        state.check(&self.name)?;
+        state.check_file(self.file)?;
         let at = usize::try_from(at).map_err(Error::other)?;
         let grows = (at + bytes.len()).saturating_sub(state.files[self.file].seen.len()) as u64;
         if state.room.is_some_and(|room| state.used() + grows > room) {
@@ -337,7 +340,7 @@ impl Output for Open {
 impl Input for Open {
     fn read_at(&self, at: u64, len: usize) -> Result<Vec<u8>> {
         let state = self.disk.state();
-        state.check(&self.name)?;
+        state.check_file(self.file)?;
         let at = usize::try_from(at).map_err(Error::other)?;
         let bytes = state.files[self.file].seen.get(at..at + len);
         bytes

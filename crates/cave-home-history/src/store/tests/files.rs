@@ -139,6 +139,7 @@ fn entity(id: &str, dice: &mut Dice) -> Entity {
         at: day + n * 25_000,
         value: Value::Number(Number::decimal(dice.below(100), 1)),
     });
+    let states = states.collect();
     let windows = (0..24).map(|hour| Window {
         start: day + hour * 3_600_000,
         covered: 3_600_000,
@@ -166,7 +167,7 @@ fn entity(id: &str, dice: &mut Dice) -> Entity {
         )],
         opening: standing(Value::Nothing),
         closing: standing(Value::Word("unavailable".into())),
-        states: states.collect(),
+        states,
         windows: windows.collect(),
     }
 }

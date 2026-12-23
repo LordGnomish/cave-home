@@ -3,6 +3,9 @@
 
 mod bits;
 mod coding;
+mod disk;
+mod log;
+mod segment;
 mod value;
 mod window;
 
