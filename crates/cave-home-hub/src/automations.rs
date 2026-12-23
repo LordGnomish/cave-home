@@ -25,13 +25,15 @@ impl Automations<'_> {
             return Err(Refused::Trigger(platform));
         }
         let id = config.id.clone();
+        // The timer of a rule by the clock runs in the home.
+        let _entered = self.0.tasks.enter();
         let handle = self
             .0
             .engine
             .register(config)
             .map_err(|error| Refused::Automation(error.to_string()))?;
         // The one before ends here. No state has changed since the new one
-        // began, so none starts both.
+        // began, and no timer has had its turn, so nothing starts both.
         let before = self.0.rules.lock().insert(id, handle);
         drop(before);
         Ok(())
@@ -81,11 +83,9 @@ impl Automations<'_> {
 }
 
 /// The name of `trigger` if nothing in the home fires it: the engine leaves it
-/// to others to tell it the time, and to say that the home starts or stops.
+/// to others to say that the home starts or stops.
 const fn never(trigger: &Trigger) -> Option<&'static str> {
     match trigger {
-        Trigger::Time { .. } => Some("time"),
-        Trigger::TimePattern { .. } => Some("time_pattern"),
         Trigger::Homeassistant { .. } => Some("homeassistant"),
         _ => None,
     }

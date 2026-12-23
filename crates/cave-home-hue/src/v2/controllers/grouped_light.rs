@@ -2,7 +2,9 @@
 // Copyright 2026 cave-home contributors
 // Source: home-assistant-libs/aiohue@v4.8.1 aiohue/v2/controllers/groups.py (GroupedLightController)
 //! v2 grouped-light controller — the resource behind "control every light in
-//! a room / zone at once". Mirrors `aiohue.v2.controllers.groups`'s
+//! a room / zone at once".
+//!
+//! Mirrors `aiohue.v2.controllers.groups`'s
 //! `GroupedLightController`: room-level on/off + brightness PUTs.
 
 use crate::errors::HueResult;

@@ -241,6 +241,17 @@ pub trait EventBus: Send + Sync + std::fmt::Debug {
     ///
     /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::EventBus.async_listeners`
     fn async_listeners(&self) -> Vec<(String, usize)>;
+
+    /// Does `step` when it is its turn: not in the middle of what the
+    /// listeners do for an event on another thread. What comes from a timer,
+    /// and so from no event, is done through this.
+    ///
+    /// It does it at once, which is right for a bus whose events all come from
+    /// one thread. A bus that puts its events in order puts this in order
+    /// with them.
+    fn in_turn(&self, step: &mut dyn FnMut()) {
+        step();
+    }
 }
 
 // ---- in-memory implementation ---------------------------------------------
