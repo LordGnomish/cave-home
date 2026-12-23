@@ -3,8 +3,9 @@
 
 use crate::client::Client;
 use crate::support::{Does, Hub, Scratch, TestError, TestResult};
-use cave_home_hub::ControlError;
+use cave_home_hub::{Command, ControlError};
 use std::net::{IpAddr, Ipv4Addr};
+use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::yield_now;
 
 const REQUEST: &str = "GET /attic HTTP/1.1\r\nHost: hub\r\n\r\n";
@@ -104,15 +105,12 @@ async fn one_more_than_there_is_room_for_has_the_place_of_the_next_one_that_is_a
     hub.stop().await
 }
 
-/// The page has told its reader by then that the button did not work.
-#[tokio::test]
-async fn what_a_browser_has_given_up_while_it_waited_is_not_done_any_more() -> TestResult {
-    // This lamp stays off, so every press asks it.
+/// A lamp that every press asks, because it stays off, and what a browser sends
+/// when somebody presses its button.
+async fn a_press(hub: &Hub) -> Result<(String, UnboundedReceiver<Command>), TestError> {
     static WITHOUT_POWER: ControlError = ControlError::Unreachable(String::new());
-    let folder = Scratch::new()?;
-    let hub = Hub::start(folder.path()).await?;
     let does = Does::Nothing(&WITHOUT_POWER);
-    let (lamp, mut asked) = hub.add_switched("light", "Lamp", "off", does)?;
+    let (lamp, asked) = hub.add_switched("light", "Lamp", "off", does)?;
     let mut browser = hub.signed_in("en").await?;
     let token = browser.get("/").await?.token()?;
     let origin = format!("http://{}", hub.address);
@@ -121,8 +119,15 @@ async fn what_a_browser_has_given_up_while_it_waited_is_not_done_any_more() -> T
         ("action", "turn_on"),
         ("token", &*token),
     ];
-    let press = browser.form("/action", &origin, &fields);
+    Ok((browser.form("/action", &origin, &fields), asked))
+}
 
+/// The page has told its reader by then that the button did not work.
+#[tokio::test]
+async fn what_a_browser_has_given_up_while_it_waited_is_not_done_any_more() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let (press, mut asked) = a_press(&hub).await?;
     let clients = a_full_house(&hub).await?;
     let mut gives_up = hub.client().await?;
     gives_up.send(&press).await?;
@@ -132,6 +137,24 @@ async fn what_a_browser_has_given_up_while_it_waited_is_not_done_any_more() -> T
     drop(clients);
     assert_eq!(waits.answer().await?.status, 503);
     // Whatever was begun has come to its end then.
+    hub.stop().await?;
+    asked.try_recv()?;
+    assert!(asked.try_recv().is_err(), "it was asked twice");
+    Ok(())
+}
+
+/// The same when the hub was busy with something else, or its computer asleep.
+#[tokio::test]
+async fn what_a_browser_has_given_up_on_an_open_connection_is_not_done_either() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let (press, mut asked) = a_press(&hub).await?;
+    let mut gives_up = hub.client().await?;
+    is_served(&mut gives_up).await?;
+    gives_up.send_and_leave(&press)?;
+    let mut waits = hub.client().await?;
+    waits.send(&press).await?;
+    assert_eq!(waits.answer().await?.status, 503);
     hub.stop().await?;
     asked.try_recv()?;
     assert!(asked.try_recv().is_err(), "it was asked twice");
