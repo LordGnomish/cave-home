@@ -23,7 +23,7 @@ use cave_home_tasmota::{
     Change, Command as Tell, Device, DeviceTopic, FullTopic, Incoming, LightKind, MacAddress,
     Outgoing, Output,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::mpsc;
@@ -75,8 +75,8 @@ pub struct Place {
     listens_from: Option<Instant>,
     /// What the home has of it.
     shown: BTreeMap<Output, Shown>,
-    /// Whether two devices have answered since it connected.
-    is_shared: bool,
+    /// Who else has answered since it connected: other devices with this topic.
+    others: BTreeSet<MacAddress>,
     /// Whether the log says that two devices have this topic.
     is_said_shared: bool,
     /// Whether the log says that nobody knows which device this is.
@@ -105,7 +105,7 @@ impl Place {
             address: None,
             listens_from: None,
             shown: BTreeMap::new(),
-            is_shared: false,
+            others: BTreeSet::new(),
             is_said_shared: false,
             is_said_nameless: false,
         }
@@ -127,9 +127,14 @@ impl Place {
         !self.is_there() && (self.has_moved || self.address.is_none())
     }
 
-    /// Whether two devices have answered since it connected.
-    pub const fn is_shared(&self) -> bool {
-        self.is_shared
+    /// Whether other devices have answered as well since it connected.
+    fn is_shared(&self) -> bool {
+        !self.others.is_empty()
+    }
+
+    /// Whether the device with this address is one of these others.
+    pub fn is_shared_with(&self, address: MacAddress) -> bool {
+        self.others.contains(&address)
     }
 
     /// Whether nobody is here, and nobody is expected.
@@ -146,7 +151,7 @@ impl Place {
     }
 
     /// The device is asked for everything again, because messages are missing,
-    /// or somebody else has answered for it. The home keeps what it was told
+    /// or another one has answered in its place. The home keeps what it was told
     /// last until the device has answered. A state that goes and comes back
     /// would start automations.
     pub fn starts_over(&mut self, now: Instant) {
@@ -177,10 +182,10 @@ impl Place {
         let before = std::mem::replace(&mut self.device, device);
         if before.is_ready() {
             // If it has introduced itself alone, it is not said any more.
-            self.is_said_shared &= self.is_shared;
+            self.is_said_shared &= self.is_shared();
             self.before = Some(before);
         }
-        self.is_shared = false;
+        self.others.clear();
         self.listens_from = None;
     }
 
@@ -196,7 +201,11 @@ impl Place {
     /// Take in what was said here just now, and return what it changes.
     pub fn hears(&mut self, message: &Incoming<'_>, now: Instant) -> Vec<Change> {
         if self.is_there() {
-            return self.device.receive(message);
+            let changes = self.device.receive(message);
+            if self.is_shared() || changes.contains(&Change::SharedTopic) {
+                self.note_who_else(message);
+            }
+            return changes;
         }
         if self.presence == Presence::Nobody {
             self.asks_who_is_here(now);
@@ -279,9 +288,14 @@ impl Place {
         question
     }
 
-    /// Two devices have answered one question.
-    pub fn note_shared(&mut self) {
-        self.is_shared = true;
+    /// Two devices or more have answered who is here, one of them perhaps with
+    /// `message`. A [`Device`] keeps the first of them only.
+    fn note_who_else(&mut self, message: &Incoming<'_>) {
+        let mut anybody = Device::new(self.full_topic.clone(), self.device.topic().clone());
+        anybody.receive(message);
+        let first = self.says_it_is();
+        let other = anybody.address().filter(|other| first != Some(*other));
+        self.others.extend(other);
         if !self.is_said_shared {
             self.is_said_shared = true;
             tracing::warn!(
@@ -338,7 +352,7 @@ impl Place {
         let entities = entities(&self.device, address);
         // It can have been set up differently: what it is not any more goes.
         // With two devices at one topic it may be the other one that says so.
-        let mut has_others = is_new && !self.is_shared;
+        let mut has_others = is_new && !self.is_shared();
         if has_others {
             self.shown.retain(|output, _| entities.contains_key(output));
         }

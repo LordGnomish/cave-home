@@ -6,7 +6,7 @@ use super::entities::{identifier, is_ours, one_line};
 use super::place::{ONLINE, Place};
 use cave_home_hub::{Command, ControlError, Home, Refused};
 use cave_home_mqtt::runtime::Message;
-use cave_home_tasmota::{Change, DeviceTopic, FullTopic, MacAddress, Outgoing, Output, TopicError};
+use cave_home_tasmota::{DeviceTopic, FullTopic, MacAddress, Outgoing, Output, TopicError};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -27,6 +27,9 @@ pub const MAX_DEVICES: usize = 254;
 /// And when another device has the same topic, only that one would hear it.
 /// That there are two would be noticed after the last question, and until
 /// then the home would take them for one.
+///
+/// It is the same when a device says that it goes. It may listen for a moment
+/// longer, and is not the one that is to answer.
 const FIRST_MOMENT: Duration = Duration::from_millis(500);
 
 /// How long after a gap in the messages all devices are asked again. There may
@@ -171,8 +174,6 @@ impl Devices {
             // It has just begun, unless it was there before the hub was.
             About::Online => place.starts(if is_kept { now } else { now + FIRST_MOMENT }),
             About::Offline | About::Moved => {
-                // It may still listen for a moment, and is not the one that is
-                // asked.
                 place.leaves(about == About::Moved, now + FIRST_MOMENT)?;
                 return Ok(None);
             }
@@ -192,9 +193,6 @@ impl Devices {
         let Some(place) = self.places.get_mut(&topic) else {
             return Ok(None);
         };
-        if changes.contains(&Change::SharedTopic) {
-            place.note_shared();
-        }
         place.show(&self.home, &self.orders, &changes)?;
         Ok(place.ask(now))
     }
@@ -211,9 +209,9 @@ impl Devices {
             if place.address == Some(address) {
                 // Where it was before there can be somebody else.
                 place.is_left(now + FIRST_MOMENT)?;
-            } else if place.is_shared() {
-                // It can be one of the two that were there. What the home knows
-                // of the other one can be from this one, its name for one.
+            } else if place.is_shared_with(address) {
+                // What the home knows of the one that has stayed there can be
+                // from this one, its name for example.
                 place.starts_over(now);
             }
         }
