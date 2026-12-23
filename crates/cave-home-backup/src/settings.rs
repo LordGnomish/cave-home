@@ -6,6 +6,7 @@
 //! key. [`STATUS`] says how the last ones went. It is about this disk, and in
 //! no copy.
 
+use crate::contents::when;
 use crate::keep::Keep;
 use crate::{BackupError, owner};
 use jiff::Timestamp;
@@ -82,6 +83,14 @@ pub struct Made {
     pub folder: PathBuf,
     /// How large its file is.
     pub bytes: u64,
+}
+
+impl Made {
+    /// When it was made, for a person in the time zone of this computer.
+    #[must_use]
+    pub fn when(&self) -> String {
+        when(self.made)
+    }
 }
 
 /// What is wrong with the copies.

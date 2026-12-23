@@ -17,7 +17,15 @@ type TestResult<T = ()> = Result<T, TestError>;
 
 /// Words that stay out of what a household reads (Charter §6.3, ADR-007).
 const TECHNICAL: [&str; 9] = [
-    "tar", "sha", "archive", "encrypt", "decrypt", "passphrase", "x25519", "rename", "mount",
+    "tar",
+    "sha",
+    "archive",
+    "encrypt",
+    "decrypt",
+    "passphrase",
+    "x25519",
+    "rename",
+    "mount",
 ];
 
 /// What a family has: a home, a stick and, later, a new card.
@@ -170,7 +178,11 @@ fn a_home_comes_back_on_a_new_card() -> TestResult {
 
     let said = done(&family.say(&["restore", &copy], "card", &format!("{key}\n"))?)?;
     assert!(said.contains("cave-home run"), "{said}");
-    for name in ["portal-sign-in.txt", "device-sign-in.txt", "automations.yaml"] {
+    for name in [
+        "portal-sign-in.txt",
+        "device-sign-in.txt",
+        "automations.yaml",
+    ] {
         let (old, new) = (family.at("home").join(name), family.at("card").join(name));
         assert_eq!(fs::read(old)?, fs::read(new)?, "{name}");
     }

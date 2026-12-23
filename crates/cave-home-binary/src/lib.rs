@@ -55,6 +55,7 @@ pub mod automations;
 pub mod bootstrap;
 pub mod cli;
 pub mod config;
+pub mod copies;
 pub mod health;
 mod household;
 pub mod http;

@@ -53,6 +53,9 @@ cave-home-mqtt                = { path = "../cave-home-mqtt", features = ["runti
 # and the automations (ADR-035).
 cave-home-hub                 = { path = "../cave-home-hub" }
 
+# The copies of the home, for `cave-home backup` and `cave-home restore`.
+cave-home-backup              = { path = "../cave-home-backup" }
+
 # The devices of the household in the running home: those with Tasmota, and what
 # belongs to a Hue bridge.
 cave-home-devices             = { path = "../cave-home-devices" }

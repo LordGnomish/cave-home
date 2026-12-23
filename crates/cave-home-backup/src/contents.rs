@@ -60,6 +60,12 @@ pub struct Contents {
 }
 
 impl Contents {
+    /// When it was made, for a person in the time zone of this computer.
+    #[must_use]
+    pub fn when(&self) -> String {
+        when(self.made)
+    }
+
     /// How many files there are.
     #[must_use]
     pub fn files(&self) -> usize {
@@ -71,6 +77,12 @@ impl Contents {
     pub fn bytes(&self) -> u64 {
         self.items.iter().map(|item| item.bytes).sum()
     }
+}
+
+/// `time` for a person in the time zone of this computer.
+pub fn when(time: Timestamp) -> String {
+    let time = jiff::tz::TimeZone::system().to_datetime(time);
+    time.strftime("%-d %B %Y, %H:%M").to_string()
 }
 
 /// A file or a folder of the home.

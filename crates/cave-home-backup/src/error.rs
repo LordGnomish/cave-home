@@ -176,6 +176,20 @@ pub enum BackupError {
 }
 
 impl BackupError {
+    /// What the operating system has said, if it was that.
+    #[must_use]
+    pub const fn reason(&self) -> Option<&io::Error> {
+        match self {
+            Self::NoHome { reason, .. }
+            | Self::Place { reason, .. }
+            | Self::Unreadable { reason, .. }
+            | Self::Settings { reason, .. }
+            | Self::Copy { reason, .. }
+            | Self::Restore { reason, .. } => Some(reason),
+            _ => None,
+        }
+    }
+
     /// What `reason` means for a copy that is written to `folder`.
     pub(crate) fn writing(folder: &Path, reason: io::Error) -> Self {
         let folder = folder.to_owned();
