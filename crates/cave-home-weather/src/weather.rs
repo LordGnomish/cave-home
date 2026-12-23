@@ -48,22 +48,11 @@ struct Inner {
     entity: OwnEntity,
     /// `None` until there has been an answer.
     forecast: Mutex<Option<Arc<Forecast>>>,
-    shown: Mutex<View>,
     /// Told when there is another forecast.
     changed: Arc<Notify>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
     service: Mutex<Option<ServiceHandle>>,
     shelf: Shelf,
-}
-
-/// What the home shows.
-#[derive(Debug, Clone, Default, PartialEq)]
-enum View {
-    /// Nobody has looked yet.
-    #[default]
-    New,
-    Nothing,
-    State(&'static str, Attributes),
 }
 
 impl fmt::Debug for Weather {
@@ -187,7 +176,6 @@ impl Inner {
             home,
             entity,
             forecast: Mutex::new(forecast),
-            shown: Mutex::default(),
             changed: Arc::default(),
             tasks: Mutex::default(),
             service: Mutex::default(),
@@ -218,31 +206,20 @@ impl Inner {
             let second = self.home.clock().now().unix_timestamp();
             let forecast = self.forecast.lock().clone();
             let now = forecast.and_then(|forecast| forecast.now(second));
-            let view = now.map_or(View::Nothing, |now| {
+            // A home that has stopped takes nothing any more, and an entity that
+            // somebody has removed neither. What has not changed is no news there.
+            let _ = if let Some(now) = now {
                 let left = u64::try_from(now.until - second).unwrap_or_default();
                 pause = LOOK.min(Duration::from_secs(left));
                 let mut attributes: Attributes = now.attributes.into_iter().collect();
                 attributes.extend(units().map(|(name, value)| (name.to_owned(), value)));
-                View::State(now.condition.unwrap_or("unknown"), attributes)
-            });
-            self.show(view);
+                let state = now.condition.unwrap_or("unknown");
+                self.entity.report(state, attributes)
+            } else {
+                self.entity.set_available(false)
+            };
         });
         pause
-    }
-
-    fn show(&self, view: View) {
-        let mut shown = self.shown.lock();
-        if *shown == view {
-            return;
-        }
-        *shown = view.clone();
-        drop(shown);
-        // A home that has stopped takes nothing any more, and an entity that
-        // somebody has removed neither.
-        let _ = match view {
-            View::State(state, attributes) => self.entity.report(state, attributes),
-            View::New | View::Nothing => self.entity.set_available(false),
-        };
     }
 
     fn take(&self, forecast: Forecast) {

@@ -174,6 +174,8 @@ async fn no_line_says_the_place() -> TestResult {
         hands.pass(Duration::from_secs(70 * 60));
     }
     until(|| log.ours().len() == 3).await?;
+    // The second one has come by then, or it is the first that does not.
+    tokio::time::sleep(Duration::from_millis(100)).await;
     server.abort();
     tokio::time::sleep(Duration::from_millis(100)).await;
     hands.pass(Duration::from_secs(70 * 60));

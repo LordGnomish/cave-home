@@ -2,7 +2,8 @@
 //! Rules that look at the weather, from the text of an automations.yaml.
 
 use crate::support::{
-    MORNING, Rig, Scratch, Server, TestError, TestResult, forecast, hours, istanbul, reply,
+    HOME, MORNING, Rig, Scratch, Server, TestError, TestResult, forecast, hours, istanbul, reply,
+    until,
 };
 use std::time::Duration;
 use time::macros::datetime;
@@ -84,14 +85,15 @@ async fn a_dry_night_does_not() -> TestResult {
                     && rule.attributes.get("current").is_none_or(|now| *now == 0)
             })
         };
-        crate::support::until(ran).await?;
+        until(ran).await?;
         // Nobody has asked for the skylight, which this looks at.
         rig.stop().await?;
     }
     Ok(())
 }
 
-/// The state is one like all others.
+/// The state is one like all others, and changes with the hour and not some time
+/// later.
 #[tokio::test]
 async fn a_rule_for_the_state() -> TestResult {
     let rules = "
@@ -106,8 +108,13 @@ async fn a_rule_for_the_state() -> TestResult {
     let place = (MORNING, "UTC");
     let mut rig = Rig::with(Scratch::new()?, place, &server, istanbul()?, rules).await?;
     rig.until("cloudy").await?;
-    rig.hands.pass(Duration::from_secs(2 * 3600));
-    assert_eq!(rig.asked_at().await?.hour(), 8);
+    rig.hands.pass(Duration::from_secs(2 * 3600 - 15));
+    until(|| rig.attribute(HOME, "temperature") == 1.0).await?;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    rig.hands.pass(Duration::from_secs(15));
+    let at = rig.asked_at().await?;
+    assert_eq!((at.hour(), at.minute()), (8, 0));
+    assert!(at.second() < 30, "{at}");
     rig.stop().await?;
     Ok(())
 }
