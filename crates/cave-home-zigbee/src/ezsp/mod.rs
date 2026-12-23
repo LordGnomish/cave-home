@@ -17,6 +17,7 @@
 pub mod ash;
 pub mod commands;
 pub mod frame;
+pub mod link;
 
 pub use ash::{AshFrame, AshFramer};
 pub use commands::{EzspCommand, EzspNetworkParameters, EzspResponse};

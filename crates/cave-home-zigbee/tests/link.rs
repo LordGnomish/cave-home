@@ -151,9 +151,7 @@ fn a_gap_is_told_once_until_it_is_closed() -> TestResult {
         assert_eq!(bench.written()?, [ack(number + 1)]);
     }
     let read: Vec<_> = std::iter::from_fn(|| bench.link.next_event()).collect();
-    let expected: Vec<_> = (0..4)
-        .map(|byte| LinkEvent::Data(vec![byte; 5]))
-        .collect();
+    let expected: Vec<_> = (0..4).map(|byte| LinkEvent::Data(vec![byte; 5])).collect();
     assert_eq!(read, expected);
     // The next gap is told again.
     bench.hear(&data(6, 0, false, 6));
@@ -306,7 +304,7 @@ fn a_host_that_is_busy_says_so_until_it_is_not() -> TestResult {
         ready: false,
     };
     bench.link.set_ready(false, bench.now);
-    assert_eq!(bench.written()?, [busy.clone()]);
+    assert_eq!(bench.written()?, std::slice::from_ref(&busy));
     bench.link.set_ready(false, bench.now);
     assert_eq!(bench.written()?, []);
     let mut told = 0;
