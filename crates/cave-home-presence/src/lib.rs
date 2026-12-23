@@ -9,7 +9,7 @@
 //! | | |
 //! |---|---|
 //! | `sun.sun` | `above_horizon` or `below_horizon`, where the sun stands, and when it rises, sets and so on next |
-//! | `zone.…` | how many people are in it; `zone.home` is always there |
+//! | `zone.…` | how many people are in it, `unknown` while it may be nobody or not; `zone.home` is always there |
 //! | `device_tracker.…` | a phone: `home`, `not_home`, or the name of the zone it is in |
 //! | `person.…` | the same for a person, from all of their devices |
 //!
@@ -49,6 +49,15 @@
 //! # Ok(())
 //! # }
 //! ```
+//!
+//! # An empty house
+//!
+//! A zone counts 0 people when nobody is there, and not when nobody was seen
+//! yet: then it is `unknown`, as long as somebody who is followed is, or nobody
+//! at all is known. A number above 0 is how many are there at least. The
+//! attribute `persons_unknown` says how many people the home does not know the
+//! place of, with those who are not followed. In Home Assistant, release
+//! 2026.12.3 as well, it is 0 in all these cases.
 //!
 //! # Devices of other adapters
 //!

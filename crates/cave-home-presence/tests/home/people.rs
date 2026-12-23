@@ -156,7 +156,8 @@ async fn a_rule_finds_everything_as_it_is_now() -> TestResult {
     rig.stop().await
 }
 
-/// A rule for an empty house, and one that asks whether it is empty.
+/// A rule for an empty house, one that asks whether it is empty, and one that
+/// also asks whether there is nobody whom the home does not know of.
 const EMPTY: &str = r"
 - id: left
   triggers: { trigger: numeric_state, entity_id: zone.home, below: 1 }
@@ -165,13 +166,21 @@ const EMPTY: &str = r"
   triggers: { trigger: state, entity_id: person.ayse }
   conditions: { condition: numeric_state, entity_id: zone.home, below: 1 }
   actions: { action: light.turn_off, target: { entity_id: light.lamp } }
+- id: nobody_else
+  triggers: { trigger: numeric_state, entity_id: zone.home, below: 1 }
+  conditions:
+    condition: numeric_state
+    entity_id: zone.home
+    attribute: persons_unknown
+    below: 1
+  actions: { action: light.turn_off, target: { entity_id: light.lamp } }
 ";
 
 /// Nobody was seen yet, or not everybody: that is no empty house. It is one
 /// once everybody who is followed is known to be somewhere else.
 #[tokio::test]
 async fn a_house_is_empty_when_everybody_is_known_to_be_away() -> TestResult {
-    let rig = Rig::new(ISTANBUL, at_the_square()?, EMPTY)?;
+    let mut rig = Rig::new(ISTANBUL, at_the_square()?, EMPTY)?;
     let presence = rig.presence.clone();
     for zone in ["zone.home", "zone.tower"] {
         assert_eq!(rig.state(zone), "unknown", "{zone}");
@@ -196,6 +205,10 @@ async fn a_house_is_empty_when_everybody_is_known_to_be_away() -> TestResult {
     assert_eq!(rig.state("zone.home"), "0");
     assert_eq!(rig.state("zone.tower"), "2");
     has_run(&rig.home, "left", 1).await?;
+    has_run(&rig.home, "nobody_else", 1).await?;
+    for _ in ["left", "nobody_else"] {
+        assert!(within(rig.asked.recv()).await?.is_some());
+    }
     presence.report(PHONE, Seen::OnNetwork)?;
     assert_eq!(rig.state("zone.home"), "1");
     has_run(&rig.home, "asks", 0).await?;
@@ -208,7 +221,7 @@ async fn a_house_is_empty_when_everybody_is_known_to_be_away() -> TestResult {
 async fn who_is_not_followed_does_not_keep_the_house_full() -> TestResult {
     let mut config = at_the_square()?;
     config.people[1].is_followed = false;
-    let rig = Rig::new(ISTANBUL, config, EMPTY)?;
+    let mut rig = Rig::new(ISTANBUL, config, EMPTY)?;
     assert_eq!(rig.state("zone.home"), "unknown");
     rig.presence.report(PHONE, HERE)?;
     assert_eq!(rig.state("zone.home"), "1");
@@ -216,12 +229,20 @@ async fn who_is_not_followed_does_not_keep_the_house_full() -> TestResult {
     assert_eq!(rig.state("zone.home"), "0");
     assert_eq!(rig.attribute("zone.home", "persons_unknown"), 1);
     has_run(&rig.home, "left", 1).await?;
+    has_run(&rig.home, "asks", 1).await?;
+    has_run(&rig.home, "nobody_else", 0).await?;
+    for _ in ["left", "asks"] {
+        assert!(within(rig.asked.recv()).await?.is_some());
+    }
 
     // Deniz agrees, and was not seen yet.
     rig.presence.follow(DENIZ, true)?;
     assert_eq!(rig.state("zone.home"), "unknown");
     rig.presence.follow(DENIZ, false)?;
     assert_eq!(rig.state("zone.home"), "0");
+    // The house has become empty once more for the rule.
+    has_run(&rig.home, "left", 2).await?;
+    assert!(within(rig.asked.recv()).await?.is_some());
     // Now nobody is followed any more.
     rig.presence.follow(AYSE, false)?;
     assert_eq!(rig.state("zone.home"), "unknown");
@@ -579,7 +600,8 @@ async fn a_switch_is_off_for_all_devices() -> TestResult {
         assert_eq!(rig.state(WATCH), "unavailable");
         assert_eq!(rig.attribute(WATCH, "latitude"), Value::Null);
         assert_eq!(rig.state(AYSE), "unknown");
-        assert_eq!(rig.state("zone.tower"), "0");
+        assert_eq!(rig.state("zone.tower"), "unknown", "nobody was seen");
+        assert_eq!(rig.attribute("zone.tower", "persons"), json!([]));
         rig.presence.follow(AYSE, true)?;
         assert_eq!(rig.state(PHONE), "unknown", "it is back");
         rig.stop().await?;

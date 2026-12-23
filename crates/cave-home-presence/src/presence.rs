@@ -7,7 +7,7 @@
 //! the home then calls the listener here.
 
 use crate::config::{Person, Phone, PresenceConfig, Zone};
-use crate::find::{KnownZone, passed};
+use crate::find::{KnownZone, Somebody, passed};
 use crate::people::{Words, view};
 use crate::seen::{Heard, Seen, Sightings, heard};
 use crate::sun::Sun;
@@ -585,12 +585,20 @@ impl Inner {
     }
 
     fn show_zones(&self) {
-        let people = self.home.states().all(Some(PERSON));
-        let people: Vec<(&str, &str)> = people
-            .iter()
-            .map(|person| (person.entity_id.as_str(), person.state.as_str()))
-            .collect();
-        let zones = self.known.lock().zones.clone();
+        let states = self.home.states().all(Some(PERSON));
+        let known = self.known.lock();
+        let is_followed = |id: &str| {
+            let person = known.people.iter().find(|one| one.entity_id == id);
+            person.is_none_or(|one| one.person.is_followed)
+        };
+        let people = states.iter().map(|person| Somebody {
+            entity_id: &person.entity_id,
+            state: &person.state,
+            is_followed: is_followed(&person.entity_id),
+        });
+        let people: Vec<Somebody<'_>> = people.collect();
+        let zones = known.zones.clone();
+        drop(known);
         for (index, zone) in zones.iter().enumerate() {
             let view = zone.view(&people);
             let mut known = self.known.lock();

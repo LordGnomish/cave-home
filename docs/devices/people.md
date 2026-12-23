@@ -56,7 +56,7 @@ with a sentence that says so. The place is in no line of the log.
 | | |
 | --- | --- |
 | `sun.sun` | `above_horizon` or `below_horizon`, and when the sun rises and sets next |
-| `zone.home`, `zone.school` | how many people are there |
+| `zone.home`, `zone.school` | how many people are there, or `unknown` |
 | `person.ada` | `home`, `not_home`, or the name of the zone Ada is in |
 
 A person can have several devices. One that is in the network of your home
@@ -118,10 +118,25 @@ automation:
 
 ## Good to know
 
+- **An empty house.** `zone.home` is `0` when everybody who is followed is known
+  to be somewhere else. While one of them was not seen yet and nobody is at
+  home, it is `unknown`, because they may be there. So a rule for an empty house
+  asks for `below: 1`, as the one above does, or for the state `"0"`. Do not
+  write that `zone.home` is *not* above 0: that also holds while it is
+  `unknown`. As long as no part of your home sees devices, such a rule never
+  starts; and give everybody who is followed a device, or `zone.home` never
+  gets to `0`.
+- **Whoever is not followed is not counted.** With `followed: false` for Ben, the
+  house is empty for your home when Ada has left, also while Ben sits on the
+  sofa. `persons_unknown` of `zone.home` says how many people your home knows
+  nothing about. This condition stands next to `below: 1` if the lamps shall
+  stay on for Ben:
+  `{ condition: numeric_state, entity_id: zone.home, attribute: persons_unknown, below: 1 }`.
 - **After a start** nobody knows who is there: everybody is `unknown` until one of
   their devices is seen. A rule for somebody who comes home starts then as well,
   unless it says where they come from: `trigger: state` with `from: not_home` and
   `to: home`. Whoever leaves before they were seen does so unseen.
+  A rule for an empty house starts once more if everybody turns out to be away.
 - **`trigger: zone` needs positions.** Somebody whom your home knows only from its
   network has none once they are gone. Use the state of the person, or the number
   in `zone.home`.
