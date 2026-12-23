@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `homeassistant:`: where the home is, which time it goes by, and how it
-//! speaks (<https://www.home-assistant.io/integrations/homeassistant/#editing-the-general-settings-in-yaml>,
+//! `homeassistant:`: what the home is called, where it is, which time it goes by,
+//! and how it speaks (<https://www.home-assistant.io/integrations/homeassistant/#editing-the-general-settings-in-yaml>,
 //! `CORE_CONFIG_SCHEMA` in `core_config.py` of Home Assistant 2026.5.2).
 //!
 //! Where a home is, is nobody's business: a mistake in a number of its place is
@@ -14,6 +14,8 @@ use cave_home_hub::Clock;
 /// The settings of the home as a whole. What nobody has written is not there.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct HomeSettings {
+    /// What the household calls it. The page says so to everybody who opens it.
+    pub name: Option<String>,
     pub place: Option<Place>,
     /// How far around that place somebody is at home, in metres.
     pub radius: Option<f64>,
@@ -24,8 +26,7 @@ pub struct HomeSettings {
 }
 
 /// What Home Assistant has as well, and this home does nothing with yet.
-const UNUSED: [&str; 17] = [
-    "name",
+const UNUSED: [&str; 16] = [
     "country",
     "currency",
     "internal_url",
@@ -103,6 +104,7 @@ impl HomeSettings {
             }
         }
         let settings = Self {
+            name: block.take("name", |node| node.to_text().map(str::to_owned)),
             place,
             radius: block
                 .take("radius", |node| node.to_whole(1..=WIDEST))

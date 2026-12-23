@@ -188,7 +188,7 @@ spec = "Every adapter is entered in one table: how its sections are read, how it
 ours = "src/adapters/mod.rs::{ALL,Adapter,Adapters}"
 
 [[mapped]]
-spec = "`configuration.yaml` in the data folder as in Home Assistant 2026.5.2, read by cave-home-configuration once at every start: `homeassistant` (latitude, longitude, elevation, radius, time_zone, language; what the home does nothing with yet is said), `automation` with and without a word behind it, and the sections of the adapters. A home without the file is as before; without a `time_zone` it goes by that of the computer, and a line says so when somebody puts that right while the home runs. A section that the home does not know is a line, and one that looks like a slip is a mistake"
+spec = "`configuration.yaml` in the data folder as in Home Assistant 2026.5.2, read by cave-home-configuration once at every start: `homeassistant` (name, for every page; latitude, longitude, elevation, radius, time_zone, language; what the home does nothing with yet is said), `automation` with and without a word behind it, and the sections of the adapters. A home without the file is as before; without a `time_zone` it goes by that of the computer, and a line says so when somebody puts that right while the home runs. A section that the home does not know is a line, and one that looks like a slip is a mistake"
 ours = "src/configuration/{mod,home}.rs, src/household.rs::follow_the_time_zone"
 
 [[mapped]]
@@ -269,7 +269,7 @@ priority = "next"
 note     = "The file is read at the start only. `check-automations` cannot say what a home does not have: only a running home knows that, and nothing asks it from outside. The parts of the format that the reader refuses are listed in crates/cave-home-automation/parity.manifest.toml."
 
 [[unmapped]]
-area     = "Settings: a change without a new start, `name` and the units of the home, packages, the sections of Home Assistant for which there is no adapter yet"
+area     = "Settings: a change without a new start, the units of the home, packages, the sections of Home Assistant for which there is no adapter yet"
 priority = "next"
 note     = "The files are read at the start only. The home says at every start which fields and sections it does nothing with yet."
 

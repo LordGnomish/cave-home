@@ -187,6 +187,7 @@ can be left out:
 
 ```yaml
 homeassistant:
+  name: Our little house
   latitude: 48.21
   longitude: 16.37
   time_zone: Europe/Vienna
@@ -215,6 +216,8 @@ recorder:
   purge_keep_days: 10
 ```
 
+Everybody who opens the page of your home can read its `name`, also before they
+sign in.
 Nobody is followed who has not agreed to it, so `followed` is for Ada to say.
 `device_class` says what the kitchen has: `shutter` and `blind` go down with *All
 blinds down*. Before anything else closes, a `garage` or something that does not

@@ -84,6 +84,8 @@ pub struct PreparedHousehold {
 /// What the home core starts with, and what comes into it.
 struct Core {
     home: PreparedHome,
+    /// What the household calls the home, for its page.
+    name: Option<String>,
     /// The data folder.
     folder: PathBuf,
     settings: Settings,
@@ -158,7 +160,9 @@ impl PreparedHousehold {
             }
             _ => None,
         };
-        let page = page.map(|(config, listener)| Page::prepare(config, listener, devices.as_ref()));
+        let name = core.as_ref().and_then(|core| core.name.clone());
+        let page =
+            page.map(|(config, listener)| Page::prepare(config, listener, devices.as_ref(), name));
         let page = page.transpose()?;
         Ok(Self {
             whereabouts: Whereabouts::of(devices.as_ref(), page.as_ref())?,
@@ -240,6 +244,7 @@ impl Core {
         let parts = adapters::read(&mut reading, &about, is_there);
         Self {
             home: home.with_clock(about.clock()),
+            name: about.name,
             folder: folder.to_owned(),
             settings: reading.finish(),
             parts,
@@ -289,17 +294,18 @@ impl Devices {
 
 impl Page {
     /// `devices` is what the first device needs, for the page of a home without
-    /// one.
+    /// one, and `name` what the home is called.
     fn prepare(
         config: &PageConfig,
         listener: TcpListener,
         devices: Option<&Devices>,
+        name: Option<String>,
     ) -> io::Result<Self> {
         let address = listener.local_addr()?;
         let place = Place::of(address);
         let portal = PreparedPortal::prepare(PortalConfig {
             data_dir: config.data_dir.clone(),
-            name: None,
+            name,
             device_sign_in: DeviceAccess {
                 address: devices.map_or_else(
                     || place.host.to_string(),
