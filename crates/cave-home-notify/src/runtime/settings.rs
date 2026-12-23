@@ -32,9 +32,8 @@ pub const FAMILY: &str = "family";
 /// What stands for everybody, also without signing in.
 const EVERYBODY: &str = "everybody";
 
-/// Names that mean something else: services of the home, and the pages of a
-/// server for the ntfy app.
-const TAKEN: [&str; 17] = [
+/// Names that mean something else in the home.
+const WORDS: [&str; 7] = [
     FAMILY,
     EVERYBODY,
     "all",
@@ -42,16 +41,12 @@ const TAKEN: [&str; 17] = [
     "notify",
     "send_message",
     "persistent_notification",
-    "docs",
-    "static",
-    "file",
-    "app",
-    "metrics",
-    "account",
-    "settings",
-    "signup",
-    "login",
-    "v1",
+];
+
+/// Names that are pages of a server for the ntfy app, and can be no topics
+/// there.
+pub const PAGES: [&str; 10] = [
+    "docs", "static", "file", "app", "metrics", "account", "settings", "signup", "login", "v1",
 ];
 
 /// Something a person has to change in the file.
@@ -480,7 +475,7 @@ impl Reader {
             );
             return false;
         }
-        if TAKEN.contains(&id) {
+        if WORDS.contains(&id) || PAGES.contains(&id) {
             self.tell(line, format!("`{id}` means something else already"));
             return false;
         }

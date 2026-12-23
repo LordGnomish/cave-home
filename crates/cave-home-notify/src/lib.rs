@@ -78,5 +78,10 @@ pub use label::Lang;
 pub use notification::{Attachment, ClickAction, DedupKey, Notification, Tick};
 pub use priority::Priority;
 pub use route::{Channel, Delivery, DeliveryPlan, Subscriber, route};
+#[cfg(feature = "runtime")]
+pub use runtime::{
+    ACCOUNTS_FILE, AccountsError, Limits, MESSAGES_FILE, Notifications, NotifyError, Problem,
+    SECRETS_FILE, SETTINGS_FILE, SIGN_IN_FILE, Settings, SettingsError, SignIn,
+};
 pub use throttle::{DedupCache, RateLimiter};
 pub use topic::{Topic, TopicError};

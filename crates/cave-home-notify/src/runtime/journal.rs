@@ -11,6 +11,7 @@
 //! The files belong to the user the hub runs as, and nobody else can read
 //! them.
 
+use parking_lot::Mutex;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -35,8 +36,8 @@ pub type Contents = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
 #[derive(Debug)]
 pub struct Journal {
     /// `None` once it is closed.
-    orders: Option<Sender<Order>>,
-    writer: Option<JoinHandle<()>>,
+    orders: Mutex<Option<Sender<Order>>>,
+    writer: Mutex<Option<JoinHandle<()>>>,
 }
 
 enum Order {
@@ -119,8 +120,8 @@ impl Journal {
             .name("notify-disk".to_owned())
             .spawn(move || paper.write(&inbox))?;
         Ok(Self {
-            orders: Some(orders),
-            writer: Some(writer),
+            orders: Mutex::new(Some(orders)),
+            writer: Mutex::new(Some(writer)),
         })
     }
 
@@ -137,19 +138,25 @@ impl Journal {
     }
 
     fn order(&self, order: Order) {
-        if let Some(orders) = &self.orders {
+        if let Some(orders) = &*self.orders.lock() {
             let _ = orders.send(order);
+        }
+    }
+
+    /// Write everything that was ordered, and wait for it. What is ordered
+    /// later is not written.
+    pub fn close(&self) {
+        *self.orders.lock() = None;
+        let writer = self.writer.lock().take();
+        if let Some(writer) = writer {
+            let _ = writer.join();
         }
     }
 }
 
-/// Everything that was ordered is written first.
 impl Drop for Journal {
     fn drop(&mut self) {
-        self.orders = None;
-        if let Some(writer) = self.writer.take() {
-            let _ = writer.join();
-        }
+        self.close();
     }
 }
 
@@ -264,7 +271,6 @@ pub fn is_open_to_others(path: &Path) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use parking_lot::Mutex;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 

@@ -84,8 +84,7 @@ async fn a_websocket_that_does_not_answer_ends() -> TestResult {
     };
     let hub = Hub::with(HOUSEHOLD, limits).await?;
     let mut there = open(&hub, "anna", "/anna/ws").await?;
-    let gone = open(&hub, "anna", "/anna/ws").await?;
-    let mut gone = gone.into_inner();
+    let mut gone = open(&hub, "anna", "/anna/ws").await?;
     // The answers to the pings are sent while somebody reads.
     let answering = tokio::spawn(async move {
         let mut pings = 0;
@@ -102,7 +101,7 @@ async fn a_websocket_that_does_not_answer_ends() -> TestResult {
     let mut bytes = [0; 1024];
     within(async {
         loop {
-            if tokio::io::AsyncReadExt::read(&mut gone, &mut bytes).await? == 0 {
+            if tokio::io::AsyncReadExt::read(gone.get_mut(), &mut bytes).await? == 0 {
                 return Ok::<_, std::io::Error>(());
             }
         }

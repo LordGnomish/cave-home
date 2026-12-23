@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The messages of a running home, from their start to their stop.
+
+use super::accounts::{Accounts, AccountsError, SignIn};
+use super::limits::Limits;
+use super::post::{FILE_NAME, Post};
+use super::server::Server;
+use super::settings::Settings;
+use cave_home_hub::{Context, Event, EventOrigin, Home};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use thiserror::Error;
+use tokio::net::TcpListener;
+use tokio::sync::watch;
+use tokio::task::{JoinHandle, JoinSet, spawn_blocking};
+
+/// The event of a button that was pressed, as the app of Home Assistant has
+/// it.
+const EVENT_PRESSED: &str = "mobile_app_notification_action";
+
+/// Why the messages of a home do not start. The sentences are for the person
+/// at the hub.
+#[derive(Debug, Error)]
+pub enum NotifyError {
+    #[error(transparent)]
+    Accounts(#[from] AccountsError),
+    #[error(
+        "the messages of your home cannot be kept in `{}` ({reason}) — make room on the disk, and \
+         make the folder writable for cave-home", path.display()
+    )]
+    Folder { path: PathBuf, reason: io::Error },
+}
+
+/// The messages of a running home. They end with [`stop`](Self::stop), or
+/// when this is dropped.
+pub struct Notifications {
+    server: Arc<Server>,
+    closing: watch::Sender<bool>,
+    /// The one who answers phones, and those who look after the time.
+    answering: JoinHandle<()>,
+    tasks: JoinSet<()>,
+}
+
+impl Notifications {
+    /// Have `home` write to the phones of the people in `settings`, which are
+    /// let in at `listener`. The files are in `folder`, that of the home.
+    ///
+    /// # Errors
+    /// A sentence for the person at the hub.
+    pub async fn start(
+        home: &Home,
+        folder: &Path,
+        settings: Settings,
+        listener: TcpListener,
+        limits: Limits,
+    ) -> Result<Self, NotifyError> {
+        let (names, access) = (settings.accounts(), settings.access.clone());
+        let (room, place) = (limits.room(), folder.to_owned());
+        // Passwords take their time, and so does a disk.
+        let opened = spawn_blocking(move || {
+            let accounts = Accounts::open(&place, names)?;
+            let post = Post::open(&place, access.topics(), room).map_err(|reason| {
+                let path = place.join(FILE_NAME);
+                NotifyError::Folder { path, reason }
+            })?;
+            Ok::<_, NotifyError>((Arc::new(accounts), Arc::new(post)))
+        });
+        let opened = opened.await.map_err(|error| NotifyError::Folder {
+            path: folder.to_owned(),
+            reason: io::Error::other(error),
+        });
+        let (accounts, post) = opened??;
+        let (closing, closes) = watch::channel(false);
+        let bus = home.bus().clone();
+        let answered = Box::new(move |says| {
+            let mut is_heard = false;
+            let mut says = Some(says);
+            // In a home that has stopped nobody has a turn.
+            bus.in_turn(&mut || {
+                let data = says.take().unwrap_or_default();
+                let (origin, context) = (EventOrigin::Remote, Context::new());
+                bus.fire(Event::new(EVENT_PRESSED.to_owned(), data, origin, context));
+                is_heard = true;
+            });
+            is_heard
+        });
+        let server = Arc::new(Server::new(
+            settings.address,
+            post.clone(),
+            accounts,
+            settings.access,
+            limits,
+            answered,
+            closes,
+        ));
+        let mut tasks = JoinSet::new();
+        tasks.spawn(async move { post.look_after_time().await });
+        Ok(Self {
+            answering: tokio::spawn(server.clone().run(listener)),
+            server,
+            closing,
+            tasks,
+        })
+    }
+
+    /// Give `name` a new password and a new token, when a phone is lost or a
+    /// password forgotten. The ones before end at once, also for whoever is
+    /// connected with them.
+    ///
+    /// # Errors
+    /// There is nobody with this name, or it cannot be kept. Nothing has
+    /// changed then.
+    pub async fn renew_sign_in(&self, name: &str) -> Result<SignIn, AccountsError> {
+        let (accounts, name) = (self.server.accounts.clone(), name.to_owned());
+        let renewed = spawn_blocking(move || accounts.renew(&name)).await;
+        renewed.map_err(|error| AccountsError::NoSecret(error.to_string()))?
+    }
+
+    /// How many devices are connected.
+    #[must_use]
+    pub fn connections(&self) -> usize {
+        self.server.connections()
+    }
+
+    /// Stop, and wait until everything is on the disk.
+    pub async fn stop(mut self) {
+        let _ = self.closing.send(true);
+        let _ = (&mut self.answering).await;
+        self.tasks.shutdown().await;
+        let post = self.server.post.clone();
+        let _ = spawn_blocking(move || post.close()).await;
+    }
+}

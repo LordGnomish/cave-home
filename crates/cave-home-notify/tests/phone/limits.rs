@@ -3,6 +3,7 @@
 
 use crate::support::{HOUSEHOLD, Hub, TestError, TestResult, good, refused, wide, within};
 use cave_home_notify::Limits;
+use serde_json::json;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpSocket, TcpStream};
@@ -169,7 +170,7 @@ async fn a_connection_that_says_nothing_ends() -> TestResult {
 #[tokio::test]
 async fn a_phone_that_does_not_read_ends() -> TestResult {
     let limits = Limits {
-        patience: Duration::from_millis(500),
+        patience: Duration::from_secs(1),
         ..wide()
     };
     let hub = Hub::with(HOUSEHOLD, limits).await?;
@@ -183,12 +184,26 @@ async fn a_phone_that_does_not_read_ends() -> TestResult {
     deaf.write_all(request.as_bytes()).await?;
     let mut other = hub.stream("anna", "/anna/json").await?;
     assert_eq!(hub.notifications.connections(), 2);
-    let long = "x".repeat(4096);
+    let button = json!({ "action": "http", "label": "a", "url": "https://example.org",
+                         "body": "x".repeat(14_000) });
+    let message = json!({ "topic": "anna", "actions": [button] }).to_string();
     // As many as fit between the two, and then until the hub has had enough.
     within(async {
         while hub.notifications.connections() != 1 {
-            hub.say("anna", "anna", &long).await?;
-            assert_eq!(other.message().await?["message"], long);
+            let send = || async { good(hub.post("anna", "/")?.body(message.clone())).await };
+            tokio::try_join!(
+                send(),
+                send(),
+                send(),
+                send(),
+                send(),
+                send(),
+                send(),
+                send()
+            )?;
+            for _ in 0..8 {
+                other.message().await?;
+            }
         }
         Ok::<_, TestError>(())
     })

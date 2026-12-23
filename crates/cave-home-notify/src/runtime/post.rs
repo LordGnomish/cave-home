@@ -170,6 +170,11 @@ impl Post {
         self.board.lock().answer(secret)
     }
 
+    /// Wait until everything is on the disk. What comes later is not kept.
+    pub fn close(&self) {
+        self.journal.close();
+    }
+
     /// Deliver the messages that wait at their time, and forget the old ones,
     /// for ever.
     pub async fn look_after_time(&self) {
