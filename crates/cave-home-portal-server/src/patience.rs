@@ -13,6 +13,10 @@ use std::task::{Context, Poll, ready};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::time::{Instant, Sleep, sleep_until};
 
+/// How much of what nobody wants any more is read before others have their
+/// turn, in pieces of a KiB.
+const PIECES_AT_ONCE: usize = 16;
+
 /// A connection that fails with [`io::ErrorKind::TimedOut`] when what is
 /// written to it is not gone within [`TIME_FOR_AN_ANSWER`], from the first
 /// byte that is written to the next flush. hyper flushes after every answer
@@ -113,13 +117,20 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncWrite for Patient<T> {
             self.is_shut = true;
             self.due = None;
         }
-        loop {
+        // Somebody who always has more to send never lets it come to a wait, so
+        // the clock is looked at after every piece, and other connections have
+        // their turn after some.
+        for _ in 0..PIECES_AT_ONCE {
             let mut scratch = [0; 1024];
             let mut buffer = ReadBuf::new(&mut scratch);
             match Pin::new(&mut self.stream).poll_read(context, &mut buffer) {
                 Poll::Ready(Ok(())) if !buffer.filled().is_empty() => {
-                    self.due
+                    let due = *self
+                        .due
                         .get_or_insert_with(|| Instant::now() + TIME_TO_HEAR);
+                    if Instant::now() >= due {
+                        return Poll::Ready(Ok(()));
+                    }
                 }
                 // The other side is done as well, or gone.
                 Poll::Ready(_) => return Poll::Ready(Ok(())),
@@ -133,6 +144,8 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncWrite for Patient<T> {
                 }
             }
         }
+        context.waker().wake_by_ref();
+        Poll::Pending
     }
 }
 

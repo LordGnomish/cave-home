@@ -135,7 +135,7 @@ impl Session {
         self.absent + now.saturating_duration_since(self.used)
     }
 
-    const fn is_used(&mut self, now: Instant) {
+    const fn touch(&mut self, now: Instant) {
         self.used = now;
         self.absent = Duration::ZERO;
     }
@@ -185,18 +185,18 @@ impl Sessions {
     pub fn find(&self, cookies: Vec<Cookie>) -> Option<SignedIn> {
         cookies.into_iter().find_map(|cookie| {
             let id = self.id(&cookie);
-            self.is_used(id).then_some(SignedIn { id, cookie })
+            self.touch(id).then_some(SignedIn { id, cookie })
         })
     }
 
-    /// Whether there is a session `id`, which is used by that.
-    pub fn is_used(&self, id: Id) -> bool {
+    /// Use the session `id`. Returns whether there is one.
+    pub fn touch(&self, id: Id) -> bool {
         let now = Instant::now();
         let mut open = self.open.lock();
         let is_open = open.get_mut(&id).map(|session| {
             let is_open = session.absence(now) <= LONGEST_ABSENCE;
             if is_open {
-                session.is_used(now);
+                session.touch(now);
             }
             is_open
         });
@@ -216,7 +216,7 @@ impl Sessions {
         let mut open = self.open.lock();
         for id in in_use {
             if let Some(session) = open.get_mut(id) {
-                session.is_used(now);
+                session.touch(now);
             }
         }
         let mut ended = Vec::new();
@@ -267,7 +267,7 @@ impl Sessions {
         let mut kept = BTreeMap::new();
         self.open.lock().retain(|id, session| {
             if in_use.contains(id) {
-                session.is_used(now);
+                session.touch(now);
             }
             let absence = session.absence(now);
             let lasts = absence <= LONGEST_ABSENCE;

@@ -113,7 +113,7 @@ impl Site {
         // From here on the page hears of everything, and only then it gets the
         // headers.
         let stream = self.streams.open(signed_in.id);
-        if !self.sessions.is_used(signed_in.id) {
+        if !self.sessions.touch(signed_in.id) {
             // The session has ended just now, and with it the streams it had
             // until then.
             return answer::see_other(serving::SIGN_IN);
@@ -128,7 +128,10 @@ impl Site {
         let Some(signed_in) = self.sessions.find(reader.cookies.clone()) else {
             return answer::see_other(serving::SIGN_IN);
         };
-        let Some(form) = form(host, request, &[signed_in.cookie]).await else {
+        if !origin::is_home(request.headers(), host) {
+            return reader.problem(Problem::OldPage);
+        }
+        let Some(form) = form(request, &[signed_in.cookie]).await else {
             return reader.problem(Problem::OldPage);
         };
         let device = form.field(field::ENTITY).unwrap_or_default();
@@ -147,7 +150,13 @@ impl Site {
         host: &str,
         request: Request<Incoming>,
     ) -> Answer {
-        let Some(form) = form(host, request, &reader.cookies).await else {
+        if !origin::is_home(request.headers(), host) {
+            // The browser has not sent the cookie along, because the form comes
+            // from another page. The answer must not bring a new one: it would
+            // take the place of that one, and its reader would be signed out.
+            return answer::see_other(serving::HOME);
+        }
+        let Some(form) = form(request, &reader.cookies).await else {
             // Whoever is in already has only opened an old page.
             return if self.sessions.find(reader.cookies.clone()).is_some() {
                 answer::see_other(serving::HOME)
@@ -211,12 +220,9 @@ impl Reader {
     }
 }
 
-/// The form in `request`, `None` if it does not come from a page that the home
-/// at `host` has sent to the browser with one of these `cookies`.
-async fn form(host: &str, request: Request<Incoming>, cookies: &[Cookie]) -> Option<Form> {
-    if !origin::is_home(request.headers(), host) {
-        return None;
-    }
+/// The form in `request`, `None` if it is not on a page that the home has sent
+/// to the browser with one of these `cookies`.
+async fn form(request: Request<Incoming>, cookies: &[Cookie]) -> Option<Form> {
     let form = Form::read(request).await?;
     let token = form.field(field::TOKEN)?;
     let is_ours = cookies.iter().any(|cookie| cookie.is_token(token));
