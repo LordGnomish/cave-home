@@ -9,8 +9,9 @@
 //!
 //! - The program: [`Home::prepare`], [`PreparedHome::start`], [`Home::stop`], and
 //!   [`DataFolder`] if it has files of its own in the folder of the home.
-//! - An adapter: [`Home::add_entity`] with a [`Control`] for the commands,
-//!   [`Home::report`], [`Home::set_available`], [`Home::remove_entity`].
+//! - An adapter: [`Home::add_entity`] with a [`Control`] for the commands
+//!   ([`command`]), [`Home::report`] for the state and for what the device can
+//!   do ([`feature`]), [`Home::set_available`], [`Home::remove_entity`].
 //! - Whoever shows the home: [`Home::states`], [`Home::entities`],
 //!   [`Home::devices`], [`Home::areas`] and the events of [`Home::bus`]. What
 //!   a person wants of a device is a call of [`Home::services`].
