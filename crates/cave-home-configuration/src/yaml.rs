@@ -645,6 +645,16 @@ impl Builder<'_, '_> {
         self.begin_a_section();
     }
 
+    /// The first of the lines directly above `line` that all have a name and a
+    /// colon without a space behind it.
+    fn without_space_above(&self, line: usize) -> Option<usize> {
+        let above = self.text.lines().take(line.saturating_sub(1));
+        let above: Vec<&str> = above.collect();
+        let count = above.iter().rev().take_while(|line| lacks_space(line));
+        let count = count.count();
+        (count > 0).then(|| above.len() - count + 1)
+    }
+
     /// The text cannot be read from here on: why, for a person.
     fn unreadable(&mut self, error: &ScanError) {
         let mut place = self.place_of(error.marker());
@@ -692,6 +702,10 @@ impl Builder<'_, '_> {
                 let before = before.map_or(line, |(end, _)| &line[..end]);
                 if before.contains(": ") {
                     Wrong::Colon
+                } else if let Some(first) = self.without_space_above(place.line) {
+                    // They are one text, which this line cannot go on with.
+                    place.line = first;
+                    Wrong::NoColon
                 } else {
                     Wrong::Indentation
                 }
@@ -867,6 +881,24 @@ impl Display for Wrong {
             ),
         }
     }
+}
+
+/// Whether `line` has a name and a colon, and no space behind that: `host:a`. An
+/// address with `://` in it is none.
+fn lacks_space(line: &str) -> bool {
+    let line = line.trim_start();
+    let line = line.strip_prefix("- ").unwrap_or(line).trim_start();
+    let Some((name, value)) = line.split_once(':') else {
+        return false;
+    };
+    let is_name = name.starts_with(|first: char| first.is_alphabetic())
+        && name
+            .chars()
+            .all(|letter| letter.is_alphanumeric() || matches!(letter, '_' | '-'));
+    is_name
+        && !value.starts_with(char::is_whitespace)
+        && !value.is_empty()
+        && !value.starts_with("//")
 }
 
 /// Whether `text` has a character in it that cannot be seen or looks like an
