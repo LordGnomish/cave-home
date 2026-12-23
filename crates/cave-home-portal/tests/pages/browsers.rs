@@ -20,21 +20,23 @@ use std::collections::BTreeSet;
 /// Whoever uses something new looks up since when browsers have it, and
 /// enters it here.
 const KNOWN: [&str; 3] = [
-    "( ) [ ] { } ; , : . ... ? = => === !== ! && || - * < > >=",
-    "async await catch const continue delete else false finally for if in \
-     let new of return true try undefined",
+    "( ) [ ] { } ; , : . ... ? = => === !== ! && || + - * / < > >=",
+    "async await catch const continue delete else false for if in let new \
+     of return true try undefined",
     "abort AbortController activeElement add addEventListener appendChild \
-     assign body clear clearTimeout cloneNode close closest content \
-     createElement credentials data dataset Date document DOMParser entries \
-     EventSource every fetch filter firstElementChild focus forEach \
-     FormData get getAttribute getElementById has id includes indexOf \
-     innerHTML join JSON key length location Map map Math method min now \
+     assign body ceil childNodes clear clearTimeout cloneNode close closest \
+     contains content createElement credentials data dataset Date document \
+     DOMParser entries EventSource every fetch filter firstElementChild floor \
+     focus forEach form FormData get getAttribute getAttributeNames getDate \
+     getElementById has hasAttribute id includes indexOf innerHTML join JSON \
+     key length location Map map Math max method min nodeName nodeValue now \
      Number ok onerror onmessage onopen OPEN parse parseFromString pathname \
      performance persisted preventDefault prototype querySelector \
-     querySelectorAll readyState redirected reload removeAttribute repeat \
-     replaceWith Request scrollTo scrollX scrollY Set set setAttribute \
-     setInterval setTimeout signal size tabIndex target text textContent \
-     URL url URLSearchParams values visibilityState WeakMap window",
+     querySelectorAll readyState redirected reload remove removeAttribute \
+     repeat replace replaceWith Request scrollTo scrollX scrollY Set set \
+     setAttribute setInterval setTimeout signal size slice status tabIndex \
+     target text textContent title URL url URLSearchParams value values \
+     visibilityState WeakMap window",
 ];
 
 /// Names in the script that no browser has to know.
@@ -239,7 +241,7 @@ fn a_browser_that_cannot_run_the_script_keeps_the_forms() -> TestResult {
     let (_, press) = script
         .split_once("addEventListener(\"submit\"")
         .ok_or("no form is sent")?;
-    let request = press.find("new FormData(form)").ok_or("no request")?;
+    let request = press.find("= send(form);").ok_or("no request")?;
     let taken = press.rfind("event.preventDefault()").ok_or("not taken")?;
     assert!(
         request < taken,
@@ -270,9 +272,9 @@ fn a_page_is_waited_for_as_long_as_the_hub_sends_it() -> TestResult {
 fn a_press_does_not_wait_for_the_page_behind_its_answer() -> TestResult {
     let script = script()?;
     let (_, press) = script
-        .split_once("addEventListener(\"submit\"")
-        .ok_or("no form is sent")?;
-    let (press, _) = press.split_once("\n  });").ok_or("no end")?;
+        .split_once("const outcome = ")
+        .ok_or("nobody hears what has come of it")?;
+    let (press, _) = press.split_once("\n  };").ok_or("no end")?;
     let (before, _) = press
         .split_once("answer.text()")
         .ok_or("nobody reads what went wrong")?;
@@ -281,6 +283,32 @@ fn a_press_does_not_wait_for_the_page_behind_its_answer() -> TestResult {
         .ok_or("nobody asks whether it went well")?;
     let (done, _) = done.split_once('}').ok_or("no end")?;
     assert!(done.contains("return;"), "{done}");
+    Ok(())
+}
+
+/// The number behind `before` in a text.
+fn number_after(text: &str, before: &str) -> Result<u32, Box<dyn std::error::Error>> {
+    let (_, rest) = text.split_once(before).ok_or("not there")?;
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    Ok(digits.parse()?)
+}
+
+/// A lamp follows a finger, but it is asked three times a second at most. What
+/// a finger has moved waits for the device twice as long as that takes, and
+/// then says again what the device says.
+#[test]
+fn a_finger_that_moves_sends_three_calls_a_second_at_most() -> TestResult {
+    let script = script()?;
+    let pause = number_after(&script, "Math.max(sent + ")?;
+    assert!((334..=500).contains(&pause), "{pause}");
+    // A key that is held down begins to repeat after half a second.
+    let key = number_after(&script, "typed + ")?;
+    assert!((501..=1000).contains(&key), "{key}");
+    let (_, wait) = script
+        .split_once("held.set(control, setTimeout(wait, ")
+        .ok_or("nothing waits")?;
+    let wait: u32 = wait.split_once(')').ok_or("no end")?.0.parse()?;
+    assert!(wait >= pause * 2, "{wait}");
     Ok(())
 }
 

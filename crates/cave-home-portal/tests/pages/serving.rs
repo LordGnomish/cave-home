@@ -3,7 +3,7 @@
 //! whether page, style sheet and script fit together.
 
 use crate::html::{self, Element};
-use crate::{States, TestResult, furnished, page_of, pages};
+use crate::{States, TestResult, devices_with_a_page, furnished, page_of, page_of_a_device, pages};
 use cave_home_portal::area::{Domain, Entity, Home};
 use cave_home_portal::label::Lang;
 use cave_home_portal::live;
@@ -16,6 +16,9 @@ use std::time::Duration;
 
 type Pages = Vec<(&'static str, Element)>;
 
+/// The pages with devices on them.
+const LIVE: [&str; 3] = ["home", "start", "device"];
+
 fn every_page() -> Result<Pages, Box<dyn std::error::Error>> {
     let (home, states) = furnished();
     let theme = Theme::cave_home_default();
@@ -23,14 +26,18 @@ fn every_page() -> Result<Pages, Box<dyn std::error::Error>> {
     let first = Entry::First { name: "x" };
     let wrong = Entry::Wrong { name: "x" };
     let later = Entry::Later { name: "x" };
-    Ok(vec![
+    let mut pages = vec![
         ("home", page_of(&home, &states, Lang::En)?),
         ("start", page_of(&Home::new(), &States::new(), Lang::En)?),
         ("sign-in", html::document(&pages.sign_in(first))?),
         ("wrong entry", html::document(&pages.sign_in(wrong))?),
         ("later entry", html::document(&pages.sign_in(later))?),
         ("problem", html::document(&pages.problem(Problem::Hub))?),
-    ])
+    ];
+    for (domain, state) in devices_with_a_page() {
+        pages.push(("device", page_of_a_device(domain, state, Lang::En)?));
+    }
+    Ok(pages)
 }
 
 /// The files a page asks for: where, and as what.
@@ -94,7 +101,7 @@ fn every_file_a_page_asks_for_is_there() -> TestResult {
     for (name, page) in every_page()? {
         let files = files_of(&page);
         let kinds: Vec<&str> = files.iter().map(|(_, kind)| *kind).collect();
-        if name == "home" || name == "start" {
+        if LIVE.contains(&name) {
             assert_eq!(kinds, ["icon", "stylesheet", "stylesheet", "script"]);
         } else {
             // Nothing changes on these pages.
@@ -256,7 +263,8 @@ fn a_page_has_nothing_in_it_that_its_policy_forbids() -> TestResult {
             for (attribute, value) in &element.attributes {
                 assert_ne!(attribute, "style", "{name}");
                 assert!(!attribute.starts_with("on"), "{name}: {attribute}");
-                if ["action", "data-events", "href", "src"].contains(&attribute.as_str()) {
+                let leads = ["action", "data-events", "data-forms", "href", "src"];
+                if leads.contains(&attribute.as_str()) {
                     let own = value.starts_with('/') && !value.starts_with("//");
                     assert!(own || value.starts_with('#'), "{name}: {value}");
                 }
@@ -359,11 +367,17 @@ fn the_columns_are_those_of_the_theme() -> TestResult {
 #[test]
 fn a_control_is_large_enough_for_a_thumb() -> TestResult {
     let sheet = style_sheet()?;
-    for control in ["\nnav a {", "\nbutton,\n.main {", "\n.card input {"] {
+    for (control, height) in [
+        ("\nnav a {", "min-height: "),
+        ("\nbutton,\n.main {", "min-height: "),
+        ("\n.card input {", "min-height: "),
+        ("\ninput[type=\"range\"] {", " height: "),
+        ("\n.control select,\ninput[type=\"color\"] {", " height: "),
+    ] {
         let height: f64 = sheet
             .split_once(control)
             .and_then(|(_, rest)| rest.split_once('}'))
-            .and_then(|(rule, _)| rule.split_once("min-height: "))
+            .and_then(|(rule, _)| rule.split_once(height))
             .and_then(|(_, value)| value.split_once("rem;"))
             .ok_or_else(|| format!("no smallest height for {control:?}"))?
             .0
@@ -424,7 +438,7 @@ fn the_script_finds_on_the_page_what_it_looks_for() -> TestResult {
 }
 
 /// Whether one of the simple selectors the script uses fits: `h3`, `.next`,
-/// `[data-entity]`, `link[href], script[src]`.
+/// `[data-entity]`, `[type=range]`, `link[href], script[src]`.
 fn fits(element: &Element, selector: &str) -> bool {
     selector.split(", ").any(|one| {
         let (rest, attribute) = one
@@ -432,9 +446,13 @@ fn fits(element: &Element, selector: &str) -> bool {
             .and_then(|one| one.split_once('['))
             .map_or((one, None), |(rest, attribute)| (rest, Some(attribute)));
         let (name, class) = rest.split_once('.').unwrap_or((rest, ""));
+        let has = |attribute: &str| match attribute.split_once('=') {
+            Some((attribute, value)) => element.get(attribute) == Some(value),
+            None => element.get(attribute).is_some(),
+        };
         (name.is_empty() || element.name == name)
             && (class.is_empty() || element.has_class(class))
-            && attribute.is_none_or(|attribute| element.get(attribute).is_some())
+            && attribute.is_none_or(has)
     })
 }
 
@@ -459,12 +477,13 @@ fn what_the_script_selects_is_on_a_page() -> TestResult {
     Ok(())
 }
 
-/// The mark of a button on its way is on the place of the tile. The tile may
-/// be replaced meanwhile, and a mark on it would go with it.
+/// The mark of a button on its way is on the place of the tile, or on the form
+/// of a page about one device. The tile may be replaced meanwhile, and a mark
+/// on it would go with it.
 #[test]
 fn a_button_on_its_way_looks_like_it() -> TestResult {
     let script = script()?;
-    let marks = names_after(&script, "place.setAttribute(\"");
+    let marks = names_after(&script, "spot.setAttribute(\"");
     assert_eq!(marks, BTreeSet::from(["aria-busy"]));
     assert!(style_sheet()?.contains("\n[aria-busy=\"true\"] button {"));
     // It is no difference between two pages. Otherwise all of the page would

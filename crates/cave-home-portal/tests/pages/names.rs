@@ -7,7 +7,8 @@ use crate::{DEVICE_SIGN_IN, States, TestResult, pages};
 use cave_home_portal::area::{Area, Domain, Entity, Home};
 use cave_home_portal::autogen::auto_dashboard;
 use cave_home_portal::label::Lang;
-use cave_home_portal::page::{DeviceSignIn, Entry, HomeView, Pages};
+use cave_home_portal::page::{DeviceSignIn, DeviceView, Entry, HomeView, Pages};
+use cave_home_portal::serving::Address;
 use cave_home_portal::theme::{Mode, Theme};
 use cave_home_portal::view_mode::ViewMode;
 use cave_home_portal::viewmodel::EntityState;
@@ -95,6 +96,69 @@ fn page_with(name: &str, lang: Lang) -> Result<Element, Box<dyn std::error::Erro
     Ok(html::document(&page)?)
 }
 
+/// The page of a device where every name and value is `name`.
+fn device_page_with(name: &str, lang: Lang) -> Result<Element, Box<dyn std::error::Error>> {
+    let entity = |id: String, domain| Entity::new(id, name, domain, Some(name));
+    let lamp = entity(format!("0{name}"), Domain::Light);
+    let others: Vec<Entity> = Domain::ALL
+        .into_iter()
+        .zip(1..)
+        .map(|(domain, number)| entity(format!("{number}{name}"), domain))
+        .collect();
+    let mut states: States = others
+        .iter()
+        .map(|other| (other.id.clone(), EntityState::on_off(name)))
+        .collect();
+    let shows = EntityState::on_off("on")
+        .with_list("supported_color_modes", ["hs"])
+        .with_list("effect_list", [name, "Ding"])
+        .with_number("supported_features", 4.0)
+        .with_string("effect", name)
+        // A device can say anything.
+        .with_string("color_mode", "hs")
+        .with_string("colour", name);
+    states.insert(lamp.id.clone(), shows);
+    let theme = Theme::new(name, Mode::Light, "#336699").map_err(|error| format!("{error:?}"))?;
+    let page = Pages {
+        theme: &theme,
+        lang,
+        form_token: name,
+    }
+    .device(&DeviceView {
+        device: &lamp,
+        changed: None,
+        others: &others,
+        states: &states,
+    });
+    Ok(html::document(&page)?)
+}
+
+#[test]
+fn a_name_is_text_on_the_page_of_a_device_too() -> TestResult {
+    let plain = shape(&device_page_with("Lampe", Lang::De)?);
+    for name in unusual() {
+        let page =
+            device_page_with(&name, Lang::De).map_err(|error| format!("{name:?}: {error}"))?;
+        assert_eq!(shape(&page), plain, "{name:?} changed the page");
+        assert_eq!(page.only("h1")?.words(), name);
+        assert_eq!(page.only("title")?.words(), format!("{name} – {name}"));
+        let effect = page.all("option")[0];
+        assert_eq!(
+            (effect.words().as_str(), effect.get("value")),
+            (&*name, Some(&*name))
+        );
+        for heading in page.all("h3") {
+            assert_eq!(heading.words(), name);
+        }
+        // Whatever the id is, the page has an address that leads to it.
+        let address = Address::Device(format!("0{name}"));
+        let body = page.only("body")?;
+        assert_eq!(body.get("data-forms"), Some(&*address.path()));
+        assert_eq!(Address::of(&address.path()), Some(address));
+    }
+    Ok(())
+}
+
 #[test]
 fn a_name_is_text_wherever_it_stands() -> TestResult {
     let plain = shape(&page_with("Lampe", Lang::De)?);
@@ -123,23 +187,27 @@ fn a_name_is_text_wherever_it_stands() -> TestResult {
 /// apart from the text around it, `<bdi>` or `dir="auto"`.
 #[test]
 fn a_name_does_not_turn_the_text_around_it() -> TestResult {
-    let page = page_with("abc\u{202e}def", Lang::Tr)?;
-    let mut names = 0;
-    for element in page.only("body")?.everything() {
-        for child in &element.children {
-            let Node::Text(text) = child else { continue };
-            if !text.contains('\u{202e}') {
-                continue;
+    let name = "abc\u{202e}def";
+    let home = page_with(name, Lang::Tr)?;
+    let device = device_page_with(name, Lang::Tr)?;
+    for (page, at_least) in [(home, 20), (device, 12)] {
+        let mut names = 0;
+        for element in page.only("body")?.everything() {
+            for child in &element.children {
+                let Node::Text(text) = child else { continue };
+                if !text.contains('\u{202e}') {
+                    continue;
+                }
+                names += 1;
+                assert_eq!(element.children.len(), 1, "{element:?}");
+                assert!(
+                    element.name == "bdi" || element.get("dir") == Some("auto"),
+                    "{element:?}"
+                );
             }
-            names += 1;
-            assert_eq!(element.children.len(), 1, "{element:?}");
-            assert!(
-                element.name == "bdi" || element.get("dir") == Some("auto"),
-                "{element:?}"
-            );
         }
+        assert!(names > at_least, "{names}");
     }
-    assert!(names > 20);
     Ok(())
 }
 

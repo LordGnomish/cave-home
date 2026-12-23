@@ -122,6 +122,7 @@ impl Control for Device {
             let state = match command {
                 Command::TurnOn(_) => "on",
                 Command::TurnOff(_) => "off",
+                Command::Cover(_) => "open",
                 _ => return Err(ControlError::NotSupported),
             };
             let _ = self.asked.send(command);
