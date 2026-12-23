@@ -38,6 +38,9 @@
 //! A listener goes on after an error of `accept` that passes, and ends when
 //! its listening socket cannot be used ([`accept`]).
 //!
+//! What is to be there after a restart is written to disk by a thread of its
+//! own, now and then, if there is a place for it ([`saving`]).
+//!
 //! The program the server runs in has clients of its own ([`LocalClient`]).
 //! In the registry such a client stands where a connection would, with a
 //! mailbox ([`mailbox`]) in the place of a writer. It has neither a
@@ -52,6 +55,7 @@ mod local;
 mod log;
 mod mailbox;
 mod outbox;
+mod saving;
 mod timer;
 pub mod tls;
 mod v311;
@@ -64,6 +68,7 @@ pub use crate::limits::{
     DEFAULT_MAX_TOPIC_FILTERS, DEFAULT_MAX_WAITING_BYTES, DEFAULT_MAX_WAITING_MESSAGES,
 };
 use crate::limits::{DecodeLimits, RetainedLimits, SessionLimits};
+use crate::storage::{SaveTimes, Schedule};
 use crate::v5::codec::decode_v5_within;
 use crate::v5::packet::{ConnAckV5, ConnectV5, DisconnectV5, PacketV5};
 use crate::v5::property::Property;
@@ -75,10 +80,11 @@ pub use local::{Accepted, LocalClient, LocalClientError, Publisher};
 pub use mailbox::Message;
 use mailbox::Slot;
 use outbox::{Full, Outbox, outbox};
+use saving::Saving;
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::io;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
@@ -212,9 +218,20 @@ struct State {
     broker: Broker,
     conns: HashMap<String, Registered>,
     last_conn: u64,
+    /// When to save what has changed, `None` when nobody keeps it.
+    schedule: Option<Schedule>,
 }
 
 impl State {
+    /// When there is something to be saved, as of `now`.
+    fn save_due(&mut self, now: Instant) -> Option<Instant> {
+        let schedule = self.schedule.as_mut()?;
+        if let Some(pressing) = self.broker.take_pressing() {
+            schedule.changed(pressing, now.into_std());
+        }
+        schedule.due().map(Instant::from_std)
+    }
+
     /// Tell the broker the time, and send what that makes it send: the Wills
     /// that have been held back until now ([`Broker::advance`]).
     fn advance(&mut self, now: Instant) {
@@ -452,8 +469,8 @@ impl State {
     /// Code 0x00" (5.0 §3.1.2.5), after the connection has been closed
     /// (`[MQTT-3.1.2-8]` in both versions). The server MAY put that off to
     /// its next start (§3.1.2.5 in both versions); it does not, because it
-    /// keeps nothing for a next start. Only a Will that has to wait for its
-    /// Will Delay Interval is not published: its session would go on, and
+    /// need not have a place to keep them. Only a Will that has to wait for its
+    /// Will Delay Interval is not published: its session goes on, on disk, or
     /// goes together with the server. All connections are closed before
     /// the first Will is published, so a Will reaches the retained messages
     /// and the stored sessions, and no client: one that has been sent
@@ -546,6 +563,12 @@ struct Hub {
     due: watch::Sender<Option<Instant>>,
     /// Locked by the one that waits for that moment ([`Self::keep_time`]).
     timekeeper: tokio::sync::Mutex<()>,
+    /// The place on disk, if there is one.
+    saving: OnceLock<Saving>,
+    /// When to save next, in the same way.
+    save_due: watch::Sender<Option<Instant>>,
+    /// Locked by the one that waits for that moment ([`Self::keep_saving`]).
+    saver: tokio::sync::Mutex<()>,
 }
 
 /// One `serve_*` call of a [`Server`], or the task of one connection, for
@@ -573,12 +596,16 @@ impl Hub {
                 broker,
                 conns: HashMap::new(),
                 last_conn: 0,
+                schedule: None,
             }),
             departed: Departed::default(),
             stopping: watch::Sender::new(false),
             running: watch::Sender::new(0),
             due: watch::Sender::new(None),
             timekeeper: tokio::sync::Mutex::new(()),
+            saving: OnceLock::new(),
+            save_due: watch::Sender::new(None),
+            saver: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -618,6 +645,9 @@ impl Hub {
         let due = state.broker.next_due().map(Instant::from_std);
         self.due
             .send_if_modified(|before| std::mem::replace(before, due) != due);
+        let save_due = state.save_due(Instant::now());
+        self.save_due
+            .send_if_modified(|before| std::mem::replace(before, save_due) != save_due);
         let full_sessions = state.broker.take_full_sessions();
         let full_retained = state.broker.take_full_retained();
         drop(state);
@@ -1010,6 +1040,8 @@ struct Limits {
     /// [`Server::with_max_retained_messages`] and
     /// [`Server::with_max_retained_bytes`].
     retained: RetainedLimits,
+    /// [`Server::with_save_times`].
+    save_times: SaveTimes,
 }
 
 impl Limits {
@@ -1022,6 +1054,7 @@ impl Limits {
         close_timeout: DEFAULT_CLOSE_TIMEOUT,
         sessions: SessionLimits::DEFAULT,
         retained: RetainedLimits::DEFAULT,
+        save_times: SaveTimes::DEFAULT,
     };
 
     /// What the broker is to keep in its sessions. What is under way to a
@@ -1121,8 +1154,9 @@ impl Limits {
 /// Session 1, and when too much is stored for clients that are away: too many
 /// sessions ([`with_max_stored_sessions`](Self::with_max_stored_sessions)) or
 /// too many messages in them
-/// ([`with_max_stored_bytes`](Self::with_max_stored_bytes)). The server stores
-/// nothing on disk: a [stop](Self::stop) ends all of them.
+/// ([`with_max_stored_bytes`](Self::with_max_stored_bytes)). A
+/// [stop](Self::stop) ends all of them, unless they have a place on disk
+/// ([`with_storage`](Self::with_storage)).
 ///
 /// The Will of a 5.0 client that names a Will Delay Interval is published when
 /// that has passed since the connection was lost, or when the session ends, and
@@ -1144,14 +1178,18 @@ impl Limits {
 ///
 /// # The log
 ///
-/// The server writes two things to the log, as warnings and with [`tracing`]:
+/// The server writes a few things to the log, as warnings and with [`tracing`]:
 ///
 /// * that more messages wait for a client than its session keeps
 ///   ([`with_max_waiting_messages`](Self::with_max_waiting_messages)), once each
 ///   time a session gets there;
 /// * that there is no room for another retained message
 ///   ([`with_max_retained_messages`](Self::with_max_retained_messages)), once,
-///   and again when half of the room has been free in between.
+///   and again when half of the room has been free in between;
+/// * with a [place on disk](Self::with_storage): that what was saved is damaged
+///   or cannot be read, that nothing can be saved at the moment, once, and that
+///   it can again (as information), and that a stop has not waited any longer.
+///   These lines name the file.
 ///
 /// It does not say so for every message. A line names the client identifier,
 /// escaped and cut off after 64 characters, and neither a topic nor a payload nor
@@ -1643,6 +1681,25 @@ impl Server {
         self.limits.retained.max_bytes
     }
 
+    /// Set how long changes are collected before they are written to disk; the
+    /// default is [`SaveTimes::DEFAULT`], which gives the reasons for the
+    /// numbers. Call it before [`with_storage`](Self::with_storage).
+    ///
+    /// Shorter times mean that less is lost when the power fails, and that a
+    /// memory card wears out sooner.
+    #[must_use]
+    pub const fn with_save_times(mut self, times: SaveTimes) -> Self {
+        self.limits.save_times = times;
+        self
+    }
+
+    /// How long changes are collected before they are written to disk
+    /// ([`Self::with_save_times`]).
+    #[must_use]
+    pub const fn save_times(&self) -> SaveTimes {
+        self.limits.save_times
+    }
+
     /// Make a client of the broker inside this process, under the name
     /// `name`. It needs no listener, no network connection and no sign-in,
     /// and may subscribe and publish everywhere; see [`LocalClient`].
@@ -1730,7 +1787,8 @@ impl Server {
 
     /// The accept loop of every listener: `serve` each connection in a task
     /// of its own, until the server is told to stop or the listening socket
-    /// cannot be used. Next to that it keeps the [`timer`].
+    /// cannot be used. Next to that it keeps the [`timer`] and sees to it that
+    /// what has changed is [saved](saving).
     async fn accept_each<S, F>(&self, listener: TcpListener, serve: S) -> io::Result<()>
     where
         S: Fn(Arc<Hub>, TcpStream, Limits, Deadline) -> F + Sync,
@@ -1757,6 +1815,7 @@ impl Server {
         tokio::select! {
             ended = accept => ended,
             never = self.hub.keep_time() => match never {},
+            never = self.hub.keep_saving() => match never {},
         }
     }
 
@@ -1792,9 +1851,12 @@ impl Server {
     /// `[MQTT-3.1.2-8]`), after all connections have been closed. No client
     /// is therefore sent the Will of another one. Both standards allow a
     /// server that shuts down to publish the Wills after its next start
-    /// (§3.1.2.5); this one does not, it stores nothing for a next start. That
-    /// is also why the Wills that wait for their Will Delay Interval (5.0
-    /// §3.1.3.2.2) go with it.
+    /// (§3.1.2.5); this one does not. The Wills that wait for their Will Delay
+    /// Interval (5.0 §3.1.3.2.2) go with it.
+    ///
+    /// With a [place on disk](Self::with_storage) everything that is kept is
+    /// there when this returns, those Wills among it. The disk is given 20
+    /// seconds; when that is not enough, the log says so.
     ///
     /// A [`LocalClient`] is ended as well: it can still take the messages
     /// that wait for it, and is not sent the Wills either. The stop does not
@@ -1811,7 +1873,9 @@ impl Server {
     /// it.
     pub async fn stop(&self) {
         self.hub.stop();
+        let saved = self.hub.save_last();
         self.hub.ended().await;
+        saved.await;
     }
 }
 
@@ -1895,6 +1959,7 @@ mod tests {
             broker: Broker::new(BrokerConfig::default(), auth),
             conns: HashMap::new(),
             last_conn: 0,
+            schedule: None,
         }
     }
 

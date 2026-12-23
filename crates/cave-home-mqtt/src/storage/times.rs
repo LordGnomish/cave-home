@@ -14,7 +14,8 @@ pub struct SaveTimes {
     /// How far apart two of these are at least: a minute. A device that is away
     /// and is sent something every second costs one write in a minute and not
     /// sixty. It is also the longest time for which such a change is not on
-    /// disk, if it is longer than `soon`.
+    /// disk, if it is longer than `soon`, and how long after an error the disk is
+    /// tried again for the first time.
     pub apart: Duration,
     /// How long after the first change that is [`Pressing::Later`] it is written
     /// if nothing has been before: five minutes. The sensors of a home alone
@@ -37,13 +38,11 @@ impl Default for SaveTimes {
     }
 }
 
-/// How long after an error the disk is tried again; twice as long each time it
-/// fails once more, up to [`LAST_PAUSE`].
-const FIRST_PAUSE: Duration = Duration::from_secs(60);
-
-/// Everything is written at an attempt, and a card that is full or worn out is
-/// not to be written all the time.
-const LAST_PAUSE: Duration = Duration::from_secs(3600);
+/// After an error the disk is tried again when [`SaveTimes::apart`] has passed,
+/// and after twice as long each time it fails once more, up to this many times
+/// as long: an hour. Everything is written at an attempt, and a card that is full
+/// or worn out is not to be written all the time.
+const LONGEST_PAUSE: u32 = 60;
 
 /// Knows when to save next. It has no clock: whoever uses it says what time it
 /// is.
@@ -107,8 +106,9 @@ impl Schedule {
     pub fn ended(&mut self, has_failed: bool, now: Instant) -> bool {
         let before = self.failed.take();
         if has_failed {
-            let pause = before.map_or(FIRST_PAUSE, |(_, pause)| pause);
-            self.failed = Some((now + pause, LAST_PAUSE.min(pause * 2)));
+            let first = self.times.apart;
+            let pause = before.map_or(first, |(_, pause)| pause);
+            self.failed = Some((now + pause, (first * LONGEST_PAUSE).min(pause * 2)));
             self.soon.get_or_insert(now);
         }
         before.is_some() != has_failed
