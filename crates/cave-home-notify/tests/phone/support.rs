@@ -277,11 +277,14 @@ impl Stream {
 
     /// The next message, whatever is said about the stream before it.
     pub async fn message(&mut self) -> Result<Value, TestError> {
-        loop {
-            let next = self.next().await?;
-            if next["event"] != "open" && next["event"] != "keepalive" {
-                return Ok(next);
+        within(async {
+            loop {
+                let next = self.next().await?;
+                if next["event"] != "open" && next["event"] != "keepalive" {
+                    return Ok(next);
+                }
             }
-        }
+        })
+        .await?
     }
 }
