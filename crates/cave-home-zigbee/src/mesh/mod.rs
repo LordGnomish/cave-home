@@ -37,18 +37,42 @@ pub use file::{DEVICES_FILE, Eui64, NETWORK_FILE, NoAddress};
 use crate::ezsp::ncp::{Incoming, Ncp, NcpError};
 use crate::pairing::InstallCode;
 use crate::zcl::data_type::AttributeValue;
+use device::NOWHERE;
 use file::Folder;
+use talk::Urgency;
 
 /// The endpoint of the hub, and the profile of its messages: Home Automation,
 /// which every Zigbee 3.0 device has (Base Device Behavior 3.0.1, 6.1).
 const HUB_ENDPOINT: u8 = 1;
 const HOME_AUTOMATION: u16 = 0x0104;
 
-/// How many messages may be on their way at the same time, and how many of
-/// them besides to devices that sleep: those can take half a minute to fail,
-/// and nobody who switches a lamp is to wait for that.
-const AT_ONCE: usize = 8;
-const AT_ONCE_ASLEEP: usize = 8;
+/// How many messages may be on their way at the same time, by what they are
+/// for. One to a device without power, or that sleeps, can take half a minute to
+/// fail, and nobody who switches a lamp is to wait for that. Together they are as
+/// many as the stick is told to have room for.
+struct Lanes {
+    /// What somebody wants of a device that is there.
+    orders: Semaphore,
+    /// The same, of one that has not been heard.
+    orders_to_silent: Semaphore,
+    /// To find out what a device is and what it has made of a command.
+    questions: Semaphore,
+    /// To find out whether a device is there.
+    looks: Semaphore,
+    sleepers: Semaphore,
+}
+
+impl Default for Lanes {
+    fn default() -> Self {
+        Self {
+            orders: Semaphore::new(10),
+            orders_to_silent: Semaphore::new(4),
+            questions: Semaphore::new(6),
+            looks: Semaphore::new(4),
+            sleepers: Semaphore::new(8),
+        }
+    }
+}
 
 /// What a network needs to know before it starts.
 #[derive(Clone, Debug)]
@@ -57,9 +81,10 @@ pub struct MeshConfig {
     pub port: Port,
     /// The data folder.
     pub data_dir: PathBuf,
-    /// Whether a stick that already has a network, of which there is nothing
-    /// in the data folder, gives it up for a new one. The devices of the other
-    /// network are lost then.
+    /// Whether a new network is formed also if one is lost with that: the one
+    /// the stick has, of which there is nothing in the data folder, or the one
+    /// of the devices that are in the data folder without the file with its
+    /// key. The devices of that network are lost then, and are forgotten.
     pub replace_other_network: bool,
     pub timing: Timing,
 }
@@ -157,6 +182,12 @@ pub enum MeshError {
     /// The computer has no random numbers to give.
     #[error("this computer cannot make a safe key for the Zigbee network ({0})")]
     NoKey(String),
+    #[error(
+        "`{}` is missing, and without it your Zigbee devices cannot be reached — put a saved copy \
+         of it back",
+        path.display()
+    )]
+    NetworkFileMissing { path: PathBuf },
     #[error("the Zigbee stick is not ready — wait a minute and try again")]
     NotReady,
     #[error("adding devices is possible for 1 to 254 seconds at a time")]
@@ -254,8 +285,9 @@ struct Inner {
     sent: Mutex<HashMap<u16, oneshot::Sender<bool>>>,
     sequence: AtomicU8,
     tag: AtomicU16,
-    on_the_way: Semaphore,
-    on_the_way_asleep: Semaphore,
+    lanes: Lanes,
+    /// Held by whoever writes to the data folder.
+    disk: Arc<tokio::sync::Mutex<()>>,
     /// Told when a device has changed that is to be saved.
     changed: Notify,
     tasks: Mutex<JoinSet<()>>,
@@ -281,6 +313,8 @@ struct State {
     devices: HashMap<Eui64, Known>,
     /// Which device has which short address at the moment.
     shorts: HashMap<u16, Eui64>,
+    /// When devices were removed. For a while they are not listened to.
+    removed: HashMap<Eui64, Instant>,
     /// Messages of devices whose long address is being asked for.
     strangers: HashMap<u16, VecDeque<Incoming>>,
     listeners: Vec<mpsc::UnboundedSender<MeshEvent>>,
@@ -303,8 +337,23 @@ struct Known {
     joins: u32,
     /// Whether somebody is asking it for its values.
     refreshed: bool,
+    looks: Looks,
+    /// Held by whoever has a command for one of its endpoints: one at a time,
+    /// so that none overtakes another.
+    turns: HashMap<u8, Arc<tokio::sync::Mutex<()>>>,
     /// The command it has sent last: a repeat has the same number.
     last_command: Option<(u16, u8, Instant)>,
+}
+
+/// The questions to a silent device whether it is there.
+#[derive(Default)]
+struct Looks {
+    /// Whether one is open.
+    open: bool,
+    /// How many there were since it was heard.
+    count: u32,
+    /// Not before then the next one.
+    next: Option<Instant>,
 }
 
 impl Known {
@@ -317,6 +366,8 @@ impl Known {
             interviewed: false,
             joins: 0,
             refreshed: false,
+            looks: Looks::default(),
+            turns: HashMap::new(),
             last_command: None,
         }
     }
@@ -327,6 +378,15 @@ impl Known {
 }
 
 impl State {
+    fn forget_all(&mut self) {
+        self.shorts.clear();
+        for (address, known) in std::mem::take(&mut self.devices) {
+            if known.is_ready() {
+                self.tell(&MeshEvent::Removed(address));
+            }
+        }
+    }
+
     fn tell(&mut self, event: &MeshEvent) {
         self.listeners
             .retain(|listener| listener.send(event.clone()).is_ok());
@@ -360,7 +420,9 @@ impl Mesh {
         folder.network()?;
         let mut state = State::default();
         for device in folder.devices()? {
-            state.shorts.insert(device.short, device.address);
+            if device.short != NOWHERE {
+                state.shorts.insert(device.short, device.address);
+            }
             state.devices.insert(device.address, Known::new(device));
         }
         let inner = Arc::new(Inner {
@@ -374,8 +436,8 @@ impl Mesh {
             sent: Mutex::default(),
             sequence: AtomicU8::new(0),
             tag: AtomicU16::new(0),
-            on_the_way: Semaphore::new(AT_ONCE),
-            on_the_way_asleep: Semaphore::new(AT_ONCE_ASLEEP),
+            lanes: Lanes::default(),
+            disk: Arc::default(),
             changed: Notify::new(),
             tasks: Mutex::default(),
         });
@@ -515,7 +577,7 @@ impl Mesh {
         attributes: &[u16],
     ) -> Result<Vec<(u16, AttributeValue)>, MeshError> {
         self.inner
-            .read(address, endpoint, cluster, attributes)
+            .read(address, endpoint, cluster, attributes, Urgency::Wish)
             .await
     }
 }

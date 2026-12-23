@@ -7,6 +7,7 @@ use std::time::Duration;
 use tokio::time::sleep;
 
 use super::device::{Colour, Device, Endpoint, Stage, Zone};
+use super::talk::Urgency;
 use super::{Eui64, HUB_ENDPOINT, Inner, MeshError, MeshEvent, zdo};
 use crate::color_control::{COLOR_CONTROL_CLUSTER_ID as COLOUR, attribute_id as colour_attribute};
 use crate::ias_zone::{
@@ -175,7 +176,7 @@ impl Inner {
         let (device, joins) = known()?;
         let configured = self.set_up(device).await?;
         self.set_device(&configured, joins);
-        self.refresh(address).await;
+        self.refresh(address, Urgency::Question).await;
         Ok(())
     }
 
@@ -237,7 +238,15 @@ impl Inner {
             }
         }
         if let Some(id) = device.serving(BASIC).map(|endpoint| endpoint.id) {
-            let names = self.read(address, id, BASIC, &[MANUFACTURER, MODEL]).await;
+            let names = self
+                .read(
+                    address,
+                    id,
+                    BASIC,
+                    &[MANUFACTURER, MODEL],
+                    Urgency::Question,
+                )
+                .await;
             for (attribute, value) in answered(names)?.unwrap_or_default() {
                 let name = value.as_text().and_then(readable);
                 match attribute {
@@ -265,7 +274,13 @@ impl Inner {
                 // A device that cannot report what it is asked for says so,
                 // and is asked for its values instead.
                 let done = self
-                    .ask_zcl(address, endpoint.id, cluster, 0x06, &records, |_| Some(()))
+                    .ask_zcl(
+                        (address, endpoint.id, cluster),
+                        Urgency::Question,
+                        0x06,
+                        &records,
+                        |_| Some(()),
+                    )
                     .await;
                 answered(done)?;
             }
@@ -310,7 +325,13 @@ impl Inner {
         const COLDEST: u16 = colour_attribute::COLOR_TEMP_PHYSICAL_MIN_MIREDS;
         const WARMEST: u16 = colour_attribute::COLOR_TEMP_PHYSICAL_MAX_MIREDS;
         let values = self
-            .read(address, endpoint, COLOUR, &[CAPABILITIES, COLDEST, WARMEST])
+            .read(
+                address,
+                endpoint,
+                COLOUR,
+                &[CAPABILITIES, COLDEST, WARMEST],
+                Urgency::Question,
+            )
             .await;
         let Some(values) = answered(values)? else {
             return Ok(None);
@@ -344,7 +365,13 @@ impl Inner {
     ) -> Result<Option<Zone>, MeshError> {
         let id = endpoint.id;
         let kind = self
-            .read(address, id, IAS_ZONE, &[zone_attribute::ZONE_TYPE])
+            .read(
+                address,
+                id,
+                IAS_ZONE,
+                &[zone_attribute::ZONE_TYPE],
+                Urgency::Question,
+            )
             .await;
         let kind = answered(kind)?
             .and_then(|values| values.first()?.1.as_u64())
@@ -364,9 +391,8 @@ impl Inner {
         let writes = vec![(zone_attribute::IAS_CIE_ADDRESS, hub)];
         let written = self
             .ask_zcl(
-                address,
-                id,
-                IAS_ZONE,
+                (address, id, IAS_ZONE),
+                Urgency::Question,
                 0x02,
                 &WriteAttributes { writes }.encode(),
                 |_| Some(()),
@@ -419,7 +445,7 @@ impl Inner {
 
     /// Ask a device for all its values. A sleeping one is asked when it wakes
     /// up.
-    pub async fn refresh(&self, address: Eui64) {
+    pub async fn refresh(&self, address: Eui64, urgency: Urgency) {
         let device = self.with_known(address, |known| {
             let is_due = !known.refreshed && !known.device.left && known.is_ready();
             is_due.then(|| {
@@ -436,7 +462,9 @@ impl Inner {
                 if attributes.is_empty() {
                     continue;
                 }
-                let read = self.read(address, endpoint.id, *cluster, &attributes).await;
+                let read = self
+                    .read(address, endpoint.id, *cluster, &attributes, urgency)
+                    .await;
                 if answered(read).is_err() {
                     break 'all;
                 }
@@ -460,7 +488,9 @@ impl Inner {
             for cluster in [ON_OFF, LEVEL, COLOUR] {
                 let attributes = state_of(cluster);
                 if served.contains(&cluster) {
-                    let read = inner.read(address, endpoint, cluster, &attributes).await;
+                    let read = inner
+                        .read(address, endpoint, cluster, &attributes, Urgency::Question)
+                        .await;
                     if answered(read).is_err() {
                         return;
                     }

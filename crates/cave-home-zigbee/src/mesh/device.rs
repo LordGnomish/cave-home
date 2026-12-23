@@ -104,6 +104,10 @@ impl Colour {
     }
 }
 
+/// The short address of a device that has none (IEEE 802.15.4,
+/// `macShortAddress`). Nothing is sent there.
+pub const NOWHERE: u16 = 0xfffe;
+
 impl Device {
     /// A device of which nothing is known but its addresses.
     #[must_use]

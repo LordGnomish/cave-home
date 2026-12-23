@@ -11,6 +11,7 @@ use parking_lot::Mutex;
 use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
+use super::device::NOWHERE;
 use super::{Eui64, HOME_AUTOMATION, HUB_ENDPOINT, Inner, MeshError, MeshEvent, Question, zdo};
 use crate::ezsp::ncp::{ApsFrame, Ncp, Status, aps_option};
 use crate::zcl::data_type::AttributeValue;
@@ -21,7 +22,7 @@ use crate::zcl::frame::ZclFrame;
 /// something: somebody is waiting for that. The stick itself sends each message
 /// up to three times.
 const TRIES: u32 = 3;
-const COMMAND_TRIES: u32 = 2;
+const ORDER_TRIES: u32 = 2;
 const BETWEEN_TRIES: Duration = Duration::from_millis(500);
 
 /// How long the stick may take to say what has become of a message. It repeats
@@ -31,6 +32,30 @@ const DELIVERY: Duration = Duration::from_secs(40);
 /// How long a stick without room for a message is asked again, and how often.
 const NO_ROOM: Duration = Duration::from_millis(50);
 const NO_ROOM_TRIES: u32 = 200;
+
+/// Who waits for a message.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Urgency {
+    /// Somebody who wants a device to do something, now or not at all.
+    Order,
+    /// Somebody who wants to know something.
+    Wish,
+    /// The hub, to find out what a device is or how it is.
+    Question,
+    /// The hub, to find out whether a device is there. It is asked once, and
+    /// again some other time.
+    Look,
+}
+
+impl Urgency {
+    const fn tries(self) -> u32 {
+        match self {
+            Self::Order => ORDER_TRIES,
+            Self::Wish | Self::Question => TRIES,
+            Self::Look => 1,
+        }
+    }
+}
 
 /// A message for one device, without its sequence number.
 pub struct Letter<'a> {
@@ -112,16 +137,27 @@ impl Inner {
     }
 
     /// Send to one short address, and wait until the message has arrived.
-    async fn deliver(&self, ncp: &Ncp, short: u16, letter: &Letter<'_>, message: &[u8]) -> bool {
-        let sleepy = self.with(|state| {
+    async fn deliver(
+        &self,
+        ncp: &Ncp,
+        short: u16,
+        letter: &Letter<'_>,
+        message: &[u8],
+        urgency: Urgency,
+    ) -> bool {
+        let (sleepy, available) = self.with(|state| {
             let address = state.shorts.get(&short);
             let known = address.and_then(|address| state.devices.get(address));
-            known.is_some_and(|known| known.device.is_sleepy())
+            known.map_or((false, false), |known| {
+                (known.device.is_sleepy(), known.available)
+            })
         });
-        let places = if sleepy {
-            &self.on_the_way_asleep
-        } else {
-            &self.on_the_way
+        let places = match urgency {
+            _ if sleepy => &self.lanes.sleepers,
+            Urgency::Order | Urgency::Wish if available => &self.lanes.orders,
+            Urgency::Order | Urgency::Wish => &self.lanes.orders_to_silent,
+            Urgency::Question => &self.lanes.questions,
+            Urgency::Look => &self.lanes.looks,
         };
         let aps = ApsFrame {
             profile: letter.profile,
@@ -157,7 +193,7 @@ impl Inner {
         &self,
         address: Eui64,
         letter: &Letter<'_>,
-        patient: bool,
+        urgency: Urgency,
         question: impl Fn(u16, u8) -> Option<Question> + Send + Sync,
         answer: F,
     ) -> Result<T, MeshError>
@@ -165,7 +201,7 @@ impl Inner {
         F: Fn(Vec<u8>) -> Option<T> + Send + Sync,
     {
         let deadline = Instant::now() + self.config.timing.sleeper_patience;
-        let most = if patient { TRIES } else { COMMAND_TRIES };
+        let patient = urgency != Urgency::Order;
         let mut tries = 0;
         // How often the message has arrived and nothing came back.
         let mut silences = 0;
@@ -182,12 +218,17 @@ impl Inner {
             speaks.as_mut().enable();
 
             let ncp = self.ncp.borrow().clone();
-            if let Some(ncp) = ncp {
+            if short == NOWHERE {
+                // Until it says where it is, there is no way to it.
+                if !(sleepy && patient) {
+                    return Err(MeshError::NoAnswer);
+                }
+            } else if let Some(ncp) = ncp {
                 let (sequence, asked) = self
                     .free_sequence(|sequence| question(short, sequence))
                     .await;
                 let message = (letter.message)(sequence, short);
-                let arrived = self.deliver(&ncp, short, letter, &message).await;
+                let arrived = self.deliver(&ncp, short, letter, &message, urgency).await;
                 let outcome = match asked {
                     None => arrived.then(Vec::new),
                     Some(mut asked) if arrived => {
@@ -219,7 +260,7 @@ impl Inner {
             if sleepy && patient {
                 let spoken = timeout_at(deadline, speaks).await;
                 spoken.map_err(|_| MeshError::NoAnswer)?;
-            } else if tries < most {
+            } else if tries < urgency.tries() {
                 sleep(BETWEEN_TRIES).await;
             } else {
                 self.with(|state| state.set_available(address, false));
@@ -243,16 +284,16 @@ impl Inner {
             message,
         };
         let question = |short, sequence| Some(Question::Zdo { short, sequence });
-        self.try_until(address, &letter, true, question, |bytes| answer(&bytes))
+        let answer = |bytes: Vec<u8>| answer(&bytes);
+        self.try_until(address, &letter, Urgency::Question, question, answer)
             .await
     }
 
     /// Ask a cluster of a device, with a command of the foundation.
     pub async fn ask_zcl<T>(
         &self,
-        address: Eui64,
-        endpoint: u8,
-        cluster: u16,
+        (address, endpoint, cluster): (Eui64, u8, u16),
+        urgency: Urgency,
         command: u8,
         payload: &[u8],
         answer: impl Fn(&ZclFrame) -> Option<T> + Send + Sync,
@@ -272,7 +313,7 @@ impl Inner {
                 sequence,
             })
         };
-        self.try_until(address, &letter, true, question, |bytes| {
+        self.try_until(address, &letter, urgency, question, |bytes| {
             answer(&ZclFrame::decode(&bytes).ok()?)
         })
         .await
@@ -284,14 +325,21 @@ impl Inner {
         endpoint: u8,
         cluster: u16,
         attributes: &[u16],
+        urgency: Urgency,
     ) -> Result<Vec<(u16, AttributeValue)>, MeshError> {
         let ids = attributes.to_vec();
         let payload = ReadAttributes { ids }.encode();
         let values = self
-            .ask_zcl(address, endpoint, cluster, 0x00, &payload, |frame| {
-                let read = ReadAttributesResponse::decode(&frame.payload).ok()?;
-                (frame.command_id == 0x01).then_some(read.records)
-            })
+            .ask_zcl(
+                (address, endpoint, cluster),
+                urgency,
+                0x00,
+                &payload,
+                |frame| {
+                    let read = ReadAttributesResponse::decode(&frame.payload).ok()?;
+                    (frame.command_id == 0x01).then_some(read.records)
+                },
+            )
             .await?;
         let values: Vec<_> = values
             .into_iter()
@@ -309,6 +357,10 @@ impl Inner {
         values: &[(u16, AttributeValue)],
     ) {
         self.with(|state| {
+            if !state.devices.contains_key(&address) {
+                // It has been removed meanwhile.
+                return;
+            }
             for (attribute, value) in values {
                 state.tell(&MeshEvent::Value {
                     address,
@@ -329,6 +381,14 @@ impl Inner {
         command: u8,
         payload: &[u8],
     ) -> Result<(), MeshError> {
+        let turn = self.with_known(address, |known| {
+            let turn = known.turns.entry(endpoint).or_default();
+            turn.clone()
+        });
+        // In the order in which they were asked for. One that has to be
+        // repeated would otherwise undo what was asked for after it.
+        let turn = turn.ok_or(MeshError::NoDevice)?;
+        let _turn = turn.lock().await;
         // The confirmation of the transport is enough, so the device need not
         // send another one ("Disable Default Response", ZCL 2.4.1.1.4).
         let message = |sequence, _: u16| {
@@ -342,7 +402,8 @@ impl Inner {
             cluster,
             message: &message,
         };
-        self.try_until(address, &letter, false, |_, _| None, |_| Some(()))
+        let no_question = |_, _| None;
+        self.try_until(address, &letter, Urgency::Order, no_question, |_| Some(()))
             .await
     }
 
@@ -353,8 +414,12 @@ impl Inner {
         let (Some(short), Some(ncp)) = (short, ncp) else {
             return false;
         };
+        if short == NOWHERE {
+            return false;
+        }
         let message = (letter.message)(self.next_sequence(), short);
-        self.deliver(&ncp, short, letter, &message).await
+        self.deliver(&ncp, short, letter, &message, Urgency::Order)
+            .await
     }
 
     /// Send something to a device that has just asked for it. Nothing depends
@@ -369,7 +434,8 @@ impl Inner {
             cluster: aps.cluster,
             message: &|_, _| Vec::new(),
         };
-        self.deliver(&ncp, short, &letter, &frame.encode()).await;
+        self.deliver(&ncp, short, &letter, &frame.encode(), Urgency::Question)
+            .await;
     }
 
     /// Ask who has the address `short`.
@@ -388,7 +454,9 @@ impl Inner {
             message: &|_, _| Vec::new(),
         };
         let message = zdo::ieee_addr(sequence, short);
-        let arrived = self.deliver(&ncp, short, &letter, &message).await;
+        let arrived = self
+            .deliver(&ncp, short, &letter, &message, Urgency::Question)
+            .await;
         let answer = if arrived {
             let time = self.config.timing.answer;
             timeout(time, &mut asked.answer).await.ok()

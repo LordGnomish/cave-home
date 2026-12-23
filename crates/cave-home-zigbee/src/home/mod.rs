@@ -52,7 +52,7 @@ mod lights;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use cave_home_hub::{Context, Control, Event, EventOrigin, Home, Refused};
+use cave_home_hub::{Context, Control, Event, EventOrigin, Home, OwnEntity, Refused};
 use serde_json::json;
 use time::OffsetDateTime;
 use time::macros::format_description;
@@ -83,7 +83,7 @@ pub struct Zigbee {
 
 /// An entity that has been added.
 struct Added {
-    entity_id: String,
+    own: OwnEntity,
     thing: Thing,
 }
 
@@ -144,8 +144,8 @@ impl Adapter {
             }
         }
         let entities = self.devices.values().flat_map(|told| &told.entities);
-        for Added { entity_id, .. } in entities {
-            if self.home.set_available(entity_id, false).is_err() {
+        for Added { own, .. } in entities {
+            if ended(own.set_available(false)).is_err() {
                 return;
             }
         }
@@ -196,18 +196,18 @@ impl Adapter {
         let things = entities::things(&device, has_battery);
         let mut added = Vec::new();
         for thing in things {
-            let lamp = lights::Lamp::new(self.mesh.clone(), &device, &thing, &told.before);
+            let lamp = lights::Lamp::new(self.mesh.clone(), &device, &thing, &mut told.before);
             let control = lamp.map(|lamp| Arc::new(lamp) as Arc<dyn Control>);
             let entity = entities::entity(&device, &thing);
-            let entity_id = match self.home.add_entity(entity, control) {
-                Ok(entity_id) => entity_id,
+            let own = match self.home.add(entity, control) {
+                Ok(own) => own,
                 Err(Refused::Stopped) => return Err(Refused::Stopped),
                 Err(error) => {
                     tracing::error!(target: "cave_home_zigbee", "{error}");
                     continue;
                 }
             };
-            added.push(Added { entity_id, thing });
+            added.push(Added { own, thing });
         }
         told.entities = added;
         told.device = Some(device);
@@ -215,7 +215,7 @@ impl Adapter {
             if told.available {
                 show(&self.home, told, added)?;
             } else {
-                ended(self.home.set_available(&added.entity_id, false))?;
+                ended(added.own.set_available(false))?;
             }
         }
         Ok(())
@@ -231,7 +231,7 @@ impl Adapter {
             told.values.retain(|place, _| entities::is_battery(*place));
         }
         for added in &told.entities {
-            ended(self.home.set_available(&added.entity_id, available))?;
+            ended(added.own.set_available(available))?;
             if available {
                 show(&self.home, told, added)?;
             }
@@ -241,8 +241,8 @@ impl Adapter {
 
     fn removed(&mut self, address: Eui64) -> Result<(), Refused> {
         let told = self.devices.remove(&address);
-        for Added { entity_id, .. } in told.into_iter().flat_map(|told| told.entities) {
-            ended(self.home.remove_entity(&entity_id))?;
+        for Added { own, .. } in told.into_iter().flat_map(|told| told.entities) {
+            ended(own.remove())?;
         }
         Ok(())
     }
@@ -295,9 +295,13 @@ impl Adapter {
             return Ok(());
         };
         let attributes = entities::button(Some(&pressed));
-        ended(self.home.report(&button.entity_id, &now(), attributes))?;
+        ended(button.own.report(&now(), attributes))?;
+        // Nobody can have a rule for one that has been removed.
+        let Some(entity_id) = button.own.id() else {
+            return Ok(());
+        };
         let mut data = json!({
-            "entity_id": button.entity_id,
+            "entity_id": entity_id,
             "device": address.to_string(),
             "endpoint": endpoint,
             "event_type": pressed.event_type,
@@ -313,15 +317,18 @@ impl Adapter {
 
 /// Report how an entity is, as far as the device has told.
 fn show(home: &Home, told: &Told, added: &Added) -> Result<(), Refused> {
-    let entity_id = &added.entity_id;
-    if added.thing.what == What::Button && !home.states().is_state(entity_id, "unknown") {
+    let is_unknown = || {
+        let id = added.own.id();
+        id.is_some_and(|id| home.states().is_state(&id, "unknown"))
+    };
+    if added.thing.what == What::Button && !is_unknown() {
         // When it was pressed last stays.
         return Ok(());
     }
     let value =
         |cluster: u16, attribute: u16| told.values.get(&(added.thing.endpoint, cluster, attribute));
     match entities::state(&added.thing.what, &value) {
-        Some((state, attributes)) => ended(home.report(entity_id, &state, attributes)),
+        Some((state, attributes)) => ended(added.own.report(&state, attributes)),
         None => Ok(()),
     }
 }

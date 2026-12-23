@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use cave_home_hub::command::{Color, Flash, TurnOff, TurnOn};
 use cave_home_hub::{BoxFuture, Command, Control, ControlError, color};
-use parking_lot::Mutex;
+use tokio::sync::Mutex;
 
 use super::entities::{EFFECT_LOOP, EFFECT_OFF, IDENTIFY, LightKind, Thing, What, level};
 use crate::color_control::{COLOR_CONTROL_CLUSTER_ID as COLOUR, ColorCommand};
@@ -30,8 +30,10 @@ const COLOR_LOOP_SET: u8 = 0x44;
 /// Identify (3.5.2.3.1).
 const IDENTIFY_FOR: u8 = 0x00;
 
-/// How the lamps of a device were before they went off slowly, by endpoint.
-pub type Before = Arc<Mutex<HashMap<u8, Bright>>>;
+/// How each lamp of a device was before it went off slowly, by endpoint. Whoever
+/// asks something of a lamp holds its own until all of that is done: a lamp gets
+/// several commands for one wish, and two wishes must not mix.
+pub type Before = HashMap<u8, Arc<Mutex<Option<Bright>>>>;
 
 /// How bright a lamp was.
 #[derive(Clone, Copy)]
@@ -47,7 +49,7 @@ pub struct Lamp {
     address: Eui64,
     endpoint: u8,
     kind: LightKind,
-    before: Before,
+    before: Arc<Mutex<Option<Bright>>>,
 }
 
 /// What a lamp is told about its colour.
@@ -60,7 +62,7 @@ struct Look {
 
 impl Lamp {
     /// The way to `thing`, if it can be switched.
-    pub fn new(mesh: Mesh, device: &Device, thing: &Thing, before: &Before) -> Option<Self> {
+    pub fn new(mesh: Mesh, device: &Device, thing: &Thing, before: &mut Before) -> Option<Self> {
         let kind = match thing.what {
             What::Light(kind) => kind,
             What::Switch => LightKind::default(),
@@ -71,7 +73,7 @@ impl Lamp {
             address: device.address,
             endpoint: thing.endpoint,
             kind,
-            before: before.clone(),
+            before: before.entry(thing.endpoint).or_default().clone(),
         })
     }
 
@@ -113,16 +115,20 @@ impl Lamp {
         self.send(LEVEL, command.command_id(), &payload).await
     }
 
-    async fn turn_on(&self, wanted: TurnOn) -> Result<(), ControlError> {
+    async fn turn_on(
+        &self,
+        wanted: TurnOn,
+        before: &mut Option<Bright>,
+    ) -> Result<(), ControlError> {
         let time = wanted.transition.map_or(TRANSITION, tenths);
         // First of all, so that nothing is done if a part of it cannot be.
         let look = self.look(&wanted, time)?;
         let to = match wanted.brightness {
             Some(brightness) if self.kind.dims => {
-                self.before.lock().remove(&self.endpoint);
+                *before = None;
                 Some(level(brightness.get()))
             }
-            _ => self.level_before().await?,
+            _ => self.level_before(before).await?,
         };
         // On before the colour: a lamp that is off takes none (5.2.2.3.1).
         match to {
@@ -213,12 +219,16 @@ impl Lamp {
 
     /// It does not flash when it goes off: what would be seen of it depends on
     /// which of the two the lamp does first.
-    async fn turn_off(&self, wanted: TurnOff) -> Result<(), ControlError> {
+    async fn turn_off(
+        &self,
+        wanted: TurnOff,
+        before: &mut Option<Bright>,
+    ) -> Result<(), ControlError> {
         let Some(transition) = wanted.transition.filter(|_| self.kind.dims) else {
             return self.switch(OnOffCommand::Off).await;
         };
         let is_on = self.read(ON_OFF, FIRST).await? != Some(0);
-        let level = match self.before() {
+        let level = match *before {
             // It is on the way already.
             Some(before) if Instant::now() < before.dark => Some(before.level),
             _ => self.read(LEVEL, FIRST).await?,
@@ -232,21 +242,15 @@ impl Lamp {
         let lowest = self.read(LEVEL, LOWEST).await?.unwrap_or(0);
         self.fade(lowest, tenths(transition)).await?;
         let dark = Instant::now() + transition;
-        self.before
-            .lock()
-            .insert(self.endpoint, Bright { level, dark });
+        *before = Some(Bright { level, dark });
         self.look_again(Some(transition));
         Ok(())
     }
 
-    fn before(&self) -> Option<Bright> {
-        self.before.lock().get(&self.endpoint).copied()
-    }
-
     /// The level a lamp had before it went off slowly. `None` if it did not, or
     /// if somebody else has given it another one since.
-    async fn level_before(&self) -> Result<Option<u8>, ControlError> {
-        let Some(before) = self.before() else {
+    async fn level_before(&self, kept: &mut Option<Bright>) -> Result<Option<u8>, ControlError> {
+        let Some(before) = *kept else {
             return Ok(None);
         };
         let is_ours = Instant::now() < before.dark || {
@@ -254,7 +258,7 @@ impl Lamp {
             let now = self.read(LEVEL, FIRST).await?;
             now.is_some_and(|now| now <= lowest)
         };
-        self.before.lock().remove(&self.endpoint);
+        *kept = None;
         Ok(is_ours.then_some(before.level))
     }
 
@@ -270,9 +274,10 @@ impl Lamp {
 impl Control for Lamp {
     fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
         Box::pin(async move {
+            let mut before = self.before.lock().await;
             match command {
-                Command::TurnOn(wanted) => self.turn_on(wanted).await,
-                Command::TurnOff(wanted) => self.turn_off(wanted).await,
+                Command::TurnOn(wanted) => self.turn_on(wanted, &mut before).await,
+                Command::TurnOff(wanted) => self.turn_off(wanted, &mut before).await,
                 _ => Err(ControlError::NotSupported),
             }
         })

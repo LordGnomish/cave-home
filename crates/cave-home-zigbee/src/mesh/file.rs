@@ -140,9 +140,13 @@ impl Folder {
         Self(path)
     }
 
+    pub fn network_file(&self) -> PathBuf {
+        self.0.join(NETWORK_FILE)
+    }
+
     /// The network that is kept there. `None` if there is none yet.
     pub fn network(&self) -> Result<Option<StoredNetwork>, MeshError> {
-        read(&self.0.join(NETWORK_FILE))
+        read(&self.network_file())
     }
 
     pub fn save_network(&self, network: &StoredNetwork) -> Result<(), MeshError> {

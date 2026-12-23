@@ -652,7 +652,12 @@ async fn a_removed_entity_speaks_for_nobody_else() -> TestResult {
     house.mesh.remove(Eui64(PLUG)).await?;
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     house.until_it_is("switch.plug", "off").await?;
-    house.stop().await?;
+    let home = house.home.clone();
+    house.zigbee.stop().await;
+    assert!(home.states().is_state("switch.plug", "off"));
+    assert!(home.states().is_state("light.colour_lamp", "unavailable"));
+    house.mesh.stop().await?;
+    home.stop().await?;
     Ok(())
 }
 

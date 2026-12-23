@@ -5,11 +5,14 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::sync::OwnedMutexGuard;
 use tokio::sync::mpsc::Receiver;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep, timeout};
 
+use super::device::NOWHERE;
 use super::file::{Key, StoredNetwork};
 use super::interview::{BASIC, ZCL_VERSION, is_asked_by_buttons};
+use super::talk::Urgency;
 use super::{
     Device, Eui64, HOME_AUTOMATION, HUB_ENDPOINT, Inner, Known, MeshError, MeshEvent, MeshStatus,
     Question, Stage, State, addresses, zdo,
@@ -97,6 +100,12 @@ const ALL_ROUTERS: u16 = 0xfffc;
 const SAVE: Duration = Duration::from_millis(500);
 /// How many messages of an unknown device are kept until it is known.
 const STRANGER_MESSAGES: usize = 8;
+/// How long a removed device is not listened to: it may say a last word after it
+/// has left, and that does not bring it back.
+const FAREWELL: Duration = Duration::from_secs(60);
+/// The longest time between two questions to a silent device whether it is there.
+/// One that has power again says so itself.
+const SELDOM: Duration = Duration::from_secs(15 * 60);
 /// How long a repeat of a command with the same number is no new one.
 const REPEAT: Duration = Duration::from_secs(2);
 
@@ -158,12 +167,14 @@ impl Inner {
     }
 
     pub async fn save_devices(&self) -> Result<(), MeshError> {
+        // Before the list is taken: one who writes later writes a newer one.
+        let turn = self.disk.clone().lock_owned().await;
         let mut devices: Vec<Device> = self.with(|state| {
             let devices = state.devices.values();
             devices.map(|known| known.device.clone()).collect()
         });
         devices.sort_by_key(|device| device.address);
-        self.on_disk(move |folder| folder.save_devices(devices))
+        self.on_disk_in(turn, move |folder| folder.save_devices(devices))
             .await
     }
 
@@ -171,8 +182,24 @@ impl Inner {
         &self,
         what: impl FnOnce(super::file::Folder) -> Result<T, MeshError> + Send + 'static,
     ) -> Result<T, MeshError> {
+        let turn = self.disk.clone().lock_owned().await;
+        self.on_disk_in(turn, what).await
+    }
+
+    /// The turn is over when the disk is done, also if nobody waits for it any
+    /// more.
+    async fn on_disk_in<T: Send + 'static>(
+        &self,
+        turn: OwnedMutexGuard<()>,
+        what: impl FnOnce(super::file::Folder) -> Result<T, MeshError> + Send + 'static,
+    ) -> Result<T, MeshError> {
         let folder = self.folder.clone();
-        tokio::task::spawn_blocking(move || what(folder))
+        let task = move || {
+            let done = what(folder);
+            drop(turn);
+            done
+        };
+        tokio::task::spawn_blocking(task)
             .await
             .unwrap_or(Err(MeshError::NotReady))
     }
@@ -221,6 +248,14 @@ impl Inner {
         if stored.as_ref().is_some_and(other_stick) {
             return Err(MeshError::OtherStick);
         }
+        let is_new = stored.is_none();
+        if is_new
+            && !self.config.replace_other_network
+            && self.with(|state| !state.devices.is_empty())
+        {
+            let path = self.folder.network_file();
+            return Err(MeshError::NetworkFileMissing { path });
+        }
         let mut stored = stored;
         if ncp.resume_network().await? {
             wait_for(&mut callbacks, Status::NetworkUp).await?;
@@ -237,6 +272,11 @@ impl Inner {
             }
         } else {
             stored = Some(self.form(&ncp, &mut callbacks, address, stored).await?);
+        }
+        if is_new {
+            // None of them is in this network.
+            self.with(State::forget_all);
+            self.changed.notify_one();
         }
         let channel = stored.map_or(0, |stored| stored.channel);
         self.with(|state| state.hub = Some(address));
@@ -343,7 +383,7 @@ impl Inner {
         }
         for address in known {
             let inner = self.clone();
-            self.spawn(async move { inner.refresh(address).await });
+            self.spawn(async move { inner.refresh(address, Urgency::Look).await });
         }
     }
 
@@ -386,13 +426,27 @@ impl Inner {
             for address in addresses(state, is_gone) {
                 state.set_available(address, false);
             }
-            addresses(state, |known| {
+            let silent = addresses(state, |known| {
                 let device = &known.device;
                 known.is_ready()
                     && !device.is_sleepy()
                     && !device.left
                     && since(known) >= timing.silence
-            })
+                    && !known.looks.open
+                    && !known.refreshed
+                    && known.looks.next.is_none_or(|next| next <= now)
+            });
+            for address in &silent {
+                if let Some(known) = state.devices.get_mut(address) {
+                    let looks = &mut known.looks;
+                    looks.open = true;
+                    // Twice as long each time.
+                    let pause = timing.look.saturating_mul(1 << looks.count.min(16));
+                    looks.next = Some(now + pause.min(SELDOM));
+                    looks.count += 1;
+                }
+            }
+            silent
         });
         for address in silent {
             let inner = self.clone();
@@ -405,8 +459,11 @@ impl Inner {
                 if let Some(endpoint) = endpoint.flatten() {
                     // An answer of whatever kind is heard, and none is noted
                     // where the question is asked.
-                    let _ = inner.read(address, endpoint, BASIC, &[ZCL_VERSION]).await;
+                    let _ = inner
+                        .read(address, endpoint, BASIC, &[ZCL_VERSION], Urgency::Look)
+                        .await;
                 }
+                inner.with_known(address, |known| known.looks.open = false);
             });
         }
     }
@@ -441,6 +498,10 @@ impl Inner {
             self.changed.notify_one();
             return;
         }
+        if update == DeviceUpdate::Join {
+            // Somebody has let it in.
+            self.with(|state| state.removed.remove(&address));
+        }
         self.at(address, short);
         if update == DeviceUpdate::Join {
             // It has been set back, and knows nothing of what it was told.
@@ -454,11 +515,15 @@ impl Inner {
         }
     }
 
-    /// The device `address` has the address `short` now.
-    fn at(&self, address: Eui64, short: u16) {
+    /// The device `address` has the address `short` now. Returns whether it is
+    /// one to listen to.
+    fn at(&self, address: Eui64, short: u16) -> bool {
         let is_news = self.with(|state| {
-            if state.hub == Some(address) {
-                return false;
+            let now = Instant::now();
+            let is_over = |at: &Instant| now.saturating_duration_since(*at) >= FAREWELL;
+            state.removed.retain(|_, at| !is_over(at));
+            if state.hub == Some(address) || state.removed.contains_key(&address) {
+                return None;
             }
             let State {
                 devices, shorts, ..
@@ -471,13 +536,22 @@ impl Inner {
             if shorts.get(&device.short) == Some(&address) {
                 shorts.remove(&device.short);
             }
-            shorts.insert(short, address);
+            let earlier = shorts.insert(short, address);
             let before = std::mem::replace(&mut device.short, short);
-            is_new || before != short
+            // An address belongs to one device. Who had it before is
+            // somewhere else, and what is meant for it must not arrive here.
+            if let Some(earlier) = earlier.filter(|earlier| *earlier != address) {
+                if let Some(known) = state.devices.get_mut(&earlier) {
+                    known.device.short = NOWHERE;
+                }
+                state.set_available(earlier, false);
+            }
+            Some(is_new || before != short)
         });
-        if is_news {
+        if is_news == Some(true) {
             self.changed.notify_one();
         }
+        is_news.is_some()
     }
 
     /// The device `address` has said something.
@@ -487,6 +561,8 @@ impl Inner {
                 return (false, false);
             };
             known.heard = Some(Instant::now());
+            known.looks.count = 0;
+            known.looks.next = None;
             let had_left = std::mem::replace(&mut known.device.left, false);
             known.awake.notify_waiters();
             let back = known.is_ready() && !known.available;
@@ -501,7 +577,7 @@ impl Inner {
         self.interview(address);
         if back {
             let inner = self.clone();
-            self.spawn(async move { inner.refresh(address).await });
+            self.spawn(async move { inner.refresh(address, Urgency::Question).await });
         }
     }
 
@@ -560,8 +636,7 @@ impl Inner {
         self.spawn(async move {
             let address = inner.who_is(short).await;
             let messages = inner.with(|state| state.strangers.remove(&short));
-            if let Some(address) = address {
-                inner.at(address, short);
+            if let Some(address) = address.filter(|address| inner.at(*address, short)) {
                 inner.heard(address);
                 for message in messages.into_iter().flatten() {
                     inner.cluster_message(address, message);
@@ -780,7 +855,11 @@ impl Inner {
         let told = self.tell_once(address, &letter).await;
         self.with(|state| {
             if let Some(known) = state.devices.remove(&address) {
-                state.shorts.remove(&known.device.short);
+                let short = known.device.short;
+                if state.shorts.get(&short) == Some(&address) {
+                    state.shorts.remove(&short);
+                }
+                state.removed.insert(address, Instant::now());
                 state.tell(&MeshEvent::Removed(address));
             }
         });

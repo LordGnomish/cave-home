@@ -42,10 +42,17 @@ pub const GLOBAL_LINK_KEY_ZB3: [u8; 16] = [
 /// `InstallCode` — a 6/8/12/16-byte device-specific code printed on the
 /// device label, with a trailing 2-byte CRC. Used to derive a unique
 /// per-device link key (ZBDB §13.3.1).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct InstallCode {
     /// Raw install-code bytes including the CRC at the end.
     pub bytes: Vec<u8>,
+}
+
+/// Without the code: the key of a device is made from it.
+impl std::fmt::Debug for InstallCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("InstallCode(…)")
+    }
 }
 
 impl InstallCode {
