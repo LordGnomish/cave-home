@@ -111,9 +111,10 @@ async fn a_strip_that_does_not_take_a_command_says_so_to_the_caller() -> TestRes
     let strip = Strip::plug_in(television()).await?;
     let hub = Hub::with(&[&strip])?;
     hub.until_it_is(LIGHT, "on").await?;
-    let (busy, not_taken) = (
+    let (busy, not_taken, silent) = (
         "it has no time at the moment",
         "it did not take the command",
+        "it does not answer",
     );
     for (says, expected) in [
         (Says::Text(200, r#"{"error":3}"#.to_owned()), busy),
@@ -122,10 +123,7 @@ async fn a_strip_that_does_not_take_a_command_says_so_to_the_caller() -> TestRes
         (Says::Text(200, "<html>".to_owned()), not_taken),
         (Says::Text(200, "x".repeat(300_000)), not_taken),
         (Says::Raw(b"nonsense\r\n\r\n".to_vec()), not_taken),
-        (
-            Says::Raw(b"HTTP/1.1 200 X\r\nContent-Length: 900\r\n\r\n{".to_vec()),
-            not_taken,
-        ),
+        (breaks_off(), silent),
     ] {
         strip.says("/json/state", says);
         let why = hub.refused("light.turn_off", LIGHT, json!({})).await?;
@@ -393,6 +391,11 @@ async fn a_command_does_not_wait_for_a_look_either() -> TestResult {
     hub.stop().await
 }
 
+/// An answer that ends in the middle.
+fn breaks_off() -> Says {
+    Says::Raw(b"HTTP/1.1 200 X\r\nContent-Length: 900\r\n\r\n{".to_vec())
+}
+
 /// The strip closes a connection, or has no time for a moment. Nobody presses
 /// the button twice for that.
 #[tokio::test]
@@ -402,6 +405,7 @@ async fn a_command_that_is_lost_on_the_way_is_sent_again() -> TestResult {
     hub.until_it_is(LIGHT, "on").await?;
     for (count, says) in [
         Says::Raw(Vec::new()),
+        breaks_off(),
         Says::Text(503, r#"{"error":3}"#.to_owned()),
         Says::Text(503, "busy".to_owned()),
         Says::Text(200, r#"{"error":3}"#.to_owned()),
@@ -464,17 +468,18 @@ async fn a_saved_look_is_not_chosen_twice() -> TestResult {
     let presets = "select.kitchen_preset";
     let dinner = json!({ "option": "Dinner" });
     hub.until_it_is(presets, "unknown").await?;
-    strip.says_once("/json/state", Says::Raw(Vec::new()));
-    let why = hub
-        .refused("select.select_option", presets, dinner.clone())
-        .await?;
-    assert!(why.contains("it does not answer"), "{why}");
-    assert_eq!(strip.commands().len(), 1);
+    for (told, says) in [Says::Raw(Vec::new()), breaks_off()].into_iter().enumerate() {
+        strip.says_once("/json/state", says);
+        let why = hub
+            .refused("select.select_option", presets, dinner.clone())
+            .await?;
+        assert!(why.contains("it does not answer"), "{why}");
+        assert_eq!(strip.commands().len(), told + 1);
+    }
     // One that has no time has not done anything.
     strip.says_once("/json/state", Says::Text(503, r#"{"error":3}"#.to_owned()));
-    hub.until_it_is(presets, "unknown").await?;
     hub.call("select.select_option", presets, dinner).await?;
-    assert_eq!(strip.commands().len(), 3);
+    assert_eq!(strip.commands().len(), 4);
     assert_eq!(hub.state(presets).as_deref(), Some("Dinner"));
     hub.stop().await
 }
