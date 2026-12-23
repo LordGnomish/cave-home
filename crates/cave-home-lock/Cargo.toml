@@ -14,5 +14,52 @@ upstream    = "home-assistant/core (lock-domain integrations) + Nuki/SwitchBot p
 port-method = "spec-based (lock state machine) + first-party (safety/PIN logic)"
 adr         = "ADR-016"
 
+[features]
+# The adapter that puts locks into the running home. Without it the crate is the
+# state machine, the codes and the words, and has no network.
+default = ["home"]
+home = [
+    "dep:cave-home-hub",
+    "dep:cave-home-mqtt",
+    "dep:http-body-util",
+    "dep:hyper",
+    "dep:hyper-util",
+    "dep:parking_lot",
+    "dep:serde_json",
+    "dep:sha2",
+    "dep:thiserror",
+    "dep:time",
+    "dep:tokio",
+    "dep:tracing",
+]
+
+[dependencies]
+# The running home, and the broker for the client inside its process.
+cave-home-hub  = { path = "../cave-home-hub", optional = true }
+cave-home-mqtt = { path = "../cave-home-mqtt", features = ["runtime"], optional = true }
+parking_lot = { version = "0.12", optional = true }
+serde_json  = { version = "1", optional = true }
+thiserror   = { version = "2", optional = true }
+tokio       = { version = "1", features = ["macros", "net", "rt", "sync", "time"], optional = true }
+tracing     = { version = "0.1", optional = true }
+# HTTP to one address in the house and from there: no TLS, no proxy of the
+# system and no redirects, which a larger client brings along.
+http-body-util = { version = "0.1", optional = true }
+hyper          = { version = "1", default-features = false, features = ["client", "http1", "server"], optional = true }
+hyper-util     = { version = "0.1", default-features = false, features = ["tokio"], optional = true }
+# A question to a bridge is signed with a SHA-256.
+sha2 = { version = "0.10", optional = true }
+# When a question was signed, and when somebody has rung.
+time = { version = "0.3", features = ["formatting", "macros", "parsing"], optional = true }
+
+[dev-dependencies]
+# Rules from the text of a file.
+cave-home-automation = { path = "../cave-home-automation" }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+
+[[test]]
+name              = "home"
+required-features = ["home"]
+
 [lints]
 workspace = true

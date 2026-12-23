@@ -45,6 +45,8 @@
 //! ```
 
 pub mod code;
+#[cfg(feature = "home")]
+pub mod home;
 pub mod label;
 pub mod machine;
 pub mod state;
