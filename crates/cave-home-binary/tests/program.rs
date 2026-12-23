@@ -1530,6 +1530,18 @@ fn check(arguments: &[&str]) -> Result<(String, i32), TestError> {
     Ok((said, code))
 }
 
+/// A rule by the sun.
+const AT_SUNSET: &str = "\
+- alias: Evening
+  triggers:
+    - trigger: sun
+      event: sunset
+  actions:
+    - action: light.turn_on
+      target:
+        entity_id: light.stairs
+";
+
 /// Everything in `folder`, with its content.
 fn everything_in(folder: &Path) -> std::io::Result<Vec<(String, Vec<u8>)>> {
     let mut everything = Vec::new();
@@ -1582,8 +1594,11 @@ fn the_rules_can_be_checked_without_a_home() -> TestResult {
 
 #[test]
 fn a_check_says_what_the_log_of_the_home_says() -> TestResult {
-    let texts: [Vec<u8>; 5] = [
+    let texts: [Vec<u8>; 6] = [
         (rule("Stairs") + "  max: 4\n").into_bytes(),
+        // Written without a mistake, and still the home does not take it: it
+        // does not know where it is, and so not when the sun sets there.
+        (rule("Stairs") + AT_SUNSET).into_bytes(),
         (slip("Attic") + &slip("Hall").replace("target", "targets")).into_bytes(),
         b"- alias: Ak\xfeam\n".to_vec(),
         vec![b'#'; 1024 * 1024 + 1],
