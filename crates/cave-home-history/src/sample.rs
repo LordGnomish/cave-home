@@ -4,8 +4,7 @@
 //! A [`Sample`] is one numeric measurement at one point in time, tagged with a
 //! [`SeriesKey`] that names what it belongs to (e.g. "living-room temperature").
 //! Timestamps are caller-supplied epoch values: this engine has **no clock** —
-//! the storage layer that feeds it (deferred to Phase 1b, see ADR-023) provides
-//! both the samples and the "now" used by retention.
+//! whoever asks provides both the samples and the "now" used by retention.
 //!
 //! A [`Series`] is an owned, time-ordered run of samples for one key. It is the
 //! in-memory slice every other module ([`crate::aggregate`], [`crate::stats`],

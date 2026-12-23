@@ -9,8 +9,8 @@
 //! whole series into keep / roll-up / evict.
 //!
 //! This module decides *what* to do. Actually downsampling the roll-up tiers is
-//! [`crate::aggregate::downsample`]; persisting and deleting is the storage
-//! engine (Phase 1b, ADR-023). No clock here — "now" is supplied by the caller.
+//! [`crate::aggregate::downsample`]; persisting and deleting is the store on
+//! disk (feature `store`). No clock here — "now" is supplied by the caller.
 
 use crate::aggregate::Aggregator;
 use crate::sample::Series;

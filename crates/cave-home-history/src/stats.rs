@@ -2,10 +2,9 @@
 //!
 //! Everything here is pure arithmetic over an in-memory, time-ordered slice:
 //! the descriptive summary ([`summarize`]), the time-weighted [`integral`]
-//! (area under the curve, trapezoidal) and its derived [`mean_rate`], the
+//! (area under the curve, trapezoidal) and its derived [`time_weighted_mean`], the
 //! end-to-end [`rate_of_change`], and [`find_gaps`] for spotting where a sensor
-//! went quiet. No clock, no storage — the storage layer (Phase 1b, ADR-023)
-//! feeds the slice.
+//! went quiet. No clock, no storage.
 
 use crate::num::{i64_to_f64, usize_to_f64};
 use crate::sample::Series;
