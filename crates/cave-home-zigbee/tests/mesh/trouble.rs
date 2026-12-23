@@ -1383,17 +1383,26 @@ async fn a_network_that_nobody_waits_for_is_closed() -> TestResult {
     let stick = Stick::new(14).await?;
     let mesh = start(&stick, &scratch).await?;
     let before = stick.with(|world| world.policy.get(&0).copied());
-    let mut left = 0;
-    for moment in 0..20 {
-        let opening = tokio::spawn({
-            let mesh = mesh.clone();
-            async move { mesh.permit_join(Duration::from_secs(200)).await }
-        });
-        tokio::time::sleep(Duration::from_micros(50 * moment)).await;
-        opening.abort();
-        if opening.await.is_err() {
-            left += 1;
-        } else {
+    // Whoever waits goes away after so many steps, later and later, until the
+    // network is open before that.
+    let mut steps = 1;
+    let mut is_done = false;
+    while !is_done {
+        {
+            let mut opening = std::pin::pin!(mesh.permit_join(Duration::from_secs(200)));
+            for _ in 0..steps {
+                tokio::select! {
+                    biased;
+                    opened = &mut opening => {
+                        opened?;
+                        is_done = true;
+                        break;
+                    }
+                    () = tokio::task::yield_now() => {}
+                }
+            }
+        }
+        if is_done {
             mesh.stop_joining().await?;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -1401,8 +1410,9 @@ async fn a_network_that_nobody_waits_for_is_closed() -> TestResult {
             stick.with(|world| !world.is_open() && world.policy.get(&0).copied() == before)
         })
         .await?;
+        steps *= 2;
     }
-    assert!(left > 0, "nobody was quick enough");
+    assert!(steps > 2, "it was open at once");
 
     // Closed while it is being opened, and opened again right after that.
     let (opened, closed) = tokio::join!(
