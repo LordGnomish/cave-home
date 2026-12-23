@@ -10,6 +10,10 @@
 //!
 //! # What is dropped
 //!
+//! A message whose time is over does not wait any longer
+//! ([`Backlog::drop_expired`]). What is dropped to make room is worth
+//! something.
+//!
 //! Most of what devices publish are states: a lamp is on, a room has 21.5
 //! degrees. Of a state the last message counts and the ones before it do
 //! not. When a message does not fit, others make room for it:
@@ -33,11 +37,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
+use std::time::Instant;
 
 /// What waits in a [`Backlog`].
-pub trait OnTopic {
+pub trait Waits {
     /// The topic the message was published on.
     fn topic(&self) -> &str;
+
+    /// When its time is over, `None` when it may wait for any time.
+    fn expires(&self) -> Option<Instant> {
+        None
+    }
 }
 
 /// A message that waits, and what it has been counted as.
@@ -56,6 +66,8 @@ pub struct Backlog<T> {
     newest: BTreeMap<String, u64>,
     /// The waiting messages for which a newer one on the same topic waits.
     replaced: BTreeSet<u64>,
+    /// The waiting messages whose time is limited, and when it is over.
+    expiring: BTreeSet<(Instant, u64)>,
     /// The number of the next message.
     next: u64,
     /// The memory count of all waiting messages.
@@ -63,8 +75,8 @@ pub struct Backlog<T> {
 }
 
 impl<T> Backlog<T> {
-    /// The place of a message in the three collections, whatever its topic and
-    /// its payload.
+    /// The place of a message in the first three collections, whatever its
+    /// topic and its payload.
     ///
     /// They are B-trees. A node has room for eleven entries and is at least
     /// five full, so an entry takes up to 2.2 times its size. With the nodes
@@ -73,11 +85,15 @@ impl<T> Backlog<T> {
     pub const PLACE: usize =
         3 * (size_of::<(u64, Waiting<T>)>() + size_of::<(String, u64)>() + size_of::<u64>());
 
+    /// The place in the fourth one, for a message whose time is limited.
+    pub const PLACE_EXPIRING: usize = 3 * size_of::<(Instant, u64)>();
+
     /// Nothing waits.
     pub const EMPTY: Self = Self {
         waiting: BTreeMap::new(),
         newest: BTreeMap::new(),
         replaced: BTreeSet::new(),
+        expiring: BTreeSet::new(),
         next: 0,
         bytes: 0,
     };
@@ -104,17 +120,19 @@ impl<T> Default for Backlog<T> {
     }
 }
 
-impl<T: OnTopic> Backlog<T> {
+impl<T: Waits> Backlog<T> {
     /// Put `message` behind the others. `bytes` is what it is counted as while
-    /// it waits: at least [`Self::PLACE`], the buffer of its topic name twice
-    /// (the message has it, and the index of the topics), and its other
-    /// buffers.
+    /// it waits: at least [`Self::PLACE`] (and [`Self::PLACE_EXPIRING`]), the
+    /// buffer of its topic name twice (the message has it, and the index of the
+    /// topics), and its other buffers.
     pub fn push(&mut self, message: T, bytes: usize) {
         let number = self.next;
         self.next += 1;
         if let Some(older) = self.newest.insert(message.topic().to_owned(), number) {
             self.replaced.insert(older);
         }
+        self.expiring
+            .extend(message.expires().map(|expires| (expires, number)));
         self.bytes = self.bytes.saturating_add(bytes);
         self.waiting.insert(number, Waiting { message, bytes });
     }
@@ -135,11 +153,24 @@ impl<T: OnTopic> Backlog<T> {
         Some((dropped, behind.map(|(_, waiting)| &mut waiting.message)))
     }
 
+    /// Drop the messages whose time is over at `now`.
+    pub fn drop_expired(&mut self, now: Instant) {
+        while let Some(&(expires, number)) = self.expiring.first() {
+            if expires > now {
+                return;
+            }
+            self.remove(number);
+        }
+    }
+
     /// Take out the message with this number.
     fn remove(&mut self, number: u64) -> Option<T> {
         let Waiting { message, bytes } = self.waiting.remove(&number)?;
         self.bytes = self.bytes.saturating_sub(bytes);
         self.replaced.remove(&number);
+        if let Some(expires) = message.expires() {
+            self.expiring.remove(&(expires, number));
+        }
         if self.newest.get(message.topic()) == Some(&number) {
             self.newest.remove(message.topic());
         }

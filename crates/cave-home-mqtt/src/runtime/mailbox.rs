@@ -18,7 +18,7 @@
 //! many ([`Message::missed`]). Which ones, the [`backlog`](crate::backlog)
 //! decides: first those that a newer one on the same topic replaces.
 
-use crate::backlog::{Backlog, OnTopic};
+use crate::backlog::{Backlog, Waits};
 use crate::memory::{binary, text};
 use crate::packet::QoS;
 use crate::v5::packet::PublishV5;
@@ -52,7 +52,7 @@ pub struct Message {
     pub missed: u64,
 }
 
-impl OnTopic for Message {
+impl Waits for Message {
     fn topic(&self) -> &str {
         &self.topic
     }

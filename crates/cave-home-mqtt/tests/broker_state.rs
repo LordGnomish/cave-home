@@ -122,7 +122,7 @@ fn subscription(filter: &str, qos: QoS, no_local: bool) -> SubscriptionV5 {
 
 /// Send the client of `session` a message. Its packet identifier.
 fn sent(session: &mut Session, qos: QoS) -> Option<u16> {
-    session.outgoing.push(PublishV5 {
+    let message = PublishV5 {
         topic: "t".to_owned(),
         qos,
         retain: false,
@@ -130,8 +130,9 @@ fn sent(session: &mut Session, qos: QoS) -> Option<u16> {
         packet_id: None,
         properties: vec![],
         payload: Bytes::new(),
-    });
-    session.outgoing.next_message()?.packet_id
+    };
+    session.outgoing.push(message, None);
+    session.outgoing.next_message(None)?.packet_id
 }
 
 #[test]

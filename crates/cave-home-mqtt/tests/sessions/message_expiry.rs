@@ -16,6 +16,7 @@ use super::{
 };
 use bytes::Bytes;
 use cave_home_mqtt::broker::{Action, Broker};
+use cave_home_mqtt::limits::SessionLimits;
 use cave_home_mqtt::packet::QoS::{self, AtLeastOnce, AtMostOnce, ExactlyOnce};
 use cave_home_mqtt::v5::packet::{ConnectV5, PacketV5, PublishV5, Will};
 use cave_home_mqtt::v5::property::Property;
@@ -40,7 +41,7 @@ fn message_for(lifetime: u32, qos: QoS, payload: &str) -> PublishV5 {
 /// The PUBLISH packets `client_id` is sent: the payload, how many seconds are
 /// left, and "again" with the DUP flag.
 fn received(actions: &[Action], client_id: &str) -> Vec<String> {
-    let mut received = Vec::new();
+    let mut messages = Vec::new();
     for action in actions {
         match action {
             Action::Send {
@@ -54,12 +55,12 @@ fn received(actions: &[Action], client_id: &str) -> Vec<String> {
                     ref other => format!(" {other:?}"),
                 };
                 let again = if message.dup { " again" } else { "" };
-                received.push(format!("{payload}{left}{again}"));
+                messages.push(format!("{payload}{left}{again}"));
             }
             _ => {}
         }
     }
-    received
+    messages
 }
 
 const NOTHING: [&str; 0] = [];
@@ -168,6 +169,17 @@ fn a_message_with_an_interval_of_0_is_sent_at_once_or_not_at_all() {
     home.broker.network_disconnect("lamp");
     home.publish_message(&message_for(0, AtLeastOnce, "now"));
     assert_eq!(come_back(&mut home), NOTHING);
+
+    // So it takes nobody's room either.
+    home.broker.set_session_limits(SessionLimits {
+        max_waiting_messages: 1,
+        ..SessionLimits::DEFAULT
+    });
+    home.broker.network_disconnect("lamp");
+    home.publish(AtLeastOnce, "later");
+    home.publish_message(&message_for(0, AtLeastOnce, "now"));
+    assert_eq!(home.broker.metrics().deliveries_dropped, 0);
+    assert_eq!(come_back(&mut home), ["later"]);
 }
 
 /// 5.0 §4.3.3: the sender "MUST NOT apply Message expiry if a PUBLISH packet has
@@ -230,6 +242,31 @@ fn what_has_expired_makes_room_first() {
     home.publish(AtLeastOnce, "off");
     assert_eq!(home.broker.metrics().deliveries_dropped, 0);
     assert_eq!(come_back(&mut home), ["evening", "on", "off"]);
+}
+
+/// Once everything that waited has expired, nothing waits: the limit can be
+/// reached anew, and that is worth telling.
+#[test]
+fn a_session_in_which_everything_has_expired_has_room_again() {
+    let start = Instant::now();
+    let mut home = home(start);
+    home.broker.set_session_limits(SessionLimits {
+        max_waiting_messages: 2,
+        ..SessionLimits::DEFAULT
+    });
+    home.broker.network_disconnect("lamp");
+    let publish = |home: &mut Home, count: usize| {
+        for _ in 0..count {
+            home.publish_message(&message_for(5, AtLeastOnce, "x"));
+        }
+        let dropped = home.broker.metrics().deliveries_dropped;
+        (home.broker.take_full_sessions().len(), dropped)
+    };
+    assert_eq!(publish(&mut home, 3), (1, 1));
+    assert_eq!(publish(&mut home, 1), (0, 2));
+    home.broker.advance(start + 5 * SECOND);
+    assert_eq!(publish(&mut home, 2), (0, 2));
+    assert_eq!(publish(&mut home, 1), (1, 3));
 }
 
 // ---- retained messages -----------------------------------------------------------------------

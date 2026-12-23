@@ -132,9 +132,9 @@ async fn the_number_and_the_memory_can_be_set() -> TestResult {
     assert_eq!(server.max_waiting_bytes(), 70_000);
 
     // What the server is given, and how many of these messages it keeps then:
-    // each counts as 432 bytes, twice 40 for the topic name and 65 for the
+    // each counts as 552 bytes, twice 40 for the topic name and 65 for the
     // payload.
-    let one = 432 + 2 * 40 + 65;
+    let one = 552 + 2 * 40 + 65;
     let default = || Server::new(open_broker());
     for (server, kept) in [
         (default().with_max_waiting_messages(3), 3),

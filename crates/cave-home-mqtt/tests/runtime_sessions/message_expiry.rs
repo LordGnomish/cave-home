@@ -27,7 +27,7 @@ fn publish_for(
     packet(first, &body)
 }
 
-/// QoS 1 and RETAIN 1.
+/// `QoS` 1 and RETAIN 1.
 const QOS_1_RETAINED: u8 = 0x33;
 
 #[tokio::test]

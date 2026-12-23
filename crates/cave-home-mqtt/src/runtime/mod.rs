@@ -31,7 +31,7 @@
 //! The broker core has no clock. It is told the time with everything that is
 //! done with it, and one timer waits for the moment at which something is due
 //! although nothing is done: the session of a client ends that has not come
-//! back, or its Will is published.
+//! back, its Will is published, or a retained message expires.
 //!
 //! A listener goes on after an error of `accept` that passes, and ends when
 //! its listening socket cannot be used ([`accept`]).
@@ -1105,6 +1105,16 @@ impl Limits {
 /// The `serve_*` calls see to it that both happen on time also when nothing
 /// else does, with one timer between them.
 ///
+/// # Messages that expire
+///
+/// A 5.0 client can say for how many seconds its message is worth something
+/// (Message Expiry Interval, 5.0 §3.3.2.3.3). When they have passed, the
+/// message is not sent any more to a client that was away or slow, and it is
+/// not stored any more as the retained message of its topic. Every message
+/// with an interval says how much of it is left. One that has been sent
+/// already comes again however old it is (`[MQTT-4.3.3-7]`). Messages of 3.1.1
+/// clients do not expire, and to them the interval is not sent.
+///
 /// # The log
 ///
 /// The server writes one thing to the log, as a warning and with [`tracing`]:
@@ -1405,8 +1415,9 @@ impl Server {
     /// Messages wait while a client is away and its session is kept, and while
     /// it is connected and as many are under way to it as may be
     /// ([`Self::with_max_in_flight`]). There is a second limit, on the memory
-    /// they take ([`Self::with_max_waiting_bytes`]). When either is reached,
-    /// messages are dropped:
+    /// they take ([`Self::with_max_waiting_bytes`]). A message whose Message
+    /// Expiry Interval has passed (5.0 §3.3.2.3.3) does not count. When either
+    /// limit is reached, messages are dropped:
     ///
     /// 1. first those for which a newer one on the same topic waits, the oldest
     ///    of them first;
@@ -1445,7 +1456,7 @@ impl Server {
     /// Call it before the listeners are started. What happens at the limit is
     /// said at [`Self::with_max_waiting_messages`].
     ///
-    /// A message is counted as the memory it takes while it waits: 432 bytes
+    /// A message is counted as the memory it takes while it waits: 552 bytes
     /// for its place on a 64-bit target, its topic name twice, its payload and
     /// its properties, each allocation with 32 bytes on top. A payload that
     /// waits for several clients is counted in full for each.

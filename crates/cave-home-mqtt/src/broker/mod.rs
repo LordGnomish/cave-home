@@ -11,6 +11,7 @@
 
 pub mod auth;
 mod away;
+mod expiry;
 pub mod hooks;
 pub mod outgoing;
 pub mod retain;
@@ -19,6 +20,7 @@ pub mod topic;
 
 use crate::broker::auth::{AclAction, Authenticator};
 use crate::broker::away::Away;
+use crate::broker::expiry::set_time_left;
 use crate::broker::hooks::{BrokerHook, PublishDecision, PublishEvent};
 use crate::broker::outgoing::{Intake, Outgoing};
 use crate::broker::retain::{RetainedMessage, RetainedStore};
@@ -185,13 +187,16 @@ impl Broker {
 
     // ---- The time --------------------------------------------------------
 
-    /// Tell the broker what time it is. For the clients that are away:
+    /// Tell the broker what time it is. When it has come,
     ///
-    /// * the sessions end whose Session Expiry Interval has passed since the
-    ///   client left, with their subscriptions and messages (§4.1.1
+    /// * the sessions end whose client has been away for longer than their
+    ///   Session Expiry Interval, with their subscriptions and messages (§4.1.1
     ///   `[MQTT-4.1.0-2]`);
     /// * the Wills are published whose Will Delay Interval has passed, or whose
-    ///   session ends before that (§3.1.3.2.2).
+    ///   session ends before that (§3.1.3.2.2);
+    /// * the messages are not sent any more whose Message Expiry Interval has
+    ///   passed (§3.3.2.3.3 `[MQTT-3.3.2-5]`), and a retained one is discarded
+    ///   (§3.3.1.3).
     ///
     /// Call it before every packet and every end of a connection that is
     /// brought to the broker, and at [`Self::next_due`]. What happens in
@@ -199,9 +204,10 @@ impl Broker {
     /// an earlier `now` than the last one changes nothing.
     ///
     /// A broker that is never told the time keeps every session until there
-    /// are too many, and publishes every Will without a delay. When it is told
-    /// for the first time, the clients that are away count as having left at
-    /// that moment.
+    /// are too many, publishes every Will without a delay, and sends every
+    /// message with the interval it was published with. When it is told for
+    /// the first time, the clients that are away count as having left at that
+    /// moment; messages that were published before do not expire.
     pub fn advance(&mut self, now: Instant) -> Vec<Action> {
         let now = self.now.map_or(now, |before| before.max(now));
         if self.now.replace(now).is_none() {
@@ -220,15 +226,21 @@ impl Broker {
             }
             self.publish_will_of(&client_id, &mut actions);
         }
+        self.retained.drop_expired(now);
         actions
     }
 
     /// When the next session ends or the next Will is published unless the
-    /// client comes back: the moment at which [`Self::advance`] is to be called
-    /// at the latest. `None` when nothing is going to happen by itself.
+    /// client comes back, or the next retained message expires: the moment at
+    /// which [`Self::advance`] is to be called at the latest. `None` when
+    /// nothing is going to happen by itself.
+    ///
+    /// A message that waits for a client is not among them. When its time is
+    /// over that shows at the moment at which it would be sent.
     #[must_use]
     pub fn next_due(&self) -> Option<Instant> {
-        self.away.next_due().map(|(due, _)| due)
+        let away = self.away.next_due().map(|(due, _)| due);
+        away.into_iter().chain(self.retained.next_expiry()).min()
     }
 
     /// A client for which there is something to be done at `now`.
@@ -241,6 +253,12 @@ impl Broker {
     fn after(&self, seconds: u32) -> Option<Instant> {
         let wait = Duration::from_secs(u64::from(seconds));
         self.now.and_then(|now| now.checked_add(wait))
+    }
+
+    /// When a message with these `properties` expires if it has come now
+    /// (§3.3.2.3.3).
+    fn expiry_of(&self, properties: &[Property]) -> Option<Instant> {
+        expiry::interval(properties).and_then(|seconds| self.after(seconds))
     }
 
     /// When the session of `client_id` ends if its client has left now: when
@@ -526,14 +544,21 @@ impl Broker {
 
     // ---- Messages on their way to a client -------------------------------
 
-    /// Address `message` to `client_id`, whose subscription it matches.
+    /// Address `message`, whose time is over at `expires`, to `client_id`,
+    /// whose subscription it matches.
     ///
     /// At `QoS` 1 and 2 it takes its place behind the messages that wait for
     /// the client, and what may be sent now is sent ([`Outgoing`]). What is not
     /// acknowledged is not kept: a message at `QoS` 0 is sent at once or, for
     /// a client that is not connected, not at all (§4.1), and so is every
     /// message to a client inside the process ([`Self::connect_local`]).
-    fn deliver(&mut self, client_id: &str, message: PublishV5, actions: &mut Vec<Action>) {
+    fn deliver(
+        &mut self,
+        client_id: &str,
+        message: PublishV5,
+        expires: Option<Instant>,
+        actions: &mut Vec<Action>,
+    ) {
         let Some(sess) = self.sessions.get_mut(client_id) else {
             return;
         };
@@ -548,20 +573,31 @@ impl Broker {
             }
             return;
         }
-        sess.outgoing.push(message);
-        self.send_next(client_id, actions);
+        // What has waited too long is not in its way. The message itself has
+        // not waited: with an interval of 0 it is sent now or not at all.
+        sess.outgoing.drop_expired(self.now);
+        sess.outgoing.push(message, expires);
+        self.fill_places(client_id, actions);
+    }
+
+    /// Send `client_id` what may be sent now of the messages that wait for it.
+    fn send_next(&mut self, client_id: &str, actions: &mut Vec<Action>) {
+        if let Some(sess) = self.sessions.get_mut(client_id) {
+            sess.outgoing.drop_expired(self.now);
+            self.fill_places(client_id, actions);
+        }
     }
 
     /// Send `client_id` as many of the messages that wait for it as there are
     /// places for (§4.9), and keep of the others what the limits allow.
-    fn send_next(&mut self, client_id: &str, actions: &mut Vec<Action>) {
+    fn fill_places(&mut self, client_id: &str, actions: &mut Vec<Action>) {
         let Some(sess) = self.sessions.get_mut(client_id) else {
             return;
         };
-        while let Some(message) = sess.outgoing.next_message() {
+        while let Some(message) = sess.outgoing.next_message(self.now) {
             actions.push(publish_to(client_id, message));
         }
-        if sess.outgoing.make_room(&self.limits) {
+        if sess.outgoing.make_room(&self.limits, self.now) {
             self.full.insert(client_id.to_owned());
         }
         let dropped = sess.outgoing.take_dropped();
@@ -652,7 +688,9 @@ impl Broker {
                 .into_iter()
                 .map(|(t, m)| (t.to_owned(), m.clone()))
                 .collect();
-            for (topic, msg) in hits {
+            for (topic, mut msg) in hits {
+                let expires = self.retained.expiry(&topic);
+                set_time_left(&mut msg.properties, expires, self.now);
                 let p = PublishV5 {
                     topic,
                     qos: qos_min(msg.qos, granted),
@@ -662,7 +700,7 @@ impl Broker {
                     properties: msg.properties,
                     payload: msg.payload,
                 };
-                self.deliver(client_id, p, &mut actions);
+                self.deliver(client_id, p, expires, &mut actions);
             }
         }
         actions
@@ -744,14 +782,13 @@ impl Broker {
     /// subscription, and the Send actions.
     fn take_publish(&mut self, client_id: &str, p: &PublishV5) -> (usize, Vec<Action>) {
         if p.retain && self.config.retain_available {
-            self.retained.apply(
-                &p.topic,
-                RetainedMessage {
-                    payload: p.payload.clone(),
-                    qos: p.qos,
-                    properties: p.properties.clone(),
-                },
-            );
+            let message = RetainedMessage {
+                payload: p.payload.clone(),
+                qos: p.qos,
+                properties: p.properties.clone(),
+            };
+            let expires = self.expiry_of(&p.properties);
+            self.retained.apply_until(&p.topic, message, expires);
         }
         self.route_publish(
             Some(client_id),
@@ -835,6 +872,7 @@ impl Broker {
             })
             .collect();
 
+        let expires = self.expiry_of(properties);
         let mut actions = Vec::new();
         let delivered = targets.len();
         for (id, qos, rap) in targets {
@@ -847,7 +885,7 @@ impl Broker {
                 properties: properties.to_vec(),
                 payload: payload.clone(),
             };
-            self.deliver(&id, pkt, &mut actions);
+            self.deliver(&id, pkt, expires, &mut actions);
         }
         for _ in 0..delivered {
             self.metrics.on_message_sent(payload.len());
@@ -923,31 +961,23 @@ impl Broker {
         }
     }
 
-    /// §3.1.2.5 — publish `will`, the Will Message of `client_id`: stored if
-    /// it is to be retained, and routed to the matching subscriptions. It has
-    /// the Will Properties but for the Will Delay Interval, which is about when
-    /// to publish it and no property of a message (§3.1.3.2, Table 2-4).
-    fn publish_will(&mut self, client_id: &str, mut will: Will, actions: &mut Vec<Action>) {
-        will.properties
-            .retain(|p| !matches!(p, Property::WillDelayInterval(_)));
-        if will.retain && self.config.retain_available {
-            self.retained.apply(
-                &will.topic,
-                RetainedMessage {
-                    payload: will.payload.clone(),
-                    qos: will.qos,
-                    properties: will.properties.clone(),
-                },
-            );
-        }
-        let (_n, routed) = self.route_publish(
-            Some(client_id),
-            &will.topic,
-            will.qos,
-            &will.payload,
-            &will.properties,
-            will.retain,
-        );
+    /// §3.1.2.5 — publish `will`, the Will Message of `client_id`, like a
+    /// message the client has sent now. It has the Will Properties but for the
+    /// Will Delay Interval, which is about when to publish it and no property
+    /// of a message (§3.1.3.2, Table 2-4).
+    fn publish_will(&mut self, client_id: &str, will: Will, actions: &mut Vec<Action>) {
+        let mut properties = will.properties;
+        properties.retain(|p| !matches!(p, Property::WillDelayInterval(_)));
+        let message = PublishV5 {
+            topic: will.topic,
+            qos: will.qos,
+            retain: will.retain,
+            dup: false,
+            packet_id: None,
+            properties,
+            payload: will.payload,
+        };
+        let (_, routed) = self.take_publish(client_id, &message);
         actions.extend(routed);
     }
 

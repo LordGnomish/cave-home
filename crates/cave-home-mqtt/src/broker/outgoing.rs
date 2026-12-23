@@ -57,13 +57,21 @@
 //! to go, so a single one waits whatever its size. What is under way stays. What
 //! arrives, arrives in order (§4.6).
 //!
+//! # Too late
+//!
+//! A message whose Message Expiry Interval has passed (5.0 §3.3.2.3.3) does not
+//! wait any longer and takes nobody's room. Once a message has been sent, that
+//! does not matter any more: it is sent again however old it is
+//! (`[MQTT-4.3.3-7]`), and says that none of its time is left.
+//!
 //! # Too large for the client
 //!
 //! A message whose packet is larger than the client takes on its present
 //! connection (Maximum Packet Size, 5.0 §3.1.2.11.4) is discarded when it would
 //! be sent, "as if it had completed sending" it (`[MQTT-3.1.2-25]`).
 
-use crate::backlog::{Backlog, OnTopic};
+use crate::backlog::{Backlog, Waits};
+use crate::broker::expiry::set_time_left;
 use crate::limits::SessionLimits;
 use crate::memory;
 use crate::v5::codec::publish_len;
@@ -72,6 +80,7 @@ use crate::v5::property::Property;
 use std::collections::{BTreeMap, HashMap};
 use std::mem::size_of;
 use std::num::{NonZeroU16, NonZeroU32};
+use std::time::Instant;
 
 /// What is outstanding for a packet identifier that is in use, and the number
 /// of its message in the order in which this began.
@@ -83,10 +92,29 @@ enum Step {
     Completion(u64),
 }
 
-/// A message that is under way, and what it has been counted as.
+/// A message that waits, and when its time is over.
+#[derive(Debug)]
+struct Waiting {
+    message: PublishV5,
+    expires: Option<Instant>,
+}
+
+impl Waits for Waiting {
+    fn topic(&self) -> &str {
+        &self.message.topic
+    }
+
+    fn expires(&self) -> Option<Instant> {
+        self.expires
+    }
+}
+
+/// A message that is under way, when its time is over, and what it has been
+/// counted as.
 #[derive(Debug)]
 struct Sent {
     message: PublishV5,
+    expires: Option<Instant>,
     bytes: usize,
 }
 
@@ -102,18 +130,12 @@ fn memory_under_way(message: &PublishV5) -> usize {
 }
 
 /// The place of a message that waits, in the same way.
-const PLACE_WAITING: usize = Backlog::<PublishV5>::PLACE;
+const PLACE_WAITING: usize = Backlog::<Waiting>::PLACE + Backlog::<Waiting>::PLACE_EXPIRING;
 
 /// The memory `message` takes while it waits, in bytes. Its topic is there
 /// twice.
 fn memory_waiting(message: &PublishV5) -> usize {
     PLACE_WAITING + memory::text(&message.topic) + memory::publish(message)
-}
-
-impl OnTopic for PublishV5 {
-    fn topic(&self) -> &str {
-        &self.topic
-    }
 }
 
 /// What a client takes on its present network connection. It names these
@@ -182,7 +204,7 @@ impl Quota {
 pub struct Outgoing {
     /// The messages that have not been sent yet. They have no packet
     /// identifier.
-    waiting: Backlog<PublishV5>,
+    waiting: Backlog<Waiting>,
     /// The messages whose PUBLISH has been sent and is not acknowledged, in
     /// the order they were sent.
     sent: BTreeMap<u64, Sent>,
@@ -257,14 +279,14 @@ impl Outgoing {
         self.released.values().copied()
     }
 
-    /// Put `message` behind the others. When it is sent is up to
-    /// [`Self::next_message`].
+    /// Put `message`, whose time is over at `expires`, behind the others. When
+    /// it is sent is up to [`Self::next_message`].
     ///
     /// It is kept with everything it was published with, but for two
     /// properties. A Topic Alias belongs to the network connection of the
     /// publisher (5.0 §3.3.2.3.4), and a Subscription Identifier to the
     /// subscription of a receiver (§3.3.4 `[MQTT-3.3.4-6]`).
-    pub fn push(&mut self, mut message: PublishV5) {
+    pub fn push(&mut self, mut message: PublishV5, expires: Option<Instant>) {
         message.properties.retain(|property| {
             !matches!(
                 property,
@@ -272,14 +294,24 @@ impl Outgoing {
             )
         });
         let bytes = memory_waiting(&message);
-        self.waiting.push(message, bytes);
+        self.waiting.push(Waiting { message, expires }, bytes);
     }
 
-    /// Drop messages until what waits is within `limits`, in the order the
-    /// [module documentation](self) gives. Returns whether the limit has been
-    /// reached: messages were dropped, for the first time since nothing
-    /// waited.
-    pub fn make_room(&mut self, limits: &SessionLimits) -> bool {
+    /// Delete the messages that wait and whose time is over at `now`. When none
+    /// is left, there is room again.
+    pub fn drop_expired(&mut self, now: Option<Instant>) {
+        if let Some(now) = now {
+            self.waiting.drop_expired(now);
+        }
+        self.full &= self.waiting.len() > 0;
+    }
+
+    /// [`Self::drop_expired`], and then drop others until what waits is within
+    /// `limits`, in the order the [module documentation](self) gives. Returns
+    /// whether the limit has been reached: messages were dropped to make room,
+    /// for the first time since nothing waited.
+    pub fn make_room(&mut self, limits: &SessionLimits, now: Option<Instant>) -> bool {
+        self.drop_expired(now);
         let was_full = self.full;
         while self.waiting.len() > 1
             && (self.waiting.len() > limits.max_waiting_messages
@@ -293,17 +325,19 @@ impl Outgoing {
     }
 
     /// How many messages have been dropped since the last time somebody asked,
-    /// because of the limits or because the client does not take them.
+    /// because of the limits or because the client does not take them. Those
+    /// whose time was over are not among them: that is what their publisher
+    /// wanted.
     pub const fn take_dropped(&mut self) -> u64 {
         std::mem::replace(&mut self.dropped, 0)
     }
 
-    /// The next PUBLISH to be sent, with its packet identifier. `None` when
-    /// every place is taken, when there is nothing to be sent, or while the
-    /// client is away.
+    /// The next PUBLISH to be sent at `now`, with its packet identifier and
+    /// what is left of its time. `None` when every place is taken, when there is
+    /// nothing to be sent, or while the client is away.
     ///
     /// Whoever asks sends what is returned: it is under way from here on.
-    pub fn next_message(&mut self) -> Option<PublishV5> {
+    pub fn next_message(&mut self, now: Option<Instant>) -> Option<PublishV5> {
         let quota = self.quota.as_ref()?;
         if quota.sent + self.released.len() >= usize::from(quota.intake.places.get()) {
             return None;
@@ -316,20 +350,24 @@ impl Outgoing {
                 return None;
             }
             quota.take(number, sent.bytes);
-            return Some(PublishV5 {
-                dup: true,
-                ..sent.message.clone()
-            });
+            let mut message = sent.message.clone();
+            message.dup = true;
+            set_time_left(&mut message.properties, sent.expires, now);
+            return Some(message);
         }
-        let bytes = memory_under_way(self.waiting.front()?);
+        let bytes = memory_under_way(&self.waiting.front()?.message);
         if !quota.admits(bytes) {
             return None;
         }
         // There is one: fewer than all places are in use, 65 535 at most.
         let packet_id = self.next_id()?;
         let number = self.next_number();
-        let mut message = self.take_waiting()?;
+        let Waiting {
+            mut message,
+            expires,
+        } = self.waiting.pop()?;
         message.packet_id = Some(packet_id);
+        set_time_left(&mut message.properties, expires, now);
         if let Some(quota) = &mut self.quota {
             quota.take(number, bytes);
         }
@@ -337,18 +375,11 @@ impl Outgoing {
             .insert(packet_id, Step::Acknowledgement(number));
         let sent = Sent {
             message: message.clone(),
+            expires,
             bytes,
         };
         self.sent.insert(number, sent);
         Some(message)
-    }
-
-    /// Take out the first message that waits. When it was the last one, there
-    /// is room again.
-    fn take_waiting(&mut self) -> Option<PublishV5> {
-        let message = self.waiting.pop();
-        self.full &= self.waiting.len() > 0;
-        message
     }
 
     /// Discard the messages the client does not take, as far as they are the
@@ -367,11 +398,11 @@ impl Outgoing {
             self.sent.remove(&number);
             self.dropped += 1;
         }
-        while let Some(message) = self.waiting.front() {
+        while let Some(Waiting { message, .. }) = self.waiting.front() {
             if intake.takes(message) {
                 return;
             }
-            self.take_waiting();
+            self.waiting.pop();
             self.dropped += 1;
         }
     }
@@ -478,9 +509,9 @@ mod tests {
             max_packet_size: None,
         });
         for _ in 0..70_000 {
-            outgoing.push(message("t", ""));
+            outgoing.push(message("t", ""), None);
         }
-        let given: Vec<Option<u16>> = std::iter::from_fn(|| outgoing.next_message())
+        let given: Vec<Option<u16>> = std::iter::from_fn(|| outgoing.next_message(None))
             .map(|message| message.packet_id)
             .collect();
         assert!(given.into_iter().eq((1..=u16::MAX).map(Some)));
@@ -495,7 +526,7 @@ mod tests {
         assert_eq!(outgoing.next_id(), None);
         // However often one asks.
         assert_eq!(outgoing.next_id(), None);
-        assert_eq!(outgoing.next_message(), None);
+        assert_eq!(outgoing.next_message(None), None);
     }
 
     #[test]
@@ -504,7 +535,7 @@ mod tests {
             let mut outgoing = full();
             outgoing.acknowledged(free);
             assert_eq!(outgoing.next_id(), Some(free));
-            let next = outgoing.next_message();
+            let next = outgoing.next_message(None);
             assert_eq!(next.and_then(|message| message.packet_id), Some(free));
             assert_eq!(outgoing.next_id(), None);
         }
@@ -529,7 +560,7 @@ mod tests {
         assert_eq!(memory_under_way(&state), PLACE + 42 + (4 + 64) + property);
         // The numbers the documentation gives.
         if cfg!(target_pointer_width = "64") {
-            assert_eq!((PLACE_WAITING, PLACE), (432, 384));
+            assert_eq!((PLACE_WAITING, PLACE), (552, 432));
         }
     }
 
@@ -552,8 +583,8 @@ mod tests {
             };
             let mut outgoing = Outgoing::default();
             for topic in ["a", "b", "c"] {
-                outgoing.push(message(topic, "1"));
-                outgoing.make_room(&limits);
+                outgoing.push(message(topic, "1"), None);
+                outgoing.make_room(&limits, None);
             }
             assert_eq!(outgoing.waiting_bytes(), left.len() * one);
             outgoing.connect(Intake {
@@ -561,7 +592,7 @@ mod tests {
                 bytes: usize::MAX,
                 max_packet_size: None,
             });
-            let sent: Vec<String> = std::iter::from_fn(|| outgoing.next_message())
+            let sent: Vec<String> = std::iter::from_fn(|| outgoing.next_message(None))
                 .map(|message| message.topic)
                 .collect();
             assert_eq!(sent, left);
