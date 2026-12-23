@@ -250,6 +250,8 @@ mod tests {
             bind_port: 1,
             device_addr: "0.0.0.0".to_string(),
             device_port: 2,
+            portal_addr: "0.0.0.0".to_string(),
+            portal_port: 3,
             log_level: crate::config::LogLevel::Info,
         };
         assert_eq!(Plan::compute(&cfg).err(), Some(PlanError::Empty));
@@ -266,6 +268,8 @@ mod tests {
             bind_port: 1,
             device_addr: "0.0.0.0".to_string(),
             device_port: 2,
+            portal_addr: "0.0.0.0".to_string(),
+            portal_port: 3,
             log_level: crate::config::LogLevel::Info,
         };
         assert_eq!(

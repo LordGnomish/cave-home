@@ -2,7 +2,10 @@
 [Unit]
 Description=cave-home, the hub of your home
 Documentation=https://github.com/LordGnomish/cave-home/blob/main/docs/install.md
-After=network.target
+# At the start it says which address this computer has in the network. Without
+# one it starts as well, a little later.
+Wants=network-online.target
+After=network-online.target
 # After a power cut everything starts at once: never stop trying.
 StartLimitIntervalSec=0
 
@@ -11,14 +14,15 @@ Type=exec
 # Your settings are in this file.
 Environment=CAVE_HOME_OPTIONS=
 EnvironmentFile=-/etc/default/cave-home
-ExecStart=/usr/bin/cave-home run --data-dir /var/lib/cave-home $CAVE_HOME_OPTIONS
+ExecStart=/usr/bin/cave-home run $CAVE_HOME_OPTIONS
 Restart=always
 RestartSec=2
 # The program saves the home when it is asked to end (SIGTERM).
 TimeoutStopSec=60
 
-# A user of its own, always the same one: the home is still its own after an
-# update, and a saved copy keeps its owner.
+# Its folder is /var/lib/cave-home, where `run` keeps the home, and is for its
+# user only: one of its own, always the same, so that the home still belongs to
+# it after an update and a saved copy keeps its owner.
 User=cave-home
 StateDirectory=cave-home
 StateDirectoryMode=0700

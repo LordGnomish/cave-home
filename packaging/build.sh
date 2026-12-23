@@ -8,8 +8,9 @@
 #
 #   --arch arm64|amd64   for which processor (this computer's unless you say)
 #   --version <version>  the version of the package (that of Cargo.toml unless
-#                        you say; for trials)
-#   --program <file>     pack this program instead of building one
+#                        you say)
+#   --program <file>     pack this program, which was built for this computer,
+#                        instead of building one; the time is in the version
 #   --out <folder>       where to put the package (target/packages unless you
 #                        say)
 #
@@ -52,10 +53,17 @@ case $arch in
 esac
 
 # In a Debian version, what comes before the final one follows a `~`.
-[ -n "$version" ] || version=$("$here/version.sh")
+if [ -z "$version" ]; then
+    version=$("$here/version.sh")
+    # apt installs nothing if the version is the one that is there, and a
+    # program somebody has just built is another one each time.
+    [ -z "$program" ] || version=$version+local.$(date -u +%Y%m%d%H%M%S)
+fi
 [[ $version =~ ^[0-9][0-9A-Za-z.+~]*$ ]] || fail "$version is no version of a package"
 
+built=no
 if [ -z "$program" ]; then
+    built=yes
     tools=target/packaging-tools
     if ! cmp --silent "$here/build-tools.txt" "$tools/installed.txt"; then
         rm -rf "$tools"
@@ -79,7 +87,9 @@ fi
     || fail "$program is not for $arch"
 needs=$(LC_ALL=C grep -aoE 'GLIBC_2\.[0-9]+' "$program" | sed 's/GLIBC_//' | sort -Vu | tail -n 1)
 [ -n "$needs" ] || fail "$program does not say which glibc it needs"
-[ "$(printf '%s\n' "$needs" "$glibc" | sort -V | tail -n 1)" = "$glibc" ] \
+# One that was built on a computer is for that computer: the package says which
+# glibc it needs.
+[ "$built" = no ] || [ "$(printf '%s\n' "$needs" "$glibc" | sort -V | tail -n 1)" = "$glibc" ] \
     || fail "$program needs glibc $needs, and the oldest system has $glibc"
 
 root=$(mktemp -d)

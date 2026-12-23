@@ -74,10 +74,90 @@ count() { log | grep --count --fixed-strings -- "$1" || true; }
 
 package_version() { dpkg-query --show --showformat '${Version}' cave-home; }
 
+# --- A phone in the network of the home, and devices with Tasmota -------------
+
+# The phone and the devices are in a network of their own, with one way out:
+# the computer of the home. So they reach what others in a home reach.
+the_network() {
+    ip netns add home
+    ip link add to-home type veth peer name eth0 netns home
+    ip address add 198.51.100.1/24 dev to-home
+    ip link set to-home up
+    ip -n home address add 198.51.100.2/24 dev eth0
+    ip -n home link set lo up
+    ip -n home link set eth0 up
+    ip -n home route add default via 198.51.100.1
+}
+
+phone() {
+    ip netns exec home curl --silent --show-error --max-time 10 \
+        --cookie /trial/cookies --cookie-jar /trial/cookies "$@"
+}
+
+# Where the log says that the page is.
+page() { log | sed -n 's/.*the page of your home is at \(http:[^ ]*\).*/\1/p' | tail -n 1; }
+
+# What stands in a hidden field of a form: from the page in the standard input.
+token() { grep -o 'name="token" value="[^"]*"' | head -n 1 | cut -d '"' -f 4; }
+
+# Signs in on the page at $1 with the password $2, and prints the page after it.
+sign_in() {
+    local form
+    form=$(phone --location "$1/" | token)
+    [ -n "$form" ] || return 1
+    phone --location --header "Origin: $1" --data-urlencode "token=$form" \
+        --data-urlencode name=family --data-urlencode "password=$2" "$1/sign-in"
+}
+
+# What the page says about the device $1, which is on it once.
+tile() {
+    phone "$(page)/" | tr -d '\n' | sed 's/<div class="tile/\n&/g' | grep --fixed-strings ">$1</h3>" \
+        | sed 's/.*<p class="status" dir="auto">\([^<]*\)<.*/\1/'
+}
+tile_says() { [ "$(tile "$1" | sort -u)" = "$2" ]; }
+
+# Presses the button $2 of the device $1 on the page.
+press() {
+    local form
+    form=$(phone "$(page)/" | token)
+    phone --header "Origin: $(page)" --data "entity=$1&action=$2" --data-urlencode "token=$form" "$(page)/action"
+}
+
+plug_in() {
+    local host=$1 topic=$2
+    shift 2
+    ip netns exec home setsid perl tasmota.pl "$host" "$(password)" "$topic" "$@" >/dev/null 2>&1 &
+    echo $! > "/trial/$topic.pid"
+}
+is() { [ "$(cat "/trial/$1.is")" = "$2" ]; }
+
+# The devices of the trial, with what the log says that they need.
+the_devices() {
+    local host
+    host=$(log | sed -n 's/.* Tasmota: Host \([^,]*\), Port 1883, User home,.*/\1/p' | tail -n 1)
+    [ -n "$host" ] || fail "the log does not say what a device needs"
+    plug_in "$host" door Door 01
+    plug_in "$host" porch Porch 02 dimmer
+}
+
 the_home_works() {
     soon answers
     soon device_signs_in "$(password)"
     if device_signs_in wrong-password; then fail "a device came in with a wrong password"; fi
+}
+
+# The phone is still signed in, and the devices come back by themselves.
+the_family_is_at_home() {
+    soon tile_fits Porch porch
+    soon tile_fits Door door
+}
+# The page says about the device $1 what the device itself, $2, says.
+tile_fits() {
+    case $(cat "$2.is") in
+        ON) tile_says "$1" On ;;
+        OFF) tile_says "$1" Off ;;
+        *) return 1 ;;
+    esac
 }
 
 # --- Up to the restart of the computer ---------------------------------------
@@ -100,9 +180,29 @@ before_the_restart() {
     same "$(stat -c '%U %a' "$data/device-sign-in.txt")" "cave-home 600" "the sign-in"
     same "$(stat -c %U "/proc/$(main_process)")" cave-home "the user of the program"
 
-    follow "The password for your devices"
+    follow "Open its page"
+    local family where
+    family=$(sed -n 's/^password: *//p' "$data/portal-sign-in.txt")
+    said "$family"
+    the_network
+    where=$(page)
+    [[ $where =~ ^http://[0-9.]+:8123$ ]] || fail "the page is at '$where'"
+    said "$where"
+    # Only the page of the home says where its news come from.
+    sign_in "$where" wrong-password > /tmp/page
+    if grep --quiet data-events= /tmp/page; then fail "a wrong password opens the page"; fi
+    sign_in "$where" "$family" > /tmp/page
+    grep --quiet data-events= /tmp/page || fail "the page of the home does not open"
+    if phone --max-time 2 "http://198.51.100.1:6443/healthz" 2>/dev/null; then fail "the home's own port is open to others"; fi
+
+    follow "Add the first lamp"
     said "$(password)"
     password > /trial/password
+    the_devices
+    the_family_is_at_home
+    press light.porch turn_on
+    soon is porch ON
+    soon tile_says Porch On
 
     step "The limits"
     bash limits.sh
@@ -126,7 +226,7 @@ before_the_restart() {
     # By the name: localhost is 127.0.0.1 on one computer and ::1 on another.
     soon curl --silent --fail --max-time 2 http://localhost:7443/healthz
     sed -i 's/^CAVE_HOME_OPTIONS=.*/CAVE_HOME_OPTIONS="--log-level info"/' "$settings"
-    follow "Your rules and settings"
+    systemctl restart cave-home
     soon answers
 
     step "A stop is a stop in order"
@@ -151,8 +251,63 @@ before_the_restart() {
       target:
         entity_id: light.porch
 RULE
-    systemctl restart cave-home
+    follow "Your rules and settings"
+    said light.porch
+    said switch.door
     soon grep_log "follows 1 rule from"
+    the_family_is_at_home
+    kill -USR1 "$(cat door.pid)"
+    soon is door ON
+    soon is porch OFF
+    soon tile_says Porch Off
+
+    step "A port that somebody else has"
+    local port other
+    for port in 1883 6443 8123; do
+        systemctl stop cave-home
+        perl -MIO::Socket::INET -e 'my $theirs = IO::Socket::INET->new(LocalPort => shift, Listen => 1, ReuseAddr => 1) or die; sleep' "$port" &
+        other=$!
+        sleep 0.5
+        systemctl start cave-home
+        soon grep_log "network port $port on"
+        grep_log "network port $port on" && kill "$other"
+        soon answers
+    done
+    the_family_is_at_home
+
+    step "A data folder that cannot be written"
+    systemctl stop cave-home
+    mount --bind "$data" "$data"
+    mount -o remount,bind,ro "$data"
+    systemctl start cave-home || true
+    sleep 5
+    if answers; then fail "the home runs without its folder"; fi
+    umount "$data"
+    soon answers
+    nothing_is_lost
+
+    step "No network at the start"
+    # It waits for one, but not for ever.
+    [[ " $(systemctl show --property After --value cave-home) " == *" network-online.target "* ]] \
+        || fail "the home does not wait for the network"
+    local way
+    way=$(ip route show default)
+    ip route del default
+    systemctl restart cave-home
+    soon answers
+    same "$(page)" "http://$(hostname):8123" "the page of a computer without an address"
+    [ "$(ip netns exec home curl --silent --output /dev/null --write-out '%{http_code}' http://198.51.100.1:8123/sign-in)" = 200 ] \
+        || fail "the page does not open"
+    # shellcheck disable=SC2086  # these are several words
+    ip route add $way
+    systemctl restart cave-home
+    soon answers
+    the_family_is_at_home
+
+    step "Installed twice in a row"
+    dpkg --install older.deb >/dev/null 2>&1 || fail "the second installation"
+    the_home_works
+    nothing_is_lost
 
     step "An update, with the file of the first version still in the folder"
     install -o anna -m 644 newer.deb "$downloads/cave-home_0.9_$(dpkg --print-architecture).deb"
@@ -168,6 +323,7 @@ RULE
     the_home_works
     same "$(count "home stopped cleanly")" $((stops + 1)) "the stops in order during the update"
     nothing_is_lost
+    the_family_is_at_home
 
     systemctl is-enabled --quiet cave-home || fail "the home does not start with the computer"
 }
@@ -186,8 +342,11 @@ nothing_is_lost() {
 
 after_the_restart() {
     step "The home is there again after a restart of the computer"
+    the_network
     the_home_works
     nothing_is_lost
+    the_devices
+    the_family_is_at_home
 
     follow "Save your home"
     local copy=/home/anna/cave-home-backup.tar.gz
@@ -202,6 +361,7 @@ after_the_restart() {
     the_home_works
     nothing_is_lost
     [ ! -e "$data/came-later" ] || fail "the folder is not the saved one"
+    the_family_is_at_home
 
     step "On another computer the user of the home has another number"
     systemctl stop cave-home

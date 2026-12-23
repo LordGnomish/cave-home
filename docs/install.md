@@ -5,9 +5,9 @@ that comes back by itself after every power cut. You need no experience with
 Linux. The commands are the lines in the grey boxes: copy them one box at a
 time.
 
-cave-home is young. Your devices can connect to it and it follows the rules
-you write, but there is no page to look at yet and few devices take part so
-far. [What works today](../README.md#status) is in the README.
+cave-home is young. It has a page for the phones of your family, knows lamps,
+plugs and switches with [Tasmota](https://tasmota.github.io/docs/), and follows
+the rules you write. [What works today](../README.md#status) is in the README.
 
 ## What you need
 
@@ -17,7 +17,8 @@ far. [What works today](../README.md#status) is in the README.
 - A network cable to your router, or the name and the password of your Wi-Fi.
 
 You need no account anywhere. Once cave-home is installed, it works without
-the internet.
+the internet. Its page is not encrypted yet: keep it inside your own network,
+and do not open it to the internet in your router.
 
 ## Prepare the card
 
@@ -61,30 +62,47 @@ download was done "unsandboxed", that is all right.
 systemctl is-active cave-home
 ```
 
-This says `active` when your home runs. What it has to say for itself, its
-log, you see with:
+This says `active` when your home runs. From now on it starts whenever the
+Raspberry Pi starts.
+
+## Open its page
+
+The first of these lines shows what your home has to say, its log. One line of
+it says where the page of your home is, `http://192.0.2.7:8123` for example.
+The second shows the name and the password for your family.
 
 ```sh
-sudo journalctl -u cave-home -n 30 --no-pager
+sudo journalctl -u cave-home -n 30 -o cat --no-pager
+sudo cat /var/lib/cave-home/portal-sign-in.txt
 ```
 
-From now on your home starts whenever the Raspberry Pi starts.
+Open the page on your phone, which has to be in the same Wi-Fi, and sign in.
+The phone stays signed in. On the page is everything your home knows; at the
+beginning that is nothing.
 
-## The password for your devices
+## Add the first lamp
 
-Your devices need a name and a password to connect to your home. Your home has
-made them up when it started for the first time:
+A lamp, a plug or a switch with Tasmota has a page of its own. Open that,
+choose *Configuration* and then *Configure MQTT*, and enter:
+
+| Field | What to enter |
+| ----- | ------------- |
+| Host | the address of your home, without `http://` and `:8123` |
+| Port | `1883` |
+| User | `home` |
+| Password | the one that the line below shows, with its dashes |
+| Topic | a word that no other device has, `porch` for example |
 
 ```sh
 sudo cat /var/lib/cave-home/device-sign-in.txt
 ```
 
-Type them into the settings of the device. It also asks where your home is:
-that is the name you gave the Raspberry Pi with `.local` behind it, or its
-address in your network, and port 1883.
+Save, and a few seconds later the lamp is on the page of your home, with a
+button.
 
-There is no page of your home for the browser yet, so there is no password for
-one either.
+If your router gives the Raspberry Pi another address one day, the lamps no
+longer find it, and the phones have to open the new address and sign in again.
+Most routers have a setting that always gives a computer the same address.
 
 ## Your rules and settings
 
@@ -93,9 +111,13 @@ one either.
   [how to write the first rule](../README.md#write-the-first-rule).
 - The settings are in the file `/etc/default/cave-home`, which explains them.
 
-After a change in either of them, start your home again:
+The first of these lines shows what your devices are called in a rule. The
+second looks for mistakes in your rules. After a change in either file, the
+third starts your home again.
 
 ```sh
+sudo cave-home devices
+sudo cave-home check-automations
 sudo systemctl restart cave-home
 ```
 
@@ -107,8 +129,8 @@ Get the new file as you got the first one, and use the same command again:
 sudo apt install "$(ls -t ~/Downloads/cave-home_*.deb | head -n 1)"
 ```
 
-Your home is away for a few seconds. Your rules, your settings and the
-password for your devices stay as they are. The old file may stay in the
+Your home is away for a few seconds. Your devices, your rules, your settings
+and the passwords stay as they are. The old file may stay in the
 folder Downloads.
 
 ## Save your home
@@ -125,8 +147,8 @@ sudo systemctl start cave-home
 ```
 
 Copy the file to a USB stick or another computer: on the card alone it is lost
-together with the card. Keep it to yourself, because the password for your
-devices is in it. The settings in `/etc/default/cave-home` are not in it.
+together with the card. Keep it to yourself, because your passwords
+are in it. The settings in `/etc/default/cave-home` are not in it.
 
 ## Bring it back
 
@@ -158,8 +180,8 @@ sudo apt remove cave-home
 
 ## Remove everything
 
-This also deletes your home: the rules, the settings and the password for your
-devices. Nothing brings them back except a copy you have saved.
+This also deletes your home: the devices, the rules, the settings and the
+passwords. Nothing brings them back except a copy you have saved.
 
 ```sh
 sudo apt purge cave-home
@@ -181,5 +203,6 @@ the whole path of the folder, for example `/home/anna/Downloads` instead of
   Downloads. Look for it in the browser, below its downloads.
 - **The file is for another system (`arm64` or `amd64`)**: the card has a
   system with 32 bits, or you have the file for the other kind of computer.
-- **It does not say `active`**: the last lines of the log say why. After a
+- **It does not say `active`, or the page does not open**: the last lines of
+  the log say why. After a
   change of the settings, look for a slip in `/etc/default/cave-home` first.

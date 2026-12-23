@@ -23,16 +23,24 @@
   // A screen reader says what changes in these two. Only one can be seen.
   const notice = document.getElementById("notice");
   const spoken = document.getElementById("spoken");
-  // How long the home may be silent, and how long an answer may take.
+  // How long the home may be silent, and how long a button or the stream may
+  // take to be answered.
   const patience = Number(body.dataset.patience) * 1000;
   const inTime = 10000;
 
-  // Asks the home for something. Chrome before 72 and Firefox before 61 leave
+  // Asks the home for something, and waits so long at most. Returns the request,
+  // and what ends it before that. Chrome before 72 and Firefox before 61 leave
   // the sign-in out if nobody tells them.
-  const ask = (address, options) => {
-    const end = new AbortController();
-    setTimeout(() => end.abort(), inTime);
-    return fetch(address, { credentials: "same-origin", signal: end.signal, ...options });
+  const ask = (address, time, options) => {
+    const control = new AbortController();
+    const end = () => control.abort();
+    const request = fetch(address, {
+      credentials: "same-origin",
+      signal: control.signal,
+      ...options,
+    });
+    setTimeout(end, time);
+    return [request, end];
   };
 
   // ---- tiles ----
@@ -105,7 +113,16 @@
     }
     const template = document.createElement("template");
     template.innerHTML = html;
+    const forms = [...template.content.querySelectorAll("form")];
+    const actions = forms.map((form) => form.getAttribute("action"));
     for (const place of here) {
+      // On a page a form also says where it comes back to.
+      for (const [number, form] of forms.entries()) {
+        form.setAttribute("action", `${actions[number]}#${place.id}`);
+      }
+      // Something has changed that the tile does not show. A new one would
+      // take the press of a finger that is on its button.
+      if (place.innerHTML === template.innerHTML) continue;
       const before = saysOf(place);
       put(place, template.content.cloneNode(true));
       const after = saysOf(place);
@@ -122,7 +139,8 @@
   let later;
 
   // Loads the page and takes over what is different: tile by tile, or all of
-  // it if there are other devices or rooms.
+  // it if there are other devices or rooms. It may take as long as the hub
+  // sends one: a large home on a phone at the edge of its network.
   const load = async () => {
     if (loading) {
       again = true;
@@ -133,7 +151,8 @@
     loading = meanwhile;
     let done = false;
     try {
-      const answer = await ask(location.pathname);
+      const [request] = ask(location.pathname, 30000);
+      const answer = await request;
       done = leave(answer);
       if (!done && answer.ok) {
         take(await answer.text());
@@ -150,8 +169,11 @@
       load();
     } else if (!done && stream) {
       // The stream may have come through it, and it does not say again what
-      // the page has missed.
+      // the page has missed. Until then the page does not count as up to date.
+      body.dataset.connection = "none";
       later = setTimeout(load, inTime);
+    } else if (stream && stream.readyState === EventSource.OPEN) {
+      body.dataset.connection = "open";
     }
   };
 
@@ -242,6 +264,14 @@
   const touch = (place) => touched.set(place, performance.now());
   const rests = (place) => !touched.has(place) || performance.now() - touched.get(place) >= 500;
 
+  // A key that is held down is one press, however late it begins to repeat.
+  document.addEventListener("keydown", (event) => {
+    const { target } = event;
+    if (event.repeat && event.key === "Enter" && target.closest("[data-entity]")) {
+      event.preventDefault();
+    }
+  });
+
   document.addEventListener("submit", async (event) => {
     const form = event.target;
     const place = form.closest("[data-entity]");
@@ -253,7 +283,7 @@
       return;
     }
     // Not `form.action`: that is the field with this name.
-    const request = ask(form.getAttribute("action"), {
+    const [request, end] = ask(form.getAttribute("action"), inTime, {
       method: "POST",
       body: new URLSearchParams(new FormData(form)),
     });
@@ -264,18 +294,19 @@
     tell("");
     try {
       const answer = await request;
-      const html = await answer.text();
       if (leave(answer)) return;
-      if (!answer.ok) {
-        // The page about the problem says what to do.
-        const page = new DOMParser().parseFromString(html, "text/html");
-        const what = page.querySelector("h1");
-        const next = page.querySelector(".next");
-        tell(what && next ? `${what.textContent}. ${next.textContent}` : body.dataset.failed);
-      } else if (!stream) {
-        // Nobody else would say what the button has done.
-        take(html);
+      if (answer.ok) {
+        // It is done, however long the page behind this answer takes.
+        end();
+        // Without a stream nobody else says what the button has done.
+        if (!stream) load();
+        return;
       }
+      // The page about the problem says what to do.
+      const page = new DOMParser().parseFromString(await answer.text(), "text/html");
+      const what = page.querySelector("h1");
+      const next = page.querySelector(".next");
+      tell(what && next ? `${what.textContent}. ${next.textContent}` : body.dataset.failed);
     } catch {
       tell(body.dataset.failed);
       lose();
@@ -326,6 +357,10 @@
     if (stream) stream.close();
     stream = undefined;
     clearTimeout(next);
+    // A page that nobody sees waits until somebody does. The home has room for
+    // five open pages of one browser, and one more ends the oldest: six that
+    // come back at once would take each other's place for ever.
+    if (document.visibilityState === "hidden") return;
     next = setTimeout(connect, pause);
     pause = Math.min(pause * 2, 10000);
     // A phone that wakes up is back in a moment, and nobody has to read that.
@@ -346,7 +381,7 @@
     if (Date.now() - heard > limit) lose();
   };
 
-  // The phone was put away, or changed its network: no pause now.
+  // The page is seen again, or the phone has another network: no pause now.
   const hurry = () => {
     if (document.visibilityState === "hidden") return;
     check();

@@ -20,7 +20,10 @@ shift 2
 
 here=$(cd "$(dirname "$0")" && pwd)
 container=cave-home-trial-$$
-trap 'docker rm --force --volumes "$container" >/dev/null 2>&1 || true' EXIT
+trap 'docker rm --force --volumes "$container" >/dev/null 2>&1 || true
+    docker network rm "$container" >/dev/null 2>&1 || true' EXIT
+# It is alone in its network, so it has the same address after its restart.
+docker network create "$container" >/dev/null
 
 inside() {
     docker exec "$container" bash /trial/steps.sh "$@"
@@ -36,7 +39,7 @@ for debian in "$@"; do
     # systemd wants control groups of version 2. Where the computer still has
     # version 1, the container brings its own.
     # shellcheck disable=SC2016  # expanded in the container
-    docker run --detach --name "$container" --privileged --cgroupns private \
+    docker run --detach --name "$container" --network "$container" --privileged --cgroupns private \
         --tmpfs /run --tmpfs /tmp "$image" sh -c '
             if [ "$(stat -f -c %T /sys/fs/cgroup)" != cgroup2fs ]; then
                 umount -R /sys/fs/cgroup

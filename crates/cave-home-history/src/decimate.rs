@@ -146,6 +146,7 @@ pub fn min_max(series: &Series, buckets: usize) -> Series {
 mod tests {
     use super::*;
     use crate::sample::SampleError;
+    use std::cmp::Ordering;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -245,8 +246,16 @@ mod tests {
             .iter()
             .map(Sample::value)
             .fold(f64::NEG_INFINITY, f64::max);
-        assert_eq!(lo, -100.0, "min spike must survive");
-        assert_eq!(hi, 100.0, "max spike must survive");
+        assert_eq!(
+            lo.partial_cmp(&-100.0),
+            Some(Ordering::Equal),
+            "min spike must survive"
+        );
+        assert_eq!(
+            hi.partial_cmp(&100.0),
+            Some(Ordering::Equal),
+            "max spike must survive"
+        );
         Ok(())
     }
 

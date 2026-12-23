@@ -9,6 +9,10 @@
 #
 #   --name <name>        a name for your home: letters, numbers and dashes
 #   --log-level info     write more into the log
+#   --portal-port <number>
+#                        another port for the page of your home (8123 otherwise)
+#   --portal-bind 127.0.0.1
+#                        only this computer can open the page
 #   --device-bind 127.0.0.1
 #                        only programs on this computer can connect as devices
 #   --device-port <number>
