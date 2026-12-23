@@ -26,8 +26,8 @@ groups:
           summary: "free@home authentication is failing"
           description: >-
             The SysAP rejected the hub's credentials (HTTP 401/403) within the
-            last 10 minutes. Verify the configured username/password (or client
-            certificate) for the System Access Point.
+            last 10 minutes. Verify the configured username/password
+            for the System Access Point.
 
       - alert: FreeAtHomeHighApiErrorRate
         expr: >-
