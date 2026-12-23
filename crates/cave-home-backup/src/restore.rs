@@ -446,15 +446,14 @@ fn finish(home: &Path, items: &[Item], target: &Target) -> io::Result<()> {
         if about.is_dir() != item.is_folder() {
             return Err(ErrorKind::InvalidData.into());
         }
+        // Open before it gets its permissions: a file may be for nobody to read.
+        let open = File::open(&path)?;
         owner::like(target.about.as_ref(), &path)?;
-        let mode = if item.is_folder() {
-            sync_folder(&path)?;
-            // Its owner has to get in, or nobody could remove it again.
-            item.mode & 0o777 | 0o700
-        } else {
-            item.mode & 0o777
-        };
-        fs::set_permissions(&path, Permissions::from_mode(mode))?;
+        // The owner of a folder has to get in, or nobody could remove it again.
+        let of_a_folder = if item.is_folder() { 0o700 } else { 0 };
+        let mode = item.mode & 0o777 | of_a_folder;
+        open.set_permissions(Permissions::from_mode(mode))?;
+        open.sync_all()?;
     }
     owner::like(target.about.as_ref(), home)?;
     let mode = target
