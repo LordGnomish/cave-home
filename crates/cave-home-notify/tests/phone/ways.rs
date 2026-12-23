@@ -766,7 +766,7 @@ async fn a_slow_receiver_has_more_time_each_time() -> TestResult {
     };
     log();
     // It has 500 milliseconds, then 1000, then 2000.
-    let mut web = Web::new(&[WORKS; 50]).await?;
+    let mut web = Web::slow().await?;
     let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
     let hub = Hub::with(&with_way("worker", &fields), limits.clone()).await?;
     tell(&hub, "ben", json!({ "message": "a" })).await?;
@@ -798,6 +798,7 @@ async fn a_slow_receiver_has_more_time_each_time() -> TestResult {
 /// A letter has been taken when the mail server says so, whatever comes after.
 #[tokio::test]
 async fn a_letter_needs_no_goodbye() -> TestResult {
+    log();
     let scratch = Scratch::new()?;
     let mut mail = Mail::new(&scratch, false, &[NO_GOODBYE; 50]).await?;
     let fields = letters(mail.address, &scratch);
@@ -813,6 +814,7 @@ async fn a_letter_needs_no_goodbye() -> TestResult {
         let letter = mail.next().await?.text;
         assert!(letter.contains(text), "{letter}");
     }
+    assert_eq!(log().about("`rude`").len(), 0);
     Ok(())
 }
 

@@ -78,6 +78,28 @@ impl Web {
         Self::serve(TcpListener::bind(("127.0.0.1", 0)).await?, status)
     }
 
+    /// One that [`WORKS`], for several at the same time.
+    pub async fn slow() -> Result<Self, TestError> {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        let address = listener.local_addr()?;
+        let (sender, requests) = unbounded_channel();
+        let mut tasks = JoinSet::new();
+        tasks.spawn(async move {
+            let mut open = JoinSet::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                let sender = sender.clone();
+                open.spawn(async move {
+                    let _ = answer(stream, &mut |_| WORKS.to_owned(), &sender).await;
+                });
+            }
+        });
+        Ok(Self {
+            address,
+            requests,
+            _tasks: tasks,
+        })
+    }
+
     /// One with a certificate of its own, which is in no list.
     pub async fn with_tls(scratch: &Scratch) -> Result<Self, TestError> {
         Self::with_tls_at(TcpListener::bind(("127.0.0.1", 0)).await?, scratch)
