@@ -26,8 +26,10 @@ spec_sources     = [
     "home-assistant/core 2026.5.2, homeassistant/helpers/entity.py — ToggleEntity.async_toggle, the attributes of an entity that is not available",
     "home-assistant/core 2026.5.2, homeassistant/helpers/{entity,device,area}_registry.py — ids, a device that suggests its area, an area that is removed, entities from before a restart",
     "home-assistant/core 2026.5.2, homeassistant/helpers/{service,target,config_validation}.py — which entities a call is for, what a call may contain",
-    "home-assistant/core 2026.5.2, homeassistant/components/{light,cover,switch,homeassistant}/__init__.py and light/const.py, cover/const.py — the services, what they take, and what an entity says it can do",
+    "home-assistant/core 2026.5.2, homeassistant/components/{light,cover,switch,climate,lock,fan,button,select,number,scene,valve,homeassistant}/__init__.py and the const.py next to them — the services, what they take, and what an entity says it can do",
     "home-assistant/core 2026.5.2, homeassistant/util/color.py — colours from one way of writing them to another",
+    "home-assistant/core 2026.5.2, homeassistant/util/{percentage,scaling}.py — the speeds of a fan in percent",
+    "home-assistant/core 2026.5.2, homeassistant/helpers/{entity_component,entity_platform}.py — the services that an integration registers for its entities",
     "home-assistant/core 2026.5.2, homeassistant/helpers/script.py — running scripts end when the program stops",
     "home-assistant/core 2026.5.2, homeassistant/core_config.py — a home has a time zone; what is by the clock is read in cave-home-automation",
     "home-assistant/core 2026.5.2, homeassistant/runner.py — one program at a time with a folder",
@@ -39,13 +41,13 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 22 entries under [[mapped]], 18 under [[unmapped]].
+# Counted, not estimated: 29 entries under [[mapped]], 21 under [[unmapped]].
 # The scope is what these two lists say, not the whole of Home Assistant.
-fill_ratio          = 0.55
-fill_ratio_basis    = "22 [[mapped]] of 40 [[mapped]] + [[unmapped]] entries in this file"
+fill_ratio          = 0.58
+fill_ratio_basis    = "29 [[mapped]] of 50 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.55 / (0.55 + (1-0.55)*(1-1.00))
+honest_ratio        = 1.00  # 0.58 / (0.58 + (1-0.58)*(1-1.00))
 
 # ---- mapped (implemented and tested in this crate) ---------------------------
 
@@ -83,11 +85,11 @@ ours     = "src/storage.rs — one file for the three registries, in a format of
 
 [[mapped]]
 upstream = "homeassistant/helpers/service.py::entity_service_call — the entities of the domain that are available, a warning for the others that were named; what cannot do it is an error if it was named and left out if it was found; all devices at the same time, the error after all of them"
-ours     = "src/services/mod.rs::{ask,commands}"
+ours     = "src/services/mod.rs::{carry_out,asked}"
 
 [[mapped]]
 upstream = "homeassistant/helpers/config_validation.py::{comp_entity_ids,entity_ids,make_entity_service_schema,ENTITY_SERVICE_FIELDS} — one id, several, `all`, `none`; nothing that is not known"
-ours     = "src/services/mod.rs::checked, src/services/target.rs::Target::{read,write}, src/services/fields.rs. `true` and `false` are no numbers here"
+ours     = "src/services/mod.rs::checked, src/services/target.rs::Target::{read,write}, src/service/fields.rs. `true` and `false` are no numbers here"
 
 [[mapped]]
 upstream = "homeassistant/helpers/target.py::{TargetSelection,async_extract_referenced_entity_ids,SelectedEntities.log_missing} — a call is for entities, rooms (area_id) and devices (device_id) together; what is named and missing is said"
@@ -104,6 +106,34 @@ ours     = "src/color.rs, src/color/names.rs"
 [[mapped]]
 upstream = "homeassistant/components/cover/__init__.py::{async_setup,CoverEntity.supported_features,CoverEntity._get_toggle_function,CoverEntity.async_toggle_tilt} — open, close, stop, a position, toggle, and the same for the slats; a toggle stops what moves and then turns it back"
 ours     = "src/services/cover.rs, src/entity.rs::Adapter.was_closing"
+
+[[mapped]]
+upstream = "homeassistant/components/climate/__init__.py::{async_setup,async_service_temperature_set,async_service_humidity_set,ClimateEntity._valid_mode_or_raise,ClimateEntity.async_turn_on,ClimateEntity.async_toggle} — a temperature or two, a humidity, and the modes, each within what the device has reported"
+ours     = "src/services/climate.rs. Other than there, a device that goes on is told the mode Home Assistant would set, and can use a command of its own instead"
+
+[[mapped]]
+upstream = "homeassistant/components/lock/__init__.py::{async_setup,LockEntity.add_default_code} — lock, unlock, open, and the code a lock wants"
+ours     = "src/services/lock.rs, src/command.rs::Code"
+
+[[mapped]]
+upstream = "homeassistant/components/fan/__init__.py::{async_setup,FanEntity._async_adjust_speed,FanEntity._valid_preset_mode_or_raise}, homeassistant/util/percentage.py::{percentage_to_ranged_value,ranged_value_to_percentage} — on, off, a speed, faster and slower, a mode, from side to side, a direction"
+ours     = "src/services/fan.rs. Other than there, on with a speed of 0 is off, and a fan without speeds is not told one"
+
+[[mapped]]
+upstream = "homeassistant/components/{button,select,number,scene}/__init__.py::async_setup — press; an option by its name and by its place; a number within its limits; a scene of a device"
+ours     = "src/services/{button,select,number,scene}.rs"
+
+[[mapped]]
+upstream = "homeassistant/components/valve/__init__.py::{async_setup,ValveEntity.async_handle_open_valve,ValveEntity.async_handle_close_valve,ValveEntity.async_toggle} — open, close, stop, a position, toggle"
+ours     = "src/services/valve.rs. Other than there, a toggle opens a valve that is closed also if that knows positions and has never said that it moves"
+
+[[mapped]]
+upstream = "homeassistant/helpers/entity_component.py::EntityComponent.async_register_entity_service, homeassistant/helpers/entity_platform.py::EntityPlatform.async_register_entity_service — a service of an integration for the entities of a domain or its own, with a schema, what they have to be able to do, and an answer"
+ours     = "src/service.rs::{EntityService,Whom,ServiceHandle}, Home::add_service. The service goes with its handle"
+
+[[mapped]]
+upstream = "homeassistant/helpers/entity.py::Entity.async_write_ha_state, async_remove — an integration speaks for its entity, whatever has had or will have the entity id"
+ours     = "src/entity.rs::{OwnEntity,Home::add,Home::own_entities}"
 
 [[mapped]]
 upstream = "homeassistant/components/switch/__init__.py — turn_on, turn_off, toggle"
@@ -155,9 +185,24 @@ priority = "phase-1b"
 note     = "A state is what the adapter reports. Home Assistant works out hs_color, rgb_color and xy_color from the one a light has; `color` has the arithmetic for an adapter that wants to."
 
 [[unmapped]]
-area     = "Other domains with services of their own: climate, lock, fan, button, select, number, scene, and the rest"
+area     = "Other domains with services of their own: water_heater, text, siren, alarm_control_panel, media_player, humidifier, vacuum, and the rest"
 priority = "phase-1b"
-note     = "Entities of any domain can be added and report; only light, switch and cover can be asked for something. A kind that is added is a new kind of Command, which changes nothing for the adapters there are."
+note     = "Entities of any domain can be added and report. A kind that is added is a new kind of Command, which changes nothing for the adapters there are."
+
+[[unmapped]]
+area     = "The time a button or a scene was used last, as its state (ButtonEntity._async_press_action, Scene._async_activate)"
+priority = "phase-1b"
+note     = "A service changes no state here. An adapter that wants it reports the time itself."
+
+[[unmapped]]
+area     = "The code of a lock that the home adds by itself (default_code in the options of an entity)"
+priority = "phase-2"
+note     = "The home keeps no codes. Whoever unlocks a door gives the code with the call."
+
+[[unmapped]]
+area     = "Temperatures in °F (TemperatureConverter in the services of climate)"
+priority = "phase-2"
+note     = "The home has no setting for units: what a device reports and what it is asked for is in °C."
 
 [[unmapped]]
 area     = "Automations that begin when the home starts or stops (trigger homeassistant)"
@@ -177,7 +222,7 @@ note     = "The next item: automations from a file. Until then only code can add
 [[unmapped]]
 area     = "Scenes"
 priority = "phase-1b"
-note     = "A scene of cave-home-automation writes states instead of asking devices (ADR-035), so the home has none. An automation with the action `scene` fails when it runs."
+note     = "Those of a device are entities, and `scene.turn_on` activates them. The home has none of its own: a scene of cave-home-automation writes states instead of asking devices (ADR-035). An automation with the action `scene` fails when it runs."
 
 [[unmapped]]
 area     = "The context of a service call on the state that follows it (Entity.async_set_context, CONTEXT_RECENT_TIME_SECONDS)"
@@ -232,7 +277,7 @@ note     = "The file is this project's own; nothing reads or writes Home Assista
 # ---- spec_test ----------------------------------------------------------------
 
 [[spec_test]]
-designed_for = "Entities: unknown, reported, unavailable and back; the same id for ever; ids for names in every alphabet, and for one without a letter; devices shared, changed and gone; what is refused; a listener that uses the home; no report lost while the entity is renamed at the same time"
+designed_for = "Entities: unknown, reported, unavailable and back; the same id for ever; ids for names in every alphabet, and for one without a letter; devices shared, changed and gone; an adapter whose entity was removed and whose entity id something else has got; its entities from before a restart; what is refused; a listener that uses the home; no report lost while the entity is renamed at the same time"
 ours         = "tests/home/entities.rs"
 
 [[spec_test]]
@@ -266,6 +311,14 @@ ours         = "tests/color.rs"
 [[spec_test]]
 designed_for = "Covers: each service with what it takes and whom it is refused for; a cover that says what it can do and one that does not; the toggle of one that moves, that has stopped and that is at an end; slats"
 ours         = "tests/home/covers.rs"
+
+[[spec_test]]
+designed_for = "Heaters, locks, fans, buttons, selections, numbers, scenes and valves: what each service takes and what the device is asked for; what it refuses, with which words; what a device has to have said that it can do; the defaults of one that does not say; the next speed of a fan as Home Assistant's functions give it; a code that is not printed"
+ours         = "tests/home/{climate,locks,fans,choices,valves}.rs"
+
+[[spec_test]]
+designed_for = "Services of other crates: for entities, rooms and devices; for the entities of one adapter; who is named and who is found; what cannot do it; answers; the service that goes with its handle and not with that of the one before it; how a field is read"
+ours         = "tests/home/own_services.rs, src/service/fields.rs::tests"
 
 [[spec_test]]
 designed_for = "Targets: entities, rooms and devices, each alone, several and all together; what is not there; what cannot do it, named and found; the general services in a room; a rule from the text of a file for a room; what a call says in the log"
