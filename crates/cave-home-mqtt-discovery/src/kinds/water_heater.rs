@@ -191,7 +191,7 @@ impl Kind for WaterHeater {
         self.current = before.current;
         self.target = before.target.or(self.target);
         let mode = before.mode.as_ref();
-        let mode = mode.filter(|mode| *mode == "off" || self.modes.contains(mode));
+        let mode = mode.filter(|mode| self.modes.contains(mode));
         self.mode = mode.cloned().or_else(|| self.mode.take());
     }
 }

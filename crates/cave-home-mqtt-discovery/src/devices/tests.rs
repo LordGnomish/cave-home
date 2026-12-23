@@ -473,8 +473,15 @@ fn whoever_asks_for_what_a_device_does_not_do_is_told_so() -> TestResult {
     let speed = "vacuum.set_fan_speed";
     assert_eq!(asked(speed, "vacuum.a", "fan_speed", "storm"), other);
     assert_eq!(asked(speed, "vacuum.a", "fan_speed", "low"), Ok(1));
+    let water = json!({"name": "a", "temperature_command_topic": "t", "mode_command_topic": "m"});
+    let heat = "water_heater.set_temperature";
+    let warm = json!({"entity_id": "water_heater.a", "temperature": 50, "operation_mode": "party"});
     let deaf = Err("the device cannot do that".to_owned());
     assert_eq!(asked("vacuum.start", "vacuum.b", "", ""), deaf);
+    let place = "homeassistant/water_heater/a/config";
+    room.say(place, &water.to_string(), false)?;
+    let told = room.call(heat, &warm).map(|told| told.len());
+    assert!(told.is_err_and(|why| why.ends_with("does not have this value")));
     Ok(())
 }
 
@@ -559,6 +566,11 @@ fn each_trigger_of_a_device_is_an_event_of_its_own() -> TestResult {
         json!({ "event_type": "long_press", "event_types": ["long_press"] })
     );
     assert_eq!(room.device(long_id), room.device(short_id));
+    // It says a little more about itself, and has not been pressed again.
+    let mut more = long;
+    more["qos"] = json!(1);
+    room.say(&place("b"), &more.to_string(), false)?;
+    assert_eq!(room.shown()[0].state, "NOW");
     // It moves to an announcement of the whole device, and stays the same.
     room.say(&place("a"), r#"{"migrate_discovery": true}"#, false)?;
     let whole = json!({
