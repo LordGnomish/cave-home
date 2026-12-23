@@ -12,11 +12,15 @@
 //! The home of [`stop`] runs in the process of the test, which looks inside.
 //!
 //! No real device has been connected yet.
+//!
+//! What came after the milestone and needs the same people is here as well:
+//! [`by_hand`] and [`configuration`].
 
 #[path = "../address/mod.rs"]
 mod address;
 mod browser;
 mod by_hand;
+mod configuration;
 mod criterion;
 mod log;
 mod program;

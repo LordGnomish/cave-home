@@ -7,6 +7,7 @@ use super::refusal::Refusal;
 use super::reply::{Reply, json};
 use super::sign_in::Caller;
 use crate::Topic;
+use crate::runtime::message::or_none;
 use crate::runtime::message::{Action, Attachment, Event, Message};
 use crate::runtime::{
     KEPT_FOR, LONGEST_MESSAGE, LONGEST_TITLE, actions, now, secrets, settings, times,
@@ -30,17 +31,21 @@ const LATEST: u64 = 3 * 24 * 60 * 60;
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct Draft {
+    #[serde(deserialize_with = "or_none")]
     topic: String,
     message: Option<String>,
     title: Option<String>,
     #[serde(deserialize_with = "text_or_number")]
     priority: Option<String>,
+    #[serde(deserialize_with = "or_none")]
     tags: Vec<String>,
     click: Option<String>,
     icon: Option<String>,
     attach: Option<String>,
     filename: Option<String>,
+    #[serde(deserialize_with = "or_none")]
     actions: Vec<Action>,
+    #[serde(deserialize_with = "or_none")]
     markdown: bool,
     #[serde(deserialize_with = "text_or_number")]
     delay: Option<String>,

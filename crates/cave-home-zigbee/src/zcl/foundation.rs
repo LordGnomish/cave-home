@@ -196,7 +196,10 @@ pub enum ReportingDirection {
     Received = 0x01,
 }
 
-/// One row of a Configure Reporting payload — ZCL §2.4.7.1.
+/// One record of a Configure Reporting command — ZCL revision 8, 2.5.7.1.
+///
+/// It is for an attribute that the device is to report. A record for the other
+/// direction has only a timeout, and nothing here sends or expects one.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConfigureReporting {
     /// Direction byte.
@@ -209,25 +212,32 @@ pub struct ConfigureReporting {
     pub min_interval: u16,
     /// Maximum reporting interval (seconds).
     pub max_interval: u16,
+    /// How much an analog attribute has to change to be reported (2.5.7.1.7).
+    /// A discrete one has none.
+    pub reportable_change: Option<AttributeValue>,
 }
 
 impl ConfigureReporting {
     /// Encode this single record.
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(8);
+        let mut out = Vec::with_capacity(10);
         out.push(self.direction as u8);
         out.extend_from_slice(&self.attribute_id.to_le_bytes());
         out.push(self.data_type as u8);
         out.extend_from_slice(&self.min_interval.to_le_bytes());
         out.extend_from_slice(&self.max_interval.to_le_bytes());
+        if let Some(change) = &self.reportable_change {
+            out.extend_from_slice(&change.encode_value());
+        }
         out
     }
 
     /// Decode a single record from the head of `payload`.
     ///
     /// # Errors
-    /// Returns [`ZigbeeError::Truncated`] if `payload` is too short.
+    /// Returns [`ZigbeeError::Truncated`] if `payload` is too short, and
+    /// [`ZigbeeError::Zcl`] for a record of the other direction.
     pub fn decode(payload: &[u8]) -> Result<(Self, usize)> {
         if payload.len() < 8 {
             return Err(ZigbeeError::Truncated {
@@ -235,28 +245,31 @@ impl ConfigureReporting {
                 have: payload.len(),
             });
         }
-        let direction = match payload[0] {
-            0x00 => ReportingDirection::Reported,
-            0x01 => ReportingDirection::Received,
-            other => {
-                return Err(ZigbeeError::Zcl(format!(
-                    "reserved reporting direction 0x{other:02x}"
-                )));
-            }
-        };
-        let attribute_id = u16::from_le_bytes([payload[1], payload[2]]);
+        if payload[0] != ReportingDirection::Reported as u8 {
+            return Err(ZigbeeError::Zcl(format!(
+                "reporting direction 0x{:02x} has no such record",
+                payload[0]
+            )));
+        }
         let data_type = ZclDataType::from_byte(payload[3])?;
-        let min_interval = u16::from_le_bytes([payload[4], payload[5]]);
-        let max_interval = u16::from_le_bytes([payload[6], payload[7]]);
+        let mut used = 8;
+        let reportable_change = if data_type.is_analog() {
+            let (change, size) = AttributeValue::decode(data_type, &payload[used..])?;
+            used += size;
+            Some(change)
+        } else {
+            None
+        };
         Ok((
             Self {
-                direction,
-                attribute_id,
+                direction: ReportingDirection::Reported,
+                attribute_id: u16::from_le_bytes([payload[1], payload[2]]),
                 data_type,
-                min_interval,
-                max_interval,
+                min_interval: u16::from_le_bytes([payload[4], payload[5]]),
+                max_interval: u16::from_le_bytes([payload[6], payload[7]]),
+                reportable_change,
             },
-            8,
+            used,
         ))
     }
 }
@@ -332,12 +345,14 @@ mod tests {
             data_type: ZclDataType::Uint8,
             min_interval: 1,
             max_interval: 60,
+            reportable_change: Some(AttributeValue::Uint8(2)),
         };
         let bytes = c.encode();
-        assert_eq!(bytes.len(), 8);
+        // With the reportable change of an analog type (2.5.7.1.7).
+        assert_eq!(bytes.len(), 9);
         let (decoded, used) = ConfigureReporting::decode(&bytes)?;
         assert_eq!(decoded, c);
-        assert_eq!(used, 8);
+        assert_eq!(used, 9);
         Ok(())
     }
 }

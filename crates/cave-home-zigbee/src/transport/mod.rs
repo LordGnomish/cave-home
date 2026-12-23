@@ -13,21 +13,19 @@
 //! - [`MemoryTransport`] — in-memory loopback for tests + admin tooling.
 //! - [`TcpTransport`]    — TCP/IP transport (works for SLZB-06 network mode).
 //!
-//! USB-UART is wired through `tokio::fs::File` (a CDC-ACM device file at
-//! `/dev/ttyACM0` / `/dev/ttyUSB0`) — see [`UartTransport`]. We do not
-//! pull in the `serialport` crate; raw line-discipline is enough at the
-//! frame-byte level (EZSP / deCONZ both do their own framing on top).
+//! The two real ones are lines of [`crate::ezsp::port`], which sets the serial
+//! port up. [`crate::ezsp::ncp`] uses those lines directly and not this trait.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use bytes::BytesMut;
 use parking_lot::Mutex;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
+use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::error::{Result, ZigbeeError};
+use crate::ezsp::port::{Line, Port};
 
 /// Asynchronous byte-stream transport to a Zigbee coordinator.
 ///
@@ -122,10 +120,7 @@ impl Transport for MemoryTransport {
 // ---------------------------------------------------------------------------
 
 /// TCP transport for network-mode coordinators (e.g. SLZB-06).
-pub struct TcpTransport {
-    name: String,
-    stream: AsyncMutex<TcpStream>,
-}
+pub struct TcpTransport(Duplex);
 
 impl TcpTransport {
     /// Connect to `host:port` and return a ready transport.
@@ -133,65 +128,17 @@ impl TcpTransport {
     /// # Errors
     /// Returns [`ZigbeeError::Transport`] if the connect fails.
     pub async fn connect(host: &str, port: u16) -> Result<Self> {
-        let addr = format!("{host}:{port}");
-        let stream = TcpStream::connect(&addr)
+        let address = format!("{host}:{port}");
+        let name = format!("tcp://{address}");
+        Duplex::open(&Port::Network { address }, name)
             .await
-            .map_err(|e| ZigbeeError::Transport(format!("tcp connect {addr}: {e}")))?;
-        stream
-            .set_nodelay(true)
-            .map_err(|e| ZigbeeError::Transport(format!("nodelay: {e}")))?;
-        Ok(Self {
-            name: format!("tcp://{addr}"),
-            stream: AsyncMutex::new(stream),
-        })
+            .map(Self)
     }
 }
 
-#[async_trait]
-impl Transport for TcpTransport {
-    async fn write_all(&self, bytes: &[u8]) -> Result<()> {
-        let mut guard = self.stream.lock().await;
-        guard
-            .write_all(bytes)
-            .await
-            .map_err(|e| ZigbeeError::Transport(format!("tcp write: {e}")))
-    }
-
-    async fn read(&self, buf: &mut [u8]) -> Result<usize> {
-        let mut guard = self.stream.lock().await;
-        guard
-            .read(buf)
-            .await
-            .map_err(|e| ZigbeeError::Transport(format!("tcp read: {e}")))
-    }
-
-    async fn flush(&self) -> Result<()> {
-        let mut guard = self.stream.lock().await;
-        guard
-            .flush()
-            .await
-            .map_err(|e| ZigbeeError::Transport(format!("tcp flush: {e}")))
-    }
-
-    fn name(&self) -> &str {
-        &self.name
-    }
-}
-
-// ---------------------------------------------------------------------------
-// UartTransport — CDC-ACM serial via tokio::fs::File
-// ---------------------------------------------------------------------------
-
-/// UART transport over a CDC-ACM device file (e.g. `/dev/ttyACM0`).
-///
-/// On modern Linux 7.1+ a USB CDC-ACM dongle appears as a character
-/// device that supports byte-level I/O. We open it in read+write mode
-/// and rely on the EZSP / deCONZ framers above to recover packet
-/// boundaries.
-pub struct UartTransport {
-    name: String,
-    file: AsyncMutex<tokio::fs::File>,
-}
+/// UART transport over a serial port (e.g. `/dev/ttyACM0`), at the speed and
+/// with the settings of [`Port::Serial`].
+pub struct UartTransport(Duplex);
 
 impl UartTransport {
     /// Open `path` (e.g. `/dev/ttyACM0`) as a UART transport.
@@ -199,50 +146,99 @@ impl UartTransport {
     /// # Errors
     /// Returns [`ZigbeeError::Transport`] if open fails.
     pub async fn open(path: impl AsRef<std::path::Path>) -> Result<Self> {
-        let path_ref = path.as_ref();
-        let file = tokio::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(path_ref)
+        let port = Port::Serial {
+            path: path.as_ref().to_owned(),
+            flow_control: false,
+        };
+        let name = port.to_string();
+        Duplex::open(&port, name).await.map(Self)
+    }
+}
+
+/// A line whose two directions do not wait for each other: whoever reads is
+/// waiting nearly all the time.
+struct Duplex {
+    name: String,
+    reader: AsyncMutex<ReadHalf<Box<dyn Line>>>,
+    writer: AsyncMutex<WriteHalf<Box<dyn Line>>>,
+}
+
+impl Duplex {
+    async fn open(port: &Port, name: String) -> Result<Self> {
+        let line = port
+            .open()
             .await
-            .map_err(|e| {
-                ZigbeeError::Transport(format!("uart open {}: {e}", path_ref.display()))
-            })?;
+            .map_err(|e| ZigbeeError::Transport(format!("open {name}: {e}")))?;
+        let (reader, writer) = tokio::io::split(line);
         Ok(Self {
-            name: path_ref.display().to_string(),
-            file: AsyncMutex::new(file),
+            name,
+            reader: AsyncMutex::new(reader),
+            writer: AsyncMutex::new(writer),
         })
+    }
+
+    fn error(&self, error: &std::io::Error) -> ZigbeeError {
+        ZigbeeError::Transport(format!("{}: {error}", self.name))
+    }
+}
+
+#[async_trait]
+impl Transport for Duplex {
+    async fn write_all(&self, bytes: &[u8]) -> Result<()> {
+        let written = self.writer.lock().await.write_all(bytes).await;
+        written.map_err(|e| self.error(&e))
+    }
+
+    async fn read(&self, buf: &mut [u8]) -> Result<usize> {
+        let read = self.reader.lock().await.read(buf).await;
+        read.map_err(|e| self.error(&e))
+    }
+
+    async fn flush(&self) -> Result<()> {
+        let flushed = self.writer.lock().await.flush().await;
+        flushed.map_err(|e| self.error(&e))
+    }
+
+    fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+#[async_trait]
+impl Transport for TcpTransport {
+    async fn write_all(&self, bytes: &[u8]) -> Result<()> {
+        self.0.write_all(bytes).await
+    }
+
+    async fn read(&self, buf: &mut [u8]) -> Result<usize> {
+        self.0.read(buf).await
+    }
+
+    async fn flush(&self) -> Result<()> {
+        self.0.flush().await
+    }
+
+    fn name(&self) -> &str {
+        self.0.name()
     }
 }
 
 #[async_trait]
 impl Transport for UartTransport {
     async fn write_all(&self, bytes: &[u8]) -> Result<()> {
-        let mut guard = self.file.lock().await;
-        guard
-            .write_all(bytes)
-            .await
-            .map_err(|e| ZigbeeError::Transport(format!("uart write: {e}")))
+        self.0.write_all(bytes).await
     }
 
     async fn read(&self, buf: &mut [u8]) -> Result<usize> {
-        let mut guard = self.file.lock().await;
-        guard
-            .read(buf)
-            .await
-            .map_err(|e| ZigbeeError::Transport(format!("uart read: {e}")))
+        self.0.read(buf).await
     }
 
     async fn flush(&self) -> Result<()> {
-        let mut guard = self.file.lock().await;
-        guard
-            .flush()
-            .await
-            .map_err(|e| ZigbeeError::Transport(format!("uart flush: {e}")))
+        self.0.flush().await
     }
 
     fn name(&self) -> &str {
-        &self.name
+        self.0.name()
     }
 }
 

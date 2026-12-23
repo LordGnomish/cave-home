@@ -5,7 +5,7 @@
 //! Every native-API message travels in a tiny frame:
 //!
 //! ```text
-//!   0x00            preamble (plaintext; 0x01 = Noise-encrypted, unsupported here)
+//!   0x00            preamble (plaintext; 0x01 = Noise-encrypted, not read here)
 //!   varint          payload length, in bytes
 //!   varint          message type (see [`crate::message::MessageType`])
 //!   <payload>       the protobuf message body
@@ -22,7 +22,7 @@ use crate::varint;
 
 /// Plaintext indicator: the frame body is an unencrypted protobuf message.
 const PLAINTEXT_PREAMBLE: u8 = 0x00;
-/// Noise indicator: the frame body is encrypted. Phase-1b (not handled here).
+/// Noise indicator: the frame body is encrypted (not handled here).
 const NOISE_PREAMBLE: u8 = 0x01;
 
 /// A single decoded (or to-be-encoded) native-API message frame.
@@ -30,8 +30,7 @@ const NOISE_PREAMBLE: u8 = 0x01;
 pub struct ApiFrame {
     /// The `api.proto` message-type id (see [`crate::message::MessageType`]).
     pub message_type: u32,
-    /// The raw protobuf message body (this crate frames it; decoding the body
-    /// itself is Phase-2).
+    /// The raw protobuf message body (see [`crate::messages`]).
     pub payload: Vec<u8>,
 }
 
@@ -89,6 +88,17 @@ impl ApiFrame {
     /// merely-truncated buffer is **not** an error — it is
     /// [`FrameDecode::Incomplete`].
     pub fn decode(buf: &[u8]) -> Result<FrameDecode, EsphomeError> {
+        Self::decode_within(buf, usize::MAX)
+    }
+
+    /// The same, for messages of up to `longest` bytes. A longer one is an
+    /// error as soon as its length is there, so that nobody waits for it and
+    /// keeps what has arrived until then.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Self::decode`], and [`EsphomeError::TooLong`].
+    pub fn decode_within(buf: &[u8], longest: usize) -> Result<FrameDecode, EsphomeError> {
         let Some((&preamble, rest)) = buf.split_first() else {
             return Ok(FrameDecode::Incomplete);
         };
@@ -101,6 +111,10 @@ impl ApiFrame {
         let Some((payload_len, len_n)) = varint::decode(rest)? else {
             return Ok(FrameDecode::Incomplete);
         };
+        let payload_len = payload_len as usize;
+        if payload_len > longest {
+            return Err(EsphomeError::TooLong(payload_len));
+        }
         let after_len = &rest[len_n..];
 
         let Some((message_type, type_n)) = varint::decode(after_len)? else {
@@ -108,7 +122,6 @@ impl ApiFrame {
         };
         let after_type = &after_len[type_n..];
 
-        let payload_len = payload_len as usize;
         if after_type.len() < payload_len {
             return Ok(FrameDecode::Incomplete);
         }
