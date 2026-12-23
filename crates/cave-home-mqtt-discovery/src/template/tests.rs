@@ -182,6 +182,45 @@ fn a_template_that_asks_for_more_than_there_is_is_not_used() {
     assert_eq!(read("{{ mode }}{{ value }}", "1"), "1");
 }
 
+/// The condition of a loop knows the name that the loop gives.
+#[test]
+fn a_loop_can_have_a_condition() {
+    let says = r#"{"l": [{"on": true, "n": 1}, {"on": false, "n": 2}, {"on": true, "n": 3}]}"#;
+    for (template, made) in [
+        (
+            "{% for d in value_json.l if d.on %}{{ d.n }}{% endfor %}",
+            "13",
+        ),
+        (
+            "{% for d in value_json.l if not d.on %}{{ d.n }}{% endfor %}",
+            "2",
+        ),
+        (
+            "{% for d in value_json.l if d.n > 1 %}{{ d.n }}{% endfor %}",
+            "23",
+        ),
+        (
+            "{% for k, v in value_json.l[0].items() if v is boolean %}{{ k }}{% endfor %}",
+            "on",
+        ),
+        (
+            "{% for d in (value_json.l if value else []) %}{{ d.n }}{% endfor %}",
+            "123",
+        ),
+        (
+            "{% for d in value_json.l if e.on %}{{ d.n }}{% endfor %}",
+            "Unknown",
+        ),
+        ("{% for d in d if d.on %}{{ d.n }}{% endfor %}", "Unknown"),
+        (
+            "{% for d in value_json.l if d.on and states(d) %}{% endfor %}",
+            "Unknown",
+        ),
+    ] {
+        assert_eq!(read(template, says), made, "{template}");
+    }
+}
+
 #[test]
 fn a_template_has_an_end_and_a_size() {
     let long = format!("{{{{ value }}}}{}", " ".repeat(MAX_LENGTH));

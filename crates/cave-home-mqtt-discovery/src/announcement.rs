@@ -355,6 +355,50 @@ mod tests {
         Ok(())
     }
 
+    /// Every part gets what all of them have in common.
+    #[test]
+    fn what_all_parts_have_in_common_has_a_size() -> Result<(), &'static str> {
+        let device = place("homeassistant/device/a/config").ok_or("no place")?;
+        let with = |parts: usize, more: Value| {
+            let part = |number| (format!("p{number}"), json!({ "platform": "tag", "a": 1 }));
+            let parts: Map<String, Value> = (0..parts).map(part).collect();
+            let mut says = json!({
+                "device": { "identifiers": "a" }, "origin": { "name": "o" }, "components": parts,
+            });
+            if let (Some(says), Value::Object(more)) = (says.as_object_mut(), more) {
+                says.extend(more);
+            }
+            read(device, &says.to_string())
+        };
+        let count = |announcement| match announcement {
+            Ok(Announcement::Parts(parts)) => Ok(parts.len()),
+            Ok(_) => Err(Problem::Failed),
+            Err(problem) => Err(problem),
+        };
+        assert_eq!(count(with(512, json!({}))), Ok(512));
+        assert_eq!(count(with(513, json!({}))), Err(Problem::DeviceFull));
+        let topics = |count| json!({ "availability": vec![json!({ "topic": "a" }); count] });
+        assert_eq!(count(with(1, topics(16))), Ok(1));
+        assert_eq!(
+            count(with(1, topics(17))),
+            Err(Problem::Value("availability"))
+        );
+        let long = |length| json!({ "payload_available": "x".repeat(length) });
+        assert_eq!(count(with(1, long(4000))), Ok(1));
+        assert_eq!(count(with(1, long(4096))), Err(Problem::TooLong));
+        // The same for the text that `~` stands for.
+        let switch = place("homeassistant/switch/a/config").ok_or("no place")?;
+        let with_base = |topics: usize| {
+            let topic = |number| (format!("{number}_topic"), json!("~"));
+            let mut says: Map<String, Value> = (0..topics).map(topic).collect();
+            says.insert("~".to_owned(), json!("x".repeat(1024)));
+            read(switch, &Value::Object(says).to_string())
+        };
+        assert_eq!(count(with_base(64)), Ok(1));
+        assert_eq!(count(with_base(65)), Err(Problem::TooLong));
+        Ok(())
+    }
+
     #[test]
     fn a_device_can_say_that_it_moves() -> Result<(), &'static str> {
         let switch = place("homeassistant/switch/a/config").ok_or("no place")?;

@@ -428,4 +428,18 @@ mod tests {
         }
         Ok(())
     }
+
+    /// A slip next to it does not take the wish away.
+    #[test]
+    fn who_says_no_means_it_next_to_a_slip() -> TestResult {
+        for (text, is_there) in [
+            ("mqtt: {discovery: false, discovery_prefix: a/#}\n", false),
+            ("mqtt: {discovery: off, port: 1883, colour: red}\n", false),
+            ("mqtt: {discovery: true, discovery_prefix: a/#}\n", true),
+            ("mqtt: {discovery: [false], discovery_prefix: a}\n", true),
+        ] {
+            assert_eq!(read(text)?.0.is_some(), is_there, "{text}");
+        }
+        Ok(())
+    }
 }
