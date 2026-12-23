@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Real files, and how much is written into them.
 
-use super::{Home, SECOND, TestResult, at, kept_on, message, state, subscribe};
+use super::{Home, SECOND, TestResult, at, kept_on, message, puback, state, subscribe};
 use cave_home_mqtt::packet::QoS;
 use cave_home_mqtt::storage::{Disk, Folder, Found};
+use cave_home_mqtt::v5::packet::PacketV5;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// A folder of its own for one test. It goes with the test.
 pub struct Scratch(PathBuf);
@@ -237,5 +239,160 @@ fn the_file_does_not_grow_without_end() -> TestResult {
     assert!(written < 300 * 210_000 + 20 * 1_000_000, "{written}");
     let known = home.known();
     assert_eq!(kept_on(home.disk.clone())?.retained, known.retained);
+    Ok(())
+}
+
+/// The program starts another one while the folder changes hands. Between the
+/// two steps that takes (fork and exec) the new program has a copy of
+/// everything that is open.
+#[cfg(unix)]
+#[test]
+fn a_folder_is_free_as_soon_as_somebody_lets_go_of_it() -> TestResult {
+    let scratch = Scratch::new();
+    let is_over = AtomicBool::new(false);
+    std::thread::scope(|threads| {
+        let starts = threads.spawn(|| -> io::Result<u32> {
+            let mut starts = 0;
+            while !is_over.load(Ordering::Relaxed) {
+                Command::new("true").status()?;
+                starts += 1;
+            }
+            Ok(starts)
+        });
+        let mut refused = 0;
+        for number in 0..6000 {
+            let mut folder = Folder::at(&scratch.0);
+            refused += u32::from(folder.claim().is_err());
+            // One that is only dropped lets go as well.
+            if number % 2 == 0 {
+                folder.release();
+            }
+        }
+        is_over.store(true, Ordering::Relaxed);
+        let starts = starts.join().map_err(|_| "the other thread")??;
+        assert!(starts > 10, "{starts}");
+        assert_eq!(refused, 0);
+        Ok(())
+    })
+}
+
+/// Devices go on while the disk takes its time, and more changes than are taken
+/// at once. All of it is one change to the file, which has to come to its end.
+#[test]
+fn saving_comes_to_an_end_while_devices_go_on() -> TestResult {
+    let mut home = Home::new()?;
+    home.connect("hub", 0);
+    let picture = "x".repeat(600_000);
+    let clock = home.clock;
+    let broker = &mut home.broker;
+    let mut times = 0;
+    home.storage.save(
+        false,
+        || clock,
+        |clock, anew| {
+            times += 1;
+            for camera in 0..5 {
+                if times <= 200 {
+                    let picture = state(&format!("camera/{camera}"), &format!("{times} {picture}"));
+                    broker.handle("hub", PacketV5::Publish(picture));
+                }
+            }
+            broker.take_changes(clock, anew)
+        },
+    )?;
+    assert!(times < 25, "{times}");
+    assert!(home.disk.file().len() < 25_000_000);
+    let known = home.known();
+    assert_eq!(kept_on(home.disk.clone())?.retained, known.retained);
+    // The next time it is little by little again.
+    for number in 0..2500 {
+        home.publish("hub", state(&format!("r/{number}"), "1"));
+    }
+    let changes = home.broker.take_changes(&home.clock, false);
+    assert_eq!((changes.list.len(), changes.complete), (1000, false));
+    Ok(())
+}
+
+/// 6 MB are needed and 20 are there. A new file has to fit next to the old one,
+/// so it is begun in time.
+#[test]
+fn a_disk_with_little_room_is_enough() -> TestResult {
+    let mut home = Home::new()?;
+    home.disk.contents().capacity = Some(20_000_000);
+    home.connect("hub", 0);
+    let picture = "x".repeat(1_000_000);
+    for number in 0..200 {
+        let topic = format!("camera/{}", number % 6);
+        home.publish("hub", state(&topic, &format!("{number} {picture}")));
+        assert!(home.save()?, "{number}");
+    }
+    let known = home.known();
+    assert_eq!(kept_on(home.disk.clone())?.retained, known.retained);
+    Ok(())
+}
+
+/// Something else has taken the room, and a new file does not fit. The old one is
+/// good, and is gone on with as long as it can be. What is gone by then goes from
+/// it as well.
+#[test]
+fn where_there_is_no_room_for_a_new_file_the_old_one_goes_on() -> TestResult {
+    // The disk can say how much room there is, or not.
+    for says_so in [true, false] {
+        let mut home = Home::new()?;
+        home.disk.contents().says_its_room = says_so;
+        home.connect("hub", 0);
+        for client_id in ["valve", "lamp"] {
+            home.connect(client_id, 3600);
+            home.broker
+                .handle(client_id, subscribe(client_id, QoS::AtLeastOnce));
+            home.broker.network_disconnect(client_id);
+            for number in 1..4 {
+                home.publish("hub", at(QoS::AtLeastOnce, number, message(client_id, "1")));
+            }
+        }
+        let picture = "x".repeat(1_000_000);
+        let show = |home: &mut Home, number: usize| {
+            let topic = format!("camera/{}", number % 3);
+            home.publish("hub", state(&topic, &format!("{number} {picture}")));
+        };
+        // Two times three megabytes and 4 MiB is what may be there.
+        for number in 0..10 {
+            show(&mut home, number);
+            home.save()?;
+        }
+        let before = home.disk.file();
+        assert!(before.len() > 10_000_000, "{}", before.len());
+        home.disk.contents().capacity = Some(before.len() + 2_500_000);
+        // This is told while the new file is written, or right before.
+        home.connect("lamp", 0);
+        home.publish("hub", state("camera/0", ""));
+        home.connect("valve", 3600);
+        home.broker.handle("valve", puback(1));
+        home.broker.network_disconnect("valve");
+        show(&mut home, 10);
+        assert!(home.save()?);
+        assert!(home.disk.file().starts_with(&before));
+        let known = home.known();
+        assert_eq!(known.clients.len(), 1);
+        let kept = kept_on(home.disk.clone())?;
+        assert_eq!(kept.retained, known.retained);
+        assert_eq!(kept.clients, known.clients);
+        // Little fits all the same, and it is not tried with a new file each time.
+        let (writes, length) = (home.disk.contents().bytes, home.disk.file().len());
+        for number in 0..5 {
+            home.publish("hub", state("lamp", &number.to_string()));
+            assert!(home.save()?);
+        }
+        let written = home.disk.contents().bytes - writes;
+        assert_eq!(written, home.disk.file().len() - length);
+        // Once there is room again a new file is begun.
+        home.disk.contents().capacity = None;
+        for number in 11..17 {
+            show(&mut home, number);
+            home.save()?;
+        }
+        assert!(!home.disk.file().starts_with(&before));
+        assert_eq!(kept_on(home.disk.clone())?.retained, home.known().retained);
+    }
     Ok(())
 }

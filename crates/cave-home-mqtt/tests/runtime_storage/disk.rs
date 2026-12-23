@@ -20,6 +20,8 @@ struct Held {
     /// How many wait or have waited.
     waiting: AtomicUsize,
     is_full: AtomicBool,
+    /// The next one who writes panics.
+    panics: AtomicBool,
     /// How often it was written to.
     writes: AtomicUsize,
 }
@@ -43,6 +45,10 @@ impl Held {
                 .unwrap_or_else(PoisonError::into_inner);
         }
         drop(is_stuck);
+        assert!(
+            !self.panics.swap(false, Ordering::SeqCst),
+            "as the test wants it"
+        );
         if self.is_full.load(Ordering::SeqCst) {
             return Err(io::Error::from(io::ErrorKind::StorageFull));
         }
@@ -271,4 +277,41 @@ async fn the_disk_rests_when_nothing_changes() -> TestResult {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(held.writes.load(Ordering::SeqCst), before);
     home.stop().await
+}
+
+/// Something goes wrong in the program while it writes. What it was about is
+/// written all the same, whether or not something else happens in the home.
+#[tokio::test]
+async fn a_panic_while_something_is_written_costs_nothing() -> TestResult {
+    for happens in [true, false] {
+        let scratch = Scratch::new();
+        let held = Arc::new(Held::default());
+        let home = Home::on(Card(Folder::at(&scratch.0), held.clone()), QUICK).await?;
+        let commands = home.hub.publisher();
+        held.panics.store(true, Ordering::SeqCst);
+        commands
+            .publish_retained("a", "1", QoS::AtLeastOnce)
+            .await?;
+        until("the panic", || !held.panics.load(Ordering::SeqCst)).await?;
+        let writes = held.writes.load(Ordering::SeqCst);
+        if happens {
+            commands
+                .publish_retained("b", "1", QoS::AtLeastOnce)
+                .await?;
+        } else {
+            until("it is tried again", || {
+                held.writes.load(Ordering::SeqCst) > writes
+            })
+            .await?;
+        }
+        home.stop().await?;
+        let home = Home::on(Folder::at(&scratch.0), QUICK).await?;
+        let mut client = home.server.local_client("panel").await?;
+        client.subscribe("#").await?;
+        for _ in 0..1 + usize::from(happens) {
+            within("a retained message", client.next()).await?;
+        }
+        home.stop().await?;
+    }
+    Ok(())
 }

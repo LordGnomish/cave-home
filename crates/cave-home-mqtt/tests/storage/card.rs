@@ -26,6 +26,10 @@ pub struct Contents {
     pub steps: Option<(usize, Torn)>,
     /// The disk takes nothing.
     pub is_broken: bool,
+    /// So many bytes fit on it.
+    pub capacity: Option<usize>,
+    /// It tells how much room is left.
+    pub says_its_room: bool,
     /// The file cannot be read either.
     pub is_unreadable: bool,
     /// How often something was brought to the disk, and how many bytes.
@@ -74,6 +78,14 @@ impl Card {
 }
 
 impl Contents {
+    /// How much room there is, apart from `other` bytes that are in none of the
+    /// files at the moment.
+    fn room(&self, other: usize) -> Option<usize> {
+        let files = [&self.file, &self.new, &self.aside].into_iter().flatten();
+        let taken: usize = files.map(Vec::len).sum();
+        Some(self.capacity?.saturating_sub(taken + other))
+    }
+
     /// Take one step, if there is still power.
     fn step(&mut self) -> io::Result<()> {
         if self.is_broken {
@@ -94,6 +106,9 @@ impl Contents {
         if self.is_broken {
             // A disk that is full takes some of it.
             file.extend_from_slice(&bytes[..bytes.len() / 2]);
+            return (file, Err(io::Error::from(io::ErrorKind::StorageFull)));
+        }
+        if self.room(file.len()).is_some_and(|room| bytes.len() > room) {
             return (file, Err(io::Error::from(io::ErrorKind::StorageFull)));
         }
         self.bytes += bytes.len();
@@ -157,7 +172,8 @@ impl Disk for Card {
         let new = contents.new.take();
         let new = new.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
         let (new, result) = contents.write(new, bytes);
-        contents.new = Some(new);
+        // One that is of no use does not take the room.
+        contents.new = Some(new).filter(|_| result.is_ok() || contents.capacity.is_none());
         result
     }
 

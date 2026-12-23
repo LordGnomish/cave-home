@@ -17,6 +17,9 @@ use std::time::Instant;
 /// after something was saved.
 const STOPPED: [bool; 2] = [true, false];
 
+/// So much further on the packet identifiers for a client begin after a start.
+const LATER: u16 = 40_503;
+
 /// The home goes away with `connected` and is back a second later.
 fn again(mut home: Home, stopped: bool, connected: &[&str]) -> TestResult<Home> {
     if stopped {
@@ -109,9 +112,9 @@ fn a_device_that_slept_is_sent_what_it_has_missed() -> TestResult {
         let actions = home.connect("valve", 3600);
         assert_eq!(session_present(&actions, "valve"), Some(true));
         let messages = published(&actions, "valve");
-        // Half a round further on when the power has failed: whether an
-        // identifier had been given out in the meantime, nobody knows.
-        let first = if stopped { 0 } else { 0x8000 };
+        // Further on: whether an identifier had been given out in the meantime,
+        // nobody knows.
+        let first = LATER;
         assert_eq!(
             exchanges(&messages),
             [
@@ -197,13 +200,12 @@ fn a_message_that_had_come_is_not_taken_for_a_new_one() -> TestResult {
         assert_eq!(published(&actions, "lamp"), []);
         assert_eq!(sent(&actions, "button"), [pubrec(7)]);
 
-        // Without DUP it is a new one, if the identifier may be free by now
-        // ([MQTT-3.3.1-1]); after a stop the broker knows that it is not.
+        // Without DUP it is a new one ([MQTT-3.3.1-1]): the identifier may be
+        // free by now.
         let actions = home.publish("button", press.clone());
-        let is_new = usize::from(!stopped);
-        assert_eq!(published(&actions, "lamp").len(), is_new);
+        assert_eq!(published(&actions, "lamp").len(), 1);
         // That one is known.
-        let actions = home.publish("button", press.clone());
+        let actions = home.publish("button", press);
         assert_eq!(published(&actions, "lamp"), []);
         let actions = home.broker.handle("button", pubrel(7));
         let done = PacketV5::PubComp(PubCompV5 {
@@ -300,7 +302,7 @@ fn a_session_that_was_begun_anew_has_nothing_of_the_one_before() -> TestResult {
     let mut home = home.power_cut(SECOND)?;
     let actions = home.connect("valve", 3600);
     let messages = published(&actions, "valve");
-    assert_eq!(exchanges(&messages), [(Some(0x8001), false, "4")]);
+    assert_eq!(exchanges(&messages), [(Some(LATER + 1), false, "4")]);
     Ok(())
 }
 
@@ -448,7 +450,7 @@ fn time_goes_on_while_the_hub_is_off() -> TestResult {
     let messages: Vec<PublishV5> = published(&actions, "lamp");
     assert_eq!(
         exchanges(&messages),
-        [(Some(1), true, "sent"), (Some(2), false, "long")]
+        [(Some(1), true, "sent"), (Some(LATER + 2), false, "long")]
     );
     let left: Vec<_> = messages.iter().map(super::time_left).collect();
     assert_eq!(left, [Some(0), Some(40)]);
@@ -465,5 +467,70 @@ fn time_goes_on_while_the_hub_is_off() -> TestResult {
     assert_eq!(home.broker.session_count(), 0);
     let home = home.restart(&[], SECOND)?;
     assert_eq!(home.broker.session_count(), 0);
+    Ok(())
+}
+
+/// The server was stopped, and the next one could not write anything. So the file
+/// says that nothing has happened since, and that is not so.
+#[test]
+fn what_happened_while_the_disk_was_broken_is_not_taken_for_nothing() -> TestResult {
+    let mut home = Home::new()?;
+    for client_id in ["button", "lamp"] {
+        home.connect(client_id, 3600);
+    }
+    home.broker
+        .handle("lamp", subscribe("button", QoS::ExactlyOnce));
+    let press = |payload| at(QoS::ExactlyOnce, 7, message("button", payload));
+    home.publish("button", press("first"));
+    for ack in [pubrec(1), pubcomp(1)] {
+        home.broker.handle("lamp", ack);
+    }
+    let mut home = home.restart(&["button", "lamp"], SECOND)?;
+    home.disk.break_down(true);
+    assert!(home.save().is_err());
+    home.connect("lamp", 3600);
+    home.connect("button", 3600);
+    home.broker.handle("button", pubrel(7));
+    // The lamp has the PUBREC under way for this one when the power fails.
+    let actions = home.publish("button", press("second"));
+    let known = published(&actions, "lamp");
+    assert_eq!(known.len(), 1);
+
+    let mut home = home.power_cut(SECOND)?;
+    home.disk.break_down(false);
+    home.connect("lamp", 3600);
+    home.connect("button", 3600);
+    let actions = home.publish("button", press("third"));
+    let new = published(&actions, "lamp");
+    assert_eq!(new.len(), 1);
+    // It is not to be taken for the one the lamp had last.
+    assert_ne!(new[0].packet_id, known[0].packet_id);
+    Ok(())
+}
+
+/// The hub starts again and again. A client that has something from one of the
+/// last times is not given its packet identifier for something new.
+#[test]
+fn packet_identifiers_do_not_come_back_soon() -> TestResult {
+    let mut home = Home::new()?;
+    home.connect("valve", 3600);
+    home.broker
+        .handle("valve", subscribe("valve", QoS::AtLeastOnce));
+    let mut before: Vec<u16> = Vec::new();
+    for number in 0..10_u8 {
+        home.connect("hub", 0);
+        home.connect("valve", 3600);
+        let command = message("valve", "1");
+        let actions = home.publish("hub", at(QoS::AtLeastOnce, 1, command));
+        let id = published(&actions, "valve")[0].packet_id.ok_or("no id")?;
+        for before in &before {
+            // On a circle.
+            let apart = id.wrapping_sub(*before).min(before.wrapping_sub(id));
+            assert!(apart > 2000, "{number}: {id} {before}");
+        }
+        before.push(id);
+        home.broker.handle("valve", puback(id));
+        home = again(home, number % 2 == 0, &["hub", "valve"])?;
+    }
     Ok(())
 }
