@@ -17,13 +17,19 @@
 //! - They stop the other way round, before the home does. What one of them has not
 //!   done in its time is left.
 
+mod energy;
 mod esphome;
+mod evcc;
+mod forecast;
 mod freeathome;
 mod history;
+mod house;
 mod hue;
 mod knx;
 mod messages;
+mod opendtu;
 mod presence;
+mod sunspec;
 mod tasmota;
 mod vacuums;
 
@@ -48,9 +54,15 @@ const ALL: &[Entry] = &[
     entry::<tasmota::Tasmota>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
+    entry::<sunspec::Inverters>(),
+    entry::<evcc::Wallboxes>(),
+    entry::<opendtu::Microinverters>(),
     entry::<esphome::Esphome>(),
     entry::<freeathome::FreeAtHome>(),
     entry::<vacuums::Robots>(),
+    // These two look at the sensors of all the others.
+    entry::<forecast::Forecast>(),
+    entry::<energy::Balance>(),
     entry::<messages::Messages>(),
 ];
 
