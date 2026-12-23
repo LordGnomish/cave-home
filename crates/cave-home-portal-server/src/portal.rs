@@ -11,6 +11,7 @@ use crate::sessions::Sessions;
 use crate::settings::{DeviceAccess, Log, PortalConfig};
 use crate::sign_in::SignIn;
 use crate::site::Site;
+use crate::socket;
 use crate::streams::Streams;
 use crate::tries::Tries;
 use crate::words;
@@ -241,8 +242,7 @@ impl Show {
             let Some(guest) = guests.welcome(address) else {
                 continue;
             };
-            // An event is small, and nothing is to wait for a second one.
-            let _ = stream.set_nodelay(true);
+            socket::set_up(&stream);
             let (site, closing) = (self.site.clone(), closing.clone());
             let room = room.clone();
             connections.spawn(async move {

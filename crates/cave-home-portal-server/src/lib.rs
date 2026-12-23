@@ -90,6 +90,7 @@ mod sessions;
 mod settings;
 mod sign_in;
 mod site;
+mod socket;
 mod streams;
 #[cfg(test)]
 mod testing;
