@@ -90,7 +90,8 @@ fn room_called(home: &Home, name: &str) -> Result<String, Problem> {
 }
 
 /// Bring the device `id` to `room`, or to none: all that belongs to it, or this
-/// part alone.
+/// part alone. The page does not ask about a part that it has no tile for, so
+/// one like that comes along.
 fn place(home: &Home, id: &str, room: Option<&str>, with_others: bool) -> Result<(), Refused> {
     let entities = home.entities();
     let device = entities.get(id).and_then(|entity| entity.device_id);
@@ -99,8 +100,12 @@ fn place(home: &Home, id: &str, room: Option<&str>, with_others: bool) -> Result
         .into_iter()
         .filter(|one| device.is_some() && one.device_id == device)
         .collect();
+    let shown = parts
+        .iter()
+        .filter(|part| view::kind(&part.entity_id).is_some());
+    let is_alone = shown.count() == 1;
     match device {
-        Some(device) if with_others || parts.len() == 1 => {
+        Some(device) if with_others || is_alone => {
             home.devices().set_area(&device, room)?;
             // One that has a room of its own would stay there.
             for part in parts.iter().filter(|part| part.area_id.is_some()) {
