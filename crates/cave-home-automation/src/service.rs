@@ -234,12 +234,18 @@ impl ServiceRegistry {
             return_response,
         };
 
+        // Unlike in Home Assistant the event leaves out what somebody has typed
+        // for a lock or an alarm: that is for the handler alone.
+        let mut said = validated;
+        if let Some(data) = said.as_object_mut() {
+            data.remove("code");
+        }
         self.bus.fire_parts(
             EVENT_CALL_SERVICE,
             serde_json::json!({
                 "domain": domain_l,
                 "service": service_l,
-                "service_data": validated,
+                "service_data": said,
             }),
             EventOrigin::Local,
             ctx,
