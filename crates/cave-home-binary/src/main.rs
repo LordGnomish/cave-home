@@ -253,7 +253,7 @@ fn pair_hue(folder: &Path, address: &str) -> ExitCode {
     say(runtime.block_on(pairing::pair_hue(folder, address, ask)))
 }
 
-/// Ask the UniFi console of the home which phones there are.
+/// Ask the `UniFi` console of the home which phones there are.
 fn unifi_phones(folder: &Path) -> ExitCode {
     match tokio::runtime::Runtime::new() {
         Ok(runtime) => say(runtime.block_on(phones::list(folder))),

@@ -130,7 +130,7 @@ fn with_one_of(words: &[&str], folder: &Path) -> Result<Vec<String>, TestError> 
             let mut parts = bytes.windows(word.len());
             parts.any(|part| part.eq_ignore_ascii_case(word.as_bytes()))
         };
-        if words.iter().any(|word| is_there(word)) {
+        if words.iter().any(is_there) {
             found.push(path.display().to_string());
         }
     }

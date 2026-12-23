@@ -389,8 +389,8 @@ struct Failure(i32, String);
 
 impl Failure {
     /// There is something to set first.
-    fn unset(what: impl ToString) -> Self {
-        Self(2, what.to_string())
+    fn unset(what: impl Into<String>) -> Self {
+        Self(2, what.into())
     }
 }
 
@@ -415,16 +415,13 @@ impl Way {
     /// Otherwise the console is told nothing. The person has to say first that
     /// it is the right one, and reads how.
     async fn to(place: String, url: &str, variable: &'static str) -> Result<Self, Failure> {
-        let known = match setting(variable) {
-            Some(text) => {
-                let known = text.parse::<Fingerprint>();
-                Some(known.map_err(|why| Failure::unset(format!("{variable}: {why}")))?)
-            }
-            None => {
-                let folder = setting("CAVEHOME_DATA_DIR").unwrap_or_else(|| DATA_DIR.to_owned());
-                // Whoever cannot read that does not know the console yet.
-                remembered_certificate(Path::new(&folder), &place).unwrap_or_default()
-            }
+        let known = if let Some(text) = setting(variable) {
+            let known = text.parse::<Fingerprint>();
+            Some(known.map_err(|why| Failure::unset(format!("{variable}: {why}")))?)
+        } else {
+            let folder = setting("CAVEHOME_DATA_DIR").unwrap_or_else(|| DATA_DIR.to_owned());
+            // Whoever cannot read that does not know the console yet.
+            remembered_certificate(Path::new(&folder), &place).unwrap_or_default()
         };
         let Some(known) = known else {
             let found = certificate_at(url).await;
@@ -517,7 +514,8 @@ async fn show_console(target: &str, verbose: bool) -> Result<(), Failure> {
         Some(kind) if kind.eq_ignore_ascii_case("legacy") => ConsoleKind::Legacy,
         _ => ConsoleKind::UnifiOs,
     };
-    let console = Console::at(&host, kind).map_err(Failure::unset)?;
+    let console = Console::at(&host, kind);
+    let console = console.map_err(|error| Failure::unset(error.to_string()))?;
     let site = setting("CAVEHOME_UNIFI_SITE").unwrap_or_else(|| "default".to_owned());
     let credentials = credentials()?;
 
@@ -565,7 +563,8 @@ async fn show_doors() -> Result<(), Failure> {
     let set = || Failure::unset("set CAVEHOME_ACCESS_HOST + CAVEHOME_ACCESS_TOKEN");
     let host = setting("CAVEHOME_ACCESS_HOST").ok_or_else(set)?;
     let token = setting("CAVEHOME_ACCESS_TOKEN").ok_or_else(set)?;
-    let config = AccessConfig::at(&host, token).map_err(Failure::unset)?;
+    let config = AccessConfig::at(&host, token);
+    let config = config.map_err(|error| Failure::unset(error.to_string()))?;
     let (place, url) = (config.place(), config.base_url());
     let way = Way::to(place, &url, "CAVEHOME_ACCESS_CERTIFICATE").await?;
     let access = AccessClient::new(config, way.transport()?);

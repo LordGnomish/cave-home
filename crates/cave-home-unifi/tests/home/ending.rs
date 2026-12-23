@@ -73,7 +73,7 @@ async fn what_is_on_its_way_ends_with_the_stop() -> TestResult {
     assert!(begun.elapsed() < Duration::from_secs(5));
     let answer = within("the answer", opening).await??;
     let answer = answer.err().ok_or("it was opened")?.to_string();
-    assert!(!answer.is_empty());
+    assert_ne!(answer, "");
     home.stop().await?;
     house.console.stop().await?;
     Ok(())
