@@ -6,6 +6,7 @@ mod disk;
 mod files;
 mod model;
 mod more;
+mod moved;
 mod power;
 mod questions;
 mod scale;
