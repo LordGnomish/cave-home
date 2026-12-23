@@ -452,7 +452,8 @@ async fn a_button_on_another_page_does_nothing() -> TestResult {
 /// the browser hears the answer.
 #[tokio::test]
 async fn a_form_has_a_largest_size() -> TestResult {
-    const LARGEST: usize = 4096;
+    // Enough for the names of 250 covers in a question.
+    const LARGEST: usize = 16 * 1024;
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
     let (lamp, mut asked) = hub.add_switched("light", "Lamp", "off", Does::AsAsked)?;
@@ -492,7 +493,7 @@ async fn a_form_in_parts_has_the_same_largest_size() -> TestResult {
     let (lamp, mut asked) = hub.add_switched("light", "Lamp", "off", Does::AsAsked)?;
     let mut browser = hub.signed_in("en").await?;
     let token = browser.get("/").await?.token()?;
-    for (padding, status) in [(3000, 303), (4096, 403)] {
+    for (padding, status) in [(16_000, 303), (16 * 1024, 403)] {
         let body = format!("entity={lamp}&action=turn_on&token={token}&more=");
         let request = format!(
             "{}Content-Type: application/x-www-form-urlencoded\r\nTransfer-Encoding: \

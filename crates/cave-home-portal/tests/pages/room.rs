@@ -299,6 +299,34 @@ fn asks_about(
     Ok((names, answers))
 }
 
+/// What comes into the home after somebody has read the question is not in it,
+/// and must not close with the rest. So the answer says what has been named.
+#[test]
+fn the_answer_says_what_the_question_has_named() -> TestResult {
+    let named = |form: &Element| -> Vec<String> {
+        let fields = form.all("input").into_iter();
+        let fields = fields.filter(|one| one.get("name") == Some("named"));
+        let ids = fields.filter_map(|one| Some(one.get("value")?.to_owned()));
+        ids.collect()
+    };
+    let (home, states) = home_with(2, 2, 2);
+    for page in [
+        page_of(&home, &states, Lang::En)?,
+        page_of_a_room(&home, &states, "a", Lang::En)?,
+    ] {
+        let question = page.only("details")?;
+        assert_eq!(question.all("bdi").len(), 2);
+        for (what, form) in for_all(&page) {
+            let expected: &[&str] = match what {
+                Together::EverythingClosed => &["cover.5", "cover.6"],
+                _ => &[],
+            };
+            assert_eq!(named(form), expected, "{what:?}");
+        }
+    }
+    Ok(())
+}
+
 /// Whoever has written down a garage door has perhaps not said that it is one.
 #[test]
 fn what_has_not_said_that_it_is_a_blind_is_in_the_question() -> TestResult {

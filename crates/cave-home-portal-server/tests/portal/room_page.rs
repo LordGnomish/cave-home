@@ -24,13 +24,34 @@ fn furnish(hub: &Hub, name: &str, devices: &[&str]) -> Result<String, TestError>
     Ok(room.id)
 }
 
-/// Press the button for everything that `word` is about, on the page at
-/// `address`.
+/// Press the button for everything that `word` is about, on the page whose forms
+/// go to `address` and which was loaded just now.
 async fn press(browser: &mut Browser, address: &str, word: &str) -> Result<Answer, TestError> {
-    let token = browser.get("/").await?.token()?;
-    browser
-        .post(address, &[("action", word), ("token", &*token)])
-        .await
+    let page = if address == "/action" { "/" } else { address };
+    let named = names_in(&browser.get(page).await?);
+    press_with(browser, address, word, &named).await
+}
+
+/// The same on a page whose question has these names.
+async fn press_with(
+    browser: &mut Browser,
+    address: &str,
+    word: &str,
+    named: &[String],
+) -> Result<Answer, TestError> {
+    let token = browser.get("/sign-out").await?.token()?;
+    let mut fields = vec![("action", word), ("token", &*token)];
+    if word == "everything_closed" {
+        fields.extend(named.iter().map(|id| ("named", &**id)));
+    }
+    browser.post(address, &fields).await
+}
+
+/// The ids of what the question of a page is about.
+fn names_in(page: &Answer) -> Vec<String> {
+    let fields = page.body.split("name=\"named\" value=\"").skip(1);
+    let ids = fields.filter_map(|rest| rest.split_once('"'));
+    ids.map(|(id, _)| id.to_owned()).collect()
 }
 
 /// Everything a device has been asked for since the last look.
@@ -210,6 +231,86 @@ async fn covers_that_say_nothing_are_closed_with_one_answer() -> TestResult {
     let close = [Command::Cover(Cover::Close)];
     assert_eq!(asked(&mut one), close);
     assert_eq!(asked(&mut two), close);
+    hub.stop().await
+}
+
+/// Somebody has read the question, and then the gate comes into the home. Whoever
+/// says "Yes, close everything" does not mean it.
+#[tokio::test]
+async fn what_the_question_has_not_named_stays_as_it_is() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let class = |class: &str| json!({ "device_class": class });
+    let (blind, mut blind_asked) = hub.add_switched("cover", "Blind", "open", Does::AsAsked)?;
+    let (door, mut door_asked) = hub.add_switched("cover", "Door", "open", Does::AsAsked)?;
+    hub.report(&blind, "open", class("blind"))?;
+    hub.report(&door, "open", class("garage"))?;
+    let mut browser = hub.signed_in("en").await?;
+    let named = names_in(&browser.get("/").await?);
+    assert_eq!(named, [&*door]);
+    let (gate, mut gate_asked) = hub.add_switched("cover", "Gate", "open", Does::AsAsked)?;
+    hub.report(&gate, "open", class("gate"))?;
+    let everything = "everything_closed";
+    let answer = press_with(&mut browser, "/action", everything, &named).await?;
+    assert_eq!(answer.leads_to(), Some("/"), "{answer:?}");
+    let close = [Command::Cover(Cover::Close)];
+    assert_eq!(asked(&mut blind_asked), close);
+    assert_eq!(asked(&mut door_asked), close);
+    assert_eq!(asked(&mut gate_asked), []);
+
+    // One that has lost its power since: the others close, and the page says
+    // that not everything has.
+    hub.report(&blind, "open", class("blind"))?;
+    hub.home.set_available(&door, false)?;
+    let answer = press_with(&mut browser, "/action", everything, &named).await?;
+    is_about(&answer, Problem::NotAll, words::NOT_ALL);
+    assert_eq!(asked(&mut blind_asked), close);
+    // A page from before the question had names in its form says nothing about
+    // what somebody has read.
+    let answer = press_with(&mut browser, "/action", everything, &[]).await?;
+    is_about(&answer, Problem::OldPage, words::OLD_PAGE);
+    // No other device closes because its name is in the form.
+    let lamp = hub.add("light", "Lamp", Some(("on", json!({}))))?;
+    for id in [lamp, "cover.none".to_owned()] {
+        let answer = press_with(&mut browser, "/action", everything, &[id]).await?;
+        is_about(&answer, Problem::NotAll, words::NOT_ALL);
+        assert_eq!(asked(&mut blind_asked), close);
+    }
+    for device in [&mut blind_asked, &mut door_asked, &mut gate_asked] {
+        assert_eq!(asked(device), []);
+    }
+    hub.stop().await
+}
+
+/// A blind that only says how it is, and that the home has no way to ask: until
+/// now no other blind has moved either.
+#[tokio::test]
+async fn a_blind_that_cannot_be_asked_keeps_no_other_open() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let blind = || json!({ "device_class": "blind" });
+    let mut devices = Vec::new();
+    for name in ["One", "Two"] {
+        let (id, device) = hub.add_switched("cover", name, "open", Does::AsAsked)?;
+        hub.report(&id, "open", blind())?;
+        devices.push(device);
+    }
+    hub.add("cover", "Of the neighbour", Some(("open", blind())))?;
+    let (id, _) = hub.add_switched("cover", "Stuck", "open", Does::Nothing(&OUT_OF_REACH))?;
+    hub.report(&id, "open", blind())?;
+    let mut browser = hub.signed_in("en").await?;
+    let before = hub.lines.all().len();
+    let answer = press(&mut browser, "/action", "blinds_down").await?;
+    is_about(&answer, Problem::NotAll, words::NOT_ALL);
+    for device in &mut devices {
+        assert_eq!(asked(device), [Command::Cover(Cover::Close)]);
+    }
+    // The log says why, for all of them in one line.
+    let lines = hub.lines.all().split_off(before);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let reasons = "cover.of_the_neighbour: the device cannot do that; \
+                   cover.stuck: the device cannot be reached";
+    assert!(lines[0].contains(reasons), "{lines:?}");
     hub.stop().await
 }
 
