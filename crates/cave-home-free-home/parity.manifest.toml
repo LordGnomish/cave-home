@@ -35,7 +35,7 @@ linux_min_kernel = "7.1"
 
 [ratios]
 # fill_ratio is an estimate against the documented model: 25 functions with 112
-# numbers and 38 datapoint roles are known of the several hundred there are.
+# numbers and 39 datapoint roles are known of the several hundred there are.
 fill_ratio              = 0.35
 fill_ratio_basis        = "id scheme + function/pairing tables + value codec + command validation + topology parser + device-kind mapping + EN/DE/TR UX, implemented & tested; colours, media, energy, fans, valves and access control are not known"
 test_port_ratio         = 0.0   # tests designed from the public API shape, not ported

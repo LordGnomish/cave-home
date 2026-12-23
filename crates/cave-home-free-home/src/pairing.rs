@@ -48,6 +48,8 @@ pub enum Pairing {
     RelativeDimming = 0x0010,
     /// Absolute brightness setpoint — **input**.
     SetBrightness = 0x0011,
+    /// How cold the white of a lamp is to be — **input**: 0 is the warmest it can.
+    SetColorTemperature = 0x0016,
     /// Move up / down (`0` up/open, `1` down/close).
     MoveUpDown = 0x0020,
     /// Stop a blind that moves, or move it by one step.
@@ -132,6 +134,7 @@ impl Pairing {
             0x0006 => Some(Self::TimedMovement),
             0x0010 => Some(Self::RelativeDimming),
             0x0011 => Some(Self::SetBrightness),
+            0x0016 => Some(Self::SetColorTemperature),
             0x0020 => Some(Self::MoveUpDown),
             0x0021 => Some(Self::StopStep),
             0x0023 => Some(Self::SetBlindPosition),
@@ -191,6 +194,7 @@ impl Pairing {
             | Self::CarbonMonoxideAlarm
             | Self::BrightnessAlarm => ValueShape::Bool,
             Self::SetBrightness
+            | Self::SetColorTemperature
             | Self::SetBlindPosition
             | Self::SetSlatPosition
             | Self::HeatingValue
@@ -223,6 +227,7 @@ impl Pairing {
             Self::SwitchOnOff
                 | Self::TimedStartStop
                 | Self::SetBrightness
+                | Self::SetColorTemperature
                 | Self::MoveUpDown
                 | Self::StopStep
                 | Self::SetBlindPosition

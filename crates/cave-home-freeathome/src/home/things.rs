@@ -12,6 +12,7 @@
 use super::way::Target;
 use super::words::Part;
 use cave_home_free_home::{Channel, Device, Function, Lang, Pairing, SysAp};
+use cave_home_hub::feature::cover as feature;
 use cave_home_hub::{Attributes, DeviceInfo};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,10 +27,6 @@ pub const HIGHEST: f64 = 35.0;
 /// The steps it takes them in.
 const STEP: f64 = 0.5;
 
-/// What a cover can do, as Home Assistant counts it (`CoverEntityFeature`).
-const OPEN_CLOSE_STOP: u32 = 1 | 2 | 8;
-const SET_POSITION: u32 = 4;
-const SET_TILT_POSITION: u32 = 128;
 /// A thermostat has a temperature, a way to save energy, and can be switched
 /// (`ClimateEntityFeature`).
 const THERMOSTAT: u32 = 1 | 16 | 128 | 256;
@@ -206,8 +203,9 @@ pub fn things(device: &Device, channel: &Channel, language: Lang) -> Vec<Thing> 
             let shown = json!({ "device_class": "switch" });
             return maker.main("switch", look(state, shown));
         }
-        Function::DimmingActuator => return maker.main("light", light(channel, false)),
-        Function::ColorTemperatureActuator => return maker.main("light", light(channel, true)),
+        Function::DimmingActuator | Function::ColorTemperatureActuator => {
+            return maker.main("light", light(channel));
+        }
         Function::ShutterActuator
         | Function::BlindActuator
         | Function::AtticBlindActuator
@@ -420,36 +418,44 @@ fn of_255(percent: f64) -> i64 {
     whole((percent * 255.0 / 100.0).round_ties_even()).clamp(1, 255)
 }
 
-fn light(channel: &Channel, has_white: bool) -> Look {
+/// The warmest and the coldest white of a lamp in kelvin, if it can be told
+/// how white to be: the settings of the channel say so.
+pub fn whites(channel: &Channel) -> Option<(f64, f64)> {
+    if channel.function() != Function::ColorTemperatureActuator {
+        return None;
+    }
+    channel.input(Pairing::SetColorTemperature)?;
+    let kelvin = |number| channel.parameter(number)?.trim().parse::<f64>().ok();
+    let whites = kelvin(0xf6).zip(kelvin(0xf5));
+    whites.filter(|(warmest, coldest)| 0.0 < *warmest && warmest < coldest)
+}
+
+fn light(channel: &Channel) -> Look {
     let is_on = flag(channel, Pairing::InfoOnOff);
+    let whites = whites(channel);
+    let mode = if whites.is_some() {
+        "color_temp"
+    } else if channel.input(Pairing::SetBrightness).is_some() {
+        "brightness"
+    } else {
+        "onoff"
+    };
     // What a lamp that is off would show is not what it shows.
     let when_on = |value: Option<i64>| json!(value.filter(|_| is_on == Some(true)));
-    let mode = if has_white {
-        "color_temp"
-    } else {
-        "brightness"
-    };
-    let brightness = percent(channel, Pairing::InfoBrightness).map(of_255);
     let mut shown = json!({
         "supported_color_modes": [mode],
         "color_mode": (is_on == Some(true)).then_some(mode),
-        "brightness": when_on(brightness),
     });
-    if has_white {
-        // The settings of the channel say how warm and how cold it can be.
-        let kelvin = |number| channel.parameter(number)?.trim().parse::<f64>().ok();
-        let limits = kelvin(0xf6).zip(kelvin(0xf5));
-        let limits = limits.filter(|(warmest, coldest)| 0.0 < *warmest && warmest < coldest);
+    if mode != "onoff" {
+        let brightness = percent(channel, Pairing::InfoBrightness).map(of_255);
+        shown["brightness"] = when_on(brightness);
+    }
+    if let Some((warmest, coldest)) = whites {
         let white = percent(channel, Pairing::InfoColorTemperature)
-            .zip(limits)
-            .map(|(part, (warmest, coldest))| {
-                whole((coldest - warmest).mul_add(part / 100.0, warmest).round())
-            });
+            .map(|part| whole((coldest - warmest).mul_add(part / 100.0, warmest).round()));
         shown["color_temp_kelvin"] = when_on(white);
-        if let Some((warmest, coldest)) = limits {
-            shown["min_color_temp_kelvin"] = json!(whole(warmest));
-            shown["max_color_temp_kelvin"] = json!(whole(coldest));
-        }
+        shown["min_color_temp_kelvin"] = json!(whole(warmest));
+        shown["max_color_temp_kelvin"] = json!(whole(coldest));
     }
     look(is_on.map(on_off), shown)
 }
@@ -473,12 +479,12 @@ fn cover(channel: &Channel) -> Look {
         Function::AwningActuator => "awning",
         _ => "shutter",
     };
-    let mut features = OPEN_CLOSE_STOP;
+    let mut features = feature::OPEN | feature::CLOSE | feature::STOP;
     if channel.input(Pairing::SetBlindPosition).is_some() {
-        features |= SET_POSITION;
+        features |= feature::SET_POSITION;
     }
     if channel.input(Pairing::SetSlatPosition).is_some() {
-        features |= SET_TILT_POSITION;
+        features |= feature::OPEN_TILT | feature::CLOSE_TILT | feature::SET_TILT_POSITION;
     }
     let mut shown = json!({
         "device_class": class, "supported_features": features, "is_closed": is_closed,

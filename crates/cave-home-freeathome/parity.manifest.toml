@@ -60,7 +60,7 @@ spec = "Commands: one at a time for each thing and the newest behind it, four at
 ours = "src/home/way.rs"
 
 [[mapped]]
-spec = "cover.*, climate.*, lock.*, button.press with the fields of Home Assistant"
+spec = "climate.*, lock.*, button.press with the fields of Home Assistant"
 ours = "src/home/services.rs"
 
 # ---- differences to the integration for Home Assistant ----------------------
@@ -80,6 +80,10 @@ note = "There an unknown switch or thermostat is off. Here it is unknown."
 [[deviation]]
 area = "Stopping a blind"
 note = "There `1` is written, the documentation says `0`, and so does this crate. A blind that has just been told to move can be stopped before it has said that it moves."
+
+[[deviation]]
+area = "Slats"
+note = "There they only take a position. Here they can be opened and closed as well, which is 0 and 100."
 
 [[deviation]]
 area = "Brightness"
@@ -103,11 +107,6 @@ note = "Home Assistant puts the name of the device in front of that of the entit
 area     = "Starting scenes"
 priority = "permanent"
 note     = "The vendor's documentation says that the local API cannot do it: a scene is linked with a switch in the app. A Trigger channel is a button."
-
-[[unmapped]]
-area     = "Setting the white of a lamp"
-priority = "phase-2"
-note     = "Command::TurnOn of the home has only a brightness. The datapoint is known."
 
 [[unmapped]]
 area     = "Colours, fans and air conditioners, heating and cooling valves, air quality, energy, media players, forced positions, blocking a movement detector, LEDs of wall switches, dry-contact and M-Wire inputs"

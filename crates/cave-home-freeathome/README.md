@@ -30,7 +30,7 @@ it, and what becomes of it in [`cave-home-hub`](../cave-home-hub).
 | In free@home | In the home |
 |---|---|
 | Switch actuator | `switch` |
-| Dimmer, dimmer with warm and cold white | `light` with a brightness; the white is shown and cannot be set yet |
+| Dimmer, dimmer with warm and cold white | `light` with a brightness, and with its white in kelvin if the app knows how warm and cold it can be |
 | Blind with slats, roller shutter, attic window, awning | `cover` with a position, and the first one with slats |
 | Room temperature controller, thermostat on a radiator | `climate` |
 | Movement detector | `binary_sensor` (motion), `sensor` (illuminance) if it measures one |
@@ -55,10 +55,9 @@ it, and what becomes of it in [`cave-home-hub`](../cave-home-hub).
 
 ## Services
 
-`light` and `switch` have those of the home. For the rest the home has none
-yet, so this crate registers them for as long as it runs, with the names and
-fields of Home Assistant: `cover.open_cover`, `close_cover`, `stop_cover`,
-`toggle`, `set_cover_position`, `set_cover_tilt_position`; `climate.turn_on`,
+`light`, `switch` and `cover` have those of the home. For the rest the home has
+none yet, so this crate registers them for as long as it runs, with the names
+and fields of Home Assistant: `climate.turn_on`,
 `turn_off`, `toggle`, `set_temperature`, `set_hvac_mode`, `set_preset_mode`;
 `lock.lock`, `unlock`; `button.press`. One that is there already is left alone,
 and does nothing for free@home then.
@@ -86,7 +85,7 @@ its way at a time, and only the newest one waits behind it.
 
 - **Start a scene.** The documentation of the vendor says that the local API
   cannot: a scene is linked with a switch in the app, and the switch starts it.
-- Set the white of a lamp, colours, fans, media players, energy, valves, forced
+- Colours, fans, media players, energy, valves, forced
   positions, the LEDs of wall switches.
 - Find the access point by itself; more than one access point in a home.
 - Tell a press in the first minute after a start from what the access point only

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The services for what a home has no services of its own for yet: covers,
+//! The services for what a home has no services of its own for yet:
 //! thermostats, locks and buttons.
 //!
 //! They take what those of Home Assistant take
-//! (`components/{cover,climate,lock,button}/__init__.py`, release 2026.5.2),
+//! (`components/{climate,lock,button}/__init__.py`, release 2026.5.2),
 //! for the things of free@home. For the rest they behave as those of the home:
 //! an entity that is not there is left out and named in the log, something a
 //! service does not take is an error before anybody is asked, and all things
@@ -21,15 +21,8 @@ use futures_util::future::join_all;
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
-const SERVICES: [(&str, &str); 15] = [
-    ("cover", "open_cover"),
-    ("cover", "close_cover"),
-    ("cover", "stop_cover"),
-    ("cover", "toggle"),
-    ("cover", "set_cover_position"),
-    ("cover", "set_cover_tilt_position"),
+const SERVICES: [(&str, &str); 9] = [
     ("climate", "turn_on"),
     ("climate", "turn_off"),
     ("climate", "toggle"),
@@ -161,22 +154,16 @@ async fn ask(
 }
 
 async fn ask_one(home: &Home, id: &str, way: &Way, asked: &Asked) -> Result<(), ControlError> {
-    let state = home.states().get(id).map(|state| state.state);
-    let state = state.as_deref().unwrap_or_default();
+    let is_off = home.states().is_state(id, "off");
     let toggle;
     let wishes = match asked {
         Asked::Wishes(wishes) => wishes,
         Asked::Toggle => {
-            toggle = [other_way_round(home, id, state, way)];
+            toggle = [if is_off { Wish::On } else { Wish::Off }];
             &toggle[..]
         }
     };
     for wish in wishes {
-        // To a blind that stands still it would be one step.
-        let moves = ["opening", "closing"].contains(&state) || way.is_about_to_move();
-        if *wish == Wish::Stop && !moves {
-            continue;
-        }
         way.ask(wish).await?;
         if *wish == Wish::Press {
             // A home that has stopped shows nothing any more.
@@ -184,25 +171,6 @@ async fn ask_one(home: &Home, id: &str, way: &Way, asked: &Asked) -> Result<(), 
         }
     }
     Ok(())
-}
-
-/// What a toggle wants (`CoverEntity._get_toggle_function`,
-/// `ClimateEntity.async_toggle`).
-fn other_way_round(home: &Home, id: &str, state: &str, way: &Way) -> Wish {
-    if id.starts_with("climate.") {
-        return if state == "off" { Wish::On } else { Wish::Off };
-    }
-    let position = home.states().get(id).and_then(|state| {
-        let position = state.attributes.get("current_position");
-        position.and_then(Value::as_i64)
-    });
-    match state {
-        "opening" | "closing" => Wish::Stop,
-        "closed" => Wish::Open,
-        _ if position == Some(100) => Wish::Close,
-        _ if way.was_closing.load(Ordering::Relaxed) => Wish::Open,
-        _ => Wish::Close,
-    }
 }
 
 /// Whom a call is for, and what it wants.
@@ -215,8 +183,6 @@ fn read(domain: &str, service: &str, data: &Value) -> Result<(Whom, Asked), Hass
             _ => return Err("takes names with values".to_owned()),
         };
         let known: &[&str] = match service {
-            "set_cover_position" => &["position"],
-            "set_cover_tilt_position" => &["tilt_position"],
             "set_temperature" => &["temperature", "hvac_mode"],
             "set_hvac_mode" => &["hvac_mode"],
             "set_preset_mode" => &["preset_mode"],
@@ -227,11 +193,6 @@ fn read(domain: &str, service: &str, data: &Value) -> Result<(Whom, Asked), Hass
             return Err(format!("does not take `{name}`"));
         }
         let wish = match service {
-            "open_cover" => Wish::Open,
-            "close_cover" => Wish::Close,
-            "stop_cover" => Wish::Stop,
-            "set_cover_position" => Wish::Position(percent(fields, "position")?),
-            "set_cover_tilt_position" => Wish::Slats(percent(fields, "tilt_position")?),
             "turn_on" => Wish::On,
             "turn_off" => Wish::Off,
             "set_temperature" => Wish::Temperature(within(fields, "temperature", LOWEST, HIGHEST)?),
@@ -306,12 +267,4 @@ fn within(fields: &Map<String, Value>, name: &str, least: f64, most: f64) -> Res
     number
         .filter(|number| (least..=most).contains(number))
         .ok_or_else(|| format!("takes {least} to {most} for `{name}`"))
-}
-
-/// The whole percent in the number called `name`, without what is behind the
-/// point.
-fn percent(fields: &Map<String, Value>, name: &str) -> Result<u8, String> {
-    let number = within(fields, name, 0.0, 100.0)?;
-    let whole = (0..=100).rev().find(|whole| f64::from(*whole) <= number);
-    Ok(whole.unwrap_or(0))
 }

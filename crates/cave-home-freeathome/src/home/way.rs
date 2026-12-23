@@ -9,12 +9,13 @@
 //! What a value means is in the documentation
 //! (<https://developer.eu.mybuildings.abb.com/fah_local/samples>).
 
-use super::things::mode_when_on;
+use super::things::{mode_when_on, whites};
 use crate::client::FreeAtHomeClient;
 use crate::error::FreeAtHomeError;
 use cave_home_free_home::{
     Channel, ChannelId, DatapointId, DeviceSerial, Function, Pairing, Value,
 };
+use cave_home_hub::command::{Color, Cover, TurnOn};
 use cave_home_hub::{BoxFuture, Command, Control, ControlError};
 use parking_lot::Mutex;
 use std::sync::Arc;
@@ -105,12 +106,14 @@ fn gone() -> ControlError {
 }
 
 /// What a channel takes commands for, and where.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Target {
     serial: DeviceSerial,
     channel: ChannelId,
     function: Function,
     inputs: Vec<(Pairing, DatapointId)>,
+    /// The warmest and the coldest white of a lamp, in kelvin.
+    whites: Option<(f64, f64)>,
 }
 
 impl Target {
@@ -124,6 +127,7 @@ impl Target {
                 .filter(|point| point.id.is_input())
                 .filter_map(|point| Some((point.pairing?, point.id)))
                 .collect(),
+            whites: whites(channel),
         }
     }
 }
@@ -135,6 +139,8 @@ pub enum Wish {
     Off,
     /// In percent, from 1.
     Brightness(u8),
+    /// In kelvin.
+    White(u32),
     Open,
     Close,
     Stop,
@@ -165,13 +171,14 @@ pub struct Way {
     pub target: Target,
     /// On, off and how bright; or up, down, stop and how far.
     main: Lane,
-    /// The slats of a blind, or the temperature of a thermostat.
+    /// The slats of a blind, the white of a lamp, or the temperature of a
+    /// thermostat.
     fine: Lane,
     eco: Lane,
     /// When somebody wanted a blind to move last.
     moved_at: Mutex<Option<Instant>>,
-    /// Whether a blind that moved last was closing.
-    pub was_closing: AtomicBool,
+    /// How the home shows the thing.
+    state: Mutex<String>,
 }
 
 impl Way {
@@ -183,15 +190,58 @@ impl Way {
             fine: Lane::default(),
             eco: Lane::default(),
             moved_at: Mutex::default(),
-            was_closing: AtomicBool::new(false),
+            state: Mutex::default(),
         }
     }
 
-    /// Whether somebody has just asked the blind to move.
-    pub fn is_about_to_move(&self) -> bool {
-        self.moved_at
-            .lock()
-            .is_some_and(|at| at.elapsed() < STARTS_WITHIN)
+    /// The home shows the thing as `state` from now on.
+    pub fn is_shown(&self, state: &str) {
+        state.clone_into(&mut self.state.lock());
+    }
+
+    /// Whether the blind moves, or somebody has just asked it to.
+    fn moves(&self) -> bool {
+        let is_moving = ["opening", "closing"].contains(&self.state.lock().as_str());
+        let moved_at = *self.moved_at.lock();
+        is_moving || moved_at.is_some_and(|at| at.elapsed() < STARTS_WITHIN)
+    }
+
+    /// Have the lamp go on as `wanted`. What else there is in it the home does
+    /// not ask of a lamp of free@home, which does not say that it can do it.
+    async fn turn_on(&self, wanted: &TurnOn) -> Result<(), ControlError> {
+        let white = match wanted.color {
+            None => None,
+            Some(Color::Kelvin(kelvin)) => Some(Wish::White(kelvin)),
+            Some(_) => return Err(ControlError::NotSupported),
+        };
+        // The brightness switches the lamp on, and the white does not have to.
+        let is_on = *self.state.lock() == "on";
+        let first = match wanted.brightness {
+            Some(brightness) => Some(Wish::Brightness(percent(brightness.get()))),
+            None if is_on && white.is_some() => None,
+            None => Some(Wish::On),
+        };
+        for wish in first.iter().chain(&white) {
+            self.ask(wish).await?;
+        }
+        Ok(())
+    }
+
+    async fn move_cover(&self, command: Cover) -> Result<(), ControlError> {
+        let wish = match command {
+            Cover::Open => Wish::Open,
+            Cover::Close => Wish::Close,
+            // To a blind that stands still it would be one step.
+            Cover::Stop if !self.moves() => return Ok(()),
+            Cover::Stop => Wish::Stop,
+            Cover::Position(open) => Wish::Position(open.get()),
+            Cover::OpenTilt => Wish::Slats(100),
+            Cover::CloseTilt => Wish::Slats(0),
+            Cover::TiltPosition(open) => Wish::Slats(open.get()),
+            // They are where they shall be at once.
+            Cover::StopTilt => return Err(ControlError::NotSupported),
+        };
+        self.ask(&wish).await
     }
 
     /// Ask for `wish`. It is done when the access point has taken it.
@@ -208,7 +258,9 @@ impl Way {
         match wish {
             // Every press counts.
             Wish::Press => self.write(pairing, &value, false).await,
-            Wish::Slats(_) | Wish::Temperature(_) => self.in_turn(&self.fine, pairing, value).await,
+            Wish::Slats(_) | Wish::White(_) | Wish::Temperature(_) => {
+                self.in_turn(&self.fine, pairing, value).await
+            }
             Wish::Eco(_) => self.in_turn(&self.eco, pairing, value).await,
             _ => self.in_turn(&self.main, pairing, value).await,
         }
@@ -276,6 +328,15 @@ impl Target {
             (F::DimmingActuator | F::ColorTemperatureActuator, Wish::Brightness(percent)) => {
                 (Pairing::SetBrightness, part(*percent))
             }
+            (F::ColorTemperatureActuator, Wish::White(kelvin)) => {
+                let (warmest, coldest) = self.whites.ok_or(ControlError::NotSupported)?;
+                let kelvin = f64::from(*kelvin).clamp(warmest, coldest);
+                let cold = (kelvin - warmest) / (coldest - warmest) * 100.0;
+                let percent = (0..=100)
+                    .rev()
+                    .find(|part| f64::from(*part) <= cold.round());
+                (Pairing::SetColorTemperature, part(percent.unwrap_or(0)))
+            }
             (F::ShutterActuator | F::BlindActuator | F::AtticBlindActuator, wish) => match wish {
                 Wish::Open => (Pairing::MoveUpDown, Value::Bool(false)),
                 Wish::Close => (Pairing::MoveUpDown, Value::Bool(true)),
@@ -323,17 +384,12 @@ impl Target {
 impl Control for Way {
     fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
         Box::pin(async move {
-            let mut inputs = self.target.inputs.iter();
-            let can_dim = inputs.any(|(pairing, _)| *pairing == Pairing::SetBrightness);
-            let wish = match command {
-                Command::TurnOn { brightness, .. } => brightness
-                    .filter(|_| can_dim)
-                    .map_or(Wish::On, |brightness| {
-                        Wish::Brightness(percent(brightness.get()))
-                    }),
-                Command::TurnOff => Wish::Off,
-            };
-            self.ask(&wish).await
+            match command {
+                Command::TurnOn(wanted) => self.turn_on(&wanted).await,
+                Command::TurnOff(_) => self.ask(&Wish::Off).await,
+                Command::Cover(command) => self.move_cover(command).await,
+                _ => Err(ControlError::NotSupported),
+            }
         })
     }
 }

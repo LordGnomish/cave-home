@@ -12,7 +12,6 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -238,10 +237,6 @@ impl Shown {
         });
         let target = thing.target.clone();
         let way = target.map(|target| Arc::new(Way::new(self.link.clone(), target)));
-        // The services of the home ask lamps and switches, those of this crate
-        // everything else.
-        let is_switched = ["light", "switch"].contains(&thing.domain);
-        let control = way.clone().filter(|_| is_switched);
         let spots = before.as_ref().map(|entity| entity.spots.clone());
         // Where it was when this program started stays as it is: a person may
         // have moved it in the home. From then on it follows the app.
@@ -263,7 +258,7 @@ impl Shown {
                 ..thing.device.clone()
             }),
         };
-        let control = control.map(|way| way as Arc<dyn Control>);
+        let control = way.clone().map(|way| way as Arc<dyn Control>);
         let id = self.home.add_entity(new, control)?;
         if let Some(way) = &way {
             self.ways.lock().insert(id.clone(), way.clone());
@@ -375,12 +370,8 @@ impl Entity {
         if !thing.is_available && !self.is_event {
             return self.unavailable(home);
         }
-        if let Some(way) = &self.way {
-            match thing.state.as_deref() {
-                Some("closing") => way.was_closing.store(true, Ordering::Relaxed),
-                Some("opening") => way.was_closing.store(false, Ordering::Relaxed),
-                _ => {}
-            }
+        if let (Some(way), Some(state)) = (&self.way, &thing.state) {
+            way.is_shown(state);
         }
         let mut attributes = thing.attributes.clone();
         let state = match &thing.state {

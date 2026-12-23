@@ -88,8 +88,7 @@ async fn a_command_that_fails_says_so_to_whoever_called() -> TestResult {
     house.stop().await
 }
 
-/// One of several fails: the others are asked all the same, and the one who
-/// called hears which one it was.
+/// Several at once, and one among them that cannot do it.
 #[tokio::test]
 async fn one_call_can_be_for_many() -> TestResult {
     let house = House::start().await?;
@@ -115,7 +114,8 @@ async fn one_call_can_be_for_many() -> TestResult {
     assert!(why.contains("cover.bedroom_shutter"), "{why}");
     assert!(!why.contains("cover.kitchen_blind"), "{why}");
     let last = house.point.commands("Kitchen blind").pop();
-    assert_eq!(last, Some((36, "50".to_owned())));
+    // Nobody is asked then.
+    assert_eq!(last, Some((32, "0".to_owned())));
     house.stop().await
 }
 
@@ -147,7 +147,7 @@ async fn what_a_service_does_not_take_is_an_error_before_anybody_is_asked() -> T
             "cover.set_cover_position",
             blind,
             json!({ "position": "far" }),
-            "takes 0 to 100",
+            "takes a whole number",
         ),
         ("cover.close_cover", "kitchen", Value::Null, "no entity id"),
         (
