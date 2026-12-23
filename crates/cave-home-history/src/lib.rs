@@ -64,6 +64,8 @@ pub mod retention;
 pub mod sample;
 pub mod state_history;
 pub mod stats;
+#[cfg(feature = "store")]
+pub mod store;
 
 pub use aggregate::{Aggregator, bucket_start, downsample};
 pub use decimate::{lttb, min_max};

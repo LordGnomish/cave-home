@@ -14,7 +14,15 @@ fn number(text: &str) -> Result<Number, String> {
 #[test]
 fn a_number_comes_back_as_it_was_written() -> TestResult {
     for text in [
-        "0", "21", "21.5", "21.50", "-3.25", "-0.5", "0.001", "1013", "9007199254740992",
+        "0",
+        "21",
+        "21.5",
+        "21.50",
+        "-3.25",
+        "-0.5",
+        "0.001",
+        "1013",
+        "9007199254740992",
         "21.299999999999997",
     ] {
         assert_eq!(number(text)?.to_string(), text);
@@ -28,8 +36,21 @@ fn a_number_comes_back_as_it_was_written() -> TestResult {
 fn what_only_looks_like_a_number_is_none() {
     // A code, a telephone number, more digits than a number can hold.
     for text in [
-        "", "-", ".", "5.", ".5", "007", "+491234", "12345678901234567890", "NaN", "inf", "1e999",
-        "21 °C", "on", "1_000", "0x10",
+        "",
+        "-",
+        ".",
+        "5.",
+        ".5",
+        "007",
+        "+491234",
+        "12345678901234567890",
+        "NaN",
+        "inf",
+        "1e999",
+        "21 °C",
+        "on",
+        "1_000",
+        "0x10",
     ] {
         assert_eq!(Number::parse(text), None, "{text}");
     }
@@ -42,7 +63,11 @@ fn bits_come_back_in_their_order() {
     let mut expected = Vec::new();
     for _ in 0..5_000 {
         let width = u8::try_from(dice.below(65)).unwrap_or(64);
-        let mask = if width == 64 { u64::MAX } else { (1 << width) - 1 };
+        let mask = if width == 64 {
+            u64::MAX
+        } else {
+            (1 << width) - 1
+        };
         let value = dice.next() & mask;
         written.push(value, width);
         expected.push((value, width));
@@ -77,8 +102,12 @@ fn states_of_every_kind_come_back() -> TestResult {
         let mut at = dice.below(1 << 41) - (1 << 40);
         let mut states = Vec::new();
         for _ in 0..=dice.below(300) {
-            at += 1 + dice.below(if dice.once_in(5) { 1 << 33 } else { 30_000 });
-            states.push(Entry { at, value: any_value(&mut dice) });
+            let longest = if dice.once_in(5) { 1 << 33 } else { 30_000 };
+            at += 1 + dice.below(longest);
+            states.push(Entry {
+                at,
+                value: any_value(&mut dice),
+            });
         }
         let mut words = Vec::new();
         let block = encode_states(&states, &mut |word| {
@@ -105,7 +134,10 @@ fn a_thermometer_needs_three_bytes_for_a_change() {
     for _ in 0..1_000 {
         at += 29_900 + dice.below(200);
         tenths += dice.below(5) - 2;
-        states.push(Entry { at, value: Value::Number(Number::decimal(tenths, 1)) });
+        states.push(Entry {
+            at,
+            value: Value::Number(Number::decimal(tenths, 1)),
+        });
     }
     let block = encode_states(&states, &mut |_| 0);
     assert!(block.len() < 3_000, "{} bytes", block.len());
@@ -118,12 +150,21 @@ fn averages_come_back() {
         let mut start = dice.below(1 << 20) * width;
         let mut windows = Vec::new();
         for _ in 0..500 {
-            start += width * (1 + if dice.once_in(9) { dice.below(5_000) } else { 0 });
+            start += width
+                * (1 + if dice.once_in(9) {
+                    dice.below(5_000)
+                } else {
+                    0
+                });
             let mut any = || Number::decimal(dice.below(100_000) - 50_000, 3);
             let (mean, smallest, largest, growth) = (any(), any(), any(), any());
             windows.push(Window {
                 start,
-                covered: if dice.once_in(3) { 1 + dice.below(width) } else { width },
+                covered: if dice.once_in(3) {
+                    1 + dice.below(width)
+                } else {
+                    width
+                },
                 changes: u32::try_from(dice.below(400)).unwrap_or(0),
                 mean,
                 smallest,
@@ -132,7 +173,10 @@ fn averages_come_back() {
             });
         }
         let block = encode_windows(&windows, width);
-        assert_eq!(decode_windows(&block, windows.len(), width), Some(windows.clone()));
+        assert_eq!(
+            decode_windows(&block, windows.len(), width),
+            Some(windows.clone())
+        );
         assert_eq!(decode_windows(&block[..9], windows.len(), width), None);
     }
 }
