@@ -10,6 +10,7 @@
 
 mod access;
 mod certificate;
+mod choosing;
 mod ending;
 mod house;
 mod log;
