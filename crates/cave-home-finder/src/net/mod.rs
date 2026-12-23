@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The networks this computer is in, and the sockets there.
 
+mod links;
+mod sockets;
+
+pub use links::{Interfaces, Link, links};
+pub use sockets::{Heard, Sockets, Way};
+
 use std::net::IpAddr;
 
 /// An address of this computer, with the size of the network it is in.
