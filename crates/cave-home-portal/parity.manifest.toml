@@ -55,7 +55,7 @@ linux_min_kernel = "7.1"
 # anew with them: 0.25 is the model alone.
 fill_ratio              = 0.25
 fill_ratio_basis        = "area/hierarchy model + typed card model + auto-dashboard generator + entity→tile view-model (light/switch/lock/cover/climate/sensor/scene/camera) + EN/DE/TR labels + Developer-view gate + theme/responsive model, all implemented & tested; the pages of 2026-12-23 (home, sign-in, problems, events, files, headers) are implemented & tested and not counted yet; the server, the sign-in and the subscription to the states are in cave-home-portal-server; REST API, editor persistence, other pages deferred"
-test_count              = 217   # 106 unit + 109 integration + 2 doc tests; what the script does is not among them, see [[unmapped]]
+test_count              = 235   # 106 unit + 127 integration + 2 doc tests; what the script does is not among them, see [[unmapped]]
 test_port_ratio         = 0.0   # tests designed first-party, none ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-019 phase disposition
 honest_ratio            = 1.00  # 0.25 / (0.25 + (1-0.25)*(1-1.00)) = 1.00
@@ -107,12 +107,20 @@ spec = "Sentences of the pages in EN/DE/TR (docs/ui-language.md, 'Words on the p
 ours = "src/words.rs"
 
 [[mapped]]
-spec = "The page of the home as HTML: favourites, scenes, rooms, a tile and a form for every device, a home without a device; the page for signing in; the pages for five problems. Works without a script"
+spec = "The page of the home as HTML: favourites, scenes, rooms, a tile and a form for every device, a home without a device; the page for signing in; the pages for nine problems. Works without a script"
 ours = "src/page.rs::{Pages,HomeView,DeviceSignIn,Entry,Problem} + src/html.rs + src/icon.rs + assets/portal.css"
 
 [[mapped]]
 spec = "The page of a device: how it is and since when, what else belongs to the same device, and what it has said it can do (supported_color_modes, supported_features, effect_list, the positions), by the rules of Home Assistant. A light: brightness, white from warm to cold, nine colours and a field for all others, effects. A cover: open, stop, close, how far, slats. Every part is a form and works without a script; a form can ask for exactly what the page offers"
 ours = "src/page/device.rs::DeviceView + src/control.rs::{Control,Wish} + src/moment.rs::Moment"
+
+[[mapped]]
+spec = "The page of a room: everything in it, with events of its own. One button for all lights and one for all blinds, in a room and in the home, from two of a kind on. If something would close that covers no window (the device classes awning, damper, door, garage, gate, window), the button asks first and names it"
+ours = "src/page/room.rs::RoomView + src/together.rs::{Together,Kinds,is_blind}"
+
+[[mapped]]
+spec = "Another name for a device or a room, another room or a new one for a device and what belongs to it, and signing out here or everywhere. All of it are forms that leave the page. Whoever writes is not disturbed while the page renews itself, and what is open stays open"
+ours = "src/page/names.rs + src/page/sign_out.rs + src/serving.rs::{RENAME,LONGEST_NAME,SignOut} + assets/portal.js"
 
 [[mapped]]
 spec = "Sliders for a finger, a key and without a script: a button for the next ten at each end; a light follows the finger, one call after the other and three a second at most; a cover is asked when the finger lets go, and a key that is held down counts when it is let go. A slider stays under the finger and is where the device says it is two seconds later"

@@ -33,12 +33,12 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 13 entries under [[mapped]], 12 under [[unmapped]].
-fill_ratio          = 0.52
-fill_ratio_basis    = "13 [[mapped]] of 25 [[mapped]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 16 entries under [[mapped]], 12 under [[unmapped]].
+fill_ratio          = 0.57
+fill_ratio_basis    = "16 [[mapped]] of 28 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.52 / (0.52 + (1-0.52)*(1-1.00))
+honest_ratio        = 1.00  # 0.57 / (0.57 + (1-0.57)*(1-1.00))
 
 # ---- mapped (implemented and tested) -----------------------------------------
 
@@ -85,6 +85,18 @@ ours = "src/action.rs::carry_out"
 [[mapped]]
 spec = "The page of a device, and a call with a value: brightness, a white, a colour, an effect, a position. It is asked for by the names Home Assistant has for the services, and only for what the page offers at this moment. A test compares that with what the home takes, for 256 kinds of covers and 24 of lights. The stream of the page has the device, what belongs to it, and nothing else"
 ours = "src/device.rs::Device, src/wish.rs::carry_out, src/site/device.rs"
+
+[[mapped]]
+spec = "The page of a room, and one call for everything of a kind in a room (`area_id`) or in the home (`all`): light.turn_off and cover.close_cover. All blinds are asked by their ids, so that a door in the same room does not move; everything that closes is another word. One device that fails keeps no other from it, and the answer says so"
+ours = "src/site/room.rs, src/together.rs::carry_out, src/asked.rs::carry_out"
+
+[[mapped]]
+spec = "Another name for a device or a room, and another room for a device: all of the physical device or this part alone. The ids stay. A new room is made first, and is the one there is if it differs in capital letters and blanks alone; a name that cannot be used changes nothing. All open pages hear of it at once"
+ours = "src/names.rs, src/streams.rs::Streams::home_has_changed"
+
+[[mapped]]
+spec = "Signing out, here or everywhere: the sessions end with their open pages and in the file, and the browser forgets the cookie. Whoever knows the password can sign in again"
+ours = "src/site/sign_out.rs, src/sessions.rs::Sessions::end_all, src/streams.rs::Streams::end_all"
 
 [[mapped]]
 spec = "The events of an open page: every change from the moment its headers are sent, a sign of life in time, `home` when something comes, goes or gets another name or room and when a browser does not keep up; five streams for a session and 48 for all, of which one more ends the oldest, so that six visible pages of one browser take turns; a stream ends with its session"
@@ -134,7 +146,7 @@ note     = "It says nothing to a browser that takes no cookies, which sees the e
 [[unmapped]]
 area     = "Events about rooms"
 priority = "phase-1b"
-note     = "The home core says nothing when a room gets another name or a device another room. An open page looks for that itself, every 15 seconds (src/events.rs)."
+note     = "The home core says nothing when a room gets another name or a device another room. An open page looks for that itself, every 15 seconds (src/events.rs). What somebody changes on a page is told to all of them at once."
 
 [[unmapped]]
 area     = "The addresses that a proxy reports"

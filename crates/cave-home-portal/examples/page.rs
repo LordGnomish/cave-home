@@ -12,8 +12,10 @@
 //! |---|---|
 //! | `home` | the home |
 //! | `start` | the home without a device |
+//! | `room` | the living room |
 //! | `sign-in`, `wrong-entry`, `later-entry` | the page for signing in |
-//! | `problem-1` … `problem-5` | the pages for when something went wrong |
+//! | `sign-out` | the page for signing out |
+//! | `problem-1` … `problem-9` | the pages for when something went wrong |
 //! | `event` | what an open page is sent about the devices that are named |
 //! | `file` | the file whose address is given instead of a language |
 //! | `headers` | the headers a page is sent with; it needs no language |
@@ -25,7 +27,7 @@ use cave_home_portal::area::{Area, Domain, Entity, Home};
 use cave_home_portal::autogen::auto_dashboard;
 use cave_home_portal::label::Lang;
 use cave_home_portal::live;
-use cave_home_portal::page::{DeviceSignIn, Entry, HomeView, Pages, Problem};
+use cave_home_portal::page::{DeviceSignIn, Entry, HomeView, Pages, Problem, RoomView};
 use cave_home_portal::serving;
 use cave_home_portal::theme::Theme;
 use cave_home_portal::view_mode::ViewMode;
@@ -241,6 +243,11 @@ fn printed(arguments: &[String]) -> Option<String> {
                 password_file: "device-sign-in.txt",
             },
         }),
+        "room" => pages.room(&RoomView {
+            room: home.area("living")?,
+            devices: &home.entities_in("living"),
+            states: &states,
+        }),
         "event" => home
             .entities()
             .iter()
@@ -250,6 +257,7 @@ fn printed(arguments: &[String]) -> Option<String> {
         "sign-in" => pages.sign_in(Entry::First { name: "family" }),
         "wrong-entry" => pages.sign_in(Entry::Wrong { name: "Ayşe" }),
         "later-entry" => pages.sign_in(Entry::Later { name: "Ayşe" }),
+        "sign-out" => pages.sign_out(),
         problem => {
             let number: usize = problem.strip_prefix("problem-")?.parse().ok()?;
             pages.problem(*Problem::ALL.get(number.checked_sub(1)?)?)
