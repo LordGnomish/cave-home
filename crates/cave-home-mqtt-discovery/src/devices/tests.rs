@@ -601,6 +601,118 @@ fn each_trigger_of_a_device_is_an_event_of_its_own() -> TestResult {
     Ok(())
 }
 
+/// What a device says of itself in words has a length, as every state has.
+#[test]
+fn a_word_that_is_too_long_is_not_used() -> TestResult {
+    let folder = Folder::new("words")?;
+    let mut room = Room::new(folder.home()?)?;
+    let long = "x".repeat(256);
+    let page = format!("https://example.com/{}", "x".repeat(2048));
+    let cases = [
+        (
+            "light",
+            json!({"state_topic": "on", "effect_state_topic": "s", "effect_command_topic": "e", "effect_list": ["a"]}),
+            "effect",
+            ["a".to_owned(), long.clone()],
+        ),
+        (
+            "fan",
+            json!({"direction_state_topic": "s", "direction_command_topic": "d"}),
+            "direction",
+            ["forward".to_owned(), long.clone()],
+        ),
+        (
+            "vacuum",
+            json!({"state_topic": "s", "supported_features": ["fan_speed"]}),
+            "fan_speed",
+            [
+                r#"{"fan_speed": "low"}"#.to_owned(),
+                json!({ "fan_speed": long }).to_string(),
+            ],
+        ),
+        (
+            "update",
+            json!({"state_topic": "s"}),
+            "installed_version",
+            ["1.0".to_owned(), long.clone()],
+        ),
+        (
+            "update",
+            json!({"latest_version_topic": "s"}),
+            "latest_version",
+            ["1.0".to_owned(), long.clone()],
+        ),
+        (
+            "update",
+            json!({"state_topic": "s"}),
+            "title",
+            [
+                r#"{"title": "Lamp"}"#.to_owned(),
+                json!({ "title": long }).to_string(),
+            ],
+        ),
+        (
+            "update",
+            json!({"state_topic": "s"}),
+            "release_url",
+            [
+                r#"{"release_url": "https://example.com/a"}"#.to_owned(),
+                json!({ "release_url": page }).to_string(),
+            ],
+        ),
+    ];
+    for (kind, says, attribute, [short, long]) in cases {
+        let mut says = says;
+        says["name"] = json!("a");
+        says["command_topic"] = json!("c");
+        let topic = format!("homeassistant/{kind}/a/config");
+        room.say(&topic, &says.to_string(), false)?;
+        let known = |room: &Room| {
+            let state = room.home.states().get(&format!("{kind}.a"));
+            state.and_then(|state| state.attributes.get(attribute).cloned())
+        };
+        room.say("on", "ON", false)?;
+        room.say("s", &short, false)?;
+        room.wait(EACH)?;
+        let before = known(&room);
+        assert!(
+            before.as_ref().is_some_and(|it| !it.is_null()),
+            "{attribute}"
+        );
+        room.say("s", &long, false)?;
+        room.wait(EACH)?;
+        assert_eq!(known(&room), before, "{attribute}");
+        room.say(&topic, "", false)?;
+    }
+    Ok(())
+}
+
+/// A place at which something was announced is forgotten with it.
+#[test]
+fn nothing_is_left_of_a_place_when_the_thing_has_gone() -> TestResult {
+    let folder = Folder::new("places")?;
+    let mut room = Room::new(folder.home()?)?;
+    let part =
+        json!({"platform": "switch", "command_topic": "c", "unique_id": "a", "state_topic": "s"});
+    let whole = |part: &Value| {
+        json!({
+            "device": { "identifiers": "d" }, "origin": { "name": "t" }, "components": { "a": part },
+        })
+        .to_string()
+    };
+    let topic = "homeassistant/device/d/config";
+    room.say(topic, &whole(&part), false)?;
+    assert_eq!(room.devices.by_source.len(), 1);
+    room.say(topic, &whole(&json!({"platform": "switch"})), false)?;
+    assert_eq!(room.shown().len(), 0);
+    assert_eq!(room.devices.by_source.len(), 0);
+    room.say(topic, &whole(&part), false)?;
+    room.devices.fails_at = Some("strange");
+    room.say("s", "strange", false)?;
+    assert_eq!(room.devices.by_source.len(), 0);
+    Ok(())
+}
+
 #[test]
 fn a_siren_sounds_on_when_it_is_announced_again() -> TestResult {
     let folder = Folder::new("siren")?;

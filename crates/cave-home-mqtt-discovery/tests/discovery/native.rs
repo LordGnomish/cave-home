@@ -132,6 +132,34 @@ async fn a_device_with_esphome_and_an_inverter_are_there_once() -> TestResult {
     hub.stop().await
 }
 
+/// Whichever adapter brings it in: nobody has to be told of a new one. That
+/// somebody sees a device in the network does not bring it into the home.
+#[tokio::test]
+async fn any_adapter_with_the_same_address_counts() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let device = hub.device("plug").await?;
+    let about = json!({ "name": "Announced", "connections": [["mac", ADDRESS]] });
+    device
+        .say("homeassistant/switch/plug/config", announced(&about))
+        .await?;
+    hub.until("it is there", |hub| hub.ids().len() == 1).await?;
+    let mut seen = plug();
+    seen.platform = "network".to_owned();
+    seen.domain = "device_tracker".to_owned();
+    seen.unique_id = "seen".to_owned();
+    hub.home.add_entity(seen, None)?;
+    plug_in(&hub, "reading").await?;
+    let both = ["device_tracker.plug", "light.reading", "switch.announced"];
+    hub.until("all of them are there", |hub| hub.ids() == both)
+        .await?;
+    let mut own = plug();
+    own.platform = "something_new".to_owned();
+    hub.home.add_entity(own, None)?;
+    hub.until_it_is_gone("switch.announced").await?;
+    hub.stop().await
+}
+
 /// Which of the two is first is a matter of moments.
 #[tokio::test]
 async fn it_goes_when_the_hub_begins_to_speak_to_it_and_comes_back_when_it_ends() -> TestResult {
