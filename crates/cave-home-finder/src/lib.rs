@@ -2,3 +2,4 @@
 //! The home finds what is in it.
 
 mod dns;
+mod text;
