@@ -51,10 +51,6 @@ impl Inner {
     /// Tell the rules that the home stops, and wait for what they do then, but
     /// not for ever. What rules were doing before ends.
     pub fn tell_the_stop(&self, runtime: &Runtime) {
-        let is_heard = |(event, count): &(String, usize)| event == STOP && *count > 0;
-        if !self.bus.async_listeners().iter().any(is_heard) {
-            return;
-        }
         self.engine.end_runs();
         self.tell(STOP);
         let done = async {

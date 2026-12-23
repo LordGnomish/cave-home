@@ -6,41 +6,53 @@
 //! has an answer again, because a template is asked at every change of anything
 //! in the home.
 
+use std::cell::RefCell;
 use std::fmt::{Debug, Write};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::OnceLock;
+use std::thread::LocalKey;
 
 use cave_home_automation::automation::{Action, AutomationConfig, Trigger};
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
-use tracing::subscriber::{DefaultGuard, set_default};
+use tracing::subscriber::set_global_default;
 use tracing::{Event, Metadata, Subscriber};
 
 use crate::forms::read;
 use crate::support::{Home, NOTHING, TestResult, becomes_on, call, rule};
 
-/// The log of this thread, for as long as it is there.
-struct Log {
-    lines: Arc<Mutex<Vec<String>>>,
-    _held: DefaultGuard,
+thread_local! {
+    static LINES: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
 }
+
+/// The log of this thread, for as long as it is there.
+///
+/// One writer serves all threads from the first test to the last: `tracing`
+/// remembers for each place in the program whether anybody listens to it, and
+/// a writer that comes or goes on another thread at that moment can make it
+/// forget.
+struct Log(&'static LocalKey<RefCell<Option<Vec<String>>>>);
 
 impl Log {
     fn new() -> Self {
-        let lines = Arc::default();
-        Self {
-            lines: Arc::clone(&lines),
-            _held: set_default(Writer(lines)),
-        }
+        static WRITER: OnceLock<bool> = OnceLock::new();
+        WRITER.get_or_init(|| set_global_default(Writer).is_ok());
+        LINES.set(Some(Vec::new()));
+        Self(&LINES)
     }
 
     /// The lines since the last time.
     fn lines(&self) -> Vec<String> {
-        let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
-        std::mem::take(&mut *lines)
+        self.0.replace(Some(Vec::new())).unwrap_or_default()
     }
 }
 
-struct Writer(Arc<Mutex<Vec<String>>>);
+impl Drop for Log {
+    fn drop(&mut self) {
+        self.0.set(None);
+    }
+}
+
+struct Writer;
 
 /// `WARN message field=value`
 struct Line(String);
@@ -62,8 +74,7 @@ impl Subscriber for Writer {
     fn event(&self, event: &Event<'_>) {
         let mut line = Line(event.metadata().level().to_string());
         event.record(&mut line);
-        let mut lines = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        lines.push(line.0);
+        LINES.with_borrow_mut(|lines| lines.as_mut().map(|lines| lines.push(line.0)));
     }
 
     fn new_span(&self, _span: &Attributes<'_>) -> Id {

@@ -190,7 +190,7 @@ impl Home {
     /// The bus of the home: `state_changed` for every state, `call_service`
     /// for every call, `automation_triggered` for every automation that begins,
     /// `homeassistant_start` and `homeassistant_started` a moment after the
-    /// start, `homeassistant_stop` before the stop if somebody listens to it,
+    /// start, `homeassistant_stop` before the stop,
     /// and whatever the parts of the program tell each other.
     ///
     /// A listener runs on the thread and inside the call that fires the event,

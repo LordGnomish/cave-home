@@ -147,7 +147,9 @@ async fn calls(course: &Course<'_>) -> Result<Value, Failed> {
     }
     let listening = home.heard_calls();
     for rule in rules {
-        home.add(rule.config)?;
+        // A rule that is written down and read again is the same.
+        let written = serde_json::to_string(&rule.config)?;
+        home.add(serde_json::from_str(&written)?)?;
     }
     let mut moment = tokio::time::Instant::now();
     for step in &course.steps {

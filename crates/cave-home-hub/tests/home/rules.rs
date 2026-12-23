@@ -302,14 +302,19 @@ async fn rules_are_read_again() -> TestResult {
     let wrong = wrong.err().ok_or("there is a mistake")?.to_string();
     assert!(wrong.contains("a rule needs `triggers`"), "{wrong}");
     assert_eq!(ids(), ["a", "b", "c"]);
-    // Nor does a rule that the home does not take.
-    write(
-        TWO.replace("Hall", "Other")
-            + "- id: d\n  triggers: { trigger: time, at: \"{{ 'x' }}\" }\n  actions: [{ delay: 1 }]\n",
-    );
-    assert!(call(&home, "automation.reload", json!({})).await.is_err());
+    // Nor does a rule that the home does not take, behind others that are new.
+    assert!(home.automations().set_enabled("a", false));
+    let never = r#"
+- id: d
+  triggers: { trigger: time, at: "{{ 'x' }}" }
+  actions: [{ delay: 1 }]
+"#;
+    write(TWO.replace("Hall", "Other") + &STOPS.replace("stops", "aa") + never);
+    let refused = call(&home, "automation.reload", json!({})).await;
+    assert!(refused.is_err());
     assert_eq!(ids(), ["a", "b", "c"]);
-    assert_eq!(state(&home, "automation.hall_light").as_deref(), Some("on"));
+    let hall = state(&home, "automation.hall_light");
+    assert_eq!(hall.as_deref(), Some("off"));
     assert_eq!(state(&home, "automation.other_light"), None);
 
     write("[]".to_owned());

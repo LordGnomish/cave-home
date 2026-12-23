@@ -715,6 +715,16 @@ actions test.say
         count: 1
         sequence:
           - condition: state
+            entity_id: [light.shelf, light.desk]
+            attribute: brightness
+            match: any
+            state: 10
+          - action: test.say
+            data: { text: one is dim }
+    - repeat:
+        count: 1
+        sequence:
+          - condition: state
             entity_id: sensor.mode
             state: input_select.mode
           - action: test.say
@@ -920,6 +930,8 @@ actions test.say
 +1 call automation.trigger {"entity_id": "automation.desk"}
 +1 call automation.turn_off {"entity_id": "automation.desk", "stop_actions": false}
 +10 call automation.toggle {"entity_id": "automation.desk"}
++1 call automation.toggle {"entity_id": "automation.desk"}
++1 call automation.turn_on {"entity_id": "all"}
 +1 call automation.trigger {"entity_id": "automation.desk"}
 +1 call automation.turn_off {"entity_id": "automation.desk"}
 +10 call automation.turn_on {"entity_id": "automation.desk"}
@@ -1024,6 +1036,7 @@ actions test.say
 zone Europe/Berlin
 start 2026-01-14T20:00:00+01:00
 state time.quiet 21:30:00
+state sensor.text 2026-01-15T07:10:00+00:00
 state sensor.sunrise 2026-01-15T07:10:00+00:00 {"device_class": "timestamp"}
 actions test.quiet
 --- rules
@@ -1035,6 +1048,17 @@ actions test.quiet
     - condition: time
       after: time.quiet
       before: sensor.sunrise
+  actions:
+    - action: test.quiet
+- alias: No time
+  triggers:
+    - trigger: time_pattern
+      hours: "/3"
+    - trigger: time
+      at: sensor.text
+  conditions:
+    - condition: time
+      before: sensor.text
   actions:
     - action: test.quiet
 --- course
@@ -1069,3 +1093,19 @@ actions test.say
 --- course
 +30 set input_boolean.a on
 +300000
+
+=== the time behind a mistake
+start 2026-01-14T11:28:00+00:00
+state input_boolean.a off
+state sensor.n unknown
+actions test.say
+--- rules
+- alias: Behind
+  triggers:
+    - trigger: template
+      value_template: "{% if is_state('input_boolean.a', 'on') %}{{ now().minute >= 30 or states('sensor.n') | float > 1 }}{% endif %}"
+  actions:
+    - action: test.say
+--- course
++30 set input_boolean.a on
++300
