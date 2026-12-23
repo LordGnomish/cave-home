@@ -233,9 +233,7 @@ impl Pump {
         let writes: VecDeque<Write> = wishes
             .into_iter()
             .filter(|(point, wanted)| {
-                let taken = self.taken.get(point).map(|(taken, _)| taken);
-                let now = taken.or_else(|| self.says(*point));
-                let is_so = now.is_some_and(|now| now.is_as_good_as(wanted));
+                let is_so = self.is_so(*point, wanted);
                 !is_so || is_on_its_way(*point)
             })
             .map(|(point, value)| Write { point, value })
@@ -263,6 +261,14 @@ impl Pump {
         })
     }
 
+    /// Whether `point` is `wanted` already, by what the device has taken last or
+    /// says.
+    fn is_so(&self, point: Point, wanted: &Value) -> bool {
+        let taken = self.taken.get(&point).map(|(taken, _)| taken);
+        let now = taken.or_else(|| self.says(point));
+        now.is_some_and(|now| now.is_as_good_as(wanted))
+    }
+
     /// The seconds since 1970, by the clock of the home.
     fn time(&self) -> i64 {
         self.place.home.clock().now().unix_timestamp()
@@ -275,7 +281,14 @@ impl Pump {
         let lasts = seconds(wish.lasts.unwrap_or(usually));
         // What is on its way back is wanted warm once more.
         self.jobs.retain(|job| !matches!(job.why, For::WayBack(_)));
-        let writes = raised.iter().map(|raised| Write {
+        // What is so already need not be written, unless something is on its way
+        // that may change it.
+        let is_quiet = self.current.is_none();
+        let raising = raised.iter().filter(|raised| {
+            let is_so = self.is_so(raised.point, &raised.to);
+            !(is_quiet && is_so)
+        });
+        let writes = raising.map(|raised| Write {
             point: raised.point,
             value: raised.to.clone(),
         });
@@ -290,7 +303,7 @@ impl Pump {
                        changed nothing";
             NotDone::Unsuitable(why.to_owned())
         })?;
-        Ok(Some(Job {
+        Ok((!writes.is_empty()).then(|| Job {
             writes,
             from: now,
             at_the_latest: now,
