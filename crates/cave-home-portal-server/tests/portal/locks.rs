@@ -129,6 +129,94 @@ async fn whoever_types_another_code_is_told_so() -> TestResult {
     hub.stop().await
 }
 
+/// Five codes that did not work are enough for a while, whoever types them, and
+/// whether the lock says so or stays as it is. The next one is not even handed
+/// to it, and the page says when to try again.
+#[tokio::test]
+async fn after_five_codes_the_lock_waits() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let (door, mut door_asked) = hub.add_switched("lock", "Door", "locked", Does::AsAsked)?;
+    let (gate, mut gate_asked) =
+        hub.add_switched("lock", "Gate", "locked", Does::Nothing(&NOT_IT))?;
+    let (hatch, mut hatch_asked) = hub.add_switched("lock", "Hatch", "locked", Does::Silently)?;
+    let mut browsers = [hub.signed_in("en").await?, hub.signed_in("en").await?];
+    // One that does not even look like a code, one that the lock refuses, and
+    // one of which it says nothing.
+    for (id, code, status) in [
+        (&door, "1", 422),
+        (&gate, "111111", 422),
+        (&hatch, "111111", 303),
+    ] {
+        hub.report(id, "locked", wants_a_code())?;
+        let page = format!("/device/{id}");
+        let before = hub.lines.all().len();
+        for number in 0..8 {
+            let browser = &mut browsers[number % 2];
+            let token = browser.get("/sign-out").await?.token()?;
+            let code = if number < 5 { code } else { CODE };
+            let fields = fields(id, "unlock", code, &token);
+            let answer = browser.post(&page, &fields).await?;
+            if number < 5 {
+                assert_eq!(answer.status, status, "{id} {number}: {answer:?}");
+                continue;
+            }
+            assert_eq!(answer.status, 429, "{id} {number}: {answer:?}");
+            assert!(
+                answer
+                    .body
+                    .contains("The lock takes no code at the moment<")
+            );
+            has_no_code(&answer);
+            // Without the script it is on the page of the lock.
+            let answer = browser.submit(&page, &fields).await?;
+            assert_eq!(answer.leads_to(), Some(&*page), "{answer:?}");
+            let shown = browser.get(&page).await?.body;
+            let says = "The lock takes no code at the moment. After five that did not work it \
+                        waits for a minute. Then try again.";
+            assert!(shown.contains(says), "{shown}");
+        }
+        let lines = hub.lines.all().split_off(before);
+        let why = "it has had five codes that did not work, so the next one has to wait";
+        let said = lines.iter().filter(|line| line.contains(why));
+        assert_eq!(said.count(), 1, "{lines:?}");
+    }
+    for (asked, times) in [
+        (&mut door_asked, 0),
+        (&mut gate_asked, 5),
+        (&mut hatch_asked, 5),
+    ] {
+        let mut codes = Vec::new();
+        while let Ok(Command::Lock(_, code)) = asked.try_recv() {
+            codes.push(code);
+        }
+        assert_eq!(codes.len(), times);
+        assert!(!codes.contains(&Some(Code::new(CODE.to_owned()))));
+    }
+    hub.stop().await
+}
+
+/// Nobody who knows the code ever waits.
+#[tokio::test]
+async fn a_lock_that_moves_takes_the_next_code() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let (door, mut asked) = hub.add_switched("lock", "Door", "locked", Does::AsAsked)?;
+    let page = format!("/device/{door}");
+    let mut browser = hub.signed_in("en").await?;
+    let token = browser.get("/sign-out").await?.token()?;
+    for _ in 0..4 {
+        for (state, word) in [("locked", "unlock"), ("unlocked", "lock")] {
+            hub.report(&door, state, wants_a_code())?;
+            let fields = fields(&door, word, CODE, &token);
+            let answer = browser.post(&page, &fields).await?;
+            assert_eq!(answer.status, 303, "{answer:?}");
+            assert!(asked.try_recv().is_ok());
+        }
+    }
+    hub.stop().await
+}
+
 /// Whoever has typed the right code need not look for another one.
 #[tokio::test]
 async fn a_lock_whose_codes_nobody_can_read_cannot_do_that() -> TestResult {

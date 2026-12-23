@@ -112,6 +112,8 @@ pub fn settings(folder: &Path) -> (PortalConfig, Lines) {
 pub enum Does {
     /// It does it and reports its new state.
     AsAsked,
+    /// It says that it was asked, and nothing else ever.
+    Silently,
     /// It does not, for this reason.
     Nothing(&'static ControlError),
     /// It has no answer, not even that.
@@ -146,6 +148,7 @@ impl Control for Device {
                     }
                     Ok(())
                 }
+                Does::Silently => Ok(()),
                 Does::Nothing(reason) => Err(reason.clone()),
                 Does::NotAnswer => std::future::pending().await,
             }
