@@ -1,0 +1,322 @@
+// SPDX-License-Identifier: Apache-2.0
+//! A garage door with an `OpenGarage`.
+
+use crate::opengarage::{KEY, OpenGarage};
+use crate::support::{
+    Scratch, TestError, TestResult, attribute, call, home_in, refused, state, until, within,
+};
+use cave_home_cover::garage::{Garage, GarageConfig, GarageStatus, Key, Pace};
+use cave_home_hub::Home;
+use serde_json::{Value, json};
+use std::time::Duration;
+
+const ID: &str = "cover.garage_door";
+const PROBLEM: &str = "binary_sensor.garage_door_problem";
+const CLOSE: &str = "/cc?dkey=example%26key&close=1";
+const OPEN: &str = "/cc?dkey=example%26key&open=1";
+
+struct House {
+    device: OpenGarage,
+    home: Home,
+    garage: Garage,
+    _folder: Scratch,
+}
+
+fn config(device: &OpenGarage) -> Result<GarageConfig, TestError> {
+    let key = Key::new(KEY).ok_or("no key")?;
+    Ok(GarageConfig {
+        port: device.address.port(),
+        name: Some("Garage door".to_owned()),
+        pace: Pace {
+            ask: Duration::from_millis(20),
+            ask_soon: Duration::from_millis(10),
+            longest_pause: Duration::from_millis(100),
+            ..Pace::default()
+        },
+        ..GarageConfig::new(device.address.ip().to_string(), key)
+    })
+}
+
+impl House {
+    async fn start() -> Result<Self, TestError> {
+        Self::set_up(|_| {}).await
+    }
+
+    async fn set_up(change: impl FnOnce(&mut GarageConfig)) -> Result<Self, TestError> {
+        let device = OpenGarage::start().await?;
+        let folder = Scratch::new()?;
+        let home = home_in(&folder)?;
+        let mut config = config(&device)?;
+        change(&mut config);
+        let garage = Garage::start(&config, &home)?;
+        let house = Self {
+            device,
+            home,
+            garage,
+            _folder: folder,
+        };
+        house.until_it_is(GarageStatus::Connected).await?;
+        Ok(house)
+    }
+
+    async fn until_it_is(&self, status: GarageStatus) -> TestResult {
+        until(&self.home, &format!("it is {status:?}"), || {
+            self.garage.status() == status
+        })
+        .await
+    }
+
+    async fn until_state(&self, id: &str, expected: &str) -> TestResult {
+        until(&self.home, &format!("{id} is {expected}"), || {
+            state(&self.home, id) == expected
+        })
+        .await
+    }
+
+    async fn wants(&self, service: &str) -> TestResult {
+        call(&self.home, service, ID, Value::Null).await
+    }
+
+    async fn stop(self) -> TestResult {
+        within(self.garage.stop()).await?;
+        within(self.home.stop()).await??;
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn the_door_the_car_and_the_air_are_in_the_home() -> TestResult {
+    let house = House::start().await?;
+    for (id, expected, class) in [
+        (ID, "closed", json!("garage")),
+        (PROBLEM, "off", json!("problem")),
+        ("binary_sensor.garage_door_vehicle", "on", Value::Null),
+        ("sensor.garage_door_distance", "23", json!("distance")),
+        (
+            "sensor.garage_door_signal_strength",
+            "-61",
+            json!("signal_strength"),
+        ),
+        (
+            "sensor.garage_door_temperature",
+            "11.5",
+            json!("temperature"),
+        ),
+        ("sensor.garage_door_humidity", "60", json!("humidity")),
+    ] {
+        assert_eq!(state(&house.home, id), expected, "{id}");
+        assert_eq!(attribute(&house.home, id, "device_class"), class, "{id}");
+    }
+    // It opens and closes, and no more.
+    assert_eq!(attribute(&house.home, ID, "supported_features"), json!(3));
+    let devices = house.home.devices().list();
+    assert_eq!(devices[0].sw_version, Some("1.2.7".to_owned()));
+    // Somebody drives away and leaves the door open.
+    house.device.is("vehicle", 0);
+    house.device.is("door", 1);
+    house.until_state(ID, "open").await?;
+    house
+        .until_state("binary_sensor.garage_door_vehicle", "off")
+        .await?;
+    house.device.is("door", 5);
+    house.until_state(ID, "unknown").await?;
+    assert_eq!(house.device.orders(), [""; 0]);
+    house.stop().await
+}
+
+#[tokio::test]
+async fn a_device_without_a_name_and_without_more_sensors() -> TestResult {
+    let device = OpenGarage::start().await?;
+    for name in ["name", "temp", "humid"] {
+        device.forgets(name);
+    }
+    device.is("vehicle", 3);
+    let folder = Scratch::new()?;
+    let home = home_in(&folder)?;
+    let config = GarageConfig {
+        name: None,
+        ..config(&device)?
+    };
+    let garage = Garage::start(&config, &home)?;
+    until(&home, "the door is there", || state(&home, ID) == "closed").await?;
+    assert_eq!(home.entities().list().len(), 4);
+    within(garage.stop()).await?;
+    assert_eq!(state(&home, ID), "unavailable");
+    within(home.stop()).await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_door_opens_and_closes() -> TestResult {
+    let house = House::start().await?;
+    house.wants("cover.open_cover").await?;
+    house.until_state(ID, "opening").await?;
+    // Two people at once: a second order could stop it.
+    house.wants("cover.open_cover").await?;
+    let said = refused(&house.home, "cover.close_cover", ID).await?;
+    assert!(said.contains("moves at the moment"), "{said}");
+    house.device.is("door", 1);
+    house.until_state(ID, "open").await?;
+    // It is open already.
+    house.wants("cover.open_cover").await?;
+    house.wants("cover.close_cover").await?;
+    house.until_state(ID, "closing").await?;
+    house.device.is("door", 0);
+    house.until_state(ID, "closed").await?;
+    assert_eq!(house.device.orders(), [OPEN, CLOSE]);
+    assert_eq!(state(&house.home, PROBLEM), "off");
+    house.stop().await
+}
+
+/// What the home knows can be some seconds old. It asks before it moves a door.
+#[tokio::test]
+async fn a_door_somebody_has_closed_by_hand_is_not_moved() -> TestResult {
+    let house = House::set_up(|config| {
+        config.pace.ask = Duration::from_secs(3600);
+    })
+    .await?;
+    house.device.is("door", 1);
+    house.wants("cover.open_cover").await?;
+    assert_eq!(house.device.orders(), [""; 0]);
+    house.stop().await
+}
+
+/// One that can tell the door which way to go can turn it round.
+#[tokio::test]
+async fn a_door_that_knows_both_ways_can_be_turned() -> TestResult {
+    let house = House::start().await?;
+    house.device.is("secv", 2);
+    house.wants("cover.open_cover").await?;
+    house.device.is("door", 4);
+    house.until_state(ID, "opening").await?;
+    house.wants("cover.close_cover").await?;
+    house.device.is("door", 3);
+    house.until_state(ID, "closing").await?;
+    house.device.is("door", 2);
+    house.until_state(ID, "closing").await?;
+    house.device.is("door", 0);
+    house.until_state(ID, "closed").await?;
+    assert_eq!(house.device.orders(), [OPEN, CLOSE]);
+    house.stop().await
+}
+
+#[tokio::test]
+async fn a_door_that_did_not_close_is_a_problem() -> TestResult {
+    let house = House::set_up(|config| {
+        config.pace.travel = Duration::from_millis(300);
+    })
+    .await?;
+    house.device.is("door", 1);
+    house.until_state(ID, "open").await?;
+    house.wants("cover.close_cover").await?;
+    house.until_state(PROBLEM, "on").await?;
+    assert_eq!(state(&house.home, ID), "open");
+    assert_eq!(
+        attribute(&house.home, PROBLEM, "reason"),
+        json!("it was to close, and has not")
+    );
+    // Nobody gives the order again but a person.
+    assert_eq!(house.device.orders(), [CLOSE]);
+    house.device.is("door", 1);
+    house.wants("cover.close_cover").await?;
+    house.device.is("door", 0);
+    house.until_state(PROBLEM, "off").await?;
+    house.stop().await
+}
+
+#[tokio::test]
+async fn something_in_the_way_is_said() -> TestResult {
+    let house = House::start().await?;
+    house.device.is("door", 1);
+    house.until_state(ID, "open").await?;
+    house.wants("cover.close_cover").await?;
+    house.device.is("obstruct", 1);
+    house.until_state(PROBLEM, "on").await?;
+    assert_eq!(
+        attribute(&house.home, PROBLEM, "reason"),
+        json!("it was to close, and has not: something is in its way")
+    );
+    let said = refused(&house.home, "cover.close_cover", ID).await?;
+    assert!(said.contains("in the way"), "{said}");
+    assert_eq!(house.device.orders(), [CLOSE]);
+    house.stop().await
+}
+
+#[tokio::test]
+async fn what_the_device_says_no_with_is_a_sentence() -> TestResult {
+    let house = House::start().await?;
+    for (number, expected) in [
+        (2, "does not take the key"),
+        (16, "update its software"),
+        (48, "cannot move the door"),
+        (77, "number 77"),
+    ] {
+        house.device.answers(number);
+        let said = refused(&house.home, "cover.open_cover", ID).await?;
+        assert!(said.contains(expected), "{said}");
+        assert!(!said.contains("example"), "{said}");
+    }
+    assert_eq!(state(&house.home, ID), "closed");
+    house.stop().await
+}
+
+/// The door may move already, so nobody gives the order again.
+#[tokio::test]
+async fn an_order_without_an_answer_is_given_once() -> TestResult {
+    let house = House::set_up(|config| {
+        config.pace.answer = Duration::from_millis(300);
+    })
+    .await?;
+    house.device.is_slow(Duration::from_secs(3600));
+    let said = refused(&house.home, "cover.open_cover", ID).await?;
+    assert!(said.contains("look at the door"), "{said}");
+    assert!(!said.contains("example"), "{said}");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(house.device.orders(), [OPEN]);
+    house.stop().await
+}
+
+#[tokio::test]
+async fn a_device_that_comes_back_is_found_again() -> TestResult {
+    let mut house = House::start().await?;
+    house.device.goes_away().await;
+    house.until_it_is(GarageStatus::Away).await?;
+    house.until_state(ID, "unavailable").await?;
+    house.device.is("door", 1);
+    house.device.comes_back().await?;
+    house.until_state(ID, "open").await?;
+    house.stop().await
+}
+
+#[tokio::test]
+async fn something_else_at_the_address_is_no_door() -> TestResult {
+    let house = House::start().await?;
+    let long = "x".repeat(100 * 1024);
+    for odd in ["<html>", "{}", "[1]", "{\"door\":", &long] {
+        house.device.says(Some(odd));
+        house.until_it_is(GarageStatus::OtherDevice).await?;
+        house.until_state(ID, "unavailable").await?;
+        house.device.says(None);
+        house.until_it_is(GarageStatus::Connected).await?;
+    }
+    // The one of the neighbours.
+    house.device.is("mac", "00:00:5E:00:53:02");
+    house.until_it_is(GarageStatus::OtherDevice).await?;
+    house.until_state(ID, "unavailable").await?;
+    house.stop().await
+}
+
+#[tokio::test]
+async fn nobody_reads_the_key_in_the_settings() -> TestResult {
+    let device = OpenGarage::start().await?;
+    assert!(!format!("{:?}", config(&device)?).contains("example"));
+    let folder = Scratch::new()?;
+    let home = home_in(&folder)?;
+    let odd = GarageConfig {
+        host: "example.com/x?".to_owned(),
+        ..config(&device)?
+    };
+    assert!(Garage::start(&odd, &home).is_err());
+    within(home.stop()).await??;
+    Ok(())
+}

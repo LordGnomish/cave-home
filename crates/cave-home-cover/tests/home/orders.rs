@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What somebody wants of a motor behind the box, and what comes of it.
+
+use crate::devices::{AWNING, awning, garage_door, shutter};
+use crate::support::{House, TestResult, quick, within};
+use crate::tahoma::Obeys;
+use cave_home_cover::somfy::Pace;
+use serde_json::{Value, json};
+use std::time::Duration;
+
+const ID: &str = "cover.terrace_awning";
+const PROBLEM: &str = "binary_sensor.terrace_awning_problem";
+
+#[tokio::test]
+async fn an_awning_goes_where_somebody_wants_it() -> TestResult {
+    let house = House::with(vec![awning()]).await?;
+    house.call("cover.close_cover", ID, Value::Null).await?;
+    house.until_state(ID, "closed").await?;
+    house.call("cover.open_cover", ID, Value::Null).await?;
+    house.until_state(ID, "open").await?;
+    house
+        .call("cover.set_cover_position", ID, json!({ "position": 30 }))
+        .await?;
+    house.call("cover.stop_cover", ID, Value::Null).await?;
+    let button = "button.terrace_awning_my_position";
+    house.call("button.press", button, Value::Null).await?;
+    let orders = house.tahoma.orders();
+    let orders: Vec<_> = orders
+        .iter()
+        .map(|(url, command, parameters)| (url.as_str(), command.as_str(), parameters.clone()))
+        .collect();
+    let nothing = json!([]);
+    assert_eq!(
+        orders,
+        [
+            (AWNING, "undeploy", nothing.clone()),
+            (AWNING, "deploy", nothing.clone()),
+            (AWNING, "setDeployment", json!([30])),
+            (AWNING, "stop", nothing.clone()),
+            (AWNING, "my", nothing),
+        ]
+    );
+    house
+        .until("the button says when", || {
+            house.state(button).starts_with("20")
+        })
+        .await?;
+    house.stop().await
+}
+
+#[tokio::test]
+async fn a_motor_that_runs_is_opening_or_closing() -> TestResult {
+    let house = House::with(vec![awning(), shutter("io://1234-1234-1234/5", "Hall")]).await?;
+    house.tahoma.behave(|manners| manners.obeys = Obeys::Starts);
+    house.call("cover.close_cover", ID, Value::Null).await?;
+    house.until_state(ID, "closing").await?;
+    house.tahoma.arrives();
+    house.until_state(ID, "closed").await?;
+    let position = json!({ "position": 60 });
+    house
+        .call("cover.set_cover_position", "cover.hall", position)
+        .await?;
+    house.until_state("cover.hall", "opening").await?;
+    house.tahoma.arrives();
+    house.until_state("cover.hall", "closed").await?;
+    assert_eq!(house.attribute("cover.hall", "current_position"), json!(60));
+    house.stop().await
+}
+
+/// Somebody has pressed the switch at the wall.
+#[tokio::test]
+async fn a_motor_says_itself_that_it_moves() -> TestResult {
+    let url = "io://1234-1234-1234/5";
+    let house = House::with(vec![shutter(url, "Hall")]).await?;
+    house.tahoma.says(url, "core:TargetClosureState", 20);
+    house.tahoma.says(url, "core:MovingState", true);
+    house.until_state("cover.hall", "opening").await?;
+    house.tahoma.says(url, "core:ClosureState", 0);
+    house.until_state("cover.hall", "closing").await?;
+    house.tahoma.says(url, "core:MovingState", false);
+    house.until_state("cover.hall", "closed").await?;
+    house.stop().await
+}
+
+/// It is told to whoever has asked, and it is in the home for the others.
+#[tokio::test]
+async fn a_locked_motor_is_an_error_for_whoever_asks() -> TestResult {
+    let house = House::with(vec![awning()]).await?;
+    for (why, expected) in [
+        (
+            "PRIORITY_LOCK__WIND",
+            "its protection against wind holds it",
+        ),
+        ("NONEXEC_BLOCKED_BY_HAZARD", "something is in its way"),
+    ] {
+        house
+            .tahoma
+            .behave(|manners| manners.obeys = Obeys::Refuses(why));
+        let said = house.refused("cover.open_cover", ID).await?;
+        assert!(
+            said.contains(&format!("{ID}: it did not move: {expected}")),
+            "{said}"
+        );
+        house
+            .until("everybody knows why", || {
+                house.attribute(PROBLEM, "reason") == json!(expected)
+            })
+            .await?;
+        assert_eq!(house.state(PROBLEM), "on");
+    }
+    // The next time all is well.
+    house.tahoma.behave(|manners| manners.obeys = Obeys::AtOnce);
+    house.call("cover.open_cover", ID, Value::Null).await?;
+    house.until_state(PROBLEM, "off").await?;
+    house.stop().await
+}
+
+/// Nobody waits for the end of the way, and the problem is there all the same.
+#[tokio::test]
+async fn an_order_that_fails_half_way_is_a_problem() -> TestResult {
+    let house = House::with(vec![awning()]).await?;
+    house.tahoma.behave(|manners| manners.obeys = Obeys::Starts);
+    house.call("cover.close_cover", ID, Value::Null).await?;
+    house.until_state(ID, "closing").await?;
+    assert_eq!(house.state(PROBLEM), "off");
+    house.tahoma.says(AWNING, "core:DeploymentState", 25);
+    house.tahoma.fails("WHILEEXEC_BLOCKED_BY_HAZARD");
+    house.until_state(PROBLEM, "on").await?;
+    assert_eq!(house.state(ID), "open");
+    assert_eq!(house.attribute(ID, "current_position"), json!(25));
+    assert_eq!(
+        house.attribute(PROBLEM, "reason"),
+        json!("something is in its way")
+    );
+    house.stop().await
+}
+
+/// Two people at once: the box ends what the first one wanted, and that is no
+/// problem.
+#[tokio::test]
+async fn whoever_comes_last_is_obeyed() -> TestResult {
+    let house = House::with(vec![awning()]).await?;
+    house.tahoma.behave(|manners| manners.obeys = Obeys::Starts);
+    house.call("cover.open_cover", ID, Value::Null).await?;
+    house.until_state(ID, "opening").await?;
+    house.call("cover.close_cover", ID, Value::Null).await?;
+    let overtaken = json!({
+        "name": "ExecutionStateChangedEvent", "execId": "exec-1", "newState": "FAILED",
+        "failureTypeCode": 106, "failureType": "CMDCANCELLED",
+    });
+    house.tahoma.happens(&overtaken);
+    house.until_state(ID, "closing").await?;
+    house.until_heard().await?;
+    assert_eq!(house.state(ID), "closing");
+    assert_eq!(house.state(PROBLEM), "off");
+    house.tahoma.arrives();
+    house.until_state(ID, "closed").await?;
+    house.stop().await
+}
+
+#[tokio::test]
+async fn many_at_once_all_get_their_turn() -> TestResult {
+    let devices = (0..12).map(|number| {
+        shutter(
+            &format!("io://1234-1234-1234/{number}"),
+            &format!("Window {number}"),
+        )
+    });
+    let house = House::with(devices.collect()).await?;
+    house.call("cover.open_cover", "all", Value::Null).await?;
+    for number in 0..12 {
+        let id = format!("cover.window_{number}");
+        house.until_state(&id, "open").await?;
+    }
+    assert_eq!(house.tahoma.orders().len(), 12);
+    house.stop().await
+}
+
+#[tokio::test]
+async fn a_busy_box_is_asked_again_and_not_for_ever() -> TestResult {
+    let house = House::with(vec![awning()]).await?;
+    house.tahoma.behave(|manners| manners.busy_orders = 3);
+    house.call("cover.close_cover", ID, Value::Null).await?;
+    assert_eq!(house.tahoma.commands(), ["undeploy"]);
+    assert_eq!(house.tahoma.asked("exec/apply"), 4);
+    house.tahoma.behave(|manners| manners.busy_orders = 1000);
+    let said = house.refused("cover.open_cover", ID).await?;
+    assert!(said.contains("has too much to do"), "{said}");
+    assert_eq!(house.tahoma.asked("exec/apply"), 9);
+    house.stop().await
+}
+
+/// Somebody opens, the box has no time for it, and somebody else says stop.
+/// When the box has time again, the awning does not start.
+#[tokio::test]
+async fn an_old_order_does_not_come_after_a_new_one() -> TestResult {
+    let house = House::set_up(vec![awning()], |config| {
+        config.pace = Pace {
+            busy_pause: Duration::from_millis(500),
+            ..quick()
+        };
+    })
+    .await?;
+    house.tahoma.behave(|manners| manners.busy_orders = 1);
+    let first = house.refused("cover.open_cover", ID);
+    let second = async {
+        house
+            .until("the first one is too early", || {
+                house.tahoma.asked("exec/apply") == 1
+            })
+            .await?;
+        house.call("cover.stop_cover", ID, Value::Null).await
+    };
+    let (first, second) = tokio::join!(first, second);
+    second?;
+    let first = first?;
+    assert!(first.contains("something else"), "{first}");
+    assert_eq!(house.tahoma.commands(), ["stop"]);
+    house.stop().await
+}
+
+/// The motor may run already, so nobody gives the order again.
+#[tokio::test]
+async fn an_order_without_an_answer_is_not_given_twice() -> TestResult {
+    let house = House::with(vec![garage_door()]).await?;
+    house.tahoma.behave(|manners| {
+        manners.says = Some(("exec/apply", 200, "{\"execId\": ".to_owned()));
+    });
+    let said = house.refused("cover.open_cover", "cover.garage").await?;
+    assert!(said.contains("cannot be read"), "{said}");
+    house.until_heard().await?;
+    assert_eq!(house.tahoma.asked("exec/apply"), 1);
+    house.stop().await
+}
+
+/// The box says nothing about an order that it has taken. Nobody waits longer
+/// than they have to.
+#[tokio::test]
+async fn an_order_nobody_hears_of_is_given() -> TestResult {
+    let house = House::set_up(vec![awning()], |config| {
+        config.pace.first_word = Duration::from_millis(50);
+        config.pace.longest_run = Duration::from_millis(300);
+    })
+    .await?;
+    house
+        .tahoma
+        .behave(|manners| manners.obeys = Obeys::Nothing);
+    house.call("cover.close_cover", ID, Value::Null).await?;
+    house.until_state(ID, "closing").await?;
+    // And it does not close for ever.
+    house.until_state(ID, "open").await?;
+    assert_eq!(house.attribute(ID, "current_position"), json!(40));
+    house.stop().await
+}
+
+#[tokio::test]
+async fn what_a_device_cannot_do_is_refused() -> TestResult {
+    let gate = crate::devices::device(
+        "io://1234-1234-1234/6",
+        "Gate",
+        ["Gate", "SlidingDiscreteGateWithPedestrianPosition"],
+        &["open", "close"],
+        &[("core:OpenClosedState", json!("closed"))],
+    );
+    let house = House::with(vec![gate]).await?;
+    assert_eq!(house.attribute("cover.gate", "device_class"), json!("gate"));
+    let said = house.refused("cover.stop_cover", "cover.gate").await?;
+    assert!(said.contains("cannot do that"), "{said}");
+    house.tahoma.behave(|manners| {
+        let words = r#"{"errorCode":"UNSUPPORTED_OPERATION","error":"No such command : open"}"#;
+        manners.says = Some(("exec/apply", 400, words.to_owned()));
+    });
+    let said = house.refused("cover.open_cover", "cover.gate").await?;
+    assert!(said.contains("No such command"), "{said}");
+    assert_eq!(house.tahoma.orders(), []);
+    house.stop().await
+}
+
+/// No motor runs because the home starts, stops, or finds its box again.
+#[tokio::test]
+async fn nothing_moves_by_itself() -> TestResult {
+    let mut house = House::with(vec![garage_door(), awning()]).await?;
+    house.tahoma.goes_away().await;
+    house.until_state("cover.garage", "unavailable").await?;
+    let said = within(house.call("cover.open_cover", "cover.garage", Value::Null)).await?;
+    // It is not available, so the home asks nobody.
+    said?;
+    house.tahoma.comes_back().await?;
+    house.until_state("cover.garage", "closed").await?;
+    house.until_heard().await?;
+    assert_eq!(house.tahoma.orders(), []);
+    house.stop().await
+}
