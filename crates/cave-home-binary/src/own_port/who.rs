@@ -272,12 +272,12 @@ mod tests {
             ("127.0.0.1:6443", None),
             // Another address, also one this computer may have; another name,
             // also one that begins like it.
-            ("192.0.2.8:6443", Some(421)),
-            ("hub.example.net:6443", Some(421)),
-            ("hub.local.example.net:6443", Some(421)),
-            ("local:6443", Some(421)),
-            ("hub", Some(421)),
-            ("hub:8123", Some(421)),
+            ("192.0.2.8:6443", Some(403)),
+            ("hub.example.net:6443", Some(403)),
+            ("hub.local.example.net:6443", Some(403)),
+            ("local:6443", Some(403)),
+            ("hub", Some(403)),
+            ("hub:8123", Some(403)),
         ] {
             assert_eq!(port.refuses(host, None)?, expected, "{host}");
         }
@@ -305,8 +305,8 @@ mod tests {
             ("[2001:db8::7]:6443", None),
             ("[2001:DB8:0:0::7]:6443", None),
             ("hub:6443", None),
-            ("[2001:db8::8]:6443", Some(421)),
-            ("[2001:db8::7]", Some(421)),
+            ("[2001:db8::8]:6443", Some(403)),
+            ("[2001:db8::7]", Some(403)),
         ] {
             assert_eq!(port.refuses(host, None)?, expected, "{host}");
         }
@@ -344,7 +344,7 @@ mod tests {
             is_encrypted: false,
         };
         assert_eq!(port.refuses("home.example.org:6443", None)?, None);
-        assert_eq!(port.refuses("example.org:6443", None)?, Some(421));
+        assert_eq!(port.refuses("example.org:6443", None)?, Some(403));
         // Nobody else gets there, so nobody else has a name for it.
         let here = Port {
             chosen: "127.0.0.1",
@@ -353,7 +353,7 @@ mod tests {
             is_encrypted: false,
         };
         for host in ["hub:6443", "hub.local:6443"] {
-            assert_eq!(here.refuses(host, None)?, Some(421), "{host}");
+            assert_eq!(here.refuses(host, None)?, Some(403), "{host}");
         }
         Ok(())
     }
@@ -375,7 +375,7 @@ mod tests {
                 address,
                 is_encrypted,
             };
-            let expected = if is_left_out { None } else { Some(421) };
+            let expected = if is_left_out { None } else { Some(403) };
             assert_eq!(port.refuses("127.0.0.1", None)?, expected, "{address}");
             assert_eq!(port.refuses(address, None)?, None, "{address}");
         }

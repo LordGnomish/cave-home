@@ -61,9 +61,9 @@ async fn whoever_asks_for_somebody_else_is_told_where_the_home_is() -> TestResul
     ] {
         let headers = format!("Host: {host}\r\n");
         let answer = ask(&home, "GET /healthz", &headers).await?;
-        assert_eq!(answer.status, 421, "{host}: {answer:?}");
+        assert_eq!(answer.status, 403, "{host}: {answer:?}");
         assert!(
-            answer.body.contains(&format!("http://{address}")),
+            answer.body.contains(&format!("use http://{address} ")),
             "{answer:?}"
         );
         assert!(!lets_others_have_it(&answer), "{answer:?}");
@@ -73,7 +73,7 @@ async fn whoever_asks_for_somebody_else_is_told_where_the_home_is() -> TestResul
             "POST {PODS} HTTP/1.1\r\n{headers}Content-Type: application/json\r\nContent-Length: \
              {length}\r\n\r\n{body}"
         );
-        assert_eq!(home.ask(request).await?.status, 421, "{host}");
+        assert_eq!(home.ask(request).await?.status, 403, "{host}");
         assert!(!home.has_pod("web").await?, "{host}");
     }
     home.stop().await
@@ -117,10 +117,10 @@ async fn the_whole_address_in_the_first_line_says_whom_it_is_for() -> TestResult
         (format!("http://{address}/healthz"), &*here, 200),
         (format!("HTTP://{address}/healthz"), &here, 200),
         (format!("http://{address}/healthz"), elsewhere, 200),
-        ("http://example.net/healthz".to_owned(), &here, 421),
+        ("http://example.net/healthz".to_owned(), &here, 403),
         // This home does not encrypt anything.
-        (format!("https://{address}/healthz"), &here, 421),
-        (format!("ws://{address}/healthz"), &here, 421),
+        (format!("https://{address}/healthz"), &here, 403),
+        (format!("ws://{address}/healthz"), &here, 403),
         (format!("http://somebody@{address}/healthz"), &here, 400),
         // `Host` has to be there all the same.
         (format!("http://{address}/healthz"), "", 400),
@@ -296,7 +296,7 @@ async fn whoever_is_refused_hears_it_before_the_body() -> TestResult {
     for (headers, status) in [
         (
             "Host: example.net\r\nContent-Type: application/json\r\n".to_owned(),
-            421,
+            403,
         ),
         (
             format!("Host: {address}\r\nOrigin: null\r\nContent-Type: application/json\r\n"),
@@ -326,18 +326,26 @@ async fn whoever_is_refused_hears_it_before_the_body() -> TestResult {
 async fn a_refusal_is_a_plain_sentence() -> TestResult {
     let home = Home::start().await?;
     let own = format!("Host: {}\r\n", home.address);
-    for headers in [
-        String::new(),
-        "Host: example.net\r\n".to_owned(),
-        format!("{own}Origin: null\r\n"),
-        format!("{own}Content-Type: text/plain\r\n"),
+    for (headers, stands_alone) in [
+        (String::new(), false),
+        ("Host: example.net\r\n".to_owned(), true),
+        (format!("{own}Origin: null\r\n"), true),
+        (format!("{own}Content-Type: text/plain\r\n"), false),
     ] {
         let answer = ask(&home, &format!("POST {PODS}"), &headers).await?;
-        let status: serde_json::Value = serde_json::from_str(&answer.body)?;
-        // The form in which `kubectl` shows it.
-        assert_eq!(status["kind"], "Status", "{answer:?}");
-        assert_eq!(status["code"], answer.status, "{answer:?}");
-        let message = status["message"].as_str().ok_or("no sentence")?;
+        // The form in which `kubectl` shows it, whatever it was about to do.
+        let message = if stands_alone {
+            let kind = answer.header("content-type");
+            assert_eq!(kind, Some("text/plain; charset=utf-8"), "{answer:?}");
+            assert_eq!(answer.status, 403, "{answer:?}");
+            assert!(!answer.body.contains(['{', '"']), "{answer:?}");
+            answer.body
+        } else {
+            let status: serde_json::Value = serde_json::from_str(&answer.body)?;
+            assert_eq!(status["kind"], "Status", "{answer:?}");
+            assert_eq!(status["code"], answer.status, "{answer:?}");
+            status["message"].as_str().ok_or("no sentence")?.to_owned()
+        };
         assert!(message.split_whitespace().count() > 5, "{message}");
         let lower = message.to_ascii_lowercase();
         for word in [
