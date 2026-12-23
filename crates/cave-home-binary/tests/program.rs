@@ -937,9 +937,12 @@ const PARTS: [&str; 7] = [
 /// Both of its ports are taken all the while, by this test: a home that is
 /// started ends at once, with a message.
 fn plan(data_dir: &Path) -> Result<String, TestError> {
-    let (api, devices) = free_places(own_address())?;
-    let _taken = (TcpListener::bind(api)?, TcpListener::bind(devices)?);
-    let output = start_at("run", data_dir, api, devices)
+    // Opened once and held: a program that another test starts at this moment
+    // inherits a listener, and a port that is let go may still be in use.
+    let address = own_address();
+    let api = TcpListener::bind((address, 0))?;
+    let devices = TcpListener::bind((address, 0))?;
+    let output = start_at("run", data_dir, api.local_addr()?, devices.local_addr()?)
         .arg("--plan")
         .output()?;
     assert!(output.status.success(), "{output:?}");

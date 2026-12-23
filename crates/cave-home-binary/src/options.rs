@@ -3,15 +3,18 @@
 //!
 //! The package has them in one file, [`PATH`], as options of `cave-home run`.
 //! systemd reads it (systemd.exec(5), `EnvironmentFile=`) and puts the options
-//! into the command; the home itself never does. `cave-home config` reads it in
+//! into the command (systemd.service(5), "Command lines"); the home itself never does. `cave-home config` reads it in
 //! the same way, so that a person can look for a slip before the home has to
 //! start with it.
 
 use crate::cli::{self, Command, ParseError};
-use crate::config::ConfigLayer;
+use crate::config::{Config, ConfigLayer};
+use crate::server::not_for_a_home;
 use std::fmt;
 use std::io::ErrorKind;
+use std::iter::Peekable;
 use std::path::Path;
+use std::str::Chars;
 
 /// Where the package puts the file.
 pub const PATH: &str = "/etc/default/cave-home";
@@ -23,8 +26,6 @@ const NAME: &str = "CAVE_HOME_OPTIONS";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Trouble {
     Unreadable(ErrorKind),
-    /// The quotes around the options are not one pair.
-    Quotes,
     /// One of the options is not right.
     Option(ParseError),
     /// It is right, and does not start a home.
@@ -35,11 +36,6 @@ impl fmt::Display for Trouble {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unreadable(reason) => write!(f, "the file cannot be read ({reason})"),
-            Self::Quotes => write!(
-                f,
-                "after `{NAME}=` come the options, with one `\"` before the first and one after \
-                 the last"
-            ),
             Self::Option(error) => error.fmt(f),
             Self::NotForAHome(option) => write!(f, "`{option}` starts no home: leave it out"),
         }
@@ -65,15 +61,8 @@ pub fn read(path: &Path) -> Result<Option<ConfigLayer>, Trouble> {
 /// # Errors
 /// The home would not start with it.
 pub fn in_text(text: &str) -> Result<ConfigLayer, Trouble> {
-    let mut values = text.lines().rev().filter_map(|line| {
-        let (name, value) = line.split_once('=')?;
-        (name.trim() == NAME).then(|| value.trim())
-    });
-    let options = without_quotes(values.next().unwrap_or_default()).ok_or(Trouble::Quotes)?;
-    // systemd parts them where there is space, whatever is around it.
-    let words: Vec<String> = std::iter::once("run")
-        .chain(options.split_whitespace())
-        .map(str::to_owned)
+    let words: Vec<String> = std::iter::once("run".to_owned())
+        .chain(words_in(text))
         .collect();
     match cli::parse(&words) {
         Ok(Command::Run { flags }) => Ok(*flags),
@@ -86,14 +75,132 @@ pub fn in_text(text: &str) -> Result<ConfigLayer, Trouble> {
     }
 }
 
-/// `value` without the pair of quotes around it, if it has one. `None` if it
-/// has any others.
-fn without_quotes(value: &str) -> Option<&str> {
-    let quotes = ['"', '\''];
-    let inside = quotes.into_iter().find_map(|quote| {
-        let rest = value.strip_prefix(quote)?;
-        rest.strip_suffix(quote)
-    });
-    let inside = inside.unwrap_or(value);
-    (!inside.contains(quotes)).then_some(inside)
+/// The options in `text` as the service gets them, a word for each.
+#[must_use]
+pub fn words_in(text: &str) -> Vec<String> {
+    let mut left = text.chars().peekable();
+    let mut options = String::new();
+    while let Some(&first) = left.peek() {
+        if first.is_whitespace() {
+            left.next();
+        } else if matches!(first, '#' | ';') {
+            rest_of_line(&mut left);
+        } else {
+            let mut name = String::new();
+            let ends = left.by_ref().find(|&c| {
+                let ends = matches!(c, '=' | '\n');
+                if !ends {
+                    name.push(c);
+                }
+                ends
+            });
+            if ends == Some('=') {
+                let value = value(&mut left);
+                // The last one counts.
+                if name.trim_end() == NAME {
+                    options = value;
+                }
+            }
+        }
+    }
+    parted(&options)
+}
+
+type Letters<'a> = Peekable<Chars<'a>>;
+
+fn rest_of_line(left: &mut Letters<'_>) {
+    left.by_ref().find(|&c| c == '\n');
+}
+
+/// What stands behind the `=`: parts in quotes and without, one after the
+/// other, up to the end of the line. Quotes that do not end are no mistake for
+/// systemd.
+fn value(left: &mut Letters<'_>) -> String {
+    let mut value = String::new();
+    while let Some(first) = left.next() {
+        match first {
+            '\n' => break,
+            '\'' => value.extend(left.by_ref().take_while(|&c| c != '\'')),
+            '"' => in_double_quotes(left, &mut value),
+            c if c.is_whitespace() => {}
+            // Without quotes it goes to the end of the line.
+            c => {
+                let mut bare = String::new();
+                let mut next = Some(c);
+                while let Some(c) = next.filter(|&c| c != '\n') {
+                    // A line that goes on in the next one.
+                    let c = if c == '\\' { left.next() } else { Some(c) };
+                    bare.extend(c.filter(|&c| c != '\n'));
+                    next = left.next();
+                }
+                value.push_str(bare.trim_end());
+                break;
+            }
+        }
+    }
+    value
+}
+
+fn in_double_quotes(left: &mut Letters<'_>, value: &mut String) {
+    while let Some(c) = left.next().filter(|&c| c != '"') {
+        if c != '\\' {
+            value.push(c);
+            continue;
+        }
+        match left.next() {
+            Some('\n') | None => {}
+            Some(c) => {
+                if !matches!(c, '"' | '\\' | '`' | '$') {
+                    value.push('\\');
+                }
+                value.push(c);
+            }
+        }
+    }
+}
+
+/// The words of `options`: there is space between them, except in quotes.
+fn parted(options: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut quote = None;
+    let mut left = options.chars();
+    while let Some(c) = left.next() {
+        if quote == Some(c) {
+            quote = None;
+        } else if c == '\\' {
+            word.get_or_insert_default().extend(left.next());
+        } else if quote.is_none() && matches!(c, '"' | '\'') {
+            quote = Some(c);
+            word.get_or_insert_default();
+        } else if quote.is_none() && c.is_whitespace() {
+            words.extend(word.take());
+        } else {
+            word.get_or_insert_default().push(c);
+        }
+    }
+    words.extend(word);
+    words
+}
+
+/// Why a service cannot open one of the ports in `config`, `None` if it can.
+/// The ports below `first` are not for it ([`first_port`]).
+#[must_use]
+pub fn refused_port(config: &Config, first: u16) -> Option<String> {
+    let ports = [
+        (config.bind_port, "--port"),
+        (config.device_port, "--device-port"),
+        (config.portal_port, "--portal-port"),
+    ];
+    let (port, option) = ports.into_iter().find(|(port, _)| *port < first)?;
+    Some(not_for_a_home(port, option))
+}
+
+/// The first port that every program may open (ip(7),
+/// `ip_unprivileged_port_start`).
+#[must_use]
+pub fn first_port() -> u16 {
+    let said = std::fs::read_to_string("/proc/sys/net/ipv4/ip_unprivileged_port_start");
+    let first = said.ok().and_then(|text| text.trim().parse().ok());
+    first.unwrap_or(1024)
 }

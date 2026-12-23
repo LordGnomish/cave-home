@@ -75,7 +75,7 @@ my %reached = (
     'read-kernel-modules'      => sub { -e '/usr/lib/modules/trial' },
     # AF_PACKET: what goes over the cable. The kernel refuses that to every
     # normal user, but with another error than the line does.
-    'ask-for-the-cable' => sub { !socket(my $socket, 17, SOCK_RAW, 0) && !$!{EAFNOSUPPORT} },
+    'ask-for-the-cable' => sub { socket(my $socket, 17, SOCK_RAW, 0) || !$!{EAFNOSUPPORT} },
     'make-namespaces'            => sub { syscall($call{unshare}, 0x10000000) == 0 },
     # SCHED_FIFO with priority 1
     'take-the-processor' => sub { my $how = pack 'i', 1; syscall($call{scheduler}, 0, 1, $how) == 0 },

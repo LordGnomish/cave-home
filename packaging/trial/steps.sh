@@ -446,6 +446,8 @@ after_the_restart() {
     echo 1024 > /proc/sys/net/ipv4/ip_unprivileged_port_start
     options '--portal-port 80'
     soon grep_log "from 1024 to 65535"
+    if cave-home check-config > /tmp/said 2>&1; then fail "the settings look good"; fi
+    said "from 1024 to 65535"
     options '--name Zuhause-Müller'
     soon grep_log "the letters a to z"
     options '--portal-prot 8124'
