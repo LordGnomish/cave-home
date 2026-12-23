@@ -48,7 +48,15 @@ pub const COVER: Kind = Kind {
         }),
         plain("toggle_cover_tilt", &[OPEN_TILT | CLOSE_TILT], |_| {
             Ok(Box::new(|cover| {
-                let is_closed = cover.number("current_tilt_position") == Some(0.0);
+                // Slats that let the light in halfway are closed at both ends.
+                let tilt = cover.number("current_tilt_position");
+                let closed = cover.state.attributes.get("closed_tilt_positions");
+                let is_closed = tilt.is_some_and(|tilt| {
+                    closed.and_then(Value::as_array).map_or_else(
+                        || tilt == 0.0,
+                        |closed| closed.iter().any(|end| end.as_f64() == Some(tilt)),
+                    )
+                });
                 Ok(Command::Cover(if is_closed {
                     Cover::OpenTilt
                 } else {

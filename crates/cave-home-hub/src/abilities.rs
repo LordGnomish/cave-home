@@ -71,6 +71,13 @@ fn of_domain(domain: &str) -> &'static [&'static str] {
             "swing_modes",
             "target_humidity_step",
             "target_temp_step",
+            "temperature_unit",
+        ],
+        "cover" => &[
+            "closed_tilt_positions",
+            "open_tilt_position",
+            "tilt_end_angle",
+            "tilt_start_angle",
         ],
         "event" => &["event_types"],
         "fan" => &["percentage_step", "preset_modes"],
@@ -94,7 +101,13 @@ fn of_domain(domain: &str) -> &'static [&'static str] {
         "siren" => &["available_tones"],
         "text" => &["max", "min", "mode", "pattern"],
         "vacuum" => &["fan_speed_list"],
-        "water_heater" => &["max_temp", "min_temp", "operation_list", "target_temp_step"],
+        "water_heater" => &[
+            "max_temp",
+            "min_temp",
+            "operation_list",
+            "target_temp_step",
+            "temperature_unit",
+        ],
         _ => &[],
     }
 }
