@@ -989,6 +989,16 @@ mod tests {
         Ok(side)
     }
 
+    /// Something about a camera may have been missed.
+    #[tokio::test(start_paused = true)]
+    async fn the_cameras_are_looked_at_every_quarter_of_an_hour() -> TestResult {
+        let parts = Parts::new()?;
+        let side = side(&parts)?;
+        let next = side.next_look().ok_or("never")?;
+        assert_eq!((next - Instant::now()).as_secs(), 900);
+        parts.stop().await
+    }
+
     /// A camera sees something, and its end is never told.
     #[tokio::test(start_paused = true)]
     async fn what_never_ends_is_over_after_half_an_hour() -> TestResult {

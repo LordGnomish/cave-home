@@ -151,6 +151,12 @@ pub trait Side: Send {
     fn moment(&mut self) -> std::result::Result<(), Refused> {
         Ok(())
     }
+
+    /// When the console is to be asked how everything is although it has said
+    /// nothing. `None`: it says by itself whatever changes.
+    fn next_look(&self) -> Option<Instant> {
+        None
+    }
 }
 
 /// Why listening has ended.
@@ -329,5 +335,103 @@ async fn found<T>(looking: &mut Option<BoxFuture<'_, T>>) -> T {
     match looking {
         Some(looking) => looking.await,
         None => std::future::pending().await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::report::Application;
+    use super::*;
+    use crate::testing::TestResult;
+    use crate::tls::ConsoleCertificate;
+    use parking_lot::Mutex;
+
+    /// A console that never says a word by itself. It answers, if it does not
+    /// have too much to do.
+    #[derive(Default)]
+    struct Quiet {
+        looks: Mutex<usize>,
+        is_busy: Mutex<bool>,
+    }
+
+    struct Silence;
+
+    #[async_trait]
+    impl WsConnection for Silence {
+        async fn recv(&mut self) -> Result<Option<WsMessage>> {
+            std::future::pending().await
+        }
+        async fn send(&mut self, _: WsMessage) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[async_trait]
+    impl Wire for Quiet {
+        type All = ();
+        async fn open(&self) -> Result<(Ears, ())> {
+            let stream: Box<dyn WsConnection> = Box::new(Silence);
+            Ok((Ears::new([stream]), ()))
+        }
+        async fn look(&self) -> Result<()> {
+            *self.looks.lock() += 1;
+            if *self.is_busy.lock() {
+                return Err(UnifiError::from_status(503, "busy"));
+            }
+            Ok(())
+        }
+    }
+
+    /// Wants to know every half minute.
+    struct Curious(Instant);
+
+    impl Side for Curious {
+        type All = ();
+        fn show(&mut self, (): (), _: bool) -> std::result::Result<(), Refused> {
+            self.0 = Instant::now();
+            Ok(())
+        }
+        fn catch_up((): &mut (), _: &WsMessage) {}
+        fn hear(&mut self, _: &WsMessage) -> std::result::Result<Next, Refused> {
+            Ok(Next::Listen)
+        }
+        fn away(&mut self) -> std::result::Result<(), Refused> {
+            Ok(())
+        }
+        fn next_look(&self) -> Option<Instant> {
+            Some(self.0 + Duration::from_secs(30))
+        }
+    }
+
+    /// How often it is looked at in the next `seconds`.
+    async fn looks(wire: &Quiet, seconds: u64) -> usize {
+        sleep(Duration::from_secs(seconds)).await;
+        std::mem::take(&mut *wire.looks.lock())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_console_that_says_nothing_is_asked_now_and_then() -> TestResult {
+        let wire = Arc::new(Quiet::default());
+        let (stop, stopped) = watch::channel(false);
+        let certificate = ConsoleCertificate::first();
+        let address = "192.0.2.1".to_owned();
+        let line = Line {
+            wire: wire.clone(),
+            side: Curious(Instant::now()),
+            look: Arc::default(),
+            stop: stopped,
+            report: Report::new(Application::Network, address, certificate, None),
+        };
+        let running = tokio::spawn(line.run());
+        assert_eq!(looks(&wire, 29).await, 0);
+        assert_eq!(looks(&wire, 2).await, 1);
+        assert_eq!(looks(&wire, 90).await, 3);
+        // One that has too much to do is not asked more often because of that.
+        *wire.is_busy.lock() = true;
+        assert_eq!(looks(&wire, 90).await, 3);
+        *wire.is_busy.lock() = false;
+        assert_eq!(looks(&wire, 90).await, 3);
+        stop.send_replace(true);
+        Ok(running.await?)
     }
 }

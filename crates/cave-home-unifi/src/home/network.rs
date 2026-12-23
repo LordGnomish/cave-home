@@ -707,3 +707,66 @@ fn tracker_attributes(fields: &Fields, address: MacAddress, presence: Presence) 
     shown.insert("mac".to_owned(), json!(address.to_string()));
     shown
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::console::parts::Parts;
+    use super::*;
+    use crate::testing::TestResult;
+    use crate::testing::house::{MIRA, TELEVISION, phone};
+    use std::time::Duration;
+    use tokio::time::{Instant, advance};
+
+    /// As long as the console talks about the phones, it is not asked. When it
+    /// says nothing about any of them, half a minute is long enough.
+    #[tokio::test(start_paused = true)]
+    async fn the_phones_are_looked_at_when_nothing_is_said_about_them() -> TestResult {
+        let parts = Parts::new()?;
+        let mira = Device {
+            name: "Mira".to_owned(),
+            address: MIRA.parse()?,
+        };
+        let settings = NetworkSettings {
+            follow: vec![mira],
+            ..NetworkSettings::default()
+        };
+        let wire = Arc::new(NetworkWire {
+            station: parts.station.clone(),
+            site: settings.site.clone(),
+        });
+        let mut side = NetworkSide::new(
+            parts.home.clone(),
+            settings,
+            Language::English,
+            parts.memory.clone(),
+            wire,
+            parts.hands.clone(),
+            Arc::default(),
+        );
+        let all = || NetworkAll {
+            active: vec![phone(MIRA, "Mira")],
+            known: Vec::new(),
+            wifi: Vec::new(),
+            clock: None,
+        };
+        side.show(all(), true)?;
+        let left = |side: &NetworkSide| {
+            let next = side.next_look();
+            next.map(|next| (next - Instant::now()).as_secs())
+        };
+        assert_eq!(left(&side), Some(30));
+        advance(Duration::from_secs(20)).await;
+        for (about, data, wanted) in [
+            ("device:sync", json!({"mac": "00:00:5e:00:53:f0"}), 10),
+            ("sta:sync", phone(TELEVISION, "Television"), 30),
+        ] {
+            let message = json!({"meta": {"message": about}, "data": [data]});
+            side.hear(&WsMessage::Text(message.to_string()))?;
+            assert_eq!(left(&side), Some(wanted), "{about}");
+        }
+        advance(Duration::from_secs(29)).await;
+        side.show(all(), false)?;
+        assert_eq!(left(&side), Some(30));
+        parts.stop().await
+    }
+}
