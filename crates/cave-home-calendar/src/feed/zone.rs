@@ -17,7 +17,8 @@ use jiff::tz::{TimeZone, TimeZoneDatabase};
 /// Outlook and Exchange. Each stands for the zone that the CLDR of Unicode
 /// lists for the whole world
 /// (<https://github.com/unicode-org/cldr/blob/main/common/supplemental/windowsZones.xml>).
-/// The `ical` package has the same table.
+/// The `ical` package has the same table. The licence is in
+/// `windows-LICENSE.txt`.
 const WINDOWS: &str = include_str!("windows.txt");
 
 /// The years in which a zone that is described turns its clocks. Before and

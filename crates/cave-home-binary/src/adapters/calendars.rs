@@ -26,21 +26,34 @@ pub struct Calendars;
 impl Adapter for Calendars {
     const NAME: &'static str = "the calendars of your home";
     type Settings = CalendarsConfig;
-    type Running = Running;
+    /// `None` in a home without calendars.
+    type Running = Option<Running>;
 
     fn read(reading: &mut Reading, _: &HomeSettings) -> Option<CalendarsConfig> {
         let read = |section: &Section<'_>| Some(calendars(section));
-        let calendars = reading.section("calendar", read)?;
-        (!calendars.is_empty()).then_some(CalendarsConfig { calendars })
+        let calendars = reading.section("calendar", read);
+        if calendars.is_none() && reading.is_in_doubt("calendar") {
+            return None;
+        }
+        // A home without them forgets those that it had.
+        let calendars = calendars.unwrap_or_default();
+        Some(CalendarsConfig { calendars })
     }
 
-    async fn start(settings: &CalendarsConfig, with: &With) -> Result<Running, NotNow> {
-        let started = Running::start(settings.clone(), with.home.clone()).await;
+    async fn start(settings: &CalendarsConfig, with: &With) -> Result<Option<Running>, NotNow> {
+        let started = if settings.calendars.is_empty() {
+            Running::forget(&with.home).await.map(|()| None)
+        } else {
+            let started = Running::start(settings.clone(), with.home.clone()).await;
+            started.map(Some)
+        };
         started.map_err(|error| NotNow::Never(error.to_string()))
     }
 
-    async fn stop(running: Running) {
-        running.stop().await;
+    async fn stop(running: Option<Running>) {
+        if let Some(running) = running {
+            running.stop().await;
+        }
     }
 }
 
@@ -88,6 +101,12 @@ fn source(block: &Block<'_>, section: &Section<'_>) -> Option<Source> {
     let sign_in = ["username", "password"]
         .map(|name| block.take(name, |node| node.to_text().map(str::to_owned)));
     let (file, url) = (block.field("file"), block.field("url"));
+    let text = file.and_then(|field| field.value.to_text().ok());
+    if let (Some(field), Some(_)) = (file, text.filter(|text| text.contains("://"))) {
+        let what = "an address belongs behind `url`, and not behind `file`";
+        section.found.problem(&field.place, what);
+        return None;
+    }
     match (file, url) {
         (Some(_), None) => {
             let path = block.take("file", |node| {

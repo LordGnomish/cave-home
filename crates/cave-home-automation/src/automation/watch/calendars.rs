@@ -20,14 +20,15 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use minijinja::value::Value;
-use time::OffsetDateTime;
+use time::{OffsetDateTime, PrimitiveDateTime};
 use tokio::runtime::Handle;
-use tokio::task::AbortHandle;
+use tokio::task::{AbortHandle, spawn_blocking};
 
 use super::super::checks::targeted;
 use super::super::plan::Aim;
 use super::{Eye, Watch};
 use crate::calendar::CalendarEvent;
+use crate::clock::Clock;
 use crate::error::{HassError, HassResult};
 use crate::template::Span;
 
@@ -37,6 +38,9 @@ const LOOK: Duration = Duration::from_secs(60);
 
 const SECOND: time::Duration = time::Duration::SECOND;
 const DAY: time::Duration = time::Duration::DAY;
+
+/// How far an offset on the wall can be from the time that passes, and more.
+const TURNED: time::Duration = time::Duration::hours(3);
 
 /// Which edge of which events a trigger is for.
 pub(super) struct Edge {
@@ -56,10 +60,18 @@ impl Edge {
         }
     }
 
-    /// When `event` starts the rule.
-    const fn moment(&self, event: &CalendarEvent) -> OffsetDateTime {
+    /// When `event` starts the rule. The offset is one on the clock on the wall:
+    /// twelve hours before nine are nine in the evening, also when the clocks are
+    /// turned in between.
+    fn moment(&self, event: &CalendarEvent, clock: &Clock) -> OffsetDateTime {
         let edge = if self.is_end { event.end } else { event.start };
-        edge.saturating_add(self.offset)
+        if self.offset.is_zero() {
+            return edge;
+        }
+        let shown = clock.show(edge);
+        let wall = PrimitiveDateTime::new(shown.date(), shown.time());
+        let wall = wall.saturating_add(self.offset);
+        wall.assume_offset(clock.offset_at(wall))
     }
 }
 
@@ -89,13 +101,19 @@ impl Reader {
 
 async fn keep(watch: Weak<Watch>, mut course: Course) {
     loop {
-        let next = watch.upgrade().and_then(|watch| {
-            let pause = course.look(&watch)?;
-            // Counted from the look at the clock, and not from now.
-            let next = course.running + pause;
-            Some(watch.around.sm.clock().sleep_until(next))
-        });
-        let Some(next) = next else { return };
+        let Some(watch) = watch.upgrade() else { return };
+        let now = course.look(&watch);
+        let since = course.since;
+        // A calendar can have much in it. Everything else in the home goes on
+        // while it is searched.
+        let asked = spawn_blocking(move || (starts(&watch, since, now + LOOK), watch));
+        let Ok((starts, watch)) = asked.await else {
+            return;
+        };
+        let pause = course.hear(&watch, now, starts);
+        // Counted from the look at the clock, and not from now.
+        let next = watch.around.sm.clock().sleep_until(course.running + pause);
+        drop(watch);
         next.await;
     }
 }
@@ -133,12 +151,9 @@ impl Course {
         }
     }
 
-    /// Starts the rule for everything that is due, and says when to look
-    /// again. `None` if this trigger is none of a calendar.
-    fn look(&mut self, watch: &Watch) -> Option<Duration> {
-        let Eye::Calendar(edge) = &watch.eye else {
-            return None;
-        };
+    /// What the clock shows. What has begun since then has not started the rule
+    /// yet.
+    fn look(&mut self, watch: &Watch) -> OffsetDateTime {
         let clock = watch.around.sm.clock();
         let (now, running) = clock.look();
         let elapsed = running.saturating_sub(self.running);
@@ -153,14 +168,20 @@ impl Course {
             self.begun.clear();
         }
         self.since = self.since.max(now - elapsed.max(LOOK));
-        let Some(starts) = starts(edge, watch, self.since, now + LOOK) else {
+        now
+    }
+
+    /// Starts the rule for everything of `starts` that is due at `now`, and says
+    /// when to look again.
+    fn hear(&mut self, watch: &Watch, now: OffsetDateTime, starts: Option<Vec<Start>>) -> Duration {
+        let Some(starts) = starts else {
             if !self.is_told && watch.around.follower.is_on() {
                 self.is_told = true;
                 watch.around.warn(&HassError::msg(
                     "your home does not know the calendar of this rule yet",
                 ));
             }
-            return Some(LOOK);
+            return LOOK;
         };
         self.is_told = false;
         self.since = now + time::Duration::NANOSECOND;
@@ -182,26 +203,30 @@ impl Course {
                 continue;
             }
             let (_, entity_id, event) = &key;
-            let fire = || watch.begins(edge, entity_id, event);
+            let fire = || watch.begins(entity_id, event);
             watch.around.bus.in_turn(&mut { fire });
             self.begun.push(key);
         }
-        Some(pause)
+        pause
     }
 }
 
 /// What starts the rule from `since` until `to`, in this order. `None` if there
 /// is no calendar.
-fn starts(
-    edge: &Edge,
-    watch: &Watch,
-    since: OffsetDateTime,
-    to: OffsetDateTime,
-) -> Option<Vec<Start>> {
+fn starts(watch: &Watch, since: OffsetDateTime, to: OffsetDateTime) -> Option<Vec<Start>> {
+    let Eye::Calendar(edge) = &watch.eye else {
+        return None;
+    };
+    let clock = watch.around.sm.clock();
     let calendars = watch.around.sm.calendars()?;
     // An event that ends at the first moment counts, and is over then.
-    let from = since.saturating_sub(edge.offset + SECOND);
-    let until = to.saturating_sub(edge.offset);
+    let turned = if edge.offset.is_zero() {
+        time::Duration::ZERO
+    } else {
+        TURNED
+    };
+    let from = since.saturating_sub(edge.offset + SECOND + turned);
+    let until = to.saturating_sub(edge.offset).saturating_add(turned);
     let is_fixed = edge.aim.area_ids.is_empty() && edge.aim.device_ids.is_empty();
     let entity_ids = if is_fixed {
         edge.aim.entity_ids.clone()
@@ -217,7 +242,7 @@ fn starts(
         };
         is_known = true;
         starts.extend(events.into_iter().map(|event| Start {
-            moment: edge.moment(&event),
+            moment: edge.moment(&event, clock),
             entity_id: entity_id.clone(),
             event,
         }));
@@ -228,7 +253,10 @@ fn starts(
 }
 
 impl Watch {
-    fn begins(&self, edge: &Edge, entity_id: &str, event: &CalendarEvent) {
+    fn begins(&self, entity_id: &str, event: &CalendarEvent) {
+        let Eye::Calendar(edge) = &self.eye else {
+            return;
+        };
         if self.memory.lock().is_over {
             return;
         }
