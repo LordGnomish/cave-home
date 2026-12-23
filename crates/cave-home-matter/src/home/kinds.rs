@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Which entities a device has, in the words of Home Assistant
-//! (`components/matter/*.py`, `DISCOVERY_SCHEMAS`, release 2026.5.2).
+//! (`components/matter/*.py`, `DISCOVERY_SCHEMAS`).
 //!
 //! An endpoint says of which kind it is and which attributes it has. The list
 //! is gone through from the beginning, and an attribute that has become an
@@ -8,7 +8,8 @@
 //! the kinds are those of the Matter device library, the others those of the
 //! application clusters.
 
-use super::picture::{FEATURES, Picture};
+use super::closures::{CLOSURE, HAS_POSITION};
+use super::picture::{BASIC, BRIDGED, FEATURES, Picture};
 use super::tell::Way;
 use super::words::{self, Part};
 use crate::tlv::Value;
@@ -24,7 +25,7 @@ const LIGHTS: &[u32] = &[
     0x0104,
     0x0105,
 ];
-const PLUG: u32 = 0x010A;
+pub const PLUG: u32 = 0x010A;
 const FAN: u32 = 0x2B;
 const SPEAKER: u32 = 0x22;
 /// Appliances that do something else and can be switched on and off.
@@ -55,6 +56,8 @@ pub enum Measure {
     Lux,
     /// As it is.
     Plain,
+    /// As it is, and without a point.
+    Whole,
 }
 
 /// When a sensor for something that is so or not is on.
@@ -76,6 +79,7 @@ pub enum Shows {
     Light,
     Switch,
     Cover,
+    Closure,
     Lock,
     Climate,
     Button,
@@ -98,8 +102,6 @@ pub struct Kind {
     pub about: (u32, u32),
     /// Others that have to be there.
     also: &'static [(u32, u32)],
-    /// One that may not.
-    without: Option<(u32, u32)>,
     only: &'static [u32],
     never: &'static [u32],
     /// A feature its cluster has to have.
@@ -121,7 +123,6 @@ const BASE: Kind = Kind {
     domain: "",
     about: (0, 0),
     also: &[],
-    without: None,
     only: &[],
     never: &[],
     feature: 0,
@@ -242,18 +243,16 @@ pub const KINDS: &[Kind] = &[
         When::FirstBit,
         words::OCCUPANCY,
     ),
-    Kind {
-        without: Some((0x2F, 12)),
-        ..binary(
-            "BatteryChargeLevel",
-            (0x2F, 14),
-            "battery",
-            When::NotZero,
-            words::BATTERY,
-        )
-    },
+    binary(
+        "BatteryChargeLevel",
+        (0x2F, 14),
+        "battery",
+        When::NotZero,
+        words::BATTERY,
+    ),
     Kind {
         only: &[CONTACT],
+        is_always_named: false,
         ..binary("ContactSensor", (0x45, 0), "door", When::False, words::DOOR)
     },
     Kind {
@@ -327,6 +326,17 @@ pub const KINDS: &[Kind] = &[
         ..BASE
     },
     Kind {
+        key: "MatterClosure",
+        domain: "cover",
+        about: (CLOSURE, 3),
+        feature: HAS_POSITION,
+        is_there_empty: true,
+        shows: Shows::Closure,
+        part: words::COVER,
+        is_always_named: false,
+        ..BASE
+    },
+    Kind {
         key: "GenericSwitch",
         domain: "event",
         about: (0x3B, 1),
@@ -380,6 +390,7 @@ pub const KINDS: &[Kind] = &[
     ),
     Kind {
         class: None,
+        is_there_empty: true,
         ..sensor(
             "FlowSensor",
             (0x404, 0),
@@ -394,6 +405,13 @@ pub const KINDS: &[Kind] = &[
         ("humidity", "%"),
         Measure::Over(100),
         words::HUMIDITY,
+    ),
+    sensor(
+        "SoilMoistureSensor",
+        (0x430, 1),
+        ("moisture", "%"),
+        Measure::Whole,
+        words::SOIL_MOISTURE,
     ),
     sensor(
         "LightSensor",
@@ -451,13 +469,13 @@ pub const KINDS: &[Kind] = &[
         Measure::Plain,
         words::CARBON_MONOXIDE,
     ),
-    electric(sensor(
+    sensor(
         "ElectricalPowerMeasurementWatt",
         (0x90, 8),
         ("power", "W"),
         Measure::Thousandths(3),
         words::POWER,
-    )),
+    ),
     electric(sensor(
         "ElectricalPowerMeasurementVoltage",
         (0x90, 4),
@@ -471,6 +489,20 @@ pub const KINDS: &[Kind] = &[
         ("current", "A"),
         Measure::Thousandths(3),
         words::CURRENT,
+    )),
+    electric(sensor(
+        "ElectricalPowerMeasurementFrequency",
+        (0x90, 14),
+        ("frequency", "Hz"),
+        Measure::Thousandths(3),
+        words::FREQUENCY,
+    )),
+    electric(sensor(
+        "ElectricalPowerMeasurementPowerFactor",
+        (0x90, 17),
+        ("power_factor", "%"),
+        Measure::Over(100),
+        words::POWER_FACTOR,
     )),
     energy(
         "ElectricalEnergyMeasurementCumulativeEnergyImported",
@@ -513,6 +545,8 @@ pub const KINDS: &[Kind] = &[
 /// The maker of the Hue motion sensors, which are for movement and not for
 /// people who sit still.
 const HUE: u16 = 4107;
+/// A sensor for the air of IKEA that can switch off its light.
+const AIR_WITH_DISPLAY: (u16, u16) = (4476, 12289);
 
 impl Kind {
     /// Whether `endpoint` has this entity.
@@ -524,7 +558,6 @@ impl Kind {
         let is_one_of = |list: &[u32]| kinds.iter().any(|kind| list.contains(kind));
         has(&self.about)
             && self.also.iter().all(has)
-            && !self.without.iter().any(has)
             && (self.only.is_empty() || is_one_of(self.only))
             && !is_one_of(self.never)
             && features.unwrap_or(0_u32) & self.feature == self.feature
@@ -545,6 +578,7 @@ impl Kind {
             Shows::Light => Some(Way::Light),
             Shows::Switch => Some(Way::Switch),
             Shows::Cover => Some(Way::Cover),
+            Shows::Closure => Some(Way::Closure),
             Shows::Lock => Some(Way::Lock),
             Shows::Climate => Some(Way::Climate),
             Shows::Button | Shows::Binary(_) | Shows::Sensor { .. } => None,
@@ -572,11 +606,11 @@ pub fn entities(picture: &Picture, endpoint: u16) -> Vec<Kind> {
 }
 
 fn adjusted(kind: Kind, picture: &Picture, endpoint: u16) -> Kind {
-    let is_hue = picture.number(0, super::picture::BASIC, 2) == Some(HUE)
-        || picture.number(endpoint, super::picture::BRIDGED, 2) == Some(HUE);
+    let maker = picture.number(0, BASIC, 2);
+    let is_hue = maker == Some(HUE) || picture.number(endpoint, BRIDGED, 2) == Some(HUE);
     let name = picture
-        .line(endpoint, super::picture::BRIDGED, 3)
-        .or_else(|| picture.line(0, super::picture::BASIC, 3));
+        .line(endpoint, BRIDGED, 3)
+        .or_else(|| picture.line(0, BASIC, 3));
     if kind.key == "OccupancySensor" && is_hue && name.as_deref() == Some("Hue motion sensor") {
         return Kind {
             key: "HueMotionSensor",
@@ -584,6 +618,32 @@ fn adjusted(kind: Kind, picture: &Picture, endpoint: u16) -> Kind {
             part: words::MOTION,
             ..kind
         };
+    }
+    if kind.key == "MatterSwitch"
+        && maker.zip(picture.number(0, BASIC, 4)) == Some(AIR_WITH_DISPLAY)
+    {
+        return Kind {
+            class: None,
+            part: words::DISPLAY,
+            is_always_named: true,
+            ..kind
+        };
+    }
+    if let ("CarbonMonoxideSensor", Shows::Sensor { measure, unit, .. }) = (kind.key, kind.shows) {
+        // It says in which unit it counts. Of the others Home Assistant takes
+        // only one.
+        let unit = match picture.number(endpoint, kind.about.0, 8) {
+            Some(1) => "ppb",
+            Some(3) => "mg/m³",
+            Some(4) => MICROGRAMS,
+            _ => unit,
+        };
+        let shows = Shows::Sensor {
+            measure,
+            unit,
+            is_total: false,
+        };
+        return Kind { shows, ..kind };
     }
     if kind.shows == Shows::Cover {
         let has = |attribute| picture.get(endpoint, 0x102, attribute).is_some();

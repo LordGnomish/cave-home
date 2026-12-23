@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What somebody wants of a device, and what the device is told for it, as Home
-//! Assistant does it (`components/matter/{light,switch,cover,lock,climate}.py`,
-//! release 2026.5.2).
+//! Assistant does it (`components/matter/{light,switch,cover,lock,climate}.py`).
 
-use super::picture::{BASIC, FEATURES, Picture};
+use super::closures;
+use super::picture::{BASIC, FEATURES, Picture, one_line};
 use crate::im::{Attribute, Command, nothing};
 use crate::tlv::Value;
 use cave_home_hub::command::{Climate, Color, Cover, HvacMode, Lock, Temperature, TurnOn};
@@ -16,6 +16,7 @@ pub enum Way {
     Light,
     Switch,
     Cover,
+    Closure,
     Lock,
     Climate,
 }
@@ -97,13 +98,19 @@ pub fn rounded<N: TryFrom<i64> + Default>(value: f64) -> N {
         .unwrap_or_default()
 }
 
-/// The lowest and the highest level of a lamp.
+/// The lowest and the highest level of a lamp. One that has no room between
+/// them gets those that most lamps have.
 pub fn levels(picture: &Picture, endpoint: u16) -> (f64, f64) {
     let level = |attribute, else_: u8| {
         let known = picture.number::<u8>(endpoint, LEVEL, attribute);
         f64::from(known.filter(|level| *level != 0).unwrap_or(else_))
     };
-    (level(2, 1), level(3, 254))
+    let (least, most) = (level(2, 1), level(3, 254));
+    if most > least {
+        (least, most)
+    } else {
+        (1.0, 254.0)
+    }
 }
 
 fn numbers(numbers: impl IntoIterator<Item = Value>) -> Value {
@@ -136,17 +143,16 @@ pub fn tell(
             // The home says how far it is open, the device how far it is closed.
             let closed = |open: u8| numbers([Value::from(u16::from(100 - open) * 100)]);
             let (number, fields) = match cover {
-                Cover::Open => (0, nothing()),
-                Cover::Close => (1, nothing()),
-                Cover::Stop => (2, nothing()),
+                // One that has only slats turns them with the same commands.
+                Cover::Open | Cover::OpenTilt => (0, nothing()),
+                Cover::Close | Cover::CloseTilt => (1, nothing()),
+                Cover::Stop | Cover::StopTilt => (2, nothing()),
                 Cover::Position(open) => (5, closed(open.get())),
                 Cover::TiltPosition(open) => (8, closed(open.get())),
-                Cover::OpenTilt | Cover::CloseTilt | Cover::StopTilt => {
-                    return Err(ControlError::NotSupported);
-                }
             };
             vec![Tell::Do(command(COVERING, number), fields)]
         }
+        (Way::Closure, Asked::Cover(cover)) => closures::tell(picture, endpoint, *cover)?,
         (Way::Lock, Asked::Lock(lock, code)) => {
             let features = picture.number(endpoint, DOOR_LOCK, FEATURES).unwrap_or(0);
             let has_latch = features & CAN_UNBOLT != 0;
@@ -226,14 +232,124 @@ fn paint(endpoint: u16, color: Color, time: Value) -> Result<Tell, ControlError>
     Ok(Tell::Do(command, numbers(fields)))
 }
 
+/// Whether locking `endpoint` fails because its door is open, as far as anybody
+/// can tell.
+pub fn has_open_door(picture: &Picture, endpoint: u16, asked: &Asked) -> bool {
+    let is_open = picture.number(endpoint, DOOR_LOCK, 3) == Some(0_u8);
+    is_open && matches!(asked, Asked::Lock(Lock::Lock, _))
+}
+
+/// Whether a thermostat with a switch of its own is switched off with it.
+pub fn has_no_power(picture: &Picture, endpoint: u16) -> bool {
+    picture.get(endpoint, ON_OFF, 0) == Some(&Value::Bool(false))
+}
+
 /// The modes of a thermostat, by their numbers (4.3.7.10 of the application
-/// clusters), and the features they need.
-pub const MODES: [(u8, HvacMode, u32); 4] = [
+/// clusters), and the features they need. For two of them there is none.
+const MODES: [(u8, HvacMode, u32); 6] = [
     (0, HvacMode::Off, 0),
     (4, HvacMode::Heat, 0x01),
     (3, HvacMode::Cool, 0x02),
+    (8, HvacMode::Dry, 0),
+    (7, HvacMode::FanOnly, 0),
     (1, HvacMode::HeatCool, 0x20),
 ];
+
+/// The feature of a thermostat that it has presets.
+pub const HAS_PRESETS: u32 = 0x100;
+
+/// Whether the device is one of those that can heat and cool and have only one
+/// temperature for both (`SINGLE_SETPOINT_DEVICES` in `climate.py`).
+pub fn has_one_goal(picture: &Picture) -> bool {
+    let number = |attribute| picture.number::<u16>(0, BASIC, attribute);
+    let products = [0x8000..=0x800E, 0x8010..=0x8014, 0x8020..=0x8029];
+    let product = number(4).filter(|_| number(2) == Some(0x1209));
+    product.is_some_and(|product| products.iter().any(|some| some.contains(&product)))
+}
+
+/// Devices that can dry and blow, by the numbers of the maker and the product,
+/// and one that can only blow (`SUPPORT_DRY_MODE_DEVICES` and
+/// `SUPPORT_FAN_MODE_DEVICES`).
+const DRY_AND_BLOW: [(u16, u16); 6] = [
+    (0x0001, 0x0108),
+    (0x0001, 0x010A),
+    (0x0001, 0x013F),
+    (0x118C, 0x2022),
+    (0x138C, 0x0101),
+    (0x138C, 0x3601),
+];
+const ONLY_BLOWS: (u16, u16) = (0x131A, 0x1000);
+
+/// The modes the thermostat `endpoint` has, and their numbers.
+pub fn modes(picture: &Picture, endpoint: u16) -> impl Iterator<Item = (u8, HvacMode)> {
+    let number = |attribute| picture.number::<u16>(0, BASIC, attribute);
+    let device = number(2).zip(number(4)).unwrap_or_default();
+    let dries = has_one_goal(picture) || DRY_AND_BLOW.contains(&device);
+    let blows = dries || device == ONLY_BLOWS;
+    let features: u32 = picture
+        .number(endpoint, THERMOSTAT, FEATURES)
+        .unwrap_or_default();
+    let has = move |(number, mode, needs)| {
+        let has = match mode {
+            HvacMode::Dry => dries,
+            HvacMode::FanOnly => blows,
+            _ => features & needs == needs,
+        };
+        has.then_some((number, mode))
+    };
+    MODES.into_iter().filter_map(has)
+}
+
+/// If several have a name, it is that of the last one.
+fn put(presets: &mut Vec<(String, Value)>, name: String, handle: Value) {
+    match presets.iter_mut().find(|(other, _)| *other == name) {
+        Some(preset) => preset.1 = handle,
+        None => presets.push((name, handle)),
+    }
+}
+
+/// The presets of the thermostat `endpoint`: what they are called, and what the
+/// device calls them. The last one is none.
+pub fn presets(picture: &Picture, endpoint: u16) -> Vec<(String, Value)> {
+    let said = picture.get(endpoint, THERMOSTAT, 0x50);
+    let said = said.and_then(Value::items).unwrap_or_default();
+    let mut presets: Vec<(String, Value)> = Vec::new();
+    for (number, preset) in (1..).zip(said) {
+        let known = match preset.get(1).and_then(Value::number::<u8>) {
+            Some(1) => Some("home"),
+            Some(2) => Some("away"),
+            Some(3) => Some("sleep"),
+            Some(4) => Some("wake"),
+            Some(5) => Some("vacation"),
+            Some(6) => Some("going_to_sleep"),
+            _ => None,
+        };
+        let own = || preset.get(2)?.text().and_then(one_line);
+        let name = known.map(str::to_owned).or_else(own);
+        let name = name.unwrap_or_else(|| format!("Preset{number}"));
+        let handle = preset.get(0).cloned().unwrap_or(Value::Null);
+        put(&mut presets, name, handle);
+    }
+    put(&mut presets, NO_PRESET.to_owned(), Value::Null);
+    presets
+}
+
+/// The mode a thermostat is in when it says `number`.
+pub const fn known(number: u8) -> Option<HvacMode> {
+    Some(match number {
+        0 => HvacMode::Off,
+        1 => HvacMode::HeatCool,
+        // Cooling, and cooling ahead of time.
+        3 | 6 => HvacMode::Cool,
+        // Heating, and heating in an emergency.
+        4 | 5 => HvacMode::Heat,
+        7 => HvacMode::FanOnly,
+        8 => HvacMode::Dry,
+        _ => return None,
+    })
+}
+
+const NO_PRESET: &str = "none";
 
 /// Where a thermostat has the temperature it heats to, and the one it cools to.
 const HEATS_TO: u32 = 0x12;
@@ -249,24 +365,50 @@ fn warm(picture: &Picture, endpoint: u16, asked: &Climate) -> Result<Vec<Tell>, 
         Tell::Set(at, value)
     };
     let degrees = |attribute, degrees: f64| set(attribute, Value::Signed(rounded(degrees * 100.0)));
-    let features: u32 = picture
-        .number(endpoint, THERMOSTAT, FEATURES)
-        .unwrap_or_default();
     let take_up = |wanted: HvacMode| {
-        let mut modes = MODES.iter();
-        let mode = modes.find(|(_, mode, needs)| *mode == wanted && features & needs == *needs);
-        let (number, ..) = mode.ok_or(ControlError::NotSupported)?;
-        Ok(set(0x1C, Value::from(*number)))
+        let mode = modes(picture, endpoint).find(|(_, mode)| *mode == wanted);
+        let (number, _) = mode.ok_or(ControlError::NotSupported)?;
+        Ok(set(0x1C, Value::from(number)))
     };
+    let does = picture.number::<u8>(endpoint, THERMOSTAT, 0x1C);
     Ok(match asked {
-        Climate::On(Some(mode)) | Climate::Mode(mode) => vec![take_up(*mode)?],
+        Climate::On(mode) => {
+            let has_no_power = has_no_power(picture, endpoint);
+            let does = does.filter(|does| *does != 0);
+            let mut all = Vec::new();
+            if has_no_power {
+                let on = Command {
+                    endpoint,
+                    cluster: ON_OFF,
+                    command: 1,
+                };
+                all.push(Tell::Do(on, nothing()));
+            }
+            if does.is_none() {
+                // What it did last, or what the home would choose.
+                let last = picture.last_mode(endpoint).and_then(known);
+                let last =
+                    last.filter(|last| modes(picture, endpoint).any(|(_, one)| one == *last));
+                all.push(take_up(last.or(*mode).ok_or(ControlError::NotSupported)?)?);
+            }
+            all
+        }
+        Climate::Mode(mode) => vec![take_up(*mode)?],
+        Climate::Preset(name) => {
+            let mut presets = presets(picture, endpoint).into_iter();
+            let preset = presets.find(|(preset, _)| preset == name);
+            let (_, handle) = preset.ok_or(ControlError::NotSupported)?;
+            let command = Command {
+                endpoint,
+                cluster: THERMOSTAT,
+                command: 6,
+            };
+            vec![Tell::Do(command, numbers([handle]))]
+        }
         Climate::Off => vec![take_up(HvacMode::Off)?],
         Climate::Temperature { to, mode } => {
             let mut all: Vec<_> = mode.map(take_up).transpose()?.into_iter().collect();
-            let is_cooling = mode.map_or_else(
-                || picture.number(endpoint, THERMOSTAT, 0x1C) == Some(3_u8),
-                |mode| mode == HvacMode::Cool,
-            );
+            let is_cooling = mode.map_or_else(|| does == Some(3), |mode| mode == HvacMode::Cool);
             match to {
                 Temperature::To(to) if is_cooling => all.push(degrees(COOLS_TO, *to)),
                 Temperature::To(to) => all.push(degrees(HEATS_TO, *to)),
@@ -276,9 +418,7 @@ fn warm(picture: &Picture, endpoint: u16, asked: &Climate) -> Result<Vec<Tell>, 
             }
             all
         }
-        Climate::On(None)
-        | Climate::Humidity(_)
-        | Climate::Preset(_)
+        Climate::Humidity(_)
         | Climate::FanMode(_)
         | Climate::SwingMode(_)
         | Climate::SwingHorizontalMode(_) => return Err(ControlError::NotSupported),

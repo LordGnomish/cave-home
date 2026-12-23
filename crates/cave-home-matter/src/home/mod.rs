@@ -66,9 +66,11 @@
 //! device is taken, and [`NewDevice::warning`] says that nobody here knows its
 //! maker. A device that contradicts itself is not taken.
 
+mod closures;
 mod keeper;
 mod kinds;
 mod member;
+mod names;
 mod picture;
 mod states;
 mod tell;

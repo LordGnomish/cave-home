@@ -17,6 +17,7 @@ pub const FEATURES: u32 = 0xFFFC;
 pub const COMMANDS: u32 = 0xFFF9;
 
 /// The kinds of endpoints that are not a thing themselves.
+const ROOT: u32 = 0x16;
 const AGGREGATOR: u32 = 0x0E;
 const BRIDGED_NODE: u32 = 0x13;
 
@@ -31,8 +32,9 @@ const MOST_OPEN: usize = 1000;
 const IN_ONE_QUESTION: usize = 9;
 
 /// What a device answers when it does not have something, or does not show it to
-/// us: the access, the endpoint, the attribute or the cluster (8.10).
-const IS_NOT_THERE: [u8; 4] = [0x7E, 0x7F, 0x86, 0xC3];
+/// us: the access (also by a rule of its maker), the endpoint, the attribute or
+/// the cluster (8.10).
+const IS_NOT_THERE: [u8; 5] = [0x7E, 0x7F, 0x86, 0x9D, 0xC3];
 
 /// Whether `at` says what the device is made of: its parts and their kinds, who
 /// has made it, and what its locks and buttons can do.
@@ -61,6 +63,22 @@ pub struct Picture {
     all: BTreeMap<Attribute, Value>,
     /// What it has and could not say.
     open: BTreeSet<Attribute>,
+    /// The endpoints that are a part of something, and the one that stands for
+    /// the whole.
+    wholes: BTreeMap<u16, u16>,
+    /// In which mode each thermostat was last when it was not off.
+    last_modes: BTreeMap<u16, u8>,
+}
+
+/// A word from a list that says what an endpoint is, or which one of several
+/// (`TagList`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tag {
+    /// Whether the list is one of the maker, which nobody else knows.
+    pub is_own: bool,
+    pub list: u32,
+    pub word: u32,
+    pub text: Option<String>,
 }
 
 /// What has changed in a picture.
@@ -118,6 +136,9 @@ impl Picture {
                 continue;
             }
             if self.all.len() < MOST_ATTRIBUTES || self.all.contains_key(&report.at) {
+                if let Some(mode) = mode_in(report.at, &value) {
+                    self.last_modes.insert(report.at.endpoint, mode);
+                }
                 // An entity can hang on whether something is there.
                 match self.all.insert(report.at, value) {
                     Some(before) if before != Value::Null => changes.add(report.at),
@@ -125,7 +146,24 @@ impl Picture {
                 }
             }
         }
+        if changes == Changes::All {
+            self.wholes = self.find_wholes();
+        }
         changes
+    }
+
+    /// The device says everything again. What it had before and does not say
+    /// any more it has not got any more. What it did is still what it did.
+    pub fn begin_again(&mut self) {
+        *self = Self {
+            last_modes: std::mem::take(&mut self.last_modes),
+            ..Self::default()
+        };
+    }
+
+    /// In which mode the thermostat `endpoint` was last when it was not off.
+    pub fn last_mode(&self, endpoint: u16) -> Option<u8> {
+        self.last_modes.get(&endpoint).copied()
     }
 
     /// What the device has and could not say, as much of it as fits into one
@@ -197,23 +235,124 @@ impl Picture {
     /// The endpoint that stands for the thing `endpoint` is a part of, which is
     /// itself for most (`get_compose_parent` of Home Assistant).
     pub fn whole(&self, endpoint: u16) -> u16 {
-        let is_whole = |other: &u16| {
-            *other != 0
-                && *other != endpoint
-                && !self.kinds(*other).contains(&AGGREGATOR)
-                && self.parts(*other).contains(&endpoint)
-        };
-        self.endpoints()
-            .into_iter()
-            .find(is_whole)
-            .unwrap_or(endpoint)
+        self.wholes.get(&endpoint).copied().unwrap_or(endpoint)
     }
 
-    /// Whether another endpoint has this attribute as well.
-    pub fn is_repeated(&self, endpoint: u16, cluster: u32, attribute: u32) -> bool {
-        let mut endpoints = self.endpoints().into_iter();
-        endpoints.any(|other| other != endpoint && self.get(other, cluster, attribute).is_some())
+    /// The endpoints that belong to `whole`, without itself.
+    pub fn parts_of(&self, whole: u16) -> Vec<u16> {
+        let parts = self.wholes.iter().filter(|(_, top)| **top == whole);
+        parts.map(|(part, _)| *part).collect()
     }
+
+    /// All endpoints that have this attribute.
+    pub fn with(&self, (cluster, attribute): (u32, u32)) -> impl Iterator<Item = u16> {
+        let endpoints = self.endpoints().into_iter();
+        endpoints.filter(move |one| self.get(*one, cluster, attribute).is_some())
+    }
+
+    /// See [`whole`](Self::whole). An endpoint may list all that is below it or
+    /// only what is next, so the closest of those that list a part is the one
+    /// that lists none of the others (`_derive_endpoint_parents` of the client
+    /// of Home Assistant).
+    fn find_wholes(&self) -> BTreeMap<u16, u16> {
+        let there = self.endpoints();
+        let mut families: BTreeMap<u16, BTreeSet<u16>> = BTreeMap::new();
+        let mut listed_by: BTreeMap<u16, BTreeSet<u16>> = BTreeMap::new();
+        for endpoint in &there {
+            let parts = self.parts(*endpoint).into_iter();
+            let family: BTreeSet<u16> = parts
+                .filter(|part| part != endpoint && there.contains(part))
+                .collect();
+            for part in &family {
+                listed_by.entry(*part).or_default().insert(*endpoint);
+            }
+            families.insert(*endpoint, family);
+        }
+        let mut above: BTreeMap<u16, u16> = BTreeMap::new();
+        for (part, listing) in &listed_by {
+            let mut listing: Vec<_> = listing
+                .iter()
+                .filter_map(|one| {
+                    let family = families.get(one)?;
+                    Some((family.intersection(listing).count(), family.len(), *one))
+                })
+                .collect();
+            listing.sort_unstable();
+            // Nobody is a part of himself, whatever the lists say.
+            let closest = listing
+                .into_iter()
+                .map(|(.., one)| one)
+                .find(|one| !way_up(&above, *one).any(|one| one == *part));
+            above.extend(closest.map(|closest| (*part, closest)));
+        }
+        // What is next to the root or behind a bridge stands for itself.
+        above.retain(|_, above| {
+            let kinds = self.kinds(*above);
+            *above != 0 && !kinds.contains(&ROOT) && !kinds.contains(&AGGREGATOR)
+        });
+        let top = |part: &u16| Some((*part, way_up(&above, *part).last()?));
+        above.keys().filter_map(top).collect()
+    }
+
+    /// Whether `endpoint` belongs to a device behind this one, and to which.
+    pub fn bridged(&self, endpoint: u16) -> Option<u16> {
+        let whole = self.whole(endpoint);
+        self.is_bridged(whole).then_some(whole)
+    }
+
+    /// Whether `endpoint` is something of the device itself, and neither its
+    /// root nor a part of something else.
+    pub fn is_own_thing(&self, endpoint: u16) -> bool {
+        endpoint != 0 && self.whole(endpoint) == endpoint && !self.is_bridged(endpoint)
+    }
+
+    /// The words that say more about `endpoint`.
+    pub fn tags(&self, endpoint: u16) -> Vec<Tag> {
+        let tag = |tag: &Value| {
+            Some(Tag {
+                is_own: tag.get(0).is_some_and(|maker| *maker != Value::Null),
+                list: tag.get(1)?.number()?,
+                word: tag.get(2)?.number()?,
+                text: tag.get(3).and_then(Value::text).and_then(one_line),
+            })
+        };
+        let tags = self.get(endpoint, DESCRIPTOR, 4).and_then(Value::items);
+        tags.unwrap_or_default().iter().filter_map(tag).collect()
+    }
+
+    /// The room `whole` is in, if its bridge knows exactly one
+    /// (`get_suggested_area` of Home Assistant).
+    pub fn room(&self, whole: u16) -> Option<String> {
+        const ACTIONS: u32 = 0x25;
+        const IS_ROOM: u8 = 1;
+        let mut ids = self.parts_of(whole);
+        ids.push(whole);
+        let is_here = |id: &Value| id.number().is_some_and(|id: u16| ids.contains(&id));
+        let endpoints = self.endpoints().into_iter();
+        let lists = endpoints.filter_map(|one| self.get(one, ACTIONS, 1)?.items());
+        let rooms = lists.flatten().filter(|list| {
+            let kind = list.get(2).and_then(Value::number);
+            let members = list.get(3).and_then(Value::items).unwrap_or_default();
+            kind == Some(IS_ROOM) && members.iter().any(is_here)
+        });
+        let names: BTreeSet<String> = rooms
+            .filter_map(|room| one_line(room.get(1)?.text()?))
+            .collect();
+        let mut names = names.into_iter();
+        names.next().filter(|_| names.next().is_none())
+    }
+}
+
+/// `endpoint` and everything it is a part of, from the bottom to the top.
+fn way_up(above: &BTreeMap<u16, u16>, endpoint: u16) -> impl Iterator<Item = u16> {
+    std::iter::successors(Some(endpoint), |one| above.get(one).copied())
+}
+
+/// The mode in `value`, if `at` is where a thermostat says it and it is not
+/// off.
+fn mode_in(at: Attribute, value: &Value) -> Option<u8> {
+    let is_mode = (at.cluster, at.attribute) == (0x201, 0x1C);
+    value.number().filter(|mode| is_mode && *mode != 0)
 }
 
 /// How many characters of a name are kept. A page breaks a name into lines
