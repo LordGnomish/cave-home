@@ -230,3 +230,36 @@ async fn settings_that_are_no_topics_are_an_error() -> TestResult {
     hub.listen().await?;
     hub.stop().await
 }
+
+/// The broker begins with the hub, and most devices are there a little later.
+#[tokio::test]
+async fn a_device_that_comes_later_hears_that_the_hub_is_there() -> TestResult {
+    let scratch = Scratch::new()?;
+    let mut hub = Hub::start(&scratch).await?;
+    drop(plug_in(&hub, "reading").await?);
+    let mut late = hub.device("late").await?;
+    late.listen("homeassistant/status").await?;
+    assert_eq!(late.hear().await?.1, "online");
+    hub.stop_listening().await?;
+    let mut later = hub.device("later").await?;
+    later.listen("homeassistant/status").await?;
+    assert_eq!(later.hear().await?.1, "offline");
+    hub.listen().await?;
+    hub.stop().await
+}
+
+/// What a thing listens to can be where others introduce themselves.
+#[tokio::test]
+async fn a_thing_that_goes_does_not_keep_others_from_coming() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let device = hub.device("odd").await?;
+    let odd = json!({ "state_topic": "homeassistant/light/+/config", "name": "Odd" });
+    let topic = "homeassistant/sensor/odd/config";
+    device.say(topic, odd).await?;
+    hub.until_it_is("sensor.odd", "unknown").await?;
+    device.say(topic, "").await?;
+    hub.until_it_is_gone("sensor.odd").await?;
+    drop(plug_in(&hub, "reading").await?);
+    hub.stop().await
+}

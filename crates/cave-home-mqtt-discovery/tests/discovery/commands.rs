@@ -363,6 +363,61 @@ async fn one_that_is_not_reached_does_not_keep_the_others_waiting() -> TestResul
     hub.stop().await
 }
 
+/// A lamp that does not listen for its brightness goes on all the same.
+#[tokio::test]
+async fn a_device_that_hears_a_part_of_it_is_there() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let mut lamp = hub.device("lamp").await?;
+    lamp.listen("set").await?;
+    let says = json!({
+        "command_topic": "set", "brightness_command_topic": "nobody", "name": "Lamp",
+    });
+    lamp.say("homeassistant/light/lamp/config", says).await?;
+    hub.until_it_is("light.lamp", "unknown").await?;
+    let data = json!({ "entity_id": "light.lamp", "brightness": 9 });
+    hub.call("light.turn_on", data).await?;
+    assert_eq!(lamp.hear().await?.1, "ON");
+    assert_eq!(hub.state("light.lamp").as_deref(), Some("on"));
+    hub.stop().await
+}
+
+/// Whoever wants something does not wait until everybody has heard a message
+/// that gives all of them much to do.
+#[tokio::test]
+async fn an_order_goes_between_two_who_listen() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let mut lamp = plug_in(&hub, "reading").await?;
+    let loud = hub.device("loud").await?;
+    for number in 0..200 {
+        let says = json!({
+            "state_topic": "loud", "name": format!("n{number}"),
+            "value_template": "{% for a in value_json %}{% if value_json == [a] %}{% endif %}{% endfor %}{{ name }}",
+            "device": { "identifiers": "loud" },
+        });
+        let topic = format!("homeassistant/sensor/n{number}/config");
+        loud.say(&topic, says).await?;
+    }
+    hub.until("all are there", |hub| hub.ids().len() == 201)
+        .await?;
+    let news = std::sync::Arc::new(tokio::sync::Notify::new());
+    let teller = news.clone();
+    let _listening = hub.home.bus().async_listen_dyn(
+        "state_changed",
+        std::sync::Arc::new(move |_: &cave_home_hub::Event| teller.notify_one()),
+    );
+    loud.say("loud", format!("[{}1]", "1,".repeat(100))).await?;
+    news.notified().await;
+    let data = json!({ "entity_id": "light.reading" });
+    hub.call("light.turn_on", data).await?;
+    let has_heard = |id: &String| hub.state(id).is_some_and(|state| state.starts_with('n'));
+    let heard = hub.ids().iter().filter(|id| has_heard(id)).count();
+    assert!(heard < 100, "{heard}");
+    assert_eq!(lamp.hear().await?.1, r#"{"state":"ON"}"#);
+    hub.stop().await
+}
+
 /// The adapter has one thread with the test here, and has its turn after
 /// somebody has given up.
 #[tokio::test]

@@ -46,8 +46,9 @@ ANSWERS = [None] * len(CASES)
 
 
 def write(name, answers):
-    text = json.dumps(answers, indent=1, ensure_ascii=False)
-    (HERE / name).write_text(text + "\n")
+    """One line for each case."""
+    lines = ",\n".join(json.dumps(answer, ensure_ascii=False) for answer in answers)
+    (HERE / name).write_text(f"[\n{lines}\n]\n")
 
 
 def state(text):

@@ -123,7 +123,9 @@ async fn what_is_not_wanted_is_not_shown() -> TestResult {
     hub.until_it_is("sensor.signal", "unknown").await?;
     device.say("signal", "-50").await?;
     hub.until_it_is("sensor.signal", "-50").await?;
+    // From then on it belongs to the household.
     device.say(topic, signal(false)).await?;
-    hub.until_it_is_gone("sensor.signal").await?;
+    device.say("signal", "-60").await?;
+    hub.until_it_is("sensor.signal", "-60").await?;
     hub.stop().await
 }

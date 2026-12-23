@@ -11,6 +11,7 @@ async fn after_the_stop_the_devices_are_not_available() -> TestResult {
     let mut hub = Hub::start(&scratch).await?;
     let mut lamp = plug_in(&hub, "reading").await?;
     lamp.listen("homeassistant/status").await?;
+    assert_eq!(lamp.hear().await?.1, "online");
     hub.stop_listening().await?;
     assert_eq!(lamp.hear().await?.1, "offline");
     assert_eq!(hub.state("light.reading").as_deref(), Some("unavailable"));

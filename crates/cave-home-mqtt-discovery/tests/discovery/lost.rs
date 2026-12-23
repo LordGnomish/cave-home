@@ -80,6 +80,16 @@ async fn each_time_it_waits_longer() -> TestResult {
         assert!(time >= expected, "{time:?} and not {expected:?}");
         assert!(time < expected + Duration::from_millis(500), "{time:?}");
     }
+    // A long time later it is the first time again.
+    tokio::time::sleep(Duration::from_secs(3700)).await;
+    let since = Instant::now();
+    for number in 0..200 {
+        let name = format!("lamp{number}");
+        device.say(&place(&name), lamp(&name)).await?;
+    }
+    assert_eq!(device.hear().await?.1, "online");
+    let time = since.elapsed();
+    assert!(time < Duration::from_millis(1500), "{time:?}");
     hub.stop().await
 }
 

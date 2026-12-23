@@ -376,5 +376,6 @@ case("gone and back", "switch", PLUG | {"uniq_id": "1"}, say(T, ""), say(T, PLUG
 case("another availability", "switch", PLUG | {"uniq_id": "1", "avty_t": "x"}, say("x", "online"), say("state", "ON"), say(T, PLUG | {"uniq_id": "1", "avty_t": "y"}), say("y", "online"), say(T, PLUG | {"uniq_id": "1"}))
 
 here = pathlib.Path(__file__).parent
-(here / "announcements.json").write_text(json.dumps(CASES, indent=1, ensure_ascii=False) + "\n")
+lines = ",\n".join(json.dumps(entry, ensure_ascii=False) for entry in CASES)
+(here / "announcements.json").write_text(f"[\n{lines}\n]\n")
 print(len(CASES))
