@@ -144,6 +144,10 @@ spec = "One sign-in for the household's devices, no anonymous access: created on
 ours = "src/sign_in.rs::SignIn"
 
 [[mapped]]
+spec = "One program at a time has the data folder, for all the files in it: it is taken before the first of them is read or created, and is free when everything has stopped or the program has ended in another way. A second one ends before anything runs, with a plain message and a failing exit code. A node that keeps no files takes no folder"
+ours = "src/server.rs::take_folder; the lock is DataFolder of cave-home-hub"
+
+[[mapped]]
 spec = "The home core (Component::Core) in the hub's own process (ADR-035): Home of cave-home-hub, with devices, entities, rooms, states, services and automations, for `run` / `server` / `serve` with the component; started after device messaging, stopped before it; no home core for `agent`, `etcd` and the ml role's features. What it knows about devices and rooms is in <data folder>/names-and-rooms.json. If that cannot be saved at the stop, everything else stops in order and the exit code is a failing one"
 ours = "src/server.rs::{RuntimeConfig::for_role,prepare_home,start_home,stop_home,run_until_on_listeners_with_home}"
 
@@ -258,7 +262,7 @@ designed_for = "Milestone M1, the part there is (ROADMAP.md): a fresh box boots 
 ours         = "tests/milestone_m1.rs::*"
 
 [[spec_test]]
-designed_for = "Which nodes open the port for devices and which have a home core, and a start or a run that does not succeed: a port that is taken is named, a damaged sign-in, damaged names and rooms, a listening socket of either port that turns out to be unusable while the home runs (the home core stops and saves then too), names and rooms that cannot be saved"
+designed_for = "Which nodes open the port for devices and which have a home core, and a start or a run that does not succeed: a port that is taken is named, a damaged sign-in, damaged names and rooms, a data folder that is taken, a listening socket of either port that turns out to be unusable while the home runs (the home core stops and saves then too), names and rooms that cannot be saved"
 ours         = "tests/milestone_m1.rs (the home itself; where no device connects; a start that does not succeed)"
 
 [[spec_test]]
@@ -274,7 +278,7 @@ designed_for = "The sign-in file: permissions from the first moment, form and st
 ours         = "tests/device_sign_in.rs::*"
 
 [[spec_test]]
-designed_for = "The commands of the program as processes: `run` starts a home that answers, takes a device and stops in order, and ends as `server` does when the home cannot start; names and rooms that are damaged or from a newer version end it with one sentence and leave the file as it is; `run --plan` shows the parts in their order with both ports taken, creates no folder and fails for a setting that is not valid; a command that is not ready yet fails with one sentence; the home's own port on 127.0.0.2 and the one for devices on 127.0.0.3, neither on the other's address"
+designed_for = "The commands of the program as processes: `run` starts a home that answers, takes a device and stops in order, and ends as `server` does when the home cannot start; names and rooms that are damaged or from a newer version end it with one sentence and leave the file as it is; a second home on the same data folder ends with one sentence, and one that was killed is in nobody's way; `run --plan` shows the parts in their order with both ports taken, creates no folder and fails for a setting that is not valid; a command that is not ready yet fails with one sentence; the home's own port on 127.0.0.2 and the one for devices on 127.0.0.3, neither on the other's address"
 ours         = "tests/program.rs (the addresses of the two ports; `run`, and its plan; commands that are not ready yet)"
 
 [[spec_test]]
