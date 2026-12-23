@@ -290,6 +290,7 @@ fn what_a_template_makes_on_its_way_has_a_size() {
         "{% set x = {'a': x} ~ '' %}",
         "{% set x = x.split('a') ~ '' %}",
         "{% set x = ([x] ~ '') %}",
+        "{% set y = [x] %}{% set x = y ~ '' %}",
     ];
     for more in lists {
         assert_eq!(read(&again_and_again(more, 30), "\""), "Large", "{more}");
@@ -352,6 +353,20 @@ fn a_template_with_more_to_do_has_fewer_steps() -> TestResult {
         read(&loops(&format!("{long}{doubled}")), &says(10)),
         "Failed"
     );
+    // of what a filter can add,
+    let grown = |filter: &str| {
+        let more = "x | FILTER, ".repeat(30).replace("FILTER", filter);
+        format!(
+            "{{% set x = 'a' %}}{{% set t = [{more}] %}}{{% set u = [{}] %}}",
+            "t, ".repeat(20)
+        )
+    };
+    assert_eq!(read(&loops(&grown("upper")), &says(10)), "1");
+    assert_eq!(read(&loops(&grown("string")), &says(10)), "Failed");
+    // of all of it together, however few steps there are,
+    let six = format!("{{% set a = [{}] %}}1", ["value"; 6].join(", "));
+    assert_eq!(read(&six, &"a".repeat(100_000)), "1");
+    assert_eq!(read(&six, &"a".repeat(800_000)), "Failed");
     // how often a list is looked at to sort it,
     let sorted = "{% for a in value_json.l | sort %}{% if a > 1 %}{% endif %}{% endfor %}1";
     assert_eq!(read(sorted, &says(10)), "1");
