@@ -214,7 +214,7 @@ pub enum NotYet {
     GoOnAfterError,
     /// `response_variable`.
     Answer,
-    /// A room, a floor, a label or a device as the target.
+    /// A floor, a label or a device as the target.
     Target(&'static str),
     /// A template in a field that has to have its value already.
     Template { field: String },

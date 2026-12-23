@@ -2,6 +2,7 @@
 //! Automations: what the home does by itself when something changes.
 
 use crate::support::{Scratch, TestResult, attributes, entity, has_run, notes, within};
+use cave_home_hub::command::TurnOn;
 use cave_home_hub::{Attributes, AutomationConfig, Command, Context, Event, Home, Refused};
 use serde_json::{Value, json};
 use std::num::NonZeroU8;
@@ -9,7 +10,7 @@ use std::sync::Arc;
 use tokio::sync::mpsc::unbounded_channel;
 
 /// Switch on, as the device likes.
-const ON: Command = Command::TurnOn { brightness: None };
+const ON: Command = Command::ON;
 
 /// When the entity `watched` becomes `on`, the home calls `service` of `light`
 /// with `data`.
@@ -45,9 +46,10 @@ async fn a_lamp_goes_on_when_somebody_passes_the_sensor() -> TestResult {
 
     home.report(&motion, "off", Attributes::new())?;
     home.report(&motion, "on", Attributes::new())?;
-    let expected = Command::TurnOn {
+    let expected = Command::TurnOn(TurnOn {
         brightness: NonZeroU8::new(128),
-    };
+        ..TurnOn::default()
+    });
     assert_eq!(within(asked.recv()).await?, Some(expected));
     // The lamp has not said anything yet.
     assert!(home.states().is_state(&lamp, "unknown"));
@@ -75,7 +77,7 @@ async fn a_button_toggles_a_lamp_for_as_long_as_the_home_runs() -> TestResult {
     home.automations()
         .add(rule("button", &button, "toggle", &data)?)?;
 
-    let on_and_off = [(ON, "on"), (Command::TurnOff, "off")];
+    let on_and_off = [(ON, "on"), (Command::OFF, "off")];
     for (times, (expected, state)) in (1..=40).zip(on_and_off.into_iter().cycle()) {
         pass(&home, &button)?;
         assert_eq!(within(asked.recv()).await?, Some(expected));
@@ -103,7 +105,7 @@ async fn an_automation_with_the_id_of_another_takes_its_place() -> TestResult {
     assert_eq!(home.automations().list().len(), 1);
     for times in 1..=3 {
         pass(&home, &motion)?;
-        assert_eq!(within(asked.recv()).await?, Some(Command::TurnOff));
+        assert_eq!(within(asked.recv()).await?, Some(Command::OFF));
         has_run(&home, "hall", times).await?;
     }
     home.stop().await?;
@@ -145,9 +147,10 @@ async fn an_automation_that_is_removed_or_switched_off_does_nothing() -> TestRes
 
     pass(&home, &motion)?;
     let only = |brightness| {
-        Some(Command::TurnOn {
+        Some(Command::TurnOn(TurnOn {
             brightness: NonZeroU8::new(brightness),
-        })
+            ..TurnOn::default()
+        }))
     };
     assert_eq!(within(asked.recv()).await?, only(3));
     assert!(automations.set_enabled("b", true));

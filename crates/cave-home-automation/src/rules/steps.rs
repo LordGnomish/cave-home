@@ -10,7 +10,7 @@ use crate::state::valid_entity_id;
 use super::conditions::{all_of, is_condition};
 use super::findings::Read;
 use super::problem::{Expected, NotYet, Part, ProblemKind};
-use super::reader::{Given, Reader, Shape, Spot};
+use super::reader::{Given, Reader, Shape, Spot, only_once};
 use super::values::{Scalar, is_hours_or_minutes, is_template, milliseconds, scalar, seconds};
 use super::yaml::{Node, Value};
 use super::{MAX_DEPTH, cut};
@@ -56,8 +56,11 @@ const SUGGESTED: &[&str] = &[
     "event",
 ];
 
-/// What an action can be aimed at besides entities.
-const OTHER_TARGETS: [&str; 5] = ["device_id", "area_id", "floor_id", "label_id", "exclude"];
+/// What an action can be aimed at.
+const TARGETS: [&str; 2] = ["entity_id", "area_id"];
+
+/// What it cannot be aimed at yet.
+const OTHER_TARGETS: [&str; 4] = ["device_id", "floor_id", "label_id", "exclude"];
 
 const CALL: Shape = Shape {
     part: Part::Step(Some("action")),
@@ -78,12 +81,11 @@ const CALL: Shape = Shape {
 
 const TARGET: Shape = Shape {
     part: Part::Target,
-    fields: &["entity_id"],
+    fields: &TARGETS,
     older: &[],
     no_effect: &[],
     not_yet: &[
         ("device_id", NotYet::Target("device_id")),
-        ("area_id", NotYet::Target("area_id")),
         ("floor_id", NotYet::Target("floor_id")),
         ("label_id", NotYet::Target("label_id")),
         ("exclude", NotYet::Target("exclude")),
@@ -313,14 +315,15 @@ impl Reader<'_> {
         }
         aims.sort_by_key(|aim| aim.at);
         for (index, aim) in aims.iter().enumerate() {
-            if index > 0 {
+            let first = aims[..index].iter().find(|first| first.name == aim.name);
+            if let Some(first) = first {
                 let twice = ProblemKind::FieldTwice {
                     field: cut(aim.name),
-                    first_line: aims[0].at.line,
+                    first_line: first.at.line,
                 };
                 self.tell(aim.at, twice);
-            } else if let Ok(entities) = self.aim(*aim) {
-                data.insert("entity_id".into(), entities);
+            } else if let Ok(aimed_at) = self.aim(*aim) {
+                data.insert(aim.name.into(), aimed_at);
             }
         }
         let (domain, service) = name?;
@@ -345,54 +348,59 @@ impl Reader<'_> {
         }
     }
 
-    /// The `entity_id` of a target.
-    fn target<'n>(&mut self, spot: Spot<'n>) -> Option<Spot<'n>> {
+    /// The [`TARGETS`] in a target.
+    fn target<'n>(&mut self, spot: Spot<'n>) -> Vec<Spot<'n>> {
         match &spot.node.value {
-            Value::Nothing => None,
-            Value::Fields(_) => self
-                .given(spot.node, &TARGET)
-                .get("entity_id")
-                .map(Spot::from),
+            Value::Nothing => Vec::new(),
+            Value::Fields(_) => {
+                let given = self.given(spot.node, &TARGET);
+                let aims = TARGETS.iter().filter_map(|name| given.get(name));
+                aims.map(Spot::from).collect()
+            }
             _ => {
                 self.wrong(spot, Expected::Fields);
-                None
+                Vec::new()
             }
         }
     }
 
-    /// The data of an action, without the `entity_id` in it, which was the
-    /// way to aim before there was `target`, and which is returned.
-    fn data<'n>(&mut self, spot: Spot<'n>, data: &mut Map<String, Json>) -> Option<Spot<'n>> {
+    /// The data of an action, without the [`TARGETS`] in it, which was the
+    /// way to aim before there was `target`, and which are returned.
+    fn data<'n>(&mut self, spot: Spot<'n>, data: &mut Map<String, Json>) -> Vec<Spot<'n>> {
+        let mut aims = Vec::new();
         let fields = match &spot.node.value {
             Value::Fields(fields) => fields,
-            Value::Nothing => return None,
+            Value::Nothing => return aims,
             _ => {
                 self.wrong(spot, Expected::Fields);
-                return None;
+                return aims;
             }
         };
-        let mut aim = None;
         for field in fields {
             let other = OTHER_TARGETS.iter().find(|name| **name == field.name);
             if let Some(other) = other {
                 self.tell(field.at, ProblemKind::NotYet(NotYet::Target(other)));
-            } else if field.name == "entity_id" {
-                aim = Some(field.into());
+            } else if TARGETS.contains(&field.name.as_str()) {
+                aims.push(field.into());
             } else if let Ok(value) = self.json(field.into()) {
                 data.insert(field.name.clone(), value);
             }
         }
-        aim
+        aims
     }
 
-    /// The entities of an action in the form Home Assistant hands to it: a
-    /// list of ids, or the word `all` or `none`.
+    /// The entities or the rooms of an action in the form Home Assistant hands
+    /// to it: a list of ids, or the word `all` or `none`.
     fn aim(&mut self, spot: Spot<'_>) -> Read<Json> {
         if let Value::Text { text, .. } = &spot.node.value {
             let word = text.trim().to_ascii_lowercase();
             if matches!(word.as_str(), "all" | "none") {
                 return Ok(Json::String(word));
             }
+        }
+        if spot.name == "area_id" {
+            let room = |reader: &mut Self, spot| reader.word(spot).map(str::to_owned);
+            return Ok(only_once(self.one_or_more(spot, room)?).into());
         }
         self.entity_ids(spot).map(Json::from)
     }
