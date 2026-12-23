@@ -7,7 +7,7 @@
 //! Assistant had for it before it asked in a dialogue: `tunneling` with a `host`,
 //! `tunneling_tcp`, or `routing`.
 
-use super::{Adapter, NotNow, With};
+use super::{Adapter, NotNow, With, house};
 use crate::configuration::{HomeSettings, Reading, Section};
 use crate::log::log_line;
 use cave_home_configuration::{Block, Expected, Node};
@@ -135,22 +135,24 @@ fn way(node: &Node, section: &Section<'_>) -> Option<Way> {
             address: address_on_the_bus.unwrap_or(address),
         })
     } else {
-        let host = way.needed("host", |node| {
-            let host = node.to_text()?.trim().to_owned();
-            let expected = Expected::Said("the address of your KNX interface");
-            (!host.is_empty()).then_some(host).ok_or(expected)
-        });
-        let port = port(&way, "port");
+        let address = if way.field("host").is_some() {
+            house::address(&way, KNXIP_PORT, section.found)
+        } else {
+            // What there is besides is right.
+            let _ = way.field("port");
+            way.needed("host", |_| Ok(())).and(None)
+        };
+        let place = address.map(|address| (address.host().to_owned(), address.port()));
         if name == "tunneling" {
             let route_back = way.take("route_back", Node::to_bool).unwrap_or_default();
             way.unused(&["local_ip"]);
-            host.map(|host| Way::Udp {
+            place.map(|(host, port)| Way::Udp {
                 host,
                 port,
                 route_back,
             })
         } else {
-            host.map(|host| Way::Tcp { host, port })
+            place.map(|(host, port)| Way::Tcp { host, port })
         }
     };
     way.finish();
@@ -206,6 +208,27 @@ mod tests {
             let (settings, told) = read(fields)?;
             assert_eq!(settings.ok_or("no way")?.line.way, expected, "{fields}");
             assert_eq!(told, [""; 0], "{fields}");
+        }
+        Ok(())
+    }
+
+    /// What stands there is not repeated: people copy addresses from a browser.
+    #[test]
+    fn the_address_of_the_interface_is_an_address() -> TestResult {
+        let alone = "line 1: `host` is the address alone, such as `192.0.2.10`, without a name \
+                     and a password";
+        let none = "line 1: `host` needs the address of a device in your home, such as \
+                    `192.0.2.10`";
+        for (host, expected) in [
+            ("http://me@192.0.2.20/", alone),
+            ("192.0.2.20/page", none),
+            ("", none),
+        ] {
+            for way in ["tunneling", "tunneling_tcp"] {
+                let (settings, told) = read(&format!("{way}: {{host: \"{host}\"}}"))?;
+                assert!(settings.is_none(), "{way} {host}");
+                assert_eq!(told, [expected], "{way} {host}");
+            }
         }
         Ok(())
     }
