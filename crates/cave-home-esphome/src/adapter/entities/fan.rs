@@ -91,8 +91,8 @@ pub fn message(
 ) -> Result<Message, Refusal> {
     let command = match wish {
         Wish::Toggle if state.is_some_and(|is| is.state) => off(),
-        Wish::Toggle | Wish::TurnOn { .. } => on(),
-        Wish::TurnOff => off(),
+        Wish::Toggle | Wish::TurnOn(_) => on(),
+        Wish::TurnOff(_) => off(),
         Wish::Fan(wish) => particular(listed, state, wish)?,
         _ => return Err(Refusal::NotSupported),
     };

@@ -285,10 +285,10 @@ pub fn message(
 ) -> Result<Message, Refusal> {
     let mode = state.and_then(|is| word(&MODES, is.mode));
     let command = match wish {
-        Wish::Toggle | Wish::TurnOn { .. } if mode == Some(OFF) || *wish != Wish::Toggle => {
+        Wish::Toggle | Wish::TurnOn(_) if mode == Some(OFF) || *wish != Wish::Toggle => {
             turned_on(listed)?
         }
-        Wish::Toggle | Wish::TurnOff => to_mode(listed, OFF)?,
+        Wish::Toggle | Wish::TurnOff(_) => to_mode(listed, OFF)?,
         Wish::Climate(ClimateWish::Mode(mode)) => to_mode(listed, mode)?,
         Wish::Climate(ClimateWish::Temperature { .. }) => {
             to_temperature(listed, version, mode, wish)?
@@ -488,7 +488,7 @@ mod tests {
                 supported_modes,
                 ..Listed::default()
             };
-            let told = message(&listed, VERSION, None, &Wish::TurnOn { brightness: None });
+            let told = message(&listed, VERSION, None, &Wish::on());
             let expected = expected.map(|mode| {
                 let command = ClimateCommandRequest {
                     has_mode: true,

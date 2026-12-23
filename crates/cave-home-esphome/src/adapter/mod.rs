@@ -63,15 +63,14 @@
 //!
 //! # Services
 //!
-//! Lights and switches are asked by the services of the hub. For the other
+//! Lights, switches and covers are asked by the services of the hub. For the other
 //! domains the hub has none yet, so the adapter registers those of Home
 //! Assistant for its own entities, for as long as it runs.
 //!
 //! # What is not here
 //!
 //! Finding devices in the network, and the time zone when a device asks for the
-//! time. Colors are seen and not set: the home has no such command yet. The
-//! rest is in `parity.manifest.toml`.
+//! time. The rest is in `parity.manifest.toml`.
 
 mod channel;
 mod device;

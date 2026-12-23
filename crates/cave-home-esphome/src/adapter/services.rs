@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The services for what the hub has none for: covers, locks, heating, fans,
-//! buttons, numbers and selections.
+//! The services for what the hub has none for: locks, heating, fans, buttons,
+//! numbers and selections.
 //!
-//! The hub asks lights and switches itself. For the rest an entity can only
+//! The hub asks lights, switches and covers itself. For the rest an entity can only
 //! report, so this adapter registers what is missing, for its own entities.
 //! It leaves alone what somebody else has registered before, and takes its own
 //! away when it stops.
@@ -15,7 +15,7 @@
 
 use super::TARGET;
 use super::line::{Directory, Refusal};
-use super::wish::{ClimateWish, CoverWish, FanWish, LockWish, SelectWish, Wish};
+use super::wish::{ClimateWish, FanWish, LockWish, SelectWish, Wish};
 use cave_home_automation::service::{ServiceResponse, service_handler};
 use cave_home_automation::state::valid_entity_id;
 use cave_home_automation::{HassError, HassResult, ServiceCall, SupportsResponse};
@@ -45,43 +45,6 @@ const TEMPERATURES: &[&str] = &[
 ];
 
 const SERVICES: &[Service] = &[
-    ("cover", "open_cover", &[], |_| {
-        Ok(Wish::Cover(CoverWish::Open))
-    }),
-    ("cover", "close_cover", &[], |_| {
-        Ok(Wish::Cover(CoverWish::Close))
-    }),
-    ("cover", "stop_cover", &[], |_| {
-        Ok(Wish::Cover(CoverWish::Stop))
-    }),
-    ("cover", "toggle", &[], |_| {
-        Ok(Wish::Cover(CoverWish::Toggle))
-    }),
-    ("cover", "set_cover_position", &["position"], |fields| {
-        needed("position", percentage(fields, "position")?)
-            .map(|to| Wish::Cover(CoverWish::Position(to)))
-    }),
-    ("cover", "open_cover_tilt", &[], |_| {
-        Ok(Wish::Cover(CoverWish::OpenTilt))
-    }),
-    ("cover", "close_cover_tilt", &[], |_| {
-        Ok(Wish::Cover(CoverWish::CloseTilt))
-    }),
-    ("cover", "stop_cover_tilt", &[], |_| {
-        Ok(Wish::Cover(CoverWish::StopTilt))
-    }),
-    ("cover", "toggle_cover_tilt", &[], |_| {
-        Ok(Wish::Cover(CoverWish::ToggleTilt))
-    }),
-    (
-        "cover",
-        "set_cover_tilt_position",
-        &["tilt_position"],
-        |fields| {
-            needed("tilt_position", percentage(fields, "tilt_position")?)
-                .map(|to| Wish::Cover(CoverWish::TiltPosition(to)))
-        },
-    ),
     ("lock", "lock", &["code"], |fields| {
         Ok(Wish::Lock(LockWish::Lock, text(fields, "code")?))
     }),
@@ -91,10 +54,8 @@ const SERVICES: &[Service] = &[
     ("lock", "open", &["code"], |fields| {
         Ok(Wish::Lock(LockWish::Open, text(fields, "code")?))
     }),
-    ("climate", "turn_on", &[], |_| {
-        Ok(Wish::TurnOn { brightness: None })
-    }),
-    ("climate", "turn_off", &[], |_| Ok(Wish::TurnOff)),
+    ("climate", "turn_on", &[], |_| Ok(Wish::on())),
+    ("climate", "turn_off", &[], |_| Ok(Wish::off())),
     ("climate", "toggle", &[], |_| Ok(Wish::Toggle)),
     ("climate", "set_hvac_mode", &["hvac_mode"], |fields| {
         needed("hvac_mode", text(fields, "hvac_mode")?)
@@ -122,7 +83,7 @@ const SERVICES: &[Service] = &[
             preset: text(fields, "preset_mode")?,
         }))
     }),
-    ("fan", "turn_off", &[], |_| Ok(Wish::TurnOff)),
+    ("fan", "turn_off", &[], |_| Ok(Wish::off())),
     ("fan", "toggle", &[], |_| Ok(Wish::Toggle)),
     ("fan", "set_percentage", &["percentage"], |fields| {
         needed("percentage", percentage(fields, "percentage")?)

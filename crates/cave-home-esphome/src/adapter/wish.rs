@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a home can want of a thing that a device does.
 //!
-//! The hub has commands for on and off only ([`cave_home_hub::Command`]). What
-//! moves, locks or heats needs more.
+//! The hub has commands for lights, switches and covers
+//! ([`cave_home_hub::Command`]). What locks, blows or heats needs more.
 
-use std::num::NonZeroU8;
+use cave_home_hub::command::{Cover, TurnOff, TurnOn};
 
 /// What is wanted. The words are those of the services of Home Assistant.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Wish {
-    TurnOn { brightness: Option<NonZeroU8> },
-    TurnOff,
+    TurnOn(TurnOn),
+    TurnOff(TurnOff),
     Toggle,
-    Cover(CoverWish),
+    Cover(Cover),
     Lock(LockWish, Option<String>),
     Climate(ClimateWish),
     Fan(FanWish),
@@ -21,19 +21,15 @@ pub enum Wish {
     Select(SelectWish),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CoverWish {
-    Open,
-    Close,
-    Stop,
-    Toggle,
-    /// From 0 for closed to 100 for open.
-    Position(u8),
-    OpenTilt,
-    CloseTilt,
-    StopTilt,
-    ToggleTilt,
-    TiltPosition(u8),
+impl Wish {
+    /// On, and nothing more is said about it.
+    pub fn on() -> Self {
+        Self::TurnOn(TurnOn::default())
+    }
+
+    pub fn off() -> Self {
+        Self::TurnOff(TurnOff::default())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

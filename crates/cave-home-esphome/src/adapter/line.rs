@@ -120,14 +120,12 @@ impl Way {
 impl Control for Way {
     fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
         Box::pin(async move {
-            // The home may learn more commands than these two. It is told then
-            // that they are not possible here yet.
-            let wish = if let Command::TurnOn { brightness, .. } = command {
-                Wish::TurnOn { brightness }
-            } else if matches!(command, Command::TurnOff) {
-                Wish::TurnOff
-            } else {
-                return Err(ControlError::NotSupported);
+            let wish = match command {
+                Command::TurnOn(on) => Wish::TurnOn(on),
+                Command::TurnOff(off) => Wish::TurnOff(off),
+                Command::Cover(cover) => Wish::Cover(cover),
+                // For the other kinds this adapter has services of its own.
+                _ => return Err(ControlError::NotSupported),
             };
             self.ask(wish).await.map_err(|refusal| match refusal {
                 Refusal::Unreachable(why) => ControlError::Unreachable(why.to_owned()),

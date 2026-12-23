@@ -307,33 +307,31 @@ async fn a_device_that_says_something_strange_later() -> TestResult {
 async fn a_door_that_is_not_there_is_left_out() -> TestResult {
     let (log, _listening) = Log::new();
     let scratch = Scratch::new()?;
-    let door = ListEntitiesCoverResponse {
+    let door = ListEntitiesLockResponse {
         key: 1,
-        ..ListEntitiesCoverResponse::default()
+        ..ListEntitiesLockResponse::default()
     };
     let gate = Setup::new("gate", "Gate", "00:00:5E:00:53:2B").with(&door);
     let gate = gate.plug_in().await?;
     let mut garage = setup().with(&door).plug_in().await?;
     let hub = Hub::start(&scratch, vec![at(&gate), at(&garage)])?;
-    hub.until_it_is("cover.garage", "unknown").await?;
-    hub.until_it_is("cover.gate", "unknown").await?;
+    hub.until_it_is("lock.garage", "unknown").await?;
+    hub.until_it_is("lock.gate", "unknown").await?;
     garage.is_heard().await?;
     gate.unplug().await?;
-    hub.until_it_is("cover.gate", "unavailable").await?;
-    let both = "cover.gate, cover.garage";
-    hub.call("cover.open_cover", both, serde_json::json!({}))
-        .await?;
-    garage.is_told::<CoverCommandRequest>().await?;
-    let missing = "cover.open_cover: cover.gate missing or not available";
+    hub.until_it_is("lock.gate", "unavailable").await?;
+    let both = "lock.gate, lock.garage";
+    hub.call("lock.lock", both, serde_json::json!({})).await?;
+    garage.is_told::<LockCommandRequest>().await?;
+    let missing = "lock.lock: lock.gate missing or not available";
     assert!(
         log.lines().iter().any(|line| line == missing),
         "{:?}",
         log.lines()
     );
     // Whoever means all of them means those that are there.
-    hub.call("cover.open_cover", "all", serde_json::json!({}))
-        .await?;
-    garage.is_told::<CoverCommandRequest>().await?;
+    hub.call("lock.lock", "all", serde_json::json!({})).await?;
+    garage.is_told::<LockCommandRequest>().await?;
     let lines = log.lines();
     let count = lines.iter().filter(|line| line.contains("missing"));
     assert_eq!(count.count(), 1, "{lines:?}");

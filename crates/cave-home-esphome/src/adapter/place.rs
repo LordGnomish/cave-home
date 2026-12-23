@@ -78,7 +78,7 @@ impl Place {
                 line: self.line.clone(),
             };
             let control = thing
-                .is_switched_by_the_home()
+                .is_asked_by_the_home()
                 .then(|| Arc::new(way.clone()) as _);
             let entity_id = self.home.add_entity(entity, control)?;
             self.directory.insert(entity_id.clone(), way);

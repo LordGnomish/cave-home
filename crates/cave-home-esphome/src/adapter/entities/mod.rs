@@ -170,8 +170,6 @@ pub struct Thing {
     pressed: Option<String>,
     /// The same for something that happens, and what it was.
     happened: Option<(String, String)>,
-    /// Whether a cover has been closing last, rather than opening.
-    was_closing: bool,
 }
 
 /// The message with this number and this body.
@@ -185,7 +183,6 @@ impl Thing {
             state: None,
             pressed: None,
             happened: None,
-            was_closing: false,
         }
     }
 
@@ -195,8 +192,11 @@ impl Thing {
     }
 
     /// Whether the services of the hub itself ask it for something.
-    pub const fn is_switched_by_the_home(&self) -> bool {
-        matches!(self.listed, Listed::Light(_) | Listed::Switch(_))
+    pub const fn is_asked_by_the_home(&self) -> bool {
+        matches!(
+            self.listed,
+            Listed::Cover(_) | Listed::Light(_) | Listed::Switch(_)
+        )
     }
 
     /// This was `before` until the device introduced itself once more. What it
@@ -205,7 +205,6 @@ impl Thing {
     pub fn goes_on_from(&mut self, before: Self) {
         self.pressed = before.pressed;
         self.happened = before.happened;
-        self.was_closing = before.was_closing;
         if before.listed == self.listed {
             self.state = before.state;
         }
@@ -213,13 +212,6 @@ impl Thing {
 
     /// The device has said how it is.
     pub fn hears(&mut self, state: State) {
-        if let State::Cover(cover) = &state {
-            match cover.current_operation {
-                cover::IS_OPENING => self.was_closing = false,
-                cover::IS_CLOSING => self.was_closing = true,
-                _ => {}
-            }
-        }
         if let State::Event(event) = &state {
             let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, false);
             self.happened = Some((now, event.event_type.clone()));
@@ -361,13 +353,11 @@ impl Thing {
         let state = &self.state;
         match (&self.listed, wish) {
             (Listed::Switch(listed), wish) => {
-                let is_on = matches!(state, Some(State::Switch(is)) if is.state);
                 let command = SwitchCommandRequest {
                     key: listed.key,
                     state: match wish {
-                        Wish::TurnOn { .. } => true,
-                        Wish::TurnOff => false,
-                        Wish::Toggle => !is_on,
+                        Wish::TurnOn(_) => true,
+                        Wish::TurnOff(_) => false,
                         _ => return Err(Refusal::NotSupported),
                     },
                     device_id: listed.device_id,
@@ -375,13 +365,7 @@ impl Thing {
                 Ok(command.body())
             }
             (Listed::Light(listed), wish) => light::message(listed, only!(state, Light), wish),
-            (Listed::Cover(listed), Wish::Cover(wish)) => cover::message(
-                listed,
-                self.version,
-                only!(state, Cover),
-                self.was_closing,
-                *wish,
-            ),
+            (Listed::Cover(listed), Wish::Cover(wish)) => cover::message(listed, *wish),
             (Listed::Lock(listed), Wish::Lock(wish, code)) => {
                 lock::message(listed, *wish, code.as_deref())
             }
@@ -436,11 +420,9 @@ mod tests {
     use super::{Thing, describe};
     use crate::adapter::mac::{MacAddress, NoMacAddress};
     use crate::adapter::session::Version;
-    use crate::adapter::wish::{CoverWish, Wish};
     use crate::messages::{
-        CoverCommandRequest, CoverStateResponse, DeviceInfoResponse, ListEntitiesCoverResponse,
-        ListEntitiesLightResponse, ListEntitiesSensorResponse, ListEntitiesSwitchResponse, Listed,
-        Numbered, State,
+        DeviceInfoResponse, ListEntitiesCoverResponse, ListEntitiesLightResponse,
+        ListEntitiesSensorResponse, ListEntitiesSwitchResponse, Listed,
     };
     use serde_json::json;
 
@@ -476,46 +458,10 @@ mod tests {
     #[test]
     fn an_old_door_can_be_stopped() {
         let listed = Listed::Cover(ListEntitiesCoverResponse::default());
-        let stop = Wish::Cover(CoverWish::Stop);
-        for (minor, is_possible) in [(7, true), (8, false)] {
-            let door = Thing::new(listed.clone(), Version(1, minor));
-            assert_eq!(door.message(&stop).is_ok(), is_possible, "1.{minor}");
+        for (minor, features) in [(7, 1 | 2 | 8), (8, 1 | 2)] {
+            let (_, shown) = Thing::new(listed.clone(), Version(1, minor)).shown();
+            assert_eq!(shown["supported_features"], json!(features), "1.{minor}");
         }
-    }
-
-    /// The door was closing when the connection was gone, and has been stopped
-    /// half way. One press opens it again.
-    #[test]
-    fn a_door_remembers_its_direction_without_the_connection() {
-        let is = |current_operation| {
-            State::Cover(CoverStateResponse {
-                position: 0.5,
-                current_operation,
-                ..CoverStateResponse::default()
-            })
-        };
-        let listed = Listed::Cover(ListEntitiesCoverResponse::default());
-        let mut before = thing(listed.clone());
-        before.hears(is(2));
-        before.state = None;
-        let mut door = thing(listed);
-        door.goes_on_from(before);
-        door.hears(is(0));
-        let open = CoverCommandRequest {
-            has_position: true,
-            position: 1.0,
-            ..CoverCommandRequest::default()
-        };
-        let press = Wish::Cover(CoverWish::Toggle);
-        assert_eq!(door.message(&press), Ok(open.body()));
-        // It opens, is stopped, and closes with the next press.
-        door.hears(is(1));
-        door.hears(is(0));
-        let close = CoverCommandRequest {
-            position: 0.0,
-            ..open
-        };
-        assert_eq!(door.message(&press), Ok(close.body()));
     }
 
     #[test]

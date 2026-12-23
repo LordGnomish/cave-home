@@ -219,55 +219,34 @@ async fn a_blind_has_slats() -> TestResult {
 #[tokio::test]
 async fn a_call_with_something_wrong_does_nothing() -> TestResult {
     let scratch = Scratch::new()?;
-    let (hub, node) = started(&scratch, setup().with(&door())).await?;
-    let position = "cover.set_cover_position";
+    let (hub, node) = started(&scratch, with_a_fan()).await?;
+    let speed = "fan.set_percentage";
+    let to = |percentage: Value| json!({ "percentage": percentage });
+    let (range, number) = ("takes 0 to 100 for", "takes a number for");
     for (service, id, data, why) in [
-        (position, DOOR, json!({}), "needs a `position`"),
+        (speed, FAN, json!({}), "needs a `percentage`"),
+        (speed, FAN, to(json!(101)), range),
+        (speed, FAN, to(json!(-1)), range),
+        (speed, FAN, to(json!("fast")), number),
         (
-            position,
-            DOOR,
-            json!({ "position": 101 }),
-            "takes 0 to 100 for `position`",
-        ),
-        (
-            position,
-            DOOR,
-            json!({ "position": -1 }),
-            "takes 0 to 100 for `position`",
-        ),
-        (
-            position,
-            DOOR,
-            json!({ "position": "far" }),
-            "takes a number for `position`",
-        ),
-        (
-            "cover.open_cover",
-            DOOR,
+            "fan.turn_on",
+            FAN,
             json!({ "speed": 1 }),
             "does not take `speed`",
         ),
-        (
-            "cover.open_cover",
-            "door",
-            json!({}),
-            "which is no entity id",
-        ),
+        ("fan.turn_on", "fan", json!({}), "which is no entity id"),
     ] {
         let refused = hub.refused(service, id, data).await?;
         assert!(refused.contains(why), "{refused}");
     }
     let services = hub.home.services();
-    let refused = services
-        .call("cover", "open_cover", None, None, false)
-        .await;
+    let refused = services.call("fan", "turn_on", None, None, false).await;
     let refused = refused.err().ok_or("nobody is asked")?.to_string();
     assert!(refused.contains("needs an `entity_id`"), "{refused}");
-    // Nobody has such a door, and nobody is asked in the place of it.
-    hub.call("cover.open_cover", "cover.barn", json!({}))
-        .await?;
-    hub.call("cover.open_cover", "none", json!({})).await?;
-    hub.call("lock.unlock", DOOR, json!({})).await?;
+    // Nobody has such a fan, and nobody is asked in the place of it.
+    hub.call("fan.turn_on", "fan.barn", json!({})).await?;
+    hub.call("fan.turn_on", "none", json!({})).await?;
+    hub.call("lock.unlock", FAN, json!({})).await?;
     assert_eq!(node.commands_left(), 0);
     hub.stop().await
 }
@@ -920,21 +899,37 @@ async fn all_of_a_kind_can_be_asked_at_once() -> TestResult {
         supports_stop: false,
         ..door()
     };
-    let (hub, mut node) = started(&scratch, setup().with(&door()).with(&window)).await?;
+    let lock = |key, name: &str, supports_open| ListEntitiesLockResponse {
+        key,
+        object_id: name.into(),
+        name: name.into(),
+        supports_open,
+        ..ListEntitiesLockResponse::default()
+    };
+    let setup = setup().with(&door()).with(&window);
+    let setup = setup.with(&lock(3, "gate", true));
+    let setup = setup.with(&lock(4, "vault", false));
+    let (hub, mut node) = started(&scratch, setup).await?;
     hub.call("cover.close_cover", "all", json!({})).await?;
     let mut keys = Vec::new();
     for _ in 0..2 {
         keys.push(node.is_told::<CoverCommandRequest>().await?.key);
     }
+    hub.call("lock.lock", "all", json!({})).await?;
+    for _ in 0..2 {
+        keys.push(node.is_told::<LockCommandRequest>().await?.key);
+    }
     keys.sort_unstable();
-    assert_eq!(keys, [1, 2]);
+    assert_eq!(keys, [1, 2, 3, 4]);
     hub.call("cover.stop_cover", "all", json!({})).await?;
     assert!(node.is_told::<CoverCommandRequest>().await?.stop);
+    hub.call("lock.open", "all", json!({})).await?;
+    assert_eq!(node.is_told::<LockCommandRequest>().await?.key, 3);
     assert_eq!(node.commands_left(), 0);
     hub.stop().await
 }
 
-/// Another part of the program has covers of its own.
+/// Another part of the program has locks of its own.
 #[tokio::test]
 async fn a_service_of_somebody_else_stays() -> TestResult {
     let scratch = Scratch::new()?;
@@ -948,17 +943,13 @@ async fn a_service_of_somebody_else_stays() -> TestResult {
         async { Ok(None) }
     });
     let services = home.services();
-    services.register("cover", "open_cover", handler, None, SupportsResponse::None);
+    services.register("lock", "lock", handler, None, SupportsResponse::None);
     let adapter = Esphome::start(Vec::new(), home.clone())?;
-    assert!(services.has_service("cover", "close_cover"));
-    services
-        .call("cover", "open_cover", None, None, false)
-        .await?;
+    assert!(services.has_service("lock", "unlock"));
+    services.call("lock", "lock", None, None, false).await?;
     adapter.stop().await;
-    assert!(!services.has_service("cover", "close_cover"));
-    services
-        .call("cover", "open_cover", None, None, false)
-        .await?;
+    assert!(!services.has_service("lock", "unlock"));
+    services.call("lock", "lock", None, None, false).await?;
     assert_eq!(asked.load(Ordering::Relaxed), 2);
     home.stop().await?;
     Ok(())
@@ -969,12 +960,12 @@ async fn a_service_of_somebody_else_stays() -> TestResult {
 #[tokio::test]
 async fn the_services_go_with_the_adapter() -> TestResult {
     let scratch = Scratch::new()?;
-    let (mut hub, _node) = started(&scratch, setup().with(&door())).await?;
+    let (mut hub, _node) = started(&scratch, setup()).await?;
     let home = hub.home.clone();
     let has = |domain, service| home.services().has_service(domain, service);
-    assert!(has("cover", "open_cover") && has("light", "turn_on"));
+    assert!(has("lock", "lock") && has("light", "turn_on"));
     hub.stop_adapter().await?;
-    assert!(!has("cover", "open_cover") && !has("button", "press"));
-    assert!(has("light", "turn_on"));
+    assert!(!has("lock", "lock") && !has("button", "press"));
+    assert!(has("light", "turn_on") && has("cover", "open_cover"));
     hub.stop().await
 }

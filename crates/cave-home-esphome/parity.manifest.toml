@@ -39,13 +39,13 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 26 entries under [[mapped]], 15 under [[unmapped]].
+# Counted, not estimated: 26 entries under [[mapped]], 14 under [[unmapped]].
 # The scope is what these two lists say. The firmware is a scope cut.
-fill_ratio          = 0.63
-fill_ratio_basis    = "26 [[mapped]] of 41 [[mapped]] + [[unmapped]] entries in this file"
+fill_ratio          = 0.65
+fill_ratio_basis    = "26 [[mapped]] of 40 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of the two upstreams
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.63 / (0.63 + (1-0.63)*(1-1.00))
+honest_ratio        = 1.00  # 0.65 / (0.65 + (1-0.65)*(1-1.00))
 
 # ---- mapped (implemented and tested in this crate) ---------------------------
 
@@ -122,12 +122,12 @@ upstream = "homeassistant/components/esphome/switch.py"
 ours     = "src/adapter/entities/mod.rs::Thing::{shown,message}"
 
 [[mapped]]
-upstream = "homeassistant/components/esphome/light.py, components/light/__init__.py — the color mode for each set of abilities, the attributes, on and off with a brightness, the mode that is kept or the simplest one"
-ours     = "src/adapter/entities/light.rs. hs_color and rgb_color only for a light that shows an RGB color, xy_color not"
+upstream = "homeassistant/components/esphome/light.py, components/light/__init__.py — the color mode for each set of abilities, the attributes, on and off with brightness, color, white, effect, flash and transition, the mode that is kept or the simplest one"
+ours     = "src/adapter/entities/light.rs. A light with two whites has min_color_temp_kelvin and max_color_temp_kelvin as well, because the hub goes by them"
 
 [[mapped]]
-upstream = "homeassistant/components/esphome/cover.py, components/cover/__init__.py — states, position, slats, one button for everything"
-ours     = "src/adapter/entities/cover.rs"
+upstream = "homeassistant/components/esphome/cover.py, components/cover/__init__.py — states, position, slats"
+ours     = "src/adapter/entities/cover.rs. The services, and what one button for everything means, are the hub's"
 
 [[mapped]]
 upstream = "homeassistant/components/esphome/lock.py, components/lock/__init__.py"
@@ -146,7 +146,7 @@ upstream = "homeassistant/components/esphome/{button,number,select}.py and the c
 ours     = "src/adapter/entities/{mod,settings}.rs. When a button was pressed is known until the hub starts again"
 
 [[mapped]]
-upstream = "homeassistant/components/{cover,lock,climate,fan,button,number,select}/__init__.py — the services and their fields"
+upstream = "homeassistant/components/{lock,climate,fan,button,number,select}/__init__.py — the services and their fields"
 ours     = "src/adapter/services.rs, for the entities of this adapter only and as long as nobody else has registered them"
 
 [[mapped]]
@@ -156,12 +156,7 @@ ours     = "src/adapter/entities/shown.rs, event in mod.rs. Versions of an updat
 # ---- unmapped (not in this crate) --------------------------------------------
 
 [[unmapped]]
-area     = "Colors, color temperature, effects, flash and transition of a light as something the home can set"
-priority = "phase-1b"
-note     = "cave_home_hub::Command::TurnOn has only a brightness, and light.turn_on is a service of the hub. LightCommandRequest has the fields."
-
-[[unmapped]]
-area     = "Services of cover, lock, climate, fan, button, number and select in the hub, for the devices of every family"
+area     = "Services of lock, climate, fan, button, number and select in the hub, for the devices of every family"
 priority = "phase-1b"
 note     = "Here they reach the entities of this adapter only. When the hub has them, this adapter registers none of its own any more and has to take the commands of the hub."
 
