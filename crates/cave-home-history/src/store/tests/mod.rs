@@ -2,4 +2,6 @@
 //! The tests of the store, which know its files.
 
 mod coding;
+mod disk;
+mod files;
 mod support;
