@@ -37,6 +37,17 @@ pub struct Network {
     pub channel: u8,
 }
 
+/// What is wrong with a stick.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Fault {
+    /// It is pulled out before it has formed a network.
+    GoesBeforeForming,
+    /// The cable is out on its way: nothing arrives, and nobody says so.
+    CutOff,
+    /// It goes on although the hub is busy.
+    NeverWaits,
+}
+
 /// What the stick and its network are at the moment.
 pub struct World {
     pub address: u64,
@@ -60,6 +71,7 @@ pub struct World {
     pub lost: u32,
     /// How often the hub has asked for the frame counter.
     pub counted: u32,
+    pub fault: Option<Fault>,
     pub open_until: Option<Instant>,
     /// For how long routers were told to let devices join.
     pub told_routers: Vec<u8>,
@@ -68,6 +80,8 @@ pub struct World {
     pub plugged: bool,
     pub noise: Noise,
     pub connections: u32,
+    /// How many of them have ended.
+    pub ended: u32,
     /// How often the hub has said that it is busy.
     pub held: u32,
     /// Commands that are not in the documents that were read.
@@ -344,16 +358,15 @@ impl World {
                     out.extend(short.to_le_bytes());
                     out.extend([0xff; 10]);
                     out.extend([200, 0xc4, 1, 2, 3, 4]);
-                    out.push(count);
-                    out.extend(message);
                 } else {
                     out.extend([200, 0xc4]);
                     out.extend(short.to_le_bytes());
-                    out.extend([0xff, 0xff, count]);
-                    out.extend(message);
-                    // As sticks do that nobody can say why.
-                    out.push(0);
+                    out.extend([0xff, 0xff]);
                 }
+                out.push(count);
+                out.extend(message);
+                // As sticks do that nobody can say why.
+                out.push(0);
                 (0x0045, out)
             }
             Callback::Sent {
@@ -444,6 +457,9 @@ impl World {
                 answer.extend([0; 8]);
             }
             0x0068 => {
+                if self.fault == Some(Fault::GoesBeforeForming) {
+                    self.plugged = false;
+                }
                 self.pending_security = Some(Network {
                     options: u16::from_le_bytes([parameters[0], parameters[1]]),
                     link_key: parameters.get(2..18)?.to_vec(),
@@ -619,7 +635,12 @@ impl World {
             return None;
         }
         held.extend(self.due());
+        if self.fault == Some(Fault::CutOff) {
+            ash.output.clear();
+            return Some(Vec::new());
+        }
         let is_held = ash.held_until.is_some_and(|until| Instant::now() < until);
+        let is_held = is_held && self.fault != Some(Fault::NeverWaits);
         while !is_held && ash.has_room() {
             let Some((id, parameters)) = held.pop_front() else {
                 break;
@@ -638,6 +659,9 @@ impl World {
 
     /// Take what the hub has written.
     fn read(&mut self, ash: &mut Ash, bytes: &[u8], sequence: &mut u8) {
+        if self.fault == Some(Fault::CutOff) {
+            return;
+        }
         let before = ash.held_until;
         let heard = self.line(bytes.to_vec()).concat();
         for heard in ash.hear(&heard) {
@@ -700,12 +724,14 @@ impl Stick {
             announcements_are_lost: false,
             lost: 0,
             counted: 0,
+            fault: None,
             open_until: None,
             told_routers: Vec::new(),
             devices: Vec::new(),
             plugged: true,
             noise: Noise::default(),
             connections: 0,
+            ended: 0,
             held: 0,
             unknown: Vec::new(),
             no_room: 0,
@@ -724,6 +750,7 @@ impl Stick {
                     lock(&theirs).connections += 1;
                     // It ends when the hub hangs up or the stick is pulled out.
                     let _ = serve(socket, &theirs, &wake).await;
+                    lock(&theirs).ended += 1;
                 }
             }
         });
