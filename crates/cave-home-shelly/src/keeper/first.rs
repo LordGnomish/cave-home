@@ -138,11 +138,7 @@ impl Keeper {
             return Ok(());
         };
         let info = known.info.clone();
-        match self.read_first(address, info).await {
-            // One that sleeps may have gone to sleep in between.
-            Err(End::Trouble(Trouble::Silent)) if self.sleeps().is_some() => {}
-            other => other?,
-        }
+        self.read_first(address, info).await?;
         plan.revision = self.revision();
         Ok(())
     }

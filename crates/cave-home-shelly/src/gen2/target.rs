@@ -356,6 +356,8 @@ mod tests {
         // It is always heating.
         let heat = Wish::Set(Setting::HvacMode("heat".to_owned()));
         assert_eq!(asked(&Kind::Valve, &heat), Some(Vec::new()));
+        let off = Wish::Set(Setting::HvacMode("off".to_owned()));
+        assert_eq!(asked(&Kind::Valve, &off), None);
         let number = Kind::Number {
             least: 0.0,
             most: 20.0,

@@ -101,6 +101,16 @@ async fn it_says_more_when_it_is_asked_in_a_message() -> TestResult {
     // This is nowhere in its status.
     hub.until_it_is("binary_sensor.washer_overheating", "off")
         .await?;
+    hub.stop().await?;
+
+    // Not at first: it is asked again as long as it does not tell by itself.
+    washer.with(|model| model.answers_messages = false);
+    let hub = Hub::with(vec![washer.told()?])?;
+    hub.until_it_is("switch.washer", "off").await?;
+    assert_eq!(hub.state("binary_sensor.washer_overheating"), None);
+    washer.with(|model| model.answers_messages = true);
+    hub.until_it_is("binary_sensor.washer_overheating", "off")
+        .await?;
     hub.stop().await
 }
 
@@ -561,6 +571,10 @@ async fn a_radiator_has_a_thermostat() -> TestResult {
             "/thermostat/0?pos=50",
         ]
     );
+    radiator.with(|model| model.set("device", "valveError", json!(1)));
+    radiator.tells(hub.changes()?).await?;
+    hub.until_it_is(id, "unavailable").await?;
+    assert_eq!(hub.state(valve).as_deref(), Some("unavailable"));
     hub.stop().await
 }
 
@@ -1102,5 +1116,6 @@ async fn one_question_without_an_answer_is_nothing_yet() -> TestResult {
     assert_eq!(states, ["on"]);
     // It was asked who it is before anything else, and only once.
     assert_eq!(washer.asked_for("/shelly").len(), 2);
+    assert_eq!(washer.asked_for("/settings").len(), 1);
     hub.stop().await
 }

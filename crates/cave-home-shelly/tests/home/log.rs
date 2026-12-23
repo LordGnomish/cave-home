@@ -204,10 +204,10 @@ async fn only_a_file_that_is_damaged_is_named() -> TestResult {
         );
         hub.stop_adapter().await?;
     }
-    // Something that is no file can neither be read nor written.
+    // Below a file, nothing can be read or written.
     let before = log.lines.lock().len();
     hub.look_after(ShellyConfig {
-        memory: Some(hub.scratch.path().to_owned()),
+        memory: Some(memory.join("shelly.json")),
         ..settings(Vec::new())?
     })?;
     log.line(before + 1).await?;

@@ -1036,6 +1036,8 @@ mod tests {
         let things = all(components).into_iter().flatten();
         let mut told: Vec<String> = things
             .map(|thing| {
+                let link = thing.device.configuration_url.as_deref();
+                assert_eq!(link, Some("http://192.0.2.10"));
                 let id = thing.unique_id.trim_start_matches("00005E005301-");
                 let state = match thing.reading {
                     Reading::Is(state) => state,
