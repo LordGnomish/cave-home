@@ -133,17 +133,22 @@ impl Device {
         for question in self.questions() {
             match self.interview.turn(question, now) {
                 Turn::Ask => {
-                    let (command, payload) = question.command();
-                    return Some(Outgoing {
-                        topic: self.full_topic.command(&self.topic, &command),
-                        payload: payload.to_owned(),
-                    });
+                    let (name, payload) = question.command();
+                    return Some(self.message(&name, payload.to_owned()));
                 }
                 Turn::Wait => return None,
                 Turn::GiveUp => {}
             }
         }
         None
+    }
+
+    /// The message that gives the device the command `name`.
+    pub(crate) fn message(&self, name: &str, payload: String) -> Outgoing {
+        Outgoing {
+            topic: self.full_topic.command(&self.topic, name),
+            payload,
+        }
     }
 
     /// The open questions, the most important one first. Names come before

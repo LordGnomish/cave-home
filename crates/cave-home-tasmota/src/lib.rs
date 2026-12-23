@@ -12,6 +12,7 @@
 //! pages and what was taken from each, and what the documentation leaves open.
 
 mod address;
+mod command;
 mod device;
 mod light;
 mod message;
@@ -22,6 +23,7 @@ mod text;
 mod topic;
 
 pub use address::{MacAddress, NotAnAddress};
+pub use command::{Command, CommandError};
 pub use device::{Change, Device};
 pub use light::{Color, Light, LightKind};
 pub use message::{Incoming, Outgoing};
