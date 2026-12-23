@@ -128,6 +128,75 @@ fn a_room_with_nothing_in_it_says_how_that_changes() -> TestResult {
     Ok(())
 }
 
+/// A room that nobody needs any more. One with something in it has no button to
+/// remove it.
+#[test]
+fn an_empty_room_can_be_removed() -> TestResult {
+    let (home, states) = furnished();
+    for (lang, says) in [
+        (Lang::En, "Remove this room"),
+        (Lang::De, "Diesen Raum entfernen"),
+        (Lang::Tr, "Bu odayı kaldır"),
+    ] {
+        let removes = |room: &str| -> Result<Vec<Element>, String> {
+            let page = page_of_a_room(&home, &states, room, lang)?;
+            let forms = page.all("form").into_iter();
+            let removes = |form: &&Element| hidden(form, field::ACTION) == Some("remove_room");
+            Ok(forms.filter(removes).cloned().collect())
+        };
+        assert_eq!(removes("living")?, []);
+        let forms = removes("spare")?;
+        let [form] = forms.as_slice() else {
+            return Err(format!("{} forms", forms.len()).into());
+        };
+        assert_eq!(form.get("method"), Some("post"));
+        assert_eq!(form.get("action"), Some("/room/spare"));
+        assert_eq!(hidden(form, field::TOKEN), Some(FORM_TOKEN));
+        let button = form.only("button")?;
+        assert_eq!(button.get("type"), Some("submit"));
+        assert_eq!(button.words(), says);
+    }
+    Ok(())
+}
+
+/// The home has a tile for everything, so a room without a device is not on its
+/// page. Its name is at the end, because nothing else leads to it.
+#[test]
+fn the_home_names_its_empty_rooms_at_the_end() -> TestResult {
+    let (mut home, states) = furnished();
+    home.add_area(Area::new("attic", " ", "door"));
+    for (lang, says, unnamed) in [
+        (Lang::En, "Empty rooms", "Room without a name"),
+        (Lang::De, "Leere Räume", "Raum ohne Namen"),
+        (Lang::Tr, "Boş odalar", "Adsız oda"),
+    ] {
+        let page = page_of(&home, &states, lang)?;
+        let last = page
+            .only("main")?
+            .elements()
+            .last()
+            .ok_or("an empty page")?;
+        assert_eq!(last.name, "nav");
+        let heading = last.only("h2")?;
+        assert_eq!(heading.words(), says);
+        assert_eq!(last.get("aria-labelledby"), heading.get("id"));
+        let links = last.all("a").into_iter();
+        let links: Vec<_> = links.map(|a| (a.words(), a.get("href"))).collect();
+        assert_eq!(
+            links,
+            [
+                ("Zimmer-C".to_owned(), Some("/room/spare")),
+                (unnamed.to_owned(), Some("/room/attic")),
+            ]
+        );
+    }
+    // A home without one, and one without any device.
+    let (home, states) = home_with(1, 0, 0);
+    let page = page_of(&home, &states, Lang::En)?;
+    assert!(!page.words().contains("Empty rooms"));
+    Ok(())
+}
+
 /// Every room on the page of the home leads to its own page. What is in no room
 /// has none.
 #[test]

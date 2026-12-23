@@ -2,7 +2,7 @@
 //! The page of a room, and what is done to everything of one kind at once.
 
 use crate::client::{Answer, Browser, Client};
-use crate::device_page::{OUT_OF_REACH, is_about, next_change};
+use crate::device_page::{OUT_OF_REACH, is_about, next_change, part_of};
 use crate::serving::has_headers;
 use crate::support::{Does, Hub, Scratch, TestError, TestResult};
 use cave_home_hub::Command;
@@ -348,6 +348,73 @@ async fn nobody_else_turns_the_lights_off() -> TestResult {
     let answer = browser.ask(&request).await?;
     is_about(&answer, Problem::OldPage, words::OLD_PAGE);
     assert_eq!(lamp.try_recv(), Err(TryRecvError::Empty));
+    hub.stop().await
+}
+
+/// Remove the room `id` with the form that its page has when it is empty.
+async fn remove(browser: &mut Browser, id: &str) -> Result<Answer, TestError> {
+    press(browser, &format!("/room/{id}"), "remove_room").await
+}
+
+#[tokio::test]
+async fn an_empty_room_can_be_removed() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let lamp = hub.add("light", "Lamp", Some(("off", json!({}))))?;
+    let room = furnish(&hub, "Attic", &[])?;
+    let mut browser = hub.signed_in("en").await?;
+    let page = browser.get("/").await?;
+    assert!(page.body.contains("href=\"/room/attic\""), "{page:?}");
+    let mut stream = Client::connect(hub.address).await?;
+    let request = browser.head("GET /events") + "\r\n";
+    stream.send(request).await?;
+    stream.head().await?;
+    assert_eq!(stream.part().await?.as_deref(), Some(STILL_THERE));
+    let answer = remove(&mut browser, &room).await?;
+    assert_eq!(answer.leads_to(), Some("/"), "{answer:?}");
+    assert_eq!(hub.home.areas().get(&room), None);
+    assert_eq!(stream.part().await?.as_deref(), Some(HOME_CHANGED));
+    assert!(!browser.get("/").await?.body.contains("Attic"));
+    // Somebody else has it open still, and presses the same button.
+    let answer = remove(&mut browser, &room).await?;
+    is_about(&answer, Problem::NoRoom, words::GONE_ROOM);
+    // Only the page of a room has that button.
+    for page in ["/action", &format!("/device/{lamp}")] {
+        let answer = press_with(&mut browser, page, "remove_room", &[]).await?;
+        assert_ne!(answer.status, 303, "{page}: {answer:?}");
+    }
+    hub.stop().await
+}
+
+/// Somebody has brought something there since the page was opened. That may be a
+/// thing that no page has a tile for.
+#[tokio::test]
+async fn a_room_with_something_in_it_stays() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let lamp = hub.add("light", "Lamp", Some(("off", json!({}))))?;
+    let robot = hub.add("vacuum", "Robot", Some(("docked", json!({}))))?;
+    let button = part_of("one", "light", "Of the hall");
+    let hall = hub.home.add_entity(button, None)?;
+    let device = hub.home.entities().get(&hall);
+    let device = device.and_then(|one| one.device_id).ok_or("no device")?;
+    let rooms = ["Kitchen", "Cellar", "Hall"];
+    let [kitchen, cellar, hall_room] = [
+        furnish(&hub, rooms[0], &[&lamp])?,
+        furnish(&hub, rooms[1], &[&robot])?,
+        furnish(&hub, rooms[2], &[])?,
+    ];
+    // The device is in the hall, and its lamp is not.
+    hub.home.devices().set_area(&device, Some(&hall_room))?;
+    hub.home.entities().set_area(&hall, Some(&kitchen))?;
+    let mut browser = hub.signed_in("en").await?;
+    for room in [&kitchen, &cellar, &hall_room] {
+        let page = browser.get(&format!("/room/{room}")).await?;
+        assert!(!page.body.contains("remove_room"), "{room}: {page:?}");
+        let answer = remove(&mut browser, room).await?;
+        is_about(&answer, Problem::OldPage, words::OLD_PAGE);
+        assert!(hub.home.areas().get(room).is_some(), "{room}");
+    }
     hub.stop().await
 }
 
