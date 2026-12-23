@@ -75,10 +75,10 @@ fn hours_are_those_of_the_home() -> TestResult {
         "America/New_York",
         &[
             // The same hours on the clock in winter and in summer.
-            (datetime!(2027-01-15 12:14:59 UTC), false),
-            (datetime!(2027-01-15 12:15:00 UTC), true),
-            (datetime!(2027-07-15 11:14:59 UTC), false),
-            (datetime!(2027-07-15 11:15:00 UTC), true),
+            (datetime!(2021-01-15 12:14:59 UTC), false),
+            (datetime!(2021-01-15 12:15:00 UTC), true),
+            (datetime!(2021-07-15 11:14:59 UTC), false),
+            (datetime!(2021-07-15 11:15:00 UTC), true),
         ],
     )
 }
@@ -163,17 +163,17 @@ fn hours_on_the_days_the_clocks_are_turned() -> TestResult {
     let early = between(Some("02:20"), Some("02:50"));
     let late = between(Some("02:20"), None);
     let spring = [
-        (datetime!(2027-03-28 1:59:59 +1), false, false),
-        (datetime!(2027-03-28 3:00:00 +2), false, true),
-        (datetime!(2027-03-28 3:20:00 +2), false, true),
+        (datetime!(2021-03-28 1:59:59 +1), false, false),
+        (datetime!(2021-03-28 3:00:00 +2), false, true),
+        (datetime!(2021-03-28 3:20:00 +2), false, true),
     ];
     let autumn = [
-        (datetime!(2027-10-31 2:19:59 +2), false, false),
-        (datetime!(2027-10-31 2:20:00 +2), true, true),
-        (datetime!(2027-10-31 2:50:00 +2), false, true),
-        (datetime!(2027-10-31 2:00:00 +1), false, false),
-        (datetime!(2027-10-31 2:20:00 +1), true, true),
-        (datetime!(2027-10-31 2:50:00 +1), false, true),
+        (datetime!(2021-10-31 2:19:59 +2), false, false),
+        (datetime!(2021-10-31 2:20:00 +2), true, true),
+        (datetime!(2021-10-31 2:50:00 +2), false, true),
+        (datetime!(2021-10-31 2:00:00 +1), false, false),
+        (datetime!(2021-10-31 2:20:00 +1), true, true),
+        (datetime!(2021-10-31 2:50:00 +1), false, true),
     ];
     for (moment, in_early, in_late) in spring.into_iter().chain(autumn) {
         check(&early, "Europe/Berlin", &[(moment, in_early)])?;

@@ -577,12 +577,12 @@ async fn the_oven_goes_on_at_a_time() -> TestResult {
   actions:
     - action: test.go
 "#;
-    let monday = datetime!(2027-03-01 12:00:00 +3);
+    let monday = datetime!(2021-03-01 12:00:00 +3);
     let mut home = home_with(text, monday, "Europe/Istanbul")?;
     home.set("switch.oven", "off")?;
     assert_eq!(
         home.moments(7 * 24 * HOUR).await,
-        ["2027-03-02 04:35:00 +03:00", "2027-03-06 04:35:00 +03:00"]
+        ["2021-03-02 04:35:00 +03:00", "2021-03-06 04:35:00 +03:00"]
     );
     // On Monday evening somebody bakes a cake.
     home.wait(11 * HOUR).await;
@@ -590,7 +590,7 @@ async fn the_oven_goes_on_at_a_time() -> TestResult {
     home.set("switch.oven", "off")?;
     assert_eq!(
         home.moments(6 * 24 * HOUR).await,
-        ["2027-03-13 04:35:00 +03:00"]
+        ["2021-03-13 04:35:00 +03:00"]
     );
     Ok(())
 }
@@ -610,17 +610,17 @@ async fn the_filter_runs_by_a_pattern_in_the_night() -> TestResult {
   actions:
     - action: test.go
 "#;
-    let evening = datetime!(2027-03-27 21:00:00 +1);
+    let evening = datetime!(2021-03-27 21:00:00 +1);
     let mut home = home_with(text, evening, "Europe/Berlin")?;
     assert_eq!(
         home.moments(24 * HOUR).await,
         [
-            "2027-03-27 23:40:00 +01:00",
-            "2027-03-28 00:00:00 +01:00",
-            "2027-03-28 00:40:00 +01:00",
-            "2027-03-28 01:00:00 +01:00",
-            "2027-03-28 01:40:00 +01:00",
-            "2027-03-28 03:00:00 +02:00",
+            "2021-03-27 23:40:00 +01:00",
+            "2021-03-28 00:00:00 +01:00",
+            "2021-03-28 00:40:00 +01:00",
+            "2021-03-28 01:00:00 +01:00",
+            "2021-03-28 01:40:00 +01:00",
+            "2021-03-28 03:00:00 +02:00",
         ]
     );
     Ok(())
@@ -645,7 +645,7 @@ async fn the_freezer_says_so_when_it_lasts() -> TestResult {
   actions:
     - action: test.go
 "#;
-    let noon = datetime!(2027-06-01 12:00:00 +3);
+    let noon = datetime!(2021-06-01 12:00:00 +3);
     let mut home = home_with(text, noon, "Europe/Istanbul")?;
     let door = "binary_sensor.freezer_door";
     home.set("sensor.freezer", "-18")?;
@@ -656,11 +656,11 @@ async fn the_freezer_says_so_when_it_lasts() -> TestResult {
     home.set(door, "off")?;
     assert_eq!(home.moments(HOUR).await, NOTHING);
     home.set(door, "on")?;
-    assert_eq!(home.moments(HOUR).await, ["2027-06-01 13:02:30 +03:00"]);
+    assert_eq!(home.moments(HOUR).await, ["2021-06-01 13:02:30 +03:00"]);
     home.set("sensor.freezer", "-14")?;
-    assert_eq!(home.moments(HOUR).await, ["2027-06-01 14:21:00 +03:00"]);
+    assert_eq!(home.moments(HOUR).await, ["2021-06-01 14:21:00 +03:00"]);
     home.set("switch.freezer", "off")?;
-    assert_eq!(home.moments(HOUR).await, ["2027-06-01 15:01:30 +03:00"]);
+    assert_eq!(home.moments(HOUR).await, ["2021-06-01 15:01:30 +03:00"]);
     Ok(())
 }
 
@@ -684,13 +684,13 @@ async fn the_gate_waits_for_the_evening() -> TestResult {
           for: { minutes: 10 }
     - action: test.end
 ";
-    let morning = datetime!(2027-06-01 09:00:00 +3);
+    let morning = datetime!(2021-06-01 09:00:00 +3);
     let mut home = home_with(text, morning, "Europe/Istanbul")?;
     home.send("gate_opened", json!({}));
     assert_eq!(home.moments(HOUR).await, NOTHING);
     assert_eq!(
         home.moments(12 * HOUR).await,
-        ["2027-06-01 21:35:00 +03:00"]
+        ["2021-06-01 21:35:00 +03:00"]
     );
     home.set("binary_sensor.path", "on")?;
     home.set("binary_sensor.path", "off")?;

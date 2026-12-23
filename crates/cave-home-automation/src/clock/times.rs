@@ -285,6 +285,10 @@ mod tests {
 
     /// On Lord Howe Island the clocks are turned by half an hour, and in
     /// Havana at midnight, so that one day of the year begins at one.
+    ///
+    /// Here and in all tests in which a clock is turned that is a turn of the
+    /// past. What governments want to do next year they can still change, and
+    /// then a computer with newer time zone files has another answer.
     #[test]
     fn turns_that_are_not_an_hour_at_night() -> TestResult {
         let next = |zone: &str, time: Time, from: OffsetDateTime| -> Result<_, UnknownZone> {
@@ -294,28 +298,28 @@ mod tests {
         for (time, from, expected) in [
             (
                 time!(1:45),
-                datetime!(2027-04-04 1:40 +11),
-                datetime!(2027-04-04 1:45 +11),
+                datetime!(2021-04-04 1:40 +11),
+                datetime!(2021-04-04 1:45 +11),
             ),
             (
                 time!(1:45),
-                datetime!(2027-04-04 1:46 +11),
-                datetime!(2027-04-04 1:45 +10:30),
+                datetime!(2021-04-04 1:46 +11),
+                datetime!(2021-04-04 1:45 +10:30),
             ),
             (
                 time!(1:45),
-                datetime!(2027-04-04 1:46 +10:30),
-                datetime!(2027-04-05 1:45 +10:30),
+                datetime!(2021-04-04 1:46 +10:30),
+                datetime!(2021-04-05 1:45 +10:30),
             ),
             (
                 time!(2:15),
-                datetime!(2027-10-03 1:59 +10:30),
-                datetime!(2027-10-04 2:15 +11),
+                datetime!(2021-10-03 1:59 +10:30),
+                datetime!(2021-10-04 2:15 +11),
             ),
             (
                 time!(2:30),
-                datetime!(2027-10-03 1:59 +10:30),
-                datetime!(2027-10-03 2:30 +11),
+                datetime!(2021-10-03 1:59 +10:30),
+                datetime!(2021-10-03 2:30 +11),
             ),
         ] {
             assert_eq!(
@@ -325,14 +329,14 @@ mod tests {
             );
         }
         let havana = "America/Havana";
-        let evening = datetime!(2027-03-13 20:00 -5);
+        let evening = datetime!(2021-03-13 20:00 -5);
         assert_eq!(
             next(havana, time!(0:00), evening)?,
-            Some(datetime!(2027-03-15 0:00 -4))
+            Some(datetime!(2021-03-15 0:00 -4))
         );
         assert_eq!(
             next(havana, time!(1:00), evening)?,
-            Some(datetime!(2027-03-14 1:00 -4))
+            Some(datetime!(2021-03-14 1:00 -4))
         );
         Ok(())
     }
@@ -402,7 +406,7 @@ mod tests {
             seconds in numbers(LAST_MINUTE),
         ) {
             let berlin = Zone::named("Europe/Berlin").map_err(|e| TestCaseError::fail(e.to_string()))?;
-            let from = datetime!(2027-10-31 3:00 +2) - Duration::seconds(before);
+            let from = datetime!(2021-10-31 3:00 +2) - Duration::seconds(before);
             let times = Times::every_day(Numbers::every(1, LAST_HOUR), minutes, seconds);
             let watched = (0..2 * 60 * 60)
                 .map(|second| berlin.show(from + Duration::seconds(second)))

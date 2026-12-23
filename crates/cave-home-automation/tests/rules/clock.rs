@@ -16,8 +16,8 @@ use crate::support::TestResult;
 /// that is not whole hours away from the others.
 #[test]
 fn a_clock_shows_the_time_of_its_zone() -> TestResult {
-    let summer = TestClock::at(datetime!(2027-07-01 12:00:00 UTC)).clock();
-    let winter = TestClock::at(datetime!(2027-01-15 12:00:00 UTC)).clock();
+    let summer = TestClock::at(datetime!(2021-07-01 12:00:00 UTC)).clock();
+    let winter = TestClock::at(datetime!(2021-01-15 12:00:00 UTC)).clock();
     for (zone, in_summer, in_winter) in [
         ("Europe/Istanbul", "15:00 +3:00", "15:00 +3:00"),
         ("Europe/Berlin", "14:00 +2:00", "13:00 +1:00"),

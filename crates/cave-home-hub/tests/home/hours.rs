@@ -67,7 +67,7 @@ const BREAKFAST: &str = r#"
 #[tokio::test]
 async fn a_lamp_goes_on_at_seven_and_once() -> TestResult {
     let scratch = Scratch::new()?;
-    let half_past_six = datetime!(2027-06-01 06:30 +3);
+    let half_past_six = datetime!(2021-06-01 06:30 +3);
     let (home, hands, mut asked) =
         home_with(&scratch, (half_past_six, "Europe/Istanbul"), BREAKFAST)?;
     hands.pass(minutes(15));
@@ -109,7 +109,7 @@ async fn a_time_that_does_not_come_starts_nothing() -> TestResult {
       target: { entity_id: light.lamp }
 ";
     let scratch = Scratch::new()?;
-    let night = datetime!(2027-03-28 01:30 +1);
+    let night = datetime!(2021-03-28 01:30 +1);
     let (home, hands, mut asked) = home_with(&scratch, (night, "Europe/Berlin"), text)?;
     hands.pass(hours(1));
     assert_eq!(within(asked.recv()).await?, Some(OFF));
@@ -143,7 +143,7 @@ async fn a_light_goes_off_when_nobody_was_there_for_a_while() -> TestResult {
       target: { entity_id: light.lamp }
 "#;
     let scratch = Scratch::new()?;
-    let seven = datetime!(2027-06-01 19:00 +3);
+    let seven = datetime!(2021-06-01 19:00 +3);
     let (home, hands, mut asked) = home_with(&scratch, (seven, "Europe/Istanbul"), text)?;
     pass_by(&home)?;
     // Five to eight is too early in the evening.
@@ -193,7 +193,7 @@ async fn a_pattern_and_a_condition_that_lasts() -> TestResult {
       target: { entity_id: light.lamp }
 "#;
     let scratch = Scratch::new()?;
-    let morning = datetime!(2027-06-01 10:00 +5:45);
+    let morning = datetime!(2021-06-01 10:00 +5:45);
     let (home, hands, mut asked) = home_with(&scratch, (morning, "Asia/Kathmandu"), text)?;
     pass_by(&home)?;
     hands.pass(minutes(135));
@@ -223,7 +223,7 @@ const QUIET: &str = r#"
 #[tokio::test]
 async fn a_wait_ends_with_its_rule() -> TestResult {
     let scratch = Scratch::new()?;
-    let noon = datetime!(2027-06-01 12:00 +3);
+    let noon = datetime!(2021-06-01 12:00 +3);
     let text = format!("{QUIET}{BREAKFAST}");
     let (home, hands, mut asked) = home_with(&scratch, (noon, "Europe/Istanbul"), &text)?;
     pass_by(&home)?;
@@ -250,7 +250,7 @@ async fn a_wait_ends_with_its_rule() -> TestResult {
 #[tokio::test]
 async fn nothing_waits_after_the_stop() -> TestResult {
     let scratch = Scratch::new()?;
-    let noon = datetime!(2027-06-01 12:00 +3);
+    let noon = datetime!(2021-06-01 12:00 +3);
     let text = format!("{QUIET}{BREAKFAST}");
     let (home, hands, mut asked) = home_with(&scratch, (noon, "Europe/Istanbul"), &text)?;
     pass_by(&home)?;
@@ -269,7 +269,7 @@ async fn nothing_waits_after_the_stop() -> TestResult {
 #[tokio::test]
 async fn whoever_adds_a_rule_needs_no_runtime() -> TestResult {
     let scratch = Scratch::new()?;
-    let half_past_six = datetime!(2027-06-01 06:30 +3);
+    let half_past_six = datetime!(2021-06-01 06:30 +3);
     let (home, hands, mut asked) = home_with(&scratch, (half_past_six, "Europe/Istanbul"), "")?;
     let file = rules::from_text(BREAKFAST).map_err(|problems| format!("{problems:?}"))?;
     let rule = file.rules.into_iter().next().ok_or("one rule")?;
@@ -286,7 +286,7 @@ async fn whoever_adds_a_rule_needs_no_runtime() -> TestResult {
 #[tokio::test]
 async fn a_time_that_is_none_is_refused() -> TestResult {
     let scratch = Scratch::new()?;
-    let half_past_six = datetime!(2027-06-01 06:30 +3);
+    let half_past_six = datetime!(2021-06-01 06:30 +3);
     let (home, hands, mut asked) =
         home_with(&scratch, (half_past_six, "Europe/Istanbul"), BREAKFAST)?;
     let mut wrong = home.automations().get("breakfast").ok_or("a rule")?.config;
@@ -311,7 +311,7 @@ async fn a_home_says_by_which_clock_it_goes() -> TestResult {
     assert!(off_by.whole_minutes().abs() < 10, "{off_by}");
     home.stop().await?;
 
-    let new_year = datetime!(2027-01-01 00:00 +3);
+    let new_year = datetime!(2021-01-01 00:00 +3);
     let (home, hands, _asked) = home_with(&scratch, (new_year, "Europe/Istanbul"), "")?;
     assert_eq!(home.clock().zone(), Some("Europe/Istanbul"));
     hands.pass(hours(30));
