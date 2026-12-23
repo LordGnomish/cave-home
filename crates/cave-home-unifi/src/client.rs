@@ -23,6 +23,7 @@
 //! use it.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -33,12 +34,24 @@ use crate::error::{Result, UnifiError};
 use crate::metrics::Metrics;
 use crate::transport::{HttpMethod, HttpRequest, HttpResponse, HttpTransport};
 
+/// How long nobody signs in again after the console has refused it.
+///
+/// The console may name a longer time. Each further attempt would make a console that
+/// has had too many of them wait longer, and lock the account in the end
+/// (`RELOGIN_PAUSE` of aiounifi, MIT).
+pub const AFTER_A_REFUSAL: Duration = Duration::from_secs(300);
+
 /// The authenticated console client every API surface is built on.
 pub struct ConsoleClient<T: HttpTransport> {
     console: Console,
     transport: T,
     credentials: Credentials,
     session: Mutex<Session>,
+    /// How many times somebody has signed in: whoever is refused finds out by
+    /// this whether another one has signed in meanwhile.
+    sign_ins: AtomicU64,
+    /// Held while somebody signs in. Until when nobody may try again.
+    signing_in: tokio::sync::Mutex<Option<tokio::time::Instant>>,
     metrics: Arc<Metrics>,
 }
 
@@ -57,6 +70,8 @@ impl<T: HttpTransport> ConsoleClient<T> {
             transport,
             credentials,
             session: Mutex::new(session),
+            sign_ins: AtomicU64::new(0),
+            signing_in: tokio::sync::Mutex::default(),
             metrics: Arc::new(Metrics::new()),
         }
     }
@@ -115,6 +130,15 @@ impl<T: HttpTransport> ConsoleClient<T> {
         if !resp.is_success() {
             self.metrics.record_login_failure();
             self.metrics.record_error(resp.status);
+            if resp.status == 429 {
+                return Err(UnifiError::RateLimited {
+                    retry_after_secs: retry_after(&resp),
+                });
+            }
+            if resp.status >= 500 {
+                // It is starting, and has not looked at the password yet.
+                return Err(Self::error_of(&resp));
+            }
             return Err(UnifiError::Login(format!(
                 "console returned {} — {}",
                 resp.status,
@@ -124,6 +148,8 @@ impl<T: HttpTransport> ConsoleClient<T> {
 
         {
             let mut session = self.session.lock();
+            // Nothing of the session before belongs to this one.
+            *session = Session::new();
             session.ingest_response_headers(
                 resp.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())),
             );
@@ -135,7 +161,66 @@ impl<T: HttpTransport> ConsoleClient<T> {
             }
         }
         self.metrics.record_login();
+        self.sign_ins.fetch_add(1, Ordering::SeqCst);
         Ok(())
+    }
+
+    /// Sign in unless there is a session already.
+    ///
+    /// # Errors
+    /// Those of [`login`](Self::login). When the console has refused to sign in
+    /// before, this one is refused for [`AFTER_A_REFUSAL`] without asking it.
+    pub async fn ensure_session(&self) -> Result<()> {
+        let before = self.sign_ins.load(Ordering::SeqCst);
+        if self.is_authenticated() {
+            return Ok(());
+        }
+        self.renew(before).await
+    }
+
+    /// Sign in again, once for everybody whose request was refused with the
+    /// session number `before`.
+    ///
+    /// # Errors
+    /// Those of [`ensure_session`](Self::ensure_session). There is no other
+    /// session for an API key: [`UnifiError::Unauthorized`].
+    pub async fn renew(&self, before: u64) -> Result<()> {
+        if self.credentials.is_api_key() {
+            return Err(UnifiError::Unauthorized("the key was refused".into()));
+        }
+        let mut not_before = self.signing_in.lock().await;
+        if self.sign_ins.load(Ordering::SeqCst) != before {
+            return Ok(());
+        }
+        let now = tokio::time::Instant::now();
+        if not_before.is_some_and(|moment| now < moment) {
+            return Err(UnifiError::Login("it was refused a moment ago".into()));
+        }
+        *not_before = None;
+        self.metrics.record_reauth();
+        let answer = self.login().await;
+        let pause = match &answer {
+            Err(UnifiError::Login(_)) => Some(AFTER_A_REFUSAL),
+            Err(UnifiError::RateLimited { retry_after_secs }) => {
+                let named = Duration::from_secs(retry_after_secs.unwrap_or(0));
+                Some(named.clamp(AFTER_A_REFUSAL, 12 * AFTER_A_REFUSAL))
+            }
+            _ => None,
+        };
+        *not_before = pause.map(|pause| now + pause);
+        answer
+    }
+
+    /// The number of the session there is now, for [`renew`](Self::renew).
+    #[must_use]
+    pub fn session_number(&self) -> u64 {
+        self.sign_ins.load(Ordering::SeqCst)
+    }
+
+    /// The headers that say who asks, for the handshake of a WebSocket.
+    #[must_use]
+    pub fn session_headers(&self) -> Vec<(String, String)> {
+        self.session.lock().headers()
     }
 
     /// Authorize and execute a request, recording metrics and recovering from a
@@ -148,13 +233,13 @@ impl<T: HttpTransport> ConsoleClient<T> {
     /// # Errors
     /// Transport errors, or a classified HTTP error for a non-2xx response.
     pub async fn send(&self, request: HttpRequest, endpoint: &str) -> Result<HttpResponse> {
+        let before = self.session_number();
         let resp = self.execute_authorized(request.clone(), endpoint).await?;
 
         // A silently-expired session cookie shows up as 401. Re-login once and
         // retry — but never for an API key (a 401 there is a real key problem).
         if resp.status == 401 && !self.credentials.is_api_key() {
-            self.metrics.record_reauth();
-            self.login().await?;
+            self.renew(before).await?;
             let retry = self.execute_authorized(request, endpoint).await?;
             return Self::classify(retry, &self.metrics);
         }
@@ -166,12 +251,22 @@ impl<T: HttpTransport> ConsoleClient<T> {
         request: HttpRequest,
         endpoint: &str,
     ) -> Result<HttpResponse> {
+        let before = self.session_number();
         let authorized = self.session.lock().authorize(request);
         let started = Instant::now();
         let resp = self.transport.execute(authorized).await;
         let elapsed = started.elapsed().as_secs_f64();
         self.metrics.record_request(endpoint, elapsed);
-        resp
+        let resp = resp?;
+        // A console gives out a new cookie and a new CSRF token whenever it
+        // likes, and from then on takes only those (uiprotect, MIT). An answer
+        // that belongs to an earlier session says nothing about this one.
+        if resp.status != 401 && !self.credentials.is_api_key() && before == self.session_number() {
+            self.session.lock().ingest_response_headers(
+                resp.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+            );
+        }
+        Ok(resp)
     }
 
     fn classify(resp: HttpResponse, metrics: &Metrics) -> Result<HttpResponse> {
@@ -179,12 +274,18 @@ impl<T: HttpTransport> ConsoleClient<T> {
             return Ok(resp);
         }
         metrics.record_error(resp.status);
-        let message = extract_message(&resp).unwrap_or_else(|| format!("HTTP {}", resp.status));
-        Err(UnifiError::from_status(
-            resp.status,
-            message,
-            resp.body_text_capped(512),
-        ))
+        Err(Self::error_of(&resp))
+    }
+
+    /// The error that `resp` is.
+    fn error_of(resp: &HttpResponse) -> UnifiError {
+        if resp.status == 429 {
+            return UnifiError::RateLimited {
+                retry_after_secs: retry_after(resp),
+            };
+        }
+        let message = extract_message(resp).unwrap_or_else(|| format!("HTTP {}", resp.status));
+        UnifiError::from_status(resp.status, message, resp.body_text_capped(512))
     }
 
     /// GET `url` and decode the JSON body into `R`.
@@ -235,6 +336,11 @@ impl<T: HttpTransport> ConsoleClient<T> {
 
 /// A handy default per-request timeout for the real transport.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// How many seconds the console wants to be left alone, if it says so.
+fn retry_after(resp: &HttpResponse) -> Option<u64> {
+    resp.header_value("retry-after")?.trim().parse().ok()
+}
 
 /// Best-effort human message from a UniFi error body: `meta.msg`, then `error`,
 /// then `message`.

@@ -146,6 +146,23 @@ impl WireClient {
     }
 }
 
+/// A Wi-Fi network (`rest/wlanconf`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct WireWlan {
+    /// The controller's id for it.
+    #[serde(rename = "_id")]
+    pub id: String,
+    /// The name that a phone shows.
+    #[serde(default)]
+    pub name: String,
+    /// Whether it is on.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Whether it is for guests.
+    #[serde(default)]
+    pub is_guest: bool,
+}
+
 /// A switch port row (`stat/device` → `port_table`).
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct WirePort {

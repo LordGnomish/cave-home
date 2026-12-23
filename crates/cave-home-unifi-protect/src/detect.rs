@@ -69,8 +69,8 @@ impl SmartDetectType {
             Self::Animal => "animal",
             Self::LicensePlate => "licensePlate",
             Self::FaceKnown => "face",
-            Self::Smoke => "smoke",
-            Self::CoAlarm => "co",
+            Self::Smoke => "alrmSmoke",
+            Self::CoAlarm => "alrmCmonx",
         }
     }
 
@@ -84,8 +84,10 @@ impl SmartDetectType {
             "animal" => Self::Animal,
             "licensePlate" => Self::LicensePlate,
             "face" => Self::FaceKnown,
-            "smoke" => Self::Smoke,
-            "co" => Self::CoAlarm,
+            // Sounds have names of their own: `smartDetectAudioTypes` in the
+            // description of the Protect API, developer.ui.com/protect.
+            "alrmSmoke" => Self::Smoke,
+            "alrmCmonx" => Self::CoAlarm,
             _ => return None,
         })
     }

@@ -22,8 +22,12 @@
 use async_trait::async_trait;
 use parking_lot::Mutex;
 use std::collections::VecDeque;
+use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
 
 use crate::error::{Result, UnifiError};
+use crate::tls::ConsoleCertificate;
 
 /// The HTTP verbs the UniFi local APIs use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +38,8 @@ pub enum HttpMethod {
     Post,
     /// A full update.
     Put,
+    /// An update of what is in the body, and of nothing else.
+    Patch,
     /// A removal.
     Delete,
 }
@@ -46,6 +52,7 @@ impl HttpMethod {
             Self::Get => "GET",
             Self::Post => "POST",
             Self::Put => "PUT",
+            Self::Patch => "PATCH",
             Self::Delete => "DELETE",
         }
     }
@@ -55,7 +62,7 @@ impl HttpMethod {
 ///
 /// The auth layer fills in cookies / CSRF / bearer headers; the API layer fills
 /// in URL + body. The transport just executes it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct HttpRequest {
     /// The HTTP method.
     pub method: HttpMethod,
@@ -66,6 +73,19 @@ pub struct HttpRequest {
     pub headers: Vec<(String, String)>,
     /// The raw request body, if any (already serialized — usually JSON).
     pub body: Option<Vec<u8>>,
+}
+
+/// Without what is in the headers and the body: a key, a password.
+impl fmt::Debug for HttpRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names: Vec<&str> = self.headers.iter().map(|(name, _)| name.as_str()).collect();
+        f.debug_struct("HttpRequest")
+            .field("method", &self.method)
+            .field("url", &self.url)
+            .field("headers", &names)
+            .field("body_len", &self.body.as_ref().map(Vec::len))
+            .finish()
+    }
 }
 
 impl HttpRequest {
@@ -268,13 +288,25 @@ impl HttpTransport for MockTransport {
     }
 }
 
+/// How long an answer of a console may be. The longest is everything Protect
+/// knows about its cameras, some hundred kilobytes for each.
+pub const LONGEST_ANSWER: usize = 16 * 1024 * 1024;
+
+/// How long a console may take to accept a connection.
+const CONNECT_LIMIT: Duration = Duration::from_secs(5);
+
+/// How long a connection waits for the next request.
+const IDLE_LIMIT: Duration = Duration::from_secs(30);
+
 /// The real transport: a `reqwest` client over `rustls`.
 ///
-/// Built **once** and shared (it pools connections). Crucially it is configured
-/// to accept the self-signed certificate that every UniFi OS console / Cloud
-/// Key presents on its local management port — there is no public CA in the
-/// loop on a LAN appliance, and Charter §9 keeps us off the Ubiquiti cloud that
-/// would otherwise broker trust.
+/// Built **once** and shared (it pools connections). A console has a
+/// certificate it has made itself. [`trusting`](Self::trusting) talks to the
+/// one console that has it, [`new`](Self::new) to any.
+///
+/// It goes to the console directly, never by way of a proxy, and follows no
+/// redirection: what says who asks is for the console only. An answer longer
+/// than [`LONGEST_ANSWER`] is an error, and what of it has come is dropped.
 pub struct ReqwestTransport {
     client: reqwest::Client,
 }
@@ -291,9 +323,35 @@ impl ReqwestTransport {
     ///
     /// # Errors
     /// Fails if the underlying TLS backend cannot be initialised.
-    pub fn new(timeout: std::time::Duration) -> Result<Self> {
-        let client = reqwest::Client::builder()
-            .danger_accept_invalid_certs(true)
+    pub fn new(timeout: Duration) -> Result<Self> {
+        Self::build(
+            reqwest::Client::builder().danger_accept_invalid_certs(true),
+            timeout,
+        )
+    }
+
+    /// Build a transport that talks to the console with this certificate and to
+    /// nobody else, and gives up on an answer that is not there after
+    /// `timeout`.
+    ///
+    /// # Errors
+    /// Fails if the underlying TLS backend cannot be initialised.
+    pub fn trusting(certificate: &Arc<ConsoleCertificate>, timeout: Duration) -> Result<Self> {
+        let tls = certificate
+            .client()
+            .map_err(|e| UnifiError::Transport(format!("tls: {e}")))?;
+        Self::build(
+            reqwest::Client::builder().use_preconfigured_tls(tls),
+            timeout,
+        )
+    }
+
+    fn build(builder: reqwest::ClientBuilder, timeout: Duration) -> Result<Self> {
+        let client = builder
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(CONNECT_LIMIT)
+            .pool_idle_timeout(IDLE_LIMIT)
             .timeout(timeout)
             .user_agent("cave-home-unifi/0.0")
             .build()
@@ -313,6 +371,7 @@ impl ReqwestTransport {
             HttpMethod::Get => reqwest::Method::GET,
             HttpMethod::Post => reqwest::Method::POST,
             HttpMethod::Put => reqwest::Method::PUT,
+            HttpMethod::Patch => reqwest::Method::PATCH,
             HttpMethod::Delete => reqwest::Method::DELETE,
         }
     }
@@ -330,7 +389,7 @@ impl HttpTransport for ReqwestTransport {
         if let Some(body) = request.body {
             builder = builder.body(body);
         }
-        let resp = builder
+        let mut resp = builder
             .send()
             .await
             .map_err(|e| UnifiError::Transport(e.to_string()))?;
@@ -342,11 +401,17 @@ impl HttpTransport for ReqwestTransport {
                 headers.push((name.as_str().to_ascii_lowercase(), v.to_string()));
             }
         }
-        let body = resp
-            .bytes()
+        let mut body = Vec::new();
+        while let Some(part) = resp
+            .chunk()
             .await
             .map_err(|e| UnifiError::Transport(format!("read body: {e}")))?
-            .to_vec();
+        {
+            if body.len() + part.len() > LONGEST_ANSWER {
+                return Err(UnifiError::Decode("the answer is too long".into()));
+            }
+            body.extend_from_slice(&part);
+        }
         Ok(HttpResponse {
             status,
             headers,

@@ -1,4 +1,119 @@
 // SPDX-License-Identifier: Apache-2.0
+//! The messages on the update stream of Protect.
+//!
+//! The stream is not documented by Ubiquiti. How a message is put together was
+//! read in `uiprotect` 10.4.1 (MIT, `data/websocket.py`): two parts one behind
+//! the other, each with a header of eight bytes
+//! ([`ProtectPacketHeader`](super::types::ProtectPacketHeader)). The first part
+//! says what has happened to which thing, the second one what is new about it.
+//! Either may be compressed (zlib).
+
+use super::types::ProtectPacketHeader;
+use crate::error::{Result, UnifiError};
+use flate2::read::ZlibDecoder;
+use serde::Deserialize;
+use serde_json::Value;
+use std::io::Read;
+
+/// How long one part may be when it is not compressed any more.
+const LONGEST: u64 = 4 * 1024 * 1024;
+
+/// JSON is in it. The other formats carry a text or bytes.
+const JSON: u8 = 1;
+
+/// The first and the second part of a message.
+const ACTION: u8 = 1;
+const DATA: u8 = 2;
+
+/// What has happened to a thing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Action {
+    /// It is new.
+    Add,
+    /// Something about it has changed.
+    Update,
+    /// It is gone.
+    Remove,
+}
+
+/// One message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Update {
+    pub action: Action,
+    /// What kind of thing it is about: `camera`, `event`, `nvr`.
+    pub model: String,
+    /// Which one of them.
+    pub id: String,
+    /// All of it if it is new, and only what has changed otherwise.
+    pub data: Value,
+}
+
+/// The first part.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Head {
+    action: Action,
+    model_key: String,
+    id: String,
+}
+
+impl Update {
+    /// Read a message.
+    ///
+    /// # Errors
+    /// [`UnifiError::Decode`]: it is not put together like that, or longer
+    /// than any that a console sends.
+    pub fn parse(message: &[u8]) -> Result<Self> {
+        let (head, rest) = part(message, ACTION)?;
+        let (data, _) = part(rest, DATA)?;
+        let head: Head = serde_json::from_value(head)
+            .map_err(|error| UnifiError::Decode(format!("an update without its head: {error}")))?;
+        Ok(Self {
+            action: head.action,
+            model: head.model_key,
+            id: head.id,
+            data,
+        })
+    }
+}
+
+/// The part of this `kind` at the start of `bytes`, and what is behind it.
+fn part(bytes: &[u8], kind: u8) -> Result<(Value, &[u8])> {
+    let broken = |what: &str| UnifiError::Decode(format!("an update {what}"));
+    let header = ProtectPacketHeader::parse(bytes)?;
+    if header.packet_type != kind {
+        return Err(broken("whose parts are in another order"));
+    }
+    let end = usize::try_from(header.payload_size)
+        .ok()
+        .and_then(|size| size.checked_add(ProtectPacketHeader::LEN))
+        .ok_or_else(|| broken("with an impossible length"))?;
+    let payload = bytes
+        .get(ProtectPacketHeader::LEN..end)
+        .ok_or_else(|| broken("that is shorter than it says"))?;
+    let rest = bytes.get(end..).unwrap_or_default();
+    if header.payload_format != JSON {
+        return Ok((Value::Null, rest));
+    }
+    let read = if header.deflated {
+        let mut text = Vec::new();
+        // One more than allowed, to tell what is too long from what just fits.
+        let mut decoder = ZlibDecoder::new(payload).take(LONGEST + 1);
+        decoder
+            .read_to_end(&mut text)
+            .map_err(|error| broken(&format!("that cannot be unpacked: {error}")))?;
+        if u64::try_from(text.len()).unwrap_or(u64::MAX) > LONGEST {
+            return Err(broken("that is too long"));
+        }
+        serde_json::from_slice(&text)
+    } else {
+        serde_json::from_slice(payload)
+    };
+    let value = read.map_err(|error| broken(&format!("that is no JSON: {error}")))?;
+    Ok((value, rest))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

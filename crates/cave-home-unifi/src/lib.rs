@@ -67,6 +67,7 @@ pub mod metrics;
 pub mod network;
 pub mod protect;
 pub mod render;
+pub mod tls;
 pub mod transport;
 pub mod ws;
 
@@ -77,5 +78,6 @@ pub use console::{Console, ConsoleKind};
 pub use error::{Result, UnifiError};
 pub use network::NetworkApi;
 pub use protect::ProtectApi;
+pub use tls::{ConsoleCertificate, Fingerprint};
 pub use transport::{HttpMethod, HttpRequest, HttpResponse, HttpTransport, MockTransport};
 pub use ws::{EventPump, Pillar, WsConnection, WsConnector, WsMessage, WsRequest};

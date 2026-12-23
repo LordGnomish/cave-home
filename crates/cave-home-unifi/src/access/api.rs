@@ -14,6 +14,7 @@
 //! releasing the door), and the URL of the real-time notifications WebSocket the
 //! [`crate::ws`] engine subscribes to.
 
+use std::fmt;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -21,7 +22,9 @@ use serde_json::json;
 
 use cave_home_unifi_access::AccessEvent;
 
-use super::types::{AccessEnvelope, DoorStatus, Visitor, WireAccessLog, WireDoor, WireVisitor};
+use super::types::{
+    AccessEnvelope, DoorStatus, Visitor, WireDoor, WireLogs, WireVisitor, acknowledged,
+};
 use crate::error::{Result, UnifiError};
 use crate::metrics::Metrics;
 use crate::transport::{HttpMethod, HttpRequest, HttpResponse, HttpTransport};
@@ -30,12 +33,21 @@ use crate::transport::{HttpMethod, HttpRequest, HttpResponse, HttpTransport};
 pub const DEFAULT_ACCESS_PORT: u16 = 12445;
 
 /// How to reach a UniFi Access appliance.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct AccessConfig {
     host: String,
     port: u16,
     token: String,
     tls: bool,
+}
+
+/// Without the token.
+impl fmt::Debug for AccessConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AccessConfig")
+            .field("base_url", &self.base_url())
+            .finish_non_exhaustive()
+    }
 }
 
 impl AccessConfig {
@@ -251,11 +263,12 @@ impl<T: HttpTransport> AccessClient<T> {
         let req = HttpRequest::new(HttpMethod::Post, self.config.developer_url("system/logs"))
             .json(&body)?;
         let resp = self.send(req, "access/events").await?;
-        let env: AccessEnvelope<Vec<WireAccessLog>> = resp.json_body()?;
+        let env: AccessEnvelope<WireLogs> = resp.json_body()?;
         Ok(env
             .into_data()?
+            .hits
             .into_iter()
-            .map(WireAccessLog::into_domain)
+            .map(|entry| entry.into_row().into_domain())
             .collect())
     }
 
@@ -275,8 +288,7 @@ impl<T: HttpTransport> AccessClient<T> {
         let resp = self
             .send(HttpRequest::new(HttpMethod::Put, url), "access/unlock")
             .await?;
-        let env: AccessEnvelope<serde_json::Value> = resp.json_body()?;
-        env.into_data().map(|_| ())
+        acknowledged(resp.json_body()?)
     }
 
     /// Answer an intercom / doorbell call by unlocking the door. A named alias
@@ -298,8 +310,7 @@ impl<T: HttpTransport> AccessClient<T> {
                 "access/intercom_unlock",
             )
             .await?;
-        let env: AccessEnvelope<serde_json::Value> = resp.json_body()?;
-        env.into_data().map(|_| ())
+        acknowledged(resp.json_body()?)
     }
 
     /// Set a temporary lock rule on a door (`PUT /doors/{id}/lock_rule`).
@@ -320,8 +331,7 @@ impl<T: HttpTransport> AccessClient<T> {
             .developer_url(&format!("doors/{door_id}/lock_rule"));
         let req = HttpRequest::new(HttpMethod::Put, url).json(&body)?;
         let resp = self.send(req, "access/lock_rule").await?;
-        let env: AccessEnvelope<serde_json::Value> = resp.json_body()?;
-        env.into_data().map(|_| ())
+        acknowledged(resp.json_body()?)
     }
 }
 
