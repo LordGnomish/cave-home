@@ -1038,6 +1038,6 @@ actions test.quiet
   actions:
     - action: test.quiet
 --- course
-+7200 set time.quiet unavailable
++7300 set time.quiet unavailable
 +3600 set time.quiet 23:15:00
 +50000
