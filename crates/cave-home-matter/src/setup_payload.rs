@@ -644,7 +644,8 @@ mod tests {
     #[test]
     fn parses_manual_pairing_code_long() -> TestResult {
         let body_short = encode_manual_short(0b0011, 12_345_679);
-        let body = format!("{body_short}{:05}{:05}", 0xFFF1u16, 0x8001u16);
+        // The first digit of a long code is 4 more.
+        let body = format!("4{}{:05}{:05}", &body_short[1..], 0xFFF1u16, 0x8001u16);
         let check = verhoeff_compute_check(&body);
         let code = format!("{body}{check}");
         assert_eq!(code.len(), MANUAL_LONG_LEN);
@@ -700,13 +701,9 @@ mod tests {
     // Test helper — mirror of the encoder used in
     // src/setup_payload/ManualSetupPayloadGenerator.cpp.
     fn encode_manual_short(discriminator_4: u16, passcode_27: u32) -> String {
-        let disc_msb3 = (discriminator_4 >> 1) & 0x7;
-        let disc_low_bit = discriminator_4 & 0x1;
-        let passcode_low14 = passcode_27 & 0x3FFF;
-        let passcode_high13 = (passcode_27 >> 14) & 0x1FFF;
-        let d1 = u32::from(disc_msb3);
-        let d2 = (passcode_low14 << 1) | u32::from(disc_low_bit);
-        let d3 = passcode_high13;
+        let d1 = u32::from(discriminator_4 >> 2);
+        let d2 = (u32::from(discriminator_4 & 0x3) << 14) | (passcode_27 & 0x3FFF);
+        let d3 = passcode_27 >> 14;
         format!("{d1:01}{d2:05}{d3:04}")
     }
 
@@ -958,29 +955,24 @@ mod tests {
     #[test]
     fn pin_manual_codes_literal() -> TestResult {
         assert_eq!(
-            parse_manual_pairing_code("50669324661")?,
-            manual_payload(0, 0, 11, 40_406_290)
+            parse_manual_pairing_code("34970112332")?,
+            manual_payload(0, 0, 15, 20_202_021)
         );
         assert_eq!(
-            parse_manual_pairing_code("146257150665529327693")?,
-            manual_payload(65_529, 32_769, 3, 24_681_048)
+            parse_manual_pairing_code("749701123365521327694")?,
+            manual_payload(65_521, 32_769, 15, 20_202_021)
         );
+        let coded = |body: &str| format!("{body}{}", verhoeff_compute_check(body));
         assert_eq!(
-            parse_manual_pairing_code("00000200003")?,
+            parse_manual_pairing_code(&coded("0000010000"))?,
             manual_payload(0, 0, 0, 1)
         );
-        // A first digit of 8 or 9 carries the long-form flag bit, which the
-        // parser reads past: only its low three bits reach the discriminator.
-        assert_eq!(
-            parse_manual_pairing_code("89999999991")?,
-            manual_payload(0, 0, 1, 29_606_735)
-        );
-        let body = "9000020000";
-        let code = format!("{body}{}", verhoeff_compute_check(body));
-        assert_eq!(
-            parse_manual_pairing_code(&code)?,
-            manual_payload(0, 0, 2, 1)
-        );
+        // The first digit says whether the maker and the product follow. No
+        // code of today begins with 8 or 9.
+        for body in ["5066932466", "14625715066552932769", "8999999999", "9000020000"] {
+            let text = parse_error_text(parse_manual_pairing_code(&coded(body)))?;
+            assert_eq!(text, "the first digit does not fit the length", "{body}");
+        }
         Ok(())
     }
 
@@ -993,11 +985,11 @@ mod tests {
                 "123456789012",
                 "manual code must be 11 or 21 digits, got 12",
             ),
-            ("50669324662", "Verhoeff check failed: expected 1, got 2"),
-            ("000002000065536000010", "bad VID chunk"),
-            ("000002000000001655360", "bad PID chunk"),
+            ("34970112333", "Verhoeff check failed: expected 2, got 3"),
+            ("400001000065536000017", "bad VID chunk"),
+            ("400001000000001655367", "bad PID chunk"),
             (
-                "90000100001",
+                "00000000005",
                 "passcode 0 or > 99999998 is forbidden by the spec",
             ),
         ] {
