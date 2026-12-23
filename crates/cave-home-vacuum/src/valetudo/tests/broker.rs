@@ -260,6 +260,10 @@ async fn others_do_not_take_the_place_of_a_robot() -> TestResult {
     house
         .listen(VacuumConfig::default(), &server, pace())
         .await?;
+    let first = Speaker::start(&server, "valetudo/first").await?;
+    first.says_everything().await?;
+    first.says("$name", "First").await?;
+    house.until_it_is("vacuum.first", "docked").await?;
     let others = server.local_client("others").await?;
     let publisher = others.publisher();
     for number in 0..100 {
@@ -268,6 +272,9 @@ async fn others_do_not_take_the_place_of_a_robot() -> TestResult {
             .publish_retained(&topic, "Other", QoS::AtMostOnce)
             .await?;
     }
+    // Everything before this has been heard.
+    first.says("BatteryStateAttribute/level", "43").await?;
+    house.until_it_is("sensor.first_battery", "43").await?;
     let robot = Speaker::start(&server, &robbies_topic()).await?;
     robot.says_everything().await?;
     house.until_it_is("vacuum.robbie", "docked").await?;
