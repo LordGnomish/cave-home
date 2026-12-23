@@ -110,7 +110,7 @@ async fn a_word_where_a_number_belongs() -> TestResult {
     let mut home = Home::with(&["awning.in"])?;
     home.set("sensor.wind", "calm")?;
     home.add(awning(above_five("sensor.wind")))?;
-    assert_one(&log.lines(), "'calm' is not numeric");
+    assert_one(&log.lines(), "the state of sensor.wind is not numeric");
     for state in ["breeze", "calm", "breeze"] {
         home.set("sensor.wind", state)?;
     }
@@ -122,11 +122,43 @@ async fn a_word_where_a_number_belongs() -> TestResult {
     assert_eq!(log.lines(), NOTHING);
     home.set("sensor.wind", "storm")?;
     home.set("sensor.wind", "calm")?;
-    assert_one(&log.lines(), "'storm' is not numeric");
+    assert_one(&log.lines(), "the state of sensor.wind is not numeric");
     // A sensor that cannot be reached is an answer.
     home.set("sensor.wind", "unavailable")?;
     home.set("sensor.wind", "unknown")?;
     assert_eq!(log.lines(), NOTHING);
+    Ok(())
+}
+
+/// What stands in a state is for the home and not for its log: a line names the
+/// entity, and not its state.
+#[tokio::test]
+async fn a_line_does_not_repeat_a_state() -> TestResult {
+    let log = Log::new();
+    let mut home = Home::with(&["awning.in"])?;
+    home.set("sensor.wind", "Gale 41.0256")?;
+    home.add(awning(above_five("sensor.wind")))?;
+    let mut lines = log.lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    for template in [
+        "{{ states('sensor.wind') | float > 5 }}",
+        "{{ states('sensor.wind') | int > 5 }}",
+        "{{ states('sensor.wind') | abs > 5 }}",
+        "{{ -states('sensor.wind') > 5 }}",
+        "{{ states('sensor.wind') | round > 5 }}",
+        "{{ states('sensor.wind') * 1.5 > 5 }}",
+        "{{ states('sensor.wind') - 1 > 5 }}",
+        "{{ states('sensor.wind') < 5 }}",
+    ] {
+        let value_template = template.to_owned();
+        home.add(awning(Trigger::Template { value_template }))?;
+        let told = log.lines();
+        assert_eq!(told.len(), 1, "{template}: {told:?}");
+        lines.extend(told);
+    }
+    for line in &lines {
+        assert!(!line.contains("Gale") && !line.contains("41.02"), "{line}");
+    }
     Ok(())
 }
 
@@ -170,7 +202,7 @@ async fn a_wait_says_it_too() -> TestResult {
     assert_eq!(log.lines(), NOTHING);
     home.set("switch.awning", "on")?;
     assert_eq!(home.called().await, NOTHING);
-    assert_one(&log.lines(), "'calm' is not numeric");
+    assert_one(&log.lines(), "the state of sensor.wind is not numeric");
     Ok(())
 }
 
@@ -188,7 +220,7 @@ async fn a_rule_that_is_turned_off_says_nothing() -> TestResult {
     assert_eq!(log.lines(), NOTHING);
     assert!(home.engine.enable("awning"));
     home.set("sensor.wind", "storm")?;
-    assert_one(&log.lines(), "'storm' is not numeric");
+    assert_one(&log.lines(), "the state of sensor.wind is not numeric");
     Ok(())
 }
 
