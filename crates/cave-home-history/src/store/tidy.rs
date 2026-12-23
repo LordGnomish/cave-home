@@ -354,6 +354,7 @@ impl History {
             self.room_for(old.size, 4)?;
             let mut about = About {
                 number: self.next_number(),
+                written_at: self.known_until(),
                 ..old.about.clone()
             };
             about.replaces.push(old.about.number);
@@ -513,6 +514,7 @@ impl History {
         for old in segments.into_iter().filter(|segment| segment.is_damaged()) {
             let about = About {
                 number: self.next_number(),
+                written_at: self.known_until(),
                 ..old.about.clone()
             };
             let sources = [old];
