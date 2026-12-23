@@ -12,7 +12,8 @@
 //!    [`orchestration`](cave_home_orchestration) planner;
 //! 3. binds a real TCP listener, the home's own port (127.0.0.1:6443 unless the
 //!    settings say otherwise), and serves the apiserver read path
-//!    ([`crate::apirest`]) over [`crate::http`];
+//!    ([`crate::apirest`]) over [`crate::http`]; the log says so when other
+//!    computers can reach that port, because it asks nobody for a sign-in;
 //! 4. spawns one concurrent supervised task per control-plane component, each
 //!    driving its real decision core on an interval, restarting it on failure
 //!    (with backoff + a crash-loop budget) via [`crate::supervisor`];
@@ -318,15 +319,12 @@ where
     // boot failure, not a per-connection surprise. With TLS the listener serves
     // HTTPS (and mTLS when a client CA is set); without it, plain HTTP as before.
     let tls_listener = build_tls_listener(&cfg)?;
-    log_line(&format!(
-        "apiserver listening on {} ({})",
-        listener.local_addr()?,
-        if tls_listener.is_some() {
-            "https"
-        } else {
-            "http"
-        }
-    ));
+    let scheme = if tls_listener.is_some() {
+        "https"
+    } else {
+        "http"
+    };
+    announce(&listener, scheme, asks_for_certificates(&cfg), log_line)?;
 
     // The top-level shutdown flag the caller's future drives: it stops the accept
     // loop (drains the listener) first. Each component additionally gets its own
@@ -387,6 +385,57 @@ where
     messaging_ended??;
     log_line("home stopped cleanly");
     Ok(())
+}
+
+/// Say in the log where the home's own port is, and what that means when other
+/// computers can reach it. When whoever connects has to show a certificate,
+/// there is nothing to say about others.
+///
+/// The address is the one the socket has. The one in the settings may be a
+/// name, and a caller may bring a listener that has nothing to do with it.
+fn announce<L: FnMut(&str)>(
+    listener: &TcpListener,
+    scheme: &str,
+    asks_for_certificates: bool,
+    mut log: L,
+) -> std::io::Result<()> {
+    let address = listener.local_addr()?;
+    log(&format!("apiserver listening on {address} ({scheme})"));
+    if !asks_for_certificates {
+        if let Some(line) = open_to_others(address) {
+            log(&line);
+        }
+    }
+    Ok(())
+}
+
+/// What a person has to know about a home whose own port is at `address`:
+/// nothing when only programs on this computer get there.
+fn open_to_others(address: std::net::SocketAddr) -> Option<String> {
+    let (ip, port) = (address.ip(), address.port());
+    // An IPv6 socket shows 127.0.0.1 as ::ffff:127.0.0.1.
+    (!ip.to_canonical().is_loopback()).then(|| {
+        format!(
+            "network port {port} on {ip} is open to other computers: whoever reaches it can \
+             change your home, because it does not ask for a sign-in yet — leave out `--bind` \
+             to keep it to this computer"
+        )
+    })
+}
+
+/// Whether the home's own port is only for those who show a certificate:
+/// the TLS material names a client CA.
+#[cfg(feature = "tls")]
+fn asks_for_certificates(cfg: &RuntimeConfig) -> bool {
+    cfg.tls
+        .as_ref()
+        .is_some_and(crate::tls::TlsConfig::is_mutual)
+}
+
+/// Without the `tls` feature nobody is asked for a certificate.
+#[cfg(not(feature = "tls"))]
+const fn asks_for_certificates(_cfg: &RuntimeConfig) -> bool {
+    false
 }
 
 /// What device messaging starts with, once everything that can go wrong
