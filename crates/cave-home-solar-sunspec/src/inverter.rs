@@ -34,10 +34,13 @@
 //!  36  St       Operating state              enum16
 //! ```
 //!
-//! The float models 111/112/113 widen every measurement to `float32`
-//! (2 registers each) and carry no scale-factor points; their `St` operating
-//! state sits at a different offset. cave-home decodes the float variant via
-//! [`InverterReading::decode_float`].
+//! The float models 111/112/113 have the same measurements as `float32`
+//! (2 registers each) and no scale factors, so everything sits elsewhere
+//! (<https://github.com/sunspec/models>, `json/model_113.json`):
+//! ```text
+//!   0  A        14  PhVphA    20  W        22  Hz       30  WH
+//!  36  DCW      38  TmpCab    46  St
+//! ```
 
 use crate::fault::DecodeError;
 use crate::point;
@@ -148,9 +151,9 @@ impl InverterReading {
     /// Minimum payload length for the integer models (through `St` at 36).
     const INT_MIN_LEN: usize = 37;
     /// `St` register offset within the float models 111/112/113.
-    const FLOAT_ST_OFFSET: usize = 38;
-    /// Minimum payload length for the float models (through `St` at 38).
-    const FLOAT_MIN_LEN: usize = 39;
+    const FLOAT_ST_OFFSET: usize = 46;
+    /// Minimum payload length for the float models (through `St` at 46).
+    const FLOAT_MIN_LEN: usize = 47;
 
     /// Decode an integer inverter model (101 / 102 / 103).
     ///
@@ -233,12 +236,12 @@ impl InverterReading {
         };
 
         let ac_current_a = f(0)?;
-        let ac_voltage_v = f(8)?;
-        let ac_power_w = f(12)?;
-        let frequency_hz = f(14)?;
-        let lifetime_energy_wh = f(22)?;
-        let dc_power_w = f(29)?;
-        let temperature_c = f(31)?;
+        let ac_voltage_v = f(14)?;
+        let ac_power_w = f(20)?;
+        let frequency_hz = f(22)?;
+        let lifetime_energy_wh = f(30)?;
+        let dc_power_w = f(36)?;
+        let temperature_c = f(38)?;
         let state = OperatingState::from_register(
             point::uint16(payload, Self::FLOAT_ST_OFFSET)?.unwrap_or(0),
         );

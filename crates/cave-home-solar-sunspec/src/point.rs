@@ -38,6 +38,8 @@ pub const UINT16_NA: u16 = 0xFFFF;
 pub const INT32_NA: u32 = 0x8000_0000;
 /// `SunSpec` `uint32` not-implemented sentinel.
 pub const UINT32_NA: u32 = 0xFFFF_FFFF;
+/// `SunSpec` `bitfield32` not-implemented bit: with it the others say nothing.
+pub const BITFIELD32_NA: u32 = 0x8000_0000;
 /// `SunSpec` `acc32` not-accumulated sentinel (a lifetime counter that has
 /// never ticked reads as zero and carries no information).
 pub const ACC32_NA: u32 = 0x0000_0000;
@@ -127,6 +129,28 @@ pub fn float32(regs: &[u16], offset: usize) -> Result<Option<f32>, DecodeError> 
         return Ok(None);
     }
     Ok(Some(value))
+}
+
+/// Read a `uint64`. All bits set means that the device does not have it.
+///
+/// # Errors
+/// [`DecodeError::OutOfBounds`] if the four registers run off the end of
+/// `regs`.
+pub fn uint64(regs: &[u16], offset: usize) -> Result<Option<u64>, DecodeError> {
+    let high = u32_words(regs, offset)?;
+    let low = u32_words(regs, offset + 2)?;
+    let raw = (u64::from(high) << 32) | u64::from(low);
+    Ok((raw != u64::MAX).then_some(raw))
+}
+
+/// Read a `bitfield32`. With the highest bit set the device does not have it,
+/// and no flag is.
+///
+/// # Errors
+/// [`DecodeError::OutOfBounds`] if the pair runs off the end of `regs`.
+pub fn bitfield32(regs: &[u16], offset: usize) -> Result<u32, DecodeError> {
+    let raw = u32_words(regs, offset)?;
+    Ok(if raw & BITFIELD32_NA == 0 { raw } else { 0 })
 }
 
 /// Decode a `SunSpec` fixed-length string point.

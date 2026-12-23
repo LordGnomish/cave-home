@@ -172,9 +172,9 @@ fn every_kind_of_wiring_is_read_the_same_way() -> TestResult {
 
 /// Put `value` into two registers from `at` on.
 fn put(p: &mut [u16], at: usize, value: f32) {
-    let [a, b, c, d] = value.to_be_bytes();
-    p[at] = u16::from_be_bytes([a, b]);
-    p[at + 1] = u16::from_be_bytes([c, d]);
+    for (register, bytes) in p[at..].iter_mut().zip(value.to_be_bytes().chunks_exact(2)) {
+        *register = u16::from_be_bytes([bytes[0], bytes[1]]);
+    }
 }
 
 #[test]
