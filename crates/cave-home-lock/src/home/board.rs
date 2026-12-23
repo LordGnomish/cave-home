@@ -252,9 +252,7 @@ impl Place {
             // What a lock had once it still has, until somebody removes it:
             // a battery that is fine again is there all the same.
             let unique_id = which.unique_id(self.report.id);
-            let is_known = known
-                .iter()
-                .any(|own| own.domain() == which.domain() && own.unique_id() == unique_id);
+            let is_known = known.iter().any(|own| own.unique_id() == unique_id);
             let is_kept = is_known && which == Which::KeypadBattery;
             if !is_kept && !which.is_of(&self.report) {
                 continue;
