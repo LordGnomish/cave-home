@@ -21,6 +21,7 @@ mod history;
 mod hue;
 mod knx;
 mod messages;
+mod opensprinkler;
 mod presence;
 mod tasmota;
 
@@ -45,6 +46,7 @@ const ALL: &[Entry] = &[
     entry::<tasmota::Tasmota>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
+    entry::<opensprinkler::Garden>(),
     entry::<messages::Messages>(),
 ];
 

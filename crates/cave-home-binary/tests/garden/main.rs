@@ -85,7 +85,7 @@ fn no_file_has_it(folder: &Path) -> TestResult {
     Ok(())
 }
 
-async fn until(what: &str, is_so: impl Fn() -> bool + Send) -> TestResult {
+async fn until(what: &str, is_so: impl Fn() -> bool + Send + Sync) -> TestResult {
     let wait = async {
         while !is_so() {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -201,7 +201,7 @@ fn a_mistake_is_one_sentence_with_its_line() -> TestResult {
         (
             "  host: a b",
             2,
-            "`host` needs the address of your OpenSprinkler, such as `192.0.2.30`, and has `a b`",
+            "`host` needs the address of your OpenSprinkler, such as `192.0.2.30`, not `a b`",
         ),
         (
             "  host: 192.0.2.30\n  port: 0",
@@ -221,12 +221,12 @@ fn a_mistake_is_one_sentence_with_its_line() -> TestResult {
         (
             "  host: 192.0.2.30\n  password:",
             3,
-            "`password` needs a text",
+            "there is nothing behind `password`; it needs a text",
         ),
         (
             "  host: 192.0.2.30\n  volume_unit: buckets",
             3,
-            "`volume_unit` needs `L` or `gal`",
+            "`volume_unit` cannot be `buckets`; it can be `L` or `gal`",
         ),
         (
             "  host: 192.0.2.30\n  stations:\n    - station: 0\n      name: A",

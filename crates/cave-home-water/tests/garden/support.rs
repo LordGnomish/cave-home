@@ -2,7 +2,7 @@
 //! What the tests share: a home in a folder of its own, with the adapter.
 
 use crate::controller::{Controller, PASSWORD};
-use cave_home_hub::{Event, HassError, Home, HomeConfig};
+use cave_home_hub::{Clock, Event, HassError, Home, HomeConfig};
 use cave_home_water::opensprinkler::{
     ControllerSettings, OpenSprinkler, OpenSprinklerConfig, Pace, Password, Trouble,
 };
@@ -105,9 +105,18 @@ impl Hub {
     }
 
     pub fn start(config: OpenSprinklerConfig, scratch: Scratch) -> Result<Self, TestError> {
-        let home = Home::start(HomeConfig {
-            data_dir: scratch.path().to_owned(),
-        })?;
+        Self::start_with(Clock::system(), config, scratch)
+    }
+
+    /// The same, by this clock.
+    pub fn start_with(
+        clock: Clock,
+        config: OpenSprinklerConfig,
+        scratch: Scratch,
+    ) -> Result<Self, TestError> {
+        let data_dir = scratch.path().to_owned();
+        let home = Home::prepare(HomeConfig { data_dir })?;
+        let home = home.with_clock(clock).start();
         let adapter = Some(OpenSprinkler::start(config.clone(), &home)?);
         Ok(Self {
             home,

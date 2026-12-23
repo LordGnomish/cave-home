@@ -84,9 +84,15 @@ Your home can do three things that no switch has: run a station for some minutes
 stop everything, and hold the garden for a while. A rain delay can be set in the
 same way.
 
-Water the lawn when the sun rises, if it is dry, and stop when it rains:
+Water the lawn when the sun rises, if it is dry, and stop when it rains. For the
+sun, your home has to know where it is:
 
 ```yaml
+homeassistant:
+  latitude: 48.21
+  longitude: 16.37
+  time_zone: Europe/Vienna
+
 opensprinkler:
   host: 192.0.2.30
   password: !secret garden_password
@@ -148,7 +154,8 @@ automation:
 ```
 
 With a water meter, your home can also tell that water runs although nothing is
-open:
+open: a pipe that leaks, or a valve that has not closed. Here it closes the tap
+for the whole house:
 
 ```yaml
 opensprinkler:
@@ -162,7 +169,14 @@ automation:
         entity_id: sensor.garden_water_flow
         above: 0
         for: "00:05:00"
+      - trigger: state
+        entity_id: sensor.garden_running_program
+        to: idle
+        for: "00:05:00"
     conditions:
+      - condition: numeric_state
+        entity_id: sensor.garden_water_flow
+        above: 0
       - condition: state
         entity_id: sensor.garden_running_program
         state: idle

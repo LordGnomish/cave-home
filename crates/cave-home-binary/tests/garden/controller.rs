@@ -47,8 +47,10 @@ impl Controller {
     }
 
     pub fn asked(&self, path: &str) -> Vec<String> {
-        let garden = self.garden.lock();
-        let mut asked = garden.unwrap_or_else(PoisonError::into_inner).asked.clone();
+        let mut asked = match self.garden.lock() {
+            Ok(garden) => garden.asked.clone(),
+            Err(broken) => broken.into_inner().asked.clone(),
+        };
         asked.retain(|one| one.starts_with(path));
         asked
     }
