@@ -47,6 +47,22 @@ pub(crate) struct Messaging {
     ended: Option<Result<io::Result<()>, JoinError>>,
 }
 
+/// Clients of device messaging inside this program.
+#[derive(Clone)]
+pub struct Clients(Arc<Server>);
+
+impl Clients {
+    /// A client for the part of the program that is called `name`. It needs no
+    /// sign-in.
+    ///
+    /// # Errors
+    /// Another part has this name.
+    pub(crate) async fn client(&self, name: &str) -> io::Result<LocalClient> {
+        let client = self.0.local_client(name).await;
+        client.map_err(io::Error::other)
+    }
+}
+
 impl Messaging {
     /// Take devices on `listener` that sign in with `sign_in`.
     pub(crate) fn start(listener: TcpListener, sign_in: &SignIn) -> Self {
@@ -64,14 +80,9 @@ impl Messaging {
         }
     }
 
-    /// A client for the part of the program that is called `name`. It needs no
-    /// sign-in.
-    ///
-    /// # Errors
-    /// Another part has this name.
-    pub(crate) async fn client(&self, name: &str) -> io::Result<LocalClient> {
-        let client = self.server.local_client(name).await;
-        client.map_err(io::Error::other)
+    /// The way in for the parts of the program that speak to the devices.
+    pub(crate) fn clients(&self) -> Clients {
+        Clients(self.server.clone())
     }
 
     /// Wait until the listening socket cannot be used any more. As long as it

@@ -1,25 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 cave-home contributors
 //
-//! `SunSpec` meter models — integer (201/202/203) three-phase meters.
+//! `SunSpec` meter models: 201 to 204 with whole numbers and scale factors,
+//! 211 to 214 with floating point numbers.
 //!
-//! Source: `SunSpec` Information Model Specification, meter models.
-//!
-//! Like the integer inverter models, every measurement is a raw integer paired
-//! with a `sunssf` power-of-ten scale factor; the energy counters are `acc32`.
-//! This module decodes Model 203 ("Wye-Connect Three Phase (Abcn) Meter") into
-//! one [`MeterReading`], mirroring [`crate::inverter::InverterReading`].
-//!
-//! Integer-model payload layout (register offsets, 0-based within the payload):
+//! The four of each kind are for one phase, split phase, and three phases with
+//! and without a neutral wire. The sums that are read here sit at the same
+//! place in all of them (<https://github.com/sunspec/models>,
+//! `json/model_201.json` to `json/model_214.json`):
 //! ```text
-//!    0  A         Total AC current               int16   (A_SF @ 4)
-//!    4  A_SF      AC current scale factor         sunssf
-//!   18  W         Total real power                int16   (W_SF @ 22)
-//!   22  W_SF      Real power scale factor         sunssf
-//!  152  TotWhExp  Total real energy exported      acc32 (2 regs, hi word first)
-//!  154  TotWhImp  Total real energy imported      acc32 (2 regs, hi word first)
-//!  158  TotWh_SF  Real energy scale factor        sunssf
-//!  164  Evt       Meter event flags               bitfield32 (2 regs, hi first)
+//!                                     201 to 204             211 to 214
+//!  W         Total real power         16 int16   (SF @ 20)    26 float32
+//!  TotWhExp  Total energy exported    36 acc32   (SF @ 52)    58 float32
+//!  TotWhImp  Total energy imported    44 acc32   (SF @ 52)    66 float32
+//!  Evt       Meter event flags       103 bitfield32          122 bitfield32
 //! ```
 
 use crate::fault::DecodeError;
@@ -43,67 +37,62 @@ pub struct MeterReading {
 }
 
 impl MeterReading {
-    /// Minimum payload length to reach the event block. `Evt` occupies offsets
-    /// 164 and 165, so 166 registers is the minimum useful payload.
-    const INT_MIN_LEN: usize = 166;
-
-    /// Decode an integer meter model. Currently only Model 203 is supported.
+    /// Decode a meter model with whole numbers (201 to 204).
     ///
     /// # Errors
-    /// [`DecodeError::UnsupportedModel`] if `model_id` is not 203, and
+    /// [`DecodeError::UnsupportedModel`] if `model_id` is another one, and
     /// [`DecodeError::OutOfBounds`] if the payload is too short to reach the
-    /// event block.
+    /// event flags.
     pub fn decode_integer(model_id: u16, payload: &[u16]) -> Result<Self, DecodeError> {
-        if model_id != 203 {
+        if !(201..=204).contains(&model_id) {
             return Err(DecodeError::UnsupportedModel { model_id });
         }
-
-        if payload.len() < Self::INT_MIN_LEN {
-            return Err(DecodeError::OutOfBounds {
-                offset: Self::INT_MIN_LEN,
-                len: payload.len(),
-            });
-        }
-
-        let sf = |off| -> ScaleFactor {
-            point::sunssf(payload, off)
-                .ok()
-                .flatten()
-                .map_or_else(ScaleFactor::unity, ScaleFactor::new)
+        let scale = |offset| -> Result<ScaleFactor, DecodeError> {
+            let exponent = point::sunssf(payload, offset)?;
+            Ok(exponent.map_or_else(ScaleFactor::unity, ScaleFactor::new))
         };
-
-        let w_sf = sf(22);
-        let energy_sf = sf(158);
-
-        let total_real_power_w = point::int16(payload, 18)?.map(|v| w_sf.apply_i16(v));
-        let total_energy_exported_wh = point::acc32(payload, 152)?.map(|v| energy_sf.apply_u32(v));
-        let total_energy_imported_wh = point::acc32(payload, 154)?.map(|v| energy_sf.apply_u32(v));
-
-        // Meter event flags: a bitfield32 (hi word first). The "no events"
-        // value is all-zero, so read the raw 32 bits and test for any set bit.
-        // `uint32` returns None on the 0xFFFF_FFFF sentinel; for a bitfield
-        // that still means "all bits set" => an event is present.
-        let evt_raw = point::uint32(payload, 164)?.unwrap_or(u32::MAX);
-        let has_event = evt_raw != 0;
-
+        let (power, energy) = (scale(20)?, scale(52)?);
+        let sum = |offset| -> Result<Option<f64>, DecodeError> {
+            Ok(point::acc32(payload, offset)?.map(|raw| energy.apply_u32(raw)))
+        };
         Ok(Self {
-            total_real_power_w,
-            total_energy_imported_wh,
-            total_energy_exported_wh,
-            has_event,
+            total_real_power_w: point::int16(payload, 16)?.map(|raw| power.apply_i16(raw)),
+            total_energy_exported_wh: sum(36)?,
+            total_energy_imported_wh: sum(44)?,
+            has_event: point::bitfield32(payload, 103)? != 0,
+        })
+    }
+
+    /// Decode a meter model with floating point numbers (211 to 214).
+    ///
+    /// # Errors
+    /// Those of [`decode_integer`](Self::decode_integer).
+    pub fn decode_float(model_id: u16, payload: &[u16]) -> Result<Self, DecodeError> {
+        if !(211..=214).contains(&model_id) {
+            return Err(DecodeError::UnsupportedModel { model_id });
+        }
+        let value = |offset| -> Result<Option<f64>, DecodeError> {
+            Ok(point::float32(payload, offset)?.map(f64::from))
+        };
+        Ok(Self {
+            total_real_power_w: value(26)?,
+            total_energy_exported_wh: value(58)?,
+            total_energy_imported_wh: value(66)?,
+            has_event: point::bitfield32(payload, 122)? != 0,
         })
     }
 }
 
 /// Decode any supported meter model from its payload, dispatching on the model
-/// id. Currently only Model 203 is supported.
+/// id: 201 to 204 and 211 to 214.
 ///
 /// # Errors
 /// [`DecodeError::UnsupportedModel`] if `model_id` is not a known meter model,
 /// and [`DecodeError::OutOfBounds`] if the payload is too short.
 pub fn decode_meter(model_id: u16, payload: &[u16]) -> Result<MeterReading, DecodeError> {
     match model_id {
-        203 => MeterReading::decode_integer(model_id, payload),
+        201..=204 => MeterReading::decode_integer(model_id, payload),
+        211..=214 => MeterReading::decode_float(model_id, payload),
         _ => Err(DecodeError::UnsupportedModel { model_id }),
     }
 }
@@ -115,16 +104,16 @@ mod tests {
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
     fn build_meter_203() -> Vec<u16> {
-        let mut p = vec![0u16; 166];
-        p[18] = 1500u16; // W raw
-        p[22] = 0; // W_SF
-        p[152] = 0x0000;
-        p[153] = 0x2710; // TotWhExp = 10_000
-        p[154] = 0x0001;
-        p[155] = 0x86A0; // TotWhImp = 100_000
-        p[158] = 0; // TotWh_SF
-        p[164] = 0;
-        p[165] = 0;
+        let mut p = vec![0u16; 105];
+        p[16] = 1500u16; // W raw
+        p[20] = 0; // W_SF
+        p[36] = 0x0000;
+        p[37] = 0x2710; // TotWhExp = 10_000
+        p[44] = 0x0001;
+        p[45] = 0x86A0; // TotWhImp = 100_000
+        p[52] = 0; // TotWh_SF
+        p[103] = 0;
+        p[104] = 0;
         p
     }
 
@@ -139,7 +128,7 @@ mod tests {
     #[test]
     fn unimplemented_power_is_none() -> TestResult {
         let mut p = build_meter_203();
-        p[18] = point::INT16_NA;
+        p[16] = point::INT16_NA;
         let r = MeterReading::decode_integer(203, &p)?;
         assert!(r.total_real_power_w.is_none());
         Ok(())
@@ -148,7 +137,7 @@ mod tests {
     #[test]
     fn event_bit_present() -> TestResult {
         let mut p = build_meter_203();
-        p[165] = 0x0004;
+        p[104] = 0x0004;
         let r = MeterReading::decode_integer(203, &p)?;
         assert!(r.has_event);
         Ok(())

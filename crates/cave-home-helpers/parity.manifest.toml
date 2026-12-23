@@ -1,0 +1,166 @@
+# cave-home-helpers — parity manifest.
+#
+# The things of a home that are no devices: helpers, scenes and scripts, read
+# from the YAML Home Assistant has for them. They live in the running home of
+# cave-home-hub; the steps of scripts are read and run by cave-home-automation.
+#
+# Port method: a behavioural reimplementation. The behaviour was read in the
+# source of release 2026.5.2 (Apache-2.0), and the module that depends on it
+# names the file. `tools/compare.py` plays the homes of `tests/compared` in that
+# release and writes down what it shows; the tests compare with that.
+
+[crate]
+name             = "cave-home-helpers"
+upstream_repo    = "home-assistant/core"
+upstream_release = "2026.5.2"
+upstream_subpath = "homeassistant/components"
+port_method      = "behavioural reimplementation (read in the source of the release above; not line-by-line)"
+upstream_license = "Apache-2.0"
+adr              = "ADR-035"
+spec_sources     = [
+    "home-assistant/core 2026.5.2, homeassistant/components/{input_boolean,input_button,input_number,input_select,input_text,input_datetime,counter,timer,schedule}/__init__.py — settings, states, attributes, services, events, what comes back after a start",
+    "home-assistant/core 2026.5.2, homeassistant/components/select/__init__.py, button/__init__.py — the next option, the time of a press",
+    "home-assistant/core 2026.5.2, homeassistant/components/homeassistant/scene.py, scene/__init__.py, */reproduce_state.py — scenes, and the services they call",
+    "home-assistant/core 2026.5.2, homeassistant/components/script/{__init__,config}.py, helpers/script.py — scripts, their modes, a script that asks for itself",
+    "home-assistant/core 2026.5.2, homeassistant/helpers/{restore_state,collection,service,config_validation,event}.py, util/dt.py — what is remembered, a reload, whom a call is for, values, moments",
+    "PyYAML 6.0.3, yaml/resolver.py — what a text without quotes means in YAML 1.1",
+    "docs/adr/ADR-035-one-home-core.md — one bus, one state machine; a device says what its state is",
+    "docs/adr/ADR-007-grandma-friendly-ux.md — plain words",
+]
+ported_at        = "2026-12-23"
+linux_min_kernel = "7.1"
+rust_min_version = "1.85"
+
+[ratios]
+# Counted, not estimated: 13 entries under [[mapped]], 14 under [[unmapped]].
+fill_ratio          = 0.48
+fill_ratio_basis    = "13 [[mapped]] of 27 [[mapped]] + [[unmapped]] entries in this file"
+test_port_ratio     = 0.0   # the tests are written for this crate; what they expect was asked of Home Assistant
+adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
+honest_ratio        = 1.00  # 0.48 / (0.48 + (1-0.48)*(1-1.00))
+
+# ---- mapped (implemented and tested in this crate) ---------------------------
+
+[[mapped]]
+upstream = "homeassistant/components/input_boolean, input_button"
+ours     = "src/kinds/{boolean,button}.rs"
+
+[[mapped]]
+upstream = "homeassistant/components/input_number, input_text"
+ours     = "src/kinds/{number,text}.rs"
+
+[[mapped]]
+upstream = "homeassistant/components/input_select"
+ours     = "src/kinds/select.rs"
+
+[[mapped]]
+upstream = "homeassistant/components/input_datetime"
+ours     = "src/kinds/datetime.rs"
+
+[[mapped]]
+upstream = "homeassistant/components/counter"
+ours     = "src/kinds/counter.rs"
+
+[[mapped]]
+upstream = "homeassistant/components/timer — also timer.started, restarted, paused, changed, cancelled, finished; goes on or is over after a start, and tells the rules so when they are there"
+ours     = "src/kinds/timer.rs"
+
+[[mapped]]
+upstream = "homeassistant/components/schedule"
+ours     = "src/kinds/schedule.rs. Other than there, it sees within a minute that somebody has set the clock"
+
+[[mapped]]
+upstream = "homeassistant/components/homeassistant/scene.py — turn_on, apply, create, delete"
+ours     = "src/scene.rs, src/acting.rs; scene.turn_on is that of the home, which asks these scenes as it asks those of devices. Other than there, a scene of scene.create outlives a new configuration"
+
+[[mapped]]
+upstream = "homeassistant/components/{climate,counter,cover,fan,input_*,light,lock,number,select,switch,text,timer}/reproduce_state.py"
+ours     = "src/reach.rs"
+
+[[mapped]]
+upstream = "homeassistant/components/script + helpers/script.py::Script (modes, max, max_exceeded, last_triggered, recursion)"
+ours     = "src/{script,steps,acting}.rs. Other than there, script.turn_on of a script that runs already returns at once and not when that run ends, and scripts that begin one another for ever without a wait end"
+
+[[mapped]]
+upstream = "homeassistant/helpers/restore_state.py"
+ours     = "src/{memory,saving}.rs, a second after a change, and every minute while changes go on, instead of every quarter of an hour; what is in no file any more leaves the home after a week"
+
+[[mapped]]
+upstream = "homeassistant/helpers/collection.py — what a new configuration changes, adds and removes"
+ours     = "src/running.rs::Running::replace"
+
+[[mapped]]
+upstream = "homeassistant/helpers/config_validation.py, util/dt.py — booleans, numbers, texts, lengths of time, dates"
+ours     = "src/value.rs, src/reader.rs"
+
+# ---- unmapped (not in this crate) --------------------------------------------
+
+[[unmapped]]
+area     = "group: the old style and the platforms for light, switch, cover, binary_sensor and sensor"
+priority = "phase-1b"
+note     = "The next part of this crate."
+
+[[unmapped]]
+area     = "template: sensor, binary_sensor, switch, number, select, button"
+priority = "phase-1b"
+note     = "The next part. A template that is asked again only when something it looks at changes needs to know what it has looked at, which the state machine does not tell yet."
+
+[[unmapped]]
+area     = "threshold, trend, derivative, min_max, statistics, integration, utility_meter, filter"
+priority = "phase-1b"
+note     = "The next part."
+
+[[unmapped]]
+area     = "Values for a script: `variables`, the data of a call, `response_variable`, `stop` with a response"
+priority = "phase-1b"
+note     = "Refused with a sentence until the runner of cave-home-automation has variables."
+
+[[unmapped]]
+area     = "The attribute last_action of a script"
+priority = "phase-1b"
+note     = "The runner does not say which step runs."
+
+[[unmapped]]
+area     = "Blueprints of scripts"
+priority = "phase-2"
+note     = "Refused with a sentence."
+
+[[unmapped]]
+area     = "`!include`, `!secret` and packages"
+priority = "phase-1b"
+note     = "The program reads files; this crate gets their texts. A section can come from a text of its own."
+
+[[unmapped]]
+area     = "The services `reload` of each domain"
+priority = "phase-1b"
+note     = "They read the files again, which the program does; it calls Helpers::reload."
+
+[[unmapped]]
+area     = "Helpers that are made in the user interface (collections with storage, `editable: true`)"
+priority = "phase-2"
+note     = "The Portal has no page for them."
+
+[[unmapped]]
+area     = "Floors and labels as the target of a call"
+priority = "phase-1b"
+note     = "The home finds out whom a call is for, and has neither yet."
+
+[[unmapped]]
+area     = "The context of a state: who or what has changed a helper"
+priority = "phase-1b"
+note     = "Events have the context of the call. Home::report takes none, so the state has not, and Control::command has none, so the calls of a scene have a new one."
+
+[[unmapped]]
+area     = "force_update of timer"
+priority = "phase-2"
+note     = "A state that is written again as it was is state_reported here. It matters for a timer that is started twice within a second."
+
+[[unmapped]]
+area     = "Scenes for alarm_control_panel, alert, automation, group, humidifier, media_player, remote, vacuum, water_heater"
+priority = "phase-1b"
+note     = "The home has none of them yet. The log says that a scene leaves them as they are."
+
+[[unmapped]]
+area     = "Scenes of other platforms in the section `scene`"
+priority = "phase-3"
+note     = "Refused as settings a scene does not have."

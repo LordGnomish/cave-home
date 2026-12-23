@@ -85,7 +85,7 @@ impl Contents {
 
     /// Drop one message to make room, and have the one behind it say so.
     fn drop_one(&mut self) {
-        if let Some((dropped, Some(behind))) = self.waiting.drop_one() {
+        if let Some((_, dropped, Some(behind))) = self.waiting.drop_one() {
             behind.missed += dropped.missed + 1;
         }
     }
@@ -94,7 +94,7 @@ impl Contents {
     /// and one may still come.
     fn take(&mut self) -> Poll<Option<Message>> {
         match self.waiting.pop() {
-            Some(message) => Poll::Ready(Some(message)),
+            Some((_, message)) => Poll::Ready(Some(message)),
             None if self.ended => Poll::Ready(None),
             None => Poll::Pending,
         }

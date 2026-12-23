@@ -117,6 +117,12 @@ rule every device has a name that never changes, and this shows yours:
 sudo cave-home devices
 ```
 
+This opens the file. Ctrl-O and Enter save it, and Ctrl-X leaves it:
+
+```sh
+sudo nano /var/lib/cave-home/automations.yaml
+```
+
 ```yaml
 - alias: "The switch at the door turns the porch light on and off"
   triggers:
@@ -157,12 +163,70 @@ sudo systemctl restart cave-home
   shows.
 - When a rule cannot do its work later on, the log says that too.
 
-Rules by the clock go by the time zone of the computer the home runs on.
+Rules by the clock go by the time zone of the computer the home runs on, and
+rules by the sun need to know where the home is: the next part says how to
+write down both.
 
-Not possible yet, for example: rules by the sun, an action for a floor or a
-label. The home says so instead of leaving something out.
+Not possible yet, for example: an action for a floor or a label. The home says
+so instead of leaving something out.
 [The whole list](crates/cave-home-automation/parity.manifest.toml) is under
 `[[unmapped]]`, with what each part needs.
+
+### Say what is in your home
+
+Lamps with Tasmota and the rules need nothing more. Everything else stands in
+`configuration.yaml` in the data folder, as in Home Assistant, and all of it
+can be left out:
+
+```yaml
+homeassistant:
+  latitude: 48.21
+  longitude: 16.37
+  time_zone: Europe/Vienna
+
+automation: !include automations.yaml
+
+zone:
+  - name: School
+    latitude: 48.2203
+    longitude: 16.3561
+    radius: 120
+
+person:
+  - name: Ada
+    followed: true
+
+knx:
+  tunneling:
+    host: 192.0.2.20
+  cover:
+    - name: Kitchen
+      move_long_address: 2/0/1
+
+recorder:
+  purge_keep_days: 10
+```
+
+Nobody is followed who has not agreed to it, so `followed` is for Ada to say.
+`recorder` has the home remember what happens, and never where somebody was.
+`!include`, its four relatives for a whole folder and `!secret` work as in Home
+Assistant.
+
+```sh
+sudo cave-home check-config
+sudo systemctl restart cave-home
+```
+
+The first command says what to change, with the file and the line, and what
+your home does not know yet. A mistake never stops the home: until it is
+corrected, that part of the file is as it was before.
+
+- **A Hue bridge** needs no line there: `sudo cave-home hue pair 192.0.2.21`
+  with its address, and a press on its button when the command asks for it.
+- **Messages to the phones** of the family have a file of their own,
+  [`notifications.yaml`](crates/cave-home-notify/src/lib.rs).
+- **Everything else** that can be in your home has
+  [a page](docs/devices/README.md) which says what to write.
 
 ### Try it from a checkout
 

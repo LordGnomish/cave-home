@@ -1,18 +1,20 @@
-//! `cave-home-solar-hoymiles` — Hoymiles microinverter telemetry (clean-room).
+//! `cave-home-solar-hoymiles` — Hoymiles microinverters (clean-room).
+//!
+//! `home` puts the inverters of an `OpenDTU` that the household runs into the
+//! home, with their panels and their limit. This is what a program starts. The
+//! rest of the crate is what an inverter says over the radio; it is not
+//! connected to a radio yet, and with `--no-default-features` the crate is only
+//! that.
 //!
 //! **Clean-room (Charter §6.1 / ADR-002).** The GPL-3.0 references for Hoymiles
 //! microinverters (`lumapu/ahoy` / `AhoyDTU` and `tbnobody/OpenDTU`) **must not be
 //! read**. Everything in this crate is implemented from the **public protocol
-//! description** of the Hoymiles NRF24 / CMT radio framing and the public field
-//! layout of the real-time data record. Upstream source was not read.
+//! description** of the Hoymiles NRF24 / CMT radio framing, the public field
+//! layout of the real-time data record, and the public documentation of
+//! `OpenDTU` (<https://www.opendtu.solar>). Upstream source was not read.
 //!
-//! This crate is the **brain** that turns the bytes a Hoymiles inverter sends
-//! over the radio into a verdict a household can act on, with no hardware and no
-//! network — all of that is deferred to Phase 1b (see `parity.manifest.toml`).
+//! # What an inverter says over the radio
 //!
-//! # Scope (Phase 1 MVP)
-//!
-//! Implemented, real and tested here:
 //! - [`crc`] — the CRC-8 (per-fragment) and CRC-16/Modbus (whole-payload)
 //!   checksums, from their published parameter definitions.
 //! - [`frame`] — the inverter serial / radio-address model and the request
@@ -26,10 +28,7 @@
 //! - [`label`] — the grandma-friendly status + EN/DE/TR localisation
 //!   (Charter §6.3, ADR-007).
 //!
-//! The **radio I/O driver** (NRF24L01 / CMT2300A SPI, the DTU poll loop, power-
-//! limit command transmission) and the cave-home-core / cave-home-history glue
-//! are hardware/SPI-bound and are deferred to Phase 1b — each is enumerated in
-//! `parity.manifest.toml` `[[unmapped]]` with a disposition.
+//! The radio itself is not here: see `parity.manifest.toml` `[[unmapped]]`.
 //!
 //! # Example
 //!
@@ -60,6 +59,8 @@
 pub mod crc;
 pub mod family;
 pub mod frame;
+#[cfg(feature = "home")]
+pub mod home;
 pub mod label;
 pub mod reassembly;
 pub mod telemetry;

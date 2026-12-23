@@ -38,6 +38,8 @@ pub const UINT16_NA: u16 = 0xFFFF;
 pub const INT32_NA: u32 = 0x8000_0000;
 /// `SunSpec` `uint32` not-implemented sentinel.
 pub const UINT32_NA: u32 = 0xFFFF_FFFF;
+/// `SunSpec` `bitfield32` not-implemented bit: with it the others say nothing.
+pub const BITFIELD32_NA: u32 = 0x8000_0000;
 /// `SunSpec` `acc32` not-accumulated sentinel (a lifetime counter that has
 /// never ticked reads as zero and carries no information).
 pub const ACC32_NA: u32 = 0x0000_0000;
@@ -129,6 +131,28 @@ pub fn float32(regs: &[u16], offset: usize) -> Result<Option<f32>, DecodeError> 
     Ok(Some(value))
 }
 
+/// Read a `uint64`. All bits set means that the device does not have it.
+///
+/// # Errors
+/// [`DecodeError::OutOfBounds`] if the four registers run off the end of
+/// `regs`.
+pub fn uint64(regs: &[u16], offset: usize) -> Result<Option<u64>, DecodeError> {
+    let high = u32_words(regs, offset)?;
+    let low = u32_words(regs, offset + 2)?;
+    let raw = (u64::from(high) << 32) | u64::from(low);
+    Ok((raw != u64::MAX).then_some(raw))
+}
+
+/// Read a `bitfield32`. With the highest bit set the device does not have it,
+/// and no flag is.
+///
+/// # Errors
+/// [`DecodeError::OutOfBounds`] if the pair runs off the end of `regs`.
+pub fn bitfield32(regs: &[u16], offset: usize) -> Result<u32, DecodeError> {
+    let raw = u32_words(regs, offset)?;
+    Ok(if raw & BITFIELD32_NA == 0 { raw } else { 0 })
+}
+
 /// Decode a `SunSpec` fixed-length string point.
 ///
 /// A string point occupies `len_regs` consecutive registers (`2 * len_regs`
@@ -163,6 +187,33 @@ pub fn string(regs: &[u16], offset: usize, len_regs: usize) -> Result<String, De
         bytes.pop();
     }
     String::from_utf8(bytes).map_err(|_| DecodeError::InvalidString { offset })
+}
+
+/// Read a text as well as it can be: up to the first NUL, without what no
+/// letter is. Devices write names in their own way, and a name is no reason to
+/// do without the rest.
+///
+/// # Errors
+/// [`DecodeError::OutOfBounds`] if the field runs off the end of `regs`.
+pub fn text(regs: &[u16], offset: usize, len_regs: usize) -> Result<String, DecodeError> {
+    let field = offset
+        .checked_add(len_regs)
+        .and_then(|end| regs.get(offset..end));
+    let field = field.ok_or_else(|| DecodeError::OutOfBounds {
+        offset: offset.saturating_add(len_regs),
+        len: regs.len(),
+    })?;
+    let bytes: Vec<u8> = field
+        .iter()
+        .flat_map(|word| word.to_be_bytes())
+        .take_while(|byte| *byte != 0)
+        .collect();
+    let text = String::from_utf8_lossy(&bytes);
+    let text: String = text
+        .chars()
+        .filter(|letter| !letter.is_control() && *letter != char::REPLACEMENT_CHARACTER)
+        .collect();
+    Ok(text.trim().to_owned())
 }
 
 /// Fetch one register word, bounds-checked.

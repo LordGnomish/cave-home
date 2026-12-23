@@ -1,0 +1,217 @@
+# cave-home-shelly — what of the Shelly integration of Home Assistant is here.
+#
+# What a device says is from the public documentation of Shelly and from
+# aioshelly, how it looks in a home from Home Assistant. Both are Apache-2.0
+# and were read and written anew; SOURCES.md lists every page and file. No real
+# device was there to try it with. What is missing is under [[unmapped]].
+
+[crate]
+name             = "cave-home-shelly"
+upstream_repo    = "home-assistant/core, home-assistant-libs/aioshelly"
+upstream_license = "Apache-2.0"
+upstream_version = "2026.5.2, 13.25.0"
+port_method      = "behavioural-reimplementation"
+spec_sources     = [
+    "https://shelly-api-docs.shelly.cloud — generation 1 with CoIoT version 2, generation 2 and later",
+    "home-assistant-libs/aioshelly 13.25.0",
+    "home-assistant/core 2026.5.2, homeassistant/components/shelly",
+    "docs/adr/ADR-035-one-home-core.md — an adapter adds entities to the one home and creates no bus and no states of its own",
+]
+ported_at        = "2026-12-23"
+
+[ratios]
+# Counted, not estimated: 20 entries under [[spec_section]], 15 under
+# [[unmapped]]. The scope is what these two lists say.
+fill_ratio          = 0.57
+fill_ratio_basis    = "20 [[spec_section]] of 35 [[spec_section]] + [[unmapped]] entries in this file"
+test_port_ratio     = 0.0   # the tests are our own, against devices written for them
+adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
+
+# ---- what is here ------------------------------------------------------------
+
+[[spec_section]]
+spec = "Generation 2 and later: one WebSocket that stays open, questions and answers, what a device tells, an answer to a question for the password (SHA-256)"
+ours = "src/gen2/{line,auth}.rs"
+
+[[spec_section]]
+spec = "First questions: what the device is, its state, its settings, its components in pages; firmware 1.0 or later"
+ours = "src/keeper/later.rs, src/gen2/known.rs"
+
+[[spec_section]]
+spec = "NotifyStatus, NotifyFullStatus, NotifyEvent; settings are read again when their revision changes; a restart"
+ours = "src/keeper/later.rs"
+
+[[spec_section]]
+spec = "Battery sensors that call the hub, and are told where it is"
+ours = "src/doors.rs, src/keeper/later.rs"
+
+[[spec_section]]
+spec = "Generation 1: HTTP with a name and a password, /shelly, /settings, /status, firmware 1.10 or later"
+ours = "src/net.rs, src/gen1/known.rs, src/keeper/first.rs"
+
+[[spec_section]]
+spec = "Generation 1: CoIoT messages for everybody and for the hub alone, and asking for one; asking again and again without them"
+ours = "src/gen1/coap.rs, src/doors.rs, src/keeper/first.rs"
+
+[[spec_section]]
+spec = "Relays as switch or light, several outputs as parts of one device"
+ours = "src/gen1/things.rs, src/gen2/things.rs"
+
+[[spec_section]]
+spec = "Lights: brightness, colour temperature, RGB, RGBW, RGBCCT, effects of generation 1, transitions"
+ours = "src/gen1/{things,target}.rs, src/gen2/{things,target}.rs"
+
+[[spec_section]]
+spec = "Blinds with position and slats, asked while they move"
+ours = "src/gen1/{things,target}.rs, src/gen2/{things,target}.rs, src/keeper/later.rs"
+
+[[spec_section]]
+spec = "Buttons and switches on the wall as events and states, and `shelly.click`"
+ours = "src/gen1/things.rs, src/gen2/things.rs, src/shown.rs"
+
+[[spec_section]]
+spec = "Power, energy, voltage, current, power factor; one phase, three phases, single meters in one box"
+ours = "src/gen1/things.rs, src/gen2/things.rs"
+
+[[spec_section]]
+spec = "Temperature, humidity, light, battery, water, smoke, gas, door, movement, vibration, presence"
+ours = "src/gen1/things.rs, src/gen2/things.rs"
+
+[[spec_section]]
+spec = "Warnings: too hot, too much power, voltage or current"
+ours = "src/gen1/things.rs, src/gen2/things.rs"
+
+[[spec_section]]
+spec = "Thermostats: the valve of a radiator (generation 1, and behind a gateway), a thermostat on the wall"
+ours = "src/gen1/{things,target}.rs, src/gen2/{things,target}.rs"
+
+[[spec_section]]
+spec = "Values of the household and of the maker: boolean, number, text, enum; a button of the household"
+ours = "src/gen2/things.rs, src/gen2/target.rs"
+
+[[spec_section]]
+spec = "An update that is there"
+ours = "src/gen1/things.rs, src/gen2/things.rs"
+
+[[spec_section]]
+spec = "Devices that sleep stay for 2.2 of their periods, and over a restart of the hub"
+ours = "src/keeper/mod.rs, src/memory.rs"
+
+[[spec_section]]
+spec = "A device that is gone, has moved, has another name, or is another one"
+ours = "src/keeper/mod.rs, src/places.rs"
+
+[[spec_section]]
+spec = "Commands: one after the other, a newer one replaces one that waits, an error for whoever asks"
+ours = "src/orders.rs"
+
+[[spec_section]]
+spec = "The names of the models"
+ours = "src/models.rs"
+
+# ---- what is missing ---------------------------------------------------------
+
+[[unmapped]]
+area     = "Finding devices by mDNS"
+priority = "P1"
+note     = "A later item. Until then the household names the address of a device."
+
+[[unmapped]]
+area     = "Starting it in `cave-home run`, with its settings"
+priority = "P1"
+note     = "A later item."
+
+[[unmapped]]
+area     = "`button` entities of the device itself: restart, calibrate, mute an alarm"
+priority = "P3"
+note     = "Home Assistant puts them with the settings of a device. The home has no such place yet, and among the lamps they would be in the way."
+
+[[unmapped]]
+area     = "Installing an update, and how far it is"
+priority = "P2"
+note     = "The home has no service for it. The Shelly app does it."
+
+[[unmapped]]
+area     = "Gas and water valves (`valve`), irrigation"
+priority = "P2"
+note     = "The home can turn valves by now. Not done here yet."
+
+[[unmapped]]
+area     = "Bluetooth sensors behind a device, and a device as the ear of the home for Bluetooth"
+priority = "P2"
+note     = "A larger item of its own; it needs a script on the device."
+
+[[unmapped]]
+area     = "Scripts of a device as switches, and their events"
+priority = "P3"
+note     = "For those who write some."
+
+[[unmapped]]
+area     = "Media player of a wall display"
+priority = "P3"
+note     = "The home has no such commands."
+
+[[unmapped]]
+area     = "Cury, charging stations for cars, devices by partners with roles of their own"
+priority = "P3"
+note     = "Five roles of numbers are known, the rest is not shown."
+
+[[unmapped]]
+area     = "Entities about the device itself: its own temperature, reception, time since the start, cloud, a restart that is needed, beta firmware"
+priority = "P3"
+note     = "Hidden in Home Assistant until somebody asks for them; the home cannot hide any."
+
+[[unmapped]]
+area     = "Frequency, energy as the difference of both directions"
+priority = "P3"
+note     = "Hidden there as well."
+
+[[unmapped]]
+area     = "Generation 1: self test of a gas sensor, life of a lamp, state of a valve for gas, switch for the detection of movement"
+priority = "P3"
+note     = "Rare, or only settings."
+
+[[unmapped]]
+area     = "A cable that is not plugged in, inputs of an extension board of the XMOD kind"
+priority = "P3"
+note     = "Not shown."
+
+[[unmapped]]
+area     = "Setting where a device of generation 1 sends its messages"
+priority = "P2"
+note     = "Nothing in the settings is changed. A device that does not reach the hub is asked every few seconds."
+
+[[unmapped]]
+area     = "Adding and removing a device while it runs"
+priority = "P1"
+note     = "It is stopped and started again with the new list."
+
+# ---- how it is tested --------------------------------------------------------
+
+[[spec_test]]
+designed_for = "Frames, the answer for the password, versions, MAC addresses, messages of generation 1, descriptions, orders, pauses"
+ours         = "src/**::tests"
+
+[[spec_test]]
+designed_for = "Relays, lights, blinds, meters, sensors, values, thermostats of generation 2 and later, against a device over a WebSocket"
+ours         = "tests/home/{relays,lights,blinds,meters,sensors,values}.rs"
+
+[[spec_test]]
+designed_for = "Generation 1, against a device over HTTP and UDP"
+ours         = "tests/home/older.rs"
+
+[[spec_test]]
+designed_for = "Sensors that sleep"
+ours         = "tests/home/sleepers.rs"
+
+[[spec_test]]
+designed_for = "Slow, broken and oversized answers, wrong passwords, exchanged and moved devices, twenty plugs without power"
+ours         = "tests/home/trouble.rs"
+
+[[spec_test]]
+designed_for = "What the log says"
+ours         = "tests/home/log.rs"
+
+[[spec_test]]
+designed_for = "Rules from the text of a file"
+ours         = "tests/home/rules.rs"
