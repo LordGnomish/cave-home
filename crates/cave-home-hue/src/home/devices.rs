@@ -442,10 +442,12 @@ impl Connection {
             HueStatus::Away
         };
         self.shared.link.is_up(false);
-        let before = std::mem::replace(&mut *self.shared.status.lock(), status);
+        // The reason is in the log before anybody tells what to do about it.
+        let before = *self.shared.status.lock();
         if before != status {
             tracing::warn!(target: "cave_home_hue", "the bridge is not there ({status:?}): {error}");
         }
+        *self.shared.status.lock() = status;
         self.shown.nothing_is_known()
     }
 
