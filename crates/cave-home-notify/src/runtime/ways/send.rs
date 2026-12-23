@@ -554,6 +554,7 @@ fn no_letter(error: &smtp::Error) -> Failure {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::time::Instant;
 
     #[test]
     fn a_time_to_wait_is_seconds_or_a_date() {
@@ -576,5 +577,36 @@ mod tests {
         let seconds = Duration::from_secs;
         let given = [0, 1, 2, 3, 1000].map(|tries| patience_with(seconds(20), tries));
         assert_eq!(given, [20, 40, 80, 80, 80].map(seconds));
+    }
+
+    /// The clock of these tests goes on by itself when there is nothing to do, so
+    /// the times are exact.
+    #[tokio::test(start_paused = true)]
+    async fn a_try_has_its_time_and_no_more() {
+        let seconds = Duration::from_secs;
+        // How long the server needs, how often it was tried, when somebody else
+        // comes, and when the try is over and whether it has worked.
+        for (needs, tries, others, over, works) in [
+            (15, 0, 1000, 15, true),
+            (56, 0, 1000, 20, false),
+            (56, 1, 1000, 40, false),
+            // So three copies are the most.
+            (56, 2, 1000, 56, true),
+            (90, 2, 1000, 80, false),
+            (90, 9, 1000, 80, false),
+            (90, 2, 5, 20, false),
+            (15, 2, 5, 15, true),
+            (90, 2, 30, 30, false),
+        ] {
+            let began = Instant::now();
+            let others = sleep(seconds(others));
+            let done = in_time(sleep(seconds(needs)), seconds(20), tries, others).await;
+            assert_eq!(done.is_some(), works, "{needs}, {tries}");
+            let took = began.elapsed().as_secs_f64().round();
+            assert!(
+                (took - f64::from(over)).abs() < 0.5,
+                "{needs}, {tries}: {took}"
+            );
+        }
     }
 }

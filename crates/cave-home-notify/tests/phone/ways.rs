@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The other ways out of the home, and the word that wakes an iPhone.
 
-use crate::others::{HANGS_UP, Mail, NO_GOODBYE, NO_SIGN_IN, SILENCE, WORKS, Web, acceptor, log};
-use crate::support::{Hub, Scratch, TestError, TestResult, json, texts, wide, within};
+use crate::others::{
+    HANGS_UP, HOLD, HOLDS, Mail, NO_GOODBYE, NO_SIGN_IN, SILENCE, WORKS, Web, acceptor, log,
+};
+use crate::support::{Hub, Scratch, TestError, TestResult, at_most, json, texts, wide, within};
 use cave_home_notify::{Limits, SECRETS_FILE};
 use reqwest::Method;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::net::SocketAddr;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc2822;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
@@ -43,6 +45,20 @@ async fn tell(hub: &Hub, service: &str, data: Value) -> TestResult {
         .call("notify", service, Some(data), None, false)
         .await?;
     Ok(())
+}
+
+/// Have messages with these words, about the same thing, wait for the way `name`
+/// before the hub starts.
+fn waiting(scratch: &Scratch, name: &str, texts: &[&str]) -> std::io::Result<()> {
+    let lines = texts.iter().enumerate().map(|(number, text)| {
+        let message = json!({
+            "id": format!("{number:012}"), "time": 1, "event": "message", "topic": "ben",
+            "message": text, "sequence_id": "door",
+        });
+        json!({ "added": { "until": u32::MAX, "message": message } }).to_string() + "\n"
+    });
+    let lines: String = lines.collect();
+    scratch.write(&format!("notifications-outbox-{name}.jsonl"), &lines)
 }
 
 /// Wait until a request with `word` comes.
@@ -216,15 +232,17 @@ async fn the_pauses_grow() -> TestResult {
         };
         let hub = Hub::with(&with_way("down", &fields), limits).await?;
         tell(&hub, "ben", json!({ "message": "a" })).await?;
-        web.next().await?;
-        let began = Instant::now();
-        for _ in 0..4 {
-            web.next().await?;
+        let mut times = Vec::new();
+        for _ in 0..5 {
+            times.push(web.next().await?.at);
         }
-        // 100, 200, 400 and 800 milliseconds, all but the time the first answer
-        // took.
-        let waited = began.elapsed();
-        assert!(waited > Duration::from_millis(1400), "{status}: {waited:?}");
+        for (pair, pause) in times.windows(2).zip([100, 200, 400, 800]) {
+            let waited = pair[1] - pair[0];
+            assert!(
+                waited >= Duration::from_millis(pause),
+                "{status}: {waited:?}"
+            );
+        }
     }
     Ok(())
 }
@@ -350,10 +368,11 @@ async fn a_message_without_an_answer_goes_behind_the_others() -> TestResult {
             delivery_patience: Duration::from_millis(500),
             ..wide()
         };
-        let hub = Hub::with(&with_way("script", &fields), limits).await?;
-        for text in ["poison", "fire"] {
-            tell(&hub, "ben", json!({ "message": text })).await?;
-        }
+        // Both are there before the first try.
+        let scratch = Scratch::new()?;
+        waiting(&scratch, "script", &["poison", "fire"])?;
+        log();
+        let _hub = Hub::start(scratch, &with_way("script", &fields), limits).await?;
         for text in ["poison", "fire", "poison"] {
             let body = web.next().await?.body;
             assert!(body.contains(text), "{trouble}: {body}");
@@ -394,10 +413,7 @@ async fn each_message_has_pauses_of_its_own() -> TestResult {
         }
         tell(&hub, "ben", json!({ "message": "fire" })).await?;
         comes(&mut web, "fire").await?;
-        let began = Instant::now();
-        comes(&mut web, "fire").await?;
-        let waited = began.elapsed();
-        assert!(waited < Duration::from_millis(700), "{trouble}: {waited:?}");
+        at_most(Duration::from_millis(700), comes(&mut web, "fire")).await??;
     }
     Ok(())
 }
@@ -417,11 +433,9 @@ async fn the_pauses_for_all_begin_again() -> TestResult {
         for _ in 0..statuses.len() {
             web.next().await?;
         }
-        let began = Instant::now();
-        assert!(web.next().await?.body.contains("two"));
         // It was at 1600 milliseconds.
-        let waited = began.elapsed();
-        assert!(waited < Duration::from_millis(800), "{answer}: {waited:?}");
+        let next = at_most(Duration::from_millis(800), web.next()).await??;
+        assert!(next.body.contains("two"), "{answer}");
     }
     Ok(())
 }
@@ -442,11 +456,9 @@ async fn a_new_message_goes_out_at_once() -> TestResult {
     }
     // The next try is after 3200 milliseconds, and the way has gone to sleep.
     sleep(Duration::from_millis(300)).await;
-    let began = Instant::now();
     tell(&hub, "ben", json!({ "message": "fire" })).await?;
-    assert!(web.next().await?.body.contains("fire"));
-    let waited = began.elapsed();
-    assert!(waited < Duration::from_millis(1600), "{waited:?}");
+    let next = at_most(Duration::from_millis(1600), web.next()).await??;
+    assert!(next.body.contains("fire"));
     Ok(())
 }
 
@@ -492,11 +504,18 @@ async fn each_message_has_a_connection_of_its_own() -> TestResult {
         ..soon()
     };
     let hub = Hub::with(&with_way("keeper", &fields), limits).await?;
-    let mut open = Vec::new();
+    let mut open: Vec<TcpStream> = Vec::new();
     for text in ["one", "two"] {
         tell(&hub, "ben", json!({ "message": text })).await?;
-        // On an old one it would take the patience of the hub to find out.
-        let (mut stream, _) = timeout(patience / 2, listener.accept()).await??;
+        // And nothing comes on the last one but its end.
+        let new = async {
+            if let Some(last) = open.last_mut() {
+                let came = last.read(&mut [0]).await?;
+                assert_eq!(came, 0, "the last connection is used again");
+            }
+            listener.accept().await
+        };
+        let (mut stream, _) = within(new).await??;
         let mut request = Vec::new();
         while !String::from_utf8_lossy(&request).contains(text) {
             assert!(within(stream.read_buf(&mut request)).await?? > 0);
@@ -562,26 +581,33 @@ async fn a_new_reason_is_said() -> TestResult {
 #[tokio::test]
 async fn a_server_says_when_to_come_again() -> TestResult {
     // In seconds, or as a date, which has whole seconds only.
-    let date = OffsetDateTime::now_utc() + Duration::from_secs(4);
-    let date = date.format(&Rfc2822)?.replace("+0000", "GMT");
-    let answers = [
-        // Before the time in it has come.
-        ("503 Later", date),
-        ("429 Slowly", "2".to_owned()),
-        ("503 Later", "2".to_owned()),
-    ];
-    for (status, wait) in answers {
-        let answer = format!("{status}\r\nRetry-After: {wait}");
-        let mut web = Web::new(&[&answer]).await?;
+    let date = || {
+        let date = OffsetDateTime::now_utc() + Duration::from_secs(3);
+        let date = date.format(&Rfc2822).unwrap_or_default();
+        date.replace("+0000", "GMT")
+    };
+    for (status, is_date) in [
+        ("503 Later", true),
+        ("429 Slowly", false),
+        ("503 Later", false),
+    ] {
+        let mut is_first = true;
+        let mut web = Web::with(move |_| {
+            if !std::mem::take(&mut is_first) {
+                return "200 OK".to_owned();
+            }
+            let wait = if is_date { date() } else { "2".to_owned() };
+            format!("{status}\r\nRetry-After: {wait}")
+        })
+        .await?;
         let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
         let hub = hub(Scratch::new()?, "slowly", &fields).await?;
         tell(&hub, "ben", json!({ "message": "a" })).await?;
-        web.next().await?;
-        let began = Instant::now();
+        let first = web.next().await?;
         // It means all of them.
         tell(&hub, "ben", json!({ "message": "b" })).await?;
         let again = web.next().await?;
-        let waited = began.elapsed();
+        let waited = again.at - first.at;
         assert!(waited > Duration::from_millis(1900), "{status}: {waited:?}");
         assert!(again.body.contains("\"a\""), "{}", again.body);
     }
@@ -681,10 +707,10 @@ async fn an_email_is_tried_again() -> TestResult {
             delivery_patience: Duration::from_secs(1),
             ..wide()
         };
-        let hub = Hub::start(scratch, &with_way("greylist", &fields), limits).await?;
-        tell(&hub, "ben", json!({ "message": "patience" })).await?;
+        waiting(&scratch, "greylist", &["patience", "quick"])?;
+        log();
+        let _hub = Hub::start(scratch, &with_way("greylist", &fields), limits).await?;
         // The mail server may take another one, so that goes first.
-        tell(&hub, "ben", json!({ "message": "quick" })).await?;
         assert!(mail.next().await?.text.contains("quick"), "{answer}");
         assert!(mail.next().await?.text.contains("patience"), "{answer}");
     }
@@ -785,7 +811,9 @@ async fn a_slow_receiver_has_more_time_each_time() -> TestResult {
     }
     for text in ["one", "two"] {
         let copies = said.iter().filter(|body| body.contains(text)).count();
-        assert!((2..=3).contains(&copies), "{text}: {copies}");
+        // How many there are at most depends on how busy this computer is. The test
+        // of `in_time` has a clock of its own for that.
+        assert!(copies >= 2, "{text}: {copies}");
     }
 
     let scratch = Scratch::new()?;
@@ -800,7 +828,7 @@ async fn a_slow_receiver_has_more_time_each_time() -> TestResult {
     while mail.letters.try_recv().is_ok() {
         copies += 1;
     }
-    assert!((2..=3).contains(&copies), "{copies}");
+    assert!(copies >= 2, "{copies}");
     Ok(())
 }
 
@@ -873,18 +901,19 @@ async fn an_old_message_does_not_replace_a_newer_one() -> TestResult {
             ..wide()
         };
         log();
-        let hub = Hub::with(&with_way("porch", &fields), limits).await?;
-        for text in ["open", "closed"] {
-            let data = json!({ "message": text, "data": { "tag": "door" } });
-            tell(&hub, "ben", data).await?;
-        }
+        let scratch = Scratch::new()?;
+        waiting(&scratch, "porch", &["open", "closed"])?;
+        let _hub = Hub::start(scratch, &with_way("porch", &fields), limits).await?;
         for text in ["open", "closed"] {
             assert!(web.next().await?.body.contains(text), "{kind}: {text}");
         }
-        // The next try of the first one would be before this.
-        sleep(Duration::from_millis(900)).await;
-        let comes_back = web.requests.try_recv().is_ok();
-        assert_eq!(comes_back, kind == "webhook", "{kind}, {trouble}");
+        if kind == "webhook" {
+            assert!(web.next().await?.body.contains("open"));
+        } else {
+            // The next try of the first one would be before this.
+            sleep(Duration::from_millis(900)).await;
+            assert!(web.requests.try_recv().is_err(), "{trouble}");
+        }
     }
     Ok(())
 }
@@ -914,8 +943,7 @@ async fn a_mail_server_can_take_its_time_to_greet() -> TestResult {
     let hub = Hub::start(scratch, &with_way("thorough", &fields), limits).await?;
     tell(&hub, "ben", json!({ "message": "a" })).await?;
     // Not only the last try has the time for it.
-    let letter = timeout(Duration::from_secs(10), mail.letters.recv()).await?;
-    assert!(letter.is_some());
+    at_most(Duration::from_secs(10), mail.next()).await??;
     Ok(())
 }
 
@@ -967,24 +995,22 @@ async fn a_new_message_does_not_wait_for_a_long_try() -> TestResult {
         web.next().await?;
     }
     sleep(Duration::from_millis(300)).await;
-    let began = Instant::now();
     tell(&hub, "ben", json!({ "message": "leak" })).await?;
-    assert!(web.next().await?.body.contains("leak"));
-    let waited = began.elapsed();
-    assert!(waited < Duration::from_millis(2500), "{waited:?}");
+    let next = at_most(Duration::from_millis(2500), web.next()).await??;
+    assert!(next.body.contains("leak"));
 
     let scratch = Scratch::new()?;
     let mut mail = Mail::new(&scratch, false, &[SILENCE; 3]).await?;
     let fields = letters(mail.address, &scratch);
     let hub = Hub::start(scratch, &with_way("abyss_too", &fields), limits()).await?;
     tell(&hub, "ben", json!({ "message": "poison" })).await?;
-    // The first two tries are over after three seconds.
-    sleep(Duration::from_millis(3800)).await;
-    let began = Instant::now();
+    for _ in 0..3 {
+        within(mail.times.recv()).await?;
+    }
+    sleep(Duration::from_millis(300)).await;
     tell(&hub, "ben", json!({ "message": "leak" })).await?;
-    assert!(mail.next().await?.text.contains("leak"));
-    let waited = began.elapsed();
-    assert!(waited < Duration::from_millis(2500), "{waited:?}");
+    let next = at_most(Duration::from_millis(2500), mail.next()).await??;
+    assert!(next.text.contains("leak"));
     Ok(())
 }
 
@@ -1025,7 +1051,7 @@ async fn what_was_taken_back_stays_here() -> TestResult {
         let mut is_first = true;
         let mut web = Web::with(move |_| {
             let is_first = std::mem::take(&mut is_first);
-            if is_first { HANGS_UP } else { "200 OK" }.to_owned()
+            if is_first { HOLDS } else { "200 OK" }.to_owned()
         })
         .await?;
         let fields = format!(
@@ -1040,6 +1066,7 @@ async fn what_was_taken_back_stays_here() -> TestResult {
         let hub = Hub::with(&with_way("shed", &fields), limits).await?;
         let door = |text: &str| json!({ "message": text, "data": { "tag": "door" } });
         tell(&hub, "ben", door("open")).await?;
+        // It is taken back before the server hangs up.
         web.next().await?;
         if is_deleted {
             let delete = hub.http.request(Method::DELETE, hub.url("/ben/door"));
@@ -1048,9 +1075,14 @@ async fn what_was_taken_back_stays_here() -> TestResult {
         } else {
             tell(&hub, "ben", door("clear_notification")).await?;
         }
-        sleep(Duration::from_millis(1200)).await;
-        let comes = web.requests.try_recv().is_ok();
-        assert_eq!(comes, kind == "webhook", "{kind}, {is_deleted}");
+        HOLD.notify_one();
+        if kind == "webhook" {
+            assert!(web.next().await?.body.contains("open"));
+        } else {
+            // The next try would be before this.
+            sleep(Duration::from_millis(1200)).await;
+            assert!(web.requests.try_recv().is_err(), "{is_deleted}");
+        }
     }
     Ok(())
 }
