@@ -756,4 +756,25 @@ mod tests {
         assert_eq!(robots.next_word(hour), None);
         house.stop().await
     }
+
+    /// Neither the name of one that the home knows, nor that of one that was
+    /// heard since the start, whose things a person has removed.
+    #[tokio::test]
+    async fn a_new_robot_has_a_name_that_nobody_has() -> TestResult {
+        let house = House::empty()?;
+        let known = NewEntity {
+            platform: PLATFORM.to_owned(),
+            unique_id: "up/battery".to_owned(),
+            domain: "sensor".to_owned(),
+            name: "Battery".to_owned(),
+            device: None,
+        };
+        house.home.add(known, None)?;
+        let mut robots = Robots::new(house.home.clone(), Arc::default(), Lang::En);
+        robots.all.insert("up-2".to_owned(), Robot::default());
+        assert_eq!(robots.free_name("up"), "up-3");
+        assert_eq!(robots.free_name("up-2"), "up-2-2");
+        assert_eq!(robots.free_name("down"), "down");
+        house.stop().await
+    }
 }
