@@ -171,6 +171,65 @@ pub const CHECK_BATTERY: Words = Words {
     tr: "Pili bitmiş olabilir. Yenisini dene.",
 };
 
+// ---- a room, and everything at once -----------------------------------------
+
+/// The heading of what is in a room, for a screen reader.
+pub const DEVICES: Words = Words {
+    en: "Devices",
+    de: "Geräte",
+    tr: "Cihazlar",
+};
+
+/// On the page of a room without a device.
+pub const EMPTY_ROOM: Words = Words {
+    en: "There is nothing in this room yet. Open a device and choose the room there.",
+    de: "In diesem Raum ist noch nichts. Öffne ein Gerät und wähle dort den Raum.",
+    tr: "Bu odada henüz bir şey yok. Bir cihazı aç ve orada bu odayı seç.",
+};
+
+/// A button for all lights of a room, or of the home.
+pub const LIGHTS_OFF: Words = Words {
+    en: "All lights off",
+    de: "Alle Lichter aus",
+    tr: "Tüm ışıkları kapat",
+};
+
+/// A button for all blinds of a room, or of the home.
+pub const BLINDS_DOWN: Words = Words {
+    en: "All blinds down",
+    de: "Alle Rollläden runter",
+    tr: "Tüm panjurları indir",
+};
+
+/// Behind that button, if something would close besides the blinds. The names
+/// of the doors follow, and of what has not said what it is.
+pub const CLOSE_THESE_TOO: Words = Words {
+    en: "Close these too?",
+    de: "Das auch schließen?",
+    tr: "Bunlar da kapansın mı?",
+};
+
+/// The same where nothing has said that it is a blind.
+pub const CLOSE_THESE: Words = Words {
+    en: "Close these?",
+    de: "Das schließen?",
+    tr: "Bunlar kapansın mı?",
+};
+
+/// The answer that leaves them alone.
+pub const ONLY_BLINDS: Words = Words {
+    en: "No, only the blinds",
+    de: "Nein, nur die Rollläden",
+    tr: "Hayır, yalnızca panjurlar",
+};
+
+/// The answer that closes them as well.
+pub const EVERYTHING_CLOSED: Words = Words {
+    en: "Yes, close everything",
+    de: "Ja, alles schließen",
+    tr: "Evet, hepsini kapat",
+};
+
 // ---- the first device -------------------------------------------------------
 
 /// The heading above the three steps.
@@ -262,6 +321,364 @@ pub const STANDS_STILL: Words = Words {
     tr: "Bu sayfa, açıldığı andaki durumu gösterir. Değişiklikleri görmek için sayfayı yenile.",
 };
 
+// ---- the page of a device --------------------------------------------------
+
+/// What the links at the top of a page are, for a screen reader.
+pub const WAY_BACK: Words = Words {
+    en: "Back",
+    de: "Zurück",
+    tr: "Geri",
+};
+
+/// Since when something is as it is. `{}` is a time, and a day in front of it if
+/// that was not today.
+pub const LAST_CHANGE: Words = Words {
+    en: "Last change: {}",
+    de: "Letzte Änderung: {}",
+    tr: "Son değişiklik: {}",
+};
+
+/// In front of the time.
+pub const YESTERDAY: Words = Words {
+    en: "yesterday",
+    de: "gestern",
+    tr: "dün",
+};
+
+/// The months, in front of the time.
+pub const JANUARY: Words = Words {
+    en: "January",
+    de: "Januar",
+    tr: "Ocak",
+};
+
+pub const FEBRUARY: Words = Words {
+    en: "February",
+    de: "Februar",
+    tr: "Şubat",
+};
+
+pub const MARCH: Words = Words {
+    en: "March",
+    de: "März",
+    tr: "Mart",
+};
+
+pub const APRIL: Words = Words {
+    en: "April",
+    de: "April",
+    tr: "Nisan",
+};
+
+pub const MAY: Words = Words {
+    en: "May",
+    de: "Mai",
+    tr: "Mayıs",
+};
+
+pub const JUNE: Words = Words {
+    en: "June",
+    de: "Juni",
+    tr: "Haziran",
+};
+
+pub const JULY: Words = Words {
+    en: "July",
+    de: "Juli",
+    tr: "Temmuz",
+};
+
+pub const AUGUST: Words = Words {
+    en: "August",
+    de: "August",
+    tr: "Ağustos",
+};
+
+pub const SEPTEMBER: Words = Words {
+    en: "September",
+    de: "September",
+    tr: "Eylül",
+};
+
+pub const OCTOBER: Words = Words {
+    en: "October",
+    de: "Oktober",
+    tr: "Ekim",
+};
+
+pub const NOVEMBER: Words = Words {
+    en: "November",
+    de: "November",
+    tr: "Kasım",
+};
+
+pub const DECEMBER: Words = Words {
+    en: "December",
+    de: "Dezember",
+    tr: "Aralık",
+};
+
+/// The months from January on.
+pub(crate) const MONTHS: [Words; 12] = [
+    JANUARY, FEBRUARY, MARCH, APRIL, MAY, JUNE, JULY, AUGUST, SEPTEMBER, OCTOBER, NOVEMBER,
+    DECEMBER,
+];
+
+/// A slider.
+pub const BRIGHTNESS: Words = Words {
+    en: "Brightness",
+    de: "Helligkeit",
+    tr: "Parlaklık",
+};
+
+/// The button at its left end.
+pub const DARKER: Words = Words {
+    en: "Darker",
+    de: "Dunkler",
+    tr: "Daha karanlık",
+};
+
+/// The button at its right end.
+pub const BRIGHTER: Words = Words {
+    en: "Brighter",
+    de: "Heller",
+    tr: "Daha aydınlık",
+};
+
+/// A slider from [`WARM`] to [`COLD`].
+pub const WHITE_LIGHT: Words = Words {
+    en: "White light",
+    de: "Weißes Licht",
+    tr: "Beyaz ışık",
+};
+
+/// Its left end.
+pub const WARM: Words = Words {
+    en: "Warm",
+    de: "Warm",
+    tr: "Sıcak",
+};
+
+/// Its right end.
+pub const COLD: Words = Words {
+    en: "Cold",
+    de: "Kalt",
+    tr: "Soğuk",
+};
+
+/// The button at its left end.
+pub const WARMER: Words = Words {
+    en: "Warmer",
+    de: "Wärmer",
+    tr: "Daha sıcak",
+};
+
+/// The button at its right end.
+pub const COLDER: Words = Words {
+    en: "Colder",
+    de: "Kälter",
+    tr: "Daha soğuk",
+};
+
+/// What a light shows.
+pub const WARM_WHITE: Words = Words {
+    en: "Warm white",
+    de: "Warmweiß",
+    tr: "Sıcak beyaz",
+};
+
+/// What a light shows, and one of its colours.
+pub const PLAIN_WHITE: Words = Words {
+    en: "White",
+    de: "Weiß",
+    tr: "Beyaz",
+};
+
+/// What a light shows.
+pub const COLD_WHITE: Words = Words {
+    en: "Cold white",
+    de: "Kaltweiß",
+    tr: "Soğuk beyaz",
+};
+
+/// Above the colours.
+pub const COLOUR: Words = Words {
+    en: "Colour",
+    de: "Farbe",
+    tr: "Renk",
+};
+
+/// The colours, all around the circle.
+pub const RED: Words = Words {
+    en: "Red",
+    de: "Rot",
+    tr: "Kırmızı",
+};
+
+pub const ORANGE: Words = Words {
+    en: "Orange",
+    de: "Orange",
+    tr: "Turuncu",
+};
+
+pub const YELLOW: Words = Words {
+    en: "Yellow",
+    de: "Gelb",
+    tr: "Sarı",
+};
+
+pub const GREEN: Words = Words {
+    en: "Green",
+    de: "Grün",
+    tr: "Yeşil",
+};
+
+pub const TURQUOISE: Words = Words {
+    en: "Turquoise",
+    de: "Türkis",
+    tr: "Turkuaz",
+};
+
+pub const BLUE: Words = Words {
+    en: "Blue",
+    de: "Blau",
+    tr: "Mavi",
+};
+
+pub const PURPLE: Words = Words {
+    en: "Purple",
+    de: "Lila",
+    tr: "Mor",
+};
+
+pub const PINK: Words = Words {
+    en: "Pink",
+    de: "Pink",
+    tr: "Pembe",
+};
+
+/// The field for all other colours.
+pub const OTHER_COLOUR: Words = Words {
+    en: "Another colour",
+    de: "Andere Farbe",
+    tr: "Başka bir renk",
+};
+
+/// A list of what the light can play. The names in it are those of the light.
+pub const EFFECT: Words = Words {
+    en: "Effect",
+    de: "Effekt",
+    tr: "Efekt",
+};
+
+/// In the list while the light plays none.
+pub const CHOOSE_EFFECT: Words = Words {
+    en: "Choose an effect",
+    de: "Effekt wählen",
+    tr: "Bir efekt seç",
+};
+
+/// A slider.
+pub const HOW_FAR_OPEN: Words = Words {
+    en: "How far open",
+    de: "Wie weit offen",
+    tr: "Ne kadar açık",
+};
+
+/// The button at its left end.
+pub const CLOSE_A_LITTLE: Words = Words {
+    en: "Close a little",
+    de: "Etwas schließen",
+    tr: "Biraz kapat",
+};
+
+/// The button at its right end.
+pub const OPEN_A_LITTLE: Words = Words {
+    en: "Open a little",
+    de: "Etwas öffnen",
+    tr: "Biraz aç",
+};
+
+/// A button that stops a blind or a door.
+pub const STOP: Words = Words {
+    en: "Stop",
+    de: "Stopp",
+    tr: "Durdur",
+};
+
+/// The slats of a blind, for the buttons and the slider that turn them.
+pub const SLATS: Words = Words {
+    en: "Slats",
+    de: "Lamellen",
+    tr: "Lameller",
+};
+
+/// The button behind a slider, a colour or a list. Only a page without the
+/// script has it.
+pub const SET: Words = Words {
+    en: "Set",
+    de: "Übernehmen",
+    tr: "Uygula",
+};
+
+/// Above what the same device also measures or does.
+pub const SAME_DEVICE: Words = Words {
+    en: "Also from this device",
+    de: "Vom selben Gerät",
+    tr: "Aynı cihazdan",
+};
+
+// ---- names and rooms --------------------------------------------------------
+
+/// What opens the form for another name and another room of a device.
+pub const NAME_AND_ROOM: Words = Words {
+    en: "Name and room",
+    de: "Name und Raum",
+    tr: "Ad ve oda",
+};
+
+/// A field for the room a device is in.
+pub const ROOM: Words = Words {
+    en: "Room",
+    de: "Raum",
+    tr: "Oda",
+};
+
+/// In place of a room, for a device that is in none.
+pub const NO_ROOM: Words = Words {
+    en: "No room",
+    de: "Kein Raum",
+    tr: "Oda yok",
+};
+
+/// The field below that, for a room there is not yet.
+pub const NEW_ROOM: Words = Words {
+    en: "Or a new room",
+    de: "Oder ein neuer Raum",
+    tr: "Ya da yeni bir oda",
+};
+
+/// Whether what belongs to the same device goes to that room too.
+pub const TAKE_ALONG: Words = Words {
+    en: "Take everything from this device along",
+    de: "Alles vom selben Gerät mitnehmen",
+    tr: "Aynı cihazdan olan her şey birlikte gelsin",
+};
+
+/// The button of a form for names.
+pub const SAVE: Words = Words {
+    en: "Save",
+    de: "Speichern",
+    tr: "Kaydet",
+};
+
+/// What opens the form for another name of a room.
+pub const RENAME_ROOM: Words = Words {
+    en: "Rename this room",
+    de: "Raum umbenennen",
+    tr: "Odanın adını değiştir",
+};
+
 // ---- signing in -------------------------------------------------------------
 
 /// The heading of the page and its button.
@@ -304,6 +721,36 @@ pub const NO_COOKIE_ENTRY: Words = Words {
          telefonda veya bilgisayarda aç.",
 };
 
+// ---- signing out ------------------------------------------------------------
+
+/// The heading of the page for signing out, and the link to it.
+pub const SIGN_OUT: Words = Words {
+    en: "Sign out",
+    de: "Abmelden",
+    tr: "Çıkış yap",
+};
+
+/// The button for this browser alone.
+pub const SIGN_OUT_HERE: Words = Words {
+    en: "Sign out here",
+    de: "Hier abmelden",
+    tr: "Buradan çıkış yap",
+};
+
+/// The button for every browser there is.
+pub const SIGN_OUT_EVERYWHERE: Words = Words {
+    en: "Sign out everywhere",
+    de: "Überall abmelden",
+    tr: "Her yerden çıkış yap",
+};
+
+/// What the second button does, and what it does not.
+pub const SIGN_OUT_NOTE: Words = Words {
+    en: "Everywhere means every phone, every tablet and every computer. Whoever knows the password can sign in again.",
+    de: "Überall heißt: auf jedem Handy, jedem Tablet und jedem Computer. Wer das Passwort kennt, kann sich wieder anmelden.",
+    tr: "Her yer: bütün telefonlar, tabletler ve bilgisayarlar. Şifreyi bilen herkes yeniden giriş yapabilir.",
+};
+
 // ---- when something went wrong ----------------------------------------------
 
 /// The way out of every page about a problem.
@@ -342,6 +789,13 @@ pub const OLD_PAGE_NEXT: Words = Words {
     tr: "Hiçbir şey değişmedi. Ana sayfaya dön ve düğmeye yeniden bas.",
 };
 
+/// The same for somebody who is back on that page.
+pub const OLD_PAGE_AGAIN: Words = Words {
+    en: "Nothing was changed. Try again.",
+    de: "Es wurde nichts geändert. Versuche es noch einmal.",
+    tr: "Hiçbir şey değişmedi. Yeniden dene.",
+};
+
 /// The device a button belongs to does not exist any more.
 pub const NO_DEVICE: Words = Words {
     en: "This device is no longer in your home",
@@ -356,6 +810,13 @@ pub const NO_DEVICE_NEXT: Words = Words {
     tr: "Ana sayfaya dön. Cihazı hâlâ kullanıyorsan onu yeniden ekle.",
 };
 
+/// The same for somebody who is on another page.
+pub const NO_DEVICE_AGAIN: Words = Words {
+    en: "If you still use it, add it again.",
+    de: "Wenn du es noch benutzt, füge es neu hinzu.",
+    tr: "Hâlâ kullanıyorsan onu yeniden ekle.",
+};
+
 /// The device a button belongs to did not answer.
 pub const SILENT_DEVICE: Words = Words {
     en: "The device is not responding",
@@ -368,6 +829,54 @@ pub const SILENT_DEVICE_NEXT: Words = Words {
     en: "Check that it has power and try again.",
     de: "Prüfe, ob es Strom hat, und versuche es noch einmal.",
     tr: "Elektriği var mı, kontrol et ve yeniden dene.",
+};
+
+/// One of all lights or blinds has not done it. The others have.
+pub const NOT_ALL: Words = Words {
+    en: "Not everything has responded",
+    de: "Nicht alles hat geantwortet",
+    tr: "Bazı cihazlar yanıt vermedi",
+};
+
+pub const NOT_ALL_NEXT: Words = Words {
+    en: "Look what has not changed, and check that it has power.",
+    de: "Sieh nach, was sich nicht geändert hat, und prüfe, ob es Strom hat.",
+    tr: "Nelerin değişmediğine bak ve elektriği var mı, kontrol et.",
+};
+
+/// A room that somebody has removed.
+pub const GONE_ROOM: Words = Words {
+    en: "This room is no longer in your home",
+    de: "Dieser Raum ist nicht mehr in deinem Zuhause",
+    tr: "Bu oda artık evinde değil",
+};
+
+/// What to do about a device that was to go there.
+pub const OTHER_ROOM_NEXT: Words = Words {
+    en: "Nothing was changed. Choose another room.",
+    de: "Es wurde nichts geändert. Wähle einen anderen Raum.",
+    tr: "Hiçbir şey değişmedi. Başka bir oda seç.",
+};
+
+/// A room was to get the name of another one.
+pub const ROOM_EXISTS: Words = Words {
+    en: "There is a room with this name already",
+    de: "Einen Raum mit diesem Namen gibt es schon",
+    tr: "Bu adda bir oda zaten var",
+};
+
+/// A room was to get a name of signs alone.
+pub const ROOM_NEEDS_A_NAME: Words = Words {
+    en: "A room needs a name with letters or digits",
+    de: "Ein Raum braucht einen Namen mit Buchstaben oder Ziffern",
+    tr: "Odanın adında harf ya da rakam olmalı",
+};
+
+/// What to do about a name that a room cannot have.
+pub const OTHER_NAME_NEXT: Words = Words {
+    en: "Nothing was changed. Write another name.",
+    de: "Es wurde nichts geändert. Schreib einen anderen Namen.",
+    tr: "Hiçbir şey değişmedi. Başka bir ad yaz.",
 };
 
 /// Something else went wrong in the hub.
@@ -406,6 +915,14 @@ pub const ALL: &[Words] = &[
     AWAY,
     CHECK_POWER,
     CHECK_BATTERY,
+    DEVICES,
+    EMPTY_ROOM,
+    LIGHTS_OFF,
+    BLINDS_DOWN,
+    CLOSE_THESE_TOO,
+    CLOSE_THESE,
+    ONLY_BLINDS,
+    EVERYTHING_CLOSED,
     FIRST_DEVICE,
     STEP_WIFI,
     STEP_ENTER,
@@ -418,20 +935,85 @@ pub const ALL: &[Words] = &[
     BACK,
     FAILED,
     STANDS_STILL,
+    WAY_BACK,
+    LAST_CHANGE,
+    YESTERDAY,
+    JANUARY,
+    FEBRUARY,
+    MARCH,
+    APRIL,
+    MAY,
+    JUNE,
+    JULY,
+    AUGUST,
+    SEPTEMBER,
+    OCTOBER,
+    NOVEMBER,
+    DECEMBER,
+    BRIGHTNESS,
+    DARKER,
+    BRIGHTER,
+    WHITE_LIGHT,
+    WARM,
+    COLD,
+    WARMER,
+    COLDER,
+    WARM_WHITE,
+    PLAIN_WHITE,
+    COLD_WHITE,
+    COLOUR,
+    RED,
+    ORANGE,
+    YELLOW,
+    GREEN,
+    TURQUOISE,
+    BLUE,
+    PURPLE,
+    PINK,
+    OTHER_COLOUR,
+    EFFECT,
+    CHOOSE_EFFECT,
+    HOW_FAR_OPEN,
+    CLOSE_A_LITTLE,
+    OPEN_A_LITTLE,
+    STOP,
+    SLATS,
+    SET,
+    SAME_DEVICE,
+    NAME_AND_ROOM,
+    ROOM,
+    NO_ROOM,
+    NEW_ROOM,
+    TAKE_ALONG,
+    SAVE,
+    RENAME_ROOM,
     SIGN_IN,
     WRONG_ENTRY,
     SLOW_ENTRY,
     LATER_ENTRY,
     NO_COOKIE_ENTRY,
+    SIGN_OUT,
+    SIGN_OUT_HERE,
+    SIGN_OUT_EVERYWHERE,
+    SIGN_OUT_NOTE,
     BACK_HOME,
     NO_PAGE,
     NO_PAGE_NEXT,
     OLD_PAGE,
     OLD_PAGE_NEXT,
+    OLD_PAGE_AGAIN,
     NO_DEVICE,
     NO_DEVICE_NEXT,
+    NO_DEVICE_AGAIN,
     SILENT_DEVICE,
     SILENT_DEVICE_NEXT,
+    NOT_ALL,
+    NOT_ALL_NEXT,
+    GONE_ROOM,
+    OTHER_ROOM_NEXT,
+    ROOM_EXISTS,
+    ROOM_NEEDS_A_NAME,
+    OTHER_NAME_NEXT,
     HUB_PROBLEM,
     HUB_PROBLEM_NEXT,
 ];

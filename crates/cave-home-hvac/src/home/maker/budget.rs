@@ -39,6 +39,12 @@ struct Window {
     calls: u32,
 }
 
+impl Window {
+    const fn is_over(&self, length: i64, now: i64) -> bool {
+        now >= self.opened.saturating_add(length) || now < self.opened
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 struct Windows {
     short: Window,
@@ -89,7 +95,7 @@ impl Budget {
         }
         let windows = [&mut self.windows.short, &mut self.windows.day];
         for (window, (length, limit)) in windows.into_iter().zip(self.limits) {
-            let is_over = now >= window.opened + length || now < window.opened;
+            let is_over = window.is_over(length, now);
             if is_over {
                 *window = Window {
                     opened: now,
@@ -101,7 +107,7 @@ impl Budget {
                 Who::Somebody => limit,
             };
             if window.calls >= limit {
-                return Err(window.opened + length);
+                return Err(window.opened.saturating_add(length));
             }
         }
         self.windows.short.calls += 1;
@@ -111,6 +117,16 @@ impl Budget {
             self.save();
         }
         Ok(())
+    }
+
+    /// Whether there is a call left for somebody who waits.
+    pub fn is_open_for_somebody(&self, now: i64) -> bool {
+        let windows = [self.windows.short, self.windows.day];
+        let mut windows = windows.into_iter().zip(self.limits);
+        now >= self.windows.closed_until
+            && windows.all(|(window, (length, limit))| {
+                window.calls < limit || window.is_over(length, now)
+            })
     }
 
     /// The maker answers nothing until `until`.
