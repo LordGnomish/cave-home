@@ -46,6 +46,8 @@
 //! ```
 
 pub mod control;
+#[cfg(feature = "home")]
+pub mod home;
 pub mod label;
 pub mod mode;
 pub mod setpoint;

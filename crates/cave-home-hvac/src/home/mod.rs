@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The heat pump of the house in the home.
+
+mod bridge;
+mod entities;
+mod extra;
+mod files;
+mod looks;
+mod open3e;
+mod orders;
+mod point;
+mod pump;
+mod services;
+mod table;
+
+pub use extra::ExtraHeat;
+pub use open3e::Open3e;
+pub use point::What;
+pub use table::{Ask, CommandTo, Entry, Healthy, Online, Table, TableError};
+
+use crate::Lang;
+use bridge::Bridge;
+use cave_home_hub::{Home, Refused};
+use cave_home_mqtt::runtime::{LocalClient, LocalClientError};
+use extra::Records;
+use pump::Place;
+use services::Services;
+use std::collections::BTreeSet;
+use std::io;
+use std::path::PathBuf;
+use std::time::Duration;
+use thiserror::Error;
+use tokio::sync::{mpsc, watch};
+use tokio::task::JoinHandle;
+use tokio::time::{Instant, sleep_until};
+
+/// The target of the lines in the log.
+const LOG: &str = "cave_home_hvac";
+
+/// How many orders of the home wait while the adapter is busy. Whoever has
+/// another one waits until there is room.
+const WAITING_ORDERS: usize = 16;
+
+/// The heat pumps of a home.
+pub struct HeatPumpConfig {
+    /// The data folder of the home, for the way back from extra heat and for
+    /// the sign-in with the maker.
+    pub data_dir: PathBuf,
+    /// The language of the names an entity gets behind that of its device.
+    pub language: Lang,
+    /// Those that a bridge brings to the broker of the home.
+    pub bridge: Option<BridgeConfig>,
+    pub extra_heat: ExtraHeat,
+    pub pace: Pace,
+}
+
+impl HeatPumpConfig {
+    /// No heat pump yet, with files in `data_dir`.
+    #[must_use]
+    pub fn new(data_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            data_dir: data_dir.into(),
+            language: Lang::En,
+            bridge: None,
+            extra_heat: ExtraHeat::default(),
+            pace: Pace::default(),
+        }
+    }
+}
+
+/// Heat pumps at the broker inside the hub.
+pub struct BridgeConfig {
+    /// A client of the broker, for the adapter alone.
+    pub client: LocalClient,
+    pub heat_pumps: Vec<Table>,
+}
+
+/// How long the adapter waits for what.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pace {
+    /// How long a number rests before it is sent: a finger may still be on the
+    /// slider.
+    pub rest: Duration,
+    /// It is sent after this in any case.
+    pub longest_rest: Duration,
+    /// From one command to the next. The heat pump keeps what it is told in a
+    /// memory that wears out.
+    pub between_writes: Duration,
+    /// How long a bridge may take to say that a command is done.
+    pub answer: Duration,
+    /// How often it is asked meanwhile.
+    pub ask_again: Duration,
+    /// Before the second try of something that has failed. Each pause is twice
+    /// as long as the one before.
+    pub first_pause: Duration,
+    /// No pause is longer.
+    pub longest_pause: Duration,
+    /// How often the clock is looked at while there is extra heat. Somebody may
+    /// set it.
+    pub look_at_clock: Duration,
+}
+
+impl Default for Pace {
+    fn default() -> Self {
+        Self {
+            rest: Duration::from_secs(2),
+            longest_rest: Duration::from_secs(30),
+            between_writes: Duration::from_secs(5),
+            answer: Duration::from_secs(15),
+            ask_again: Duration::from_secs(3),
+            first_pause: Duration::from_secs(30),
+            longest_pause: Duration::from_secs(30 * 60),
+            look_at_clock: Duration::from_secs(30),
+        }
+    }
+}
+
+impl Pace {
+    fn next_pause(&self, pause: Duration) -> Duration {
+        (pause * 2).min(self.longest_pause)
+    }
+}
+
+/// Why the adapter has not started. The sentences are for the person at the
+/// hub.
+#[derive(Debug, Error)]
+pub enum NotStarted {
+    #[error("the table of a heat pump cannot be used: {0}")]
+    Table(#[from] TableError),
+    #[error("a topic in the table of a heat pump cannot be used ({0})")]
+    Topic(LocalClientError),
+    #[error(
+        "the file `{}` cannot be read ({reason}) — it says how warm it was before the extra heat; \
+         check your heat pump and delete the file",
+        path.display()
+    )]
+    WayBack { path: PathBuf, reason: io::Error },
+    #[error("your home is not running: {0}")]
+    Home(#[from] Refused),
+}
+
+/// The heat pumps of a home, from the start to the stop.
+///
+/// It is to be [stopped](Self::stop). One that is only dropped ends as well,
+/// some time later.
+pub struct HeatPumps {
+    stop: watch::Sender<()>,
+    running: Vec<JoinHandle<()>>,
+    services: Services,
+}
+
+impl HeatPumps {
+    /// Look after the heat pumps in `config` and keep `home` up to date until
+    /// it is stopped. It does not wait for them: they are in the home when they
+    /// have said something.
+    ///
+    /// It runs on the tokio runtime this is called on.
+    ///
+    /// # Errors
+    /// Something in `config` cannot be used, or the home or the broker has been
+    /// stopped already.
+    pub async fn start(config: HeatPumpConfig, home: &Home) -> Result<Self, NotStarted> {
+        let path = config.data_dir.join(extra::FILE_NAME);
+        let records =
+            Records::open(path.clone()).map_err(|reason| NotStarted::WayBack { path, reason })?;
+        let place = |orders| Place {
+            home: home.clone(),
+            language: config.language,
+            pace: config.pace,
+            usual: config.extra_heat,
+            records: records.clone(),
+            orders,
+        };
+        let (stop, stopped) = watch::channel(());
+        let mut running = Vec::new();
+        let mut ways = Vec::new();
+        if let Some(BridgeConfig { client, heat_pumps }) = config.bridge {
+            let mut ids = BTreeSet::new();
+            for table in &heat_pumps {
+                table.check()?;
+                if !ids.insert(table.id.clone()) {
+                    return Err(TableError::TwoWithOneId(table.id.clone()).into());
+                }
+            }
+            let (orders, waiting) = mpsc::channel(WAITING_ORDERS);
+            let bridge = Bridge::listen(client, heat_pumps, &place(orders.clone()))
+                .await
+                .map_err(NotStarted::Topic)?;
+            running.push(tokio::spawn(bridge.run(waiting, stopped.clone())));
+            ways.push((Some(ids), orders));
+        }
+        let services = Services::offer(home, ways)?;
+        Ok(Self {
+            stop,
+            running,
+            services,
+        })
+    }
+
+    /// Stop looking after the heat pumps, and wait until nothing of it runs any
+    /// more. They stay in the home and are not available. Extra heat that is
+    /// not over goes on, and ends when the adapter runs again.
+    pub async fn stop(self) {
+        let Self {
+            stop,
+            running,
+            services,
+        } = self;
+        drop(services);
+        // Nobody hears it if all have ended already.
+        let _ = stop.send(());
+        for task in running {
+            if let Err(error) = task.await {
+                tracing::error!(target: LOG, "the heat pump adapter has ended: {error}");
+            }
+        }
+    }
+}
+
+/// Wait until `moment`, for ever if there is none.
+async fn until(moment: Option<Instant>) {
+    match moment {
+        Some(moment) => sleep_until(moment).await,
+        None => std::future::pending().await,
+    }
+}

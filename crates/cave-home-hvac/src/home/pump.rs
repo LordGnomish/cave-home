@@ -1,0 +1,617 @@
+// SPDX-License-Identifier: Apache-2.0
+//! One heat pump: what the home shows of it, and what is on its way to it,
+//! whichever way that is.
+//!
+//! The task that speaks with the device tells it what the device says
+//! ([`Pump::learn`]), asks it what to write next ([`Pump::next_write`]) and
+//! says what became of that ([`Pump::written`]). Nothing in here waits.
+
+use super::entities::{About, Drawer, PLATFORM, Shown, Thing, wishes};
+use super::extra::{self, ExtraHeat, Record, Records, seconds};
+use super::looks::in_language;
+use super::orders::{Answer, MoreHeat, NotDone, Order, Way, Wish};
+use super::point::{Point, Readings, Value, complete, value};
+use super::{LOG, Pace};
+use crate::Lang;
+use cave_home_hub::{Command, Home, Refused};
+use serde_json::json;
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::Instant;
+
+/// One value to be written.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Write {
+    pub point: Point,
+    pub value: Value,
+}
+
+type Waiting = Vec<oneshot::Sender<Answer>>;
+
+/// Why something is written.
+enum For {
+    Somebody(Waiting),
+    /// More heat, which goes back if not all of it can be done.
+    MoreHeat(Waiting),
+    /// One value of the way back.
+    WayBack(Point),
+}
+
+struct Job {
+    writes: VecDeque<Write>,
+    /// Not before this: a finger may still be on the slider.
+    from: Instant,
+    /// Then in any case.
+    at_the_latest: Instant,
+    why: For,
+}
+
+/// An entity as the home has it.
+struct Entry {
+    id: String,
+    shown: Shown,
+    /// Whether that has been reported since it is available.
+    is_told: bool,
+}
+
+/// What a pump needs to know about the home.
+#[derive(Clone)]
+pub struct Place {
+    pub home: Home,
+    pub language: Lang,
+    pub pace: Pace,
+    pub usual: ExtraHeat,
+    pub records: Records,
+    pub orders: mpsc::Sender<Order>,
+}
+
+pub struct Pump {
+    pub about: About,
+    place: Place,
+    /// What it has said last.
+    readings: Readings,
+    is_there: bool,
+    entries: BTreeMap<Thing, Entry>,
+    jobs: VecDeque<Job>,
+    /// The one of which a write is out.
+    current: Option<Job>,
+    last_write: Option<Instant>,
+    /// More heat, until everything is as before.
+    record: Option<Record>,
+    /// Not before this another try of the way back, after one that failed.
+    back_from: Option<Instant>,
+    back_pause: Duration,
+    /// Those who have ended it and want to know that it is so.
+    going_back: Waiting,
+}
+
+impl Pump {
+    pub fn new(about: About, place: Place) -> Self {
+        let record = place.records.of(&about.key);
+        let back_pause = place.pace.first_pause;
+        Self {
+            about,
+            place,
+            readings: Readings::new(),
+            is_there: false,
+            entries: BTreeMap::new(),
+            jobs: VecDeque::new(),
+            current: None,
+            last_write: None,
+            record,
+            back_from: None,
+            back_pause,
+            going_back: Waiting::new(),
+        }
+    }
+
+    pub const fn is_there(&self) -> bool {
+        self.is_there
+    }
+
+    /// What it has said last about `point`.
+    pub fn says(&self, point: Point) -> Option<&Value> {
+        value(&self.readings, point)
+    }
+
+    /// The device says `readings`, and nothing else.
+    ///
+    /// # Errors
+    /// The home has stopped.
+    pub fn learn(&mut self, mut readings: Readings) -> Result<(), Refused> {
+        complete(&mut readings);
+        self.readings = readings;
+        self.is_there = true;
+        self.mind_the_way_back();
+        self.show()
+    }
+
+    /// The device cannot be reached. Whoever wants something of it is told.
+    ///
+    /// # Errors
+    /// The home has stopped.
+    pub fn is_away(&mut self, why: &NotDone) -> Result<(), Refused> {
+        self.is_there = false;
+        for job in std::mem::take(&mut self.jobs) {
+            self.end(job, &Err(why.clone()));
+        }
+        self.is_back(&Err(why.clone()));
+        let home = &self.place.home;
+        let entries = self.entries.values_mut();
+        for entry in entries.filter(|entry| entry.is_told) {
+            entry.is_told = false;
+            unless_stopped(home.set_available(&entry.id, false))?;
+        }
+        Ok(())
+    }
+
+    /// Take an order. It is answered when the device has done it.
+    pub fn take(&mut self, order: Order, now: Instant) {
+        let Order {
+            thing,
+            wish,
+            answer,
+            ..
+        } = order;
+        if answer.is_closed() {
+            return;
+        }
+        if !self.is_there {
+            let _ = answer.send(Err(NotDone::Away));
+            return;
+        }
+        let begun = match (thing, wish) {
+            (Thing::ExtraHeat, Wish::MoreHeat(wish)) => self.more_heat(wish, now),
+            (Thing::ExtraHeat, Wish::Command(Command::TurnOn(_))) => {
+                self.more_heat(MoreHeat::default(), now)
+            }
+            (Thing::ExtraHeat, Wish::Command(Command::TurnOff(_))) => {
+                self.enough_heat(answer);
+                return;
+            }
+            (thing, Wish::Command(command)) => wishes(&self.readings, thing, &command)
+                .map(|wishes| self.job(wishes, now))
+                .map_err(NotDone::from),
+            (_, Wish::MoreHeat(_)) => Err(NotDone::CannotDoThat),
+        };
+        match begun {
+            Err(why) => {
+                let _ = answer.send(Err(why));
+            }
+            Ok(None) => {
+                let _ = answer.send(Ok(()));
+            }
+            Ok(Some(mut job)) => {
+                match &mut job.why {
+                    For::Somebody(waiting) | For::MoreHeat(waiting) => waiting.push(answer),
+                    For::WayBack(_) => {}
+                }
+                self.jobs.push_back(job);
+            }
+        }
+    }
+
+    /// The job for what a person or a rule wants, `None` if all is so already.
+    /// Of the jobs that wait, it takes the place of those it covers.
+    fn job(&mut self, wishes: Vec<(Point, Value)>, now: Instant) -> Option<Job> {
+        let is_wished = |point: Point| wishes.iter().any(|(wished, _)| *wished == point);
+        let mut waiting = Waiting::new();
+        let mut first = now;
+        let rest = self.place.pace.rest;
+        let longest = self.place.pace.longest_rest;
+        self.jobs.retain_mut(|job| {
+            let For::Somebody(others) = &mut job.why else {
+                return true;
+            };
+            let is_covered = job.writes.iter().all(|write| is_wished(write.point));
+            if is_covered {
+                waiting.append(others);
+                first = first.min(job.at_the_latest - longest);
+            }
+            !is_covered
+        });
+        let is_on_its_way = |point: Point| {
+            let jobs = self.jobs.iter().chain(&self.current);
+            jobs.flat_map(|job| &job.writes)
+                .any(|write| write.point == point)
+        };
+        let writes: VecDeque<Write> = wishes
+            .into_iter()
+            .filter(|(point, wanted)| {
+                let is_so = self
+                    .says(*point)
+                    .is_some_and(|now| now.is_as_good_as(wanted));
+                !is_so || is_on_its_way(*point)
+            })
+            .map(|(point, value)| Write { point, value })
+            .collect();
+        if writes.is_empty() {
+            // The slider is back where it was.
+            for answer in waiting {
+                let _ = answer.send(Ok(()));
+            }
+            return None;
+        }
+        let is_a_slider = writes
+            .iter()
+            .all(|write| matches!(write.value, Value::Number(_)));
+        let at_the_latest = first + longest;
+        Some(Job {
+            writes,
+            from: if is_a_slider {
+                (now + rest).min(at_the_latest)
+            } else {
+                now
+            },
+            at_the_latest,
+            why: For::Somebody(waiting),
+        })
+    }
+
+    /// The seconds since 1970, by the clock of the home.
+    fn time(&self) -> i64 {
+        self.place.home.clock().now().unix_timestamp()
+    }
+
+    fn more_heat(&mut self, wish: MoreHeat, now: Instant) -> Result<Option<Job>, NotDone> {
+        let usual = self.place.usual;
+        let raised = extra::plan(&self.readings, usual, wish, self.record.as_ref())?;
+        let usually = Duration::from_secs(u64::from(usual.minutes) * 60);
+        let lasts = seconds(wish.lasts.unwrap_or(usually));
+        // What is on its way back is wanted warm once more.
+        self.jobs.retain(|job| !matches!(job.why, For::WayBack(_)));
+        let writes = raised.iter().map(|raised| Write {
+            point: raised.point,
+            value: raised.to.clone(),
+        });
+        let writes: VecDeque<Write> = writes.collect();
+        self.note(Some(Record {
+            until: self.time().saturating_add(lasts),
+            lasts,
+            raised,
+        }))
+        .map_err(|()| {
+            let why = "your home cannot write down how to go back to the usual warmth, so it has \
+                       changed nothing";
+            NotDone::Unsuitable(why.to_owned())
+        })?;
+        Ok(Some(Job {
+            writes,
+            from: now,
+            at_the_latest: now,
+            why: For::MoreHeat(Waiting::new()),
+        }))
+    }
+
+    /// Go back to the usual warmth now. `answer` is given when the device is
+    /// there.
+    fn enough_heat(&mut self, answer: oneshot::Sender<Answer>) {
+        if let Some(mut record) = self.record.clone() {
+            record.until = self.time();
+            // Without the file the way back is known until the next restart.
+            if self.note(Some(record.clone())).is_err() {
+                self.record = Some(record);
+            }
+        }
+        // What has not been raised yet is not to be.
+        let jobs = std::mem::take(&mut self.jobs).into_iter();
+        let (raising, others): (Vec<Job>, Vec<Job>) =
+            jobs.partition(|job| matches!(job.why, For::MoreHeat(_)));
+        self.jobs = others.into();
+        for job in raising {
+            self.end(job, &Ok(()));
+        }
+        self.going_back.push(answer);
+        self.back_from = None;
+        self.mind_the_way_back();
+    }
+
+    /// Tell those who wait for the way back what became of it.
+    fn is_back(&mut self, answer: &Answer) {
+        for one in std::mem::take(&mut self.going_back) {
+            let _ = one.send(answer.clone());
+        }
+    }
+
+    /// Have `record` count, and in the file.
+    fn note(&mut self, record: Option<Record>) -> Result<(), ()> {
+        let kept = self.place.records.keep(&self.about.key, record.clone());
+        if let Err(error) = kept {
+            tracing::error!(
+                target: LOG,
+                "the way back to the usual warmth of {} cannot be saved ({error}) — check the disk \
+                 of your home",
+                self.about.name
+            );
+            return Err(());
+        }
+        self.record = record;
+        Ok(())
+    }
+
+    /// Begin the way back when the time is over, and end it when nothing is
+    /// left to be set back.
+    pub fn mind_the_way_back(&mut self) {
+        let is_busy = |job: &Job| matches!(job.why, For::MoreHeat(_) | For::WayBack(_));
+        if !self.is_there || self.jobs.iter().chain(&self.current).any(is_busy) {
+            return;
+        }
+        let Some(mut record) = self.record.clone() else {
+            self.is_back(&Ok(()));
+            return;
+        };
+        let now = self.time();
+        let is_over = record.is_over(now);
+        record.forget_what_was_changed(&self.readings);
+        let raised = std::mem::take(&mut record.raised);
+        let is_empty = raised.is_empty();
+        let changed = Record { raised, ..record };
+        if self.record.as_ref() != Some(&changed) || is_empty {
+            // If the file cannot be written, the old one says the same or more.
+            let _ = self.note((!is_empty).then(|| changed.clone()));
+            if is_empty {
+                self.is_back(&Ok(()));
+            }
+        }
+        let at = Instant::now();
+        if !is_over || is_empty || self.back_from.is_some_and(|from| at < from) {
+            return;
+        }
+        for raised in changed.raised {
+            // Also if the device says that it is so already: it may not have
+            // said yet that it was raised.
+            self.jobs.push_back(Job {
+                writes: VecDeque::from([Write {
+                    point: raised.point,
+                    value: raised.before,
+                }]),
+                from: at,
+                at_the_latest: at,
+                why: For::WayBack(raised.point),
+            });
+        }
+    }
+
+    /// What to write now, `None` if there is nothing or one is still out.
+    pub fn next_write(&mut self, now: Instant) -> Option<Write> {
+        if self.current.is_some() || !self.is_there {
+            return None;
+        }
+        let gap = self.place.pace.between_writes;
+        if self.last_write.is_some_and(|last| now < last + gap) {
+            return None;
+        }
+        loop {
+            let place = self.jobs.iter().position(|job| job.from <= now)?;
+            let mut job = self.jobs.remove(place)?;
+            if let For::Somebody(waiting) = &mut job.why {
+                waiting.retain(|answer| !answer.is_closed());
+                if waiting.is_empty() {
+                    // Nobody waits for it any more.
+                    continue;
+                }
+            }
+            let write = job.writes.front().cloned();
+            self.last_write = Some(now);
+            self.current = Some(job);
+            return write;
+        }
+    }
+
+    /// What became of the last write.
+    pub fn written(&mut self, answer: Answer) {
+        let Some(mut job) = self.current.take() else {
+            return;
+        };
+        job.writes.pop_front();
+        if answer.is_ok() && !job.writes.is_empty() {
+            self.jobs.push_front(job);
+        } else {
+            self.end(job, &answer);
+        }
+    }
+
+    fn end(&mut self, job: Job, answer: &Answer) {
+        let waiting = match job.why {
+            For::Somebody(waiting) => waiting,
+            For::MoreHeat(waiting) => {
+                if answer.is_err() {
+                    // What has been raised goes back.
+                    if let Some(mut record) = self.record.clone() {
+                        record.until = self.time();
+                        let _ = self.note(Some(record));
+                    }
+                }
+                waiting
+            }
+            For::WayBack(point) => {
+                self.came_back(point, answer);
+                return;
+            }
+        };
+        for one in waiting {
+            let _ = one.send(answer.clone());
+        }
+    }
+
+    fn came_back(&mut self, point: Point, answer: &Answer) {
+        if answer.is_err() {
+            self.back_from = Some(Instant::now() + self.back_pause);
+            self.back_pause = self.place.pace.next_pause(self.back_pause);
+            self.is_back(answer);
+            return;
+        }
+        self.back_pause = self.place.pace.first_pause;
+        if let Some(mut record) = self.record.clone() {
+            record.raised.retain(|raised| raised.point != point);
+            let rest = (!record.raised.is_empty()).then_some(record);
+            if self.note(rest.clone()).is_err() {
+                self.record = rest;
+            }
+        }
+        if self.record.is_none() {
+            self.is_back(&Ok(()));
+        }
+    }
+
+    /// When [`next_write`](Self::next_write) or the way back may have something
+    /// to do.
+    pub fn next_moment(&self) -> Option<Instant> {
+        if !self.is_there {
+            return None;
+        }
+        let now = Instant::now();
+        let gap = self
+            .last_write
+            .map(|last| last + self.place.pace.between_writes);
+        let job = self.jobs.iter().map(|job| job.from).min();
+        let job = job
+            .filter(|_| self.current.is_none())
+            .map(|from| gap.map_or(from, |gap| from.max(gap)));
+        let back = self
+            .record
+            .as_ref()
+            .filter(|_| self.jobs.is_empty() && self.current.is_none());
+        let back = back.map(|record| {
+            let left = record.until.saturating_sub(self.time()).max(0);
+            // Somebody can set the clock, so it is looked at again soon.
+            let left = Duration::from_secs(left.unsigned_abs()).min(self.place.pace.look_at_clock);
+            let from = now + left.max(Duration::from_millis(10));
+            self.back_from.map_or(from, |back| from.max(back))
+        });
+        job.into_iter().chain(back).min()
+    }
+
+    /// Have the home show what the device says.
+    ///
+    /// # Errors
+    /// The home has stopped.
+    pub fn show(&mut self) -> Result<(), Refused> {
+        if !self.is_there {
+            return Ok(());
+        }
+        let drawer = Drawer {
+            about: &self.about,
+            language: self.place.language,
+            readings: &self.readings,
+        };
+        let mut all = drawer.all();
+        if extra::is_possible(&self.readings) {
+            let names = ["Extra heat", "Zusatzwärme", "Ek ısı"];
+            let name = in_language(names, self.place.language);
+            let mine = self.record.as_ref();
+            let is_on = mine
+                .is_some_and(|record| record.until > self.time() && record.is_done(&self.readings));
+            let until = mine.filter(|_| is_on).map(|record| record.until);
+            let state = if is_on { "on" } else { "off" };
+            let shown = drawer.shown(
+                "switch",
+                "extra_heat",
+                name,
+                state,
+                [("until", json!(until.and_then(|until| self.moment(until))))],
+            );
+            all.push((Thing::ExtraHeat, shown));
+        }
+        let mut gone: Vec<Thing> = self.entries.keys().copied().collect();
+        for (thing, shown) in all {
+            gone.retain(|known| *known != thing);
+            self.show_one(thing, shown)?;
+        }
+        // The device says nothing about it now. It may again.
+        for thing in gone {
+            if let Some(entry) = self.entries.get_mut(&thing).filter(|entry| entry.is_told) {
+                entry.is_told = false;
+                unless_stopped(self.place.home.set_available(&entry.id, false))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The moment `until` as Home Assistant writes one.
+    fn moment(&self, until: i64) -> Option<String> {
+        let now = self.place.home.clock().now();
+        let left = u64::try_from(until - now.unix_timestamp()).ok()?;
+        let then = now + Duration::from_secs(left);
+        let (date, time, zone) = (then.date(), then.time(), then.offset());
+        let sign = if zone.is_negative() { '-' } else { '+' };
+        let (hours, minutes, _) = zone.as_hms();
+        Some(format!(
+            "{date}T{:02}:{:02}:{:02}{sign}{:02}:{:02}",
+            time.hour(),
+            time.minute(),
+            time.second(),
+            hours.unsigned_abs(),
+            minutes.unsigned_abs()
+        ))
+    }
+
+    fn show_one(&mut self, thing: Thing, shown: Shown) -> Result<(), Refused> {
+        let home = &self.place.home;
+        let known = self.entries.get(&thing);
+        let is_new = known.is_none_or(|known| known.shown.entity != shown.entity);
+        let is_same = known.is_some_and(|known| known.is_told && known.shown == shown);
+        if is_same {
+            return Ok(());
+        }
+        let id = if let (Some(known), false) = (known, is_new) {
+            known.id.clone()
+        } else {
+            let to_look_at = ["sensor", "binary_sensor"];
+            let control = (!to_look_at.contains(&shown.entity.domain.as_str())).then(|| {
+                let way: Arc<dyn cave_home_hub::Control> = Arc::new(Way {
+                    device: self.about.key.clone(),
+                    thing,
+                    orders: self.place.orders.clone(),
+                });
+                way
+            });
+            match home.add_entity(shown.entity.clone(), control) {
+                Ok(id) => id,
+                Err(Refused::Stopped) => return Err(Refused::Stopped),
+                Err(error) => {
+                    tracing::error!(target: LOG, "{error}");
+                    return Ok(());
+                }
+            }
+        };
+        // It takes no commands any more, or some now: it is of another kind.
+        if let Some(before) = known.filter(|known| known.id != id) {
+            unless_stopped(home.set_available(&before.id, false))?;
+        }
+        match home.report(&id, &shown.state, shown.attributes.clone()) {
+            Ok(()) => {
+                let entry = Entry {
+                    id,
+                    shown,
+                    is_told: true,
+                };
+                self.entries.insert(thing, entry);
+            }
+            Err(Refused::Stopped) => return Err(Refused::Stopped),
+            // Somebody has removed it in the home. It is added again when the
+            // device has something new to say about it.
+            Err(_) => {
+                self.entries.remove(&thing);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Whether the switch for more heat has this unique id, and of which device.
+pub fn device_with_more_heat(platform: &str, unique_id: &str) -> Option<String> {
+    let device = unique_id.strip_suffix("-extra_heat")?;
+    (platform == PLATFORM).then(|| device.to_owned())
+}
+
+/// An error only if the home has stopped. If it does not know an entity any
+/// more, somebody else has removed it.
+pub fn unless_stopped(told: Result<(), Refused>) -> Result<(), Refused> {
+    match told {
+        Err(stopped @ Refused::Stopped) => Err(stopped),
+        _ => Ok(()),
+    }
+}
