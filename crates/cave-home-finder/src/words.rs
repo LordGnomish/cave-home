@@ -14,6 +14,10 @@ pub enum FinderError {
     /// The file with the devices is there and cannot be read.
     #[error("{}", self.message(Language::English))]
     Unreadable { path: PathBuf, reason: io::Error },
+    /// The file with the devices cannot be understood. The next start of the home
+    /// makes a new one.
+    #[error("{}", self.message(Language::English))]
+    Damaged { path: PathBuf },
     /// The device is ignored for now, and after a restart it is not.
     #[error("{}", self.message(Language::English))]
     NotSaved { path: PathBuf, reason: String },
@@ -47,6 +51,23 @@ impl FinderError {
                     Language::Turkish => format!(
                         "evindeki cihazların listesi, `{path}`, okunamıyor ({reason}) — dosyayı \
                          cave-home'un okuyabileceği hâle getir"
+                    ),
+                }
+            }
+            Self::Damaged { path } => {
+                let path = path.display();
+                match language {
+                    Language::English => format!(
+                        "the list of the devices in your home, `{path}`, is damaged — start your \
+                         hub again, and it makes a new one"
+                    ),
+                    Language::German => format!(
+                        "die Liste der Geräte in deinem Zuhause, `{path}`, ist beschädigt — starte \
+                         deinen Hub neu, dann legt er eine neue an"
+                    ),
+                    Language::Turkish => format!(
+                        "evindeki cihazların listesi, `{path}`, bozulmuş — hub'ını yeniden başlat, \
+                         yenisini oluşturur"
                     ),
                 }
             }
@@ -180,6 +201,7 @@ mod tests {
             },
             FinderError::NotThere,
             FinderError::Stopped,
+            FinderError::Damaged { path: path.clone() },
         ];
         let troubles = [
             Trouble::NoNetwork,

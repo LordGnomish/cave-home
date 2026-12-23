@@ -205,6 +205,66 @@ Behalte diese Datei für dich. Dein Zuhause liest sie bei jedem Start und
 Anmeldedaten, und alle müssen sich damit noch einmal anmelden.
 ```
 
+## What the hub says about devices it has found
+
+Proposed 2026-12-23, together with the finder (`crates/cave-home-finder`). The
+same texts are in `src/kind.rs`, `src/notice.rs` and `src/words.rs` there; a
+test compares them. `{}` is the place for a value.
+
+What a device is called:
+
+| Turkish | English | German |
+| ------- | ------- | ------ |
+| Hue köprüsü | Hue bridge | Hue Bridge |
+| LED şerit | LED strip | LED-Streifen |
+| ESPHome cihazı | ESPHome device | ESPHome-Gerät |
+| Shelly cihazı | Shelly device | Shelly-Gerät |
+| Tasmota cihazı | Tasmota device | Tasmota-Gerät |
+| free@home sistemi | free@home system | free@home-Anlage |
+| KNX sistemi | KNX system | KNX-Anlage |
+| UniFi konsolu | UniFi console | UniFi-Konsole |
+| UniFi kapı zili | UniFi doorbell | UniFi-Türklingel |
+| UniFi kamerası | UniFi camera | UniFi-Kamera |
+| UniFi ağ cihazı | UniFi network device | UniFi-Netzwerkgerät |
+| Zigbee çubuğu | Zigbee stick | Zigbee-Stick |
+| Zigbee ya da Thread çubuğu | stick for Zigbee or Thread | Stick für Zigbee oder Thread |
+| Thread çubuğu | Thread stick | Thread-Stick |
+| Z-Wave çubuğu | Z-Wave stick | Z-Wave-Stick |
+| Sonos hoparlörü | Sonos speaker | Sonos-Lautsprecher |
+| Chromecast ya da hoparlör | Chromecast or speaker | Chromecast oder Lautsprecher |
+| modem | router | Router |
+| yeni Matter cihazı | new Matter device | neues Matter-Gerät |
+| Apple Home cihazı | device for Apple Home | Gerät für Apple Home |
+| Matter cihazı | Matter device | Matter-Gerät |
+| AirPlay'li televizyon ya da hoparlör | TV or speaker with AirPlay | Fernseher oder Lautsprecher mit AirPlay |
+| yazıcı | printer | Drucker |
+| USB çubuğu | USB stick | USB-Stick |
+
+What to do with it, behind what it is and where:
+
+| Turkish | English | German |
+| ------- | ------- | ------ |
+| evine eklemek için hub'ında `{}` yaz | to take it in, type `{}` on your hub | gib auf deinem Hub `{}` ein, um es aufzunehmen |
+| evine eklemek için hub'ındaki configuration.yaml dosyasına `{}` yaz ve hub'ını yeniden başlat | to take it in, write `{}` into configuration.yaml on your hub, and start your hub again | schreib `{}` in die Datei configuration.yaml auf deinem Hub und starte ihn neu, um es aufzunehmen |
+| evine eklemek için {} adresindeki ayarlarını aç ve oraya hub'ını gir | to take it in, open its settings at {} and enter your hub there | öffne seine Einstellungen unter {} und trage dort deinen Hub ein, um es aufzunehmen |
+| hub'ın onu henüz ekleyemiyor — neler yapabildiği {} sayfasında yazıyor | your hub cannot take it in yet — {} says what it can | dein Hub kann es noch nicht aufnehmen — was er kann, steht in {} |
+| yapılacak bir şey yok: hub'ın onu yalnızca görüyor | there is nothing to do: your hub only sees it | es ist nichts zu tun: dein Hub sieht es nur |
+| zaten evinde | it is in your home already | es ist schon in deinem Zuhause |
+| onu istemedin | you did not want it | du wolltest es nicht |
+
+What is in the way:
+
+| Turkish | English | German |
+| ------- | ------- | ------ |
+| evindeki cihazların listesi, `{}`, okunamıyor ({}) — dosyayı cave-home'un okuyabileceği hâle getir | the list of the devices in your home, `{}`, cannot be read ({}) — make the file readable for cave-home | die Liste der Geräte in deinem Zuhause, `{}`, kann nicht gelesen werden ({}) — mach die Datei für cave-home lesbar |
+| evindeki cihazların listesi, `{}`, bozulmuş — hub'ını yeniden başlat, yenisini oluşturur | the list of the devices in your home, `{}`, is damaged — start your hub again, and it makes a new one | die Liste der Geräte in deinem Zuhause, `{}`, ist beschädigt — starte deinen Hub neu, dann legt er eine neue an |
+| evindeki cihazların listesi, `{}`, kaydedilemiyor ({}): bir sonraki açılıştan sonra hub'ın istemediğin cihazları yeniden sorabilir | the list of the devices in your home, `{}`, cannot be saved ({}): after the next start your hub may ask again about devices you did not want | die Liste der Geräte in deinem Zuhause, `{}`, kann nicht gespeichert werden ({}): Nach dem nächsten Start fragt dein Hub vielleicht noch einmal nach Geräten, die du nicht wolltest |
+| bu cihaz artık yok | this device is not there any more | dieses Gerät ist nicht mehr da |
+| hub'ın şu anda cihaz aramıyor — hub'ını yeniden başlat | your hub is not looking for devices at the moment — restart your hub | dein Hub sucht gerade nicht nach Geräten — starte deinen Hub neu |
+| hub'ın ev ağına bağlı değil, bu yüzden cihaz bulamıyor — kablosunu ya da Wi-Fi bağlantısını kontrol et | your hub is not connected to your home network, so it cannot find any devices — check its cable or its Wi-Fi | dein Hub ist nicht mit deinem Heimnetz verbunden und kann deshalb keine Geräte finden — prüfe sein Kabel oder sein WLAN |
+| hub'ın her yeni cihazı fark etmeyebilir ({}: {}) — üzerindeki başka bir program buna engel olabilir; hub'ın denemeye devam ediyor | your hub may not notice every new device ({}: {}) — another program on it may be in the way; your hub keeps trying | dein Hub bemerkt vielleicht nicht jedes neue Gerät ({}: {}) — vielleicht ist ein anderes Programm darauf im Weg; dein Hub versucht es weiter |
+| ağında hub'ının gösterebileceğinden fazla cihaz var; bazıları listede yok | there are more devices in your network than your hub can show; some are missing in the list | in deinem Netzwerk sind mehr Geräte, als dein Hub zeigen kann; einige fehlen in der Liste |
+
 ## Error-message style
 
 Every user-visible error must:

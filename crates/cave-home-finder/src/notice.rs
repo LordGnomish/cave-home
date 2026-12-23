@@ -1,0 +1,336 @@
+// SPDX-License-Identifier: Apache-2.0
+//! A device that was found, in the words for a family: what it is, where it is,
+//! and what to do with it. A page, a command and the log show the same.
+
+use crate::found::{Found, Place, Standing};
+use crate::kind::{Kind, Language};
+use serde::Serialize;
+use std::net::{IpAddr, SocketAddr};
+
+/// Where it says what a home can take in. Not every version can do the same.
+pub const WHAT_IT_CAN: &str =
+    "https://github.com/LordGnomish/cave-home/blob/main/docs/finding-devices.md";
+
+/// The place for a value in a sentence.
+const VALUE: &str = "{}";
+
+/// What brings a device into the home.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Step {
+    /// A command to type on the hub.
+    Command(String),
+    /// A line to write into `configuration.yaml`, before the hub is started
+    /// again.
+    Line(String),
+    /// Something to enter in the settings of the device, which are at this
+    /// address.
+    AtDevice(String),
+    /// The home has no part for this kind yet.
+    NotYet,
+    /// Nothing: it is there already, or nobody wants it, or the home has no use
+    /// for it.
+    Nothing,
+}
+
+/// A device for somebody who reads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Notice {
+    /// What `ignore` takes.
+    pub id: String,
+    pub kind: Kind,
+    /// The kind in the language of the reader.
+    pub what: String,
+    /// What the device calls itself.
+    pub name: Option<String>,
+    pub model: Option<String>,
+    /// Its address, or the path of a stick.
+    pub place: Option<String>,
+    pub standing: Standing,
+    /// Whether the home can take in this kind at all, one day.
+    pub can_be_taken_in: bool,
+    pub step: Step,
+    /// What to do, as a sentence in the language of the reader.
+    pub todo: String,
+}
+
+impl Notice {
+    /// `options` is what every command of this home needs behind it, ` --data-dir
+    /// /srv/home` say; empty for most.
+    #[must_use]
+    pub fn of(found: &Found, language: Language, options: &str) -> Self {
+        let step = step(found, options);
+        Self {
+            id: found.id.clone(),
+            kind: found.kind,
+            what: found.kind.name(language).to_owned(),
+            name: found.name.clone(),
+            model: found.model.clone(),
+            place: place(&found.place),
+            standing: found.standing,
+            can_be_taken_in: found.kind.can_be_taken_in(),
+            todo: sentence(found, &step, language),
+            step,
+        }
+    }
+
+    /// What it is and where, as in `Hue bridge "Hall" at 192.0.2.21`, in English
+    /// as the log and the commands are.
+    #[must_use]
+    pub fn in_short(&self) -> String {
+        let name = self.name.as_ref().map(|name| format!(" \"{name}\""));
+        let place = self.place.as_ref().map(|place| format!(" at {place}"));
+        let [name, place] = [name, place].map(Option::unwrap_or_default);
+        format!("{}{name}{place}", self.what)
+    }
+}
+
+/// The address a person types: the first one of IPv4, if there is one.
+fn address(addresses: &[SocketAddr]) -> Option<String> {
+    let best = addresses.iter().find(|one| one.is_ipv4());
+    let best = best.or_else(|| addresses.first())?;
+    Some(match best {
+        SocketAddr::V6(one) if one.scope_id() != 0 => format!("{}%{}", one.ip(), one.scope_id()),
+        one => one.ip().to_string(),
+    })
+}
+
+fn place(place: &Place) -> Option<String> {
+    match place {
+        Place::Network(addresses) => address(addresses),
+        Place::Stick(path) => Some(path.display().to_string()),
+    }
+}
+
+fn step(found: &Found, options: &str) -> Step {
+    if found.standing != Standing::New || !found.kind.can_be_taken_in() {
+        return Step::Nothing;
+    }
+    // What the adapters take is an address of IPv4.
+    let ip = match &found.place {
+        Place::Network(addresses) => addresses.iter().map(SocketAddr::ip).find(IpAddr::is_ipv4),
+        Place::Stick(_) => None,
+    };
+    match (found.kind, ip) {
+        (Kind::HueBridge, Some(ip)) => {
+            Step::Command(format!("sudo cave-home hue pair {ip}{options}"))
+        }
+        (Kind::KnxGateway, Some(ip)) => Step::Line(format!("knx: {{tunneling: {{host: {ip}}}}}")),
+        (Kind::Tasmota, Some(ip)) => Step::AtDevice(format!("http://{ip}")),
+        _ => Step::NotYet,
+    }
+}
+
+const BY_COMMAND: [&str; 3] = [
+    "to take it in, type `{}` on your hub",
+    "gib auf deinem Hub `{}` ein, um es aufzunehmen",
+    "evine eklemek için hub'ında `{}` yaz",
+];
+const BY_A_LINE: [&str; 3] = [
+    "to take it in, write `{}` into configuration.yaml on your hub, and start your hub again",
+    "schreib `{}` in die Datei configuration.yaml auf deinem Hub und starte ihn neu, um es \
+     aufzunehmen",
+    "evine eklemek için hub'ındaki configuration.yaml dosyasına `{}` yaz ve hub'ını yeniden başlat",
+];
+const AT_THE_DEVICE: [&str; 3] = [
+    "to take it in, open its settings at {} and enter your hub there",
+    "öffne seine Einstellungen unter {} und trage dort deinen Hub ein, um es aufzunehmen",
+    "evine eklemek için {} adresindeki ayarlarını aç ve oraya hub'ını gir",
+];
+const NOT_YET: [&str; 3] = [
+    "your hub cannot take it in yet — {} says what it can",
+    "dein Hub kann es noch nicht aufnehmen — was er kann, steht in {}",
+    "hub'ın onu henüz ekleyemiyor — neler yapabildiği {} sayfasında yazıyor",
+];
+const ONLY_SEEN: [&str; 3] = [
+    "there is nothing to do: your hub only sees it",
+    "es ist nichts zu tun: dein Hub sieht es nur",
+    "yapılacak bir şey yok: hub'ın onu yalnızca görüyor",
+];
+const AT_HOME: [&str; 3] = [
+    "it is in your home already",
+    "es ist schon in deinem Zuhause",
+    "zaten evinde",
+];
+const IGNORED: [&str; 3] = [
+    "you did not want it",
+    "du wolltest es nicht",
+    "onu istemedin",
+];
+
+fn sentence(found: &Found, step: &Step, language: Language) -> String {
+    let (sentence, value) = match (found.standing, step) {
+        (Standing::AtHome, _) => (AT_HOME, ""),
+        (Standing::Ignored, _) => (IGNORED, ""),
+        (_, Step::Command(command)) => (BY_COMMAND, command.as_str()),
+        (_, Step::Line(line)) => (BY_A_LINE, line.as_str()),
+        (_, Step::AtDevice(address)) => (AT_THE_DEVICE, address.as_str()),
+        (_, Step::NotYet) => (NOT_YET, WHAT_IT_CAN),
+        (_, Step::Nothing) => (ONLY_SEEN, ""),
+    };
+    language.of(sentence).replace(VALUE, value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::TestResult;
+    use crate::words::{FinderError, Trouble};
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
+
+    fn found(kind: Kind, addresses: &[&str]) -> Found {
+        let addresses = addresses
+            .iter()
+            .filter_map(|one| one.parse().ok())
+            .collect();
+        Found {
+            id: "1".to_owned(),
+            kind,
+            name: Some("Hall".to_owned()),
+            model: None,
+            unique_id: "1".to_owned(),
+            place: Place::Network(addresses),
+            details: BTreeMap::new(),
+            also: Vec::new(),
+            standing: Standing::New,
+            is_here: true,
+        }
+    }
+
+    fn todo(kind: Kind, options: &str) -> String {
+        let found = found(kind, &["[2001:db8::1]:1", "192.0.2.21:443"]);
+        Notice::of(&found, Language::English, options).todo
+    }
+
+    #[test]
+    fn each_kind_says_what_to_do_next() {
+        assert_eq!(
+            todo(Kind::HueBridge, ""),
+            "to take it in, type `sudo cave-home hue pair 192.0.2.21` on your hub"
+        );
+        assert_eq!(
+            todo(Kind::HueBridge, " --data-dir /srv/home"),
+            "to take it in, type `sudo cave-home hue pair 192.0.2.21 --data-dir /srv/home` on \
+             your hub"
+        );
+        assert_eq!(
+            todo(Kind::KnxGateway, ""),
+            "to take it in, write `knx: {tunneling: {host: 192.0.2.21}}` into configuration.yaml \
+             on your hub, and start your hub again"
+        );
+        assert_eq!(
+            todo(Kind::Tasmota, ""),
+            "to take it in, open its settings at http://192.0.2.21 and enter your hub there"
+        );
+        assert!(todo(Kind::Wled, "").contains("cannot take it in yet"));
+        assert!(todo(Kind::Printer, "").contains("only sees it"));
+    }
+
+    #[test]
+    fn nobody_is_told_to_do_something_about_what_is_at_home_or_not_wanted() {
+        for (standing, expected) in [
+            (Standing::AtHome, "already"),
+            (Standing::Ignored, "did not want"),
+        ] {
+            let found = Found {
+                standing,
+                ..found(Kind::HueBridge, &["192.0.2.21:443"])
+            };
+            let notice = Notice::of(&found, Language::English, "");
+            assert_eq!(notice.step, Step::Nothing);
+            assert!(notice.todo.contains(expected));
+        }
+    }
+
+    #[test]
+    fn the_place_is_one_that_a_person_can_type() {
+        let place = |addresses: &[&str]| {
+            let found = found(Kind::HueBridge, addresses);
+            Notice::of(&found, Language::English, "")
+        };
+        let both = place(&["[2001:db8::1]:443", "192.0.2.21:443"]);
+        assert_eq!(both.in_short(), "Hue bridge \"Hall\" at 192.0.2.21");
+        let only_near = place(&["[fe80::1%3]:443"]);
+        assert_eq!(only_near.place.as_deref(), Some("fe80::1%3"));
+        // The command takes no such address.
+        assert_eq!(only_near.step, Step::NotYet);
+        assert_eq!(place(&[]).in_short(), "Hue bridge \"Hall\"");
+    }
+
+    #[test]
+    fn a_program_can_read_it() -> TestResult {
+        let found = found(Kind::HueBridge, &["192.0.2.21:443"]);
+        let value = serde_json::to_value(Notice::of(&found, Language::German, ""))?;
+        assert_eq!(value["kind"], "hue_bridge");
+        assert_eq!(value["what"], "Hue Bridge");
+        assert_eq!(value["standing"], "new");
+        assert_eq!(
+            value["step"]["command"],
+            "sudo cave-home hue pair 192.0.2.21"
+        );
+        Ok(())
+    }
+
+    /// docs/ui-language.md is the source: whoever changes a sentence there or
+    /// here changes it in both.
+    #[test]
+    fn the_documentation_has_the_same_words_in_three_languages() -> TestResult {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui-language.md");
+        let documentation = std::fs::read_to_string(path)?;
+        let (file, reason) = (PathBuf::from(VALUE), VALUE.to_owned());
+        let errors = [
+            FinderError::Unreadable {
+                path: file.clone(),
+                reason: std::io::Error::other(VALUE),
+            },
+            FinderError::Damaged { path: file.clone() },
+            FinderError::NotSaved {
+                path: file,
+                reason: reason.clone(),
+            },
+            FinderError::NotThere,
+            FinderError::Stopped,
+        ];
+        let troubles = [
+            Trouble::NoNetwork,
+            Trouble::CannotListen {
+                network: VALUE.to_owned(),
+                reason,
+            },
+            Trouble::TooMany,
+        ];
+        let in_all = |say: &dyn Fn(Language) -> String| Language::ALL.map(say);
+        let sentences = [
+            BY_COMMAND,
+            BY_A_LINE,
+            AT_THE_DEVICE,
+            NOT_YET,
+            ONLY_SEEN,
+            AT_HOME,
+            IGNORED,
+        ];
+        let rows = Kind::ALL
+            .iter()
+            .map(|kind| in_all(&|language| kind.name(language).to_owned()))
+            .chain(sentences.map(|sentence| sentence.map(str::to_owned)))
+            .chain(
+                errors
+                    .iter()
+                    .map(|one| in_all(&|language| one.message(language))),
+            )
+            .chain(
+                troubles
+                    .iter()
+                    .map(|one| in_all(&|language| one.message(language))),
+            );
+        for [english, german, turkish] in rows {
+            let row = format!("| {turkish} | {english} | {german} |");
+            assert!(
+                documentation.contains(&row),
+                "docs/ui-language.md has no: {row}"
+            );
+        }
+        Ok(())
+    }
+}
