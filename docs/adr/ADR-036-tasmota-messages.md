@@ -56,19 +56,26 @@ not read.**
    the same topic.
 
 3. **Its state is what it says, never what it was told.** A command changes
-   nothing in the crate; the answer of the device does.
+   nothing in the crate; the answer of the device does. Whether it is online
+   is what its last will says. Any other message that was not retained shows
+   that it is there as well, because the Will of a broken connection can
+   arrive after the device is back; only the announcement of a sleep does
+   not.
 
 4. **Messages are read by content.** `SetOption4` moves answers to other
    topics and `Status0` puts several into one, so what a JSON message says is
-   decided by its keys, not by where it arrives. The exceptions are the
-   topics whose keys mean something else: `SENSOR` is not read for outputs or
-   lights, because the household can name a sensor `POWER`.
+   decided by its keys, not by where it arrives. The name of the topic
+   matters for three: `STATE` has all outputs of the device in it, `INFO1`
+   has keys that are too general to be read elsewhere, and `SENSOR` is not
+   read, because the household can name a sensor `POWER`.
 
 5. **Questions: one at a time, repeated with growing pauses, a limited number
    of times.** A device is asked for what it has not said by itself since it
    connected, the next question goes out when the last one is answered, and
    an unanswered one is repeated after 1, 2, 4, 8 and 16 seconds and given
-   up 32 seconds after the sixth attempt. The numbers are ours. Two facts are
+   up 32 seconds after the sixth attempt. If that was the question for its
+   address, the device gets another chance with its next regular report,
+   because nothing can be done without it. The numbers are ours. Two facts are
    behind them: MQTT delivers nothing to a device that has not subscribed
    yet, which a device that has just announced itself may not have done, and
    the documentation's FAQ describes devices that cannot be reached for 30
@@ -84,7 +91,7 @@ not read.**
 7. **Commands use numbers and the numbered form.** `POWER1` with `1`, `0`
    and `2` instead of `POWER` with `ON`, `OFF` and `TOGGLE`: the documentation
    gives both, the number of an output is unambiguous on every device, and
-   the words can be translated in some versions of the firmware.
+   versions of the firmware in other languages can have other words.
 
 8. **`tasmota/discovery` is not used.** The documentation names the topic and
    says that it is on by default, but not what is in its messages.
