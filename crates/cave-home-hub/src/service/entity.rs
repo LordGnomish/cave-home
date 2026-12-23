@@ -77,7 +77,7 @@ impl Entity {
 
     /// `value`, the field `name` of a call, if it is within the limits that are
     /// in the attributes `least` and `most`, or within the ones given here for
-    /// an entity that does not say.
+    /// an entity that does not say. An infinite one is none.
     ///
     /// # Errors
     /// It is beyond them.
@@ -93,7 +93,12 @@ impl Entity {
         if (least..=most).contains(&value) {
             return Ok(value);
         }
-        let why = format!("the device takes {least} to {most} for `{name}`");
+        let limits = match (least.is_finite(), most.is_finite()) {
+            (false, _) => format!("at most {most}"),
+            (_, false) => format!("at least {least}"),
+            _ => format!("{least} to {most}"),
+        };
+        let why = format!("the device takes {limits} for `{name}`");
         Err(ControlError::Unsuitable(why))
     }
 }

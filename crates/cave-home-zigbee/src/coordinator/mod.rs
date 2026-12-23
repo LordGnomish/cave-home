@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // CLEAN-ROOM: Zigbee 3.0 spec + zigbee-herdsman API doc reference only; Z2M source NOT consulted
-//! Coordinator entry point.
+//! Coordinator entry point of the first model of this crate. It speaks to no
+//! stick: what does is [`crate::mesh::Mesh`].
 //!
 //! Phase 1 supports three dongle families behind a single coordinator
 //! facade:
@@ -154,12 +155,8 @@ impl Coordinator {
     /// 4. Publishes [`ZigbeeEvent::CoordinatorReady`] and flips the
     ///    state to Ready.
     ///
-    /// The full handshake (EZSP version + networkInit + form network)
-    /// uses the encoded commands in [`crate::ezsp::EzspCommand`] /
-    /// [`crate::deconz::DeconzCommand`]; this method does not block on
-    /// a real response because the test bench feeds responses
-    /// asynchronously. Production wiring lives in the orchestration
-    /// crate.
+    /// No stick is asked anything, and `Ready` does not mean that there is
+    /// one. A network that runs is a [`crate::mesh::Mesh`].
     ///
     /// # Errors
     /// Returns [`ZigbeeError::Transport`] on transport write failure.
