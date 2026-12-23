@@ -20,9 +20,9 @@ cave-home-portal  = { path = "../cave-home-portal" }
 # The sign-in for the people of the home: made at the first start, in a file.
 cave-home-sign-in = { path = "../cave-home-sign-in" }
 
-# HTTP/1.1. The adapters of hyper-util are for the sockets and the clock of
-# tokio.
-hyper      = { version = "1", default-features = false, features = ["server", "http1"] }
+# HTTP/1.1; since 1.12 it can limit the size of a head. The adapters of
+# hyper-util are for the sockets and the clock of tokio.
+hyper      = { version = "1.12", default-features = false, features = ["server", "http1"] }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 
 parking_lot = "0.12"

@@ -28,7 +28,7 @@ where
     let connection = http1::Builder::new()
         .timer(TokioTimer::new())
         .header_read_timeout(TIME_FOR_A_HEAD)
-        .max_buf_size(LARGEST_HEAD)
+        .max_header_size(LARGEST_HEAD)
         .serve_connection(TokioIo::new(Patient::new(stream)), answers);
     let mut connection = pin!(connection);
     tokio::select! {

@@ -95,7 +95,6 @@ pub fn kind(id: &str) -> Option<Domain> {
 /// What a tile for `domain` reads of `state`.
 fn reported(domain: Domain, state: &State) -> EntityState {
     let mut shown = EntityState::on_off(&state.state);
-    shown.available = state.state != "unavailable";
     let attribute = |name: &str| state.attributes.get(name);
     let number = |name: &str| attribute(name).and_then(Value::as_f64);
     let (name, value) = match domain {
