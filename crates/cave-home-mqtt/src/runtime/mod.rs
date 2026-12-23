@@ -36,6 +36,8 @@
 
 mod accept;
 pub mod frame;
+#[cfg(test)]
+mod mailbox;
 mod outbox;
 pub mod tls;
 mod v311;
