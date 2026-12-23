@@ -36,12 +36,12 @@ linux_min_kernel = "7.1"
 
 [ratios]
 # First-party crate: there is no upstream to count against. Counted, not
-# estimated: 45 entries under [[mapped]], 14 under [[unmapped]].
-fill_ratio              = 0.76
-fill_ratio_basis        = "45 [[mapped]] of 59 [[mapped]] + [[unmapped]] entries in this file"
+# estimated: 50 entries under [[mapped]], 14 under [[unmapped]].
+fill_ratio              = 0.78
+fill_ratio_basis        = "50 [[mapped]] of 64 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio         = 0.0   # tests designed from Charter/ADR, not ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries a phase disposition
-honest_ratio            = 1.00  # 0.76 / (0.76 + (1-0.76)*(1-1.0)) = 1.00
+honest_ratio            = 1.00  # 0.78 / (0.78 + (1-0.78)*(1-1.0)) = 1.00
 
 # ---- mapped (real implementation present in this crate) --------------------
 
@@ -62,7 +62,7 @@ spec = "Config validation → typed errors, no panic"
 ours = "src/config.rs::{Config::validate,ConfigError}"
 
 [[mapped]]
-spec = "Hand-rolled argv → typed Command (run, run --plan, devices, check-automations, check-config, hue pair, server/serve, agent, etcd, config check/show, version, help; status, node join/list and backup/restore are parsed and not ready yet, see below)"
+spec = "Hand-rolled argv → typed Command (run, run --plan, devices, check-automations, check-config, hue pair, matter add/devices/remove, server/serve, agent, etcd, config check/show, version, help; status, node join/list and backup/restore are parsed and not ready yet, see below)"
 ours = "src/cli.rs::{parse,Command}"
 
 [[mapped]]
@@ -160,8 +160,8 @@ spec = "The home core (Component::Core) in the hub's own process (ADR-035): Home
 ours = "src/server.rs::{RuntimeConfig::for_role,run_until_on_listeners_with_home}, src/household.rs::{PreparedHousehold,Household}"
 
 [[mapped]]
-spec = "Connected devices (Component::Integrations) in the home core of the running program: those with Tasmota that sign in to device messaging (cave-home-devices, a client inside the process), what belongs to the Hue bridge that somebody has paired (cave-home-hue; <data folder>/hue-bridge.json), a KNX installation (cave-home-knx; section `knx`), robot vacuums with Valetudo (cave-home-vacuum; those at device messaging by themselves, others in the section `valetudo`), and the messages to the phones (cave-home-notify; <data folder>/notifications.yaml)"
-ours = "src/adapters/{tasmota,hue,knx,vacuums,messages}.rs, src/messaging.rs::Clients"
+spec = "Connected devices (Component::Integrations) in the home core of the running program: those with Tasmota that sign in to device messaging (cave-home-devices, a client inside the process), what belongs to the Hue bridge that somebody has paired (cave-home-hue; <data folder>/hue-bridge.json), a KNX installation (cave-home-knx; section `knx`), devices with Matter (cave-home-matter; <data folder>/matter-home.json or the section `matter`), robot vacuums with Valetudo (cave-home-vacuum; those at device messaging by themselves, others in the section `valetudo`), and the messages to the phones (cave-home-notify; <data folder>/notifications.yaml)"
+ours = "src/adapters/{tasmota,hue,knx,matter,vacuums,messages}.rs, src/messaging.rs::Clients"
 
 [[mapped]]
 spec = "Where the home is, the sun, zones and people (cave-home-presence; sections `homeassistant`, `zone`, `person`, `sun`), and that the home remembers what happens, without where people are (cave-home-history; sections `recorder`, `history`), next to the home core (Component::Core)"
@@ -186,6 +186,14 @@ ours = "src/configuration/mod.rs::check, src/automations.rs::look"
 [[mapped]]
 spec = "`hue pair <address> [--data-dir <path>]` makes a Hue bridge a part of the home, with somebody at its button for up to 90 seconds; a home that runs finds it within a minute. The words of the bridge for a person are in the log whenever that changes"
 ours = "src/pairing.rs, src/adapters/hue.rs::watch"
+
+[[mapped]]
+spec = "A way from a command to the home that runs, for every adapter that wants one: a socket in the data folder, <data folder>/orders.sock, which only the user of the home and root can open, and which is there as long as the home runs. An order is a few words for an adapter, which tells what happens until it is done; what nobody waits for any more is dropped"
+ours = "src/orders.rs::{Orders,Counter,give}"
+
+[[mapped]]
+spec = "`matter add <code>` adds a Matter device that is in the network with the code from its box and says what it is called in the home, also in a home that has none yet; `matter devices` shows them, with those that cannot be reached; `matter remove <entity>` says what goes with the device, asks, and removes it, without a question with `--yes`"
+ours = "src/adapters/matter.rs, src/cli.rs::{parse_matter,agrees}, src/main.rs::order_after_asking"
 
 [[mapped]]
 spec = "The page of the home (Component::Portal): the server of cave-home-portal-server on an address and a port of its own, 0.0.0.0 and 8123 by default, --portal-bind, --portal-port, no two of the three ports the same; on a hub with a home core. Its sign-in for the family and who is signed in are in the data folder"
@@ -442,6 +450,10 @@ ours         = "tests/readme.rs::{the_first_rule_of_the_readme_switches_a_lamp,t
 [[spec_test]]
 designed_for = "The log: a condition without an answer, a rule that still runs and one that fails, with a real home core; levels, crates, form, length, once in an hour; names and rooms that cannot be saved, in the program as a process; a home whose log nobody reads any more goes on and stops in order."
 ours         = "tests/log.rs::*, src/log.rs::tests::*, tests/program.rs (what the parts of the home say; a_home_whose_log_nobody_reads_any_more_goes_on_and_stops_in_order)"
+
+[[spec_test]]
+designed_for = "Matter in the program as a process, with an imitated lamp that the home finds in the network: it is added with its code, is in `devices`, a rule switches it, it is there after a restart and goes when somebody agrees; a code with a slip; a device with nothing to show; a damaged key; a stop while a device is looked for. Orders over the socket: who is heard, what is no order, somebody who does not wait for the end"
+ours         = "tests/milestone_m1/matter.rs, src/orders.rs::tests::*, src/adapters/matter.rs::tests::*"
 
 [[spec_test]]
 designed_for = "SIGTERM while the home starts, before any of its tasks has had its turn"

@@ -116,15 +116,17 @@ impl Devices {
     /// Has it run. The error is for a person.
     async fn started(&self) -> Result<(), String> {
         let mut matter = self.matter.write().await;
-        if matter.is_none() {
-            let config = MatterConfig {
-                language: self.language,
-                ..MatterConfig::new(&self.folder)
-            };
-            let started = Matter::start(config, self.home.clone()).await;
-            *matter = Some(started.map_err(|error| error.to_string())?);
-            log_line("your home listens to its Matter devices");
+        if matter.is_some() {
+            return Ok(());
         }
+        let config = MatterConfig {
+            language: self.language,
+            ..MatterConfig::new(&self.folder)
+        };
+        let started = Matter::start(config, self.home.clone()).await;
+        *matter = Some(started.map_err(|error| error.to_string())?);
+        drop(matter);
+        log_line("your home listens to its Matter devices");
         Ok(())
     }
 
@@ -157,6 +159,7 @@ impl Devices {
              close to your router.",
         );
         let added = matter.add(code).await.map_err(|error| sentence(&error))?;
+        drop(matter);
         let name = called(&added.name);
         let mut said = if added.entities.is_empty() {
             format!("{name} belongs to your home now.")
@@ -210,13 +213,11 @@ impl Devices {
             )
         };
         let matter = self.running().await.ok_or_else(none)?;
-        let device = match matter.device_of(name).await {
-            Some(device) => Some(device),
-            None => {
-                let mut all = matter.devices().await.into_iter();
-                all.find(|device| device.id == name)
-            }
-        };
+        let mut device = matter.device_of(name).await;
+        if device.is_none() {
+            let all = matter.devices().await;
+            device = all.into_iter().find(|device| device.id == name);
+        }
         Ok((matter, device.ok_or_else(none)?))
     }
 
