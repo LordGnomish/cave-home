@@ -336,20 +336,20 @@ async fn a_step_that_waits_for_an_event() -> TestResult {
     Ok(())
 }
 
-/// Twelve hours before nine is nine in the evening, also in the nights in which
-/// the clocks are turned.
+/// Twelve hours are twelve hours that pass, also in the nights in which the
+/// clocks are turned.
 #[tokio::test(start_paused = true)]
 async fn an_offset_in_a_night_in_which_clocks_are_turned() -> TestResult {
     for (begins, expected) in [
         // Summer time begins on that Sunday,
         (
             datetime!(2027-03-28 9:00 +2),
-            datetime!(2027-03-27 21:00 +1),
+            datetime!(2027-03-27 20:00 +1),
         ),
         // and it ends on this one.
         (
             datetime!(2027-10-31 9:00 +1),
-            datetime!(2027-10-30 21:00 +2),
+            datetime!(2027-10-30 22:00 +2),
         ),
     ] {
         let start = expected - Duration::from_secs(7200);

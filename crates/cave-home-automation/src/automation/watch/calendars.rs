@@ -20,7 +20,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use minijinja::value::Value;
-use time::{OffsetDateTime, PrimitiveDateTime};
+use time::OffsetDateTime;
 use tokio::runtime::Handle;
 use tokio::task::{AbortHandle, spawn_blocking};
 
@@ -28,7 +28,6 @@ use super::super::checks::targeted;
 use super::super::plan::Aim;
 use super::{Eye, Watch};
 use crate::calendar::CalendarEvent;
-use crate::clock::Clock;
 use crate::error::{HassError, HassResult};
 use crate::template::Span;
 
@@ -38,9 +37,6 @@ const LOOK: Duration = Duration::from_secs(60);
 
 const SECOND: time::Duration = time::Duration::SECOND;
 const DAY: time::Duration = time::Duration::DAY;
-
-/// How far an offset on the wall can be from the time that passes, and more.
-const TURNED: time::Duration = time::Duration::hours(3);
 
 /// Which edge of which events a trigger is for.
 pub(super) struct Edge {
@@ -60,18 +56,11 @@ impl Edge {
         }
     }
 
-    /// When `event` starts the rule. The offset is one on the clock on the wall:
-    /// twelve hours before nine are nine in the evening, also when the clocks are
-    /// turned in between.
-    fn moment(&self, event: &CalendarEvent, clock: &Clock) -> OffsetDateTime {
+    /// When `event` starts the rule. The offset is time that passes, also when
+    /// the clocks are turned in between.
+    const fn moment(&self, event: &CalendarEvent) -> OffsetDateTime {
         let edge = if self.is_end { event.end } else { event.start };
-        if self.offset.is_zero() {
-            return edge;
-        }
-        let shown = clock.show(edge);
-        let wall = PrimitiveDateTime::new(shown.date(), shown.time());
-        let wall = wall.saturating_add(self.offset);
-        wall.assume_offset(clock.offset_at(wall))
+        edge.saturating_add(self.offset)
     }
 }
 
@@ -217,16 +206,10 @@ fn starts(watch: &Watch, since: OffsetDateTime, to: OffsetDateTime) -> Option<Ve
     let Eye::Calendar(edge) = &watch.eye else {
         return None;
     };
-    let clock = watch.around.sm.clock();
     let calendars = watch.around.sm.calendars()?;
     // An event that ends at the first moment counts, and is over then.
-    let turned = if edge.offset.is_zero() {
-        time::Duration::ZERO
-    } else {
-        TURNED
-    };
-    let from = since.saturating_sub(edge.offset + SECOND + turned);
-    let until = to.saturating_sub(edge.offset).saturating_add(turned);
+    let from = since.saturating_sub(edge.offset + SECOND);
+    let until = to.saturating_sub(edge.offset);
     let is_fixed = edge.aim.area_ids.is_empty() && edge.aim.device_ids.is_empty();
     let entity_ids = if is_fixed {
         edge.aim.entity_ids.clone()
@@ -242,7 +225,7 @@ fn starts(watch: &Watch, since: OffsetDateTime, to: OffsetDateTime) -> Option<Ve
         };
         is_known = true;
         starts.extend(events.into_iter().map(|event| Start {
-            moment: edge.moment(&event, clock),
+            moment: edge.moment(&event),
             entity_id: entity_id.clone(),
             event,
         }));
