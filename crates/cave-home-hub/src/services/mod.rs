@@ -40,6 +40,7 @@ mod scene;
 mod select;
 mod switch;
 mod target;
+mod valve;
 
 use crate::home::Inner;
 use crate::service::{Asked, Entity, Field, Fields, Whom};
@@ -54,7 +55,7 @@ use std::time::Duration;
 use target::Target;
 
 /// The services of all domains that have entities.
-const KINDS: [&Kind; 10] = [
+const KINDS: [&Kind; 11] = [
     &light::LIGHT,
     &switch::SWITCH,
     &cover::COVER,
@@ -65,6 +66,7 @@ const KINDS: [&Kind; 10] = [
     &select::SELECT,
     &number::NUMBER,
     &scene::SCENE,
+    &valve::VALVE,
 ];
 
 /// What there is to ask of the entities of one domain.
