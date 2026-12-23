@@ -3,8 +3,8 @@
 //! follows the wall, and how they are switched.
 
 use crate::modern::{Fault, Model, Modern};
-use crate::support::{Changes, Hub, TestResult, call};
-use cave_home_shelly::Language;
+use crate::support::{Changes, Hub, TestError, TestResult, call, quick, settings};
+use cave_home_shelly::{Language, Pace, ShellyConfig};
 use serde_json::json;
 use std::time::Duration;
 
@@ -374,5 +374,47 @@ async fn a_name_and_a_room_that_a_person_gives_stay() -> TestResult {
     assert_eq!(state.name(), "Hot water");
     let area = hub.home.entities().area_of("switch.boiler");
     assert_eq!(area.map(|area| area.name).as_deref(), Some("Bath"));
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_device_that_tells_is_asked_now_and_then() -> TestResult {
+    let hall = Modern::plug_in(hall()).await?;
+    let config = |look, settle| -> Result<ShellyConfig, TestError> {
+        Ok(ShellyConfig {
+            pace: Pace {
+                look: Duration::from_millis(look),
+                settle: Duration::from_millis(settle),
+                ..quick()
+            },
+            ..settings(vec![hall.told()?])?
+        })
+    };
+    let hub = Hub::set_up(config(600_000, 600_000)?)?;
+    hub.until_it_is("light.ceiling", "on").await?;
+    hall.is_set_up(|model| model.config["switch:1"]["name"] = json!("Mirror"));
+    hall.changes("switch:0", json!({"output": false}));
+    hub.until_it_is("light.ceiling", "off").await?;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(hall.asked_for("Shelly.GetStatus").len(), 1);
+    // There may be more of it: the settings are read a moment later.
+    assert_eq!(hall.asked_for("Shelly.GetConfig").len(), 1);
+    hub.stop().await?;
+
+    // Something it has not told.
+    let hub = Hub::set_up(config(50, 20)?)?;
+    hub.until_it_is("light.ceiling", "off").await?;
+    hall.with(|model| {
+        model.status["switch:0"]["output"] = json!(true);
+        model.config["sys"]["cfg_rev"] = json!(99);
+        model.status["sys"]["cfg_rev"] = json!(99);
+        model.config["switch:1"]["name"] = json!("Window");
+    });
+    hub.until_it_is("light.ceiling", "on").await?;
+    hub.until("the relay has its new name", |hub| {
+        let states = hub.home.states().all(None);
+        states.iter().any(|state| state.name() == "Window")
+    })
+    .await?;
     hub.stop().await
 }

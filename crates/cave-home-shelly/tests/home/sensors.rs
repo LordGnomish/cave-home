@@ -189,6 +189,17 @@ async fn a_valve_behind_a_gateway_is_a_device_of_its_own() -> TestResult {
         .get("climate.bath_radiator")
         .ok_or("no valve")?;
     assert_eq!(entity.unique_id, "00:00:5e:00:53:55-blutrv:200");
+    let address = "00:00:5e:00:53:55";
+    assert_eq!(
+        hub.device("climate.bath_radiator")?,
+        json!({
+            "config_entries": ["shelly"], "identifiers": [["shelly", address]],
+            "connections": [["bluetooth", address]], "manufacturer": "Shelly",
+            "model": "Shelly BLU TRV", "name": "Bath radiator", "sw_version": "v1.2.10",
+            "part_of": "Gateway",
+        })
+    );
+    assert_eq!(shown["supported_features"], json!(257));
     gateway.changes("blutrv:200", json!({"current_C": 19.1, "pos": 0}));
     hub.until_it_has("climate.bath_radiator", "hvac_action", json!("idle"))
         .await?;

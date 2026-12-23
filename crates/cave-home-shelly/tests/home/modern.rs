@@ -266,14 +266,25 @@ impl Modern {
         hub: SocketAddr,
         done: impl Future<Output = TestResult> + Send,
     ) -> TestResult {
+        let params = self.with(|model| model.status.clone());
+        self.wakes_up_saying(hub, "NotifyFullStatus", params, done)
+            .await
+    }
+
+    /// The same, and it begins with something else.
+    pub async fn wakes_up_saying(
+        &self,
+        hub: SocketAddr,
+        method: &str,
+        mut params: Value,
+        done: impl Future<Output = TestResult> + Send,
+    ) -> TestResult {
         let mut line = self.calls(hub).await?;
-        let full = {
-            let model = self.with(|model| model.clone());
-            let mut params = model.status.clone();
-            params["ts"] = json!(1_700_000_100.5);
-            json!({"src": model.id(), "dst": "ws", "method": "NotifyFullStatus", "params": params})
-        };
-        line.send(Message::Text(full.to_string())).await?;
+        params["ts"] = json!(1_700_000_100.5);
+        let id = self.with(|model| model.id());
+        let mut first = json!({"src": id, "dst": "ws", "method": method});
+        first["params"] = params;
+        line.send(Message::Text(first.to_string())).await?;
         let talking = talk(line, self.inner.clone());
         tokio::select! {
             () = talking => Err("the hub has hung up".into()),

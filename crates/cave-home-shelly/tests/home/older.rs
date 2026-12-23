@@ -1009,3 +1009,102 @@ async fn a_sensor_at_the_mains_has_no_battery_and_its_probes_have_numbers() -> T
     assert_eq!(shown, expected);
     hub.stop().await
 }
+
+#[tokio::test]
+async fn new_settings_of_an_older_device_are_read_once() -> TestResult {
+    let washer = Classic::plug_in(washer()).await?;
+    let mut config = settings(vec![washer.told()?])?;
+    config.pace.ask = Duration::from_secs(600);
+    let hub = Hub::set_up(config)?;
+    let changes = hub.changes()?;
+    hub.until_it_is("switch.washer", "off").await?;
+    // The first number it says is no change.
+    washer.tells(changes).await?;
+    hub.until_it_is("binary_sensor.washer_overheating", "off")
+        .await?;
+    tokio::time::sleep(quick().settle * 5).await;
+    assert_eq!(washer.asked_for("/settings").len(), 1);
+    washer.with(|model| {
+        model.settings["name"] = json!("Table");
+        model.settings["relays"][0]["appliance_type"] = json!("lights");
+        model.set("device", "cfgChanged", json!(1));
+        model.set("device", "overtemp", json!(1));
+        model.set("relay_0", "output", json!(1));
+        model.status["relays"][0]["ison"] = json!(true);
+    });
+    for _ in 0..3 {
+        washer.tells(changes).await?;
+    }
+    hub.until("it is a lamp", |hub| {
+        let states = hub.home.states();
+        let lamp = states
+            .get("light.table")
+            .or_else(|| states.get("light.washer"));
+        lamp.is_some_and(|lamp| lamp.state == "on" && lamp.name() == "Table")
+    })
+    .await?;
+    assert!(hub.home.entities().get("switch.washer").is_none());
+    // What it has only told is not forgotten.
+    hub.until_it_is("binary_sensor.washer_overheating", "on")
+        .await?;
+    tokio::time::sleep(quick().settle * 5).await;
+    assert_eq!(washer.asked_for("/settings").len(), 2);
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn new_settings_of_a_device_that_does_not_answer() -> TestResult {
+    let changes = |model: &mut Model| {
+        model.set("device", "cfgChanged", json!(1));
+        model.fault = Some(Fault::Never);
+    };
+    let washer = Classic::plug_in(washer()).await?;
+    let bath = Classic::plug_in(humidity()).await?;
+    let mut config = settings(vec![washer.told()?, bath.told()?])?;
+    config.pace.ask = Duration::from_secs(600);
+    config.pace.answer = Duration::from_millis(500);
+    let hub = Hub::set_up(config)?;
+    bath.is_asked("/cit/d", 1).await?;
+    hub.until_it_is("switch.washer", "off").await?;
+    for device in [&washer, &bath] {
+        device.tells(hub.changes()?).await?;
+    }
+    hub.until_it_is("sensor.bath_humidity", "51.5").await?;
+    hub.until_it_is("binary_sensor.washer_overheating", "off")
+        .await?;
+    for device in [&washer, &bath] {
+        device.with(changes);
+        device.tells(hub.changes()?).await?;
+    }
+    hub.until_it_is("switch.washer", "unavailable").await?;
+    // The sensor has gone to sleep in between.
+    bath.is_asked("/settings", 2).await?;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(hub.state("sensor.bath_humidity").as_deref(), Some("51.5"));
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn one_question_without_an_answer_is_nothing_yet() -> TestResult {
+    let washer = Classic::plug_in(washer()).await?;
+    let mut config = settings(vec![washer.told()?])?;
+    config.pace.answer = Duration::from_millis(500);
+    config.pace.first_pause = Duration::from_millis(300);
+    let hub = Hub::set_up(config)?;
+    hub.until_it_is("switch.washer", "off").await?;
+    let mut states = Changes::of(&hub.home);
+    washer.with(|model| model.fault = Some(Fault::Never));
+    let asked = washer.asked_for("/status").len();
+    washer.is_asked("/status", asked + 1).await?;
+    washer.with(|model| {
+        model.fault = None;
+        model.status["relays"][0]["ison"] = json!(true);
+    });
+    hub.until_it_is("switch.washer", "on").await?;
+    let states = states.so_far("switch.washer");
+    let states: Vec<_> = states.iter().map(|state| &state["state"]).collect();
+    assert_eq!(states, ["on"]);
+    // It was asked who it is before anything else, and only once.
+    assert_eq!(washer.asked_for("/shelly").len(), 2);
+    hub.stop().await
+}

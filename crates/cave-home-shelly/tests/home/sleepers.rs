@@ -400,3 +400,36 @@ async fn a_sensor_that_names_how_it_speaks_hears_it_again() -> TestResult {
     }
     hub.stop().await
 }
+
+#[tokio::test]
+async fn a_sensor_may_begin_with_what_has_happened() -> TestResult {
+    let mut model = bath().having(
+        "input:0",
+        json!({"name": null, "type": "button"}),
+        json!({"state": null}),
+    );
+    // It has a password, and wants none on a line it has opened itself.
+    model.info["auth_en"] = json!(true);
+    model.info["auth_domain"] = model.info["id"].clone();
+    model.status["humidity:0"]["rh"] = json!(61.0);
+    let bath = Modern::plug_in(model).await?;
+    let hub = Hub::with(Vec::new())?;
+    let change = json!({"humidity:0": {"rh": 61.0}});
+    let is_there = async {
+        hub.until_it_is("sensor.bath_humidity", "61.0").await?;
+        hub.until_it_is("sensor.bath_temperature", "21.4").await
+    };
+    bath.wakes_up_saying(hub.visitors()?, "NotifyStatus", change, is_there)
+        .await?;
+    // Somebody presses a button, which wakes it up.
+    let press = json!({"events": [
+        {"component": "input:0", "id": 0, "event": "double_push", "ts": 1_700_000_100.5},
+    ]});
+    let is_heard = async {
+        hub.until_it_has("event.bath_input", "event_type", json!("double_push"))
+            .await
+    };
+    bath.wakes_up_saying(hub.visitors()?, "NotifyEvent", press, is_heard)
+        .await?;
+    hub.stop().await
+}

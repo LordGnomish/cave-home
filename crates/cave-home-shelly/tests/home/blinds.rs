@@ -2,7 +2,7 @@
 //! Blinds, with and without a position, and their slats.
 
 use crate::modern::{Fault, Model, Modern};
-use crate::support::{Hub, TestResult, call};
+use crate::support::{Hub, TestResult, call, settings};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -149,5 +149,21 @@ async fn a_blind_that_is_stopped_does_not_go_on_later() -> TestResult {
     // Both wishes were still waiting when somebody pressed stop.
     assert_eq!(blind.asked_for("Cover.GoToPosition"), Vec::<Value>::new());
     assert_eq!(blind.asked_for("Cover.Stop").len(), 1);
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_blind_that_moves_is_asked_now_and_then() -> TestResult {
+    let blind = Modern::plug_in(blind()).await?;
+    let mut config = settings(vec![blind.told()?])?;
+    config.pace.moving = Duration::from_millis(300);
+    let hub = Hub::set_up(config)?;
+    hub.until_it_is("cover.bedroom", "open").await?;
+    blind.changes("cover:0", json!({"state": "opening"}));
+    hub.until_it_is("cover.bedroom", "opening").await?;
+    assert!(blind.asked_for("Cover.GetStatus").is_empty());
+    let started = std::time::Instant::now();
+    blind.is_asked("Cover.GetStatus", 3).await?;
+    assert!(started.elapsed() >= Duration::from_millis(600));
     hub.stop().await
 }

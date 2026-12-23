@@ -2,7 +2,7 @@
 //! Values that a household has made in the app of its device.
 
 use crate::modern::{Model, Modern};
-use crate::support::{Hub, TestResult};
+use crate::support::{Hub, TestResult, settings};
 use cave_home_hub::ControlError;
 use cave_home_shelly::Setting;
 use serde_json::{Value, json};
@@ -159,5 +159,17 @@ async fn a_value_that_somebody_deletes_is_gone() -> TestResult {
     })
     .await?;
     hub.until_it_is("select.garden_program", "A little").await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_value_that_changes_in_silence_is_noticed() -> TestResult {
+    let garden = Modern::plug_in(watering()).await?;
+    let mut config = settings(vec![garden.told()?])?;
+    config.pace.look = std::time::Duration::from_millis(50);
+    let hub = Hub::set_up(config)?;
+    hub.until_it_is("switch.garden_automatic", "off").await?;
+    garden.with(|model| model.components[0]["status"]["value"] = json!(true));
+    hub.until_it_is("switch.garden_automatic", "on").await?;
     hub.stop().await
 }
