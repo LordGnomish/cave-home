@@ -418,3 +418,68 @@ async fn a_refused_move_does_not_hide_the_next_one() -> TestResult {
     assert_eq!(written().pop(), Some((33, "0".to_owned())));
     house.stop().await
 }
+
+/// A blind that was stopped and says that it does not move stands still, also if
+/// it has never said that it moved.
+#[tokio::test]
+async fn a_blind_that_stands_after_a_stop_is_not_stopped_again() -> TestResult {
+    let house = House::start().await?;
+    house
+        .point
+        .behave(|manners| manners.obeys = crate::point::Obeys::Silently);
+    for (id, name, pairing, value) in [
+        ("cover.kitchen_blind", "Kitchen blind", 289, "31"),
+        ("cover.bedroom_shutter", "Bedroom shutter", 288, "1"),
+    ] {
+        house.call("cover.open_cover", id, Value::Null).await?;
+        house.call("cover.stop_cover", id, Value::Null).await?;
+        house.point.says(name, pairing, value)?;
+        house.until_heard().await?;
+        house.call("cover.stop_cover", id, Value::Null).await?;
+        assert_eq!(house.point.commands(name).len(), 2, "{name}");
+    }
+    house.stop().await
+}
+
+/// What was known before a move that was refused is known afterwards.
+#[tokio::test]
+async fn a_refused_move_changes_nothing_that_was_known() -> TestResult {
+    let house = House::start().await?;
+    let id = "cover.kitchen_blind";
+    let obeys = |obeys| house.point.behave(|manners| manners.obeys = obeys);
+    let count = || house.point.commands("Kitchen blind").len();
+    let stop = || house.call("cover.stop_cover", id, Value::Null);
+    // It has moved, somebody has asked in vain for the other way, and it is there.
+    obeys(crate::point::Obeys::Silently);
+    house.call("cover.open_cover", id, Value::Null).await?;
+    house.point.says("Kitchen blind", 288, "2")?;
+    house.until_state(id, "opening").await?;
+    obeys(crate::point::Obeys::Not);
+    house.refused("cover.close_cover", id, Value::Null).await?;
+    house.point.says("Kitchen blind", 288, "1")?;
+    house.until_state(id, "open").await?;
+    obeys(crate::point::Obeys::Silently);
+    stop().await?;
+    assert_eq!(count(), 2);
+    // Two at the same time, and both in vain.
+    house.point.behave(|manners| {
+        manners.obeys = crate::point::Obeys::Not;
+        manners.slow_command = std::time::Duration::from_millis(200);
+    });
+    let (one, two) = tokio::join!(house.refused("cover.open_cover", id, Value::Null), async {
+        house.until("the first is there", || count() == 3).await?;
+        house.refused("cover.close_cover", id, Value::Null).await
+    });
+    one?;
+    two?;
+    obeys(crate::point::Obeys::Silently);
+    stop().await?;
+    assert_eq!(count(), 4);
+    // An error says nothing about whether it moves.
+    obeys(crate::point::Obeys::Error);
+    house.refused("cover.open_cover", id, Value::Null).await?;
+    obeys(crate::point::Obeys::Silently);
+    stop().await?;
+    assert_eq!(count(), 6);
+    house.stop().await
+}

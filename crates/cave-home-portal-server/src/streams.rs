@@ -161,6 +161,16 @@ impl Streams {
         self.tell(|open| open.session == session, News::end);
     }
 
+    /// End the streams of every session there is.
+    pub fn end_all(&self) {
+        self.tell(|_| true, News::end);
+    }
+
+    /// Say to every page that there are other names or rooms.
+    pub fn home_has_changed(&self) {
+        self.tell(|_| true, News::home);
+    }
+
     /// End all streams, also those that are still to be opened.
     pub fn end(&self) {
         self.0.lock().is_over = true;
