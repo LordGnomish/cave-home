@@ -449,16 +449,14 @@ after_the_restart() {
     options '--name Zuhause-Müller'
     soon grep_log "the letters a to z"
     options '--portal-prot 8124'
-    if cave-home config check > /tmp/said 2>&1; then fail "the settings look good"; fi
+    if cave-home check-config > /tmp/said 2>&1; then fail "the settings look good"; fi
     said "$settings"
     said --portal-prot
     options '--portal-port 8124'
-    cave-home config check > /tmp/said
-    said "look good"
+    cave-home check-config > /tmp/said 2>&1 || { cat /tmp/said; fail "the settings do not look good"; }
     cave-home config show > /tmp/said
     said "0.0.0.0:8124"
     cp /root/settings "$settings"
-    cave-home config check > /tmp/said
     systemctl restart cave-home
     the_home_works
 

@@ -21,7 +21,7 @@
 #                        another port for your devices, from 1024 to 65535 (1883
 #                        otherwise)
 #
-# This says whether there is a slip in them: cave-home config check
+# This says whether there is a slip in them: sudo cave-home check-config
 # All of them: cave-home help run
 #
 # Leave --data-dir out: your home is always kept in /var/lib/cave-home. And

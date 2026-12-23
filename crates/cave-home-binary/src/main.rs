@@ -17,9 +17,11 @@ use cave_home_binary::automations;
 use cave_home_binary::bootstrap::Plan;
 use cave_home_binary::cli::{self, Command, ServeRole};
 use cave_home_binary::config::{Config, ConfigLayer, Layer};
+use cave_home_binary::configuration::{self, HomeSettings, Reading};
 use cave_home_binary::log;
 use cave_home_binary::names;
 use cave_home_binary::options;
+use cave_home_binary::pairing;
 use cave_home_binary::server::{self, RuntimeConfig};
 use cave_home_binary::version::BuildInfo;
 
@@ -45,13 +47,6 @@ fn dispatch(command: &Command) -> ExitCode {
             println!("{}", BuildInfo::current().line());
             ExitCode::SUCCESS
         }
-        Command::ConfigCheck => match of_the_household() {
-            Ok(_) => {
-                println!("Your settings look good.");
-                ExitCode::SUCCESS
-            }
-            Err(code) => code,
-        },
         Command::ConfigShow => match of_the_household() {
             Ok(cfg) => {
                 println!("{}", cfg.summary());
@@ -71,16 +66,27 @@ fn dispatch(command: &Command) -> ExitCode {
             Ok(cfg) => boot(*role, &cfg),
             Err(code) => code,
         },
-        // These two look at the files of a home that may be running.
+        // These look at the files of a home that may be running.
         Command::Devices { flags } => match resolve(Some(flags)) {
             Ok(cfg) => say(names::list(Path::new(&cfg.data_dir))),
             Err(code) => code,
         },
         Command::CheckAutomations { file, flags } => match resolve(Some(flags)) {
-            Ok(cfg) => say(automations::check(&file.as_ref().map_or_else(
-                || Path::new(&cfg.data_dir).join(automations::FILE_NAME),
-                PathBuf::from,
-            ))),
+            Ok(cfg) => {
+                let folder = Path::new(&cfg.data_dir);
+                let file = file.as_ref().map(PathBuf::from);
+                let file = file.unwrap_or_else(|| folder.join(automations::FILE_NAME));
+                // A rule by the sun needs to know where the home is.
+                let mut reading = Reading::of(folder);
+                let clock = HomeSettings::read(&mut reading).clock();
+                let is_read = reading.has_its_rules_in(&file);
+                say(automations::check(&file, &clock, is_read))
+            }
+            Err(code) => code,
+        },
+        Command::CheckConfig { flags } => check_config(flags),
+        Command::PairHue { address, flags } => match resolve(Some(flags)) {
+            Ok(cfg) => pair_hue(Path::new(&cfg.data_dir), address),
             Err(code) => code,
         },
         // The following surfaces are modelled in the pure-logic core but not
@@ -112,6 +118,25 @@ fn dispatch(command: &Command) -> ExitCode {
 fn not_ready(sentence: &str) -> ExitCode {
     eprintln!("cave-home: {sentence}");
     ExitCode::FAILURE
+}
+
+/// Look for mistakes in how the home is started as a service, and in what is
+/// in it. Whoever names another data folder asks about that home alone.
+fn check_config(flags: &ConfigLayer) -> ExitCode {
+    let is_the_service = flags.data_dir.is_none();
+    let started = if is_the_service {
+        of_the_household()
+    } else {
+        resolve(Some(flags))
+    };
+    let folder = started
+        .as_ref()
+        .map_or_else(|_| resolve(Some(flags)), |cfg| Ok(cfg.clone()));
+    let in_it = match folder {
+        Ok(cfg) => say(configuration::check(Path::new(&cfg.data_dir))),
+        Err(code) => code,
+    };
+    started.map_or_else(|code| code, |_| in_it)
 }
 
 /// The settings a home has as a service: those of the household in
@@ -163,13 +188,25 @@ fn boot(role: ServeRole, cfg: &Config) -> ExitCode {
             role.as_str()
         ),
     }
-    match runtime.block_on(server::run(RuntimeConfig::for_role(role, cfg))) {
+    let ended = runtime.block_on(server::run(RuntimeConfig::for_role(role, cfg)));
+    log::close();
+    match ended {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("cave-home: {e}");
             ExitCode::FAILURE
         }
     }
+}
+
+/// Make a Hue bridge a part of the home, with somebody at the bridge.
+fn pair_hue(folder: &Path, address: &str) -> ExitCode {
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => return say(Err(format!("cave-home cannot ask the bridge: {error}"))),
+    };
+    let ask = |what: &str| println!("{what}");
+    say(runtime.block_on(pairing::pair_hue(folder, address, ask)))
 }
 
 /// Print what a command has found out. What a person has to do something about

@@ -113,11 +113,14 @@ Most routers have a setting that always gives a computer the same address.
 - What your home does by itself stands in the file
   `/var/lib/cave-home/automations.yaml`. The README shows
   [how to write the first rule](../README.md#write-the-first-rule).
-- The settings are in the file `/etc/default/cave-home`, which explains them.
+- Where your home is, who lives there and what else is in it stands next to
+  that, in `configuration.yaml`. The README has
+  [an example](../README.md#say-what-is-in-your-home).
+- How your home is started, with another port for example, stands in
+  `/etc/default/cave-home`, which explains itself.
 
-These lines open them, the rules with the first one and the settings with the
-second one. Write what you want to change, press Ctrl and O and then Enter to
-save it, and Ctrl and X to leave.
+These lines open the rules, and how your home is started. Write what you want to change, press Ctrl and
+O and then Enter to save it, and Ctrl and X to leave.
 
 ```sh
 sudo nano /var/lib/cave-home/automations.yaml
@@ -128,13 +131,12 @@ sudo nano /etc/default/cave-home
 ```
 
 The first of these lines shows what your devices are called in a rule. The
-second looks for mistakes in your rules, and the third for one in your
-settings. After a change in either file, the last one starts your home again.
+second looks for mistakes in all three files. After a change in one of them,
+the third line starts your home again.
 
 ```sh
 sudo cave-home devices
-sudo cave-home check-automations
-sudo cave-home config check
+sudo cave-home check-config
 sudo systemctl restart cave-home
 ```
 
@@ -254,5 +256,5 @@ sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.ta
   for the page, for example. Then start your home again with
   `sudo systemctl restart cave-home`.
 - **It does not say `active`, or the page does not open**: the last lines of
-  the log say why. After a change of the settings, `sudo cave-home config
-  check` looks for a slip in them.
+  the log say why. After a change of the settings, `sudo cave-home
+  check-config` looks for a slip in them.

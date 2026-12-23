@@ -1,0 +1,399 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The task of one device: it connects, stays connected, and tries again when
+//! the connection is over.
+
+use super::channel::{Channel, Greeting};
+use super::line::Line;
+use super::mac::MacAddress;
+use super::place::Place;
+use super::session::{End, Introduction, answer, begin, read};
+use super::trouble::Trouble;
+use super::{DeviceConfig, TARGET};
+use crate::messages::{
+    DisconnectRequest, FromDevice, Numbered, PingRequest, SubscribeStatesRequest,
+};
+use cave_home_hub::{Home, Refused};
+use parking_lot::Mutex;
+use std::collections::HashMap;
+use std::future::Future;
+use std::io;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::TcpStream;
+use tokio::sync::watch;
+use tokio::time::{Instant, sleep, sleep_until, timeout};
+
+/// How long a device may take to take a connection. It may be starting.
+const CONNECT: Duration = Duration::from_secs(60);
+
+/// How long there is quiet before a device is asked whether it is there
+/// (`KEEP_ALIVE_FREQUENCY`).
+const QUIET: Duration = Duration::from_secs(20);
+/// How long it may take to say anything then (`KEEP_ALIVE_TIMEOUT_RATIO`).
+const NO_ANSWER: Duration = Duration::from_secs(90);
+
+/// The pauses after the first, the second and every further attempt that has
+/// failed, in seconds: 1.8 times as long each time, and one minute at most
+/// (`reconnect_logic.py`).
+const PAUSES: [u64; 7] = [2, 3, 6, 10, 19, 34, 60];
+const LONGEST_PAUSE: Duration = Duration::from_secs(60);
+/// The pause after a device has said that it goes. It is still there for a
+/// moment (`EXPECTED_DISCONNECT_COOLDOWN`).
+const AFTER_GOODBYE: Duration = Duration::from_secs(5);
+
+/// How long an attempt lasts, and the pause behind it, for a device that is
+/// asleep. It may be awake for some seconds only, and until somebody listens
+/// for the word it sends into the network then, only trying finds it.
+const SLEEPER: Duration = Duration::from_secs(5);
+
+/// How long the stop waits for a device to say goodbye.
+const FAREWELL: Duration = Duration::from_secs(1);
+
+/// The way to connect to one device.
+pub trait Dial: Send + Sync {
+    type Stream: AsyncRead + AsyncWrite + Unpin + Send;
+
+    fn dial(&self) -> impl Future<Output = io::Result<Self::Stream>> + Send;
+}
+
+/// The network of the home.
+pub struct Network {
+    pub host: String,
+    pub port: u16,
+}
+
+impl Dial for Network {
+    type Stream = TcpStream;
+
+    async fn dial(&self) -> io::Result<TcpStream> {
+        let stream = TcpStream::connect((&*self.host, self.port)).await?;
+        // A command is one small packet, and somebody waits for it.
+        stream.set_nodelay(true)?;
+        Ok(stream)
+    }
+}
+
+/// Which device is reached by which task. A device belongs to the one that has
+/// reached it first, for as long as the adapter runs.
+pub type Claims = Mutex<HashMap<MacAddress, usize>>;
+
+/// The adapter or the home has been stopped.
+struct Stopped;
+
+impl From<Refused> for Stopped {
+    /// The other errors are about entities, and those are the home's.
+    fn from(_: Refused) -> Self {
+        Self
+    }
+}
+
+pub struct Device<D> {
+    config: DeviceConfig,
+    dial: D,
+    number: usize,
+    claims: Arc<Claims>,
+    line: Arc<Line>,
+    place: Place,
+    /// Who is there, as the config says or as the device said first.
+    mac: Option<MacAddress>,
+    /// Whether it sleeps most of the time.
+    sleeps: bool,
+    /// How many attempts in a row have failed.
+    failed: usize,
+    /// What the log says about it at the moment.
+    said: Option<Trouble>,
+}
+
+impl<D: Dial> Device<D> {
+    pub fn new(
+        number: usize,
+        config: DeviceConfig,
+        dial: D,
+        home: Home,
+        claims: Arc<Claims>,
+    ) -> Self {
+        let line = Arc::new(Line::default());
+        Self {
+            mac: config.mac,
+            config,
+            dial,
+            number,
+            claims,
+            place: Place::new(home, line.clone()),
+            line,
+            sleeps: false,
+            failed: 0,
+            said: None,
+        }
+    }
+
+    /// Be there for the device until `stop` resolves or the home has stopped.
+    pub async fn run(mut self, mut stop: watch::Receiver<()>) {
+        loop {
+            let opened = tokio::select! {
+                biased;
+                () = stopped(&mut stop) => break,
+                opened = self.open() => opened,
+            };
+            let (end, lasted) = match opened {
+                Ok((channel, introduction)) => {
+                    let began = Instant::now();
+                    match self.stay(channel, introduction, &mut stop).await {
+                        Ok(end) => (end, began.elapsed()),
+                        Err(Stopped) => break,
+                    }
+                }
+                Err(end) => {
+                    self.note(end);
+                    (end, Duration::ZERO)
+                }
+            };
+            let pause = self.pause(end, lasted);
+            tokio::select! {
+                biased;
+                () = stopped(&mut stop) => break,
+                () = sleep(pause) => {}
+            }
+        }
+        self.line.hang_up(false);
+        self.place.leave();
+    }
+
+    /// Connect, and hear who is there and what it can do.
+    async fn open(&mut self) -> Result<(Channel<D::Stream>, Introduction), End> {
+        let patience = if self.sleeps { SLEEPER } else { CONNECT };
+        let stream = timeout(patience, self.dial.dial())
+            .await
+            .map_err(|_| Trouble::Unreachable)?
+            .map_err(|_| Trouble::Unreachable)?;
+        let check = |greeting: &Greeting| self.is_expected(greeting);
+        let (channel, introduction) = begin(stream, &self.config, check).await?;
+
+        let info = &introduction.info;
+        let mac = info.mac_address.parse().map_err(|_| Trouble::Nameless)?;
+        let greeting = Greeting {
+            name: Some(info.name.clone()),
+            mac: Some(info.mac_address.clone()),
+        };
+        self.is_expected(&greeting)?;
+        if *self.claims.lock().entry(mac).or_insert(self.number) != self.number {
+            return Err(Trouble::Twice.into());
+        }
+        self.mac = Some(mac);
+        Ok((channel, introduction))
+    }
+
+    /// Whether this is the device that belongs here, as far as it has said.
+    fn is_expected(&self, greeting: &Greeting) -> Result<(), Trouble> {
+        let mac = greeting.mac.as_ref().and_then(|mac| mac.parse().ok());
+        if mac.is_some() && self.mac.is_some() && mac != self.mac {
+            return Err(Trouble::OtherDevice);
+        }
+        let named = greeting.name.as_ref().zip(self.config.name.as_ref());
+        if named.is_some_and(|(name, expected)| name != expected) {
+            return Err(Trouble::OtherName);
+        }
+        Ok(())
+    }
+
+    /// Everything the device and the home want of each other, until the
+    /// connection is over.
+    async fn stay(
+        &mut self,
+        mut channel: Channel<D::Stream>,
+        introduction: Introduction,
+        stop: &mut watch::Receiver<()>,
+    ) -> Result<End, Stopped> {
+        self.sleeps = introduction.info.has_deep_sleep;
+        let Some(mac) = self.mac else {
+            return Ok(Trouble::Nameless.into());
+        };
+        self.place.settle(&self.config.host, mac, introduction)?;
+        let end = self.exchange(&mut channel, stop).await;
+        let is_asleep = self.sleeps && matches!(end, Ok(End::Goodbye));
+        self.line.hang_up(is_asleep);
+        let Ok(end) = end else {
+            farewell(channel).await;
+            return Err(Stopped);
+        };
+        if !is_asleep {
+            self.place.goes()?;
+        }
+        if matches!(end, End::Trouble(trouble) if trouble.is_of_the_device()) {
+            self.note(end);
+        }
+        Ok(end)
+    }
+
+    async fn exchange(
+        &mut self,
+        channel: &mut Channel<D::Stream>,
+        stop: &mut watch::Receiver<()>,
+    ) -> Result<End, Stopped> {
+        let states = vec![SubscribeStatesRequest {}.body()];
+        if let Err(trouble) = channel.send(states).await {
+            return Ok(trouble.into());
+        }
+        let mut orders = self.line.connect();
+        let mut pulse = Pulse::new();
+        loop {
+            // In this order: what somebody wants does not wait behind
+            // everything the device has to say.
+            let end = tokio::select! {
+                biased;
+                () = stopped(stop) => return Err(Stopped),
+                Some(order) = orders.recv() => {
+                    if order.is_given_up() {
+                        continue;
+                    }
+                    let message = match self.place.message(order.key, &order.command) {
+                        Ok(message) => message,
+                        Err(refusal) => {
+                            order.answer(Err(refusal));
+                            continue;
+                        }
+                    };
+                    let sent = channel.send(vec![message]).await;
+                    if sent.is_ok() {
+                        self.place.told(order.key, &order.command)?;
+                        order.answer(Ok(()));
+                    }
+                    sent.map_err(End::from)
+                }
+                () = sleep_until(pulse.next()) => {
+                    if pulse.is_over() {
+                        Err(Trouble::Silent.into())
+                    } else if pulse.asks() {
+                        channel.send(vec![PingRequest {}.body()]).await.map_err(End::from)
+                    } else {
+                        Ok(())
+                    }
+                }
+                frame = channel.next() => match frame.and_then(|frame| {
+                    read(frame.message_type, &frame.payload)
+                }) {
+                    Ok(message) => {
+                        pulse.beats();
+                        if let FromDevice::State(state) = message {
+                            self.place.hear(state)?;
+                            Ok(())
+                        } else {
+                            answer(channel, &message).await
+                        }
+                    }
+                    Err(trouble) => Err(trouble.into()),
+                },
+            };
+            if let Err(end) = end {
+                return Ok(end);
+            }
+        }
+    }
+
+    /// How long to wait after a connection that lasted this long.
+    fn pause(&mut self, end: End, lasted: Duration) -> Duration {
+        if lasted >= LONGEST_PAUSE {
+            self.failed = 0;
+            self.said = None;
+        }
+        match end {
+            End::Trouble(trouble) if trouble.waits_for_somebody() => LONGEST_PAUSE,
+            End::Goodbye => AFTER_GOODBYE,
+            End::Trouble(_) if self.sleeps => SLEEPER,
+            // It worked well until now, so it may work again.
+            End::Trouble(_) if lasted >= LONGEST_PAUSE => Duration::ZERO,
+            End::Trouble(_) => {
+                let pause = PAUSES
+                    .get(self.failed)
+                    .map(|pause| Duration::from_secs(*pause));
+                self.failed += 1;
+                pause.unwrap_or(LONGEST_PAUSE)
+            }
+        }
+    }
+
+    /// Say why there is no connection, once for each reason. A device that is
+    /// asleep is no reason.
+    fn note(&mut self, end: End) {
+        let End::Trouble(trouble) = end else {
+            return;
+        };
+        let is_asleep = self.sleeps && !trouble.waits_for_somebody();
+        if is_asleep || self.said == Some(trouble) {
+            return;
+        }
+        self.said = Some(trouble);
+        tracing::warn!(target: TARGET, "{}", trouble.sentence(&self.config.host));
+    }
+}
+
+/// Resolves when the adapter is stopped or dropped.
+async fn stopped(stop: &mut watch::Receiver<()>) {
+    // Nothing is ever sent: the other side goes away.
+    while stop.changed().await.is_ok() {}
+}
+
+/// Say goodbye, so that the device has room for others at once.
+async fn farewell<S: AsyncRead + AsyncWrite + Unpin>(mut channel: Channel<S>) {
+    let goodbye = async {
+        channel.send(vec![DisconnectRequest {}.body()]).await?;
+        loop {
+            let frame = channel.next().await?;
+            let message = read(frame.message_type, &frame.payload)?;
+            if message == FromDevice::DisconnectResponse {
+                return Ok::<(), Trouble>(());
+            }
+        }
+    };
+    // It is over in any case.
+    let _ = timeout(FAREWELL, goodbye).await;
+}
+
+/// Whether the device is still there (`_async_send_keep_alive`).
+struct Pulse {
+    /// When to look again whether there was anything.
+    look: Instant,
+    /// Whether nothing has come since the last look.
+    is_quiet: bool,
+    /// When the device is given up, if it has been asked and said nothing.
+    limit: Option<Instant>,
+}
+
+impl Pulse {
+    fn new() -> Self {
+        Self {
+            look: Instant::now() + QUIET,
+            is_quiet: true,
+            limit: None,
+        }
+    }
+
+    /// The device has said something, whatever it was.
+    const fn beats(&mut self) {
+        self.is_quiet = false;
+        self.limit = None;
+    }
+
+    fn next(&self) -> Instant {
+        self.limit.map_or(self.look, |limit| limit.min(self.look))
+    }
+
+    fn is_over(&self) -> bool {
+        self.limit.is_some_and(|limit| limit <= Instant::now())
+    }
+
+    /// Look whether it is time to ask the device.
+    fn asks(&mut self) -> bool {
+        let now = Instant::now();
+        self.look = now + QUIET;
+        let is_quiet = std::mem::replace(&mut self.is_quiet, true);
+        if is_quiet && self.limit.is_none() {
+            self.limit = Some(now + NO_ANSWER);
+        }
+        is_quiet
+    }
+}
+
+#[cfg(test)]
+mod tests;
