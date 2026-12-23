@@ -296,28 +296,6 @@ async fn a_home_that_has_a_key_calls_its_devices() -> TestResult {
     Ok(())
 }
 
-/// The home has a key for its Matter devices and nothing about them in its
-/// settings, and nobody gives it an order. It calls them all the same, also
-/// when they have nothing to show.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_home_that_has_a_key_calls_its_devices() -> TestResult {
-    let folder = Scratch::new()?;
-    let folder = folder.path();
-    let network = Network::by_hand();
-    let _air = OnAir::new(&network)?;
-    let mut memory = Memory::new(0xFFF1, 0x8000)?.talkative();
-    memory.discriminator = NUMBER_OF_THE_ODD_ONE;
-    let device = Device::start(memory, &network).await?;
-    let home = Program::run(folder, &[]).await?;
-    does(folder, &["matter", "add", OF_THE_ODD_ONE])?;
-    home.stop().await?;
-    is_so("nobody listens to it", || Ok(!device.is_watched())).await?;
-    let home = Program::run(folder, &[]).await?;
-    is_so("the home listens to it", || Ok(device.is_watched())).await?;
-    home.stop().await?;
-    Ok(())
-}
-
 /// The code for a door is in the rules of the family and at the lock, and
 /// nowhere else, whatever the home writes down.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
