@@ -158,21 +158,26 @@ impl Recorder {
         let mut writer = Writer::new(history.clone(), inbox.clone(), numbers.clone());
         writer.begin();
 
-        let (include, exclude) = (settings.include, settings.exclude);
-        let is_wanted = Arc::new(move |id: &str| wants(&include, &exclude, id));
-        let listening = (inbox.clone(), is_wanted.clone());
+        let wanted = Arc::new(Wanted {
+            include: settings.include,
+            exclude: settings.exclude,
+            private_events: settings.private_events,
+        });
+        let listening = (inbox.clone(), wanted.clone());
         let listener = home.bus().async_listen_dyn(
             "state_changed",
             Arc::new(move |event| {
-                let (inbox, is_wanted) = &listening;
-                if let Some(report) = read(event, &**is_wanted) {
+                let (inbox, wanted) = &listening;
+                if let Some(report) = read(event, wanted) {
                     inbox.put(report);
                 }
             }),
         );
         for state in home.states().all(None) {
             let is_restored = state.attributes.contains_key(ATTR_RESTORED);
-            if !is_restored && is_wanted(&state.entity_id) {
+            let is_wanted = wanted.has(&state.entity_id)
+                && !wanted.is_private(|name| state.attributes.get(name));
+            if !is_restored && is_wanted {
                 inbox.put(Report {
                     steady: steady(),
                     description: described(|name| state.attributes.get(name)),
@@ -277,13 +282,40 @@ impl Recorder {
 /// not been added since the start: its state says nothing.
 const ATTR_RESTORED: &str = "restored";
 
+/// Of what there is a history.
+struct Wanted {
+    include: Choice,
+    exclude: Choice,
+    private_events: BTreeSet<String>,
+}
+
+impl Wanted {
+    fn has(&self, id: &str) -> bool {
+        wants(&self.include, &self.exclude, id)
+    }
+
+    /// Whether something with these attributes can be one of the private events.
+    /// The home knows that of an `event` also while nobody can reach it.
+    fn is_private<'a>(&self, attribute: impl Fn(&'static str) -> Option<&'a Json>) -> bool {
+        let types = attribute("event_types").and_then(Json::as_array);
+        let mut types = types.into_iter().flatten().filter_map(Json::as_str);
+        types.any(|one| self.private_events.contains(one))
+    }
+}
+
 /// What a `state_changed` says, `None` if it is of no interest.
-fn read(event: &Event, is_wanted: impl Fn(&str) -> bool) -> Option<Report> {
+fn read(event: &Event, wanted: &Wanted) -> Option<Report> {
     let entity_id = event.data.get("entity_id")?.as_str()?;
-    if !is_wanted(entity_id) {
+    if !wanted.has(entity_id) {
         return None;
     }
-    let new = event.data.get("new_state").filter(|new| !new.is_null());
+    let state = |name| event.data.get(name).filter(|state| !state.is_null());
+    let new = state("new_state");
+    // One that is taken out says with its last state what it was.
+    let last = new.or_else(|| state("old_state"));
+    if wanted.is_private(|name| last?.get("attributes")?.get(name)) {
+        return None;
+    }
     let attribute = |name: &str| new?.get("attributes")?.get(name);
     let state = match new {
         Some(new) => Some(new.get("state")?.as_str()?.into()),
