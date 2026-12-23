@@ -382,6 +382,33 @@ async fn privacy_covers_a_camera_and_leaves_it_as_it_was() -> TestResult {
     house.stop().await
 }
 
+/// It goes by the settings for all cameras again, and not by those of its own
+/// that nobody has used for long.
+#[tokio::test]
+async fn after_its_privacy_a_camera_goes_by_the_settings_for_all_again() -> TestResult {
+    let mut things = things();
+    if let Some(camera) = things.cameras.first_mut() {
+        camera["useGlobal"] = json!(true);
+        camera["recordingSettings"]["mode"] = json!("never");
+    }
+    things.nvr["globalCameraSettings"] =
+        json!({"recordingSettings": {"mode": "always", "enableMotionDetection": true}});
+    let house = House::with(things, only).await?;
+    let home = &house.home;
+    until_it_is(home, MODE, "always").await?;
+    call(home, "switch.turn_on", PRIVACY, json!({})).await?;
+    until_it_is(home, PRIVACY, "on").await?;
+    until_it_is(home, MODE, "never").await?;
+    call(home, "switch.turn_off", PRIVACY, json!({})).await?;
+    until_it_is(home, PRIVACY, "off").await?;
+    until_it_is(home, MODE, "always").await?;
+    let camera = house.console.mind.things.lock().cameras.first().cloned();
+    let camera = camera.ok_or("no camera")?;
+    assert_eq!(camera["useGlobal"], true);
+    assert_eq!(camera["recordingSettings"]["mode"], "never");
+    house.stop().await
+}
+
 /// While the home looks at all cameras once more, the console says what has
 /// changed. The answer is older than that.
 #[tokio::test]
