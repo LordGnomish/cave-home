@@ -39,6 +39,7 @@ const STATE_CHANGED: &str = "state_changed";
 #[derive(Debug)]
 #[must_use = "the Portal has not been started"]
 pub struct PreparedPortal {
+    name: Option<String>,
     sign_in: SignIn,
     device_sign_in: DeviceAccess,
     log: Log,
@@ -67,15 +68,18 @@ impl PreparedPortal {
     pub fn prepare(config: PortalConfig) -> Result<Self, PortalError> {
         let PortalConfig {
             data_dir,
+            name,
             device_sign_in,
             log,
         } = config;
+        let name = name.map(|name| name.trim().to_owned());
         let sign_in = SignIn::load_or_create(&data_dir)?;
         let (file, mut kept) = KeptFile::open(data_dir, log.clone())?;
         if sign_in.is_new() {
             kept.clear();
         }
         Ok(Self {
+            name: name.filter(|name| !name.is_empty()),
             sign_in,
             device_sign_in,
             log,
@@ -105,6 +109,7 @@ impl PreparedPortal {
     /// [`start`](Self::start) without the socket.
     pub(crate) fn show(self, home: Home) -> Show {
         let Self {
+            name,
             sign_in,
             device_sign_in,
             log,
@@ -117,6 +122,7 @@ impl PreparedPortal {
         Show {
             _listening: home.bus().async_listen_dyn(STATE_CHANGED, hear),
             site: Arc::new(Site {
+                name,
                 sessions: Sessions::new(sign_in.password(), &kept),
                 tries: Tries::new(log.clone()),
                 origins: Origins::new(log.clone()),

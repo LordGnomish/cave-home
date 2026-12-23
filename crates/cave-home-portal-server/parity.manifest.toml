@@ -75,8 +75,8 @@ spec = "A form counts only with the token of its session, and only from a page o
 ours = "src/form.rs::Form, src/origin.rs::Origins, src/sessions.rs::Cookie::form_token"
 
 [[mapped]]
-spec = "The page of the home: names, rooms and states of cave-home-hub in an order that stays, without the kinds of device that the page does not know, in the language of the browser (tr, en, de), never with content for developers"
-ours = "src/view.rs::View, src/language.rs::of_reader, src/site.rs::Site::home"
+spec = "Every page is under the name that somebody has given the home. The page of the home: names, rooms and states of cave-home-hub in an order that stays, without the kinds of device that the page does not know, in the language of the browser (tr, en, de), never with content for developers"
+ours = "src/view.rs::View, src/language.rs::of_reader, src/settings.rs::PortalConfig::name, src/site.rs::Site::home"
 
 [[mapped]]
 spec = "A button calls the service of the home for it, if the page offers it at this moment, and waits eight seconds for the device. A device that is as wanted, or on its way there, is left alone. Answers: 303, or the page about a device that is gone, a device that does not respond, an old page or a problem of the hub"

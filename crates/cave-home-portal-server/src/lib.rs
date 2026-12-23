@@ -15,6 +15,7 @@
 //! # async fn run(end: impl Future<Output = ()>) -> Result<(), Box<dyn std::error::Error>> {
 //! let prepared = PreparedPortal::prepare(PortalConfig {
 //!     data_dir: "/var/lib/cave-home".into(),
+//!     name: Some("Villa Miller".to_owned()),
 //!     device_sign_in: DeviceAccess {
 //!         address: "192.0.2.10".to_owned(),
 //!         name: "home".to_owned(),
