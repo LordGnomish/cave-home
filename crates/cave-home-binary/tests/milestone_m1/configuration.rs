@@ -281,17 +281,31 @@ automation:
     let folder = folder.path();
     let (told, code) = check(folder)?;
     assert_eq!(code, 0, "{told:?}");
-    let said = said(folder).await?.join("\n");
+    let first = said(folder).await?.join("\n");
     let expected = "the calendar `Bins` cannot be read at the moment: it cannot be reached";
-    assert!(said.contains(expected), "{said}");
+    assert!(first.contains(expected), "{first}");
     let known = says(&["devices", "--data-dir", &folder.to_string_lossy()])?;
     for id in ["calendar.family", "calendar.bins"] {
         assert!(known.contains(id), "{id}: {known}");
     }
     let copy = fs::read_to_string(folder.join(COPY))?;
-    for text in [said, known, copy, told.concat()] {
+    for text in [first, known, copy, told.concat()] {
         assert!(!text.contains("private-12345"), "{text}");
     }
+    // With a mistake in the section nobody knows whether they are to go.
+    let kept = folder.join("calendars-kept/bins.ics");
+    fs::create_dir_all(folder.join("calendars-kept"))?;
+    fs::write(&kept, "BEGIN:VCALENDAR\nEND:VCALENDAR\n")?;
+    fs::write(folder.join(FILE), "calendar: 5\n")?;
+    fs::remove_file(folder.join(COPY))?;
+    let _ = said(folder).await?;
+    assert!(kept.exists());
+    // Without the section nothing of them stays in the home.
+    fs::write(folder.join(FILE), "{}\n")?;
+    let _ = said(folder).await?;
+    let known = says(&["devices", "--data-dir", &folder.to_string_lossy()])?;
+    assert!(!known.contains("calendar."), "{known}");
+    assert!(!kept.exists());
     Ok(())
 }
 

@@ -203,7 +203,8 @@ calendar of the choir:
     fn a_home_without_calendars() -> TestResult {
         for text in ["", "calendar:\n", "calendar: []\n"] {
             let (settings, told) = read(text)?;
-            assert_eq!((settings, told), (None, Vec::new()), "{text}");
+            let none = Some(CalendarsConfig::default());
+            assert_eq!((settings, told), (none, Vec::new()), "{text}");
         }
         Ok(())
     }
@@ -221,6 +222,7 @@ calendar:
   - {platform: caldav, url: \"https://example.org/private-12345\"}
   - {name: Choir, file: a.ics}
   - {name: choir, file: b.ics, color: red}
+  - {name: Wrong, file: \"https://example.org/private-12345\"}
 ";
         let (settings, told) = read(text)?;
         assert_eq!(settings, None);
@@ -237,6 +239,7 @@ calendar:
                  address for other programs, which works here behind `url`",
                 "line 9: there is a calendar with the name `choir` above already",
                 "line 9: `color` is not a field of a calendar",
+                "line 10: an address belongs behind `url`, and not behind `file`",
             ]
         );
         Ok(())

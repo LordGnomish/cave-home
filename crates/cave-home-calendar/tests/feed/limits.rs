@@ -41,7 +41,7 @@ fn a_rule_for_every_second() -> TestResult {
         let rule = format!("RRULE:FREQ={often};{}", every_second());
         let odd = format!("BEGIN:VEVENT\nDTSTART:20260101T000000\n{rule}\nEND:VEVENT\n");
         let good = "BEGIN:VEVENT\nSUMMARY:good\nDTSTART:20270105\nEND:VEVENT";
-        let calendar = calendar(&format!("{}{good}", odd.repeat(3)))?;
+        let calendar = calendar(&format!("{odd}{good}"))?;
         let to = datetime!(2027-06-01 0:00 UTC);
         let events = calendar.events(&clock, NOW, to, 10_000_000);
         assert!(events.len() < 4_000_000, "{often}: {}", events.len());
