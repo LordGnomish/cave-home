@@ -219,7 +219,8 @@ async fn so_many_messages_wait() -> TestResult {
             "message": number.to_string(),
         });
         let line = json!({ "added": { "until": u32::MAX, "message": message } });
-        lines += &format!("{line}\n");
+        lines += &line.to_string();
+        lines.push('\n');
     }
     scratch.write("notifications-outbox-full.jsonl", &lines)?;
     // Somebody else's way, from before.
