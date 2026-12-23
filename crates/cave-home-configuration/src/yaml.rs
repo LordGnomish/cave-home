@@ -566,7 +566,10 @@ impl Builder<'_, '_> {
             let problems = std::mem::take(&mut self.problems);
             match self.sections.iter_mut().find(|one| one.is_called(name)) {
                 // Nobody can say which of the two counts.
-                Some(section) => section.content = Err(problems),
+                Some(section) => {
+                    section.content = Err(problems);
+                    section.file = None;
+                }
                 None => self.sections.push(Section::new(name, place, Err(problems))),
             }
             self.begin_a_section();

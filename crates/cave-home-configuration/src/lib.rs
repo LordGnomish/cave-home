@@ -99,7 +99,8 @@ pub struct Section {
     /// What is in it, or everything that a person has to change in it.
     pub content: Result<Node, Vec<Problem>>,
     /// The file, if all of the section is one: `automation: !include
-    /// automations.yaml`. It is there as well if that file has a mistake.
+    /// automations.yaml`. It is there as well if that file has a mistake, and
+    /// that is then the only one of the section.
     pub file: Option<WholeFile>,
 }
 
