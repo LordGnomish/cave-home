@@ -455,6 +455,24 @@ fn what_the_script_selects_is_on_a_page() -> TestResult {
     Ok(())
 }
 
+/// The mark of a button on its way is on the place of the tile. The tile may
+/// be replaced meanwhile, and a mark on it would go with it.
+#[test]
+fn a_button_on_its_way_looks_like_it() -> TestResult {
+    let script = script()?;
+    let marks = names_after(&script, "place.setAttribute(\"");
+    assert_eq!(marks, BTreeSet::from(["aria-busy"]));
+    assert!(style_sheet()?.contains("\n[aria-busy=\"true\"] button {"));
+    // It is no difference between two pages. Otherwise all of the page would
+    // be replaced while somebody presses a button.
+    let (_, compared) = script
+        .split_once("const frame = ")
+        .ok_or("no page is compared with another")?;
+    let (without, _) = compared.split_once("return copy").ok_or("no end")?;
+    assert!(without.contains("place.removeAttribute(\"aria-busy\");"));
+    Ok(())
+}
+
 /// A screen reader hears of every change but those of a measurement.
 #[test]
 fn only_a_measurement_changes_in_silence() -> TestResult {
