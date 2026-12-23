@@ -176,9 +176,29 @@ struct Work {
     waiting: Option<Order>,
     /// What the device is saying.
     hearing: Option<BoxFuture<'static, (Exchange, Option<Report>)>>,
-    /// When to ask for what the device could not say, and the pause after that.
-    question: Option<(Instant, Duration)>,
+    /// When to ask for what the device could not say.
+    question: Option<Question>,
     asking: Option<BoxFuture<'static, (u16, Option<Report>)>>,
+}
+
+/// A question to a device that is busy, which is asked later each time.
+#[derive(Debug, Clone, Copy)]
+struct Question {
+    at: Instant,
+    /// How long was waited for it.
+    pause: Duration,
+}
+
+impl Question {
+    fn after(pause: Duration) -> Self {
+        let at = Instant::now() + pause;
+        Self { at, pause }
+    }
+
+    /// The one after this, if this one has not helped.
+    fn again(self) -> Self {
+        Self::after((self.pause * 2).min(LONGEST_PAUSE))
+    }
 }
 
 impl Member {
@@ -237,7 +257,7 @@ impl Member {
                 }
                 met = whenever(&mut work.meeting) => Next::Met(met),
                 (session, report) = whenever(&mut work.asking) => Next::Told(session, report),
-                () = until(work.question.map(|(at, _)| at)) => Next::Ask,
+                () = until(work.question.map(|question| question.at)) => Next::Ask,
                 Some(order) = self.orders.recv(), if takes_orders => Next::Order(order),
                 () = until(due) => Next::Silent,
                 Ok(()) = changes.changed() => Next::Network,
@@ -625,7 +645,7 @@ impl Work {
     /// If there is something the device could not say, it is asked for soon.
     fn wonder(&mut self) {
         if self.question.is_none() && !self.picture.open().is_empty() {
-            self.question = Some((Instant::now() + FIRST_QUESTION, FIRST_QUESTION * 2));
+            self.question = Some(Question::after(FIRST_QUESTION));
         }
     }
 
@@ -634,7 +654,7 @@ impl Work {
     fn ask(&mut self) {
         let open = self.picture.open();
         let question = self.question.take().filter(|_| !open.is_empty());
-        let (Some(connection), Some((_, pause))) = (&self.connection, question) else {
+        let (Some(connection), Some(question)) = (&self.connection, question) else {
             return;
         };
         if self.asking.is_none() {
@@ -644,8 +664,7 @@ impl Work {
                 (session.id(), report)
             }));
         }
-        let next = (pause * 2).min(LONGEST_PAUSE);
-        self.question = Some((Instant::now() + pause, next));
+        self.question = Some(question.again());
     }
 
     fn take(&mut self, order: Order) {
@@ -852,6 +871,22 @@ async fn until(time: Option<Instant>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// It does not help a busy device to be asked all the time, and one that is
+    /// busy for an hour is still asked every few minutes.
+    #[test]
+    fn a_busy_device_is_asked_later_each_time() {
+        let begin = Instant::now();
+        let first = Question::after(FIRST_QUESTION);
+        let all = std::iter::successors(Some(first), |one| Some(one.again()));
+        let all: Vec<Question> = all.take(9).collect();
+        let pauses: Vec<u64> = all.iter().map(|one| one.pause.as_secs()).collect();
+        assert_eq!(pauses, [5, 10, 20, 40, 80, 160, 300, 300, 300]);
+        for one in all {
+            let wait = one.at - begin;
+            assert!(wait >= one.pause && wait < one.pause + Duration::from_secs(5));
+        }
+    }
 
     #[test]
     fn the_place_that_has_worked_comes_soon() {

@@ -8,36 +8,44 @@
 [crate]
 name             = "cave-home-matter"
 port_method      = "behaviour of permissive upstreams, own structure"
+# The newest of each on 2026-12-23. No other file of this crate has the
+# numbers in it. That release of connectedhomeip is the one of Matter 1.6, and
+# matter-python-client is what Home Assistant talks to its Matter server with.
+upstream_release = "project-chip/connectedhomeip v1.6.1.0, home-assistant/core 2026.12.3, matter-python-client 1.6.1, matter-js/matter.js 0.18.2"
 ported_at        = "2026-12-23"
 linux_min_kernel = "7.1"
 rust_min         = "1.85"
 
 [[upstream]]
 repo    = "project-chip/connectedhomeip"
-release = "v1.3.0.0"
-sha     = "5bb5c9e23d532cea40476fc0bd1d3008522792ba"
+sha     = "3bcdd56ba54fb88b2afb4bfef575014671df7aa7"
 subpath = "src"
 license = "Apache-2.0"
 
 [[upstream]]
 repo    = "home-assistant/core"
-release = "2026.5.2"
+sha     = "88cf139e2cae5a6b00e7c4ee747b0cf28178b572"
 subpath = "homeassistant/components/matter"
 license = "Apache-2.0"
+note    = "All 137 devices in the folder of its tests have joined a home of this crate, and 410 entities were compared with what the tests expect. Where they differ is under [[deviation]]."
+
+[[upstream]]
+repo    = "matter-js/matterjs-server"
+license = "Apache-2.0"
+note    = "matter-python-client comes from there. Which endpoints belong together is read in it."
 
 [[upstream]]
 repo    = "matter-js/matter.js"
-release = "0.18.2"
 license = "Apache-2.0"
 note    = "Read for details of the protocol, and run by hand as the other side."
 
 [ratios]
-# Counted: of the 198 entries in the lists of entities of Home Assistant
-# (`MatterDiscoverySchema` in components/matter), 43 are here. The part of
+# Counted: of the 238 entries in the lists of entities of Home Assistant
+# (`MatterDiscoverySchema` in components/matter), 48 are here. The part of
 # connectedhomeip has no number that would mean anything: most of it is for
 # building devices.
-fill_ratio          = 0.22
-fill_ratio_basis    = "43 of 198 discovery schemas of Home Assistant 2026.5.2"
+fill_ratio          = 0.20
+fill_ratio_basis    = "48 of 238 discovery schemas of Home Assistant"
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
 honest_ratio        = 1.00  # computed: fill / (fill + (1-fill)*(1-adr_justified))
 # The tests are our own. What was taken from connectedhomeip are published
@@ -170,6 +178,21 @@ ours     = "src/home/things.rs::show"
 note     = "States, names, and whether a device is there."
 
 [[mapped]]
+upstream = "home-assistant/core/homeassistant/components/matter/semantic_tags.py"
+ours     = "src/home/names.rs::outlets"
+note     = "What the outlets of a strip and other parts are called."
+
+[[mapped]]
+upstream = "home-assistant/core/homeassistant/components/matter/helpers.py"
+ours     = "src/home/names.rs::outlet_of"
+note     = "Which outlet a meter belongs to."
+
+[[mapped]]
+upstream = "matter-python-client/matter_server/client/models/node.py"
+ours     = "src/home/picture.rs::find_wholes"
+note     = "Which endpoints are a part of which device."
+
+[[mapped]]
 upstream = "home-assistant/core/homeassistant/components/matter/discovery.py"
 ours     = "src/home/kinds.rs::entities"
 
@@ -205,6 +228,7 @@ schemas  = [
     "MatterCoverPositionAwareLift",
     "MatterCoverPositionAwareTilt",
     "MatterCoverPositionAwareLiftAndTilt",
+    "MatterClosure",
 ]
 
 [[mapped]]
@@ -239,6 +263,7 @@ schemas  = [
     "PressureSensor",
     "FlowSensor",
     "HumiditySensor",
+    "SoilMoistureSensor",
     "LightSensor",
     "PowerSource",
     "PowerSourceBatVoltage",
@@ -250,6 +275,8 @@ schemas  = [
     "ElectricalPowerMeasurementWatt",
     "ElectricalPowerMeasurementVoltage",
     "ElectricalPowerMeasurementActiveCurrent",
+    "ElectricalPowerMeasurementFrequency",
+    "ElectricalPowerMeasurementPowerFactor",
     "ElectricalEnergyMeasurementCumulativeEnergyImported",
     "ElectricalEnergyMeasurementCumulativeEnergyExported",
     "ThermostatLocalTemperature",
@@ -261,6 +288,7 @@ ours     = "src/home/tell.rs::tell"
 schemas  = [
     "MatterPlug",
     "MatterPowerToggle",
+    "MatterSwitch",
     "MatterSwitch",
 ]
 
@@ -346,6 +374,21 @@ priority = "later"
 note     = "Only for cameras and updates."
 
 [[unmapped]]
+area     = "Matter 1.4 to 1.6: joining by NFC and by Wi-Fi itself, several devices in one square code"
+priority = "later"
+note     = "They need a radio, or concern many devices that are set up at once."
+
+[[unmapped]]
+area     = "Matter 1.4 to 1.6: several controllers with one home (Joint Fabric), Groupcast"
+priority = "later"
+note     = "The hub has a home of its own, and tells each device by itself."
+
+[[unmapped]]
+area     = "connectedhomeip/src/app/clusters/general-commissioning-server: SetTCAcknowledgements"
+priority = "permanent"
+note     = "The hub agrees to the terms of no maker. It says that somebody has to do that in his app."
+
+[[unmapped]]
 area     = "connectedhomeip/src/app/server"
 priority = "permanent"
 note     = "The hub is no Matter device."
@@ -384,6 +427,9 @@ schemas  = [
     "ThermostatRemoteSensing_LocalTemperature",
     "ThermostatRemoteSensing_OutdoorTemperature",
     "ThermostatRemoteSensing_Occupancy",
+    "GeneralDiagnosticsActiveHardwareFaults",
+    "GeneralDiagnosticsActiveRadioFaults",
+    "GeneralDiagnosticsActiveNetworkFaults",
 ]
 
 [[unmapped]]
@@ -404,6 +450,14 @@ schemas  = [
 ]
 
 [[unmapped]]
+area     = "home-assistant/core/homeassistant/components/matter/camera.py"
+priority = "later"
+note     = "Cameras."
+schemas  = [
+    "MatterCamera",
+]
+
+[[unmapped]]
 area     = "home-assistant/core/homeassistant/components/matter/fan.py"
 priority = "later"
 note     = "Fans."
@@ -414,16 +468,17 @@ schemas  = [
 [[unmapped]]
 area     = "home-assistant/core/homeassistant/components/matter/number.py"
 priority = "later"
-note     = "Settings with a number."
+note     = "Settings with a number, some of them of single makers."
 schemas  = [
     "on_level",
     "power_on_level",
+    "power_on_color_temperature",
     "on_transition_time",
     "off_transition_time",
     "on_off_transition_time",
     "EveWeatherAltitude",
     "ThermostatOccupiedSetback",
-    "EveTemperatureOffset",
+    "TemperatureOffset",
     "TemperatureOffset",
     "pump_setpoint",
     "PIROccupiedToUnoccupiedDelay",
@@ -440,12 +495,16 @@ schemas  = [
     "InovelliLEDIndicatorIntensityOn",
     "DoorLockWrongCodeEntryLimit",
     "DoorLockUserCodeTemporaryDisableTime",
+    "WagoTravelTimeUp",
+    "WagoTravelTimeDown",
+    "WagoSlatRotationTime",
+    "AqaraLedStripMusicSyncSensitivity",
 ]
 
 [[unmapped]]
 area     = "home-assistant/core/homeassistant/components/matter/select.py"
 priority = "later"
-note     = "Settings with a choice."
+note     = "Settings with a choice, some of them of single makers."
 schemas  = [
     "MatterModeSelect",
     "MatterOvenMode",
@@ -464,21 +523,29 @@ schemas  = [
     "MicrowaveOvenControlSelectedWattIndex",
     "DoorLockSoundVolume",
     "PumpConfigurationAndControlOperationMode",
+    "CameraAvStreamManagementNightVision",
+    "ChimeSelectedChime",
     "AqaraBooleanStateConfigurationCurrentSensitivityLevel",
     "AqaraOccupancySensorBooleanStateConfigurationCurrentSensitivityLevel",
     "HeimanOccupancySensorBooleanStateConfigurationCurrentSensitivityLevel",
     "DoorLockOperatingMode",
+    "WagoSwitchType",
+    "WagoDirectlyConnected",
+    "WagoManualMode",
+    "WagoBlindType",
+    "AqaraLedStripMusicSyncEffect",
 ]
 
 [[unmapped]]
 area     = "home-assistant/core/homeassistant/components/matter/sensor.py"
 priority = "later"
-note     = "Appliances, chargers, energy management, and the clusters single makers have of their own."
+note     = "Appliances, chargers, energy management, the clusters single makers have of their own, how good the radio is, and what a battery is made of."
 schemas  = [
     "PowerSourceBatTimeRemaining",
     "PowerSourceBatChargeState",
     "PowerSourceBatTimeToFullCharge",
     "PowerSourceBatReplacementDescription",
+    "PowerSourceBatQuantity",
     "EveEnergySensorWatt",
     "EveEnergySensorVoltage",
     "EveEnergySensorWattAccumulated",
@@ -520,6 +587,9 @@ schemas  = [
     "OvenCavityOperationalStateCurrentPhase",
     "ThermostatPIHeatingDemand",
     "ThermostatOutdoorTemperature",
+    "ThermostatSetpointChangeSource",
+    "ThermostatSetpointChangeSourceTimestamp",
+    "ThermostatSetpointChangeAmount",
     "RvcOperationalState",
     "RvcOperationalStateOperationalError",
     "OvenCavityOperationalState",
@@ -541,18 +611,40 @@ schemas  = [
     "ServiceAreaEstimatedEndTime",
     "DoorLockDoorOpenEvents",
     "DoorLockDoorClosedEvents",
+    "WiFiDiagnosticsRssi",
+    "ThreadDiagnosticsChannel",
+    "ThreadDiagnosticsRoutingRole",
+    "ThreadDiagnosticsNetworkName",
+    "GeneralDiagnosticsRebootCount",
+    "GeneralDiagnosticsUpTime",
+    "GeneralDiagnosticsBootReason",
+    "CommodityPriceCurrentPrice",
+]
+
+[[unmapped]]
+area     = "home-assistant/core/homeassistant/components/matter/siren.py"
+priority = "later"
+note     = "Sirens."
+schemas  = [
+    "HeimanSiren",
 ]
 
 [[unmapped]]
 area     = "home-assistant/core/homeassistant/components/matter/switch.py"
 priority = "later"
-note     = "Settings that are on or off, chargers and mute."
+note     = "Settings that are on or off, chargers, mute, and the alarms and lights of sensors."
 schemas  = [
     "MatterMuteToggle",
     "EveTrvChildLock",
     "DoorLockEnablePrivacyModeButton",
+    "DoorLockEnableOneTouchLocking",
     "EnergyEvseChargingSwitch",
     "EveChildLock",
+    "BooleanStateConfigurationVisualAlarmEnabled",
+    "BooleanStateConfigurationAudibleAlarmEnabled",
+    "WindowCoveringReverseMotorDirection",
+    "AqaraLedStripMusicSyncEnabled",
+    "HeimanIndicatorEnable",
 ]
 
 [[unmapped]]
@@ -586,6 +678,36 @@ note     = "Water heaters."
 schemas  = [
     "MatterWaterHeater",
 ]
+
+# ---- done in another way ----------------------------------------------------
+
+[[deviation]]
+area = "Outlets of a strip that have names"
+note = "There each of them is a device below the strip, and its switch is called `Left`. Here they are parts of one device, and it is called `Hall strip Left`."
+
+[[deviation]]
+area = "Several blinds of one device"
+note = "There all of them have the name of the device. Here each has its number behind it."
+
+[[deviation]]
+area = "Endpoints that the root does not list"
+note = "There they are shown. Here only what a device lists is there: it says with this list what it has not got any more."
+
+[[deviation]]
+area = "The mode a thermostat goes on in"
+note = "There it is remembered when the hub starts again. Here somebody has to have seen it since then; otherwise the home chooses."
+
+[[deviation]]
+area = "A blind that has just stopped"
+note = "There the state is written a tenth of a second later, so that a position that comes after that is in it. Here each report is shown as it comes."
+
+[[deviation]]
+area = "The colour of a lamp"
+note = "There a colour is shown in three ways. Here it is shown as the lamp says it."
+
+[[deviation]]
+area = "A device that says no name at all"
+note = "There it is called by its kind, `OnOffLight`. Here it is `Matter`."
 
 # ---- published vectors of connectedhomeip ------------------------------------
 
