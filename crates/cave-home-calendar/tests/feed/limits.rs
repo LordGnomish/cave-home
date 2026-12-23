@@ -135,6 +135,11 @@ fn a_time_zone_that_is_always_turned() -> TestResult {
         zone("a", 5000, "RRULE:FREQ=DAILY"),
         zone("a", 5000, "X-A:1"),
         zone("a", 1, &format!("RRULE:FREQ=YEARLY;{}", every_second())),
+        zone(
+            "a",
+            1,
+            &format!("RRULE:FREQ=YEARLY;BYDAY=MO,TU,WE,TH,FR;{}", every_second()),
+        ),
     ] {
         assert_eq!(problems(&text(&zones))?, [told]);
     }
