@@ -1022,7 +1022,9 @@ fn expect_no_rules_until_corrected(said: &[String], path: &Path) -> TestResult {
 
 /// `line` says what to do about the file at `path`.
 fn expect_what_to_do(line: &str, path: &Path) {
-    let command = format!("`cave-home check-automations {}`", path.display());
+    // Whoever reads this in the log of the system is not the user the home
+    // runs as.
+    let command = format!("`sudo cave-home check-automations {}`", path.display());
     assert!(line.contains(&command), "{line}");
     assert!(line.contains("start your home again"), "{line}");
 }
@@ -1284,10 +1286,15 @@ fn without_a_file_or_a_rule_in_it_the_home_follows_none_and_keeps_the_copy() -> 
         let said = about_rules(data_dir.path())?;
         assert_eq!(said.len(), 1, "{said:#?}");
         assert!(said[0].contains("follows no rules"), "{said:#?}");
-        // The person may not have meant it.
-        for path in [&path, &copy] {
-            assert!(said[0].contains(&*path.to_string_lossy()), "{said:#?}");
-        }
+        // The person may not have meant it. A plain copy of the copy would be
+        // closed to the home as well.
+        assert!(said[0].contains(&*path.to_string_lossy()), "{said:#?}");
+        let back = format!(
+            "`sudo install -m 644 {} {}`",
+            copy.display(),
+            path.display()
+        );
+        assert!(said[0].contains(&back), "{said:#?}");
         assert_eq!(fs::read_to_string(&copy)?, rule("Stairs"));
     }
     Ok(())
@@ -1574,6 +1581,132 @@ fn a_check_says_what_the_log_of_the_home_says() -> TestResult {
             .collect();
         assert_eq!(said, log);
     }
+    Ok(())
+}
+
+/// `command`, run by somebody for whom the files of the home are closed. Root
+/// gets everywhere, and gives that up here (capabilities(7)).
+fn by_somebody_else(command: &Command) -> std::io::Result<Command> {
+    if fs::metadata("/proc/self")?.uid() != 0 {
+        let mut same = Command::new(command.get_program());
+        same.args(command.get_args());
+        return Ok(same);
+    }
+    let mut without = Command::new("setpriv");
+    without
+        .args(["--bounding-set", "-dac_override,-dac_read_search"])
+        .arg(command.get_program())
+        .args(command.get_args());
+    Ok(without)
+}
+
+/// The home reads its rules well, and nothing about them has to change. Nobody
+/// knows then whether there are any.
+#[test]
+fn a_check_by_somebody_who_may_not_read_the_rules_says_what_to_type() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let path = data_dir.path().join(RULES);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cave-home"));
+    command.arg("check-automations").arg(&path);
+    let expected = format!(
+        "the rules in `{}` are for the user your home runs as: put `sudo` in front of this \
+         command\n",
+        path.display()
+    );
+    let closed = fs::Permissions::from_mode(0o000);
+    let is_closed = |path: &Path| -> TestResult {
+        fs::set_permissions(path, closed.clone())?;
+        let output = by_somebody_else(&command)?.output();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        let output = output?;
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(String::from_utf8(output.stderr)?, expected);
+        assert_eq!(String::from_utf8(output.stdout)?, "");
+        Ok(())
+    };
+    is_closed(data_dir.path())?;
+    fs::write(&path, slip("Stairs"))?;
+    is_closed(data_dir.path())?;
+    is_closed(&path)
+}
+
+/// A person puts a file there with `sudo cp`: it belongs to root, and can be
+/// closed to everybody else. Root can read it all the same, and the home
+/// cannot. Only root sees that; for anybody else the file is their own.
+#[test]
+fn rules_that_the_home_may_not_read_are_not_all_right() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let path = data_dir.path().join(RULES);
+    fs::write(&path, rule("Stairs"))?;
+    let named = path.to_string_lossy();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    if fs::metadata("/proc/self")?.uid() == 0 {
+        std::os::unix::fs::chown(data_dir.path(), Some(64_997), Some(64_997))?;
+        let (said, code) = check(&[&named])?;
+        let expected = format!(
+            "`{named}` is closed to the user your home runs as — `sudo chmod a+r {named}` opens \
+             it\n"
+        );
+        assert_eq!((said.as_str(), code), (&*expected, 1));
+    }
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
+    let (said, code) = check(&[&named])?;
+    assert_eq!(code, 0, "{said}");
+    Ok(())
+}
+
+/// Every lamp and plug that cannot be dimmed is a `switch`, so a rule from
+/// somewhere else has the wrong action for it more often than not. Nothing
+/// happens then, and the lamp is all right.
+#[test]
+fn an_action_for_another_kind_of_device_is_said_at_the_start_and_by_the_check() -> TestResult {
+    let data_dir = home_with_stairs()?;
+    let path = data_dir.path().join(RULES);
+    let to = |alias: &str, action: &str, id: &str| {
+        let rule = rule(alias).replace("light.toggle", action);
+        rule.replace("light.stairs", id)
+    };
+    let text = [
+        to("Porch", "light.toggle", "[light.stairs, switch.stairs]"),
+        to("Hall", "switch.turn_on", "light.stairs"),
+        // Twice the same mistake.
+        to("Attic", "light.toggle", "switch.stairs"),
+        // What helps is no other action here.
+        to("Cellar", "light.turn_on", "switch.stairs") + "      data:\n        effect: rain\n",
+        // All right: each for its own kind, and what is for every kind.
+        to("Bath", "switch.toggle", "switch.stairs"),
+        to(
+            "Loft",
+            "homeassistant.toggle",
+            "[light.stairs, switch.stairs]",
+        ),
+        to("Porch 2", "light.turn_off", "all"),
+    ]
+    .concat();
+    fs::write(&path, text)?;
+    let expected = [
+        "automations.yaml, line 1, rule \"Porch\" and 1 more rule: `light.toggle` does nothing for \
+         `switch.stairs`, it is for names that begin with `light.` — write `homeassistant.toggle`, \
+         which is for every kind",
+        "automations.yaml, line 10, rule \"Hall\": `switch.turn_on` does nothing for \
+         `light.stairs`, it is for names that begin with `switch.` — write \
+         `homeassistant.turn_on`, which is for every kind",
+        "automations.yaml, line 28, rule \"Cellar\": `light.turn_on` does nothing for \
+         `switch.stairs`, it is for names that begin with `light.`",
+    ];
+    let said = about_rules(data_dir.path())?;
+    let in_the_log = expected.map(|line| format!("cave-home: {line}"));
+    assert_eq!(said[..said.len() - 1], in_the_log);
+    let last = said.last().ok_or("nothing about rules")?;
+    assert!(last.contains("follows 7 rules from"), "{said:#?}");
+
+    let (said, code) = check(&[&path.to_string_lossy()])?;
+    let expected = format!(
+        "{}\nyour home would follow 7 rules from {}, and part of that would do nothing\n",
+        expected.join("\n"),
+        path.display()
+    );
+    assert_eq!((said, code), (expected, 1));
     Ok(())
 }
 

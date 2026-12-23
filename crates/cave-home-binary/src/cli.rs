@@ -1489,6 +1489,17 @@ mod tests {
         Ok(())
     }
 
+    /// Until the page shows it, nobody is to wonder why it does not.
+    #[test]
+    fn the_name_of_the_home_is_said_to_be_on_no_page_yet() -> TestResult {
+        for topic in ["run", "server", "agent", "etcd"] {
+            let page = help_text(Some(topic));
+            let text = about(&page, "--name").ok_or("not explained")?;
+            assert!(text.contains("does not show it yet"), "{topic}: {text}");
+        }
+        Ok(())
+    }
+
     #[test]
     fn the_page_about_the_rules_says_where_they_are_and_what_the_check_does() -> TestResult {
         let page = help_text(Some("check-automations"));
@@ -1501,6 +1512,7 @@ mod tests {
             "changes nothing",
             "failing exit code",
             "`cave-home devices`",
+            "put `sudo` in front",
         ] {
             assert!(words.contains(expected), "{expected}: {page}");
         }
