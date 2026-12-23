@@ -257,14 +257,15 @@ impl Things {
         let gone: Vec<Key> = self.entities.keys().copied().collect();
         for key in gone.into_iter().filter(|key| !there.contains(key)) {
             if let Some(entity) = self.entities.remove(&key) {
-                unless_stopped(&entity.own.remove())?;
+                // A bridge may give its number to another one later.
+                unless_stopped(&entity.own.forget())?;
             }
         }
         if !self.is_tidy {
             self.is_tidy = true;
             // The device has not got them any more.
             for gone in before.values() {
-                unless_stopped(&gone.remove())?;
+                unless_stopped(&gone.forget())?;
             }
         }
         Ok(())
@@ -403,7 +404,7 @@ impl Things {
     pub fn remove(&mut self) -> Result<(), Refused> {
         self.entities.clear();
         for known in self.known() {
-            unless_stopped(&known.remove())?;
+            unless_stopped(&known.forget())?;
         }
         Ok(())
     }
