@@ -80,6 +80,14 @@ impl Clock {
         self.0.face.zone.show(self.utc_now())
     }
 
+    /// `moment` as people in the time zone write it, with the summer or the
+    /// winter time they had then: when a state has changed, say, for somebody
+    /// who reads it.
+    #[must_use]
+    pub fn show(&self, moment: OffsetDateTime) -> OffsetDateTime {
+        self.0.face.zone.show(moment)
+    }
+
     /// The name of the time zone, if it has one: a computer can be given the
     /// rules of a zone without its name.
     #[must_use]
@@ -141,5 +149,44 @@ mod tests {
         hands.pass(Duration::from_secs(20));
         wait.await;
         assert_eq!(began.elapsed().as_secs(), 10);
+    }
+
+    /// A lamp that is on since October was switched on in summer time.
+    #[test]
+    fn a_moment_is_shown_in_the_time_people_had_then() -> Result<(), UnknownZone> {
+        let hands = TestClock::at(datetime!(2026-12-24 9:00 UTC));
+        let clock = hands.clock().in_zone("Europe/Berlin")?;
+        // Today it is winter time, which says nothing about October.
+        assert_eq!(
+            clock.now().offset(),
+            datetime!(2026-12-24 10:00 +1).offset()
+        );
+        for (moment, shown) in [
+            // The clocks were turned back on 25 October at one o'clock UTC.
+            (
+                datetime!(2026-10-25 0:59 UTC),
+                datetime!(2026-10-25 2:59 +2),
+            ),
+            (
+                datetime!(2026-10-25 1:00 UTC),
+                datetime!(2026-10-25 2:00 +1),
+            ),
+            // Another day there than in UTC.
+            (
+                datetime!(2026-08-31 22:30 UTC),
+                datetime!(2026-09-01 0:30 +2),
+            ),
+            // It does not matter in which zone the moment is written.
+            (
+                datetime!(2026-12-23 23:30 -5),
+                datetime!(2026-12-24 5:30 +1),
+            ),
+        ] {
+            let there = clock.show(moment);
+            assert_eq!(there, shown);
+            assert_eq!(there.offset(), shown.offset());
+            assert_eq!((there.day(), there.hour()), (shown.day(), shown.hour()));
+        }
+        Ok(())
     }
 }
