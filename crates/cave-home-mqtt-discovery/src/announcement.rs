@@ -21,7 +21,7 @@ const DEVICE: &str = "device";
 
 /// The kinds of things that Home Assistant takes announcements for. The hub
 /// listens to all of them, so that it can say which one is not shown.
-pub const COMPONENTS: [&str; 31] = [
+pub const COMPONENTS: [&str; 32] = [
     "alarm_control_panel",
     "binary_sensor",
     "button",
@@ -36,6 +36,7 @@ pub const COMPONENTS: [&str; 31] = [
     "fan",
     "humidifier",
     "image",
+    "infrared",
     "lawn_mower",
     "light",
     "lock",
@@ -59,13 +60,14 @@ pub const COMPONENTS: [&str; 31] = [
 const WITHOUT_ID: [&str; 2] = ["device_automation", "tag"];
 
 /// What the parts of a device can have in common (`SHARED_OPTIONS`).
-const SHARED: [&str; 10] = [
+const SHARED: [&str; 11] = [
     "availability",
     "availability_mode",
     "availability_template",
     "availability_topic",
     "command_topic",
     "encoding",
+    "message_expiry_interval",
     "payload_available",
     "payload_not_available",
     "state_topic",
@@ -209,28 +211,86 @@ fn component(name: &str) -> Option<&'static str> {
     COMPONENTS.into_iter().find(|component| *component == name)
 }
 
-/// The parts of a device, each with what all of them have in common.
+/// The parts of a device and of the devices in it, each with what all of them
+/// have in common.
 fn parts(place: Place<'_>, mut says: Map<String, Value>) -> Result<Vec<Part>, Problem> {
     let fields = Fields(&says);
     let of_device = needed("device", fields.fields("device")?)?;
-    device(of_device)?;
+    let whole = device(of_device)?;
     check_origin(needed("origin", fields.fields("origin")?)?)?;
-    let known = ["device", "origin", "components"];
+    let known = ["device", "origin", "components", "child_devices"];
     if says
         .keys()
         .any(|name| !known.contains(&&**name) && !SHARED.contains(&&**name))
     {
         return Err(Problem::OnlyForParts);
     }
-    let Some(Value::Object(components)) = says.remove("components") else {
+    let own = says.remove("components");
+    let devices = says.remove("child_devices");
+    if own.is_none() && devices.is_none() {
         return Err(Problem::Missing("components"));
+    }
+    let mut parts = Vec::new();
+    if let Some(own) = own {
+        add_parts(place, &says, own, &mut parts)?;
+    }
+    let devices = match devices {
+        None => Vec::new(),
+        Some(Value::Array(devices)) => devices,
+        Some(_) => return Err(Problem::Value("child_devices")),
+    };
+    let mut names: Vec<String> = whole
+        .identifiers
+        .into_iter()
+        .map(|(_, name)| name)
+        .collect();
+    for within in devices {
+        let Value::Object(mut within) = within else {
+            return Err(Problem::Value("child_devices"));
+        };
+        let own = needed("components", within.remove("components"))?;
+        let is_known = |name: &String| ["identifiers", "name"].contains(&&**name);
+        if !within.keys().all(is_known) {
+            return Err(Problem::Value("child_devices"));
+        }
+        for name in needed("identifiers", Fields(&within).texts("identifiers")?)? {
+            if names.contains(&name) {
+                return Err(Problem::Value("child_devices"));
+            }
+            names.push(name);
+        }
+        let before = parts.len();
+        let mut says = says.clone();
+        if let Some(Value::Object(device)) = says.get_mut("device") {
+            device.insert("child_device".to_owned(), Value::Object(within));
+        }
+        add_parts(place, &says, own, &mut parts)?;
+        let is_thing = |part: &Part| !WITHOUT_ID.contains(&part.id.0);
+        if !parts[before..].iter().all(is_thing) {
+            return Err(Problem::Value("platform"));
+        }
+    }
+    Ok(parts)
+}
+
+/// Read `components`, and add each with what `says` has for all of them.
+fn add_parts(
+    place: Place<'_>,
+    says: &Map<String, Value>,
+    components: Value,
+    parts: &mut Vec<Part>,
+) -> Result<(), Problem> {
+    let Value::Object(components) = components else {
+        return Err(Problem::Value("components"));
     };
     let node = place
         .node
         .map(|node| format!("{node} "))
         .unwrap_or_default();
-    let mut parts = Vec::with_capacity(components.len());
     for (name, part) in components {
+        if parts.iter().any(|known| known.name.as_ref() == Some(&name)) {
+            return Err(Problem::Value("components"));
+        }
         let Value::Object(mut part) = part else {
             return Err(Problem::Value("components"));
         };
@@ -260,7 +320,7 @@ fn parts(place: Place<'_>, mut says: Map<String, Value>) -> Result<Vec<Part>, Pr
             says,
         });
     }
-    Ok(parts)
+    Ok(())
 }
 
 /// Put what `~` stands for in its place, at the beginning or the end of every

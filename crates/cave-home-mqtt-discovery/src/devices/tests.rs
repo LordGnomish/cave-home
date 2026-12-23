@@ -270,7 +270,7 @@ fn differences(given: &Answer, expected: &Answer) -> Vec<String> {
 
 /// What Home Assistant does otherwise, by the name of the case and the number
 /// of the step, and why.
-const OTHERWISE: [(&str, usize, &str); 26] = [
+const OTHERWISE: [(&str, usize, &str); 28] = [
     ("again, json", 2, COLORLESS),
     ("again, json", 3, COLORLESS),
     ("again, json", 4, OLD_SCHEMA),
@@ -293,11 +293,16 @@ const OTHERWISE: [(&str, usize, &str); 26] = [
     ("water heater", 13, TOO_HOT),
     ("water heater with limits", 3, TOO_HOT),
     ("water heater with limits", 4, TOO_HOT),
+    ("water heater at its limits", 2, TOO_HOT),
+    ("device with a room and no id of its own", 0, WITHOUT_ID),
     ("sensor of radon in another unit", 0, OWN_UNIT),
     ("sensor of radon in another unit", 1, OWN_UNIT),
     ("sensor in atmospheres of the weather", 0, OWN_UNIT),
     ("sensor in atmospheres of the weather", 1, OWN_UNIT),
 ];
+
+/// Here it is with the other things of its device.
+const WITHOUT_ID: &str = "a thing that has no id of its own is shown without its device";
 
 /// The household has not chosen another one, and the home knows none.
 const OWN_UNIT: &str = "a sensor is shown in the unit of the region, and not in that of its device";
@@ -1062,6 +1067,66 @@ fn a_thing_that_changes_its_device_is_counted_there() -> TestResult {
     Ok(())
 }
 
+/// The room a person has put the device in counts, and not the one it suggests.
+#[test]
+fn a_new_thing_is_called_after_the_room_of_its_device() -> TestResult {
+    let folder = Folder::new("rooms")?;
+    let device = json!({ "identifiers": "box", "name": "Box", "suggested_area": "Hall" });
+    let mut inner = device.clone();
+    inner["child_device"] = json!({ "identifiers": "socket", "name": "Socket" });
+    let mut room = Room::new(folder.home()?)?;
+    plug(&mut room, "a", json!({ "device": device }))?;
+    let attic = room.home.areas().create("Attic")?;
+    let known = room.home.devices().list().into_iter().next();
+    let known = known.ok_or("no device")?;
+    room.home.devices().set_area(&known.id, Some(&attic.id))?;
+    plug(&mut room, "b", json!({ "device": device }))?;
+    plug(&mut room, "c", json!({ "device": inner }))?;
+    let ids = [
+        "switch.attic_box_b",
+        "switch.attic_box_socket_c",
+        "switch.hall_box_a",
+    ];
+    let given: Vec<String> = room.shown().into_iter().map(|shown| shown.id).collect();
+    assert_eq!(given, ids);
+    let socket = room
+        .device("switch.attic_box_socket_c")
+        .ok_or("no socket")?;
+    assert_eq!(socket.within, Some(vec!["box".to_owned()]));
+    assert!(socket.area);
+    // Out of every room, and after a restart they are called as before.
+    room.home.devices().set_area(&known.id, None)?;
+    plug(&mut room, "d", json!({ "device": device }))?;
+    room.runtime.block_on(room.home.stop())?;
+    let mut room = Room::new(folder.home()?)?;
+    plug(&mut room, "c", json!({ "device": inner }))?;
+    let given: Vec<String> = room.shown().into_iter().map(|shown| shown.id).collect();
+    let [b, c, a] = ids;
+    assert_eq!(given, [b, c, "switch.box_d", a]);
+    let socket = room.device(c).ok_or("no socket")?;
+    assert_eq!(socket.within, Some(vec!["box".to_owned()]));
+    Ok(())
+}
+
+/// The home knows no device that has no things.
+#[test]
+fn a_device_finds_the_one_it_is_in_when_that_has_come() -> TestResult {
+    let folder = Folder::new("later")?;
+    let mut room = Room::new(folder.home()?)?;
+    let inner = json!({ "identifiers": "box", "child_device": { "identifiers": "socket" } });
+    plug(&mut room, "a", json!({ "device": inner }))?;
+    let within = |room: &Room| Some(room.device("switch.a")?.within);
+    assert_eq!(within(&room), Some(None));
+    plug(
+        &mut room,
+        "b",
+        json!({ "device": { "identifiers": "box" } }),
+    )?;
+    plug(&mut room, "a", json!({ "device": inner, "name": "Lamp" }))?;
+    assert_eq!(within(&room), Some(Some(vec!["box".to_owned()])));
+    Ok(())
+}
+
 /// A device does not get more room for its things by being many devices.
 #[test]
 fn a_device_in_a_device_is_counted_with_it() -> TestResult {
@@ -1115,7 +1180,7 @@ fn names_and_rooms_have_an_end() -> TestResult {
     // One that is there can be suggested.
     let device = json!({ "identifiers": "c", "suggested_area": "room 5" });
     plug(&mut room, "c", json!({ "device": device }))?;
-    assert!(room.device("switch.c").ok_or("no device")?.area);
+    assert!(room.device("switch.room_5_c").ok_or("no device")?.area);
     let long = "x".repeat(300);
     plug(&mut room, "long", json!({ "unique_id": long }))?;
     plug(

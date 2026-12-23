@@ -54,6 +54,10 @@ const HOME_ATTRIBUTES: [&str; 18] = [
     "unit_of_measurement",
 ];
 
+/// The words for the encoding in which a device speaks: UTF-8, as Python calls
+/// it.
+const ENCODINGS: [&str; 4] = ["utf-8", "utf8", "utf_8", "u8"];
+
 /// Which of several topics counts for whether a thing is there.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -140,8 +144,22 @@ pub struct Description {
     /// What its id in the home is made of, if it is not its name.
     pub object_id: Option<String>,
     pub device: Option<DeviceInfo>,
+    /// The device that one is a part of, if it is.
+    pub parent: Option<DeviceInfo>,
     /// Whether the household should see it without asking for it.
     pub is_wanted: bool,
+}
+
+impl Description {
+    /// The device it introduced itself with, which can hold others.
+    pub fn whole_device(&self) -> Option<&DeviceInfo> {
+        self.parent.as_ref().or(self.device.as_ref())
+    }
+
+    /// Whether the device it belongs to is such a one, or the one that holds it.
+    pub fn is_of(&self, is_such: impl Fn(&DeviceInfo) -> bool) -> bool {
+        self.device.iter().chain(&self.parent).any(is_such)
+    }
 }
 
 impl Entity {
@@ -151,20 +169,26 @@ impl Entity {
     /// It cannot be shown as it is announced.
     pub fn read(component: &str, fields: Fields<'_>) -> Result<Self, Problem> {
         let thing = Thing::read(component, fields)?;
-        let device = fields.fields("device")?.map(device).transpose()?;
+        let is_trigger = component == "device_automation";
+        let (device, parent) = devices(fields, is_trigger)?;
         if let Some(origin) = fields.fields("origin")? {
             check_origin(origin)?;
         }
         let encoding = fields.text_or("encoding", "utf-8")?;
-        if !["utf-8", "utf8"].contains(&&*encoding.to_lowercase()) {
+        if !ENCODINGS.contains(&&*encoding.to_lowercase()) {
             return Err(Problem::Value("encoding"));
         }
-        fields.one_of("entity_category", &["config", "diagnostic"])?;
+        let category = fields.one_of("entity_category", &["config", "diagnostic"])?;
+        // What only says something sets nothing.
+        if category == Some("config") && ["binary_sensor", "sensor"].contains(&component) {
+            return Err(Problem::Value("entity_category"));
+        }
+        fields.is("visible_by_default", true)?;
+        check_expiry(fields)?;
         let icon = fields.text("icon")?;
         if icon.as_ref().is_some_and(|icon| !icon.contains(':')) {
             return Err(Problem::Value("icon"));
         }
-        let is_trigger = component == "device_automation";
         let (own_name, unique_id) = if is_trigger {
             let (name, id) = trigger::names(fields)?;
             // Other devices have the same ones.
@@ -197,6 +221,7 @@ impl Entity {
                     .map(|id| one_line(&id, 2 * LONGEST_NAME))
                     .filter(|id| !id.is_empty()),
                 device,
+                parent,
                 is_wanted: fields.is("enabled_by_default", true)?,
             },
             presences,
@@ -509,7 +534,70 @@ pub fn check_origin(origin: Fields<'_>) -> Result<(), Problem> {
     Ok(())
 }
 
-/// The device a thing belongs to (`MQTT_ENTITY_DEVICE_INFO_SCHEMA`).
+/// Look at how long a message for the device counts: whole seconds, or days,
+/// hours, minutes and seconds (`valid_message_expiry_interval`). Nothing is done
+/// with it: the broker inside the hub gives a message to a device at once.
+fn check_expiry(fields: Fields<'_>) -> Result<(), Problem> {
+    let name = "message_expiry_interval";
+    let is_time = match fields.get(name) {
+        None | Some(Value::Bool(_)) => true,
+        Some(Value::Object(parts)) => {
+            let parts = Fields(parts);
+            let known = ["days", "hours", "minutes", "seconds", "milliseconds"];
+            let mut seconds = 0.0;
+            for (part, length) in known.into_iter().zip([86400.0, 3600.0, 60.0, 1.0, 0.001]) {
+                let given = parts.number(part).map_err(|_| Problem::Value(name))?;
+                seconds = given.unwrap_or(0.0).mul_add(length, seconds);
+            }
+            let is_known = parts.0.keys().all(|part| known.contains(&&**part));
+            !parts.0.is_empty() && is_known && seconds >= 0.0
+        }
+        Some(value) => value.as_i64().is_some_and(|seconds| seconds >= 0),
+    };
+    if is_time {
+        Ok(())
+    } else {
+        Err(Problem::Value(name))
+    }
+}
+
+/// The device a thing belongs to, and the one that is a part of, if it is.
+fn devices(
+    fields: Fields<'_>,
+    is_trigger: bool,
+) -> Result<(Option<DeviceInfo>, Option<DeviceInfo>), Problem> {
+    let Some(given) = fields.fields("device")? else {
+        return Ok((None, None));
+    };
+    let Some(within) = given.fields("child_device")?.filter(|_| !is_trigger) else {
+        return Ok((Some(device(given)?), None));
+    };
+    let mut outer = given.0.clone();
+    outer.remove("child_device");
+    let outer = device(Fields(&outer))?;
+    if !fields.has("unique_id") {
+        return Err(Problem::Missing("unique_id"));
+    }
+    if within
+        .0
+        .keys()
+        .any(|name| !["identifiers", "name"].contains(&&**name))
+    {
+        return Err(Problem::Value("child_device"));
+    }
+    let inner = device(within)?;
+    let is_outer = |name| outer.identifiers.contains(name);
+    if inner.identifiers.iter().any(is_outer) {
+        return Err(Problem::Value("child_device"));
+    }
+    let inner = DeviceInfo {
+        via_device: outer.identifiers.first().cloned(),
+        ..inner
+    };
+    Ok((Some(inner), Some(outer)))
+}
+
+/// What a device says about itself (`MQTT_DEVICE_INFO_SCHEMA`).
 pub fn device(fields: Fields<'_>) -> Result<DeviceInfo, Problem> {
     let known = [
         "identifiers",
@@ -524,6 +612,7 @@ pub fn device(fields: Fields<'_>) -> Result<DeviceInfo, Problem> {
         "via_device",
         "suggested_area",
         "configuration_url",
+        // An older word for `via_device`, which says nothing any more.
         "via_hub",
     ];
     if fields.0.keys().any(|name| !known.contains(&&**name)) {
@@ -557,11 +646,9 @@ pub fn device(fields: Fields<'_>) -> Result<DeviceInfo, Problem> {
         return Err(Problem::NoIdentity);
     }
     page(fields, "configuration_url")?;
-    // It says which device this one is reached through, in two ways.
-    let via = match fields.text("via_device")? {
-        Some(via) => Some(via),
-        None => fields.text("via_hub")?,
-    };
+    // No device is reached through itself.
+    let via = fields.text("via_device")?.map(ours);
+    let via = via.filter(|via| !identifiers.contains(via));
     Ok(DeviceInfo {
         identifiers,
         connections,
@@ -571,7 +658,7 @@ pub fn device(fields: Fields<'_>) -> Result<DeviceInfo, Problem> {
         sw_version: line("sw_version")?,
         hw_version: line("hw_version")?,
         serial_number: line("serial_number")?,
-        via_device: via.map(ours),
+        via_device: via,
         suggested_area: line("suggested_area")?,
         ..DeviceInfo::default()
     })
