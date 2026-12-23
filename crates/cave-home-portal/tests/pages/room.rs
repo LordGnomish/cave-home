@@ -254,12 +254,12 @@ fn a_door_does_not_close_without_a_question() -> TestResult {
 }
 
 /// What Home Assistant knows besides a blind can hurt somebody when it closes,
-/// or should stay open. A cover that has not said what it is, is a blind: most
-/// of them are.
+/// or should stay open. A cover that has not said what it is may be any of
+/// them: a garage door on a relay often says nothing.
 #[test]
 fn a_blind_is_what_covers_a_window() {
     for (class, is_one) in [
-        (None, true),
+        (None, false),
         (Some("blind"), true),
         (Some("curtain"), true),
         (Some("shade"), true),
@@ -274,6 +274,74 @@ fn a_blind_is_what_covers_a_window() {
     ] {
         assert_eq!(is_blind(&cover(class)), is_one, "{class:?}");
     }
+}
+
+/// Two blinds, and besides them `others` that are called Tor-0, Tor-1 and so
+/// on. Returns the names in the question of their room, and its answers.
+fn asks_about(
+    blinds: usize,
+    others: &[EntityState],
+    says: &str,
+) -> Result<(Vec<String>, Vec<Together>), Box<dyn std::error::Error>> {
+    let (mut home, mut states) = home_with(0, blinds, 0);
+    for (number, state) in others.iter().enumerate() {
+        let (id, name) = (format!("cover.x{number}"), format!("Tor-{number}"));
+        home.add_entity(Entity::new(&*id, name, Domain::Cover, Some("a")));
+        states.insert(id, state.clone());
+    }
+    let page = page_of_a_room(&home, &states, "a", Lang::En)?;
+    let place = page.by_id("together").ok_or("no buttons")?;
+    let question = place.only("details")?;
+    let asked = question.only("p")?.words();
+    assert!(asked.starts_with(says), "{asked:?}");
+    let answers = for_all(&page).iter().map(|(what, _)| *what).collect();
+    let names = question.all("bdi").iter().map(|one| one.words()).collect();
+    Ok((names, answers))
+}
+
+/// Whoever has written down a garage door has perhaps not said that it is one.
+#[test]
+fn what_has_not_said_that_it_is_a_blind_is_in_the_question() -> TestResult {
+    use Together::{BlindsDown, EverythingClosed};
+    let (names, answers) = asks_about(2, &[cover(None)], "Close these too? ")?;
+    assert_eq!(names, ["Tor-0"]);
+    assert_eq!(answers, [BlindsDown, EverythingClosed]);
+    // Where nothing has said it there are no blinds to close alone, and they
+    // are not there "too" either.
+    let garage = cover(Some("garage"));
+    for others in [[cover(None), cover(None)], [cover(None), garage]] {
+        let (names, answers) = asks_about(0, &others, "Close these? ")?;
+        assert_eq!(names, ["Tor-0", "Tor-1"]);
+        assert_eq!(answers, [EverythingClosed]);
+    }
+    // One alone has its own button, as a blind has.
+    let (home, mut states) = home_with(0, 1, 0);
+    states.insert("cover.1".to_owned(), cover(None));
+    let page = page_of_a_room(&home, &states, "a", Lang::En)?;
+    assert_eq!(for_all(&page).len(), 0);
+    Ok(())
+}
+
+/// A cover that has not said where it is since the home was started closes like
+/// every other one.
+#[test]
+fn what_nobody_knows_the_place_of_is_in_the_question() -> TestResult {
+    use Together::{BlindsDown, EverythingClosed};
+    let somewhere = |class: Option<&str>| EntityState {
+        state: "unknown".to_owned(),
+        ..cover(class)
+    };
+    for class in [None, Some("garage")] {
+        let (names, answers) = asks_about(1, &[somewhere(class)], "Close these too? ")?;
+        assert_eq!(names, ["Tor-0"], "{class:?}");
+        assert_eq!(answers, [BlindsDown, EverythingClosed], "{class:?}");
+    }
+    // And a blind is one of the blinds.
+    let garage = cover(Some("garage"));
+    let (names, answers) = asks_about(0, &[somewhere(Some("blind")), garage], "Close these too? ")?;
+    assert_eq!(names, ["Tor-1"]);
+    assert_eq!(answers, [BlindsDown, EverythingClosed]);
+    Ok(())
 }
 
 /// A cover that only opens has no part in it, and neither has one that does

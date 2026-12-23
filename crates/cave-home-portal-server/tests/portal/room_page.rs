@@ -137,35 +137,46 @@ async fn all_lights_go_off_in_a_room_or_in_the_home() -> TestResult {
     hub.stop().await
 }
 
-/// Whoever says "all blinds" does not mean the garage.
+/// Whoever says "all blinds" does not mean the garage, also when it has not said
+/// that it is one, or how it is since the home was started. What the other
+/// answer closes has a name in the question.
 #[tokio::test]
 async fn a_door_closes_only_when_somebody_has_said_so() -> TestResult {
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
     let mut covers = Vec::new();
-    for (name, class) in [
-        ("Shutter", Some("shutter")),
-        ("Relay", None),
-        ("Garage", Some("garage")),
-        ("Skylight", Some("window")),
+    for (name, state, class) in [
+        ("Shutter", "open", Some("shutter")),
+        ("Garage", "open", Some("garage")),
+        ("Gate", "unknown", Some("gate")),
+        ("Relay", "open", None),
+        ("Skylight", "open", Some("window")),
+        ("Trapdoor", "unknown", None),
     ] {
-        let (id, device) = hub.add_switched("cover", name, "open", Does::AsAsked)?;
+        let (id, device) = hub.add_switched("cover", name, state, Does::AsAsked)?;
         let says = class.map_or_else(|| json!({}), |class| json!({ "device_class": class }));
-        hub.report(&id, "open", says.clone())?;
-        covers.push((id, says, device));
+        hub.report(&id, state, says.clone())?;
+        covers.push((id, state, says, device));
     }
     let ids: Vec<&str> = covers.iter().map(|(id, ..)| &**id).collect();
     let room = furnish(&hub, "Hall", &ids)?;
     let mut browser = hub.signed_in("en").await?;
+    let names = ["Garage", "Gate", "Relay", "Skylight", "Trapdoor"];
+    let names = names.map(|name| format!("<bdi>{name}</bdi>")).join(", ");
+    let question = format!("<p>Close these too? {names}</p>");
+    for page in ["/", &*format!("/room/{room}")] {
+        let page = browser.get(page).await?;
+        assert!(page.body.contains(&question), "{page:?}");
+    }
     let close = Command::Cover(Cover::Close);
     for address in ["/action", &*format!("/room/{room}")] {
-        for (word, how_many) in [("blinds_down", 2), ("everything_closed", 4)] {
-            for (id, says, _) in &covers {
-                hub.report(id, "open", says.clone())?;
+        for (word, how_many) in [("blinds_down", 1), ("everything_closed", 6)] {
+            for (id, state, says, _) in &covers {
+                hub.report(id, state, says.clone())?;
             }
             let answer = press(&mut browser, address, word).await?;
             assert_eq!(answer.status, 303, "{answer:?}");
-            for (number, (id, _, device)) in covers.iter_mut().enumerate() {
+            for (number, (id, .., device)) in covers.iter_mut().enumerate() {
                 let expected: &[Command] = if number < how_many {
                     std::slice::from_ref(&close)
                 } else {
@@ -175,6 +186,30 @@ async fn a_door_closes_only_when_somebody_has_said_so() -> TestResult {
             }
         }
     }
+    hub.stop().await
+}
+
+/// In a home whose covers do not say what they are there is no "only the blinds",
+/// and a page from before that has it is told that nothing was done.
+#[tokio::test]
+async fn covers_that_say_nothing_are_closed_with_one_answer() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let (_, mut one) = hub.add_switched("cover", "One", "open", Does::AsAsked)?;
+    let (_, mut two) = hub.add_switched("cover", "Two", "open", Does::AsAsked)?;
+    let mut browser = hub.signed_in("en").await?;
+    let page = browser.get("/").await?;
+    let question = "<p>Close these? <bdi>One</bdi>, <bdi>Two</bdi></p>";
+    assert!(page.body.contains(question), "{page:?}");
+    assert!(!page.body.contains("value=\"blinds_down\""), "{page:?}");
+    let answer = press(&mut browser, "/action", "blinds_down").await?;
+    is_about(&answer, Problem::OldPage, words::OLD_PAGE);
+    assert_eq!((asked(&mut one), asked(&mut two)), (vec![], vec![]));
+    let answer = press(&mut browser, "/action", "everything_closed").await?;
+    assert_eq!(answer.leads_to(), Some("/"), "{answer:?}");
+    let close = [Command::Cover(Cover::Close)];
+    assert_eq!(asked(&mut one), close);
+    assert_eq!(asked(&mut two), close);
     hub.stop().await
 }
 
