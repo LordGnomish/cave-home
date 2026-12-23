@@ -17,6 +17,7 @@
 //! - They stop the other way round, before the home does. What one of them has not
 //!   done in its time is left.
 
+mod esphome;
 mod freeathome;
 mod history;
 mod hue;
@@ -47,6 +48,7 @@ const ALL: &[Entry] = &[
     entry::<tasmota::Tasmota>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
+    entry::<esphome::Esphome>(),
     entry::<freeathome::FreeAtHome>(),
     entry::<vacuums::Robots>(),
     entry::<messages::Messages>(),

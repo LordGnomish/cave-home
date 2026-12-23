@@ -20,6 +20,7 @@
 //! ```
 
 use prost::DecodeError;
+use std::fmt;
 
 pub use prost::Message;
 
@@ -49,14 +50,16 @@ macro_rules! field_type {
 
 /// Messages as `api.proto` lists them: the number and the name of a message,
 /// then the number, the name and the type of each field. `Eq` is for those
-/// without a `float`.
+/// without a `float`, and `skip_debug` for those with something in them that
+/// nobody is to read in a log: they have a `Debug` of their own below.
 macro_rules! messages {
     ($(
         $(#[$doc:meta])*
-        $number:literal $name:ident $($eq:ident)? { $($tag:tt $field:ident: $($kind:ident)+;)* }
+        $number:literal $name:ident $($eq:ident)? $(, $skip:ident)? { $($tag:tt $field:ident: $($kind:ident)+;)* }
     )*) => {$(
         $(#[$doc])*
         #[derive(Clone, PartialEq, $($eq,)? Message)]
+        $(#[prost($skip)])?
         pub struct $name {
             $(
                 #[prost($($kind,)+ tag = $tag)]
@@ -85,7 +88,7 @@ messages! {
         4 name: string;
     }
     /// The password. Devices since 2026.1.0 have none and take no notice.
-    3 AuthenticationRequest Eq {
+    3 AuthenticationRequest Eq, skip_debug {
         1 password: string;
     }
     /// Comes at once when the password is wrong, and perhaps never else.
@@ -465,7 +468,7 @@ messages! {
         2 state: int32;
         3 device_id: uint32;
     }
-    60 LockCommandRequest Eq {
+    60 LockCommandRequest Eq, skip_debug {
         1 key: fixed32;
         2 command: int32;
         3 has_code: bool;
@@ -506,6 +509,18 @@ messages! {
         4 muted: bool;
         5 device_id: uint32;
     }
+    65 MediaPlayerCommandRequest {
+        1 key: fixed32;
+        2 has_command: bool;
+        3 command: int32;
+        4 has_volume: bool;
+        5 volume: float;
+        6 has_media_url: bool;
+        7 media_url: string;
+        8 has_announcement: bool;
+        9 announcement: bool;
+        10 device_id: uint32;
+    }
 
     94 ListEntitiesAlarmControlPanelResponse Eq {
         1 object_id: string;
@@ -524,6 +539,12 @@ messages! {
         2 state: int32;
         3 device_id: uint32;
     }
+    96 AlarmControlPanelCommandRequest Eq, skip_debug {
+        1 key: fixed32;
+        2 command: int32;
+        3 code: string;
+        4 device_id: uint32;
+    }
 
     97 ListEntitiesTextResponse Eq {
         1 object_id: string;
@@ -538,11 +559,16 @@ messages! {
         11 mode: int32;
         12 device_id: uint32;
     }
-    98 TextStateResponse Eq {
+    98 TextStateResponse Eq, skip_debug {
         1 key: fixed32;
         2 state: string;
         3 missing_state: bool;
         4 device_id: uint32;
+    }
+    99 TextCommandRequest Eq, skip_debug {
+        1 key: fixed32;
+        2 state: string;
+        3 device_id: uint32;
     }
 
     100 ListEntitiesDateResponse Eq {
@@ -562,6 +588,13 @@ messages! {
         5 day: uint32;
         6 device_id: uint32;
     }
+    102 DateCommandRequest Eq {
+        1 key: fixed32;
+        2 year: uint32;
+        3 month: uint32;
+        4 day: uint32;
+        5 device_id: uint32;
+    }
 
     103 ListEntitiesTimeResponse Eq {
         1 object_id: string;
@@ -579,6 +612,13 @@ messages! {
         4 minute: uint32;
         5 second: uint32;
         6 device_id: uint32;
+    }
+    105 TimeCommandRequest Eq {
+        1 key: fixed32;
+        2 hour: uint32;
+        3 minute: uint32;
+        4 second: uint32;
+        5 device_id: uint32;
     }
 
     107 ListEntitiesEventResponse Eq {
@@ -617,6 +657,13 @@ messages! {
         3 current_operation: int32;
         4 device_id: uint32;
     }
+    111 ValveCommandRequest {
+        1 key: fixed32;
+        2 has_position: bool;
+        3 position: float;
+        4 stop: bool;
+        5 device_id: uint32;
+    }
 
     112 ListEntitiesDateTimeResponse Eq {
         1 object_id: string;
@@ -632,6 +679,11 @@ messages! {
         2 missing_state: bool;
         3 epoch_seconds: fixed32;
         4 device_id: uint32;
+    }
+    114 DateTimeCommandRequest Eq {
+        1 key: fixed32;
+        2 epoch_seconds: fixed32;
+        3 device_id: uint32;
     }
 
     116 ListEntitiesUpdateResponse Eq {
@@ -657,6 +709,11 @@ messages! {
         10 release_url: string;
         11 device_id: uint32;
     }
+    118 UpdateCommandRequest Eq {
+        1 key: fixed32;
+        2 command: int32;
+        3 device_id: uint32;
+    }
 
     132 ListEntitiesWaterHeaterResponse {
         1 object_id: string;
@@ -679,6 +736,77 @@ messages! {
         4 mode: int32;
         5 device_id: uint32;
         6 state: uint32;
+    }
+    /// `has_fields` says which of the others count, a bit for each.
+    134 WaterHeaterCommandRequest {
+        1 key: fixed32;
+        2 has_fields: uint32;
+        3 mode: int32;
+        4 target_temperature: float;
+        5 device_id: uint32;
+        6 state: uint32;
+    }
+}
+
+/// Stands for what is not to be read.
+struct Hidden;
+
+impl fmt::Debug for Hidden {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("..")
+    }
+}
+
+impl fmt::Debug for AuthenticationRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut shown = f.debug_struct("AuthenticationRequest");
+        shown.field("password", &Hidden).finish()
+    }
+}
+
+impl fmt::Debug for LockCommandRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LockCommandRequest")
+            .field("key", &self.key)
+            .field("command", &self.command)
+            .field("has_code", &self.has_code)
+            .field("code", &Hidden)
+            .field("device_id", &self.device_id)
+            .finish()
+    }
+}
+
+impl fmt::Debug for AlarmControlPanelCommandRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AlarmControlPanelCommandRequest")
+            .field("key", &self.key)
+            .field("command", &self.command)
+            .field("code", &Hidden)
+            .field("device_id", &self.device_id)
+            .finish()
+    }
+}
+
+/// A text can be a password.
+impl fmt::Debug for TextCommandRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TextCommandRequest")
+            .field("key", &self.key)
+            .field("state", &Hidden)
+            .field("device_id", &self.device_id)
+            .finish()
+    }
+}
+
+/// A text can be a password.
+impl fmt::Debug for TextStateResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TextStateResponse")
+            .field("key", &self.key)
+            .field("state", &Hidden)
+            .field("missing_state", &self.missing_state)
+            .field("device_id", &self.device_id)
+            .finish()
     }
 }
 
