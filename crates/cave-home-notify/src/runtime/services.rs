@@ -22,7 +22,9 @@ use futures_util::future::join_all;
 use parking_lot::Mutex;
 use reqwest::Url;
 use serde_json::{Map, Value, json};
+use std::collections::BTreeSet;
 use std::sync::{Arc, Weak};
+use std::time::Instant;
 use time::OffsetDateTime;
 use time::format_description::well_known::Iso8601;
 use time::format_description::well_known::iso8601::{self, FormattedComponents};
@@ -41,6 +43,9 @@ const CLEAR: &str = "clear_notification";
 /// there is one every five seconds.
 const AT_ONCE: u32 = 60;
 const EVERY: u64 = 5;
+
+/// About how many things a phone cannot show there is a line in the log.
+const MOST_LEFT_OUT: usize = 200;
 
 /// A state is the time of the last message, as Python writes it.
 const TIME: iso8601::EncodedConfig = iso8601::Config::DEFAULT
@@ -65,9 +70,15 @@ pub struct Speaker {
     /// Where the phones find the hub.
     address: String,
     people: Vec<Listed>,
+    /// The entity that stands for all of them.
+    family: String,
+    /// The time for the two below: nobody can set this clock.
+    began: Instant,
     pace: Mutex<RateLimiter>,
     /// What was said lately, if the home is not to say it again.
     said: Option<Mutex<DedupCache>>,
+    /// What the log has said about things a phone cannot show.
+    left_out: Mutex<BTreeSet<String>>,
 }
 
 struct Listed {
@@ -95,17 +106,20 @@ impl Speaker {
     ) -> Result<Arc<Self>, Refused> {
         let mut listed = Vec::new();
         for person in people {
-            let entity = home.add_entity(entity(&person.id, &person.name), None)?;
+            let entity = add(home, &person.id, &person.name)?;
             listed.push(Listed { person, entity });
         }
-        let family = home.add_entity(entity(FAMILY, "Family"), None)?;
+        let family = add(home, FAMILY, "Family")?;
         let speaker = Arc::new(Self {
             home: home.clone(),
             post,
             address,
             people: listed,
+            family,
+            began: Instant::now(),
             pace: Mutex::new(RateLimiter::new(AT_ONCE, EVERY)),
             said: (no_repeats_within > 0).then(|| Mutex::new(DedupCache::new(no_repeats_within))),
+            left_out: Mutex::default(),
         });
         for listed in &speaker.people {
             speaker.register(&listed.person.id, Some(listed.person.id.clone()));
@@ -113,7 +127,7 @@ impl Speaker {
         for name in [FAMILY, NOTIFY] {
             speaker.register(name, None);
         }
-        speaker.register_send_message(family);
+        speaker.register_send_message();
         Ok(speaker)
     }
 
@@ -146,17 +160,16 @@ impl Speaker {
         services.register(NOTIFY, name, handler, schema, SupportsResponse::None);
     }
 
-    /// `notify.send_message`, whose targets are entities. `family` is that of
-    /// everybody.
-    fn register_send_message(self: &Arc<Self>, family: String) {
+    /// `notify.send_message`, whose targets are entities.
+    fn register_send_message(self: &Arc<Self>) {
         let speaker = Arc::downgrade(self);
         let handler = service_handler(move |call| {
-            let (speaker, family) = (speaker.clone(), family.clone());
+            let speaker = speaker.clone();
             async move {
                 let done = async {
                     let speaker = there(&speaker)?;
                     let wish = Wish::of(&call.data)?;
-                    let to = speaker.entities(call.data.get("entity_id"), &family)?;
+                    let to = speaker.entities(call.data.get("entity_id"))?;
                     speaker.tell(&to, &wish).await
                 };
                 done.await.map_err(|why| invalid(SEND_MESSAGE, &why))?;
@@ -191,9 +204,9 @@ impl Speaker {
         for service in ids.chain([FAMILY, NOTIFY, SEND_MESSAGE]) {
             self.home.services().remove(NOTIFY, service);
         }
-        let family = format!("{NOTIFY}.{FAMILY}");
+
         let entities = self.people.iter().map(|listed| listed.entity.as_str());
-        for entity in entities.chain([family.as_str()]) {
+        for entity in entities.chain([self.family.as_str()]) {
             // A home that has stopped has said so already.
             let _ = self.home.set_available(entity, false);
         }
@@ -220,7 +233,7 @@ impl Speaker {
 
     /// The people whose entities `given` names. One that is not there is left
     /// out, and the log names it, as with every service for entities.
-    fn entities(&self, given: Option<&Value>, family: &str) -> Result<Vec<String>, String> {
+    fn entities(&self, given: Option<&Value>) -> Result<Vec<String>, String> {
         let ids = given
             .and_then(texts)
             .ok_or("takes entities for `entity_id`")?;
@@ -231,7 +244,7 @@ impl Speaker {
             let more = match (id.as_str(), person) {
                 ("all", _) => self.everybody(),
                 ("none", _) => Vec::new(),
-                (id, _) if id == family => self.everybody(),
+                (id, _) if id == self.family => self.everybody(),
                 (_, Some(listed)) => vec![listed.person.id.clone()],
                 (id, None) => {
                     tracing::warn!(
@@ -257,26 +270,26 @@ impl Speaker {
         let told: Result<Vec<()>, String> = join_all(told).await.into_iter().collect();
         told?;
         if to.len() == self.people.len() {
-            self.note(&format!("{NOTIFY}.{FAMILY}"));
+            self.note(&self.family);
         }
         Ok(())
     }
 
     async fn tell_one(&self, person: &str, wish: &Wish) -> Result<(), String> {
-        let now = now();
-        if self.was_said(person, wish, now) {
+        let tick = self.began.elapsed().as_secs();
+        if !self.pace.lock().take(person, tick) {
+            return Err(format!(
+                "has too many messages for `{person}` at once; a rule may be running in circles"
+            ));
+        }
+        if self.was_said(person, wish, tick) {
             tracing::info!(
                 target: "cave_home_notify",
                 "`{person}` was told the same a moment ago and is not told again"
             );
             return Ok(());
         }
-        if !self.pace.lock().take(person, now) {
-            return Err(format!(
-                "has too many messages for `{person}` at once; a rule may be running in circles"
-            ));
-        }
-        let (message, answers) = self.written(person, wish, now)?;
+        let (message, answers) = self.written(person, wish, now())?;
         let published = self.post.publish(message, answers).await;
         published.map_err(|_| "has no room for one more message".to_owned())?;
         if let Some(listed) = self.people.iter().find(|it| it.person.id == person) {
@@ -285,14 +298,14 @@ impl Speaker {
         Ok(())
     }
 
-    fn was_said(&self, person: &str, wish: &Wish, now: u64) -> bool {
+    fn was_said(&self, person: &str, wish: &Wish, tick: u64) -> bool {
         let (Some(said), Ok(topic)) = (&self.said, Topic::new(person)) else {
             return false;
         };
         let title = wish.title.clone().unwrap_or_default();
-        let notification = Notification::new(topic, title, wish.text.clone(), now);
+        let notification = Notification::new(topic, title, wish.text.clone(), tick);
         let mut said = said.lock();
-        said.prune(now);
+        said.prune(tick);
         !said.admit(&notification)
     }
 
@@ -317,6 +330,7 @@ impl Speaker {
         let data = Data {
             fields: &wish.data,
             person,
+            left_out: &self.left_out,
         };
         let tag = data.text("tag");
         let mut message = Message::new(id()?, Event::Message, person, now);
@@ -371,20 +385,19 @@ impl Speaker {
     }
 }
 
-fn entity(id: &str, name: &str) -> NewEntity {
-    NewEntity {
+/// Add the entity `id` with the name `name`. Returns its entity id.
+fn add(home: &Home, id: &str, name: &str) -> Result<String, Refused> {
+    let entity = |name: &str| NewEntity {
         platform: PLATFORM.to_owned(),
-        // The entity id is made of the name, so that is the id here: the
-        // service and the entity of a person have the same.
         unique_id: id.to_owned(),
         domain: NOTIFY.to_owned(),
-        name: if id == FAMILY {
-            name.to_owned()
-        } else {
-            id.to_owned()
-        },
+        name: name.to_owned(),
         device: None,
-    }
+    };
+    // The entity id is made of the first name it has, and is to be that of the
+    // service.
+    home.add_entity(entity(id), None)?;
+    home.add_entity(entity(name), None)
 }
 
 fn there(speaker: &Weak<Speaker>) -> Result<Arc<Speaker>, String> {
@@ -482,13 +495,21 @@ struct Data<'w> {
     fields: &'w Map<String, Value>,
     /// Whose message it is.
     person: &'w str,
+    left_out: &'w Mutex<BTreeSet<String>>,
 }
 
 impl Data<'_> {
+    /// Say that a message has gone without its `name`, once for each reason:
+    /// a rule sends the same every day.
     fn leave_out(&self, name: &str, why: &str) {
+        let mut left_out = self.left_out.lock();
+        if left_out.len() >= MOST_LEFT_OUT || !left_out.insert(format!("{name}: {why}")) {
+            return;
+        }
+        drop(left_out);
         tracing::warn!(
             target: "cave_home_notify",
-            "a message for `{}` went out without its `{name}`: {why}",
+            "a message for `{}` went out without its `{name}`: {why} (this is said once)",
             self.person
         );
     }

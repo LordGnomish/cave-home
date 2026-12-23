@@ -6,7 +6,7 @@ use super::Server;
 use super::connection::Seat;
 use super::params::Params;
 use super::refusal::Refusal;
-use super::reply::{Reply, empty, full, good};
+use super::reply::{Reply, empty, good};
 use super::sign_in::Caller;
 use crate::runtime::board::Since;
 use crate::runtime::message::{Event, Message};
@@ -237,7 +237,7 @@ impl Server {
         let pause = self.limits.keepalive;
         let mut keepalive = interval_at(Instant::now() + pause, pause);
         keepalive.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        let mut stream = Stream {
+        let stream = Stream {
             server: self.clone(),
             topics,
             caller,
@@ -255,15 +255,6 @@ impl Server {
                 .try_send(Socket { upgrade, stream })
                 .map_err(|_| Refusal::broken())?;
             return Ok(switching(&key));
-        }
-        if poll {
-            let mut text = String::new();
-            for message in std::mem::take(&mut stream.before) {
-                if stream.filter.lets_through(&message) {
-                    text.push_str(&form.write(&message));
-                }
-            }
-            return Ok(good(form.kind(), full(text)));
         }
         let lines = stream::unfold(stream, move |mut stream| async move {
             let message = stream.next().await?;
