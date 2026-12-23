@@ -52,6 +52,16 @@ impl Log {
         .map_err(|error| format!("{error}: {:?}", self.lines()).into())
     }
 
+    /// Wait until there are `count` lines with `text` in them.
+    async fn lines_with(&self, text: &str, count: usize) -> TestResult {
+        within(&format!("`{text}` {count} times in the log"), async {
+            while self.count(text) < count {
+                self.news.notified().await;
+            }
+        })
+        .await
+    }
+
     fn count(&self, text: &str) -> usize {
         let lines = self.lines();
         lines.iter().filter(|line| line.contains(text)).count()
@@ -146,6 +156,9 @@ async fn an_address_nobody_answers_for_is_told_once() -> TestResult {
     interface.says("1/2/1", Payload::Small(1))?;
     hub.until_it_is("switch.garden", "on").await?;
     assert_eq!(log.count("nothing in the house"), 1);
+    hub.call("switch.turn_off", "switch.garden", json!({}))
+        .await?;
+    log.lines_with("nothing in the house", 2).await?;
     hub.stop().await
 }
 
