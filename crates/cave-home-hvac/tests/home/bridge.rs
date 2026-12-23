@@ -258,7 +258,7 @@ async fn what_the_home_wants_is_written_and_shown_when_it_is_done() -> TestResul
     hub.call("climate.set_temperature", HEATING, both).await?;
     // To the nearest half degree, and the mode first.
     let modes = [
-        json!([["1415.Mode", "Parallel Operation: Heating Cooling"]]),
+        json!([["1415.Mode", "Heating"]]),
         json!([["424.Standard", 22.5]]),
     ];
     assert_eq!(pump.written(), modes);
@@ -413,5 +413,82 @@ async fn what_is_the_same_as_before_is_not_reported_again() -> TestResult {
     hub.until_it_is(HOT_WATER, "48").await?;
     assert_eq!(repeated.so_far(HOT_WATER), Vec::<String>::new());
     assert_eq!(changed.so_far(HOT_WATER), ["48"]);
+    hub.stop().await
+}
+
+/// Off for the holidays, and on again after them: a house that was heated is not
+/// cooled, in winter or in the summer after.
+#[tokio::test]
+async fn a_circuit_goes_on_again_as_it_was() -> TestResult {
+    let both = "Parallel Operation: Heating Cooling";
+    for was in ["Heating", both, "Cooling"] {
+        for (service, data) in [
+            ("climate.turn_on", json!({})),
+            ("climate.toggle", json!({})),
+            ("climate.set_hvac_mode", json!({ "hvac_mode": "auto" })),
+        ] {
+            let hub = Hub::with_open3e().await?;
+            let mut model = winter();
+            if let Some((_, circuit)) = model.points.get_mut(&1415) {
+                circuit["Mode"] = word(1, was);
+            }
+            let pump = Vitocal::connect(hub.address, model).await?;
+            let state = if was == "Cooling" { "cool" } else { "auto" };
+            hub.until_it_is(HEATING, state).await?;
+            hub.call("climate.turn_off", HEATING, json!({})).await?;
+            hub.until_it_is(HEATING, "off").await?;
+            hub.call(service, HEATING, data).await?;
+            // Whoever says `auto` does not mean cooling.
+            let is_auto = service.ends_with("hvac_mode") && was == "Cooling";
+            let again = if is_auto { "Heating" } else { was };
+            let last = pump.written().pop();
+            assert_eq!(last, Some(json!([["1415.Mode", again]])), "{was} {service}");
+            hub.stop().await?;
+        }
+    }
+    Ok(())
+}
+
+/// The hub starts in summer, with a circuit that is off.
+#[tokio::test]
+async fn a_circuit_that_was_never_on_begins_with_heating() -> TestResult {
+    let hub = Hub::with_open3e().await?;
+    let mut model = winter();
+    if let Some((_, circuit)) = model.points.get_mut(&1415) {
+        circuit["Mode"] = word(0, "Off");
+    }
+    let pump = Vitocal::connect(hub.address, model).await?;
+    hub.until_it_is(HEATING, "off").await?;
+    hub.call("climate.turn_on", HEATING, json!({})).await?;
+    assert_eq!(pump.written(), [json!([["1415.Mode", "Heating"]])]);
+    hub.stop().await
+}
+
+/// Somebody removes the target from the home, and a wish of their own gets its
+/// name.
+#[tokio::test]
+async fn an_id_that_belongs_to_something_else_is_left_alone() -> TestResult {
+    let hub = Hub::with_open3e().await?;
+    let pump = Vitocal::connect(hub.address, winter()).await?;
+    hub.until_it_is(HOT_WATER, "47").await?;
+    hub.home.remove_entity(HOT_WATER)?;
+    let mine = cave_home_hub::NewEntity {
+        platform: "test".to_owned(),
+        unique_id: "mine".to_owned(),
+        domain: "number".to_owned(),
+        name: "Heat pump Hot water target temperature".to_owned(),
+        device: None,
+    };
+    let mine = hub.home.add(mine, None)?;
+    assert_eq!(mine.id().as_deref(), Some(HOT_WATER));
+    mine.report("7", cave_home_hub::Attributes::new())?;
+    pump.changes(396, "", json!(48.0));
+    pump.changes(396, "", json!(49.0));
+    let second = format!("{HOT_WATER}_2");
+    hub.until_it_is(&second, "49").await?;
+    assert_eq!(hub.state(HOT_WATER).as_deref(), Some("7"));
+    pump.goes().await?;
+    hub.until_it_is(&second, "unavailable").await?;
+    assert_eq!(hub.state(HOT_WATER).as_deref(), Some("7"));
     hub.stop().await
 }

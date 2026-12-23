@@ -140,6 +140,11 @@ fn memory_waiting(message: &PublishV5) -> usize {
     PLACE_WAITING + memory::text(&message.topic) + memory::publish(message)
 }
 
+/// So much further on the packet identifiers begin after a start: 65 536 divided
+/// by the golden ratio. So also the starts that follow end up far from each other
+/// and from the first one, where half a round would be back after two.
+const FURTHER: u16 = 40_503;
+
 /// What a client takes on its present network connection. It names these
 /// numbers in its CONNECT, and they last as long as the connection.
 #[derive(Clone, Copy, Debug)]
@@ -633,19 +638,16 @@ impl Outgoing {
     /// under way in `progress` have been sent, and the others wait unless their
     /// time is over.
     ///
-    /// With `skip` the next packet identifier is half a round further on. The
-    /// client may have been sent others after the last one that is known here,
-    /// and take a new message for one of those.
+    /// The next packet identifier is [`FURTHER`] on. The client may have been sent
+    /// others after the last one that is known here, and take a new message for
+    /// one of those.
     pub(super) fn restored(
         progress: &KeptProgress,
         mut messages: BTreeMap<u64, KeptMessage>,
         clock: &Clock,
-        skip: bool,
     ) -> Self {
         let mut outgoing = Self {
-            last_id: progress
-                .last_id
-                .wrapping_add(if skip { 1 << 15 } else { 0 }),
+            last_id: progress.last_id.wrapping_add(FURTHER),
             ..Self::default()
         };
         let next = messages.keys().next_back().map_or(0, |last| last + 1);

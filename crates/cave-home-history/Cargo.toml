@@ -16,10 +16,10 @@ adr         = "ADR-023"
 [features]
 default  = ["recorder"]
 # The store on disk and the questions it answers.
-store    = ["dep:cave-home-files", "dep:crc32fast", "dep:jiff", "dep:parking_lot", "dep:rustix", "dep:thiserror", "dep:tracing"]
+store    = ["dep:cave-home-files", "dep:crc32fast", "dep:jiff", "dep:parking_lot", "dep:rustix", "dep:serde", "dep:serde_json", "dep:thiserror", "dep:tracing"]
 # The task that writes down what happens in the running home. Without it, and
 # without `store`, the crate is calculation only and depends on nothing.
-recorder = ["store", "dep:cave-home-hub", "dep:serde_json", "dep:tokio"]
+recorder = ["store", "dep:cave-home-hub", "dep:tokio"]
 
 [dependencies]
 # Whose the files in the data folder are.
@@ -35,6 +35,7 @@ parking_lot = { version = "0.12", optional = true }
 # How much room the disk has, and a clock that nobody sets: the standard
 # library has neither, and this has them without `unsafe` here.
 rustix      = { version = "1", features = ["fs", "time"], optional = true }
+serde       = { version = "1", features = ["derive", "rc"], optional = true }
 serde_json  = { version = "1", optional = true }
 thiserror   = { version = "2", optional = true }
 tokio       = { version = "1", features = ["sync"], optional = true }

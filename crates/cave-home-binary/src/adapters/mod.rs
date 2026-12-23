@@ -24,6 +24,7 @@ mod messages;
 mod opensprinkler;
 mod presence;
 mod tasmota;
+mod vacuums;
 
 use crate::Component;
 use crate::configuration::{HomeSettings, Reading};
@@ -47,6 +48,7 @@ const ALL: &[Entry] = &[
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
     entry::<opensprinkler::Garden>(),
+    entry::<vacuums::Robots>(),
     entry::<messages::Messages>(),
 ];
 

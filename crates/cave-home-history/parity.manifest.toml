@@ -38,7 +38,8 @@ spec_sources     = [
     "Linear-interpolation percentile (NIST/Excel PERCENTILE.INC method) for median and p95",
     "Steinarsson, S. (2013) 'Downsampling Time Series for Visual Representation' — Largest-Triangle-Three-Buckets (LTTB) algorithm, public MSc thesis",
     "Pelkonen et al. (2015) 'Gorilla: A Fast, Scalable, In-Memory Time Series Database', PVLDB 8(12) — delta-of-delta times and XOR numbers",
-    "home-assistant/core 2026.5.2 (Apache-2.0), homeassistant/components/recorder/{const,__init__,core,statistics}.py and homeassistant/components/sensor/recorder.py — read for the behaviour",
+    "home-assistant/core 2026.5.2 (Apache-2.0), homeassistant/components/recorder/{const,__init__,core,statistics}.py and homeassistant/components/sensor/recorder.py, homeassistant/helpers/entityfilter.py — read for the behaviour",
+    "home-assistant/frontend 20260429.0 (Apache-2.0), src/data/history.ts — which attributes its history draws",
     "ADR-023 retention-ladder model (raw / 1-min / 1-hr tiers) — cave-home design doc",
 ]
 ported_at        = "2026-05-29"
@@ -135,20 +136,31 @@ ours = "src/store/{query,zone}.rs"
 spec = "Recorder of the running home: never holds up the bus, bounded queue with a count of what is lost, entities left out by id or kind, a clock that starts in 1970"
 ours = "src/recorder/"
 
+[[mapped]]
+spec = "Averages of angles as directions, meters with last_reset, hours of the home where the clock is half an hour off"
+ours = "src/store/window.rs, src/store/zone.rs"
+
+[[mapped]]
+spec = "Attributes with a history of their own; who is recorded, by id, kind and pattern (helpers/entityfilter.py)"
+ours = "src/recorder/{attributes,choice}.rs"
+
+[[mapped]]
+spec = "The history of an entity taken out of every file, or under another id, also through a power cut"
+ours = "src/store/tidy.rs::{remove,rename}"
+
+[[mapped]]
+spec = "What a page shows of one entity in one answer of limited size, as JSON"
+ours = "src/store/page.rs"
+
 # ---- unmapped (NOT in this crate) ------------------------------------------
 
 [[unmapped]]
-area     = "Attributes other than name, unit, device class and state class"
+area     = "Attributes that are not named in src/recorder/attributes.rs, conversion of units"
 priority = "phase-1b"
-note     = "ADR-023: a change of an attribute alone is not recorded: brightness of a light, the temperature a thermostat measures. Home Assistant keeps all attributes for ten days."
+note     = "ADR-023: kept are name, unit, device class, state class, last_reset, and what people look at over time (brightness and white of a light, temperatures and humidity of climate, humidifier and water heater, positions of covers and valves, percentage of a fan, battery level). Home Assistant keeps all attributes for ten days. Numbers are averaged in the unit they were said in."
 
 [[unmapped]]
-area     = "last_reset of a meter, circular averages (wind direction), conversion of units"
-priority = "phase-1b"
-note     = "ADR-023: a meter of the class `total` is never taken to have begun again; an average of angles is the plain one; numbers are averaged in the unit they were said in."
-
-[[unmapped]]
-area     = "Page in the Portal, start in `cave-home run`, backup and removal of the history of one entity"
+area     = "Page in the Portal, start in `cave-home run`, backup"
 priority = "phase-1b"
 note     = "ADR-023: the interface is there (recorder::Recorder, store::History); the crates that use it are later items."
 
@@ -229,3 +241,7 @@ ours         = "src/store/tests/{scale,version}.rs, examples/much_history.rs (by
 [[spec_test]]
 designed_for = "The recorder in a running home; dating with a wrong clock; the bounded queue"
 ours         = "tests/recorder.rs, src/recorder/tests.rs"
+
+[[spec_test]]
+designed_for = "last_reset, angles, hours at half past, attributes; moving and removing with a power cut at every operation; the answer for a page"
+ours         = "src/store/tests/{more,moved,page}.rs"
