@@ -198,6 +198,58 @@ async fn a_person_can_have_it_in_another_room() -> TestResult {
     house.stop().await
 }
 
+/// The unit in the cellar is where a person has put it, also when something new
+/// is connected to it. What it switches goes its own way.
+#[tokio::test]
+async fn a_new_output_does_not_move_its_unit() -> TestResult {
+    let house = House::start().await?;
+    let attic = house.home.areas().create("Attic")?;
+    let unit = house.home.entities().get("switch.hall_light");
+    let unit = unit.and_then(|entity| entity.device_id).ok_or("no unit")?;
+    house.home.devices().set_area(&unit, Some(&attic.id))?;
+    let place = |channel: &str, (floor, room): (&str, &str)| {
+        house.point.changes(|house| {
+            let channel = &mut house["devices"][serial(2)]["channels"][channel];
+            channel["floor"] = json!(floor);
+            channel["room"] = json!(room);
+            json!({ "devices": { serial(2): {} } })
+        });
+    };
+    place("ch0003", KITCHEN);
+    let id = "switch.unit_in_the_cellar";
+    house.until_state(id, "off").await?;
+    let room = || {
+        house
+            .home
+            .devices()
+            .get(&unit)
+            .and_then(|unit| unit.area_id)
+    };
+    house
+        .until("it has a room", || house.room(id) == "Kitchen")
+        .await?;
+    assert_eq!(room().as_ref(), Some(&attic.id));
+
+    // The unit moves in the app, and a lamp that a person has put somewhere
+    // else does not.
+    let pump = "switch.garden_pump";
+    house.home.entities().set_area(pump, Some(&attic.id))?;
+    house.point.changes(|house| {
+        house["devices"][serial(2)]["room"] = json!(HALL.1);
+        json!({ "devices": { serial(2): {} } })
+    });
+    house
+        .until("the unit is in the hall", || {
+            room() != Some(attic.id.clone())
+        })
+        .await?;
+    house.until_heard().await?;
+    assert_eq!(house.room(pump), "Attic");
+    assert_eq!(house.room("switch.hall_light"), "Hall (Ground floor)");
+    assert_eq!(house.room("switch.coffee_machine"), "Kitchen");
+    house.stop().await
+}
+
 #[tokio::test]
 async fn a_room_with_another_name_stays_the_same_room() -> TestResult {
     let house = House::start().await?;

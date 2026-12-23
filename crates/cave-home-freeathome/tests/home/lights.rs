@@ -94,3 +94,22 @@ async fn every_brightness_comes_back_as_it_went() -> TestResult {
     }
     house.stop().await
 }
+
+/// A lamp behind a dimmer that is set to only switch.
+#[tokio::test]
+async fn a_lamp_that_cannot_be_dimmed_switches_on() -> TestResult {
+    let mut known = crate::house::house();
+    let lamp = &mut known[crate::house::UUID]["devices"][crate::house::serial(26)];
+    if let Some(inputs) = lamp["channels"]["ch0000"]["inputs"].as_object_mut() {
+        inputs.retain(|_, point| point["pairingID"] == json!(1));
+    }
+    let point = crate::point::AccessPoint::with(known).await?;
+    let house = House::with(point, crate::support::quick()).await?;
+    let data = json!({ "brightness": 100 });
+    house
+        .call("light.turn_on", "light.bedroom_ceiling", data)
+        .await?;
+    let written = house.point.commands("Bedroom ceiling");
+    assert_eq!(written, [(1, "1".to_owned())]);
+    house.stop().await
+}
