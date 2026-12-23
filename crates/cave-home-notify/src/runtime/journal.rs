@@ -11,6 +11,256 @@
 //! The files belong to the user the hub runs as, and nobody else can read
 //! them.
 
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, ErrorKind, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+use tokio::sync::oneshot;
+
+/// How long a file that could not be written waits for the next attempt, if
+/// nothing happens before.
+const PAUSE: Duration = Duration::from_secs(30);
+
+/// A file is not written anew for less than this much history.
+const SMALL: u64 = 256 * 1024;
+
+/// All lines a file needs, for writing it anew.
+pub type Contents = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
+/// The file, for whoever has something to write in it.
+#[derive(Debug)]
+pub struct Journal {
+    /// `None` once it is closed.
+    orders: Option<Sender<Order>>,
+    writer: Option<JoinHandle<()>>,
+}
+
+enum Order {
+    Line(String),
+    Answer(oneshot::Sender<()>),
+}
+
+/// The lines so far, on their way to the disk.
+#[derive(Debug)]
+pub struct Written(oneshot::Receiver<()>);
+
+impl Written {
+    /// Wait until the disk has them, or has not taken them: the log says that
+    /// then.
+    pub async fn wait(self) {
+        let _ = self.0.await;
+    }
+}
+
+/// The lines of the file at `path`, none if there is no such file. One that
+/// was being written when the power failed is not whole, and is there all the
+/// same.
+pub fn read(path: &Path) -> io::Result<Vec<String>> {
+    match fs::read(path) {
+        Ok(content) => {
+            let text = String::from_utf8_lossy(&content);
+            Ok(text.lines().map(str::to_owned).collect())
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Put `content` in the place of the file at `path`, which nobody else can
+/// read, all of it or nothing.
+pub fn replace(path: &Path, content: &str) -> io::Result<()> {
+    let mut unfinished = path.as_os_str().to_owned();
+    unfinished.push(".new");
+    let unfinished = PathBuf::from(unfinished);
+    // Left over when the power failed. Without it the permissions are those
+    // given here.
+    match fs::remove_file(&unfinished) {
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&unfinished)?;
+    file.write_all(content.as_bytes())?;
+    file.sync_all()?;
+    fs::rename(&unfinished, path)?;
+    // The name is on the disk as well.
+    match path.parent() {
+        Some(folder) => File::open(folder)?.sync_all(),
+        None => Ok(()),
+    }
+}
+
+impl Journal {
+    /// Begin with the file at `path`, which is written anew with `contents`.
+    /// `what` is in it, for a person: `the messages of the last hours`.
+    ///
+    /// # Errors
+    /// The file cannot be written, or there is no thread for it.
+    pub fn begin(path: PathBuf, what: &'static str, contents: Contents) -> io::Result<Self> {
+        let mut paper = Paper {
+            path,
+            what,
+            contents,
+            file: None,
+            size: 0,
+            worth: 0,
+            has_failed: false,
+        };
+        paper.write_anew()?;
+        let (orders, inbox) = channel();
+        let writer = thread::Builder::new()
+            .name("notify-disk".to_owned())
+            .spawn(move || paper.write(&inbox))?;
+        Ok(Self {
+            orders: Some(orders),
+            writer: Some(writer),
+        })
+    }
+
+    /// Write `line` behind the others. It must have no line break in it.
+    pub fn add(&self, line: String) {
+        self.order(Order::Line(line));
+    }
+
+    /// The lines so far.
+    pub fn written(&self) -> Written {
+        let (answer, written) = oneshot::channel();
+        self.order(Order::Answer(answer));
+        Written(written)
+    }
+
+    fn order(&self, order: Order) {
+        if let Some(orders) = &self.orders {
+            let _ = orders.send(order);
+        }
+    }
+}
+
+/// Everything that was ordered is written first.
+impl Drop for Journal {
+    fn drop(&mut self) {
+        self.orders = None;
+        if let Some(writer) = self.writer.take() {
+            let _ = writer.join();
+        }
+    }
+}
+
+/// The file, for the thread that writes it.
+struct Paper {
+    path: PathBuf,
+    what: &'static str,
+    contents: Contents,
+    /// `None` when it has to be written anew.
+    file: Option<File>,
+    size: u64,
+    /// How large it was when it was new.
+    worth: u64,
+    has_failed: bool,
+}
+
+impl Paper {
+    fn write(mut self, inbox: &Receiver<Order>) {
+        loop {
+            let first = if self.file.is_some() {
+                inbox.recv().map_err(|_| RecvTimeoutError::Disconnected)
+            } else {
+                inbox.recv_timeout(PAUSE)
+            };
+            let mut orders = match first {
+                Ok(order) => vec![order],
+                Err(RecvTimeoutError::Timeout) => Vec::new(),
+                Err(RecvTimeoutError::Disconnected) => break,
+            };
+            orders.extend(inbox.try_iter());
+            let mut lines = String::new();
+            let mut answers = Vec::new();
+            for order in orders {
+                match order {
+                    Order::Line(line) => {
+                        lines.push_str(&line);
+                        lines.push('\n');
+                    }
+                    Order::Answer(answer) => answers.push(answer),
+                }
+            }
+            let written = self.add(&lines);
+            self.say(written);
+            for answer in answers {
+                let _ = answer.send(());
+            }
+        }
+        if self.file.is_none() {
+            let written = self.write_anew();
+            self.say(written);
+        }
+    }
+
+    fn add(&mut self, lines: &str) -> io::Result<()> {
+        let added = u64::try_from(lines.len()).unwrap_or(u64::MAX);
+        let is_long = self.size.saturating_add(added) > (2 * self.worth).max(SMALL);
+        let Some(file) = self.file.as_mut().filter(|_| !is_long) else {
+            // What the lines say is part of the contents already.
+            return self.write_anew();
+        };
+        let written = file
+            .write_all(lines.as_bytes())
+            .and_then(|()| file.sync_data());
+        if written.is_ok() {
+            self.size += added;
+        } else {
+            // There may be a part of them in it.
+            self.file = None;
+        }
+        written
+    }
+
+    fn write_anew(&mut self) -> io::Result<()> {
+        self.file = None;
+        let mut content = (self.contents)().join("\n");
+        if !content.is_empty() {
+            content.push('\n');
+        }
+        replace(&self.path, &content)?;
+        self.file = Some(OpenOptions::new().append(true).open(&self.path)?);
+        self.size = u64::try_from(content.len()).unwrap_or(u64::MAX);
+        self.worth = self.size;
+        Ok(())
+    }
+
+    /// The log says once that nothing can be written, and once that it can.
+    fn say(&mut self, written: io::Result<()>) {
+        let (what, path) = (self.what, self.path.display());
+        match written {
+            Err(error) if !self.has_failed => {
+                tracing::error!(
+                    target: "cave_home_notify",
+                    "{what} cannot be kept in `{path}` at the moment ({error}) — make room on the \
+                     disk; what is not kept is gone after a restart"
+                );
+                self.has_failed = true;
+            }
+            Ok(()) if self.has_failed => {
+                tracing::warn!(target: "cave_home_notify", "{what} are kept in `{path}` again");
+                self.has_failed = false;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Whether others than its owner can read or change the file at `path`.
+pub fn is_open_to_others(path: &Path) -> io::Result<bool> {
+    Ok(fs::metadata(path)?.permissions().mode() & 0o077 != 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

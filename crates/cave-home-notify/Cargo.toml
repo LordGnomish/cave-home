@@ -67,7 +67,7 @@ base64      = { version = "0.22", optional = true }
 form_urlencoded = { version = "1", optional = true }
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink"], optional = true }
 # Secrets come from the random source of the operating system.
-getrandom   = { version = "0.4", optional = true }
+getrandom   = { version = "0.4", features = ["std"], optional = true }
 # `notifications.yaml`, with the line of everything in it: the parser that
 # cave-home-automation reads rules with.
 granit-parser = { version = "3", default-features = false, features = ["std"], optional = true }

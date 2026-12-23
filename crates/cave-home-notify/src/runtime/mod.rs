@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What talks to phones, disks, other servers and the home.
 
+mod accounts;
 mod actions;
 mod board;
+mod journal;
 mod message;
+mod post;
+mod secrets;
 mod times;
 
 use std::time::{SystemTime, UNIX_EPOCH};
