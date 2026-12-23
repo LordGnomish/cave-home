@@ -251,7 +251,8 @@ fn where_it_is_noon() -> String {
 }
 
 /// The rules: the car takes what there is to spare, and every two seconds, once
-/// the roof has made more than 1.5 kWh today, it may take more.
+/// the roof has made more than 1.5 kWh today, it may take more. Until then it is
+/// to take less: that tells the test that the day is known.
 const RULES: &str = r#"
 - alias: "The car takes what is to spare"
   triggers:
@@ -279,10 +280,27 @@ const RULES: &str = r#"
         entity_id: number.garage_charge_limit
       data:
         value: 77
+- alias: "Nothing yet"
+  triggers:
+    - trigger: time_pattern
+      seconds: "/2"
+  conditions:
+    - condition: numeric_state
+      entity_id: sensor.solar_energy_today
+      above: -1
+      below: 1.5
+  actions:
+    - action: number.set_value
+      target:
+        entity_id: number.garage_charge_limit
+      data:
+        value: 44
 "#;
 
 const NOW: &str = "POST /api/loadpoints/1/mode/now";
 const MORE: &str = "POST /api/loadpoints/1/limitsoc/77";
+
+const NOTHING_YET: &str = "POST /api/loadpoints/1/limitsoc/44";
 
 const PASSWORD: &str = "sunny-side-4711";
 
@@ -358,11 +376,8 @@ energy:
         all.iter().all(|id| said.contains(id)).then_some(())
     };
     until("the list of the devices", listed).await?;
-    // The day of the balance has begun with 10 kWh when that is in its file.
-    let has_begun = || {
-        let kept = std::fs::read_to_string(folder.join("energy.json")).ok()?;
-        kept.contains("roof_total_energy").then_some(())
-    };
+    // The day of the balance has begun, with 10 kWh at the counter.
+    let has_begun = || (times(&wallbox, NOTHING_YET) > 0).then_some(());
     until("the begin of the day", has_begun).await?;
     assert_eq!(times(&wallbox, NOW), 0);
     assert_eq!(times(&wallbox, MORE), 0);

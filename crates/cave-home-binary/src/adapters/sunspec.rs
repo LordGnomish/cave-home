@@ -54,7 +54,7 @@ fn settings(section: &Section<'_>, home: &HomeSettings) -> Vec<SunSpecConfig> {
             continue;
         };
         let address = house::address(&block, PORT, section.found);
-        let pace = house::pace(&block);
+        let asked = house::pace(&block);
         let units = block.field("units").map_or_else(
             || vec![1],
             |field| {
@@ -75,14 +75,14 @@ fn settings(section: &Section<'_>, home: &HomeSettings) -> Vec<SunSpecConfig> {
         block.finish();
         let Some(address) = address else { continue };
         let place = Place { address, units };
-        if let Some(config) = configs.iter_mut().find(|config| config.pace == pace) {
+        if let Some(config) = configs.iter_mut().find(|config| config.pace == asked) {
             config.places.push(place);
         } else {
             configs.push(SunSpecConfig {
                 places: vec![place],
                 site: house::site(home),
                 language: house::language(home),
-                pace,
+                pace: asked,
             });
         }
     }
