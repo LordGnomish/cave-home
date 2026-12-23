@@ -70,6 +70,8 @@ pub mod antiflap;
 pub mod balance;
 pub mod current;
 pub mod error;
+#[cfg(feature = "home")]
+pub mod home;
 pub mod label;
 pub mod mode;
 pub mod phase;
