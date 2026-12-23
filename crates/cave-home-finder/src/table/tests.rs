@@ -464,6 +464,7 @@ fn a_gateway_of_somebody_else_that_says_the_name_of_philips_is_no_hue_bridge() {
             name: text("Phoscon-GW"),
             maker: text("Royal Philips Electronics"),
             maker_page: text("http://www.dresden-elektronik.de"),
+            serial: text("02005eaa0023"),
             model: text("Philips hue bridge 2015"),
             ..Description::default()
         },

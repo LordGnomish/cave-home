@@ -168,6 +168,35 @@ fn a_question_of_another_hub_that_knows_more_does_not_count() {
 }
 
 #[test]
+fn a_question_with_more_known_answers_behind_it_does_not_count() {
+    // Nobody can say yet what the other hub knows.
+    let (mut listener, start) = listener();
+    asked(&mut listener, start, 100);
+    let next = listener.wake().unwrap_or(start);
+    let mut other = questions(&[Name::of("_hue._tcp.local")], &[]);
+    other[0][2] |= 0x02;
+    listener.hear(LINK, at("192.0.2.2"), &other[0], a_second_before(next));
+    let sent = listener.due(next);
+    let count = Message::read(&sent[0].1).map(|message| message.questions.len());
+    assert_eq!(count, Ok(2));
+}
+
+#[test]
+fn a_question_whose_answer_only_the_other_hub_hears_does_not_count() {
+    let (mut listener, start) = listener();
+    asked(&mut listener, start, 100);
+    let next = listener.wake().unwrap_or(start);
+    let mut other = questions(&[Name::of("_hue._tcp.local")], &[]);
+    // The class is the last thing in the message.
+    let class = other[0].len() - 2;
+    other[0][class] |= 0x80;
+    listener.hear(LINK, at("192.0.2.2"), &other[0], a_second_before(next));
+    let sent = listener.due(next);
+    let count = Message::read(&sent[0].1).map(|message| message.questions.len());
+    assert_eq!(count, Ok(2));
+}
+
+#[test]
 fn the_own_question_that_comes_back_does_not_count_as_one_of_another_hub() {
     let (mut listener, start) = listener();
     let mut rounds = 0;
@@ -368,6 +397,29 @@ fn a_goodbye_counts_after_one_second_and_not_if_the_device_is_back_by_then() {
     assert!(listener.wake() <= Some(start + Duration::from_secs(7)));
     let _ = listener.due(start + Duration::from_secs(7));
     assert_eq!(names(&listener), [""; 0]);
+}
+
+#[test]
+fn a_goodbye_of_the_service_alone_is_one_as_well() {
+    let (mut listener, start) = listener();
+    let hall = hue("Hall", "192.0.2.9");
+    hear(&mut listener, &hall, start);
+    hear(&mut listener, &hall.goodbye().only_service(), start);
+    let _ = listener.due(start + SECOND);
+    assert_eq!(names(&listener), [""; 0]);
+}
+
+#[test]
+fn looking_again_all_the_time_does_not_keep_the_question_back() {
+    let (mut listener, start) = listener();
+    asked(&mut listener, start, 100);
+    let mut count = 0;
+    for step in 0..100 {
+        let now = start + Duration::from_secs(100) + Duration::from_millis(step * 10);
+        listener.look_again(now);
+        count += listener.due(now).len();
+    }
+    assert!((4..=50).contains(&count), "{count} questions in a second");
 }
 
 #[test]

@@ -133,6 +133,34 @@ async fn a_knx_gateway_and_a_doorbell_answer() -> TestResult {
 }
 
 #[tokio::test]
+async fn one_address_has_ten_gateways_at_most() -> TestResult {
+    let (folder, ports) = (Folder::new()?, ports()?);
+    let group = SocketAddrV4::new(Ipv4Addr::new(224, 0, 23, 12), ports.knx);
+    let finder = Finder::start(config(&folder, ports))?;
+    // It answers with another serial number each time, and is asked often.
+    let count = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
+    let number = std::sync::Arc::clone(&count);
+    let _gateway = Neighbour::start(Ipv4Addr::new(127, 0, 0, 30), group, move |_| {
+        let number = number.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Some(crate::knx::tests::answer(
+            3671,
+            [0, 0xfa, 0, 0, 0, number],
+            "Office",
+        ))
+    })?;
+    super::until(|| {
+        finder.look_again();
+        count.load(std::sync::atomic::Ordering::SeqCst) >= 15
+    })
+    .await?;
+    list(&finder, |list| list.len() == 10).await?;
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert_eq!(finder.list().len(), 10);
+    finder.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_searches_are_few() -> TestResult {
     let (folder, ports) = (Folder::new()?, ports()?);
     let ears = listen(*ssdp(ports).ip(), Ipv4Addr::LOCALHOST, ports.ssdp)?;

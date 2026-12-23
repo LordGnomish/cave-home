@@ -60,6 +60,20 @@ async fn what_was_found_and_ignored_is_there_after_a_restart() -> TestResult {
 }
 
 #[tokio::test]
+async fn what_was_found_is_in_the_file_when_the_stop_is_over() -> TestResult {
+    let (folder, ports) = (Folder::new()?, ports()?);
+    let _devices = Announcers::start(ports, vec![strip(1)])?;
+    let finder = Finder::start(config(&folder, ports))?;
+    let found = list(&finder, |list| list.len() == 1).await?;
+    finder.stop().await;
+    let finder = Finder::start(config(&folder, ports))?;
+    let ids: Vec<_> = finder.list().into_iter().map(|one| one.id).collect();
+    assert_eq!(ids, [found[0].id.as_str()]);
+    finder.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn what_is_ignored_is_in_the_file_before_the_answer() -> TestResult {
     let (folder, ports) = (Folder::new()?, ports()?);
     let _devices = Announcers::start(ports, vec![strip(1)])?;

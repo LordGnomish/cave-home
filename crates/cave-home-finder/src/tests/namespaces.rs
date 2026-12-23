@@ -8,7 +8,7 @@
 //! `unshare` and `ip` and the right to use them; where one is missing the test
 //! says so and is over.
 
-use super::devices::{Announcers, Neighbour, listen};
+use super::devices::{Announcers, Neighbour, Page, listen};
 use super::finding::not_here;
 use super::{PATIENCE, change, list, until};
 use crate::testing::{Answer, Folder, TestResult};
@@ -107,7 +107,7 @@ async fn the_hub() -> TestResult {
     let containers = Ipv4Addr::new(198, 51, 100, 1);
     let other = listen(Ipv4Addr::new(224, 0, 0, 251), containers, 5353)?;
     let (_, mut changes) = finder.watch();
-    let found = list(&finder, |list| list.len() == 2).await?;
+    let found = list(&finder, |list| list.len() == 3).await?;
     let place = |name: &str| {
         let device = found.iter().find(|one| one.name.as_deref() == Some(name));
         device.map(|one| one.place.clone())
@@ -116,6 +116,7 @@ async fn the_hub() -> TestResult {
     assert_eq!(place("Shelf"), Some(strip));
     let gateway = Place::Network(vec!["192.0.2.9:3671".parse()?]);
     assert_eq!(place("Near"), Some(gateway));
+    assert!(place("Box").is_some());
     assert_eq!(finder.troubles(), []);
 
     let mut buffer = [0; 9000];
@@ -132,17 +133,18 @@ async fn the_hub() -> TestResult {
     until(|| finder.troubles() == [Trouble::NoNetwork]).await?;
     ip("link set home0 up")?;
     until(|| finder.troubles().is_empty()).await?;
-    assert_eq!(finder.list().len(), 2);
+    assert_eq!(finder.list().len(), 3);
     std::fs::write(folder.join("goodbye"), "")?;
     change(&mut changes, |change| matches!(change, Change::Gone(_))).await?;
     // What is in the network of the containers was never there, and neither
     // was the gateway that answers from a network the hub is not in.
     let names: Vec<_> = finder.list().into_iter().map(|one| one.name).collect();
-    assert_eq!(names, [Some("Near".to_owned())]);
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert!(!names.contains(&Some("Far".to_owned())));
 
     // The strip is back, and then the cable is out for good.
     std::fs::remove_file(folder.join("goodbye"))?;
-    list(&finder, |list| list.len() == 2).await?;
+    list(&finder, |list| list.len() == 3).await?;
     ip("link del home0")?;
     list(&finder, <[_]>::is_empty).await?;
     finder.stop().await;
@@ -184,6 +186,22 @@ async fn the_device() -> TestResult {
     };
     let _near = gateway(own, 1, "Near")?;
     let _far = gateway(Ipv4Addr::new(203, 0, 113, 9), 2, "Far")?;
+    ip("addr add 192.0.2.10/24 dev device0")?;
+    let router = Ipv4Addr::new(192, 0, 2, 10);
+    let page = Page::start(
+        router,
+        "<root><device><deviceType>urn:schemas-upnp-org:device:InternetGatewayDevice:1\
+         </deviceType><friendlyName>Box</friendlyName></device></root>",
+    )
+    .await?;
+    let answer = format!(
+        "HTTP/1.1 200 OK\r\nLOCATION: http://{}/\r\nUSN: uuid:1::upnp:rootdevice\r\n\r\n",
+        page.place
+    );
+    let _router = Neighbour::start_in(own, router, crate::ssdp::GROUP, move |question| {
+        let is_search = question.starts_with(b"M-SEARCH");
+        is_search.then(|| answer.clone().into_bytes())
+    })?;
     // The hub ends this program. If the hub has failed, the folder is gone.
     while folder.exists() {
         tokio::time::sleep(Duration::from_millis(100)).await;
