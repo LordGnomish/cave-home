@@ -14,7 +14,7 @@
 //! No real device has been connected yet.
 //!
 //! What came after the milestone and needs the same people is here as well:
-//! [`by_hand`] and [`configuration`].
+//! [`by_hand`] and [`configuration`], with a light strip ([`light_strip`]).
 
 #[path = "../address/mod.rs"]
 mod address;
@@ -22,6 +22,7 @@ mod browser;
 mod by_hand;
 mod configuration;
 mod criterion;
+mod light_strip;
 mod log;
 mod program;
 #[path = "../scratch/mod.rs"]

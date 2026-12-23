@@ -3,10 +3,12 @@
 //! a mistake takes nothing away that worked before.
 
 use crate::address::own_address;
+use crate::light_strip::LightStrip;
 use crate::program::{Program, says};
 use crate::scratch::Scratch;
 use crate::support::{TestError, TestResult};
 use cave_home_history::store::{self, History};
+use serde_json::{Value, json};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -1049,6 +1051,53 @@ async fn rules_that_were_taken_out_stay_out() -> TestResult {
         with_a_slip.starts_with("your home follows no rules until"),
         "{with_a_slip}"
     );
+    Ok(())
+}
+
+/// Its address is all there is to write. The strip says the rest itself, and the
+/// rules know it by its name. One without power is a line, and comes later.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_light_strip_is_in_the_home_by_its_address() -> TestResult {
+    let mut strip = LightStrip::plug_in().await?;
+    let nobody = TcpListener::bind((own_address(), 0))?.local_addr()?;
+    let folder = home_with(&[
+        (
+            FILE,
+            &format!(
+                "\
+wled:
+  - {}
+  - !secret attic
+automation:
+  - alias: No light on the shelf
+    triggers: [{{trigger: state, entity_id: light.shelf, to: \"on\"}}]
+    actions: [{{action: light.turn_off, target: {{entity_id: light.shelf}}}}]
+",
+                strip.address
+            ),
+        ),
+        ("secrets.yaml", &format!("attic: http://{nobody}/\n")),
+    ])?;
+    let path = folder.path();
+    assert_eq!(check(path)?.1, 0);
+    let mut home = Program::run(path, &[]).await?;
+    home.said("cave-home: your home connects to your light strips")?;
+    let silent = "cave-home: the light strip at the secret attic does not answer — check that it \
+                  has power, and that this is still its address";
+    if home.said(silent).is_err() {
+        home.wait_for(silent).await?;
+    }
+    // The home knows that it is off, before somebody presses its button.
+    for page in ["/presets.json", "/json/si", "/json/si"] {
+        strip.is_asked(page).await?;
+    }
+    strip.press();
+    let told: Value = serde_json::from_str(&strip.is_asked("/json/state").await?)?;
+    assert_eq!(told["on"], json!(false));
+    let printed = home.stop().await?.join("\n");
+    assert!(!printed.contains(&nobody.to_string()), "{printed}");
+    let known = says(&["devices", "--data-dir", &path.to_string_lossy()])?;
+    assert!(known.contains("light.shelf"), "{known}");
     Ok(())
 }
 
