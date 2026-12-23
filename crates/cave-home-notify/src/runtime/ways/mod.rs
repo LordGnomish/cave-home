@@ -596,6 +596,38 @@ mod tests {
         Ok(())
     }
 
+    /// Only what is older and has the same name goes, also in the file.
+    #[tokio::test]
+    async fn a_newer_message_takes_the_place_of_older_ones() -> TestResult {
+        let named = |id: &str, name: &str| {
+            let message = json!({
+                "id": id, "time": 1, "event": "message", "topic": "ben", "sequence_id": name,
+            });
+            serde_json::from_value::<Parcel>(json!({ "until": u32::MAX, "message": message }))
+        };
+        let (lane, scratch) = lane("names", &["a".to_owned()])?;
+        for (id, name) in [
+            ("b", "door"),
+            ("c", "gate"),
+            ("d", "door"),
+            ("e", "door"),
+            ("f", "door"),
+        ] {
+            lane.add(named(id, name)?);
+        }
+        lane.replaced(&named("e", "door")?);
+        let left = |lane: &Lane| -> Vec<String> {
+            let waiting = lane.waiting.lock();
+            waiting.iter().map(|it| it.message.id.clone()).collect()
+        };
+        assert_eq!(left(&lane), ["a", "c", "e", "f"]);
+        lane.journal.close();
+        let lines = journal::read(&scratch.0.join(format!("{FILES}names.jsonl")))?;
+        let done = lines.iter().filter(|line| line.contains("done")).count();
+        assert_eq!(done, 2);
+        Ok(())
+    }
+
     #[test]
     fn a_pause_is_twice_the_last_one() {
         let seconds = Duration::from_secs;

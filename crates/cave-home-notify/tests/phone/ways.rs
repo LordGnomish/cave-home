@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The other ways out of the home, and the word that wakes an iPhone.
 
-use crate::others::{HANGS_UP, Mail, SILENCE, Web, acceptor, log};
+use crate::others::{HANGS_UP, Mail, NO_GOODBYE, NO_SIGN_IN, SILENCE, WORKS, Web, acceptor, log};
 use crate::support::{Hub, Scratch, TestError, TestResult, json, texts, wide, within};
 use cave_home_notify::{Limits, SECRETS_FILE};
 use serde_json::{Value, json};
@@ -163,7 +163,8 @@ async fn an_email_needs_a_certificate_that_is_known() -> TestResult {
     );
     let hub = hub(scratch, "stranger", &fields).await?;
     tell(&hub, "ben", json!({ "message": "a" })).await?;
-    log().line("`stranger`", "tried again").await?;
+    let line = log().line("`stranger`", "certificate").await?;
+    assert!(line.contains("messages by"), "{line}");
     assert!(mail.letters.try_recv().is_err());
     Ok(())
 }
@@ -179,7 +180,8 @@ async fn an_email_needs_encryption() -> TestResult {
     );
     let hub = hub(Scratch::new()?, "open", &fields).await?;
     tell(&hub, "ben", json!({ "message": "a" })).await?;
-    log().line("`open`", "").await?;
+    let line = log().line("`open`", "encryption").await?;
+    assert!(line.contains("messages by"), "{line}");
     assert!(mail.letters.try_recv().is_err());
     Ok(())
 }
@@ -716,6 +718,164 @@ fn letters(address: SocketAddr, scratch: &Scratch) -> String {
         address.port(),
         scratch.path().join("certificate.pem").display(),
     )
+}
+
+/// A sign-in that the mail server does not know is nothing about one letter.
+#[tokio::test]
+async fn an_email_needs_a_sign_in_that_the_server_knows() -> TestResult {
+    let scratch = Scratch::new()?;
+    let mut mail = Mail::new(&scratch, false, &[NO_SIGN_IN; 50]).await?;
+    scratch.write(SECRETS_FILE, "no_sign_in: pass word\n")?;
+    let fields = letters(mail.address, &scratch) + "    user: hub\n";
+    let hub = hub(scratch, "no_sign_in", &fields).await?;
+    tell(&hub, "ben", json!({ "message": "a" })).await?;
+    let line = log().line("`no_sign_in`", "sign-in").await?;
+    assert!(line.contains("messages by"), "{line}");
+    assert!(mail.letters.try_recv().is_err());
+    Ok(())
+}
+
+/// A mail server that takes the connection and says nothing has no trouble with
+/// the letter, which it has not seen.
+#[tokio::test]
+async fn a_mail_server_that_does_not_greet_is_away() -> TestResult {
+    log();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let fields = letters(listener.local_addr()?, &Scratch::new()?);
+    let fields = fields.lines().filter(|line| !line.contains("certificate"));
+    let fields: Vec<&str> = fields.collect();
+    let limits = Limits {
+        delivery_patience: Duration::from_millis(300),
+        ..soon()
+    };
+    let settings = with_way("mute", &(fields.join("\n") + "\n"));
+    let hub = Hub::with(&settings, limits).await?;
+    tell(&hub, "ben", json!({ "message": "a" })).await?;
+    let line = log().line("`mute`", "does not answer").await?;
+    assert!(line.contains("messages by"), "{line}");
+    Ok(())
+}
+
+/// Whoever takes a while to say that they have it gets it a few times, and not
+/// for hours. The log says that it can be there more than once.
+#[tokio::test]
+async fn a_slow_receiver_has_more_time_each_time() -> TestResult {
+    let limits = Limits {
+        delivery_patience: Duration::from_millis(500),
+        ..soon()
+    };
+    log();
+    // It has 500 milliseconds, then 1000, then 2000.
+    let mut web = Web::new(&[WORKS; 50]).await?;
+    let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+    let hub = Hub::with(&with_way("worker", &fields), limits.clone()).await?;
+    tell(&hub, "ben", json!({ "message": "a" })).await?;
+    log().line("`worker`", "takes every message again").await?;
+    let line = log().line("`worker`", "does not answer").await?;
+    assert!(line.contains("may have the message already"), "{line}");
+    let mut copies = 0;
+    while web.requests.try_recv().is_ok() {
+        copies += 1;
+    }
+    assert!((2..=3).contains(&copies), "{copies}");
+
+    let scratch = Scratch::new()?;
+    let mut mail = Mail::new(&scratch, false, &[WORKS; 50]).await?;
+    let fields = letters(mail.address, &scratch);
+    let hub = Hub::start(scratch, &with_way("slow_post", &fields), limits).await?;
+    tell(&hub, "ben", json!({ "message": "a" })).await?;
+    log()
+        .line("`slow_post`", "takes every message again")
+        .await?;
+    let mut copies = 0;
+    while mail.letters.try_recv().is_ok() {
+        copies += 1;
+    }
+    assert!((2..=3).contains(&copies), "{copies}");
+    Ok(())
+}
+
+/// A letter has been taken when the mail server says so, whatever comes after.
+#[tokio::test]
+async fn a_letter_needs_no_goodbye() -> TestResult {
+    let scratch = Scratch::new()?;
+    let mut mail = Mail::new(&scratch, false, &[NO_GOODBYE; 50]).await?;
+    let fields = letters(mail.address, &scratch);
+    let limits = Limits {
+        delivery_patience: Duration::from_secs(4),
+        ..soon()
+    };
+    let hub = Hub::start(scratch, &with_way("rude", &fields), limits).await?;
+    for text in ["one", "two", "three"] {
+        tell(&hub, "ben", json!({ "message": text })).await?;
+    }
+    for text in ["one", "two", "three"] {
+        let letter = mail.next().await?.text;
+        assert!(letter.contains(text), "{letter}");
+    }
+    Ok(())
+}
+
+/// A letter that had to wait says when it was written.
+#[tokio::test]
+async fn a_letter_has_the_date_of_its_message() -> TestResult {
+    let scratch = Scratch::new()?;
+    let message = json!({
+        "id": "AAAAAAAAAAAA", "time": 784_111_777, "event": "message", "topic": "ben",
+        "message": "old",
+    });
+    let line = json!({ "added": { "until": u32::MAX, "message": message } });
+    scratch.write("notifications-outbox-late.jsonl", &format!("{line}\n"))?;
+    let mut mail = Mail::new(&scratch, false, &[]).await?;
+    let fields = letters(mail.address, &scratch);
+    let _hub = hub(scratch, "late", &fields).await?;
+    let letter = mail.next().await?.text;
+    assert!(
+        letter.contains("\nDate: Sun, 06 Nov 1994 08:49:37 "),
+        "{letter}"
+    );
+    Ok(())
+}
+
+/// What a newer message has replaced does not come back, as on the phones of
+/// this home. Another web address is told everything.
+#[tokio::test]
+async fn an_old_message_does_not_replace_a_newer_one() -> TestResult {
+    for (kind, trouble) in [
+        ("ntfy", "502 Later"),
+        ("ntfy", HANGS_UP),
+        ("webhook", "502 Later"),
+    ] {
+        let mut is_first = true;
+        let mut web = Web::with(move |request| {
+            let is_open = request.body.contains("open");
+            let is_bad = is_open && std::mem::take(&mut is_first);
+            if is_bad { trouble } else { "200 OK" }.to_owned()
+        })
+        .await?;
+        let fields = format!(
+            "    type: {kind}\n    address: http://{}/door\n",
+            web.address
+        );
+        let limits = Limits {
+            first_pause: Duration::from_millis(300),
+            ..wide()
+        };
+        log();
+        let hub = Hub::with(&with_way("porch", &fields), limits).await?;
+        for text in ["open", "closed"] {
+            let data = json!({ "message": text, "data": { "tag": "door" } });
+            tell(&hub, "ben", data).await?;
+        }
+        for text in ["open", "closed"] {
+            assert!(web.next().await?.body.contains(text), "{kind}: {text}");
+        }
+        // The next try of the first one would be before this.
+        sleep(Duration::from_millis(900)).await;
+        let comes_back = web.requests.try_recv().is_ok();
+        assert_eq!(comes_back, kind == "webhook", "{kind}, {trouble}");
+    }
+    Ok(())
 }
 
 /// A server that wants nothing of it will not want it later either.

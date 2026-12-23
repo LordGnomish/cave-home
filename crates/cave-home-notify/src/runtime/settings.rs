@@ -1006,6 +1006,28 @@ no_repeats_within: 1m
         let ways = [
             ("webhook", "hooks.example.com/a/b", "`hooks.example.com/…`"),
             ("webhook", "hooks.example.com?a=b", "`hooks.example.com/…`"),
+            (
+                "webhook",
+                "hooks.example.com/a/b?to=http://x/a",
+                "`hooks.example.com/…`",
+            ),
+            (
+                "webhook",
+                "hooks.example.com?to=http://a/b",
+                "`hooks.example.com/…`",
+            ),
+            (
+                "webhook",
+                "hooks.example.com#://a/b",
+                "`hooks.example.com/…`",
+            ),
+            ("webhook", r"hooks.example.com\a\b", "`hooks.example.com/…`"),
+            (
+                "webhook",
+                r"hooks.example.com\://a/b",
+                "`hooks.example.com/…`",
+            ),
+            ("webhook", r"ftp://example.com\a\b", "`ftp://example.com/…`"),
             ("webhook", "ftp://example.com/a/b", "`ftp://example.com/…`"),
             ("webhook", "example.com", "`example.com`"),
             ("webhook", "/a/b", "`/…`"),
@@ -1020,7 +1042,9 @@ no_repeats_within: 1m
             let problems = Settings::from_text(&file).err().unwrap_or_default();
             let said = text(&problems);
             assert!(said.contains(expected), "{address}: {said}");
-            assert!(!said.contains("a/b") && !said.contains("a=b"), "{said}");
+            for behind in ["a/b", "a=b", r"a\b", "to="] {
+                assert!(!said.contains(behind), "{said}");
+            }
         }
     }
 

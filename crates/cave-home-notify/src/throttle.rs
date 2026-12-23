@@ -241,10 +241,10 @@ mod tests {
     }
 
     #[test]
-    fn dedup_forgets_one_topic() -> TestResult {
+    fn dedup_forgets_what_is_gone() -> TestResult {
         let mut cache = DedupCache::new(60);
         assert!(cache.admit(&note_at("leak", 0)?) && cache.admit(&note_at("door", 0)?));
-        cache.forget(&topic("leak")?);
+        cache.forget(|key| key.topic() == "leak" && key.body() == "Kitchen");
         assert!(cache.admit(&note_at("leak", 1)?));
         assert!(!cache.admit(&note_at("door", 1)?));
         Ok(())
