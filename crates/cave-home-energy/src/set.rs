@@ -3,7 +3,7 @@
 //!
 //! The home itself has none for `number` and `select` yet. So each adapter
 //! has its own for as long as it runs, `evcc.set_value` and
-//! `evcc.select_option` say. They take what `number.set_value` and
+//! `evcc.select_option` say, and shares them with others of its kind. They take what `number.set_value` and
 //! `select.select_option` of Home Assistant take
 //! (`components/{number,select}/__init__.py`, release 2026.5.2), and an
 //! `entity_id` in the ways the home has: one, several with commas between
@@ -21,7 +21,7 @@ use parking_lot::Mutex;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use thiserror::Error;
 
 const SET_VALUE: &str = "set_value";
@@ -102,11 +102,31 @@ pub trait Settable: Send + Sync {
 
 type Table = Mutex<BTreeMap<String, (Allowed, Arc<dyn Settable>)>>;
 
+/// The two services of one kind of adapter in one home, which all of that kind
+/// share.
+struct Shared {
+    registry: Weak<ServiceRegistry>,
+    platform: &'static str,
+    table: Arc<Table>,
+    /// How many adapters have them.
+    users: usize,
+}
+
+impl Shared {
+    fn is_for(&self, registry: &Arc<ServiceRegistry>, platform: &str) -> bool {
+        self.platform == platform && std::ptr::eq(self.registry.as_ptr(), Arc::as_ptr(registry))
+    }
+}
+
+/// The services there are in this process. Whoever registers or removes some
+/// holds this, so that nobody removes what somebody else has just registered.
+static ALL: Mutex<Vec<Shared>> = Mutex::new(Vec::new());
+
 /// The two services of one adapter, for as long as this lives.
 pub struct Settings {
     registry: Arc<ServiceRegistry>,
     platform: &'static str,
-    table: Arc<Table>,
+    places: Places,
 }
 
 impl fmt::Debug for Settings {
@@ -117,69 +137,119 @@ impl fmt::Debug for Settings {
 
 impl Drop for Settings {
     fn drop(&mut self) {
-        for service in [SET_VALUE, SELECT_OPTION] {
-            self.registry.remove(self.platform, service);
+        for entity_id in self.places.mine.lock().iter() {
+            self.places.table.lock().remove(entity_id);
         }
-        self.table.lock().clear();
+        self.leave(&mut ALL.lock());
+    }
+}
+
+impl Settings {
+    /// Remove the services if nobody else in `all` has them.
+    fn leave(&self, all: &mut Vec<Shared>) {
+        let mut places = all.iter();
+        let place = places.position(|shared| shared.is_for(&self.registry, self.platform));
+        let Some(place) = place else {
+            return;
+        };
+        all[place].users -= 1;
+        if all[place].users == 0 {
+            all.swap_remove(place);
+            for service in [SET_VALUE, SELECT_OPTION] {
+                self.registry.remove(self.platform, service);
+            }
+        }
     }
 }
 
 /// What an adapter puts its entities in.
 #[derive(Clone)]
-pub struct Places(Arc<Table>);
+pub struct Places {
+    table: Arc<Table>,
+    /// Those of this adapter.
+    mine: Arc<Mutex<BTreeSet<String>>>,
+}
 
 impl fmt::Debug for Places {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_list().entries(self.0.lock().keys()).finish()
+        f.debug_list().entries(self.mine.lock().iter()).finish()
     }
 }
 
 impl Places {
     /// Have `entity_id` set by `way`, within what is `allowed`.
     pub fn put(&self, entity_id: &str, allowed: Allowed, way: Arc<dyn Settable>) {
-        self.0.lock().insert(entity_id.to_owned(), (allowed, way));
+        self.mine.lock().insert(entity_id.to_owned());
+        let mut table = self.table.lock();
+        table.insert(entity_id.to_owned(), (allowed, way));
     }
 
     /// `entity_id` cannot be set any more.
     pub fn remove(&self, entity_id: &str) {
-        self.0.lock().remove(entity_id);
+        self.mine.lock().remove(entity_id);
+        self.table.lock().remove(entity_id);
     }
 }
 
 impl Settings {
-    /// Register `platform.set_value` and `platform.select_option`.
+    /// Register `platform.set_value` and `platform.select_option`, or share
+    /// them with the other adapters of that kind.
     #[must_use]
     pub fn register(registry: Arc<ServiceRegistry>, platform: &'static str) -> Self {
-        let table = Arc::<Table>::default();
-        for service in [SET_VALUE, SELECT_OPTION] {
-            let places = table.clone();
-            registry.register(
+        let mut all = ALL.lock();
+        let there = all
+            .iter_mut()
+            .find(|shared| shared.is_for(&registry, platform));
+        let table = if let Some(shared) = there {
+            shared.users += 1;
+            shared.table.clone()
+        } else {
+            let table = Arc::<Table>::default();
+            register(&registry, platform, &table);
+            all.push(Shared {
+                registry: Arc::downgrade(&registry),
                 platform,
-                service,
-                service_handler(move |call| {
-                    let places = places.clone();
-                    async move {
-                        let (ids, wish) = read(platform, service, &call.data)?;
-                        ask(&places, platform, service, ids, wish).await?;
-                        Ok(None)
-                    }
-                }),
-                Some(Arc::new(move |data| {
-                    read(platform, service, data).map(|_| data.clone())
-                })),
-                SupportsResponse::None,
-            );
-        }
+                table: table.clone(),
+                users: 1,
+            });
+            table
+        };
+        drop(all);
         Self {
             registry,
             platform,
-            table,
+            places: Places {
+                table,
+                mine: Arc::default(),
+            },
         }
     }
 
     #[must_use]
     pub fn places(&self) -> Places {
-        Places(self.table.clone())
+        self.places.clone()
+    }
+}
+
+fn register(registry: &ServiceRegistry, platform: &'static str, table: &Arc<Table>) {
+    for service in [SET_VALUE, SELECT_OPTION] {
+        let table = table.clone();
+        registry.register(
+            platform,
+            service,
+            service_handler(move |call| {
+                let table = table.clone();
+                async move {
+                    let (ids, wish) = read(platform, service, &call.data)?;
+                    ask(&table, platform, service, ids, wish).await?;
+                    Ok(None)
+                }
+            }),
+            Some(Arc::new(move |data| {
+                read(platform, service, data).map(|_| data.clone())
+            })),
+            SupportsResponse::None,
+        );
     }
 }
 

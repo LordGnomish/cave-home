@@ -227,7 +227,7 @@ async fn run(config: EnergyConfig, home: Home, mut stopped: oneshot::Receiver<()
             // The home has stopped.
             break;
         }
-        kept = kept.saved(keeper.sums.clone()).await;
+        kept = kept.saved_now_and_then(keeper.sums.clone()).await;
         let next = Instant::now() + look;
         tokio::select! {
             biased;

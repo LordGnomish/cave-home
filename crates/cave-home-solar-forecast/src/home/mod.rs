@@ -191,7 +191,7 @@ async fn run(config: SolarForecastConfig, home: Home, mut stopped: oneshot::Rece
             // The home has stopped.
             break;
         }
-        kept = kept.saved(keeper.made.clone()).await;
+        kept = kept.saved_now_and_then(keeper.made.clone()).await;
         tokio::select! {
             biased;
             _ = &mut stopped => break,
