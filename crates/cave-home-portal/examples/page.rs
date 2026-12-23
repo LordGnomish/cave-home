@@ -12,7 +12,7 @@
 //! |---|---|
 //! | `home` | the home |
 //! | `start` | the home without a device |
-//! | `sign-in`, `wrong-entry` | the page for signing in |
+//! | `sign-in`, `wrong-entry`, `later-entry` | the page for signing in |
 //! | `problem-1` … `problem-5` | the pages for when something went wrong |
 //! | `event` | what an open page is sent about the devices that are named |
 //! | `file` | the file whose address is given instead of a language |
@@ -247,8 +247,9 @@ fn printed(arguments: &[String]) -> Option<String> {
             .filter(|entity| named.contains(&entity.id.as_str()))
             .map(|entity| live::device_changed(&pages, entity, states.get(&entity.id)))
             .collect(),
-        "sign-in" => pages.sign_in(Entry::First),
+        "sign-in" => pages.sign_in(Entry::First { name: "family" }),
         "wrong-entry" => pages.sign_in(Entry::Wrong { name: "Ayşe" }),
+        "later-entry" => pages.sign_in(Entry::Later { name: "Ayşe" }),
         problem => {
             let number: usize = problem.strip_prefix("problem-")?.parse().ok()?;
             pages.problem(*Problem::ALL.get(number.checked_sub(1)?)?)

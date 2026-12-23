@@ -71,12 +71,18 @@ pub fn valid_entity_id(entity_id: &str) -> bool {
 ///
 /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::validate_state`
 pub fn validate_state(state: &str) -> HassResult<String> {
-    if state.len() > MAX_LENGTH_STATE_STATE {
+    if is_too_long(state) {
         return Err(HassError::InvalidState(format!(
             "state value longer than {MAX_LENGTH_STATE_STATE} chars"
         )));
     }
     Ok(state.to_owned())
+}
+
+/// Whether `state` has more characters than a state may have. It is
+/// characters that count, as in Python's `len`, and not their bytes.
+fn is_too_long(state: &str) -> bool {
+    state.chars().nth(MAX_LENGTH_STATE_STATE).is_some()
 }
 
 /// Object representing the state of a single entity in the state
@@ -514,12 +520,12 @@ impl StateMachine {
         context: Option<Context>,
     ) -> HassResult<()> {
         let mut effective_state = new_state;
-        if effective_state.len() > MAX_LENGTH_STATE_STATE {
+        if is_too_long(&effective_state) {
             // Report the length, not the value: the value has no upper bound.
-            let state_len = effective_state.len();
+            let state_len = effective_state.chars().count();
             tracing::error!(
                 target: "cave_home_automation::state",
-                "state of {state_len} bytes for {entity_id} longer than {MAX_LENGTH_STATE_STATE}, falling back to {STATE_UNKNOWN}"
+                "state of {state_len} characters for {entity_id} longer than {MAX_LENGTH_STATE_STATE}, falling back to {STATE_UNKNOWN}"
             );
             STATE_UNKNOWN.clone_into(&mut effective_state);
         }
@@ -729,6 +735,24 @@ mod tests {
             .get("sensor.test")
             .ok_or("sm.get(sensor.test) should return the stored state")?;
         assert_eq!(stored.state, STATE_UNKNOWN);
+        Ok(())
+    }
+
+    /// The limit is one of characters, however many bytes a character takes.
+    #[test]
+    fn a_state_in_another_alphabet_can_be_as_long() -> TestResult {
+        let sm = make_machine();
+        let none = BTreeMap::new;
+        for letter in ["x", "ş", "ж", "家"] {
+            let longest = letter.repeat(MAX_LENGTH_STATE_STATE);
+            sm.async_set("sensor.note", longest.clone(), none(), false, None)?;
+            assert!(sm.is_state("sensor.note", &longest), "{letter}");
+            let longer = letter.repeat(MAX_LENGTH_STATE_STATE + 1);
+            let refused = sm.async_set("sensor.note", longer.clone(), none(), false, None);
+            assert!(refused.is_err(), "{letter}");
+            sm.async_set_internal("sensor.note", longer, none(), false, None)?;
+            assert!(sm.is_state("sensor.note", STATE_UNKNOWN), "{letter}");
+        }
         Ok(())
     }
 
