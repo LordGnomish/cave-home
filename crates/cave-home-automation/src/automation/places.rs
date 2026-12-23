@@ -16,13 +16,14 @@
 //! [`ConditionStateValue::Inside`].
 
 use serde_json::Value;
-use time::{Duration, OffsetDateTime};
+use time::{Date, Duration, OffsetDateTime};
 
 use crate::automation::conditions::{Condition, ConditionStateValue};
+use crate::automation::plan::{At, Check, Plan, PlannedTrigger, Rounds, Step, StepKind, Watched};
 use crate::automation::triggers::Trigger;
 use crate::clock::{Clock, Horizon, Moments, SunTime};
 use crate::error::{HassError, HassResult};
-use crate::place::Circle;
+use crate::place::{Circle, Place};
 use crate::state::{STATE_UNAVAILABLE, STATE_UNKNOWN, State, StateMachine};
 use crate::sun::{self, SunEvent};
 
@@ -66,46 +67,128 @@ impl Trigger {
     }
 }
 
-/// Whether the home of `sm` knows what a rule with `triggers` and `conditions`
-/// has to know about places.
+/// Whether the home of `sm` knows what `plan` has to know about places,
+/// wherever in the plan that is.
+///
+/// What a template says is not known before it is asked, and neither is whether a
+/// part counts that has a template for that: it is looked at as if it did.
 ///
 /// # Errors
 /// It does not know where it is.
-pub(super) fn can_be_followed(
-    triggers: &[Trigger],
-    conditions: &[Condition],
-    sm: &StateMachine,
-) -> HassResult<()> {
+pub(super) fn can_be_followed(plan: &Plan, sm: &StateMachine) -> HassResult<()> {
+    can_fire(&plan.triggers, sm)?;
+    can_be_answered(&plan.conditions, sm)?;
+    can_be_done(&plan.steps, sm)
+}
+
+fn can_fire(triggers: &[PlannedTrigger], sm: &StateMachine) -> HassResult<()> {
     for trigger in triggers {
-        match trigger {
-            Trigger::Time { at } => needs_the_sun(Some(at), sm)?,
-            Trigger::Event {
-                event_type,
+        match &trigger.watched {
+            Watched::Time { at, .. } => {
+                for at in at {
+                    if let At::Text(text) = at {
+                        needs_the_sun(Some(text), sm)?;
+                    }
+                }
+            }
+            Watched::Zone { zone, .. } => needs_the_zone(zone, sm)?,
+            Watched::Event {
+                event_types,
                 event_data: Some(data),
-            } if [EVENT_ZONE_ENTERED, EVENT_ZONE_LEFT].contains(&event_type.as_str()) => {
-                needs_the_zone(data.get("zone").and_then(Value::as_str), sm)?;
+                ..
+            } if event_types.iter().any(|one| is_of_a_zone(one)) => {
+                if let Some(zone) = data.get("zone").and_then(Value::as_str) {
+                    needs_the_zone(zone, sm)?;
+                }
             }
             _ => {}
         }
     }
-    for condition in conditions {
-        match condition {
-            Condition::Time { after, before } => {
-                needs_the_sun(after.as_deref(), sm)?;
-                needs_the_sun(before.as_deref(), sm)?;
+    Ok(())
+}
+
+fn is_of_a_zone(event_type: &str) -> bool {
+    [EVENT_ZONE_ENTERED, EVENT_ZONE_LEFT].contains(&event_type)
+}
+
+fn can_be_answered(checks: &[Check], sm: &StateMachine) -> HassResult<()> {
+    for check in checks {
+        match check {
+            Check::Simple(condition) => is_known(condition, sm)?,
+            Check::And(checks) | Check::Or(checks) | Check::Not(checks) => {
+                can_be_answered(checks, sm)?;
             }
-            Condition::State {
-                state: ConditionStateValue::Inside { inside },
-                ..
+            Check::Enabled { check, .. } => can_be_answered(std::slice::from_ref(check), sm)?,
+            Check::State { .. }
+            | Check::NumericState { .. }
+            | Check::Time { .. }
+            | Check::Trigger(_)
+            | Check::Entities { .. } => {}
+        }
+    }
+    Ok(())
+}
+
+fn is_known(condition: &Condition, sm: &StateMachine) -> HassResult<()> {
+    match condition {
+        Condition::Time { after, before } => {
+            needs_the_sun(after.as_deref(), sm)?;
+            needs_the_sun(before.as_deref(), sm)
+        }
+        Condition::State {
+            state: ConditionStateValue::Inside { inside },
+            ..
+        } => inside.iter().try_for_each(|zone| needs_the_zone(zone, sm)),
+        Condition::And { conditions }
+        | Condition::Or { conditions }
+        | Condition::Not { conditions } => {
+            let mut conditions = conditions.iter();
+            conditions.try_for_each(|condition| is_known(condition, sm))
+        }
+        _ => Ok(()),
+    }
+}
+
+fn can_be_done(steps: &[Step], sm: &StateMachine) -> HassResult<()> {
+    for step in steps {
+        match &step.kind {
+            StepKind::Check(check) => can_be_answered(std::slice::from_ref(check), sm)?,
+            StepKind::WaitForTrigger { triggers, .. } => can_fire(triggers, sm)?,
+            StepKind::Repeat { rounds, steps } => {
+                if let Rounds::While(checks) | Rounds::Until(checks) = rounds {
+                    can_be_answered(checks, sm)?;
+                }
+                can_be_done(steps, sm)?;
+            }
+            StepKind::Choose { options, default } => {
+                for option in options {
+                    can_be_answered(&option.conditions, sm)?;
+                    can_be_done(&option.steps, sm)?;
+                }
+                can_be_done(default, sm)?;
+            }
+            StepKind::If {
+                conditions,
+                then,
+                otherwise,
             } => {
-                for zone in inside {
-                    needs_the_zone(Some(zone), sm)?;
+                can_be_answered(conditions, sm)?;
+                can_be_done(then, sm)?;
+                can_be_done(otherwise, sm)?;
+            }
+            StepKind::Parallel(branches) => {
+                for steps in branches {
+                    can_be_done(steps, sm)?;
                 }
             }
-            Condition::And { conditions }
-            | Condition::Or { conditions }
-            | Condition::Not { conditions } => can_be_followed(&[], conditions, sm)?,
-            _ => {}
+            StepKind::Sequence(steps) => can_be_done(steps, sm)?,
+            StepKind::Call { .. }
+            | StepKind::Scene(_)
+            | StepKind::Delay(_)
+            | StepKind::WaitTemplate { .. }
+            | StepKind::Variables(_)
+            | StepKind::Event { .. }
+            | StepKind::Stop { .. } => {}
         }
     }
     Ok(())
@@ -120,8 +203,7 @@ fn needs_the_sun(time: Option<&str>, sm: &StateMachine) -> HassResult<()> {
 
 /// The zone around the home needs the place of the home. Any other zone has
 /// one of its own, and can come later.
-fn needs_the_zone(zone: Option<&str>, sm: &StateMachine) -> HassResult<()> {
-    let Some(zone) = zone else { return Ok(()) };
+fn needs_the_zone(zone: &str, sm: &StateMachine) -> HassResult<()> {
     let state = sm.get(zone);
     if state.as_ref().and_then(circle).is_some() {
         return Ok(());
@@ -150,7 +232,7 @@ fn needs_the_zone(zone: Option<&str>, sm: &StateMachine) -> HassResult<()> {
 /// In the far north and south there are days on which the sun does not rise or
 /// not set. A bound that is not there today is not met, neither by `after` nor
 /// by `before`. The night, `after: sunset` with `before: sunrise`, is then what
-/// is left of it: all day if the sun stays below the horizon. Home Assistant,
+/// is left of it: all day if the sun is below the horizon at noon as well. Home Assistant,
 /// release 2026.5.2, means to say no on such a day
 /// (`components/sun/condition.py`), and ends in an error.
 ///
@@ -179,8 +261,8 @@ pub(super) fn is_met_by_the_sun(
     let ahead = clocks - place.longitude() / 15.0;
     let is_a_day_ahead = ahead > 12.0;
     let today = now.date();
+    let day = today - Duration::days(is_a_day_ahead.into());
     let on = |event: SunEvent| {
-        let day = today - Duration::days(is_a_day_ahead.into());
         let found = sun::on(event, day, &place)?;
         // In the far west of a time zone that is the one of yesterday.
         if clock.show(found).date() < today {
@@ -193,7 +275,7 @@ pub(super) fn is_met_by_the_sun(
     if let (Some(dusk), Some(dawn)) = (after_sun, before_sun) {
         if (dusk.horizon, dawn.horizon) == (Horizon::Sunset, Horizon::Sunrise) {
             return Ok(Some(match (moment(dusk), moment(dawn)) {
-                (None, None) => sun::position(now, &place).elevation < sun::HORIZON,
+                (None, None) => !is_day(day, &place),
                 (dusk, dawn) => {
                     dawn.is_some_and(|dawn| now < dawn) || dusk.is_some_and(|dusk| now > dusk)
                 }
@@ -203,6 +285,13 @@ pub(super) fn is_met_by_the_sun(
     let is_after = after_sun.is_none_or(|time| moment(time).is_some_and(|found| now >= found));
     let is_before = before_sun.is_none_or(|time| moment(time).is_some_and(|found| now <= found));
     Ok(Some(is_after && is_before))
+}
+
+/// Whether the sun is up at noon of `day`: on a day without a sunrise and a
+/// sunset it is up all day then, and otherwise not at all.
+fn is_day(day: Date, place: &Place) -> bool {
+    let noon = sun::on(SunEvent::Noon, day, place);
+    noon.is_some_and(|noon| sun::position(noon, place).elevation > 0.0)
 }
 
 /// The circle of a zone, if `state` is one that knows where it is.
