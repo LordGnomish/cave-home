@@ -82,6 +82,8 @@ impl Writer {
         if let Some(tidier) = tidier {
             let _ = tidier.join();
         }
+        // Whoever hears that it has stopped may start another one at once.
+        drop(self);
         match (stop, saved) {
             // Nobody waits for it any more if that fails.
             (Some(stop), saved) => drop(stop.send(saved)),
