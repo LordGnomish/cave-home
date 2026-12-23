@@ -346,20 +346,16 @@ impl NetworkSide {
 
     /// Something that has happened, with the device it has happened to.
     fn hear_event(&mut self, event: &Value) -> std::result::Result<(), Refused> {
-        let (Some(key), Some(address)) = (
-            event["key"].as_str(),
-            ["user", "client", "guest"]
-                .iter()
-                .find_map(|who| address(&event[*who])),
-        ) else {
+        let (Some(happened), Some(address)) =
+            (event["key"].as_str().and_then(what_happened), who(event))
+        else {
             return Ok(());
         };
         let (now, delay) = (self.now(), self.settings.away_after);
         let Some(client) = self.clients.get_mut(&address) else {
             return Ok(());
         };
-        // `EVT_WU_Connected`: what it is about is in front, W for Wi-Fi.
-        match key.rsplit('_').next().unwrap_or_default() {
+        match happened {
             "Connected" | "Roam" | "RoamRadio" => client.stay.connected(now, delay),
             "Disconnected" => client.stay.may_be_leaving(now, delay),
             "Blocked" => {
@@ -446,12 +442,39 @@ impl Side for NetworkSide {
         Ok(())
     }
 
-    fn hear(&mut self, message: &WsMessage) -> std::result::Result<Next, Refused> {
-        let WsMessage::Text(text) = message else {
-            return Ok(Next::Listen);
+    fn catch_up(all: &mut NetworkAll, message: &WsMessage) {
+        let Some(message) = said(message) else {
+            return;
         };
-        let Ok(message) = serde_json::from_str::<Value>(text) else {
-            tracing::debug!(target: "cave_home_unifi", "a message of Network that is none");
+        let about = message["meta"]["message"].as_str().unwrap_or_default();
+        for item in message["data"].as_array().into_iter().flatten() {
+            match about {
+                // One that is new is known already.
+                "sta:sync" => put(&mut all.active, "mac", item, false),
+                "user:sync" => {
+                    put(&mut all.active, "mac", item, false);
+                    put(&mut all.known, "mac", item, false);
+                }
+                "user:delete" => all.active.retain(|client| client["mac"] != item["mac"]),
+                "events" | "event" => {
+                    let is_blocked = match item["key"].as_str().and_then(what_happened) {
+                        Some("Blocked") => true,
+                        Some("Unblocked") => false,
+                        _ => continue,
+                    };
+                    let item = json!({"mac": who(item), "blocked": is_blocked});
+                    put(&mut all.active, "mac", &item, false);
+                    put(&mut all.known, "mac", &item, false);
+                }
+                "wlanconf:sync" | "wlanconf:add" => put(&mut all.wifi, "_id", item, true),
+                "wlanconf:delete" => all.wifi.retain(|wifi| wifi["_id"] != item["_id"]),
+                _ => {}
+            }
+        }
+    }
+
+    fn hear(&mut self, message: &WsMessage) -> std::result::Result<Next, Refused> {
+        let Some(message) = said(message) else {
             return Ok(Next::Listen);
         };
         let about = message["meta"]["message"].as_str().unwrap_or_default();
@@ -592,6 +615,41 @@ fn wifi(wifi: &Value) -> Option<(String, Fields)> {
         .filter_map(|field| Some(((*field).to_owned(), wifi.get(*field)?.clone())))
         .collect();
     Some((id.to_owned(), fields))
+}
+
+/// What the console says, if it is a message.
+fn said(message: &WsMessage) -> Option<Value> {
+    let WsMessage::Text(text) = message else {
+        return None;
+    };
+    let message = serde_json::from_str(text).ok();
+    if message.is_none() {
+        tracing::debug!(target: "cave_home_unifi", "a message of Network that is none");
+    }
+    message
+}
+
+/// `Connected` for `EVT_WU_Connected`: what it is about is in front, W for
+/// Wi-Fi.
+fn what_happened(key: &str) -> Option<&str> {
+    key.rsplit('_').next()
+}
+
+/// The address of the device that an event is about.
+fn who(event: &Value) -> Option<String> {
+    let names = ["user", "client", "guest"];
+    names.iter().find_map(|who| address(&event[*who]))
+}
+
+/// Work what `item` says into the one of `items` that has the same `id`. If
+/// there is none it is added if it `may_be_new`.
+fn put(items: &mut Vec<Value>, id: &str, item: &Value, may_be_new: bool) {
+    let known = items.iter_mut().find(|known| known[id] == item[id]);
+    match (known.and_then(Value::as_object_mut), item.as_object()) {
+        (Some(known), Some(new)) => merge(known, new),
+        (None, Some(_)) if may_be_new => items.push(item.clone()),
+        _ => {}
+    }
 }
 
 fn merge(known: &mut Fields, new: &Fields) {

@@ -218,16 +218,8 @@ impl AccessSide {
         let Some(door) = self.doors.get_mut(id) else {
             return Ok(Next::LookAgain);
         };
-        match state["lock"].as_str() {
-            Some("locked" | "lock") => door.lock = LockState::Locked,
-            Some("unlocked" | "unlock") => door.lock = LockState::Unlocked,
-            _ => {}
-        }
-        match state["dps"].as_str() {
-            Some("open") => door.position = DoorPosition::Open,
-            Some("close") => door.position = DoorPosition::Closed,
-            _ => {}
-        }
+        door.lock = lock(state).unwrap_or(door.lock);
+        door.position = position(state).unwrap_or(door.position);
         self.show_door(id)?;
         Ok(Next::Listen)
     }
@@ -420,6 +412,33 @@ impl AccessSide {
     }
 }
 
+/// What the console says, if it is a message.
+fn said(message: &WsMessage) -> Option<Value> {
+    let WsMessage::Text(text) = message else {
+        return None;
+    };
+    // It says "Hello" now and then, which is no JSON.
+    serde_json::from_str(text).ok()
+}
+
+/// The lock in the state of a door, `None` if it says nothing about that.
+fn lock(state: &Value) -> Option<LockState> {
+    match state["lock"].as_str()? {
+        "locked" | "lock" => Some(LockState::Locked),
+        "unlocked" | "unlock" => Some(LockState::Unlocked),
+        _ => None,
+    }
+}
+
+/// Whether a door stands open, `None` if its state says nothing about that.
+fn position(state: &Value) -> Option<DoorPosition> {
+    match state["dps"].as_str()? {
+        "open" => Some(DoorPosition::Open),
+        "close" => Some(DoorPosition::Closed),
+        _ => None,
+    }
+}
+
 impl Side for AccessSide {
     type All = AccessAll;
 
@@ -461,15 +480,40 @@ impl Side for AccessSide {
         doors.iter().try_for_each(|id| self.show_door(id))
     }
 
+    fn catch_up(all: &mut AccessAll, message: &WsMessage) {
+        let Some(message) = said(message) else {
+            return;
+        };
+        let data = &message["data"];
+        let states: Vec<(&Value, &Value)> = match message["event"].as_str().unwrap_or_default() {
+            "access.data.device.location_update_v2" | "access.data.v2.location.update" => {
+                vec![(&data["id"], &data["state"])]
+            }
+            "access.data.v2.device.update" => {
+                let states = data["location_states"].as_array().into_iter().flatten();
+                states.map(|state| (&state["location_id"], state)).collect()
+            }
+            _ => Vec::new(),
+        };
+        for (id, state) in states {
+            let mut doors = all.doors.iter_mut();
+            let Some(door) = doors.find(|door| *id == door.id.as_str()) else {
+                continue;
+            };
+            // In the list these words are a little different.
+            match lock(state) {
+                Some(LockState::Locked) => door.door_lock_relay_status = Some("lock".to_owned()),
+                Some(_) => door.door_lock_relay_status = Some("unlock".to_owned()),
+                None => {}
+            }
+            if position(state).is_some() {
+                door.door_position_status = state["dps"].as_str().map(str::to_owned);
+            }
+        }
+    }
+
     fn hear(&mut self, message: &WsMessage) -> std::result::Result<Next, Refused> {
-        let WsMessage::Text(text) = message else {
-            return Ok(Next::Listen);
-        };
-        // The console says "Hello" now and then, which is no JSON.
-        let Ok(message) = serde_json::from_str::<Value>(text) else {
-            return Ok(Next::Listen);
-        };
-        self.hear_message(&message)
+        said(message).map_or(Ok(Next::Listen), |message| self.hear_message(&message))
     }
 
     fn away(&mut self) -> std::result::Result<(), Refused> {

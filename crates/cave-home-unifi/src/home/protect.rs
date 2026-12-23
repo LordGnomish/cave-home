@@ -649,27 +649,30 @@ impl Side for ProtectSide {
         Ok(())
     }
 
-    fn hear(&mut self, message: &WsMessage) -> std::result::Result<Next, Refused> {
-        match message {
-            WsMessage::Binary(bytes) => match Update::parse(bytes) {
-                Ok(update) => self.hear_update(update),
-                Err(error) => {
-                    tracing::debug!(target: "cave_home_unifi", "{error}");
-                    Ok(Next::Listen)
+    fn catch_up(all: &mut ProtectAll, message: &WsMessage) {
+        for update in updates(message) {
+            let mut cameras = all.cameras.iter_mut();
+            let known = cameras.find(|camera| camera["id"] == update.id.as_str());
+            match (update.model.as_str(), update.action, known) {
+                ("camera", Action::Remove, _) => {
+                    all.cameras
+                        .retain(|camera| camera["id"] != update.id.as_str());
                 }
-            },
-            WsMessage::Text(text) => {
-                let updates = documented(text);
-                let mut next = Next::Listen;
-                for update in updates {
-                    if self.hear_update(update)? == Next::LookAgain {
-                        next = Next::LookAgain;
-                    }
-                }
-                Ok(next)
+                ("camera", _, Some(camera)) => merge(camera, update.data),
+                ("nvr", Action::Update, _) => merge(&mut all.console, update.data),
+                _ => {}
             }
-            _ => Ok(Next::Listen),
         }
+    }
+
+    fn hear(&mut self, message: &WsMessage) -> std::result::Result<Next, Refused> {
+        let mut next = Next::Listen;
+        for update in updates(message) {
+            if self.hear_update(update)? == Next::LookAgain {
+                next = Next::LookAgain;
+            }
+        }
+        Ok(next)
     }
 
     fn away(&mut self) -> std::result::Result<(), Refused> {
@@ -829,6 +832,21 @@ fn merge(known: &mut Value, new: Value) {
         // A message without anything new.
         (_, Value::Null) => {}
         (known, new) => *known = new,
+    }
+}
+
+/// What a message of the console says.
+fn updates(message: &WsMessage) -> Vec<Update> {
+    match message {
+        WsMessage::Binary(bytes) => match Update::parse(bytes) {
+            Ok(update) => vec![update],
+            Err(error) => {
+                tracing::debug!(target: "cave_home_unifi", "{error}");
+                Vec::new()
+            }
+        },
+        WsMessage::Text(text) => documented(text),
+        _ => Vec::new(),
     }
 }
 

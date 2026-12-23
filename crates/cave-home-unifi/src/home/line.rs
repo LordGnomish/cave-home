@@ -34,6 +34,36 @@ const LOOK_PAUSE: Duration = Duration::from_secs(2);
 /// be things at the console that it tells about and does not list.
 const LOOK_GAP: Duration = Duration::from_secs(10);
 
+/// How much the console may say during a look, in bytes. When it is more, the
+/// home looks once more instead.
+const MOST_MEANWHILE: usize = 4 * 1024 * 1024;
+
+/// What the console has said since a look has begun. The answer may be older.
+#[derive(Default)]
+struct Meanwhile {
+    messages: Vec<WsMessage>,
+    size: usize,
+}
+
+impl Meanwhile {
+    fn add(&mut self, message: WsMessage) {
+        self.size += match &message {
+            WsMessage::Text(text) => text.len(),
+            WsMessage::Binary(bytes) => bytes.len(),
+            _ => return,
+        };
+        if self.is_too_much() {
+            self.messages = Vec::new();
+        } else {
+            self.messages.push(message);
+        }
+    }
+
+    const fn is_too_much(&self) -> bool {
+        self.size > MOST_MEANWHILE
+    }
+}
+
 /// The streams of messages of one application.
 pub struct Ears(Vec<Box<dyn WsConnection>>);
 
@@ -92,6 +122,10 @@ pub trait Side: Send {
     /// # Errors
     /// [`Refused::Stopped`]
     fn show(&mut self, all: Self::All, is_new: bool) -> std::result::Result<(), Refused>;
+
+    /// Work a message into `all`, which may be older than it. Only what it
+    /// says about the state of things matters: what has happened is told once.
+    fn catch_up(all: &mut Self::All, message: &WsMessage);
 
     /// Take in a message.
     ///
@@ -219,6 +253,7 @@ impl<W: Wire, S: Side<All = W::All>> Line<W, S> {
         let mut looking: Option<BoxFuture<'_, Result<W::All>>> = None;
         let mut look_at = None;
         let mut may_wonder_at = Instant::now();
+        let mut meanwhile = Meanwhile::default();
         loop {
             let told = tokio::select! {
                 biased;
@@ -226,17 +261,33 @@ impl<W: Wire, S: Side<All = W::All>> Line<W, S> {
                 // What the console has said before it answers comes first.
                 heard = ears.next() => match heard {
                     Err(error) => return End::Lost(error),
-                    Ok(message) => self.side.hear(&message).map(|next| {
-                        if next == Next::LookAgain {
-                            let soon = may_wonder_at.max(Instant::now());
-                            look_at = look_at.or(Some(soon));
+                    Ok(message) => {
+                        let next = self.side.hear(&message);
+                        if looking.is_some() {
+                            meanwhile.add(message);
                         }
-                    }),
+                        next.map(|next| {
+                            if next == Next::LookAgain {
+                                let soon = may_wonder_at.max(Instant::now());
+                                look_at = look_at.or(Some(soon));
+                            }
+                        })
+                    }
                 },
                 all = found(&mut looking) => {
                     looking = None;
+                    let said = std::mem::take(&mut meanwhile);
                     match all {
-                        Ok(all) => self.side.show(all, false),
+                        Ok(_) if said.is_too_much() => {
+                            look_at = Some(Instant::now() + LOOK_PAUSE);
+                            Ok(())
+                        }
+                        Ok(mut all) => {
+                            for message in &said.messages {
+                                S::catch_up(&mut all, message);
+                            }
+                            self.side.show(all, false)
+                        }
                         Err(error) => {
                             tracing::debug!(target: "cave_home_unifi", "a look has failed: {error}");
                             look_at = Some(Instant::now() + LOOK_PAUSE);
