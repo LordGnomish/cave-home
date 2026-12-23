@@ -79,6 +79,10 @@ spec = "The page of the home: names, rooms and states of cave-home-hub in an ord
 ours = "src/view.rs::View, src/language.rs::of_reader, src/site.rs::Site::home"
 
 [[mapped]]
+spec = "Where a device finds the hub: at the address at which the reader has opened the page, with the port for the devices, because that one works in their network. For a name, and for a browser on the hub, it is the address the program gives"
+ours = "src/site.rs::found_at"
+
+[[mapped]]
 spec = "A button calls the service of the home for it, if the page offers it at this moment, and waits eight seconds for the device. A device that is as wanted, or on its way there, is left alone. Answers: 303, or the page about a device that is gone, a device that does not respond, an old page or a problem of the hub"
 ours = "src/action.rs::carry_out"
 

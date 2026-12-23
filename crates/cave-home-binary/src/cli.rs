@@ -401,8 +401,8 @@ fn take_port(it: &mut std::slice::Iter<'_, String>, flag: &str) -> Result<u16, P
 // What the pages of the commands that start something say about their options.
 // The text begins right after the quote, or the first line loses its indent.
 
-const NAME: &str =
-    "    --name <name>        a friendly name for this home (letters, numbers, dashes)
+const NAME: &str = "    --name <name>        a name for this home (letters, numbers, dashes): the
+                         page of your home does not show it yet
 ";
 const KIND_AND_DATA: &str =
     "    --role <role>        hub, secondary, or ml (the kind of node this is)
@@ -542,9 +542,12 @@ cave-home check-automations [file] — look for mistakes in your rules
 
   This command reads them in the same way and says what you have to change,
   with the line and the rule. It changes nothing, and your home can keep
-  running. It cannot say whether your home has the devices in the rules: the
-  log says that when your home starts, and `cave-home devices` shows what
-  they are called.
+  running. The rules are for the user it runs as: if the system started your
+  home, put `sudo` in front.
+
+  It cannot say whether your home has the devices in the rules: the log says
+  that when your home starts, and `cave-home devices` shows what they are
+  called.
 
   It ends with a failing exit code if there is a mistake or no file.
 
@@ -1489,6 +1492,17 @@ mod tests {
         Ok(())
     }
 
+    /// Until the page shows it, nobody is to wonder why it does not.
+    #[test]
+    fn the_name_of_the_home_is_said_to_be_on_no_page_yet() -> TestResult {
+        for topic in ["run", "server", "agent", "etcd"] {
+            let page = help_text(Some(topic));
+            let text = about(&page, "--name").ok_or("not explained")?;
+            assert!(text.contains("does not show it yet"), "{topic}: {text}");
+        }
+        Ok(())
+    }
+
     #[test]
     fn the_page_about_the_rules_says_where_they_are_and_what_the_check_does() -> TestResult {
         let page = help_text(Some("check-automations"));
@@ -1501,6 +1515,7 @@ mod tests {
             "changes nothing",
             "failing exit code",
             "`cave-home devices`",
+            "put `sudo` in front",
         ] {
             assert!(words.contains(expected), "{expected}: {page}");
         }
