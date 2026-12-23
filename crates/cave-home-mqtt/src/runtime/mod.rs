@@ -212,6 +212,8 @@ struct State {
     broker: Broker,
     conns: HashMap<String, Registered>,
     last_conn: u64,
+    /// Whether a CONNECT was refused because of its user name or its password.
+    has_not_let_in: bool,
 }
 
 impl State {
@@ -315,6 +317,10 @@ impl State {
             // closes it.
             for action in actions {
                 if let Action::Send { packet, .. } = action {
+                    self.has_not_let_in |= matches!(
+                        &packet,
+                        PacketV5::ConnAck(ack) if ack.reason_code == ReasonCode::BadUserNameOrPassword
+                    );
                     let _ = outbox.send(packet);
                 }
             }
@@ -573,6 +579,7 @@ impl Hub {
                 broker,
                 conns: HashMap::new(),
                 last_conn: 0,
+                has_not_let_in: false,
             }),
             departed: Departed::default(),
             stopping: watch::Sender::new(false),
@@ -620,12 +627,16 @@ impl Hub {
             .send_if_modified(|before| std::mem::replace(before, due) != due);
         let full_sessions = state.broker.take_full_sessions();
         let full_retained = state.broker.take_full_retained();
+        let has_not_let_in = std::mem::take(&mut state.has_not_let_in);
         drop(state);
         for client_id in full_sessions {
             log::session_is_full(&client_id);
         }
         if let Some(client_id) = full_retained {
             log::no_room_for_retained(&client_id);
+        }
+        if has_not_let_in {
+            log::not_let_in();
         }
         result
     }
@@ -1741,16 +1752,16 @@ impl Server {
         // runs any more.
         let listener = listener;
         let accept = async {
-            while let Some((sock, _peer)) =
+            while let Some((sock, peer)) =
                 next_connection(|| listener.accept(), running.0.stopping()).await?
             {
                 let deadline = self.limits.connect_deadline();
                 let connection = serve(self.hub.clone(), sock, self.limits, deadline);
                 let running = Running::new(&self.hub);
-                tokio::spawn(async move {
+                tokio::spawn(log::FROM.scope(peer.ip(), async move {
                     connection.await;
                     drop(running);
-                });
+                }));
             }
             Ok(())
         };
@@ -1895,6 +1906,7 @@ mod tests {
             broker: Broker::new(BrokerConfig::default(), auth),
             conns: HashMap::new(),
             last_conn: 0,
+            has_not_let_in: false,
         }
     }
 

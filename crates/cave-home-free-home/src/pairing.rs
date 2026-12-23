@@ -6,10 +6,14 @@
 //! (the `pairingID` field in the System Access Point's device tree) that says
 //! what the datapoint *means*: the switch on/off input, the brightness-state
 //! output, the temperature setpoint input, the move-up/down input, etc. These
-//! IDs are Busch-Jaeger protocol constants, pinned here.
+//! IDs are Busch-Jaeger protocol constants, pinned here. They are those of the
+//! public documentation
+//! (<https://developer.eu.mybuildings.abb.com/fah_local/samples>) and, where it
+//! names none, of `local-abbfreeathome` 3.14.1 (MIT,
+//! `src/abbfreeathome/bin/pairing.py` and `channels/`).
 //!
 //! Each role also declares the [`ValueShape`] it carries — boolean, percentage
-//! or temperature — which the [`crate::command`] layer uses to validate a
+//! temperature or another number — which the [`crate::command`] layer uses to validate a
 //! control value before it is encoded for the wire.
 
 use crate::value::{Value, ValueError};
@@ -23,6 +27,8 @@ pub enum ValueShape {
     Percent,
     /// Temperature in degrees Celsius.
     Temperature,
+    /// Another number, which is only reported and never written.
+    Number,
 }
 
 /// A curated set of documented free@home pairing IDs (Phase-1 roles).
@@ -32,24 +38,84 @@ pub enum ValueShape {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u16)]
 pub enum Pairing {
-    /// Switch on/off — **input** (a command target). Boolean.
+    /// Switch on/off — **input** of an actuator, **output** of a wall switch.
     SwitchOnOff = 0x0001,
-    /// Reported on/off state — **output**. Boolean.
-    InfoOnOff = 0x0100,
-    /// Absolute brightness setpoint — **input**. Percent.
+    /// Start or stop something that ends by itself: a door opener, a bell.
+    TimedStartStop = 0x0002,
+    /// Whether somebody moves.
+    TimedMovement = 0x0006,
+    /// A wall switch that is held to dim: 9 brighter, 1 darker, 8 and 0 let go.
+    RelativeDimming = 0x0010,
+    /// Absolute brightness setpoint — **input**.
     SetBrightness = 0x0011,
-    /// Reported actual brightness — **output**. Percent.
-    InfoBrightness = 0x0110,
-    /// Move up / down — **input**. Boolean (`0` up/open, `1` down/close).
+    /// How cold the white of a lamp is to be — **input**: 0 is the warmest it can.
+    SetColorTemperature = 0x0016,
+    /// Move up / down (`0` up/open, `1` down/close).
     MoveUpDown = 0x0020,
-    /// Absolute blind position setpoint — **input**. Percent.
+    /// Stop a blind that moves, or move it by one step.
+    StopStep = 0x0021,
+    /// Absolute blind position setpoint — **input**. 0 is open.
     SetBlindPosition = 0x0023,
-    /// Reported blind position — **output**. Percent.
-    InfoBlindPosition = 0x0085,
-    /// Target room temperature — **input**. Temperature.
-    SetTargetTemperature = 0x0140,
-    /// Measured room temperature — **output**. Temperature.
+    /// How far the slats are to be turned — **input**. 0 is open.
+    SetSlatPosition = 0x0024,
+    /// The wind is stronger than the limit set in the app.
+    WindAlarm = 0x0025,
+    /// It is colder than the limit set in the app.
+    FrostAlarm = 0x0026,
+    /// It rains.
+    RainAlarm = 0x0027,
+    /// How a window stands: 0 closed, 33 tilted, 100 open.
+    WindowDoorPosition = 0x0029,
+    /// How much a thermostat heats.
+    HeatingValue = 0x0030,
+    /// How much a thermostat cools.
+    CoolingValue = 0x0032,
+    /// The temperature a thermostat aims at — **output**.
+    TargetTemperature = 0x0033,
+    /// Whether a window or a door is open.
+    WindowDoor = 0x0035,
+    /// How a thermostat works, one bit for each thing: 4 eco, 32 heats (not cools), 64 rests.
+    StateIndication = 0x0036,
+    /// Whether a thermostat is on — **output**.
+    ControllerOnOff = 0x0038,
+    /// Have a thermostat save energy — **input**.
+    EcoOnOff = 0x003a,
+    /// Switch a thermostat on or off — **input**.
+    ControllerOnOffRequest = 0x0042,
+    /// Reported on/off state — **output**.
+    InfoOnOff = 0x0100,
+    /// Reported actual brightness — **output**.
+    InfoBrightness = 0x0110,
+    /// Reported white: 0 is the warmest of the lamp, 100 the coldest.
+    InfoColorTemperature = 0x0118,
+    /// How a blind moves: 0 and 1 not, 2 up, 3 down.
+    InfoMove = 0x0120,
+    /// Reported blind position — **output**. 0 is open.
+    InfoBlindPosition = 0x0121,
+    /// Reported position of the slats — **output**. 0 is open.
+    InfoSlatPosition = 0x0122,
+    /// Measured room temperature — **output**.
     InfoCurrentTemperature = 0x0130,
+    /// Target room temperature — **input**.
+    SetTargetTemperature = 0x0140,
+    /// Whether a radiator heats.
+    HeatingActive = 0x014b,
+    /// How much heat a radiator asks for.
+    HeatingDemand = 0x014d,
+    /// A smoke detector has found smoke.
+    FireAlarm = 0x02c3,
+    /// A detector has found carbon monoxide.
+    CarbonMonoxideAlarm = 0x02c4,
+    /// How warm it is outside.
+    OutdoorTemperature = 0x0400,
+    /// How strong the wind is, in Beaufort.
+    WindForce = 0x0401,
+    /// It is brighter than the limit set in the app.
+    BrightnessAlarm = 0x0402,
+    /// How bright it is, in lux.
+    BrightnessLevel = 0x0403,
+    /// How fast the wind is, in metres per second.
+    WindSpeed = 0x0404,
 }
 
 impl Pairing {
@@ -64,14 +130,44 @@ impl Pairing {
     pub const fn from_id(id: u16) -> Option<Self> {
         match id {
             0x0001 => Some(Self::SwitchOnOff),
-            0x0100 => Some(Self::InfoOnOff),
+            0x0002 => Some(Self::TimedStartStop),
+            0x0006 => Some(Self::TimedMovement),
+            0x0010 => Some(Self::RelativeDimming),
             0x0011 => Some(Self::SetBrightness),
-            0x0110 => Some(Self::InfoBrightness),
+            0x0016 => Some(Self::SetColorTemperature),
             0x0020 => Some(Self::MoveUpDown),
+            0x0021 => Some(Self::StopStep),
             0x0023 => Some(Self::SetBlindPosition),
-            0x0085 => Some(Self::InfoBlindPosition),
-            0x0140 => Some(Self::SetTargetTemperature),
+            0x0024 => Some(Self::SetSlatPosition),
+            0x0025 => Some(Self::WindAlarm),
+            0x0026 => Some(Self::FrostAlarm),
+            0x0027 => Some(Self::RainAlarm),
+            0x0029 => Some(Self::WindowDoorPosition),
+            0x0030 => Some(Self::HeatingValue),
+            0x0032 => Some(Self::CoolingValue),
+            0x0033 => Some(Self::TargetTemperature),
+            0x0035 => Some(Self::WindowDoor),
+            0x0036 => Some(Self::StateIndication),
+            0x0038 => Some(Self::ControllerOnOff),
+            0x003a => Some(Self::EcoOnOff),
+            0x0042 => Some(Self::ControllerOnOffRequest),
+            0x0100 => Some(Self::InfoOnOff),
+            0x0110 => Some(Self::InfoBrightness),
+            0x0118 => Some(Self::InfoColorTemperature),
+            0x0120 => Some(Self::InfoMove),
+            0x0121 => Some(Self::InfoBlindPosition),
+            0x0122 => Some(Self::InfoSlatPosition),
             0x0130 => Some(Self::InfoCurrentTemperature),
+            0x0140 => Some(Self::SetTargetTemperature),
+            0x014b => Some(Self::HeatingActive),
+            0x014d => Some(Self::HeatingDemand),
+            0x02c3 => Some(Self::FireAlarm),
+            0x02c4 => Some(Self::CarbonMonoxideAlarm),
+            0x0400 => Some(Self::OutdoorTemperature),
+            0x0401 => Some(Self::WindForce),
+            0x0402 => Some(Self::BrightnessAlarm),
+            0x0403 => Some(Self::BrightnessLevel),
+            0x0404 => Some(Self::WindSpeed),
             _ => None,
         }
     }
@@ -80,12 +176,45 @@ impl Pairing {
     #[must_use]
     pub const fn value_shape(self) -> ValueShape {
         match self {
-            Self::SwitchOnOff | Self::InfoOnOff | Self::MoveUpDown => ValueShape::Bool,
+            Self::SwitchOnOff
+            | Self::TimedStartStop
+            | Self::TimedMovement
+            | Self::MoveUpDown
+            | Self::StopStep
+            | Self::WindAlarm
+            | Self::FrostAlarm
+            | Self::RainAlarm
+            | Self::WindowDoor
+            | Self::ControllerOnOff
+            | Self::EcoOnOff
+            | Self::ControllerOnOffRequest
+            | Self::InfoOnOff
+            | Self::HeatingActive
+            | Self::FireAlarm
+            | Self::CarbonMonoxideAlarm
+            | Self::BrightnessAlarm => ValueShape::Bool,
             Self::SetBrightness
-            | Self::InfoBrightness
+            | Self::SetColorTemperature
             | Self::SetBlindPosition
-            | Self::InfoBlindPosition => ValueShape::Percent,
-            Self::SetTargetTemperature | Self::InfoCurrentTemperature => ValueShape::Temperature,
+            | Self::SetSlatPosition
+            | Self::HeatingValue
+            | Self::CoolingValue
+            | Self::InfoBrightness
+            | Self::InfoColorTemperature
+            | Self::InfoBlindPosition
+            | Self::InfoSlatPosition
+            | Self::HeatingDemand => ValueShape::Percent,
+            Self::TargetTemperature
+            | Self::InfoCurrentTemperature
+            | Self::SetTargetTemperature
+            | Self::OutdoorTemperature => ValueShape::Temperature,
+            Self::RelativeDimming
+            | Self::WindowDoorPosition
+            | Self::StateIndication
+            | Self::InfoMove
+            | Self::WindForce
+            | Self::BrightnessLevel
+            | Self::WindSpeed => ValueShape::Number,
         }
     }
 
@@ -96,9 +225,15 @@ impl Pairing {
         matches!(
             self,
             Self::SwitchOnOff
+                | Self::TimedStartStop
                 | Self::SetBrightness
+                | Self::SetColorTemperature
                 | Self::MoveUpDown
+                | Self::StopStep
                 | Self::SetBlindPosition
+                | Self::SetSlatPosition
+                | Self::EcoOnOff
+                | Self::ControllerOnOffRequest
                 | Self::SetTargetTemperature
         )
     }
@@ -121,7 +256,7 @@ impl Pairing {
             Err(match self.value_shape() {
                 ValueShape::Bool => ValueError::NotABool,
                 ValueShape::Percent => ValueError::NotAPercent,
-                ValueShape::Temperature => ValueError::NotANumber,
+                ValueShape::Temperature | ValueShape::Number => ValueError::NotANumber,
             })
         }
     }

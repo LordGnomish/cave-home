@@ -54,7 +54,7 @@ linux_min_kernel = "7.1"
 # anew with them: 0.25 is the model alone.
 fill_ratio              = 0.25
 fill_ratio_basis        = "area/hierarchy model + typed card model + auto-dashboard generator + entity→tile view-model (light/switch/lock/cover/climate/sensor/scene/camera) + EN/DE/TR labels + Developer-view gate + theme/responsive model, all implemented & tested; the pages of 2026-12-23 (home, sign-in, problems, events, files, headers) are implemented & tested and not counted yet; the server, the sign-in and the subscription to the states are in cave-home-portal-server; REST API, editor persistence, other pages deferred"
-test_count              = 190   # 106 unit + 82 integration + 2 doc tests; what the script does is not among them, see [[unmapped]]
+test_count              = 192   # 106 unit + 84 integration + 2 doc tests; what the script does is not among them, see [[unmapped]]
 test_port_ratio         = 0.0   # tests designed first-party, none ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-019 phase disposition
 honest_ratio            = 1.00  # 0.25 / (0.25 + (1-0.25)*(1-1.00)) = 1.00

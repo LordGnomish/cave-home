@@ -1,59 +1,111 @@
 # cave-home-freeathome
 
-Busch-Jaeger **free@home** System Access Point (SysAP) **Local API client** — the
-REST + WebSocket transport layer that [`cave-home-free-home`](../cave-home-free-home)
-deferred to Phase 1b (ADR-011).
+A Busch-Jaeger **free@home** system in the home. The hub is told the address of
+the System Access Point, and the name and the password of its local API. Then
+everything in the free@home app is in the home with its name and its room,
+follows a press at the wall at once, and is switched by the services of the
+home and by its automations (ADR-011, ADR-035).
 
-`cave-home-free-home` is the **brain** (pure logic, zero dependencies): it models
-the free@home topology, decodes datapoint values and projects channels onto the
-grandma-friendly device kinds. This crate is the **nervous system**: it talks to a
-real SysAP over its documented local HTTPS API and feeds the brain. It re-uses
-free-home's domain types rather than re-implementing them.
-
-```
-  SysAP  ──HTTPS REST───▶  rest + model   ─┐
-    │                                       ├─▶  state cache  ─▶  core / mqtt bridge
-    └────WSS push────────▶  event parser  ──┘
+```rust
+let credentials = Credentials::new(name, password);
+let config = FreeAtHomeConfig::new("192.0.2.10", credentials, data_dir);
+let free_at_home = FreeAtHome::start(&config, &home)?;
+// … a lamp is in `home.states()` a moment later
+free_at_home.stop().await;
 ```
 
-## API surface
+[`cave-home-free-home`](../cave-home-free-home) knows what free@home means:
+functions, datapoints, values, the plan of the house. This crate is the way to
+it, and what becomes of it in [`cave-home-hub`](../cave-home-hub).
 
-- REST: `https://<SysAP>/fhapi/v1/api/rest` — `configuration`, `devicelist`,
-  `device/{serial}`, `datapoint/{serial}/{channel}/{datapoint}` (GET/PUT).
-- WebSocket: `wss://<SysAP>/fhapi/v1/api/ws` — live datapoint / device events.
-- Auth: HTTP Basic today; client-certificate / mTLS is modelled (`AuthMethod`)
-  and is the next hardening step.
-- TLS: secure by default; `ClientConfig::with_insecure_tls(true)` accepts a
-  self-signed SysAP certificate on a trusted LAN (REST and WS).
+## Before the first start
 
-## Four tracks
+- A System Access Point 2.0 with at least version 2.6.0.
+- The local API switched on in the free@home app: *More → free@home Settings →
+  Local API*. The same page shows the name to sign in with, which is not the
+  one of the person. The password is that of the person.
 
-1. **Backend** — `client` (async reqwest REST + tokio-tungstenite WS with
-   backed-off reconnect), `auth`, `config`, `rest`, `model`, `event`, `state`,
-   `reconnect`, `device` (the `FreeAtHomeDevice` trait + capability map).
-2. **Portal** — `portal::viewmodel`: device tiles, detail views with per-kind
-   controls, a sensor filter, and jargon-free EN/DE/TR vocabulary.
-3. **CLI** — `cli`: `cave-home-ctl freeathome {list,get,set,watch}` parsing and
-   command→REST mapping.
-4. **Observability** — `metrics` (Prometheus text exposition) plus
-   `observability/grafana-dashboard.json` (6 panels) and
-   `observability/alerts.yaml` (4 alerts).
+## What becomes what
 
-## Integration seams
+| In free@home | In the home |
+|---|---|
+| Switch actuator | `switch` |
+| Dimmer, dimmer with warm and cold white | `light` with a brightness, and with its white in kelvin if the app knows how warm and cold it can be |
+| Blind with slats, roller shutter, attic window, awning | `cover` with a position, and the first one with slats |
+| Room temperature controller, thermostat on a radiator | `climate` |
+| Movement detector | `binary_sensor` (motion), `sensor` (illuminance) if it measures one |
+| Window and door contact | `binary_sensor` (window), `sensor` (closed, tilted, open) if it knows |
+| Weather station | `sensor` for brightness, temperature, wind speed and force; `binary_sensor` for rain, frost, strong wind, bright light |
+| Smoke and carbon monoxide detector | `binary_sensor` |
+| Door opener | `lock`: unlocked for as long as it opens |
+| Trigger | `button` |
+| Wall switch, door bell | `event` with the type of the press |
+| Scene | nothing, see below |
 
-- **cave-home-core**: `core_bridge::register` writes each device's state and
-  attributes into the core `StateMachine` (domain = device-kind tag, object id =
-  `freeathome_<serial>_<channel>`), so automations/voice/portal treat free@home
-  devices like any other.
-- **cave-home-mqtt**: `mqtt_bridge` republishes datapoint updates to
-  `cave-home/freeathome/<serial>/state` (retained JSON) plus an availability
-  topic.
-- **cave-home-binary**: the CLI parser and command→REST mapping are complete and
-  tested in-crate; wiring the `freeathome` subcommand into the single binary's
-  dispatch is the one remaining integration step (consistent with how the other
-  integration subcommands are not yet wired into the thin binary).
+- **Rooms.** A room of the app is a room of the home. A name that is on two
+  floors has its floor behind it: *Hall (Upstairs)*. What is only on a floor is
+  in a room with the name of the floor. A thing that nobody has put anywhere is
+  left out, as in Home Assistant; the log says how many there are.
+- **Names and rooms follow the app** while the hub runs. The id of an entity
+  stays, and so does what a person has chosen in the home until it changes in
+  the app.
+- **A device that is removed** in the app is removed from the home. One that is
+  only missing in an answer is unavailable first and removed after a minute.
+- **A device that does not answer** is unavailable.
+- **A thing that a person removes** from the home stays away until the hub starts
+  again. To keep it out for good, take it out of its room in the app.
 
-## Licence
+## Services
 
-Apache-2.0. Clean-room against the documented free@home local API; no
-upstream GPL firmware/driver code is vendored.
+They are those of the home: `light`, `switch`, `cover`, `climate`, `lock` and
+`button.press`. A thermostat goes on, off and to a temperature, and saves energy
+with the preset `eco`. A door opener takes no code and has no latch to pull. The
+state of a button is when it was pressed last from here.
+
+A command changes the state when the access point says so, and not before. A
+command that fails is the error of the call. For each thing one command is on
+its way at a time, and only the newest one waits behind it. One that has no
+answer after ten seconds has failed. A blind is stopped once for each time it
+moves, because to one that stands still a stop is one step of the slats.
+
+## The connection
+
+- HTTPS and a WebSocket to the access point, and nowhere else.
+- **Its certificate** is one the access point has made itself. It is remembered
+  in `free-at-home.json` in the data folder when the name and the password have
+  been taken for the first time. From then on anybody with another certificate
+  gets neither, and the status is `OtherAccessPoint`. After the access point was
+  replaced or reset, the new one is given in `FreeAtHomeConfig::certificate`, or
+  the file is deleted.
+- A connection that is lost is made again after 1, 2, 4 … 60 seconds, and
+  everything is asked for again.
+- `FreeAtHome::status()` says how things are, and `message(language)` what to
+  do about it, in English, German and Turkish. `FreeAtHome::metrics()` has the
+  numbers for `observability/`.
+
+## What it does not do
+
+- **Start a scene.** The documentation of the vendor says that the local API
+  cannot: a scene is linked with a switch in the app, and the switch starts it.
+- Colours, fans, media players, energy, valves, forced
+  positions, the LEDs of wall switches.
+- Find the access point by itself; more than one access point in a home.
+- Tell a press in the first minute after a start from what the access point only
+  repeats, if it says the same as the last one.
+- Hear a press while there is no connection.
+
+It has not been tried with a real access point yet.
+
+## Sources
+
+- The documentation of the local API:
+  <https://developer.eu.mybuildings.abb.com/fah_local>
+- `local-abbfreeathome` 3.14.1 and `local-abbfreeathome-hass` (both MIT,
+  <https://github.com/kingsleyadam>), read for the numbers of functions and
+  datapoints and for how a device looks in Home Assistant
+- `freeathome-local-api-client` (MIT, <https://github.com/lion-and-bear>), read
+  for the shape of the answers
+- Home Assistant 2026.5.2 (Apache-2.0): `components/cover`, `climate`, `light`,
+  `lock`, `event`, `button`
+
+Nothing is transcribed from them.

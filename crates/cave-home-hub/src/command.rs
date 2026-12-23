@@ -9,6 +9,9 @@
 use std::num::NonZeroU8;
 use std::time::Duration;
 
+// What some of the commands are made of, so that an adapter needs no other crate.
+pub use time::{Date, OffsetDateTime, Time};
+
 /// What the home asks of a device.
 ///
 /// An entity is only asked for what its domain has: a light and a switch for
@@ -71,6 +74,30 @@ pub enum Command {
     Activate(Option<Duration>),
     /// Turn a valve, for water or for gas.
     Valve(Valve),
+    /// Set a text.
+    Text(String),
+    /// Sound a siren, or silence it.
+    Siren(Siren),
+    /// Send a robot off to clean, or call it back.
+    Vacuum(Vacuum),
+    /// Send a robot off to mow, or call it back.
+    LawnMower(LawnMower),
+    /// Play music or a film, or say how.
+    MediaPlayer(MediaPlayer),
+    /// Set a humidifier or a dehumidifier.
+    Humidifier(Humidifier),
+    /// Set what heats the water.
+    WaterHeater(WaterHeater),
+    /// Arm an alarm or disarm it, with the code somebody has typed.
+    Alarm(Alarm, Option<Code>),
+    /// Set a date.
+    Date(Date),
+    /// Set a time of day.
+    Time(Time),
+    /// Set a date and a time: this moment, as the clock of the home shows it.
+    DateTime(OffsetDateTime),
+    /// Install a new version of its software.
+    Install(Install),
 }
 
 impl Command {
@@ -284,9 +311,9 @@ pub enum Lock {
     Open,
 }
 
-/// What a person types so that a lock obeys. The home has compared it with the
-/// `code_format` of the lock and nothing else: whether it is the right one, only
-/// the lock knows.
+/// What a person types so that a lock or an alarm obeys. The home has compared it
+/// with the `code_format` of the lock and nothing else: whether it is the right
+/// one, only the device knows.
 ///
 /// It does not show up where a [`Command`] is printed.
 #[derive(Clone, PartialEq, Eq)]
@@ -351,4 +378,169 @@ pub enum Direction {
     Forward,
     /// In winter: it brings the warm air down along the walls.
     Reverse,
+}
+
+/// What a siren can be asked for.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Siren {
+    On {
+        /// One of the `available_tones` it has reported. Where those have a
+        /// number and a name each, it is the number.
+        tone: Option<String>,
+        duration: Option<Duration>,
+        /// How loud, from 0 to 1.
+        volume: Option<f64>,
+    },
+    Off,
+}
+
+/// What a robot that cleans the floor can be asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Vacuum {
+    Start,
+    /// Stay where it is, and go on later.
+    Pause,
+    Stop,
+    ReturnToBase,
+    /// Clean here.
+    CleanSpot,
+    /// Make a noise, so that somebody finds it.
+    Locate,
+    /// How hard it sucks. It may be a word that is not in the `fan_speed_list`
+    /// it has reported.
+    FanSpeed(String),
+}
+
+/// What a robot that mows the lawn can be asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LawnMower {
+    /// Mow, or go on with it.
+    Start,
+    /// Stay where it is, and go on later.
+    Pause,
+    /// Go home.
+    Dock,
+}
+
+/// What a television, a radio or a loudspeaker can be asked for.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MediaPlayer {
+    On,
+    Off,
+    Play,
+    Pause,
+    Stop,
+    Next,
+    Previous,
+    /// How loud, from 0 to 1.
+    Volume(f64),
+    /// Only for one that has said that it can do that by itself
+    /// ([`VOLUME_STEP`](crate::feature::media_player::VOLUME_STEP)).
+    VolumeUp,
+    VolumeDown,
+    Mute(bool),
+    /// Go to this place in what it plays.
+    Seek(Duration),
+    /// It may be a word that is not in the `source_list` it has reported.
+    Source(String),
+    /// It may be a word that is not in the `sound_mode_list` it has reported.
+    SoundMode(String),
+    Shuffle(bool),
+    Repeat(Repeat),
+    ClearPlaylist,
+    /// Play together with these, by their entity ids.
+    Join(Vec<String>),
+    /// Play alone again.
+    Unjoin,
+    PlayMedia(Media),
+}
+
+/// What a player plays again when it has come to the end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Repeat {
+    Off,
+    /// Everything in its list.
+    All,
+    /// The same piece.
+    One,
+}
+
+/// Something to play.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Media {
+    /// An address, or whatever tells it from others where it comes from
+    /// (`media_content_id`).
+    pub id: String,
+    /// `music` or `audio/mpeg` say (`media_content_type`).
+    pub kind: String,
+    pub when: When,
+}
+
+/// When something is to be played.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum When {
+    /// As the player likes, which is mostly now.
+    AsItLikes,
+    /// Now, and what is in the list after it.
+    Now,
+    /// Now, and nothing else after it.
+    Instead,
+    /// After what is playing at the moment.
+    Next,
+    /// After everything in the list.
+    Last,
+    /// Now, in between, and then what was playing goes on: for a voice that has
+    /// something to say.
+    InBetween,
+}
+
+/// What a humidifier or a dehumidifier can be asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Humidifier {
+    On,
+    Off,
+    /// Within the `min_humidity` and `max_humidity` it has reported.
+    Humidity(Percent),
+    /// It may be a word that is not in the `available_modes` it has reported.
+    Mode(String),
+}
+
+/// What a water heater can be asked for. Temperatures are in °C.
+#[derive(Debug, Clone, PartialEq)]
+pub enum WaterHeater {
+    On,
+    Off,
+    /// Within the `min_temp` and `max_temp` it has reported.
+    Temperature {
+        to: f64,
+        /// Take up this mode as well. It may be one that it has not reported.
+        mode: Option<String>,
+    },
+    /// One of those in the `operation_list` it has reported.
+    Mode(String),
+    /// Save energy, because nobody is there.
+    Away(bool),
+}
+
+/// What an alarm can be asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Alarm {
+    Disarm,
+    /// Somebody is at home.
+    ArmHome,
+    /// Nobody is.
+    ArmAway,
+    ArmNight,
+    ArmVacation,
+    /// Sound it.
+    Trigger,
+}
+
+/// Which version of its software a device is to install.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Install {
+    /// `None` for the latest one, which it has reported.
+    pub version: Option<String>,
+    /// Whether to save what is on the device first.
+    pub backup: bool,
 }

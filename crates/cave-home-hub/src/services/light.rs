@@ -224,7 +224,7 @@ fn read_level(fields: Fields<'_>) -> Result<Option<Level>, String> {
             let step = i16::try_from(field.whole()?.clamp(-255, 255));
             Level::By(step.unwrap_or_default().into())
         }
-        _ => Level::ByPercent(field.number()?.clamp(-100.0, 100.0)),
+        _ => Level::ByPercent(field.number()?),
     }))
 }
 
@@ -336,7 +336,7 @@ impl<'a> Modes<'a> {
                 let (red, green, blue, cold, warm) = color::kelvin_to_rgbww(kelvin, level, whites);
                 Some(Color::Rgbww(red, green, blue, cold, warm))
             }
-            Color::Kelvin(kelvin) if self.has_colors() => {
+            Color::Kelvin(kelvin) => {
                 let (hue, saturation) = color::kelvin_to_hs(kelvin);
                 self.convert(Color::Hs(hue, saturation), level, whites)
             }
@@ -375,7 +375,7 @@ impl<'a> Modes<'a> {
                 let rgb = color::rgbww_to_rgb(red, green, blue, cold, warm, whites);
                 self.of_rgb(rgb.0, rgb.1, rgb.2, whites)
             }
-            Color::Kelvin(_) | Color::White => None,
+            Color::White => None,
         }
     }
 

@@ -91,11 +91,11 @@ async fn apiserver_serves_over_real_tls() {
         loop {
             if let Ok(tcp) = TcpStream::connect(addr).await {
                 if let Ok(mut tls) = connector.connect(domain.clone(), tcp).await {
-                    tls.write_all(
-                        b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
-                    )
-                    .await
-                    .expect("write");
+                    let request = format!(
+                        "GET /healthz HTTP/1.1\r\nHost: localhost:{}\r\nConnection: close\r\n\r\n",
+                        addr.port()
+                    );
+                    tls.write_all(request.as_bytes()).await.expect("write");
                     let mut buf = Vec::new();
                     let _ = tls.read_to_end(&mut buf).await;
                     let text = String::from_utf8_lossy(&buf).into_owned();
@@ -122,7 +122,8 @@ async fn apiserver_serves_over_real_tls() {
         .await
         .expect("handshake");
     let post = format!(
-        "POST /api/v1/namespaces/default/pods HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "POST /api/v1/namespaces/default/pods HTTP/1.1\r\nHost: localhost:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        addr.port(),
         pod.len(),
         pod
     );
