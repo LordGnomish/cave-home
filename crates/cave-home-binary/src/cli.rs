@@ -401,8 +401,8 @@ fn take_port(it: &mut std::slice::Iter<'_, String>, flag: &str) -> Result<u16, P
 // What the pages of the commands that start something say about their options.
 // The text begins right after the quote, or the first line loses its indent.
 
-const NAME: &str =
-    "    --name <name>        a friendly name for this home (letters, numbers, dashes)
+const NAME: &str = "    --name <name>        a name for this home (letters, numbers, dashes): the
+                         page of your home does not show it yet
 ";
 const KIND_AND_DATA: &str =
     "    --role <role>        hub, secondary, or ml (the kind of node this is)
@@ -542,9 +542,12 @@ cave-home check-automations [file] — look for mistakes in your rules
 
   This command reads them in the same way and says what you have to change,
   with the line and the rule. It changes nothing, and your home can keep
-  running. It cannot say whether your home has the devices in the rules: the
-  log says that when your home starts, and `cave-home devices` shows what
-  they are called.
+  running. The rules are for the user it runs as: if the system started your
+  home, put `sudo` in front.
+
+  It cannot say whether your home has the devices in the rules: the log says
+  that when your home starts, and `cave-home devices` shows what they are
+  called.
 
   It ends with a failing exit code if there is a mistake or no file.
 

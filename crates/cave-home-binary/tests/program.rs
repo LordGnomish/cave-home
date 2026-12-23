@@ -1640,19 +1640,30 @@ fn rules_that_the_home_may_not_read_are_not_all_right() -> TestResult {
     fs::write(&path, rule("Stairs"))?;
     let named = path.to_string_lossy();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    let closed = format!(
+        "`{named}` is closed to the user your home runs as — `sudo chmod a+r {named}` opens it"
+    );
     if fs::metadata("/proc/self")?.uid() == 0 {
         std::os::unix::fs::chown(data_dir.path(), Some(64_997), Some(64_997))?;
         let (said, code) = check(&[&named])?;
-        let expected = format!(
-            "`{named}` is closed to the user your home runs as — `sudo chmod a+r {named}` opens \
-             it\n"
-        );
-        assert_eq!((said.as_str(), code), (&*expected, 1));
+        assert_eq!((said, code), (closed.clone() + "\n", 1));
+        std::os::unix::fs::chown(data_dir.path(), Some(0), Some(0))?;
     }
     fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
     let (said, code) = check(&[&named])?;
     assert_eq!(code, 0, "{said}");
-    Ok(())
+
+    // The log of the home says the same.
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000))?;
+    let here = own_address();
+    let home = Home::start_as(data_dir.path(), here, here, |api, devices| {
+        let run = start_at("run", data_dir.path(), api, devices);
+        by_somebody_else(&run).unwrap_or(run)
+    })?;
+    let said = lines_about_rules(home)?;
+    assert_eq!(said.len(), 2, "{said:#?}");
+    assert_eq!(said[0], format!("cave-home: {closed}"));
+    expect_no_rules_until_corrected(&said, &path)
 }
 
 /// Every lamp and plug that cannot be dimmed is a `switch`, so a rule from
