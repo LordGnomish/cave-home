@@ -234,6 +234,17 @@ mod tests {
     }
 
     #[test]
+    fn a_port_without_a_host_is_read_as_well() -> TestResult {
+        for way in ["tunneling", "tunneling_tcp"] {
+            let (settings, told) = read(&format!("{way}: {{port: 99999}}"))?;
+            assert!(settings.is_none(), "{way}");
+            assert_eq!(told.len(), 2, "{way}: {told:?}");
+            assert!(told.iter().any(|told| told.contains("`port`")), "{told:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn what_is_in_the_house_is_for_the_other_reader() -> TestResult {
         let (settings, told) = read(
             "tunneling: {host: a, local_ip: b}, rate_limit: 20, light: [{name: Hall, address: \

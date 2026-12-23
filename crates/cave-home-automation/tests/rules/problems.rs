@@ -326,6 +326,27 @@ fn a_missing_space_is_told_where_it_is_missing() {
         let text = format!("- alias: A\n  triggers:\n    {lines}\n");
         assert_eq!(told(&text), expected, "{lines}");
     }
+    // In the first line of a rule it belongs to that rule.
+    let space = "the name of a field needs a colon and a space behind it, as in `to: \"on\"`";
+    let place = "this line starts at another place than the lines it belongs to; check the spaces \
+                 at its beginning";
+    for (text, expected) in [
+        (
+            "- alias:A\n  mode: single\n",
+            format!("line 1, rule 1: {space}"),
+        ),
+        (
+            "- alias: A\n  mode: single\n- alias:B\n  mode: single\n",
+            format!("line 3, rule 2: {space}"),
+        ),
+        // A colon belongs to an address, and the line below it is wrong.
+        (
+            "- alias: A\n  id:\n    - a4:c1:38:11:22:33\n   mode: single\n",
+            format!("line 4, rule \"A\": {place}"),
+        ),
+    ] {
+        assert_eq!(told(text), expected, "{text}");
+    }
 }
 
 /// The most common slip with templates: YAML takes `{{` for its own brackets.

@@ -325,6 +325,43 @@ fn words_that_give_nothing_away_stay_where_they_are() -> TestResult {
     Ok(())
 }
 
+/// An address is read from what people copy, and written in a form of its own.
+#[test]
+fn an_address_has_its_name_in_every_form() -> TestResult {
+    let folder = Folder::with(&[
+        (
+            "configuration.yaml",
+            "x: [!secret a, !secret b, !secret c, !secret d, !secret e, !secret f, !secret g]\n",
+        ),
+        (
+            "secrets.yaml",
+            "a: Gateway.example\nb: http://192.0.2.7/\nc: ' https://Roof.example:8080/ '\n\
+             d: Hub:3671\ne: '[2001:DB8:0::1]:502'\nf: http://\ng: localhost:80\n",
+        ),
+    ])?;
+    let home = folder.read()?;
+    for (words, expected) in [
+        ("at Gateway.example", "at the secret a"),
+        ("at gateway.example:80", "at the secret a:80"),
+        ("at 192.0.2.7:80", "at the secret b:80"),
+        ("at 192.0.2.70:80", "at 192.0.2.70:80"),
+        ("at roof.example:8080", "at the secret c"),
+        ("at roof.example alone", "at the secret c alone"),
+        ("at Roof.example", "at the secret c"),
+        ("at hub:3671", "at the secret d"),
+        ("at hub", "at the secret d"),
+        ("at the hubs", "at the hubs"),
+        ("at [2001:db8:0::1]:502", "at the secret e"),
+        ("at 2001:db8:0::1", "at the secret e"),
+        ("at 2001:db8::1", "at the secret e"),
+        ("at http://example.net", "at http://example.net"),
+        ("at localhost:81", "at localhost:81"),
+    ] {
+        assert_eq!(home.without_secrets(words), expected, "{words}");
+    }
+    Ok(())
+}
+
 /// What a home had before can have other secrets.
 #[test]
 fn the_secrets_of_two_files_can_be_hidden_together() -> TestResult {
