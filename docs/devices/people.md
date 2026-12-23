@@ -73,40 +73,47 @@ there. The sun and the rules by the sun work today.
 
 ## Rules
 
-They stand in `automations.yaml`.
+They stand under `automation:`, or as the same list in a file of their own,
+`automations.yaml`. The first and the last of these need to know where your home
+is.
 
 ```yaml
-- alias: Light in the hall
-  triggers:
-    - trigger: sun
-      event: sunset
-      offset: "+00:30:00"
-  actions:
-    - action: light.turn_on
-      target: { entity_id: light.hall }
+homeassistant:
+  latitude: 41.0054
+  longitude: 28.9768
 
-- alias: The last one has left
-  triggers:
-    - trigger: numeric_state
-      entity_id: zone.home
-      below: 1
-  actions:
-    - action: light.turn_off
-      target: { entity_id: light.hall }
+automation:
+  - alias: Light in the hall
+    triggers:
+      - trigger: sun
+        event: sunset
+        offset: "+00:30:00"
+    actions:
+      - action: light.turn_on
+        target: { entity_id: light.hall }
 
-- alias: Ada is at school
-  triggers:
-    - trigger: zone
-      entity_id: person.ada
-      zone: zone.school
-      event: enter
-  conditions:
-    - condition: sun
-      after: sunrise
-      before: sunset
-  actions:
-    - action: light.turn_off
-      target: { entity_id: light.hall }
+  - alias: The last one has left
+    triggers:
+      - trigger: numeric_state
+        entity_id: zone.home
+        below: 1
+    actions:
+      - action: light.turn_off
+        target: { entity_id: light.hall }
+
+  - alias: Ada is at school
+    triggers:
+      - trigger: zone
+        entity_id: person.ada
+        zone: zone.school
+        event: enter
+    conditions:
+      - condition: sun
+        after: sunrise
+        before: sunset
+    actions:
+      - action: light.turn_off
+        target: { entity_id: light.hall }
 ```
 
 ## Good to know
