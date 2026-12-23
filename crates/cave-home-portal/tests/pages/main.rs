@@ -8,6 +8,7 @@
 
 mod browsers;
 mod device;
+mod entrances;
 mod home;
 mod html;
 mod live;
