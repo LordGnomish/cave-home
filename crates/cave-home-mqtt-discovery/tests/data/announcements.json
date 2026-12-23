@@ -524,6 +524,269 @@
   "steps": []
  },
  {
+  "name": "device with a hardware address, 0",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "uniq_id": "1",
+   "dev": {
+    "cns": [
+     [
+      "mac",
+      "00-00-5E-00-53-01"
+     ],
+     [
+      "upnp",
+      "One"
+     ]
+    ],
+    "name": "Hall"
+   }
+  },
+  "steps": []
+ },
+ {
+  "name": "device with a hardware address, 1",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "uniq_id": "1",
+   "dev": {
+    "cns": [
+     [
+      "mac",
+      "0000.5E00.5301"
+     ],
+     [
+      "upnp",
+      "One"
+     ]
+    ],
+    "name": "Hall"
+   }
+  },
+  "steps": []
+ },
+ {
+  "name": "device with a hardware address, 2",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "uniq_id": "1",
+   "dev": {
+    "cns": [
+     [
+      "mac",
+      "00005E005301"
+     ],
+     [
+      "upnp",
+      "One"
+     ]
+    ],
+    "name": "Hall"
+   }
+  },
+  "steps": []
+ },
+ {
+  "name": "device with a hardware address, 3",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "uniq_id": "1",
+   "dev": {
+    "cns": [
+     [
+      "mac",
+      "00:00-5E:00-53:01"
+     ],
+     [
+      "upnp",
+      "One"
+     ]
+    ],
+    "name": "Hall"
+   }
+  },
+  "steps": []
+ },
+ {
+  "name": "device with a hardware address, 4",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "uniq_id": "1",
+   "dev": {
+    "cns": [
+     [
+      "mac",
+      "00005E00530"
+     ],
+     [
+      "upnp",
+      "One"
+     ]
+    ],
+    "name": "Hall"
+   }
+  },
+  "steps": []
+ },
+ {
+  "name": "device with a hardware address, 5",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "uniq_id": "1",
+   "dev": {
+    "cns": [
+     [
+      "mac",
+      "5E:00:53:01"
+     ],
+     [
+      "upnp",
+      "One"
+     ]
+    ],
+    "name": "Hall"
+   }
+  },
+  "steps": []
+ },
+ {
+  "name": "device with a page, 0",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "uniq_id": "1",
+   "dev": {
+    "ids": "1",
+    "cu": "https://hall.example.com/a"
+   }
+  },
+  "steps": []
+ },
+ {
+  "name": "picture, 0",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "uniq_id": "1",
+   "ent_pic": "https://hall.example.com/a"
+  },
+  "steps": []
+ },
+ {
+  "name": "device with a page, 1",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "uniq_id": "1",
+   "dev": {
+    "ids": "1",
+    "cu": "http:///a"
+   }
+  },
+  "steps": []
+ },
+ {
+  "name": "picture, 1",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "uniq_id": "1",
+   "ent_pic": "http:///a"
+  },
+  "steps": []
+ },
+ {
+  "name": "device with a page, 2",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "uniq_id": "1",
+   "dev": {
+    "ids": "1",
+    "cu": "http://"
+   }
+  },
+  "steps": []
+ },
+ {
+  "name": "picture, 2",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "uniq_id": "1",
+   "ent_pic": "http://"
+  },
+  "steps": []
+ },
+ {
+  "name": "device with a page, 3",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "uniq_id": "1",
+   "dev": {
+    "ids": "1",
+    "cu": "ftp://hall.example.com"
+   }
+  },
+  "steps": []
+ },
+ {
+  "name": "picture, 3",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "uniq_id": "1",
+   "ent_pic": "ftp://hall.example.com"
+  },
+  "steps": []
+ },
+ {
+  "name": "device with a page, 4",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "uniq_id": "1",
+   "dev": {
+    "ids": "1",
+    "cu": "homeassistant://a"
+   }
+  },
+  "steps": []
+ },
+ {
+  "name": "picture, 4",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "uniq_id": "1",
+   "ent_pic": "homeassistant://a"
+  },
+  "steps": []
+ },
+ {
   "name": "device with a page that is none",
   "component": "switch",
   "config": {
@@ -6967,6 +7230,991 @@
     "hold"
    ],
    "dev_cla": "gong"
+  },
+  "steps": []
+ },
+ {
+  "name": "again, switch",
+  "component": "switch",
+  "config": {
+   "cmd_t": "c",
+   "stat_t": "state",
+   "uniq_id": "k",
+   "avty_t": "there",
+   "json_attr_t": "more"
+  },
+  "steps": [
+   {
+    "say": [
+     "there",
+     "online",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state",
+     "ON",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state2",
+     "40",
+     false
+    ]
+   },
+   {
+    "say": [
+     "more",
+     "{\"a\": 1}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/switch/thing/config",
+     "{\"cmd_t\": \"c\", \"stat_t\": \"state\", \"uniq_id\": \"k\", \"avty_t\": \"there\", \"json_attr_t\": \"more\", \"ic\": \"mdi:star\"}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/switch/thing/config",
+     "{\"cmd_t\": \"c\", \"stat_t\": \"state\", \"uniq_id\": \"k\", \"avty_t\": \"other\", \"json_attr_t\": \"more\"}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "other",
+     "online",
+     false
+    ]
+   }
+  ]
+ },
+ {
+  "name": "again, light",
+  "component": "light",
+  "config": {
+   "cmd_t": "c",
+   "stat_t": "state",
+   "bri_stat_t": "state2",
+   "bri_cmd_t": "b",
+   "uniq_id": "k",
+   "avty_t": "there",
+   "json_attr_t": "more"
+  },
+  "steps": [
+   {
+    "say": [
+     "there",
+     "online",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state",
+     "ON",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state2",
+     "40",
+     false
+    ]
+   },
+   {
+    "say": [
+     "more",
+     "{\"a\": 1}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/light/thing/config",
+     "{\"cmd_t\": \"c\", \"stat_t\": \"state\", \"bri_stat_t\": \"state2\", \"bri_cmd_t\": \"b\", \"uniq_id\": \"k\", \"avty_t\": \"there\", \"json_attr_t\": \"more\", \"ic\": \"mdi:star\"}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/light/thing/config",
+     "{\"cmd_t\": \"c\", \"stat_t\": \"state\", \"bri_stat_t\": \"state2\", \"bri_cmd_t\": \"b\", \"uniq_id\": \"k\", \"avty_t\": \"other\", \"json_attr_t\": \"more\"}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "other",
+     "online",
+     false
+    ]
+   }
+  ]
+ },
+ {
+  "name": "again, binary_sensor",
+  "component": "binary_sensor",
+  "config": {
+   "stat_t": "state",
+   "uniq_id": "k",
+   "avty_t": "there",
+   "json_attr_t": "more"
+  },
+  "steps": [
+   {
+    "say": [
+     "there",
+     "online",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state",
+     "ON",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state2",
+     "40",
+     false
+    ]
+   },
+   {
+    "say": [
+     "more",
+     "{\"a\": 1}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/binary_sensor/thing/config",
+     "{\"stat_t\": \"state\", \"uniq_id\": \"k\", \"avty_t\": \"there\", \"json_attr_t\": \"more\", \"ic\": \"mdi:star\"}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/binary_sensor/thing/config",
+     "{\"stat_t\": \"state\", \"uniq_id\": \"k\", \"avty_t\": \"other\", \"json_attr_t\": \"more\"}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "other",
+     "online",
+     false
+    ]
+   }
+  ]
+ },
+ {
+  "name": "again, sensor",
+  "component": "sensor",
+  "config": {
+   "stat_t": "state",
+   "uniq_id": "k",
+   "avty_t": "there",
+   "json_attr_t": "more"
+  },
+  "steps": [
+   {
+    "say": [
+     "there",
+     "online",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state",
+     "7",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state2",
+     "40",
+     false
+    ]
+   },
+   {
+    "say": [
+     "more",
+     "{\"a\": 1}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/sensor/thing/config",
+     "{\"stat_t\": \"state\", \"uniq_id\": \"k\", \"avty_t\": \"there\", \"json_attr_t\": \"more\", \"ic\": \"mdi:star\"}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/sensor/thing/config",
+     "{\"stat_t\": \"state\", \"uniq_id\": \"k\", \"avty_t\": \"other\", \"json_attr_t\": \"more\"}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "other",
+     "online",
+     false
+    ]
+   }
+  ]
+ },
+ {
+  "name": "again, cover",
+  "component": "cover",
+  "config": {
+   "cmd_t": "c",
+   "stat_t": "state",
+   "pos_t": "state2",
+   "set_pos_t": "p",
+   "uniq_id": "k",
+   "avty_t": "there",
+   "json_attr_t": "more"
+  },
+  "steps": [
+   {
+    "say": [
+     "there",
+     "online",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state",
+     "open",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state2",
+     "40",
+     false
+    ]
+   },
+   {
+    "say": [
+     "more",
+     "{\"a\": 1}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/cover/thing/config",
+     "{\"cmd_t\": \"c\", \"stat_t\": \"state\", \"pos_t\": \"state2\", \"set_pos_t\": \"p\", \"uniq_id\": \"k\", \"avty_t\": \"there\", \"json_attr_t\": \"more\", \"ic\": \"mdi:star\"}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/cover/thing/config",
+     "{\"cmd_t\": \"c\", \"stat_t\": \"state\", \"pos_t\": \"state2\", \"set_pos_t\": \"p\", \"uniq_id\": \"k\", \"avty_t\": \"other\", \"json_attr_t\": \"more\"}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "other",
+     "online",
+     false
+    ]
+   }
+  ]
+ },
+ {
+  "name": "again, lock",
+  "component": "lock",
+  "config": {
+   "cmd_t": "c",
+   "stat_t": "state",
+   "uniq_id": "k",
+   "avty_t": "there",
+   "json_attr_t": "more"
+  },
+  "steps": [
+   {
+    "say": [
+     "there",
+     "online",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state",
+     "UNLOCKED",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state2",
+     "40",
+     false
+    ]
+   },
+   {
+    "say": [
+     "more",
+     "{\"a\": 1}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/lock/thing/config",
+     "{\"cmd_t\": \"c\", \"stat_t\": \"state\", \"uniq_id\": \"k\", \"avty_t\": \"there\", \"json_attr_t\": \"more\", \"ic\": \"mdi:star\"}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/lock/thing/config",
+     "{\"cmd_t\": \"c\", \"stat_t\": \"state\", \"uniq_id\": \"k\", \"avty_t\": \"other\", \"json_attr_t\": \"more\"}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "other",
+     "online",
+     false
+    ]
+   }
+  ]
+ },
+ {
+  "name": "again, climate",
+  "component": "climate",
+  "config": {
+   "mode_stat_t": "state",
+   "mode_cmd_t": "c",
+   "curr_temp_t": "state2",
+   "uniq_id": "k",
+   "avty_t": "there",
+   "json_attr_t": "more"
+  },
+  "steps": [
+   {
+    "say": [
+     "there",
+     "online",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state",
+     "heat",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state2",
+     "40",
+     false
+    ]
+   },
+   {
+    "say": [
+     "more",
+     "{\"a\": 1}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/climate/thing/config",
+     "{\"mode_stat_t\": \"state\", \"mode_cmd_t\": \"c\", \"curr_temp_t\": \"state2\", \"uniq_id\": \"k\", \"avty_t\": \"there\", \"json_attr_t\": \"more\", \"ic\": \"mdi:star\"}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/climate/thing/config",
+     "{\"mode_stat_t\": \"state\", \"mode_cmd_t\": \"c\", \"curr_temp_t\": \"state2\", \"uniq_id\": \"k\", \"avty_t\": \"other\", \"json_attr_t\": \"more\"}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "other",
+     "online",
+     false
+    ]
+   }
+  ]
+ },
+ {
+  "name": "again, button",
+  "component": "button",
+  "config": {
+   "cmd_t": "c",
+   "uniq_id": "k",
+   "avty_t": "there",
+   "json_attr_t": "more"
+  },
+  "steps": [
+   {
+    "say": [
+     "there",
+     "online",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state",
+     "",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state2",
+     "40",
+     false
+    ]
+   },
+   {
+    "say": [
+     "more",
+     "{\"a\": 1}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/button/thing/config",
+     "{\"cmd_t\": \"c\", \"uniq_id\": \"k\", \"avty_t\": \"there\", \"json_attr_t\": \"more\", \"ic\": \"mdi:star\"}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/button/thing/config",
+     "{\"cmd_t\": \"c\", \"uniq_id\": \"k\", \"avty_t\": \"other\", \"json_attr_t\": \"more\"}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "other",
+     "online",
+     false
+    ]
+   }
+  ]
+ },
+ {
+  "name": "again, number",
+  "component": "number",
+  "config": {
+   "cmd_t": "c",
+   "stat_t": "state",
+   "uniq_id": "k",
+   "avty_t": "there",
+   "json_attr_t": "more"
+  },
+  "steps": [
+   {
+    "say": [
+     "there",
+     "online",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state",
+     "7",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state2",
+     "40",
+     false
+    ]
+   },
+   {
+    "say": [
+     "more",
+     "{\"a\": 1}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/number/thing/config",
+     "{\"cmd_t\": \"c\", \"stat_t\": \"state\", \"uniq_id\": \"k\", \"avty_t\": \"there\", \"json_attr_t\": \"more\", \"ic\": \"mdi:star\"}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/number/thing/config",
+     "{\"cmd_t\": \"c\", \"stat_t\": \"state\", \"uniq_id\": \"k\", \"avty_t\": \"other\", \"json_attr_t\": \"more\"}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "other",
+     "online",
+     false
+    ]
+   }
+  ]
+ },
+ {
+  "name": "again, select",
+  "component": "select",
+  "config": {
+   "cmd_t": "c",
+   "stat_t": "state",
+   "options": [
+    "a",
+    "b"
+   ],
+   "uniq_id": "k",
+   "avty_t": "there",
+   "json_attr_t": "more"
+  },
+  "steps": [
+   {
+    "say": [
+     "there",
+     "online",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state",
+     "a",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state2",
+     "40",
+     false
+    ]
+   },
+   {
+    "say": [
+     "more",
+     "{\"a\": 1}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/select/thing/config",
+     "{\"cmd_t\": \"c\", \"stat_t\": \"state\", \"options\": [\"a\", \"b\"], \"uniq_id\": \"k\", \"avty_t\": \"there\", \"json_attr_t\": \"more\", \"ic\": \"mdi:star\"}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/select/thing/config",
+     "{\"cmd_t\": \"c\", \"stat_t\": \"state\", \"options\": [\"a\", \"b\"], \"uniq_id\": \"k\", \"avty_t\": \"other\", \"json_attr_t\": \"more\"}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "other",
+     "online",
+     false
+    ]
+   }
+  ]
+ },
+ {
+  "name": "again, event",
+  "component": "event",
+  "config": {
+   "stat_t": "state",
+   "event_types": [
+    "a"
+   ],
+   "uniq_id": "k",
+   "avty_t": "there",
+   "json_attr_t": "more"
+  },
+  "steps": [
+   {
+    "say": [
+     "there",
+     "online",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state",
+     "{\"event_type\": \"a\"}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state2",
+     "40",
+     false
+    ]
+   },
+   {
+    "say": [
+     "more",
+     "{\"a\": 1}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/event/thing/config",
+     "{\"stat_t\": \"state\", \"event_types\": [\"a\"], \"uniq_id\": \"k\", \"avty_t\": \"there\", \"json_attr_t\": \"more\", \"ic\": \"mdi:star\"}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/event/thing/config",
+     "{\"stat_t\": \"state\", \"event_types\": [\"a\"], \"uniq_id\": \"k\", \"avty_t\": \"other\", \"json_attr_t\": \"more\"}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "other",
+     "online",
+     false
+    ]
+   }
+  ]
+ },
+ {
+  "name": "retained, 0",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "ret": "0"
+  },
+  "steps": [
+   {
+    "call": [
+     "switch.turn_on",
+     {
+      "entity_id": "switch.plug"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "retained, false",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "ret": "false"
+  },
+  "steps": [
+   {
+    "call": [
+     "switch.turn_on",
+     {
+      "entity_id": "switch.plug"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "retained, no",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "ret": "no"
+  },
+  "steps": [
+   {
+    "call": [
+     "switch.turn_on",
+     {
+      "entity_id": "switch.plug"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "retained, off",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "ret": "off"
+  },
+  "steps": [
+   {
+    "call": [
+     "switch.turn_on",
+     {
+      "entity_id": "switch.plug"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "retained, disable",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "ret": "disable"
+  },
+  "steps": [
+   {
+    "call": [
+     "switch.turn_on",
+     {
+      "entity_id": "switch.plug"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "retained, 1",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "ret": "1"
+  },
+  "steps": [
+   {
+    "call": [
+     "switch.turn_on",
+     {
+      "entity_id": "switch.plug"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "retained, true",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "ret": "true"
+  },
+  "steps": [
+   {
+    "call": [
+     "switch.turn_on",
+     {
+      "entity_id": "switch.plug"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "retained, yes",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "ret": "yes"
+  },
+  "steps": [
+   {
+    "call": [
+     "switch.turn_on",
+     {
+      "entity_id": "switch.plug"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "retained, on",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "ret": "on"
+  },
+  "steps": [
+   {
+    "call": [
+     "switch.turn_on",
+     {
+      "entity_id": "switch.plug"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "retained, enable",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "ret": "enable"
+  },
+  "steps": [
+   {
+    "call": [
+     "switch.turn_on",
+     {
+      "entity_id": "switch.plug"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "retained, No",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "ret": "No"
+  },
+  "steps": [
+   {
+    "call": [
+     "switch.turn_on",
+     {
+      "entity_id": "switch.plug"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "retained, 0",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "ret": 0
+  },
+  "steps": [
+   {
+    "call": [
+     "switch.turn_on",
+     {
+      "entity_id": "switch.plug"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "retained, 1",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "ret": 1
+  },
+  "steps": [
+   {
+    "call": [
+     "switch.turn_on",
+     {
+      "entity_id": "switch.plug"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "retained, 2",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "ret": 2
+  },
+  "steps": [
+   {
+    "call": [
+     "switch.turn_on",
+     {
+      "entity_id": "switch.plug"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "retained, 0.5",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "ret": 0.5
+  },
+  "steps": [
+   {
+    "call": [
+     "switch.turn_on",
+     {
+      "entity_id": "switch.plug"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "retained, maybe",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "ret": "maybe"
   },
   "steps": []
  },

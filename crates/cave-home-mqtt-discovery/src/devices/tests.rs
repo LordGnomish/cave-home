@@ -50,6 +50,22 @@ struct Shown {
     name: Option<String>,
     state: String,
     attributes: Value,
+    /// The device it belongs to, as the home knows it.
+    device: Option<Known>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+struct Known {
+    identifiers: Vec<String>,
+    connections: Vec<(String, String)>,
+    name: Option<String>,
+    manufacturer: Option<String>,
+    model: Option<String>,
+    hw_version: Option<String>,
+    sw_version: Option<String>,
+    serial_number: Option<String>,
+    /// Whether it is in a room.
+    area: bool,
 }
 
 /// A folder of its own for a home, removed when the test is over.
@@ -126,6 +142,23 @@ impl Room {
         Ok(messages)
     }
 
+    fn device(&self, entity_id: &str) -> Option<Known> {
+        let id = self.home.entities().get(entity_id)?.device_id?;
+        let device = self.home.devices().get(&id)?;
+        let identifiers = device.identifiers.into_iter().map(|(_, name)| name);
+        Some(Known {
+            identifiers: identifiers.collect(),
+            connections: device.connections.into_iter().collect(),
+            name: device.name,
+            manufacturer: device.manufacturer,
+            model: device.model,
+            hw_version: device.hw_version,
+            sw_version: device.sw_version,
+            serial_number: device.serial_number,
+            area: device.area_id.is_some(),
+        })
+    }
+
     /// Everything in the home, in the form of Home Assistant.
     fn shown(&self) -> Vec<Shown> {
         let states = self.home.states().all(None);
@@ -138,6 +171,7 @@ impl Room {
                 let name = attributes.remove("friendly_name");
                 let is_now = state.state.starts_with(today) && state.state.contains('.');
                 Shown {
+                    device: self.device(&state.entity_id),
                     id: state.entity_id,
                     name: name.and_then(|name| name.as_str().map(str::to_owned)),
                     state: if is_now {
@@ -189,6 +223,9 @@ fn differences(given: &Answer, expected: &Answer) -> Vec<String> {
         return found;
     }
     for (given, expected) in given.entities.iter().zip(&expected.entities) {
+        if given.device != expected.device {
+            found.push(format!("{:?} and not {:?}", given.device, expected.device));
+        }
         // A home shows nothing more of what it cannot reach.
         if given.state != "unavailable" && even(&given.attributes) != even(&expected.attributes) {
             found.push(format!(
@@ -202,7 +239,13 @@ fn differences(given: &Answer, expected: &Answer) -> Vec<String> {
 
 /// What Home Assistant does otherwise, by the name of the case and the number
 /// of the step, and why.
-const OTHERWISE: [(&str, usize, &str); 0] = [];
+const OTHERWISE: [(&str, usize, &str); 2] = [
+    ("device with a page, 0", 0, NAMELESS),
+    ("device with a page, 4", 0, NAMELESS),
+];
+
+/// A name nobody in the household has given it, and nobody understands.
+const NAMELESS: &str = "a device that says more than who it is, and not its name, is called `MQTT`";
 
 fn differ(case: &Case, answers: &[Answer], room: &mut Room) -> Result<Vec<String>, TestError> {
     let mut wrong = Vec::new();
@@ -284,6 +327,7 @@ fn copy(shown: &Shown) -> Shown {
         name: shown.name.clone(),
         state: shown.state.clone(),
         attributes: shown.attributes.clone(),
+        device: shown.device.clone(),
     }
 }
 

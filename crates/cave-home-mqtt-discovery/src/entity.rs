@@ -532,17 +532,27 @@ pub fn device(fields: Fields<'_>) -> Result<DeviceInfo, Problem> {
     })
 }
 
-/// A hardware address in small letters with a colon behind every second one
-/// (`format_mac`, `helpers/device_registry.py`).
+/// A hardware address in small letters with a colon behind every second one, if
+/// it is written in one of the usual ways (`format_mac`,
+/// `helpers/device_registry.py`).
 fn mac(address: &str) -> String {
-    let digits: String = address
-        .chars()
-        .filter(|c| !matches!(c, ':' | '-' | '.'))
-        .collect::<String>()
-        .to_lowercase();
+    let has = |sign: char, count: usize, length: usize| {
+        address.len() == length && address.matches(sign).count() == count
+    };
+    if has(':', 5, 17) {
+        return address.to_lowercase();
+    }
+    let digits = if has('-', 5, 17) {
+        address.replace('-', "")
+    } else if has('.', 2, 14) {
+        address.replace('.', "")
+    } else {
+        address.to_owned()
+    };
     if digits.len() != 12 || !digits.is_ascii() {
         return address.to_owned();
     }
+    let digits = digits.to_lowercase();
     let pairs: Vec<&str> = (0..6).map(|pair| &digits[2 * pair..2 * pair + 2]).collect();
     pairs.join(":")
 }

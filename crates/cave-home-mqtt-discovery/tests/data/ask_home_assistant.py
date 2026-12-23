@@ -29,6 +29,8 @@ from homeassistant.components.mqtt.models import (
     PayloadSentinel,
 )
 from homeassistant.exceptions import TemplateError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.template import Template
 from homeassistant.setup import async_setup_component
 from homeassistant.util import color
@@ -55,6 +57,21 @@ def state(text):
     return "NOW" if is_now else text
 
 
+def device(hass, entity_id):
+    """The device in the registry, `None` if there is none."""
+    entity = er.async_get(hass).async_get(entity_id)
+    if entity is None or entity.device_id is None:
+        return None
+    known = dr.async_get(hass).async_get(entity.device_id)
+    names = "name manufacturer model hw_version sw_version serial_number".split()
+    return {
+        "identifiers": sorted(name for _, name in known.identifiers),
+        "connections": sorted(list(pair) for pair in known.connections),
+        "area": known.area_id is not None,
+        "via": known.via_device_id is not None,
+    } | {name: getattr(known, name) for name in names}
+
+
 def snapshot(hass, mqtt, before):
     entities = []
     for entity in sorted(hass.states.async_all(), key=lambda entity: entity.entity_id):
@@ -68,6 +85,7 @@ def snapshot(hass, mqtt, before):
                 "name": name,
                 "state": state(entity.state),
                 "attributes": attributes,
+                "device": device(hass, entity.entity_id),
             }
         )
     told = [

@@ -219,7 +219,7 @@ note     = "What cannot be shown is in the log."
 # ---- spec_test ----------------------------------------------------------------
 
 [[spec_test]]
-designed_for = "230 announcements of every kind, with messages and commands; states, attributes and what the device is told are those of Home Assistant"
+designed_for = "273 announcements of every kind, with messages and commands; states, attributes and what the device is told are those of Home Assistant"
 ours         = "tests/data/{announcements,home_assistant}.json, src/devices/tests.rs"
 
 [[spec_test]]

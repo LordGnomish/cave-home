@@ -62,6 +62,11 @@ case("device with an unknown field", "switch", {"cmd_t": "a", "name": "Plug", "u
 case("device with a connection", "switch", {"cmd_t": "a", "name": "Plug", "uniq_id": "1", "dev": {"cns": [["mac", "00:00:5E:00:53:01"]], "name": "Hall"}})
 case("device with half a connection", "switch", {"cmd_t": "a", "name": "Plug", "uniq_id": "1", "dev": {"cns": [["mac"]], "name": "Hall"}})
 case("device with all fields", "switch", {"cmd_t": "a", "name": "Plug", "uniq_id": "1", "dev": {"ids": ["1", 2], "name": "Hall", "mf": "Example", "mdl": "One", "mdl_id": "O1", "hw": 1.5, "sw": "2", "sn": "3", "sa": "Hall", "cu": "http://192.0.2.7/", "via_device": "hub"}})
+for at, address in enumerate(["00-00-5E-00-53-01", "0000.5E00.5301", "00005E005301", "00:00-5E:00-53:01", "00005E00530", "5E:00:53:01"]):
+    case(f"device with a hardware address, {at}", "switch", {"cmd_t": "a", "name": "Plug", "uniq_id": "1", "dev": {"cns": [["mac", address], ["upnp", "One"]], "name": "Hall"}})
+for at, address in enumerate(["https://hall.example.com/a", "http:///a", "http://", "ftp://hall.example.com", "homeassistant://a"]):
+    case(f"device with a page, {at}", "switch", {"cmd_t": "a", "name": "Plug", "uniq_id": "1", "dev": {"ids": "1", "cu": address}})
+    case(f"picture, {at}", "switch", {"cmd_t": "a", "name": "Plug", "uniq_id": "1", "ent_pic": address})
 case("device with a page that is none", "switch", {"cmd_t": "a", "name": "Plug", "uniq_id": "1", "dev": {"ids": "1", "cu": "hall.example.com"}})
 case("origin", "switch", {"cmd_t": "a", "name": "Plug", "o": {"name": "tool", "sw": "1", "url": "https://example.org"}})
 case("origin without a name", "switch", {"cmd_t": "a", "name": "Plug", "o": {"sw": "1"}})
@@ -298,6 +303,28 @@ case("event", "event", V, say("e", {"event_type": "press"}), wait(5), say("e", {
 case("event with a template", "event", V | {"val_tpl": "{ \"event_type\": \"{{ value_json.button }}\" }"}, say("e", {"button": "hold"}))
 case("event without types", "event", {"name": "Bell", "stat_t": "e"})
 case("event with a class that is none", "event", V | {"dev_cla": "gong"})
+
+# ---- every kind without a name, and announced once more -----------------------
+KINDS = {
+    "switch": ({"cmd_t": "c", "stat_t": "state"}, "ON"),
+    "light": ({"cmd_t": "c", "stat_t": "state", "bri_stat_t": "state2", "bri_cmd_t": "b"}, "ON"),
+    "binary_sensor": ({"stat_t": "state"}, "ON"),
+    "sensor": ({"stat_t": "state"}, "7"),
+    "cover": ({"cmd_t": "c", "stat_t": "state", "pos_t": "state2", "set_pos_t": "p"}, "open"),
+    "lock": ({"cmd_t": "c", "stat_t": "state"}, "UNLOCKED"),
+    "climate": ({"mode_stat_t": "state", "mode_cmd_t": "c", "curr_temp_t": "state2"}, "heat"),
+    "button": ({"cmd_t": "c"}, ""),
+    "number": ({"cmd_t": "c", "stat_t": "state"}, "7"),
+    "select": ({"cmd_t": "c", "stat_t": "state", "options": ["a", "b"]}, "a"),
+    "event": ({"stat_t": "state", "event_types": ["a"]}, {"event_type": "a"}),
+}
+for kind, (config, word) in KINDS.items():
+    config = config | {"uniq_id": "k", "avty_t": "there", "json_attr_t": "more"}
+    topic = f"homeassistant/{kind}/thing/config"
+    case(f"again, {kind}", kind, config, say("there", "online"), say("state", word), say("state2", "40"), say("more", {"a": 1}), say(topic, config | {"ic": "mdi:star"}), say(topic, config | {"avty_t": "other"}), say("other", "online"))
+for word in ["0", "false", "no", "off", "disable", "1", "true", "yes", "on", "enable", "No", 0, 1, 2, 0.5]:
+    case(f"retained, {word}", "switch", {"cmd_t": "a", "name": "Plug", "ret": word}, call("switch.turn_on", "switch.plug"))
+case("retained, maybe", "switch", {"cmd_t": "a", "name": "Plug", "ret": "maybe"})
 
 # ---- a device with several parts --------------------------------------------
 ORIGIN = {"name": "tool"}
