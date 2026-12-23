@@ -130,15 +130,13 @@ impl Cemi {
         let [high, low, ..] = rest else {
             return Err(broken());
         };
-        // Six bits of the transport layer: none is set for a plain group.
-        if high & 0xFC != 0 {
-            return Ok(Heard::Other);
-        }
         let service = u16::from_be_bytes([*high, *low]);
         if service == SECURE_SERVICE {
             return Ok(Heard::Secured(group));
         }
-        // Reading, answering and writing a value are the services 0 to 2.
+        // Reading, answering and writing a value are the services 0 to 2. The six
+        // bits above are those of the transport layer, and none is set for a
+        // plain group.
         if service >> 6 > 2 {
             return Ok(Heard::Other);
         }

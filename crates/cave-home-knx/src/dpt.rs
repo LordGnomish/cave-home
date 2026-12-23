@@ -354,6 +354,8 @@ pub mod dpt9 {
     pub const MIN: f64 = -671_088.64;
     /// The largest value DPT 9 can represent.
     pub const MAX: f64 = 670_760.96;
+    /// How a device writes that it has no value. As a number it is [`MAX`].
+    pub const INVALID: [u8; 2] = [0x7f, 0xff];
 
     /// Encode an `f64` to the 2-byte KNX float.
     ///

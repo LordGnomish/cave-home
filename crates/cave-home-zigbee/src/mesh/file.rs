@@ -5,6 +5,7 @@
 //! network can listen to it. Nothing here writes the key anywhere else, and it
 //! has no text form in a log.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -126,12 +127,15 @@ struct Versioned<T> {
     content: T,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 pub struct Devices {
     pub devices: Vec<Device>,
-    /// Whether there may be more in the network: the list was lost once.
+    /// Those that are not in the network any more, for whatever is still known
+    /// of them elsewhere. With the time, in seconds since 1970, for one that was
+    /// lost with its network and may be added again; without for one that
+    /// somebody has removed.
     #[serde(default)]
-    pub incomplete: bool,
+    pub gone: BTreeMap<Eui64, Option<u64>>,
 }
 
 /// The data folder of a network.
@@ -157,11 +161,8 @@ impl Folder {
     }
 
     pub fn devices(&self) -> Result<Devices, MeshError> {
-        let devices = read(&self.0.join(DEVICES_FILE))?;
-        Ok(devices.unwrap_or(Devices {
-            devices: Vec::new(),
-            incomplete: true,
-        }))
+        let devices: Option<Devices> = read(&self.0.join(DEVICES_FILE))?;
+        Ok(devices.unwrap_or_default())
     }
 
     pub fn save_devices(&self, devices: &Devices) -> Result<(), MeshError> {

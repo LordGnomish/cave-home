@@ -3,6 +3,7 @@
 
 use crate::device::{Device, Mood};
 use crate::roof::{BASE, Chain, RUNNING, at_pace, home, inverter, look_after, place, roof};
+use cave_home_energy::Address;
 use cave_home_energy::testing::{Log, TestResult, impatient, within};
 use cave_home_hub::Event;
 use cave_home_solar_sunspec::home::{SunSpec, SunSpecConfig};
@@ -450,6 +451,26 @@ async fn a_meter_that_comes_later_is_found() -> TestResult {
     home.clock.pass(Duration::from_secs(6 * 60));
     device.is_asked(20).await?;
     assert_eq!(heads(), found);
+    adapter.stop().await;
+    home.stop().await
+}
+
+/// Once by its name and once by its number, and asked at two paces.
+#[tokio::test]
+async fn a_device_at_two_paces_is_shown_once() -> TestResult {
+    let log = Log::listen();
+    let device = Device::plug_in().await?;
+    device.put(1, BASE, &roof(5000, 10_000, RUNNING, [0, 1000, 1000]));
+    let home = home()?;
+    let mut by_name = place(&device, &[1])?;
+    let port = device.address.port();
+    by_name.address = Address::read("localhost", port)?;
+    by_name.pace = impatient();
+    let adapter = look_after(&home, vec![place(&device, &[1])?, by_name])?;
+    home.until_it_is(POWER, "5000").await?;
+    line_in(&log, "is named twice").await?;
+    assert_eq!(log.lines().len(), 1);
+    assert_eq!(home.state("sensor.roof_8_ac_power_2"), None);
     adapter.stop().await;
     home.stop().await
 }
