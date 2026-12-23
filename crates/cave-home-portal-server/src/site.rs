@@ -24,7 +24,7 @@ use cave_home_sign_in::Purpose;
 use hyper::body::Incoming;
 use hyper::header::HOST;
 use hyper::{Method, Request, StatusCode};
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -64,7 +64,7 @@ impl Site {
         match *request.method() {
             // hyper leaves out the body of an answer to `HEAD`.
             Method::GET | Method::HEAD => match path {
-                serving::HOME => self.home(reader),
+                serving::HOME => self.home(reader, &host),
                 serving::SIGN_IN => self.entrance(&reader),
                 serving::EVENTS => self.events(reader, request.method() == Method::HEAD),
                 path => serving::file(path)
@@ -94,8 +94,8 @@ impl Site {
         self.sessions.find(cookies, SystemTime::now())
     }
 
-    /// The page of the home.
-    fn home(&self, reader: Reader) -> Answer {
+    /// The page of the home, for somebody who has found it at `host`.
+    fn home(&self, reader: Reader, host: &str) -> Answer {
         let Some(signed_in) = self.find(reader.cookies) else {
             return answer::see_other(serving::SIGN_IN);
         };
@@ -112,7 +112,7 @@ impl Site {
             states: &view.states,
             mode: ViewMode::resident(Surface::Portal),
             device_sign_in: DeviceSignIn {
-                address: &self.device_sign_in.address,
+                address: &found_at(host, &self.device_sign_in.address),
                 name: &self.device_sign_in.name,
                 password_file: &self.device_sign_in.password_file,
             },
@@ -265,9 +265,30 @@ fn host<B>(request: &Request<B>) -> Option<&str> {
     hosts.next().is_none().then_some(host)
 }
 
+/// Where a device finds the hub, when somebody has the page open at `host`:
+/// there as well, if that is an address of the network. `known` is what the hub
+/// itself takes for its address, perhaps with a port, and is right for a name,
+/// which a device may not know, and for a browser on the hub.
+fn found_at(host: &str, known: &str) -> String {
+    // `2001:db8::7` has colons, and no port.
+    let port = match known.rsplit_once(':') {
+        Some((_, port)) if known.parse::<IpAddr>().is_err() => port.parse().ok(),
+        _ => None,
+    };
+    let address = host.parse().map(|host: SocketAddr| host.ip());
+    let address = address.or_else(|_| host.trim_matches(['[', ']']).parse());
+    match address {
+        Ok(address) if !address.is_loopback() && !address.is_unspecified() => port.map_or_else(
+            || address.to_string(),
+            |port| SocketAddr::new(address, port).to_string(),
+        ),
+        _ => known.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Reader;
+    use super::{Reader, found_at};
     use crate::testing::{Hub, TestResult};
     use cave_home_portal::label::Lang;
     use hyper::StatusCode;
@@ -276,6 +297,25 @@ mod tests {
     use std::time::{Duration, UNIX_EPOCH};
     use tokio::runtime::Handle;
     use tokio::time::advance;
+
+    /// The page has no line of its own for a port that a device does not take by
+    /// itself.
+    #[test]
+    fn a_port_for_the_devices_stays_with_the_address() {
+        for (host, known, expected) in [
+            ("192.0.2.50:8123", "192.0.2.7:1884", "192.0.2.50:1884"),
+            ("[2001:db8::5]:8123", "192.0.2.7:1884", "[2001:db8::5]:1884"),
+            ("[2001:db8::5]", "[2001:db8::7]:1884", "[2001:db8::5]:1884"),
+            ("192.0.2.50:8123", "2001:db8::7", "192.0.2.50"),
+            ("hub:8123", "192.0.2.7:1884", "192.0.2.7:1884"),
+            // The hub does not know its address.
+            ("192.0.2.50:8123", "raspberrypi", "192.0.2.50"),
+            ("192.0.2.50:8123", "raspberrypi:1884", "192.0.2.50:1884"),
+            ("localhost:8123", "raspberrypi:1884", "raspberrypi:1884"),
+        ] {
+            assert_eq!(found_at(host, known), expected);
+        }
+    }
 
     /// Somebody signs in anew at the very moment at which another page of the
     /// same browser opens its stream.

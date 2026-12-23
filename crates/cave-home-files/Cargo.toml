@@ -1,0 +1,16 @@
+[package]
+name              = "cave-home-files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+repository.workspace   = true
+description = "cave-home-files — the files a home keeps in its data folder: each is for its owner only, and that is whoever the folder belongs to, also when somebody else runs the program (first-party, no upstream port)"
+
+[package.metadata.cave-home]
+upstream    = "none"
+port-method = "first-party"
+
+[lints]
+workspace = true
