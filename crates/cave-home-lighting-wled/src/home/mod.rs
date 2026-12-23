@@ -282,4 +282,14 @@ mod tests {
         }
         assert_eq!(pauses, [1, 2, 4, 8, 16, 30, 30]);
     }
+
+    #[test]
+    fn there_is_time_for_all_tries_of_a_command() {
+        let Pace {
+            answer,
+            again: [one, other],
+            ..
+        } = Pace::default();
+        assert!(one < other && one + other < answer / 2);
+    }
 }

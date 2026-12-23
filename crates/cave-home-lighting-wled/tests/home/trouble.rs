@@ -220,14 +220,19 @@ async fn an_answer_that_is_none_is_no_strip() -> TestResult {
     hub.stop().await
 }
 
-/// The router has given the address to another strip.
+/// The router has given the address to another strip. What somebody has removed
+/// of the first one is there of the second.
 #[tokio::test]
 async fn another_strip_at_the_address_is_another_one_in_the_home() -> TestResult {
     let strip = Strip::plug_in(television()).await?;
     let hub = Hub::with(&[&strip])?;
     hub.until_it_is(LIGHT, "on").await?;
+    hub.home.remove_entity("number.television_speed")?;
     strip.app(|model| *model = kitchen());
     hub.until_it_is("light.kitchen_main", "on").await?;
+    hub.until_it_is("number.kitchen_speed", "100").await?;
+    // Its file with the presets has the same date.
+    hub.until_it_is("select.kitchen_preset", "unknown").await?;
     assert_eq!(hub.state(LIGHT).as_deref(), Some("unavailable"));
     assert_eq!(hub.attribute("light.kitchen", "effect"), json!("Solid"));
     assert_eq!(hub.home.devices().list().len(), 2);

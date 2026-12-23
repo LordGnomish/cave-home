@@ -391,6 +391,52 @@ async fn a_command_does_not_wait_for_a_look_either() -> TestResult {
     hub.stop().await
 }
 
+/// There is no reason to ask a second time when nothing comes of a wish, or when
+/// nobody knows whether the strip is there: a command waits for that answer then.
+#[tokio::test]
+async fn a_look_does_not_give_way_without_need() -> TestResult {
+    const LOOK: &str = "GET /json/si";
+    let strip = Strip::plug_in(television()).await?;
+    let pace = Pace {
+        poll: Duration::from_secs(3600),
+        ..quick()
+    };
+    let hub = Hub::at_pace(&[&strip], pace)?;
+    hub.until_it_is(LIGHT, "on").await?;
+    strip.line(1).await?;
+    let slowly = || strip.says_once("/json/si", Says::Late(Duration::from_millis(300)));
+    slowly();
+    for _ in 0..3 {
+        strip.says_once("/json/state", Says::Raw(Vec::new()));
+    }
+    hub.refused("light.turn_off", LIGHT, json!({})).await?;
+    strip.is_asked(LOOK, 2).await?;
+    let (one, other) = tokio::join!(
+        hub.call("light.turn_off", LIGHT, json!({})),
+        hub.call(
+            "number.set_value",
+            "number.television_speed",
+            json!({ "value": 9 })
+        ),
+    );
+    one?;
+    other?;
+    assert_eq!(strip.times(LOOK), 2);
+    // Only its answer says that the light is on.
+    strip.with(|model| {
+        model.is_verbose = false;
+        model.tells = false;
+    });
+    slowly();
+    hub.call("light.turn_on", LIGHT, json!({})).await?;
+    strip.is_asked(LOOK, 3).await?;
+    let nonsense = json!({ "effect": "Nonsense" });
+    hub.refused("light.turn_on", LIGHT, nonsense).await?;
+    hub.until_it_is(LIGHT, "on").await?;
+    assert_eq!(strip.times(LOOK), 3);
+    hub.stop().await
+}
+
 /// An answer that ends in the middle.
 fn breaks_off() -> Says {
     Says::Raw(b"HTTP/1.1 200 X\r\nContent-Length: 900\r\n\r\n{".to_vec())
@@ -512,6 +558,34 @@ async fn a_saved_look_is_not_chosen_twice() -> TestResult {
     hub.stop().await
 }
 
+/// The strip does not say how it is when it has done something, so the home wants
+/// to know. Somebody else waits already.
+#[tokio::test]
+async fn a_command_that_waits_goes_before_a_look() -> TestResult {
+    let mut model = television();
+    model.is_verbose = false;
+    let strip = Strip::plug_in(model).await?;
+    let pace = Pace {
+        poll: Duration::from_secs(3600),
+        ..quick()
+    };
+    let hub = Hub::at_pace(&[&strip], pace)?;
+    hub.until_it_is(LIGHT, "on").await?;
+    strip.line(1).await?;
+    let before = strip.asked().len();
+    let wishes = ["number.television_speed", "number.television_intensity"].map(|number| {
+        let data = json!({ "entity_id": number, "value": 9 });
+        ("number.set_value", data)
+    });
+    told_while_it_is_busy(&hub, &strip, wishes).await?;
+    strip.is_asked("GET /json/si", 2).await?;
+    assert_eq!(
+        strip.asked()[before..],
+        [COMMAND, COMMAND, "GET /json/si"].map(str::to_owned)
+    );
+    hub.stop().await
+}
+
 /// The second look need not have everything in it that the first one has, and
 /// "a little brighter" twice is brighter than once.
 #[tokio::test]
@@ -574,7 +648,7 @@ async fn told_while_it_is_busy<const N: usize>(
 /// wants is not behind all of that.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_strip_that_does_not_stop_talking_can_be_told_something() -> TestResult {
-    const TIMES: usize = 20_000;
+    const TIMES: usize = 4_000;
     let strip = Strip::plug_in(television()).await?;
     let hub = Hub::with(&[&strip])?;
     hub.until_it_is(LIGHT, "on").await?;

@@ -171,6 +171,7 @@ async fn a_strip_is_named_by_its_address_as_it_is_written() -> TestResult {
     strip.is_well();
     assert_eq!(log.line(2).await?, format!("{named}is there now"));
     hub.until_it_is("light.television", "on").await?;
+    strip.line(1).await?;
     hub.stop().await
 }
 

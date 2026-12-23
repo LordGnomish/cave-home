@@ -2,10 +2,11 @@
 //! The home follows what somebody does in the app.
 
 use crate::strip::{Says, Strip, kitchen, television};
-use crate::support::{Changes, Hub, TestResult, impatient, quick};
+use crate::support::{Changes, Hub, TestResult, call, impatient, quick};
 use cave_home_lighting_wled::home::Pace;
 use serde_json::json;
 use std::time::Duration;
+use tokio::runtime::Builder;
 
 const LIGHT: &str = "light.television";
 
@@ -185,12 +186,18 @@ async fn a_state_without_the_parts_leaves_them_as_they_are() -> TestResult {
     hub.stop().await
 }
 
-/// What the strip has said before its answer is older than the answer.
+/// The home hears of both at once, because its computer was busy with something
+/// else. What the strip has said before its answer is older than the answer.
 #[tokio::test]
 async fn an_answer_counts_more_than_what_was_said_before_it() -> TestResult {
     let mut model = television();
     model.tells_first = Some(77);
-    let strip = Strip::plug_in(model).await?;
+    // Another computer, which is not busy.
+    let elsewhere = Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()?;
+    let strip = elsewhere.spawn(Strip::plug_in(model)).await??;
     let pace = Pace {
         poll: NEVER,
         heartbeat: NEVER,
@@ -199,15 +206,20 @@ async fn an_answer_counts_more_than_what_was_said_before_it() -> TestResult {
     let hub = Hub::at_pace(&[&strip], pace)?;
     hub.until_it_is(LIGHT, "on").await?;
     strip.line(1).await?;
-    for brightness in 100..130 {
-        let data = json!({ "brightness": brightness });
-        hub.call("light.turn_on", LIGHT, data).await?;
-        for _ in 0..50 {
-            tokio::task::yield_now().await;
-        }
-        assert_eq!(hub.attribute(LIGHT, "brightness"), json!(brightness));
+    strip.answers_commands(false);
+    let brighter = json!({ "entity_id": LIGHT, "brightness": 100 });
+    let command = tokio::spawn(call(hub.home.clone(), "light.turn_on".to_owned(), brighter));
+    strip.is_asked("POST /json/state", 1).await?;
+    strip.answers_commands(true);
+    std::thread::sleep(Duration::from_millis(200));
+    command.await??;
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
     }
-    hub.stop().await
+    assert_eq!(hub.attribute(LIGHT, "brightness"), json!(100));
+    hub.stop().await?;
+    elsewhere.shutdown_background();
+    Ok(())
 }
 
 /// More than a strip can say.

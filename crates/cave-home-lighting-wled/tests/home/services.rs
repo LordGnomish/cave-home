@@ -106,7 +106,18 @@ async fn a_color_is_told_in_the_lights_the_strip_has() -> TestResult {
         let mixed = told(on, TV, data).await?;
         assert_eq!(mixed[0]["seg"][0]["col"], json!([expected]));
     }
-    Ok(())
+    // One with nothing but white is told how warm that is, and no color.
+    let mut model = television();
+    model.info["leds"]["seglc"] = json!([4]);
+    let strip = Strip::plug_in(model).await?;
+    let hub = Hub::with(&[&strip])?;
+    hub.until_it_is(TV, "on").await?;
+    hub.call(on, TV, json!({ "color_temp_kelvin": 2000 }))
+        .await?;
+    let told = strip.commands();
+    let expected = json!([{ "id": 0, "on": true, "cct": 0 }]);
+    assert_eq!(told[0]["seg"], expected);
+    hub.stop().await
 }
 
 /// Between two numbers it is the even one, as in Home Assistant.
@@ -320,6 +331,10 @@ async fn what_a_strip_cannot_do_is_said_before_anything_is_done() -> TestResult 
         let why = hub.refused(service, id, data).await?;
         assert!(why.contains(expected) && why.contains(id), "{why}");
     }
+    // One that could is not asked either.
+    let both = "light.kitchen_sink, light.kitchen_main";
+    hub.refused("wled.effect", both, json!({ "effect": "Blink" }))
+        .await?;
     assert_eq!(strip.commands().len(), 0);
     // One that can is asked all the same, and one that is not there is left
     // out.

@@ -916,6 +916,30 @@ mod tests {
         Ok(())
     }
 
+    /// Until it comes. After that the next one has short pauses again.
+    #[test]
+    fn a_list_that_does_not_come_is_asked_for_less_and_less() {
+        let (pace, now) = (Pace::default(), Instant::now());
+        let mut list = Lesson::<Names>::new(pace.first_pause);
+        let pauses = [false, false, false, true, false].map(|comes| {
+            list.learned(comes.then(Names::default), now, pace);
+            after(now, list.at)
+        });
+        assert_eq!(pauses, [Some(1), Some(2), Some(4), None, Some(1)]);
+    }
+
+    /// A list takes its time, and whether the strip is there is to be clear soon.
+    #[tokio::test]
+    async fn a_list_waits_while_nobody_knows_whether_the_strip_is_there() -> TestResult {
+        let mut bench = Bench::new("192.0.2.10".parse()?)?;
+        let (work, now) = (&mut bench.work, Instant::now());
+        work.looked(Ok(well()), now)?;
+        assert!(work.next_list(now).is_some());
+        work.looked(Err(NoAnswer::Silence), now)?;
+        assert!(work.next_list(now).is_none());
+        Ok(())
+    }
+
     /// The line is opened again after pauses that grow, unless it was a good one
     /// or the strip was gone in the meantime.
     #[tokio::test]
