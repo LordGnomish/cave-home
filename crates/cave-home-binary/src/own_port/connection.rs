@@ -723,7 +723,7 @@ mod tests {
             Connection, LONG_ANSWER, MOMENT, TIME_FOR_A_HEAD, TIME_FOR_AN_ANSWER, TestError,
             TestResult, connect_to, head, is_answer,
         };
-        use crate::tls::{TlsConfig, acceptor};
+        use crate::tls::{TlsConfig, acceptor, ring_provider};
         use rustls::pki_types::{CertificateDer, ServerName};
         use rustls::{ClientConfig, RootCertStore};
         use std::sync::Arc;
@@ -749,7 +749,8 @@ mod tests {
             std::fs::remove_dir_all(&folder)?;
             let mut roots = RootCertStore::empty();
             roots.add(CertificateDer::from(own.cert.der().to_vec()))?;
-            let client = ClientConfig::builder()
+            let client = ClientConfig::builder_with_provider(ring_provider())
+                .with_safe_default_protocol_versions()?
                 .with_root_certificates(roots)
                 .with_no_client_auth();
             Ok((acceptor, TlsConnector::from(Arc::new(client))))
