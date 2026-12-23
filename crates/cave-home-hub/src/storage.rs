@@ -51,6 +51,7 @@
 
 use crate::HomeError;
 use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
@@ -148,35 +149,41 @@ pub struct StoredEntity {
 pub struct HomeFile {
     folder: PathBuf,
     path: PathBuf,
-    /// What the file holds, as far as this program knows. `None` when it has
-    /// to be written whatever the home knows.
-    holds: Option<Stored>,
+    /// What the file says, as far as this program knows.
+    says: Stored,
+    /// Whether it has to be written whatever it says: other users may read it.
+    is_due: bool,
 }
 
 impl HomeFile {
-    /// The file in `folder`, and what it holds: nothing if it is not there
-    /// yet. The folder is created if it is missing, for its owner only.
+    /// The file in `folder`, and what it says: nothing if it is not there yet.
+    /// The folder is created if it is missing, for its owner only.
     ///
     /// # Errors
     /// Nothing can be written in the folder, or the file cannot be used. The
     /// file has not been changed then.
     pub fn open(folder: PathBuf) -> Result<(Self, Stored), HomeError> {
         let path = folder.join(FILE_NAME);
-        let found = read(&path)?;
-        let mut file = Self {
+        let nothing = Stored::new(Vec::new(), Vec::new(), Vec::new());
+        let (stored, is_open) = read(&path)?.unwrap_or((nothing, false));
+        let file = Self {
             folder,
             path,
-            holds: None,
+            says: stored.clone(),
+            is_due: is_open,
         };
         file.try_folder().map_err(|reason| HomeError::Folder {
             folder: file.folder.clone(),
             reason,
         })?;
-        let nothing = Stored::new(Vec::new(), Vec::new(), Vec::new());
-        let (stored, is_open) = found.unwrap_or((nothing, false));
-        // One that others may read is to be written anew.
-        file.holds = (!is_open).then(|| stored.clone());
         Ok((file, stored))
+    }
+
+    /// What was read is `stored` in the words of this program. A person may
+    /// have written the same in another order, and that is no reason to write
+    /// it anew.
+    pub fn says(&mut self, stored: Stored) {
+        self.says = stored;
     }
 
     /// The error that says that the file is damaged.
@@ -192,7 +199,7 @@ impl HomeFile {
 
     /// Whether the file has to be written although nothing has changed.
     pub const fn is_due(&self) -> bool {
-        self.holds.is_none()
+        self.is_due
     }
 
     /// Have `stored` in the file. Nothing is written when it is there already.
@@ -200,15 +207,12 @@ impl HomeFile {
     /// # Errors
     /// The file could not be written. There is one in full all the same, that
     /// of before in most cases.
-    pub fn save(&mut self, stored: Stored) -> Result<(), HomeError> {
-        if self.holds.as_ref() == Some(&stored) {
-            return Ok(());
+    pub fn save(&mut self, stored: Stored) -> io::Result<()> {
+        if self.is_due || self.says != stored {
+            self.write(&stored)?;
+            self.says = stored;
+            self.is_due = false;
         }
-        self.write(&stored).map_err(|reason| HomeError::NotSaved {
-            path: self.path.clone(),
-            reason,
-        })?;
-        self.holds = Some(stored);
         Ok(())
     }
 
@@ -284,28 +288,23 @@ fn read(path: &Path) -> Result<Option<(Stored, bool)>, HomeError> {
         Err(error) => return Err(unreadable(error)),
     };
     let content = fs::read(path).map_err(unreadable)?;
-    let stored = parse(&content).map_err(|newer| {
-        let path = path.to_owned();
-        if newer {
-            HomeError::Newer { path }
-        } else {
-            HomeError::Damaged { path }
-        }
-    })?;
-    Ok(Some((stored, is_open)))
+    Ok(Some((parse(path, &content)?, is_open)))
 }
 
-/// What `content` says. The error is whether it is from a newer version;
-/// otherwise it is damaged.
-fn parse(content: &[u8]) -> Result<Stored, bool> {
+/// What `content` says, which was read from `path`.
+fn parse(path: &Path, content: &[u8]) -> Result<Stored, HomeError> {
     /// All that is known about the file of any version.
     #[derive(Deserialize)]
     struct Header {
         version: u64,
     }
-    let header: Header = serde_json::from_slice(content).map_err(|_| false)?;
-    if header.version != VERSION {
-        return Err(header.version > VERSION);
+    let path = || path.to_owned();
+    let damaged = |_| HomeError::Damaged { path: path() };
+    let header: Header = serde_json::from_slice(content).map_err(damaged)?;
+    match header.version.cmp(&VERSION) {
+        Ordering::Greater => Err(HomeError::Newer { path: path() }),
+        Ordering::Equal => serde_json::from_slice(content).map_err(damaged),
+        // There has been none before the first.
+        Ordering::Less => Err(HomeError::Damaged { path: path() }),
     }
-    serde_json::from_slice(content).map_err(|_| false)
 }

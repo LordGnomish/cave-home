@@ -83,8 +83,9 @@ impl Home {
     /// The home cannot start, for a reason that is a sentence for the person
     /// at the hub. A file that is there has not been changed.
     pub fn prepare(config: HomeConfig) -> Result<PreparedHome, HomeError> {
-        let (file, stored) = HomeFile::open(config.data_dir)?;
+        let (mut file, stored) = HomeFile::open(config.data_dir)?;
         let known = Known::from_stored(&stored).ok_or_else(|| file.damaged())?;
+        file.says(known.to_stored());
         // One thread, as Home Assistant has one event loop. What an adapter
         // does by itself runs where the adapter runs.
         let runtime = Builder::new_multi_thread()
@@ -144,13 +145,13 @@ impl Home {
     pub async fn stop(&self) -> Result<(), HomeError> {
         let inner = self.inner.clone();
         // It waits for the thread of the home and for the disk.
-        tokio::task::spawn_blocking(move || inner.stop())
-            .await
-            .unwrap_or_else(|ended| {
-                Err(HomeError::NotSaved {
-                    path: self.inner.file_path.clone(),
-                    reason: io::Error::other(ended),
-                })
+        let stopped = tokio::task::spawn_blocking(move || inner.stop()).await;
+        stopped
+            .map_err(io::Error::other)
+            .and_then(std::convert::identity)
+            .map_err(|reason| HomeError::NotSaved {
+                path: self.inner.file_path.clone(),
+                reason,
             })
     }
 
@@ -257,9 +258,12 @@ async fn keep(home: Weak<Inner>, changed: Arc<Notify>) {
         };
         let saved = tokio::task::spawn_blocking(move || home.save()).await;
         if let Ok(Err(error)) = saved {
-            // The next change is an opportunity to try again, and so is the
-            // stop, which returns the error if it cannot be written then.
-            tracing::error!(target: "cave_home_hub", "{error}");
+            // It is tried again with the next change and at the stop, which
+            // returns the error if it is still not possible then.
+            tracing::error!(
+                target: "cave_home_hub",
+                "the names and rooms are not saved yet: {error}"
+            );
         }
     }
 }
@@ -291,13 +295,14 @@ impl Inner {
     }
 
     /// Write what the home knows, if it is not in the file already.
-    fn save(&self) -> Result<(), HomeError> {
+    fn save(&self) -> io::Result<()> {
         let mut file = self.file.lock();
         let known = self.known.read().to_stored();
         file.save(known)
     }
 
-    fn stop(&self) -> Result<(), HomeError> {
+    /// See [`Home::stop`]. The error is that of the last write.
+    fn stop(&self) -> io::Result<()> {
         // Held to the end: whoever comes second waits here.
         let mut place = self.runtime.lock();
         let Some(runtime) = place.take() else {
