@@ -4,7 +4,7 @@
 //! it moves in.
 
 use crate::TestResult;
-use crate::device::{Device, Memory, at};
+use crate::device::{Device, Memory, NO_ANSWER, at};
 use crate::support::House;
 use cave_home_matter::tlv::Value;
 use serde_json::json;
@@ -324,6 +324,19 @@ async fn a_latched_door_is_unlatched_to_move() -> TestResult {
         let sent = Some((100 - position) * 100);
         assert_eq!(last(&gate), Some((2, PANEL, 0, sent, latch)));
     }
+    Ok(())
+}
+
+/// As for a lock: a garage door that opens when nobody thinks of it any more is
+/// worse than one that stays closed.
+#[tokio::test]
+async fn an_order_for_a_garage_door_is_for_now() -> TestResult {
+    let (house, door) = House::with(closure(place(0, None), 1, &[(68, 5)])?).await?;
+    door.refuse(CLOSURE, 1, NO_ANSWER);
+    let begin = std::time::Instant::now();
+    assert!(call(&house, "open_cover").await.is_err());
+    let took = begin.elapsed();
+    assert!(took < std::time::Duration::from_secs(15), "{took:?}");
     Ok(())
 }
 
