@@ -45,6 +45,10 @@ out but the `power` of a part that stands there.
 
 ## What you get
 
+So they are called in a home that speaks English. With another `language` in the
+section `homeassistant` they get names in that one, and `cave-home devices`
+shows yours.
+
 - `sensor.solar_power`, `sensor.grid_power`, `sensor.battery_power` and
   `sensor.car_charging_power`
 - `sensor.rest_of_the_home_power`: what everything else takes
@@ -60,6 +64,8 @@ house than comes in, it is unknown as well: a part of the roof is not named, or
 a meter counts the other way around, and `inverted: true` puts that right.
 
 ## The washing machine runs on sun
+
+Take the names that the sensor and the switch have in your home.
 
 ```yaml
 automation:

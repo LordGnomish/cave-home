@@ -5,7 +5,7 @@
 //!
 //! It begins when one of the two sections is there, and never by itself: nobody
 //! is to find out later that it was all written down. Where people are is never
-//! kept, whatever stands in the section.
+//! kept, whatever stands in the section, and neither is a password.
 
 use super::{Adapter, NotNow, With};
 use crate::Component;
@@ -46,6 +46,8 @@ impl Adapter for History {
         let mut settings = sections.into_iter().flatten().reduce(both)?;
         let people = PEOPLE.map(str::to_owned);
         settings.exclude.kinds.extend(people);
+        let passwords = super::helpers::passwords(reading);
+        settings.exclude.entity_ids.extend(passwords);
         Some(settings)
     }
 
@@ -201,6 +203,19 @@ history: {exclude: {entities: sensor.cellar}}
         assert_eq!(
             told,
             ["line 7: `entity_globs` of what your home does not remember is not used yet"]
+        );
+        Ok(())
+    }
+
+    /// The state of such a text is the password itself.
+    #[test]
+    fn a_password_is_not_written_down() -> TestResult {
+        let text = "recorder: {exclude: {entities: [sensor.attic]}}\n\
+                    input_text: {code: {mode: password}, note: {}}\n";
+        let settings = History::read(&mut home_with(text)?, &HomeSettings::default());
+        assert_eq!(
+            settings.ok_or("it does not remember")?.exclude.entity_ids,
+            words(&["input_text.code", "sensor.attic"])
         );
         Ok(())
     }
