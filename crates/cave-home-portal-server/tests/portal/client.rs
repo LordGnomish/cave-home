@@ -62,7 +62,22 @@ impl Client {
 
     /// Connect as the computer with the address `from`, one of 127.0.0.0/8.
     pub async fn connect_from(from: IpAddr, address: SocketAddr) -> Result<Self, TestError> {
+        Self::connect_with(TcpSocket::new_v4()?, from, address).await
+    }
+
+    /// Connect as a computer that takes a few KB and no more while nobody
+    /// reads them.
+    pub async fn connect_with_little_room(address: SocketAddr) -> Result<Self, TestError> {
         let socket = TcpSocket::new_v4()?;
+        socket.set_recv_buffer_size(4096)?;
+        Self::connect_with(socket, THIS_COMPUTER, address).await
+    }
+
+    async fn connect_with(
+        socket: TcpSocket,
+        from: IpAddr,
+        address: SocketAddr,
+    ) -> Result<Self, TestError> {
         socket.bind(SocketAddr::new(from, 0))?;
         Ok(Self {
             stream: within(socket.connect(address)).await??,
