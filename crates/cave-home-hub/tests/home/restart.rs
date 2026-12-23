@@ -2,7 +2,9 @@
 //! What a home still knows after a restart, and the file it is in.
 
 use crate::support::{Scratch, TestError, TestResult, WAIT, attributes, device, entity};
-use cave_home_hub::{Attributes, DeviceInfo, FILE_NAME, Home, HomeConfig, HomeError, NewEntity};
+use cave_home_hub::{
+    Attributes, DeviceInfo, FILE_NAME, Home, HomeConfig, HomeError, NewEntity, OwnEntity,
+};
 use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -65,6 +67,54 @@ const EVERYTHING: &str = r#"{
   ]
 }
 "#;
+
+/// A file of version 2: it also says what has been taken out of the home.
+const WITH_REMOVED: &str = r#"{
+  "version": 2,
+  "rooms": [
+    { "id": "kitchen", "name": "Kitchen" }
+  ],
+  "devices": [],
+  "entities": [],
+  "removed": {
+    "devices": [
+      {
+        "identifiers": [["test", "lamp"]],
+        "connections": [["mac", "00:00:5e:00:53:01"]],
+        "given_name": "Reading lamp",
+        "room": "kitchen"
+      }
+    ],
+    "entities": [
+      {
+        "entity_id": "light.tasmota",
+        "platform": "test",
+        "unique_id": "lamp-1",
+        "given_name": "Lamp",
+        "room": "kitchen"
+      },
+      {
+        "entity_id": "switch.tasmota_2",
+        "platform": "test",
+        "unique_id": "lamp-2"
+      }
+    ]
+  }
+}
+"#;
+
+/// The light and the switch of the lamp that is in [`WITH_REMOVED`], called
+/// something else than then.
+fn both_of_the_lamp() -> [NewEntity; 2] {
+    let lamp = DeviceInfo {
+        connections: vec![("mac".to_owned(), "00:00:5e:00:53:01".to_owned())],
+        ..device("lamp")
+    };
+    [("light", "lamp-1"), ("switch", "lamp-2")].map(|(domain, unique_id)| NewEntity {
+        device: Some(lamp.clone()),
+        ..entity(domain, unique_id, "Desk")
+    })
+}
 
 /// Put `content` where the home in `data_dir` looks for its file.
 fn write(data_dir: &Path, content: &str) -> std::io::Result<()> {
@@ -287,6 +337,11 @@ fn something_happens(home: &Home, chance: &mut Chance) {
             let _ = home.entities().set_area(id, room(chance).as_deref());
             if chance.next() % 2 == 0 {
                 let _ = home.remove_entity(chance.one(&ids));
+            }
+            // An adapter takes out one of its own, and may add it again.
+            if chance.next() % 2 == 0 {
+                let own = home.own_entities(chance.one(&["one", "two"]));
+                let _ = own.last().map(OwnEntity::remove);
             }
         }
         _ => {
@@ -523,6 +578,129 @@ async fn a_change_is_written_in_the_form_the_file_was_read_in() -> TestResult {
     Ok(())
 }
 
+/// Whatever is in the file about a lamp that is not in the home, it gets back.
+#[tokio::test]
+async fn what_the_file_says_was_removed_comes_back_as_it_was() -> TestResult {
+    let scratch = Scratch::new()?;
+    write(scratch.path(), WITH_REMOVED)?;
+    let home = scratch.home()?;
+    assert_eq!(home.entities().list(), []);
+    assert_eq!(home.devices().list(), []);
+    assert!(home.states().all(None).is_empty());
+    home.stop().await?;
+    let path = scratch.path().join(FILE_NAME);
+    assert_eq!(fs::read_to_string(&path)?, WITH_REMOVED);
+
+    let home = scratch.home()?;
+    for new in both_of_the_lamp() {
+        home.add(new, None)?;
+    }
+    let devices = home.devices().list();
+    assert_eq!(devices.len(), 1, "{devices:#?}");
+    assert_eq!(devices[0].name_by_user.as_deref(), Some("Reading lamp"));
+    assert_eq!(devices[0].area_id.as_deref(), Some("kitchen"));
+    let entities = home.entities().list();
+    let as_it_was: Vec<(&str, Option<&str>, Option<&str>)> = entities
+        .iter()
+        .map(|one| {
+            let (name, room) = (one.name.as_deref(), one.area_id.as_deref());
+            (&*one.entity_id, name, room)
+        })
+        .collect();
+    let light = ("light.tasmota", Some("Lamp"), Some("kitchen"));
+    assert_eq!(as_it_was, [light, ("switch.tasmota_2", None, None)]);
+    Ok(())
+}
+
+/// The file says it in the form it is read in, for as long as something is
+/// out of the home. Otherwise it is one of version 1, which a program from
+/// before can read as well.
+#[tokio::test]
+async fn a_file_says_what_was_removed_until_it_is_back() -> TestResult {
+    let scratch = Scratch::new()?;
+    let version = || -> Result<Value, TestError> {
+        let written = fs::read_to_string(scratch.path().join(FILE_NAME))?;
+        Ok(serde_json::from_str::<Value>(&written)?["version"].clone())
+    };
+    let home = scratch.home()?;
+    home.areas().create("Kitchen")?;
+    let [mut light, mut switch] = both_of_the_lamp();
+    light.name = "Tasmota".to_owned();
+    switch.name = "Tasmota 2".to_owned();
+    let light = home.add(light, None)?;
+    let switch = home.add(switch, None)?;
+    home.entities().rename("light.tasmota", Some("Lamp"))?;
+    home.entities().set_area("light.tasmota", Some("kitchen"))?;
+    let device = home.devices().list()[0].id.clone();
+    home.devices().rename(&device, Some("Reading lamp"))?;
+    home.devices().set_area(&device, Some("kitchen"))?;
+    home.stop().await?;
+    assert_eq!(version()?, json!(1));
+
+    let home = scratch.home()?;
+    for own in home.own_entities("test") {
+        own.remove()?;
+    }
+    home.stop().await?;
+    let written = fs::read_to_string(scratch.path().join(FILE_NAME))?;
+    let expected: Value = serde_json::from_str(WITH_REMOVED)?;
+    assert_eq!(serde_json::from_str::<Value>(&written)?, expected);
+
+    let home = scratch.home()?;
+    for new in both_of_the_lamp() {
+        home.add(new, None)?;
+    }
+    home.stop().await?;
+    assert_eq!(version()?, json!(1));
+    drop((light, switch));
+    Ok(())
+}
+
+/// A person has looked after the file. Nothing that is only remembered keeps a
+/// home from starting: what makes no sense is left out when it is used.
+#[tokio::test]
+async fn something_remembered_that_cannot_be_is_no_damage() -> TestResult {
+    let with = |from: &str, to: &str| {
+        assert!(WITH_REMOVED.contains(from), "{from}");
+        WITH_REMOVED.replace(from, to)
+    };
+    for (case, content, id) in [
+        (
+            "a room that is not there",
+            with("\"room\": \"kitchen\"", "\"room\": \"cellar\""),
+            "light.tasmota",
+        ),
+        (
+            "an id that is none",
+            with("light.tasmota", "light.The Lamp"),
+            "light.the_lamp",
+        ),
+        (
+            "an id without a domain",
+            with("light.tasmota", "tasmota"),
+            "light.desk",
+        ),
+        (
+            "one twice",
+            with("switch.tasmota_2", "light.tasmota").replace("lamp-2", "lamp-1"),
+            "light.tasmota",
+        ),
+    ] {
+        let scratch = Scratch::new()?;
+        write(scratch.path(), &content)?;
+        for start in 0..2 {
+            let home = scratch
+                .home()
+                .map_err(|error| format!("{case}, start {start}: {error}"))?;
+            let [light, _] = both_of_the_lamp();
+            let light = home.add(light, None)?;
+            assert_eq!(light.id().as_deref(), Some(id), "{case}, start {start}");
+            home.stop().await?;
+        }
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn the_file_is_for_its_owner_only() -> TestResult {
     let scratch = Scratch::new()?;
@@ -697,9 +875,16 @@ fn a_damaged_file_stops_the_start_and_is_left_alone() -> TestResult {
             "an unknown field of a device",
             with("\"sw_version\"", "\"color\"")?,
         ),
+        (
+            "an unknown field of something that was removed",
+            WITH_REMOVED.replace(
+                "\"unique_id\": \"lamp-2\"",
+                "\"unique_id\": \"\", \"icon\": \"\"",
+            ),
+        ),
     ])?;
     // The ones they were made from are whole.
-    for whole in [EVERYTHING, empty] {
+    for whole in [EVERYTHING, WITH_REMOVED, empty] {
         let scratch = Scratch::new()?;
         write(scratch.path(), whole)?;
         scratch.home()?;
@@ -808,7 +993,7 @@ fn entities_that_cannot_be_are_damage() -> TestResult {
 #[test]
 fn a_file_of_a_newer_version_stops_the_start_and_is_left_alone() -> TestResult {
     // Whatever such a file looks like.
-    let newer = r#"{ "things": { "a": [1, null] }, "version": 2 }"#;
+    let newer = r#"{ "things": { "a": [1, null] }, "version": 3 }"#;
     for content in [
         newer.to_owned(),
         with("\"version\": 1", "\"version\": 4000000000000")?,

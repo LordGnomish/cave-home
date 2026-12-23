@@ -17,6 +17,7 @@ mod lights;
 mod locks;
 mod own_services;
 mod players;
+mod removed;
 mod restart;
 mod rooms;
 mod services;
