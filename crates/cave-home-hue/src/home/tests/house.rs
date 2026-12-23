@@ -303,6 +303,7 @@ pub fn quick() -> Pace {
         first_pause: Duration::from_millis(20),
         longest_pause: Duration::from_millis(200),
         look_again: Duration::from_millis(200),
+        look_for_bridges: Duration::from_millis(100),
         // Nobody is there, and nobody outside of this computer is asked.
         network: SocketAddr::from(([127, 0, 0, 1], 9)),
         listen: Duration::from_millis(20),

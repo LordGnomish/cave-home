@@ -314,8 +314,7 @@ fn a_person_reads_what_the_matter_is() {
     }
 }
 
-/// The one that was paired last counts, also while the home still speaks to
-/// the one before.
+/// Another bridge that was paired meanwhile keeps what is known of it.
 #[tokio::test]
 async fn a_bridge_that_was_paired_meanwhile_stays() -> TestResult {
     let mut house = House::start(house(1, &["Kitchen"])).await?;
@@ -343,7 +342,10 @@ async fn a_bridge_that_was_paired_meanwhile_stays() -> TestResult {
     let answer = announcement(address, "00005EFFFE005301", "BSB002");
     network.answers.lock().push(answer);
     house.is("light.lamp_1", "off").await?;
-    assert_eq!(PairedBridge::load(house.folder.path())?, paired);
+    let all: Result<Vec<_>, _> = PairedBridge::all(house.folder.path()).into_iter().collect();
+    let all = all?;
+    assert_eq!(all[0].host(), house.bridge.host());
+    assert_eq!(all[1], paired);
     house.stop().await
 }
 
