@@ -7,7 +7,9 @@ use super::way::{Link, Way};
 use super::{LOG, time};
 use cave_home_core::AreaRegistry;
 use cave_home_free_home::DeviceSerial;
-use cave_home_hub::{AreaEntry, Attributes, Control, DeviceInfo, Home, NewEntity, Refused};
+use cave_home_hub::{
+    AreaEntry, Attributes, Control, DeviceInfo, Home, NewEntity, OwnEntity, Refused,
+};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -31,7 +33,7 @@ pub struct Shown {
 }
 
 struct Entity {
-    id: String,
+    own: OwnEntity,
     /// What the home was told when it was added last.
     name: String,
     device: DeviceInfo,
@@ -84,7 +86,7 @@ impl Shown {
         let key = (thing.domain.to_owned(), thing.unique_id.clone());
         self.entities
             .get_mut(&key)
-            .map_or(Ok(()), |entity| entity.show(&self.home, thing))
+            .map_or(Ok(()), |entity| still(entity.show(thing)))
     }
 
     /// The adapter ends: nothing of it is available.
@@ -93,7 +95,7 @@ impl Shown {
     /// [`Refused::Stopped`]
     pub fn end(&self) -> Result<(), Refused> {
         for entity in self.entities.values() {
-            self.home.set_available(&entity.id, false)?;
+            still(entity.own.set_available(false))?;
         }
         Ok(())
     }
@@ -106,7 +108,7 @@ impl Shown {
         // What is missing gets its whole time again.
         self.missing.clear();
         for entity in self.entities.values_mut() {
-            entity.unavailable(&self.home)?;
+            still(entity.unavailable())?;
         }
         Ok(())
     }
@@ -122,7 +124,7 @@ impl Shown {
         };
         let details = Attributes::from([("event_type".to_owned(), json!(event_type))]);
         entity.pressed = Some((time::now(), details));
-        entity.show(&self.home, thing)
+        still(entity.show(thing))
     }
 
     /// Have the home show which buttons were pressed.
@@ -131,7 +133,7 @@ impl Shown {
     /// [`Refused::Stopped`]
     pub fn presses(&mut self) -> Result<(), Refused> {
         for entity in self.entities.values_mut() {
-            entity.show_press(&self.home)?;
+            still(entity.show_press())?;
         }
         Ok(())
     }
@@ -142,23 +144,19 @@ impl Shown {
     /// # Errors
     /// [`Refused::Stopped`]
     pub fn remove(&mut self, serial: &DeviceSerial) -> Result<(), Refused> {
-        for entry in self.home.entities().list() {
-            let device = entry.unique_id.split('_').next();
-            if entry.platform == PLATFORM && device == Some(serial.as_str()) {
-                self.forget(&entry.entity_id, &(entry.domain, entry.unique_id))?;
+        for own in self.home.own_entities(PLATFORM) {
+            if own.unique_id().split('_').next() == Some(serial.as_str()) {
+                self.forget(&own)?;
             }
         }
         Ok(())
     }
 
-    fn forget(&mut self, entity_id: &str, key: &Key) -> Result<(), Refused> {
-        self.entities.remove(key);
-        self.missing.remove(key);
-        match self.home.remove_entity(entity_id) {
-            Err(Refused::Stopped) => Err(Refused::Stopped),
-            // Somebody else has removed it already.
-            _ => Ok(()),
-        }
+    fn forget(&mut self, own: &OwnEntity) -> Result<(), Refused> {
+        let key = key(own);
+        self.entities.remove(&key);
+        self.missing.remove(&key);
+        still(own.remove())
     }
 
     /// Have the rooms of the home follow those that are called something else
@@ -214,7 +212,12 @@ impl Shown {
                 && entity.device == thing.device
                 && target == thing.target.as_ref()
         });
-        let is_known = self.entities.contains_key(&key);
+        let known = self.entities.get(&key);
+        let is_known = known.is_some();
+        // A person has removed it from the home, so it stays away.
+        if known.is_some_and(|entity| entity.own.id().is_none()) {
+            return Ok(());
+        }
         if !is_as_before {
             self.add(&key, thing)?;
         }
@@ -223,12 +226,12 @@ impl Shown {
             return Ok(());
         };
         let (device, own) = std::mem::replace(&mut entity.spots, spots);
-        let id = entity.id.clone();
-        entity.show(&self.home, thing)?;
+        let own_entity = entity.own.clone();
+        still(entity.show(thing))?;
         // The home has put a new device into its room itself.
         let device_has_moved = is_known && device != thing.device_spot;
         if device_has_moved || own != thing.spot {
-            self.place(&id, thing, device_has_moved, own != thing.spot)?;
+            self.place(&own_entity, thing, device_has_moved, own != thing.spot)?;
         }
         Ok(())
     }
@@ -236,9 +239,8 @@ impl Shown {
     /// Add `thing` to the home, or tell the home what is new about it.
     fn add(&mut self, key: &Key, thing: &Thing) -> Result<(), Refused> {
         let before = self.entities.remove(key);
-        let is_new = !self.home.entities().list().iter().any(|entry| {
-            entry.platform == PLATFORM && entry.domain == key.0 && entry.unique_id == key.1
-        });
+        let known = self.home.own_entities(PLATFORM);
+        let is_new = !known.iter().any(|own| self::key(own) == *key);
         let target = thing.target.clone();
         let way = target.map(|target| Arc::new(Way::new(self.link.clone(), target)));
         let spots = before.as_ref().map(|entity| entity.spots.clone());
@@ -263,12 +265,12 @@ impl Shown {
             }),
         };
         let control = way.clone().map(|way| way as Arc<dyn Control>);
-        let id = self.home.add_entity(new, control)?;
+        let own = self.home.add(new, control)?;
         let (reported, pressed) = before
             .map(|entity| (entity.reported, entity.pressed))
             .unwrap_or_default();
         let entity = Entity {
-            id,
+            own,
             name: thing.name.clone(),
             device: thing.device.clone(),
             spots,
@@ -281,21 +283,22 @@ impl Shown {
         Ok(())
     }
 
-    /// Have the device of `entity_id` in the room it is in if it has moved, and
+    /// Have the device of `own` in the room it is in if it has moved, and
     /// the entity in one of its own if that is another one: a unit in the
     /// cellar switches lamps all over the house. One that has not moved itself
     /// stays where it is, also if a person has put it there.
     fn place(
         &self,
-        entity_id: &str,
+        own: &OwnEntity,
         thing: &Thing,
         device_has_moved: bool,
         has_moved: bool,
     ) -> Result<(), Refused> {
-        let Some(entity) = self.home.entities().get(entity_id) else {
+        let entity = own.id().and_then(|id| self.home.entities().get(&id));
+        let Some(entity) = entity else {
             return Ok(());
         };
-        let device = entity.device_id.unwrap_or_default();
+        let (id, device) = (entity.entity_id, entity.device_id.unwrap_or_default());
         if device_has_moved {
             let room = self.room(thing.device_spot.as_ref())?;
             self.home.devices().set_area(&device, room.as_deref())?;
@@ -305,7 +308,7 @@ impl Shown {
             let around = device.and_then(|device| device.area_id);
             let room = self.room(thing.spot.as_ref())?;
             let own = room.filter(|room| around.as_ref() != Some(room));
-            self.home.entities().set_area(entity_id, own.as_deref())?;
+            self.home.entities().set_area(&id, own.as_deref())?;
         }
         Ok(())
     }
@@ -343,33 +346,43 @@ impl Shown {
             .collect();
         let (known, missing): (Vec<_>, Vec<_>) = self
             .home
-            .entities()
-            .list()
+            .own_entities(PLATFORM)
             .into_iter()
-            .filter(|entry| entry.platform == PLATFORM)
-            .partition(|entry| there.contains(&(&entry.domain, &entry.unique_id)));
+            .partition(|own| there.contains(&(own.domain(), own.unique_id())));
         let mut is_missing = false;
-        for entry in missing {
-            let key = (entry.domain, entry.unique_id);
+        for own in missing {
+            let key = key(&own);
             let since = *self.missing.entry(key.clone()).or_insert_with(Instant::now);
             if !known.is_empty() && since.elapsed() >= self.patience {
-                self.forget(&entry.entity_id, &key)?;
+                self.forget(&own)?;
                 continue;
             }
             is_missing |= !known.is_empty();
             if let Some(entity) = self.entities.get_mut(&key) {
-                entity.unavailable(&self.home)?;
+                still(entity.unavailable())?;
             }
         }
         Ok(is_missing)
     }
 }
 
+fn key(own: &OwnEntity) -> Key {
+    (own.domain().to_owned(), own.unique_id().to_owned())
+}
+
+/// A person has removed it from the home: that is no trouble for the others.
+fn still(result: Result<(), Refused>) -> Result<(), Refused> {
+    match result {
+        Err(Refused::Removed(_) | Refused::NoEntity(_)) => Ok(()),
+        other => other,
+    }
+}
+
 impl Entity {
     /// Have the home show how `thing` is, which is this entity.
-    fn show(&mut self, home: &Home, thing: &Thing) -> Result<(), Refused> {
+    fn show(&mut self, thing: &Thing) -> Result<(), Refused> {
         if !thing.is_available && !self.is_event {
-            return self.unavailable(home);
+            return self.unavailable();
         }
         if let (Some(way), Some(state)) = (&self.way, &thing.state) {
             way.is_shown(state);
@@ -380,10 +393,10 @@ impl Entity {
             // A button has said nothing yet, or what the home knows is right.
             None if thing.domain == "button" => {
                 if self.reported.is_none() {
-                    home.set_available(&self.id, true)?;
+                    self.own.set_available(true)?;
                     self.reported = Some(Default::default());
                 }
-                return self.show_press(home);
+                return Ok(());
             }
             None => {
                 attributes.insert("event_type".to_owned(), Value::Null);
@@ -394,29 +407,25 @@ impl Entity {
         };
         let new = (state, attributes);
         if self.reported.as_ref() != Some(&new) {
-            home.report(&self.id, &new.0, new.1.clone())?;
+            self.own.report(&new.0, new.1.clone())?;
             self.reported = Some(new);
         }
         Ok(())
     }
 
     /// The state of a button is when it was pressed last.
-    fn show_press(&mut self, home: &Home) -> Result<(), Refused> {
-        let Some(way) = self.way.as_ref().filter(|_| self.reported.is_some()) else {
-            return Ok(());
-        };
-        way.take_press().map_or(Ok(()), |time| {
-            home.report(&self.id, &time, Attributes::new())
-        })
+    fn show_press(&self) -> Result<(), Refused> {
+        let press = self.way.as_ref().and_then(|way| way.take_press());
+        press.map_or(Ok(()), |time| self.own.report(&time, Attributes::new()))
     }
 
     /// When a wall switch was pressed last stays true, and to come back with
     /// that would look like a press to an automation.
-    fn unavailable(&mut self, home: &Home) -> Result<(), Refused> {
+    fn unavailable(&mut self) -> Result<(), Refused> {
         if self.is_event {
             return Ok(());
         }
         self.reported = None;
-        home.set_available(&self.id, false)
+        self.own.set_available(false)
     }
 }

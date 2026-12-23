@@ -52,6 +52,8 @@ it, and what becomes of it in [`cave-home-hub`](../cave-home-hub).
 - **A device that is removed** in the app is removed from the home. One that is
   only missing in an answer is unavailable first and removed after a minute.
 - **A device that does not answer** is unavailable.
+- **A thing that a person removes** from the home stays away until the hub starts
+  again. To keep it out for good, take it out of its room in the app.
 
 ## Services
 

@@ -4,8 +4,9 @@
 
 use crate::house::{BATH, HALL, KITCHEN, UUID, device, dimmer, serial, switch};
 use crate::point::AccessPoint;
-use crate::support::{Changes, House, TestResult, quick};
+use crate::support::{Changes, House, TestResult, quick, within};
 use cave_home_freeathome::{FreeAtHomeStatus, Pace};
+use cave_home_hub::{Attributes, NewEntity};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -493,5 +494,78 @@ async fn a_removed_device_does_not_come_back() -> TestResult {
         .await?;
     tokio::time::sleep(Duration::from_millis(800)).await;
     assert_eq!(changes.so_far(), ["removed"]);
+    house.stop().await
+}
+
+/// A person has removed a thing from the home that is still there in the app.
+/// It stays away, and the others stay as they are.
+#[tokio::test]
+async fn a_thing_that_a_person_has_removed_leaves_the_others_alone() -> TestResult {
+    let mut house = House::start().await?;
+    let gone = [
+        "light.kitchen_ceiling",
+        "button.stairs_light",
+        "lock.front_door",
+    ];
+    for id in gone {
+        house.home.remove_entity(id)?;
+    }
+    house.point.says("Kitchen ceiling", 256, "0")?;
+    house.point.says("Bedroom ceiling", 256, "1")?;
+    house.until_state("light.bedroom_ceiling", "on").await?;
+    // Also when somebody looks at everything.
+    house
+        .point
+        .changes(|house| json!({ "devices": house["devices"] }));
+    let looks = house.point.looks();
+    house
+        .until("somebody has looked", || house.point.looks() > looks)
+        .await?;
+    house.until_heard().await?;
+    house.point.says("Bedroom ceiling", 256, "0")?;
+    house.until_state("light.bedroom_ceiling", "off").await?;
+    // And when the connection is lost and comes back.
+    house.point.goes_away().await;
+    house
+        .until_state("light.bedroom_ceiling", "unavailable")
+        .await?;
+    house.point.comes_back().await?;
+    house.until_state("light.bedroom_ceiling", "off").await?;
+    for id in gone {
+        assert!(house.home.entities().get(id).is_none(), "{id}");
+    }
+    let shared = house.home.clone();
+    within(house.free_at_home.stop()).await?;
+    assert!(
+        shared
+            .states()
+            .is_state("light.bedroom_ceiling", "unavailable")
+    );
+    within(shared.stop()).await??;
+    Ok(())
+}
+
+/// Its name can belong to something else then, which nobody speaks for.
+#[tokio::test]
+async fn the_name_of_a_removed_thing_can_be_given_away() -> TestResult {
+    let house = House::start().await?;
+    let id = "light.kitchen_ceiling";
+    house.home.remove_entity(id)?;
+    let other = house.home.add(
+        NewEntity {
+            platform: "test".to_owned(),
+            unique_id: "other".to_owned(),
+            domain: "light".to_owned(),
+            name: "Kitchen ceiling".to_owned(),
+            device: None,
+        },
+        None,
+    )?;
+    assert_eq!(other.id().as_deref(), Some(id));
+    other.report("on", Attributes::new())?;
+    house.point.says("Kitchen ceiling", 256, "0")?;
+    house.point.says("Bedroom ceiling", 256, "1")?;
+    house.until_state("light.bedroom_ceiling", "on").await?;
+    assert_eq!(house.state(id), "on");
     house.stop().await
 }
