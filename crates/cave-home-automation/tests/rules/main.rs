@@ -2,4 +2,5 @@
 //! Rules at work in a small home: what makes them start, and what they do.
 
 mod changes;
+mod limits;
 mod support;
