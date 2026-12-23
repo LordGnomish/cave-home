@@ -5,8 +5,8 @@ use crate::bus::HomeBus;
 use crate::known::Known;
 use crate::storage::HomeFile;
 use crate::views::{Areas, Devices, Entities, States};
-use crate::{Control, HomeError, Refused};
-use cave_home_automation::{EventBus, StateMachine};
+use crate::{Control, HomeError, Refused, services};
+use cave_home_automation::{EventBus, ServiceRegistry, StateMachine};
 use parking_lot::{Mutex, ReentrantMutex, ReentrantMutexGuard, RwLock};
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -53,6 +53,7 @@ pub struct PreparedHome(Home);
 pub struct Inner {
     bus: Arc<dyn EventBus>,
     pub states: Arc<StateMachine>,
+    pub services: Arc<ServiceRegistry>,
     pub known: RwLock<Known>,
     /// The entities that have been added since the start, each with the way
     /// to its device if it takes commands.
@@ -90,6 +91,7 @@ impl Home {
         Ok(PreparedHome(Self {
             inner: Arc::new(Inner {
                 states: Arc::new(StateMachine::new(bus.clone())),
+                services: Arc::new(ServiceRegistry::new(bus.clone())),
                 bus,
                 known: RwLock::new(known),
                 adapters: Mutex::default(),
@@ -156,6 +158,22 @@ impl Home {
         States(&self.inner)
     }
 
+    /// The services of the home: `turn_on`, `turn_off` and `toggle` of
+    /// `light`, `switch` and `homeassistant`, as Home Assistant has them. A
+    /// part of the program can register more.
+    ///
+    /// ```no_run
+    /// # async fn dark(home: &cave_home_hub::Home) -> Result<(), cave_home_hub::HassError> {
+    /// let data = serde_json::json!({ "entity_id": "light.reading_lamp" });
+    /// home.services().call("light", "turn_off", Some(data), None, false).await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn services(&self) -> &Arc<ServiceRegistry> {
+        &self.inner.services
+    }
+
     /// The entities the home knows, with their names and rooms.
     #[must_use]
     pub fn entities(&self) -> Entities<'_> {
@@ -196,6 +214,7 @@ impl PreparedHome {
     #[must_use = "a home that nobody holds ends"]
     pub fn start(self) -> Home {
         let Self(home) = self;
+        services::register(&home.inner.services, &Arc::downgrade(&home.inner));
         home.inner.show_known();
         if home.inner.file.lock().is_due() {
             home.inner.changed.notify_one();
