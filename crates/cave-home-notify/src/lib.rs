@@ -63,13 +63,17 @@
 //! assert_eq!(alert.render(Lang::En), "Important: Water leak — Under the sink");
 //! ```
 
+pub mod access;
 pub mod label;
 pub mod notification;
 pub mod priority;
 pub mod route;
+#[cfg(feature = "runtime")]
+mod runtime;
 pub mod throttle;
 pub mod topic;
 
+pub use access::{Access, Who};
 pub use label::Lang;
 pub use notification::{Attachment, ClickAction, DedupKey, Notification, Tick};
 pub use priority::Priority;

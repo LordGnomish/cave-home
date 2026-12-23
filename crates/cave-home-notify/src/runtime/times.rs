@@ -1,6 +1,48 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The moments and lengths of time somebody writes into a request.
 
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+
+/// The seconds in `text`: `30s`, `10m`, `1h30m`, `2 days`.
+pub fn length(text: &str) -> Option<u64> {
+    let mut rest = text.trim();
+    if rest.is_empty() {
+        return None;
+    }
+    let mut sum: u64 = 0;
+    while !rest.is_empty() {
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        let number: u64 = rest[..digits].parse().ok()?;
+        rest = rest[digits..].trim_start();
+        let letters = rest.bytes().take_while(u8::is_ascii_alphabetic).count();
+        let unit = match rest[..letters].to_lowercase().as_str() {
+            "s" | "sec" | "secs" | "second" | "seconds" => 1,
+            "m" | "min" | "mins" | "minute" | "minutes" => 60,
+            "h" | "hour" | "hours" => 60 * 60,
+            "d" | "day" | "days" => 24 * 60 * 60,
+            _ => return None,
+        };
+        sum = sum.checked_add(number.checked_mul(unit)?)?;
+        rest = rest[letters..].trim_start();
+    }
+    Some(sum)
+}
+
+/// The moment in `text`, seen from `now`: seconds since 1970, a length of
+/// time, or a date and a time as RFC 3339 has it.
+pub fn moment(text: &str, now: u64) -> Option<u64> {
+    let text = text.trim();
+    if let Ok(seconds) = text.parse() {
+        return Some(seconds);
+    }
+    if let Some(length) = length(text) {
+        return now.checked_add(length);
+    }
+    let moment = OffsetDateTime::parse(text, &Rfc3339).ok()?;
+    u64::try_from(moment.unix_timestamp()).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

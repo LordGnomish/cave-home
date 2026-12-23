@@ -10,6 +10,323 @@
 //! the last message it has, also one that was written long before and
 //! delivered in the meantime.
 
+use super::message::Message;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::Arc;
+
+/// What each topic has room for. A topic that is full loses its own oldest
+/// messages, and never those of another one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Room {
+    pub messages: usize,
+    /// The bytes of what is in the messages.
+    pub bytes: usize,
+    /// How many may wait for their time.
+    pub waiting: usize,
+}
+
+/// What the home is told when somebody presses a button.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Answer {
+    /// What only those know who have the message.
+    pub secret: String,
+    pub says: Value,
+}
+
+/// One thing that has happened, and one line in the file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Record {
+    /// A message was written. With `waiting` its time has not come yet.
+    Written {
+        message: Arc<Message>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        answers: Vec<Answer>,
+        #[serde(default)]
+        waiting: bool,
+    },
+    /// The time of a message that waited has come.
+    Due { topic: String, id: String },
+    /// A message that waited will not be delivered.
+    Cancelled { topic: String, id: String },
+}
+
+/// A message on the board.
+#[derive(Debug, Clone)]
+struct Kept {
+    number: u64,
+    message: Arc<Message>,
+    answers: Vec<Answer>,
+}
+
+#[derive(Debug, Default)]
+struct Shelf {
+    delivered: VecDeque<Kept>,
+    waiting: Vec<Kept>,
+    bytes: usize,
+}
+
+/// From where on somebody wants the messages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Since {
+    Nothing,
+    All,
+    Latest,
+    Time(u64),
+    /// After the message with this id, or all if there is none.
+    Id(String),
+}
+
+/// A topic has no room for one more message that waits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Full;
+
+#[derive(Debug)]
+pub struct Board {
+    shelves: BTreeMap<String, Shelf>,
+    /// The topic and the message a secret belongs to.
+    secrets: HashMap<String, Value>,
+    room: Room,
+    last: u64,
+}
+
+impl Board {
+    /// An empty board for `topics`.
+    pub fn new<'t>(topics: impl IntoIterator<Item = &'t str>, room: Room) -> Self {
+        let shelf = |topic: &str| (topic.to_owned(), Shelf::default());
+        Self {
+            shelves: topics.into_iter().map(shelf).collect(),
+            secrets: HashMap::new(),
+            room,
+            last: 0,
+        }
+    }
+
+    /// The number of the message that was delivered last.
+    pub const fn last(&self) -> u64 {
+        self.last
+    }
+
+    /// The number for a message that is delivered now and not kept.
+    pub const fn count(&mut self) -> u64 {
+        self.last += 1;
+        self.last
+    }
+
+    /// Let `record` happen. One about a topic or a message that is not there
+    /// changes nothing, and neither does one that has happened already.
+    /// Returns the number of what has been delivered.
+    pub fn happen(&mut self, record: Record) -> Option<u64> {
+        match record {
+            Record::Written {
+                message,
+                answers,
+                waiting,
+            } => {
+                let shelf = self.shelves.get_mut(&message.topic)?;
+                let mut kept = shelf.delivered.iter().chain(&shelf.waiting);
+                if kept.any(|kept| kept.message.id == message.id) {
+                    return None;
+                }
+                let kept = Kept {
+                    number: 0,
+                    message,
+                    answers,
+                };
+                if waiting {
+                    shelf.waiting.push(kept);
+                    return None;
+                }
+                self.deliver(kept)
+            }
+            Record::Due { topic, id } => {
+                let kept = self.take_waiting(&topic, &id)?;
+                self.deliver(kept)
+            }
+            Record::Cancelled { topic, id } => {
+                self.take_waiting(&topic, &id)?;
+                None
+            }
+        }
+    }
+
+    fn take_waiting(&mut self, topic: &str, id: &str) -> Option<Kept> {
+        let waiting = &mut self.shelves.get_mut(topic)?.waiting;
+        let at = waiting.iter().position(|kept| kept.message.id == id)?;
+        Some(waiting.remove(at))
+    }
+
+    fn deliver(&mut self, mut kept: Kept) -> Option<u64> {
+        let number = self.count();
+        kept.number = number;
+        for answer in &kept.answers {
+            self.secrets
+                .insert(answer.secret.clone(), answer.says.clone());
+        }
+        let shelf = self.shelves.get_mut(&kept.message.topic)?;
+        shelf.bytes += kept.message.size();
+        shelf.delivered.push_back(kept);
+        // The one that has just come stays, whatever its size.
+        while shelf.delivered.len() > 1
+            && (shelf.delivered.len() > self.room.messages || shelf.bytes > self.room.bytes)
+        {
+            if let Some(old) = shelf.delivered.pop_front() {
+                shelf.bytes = shelf.bytes.saturating_sub(old.message.size());
+                forget(&mut self.secrets, &old);
+            }
+        }
+        Some(number)
+    }
+
+    /// Whether `topic` can have one more message that waits.
+    ///
+    /// # Errors
+    /// It cannot.
+    pub fn has_room(&self, topic: &str) -> Result<(), Full> {
+        let waiting = self.shelves.get(topic).map_or(0, |it| it.waiting.len());
+        if waiting < self.room.waiting {
+            Ok(())
+        } else {
+            Err(Full)
+        }
+    }
+
+    /// The ids of those that wait on `topic` to be replaced or cancelled by
+    /// `sequence`.
+    pub fn waiting(&self, topic: &str, sequence: &str) -> Vec<String> {
+        let waiting = self.shelves.get(topic).map(|shelf| &shelf.waiting);
+        waiting
+            .into_iter()
+            .flatten()
+            .filter(|kept| kept.message.sequence() == sequence)
+            .map(|kept| kept.message.id.clone())
+            .collect()
+    }
+
+    /// Those whose time has come, the earliest first.
+    pub fn due(&self, now: u64) -> Vec<Arc<Message>> {
+        let waiting = self.shelves.values().flat_map(|shelf| &shelf.waiting);
+        let mut due: Vec<_> = waiting
+            .map(|kept| kept.message.clone())
+            .filter(|message| message.time <= now)
+            .collect();
+        due.sort_by_key(|message| message.time);
+        due
+    }
+
+    /// When the next one is due.
+    pub fn next_due(&self) -> Option<u64> {
+        let waiting = self.shelves.values().flat_map(|shelf| &shelf.waiting);
+        waiting.map(|kept| kept.message.time).min()
+    }
+
+    /// Forget what has been kept long enough. Returns whether there was any.
+    pub fn expire(&mut self, now: u64) -> bool {
+        let mut some = false;
+        for shelf in self.shelves.values_mut() {
+            let is_old = |kept: &Kept| kept.message.expires.is_none_or(|end| end <= now);
+            for old in shelf.delivered.iter().filter(|kept| is_old(kept)) {
+                some = true;
+                shelf.bytes = shelf.bytes.saturating_sub(old.message.size());
+                forget(&mut self.secrets, old);
+            }
+            shelf.delivered.retain(|kept| !is_old(kept));
+        }
+        some
+    }
+
+    /// The messages on `topics` that `since` asks for, in the order in which
+    /// they were delivered. With `scheduled` those that wait come after them.
+    pub fn since(
+        &self,
+        topics: &[String],
+        since: &Since,
+        scheduled: bool,
+        now: u64,
+    ) -> Vec<Arc<Message>> {
+        let shelves = || topics.iter().filter_map(|topic| self.shelves.get(topic));
+        let is_there = |kept: &&Kept| kept.message.expires.is_some_and(|end| end > now);
+        let delivered = || {
+            shelves()
+                .flat_map(|shelf| &shelf.delivered)
+                .filter(is_there)
+        };
+        let mut found: Vec<&Kept> = match since {
+            Since::Nothing => return Vec::new(),
+            Since::All => delivered().collect(),
+            Since::Latest => shelves()
+                .filter_map(|shelf| shelf.delivered.iter().rfind(|kept| is_there(kept)))
+                .collect(),
+            Since::Time(time) => delivered()
+                .filter(|kept| kept.message.time >= *time)
+                .collect(),
+            Since::Id(id) => {
+                let last = delivered().find(|kept| kept.message.id == *id);
+                let last = last.map_or(0, |kept| kept.number);
+                delivered().filter(|kept| kept.number > last).collect()
+            }
+        };
+        found.sort_by_key(|kept| kept.number);
+        let mut messages: Vec<_> = found.iter().map(|kept| kept.message.clone()).collect();
+        if scheduled {
+            let mut waiting: Vec<_> = shelves()
+                .flat_map(|shelf| &shelf.waiting)
+                .map(|kept| kept.message.clone())
+                .collect();
+            waiting.sort_by_key(|message| message.time);
+            messages.append(&mut waiting);
+        }
+        messages
+    }
+
+    /// What was delivered on `topics` after number `last`, with its numbers.
+    pub fn after(&self, topics: &[String], last: u64) -> Vec<(u64, Arc<Message>)> {
+        let shelves = topics.iter().filter_map(|topic| self.shelves.get(topic));
+        let mut found: Vec<_> = shelves
+            .flat_map(|shelf| &shelf.delivered)
+            .filter(|kept| kept.number > last)
+            .map(|kept| (kept.number, kept.message.clone()))
+            .collect();
+        found.sort_by_key(|(number, _)| *number);
+        found
+    }
+
+    /// What the button with `secret` says, while its message is there.
+    pub fn answer(&self, secret: &str) -> Option<Value> {
+        self.secrets.get(secret).cloned()
+    }
+
+    /// Everything on the board, as what has to happen for it to be there.
+    pub fn records(&self) -> Vec<Record> {
+        let mut delivered: Vec<_> = self
+            .shelves
+            .values()
+            .flat_map(|shelf| &shelf.delivered)
+            .collect();
+        delivered.sort_by_key(|kept| kept.number);
+        let waiting = self.shelves.values().flat_map(|shelf| &shelf.waiting);
+        let record = |kept: &Kept, waiting| Record::Written {
+            message: kept.message.clone(),
+            answers: kept.answers.clone(),
+            waiting,
+        };
+        delivered
+            .into_iter()
+            .map(|kept| record(kept, false))
+            .chain(waiting.map(|kept| record(kept, true)))
+            .collect()
+    }
+}
+
+/// The buttons of `kept` say nothing any more.
+fn forget(secrets: &mut HashMap<String, Value>, kept: &Kept) {
+    for answer in &kept.answers {
+        secrets.remove(&answer.secret);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::message::Event;

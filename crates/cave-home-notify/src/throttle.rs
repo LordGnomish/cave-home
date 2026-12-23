@@ -115,33 +115,81 @@ impl RateLimiter {
     /// Returns `true` and spends a token if the topic's bucket has one;
     /// otherwise returns `false` and spends nothing.
     pub fn admit(&mut self, n: &Notification) -> bool {
-        let now = n.created_at();
-        let topic = n.topic().as_str().to_owned();
-        let burst = self.burst;
-        let interval = self.refill_interval;
-        let bucket = self.buckets.entry(topic).or_insert(Bucket {
-            tokens: burst,
+        self.take(n.topic().as_str(), n.created_at())
+    }
+
+    /// Spend a token of the bucket `key`, that of a topic, an account or an
+    /// address say. Returns whether there was one.
+    pub fn take(&mut self, key: &str, now: Tick) -> bool {
+        let bucket = self.refilled(key, now);
+        let has_one = bucket.tokens > 0;
+        self.buckets.insert(
+            key.to_owned(),
+            Bucket {
+                tokens: bucket.tokens.saturating_sub(1),
+                ..bucket
+            },
+        );
+        has_one
+    }
+
+    /// How long the bucket `key` needs from `now` on until it has a token:
+    /// `0` if it has one. One that never refills says [`Tick::MAX`].
+    #[must_use]
+    pub fn wait(&self, key: &str, now: Tick) -> Tick {
+        let bucket = self.refilled(key, now);
+        if bucket.tokens > 0 {
+            0
+        } else if self.refill_interval == 0 {
+            Tick::MAX
+        } else {
+            let passed = now.saturating_sub(bucket.last_refill);
+            self.refill_interval.saturating_sub(passed)
+        }
+    }
+
+    /// Forget the buckets that are full again: they are as good as new.
+    pub fn forget_rested(&mut self, now: Tick) {
+        let full: Vec<String> = self
+            .buckets
+            .keys()
+            .filter(|key| self.refilled(key, now).tokens >= self.burst)
+            .cloned()
+            .collect();
+        for key in full {
+            self.buckets.remove(&key);
+        }
+    }
+
+    /// How many buckets are remembered.
+    #[must_use]
+    pub fn known(&self) -> usize {
+        self.buckets.len()
+    }
+
+    /// The bucket `key` as it is at `now`.
+    fn refilled(&self, key: &str, now: Tick) -> Bucket {
+        let mut bucket = self.buckets.get(key).copied().unwrap_or(Bucket {
+            tokens: self.burst,
             last_refill: now,
         });
-
         // `checked_div` yields None for a zero interval ("never refill"); the
         // `> 0` filter skips the case where not enough time has passed yet.
         let elapsed = now.saturating_sub(bucket.last_refill);
-        if let Some(gained) = elapsed.checked_div(interval).filter(|&g| g > 0) {
+        if let Some(gained) = elapsed
+            .checked_div(self.refill_interval)
+            .filter(|&gained| gained > 0)
+        {
             // Saturate the add and clamp to the burst ceiling.
             let gained_u32 = u32::try_from(gained).unwrap_or(u32::MAX);
-            bucket.tokens = bucket.tokens.saturating_add(gained_u32).min(burst);
+            bucket.tokens = bucket.tokens.saturating_add(gained_u32).min(self.burst);
             // Advance the refill clock by the consumed intervals only, so
             // leftover fractional time still counts toward the next token.
-            bucket.last_refill = bucket.last_refill.saturating_add(gained * interval);
+            bucket.last_refill = bucket
+                .last_refill
+                .saturating_add(gained * self.refill_interval);
         }
-
-        if bucket.tokens > 0 {
-            bucket.tokens -= 1;
-            true
-        } else {
-            false
-        }
+        bucket
     }
 
     /// Tokens currently available for a topic (after no further refill), for

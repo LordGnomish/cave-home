@@ -4,6 +4,170 @@
 //! short form with commas between the parts of a button and semicolons between
 //! the buttons.
 
+use super::message::Action;
+
+/// How many buttons a message has at most.
+pub const MOST: usize = 3;
+
+/// The buttons in `text`, without their ids.
+///
+/// # Errors
+/// What is wrong with them.
+pub fn from_text(text: &str) -> Result<Vec<Action>, String> {
+    let text = text.trim();
+    let actions = if text.starts_with('[') {
+        serde_json::from_str(text).map_err(|error| format!("not a list of buttons: {error}"))?
+    } else {
+        short(text)?
+    };
+    checked(actions)
+}
+
+/// `actions`, if each of them is complete.
+///
+/// # Errors
+/// What is wrong with them.
+pub fn checked(mut actions: Vec<Action>) -> Result<Vec<Action>, String> {
+    if actions.len() > MOST {
+        return Err(format!("a message has at most {MOST} buttons"));
+    }
+    for action in &mut actions {
+        action.action = action.action.to_lowercase();
+        action.method = action.method.to_uppercase();
+        let needed = match action.action.as_str() {
+            "view" | "http" => Some(("url", &action.url)),
+            "copy" => Some(("value", &action.value)),
+            "broadcast" => None,
+            other => return Err(format!("`{other}` is not view, http, broadcast or copy")),
+        };
+        if action.label.is_empty() {
+            return Err("a button needs a label".to_owned());
+        }
+        if let Some((name, "")) = needed.map(|(name, value)| (name, value.as_str())) {
+            return Err(format!("a button `{}` needs `{name}`", action.action));
+        }
+        if matches!(action.method.as_str(), "GET" | "HEAD") && !action.body.is_empty() {
+            return Err(format!("a button with {} has no body", action.method));
+        }
+    }
+    Ok(actions)
+}
+
+/// The short form.
+fn short(text: &str) -> Result<Vec<Action>, String> {
+    let mut actions = Vec::new();
+    let mut rest = text;
+    while !rest.trim_start().is_empty() {
+        let mut action = Action::default();
+        for place in 0.. {
+            let (part, is_last, after) = part(rest)?;
+            rest = after;
+            put(&mut action, place, part)?;
+            rest = rest.trim_start();
+            if is_last {
+                break;
+            }
+        }
+        actions.push(action);
+    }
+    Ok(actions)
+}
+
+/// `name=value`, or a value alone.
+struct Part<'t> {
+    name: Option<&'t str>,
+    value: String,
+}
+
+/// The first part of `text`, whether it is the last one of its button, and
+/// what comes after it.
+fn part(text: &str) -> Result<(Part<'_>, bool, &str), String> {
+    let text = text.trim_start();
+    let end = text
+        .find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '-' | '.')))
+        .unwrap_or(text.len());
+    let named = text[end..].trim_start().strip_prefix('=');
+    let (name, text) = match named {
+        Some(value) if end > 0 => (Some(&text[..end]), value.trim_start()),
+        _ => (None, text),
+    };
+    let (value, behind) = match text.chars().next() {
+        Some(quote @ ('"' | '\'')) => quoted(&text[1..], quote)?,
+        _ => {
+            let end = text.find([',', ';']).unwrap_or(text.len());
+            (text[..end].trim_end().to_owned(), &text[end..])
+        }
+    };
+    let is_last = !behind.starts_with(',');
+    let after = behind.get(1..).unwrap_or_default();
+    Ok((Part { name, value }, is_last, after))
+}
+
+/// The text up to `quote`, before which a `\` keeps it in the text, and what
+/// comes after it.
+fn quoted(text: &str, quote: char) -> Result<(String, &str), String> {
+    let mut before = None;
+    for (at, c) in text.char_indices() {
+        if c == quote && before != Some('\\') {
+            let value = text[..at].replace(&format!("\\{quote}"), &quote.to_string());
+            let behind = text[at + 1..].trim_start();
+            return match behind.chars().next() {
+                None | Some(',' | ';') => Ok((value, behind)),
+                Some(other) => Err(format!("`{other}` behind a quote")),
+            };
+        }
+        before = Some(c);
+    }
+    Err("a quote has no end".to_owned())
+}
+
+/// Put `part`, which is number `place`, into `action`.
+fn put(action: &mut Action, place: usize, part: Part<'_>) -> Result<(), String> {
+    let Part { name, value } = part;
+    let name = match (name, place) {
+        (Some(name), _) => name,
+        (None, 0) => "action",
+        (None, 1) => "label",
+        (None, 2) if matches!(action.action.to_lowercase().as_str(), "view" | "http") => "url",
+        (None, 2) if action.action.eq_ignore_ascii_case("copy") => "value",
+        (None, _) => return Err(format!("`{value}` has no name")),
+    };
+    if let Some(header) = name.strip_prefix("headers.") {
+        action.headers.insert(header.to_owned(), value);
+        return Ok(());
+    }
+    if let Some(extra) = name.strip_prefix("extras.") {
+        action.extras.insert(extra.to_owned(), value);
+        return Ok(());
+    }
+    let field = match name.to_lowercase().as_str() {
+        "action" => &mut action.action,
+        "label" => &mut action.label,
+        "url" => &mut action.url,
+        "method" => &mut action.method,
+        "body" => &mut action.body,
+        "value" => &mut action.value,
+        "intent" => &mut action.intent,
+        "clear" => {
+            action.clear = yes_or_no(&value)
+                .ok_or_else(|| format!("`clear` is true or false, not `{value}`"))?;
+            return Ok(());
+        }
+        _ => return Err(format!("a button has no `{name}`")),
+    };
+    *field = value;
+    Ok(())
+}
+
+/// The words for yes and no that ntfy takes.
+pub fn yes_or_no(text: &str) -> Option<bool> {
+    match text.to_lowercase().as_str() {
+        "1" | "yes" | "true" => Some(true),
+        "0" | "no" | "false" => Some(false),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
