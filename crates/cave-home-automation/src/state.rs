@@ -713,6 +713,24 @@ mod tests {
         Ok(())
     }
 
+    /// The limit is one of characters, however many bytes a character takes.
+    #[test]
+    fn a_state_in_another_alphabet_can_be_as_long() -> TestResult {
+        let sm = make_machine();
+        let none = BTreeMap::new;
+        for letter in ["x", "ş", "ж", "家"] {
+            let longest = letter.repeat(MAX_LENGTH_STATE_STATE);
+            sm.async_set("sensor.note", longest.clone(), none(), false, None)?;
+            assert!(sm.is_state("sensor.note", &longest), "{letter}");
+            let longer = letter.repeat(MAX_LENGTH_STATE_STATE + 1);
+            let refused = sm.async_set("sensor.note", longer.clone(), none(), false, None);
+            assert!(refused.is_err(), "{letter}");
+            sm.async_set_internal("sensor.note", longer, none(), false, None)?;
+            assert!(sm.is_state("sensor.note", STATE_UNKNOWN), "{letter}");
+        }
+        Ok(())
+    }
+
     #[test]
     fn reserve_blocks_double_register() -> TestResult {
         let sm = make_machine();
