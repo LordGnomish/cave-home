@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Two who talk over UDP on this computer, with a network between them that
+//! loses, repeats and holds back messages (Matter core specification, 4.10 to
+//! 4.12).
+
+use crate::{TestError, TestResult};
+use cave_home_matter::error::MatterError;
+use cave_home_matter::link::{Exchange, Link, NewSession, Session};
+use cave_home_matter::session::{SessionKeys, Timing};
+use parking_lot::Mutex;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::net::UdpSocket;
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
+
+const SOON: Duration = Duration::from_secs(5);
+const LOCAL: &str = "127.0.0.1:0";
+const PROTOCOL: u16 = 1;
+
+/// What happens to a message on its way, by its number and its bytes.
+type Rule = Box<dyn FnMut(usize, &[u8]) -> Fate + Send>;
+
+enum Fate {
+    Arrives,
+    IsLost,
+    ArrivesTwice,
+}
+
+/// A place both sides send to, which passes on what `rule` lets through.
+struct Network {
+    address: SocketAddr,
+    passed: Arc<Mutex<usize>>,
+    running: JoinHandle<()>,
+}
+
+impl Network {
+    async fn before(device: SocketAddr, mut rule: Rule) -> TestResult<Self> {
+        let socket = UdpSocket::bind(LOCAL).await?;
+        let address = socket.local_addr()?;
+        let passed = Arc::new(Mutex::new(0));
+        let count = passed.clone();
+        let running = tokio::spawn(async move {
+            let mut hub = None;
+            let mut bytes = [0; 2048];
+            while let Ok((length, from)) = socket.recv_from(&mut bytes).await {
+                let to = if from == device {
+                    hub
+                } else {
+                    hub = Some(from);
+                    Some(device)
+                };
+                let number = {
+                    let mut count = count.lock();
+                    *count += 1;
+                    *count
+                };
+                let times = match rule(number, &bytes[..length]) {
+                    Fate::Arrives => 1,
+                    Fate::IsLost => 0,
+                    Fate::ArrivesTwice => 2,
+                };
+                for _ in 0..times {
+                    if let Some(to) = to {
+                        let _ = socket.send_to(&bytes[..length], to).await;
+                    }
+                }
+            }
+        });
+        Ok(Self {
+            address,
+            passed,
+            running,
+        })
+    }
+}
+
+impl Drop for Network {
+    fn drop(&mut self) {
+        self.running.abort();
+    }
+}
+
+const fn keys() -> SessionKeys {
+    SessionKeys {
+        i2r_key: [1; 16],
+        r2i_key: [2; 16],
+        attestation_challenge: [3; 16],
+    }
+}
+
+fn quick() -> Timing {
+    Timing {
+        idle_ms: 50,
+        active_ms: 50,
+        threshold_ms: 4000,
+    }
+}
+
+/// A hub and a device that have agreed on a session already, and what comes in
+/// at the device.
+struct Pair {
+    hub: Session,
+    device: Session,
+    calls: mpsc::Receiver<Exchange>,
+    /// What comes in at the hub.
+    reports: mpsc::Receiver<Exchange>,
+    _network: Network,
+    passed: Arc<Mutex<usize>>,
+}
+
+async fn pair(rule: Rule) -> TestResult<Pair> {
+    let (hub, reports) = Link::open(LOCAL.parse()?).await?;
+    let (device, calls) = Link::open(LOCAL.parse()?).await?;
+    let network = Network::before(device.address()?, rule).await?;
+    let (one, other) = (hub.reserve()?, device.reserve()?);
+    let new = |peer_session, own_node, peer_node, is_initiator, address| NewSession {
+        keys: keys(),
+        is_initiator,
+        peer_session,
+        own_node,
+        peer_node,
+        address,
+        timing: quick(),
+    };
+    let (one_id, other_id) = (one.id(), other.id());
+    Ok(Pair {
+        hub: one.begin(new(other_id, 1, 2, true, network.address)),
+        device: other.begin(new(one_id, 2, 1, false, network.address)),
+        calls,
+        reports,
+        passed: network.passed.clone(),
+        _network: network,
+    })
+}
+
+/// Answer each call with what was asked and `!`, and say how many there were.
+fn answers(mut calls: mpsc::Receiver<Exchange>) -> JoinHandle<Result<usize, MatterError>> {
+    tokio::spawn(async move {
+        let mut count = 0;
+        while let Some(mut call) = calls.recv().await {
+            let mut question = call.receive(SOON).await?;
+            if question.body == b"end" {
+                break;
+            }
+            count += 1;
+            question.body.push(b'!');
+            call.send(PROTOCOL, 2, question.body).await?;
+        }
+        Ok(count)
+    })
+}
+
+async fn ask(session: &Session, question: &str) -> Result<Vec<u8>, MatterError> {
+    let mut exchange = session.exchange()?;
+    exchange.send(PROTOCOL, 1, question.into()).await?;
+    Ok(exchange.receive(SOON).await?.body)
+}
+
+#[tokio::test]
+async fn a_question_has_an_answer() -> TestResult {
+    let pair = pair(Box::new(|_, _| Fate::Arrives)).await?;
+    let device = answers(pair.calls);
+    for number in 0..20 {
+        let question = number.to_string();
+        assert_eq!(ask(&pair.hub, &question).await?, format!("{question}!").as_bytes());
+    }
+    let last = pair.hub.exchange()?;
+    last.send(PROTOCOL, 1, b"end".to_vec()).await?;
+    assert_eq!(device.await??, 20);
+    Ok(())
+}
+
+/// Every second message is lost, whoever has sent it.
+#[tokio::test]
+async fn what_is_lost_is_sent_again_and_arrives_once() -> TestResult {
+    let pair = pair(Box::new(|number, _| {
+        if number % 2 == 1 { Fate::IsLost } else { Fate::Arrives }
+    }))
+    .await?;
+    let device = answers(pair.calls);
+    for number in 0..5 {
+        let question = number.to_string();
+        assert_eq!(ask(&pair.hub, &question).await?, format!("{question}!").as_bytes());
+    }
+    let last = pair.hub.exchange()?;
+    last.send(PROTOCOL, 1, b"end".to_vec()).await?;
+    assert_eq!(device.await??, 5);
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_arrives_twice_counts_once() -> TestResult {
+    let pair = pair(Box::new(|_, _| Fate::ArrivesTwice)).await?;
+    let device = answers(pair.calls);
+    for number in 0..10 {
+        let question = number.to_string();
+        assert_eq!(ask(&pair.hub, &question).await?, format!("{question}!").as_bytes());
+    }
+    let last = pair.hub.exchange()?;
+    last.send(PROTOCOL, 1, b"end".to_vec()).await?;
+    assert_eq!(device.await??, 10);
+    Ok(())
+}
+
+/// 4.12.2.1: five times, each time with a longer wait.
+#[tokio::test]
+async fn nobody_calls_for_ever() -> TestResult {
+    let pair = pair(Box::new(|_, _| Fate::IsLost)).await?;
+    let begin = Instant::now();
+    let answer = ask(&pair.hub, "anybody?").await;
+    assert!(matches!(answer, Err(MatterError::Timeout)), "{answer:?}");
+    assert_eq!(*pair.passed.lock(), 5);
+    // 50 ms and a tenth, twice, then 1.6 times as long each time.
+    let least = Duration::from_micros(55_000 + 55_000 + 88_000 + 140_800 + 225_280);
+    let took = begin.elapsed();
+    assert!(took >= least, "{took:?}");
+    Ok(())
+}
+
+/// 4.12.5.2.2: whoever has nothing to say says at least that it has heard, soon
+/// enough that nothing is sent again to a device of usual speed.
+#[tokio::test]
+async fn a_message_without_an_answer_is_confirmed() -> TestResult {
+    let mut pair = pair(Box::new(|_, _| Fate::Arrives)).await?;
+    let hub = pair.hub.clone();
+    let sent = tokio::spawn(async move {
+        hub.exchange()?.send(PROTOCOL, 1, b"note".to_vec()).await
+    });
+    let mut call = timeout(SOON, pair.calls.recv()).await?.ok_or("no call")?;
+    assert_eq!(call.receive(SOON).await?.body, b"note");
+    timeout(SOON, sent).await???;
+    Ok(())
+}
+
+/// A device tells what has changed in a conversation it begins itself.
+#[tokio::test]
+async fn the_device_can_begin_as_well() -> TestResult {
+    let mut pair = pair(Box::new(|_, _| Fate::Arrives)).await?;
+    let device = pair.device.clone();
+    let told = tokio::spawn(async move { ask(&device, "news").await });
+    let mut report = timeout(SOON, pair.reports.recv()).await?.ok_or("no report")?;
+    assert_eq!(report.session_id(), Some(pair.hub.id()));
+    assert_eq!(report.receive(SOON).await?.body, b"news");
+    report.send(PROTOCOL, 1, b"thanks".to_vec()).await?;
+    assert_eq!(told.await??, b"thanks");
+    Ok(())
+}
+
+/// A device that moves keeps its session: whoever has its key is the device.
+#[tokio::test]
+async fn a_device_with_another_address_is_followed() -> TestResult {
+    let mut pair = pair(Box::new(|_, _| Fate::Arrives)).await?;
+    let before = pair.hub.address().ok_or("no session")?;
+    // The same device, through another way.
+    let hub_address = pair.hub.link_address()?;
+    pair.device.moves_to(hub_address);
+    let device = pair.device.clone();
+    let told = tokio::spawn(async move { ask(&device, "news").await });
+    let mut report = timeout(SOON, pair.reports.recv()).await?.ok_or("no report")?;
+    report.receive(SOON).await?;
+    assert_ne!(pair.hub.address().ok_or("no session")?, before);
+    report.send(PROTOCOL, 1, b"thanks".to_vec()).await?;
+    told.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_closed_session_takes_and_gives_nothing() -> TestResult {
+    let pair = pair(Box::new(|_, _| Fate::Arrives)).await?;
+    let mut waiting = pair.device.exchange()?;
+    pair.hub.close();
+    assert!(pair.hub.exchange().is_err());
+    assert!(!pair.hub.is_open());
+    // The other side is told, and whoever waits there does not any longer.
+    let answer = timeout(SOON, waiting.receive(Duration::from_secs(60))).await?;
+    assert!(answer.is_err());
+    assert!(!pair.device.is_open());
+    Ok(())
+}
+
+/// Before there is a session: each side finds the other one by a number that
+/// was thought of for this conversation.
+#[tokio::test]
+async fn two_strangers_can_talk() -> TestResult {
+    let (hub, _reports) = Link::open(LOCAL.parse()?).await?;
+    let (device, calls) = Link::open(LOCAL.parse()?).await?;
+    let device_side = answers(calls);
+    for question in ["one", "two"] {
+        let mut exchange = hub.call(device.address()?, quick());
+        assert_eq!(exchange.session_id(), None);
+        exchange.send(PROTOCOL, 1, question.into()).await?;
+        let answer = exchange.receive(SOON).await?;
+        assert_eq!(answer.body, format!("{question}!").as_bytes());
+    }
+    let exchange = hub.call(device.address()?, quick());
+    exchange.send(PROTOCOL, 1, b"end".to_vec()).await?;
+    assert_eq!(device_side.await??, 2);
+    Ok(())
+}
+
+/// Noise on the network changes nothing.
+#[tokio::test]
+async fn what_is_no_message_is_not_heard() -> TestResult {
+    let pair = pair(Box::new(|_, _| Fate::Arrives)).await?;
+    let noise = UdpSocket::bind(LOCAL).await?;
+    let hub_address = pair.hub.link_address()?;
+    for bytes in [&b""[..], b"noise", &[0; 1280], &[0xFF; 64]] {
+        noise.send_to(bytes, hub_address).await?;
+    }
+    let device = answers(pair.calls);
+    assert_eq!(ask(&pair.hub, "still there?").await?, b"still there?!");
+    device.abort();
+    Ok::<(), TestError>(())
+}

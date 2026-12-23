@@ -41,7 +41,8 @@ thiserror   = "2"
 tokio       = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "net"] }
 
 [dev-dependencies]
-hex   = "0.4"
+hex         = "0.4"
+parking_lot = "0.12"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "test-util"] }
 
 [lints]

@@ -10,6 +10,7 @@ mod codes;
 mod crypto;
 #[path = "../common/factory.rs"]
 mod factory;
+mod link;
 mod messages;
 mod pase;
 mod spake2p;
