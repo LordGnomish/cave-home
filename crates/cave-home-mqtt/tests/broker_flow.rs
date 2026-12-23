@@ -1091,10 +1091,10 @@ fn a_qos2_publish_is_routed_once_until_its_pubrel() {
     // PUBREL is answered for identifiers and clients the broker never saw.
     assert_eq!(b.handle("pub", pubrel(99)), [pubcomp("pub", 99)]);
     assert_eq!(b.handle("ghost", pubrel(1)), [pubcomp("ghost", 1)]);
-    // The duplicate was counted as received but not sent on.
+    // The repeated PUBLISH is counted neither as received nor as sent.
     assert_eq!(
         (b.metrics().messages_received, b.metrics().messages_sent),
-        (3, 2)
+        (2, 2)
     );
 }
 
@@ -2163,7 +2163,7 @@ fn a_hook_veto_drops_the_publish_like_an_acl_denial() {
 }
 
 #[test]
-fn the_hook_is_asked_before_the_acl_and_before_duplicate_detection() {
+fn the_hook_is_asked_before_the_acl_and_once_for_a_message_that_is_repeated() {
     let mut auth = Authenticator::default();
     auth.set_anonymous(true);
     auth.allow_any(AclAction::Publish, "open/#");
@@ -2187,7 +2187,6 @@ fn the_hook_is_asked_before_the_acl_and_before_duplicate_detection() {
         recorder.take(),
         [
             "publish c closed/x AtMostOnce retain=false [120]",
-            "publish c open/x ExactlyOnce retain=false [120]",
             "publish c open/x ExactlyOnce retain=false [120]",
         ]
     );

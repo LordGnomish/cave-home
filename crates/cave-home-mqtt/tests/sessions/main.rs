@@ -9,6 +9,7 @@
 //! both versions, is in `runtime_sessions`.
 
 mod identifiers;
+mod repeated;
 
 use bytes::Bytes;
 use cave_home_mqtt::broker::auth::Authenticator;
@@ -20,12 +21,16 @@ use cave_home_mqtt::v5::packet::{
 use cave_home_mqtt::v5::property::Property;
 use cave_home_mqtt::v5::reason::ReasonCode;
 
-/// A broker that lets anonymous clients do everything.
-fn broker() -> Broker {
+/// Anonymous clients may do everything.
+fn open_auth() -> Authenticator {
     let mut auth = Authenticator::default();
     auth.set_anonymous(true);
     auth.set_default_allow(true);
-    Broker::new(BrokerConfig::default(), auth)
+    auth
+}
+
+fn broker() -> Broker {
+    Broker::new(BrokerConfig::default(), open_auth())
 }
 
 /// The CONNECT of `client_id` with Clean Start 0, for a session that is kept
