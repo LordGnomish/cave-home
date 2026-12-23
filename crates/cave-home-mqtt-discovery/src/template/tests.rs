@@ -1,0 +1,249 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use serde::Deserialize;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+/// What Home Assistant makes of a template: a text, no answer because
+/// something is not there (it takes the message itself then, or leaves the
+/// message out where that is said), or an error.
+#[derive(Debug, Deserialize)]
+struct Asked {
+    template: String,
+    payload: String,
+    plain: Answer,
+    optional: Option<Answer>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Answer {
+    text: Option<String>,
+    #[serde(default)]
+    nothing: bool,
+    error: Option<String>,
+    #[serde(default)]
+    invalid: bool,
+}
+
+/// Templates that Home Assistant can use and this hub cannot. The device is
+/// then left out as a whole.
+const NOT_HERE: [&str; 9] = [
+    "{{ value_json.nonsense() }}",
+    "{{ '%0.2f' % value_json.t }}",
+    "{{ value_json.w | regex_replace('a', 'b') }}",
+    "{{ value_json.w | regex_findall_index('a(.)') }}",
+    "{{ value_json.w | regex_match('wa') }}",
+    "{{ value_json.n | bitwise_and(4) }}",
+    "{{ value_json.big | timestamp_custom('%Y') }}",
+    "{{ nonsense }}",
+    "{{ nonsense(1) }}",
+];
+
+/// Templates with another answer, and the one here.
+const OTHERWISE: [(&str, &str, &str); 3] = [
+    // A pair is a list.
+    ("{{ (1, 2) }}", "", "[1, 2]"),
+    // An error there. A sensor for numbers takes no `inf`.
+    ("{{ value_json.n / 0 }}", "", "inf"),
+    ("{{ value_json }}", "-0", "-0.0"),
+];
+
+#[test]
+fn templates_answer_as_those_of_home_assistant() -> TestResult {
+    let asked: Vec<Asked> = serde_json::from_str(include_str!("../../tests/data/templates.json"))?;
+    let mut wrong = Vec::new();
+    for Asked {
+        template,
+        payload,
+        plain,
+        optional,
+    } in &asked
+    {
+        let read = Template::new(template, &[]);
+        let expected = if plain.invalid || NOT_HERE.contains(&&**template) {
+            None
+        } else if optional.as_ref().is_some_and(|answer| answer.nothing) {
+            Some(Err(NoResult::Missing))
+        } else if plain.error.is_some() {
+            Some(Err(NoResult::Failed))
+        } else {
+            Some(Ok(plain.text.clone().unwrap_or_default()))
+        };
+        let said = Said::new(payload, false);
+        let answer = read
+            .as_ref()
+            .ok()
+            .map(|template| template.read(&said, Variables::new()));
+        let is_known = OTHERWISE.iter().any(|(known, message, answer_here)| {
+            known == template
+                && (message.is_empty() || message == payload)
+                && answer == Some(Ok((*answer_here).to_owned()))
+        });
+        if answer != expected && !is_known {
+            wrong.push(format!(
+                "{template} with {payload:.20}: {answer:?} and not {expected:?} {:?}",
+                read.err()
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{}\n{} are wrong",
+        wrong.join("\n"),
+        wrong.len()
+    );
+    assert!(asked.len() > 300);
+    Ok(())
+}
+/// `template` with a message, or the words for what is wrong.
+fn read(template: &str, payload: &str) -> String {
+    match Template::new(template, &["mode"]) {
+        Ok(template) => template
+            .read(&Said::new(payload, false), Variables::new())
+            .unwrap_or_else(|error| format!("{error:?}")),
+        Err(fault) => format!("{fault:?}"),
+    }
+}
+
+#[test]
+fn comparisons_and_opposites_end_where_they_end_in_jinja() {
+    let payload = r#"{"a": 1, "b": {"c": [2, 30]}, "t": "x"}"#;
+    let answers = [
+        ("{{ value_json.a + 1 < value_json.b.c[1] }}", "True"),
+        (
+            "{{ 'y' if value_json.a >= 1 and not value_json.b.c[0] > 2 else 'n' }}",
+            "y",
+        ),
+        ("{% if value_json.a|float > 0.5 %}y{% endif %}", "y"),
+        ("{% set big = value_json.b.c[1] > 5 %}{{ big }}", "True"),
+        ("{{ [value_json.a < 2, value_json.a<=0] }}", "[True, False]"),
+        ("{{ iif(value_json.a > 0, 'y', 'n') }}", "y"),
+        ("{{ (value_json.a > 0) and 'y' }}", "y"),
+        ("{{ (value_json.a < 2) == true }}", "True"),
+        ("{{ value_json.t < 'y' }}", "True"),
+        ("{{ -value_json.b.c[0] - 1 }}", "-3"),
+        ("{{ 5 -value_json.a }}", "4"),
+        ("{{ -value_json.a > -2 }}", "True"),
+        ("{{ -float(value_json.a) }}", "-1.0"),
+        // Not what two calls would say.
+        ("{{ 0 < value_json.a < 2 }}", "Unknown"),
+        ("{{ 1 == value_json.a < 2 }}", "Unknown"),
+        ("{{ < 2 }}", "Broken"),
+    ];
+    for (template, answer) in answers {
+        assert_eq!(read(template, payload), answer, "{template}");
+    }
+}
+
+#[test]
+fn a_template_that_asks_for_more_than_there_is_is_not_used() {
+    let unknown = [
+        "{{ states('light.hall') }}",
+        "{{ now() }}",
+        "{{ this.state }}",
+        "{{ value | md5 }}",
+        "{{ value is odious }}",
+        "{{ value is not odious }}",
+        "{{ value.encode() }}",
+        "{% macro twice(x) %}{{ x }}{{ x }}{% endmacro %}{{ twice(value) }}",
+        "{% set x %}{{ value }}{% endset %}{{ x }}",
+        "{% include 'a' %}",
+        "{% filter upper %}a{% endfilter %}",
+        "{% for x in [1] recursive %}{{ loop([1]) }}{% endfor %}",
+        "{{ namespace(a=1) }}",
+        "{{ _less(1, 2) }}",
+        "{{ 1 | _less(2) }}",
+        "{{ range(5) }}",
+    ];
+    for template in unknown {
+        assert_eq!(read(template, "1"), "Unknown", "{template}");
+    }
+    for template in [
+        "{{ value",
+        "{{ }}",
+        "{% if value %}",
+        "{{ value | }}",
+        "{{ (value }}",
+    ] {
+        assert_eq!(read(template, "1"), "Broken", "{template}");
+    }
+    assert_eq!(read("{{ mode }}{{ value }}", "1"), "1");
+}
+
+#[test]
+fn a_template_has_an_end_and_a_size() {
+    let long = format!("{{{{ value }}}}{}", " ".repeat(MAX_LENGTH));
+    // Only spaces, which do not count.
+    assert_eq!(read(&long, "1"), "1");
+    let long = format!("{{{{ value }}}}{}", "x".repeat(MAX_LENGTH));
+    assert_eq!(read(&long, "1"), "Large");
+    assert_eq!(
+        read(&format!("{{{{ 1{} }}}}", " + 1".repeat(400)), ""),
+        "Large"
+    );
+    let deep = format!("{{{{ {}1{} }}}}", "(".repeat(20), ")".repeat(20));
+    assert_eq!(read(&deep, ""), "Large");
+    // Each line twice as long as the one before.
+    let doubled = format!(
+        "{}{{{{ value }}}}",
+        "{% set value = value ~ value %}".repeat(40)
+    );
+    assert_eq!(read(&doubled, "x"), "Large");
+    let nested = format!(
+        "{}{{{{ value }}}}",
+        "{% set value = [value, value] %}".repeat(40)
+    );
+    assert_eq!(read(&nested, "x"), "Large");
+    // How often a text is repeated is for the template to say, not for the
+    // message.
+    assert_eq!(read("{{ value_json.t * value_json.n }}", "{}"), "Unknown");
+    assert_eq!(
+        read("{{ value_json.t * value_json.n | int }}", "{}"),
+        "Unknown"
+    );
+    assert_eq!(read("{{ value * 3 }}", "ab"), "ababab");
+    assert_eq!(read("{{ value * 90000000 }}", "ab"), "Failed");
+    assert_eq!(
+        read(
+            "{{ value_json.n * 1000 }}",
+            &format!(r#"{{"n": 2, "x": [{}1]}}"#, "1,".repeat(100))
+        ),
+        "2000"
+    );
+    let twice = "{% set a = value * 3000 %}{% set b = a ~ a %}{{ b | length }}";
+    assert_eq!(read(twice, "ab"), "12000");
+    assert_eq!(read(twice, &"ab".repeat(500)), "Failed");
+    // Steps.
+    let list = format!("[{}1]", "1,".repeat(3000));
+    let loops = "{% for a in value_json %}{% for b in value_json %}{{ b }}{% endfor %}{% endfor %}";
+    assert_eq!(read(loops, "[1, 2]"), "1212");
+    assert_eq!(read(loops, &list), "Failed");
+    // What a filter makes.
+    assert_eq!(read("{{ '%9999d' | format(1) }}", ""), "Failed");
+    let commas = ",".repeat(5000);
+    assert_eq!(
+        read("{{ value | replace(',', value) | length }}", &commas),
+        "Failed"
+    );
+    assert_eq!(read("{{ value | list | length }}", &commas), "5000");
+    assert_eq!(
+        read("{{ value | list | join(value) | length }}", &commas),
+        "Failed"
+    );
+    assert_eq!(read("{{ value }}", &"x".repeat(MAX_RESULT + 1)), "Failed");
+}
+
+#[test]
+fn a_command_is_put_together_from_the_value_and_its_names() -> TestResult {
+    let template = Template::new(r#"{"m": {{ value }}, "of": "{{ mode }}"}"#, &["mode"])
+        .map_err(|fault| format!("{fault:?}"))?;
+    let names = || Variables::from([("mode", Value::from("eco"))]);
+    let written = template.write(Value::from(5), names());
+    assert_eq!(written.as_deref(), Ok(r#"{"m": 5, "of": "eco"}"#));
+    let written = template.write(Value::from(21.0), names());
+    assert_eq!(written.as_deref(), Ok(r#"{"m": 21.0, "of": "eco"}"#));
+    let plain = Template::new("GO", &[]).map_err(|fault| format!("{fault:?}"))?;
+    assert_eq!(plain.write(Value::from(5), names()).as_deref(), Ok("GO"));
+    Ok(())
+}

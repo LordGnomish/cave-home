@@ -1,0 +1,313 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The table of announcements, against what Home Assistant makes of them.
+//!
+//! `tests/data/announcements.json` has the announcements and what is said and
+//! asked afterwards, `home_assistant.json` how Home Assistant 2026.5.2 shows
+//! each thing after every step, and what it tells the device
+//! (`ask_home_assistant.py`). Here the same goes through [`Devices`] and a real
+//! home, without a broker.
+
+use super::*;
+use crate::entity::Message;
+use cave_home_hub::HomeConfig;
+use cave_home_mqtt::broker::topic::topic_matches;
+use cave_home_mqtt::packet::QoS;
+use serde::Deserialize;
+use serde_json::json;
+use std::path::PathBuf;
+
+type TestError = Box<dyn std::error::Error>;
+type TestResult = Result<(), TestError>;
+
+#[derive(Deserialize)]
+struct Case {
+    name: String,
+    component: String,
+    topic: Option<String>,
+    config: Option<Value>,
+    payload: Option<String>,
+    steps: Vec<Step>,
+}
+
+#[derive(Deserialize)]
+struct Step {
+    say: Option<(String, String, bool)>,
+    call: Option<(String, Value)>,
+    wait: Option<u64>,
+}
+
+/// How everything is after a step.
+#[derive(Debug, Deserialize, PartialEq)]
+struct Answer {
+    entities: Vec<Shown>,
+    told: Vec<(String, String, u8, bool)>,
+    error: Option<String>,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+struct Shown {
+    id: String,
+    name: Option<String>,
+    state: String,
+    attributes: Value,
+}
+
+/// A folder of its own for a home, removed when the test is over.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Result<Self, TestError> {
+        let name = format!("cave-home-mqtt-discovery-{}-{name}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path)?;
+        Ok(Self(path))
+    }
+
+    fn home(&self) -> Result<Home, TestError> {
+        Ok(Home::start(HomeConfig {
+            data_dir: self.0.clone(),
+        })?)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The devices of a home, and a clock.
+struct Room {
+    home: Home,
+    devices: Devices,
+    now: Now,
+}
+
+impl Room {
+    fn new(home: Home) -> Self {
+        let (orders, _) = mpsc::channel(1);
+        Self {
+            devices: Devices::new(home.clone(), "homeassistant".to_owned(), orders),
+            home,
+            now: (Instant::now(), OffsetDateTime::now_utc()),
+        }
+    }
+
+    fn say(&mut self, topic: &str, payload: &str, is_kept: bool) -> TestResult {
+        self.devices
+            .hear(topic, payload.as_bytes(), is_kept, self.now)?;
+        Ok(())
+    }
+
+    fn wait(&mut self, time: Duration) -> TestResult {
+        self.now.0 += time;
+        self.now.1 += time;
+        self.devices.pass(self.now)?;
+        Ok(())
+    }
+
+    /// Call a service as the home does.
+    fn call(&mut self, service: &str, data: &Value) -> Result<Vec<Message>, AskError> {
+        let (domain, service) = service.split_once('.').unwrap_or_default();
+        let wish = Wish::from_service(domain, service, data).map_err(|_| AskError::Value)?;
+        let entity_id = data["entity_id"].as_str().unwrap_or_default().to_owned();
+        let mut messages = Vec::new();
+        for asked in self
+            .devices
+            .ask(&Whom::Entity(entity_id), &wish, self.now)?
+        {
+            let asked = asked.map_err(AskError::Several)?;
+            messages.extend(asked.messages);
+            self.devices
+                .was_told(asked.number, asked.then, self.now.0)
+                .map_err(|_| AskError::NotSupported)?;
+        }
+        Ok(messages)
+    }
+
+    /// Everything in the home, in the form of Home Assistant.
+    fn shown(&self) -> Vec<Shown> {
+        let states = self.home.states().all(None);
+        let today = self.now.1.to_string();
+        let today = today.split(' ').next().unwrap_or_default();
+        states
+            .into_iter()
+            .map(|state| {
+                let mut attributes = state.attributes;
+                let name = attributes.remove("friendly_name");
+                let is_now = state.state.starts_with(today) && state.state.contains('.');
+                Shown {
+                    id: state.entity_id,
+                    name: name.and_then(|name| name.as_str().map(str::to_owned)),
+                    state: if is_now {
+                        "NOW".to_owned()
+                    } else {
+                        state.state
+                    },
+                    attributes: json!(attributes),
+                }
+            })
+            .collect()
+    }
+}
+
+/// `value` with every number as a floating-point one: 21 and 21.0 are the same
+/// in JSON.
+fn even(value: &Value) -> Value {
+    match value {
+        Value::Number(number) => json!(number.as_f64()),
+        Value::Array(list) => list.iter().map(even).collect(),
+        Value::Object(map) => map
+            .iter()
+            .map(|(name, value)| (name.clone(), even(value)))
+            .collect(),
+        other => other.clone(),
+    }
+}
+
+/// The parts of `given` that are not as `expected`, in words.
+fn differences(given: &Answer, expected: &Answer) -> Vec<String> {
+    let mut found = Vec::new();
+    if given.told != expected.told {
+        found.push(format!("told {:?} and not {:?}", given.told, expected.told));
+    }
+    if given.error.is_some() != expected.error.is_some() {
+        found.push(format!(
+            "error {:?} and not {:?}",
+            given.error, expected.error
+        ));
+    }
+    let ids = |answer: &Answer| {
+        let entities = answer.entities.iter();
+        let ids =
+            entities.map(|entity| format!("{} {:?} {}", entity.id, entity.name, entity.state));
+        ids.collect::<Vec<_>>()
+    };
+    if ids(given) != ids(expected) {
+        found.push(format!("{:?} and not {:?}", ids(given), ids(expected)));
+        return found;
+    }
+    for (given, expected) in given.entities.iter().zip(&expected.entities) {
+        // A home shows nothing more of what it cannot reach.
+        if given.state != "unavailable" && even(&given.attributes) != even(&expected.attributes) {
+            found.push(format!(
+                "{} and not {}",
+                given.attributes, expected.attributes
+            ));
+        }
+    }
+    found
+}
+
+/// What Home Assistant does otherwise, by the name of the case and the number
+/// of the step, and why.
+const OTHERWISE: [(&str, usize, &str); 0] = [];
+
+fn differ(case: &Case, answers: &[Answer], room: &mut Room) -> Result<Vec<String>, TestError> {
+    let mut wrong = Vec::new();
+    let default = format!("homeassistant/{}/thing/config", case.component);
+    let topic = case.topic.clone().unwrap_or(default);
+    let config = case.config.as_ref().map(Value::to_string);
+    let payload = case.payload.clone().or(config).unwrap_or_default();
+    room.say(&topic, &payload, false)?;
+    let mut given = vec![Answer {
+        entities: room.shown(),
+        told: Vec::new(),
+        error: None,
+    }];
+    for step in &case.steps {
+        // The home is told slower than a table is read.
+        room.wait(Duration::ZERO)?;
+        let mut told = Vec::new();
+        let mut error = None;
+        if let Some((topic, payload, is_kept)) = &step.say {
+            if *is_kept {
+                room.devices.routes.ask_again();
+            }
+            room.say(topic, payload, *is_kept)?;
+        }
+        if let Some((service, data)) = &step.call {
+            match room.call(service, data) {
+                Ok(messages) => told = messages,
+                Err(problem) => error = Some(problem.to_string()),
+            }
+        }
+        if let Some(seconds) = step.wait {
+            room.wait(Duration::from_secs(seconds))?;
+        }
+        let qos = |qos| match qos {
+            QoS::AtMostOnce => 0,
+            QoS::AtLeastOnce => 1,
+            QoS::ExactlyOnce => 2,
+        };
+        let told = told.into_iter().map(|message| {
+            (
+                message.topic,
+                message.payload,
+                qos(message.qos),
+                message.retain,
+            )
+        });
+        given.push(Answer {
+            entities: room.shown(),
+            told: told.collect(),
+            error,
+        });
+    }
+    for (step, (given, expected)) in given.iter().zip(answers).enumerate() {
+        // An error in a message is the device's; here it is only not used.
+        let is_message = step > 0 && case.steps[step - 1].say.is_some();
+        let expected = Answer {
+            entities: expected.entities.iter().map(copy).collect(),
+            told: expected.told.clone(),
+            error: expected.error.clone().filter(|_| !is_message),
+        };
+        let known = OTHERWISE
+            .iter()
+            .any(|(name, number, _)| (*name, *number) == (&*case.name, step));
+        let differences = differences(given, &expected);
+        if differences.is_empty() == known {
+            wrong.push(format!(
+                "{} [{step}]: {}",
+                case.name,
+                differences.join("; ")
+            ));
+        }
+    }
+    Ok(wrong)
+}
+
+fn copy(shown: &Shown) -> Shown {
+    Shown {
+        id: shown.id.clone(),
+        name: shown.name.clone(),
+        state: shown.state.clone(),
+        attributes: shown.attributes.clone(),
+    }
+}
+
+#[test]
+fn announcements_become_what_they_become_in_home_assistant() -> TestResult {
+    let cases: Vec<Case> =
+        serde_json::from_str(include_str!("../../tests/data/announcements.json"))?;
+    let answers: Vec<Vec<Answer>> =
+        serde_json::from_str(include_str!("../../tests/data/home_assistant.json"))?;
+    assert_eq!(cases.len(), answers.len());
+    let folder = Folder::new("table")?;
+    let mut wrong = Vec::new();
+    for (case, answers) in cases.iter().zip(&answers) {
+        assert_eq!(case.steps.len() + 1, answers.len(), "{}", case.name);
+        let _ = std::fs::remove_file(folder.0.join(cave_home_hub::FILE_NAME));
+        let mut room = Room::new(folder.home()?);
+        wrong.extend(differ(case, answers, &mut room)?);
+    }
+    assert!(
+        wrong.is_empty(),
+        "{}\n{} are wrong",
+        wrong.join("\n"),
+        wrong.len()
+    );
+    assert!(topic_matches("a/+", "a/b") && cases.len() > 200);
+    Ok(())
+}

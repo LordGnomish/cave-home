@@ -1,0 +1,307 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Writes `announcements.json`: announcements of our own, and what is said and
+asked afterwards. `ask_home_assistant.py` adds what Home Assistant makes of
+them."""
+
+import json
+import pathlib
+
+CASES = []
+
+
+def case(name, component, config, *steps, **more):
+    CASES.append({"name": name, "component": component, "config": config, "steps": list(steps)} | more)
+
+
+def say(topic, payload, kept=False):
+    text = payload if isinstance(payload, str) else json.dumps(payload)
+    return {"say": [topic, text, kept]}
+
+
+def call(service, entity_id, **data):
+    return {"call": [service, {"entity_id": entity_id} | data]}
+
+
+def wait(seconds):
+    return {"wait": seconds}
+
+
+DEVICE = {"ids": ["0815"], "name": "Hall"}
+
+# ---- what all kinds have in common ------------------------------------------
+case("short names", "switch", {"~": "home/plug", "cmd_t": "~/set", "stat_t": "~/state", "uniq_id": "p1", "name": "Plug", "dev": DEVICE}, say("home/plug/state", "ON"), call("switch.turn_off", "switch.hall_plug"))
+case("long names", "switch", {"command_topic": "home/plug/set", "state_topic": "home/plug/state", "unique_id": "p1", "name": "Plug", "device": {"identifiers": "0815", "name": "Hall", "manufacturer": "Example", "model": "One", "suggested_area": "Kitchen"}}, say("home/plug/state", "OFF"))
+case("base at the end", "switch", {"~": "plug", "cmd_t": "set/~", "stat_t": "state/~", "name": "Plug"}, say("state/plug", "ON"), call("switch.turn_on", "switch.plug"))
+case("base only in topics", "switch", {"~": "plug", "cmd_t": "~/set", "pl_on": "~on", "name": "~x"}, call("switch.turn_on", "switch.x"))
+case("name is null", "switch", {"cmd_t": "a", "name": None, "uniq_id": "1", "dev": DEVICE})
+case("no name", "switch", {"cmd_t": "a", "uniq_id": "1", "dev": DEVICE})
+case("no name and no device", "switch", {"cmd_t": "a"})
+case("device without a name", "switch", {"cmd_t": "a", "uniq_id": "1", "name": "Plug", "dev": {"ids": "0815"}})
+case("default entity id", "switch", {"cmd_t": "a", "name": "Plug", "def_ent_id": "switch.the_old_one", "uniq_id": "1"})
+case("default entity id of another domain", "switch", {"cmd_t": "a", "name": "Plug", "def_ent_id": "light.lamp", "uniq_id": "1"})
+case("numbers for text", "switch", {"cmd_t": "a", "name": 7, "pl_on": 1, "pl_off": 0, "stat_t": "b"}, say("b", "1"), say("b", "0"), call("switch.turn_on", "switch.7"))
+case("truth as text", "switch", {"cmd_t": "a", "name": "Plug", "pl_on": True, "pl_off": False, "stat_t": "b"}, say("b", "True"), say("b", "true"), say("b", "False"))
+case("fields nobody knows", "switch", {"cmd_t": "a", "name": "Plug", "color": "green"})
+case("icon and picture", "switch", {"cmd_t": "a", "name": "Plug", "ic": "mdi:fan", "ent_pic": "https://example.com/a.png"})
+case("icon that is none", "switch", {"cmd_t": "a", "name": "Plug", "ic": "fan"})
+case("no command topic", "switch", {"name": "Plug"})
+case("command topic with a wildcard", "switch", {"cmd_t": "a/+", "name": "Plug"})
+case("command topic is empty", "switch", {"cmd_t": "", "name": "Plug"})
+case("command topic is null", "switch", {"cmd_t": None, "name": "Plug"})
+case("state topic with a broken wildcard", "switch", {"cmd_t": "a", "stat_t": "b/x+", "name": "Plug"})
+case("state topic with a wildcard", "switch", {"cmd_t": "a", "stat_t": "b/+/c", "name": "Plug"}, say("b/1/c", "ON"))
+case("quality of service", "switch", {"cmd_t": "a", "qos": 2, "ret": True, "name": "Plug"}, call("switch.turn_on", "switch.plug"))
+case("quality of service as text", "switch", {"cmd_t": "a", "qos": "1", "ret": "yes", "name": "Plug"}, call("switch.turn_on", "switch.plug"))
+case("quality of service that is none", "switch", {"cmd_t": "a", "qos": 3, "name": "Plug"})
+case("retain that is none", "switch", {"cmd_t": "a", "ret": "maybe", "name": "Plug"})
+case("not wanted at first", "switch", {"cmd_t": "a", "en": False, "uniq_id": "1", "name": "Plug"})
+case("category", "switch", {"cmd_t": "a", "ent_cat": "config", "name": "Plug"})
+case("category that is none", "switch", {"cmd_t": "a", "ent_cat": "other", "name": "Plug"})
+case("device without identity", "switch", {"cmd_t": "a", "name": "Plug", "dev": {"name": "Hall"}})
+case("device with an unknown field", "switch", {"cmd_t": "a", "name": "Plug", "uniq_id": "1", "dev": {"ids": "1", "colour": "green"}})
+case("device with a connection", "switch", {"cmd_t": "a", "name": "Plug", "uniq_id": "1", "dev": {"cns": [["mac", "00:00:5E:00:53:01"]], "name": "Hall"}})
+case("device with half a connection", "switch", {"cmd_t": "a", "name": "Plug", "uniq_id": "1", "dev": {"cns": [["mac"]], "name": "Hall"}})
+case("device with all fields", "switch", {"cmd_t": "a", "name": "Plug", "uniq_id": "1", "dev": {"ids": ["1", 2], "name": "Hall", "mf": "Example", "mdl": "One", "mdl_id": "O1", "hw": 1.5, "sw": "2", "sn": "3", "sa": "Hall", "cu": "http://192.0.2.7/", "via_device": "hub"}})
+case("device with a page that is none", "switch", {"cmd_t": "a", "name": "Plug", "uniq_id": "1", "dev": {"ids": "1", "cu": "hall.example.com"}})
+case("origin", "switch", {"cmd_t": "a", "name": "Plug", "o": {"name": "tool", "sw": "1", "url": "https://example.org"}})
+case("origin without a name", "switch", {"cmd_t": "a", "name": "Plug", "o": {"sw": "1"}})
+case("a name in quotes", "switch", {"cmd_t": "a", "name": "Büro \"A\""})
+CASES.append({"name": "no JSON", "component": "switch", "payload": "{cmd_t: a}", "steps": []})
+CASES.append({"name": "a list", "component": "switch", "payload": "[1, 2]", "steps": []})
+CASES.append({"name": "a text", "component": "switch", "payload": "\"x\"", "steps": []})
+CASES.append({"name": "nothing in it", "component": "switch", "payload": "{}", "steps": []})
+CASES.append({"name": "with a node", "topic": "homeassistant/switch/hall-1/plug_2/config", "component": "switch", "payload": "{\"cmd_t\": \"a\", \"name\": \"Plug\"}", "steps": []})
+CASES.append({"name": "a topic with another sign", "topic": "homeassistant/switch/hall.1/config", "component": "switch", "payload": "{\"cmd_t\": \"a\", \"name\": \"Plug\"}", "steps": []})
+
+# ---- there or not -----------------------------------------------------------
+PLUG = {"cmd_t": "set", "stat_t": "state", "name": "Plug"}
+case("one topic", "switch", PLUG | {"avty_t": "there"}, say("state", "ON"), say("there", "online"), say("there", "offline"), say("state", "OFF"), say("there", "what"), say("there", "online"))
+case("one topic with words", "switch", PLUG | {"avty_t": "there", "pl_avail": "yes", "pl_not_avail": "no"}, say("there", "online"), say("there", "yes"), say("there", "no"))
+case("one topic with a template", "switch", PLUG | {"avty_t": "there", "avty_tpl": "{{ 'online' if value_json.up else 'offline' }}"}, say("there", {"up": True}), say("there", {"up": False}))
+AB = [{"t": "a/there"}, {"topic": "b/there", "pl_avail": "1", "pl_not_avail": "0", "val_tpl": "{{ value_json.n }}"}]
+for mode in ("all", "any", "latest"):
+    case(f"a list, {mode}", "switch", PLUG | {"avty": AB, "avty_mode": mode}, say("a/there", "online"), say("b/there", {"n": 1}), say("a/there", "offline"), say("b/there", {"n": 0}), say("a/there", "online"))
+case("a list without a mode", "switch", PLUG | {"avty": AB}, say("a/there", "online"), say("b/there", {"n": 0}))
+case("one and not a list", "switch", PLUG | {"avty": {"t": "a/there"}}, say("a/there", "online"))
+case("a mode that is none", "switch", PLUG | {"avty": AB, "avty_mode": "most"})
+case("both forms", "switch", PLUG | {"avty": AB, "avty_t": "there"})
+case("a list with an entry without a topic", "switch", PLUG | {"avty": [{"pl_avail": "1"}]})
+case("the base in the list", "switch", PLUG | {"~": "home", "avty": [{"t": "~/there"}]}, say("home/there", "online"))
+case("an empty list", "switch", PLUG | {"avty": []}, say("state", "ON"))
+
+# ---- more attributes --------------------------------------------------------
+case("attributes", "switch", PLUG | {"json_attr_t": "more"}, say("more", {"power": 5, "icon": "x", "friendly_name": "y", "list": [1, {"a": None}], "state": 1, "supported_features": 4}), say("more", "[1]"), say("more", "no"), say("more", {"watt": 1.5}))
+case("attributes with a template", "switch", PLUG | {"json_attr_t": "more", "json_attr_tpl": "{{ value_json.data | tojson }}"}, say("more", {"data": {"a": 1, "b": "ü"}}))
+case("attributes and not there", "switch", PLUG | {"json_attr_t": "more", "avty_t": "there"}, say("more", {"a": 1}), say("there", "online"), say("there", "offline"))
+
+# ---- switch -----------------------------------------------------------------
+case("switch with words", "switch", {"cmd_t": "a", "stat_t": "b", "pl_on": "start", "pl_off": "stop", "stat_on": "running", "stat_off": "idle", "name": "Pump"}, say("b", "start"), say("b", "running"), say("b", "idle"), say("b", "None"), say("b", ""), call("switch.turn_on", "switch.pump"), call("switch.turn_off", "switch.pump"))
+case("switch with templates", "switch", {"cmd_t": "a", "stat_t": "b", "val_tpl": "{{ value_json.relay }}", "cmd_tpl": "{\"relay\": \"{{ value }}\", \"of\": \"{{ entity_id }}\", \"name\": \"{{ name }}\"}", "name": "Pump"}, say("b", {"relay": "ON"}), say("b", {"other": 1}), say("b", "OFF"), call("switch.turn_on", "switch.pump"))
+case("switch without a state", "switch", {"cmd_t": "a", "name": "Pump"}, call("switch.turn_on", "switch.pump"), call("switch.toggle", "switch.pump"))
+case("switch that is assumed", "switch", {"cmd_t": "a", "stat_t": "b", "opt": True, "name": "Pump"}, call("switch.turn_on", "switch.pump"), say("b", "OFF"))
+case("switch with a class", "switch", {"cmd_t": "a", "dev_cla": "outlet", "name": "Pump"})
+case("switch with a class in capitals", "switch", {"cmd_t": "a", "dev_cla": "OUTLET", "name": "Pump"})
+case("switch with a class that is none", "switch", {"cmd_t": "a", "dev_cla": "pump", "name": "Pump"})
+case("switch with a broken template", "switch", {"cmd_t": "a", "stat_t": "b", "val_tpl": "{{ value_json.", "name": "Pump"})
+case("switch that answers a command", "switch", {"cmd_t": "a", "stat_t": "b", "name": "Pump"}, call("switch.turn_on", "switch.pump"), say("b", "ON"), call("switch.toggle", "switch.pump"))
+
+# ---- light, basic -----------------------------------------------------------
+L = {"name": "Lamp", "cmd_t": "set", "stat_t": "state"}
+ON = say("state", "ON")
+E = "light.lamp"
+case("light on and off", "light", L, ON, say("state", "None"), say("state", "x"), say("state", "OFF"), call("light.turn_on", E), call("light.turn_on", E, brightness=9), call("light.turn_off", E))
+case("light with brightness", "light", L | {"bri_cmd_t": "b/set", "bri_stat_t": "b"}, ON, say("b", "128"), say("b", "0"), say("b", "300"), say("b", ""), say("b", "x"), call("light.turn_on", E, brightness=50), call("light.turn_on", E), say("state", "OFF"), ON)
+case("light with brightness in percent", "light", L | {"bri_cmd_t": "b/set", "bri_stat_t": "b", "bri_scl": 100}, ON, say("b", "50"), say("b", "1"), say("b", "2.6"), call("light.turn_on", E, brightness=1), call("light.turn_on", E, brightness=127), call("light.turn_on", E, brightness=255))
+case("light first on", "light", L | {"bri_cmd_t": "b/set", "bri_stat_t": "b", "on_cmd_type": "first"}, call("light.turn_on", E, brightness=50), call("light.turn_off", E))
+case("light on by brightness", "light", L | {"bri_cmd_t": "b/set", "bri_stat_t": "b", "on_cmd_type": "brightness"}, call("light.turn_on", E), say("b", "77"), call("light.turn_on", E), call("light.turn_on", E, brightness=50))
+case("light with another way on", "light", L | {"on_cmd_type": "middle"})
+case("light with templates", "light", L | {"stat_val_tpl": "{{ value_json.s }}", "bri_cmd_t": "b/set", "bri_stat_t": "state", "bri_val_tpl": "{{ value_json.b }}", "bri_cmd_tpl": "{\"b\": {{ value }}}"}, say("state", {"s": "ON", "b": 9}), say("state", {"s": "OFF"}), say("state", {"s": "ON", "b": 200}), call("light.turn_on", E, brightness=31))
+case("light with a temperature", "light", L | {"clr_temp_cmd_t": "c/set", "clr_temp_stat_t": "c"}, ON, say("c", "250"), say("c", "153"), call("light.turn_on", E, color_temp_kelvin=3000))
+case("light with a temperature in Kelvin", "light", L | {"clr_temp_cmd_t": "c/set", "clr_temp_stat_t": "c", "clr_temp_k": True, "min_k": 2200, "max_k": 6000}, ON, say("c", "4000"), call("light.turn_on", E, color_temp_kelvin=2700), say("state", "OFF"))
+case("light with limits in mireds", "light", L | {"clr_temp_cmd_t": "c/set", "min_mirs": 160, "max_mirs": 454, "clr_temp_cmd_tpl": "K{{ value }}"}, ON, call("light.turn_on", E, color_temp_kelvin=5000))
+case("light with a wrong value", "light", L | {"clr_temp_cmd_t": "c/set", "clr_temp_stat_t": "c"}, ON, say("c", "200"), say("c", "warm"), say("c", "0"), say("c", ""))
+case("light with hue", "light", L | {"hs_cmd_t": "h/set", "hs_stat_t": "h", "bri_cmd_t": "b/set", "bri_stat_t": "b"}, ON, say("b", "200"), say("h", "300,60"), say("h", "red"), say("h", "120.1234,33.3333"), call("light.turn_on", E, hs_color=[30.5, 44]))
+case("light with red, green, blue", "light", L | {"rgb_cmd_t": "r/set", "rgb_stat_t": "r"}, ON, say("r", "255,128,0"), say("r", "10,20,30"), say("r", "0,0,0"), call("light.turn_on", E, rgb_color=[255, 100, 50]), call("light.turn_on", E, rgb_color=[255, 100, 50], brightness=100), call("light.turn_on", E, brightness=128))
+case("light with red, green, blue and brightness", "light", L | {"rgb_cmd_t": "r/set", "rgb_stat_t": "r", "rgb_cmd_tpl": "{{ '#%02x%02x%02x' | format(red, green, blue) }}", "bri_cmd_t": "b/set", "bri_stat_t": "b"}, ON, say("b", "64"), say("r", "10,20,30"), call("light.turn_on", E, rgb_color=[255, 100, 50], brightness=100))
+case("light with four colours", "light", L | {"rgbw_cmd_t": "r/set", "rgbw_stat_t": "r", "rgbw_cmd_tpl": "{{ red }}/{{ green }}/{{ blue }}/{{ white }}"}, ON, say("r", "255,128,0,64"), say("r", "0,0,0,40"), call("light.turn_on", E, rgbw_color=[1, 2, 3, 4], brightness=255))
+case("light with five colours", "light", L | {"rgbww_cmd_t": "r/set", "rgbww_stat_t": "r", "rgbww_cmd_tpl": "{{ red }}/{{ green }}/{{ blue }}/{{ cold_white }}/{{ warm_white }}"}, ON, say("r", "255,128,0,64,32"), say("r", "0,0,0,40,80"), call("light.turn_on", E, rgbww_color=[10, 20, 30, 40, 50], brightness=128))
+case("light with x and y", "light", L | {"xy_cmd_t": "x/set", "xy_stat_t": "x", "xy_cmd_tpl": "{{ x }};{{ y }}"}, ON, say("x", "0.323,0.329"), say("x", "0.675,0.322"), call("light.turn_on", E, xy_color=[0.3, 0.4]))
+case("light with colours and temperature", "light", L | {"hs_cmd_t": "h/set", "hs_stat_t": "h", "clr_temp_cmd_t": "c/set", "clr_temp_stat_t": "c", "bri_cmd_t": "b/set", "bri_stat_t": "b"}, ON, say("b", "255"), say("h", "10,90"), say("c", "300"), say("h", "200,50"))
+case("light that says its mode", "light", L | {"hs_cmd_t": "h/set", "hs_stat_t": "h", "clr_temp_cmd_t": "c/set", "clr_temp_stat_t": "c", "clrm_stat_t": "m"}, say("m", "hs"), ON, say("h", "10,90"), say("c", "300"), say("m", "color_temp"))
+case("light with white", "light", L | {"rgb_cmd_t": "r/set", "rgb_stat_t": "r", "whit_cmd_t": "w/set", "whit_scl": 100}, ON, say("r", "9,9,9"), call("light.turn_on", E, white=128))
+case("light with white only", "light", L | {"whit_cmd_t": "w/set"})
+case("light with effects", "light", L | {"fx_cmd_t": "e/set", "fx_stat_t": "e", "fx_list": ["rainbow", "party"]}, ON, say("e", "party"), call("light.turn_on", E, effect="rainbow"), say("state", "OFF"))
+case("light without states", "light", {"name": "Lamp", "cmd_t": "set", "bri_cmd_t": "b/set", "clr_temp_cmd_t": "c/set", "hs_cmd_t": "h/set"}, call("light.turn_on", E, brightness=100, color_temp_kelvin=4000), call("light.turn_on", E, hs_color=[50, 50]), call("light.turn_on", E), call("light.turn_off", E))
+case("light that is assumed", "light", L | {"opt": True, "bri_cmd_t": "b/set", "bri_stat_t": "b"}, call("light.turn_on", E, brightness=100), say("state", "OFF"))
+case("light with other words", "light", L | {"pl_on": "1", "pl_off": "0"}, say("state", "1"), say("state", "0"), call("light.turn_on", E))
+case("light with another schema", "light", L | {"schema": "special"})
+case("light with more attributes", "light", L | {"json_attr_t": "more"}, say("more", {"brightness": 5, "color_mode": "x", "hours": 7}))
+
+# ---- light, JSON ------------------------------------------------------------
+J = L | {"schema": "json"}
+
+
+def js(**said):
+    return say("state", said)
+
+
+case("JSON on and off", "light", J, js(state="ON"), js(state="OFF"), js(state=None), js(state="x"), say("state", "x"), js(brightness=5), call("light.turn_on", E), call("light.turn_off", E))
+case("JSON with brightness", "light", J | {"schema": "JSON", "brightness": True}, js(state="ON", brightness=100), js(state="ON"), js(state="ON", brightness=0), js(state="ON", brightness="x"), js(state="ON", brightness=999), call("light.turn_on", E, brightness=77), js(state="OFF"))
+case("JSON with brightness in percent", "light", J | {"brightness": True, "bri_scl": 100}, js(state="ON", brightness=50), js(state="ON", brightness=1), js(state="ON", brightness=100), call("light.turn_on", E, brightness=1), call("light.turn_on", E, brightness=127), call("light.turn_on", E, brightness=254))
+case("JSON with modes", "light", J | {"brightness": True, "sup_clrm": ["color_temp", "hs"]}, js(state="ON", color_mode="color_temp", color_temp=250, brightness=9), js(state="ON", color_mode="hs", color={"h": 10, "s": 20.5}), js(state="ON", color_mode="rgb", color={"r": 1, "g": 2, "b": 3}), js(state="ON", color_mode="hs", color={"h": 11}), js(state="ON", color_mode="color_temp"), call("light.turn_on", E, color_temp_kelvin=3000), call("light.turn_on", E, hs_color=[1, 2], brightness=3), js(state="OFF"))
+case("JSON in Kelvin", "light", J | {"brightness": True, "sup_clrm": ["color_temp"], "clr_temp_k": True, "min_k": 2000, "max_k": 7000}, js(state="ON", color_mode="color_temp", color_temp=3000, brightness=255), js(state="ON", color_temp=5000), call("light.turn_on", E, color_temp_kelvin=4000))
+case("JSON with red, green, blue", "light", J | {"brightness": True, "sup_clrm": ["rgb"]}, js(state="ON", color_mode="rgb", color={"r": 200, "g": 100, "b": 50}, brightness=128), call("light.turn_on", E, rgb_color=[255, 0, 9], brightness=100))
+case("JSON with red, green, blue and no brightness", "light", J | {"sup_clrm": ["rgb"]}, js(state="ON", color_mode="rgb", color={"r": 200, "g": 100, "b": 50}, brightness=128), call("light.turn_on", E, rgb_color=[255, 0, 9], brightness=100))
+case("JSON with four and five colours", "light", J | {"brightness": True, "sup_clrm": ["rgbw", "rgbww", "xy"]}, js(state="ON", color_mode="rgbw", color={"r": 200, "g": 100, "b": 50, "w": 7}, brightness=1), js(state="ON", color_mode="rgbww", color={"r": 200, "g": 100, "b": 50, "c": 7, "w": 70}), js(state="ON", color_mode="xy", color={"x": 0.2, "y": 0.3}), call("light.turn_on", E, rgbw_color=[1, 2, 3, 4]), call("light.turn_on", E, rgbww_color=[1, 2, 3, 4, 5]), call("light.turn_on", E, xy_color=[0.25, 0.5]))
+case("JSON with white", "light", J | {"brightness": True, "sup_clrm": ["rgb", "white"], "whit_scl": 100}, js(state="ON", color_mode="white", brightness=128), call("light.turn_on", E, white=200))
+case("JSON with modes that do not go together", "light", J | {"sup_clrm": ["brightness", "hs"]})
+case("JSON with a mode that is none", "light", J | {"sup_clrm": ["warm"]})
+case("JSON with effects", "light", J | {"effect": True, "fx_list": ["a", "b"]}, js(state="ON", effect="a"), call("light.turn_on", E, effect="b"), js(state="OFF"))
+case("JSON with a transition and a flash", "light", J | {"flsh_tsht": 3}, call("light.turn_on", E, transition=2), call("light.turn_on", E, flash="short"), call("light.turn_on", E, flash="long"), call("light.turn_off", E, transition=1.5))
+case("JSON without a transition", "light", J | {"trns": False, "flsh": False}, call("light.turn_on", E, transition=2))
+case("JSON without states", "light", {"schema": "json", "name": "Lamp", "cmd_t": "set", "brightness": True, "sup_clrm": ["color_temp", "hs"]}, call("light.turn_on", E, brightness=100, color_temp_kelvin=4000), call("light.turn_on", E, hs_color=[50, 50]), call("light.turn_off", E))
+
+# ---- binary sensor ----------------------------------------------------------
+B = {"name": "Door", "stat_t": "b"}
+case("binary sensor", "binary_sensor", B | {"dev_cla": "door"}, say("b", "ON"), say("b", "OFF"), say("b", "None"), say("b", "x"), say("b", " "), say("b", "ON", True))
+case("binary sensor named by its class", "binary_sensor", {"stat_t": "b", "dev_cla": "motion", "uniq_id": "1", "dev": DEVICE})
+case("binary sensor without a name", "binary_sensor", {"stat_t": "b", "uniq_id": "1", "dev": DEVICE})
+case("binary sensor with words", "binary_sensor", B | {"pl_on": "open", "pl_off": "shut", "val_tpl": "{{ value_json.c }}"}, say("b", {"c": "open"}), say("b", {"c": "shut"}), say("b", {"d": 1}))
+case("binary sensor with a delay", "binary_sensor", B | {"off_dly": 5}, say("b", "ON"), wait(3), say("b", "ON"), wait(3), wait(3), say("b", "ON"), say("b", "OFF"), wait(9))
+case("binary sensor that expires", "binary_sensor", B | {"exp_aft": 4}, say("b", "ON"), wait(3), say("b", "x"), wait(3), wait(3), say("b", "OFF"))
+case("binary sensor that never expires", "binary_sensor", B | {"exp_aft": 0}, say("b", "ON"), wait(3))
+case("binary sensor with a wrong delay", "binary_sensor", B | {"off_dly": -1})
+case("binary sensor without a topic", "binary_sensor", {"name": "Door"})
+case("binary sensor with a class that is none", "binary_sensor", B | {"dev_cla": "hatch"})
+case("binary sensor from a number", "binary_sensor", B | {"val_tpl": "{% if value_json.battery | int < 20 %}ON{% else %}OFF{% endif %}"}, say("b", {"battery": 10}), say("b", {"battery": 50}), say("b", {"battery": "x"}))
+
+# ---- sensor -----------------------------------------------------------------
+S = {"name": "Meter", "stat_t": "s"}
+case("sensor with text", "sensor", S, say("s", "idle"), say("s", ""), say("s", "None"), say("s", "x" * 255), say("s", "y" * 256))
+case("sensor with a unit", "sensor", S | {"unit_of_meas": "W", "dev_cla": "power", "stat_cla": "measurement"}, say("s", "12"), say("s", "12.50"), say("s", ""), say("s", "None"))
+case("sensor with words where a number is due", "sensor", S | {"unit_of_meas": "W"}, say("s", "12"), say("s", "high"))
+case("sensor with a precision", "sensor", S | {"unit_of_meas": "°C", "dev_cla": "temperature", "sug_dsp_prc": 1}, say("s", "21.456"))
+case("sensor named by its class", "sensor", {"stat_t": "s", "dev_cla": "temperature", "unit_of_meas": "°C", "uniq_id": "1", "dev": DEVICE})
+case("sensor with a template", "sensor", S | {"val_tpl": "{{ value_json.t | round(1) }}", "unit_of_meas": "°C"}, say("s", {"t": 21.46}), say("s", {"u": 1}), say("s", {"t": "warm"}))
+case("sensor that expires", "sensor", S | {"exp_aft": 4}, say("s", "1"), wait(3), say("s", "1"), wait(3), wait(3), say("s", "2"))
+case("sensor with options", "sensor", S | {"dev_cla": "enum", "ops": ["a", "b"]}, say("s", "a"), say("s", "c"))
+case("sensor with options and no class", "sensor", S | {"ops": ["a", "b"]})
+case("sensor with options and a unit", "sensor", S | {"dev_cla": "enum", "ops": ["a"], "unit_of_meas": "W"})
+case("sensor without options", "sensor", S | {"dev_cla": "enum", "ops": []})
+case("sensor with a wrong unit", "sensor", S | {"dev_cla": "temperature", "unit_of_meas": "kg"})
+case("sensor with a class that is none", "sensor", S | {"dev_cla": "mood"})
+case("sensor with an empty unit", "sensor", S | {"unit_of_meas": " "}, say("s", "x"))
+case("sensor with no unit", "sensor", S | {"unit_of_meas": None, "dev_cla": None}, say("s", "x"))
+case("sensor with a class and no unit", "sensor", S | {"dev_cla": "temperature"}, say("s", "21"))
+case("sensor with the old micro sign", "sensor", S | {"unit_of_meas": "µV"}, say("s", "5"))
+case("sensor with a time", "sensor", S | {"dev_cla": "timestamp"}, say("s", "2026-12-23T10:00:00+01:00"), say("s", "2026-12-23T10:00:00"), say("s", "then"))
+case("sensor with a day", "sensor", S | {"dev_cla": "date"}, say("s", "2026-12-23"), say("s", "2026-12-23T23:30:00+00:00"), say("s", "then"))
+case("sensor with a reset", "sensor", S | {"stat_cla": "total", "unit_of_meas": "kWh", "lrst_val_tpl": "{{ value_json.r }}", "val_tpl": "{{ value_json.v }}"}, say("s", {"v": 5, "r": "2026-12-01T00:00:00+00:00"}))
+case("sensor with a reset and another class", "sensor", S | {"stat_cla": "measurement", "lrst_val_tpl": "{{ value_json.r }}"})
+case("sensor with a class of states that is none", "sensor", S | {"stat_cla": "sum"})
+case("sensor of an angle", "sensor", S | {"stat_cla": "measurement_angle", "unit_of_meas": "W"})
+case("sensor without a topic", "sensor", {"name": "Meter"})
+case("sensor with more attributes", "sensor", S | {"json_attr_t": "s", "val_tpl": "{{ value_json.v }}"}, say("s", {"v": 1, "state_class": "x", "w": 2}))
+
+# ---- cover ------------------------------------------------------------------
+C = {"name": "Blind", "cmd_t": "c/set"}
+EC = "cover.blind"
+case("cover with states", "cover", C | {"stat_t": "c", "dev_cla": "blind"}, say("c", "open"), say("c", "closing"), say("c", "stopped"), say("c", "open"), say("c", "stopped"), say("c", "opening"), say("c", "closed"), say("c", "None"), say("c", "x"), say("c", ""), call("cover.open_cover", EC), call("cover.close_cover", EC), call("cover.stop_cover", EC))
+case("cover with words", "cover", C | {"stat_t": "c", "pl_open": "up", "pl_cls": "down", "pl_stop": None, "stat_open": "UP", "stat_clsd": "DOWN", "stat_opening": "GOES UP", "stat_closing": "GOES DOWN", "stat_stopped": "HALT", "val_tpl": "{{ value_json.s }}"}, say("c", {"s": "UP"}), say("c", {"s": "GOES DOWN"}), say("c", {"s": "HALT"}), call("cover.open_cover", EC), call("cover.close_cover", EC), call("cover.stop_cover", EC))
+P = C | {"pos_t": "p", "set_pos_t": "p/set"}
+case("cover with a position", "cover", P, say("p", "0"), say("p", "40"), say("p", "100"), say("p", "150"), say("p", "x"), say("p", ""), call("cover.set_cover_position", EC, position=30), call("cover.set_cover_position", EC, position=0), call("cover.toggle", EC))
+case("cover with a position and a state", "cover", P | {"stat_t": "c"}, say("p", "40"), say("c", "opening"), say("p", "100"), say("c", "stopped"), say("p", "0"), say("c", "stopped"))
+case("cover with another scale", "cover", P | {"pos_open": 200, "pos_clsd": 0, "set_pos_tpl": "{{ position }}/{{ value }}/{{ position_open }}/{{ position_closed }}"}, say("p", "50"), say("p", "1"), call("cover.set_cover_position", EC, position=33))
+case("cover the other way round", "cover", P | {"pos_open": 0, "pos_clsd": 100}, say("p", "0"), say("p", "30"), say("p", "100"), call("cover.set_cover_position", EC, position=30), call("cover.set_cover_position", EC, position=100))
+case("cover with a template for the position", "cover", P | {"pos_tpl": "{{ {'position': value_json.p, 'tilt_position': value_json.t} | tojson }}", "tilt_cmd_t": "t/set"}, say("p", {"p": 60, "t": 25}))
+case("cover with a tilt", "cover", C | {"stat_t": "c", "tilt_cmd_t": "t/set", "tilt_status_t": "t"}, say("t", "0"), say("t", "50"), say("t", "101"), say("t", "x"), call("cover.open_cover_tilt", EC), call("cover.close_cover_tilt", EC), call("cover.set_cover_tilt_position", EC, tilt_position=70), call("cover.stop_cover_tilt", EC), call("cover.toggle_cover_tilt", EC), say("t", "0"), call("cover.toggle_cover_tilt", EC))
+case("cover with a tilt of its own scale", "cover", C | {"stat_t": "c", "tilt_cmd_t": "t/set", "tilt_status_t": "t", "tilt_min": 0, "tilt_max": 200, "tilt_clsd_val": 10, "tilt_opnd_val": 180, "tilt_status_tpl": "{{ value_json.t }}", "tilt_cmd_tpl": "{{ tilt_position }}:{{ value }}"}, say("t", {"t": 90}), call("cover.open_cover_tilt", EC), call("cover.close_cover_tilt", EC), call("cover.set_cover_tilt_position", EC, tilt_position=70))
+case("cover with a tilt that is assumed", "cover", C | {"tilt_cmd_t": "t/set"}, call("cover.open_cover_tilt", EC), call("cover.set_cover_tilt_position", EC, tilt_position=70), call("cover.close_cover_tilt", EC))
+case("cover without states", "cover", C, call("cover.open_cover", EC), call("cover.toggle", EC), call("cover.toggle", EC))
+case("cover that is assumed", "cover", P | {"opt": True}, call("cover.open_cover", EC), call("cover.set_cover_position", EC, position=20), call("cover.close_cover", EC))
+case("cover that is only seen", "cover", {"name": "Blind", "stat_t": "c"}, say("c", "open"))
+case("cover with a place to go and no place", "cover", C | {"set_pos_t": "p/set"})
+case("cover with a template and no topic", "cover", C | {"pos_tpl": "{{ value }}"})
+case("cover with a tilt template and no topic", "cover", C | {"tilt_cmd_tpl": "{{ value }}"})
+case("cover with a position as text", "cover", P | {"pos_open": "100"})
+case("cover with no scale", "cover", P | {"pos_open": 50, "pos_clsd": 50})
+
+# ---- lock -------------------------------------------------------------------
+K = {"name": "Front", "cmd_t": "l/set", "stat_t": "l"}
+EK = "lock.front"
+case("lock", "lock", K, *[say("l", s) for s in ("LOCKED", "UNLOCKING", "UNLOCKED", "LOCKING", "JAMMED", "OPENING", "OPEN", "None", "x", " ")], call("lock.lock", EK), call("lock.unlock", EK), call("lock.open", EK))
+case("lock with a latch", "lock", K | {"pl_open": "LATCH"}, call("lock.open", EK), say("l", "OPEN"))
+case("lock with words", "lock", K | {"pl_lock": "1", "pl_unlk": "0", "stat_locked": "shut", "stat_unlocked": "free", "val_tpl": "{{ value_json.l }}", "cmd_tpl": "{{ value }}:{{ code }}"}, say("l", {"l": "shut"}), say("l", {"l": "free"}), call("lock.lock", EK), call("lock.unlock", EK, code="1234"))
+case("lock with a code", "lock", K | {"cod_form": "^\\d{4}$"}, call("lock.lock", EK, code="12"), call("lock.unlock", EK, code="1234"), call("lock.unlock", EK))
+case("lock with a code that cannot be read", "lock", K | {"cod_form": "("})
+case("lock without states", "lock", {"name": "Front", "cmd_t": "l/set"}, call("lock.lock", EK), call("lock.unlock", EK))
+case("lock that is assumed", "lock", K | {"opt": True, "pl_open": "LATCH"}, call("lock.lock", EK), call("lock.open", EK))
+
+# ---- climate ----------------------------------------------------------------
+H = {"name": "Room", "mode_cmd_t": "m/set", "mode_stat_t": "m", "temp_cmd_t": "t/set", "temp_stat_t": "t", "curr_temp_t": "now", "modes": ["off", "heat"]}
+EH = "climate.room"
+case("climate", "climate", H, say("m", "heat"), say("t", "21.5"), say("now", "19.26"), say("m", "cool"), say("m", "None"), say("t", "x"), say("t", "None"), say("t", ""), say("m", "off"), call("climate.set_hvac_mode", EH, hvac_mode="heat"), call("climate.set_temperature", EH, temperature=22.5), call("climate.set_temperature", EH, temperature=20, hvac_mode="heat"), call("climate.turn_on", EH), call("climate.turn_off", EH))
+case("climate with everything assumed", "climate", {"name": "Room", "mode_cmd_t": "m/set", "temp_cmd_t": "t/set"}, call("climate.set_hvac_mode", EH, hvac_mode="cool"), call("climate.set_temperature", EH, temperature=25), call("climate.turn_off", EH), call("climate.turn_on", EH))
+case("climate with a range", "climate", {"name": "Room", "temp_lo_cmd_t": "l/set", "temp_hi_cmd_t": "h/set", "temp_lo_stat_t": "l", "temp_hi_stat_t": "h", "mode_stat_t": "m"}, say("m", "auto"), say("l", "18"), say("h", "24"), call("climate.set_temperature", EH, target_temp_low=19, target_temp_high=25))
+case("climate with fan and swing", "climate", H | {"fan_mode_cmd_t": "f/set", "fan_mode_stat_t": "f", "fan_modes": ["low", "high"], "swing_mode_cmd_t": "s/set", "swing_modes": ["on", "off"], "swing_h_mode_cmd_t": "sh/set", "swing_h_mode_stat_t": "sh"}, say("f", "high"), say("f", "storm"), say("sh", "on"), call("climate.set_fan_mode", EH, fan_mode="low"), call("climate.set_swing_mode", EH, swing_mode="on"), call("climate.set_swing_horizontal_mode", EH, swing_horizontal_mode="off"))
+case("climate with presets", "climate", H | {"pr_mode_cmd_t": "p/set", "pr_mode_stat_t": "p", "pr_modes": ["eco", "away"], "pr_mode_cmd_tpl": "P-{{ value }}"}, say("p", "eco"), say("p", "party"), say("p", "None"), call("climate.set_preset_mode", EH, preset_mode="away"), say("p", "away"), call("climate.set_preset_mode", EH, preset_mode="none"))
+case("climate with presets that are assumed", "climate", H | {"pr_mode_cmd_t": "p/set", "pr_modes": ["eco"]}, call("climate.set_preset_mode", EH, preset_mode="eco"))
+case("climate with a preset called none", "climate", H | {"pr_mode_cmd_t": "p/set", "pr_modes": ["none", "eco"]})
+case("climate with half of the presets", "climate", H | {"pr_modes": ["eco"]})
+case("climate with humidity", "climate", H | {"hum_cmd_t": "hu/set", "hum_stat_t": "hu", "curr_hum_t": "hunow", "min_hum": 40, "max_hum": 70}, say("hu", "55"), say("hunow", "61"), call("climate.set_humidity", EH, humidity=60))
+case("climate with humidity and no way to set it", "climate", H | {"hum_stat_t": "hu"})
+case("climate with a range of humidity that is none", "climate", H | {"min_hum": 70, "max_hum": 40})
+case("climate with an action", "climate", H | {"act_t": "a"}, say("a", "heating"), say("a", "idle"), say("a", "resting"), say("a", "None"))
+case("climate with templates", "climate", H | {"val_tpl": "{{ value_json.v }}", "temp_stat_tpl": "{{ value_json.t }}", "mode_cmd_tpl": "{{ value | upper }}", "temp_cmd_tpl": "T{{ value }}"}, say("m", {"v": "heat"}), say("t", {"t": 20}), say("now", {"v": 18}), call("climate.set_hvac_mode", EH, hvac_mode="off"), call("climate.set_temperature", EH, temperature=21))
+case("climate with a switch", "climate", H | {"pow_cmd_t": "pw/set", "pl_on": "1", "pl_off": "0"}, call("climate.turn_on", EH), call("climate.turn_off", EH))
+case("climate with limits", "climate", H | {"min_temp": 5, "max_temp": 30, "temp_step": 0.5, "precision": 0.5, "init": 18}, say("m", "heat"), say("t", "21.3"), say("now", "21.3"), call("climate.set_temperature", EH, temperature=35))
+case("climate with a precision that is none", "climate", H | {"precision": 0.3})
+case("climate in Fahrenheit", "climate", H | {"temp_unit": "F"}, say("m", "heat"), say("t", "68"), say("now", "70"), call("climate.set_temperature", EH, temperature=20))
+case("climate in another unit", "climate", H | {"temp_unit": "K"})
+
+# ---- button, number, select, event ------------------------------------------
+case("button", "button", {"name": "Restart", "cmd_t": "b/set", "dev_cla": "restart"}, call("button.press", "button.restart"))
+case("button with a word", "button", {"name": "Restart", "cmd_t": "b/set", "pl_prs": "GO", "cmd_tpl": "{\"do\": \"{{ value }}\"}", "ret": True, "qos": 1}, call("button.press", "button.restart"))
+case("button with a class that is none", "button", {"name": "Restart", "cmd_t": "b/set", "dev_cla": "boom"})
+N = {"name": "Level", "cmd_t": "n/set", "stat_t": "n"}
+EN = "number.level"
+case("number", "number", N, say("n", "5"), say("n", "5.5"), say("n", "101"), say("n", "None"), say("n", "x"), say("n", ""), call("number.set_value", EN, value=7), call("number.set_value", EN, value=7.5), call("number.set_value", EN, value=500))
+case("number with limits", "number", N | {"min": -5, "max": 5, "step": 0.1, "mode": "slider", "unit_of_meas": "°C", "dev_cla": "temperature", "pl_rst": "off", "cmd_tpl": "{\"v\": {{ value }}}"}, say("n", "-2"), say("n", "off"), say("n", "1.25"), call("number.set_value", EN, value=1.2))
+case("number with limits the wrong way", "number", N | {"min": 5, "max": 1})
+case("number with a step that is none", "number", N | {"step": 0.0001})
+case("number with a mode that is none", "number", N | {"mode": "wheel"})
+case("number without a state", "number", {"name": "Level", "cmd_t": "n/set"}, call("number.set_value", EN, value=3), call("number.set_value", EN, value=3.25))
+case("number with a class that is none", "number", N | {"dev_cla": "mood"})
+O = {"name": "Program", "cmd_t": "o/set", "stat_t": "o", "ops": ["wash", "rinse", "spin"]}
+EO = "select.program"
+case("select", "select", O, say("o", "wash"), say("o", "dry"), say("o", "none"), say("o", ""), call("select.select_option", EO, option="spin"), call("select.select_option", EO, option="dry"), say("o", "spin"), call("select.select_next", EO), call("select.select_previous", EO), call("select.select_first", EO), call("select.select_last", EO), call("select.select_next", EO, cycle=False))
+case("select without a state", "select", {"name": "Program", "cmd_t": "o/set", "ops": ["a", "b"], "cmd_tpl": "<{{ value }}>"}, call("select.select_option", EO, option="b"))
+case("select without options", "select", {"name": "Program", "cmd_t": "o/set"})
+V = {"name": "Bell", "stat_t": "e", "evt_typ": ["press", "hold"], "dev_cla": "doorbell"}
+case("event", "event", V, say("e", {"event_type": "press"}), wait(5), say("e", {"event_type": "hold", "seconds": 3}), say("e", {"event_type": "twist"}), say("e", {"type": "press"}), say("e", "press"), say("e", {"event_type": "press"}, True), wait(5), say("e", "{}"))
+case("event with a template", "event", V | {"val_tpl": "{ \"event_type\": \"{{ value_json.button }}\" }"}, say("e", {"button": "hold"}))
+case("event without types", "event", {"name": "Bell", "stat_t": "e"})
+case("event with a class that is none", "event", V | {"dev_cla": "gong"})
+
+# ---- a device with several parts --------------------------------------------
+ORIGIN = {"name": "tool"}
+CASES.append({"name": "device", "component": "device", "topic": "homeassistant/device/hall/config", "config": {"dev": DEVICE, "o": ORIGIN, "stat_t": "all", "avty_t": "there", "qos": 1, "cmps": {"plug": {"p": "switch", "cmd_t": "plug/set", "uniq_id": "h1", "name": "Plug", "val_tpl": "{{ value_json.plug }}"}, "warm": {"p": "sensor", "uniq_id": "h2", "dev_cla": "temperature", "unit_of_meas": "°C", "val_tpl": "{{ value_json.t }}"}}}, "steps": [say("there", "online"), say("all", {"plug": "ON", "t": 5}), call("switch.turn_off", "switch.hall_plug"), say("homeassistant/device/hall/config", {"dev": DEVICE, "o": ORIGIN, "stat_t": "all", "cmps": {"plug": {"p": "switch"}, "warm": {"p": "sensor", "uniq_id": "h2", "name": "Warmth", "val_tpl": "{{ value_json.t }}"}}}), say("homeassistant/device/hall/config", "")]})
+CASES.append({"name": "device without an origin", "component": "device", "topic": "homeassistant/device/hall/config", "config": {"dev": DEVICE, "cmps": {"plug": {"p": "switch", "cmd_t": "plug/set", "uniq_id": "h1"}}}, "steps": []})
+CASES.append({"name": "device with a part without an id", "component": "device", "topic": "homeassistant/device/hall/config", "config": {"dev": DEVICE, "o": ORIGIN, "cmps": {"plug": {"p": "switch", "cmd_t": "plug/set"}}}, "steps": []})
+CASES.append({"name": "device with a part that is nothing", "component": "device", "topic": "homeassistant/device/hall/config", "config": {"dev": DEVICE, "o": ORIGIN, "cmps": {"plug": {"p": "robot", "cmd_t": "plug/set", "uniq_id": "h1"}}}, "steps": []})
+CASES.append({"name": "device with one part that is wrong", "component": "device", "topic": "homeassistant/device/hall/config", "config": {"dev": DEVICE, "o": ORIGIN, "cmps": {"a": {"p": "switch", "uniq_id": "h1"}, "b": {"p": "switch", "uniq_id": "h2", "cmd_t": "x", "name": "B"}}}, "steps": []})
+CASES.append({"name": "device with a node", "component": "device", "topic": "homeassistant/device/node/hall/config", "config": {"dev": DEVICE, "o": ORIGIN, "~": "x", "cmps": {"a": {"p": "switch", "uniq_id": "h1", "cmd_t": "~/set", "~": "own", "name": "A"}}}, "steps": [call("switch.turn_on", "switch.hall_a"), say("homeassistant/device/node/hall/config", "")]})
+CASES.append({"name": "device without a device", "component": "device", "topic": "homeassistant/device/hall/config", "config": {"o": ORIGIN, "cmps": {}}, "steps": []})
+
+# ---- an announcement that changes -------------------------------------------
+T = "homeassistant/switch/thing/config"
+case("another name and topic", "switch", PLUG | {"uniq_id": "1"}, say("state", "ON"), say(T, PLUG | {"uniq_id": "1", "name": "Pump", "stat_t": "new", "ic": "mdi:pump"}), say("state", "OFF"), say("new", "OFF"), say(T, ""), say("new", "ON"))
+case("an update that is wrong", "switch", PLUG | {"uniq_id": "1"}, say(T, {"name": "Pump"}), say("state", "ON"))
+case("the same once more", "switch", PLUG | {"uniq_id": "1"}, say("state", "ON"), say(T, PLUG | {"uniq_id": "1"}))
+case("two with one id", "switch", PLUG | {"uniq_id": "1"}, say("homeassistant/switch/other/config", PLUG | {"uniq_id": "1", "name": "Other"}))
+case("gone and back", "switch", PLUG | {"uniq_id": "1"}, say(T, ""), say(T, PLUG | {"uniq_id": "1"}), say("state", "ON"))
+case("another availability", "switch", PLUG | {"uniq_id": "1", "avty_t": "x"}, say("x", "online"), say("state", "ON"), say(T, PLUG | {"uniq_id": "1", "avty_t": "y"}), say("y", "online"), say(T, PLUG | {"uniq_id": "1"}))
+
+here = pathlib.Path(__file__).parent
+(here / "announcements.json").write_text(json.dumps(CASES, indent=1, ensure_ascii=False) + "\n")
+print(len(CASES))
