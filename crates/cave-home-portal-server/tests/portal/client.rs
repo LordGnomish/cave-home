@@ -301,6 +301,18 @@ impl Browser {
         self.ask(&request).await
     }
 
+    /// [`post`](Self::post) without the script: the browser sends the form by
+    /// itself and shows the answer, so it asks for a page.
+    pub async fn submit(
+        &mut self,
+        path: &str,
+        fields: &[(&str, &str)],
+    ) -> Result<Answer, TestError> {
+        let origin = format!("http://{}", self.address);
+        let request = for_a_page(&self.form(path, &origin, fields));
+        self.ask(&request).await
+    }
+
     /// Open the page for signing in, and send its form with this name and this
     /// password. Whoever is in already is led home, and does it from there.
     pub async fn try_to_sign_in(
@@ -316,6 +328,14 @@ impl Browser {
         let fields = [("token", &*token), ("name", name), ("password", password)];
         self.post("/sign-in", &fields).await
     }
+}
+
+/// `request` as a browser sends it when it will show the answer (WHATWG Fetch,
+/// "fetching", the document `Accept` header value). A script asks for
+/// anything, `*/*`.
+pub fn for_a_page(request: &str) -> String {
+    let accept = "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+    request.replacen("\r\n", &format!("\r\n{accept}\r\n"), 1)
 }
 
 /// `text` as a browser puts it into a form (WHATWG URL,

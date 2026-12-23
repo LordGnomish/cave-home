@@ -170,7 +170,9 @@ async fn a_lock_gets_the_code_somebody_has_typed() -> TestResult {
     assert_eq!(fields.get(0).and_then(Value::bytes), Some(&b"2580"[..]));
     // It is nobody's business afterwards.
     let state = house.home.states().get(id).ok_or("no lock")?;
-    assert!(!format!("{state:?}").contains("2580"));
+    // Times and random numbers can have these digits as well.
+    let shown = format!("{} {:?}", state.state, state.attributes);
+    assert!(!shown.contains("2580"), "{shown}");
     // One that wants none says so.
     device.set(at(1, 0x101, 0x33), Value::Bool(false)).await;
     house

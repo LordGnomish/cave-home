@@ -389,8 +389,8 @@ mod tests {
         assert_eq!(ids(&since(Since::Id("1".into()))), ["2", "3"]);
         assert_eq!(ids(&since(Since::Id("gone".into()))), ["1", "2", "3"]);
         assert_eq!(ids(&since(Since::Latest)), ["2", "3"]);
-        assert!(since(Since::Nothing).is_empty());
-        assert!(since(Since::Time(11)).is_empty());
+        assert_eq!(since(Since::Nothing).len(), 0);
+        assert_eq!(since(Since::Time(11)).len(), 0);
         assert_eq!(since(Since::Time(10)).len(), 3);
         let only_b = board.since(&topics(&["b", "none"]), &Since::All, false, 50);
         assert_eq!(ids(&only_b), ["2"]);
@@ -443,7 +443,7 @@ mod tests {
             ["now", "later"]
         );
         assert_eq!(board.next_due(), Some(30));
-        assert!(board.due(29).is_empty());
+        assert_eq!(board.due(29).len(), 0);
         assert_eq!(ids(&board.due(30)), ["later"]);
         due(&mut board, "a", "later");
         assert_eq!(board.next_due(), None);
@@ -468,7 +468,7 @@ mod tests {
             id: "2".to_owned(),
         });
         assert_eq!(board.has_room("a"), Ok(()));
-        assert!(board.waiting("a", "s").is_empty());
+        assert_eq!(board.waiting("a", "s").len(), 0);
     }
 
     #[test]

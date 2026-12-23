@@ -31,7 +31,7 @@ use crate::broker::kept::{
     KeptWill, Pressing,
 };
 use crate::broker::outgoing::{Intake, Outgoing};
-use crate::broker::retain::{RetainedMessage, RetainedStore};
+use crate::broker::retain::{RetainedMessage, RetainedStore, memory_of};
 use crate::broker::session::{Noted, Session};
 use crate::broker::topic::{topic_matches, valid_topic_filter, valid_topic_name};
 use crate::limits::{RetainedLimits, SessionLimits};
@@ -108,6 +108,9 @@ struct News {
     noted_wills: HashSet<String>,
     /// How soon it has to be on disk, once somebody has not asked yet.
     pressing: Option<Pressing>,
+    /// How many portions have been handed out since the last one that was
+    /// complete.
+    portions: u32,
 }
 
 /// The clean-room MQTT broker decision core.
@@ -818,14 +821,33 @@ impl Broker {
             }),
         }];
 
+        // Filters that overlap bring a message once each (§3.8.4), and that can be
+        // any number of times what is kept. The second copies are what is dropped
+        // where there are too many, so they are not made in the first place: only
+        // as many as a session has room for, which is what the listeners have for
+        // those at `QoS` 0 as well.
+        let mut there: HashSet<String> = HashSet::new();
+        let mut room = self.limits.max_waiting_bytes;
+        let mut places = self.limits.max_waiting_messages;
+        let mut left_out = 0;
         for (filter, granted) in deliver_retained {
-            let hits: Vec<(String, RetainedMessage)> = self
-                .retained
-                .matching(&filter)
-                .into_iter()
-                .filter(|(topic, _)| self.may(client_id, AclAction::Subscribe, topic))
-                .map(|(t, m)| (t.to_owned(), m.clone()))
-                .collect();
+            let mut hits: Vec<(String, RetainedMessage)> = Vec::new();
+            for (topic, message) in self.retained.matching(&filter) {
+                if there.contains(topic) {
+                    let bytes = memory_of(topic, message);
+                    if places == 0 || bytes > room {
+                        left_out += 1;
+                        continue;
+                    }
+                    places -= 1;
+                    room -= bytes;
+                } else if self.may(client_id, AclAction::Subscribe, topic) {
+                    there.insert(topic.to_owned());
+                } else {
+                    continue;
+                }
+                hits.push((topic.to_owned(), message.clone()));
+            }
             for (topic, mut msg) in hits {
                 let expires = self.retained.expiry(&topic);
                 set_time_left(&mut msg.properties, expires, self.now);
@@ -841,6 +863,7 @@ impl Broker {
                 self.deliver(client_id, p, expires, &mut actions);
             }
         }
+        self.metrics.on_deliveries_dropped(left_out);
         actions
     }
 
@@ -876,8 +899,8 @@ impl Broker {
     /// above all (§4.4). The PUBREC is all it is to have. The message has
     /// been to the hook and in the metrics, and is with its subscribers.
     ///
-    /// After a power cut the identifiers the broker knows can be those of a
-    /// minute before. A message without DUP under one of them is a new one: the
+    /// After a restart the identifiers the broker knows can be those of a while
+    /// before. A message without DUP under one of them is a new one: the
     /// client sends nothing a second time without it (§3.3.1.1
     /// `[MQTT-3.3.1-1]`).
     fn has_received(&self, client_id: &str, p: &PublishV5) -> bool {
@@ -1266,11 +1289,12 @@ impl Broker {
     /// * What has come to its end by the calendar in the meantime has done so
     ///   now. A calendar that has been set back takes no time off anything and
     ///   adds none.
-    /// * If the other broker was not stopped ([`Kept::stopped`]), it may have
-    ///   gone on for a while after what is known here. The packet identifiers
-    ///   for each client begin half a round further on, so that none is used
-    ///   that the client may still have from then; and a message at `QoS` 2 is
-    ///   taken for one that has come already only if it has DUP 1.
+    /// * The other broker, or one after it that could not write anything, may have
+    ///   gone on for a while after what is known here, whether or not it says
+    ///   that it was stopped ([`Kept::stopped`]). The packet identifiers for each
+    ///   client begin further on, so that none is used that the client may still
+    ///   have from then; and a message at `QoS` 2 is taken for one that has come
+    ///   already only if it has DUP 1.
     ///
     /// Returns what is to be done, as [`Self::advance`] does.
     pub fn restore(&mut self, kept: Kept, clock: &Clock) -> Vec<Action> {
@@ -1283,7 +1307,7 @@ impl Broker {
         let mut clients: Vec<(String, KeptClient)> = kept.clients.into_iter().collect();
         clients.sort_by_key(|(_, client)| client.progress.leave.map_or(u64::MAX, |l| l.number));
         for (client_id, client) in clients {
-            self.restore_session(&client_id, client, &clock, kept.stopped);
+            self.restore_session(&client_id, client, &clock);
         }
         for (client_id, kept) in kept.wills {
             if self.wills.contains_key(&client_id) {
@@ -1306,13 +1330,7 @@ impl Broker {
         actions
     }
 
-    fn restore_session(
-        &mut self,
-        client_id: &str,
-        client: KeptClient,
-        clock: &Clock,
-        stopped: bool,
-    ) {
+    fn restore_session(&mut self, client_id: &str, client: KeptClient, clock: &Clock) {
         let KeptClient {
             session,
             progress,
@@ -1325,15 +1343,14 @@ impl Broker {
         let mut restored = Session::new(client_id.to_owned(), session.expiry_secs);
         restored.username = session.username;
         restored.subscriptions = session.subscriptions;
-        restored.outgoing = Outgoing::restored(&progress, messages, clock, !stopped);
+        restored.outgoing = Outgoing::restored(&progress, messages, clock);
         restored.incoming_qos2 = progress.received.into_iter().collect();
-        if !stopped {
-            restored.recalled.clone_from(&restored.incoming_qos2);
-        }
+        restored.recalled.clone_from(&restored.incoming_qos2);
         restored.noted = Noted {
             any: true,
             session: true,
-            progress: stopped && progress.leave.is_some(),
+            // The packet identifiers are others.
+            progress: false,
         };
         let bytes = restored.outgoing.bytes();
         self.sessions.insert(client_id.to_owned(), restored);
@@ -1373,7 +1390,9 @@ impl Broker {
     /// Take what has changed since the last time, as it is at `clock`. These are
     /// a thousand changes or a megabyte at most, so that nobody waits long for
     /// it; when there are more, [`Changes::complete`] is `false`, and the next
-    /// call returns more of them.
+    /// call returns more of them. Changes can come faster than they are taken. So
+    /// that there is an end to it, after sixteen of these calls in a row each
+    /// next one returns up to twice as much as the one before.
     ///
     /// With `anew` the changes that follow, up to the last, are everything there
     /// is: for a place that is empty, or that nobody trusts any more.
@@ -1392,6 +1411,8 @@ impl Broker {
         let mut portion = Portion::default();
         let list = &mut portion.changes.list;
         if let Some(news) = &mut self.news {
+            portion.times = 1 << news.portions.saturating_sub(Portion::ALIKE).min(30);
+            news.portions = news.portions.saturating_add(1);
             let ended = std::mem::take(&mut news.ended).into_iter();
             list.extend(ended.map(|client_id| Change::Ended { client_id }));
         }
@@ -1403,6 +1424,9 @@ impl Broker {
                 portion.changes.complete = true;
                 break;
             }
+        }
+        if let Some(news) = self.news.as_mut().filter(|_| portion.changes.complete) {
+            news.portions = 0;
         }
         portion.changes
     }
@@ -1567,11 +1591,15 @@ impl Broker {
 struct Portion {
     changes: Changes,
     bytes: usize,
+    /// How many times as many as usual.
+    times: usize,
 }
 
 impl Portion {
     const MAX_CHANGES: usize = 1000;
     const MAX_BYTES: usize = 1 << 20;
+    /// So many in a row have the usual size.
+    const ALIKE: u32 = 16;
 
     fn add(&mut self, change: Change, bytes: usize) {
         self.changes.list.push(change);
@@ -1579,7 +1607,8 @@ impl Portion {
     }
 
     fn is_full(&self) -> bool {
-        self.changes.list.len() >= Self::MAX_CHANGES || self.bytes >= Self::MAX_BYTES
+        self.changes.list.len() >= self.times.saturating_mul(Self::MAX_CHANGES)
+            || self.bytes >= self.times.saturating_mul(Self::MAX_BYTES)
     }
 }
 

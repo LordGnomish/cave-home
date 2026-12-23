@@ -574,3 +574,30 @@ async fn the_name_of_a_removed_thing_can_be_given_away() -> TestResult {
     assert_eq!(house.state(id), "on");
     house.stop().await
 }
+
+/// Something is missing for a long time. The home goes on looking.
+#[tokio::test]
+async fn a_long_patience_does_not_keep_anybody_from_looking() -> TestResult {
+    let pace = Pace {
+        patience: Duration::from_secs(3600),
+        look_again: Duration::from_millis(100),
+        ..quick()
+    };
+    let mut house = House::start().await?;
+    house.free_at_home.stop().await;
+    let config = crate::support::config(&house.point, house.folder.path(), pace);
+    house.point.changes(|house| {
+        if let Some(devices) = house["devices"].as_object_mut() {
+            devices.remove(&serial(3));
+        }
+        Value::Null
+    });
+    house.free_at_home = cave_home_freeathome::FreeAtHome::start(&config, &house.home)?;
+    house.until_it_is(FreeAtHomeStatus::Connected).await?;
+    assert_eq!(house.state("light.reading_lamp"), "unavailable");
+    let looks = house.point.looks();
+    house
+        .until("somebody looks again", || house.point.looks() > looks + 2)
+        .await?;
+    house.stop().await
+}
