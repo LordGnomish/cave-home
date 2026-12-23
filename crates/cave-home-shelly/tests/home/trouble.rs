@@ -212,6 +212,7 @@ async fn strange_words_in_between_change_nothing() -> TestResult {
     let hub = Hub::with(vec![boiler.told()?])?;
     hub.until_it_is("switch.boiler", "off").await?;
     let other = json!({"switch:0": {"output": true}});
+    let mut states = Changes::of(&hub.home);
     for frame in [
         json!("hello"),
         json!({"id": 99, "src": "x", "result": {}}),
@@ -227,6 +228,8 @@ async fn strange_words_in_between_change_nothing() -> TestResult {
     }
     boiler.changes("switch:0", json!({"id": 0, "output": false, "apower": 3.0}));
     hub.until_it_is("sensor.boiler_power", "3.0").await?;
+    let states = states.so_far("switch.boiler");
+    assert!(states.is_empty(), "{states:?}");
     assert_eq!(hub.state("switch.boiler").as_deref(), Some("off"));
     hub.stop().await
 }
