@@ -45,7 +45,7 @@ impl Adapter for Inverters {
 fn settings(section: &Section<'_>, home: &HomeSettings) -> SunSpecConfig {
     let mut places: Vec<Place> = Vec::new();
     let mut addresses = Addresses::default();
-    for node in house::devices(section) {
+    for node in house::devices(section, "sunspec") {
         let Some(block) = house::block(node, "an inverter", section.found) else {
             continue;
         };
@@ -160,7 +160,11 @@ mod tests {
     #[test]
     fn what_is_wrong_is_told_with_its_line() -> TestResult {
         for (section, expected) in [
-            ("", "line 1: `host` is missing: the address of the device"),
+            (
+                "",
+                "line 1: `host` is missing: the address of the device; if there is none any more, \
+                 take `sunspec:` out",
+            ),
             (
                 "{port: 502}",
                 "line 1: `host` is missing: the address of the device",

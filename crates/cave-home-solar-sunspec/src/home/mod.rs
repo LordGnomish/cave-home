@@ -285,7 +285,7 @@ impl Station {
                 Err(error) => {
                     // The others would not answer either, each after a while.
                     is_away |= !matches!(error, ModbusError::Refused(_));
-                    self.miss(device)?;
+                    self.miss(unit.number, device)?;
                     // It may be another one now, or have another program.
                     unit.is_new = true;
                 }
@@ -337,8 +337,9 @@ impl Station {
         }
         // Another device has taken its place.
         for gone in before {
-            self.owners.lock().remove(&gone.key);
-            self.board.take_away(&format!("{}_", gone.key))?;
+            if self.let_go(&gone.key, unit.number) {
+                self.board.take_away(&format!("{}_", gone.key))?;
+            }
             unit.missing.insert(gone.key);
         }
         for device in &unit.devices {
@@ -378,7 +379,7 @@ impl Station {
     fn miss_unit(&mut self, unit: &mut Unit, trouble: Trouble) -> Result<(), Refused> {
         unit.misses = unit.misses.saturating_add(1);
         for device in &mut unit.devices {
-            self.miss(device)?;
+            self.miss(unit.number, device)?;
         }
         let is_known = !unit.devices.is_empty();
         let is_night = may_sleep(self.site, None, self.now());
@@ -495,8 +496,19 @@ impl Station {
             .take_away_if(|id| id.starts_with(&prefix) && !is_one(id))
     }
 
+    /// Somebody else may show the device `key` from now on. Returns whether it was
+    /// this `unit` that did: another one keeps what it shows.
+    fn let_go(&self, key: &str, unit: u8) -> bool {
+        let mut owners = self.owners.lock();
+        let is_ours = owners.get(key) == Some(&(self.number, unit));
+        if is_ours {
+            owners.remove(key);
+        }
+        is_ours
+    }
+
     /// The device has not answered.
-    fn miss(&mut self, device: &mut Device) -> Result<(), Refused> {
+    fn miss(&mut self, unit: u8, device: &mut Device) -> Result<(), Refused> {
         device.misses = device.misses.saturating_add(1);
         if device.misses < MISSES {
             return Ok(());
@@ -512,7 +524,7 @@ impl Station {
         }
         self.board.take_away(&format!("{}_", device.key))?;
         // It may come back in another place.
-        self.owners.lock().remove(&device.key);
+        self.let_go(&device.key, unit);
         if !device.is_said {
             device.is_said = true;
             let name = device.info.name.as_deref().unwrap_or("the inverter");

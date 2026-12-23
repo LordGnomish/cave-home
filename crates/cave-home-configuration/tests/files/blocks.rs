@@ -296,9 +296,13 @@ fn what_is_more_than_an_address_is_told_as_a_text() -> TestResult {
         node.to_parsed::<Ipv4Addr>("an address such as `192.0.2.1`")
     });
     assert_eq!(host, None);
+    // The same where one of a few words is expected.
+    let way = block.take("host", |node| node.to_word(&["tcp", "udp"]));
+    assert_eq!(way, None);
     assert_eq!(
         told(&found.finish().0),
-        "configuration.yaml, line 1: `host` needs an address such as `192.0.2.1`, not a text"
+        "configuration.yaml, line 1: `host` needs an address such as `192.0.2.1`, not a text\n\
+         configuration.yaml, line 1: `host` needs `tcp` or `udp`, not a text"
     );
     Ok(())
 }
