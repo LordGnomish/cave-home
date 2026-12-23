@@ -340,6 +340,10 @@
     if (stream) stream.close();
     stream = undefined;
     clearTimeout(next);
+    // A page that nobody sees waits until somebody does. The home has room for
+    // five open pages of one browser, and one more ends the oldest: six that
+    // come back at once would take each other's place for ever.
+    if (document.visibilityState === "hidden") return;
     next = setTimeout(connect, pause);
     pause = Math.min(pause * 2, 10000);
     // A phone that wakes up is back in a moment, and nobody has to read that.
@@ -360,7 +364,7 @@
     if (Date.now() - heard > limit) lose();
   };
 
-  // The phone was put away, or changed its network: no pause now.
+  // The page is seen again, or the phone has another network: no pause now.
   const hurry = () => {
     if (document.visibilityState === "hidden") return;
     check();
