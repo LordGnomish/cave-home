@@ -94,7 +94,7 @@ pub async fn begin<S: AsyncRead + AsyncWrite + Unpin>(
     let limit = Instant::now() + HELLO;
     let version = loop {
         if let (FromDevice::Hello(hello), _) = hear(&mut channel, limit).await? {
-            break version(&hello, config)?;
+            break version(&hello)?;
         }
     };
 
@@ -131,16 +131,12 @@ pub async fn begin<S: AsyncRead + AsyncWrite + Unpin>(
 }
 
 /// The version `hello` names, if the home can speak it with this device.
-fn version(hello: &HelloResponse, config: &DeviceConfig) -> Result<Version, Trouble> {
+fn version(hello: &HelloResponse) -> Result<Version, Trouble> {
     let version = Version(hello.api_version_major, hello.api_version_minor);
-    // A device can leave its name out here. Then it is not wrong.
-    let is_other = |name: &String| !hello.name.is_empty() && *name != hello.name;
     if version.0 > NEWEST_MAJOR {
         Err(Trouble::TooNew)
     } else if version < OLDEST {
         Err(Trouble::TooOld)
-    } else if config.name.as_ref().is_some_and(is_other) {
-        Err(Trouble::OtherName)
     } else {
         Ok(version)
     }

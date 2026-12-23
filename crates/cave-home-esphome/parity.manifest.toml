@@ -194,7 +194,7 @@ note     = "Home Assistant makes one and stores it. Here the connection stays pl
 [[unmapped]]
 area     = "The time zone in the answer to a device that asks for the time"
 priority = "phase-2"
-note     = "The hub does not know in which time zone it is. A device uses the one it has been set up with."
+note     = "The home knows its zone by name, and a device wants it as a rule in the form of POSIX. A device uses the zone it has been set up with."
 
 [[unmapped]]
 area     = "An entity that moves to another device behind the same one and keeps its entity id"
