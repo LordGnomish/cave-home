@@ -196,3 +196,42 @@ async fn filters_that_overlap_do_not_cost_a_device_its_connection() -> TestResul
     }
     Ok(())
 }
+
+/// Where there is room for every message and not for all copies, no message is
+/// missing, whatever the order of the filters; and the room is free again when
+/// the client has read them.
+#[tokio::test]
+async fn the_copies_are_what_is_left_out() -> TestResult {
+    for version in VERSIONS {
+        // Room for about 1100 of these messages.
+        let server = Server::new(open_broker()).with_max_queued_bytes(400_000);
+        let home = Home::of(server).await?;
+        let publisher = home.hub.publisher();
+        for number in 0..1000 {
+            let topic = format!("{}/{number}", ["a", "b"][number % 2]);
+            publisher
+                .publish_retained(&topic, "21.5", QoS::AtLeastOnce)
+                .await?;
+        }
+        let (mut panel, _) = home.accepted(&version.connect("panel")).await?;
+        let head = [&[0x00, 0x01], version.no_properties()].concat();
+        let filters = [super::field(b"a/#"), vec![0], super::field(b"#"), vec![0]].concat();
+        let subscribe = super::packet(0x82, &[head, filters].concat());
+        for _ in 0..3 {
+            panel.send(&subscribe).await?;
+            panel.send(&PINGREQ).await?;
+            let mut topics = BTreeSet::new();
+            loop {
+                let packet = panel.next().await?.ok_or("the connection is closed")?;
+                if packet == PINGRESP {
+                    break;
+                }
+                if packet[0] == RETAINED {
+                    topics.insert(packet);
+                }
+            }
+            assert_eq!(topics.len(), 1000, "{version:?}");
+        }
+    }
+    Ok(())
+}

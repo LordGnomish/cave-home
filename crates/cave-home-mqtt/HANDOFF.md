@@ -55,7 +55,7 @@ and everything that takes time unit-testable without sockets.
 - ✅ `cargo test -p cave-home-mqtt` — **516** unit/integration tests pass, 113
   of them on sessions, Wills and topic rules (`tests/sessions/`) and 37 on what
   is there after a restart (`tests/storage/`).
-- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+332** runtime
+- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+333** runtime
   tests (framing, and e2e over sockets: TCP, TLS handshake, WebSocket,
   QoS 1 round-trip, persistent session over the wire; 31 of them drive
   the listeners with MQTT 3.1.1 bytes; 30 cover refused CONNECT, session
@@ -75,10 +75,10 @@ and everything that takes time unit-testable without sockets.
   the memory it holds; 40 the sessions and the retained messages: 32 over TCP
   for devices of both versions, 3 the timer, 1 a line of the log, 4 the memory
   of what is kept; 7 a call that is begun and left, a hook that panics, and turns
-  for everybody; 25 what is there after a restart of the server, 14 of them
+  for everybody; 26 what is there after a restart of the server, 14 of them
   with real files, slow and broken disks and a program that is killed, and the
   limits on connections, subscriptions and unreleased messages, a hook that
-  panics on a packet). 848 total; the
+  panics on a packet). 849 total; the
   tests of the wait for
   CONNECT take about 17 seconds, those of `tests/runtime_backlog.rs` about 20,
   those of Keep Alive about 9, those of the client inside the process about 3,

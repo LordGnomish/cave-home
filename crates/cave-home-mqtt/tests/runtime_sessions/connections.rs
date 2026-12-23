@@ -7,6 +7,7 @@ use cave_home_mqtt::runtime::{
     DEFAULT_MAX_CONNECTIONS, DEFAULT_MAX_CONNECTIONS_PER_ADDRESS, Server,
 };
 use std::net::{IpAddr, SocketAddr};
+use std::time::Duration;
 use tokio::io::BufReader;
 use tokio::net::TcpSocket;
 
@@ -164,7 +165,9 @@ async fn a_device_that_comes_back_finds_its_place() -> TestResult {
 /// that are above the limit are waited for: the next ones are closed at once.
 #[tokio::test]
 async fn silent_connections_are_counted() -> TestResult {
-    let home = Home::of(server().with_max_connections(2)).await?;
+    // Nobody is closed for having said nothing.
+    let server = server().with_connect_timeout(Duration::from_secs(24 * 3600));
+    let home = Home::of(server.with_max_connections(2)).await?;
     let mut silent = Vec::new();
     for _ in 0..2 + 32 {
         silent.push(from(HERE, home.address).await?);
