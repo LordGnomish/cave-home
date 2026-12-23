@@ -7,13 +7,16 @@
 //!
 //! # Upstream: `home-assistant/core@456202325ac4:homeassistant/components/homeassistant/triggers/`
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::{HassError, HassResult};
 use crate::event_bus::Event;
 use crate::num::{is_above, is_below};
-use crate::state::State;
+use crate::state::{STATE_UNAVAILABLE, STATE_UNKNOWN, State, StateMachine};
 
 /// Variants of a trigger declaration — the YAML the user writes maps
 /// 1:1 to these variants.
@@ -108,10 +111,15 @@ impl Trigger {
         }
     }
 
-    /// Evaluate against an event — returns true when the trigger should
-    /// fire. The state machine is needed for `numeric_state` and
+    /// Evaluate against an event — returns true when what the trigger
+    /// describes holds. The state machine is needed for `numeric_state` and
     /// `template` evaluation; the time-based variants are not called
     /// here (the engine wires them through a scheduler tick instead).
+    ///
+    /// A `numeric_state` or `template` trigger holds for as long as the
+    /// value is inside the limits or the template is true. That a rule starts
+    /// only when this *becomes* so is the part of `Watch`, which the engine
+    /// has for each trigger.
     pub fn matches(
         &self,
         event: &Event,
@@ -189,6 +197,70 @@ impl Trigger {
     }
 }
 
+/// A trigger at work, with what it remembers between two events.
+///
+/// Only what is new starts a rule. A state trigger finds both sides of a
+/// change in the event; a `numeric_state` or `template` trigger has to know
+/// whether it held before. It is armed while it does not hold, and only an
+/// armed one reacts. What holds already when the watch begins has not
+/// become so, and what cannot be told at that moment (an entity without a
+/// state, a template with an error) does not arm it either.
+///
+/// # Upstream: `homeassistant/components/homeassistant/triggers/numeric_state.py`
+///   (`armed_entities`) and `homeassistant/components/template/trigger.py` (`armed`)
+#[derive(Debug)]
+pub(crate) struct Watch {
+    trigger: Trigger,
+    armed: AtomicBool,
+}
+
+impl Watch {
+    /// Begins to watch, with the states of this moment.
+    pub(crate) fn new(trigger: Trigger, sm: &Arc<StateMachine>) -> Self {
+        let armed = match &trigger {
+            Trigger::NumericState {
+                entity_id,
+                above,
+                below,
+            } => sm
+                .get(entity_id)
+                .is_some_and(|s| is_within(&s.state, *above, *below) == Some(false)),
+            Trigger::Template { value_template } => {
+                crate::template::Template::new(value_template, sm.clone())
+                    .render_bool(&Value::Null)
+                    .is_ok_and(|holds| !holds)
+            }
+            _ => true,
+        };
+        Self {
+            trigger,
+            armed: AtomicBool::new(armed),
+        }
+    }
+
+    /// Whether the trigger reacts to `event`.
+    pub(crate) fn reacts(&self, event: &Event, sm: &Arc<StateMachine>) -> HassResult<bool> {
+        match &self.trigger {
+            Trigger::NumericState { entity_id, .. }
+                if !is_state_change_of(event, entity_id)
+                    || payload_state(event, "new_state").is_none() =>
+            {
+                Ok(false)
+            }
+            Trigger::NumericState { .. } | Trigger::Template { .. } => {
+                let holds = self.trigger.matches(event, Some(sm))?;
+                Ok(if holds {
+                    self.armed.swap(false, Ordering::SeqCst)
+                } else {
+                    self.armed.store(true, Ordering::SeqCst);
+                    false
+                })
+            }
+            _ => self.trigger.matches(event, Some(sm)),
+        }
+    }
+}
+
 /// `true` when `event` is a `state_changed` event about `entity_id`.
 fn is_state_change_of(event: &Event, entity_id: &str) -> bool {
     event.event_type == crate::event_bus::EVENT_STATE_CHANGED
@@ -212,6 +284,9 @@ fn payload_state<'a>(event: &'a Event, key: &str) -> Option<&'a str> {
 
 /// `state` platform: `event` is a state change of `entity_id` whose old
 /// and new state strings satisfy the optional `from` / `to` filters.
+///
+/// With one of the filters it has to be the state that changed. Without
+/// them a change of an attribute counts as well.
 fn state_trigger_matches(
     event: &Event,
     entity_id: &str,
@@ -223,6 +298,9 @@ fn state_trigger_matches(
     }
     let old = payload_state(event, "old_state");
     let new = payload_state(event, "new_state");
+    if old == new && (from.is_some() || to.is_some()) {
+        return false;
+    }
     from.is_none_or(|want| old == Some(want)) && to.is_none_or(|want| new == Some(want))
 }
 
@@ -231,8 +309,9 @@ fn state_trigger_matches(
 /// bounds. With neither bound set the trigger never fires.
 ///
 /// The value comes from the state machine when one is given and knows
-/// the entity, otherwise from the event's `new_state`; a value that is
-/// not numeric is a [`HassError::ConditionError`].
+/// the entity, otherwise from the event's `new_state`. An entity that is
+/// not there (`unavailable`, `unknown`) is inside no bounds; any other
+/// value that is not numeric is a [`HassError::ConditionError`].
 fn numeric_state_trigger_matches(
     event: &Event,
     sm: Option<&std::sync::Arc<crate::state::StateMachine>>,
@@ -243,35 +322,36 @@ fn numeric_state_trigger_matches(
     if !is_state_change_of(event, entity_id) {
         return Ok(false);
     }
-    let state_value = if let Some(s) = sm.and_then(|sm| sm.get(entity_id)) {
-        parse_number(&s.state).ok_or_else(|| {
+    if let Some(s) = sm.and_then(|sm| sm.get(entity_id)) {
+        return is_within(&s.state, above, below).ok_or_else(|| {
             HassError::ConditionError(format!(
                 "entity {entity_id} state '{}' is not numeric",
                 s.state
             ))
-        })?
-    } else {
-        payload_state(event, "new_state")
-            .and_then(parse_number)
-            .ok_or_else(|| {
-                HassError::ConditionError(format!("entity {entity_id} new state is not numeric"))
-            })?
-    };
-    if let Some(a) = above {
-        if !is_above(state_value, a) {
-            return Ok(false);
-        }
+        });
     }
-    if let Some(b) = below {
-        if !is_below(state_value, b) {
-            return Ok(false);
-        }
-    }
-    Ok(above.is_some() || below.is_some())
+    payload_state(event, "new_state")
+        .and_then(|state| is_within(state, above, below))
+        .ok_or_else(|| {
+            HassError::ConditionError(format!("entity {entity_id} new state is not numeric"))
+        })
 }
 
-fn parse_number(s: &str) -> Option<f64> {
-    s.parse::<f64>().ok()
+/// Whether `state` is a number strictly inside the bounds; without a bound
+/// it never is. An entity that is not there, `unavailable` or `unknown`, is
+/// inside no bounds. `None` for anything else that is not a number.
+///
+/// # Upstream: `homeassistant/helpers/condition.py::async_numeric_state`
+pub(crate) fn is_within(state: &str, above: Option<f64>, below: Option<f64>) -> Option<bool> {
+    if matches!(state, STATE_UNAVAILABLE | STATE_UNKNOWN) {
+        return Some(false);
+    }
+    let value = state.parse::<f64>().ok()?;
+    Some(
+        above.is_none_or(|a| is_above(value, a))
+            && below.is_none_or(|b| is_below(value, b))
+            && (above.is_some() || below.is_some()),
+    )
 }
 
 fn parse_hms(s: &str) -> Option<(u8, u8, u8)> {

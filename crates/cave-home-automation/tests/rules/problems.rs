@@ -1,0 +1,1097 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What a person is told about a text that cannot be used: every kind of
+//! problem, its rule, its line and its sentence.
+
+use cave_home_automation::rules::{
+    MAX_BYTES, NotYet, Part, Problem, ProblemKind, RuleName, Unreadable, from_text,
+};
+
+use crate::forms::read;
+use crate::support::TestResult;
+
+/// Everything that is said about `text`, a sentence a line.
+fn told(text: &str) -> String {
+    match from_text(text) {
+        Ok(file) => format!("{} rules", file.rules.len()),
+        Err(problems) => {
+            let lines: Vec<String> = problems.iter().map(Problem::to_string).collect();
+            lines.join("\n")
+        }
+    }
+}
+
+/// A rule in which `text` stands from line 4 on, as one of its triggers.
+fn told_of_trigger(text: &str) -> String {
+    let text = text.replace('\n', "\n      ");
+    told(&format!(
+        "- alias: A\n  triggers:\n    # line 3\n    - {text}\n  actions:\n    - action: \
+         light.turn_on\n"
+    ))
+}
+
+/// A rule in which `text` stands from line 6 on, as one of its conditions.
+fn told_of_condition(text: &str) -> String {
+    let text = text.replace('\n', "\n      ");
+    told(&format!(
+        "- alias: A\n  triggers:\n    - trigger: state\n      entity_id: light.a\n  \
+         conditions:\n    - {text}\n  actions:\n    - action: light.turn_on\n"
+    ))
+}
+
+/// A rule in which `text` stands from line 6 on, as one of its steps.
+fn told_of_step(text: &str) -> String {
+    let text = text.replace('\n', "\n      ");
+    told(&format!(
+        "- alias: A\n  triggers:\n    - trigger: state\n      entity_id: light.a\n  actions:\n    \
+         - {text}\n"
+    ))
+}
+
+/// Compares every sentence, and shows all that differ together.
+#[track_caller]
+fn check(cases: &[(&str, &str)], tell: fn(&str) -> String) {
+    let mut differ = Vec::new();
+    for (text, expected) in cases {
+        let got = tell(text);
+        if got != *expected {
+            differ.push(format!("{text}\n  told:     {got}\n  expected: {expected}"));
+        }
+    }
+    assert!(differ.is_empty(), "{}", differ.join("\n\n"));
+}
+
+/// The parts of a problem are data; the sentence is one way to say them.
+#[test]
+fn a_problem_has_its_parts_as_data() {
+    let text = "- alias: Kitchen\n  trigers: []\n  actions: []\n- id: b\n";
+    let kitchen = Some(RuleName {
+        number: 1,
+        alias: Some("Kitchen".into()),
+    });
+    let second = Some(RuleName {
+        number: 2,
+        alias: None,
+    });
+    let missing = |field| ProblemKind::Missing {
+        field,
+        part: Part::Rule,
+    };
+    assert_eq!(
+        from_text(text).err(),
+        Some(vec![
+            Problem {
+                line: 2,
+                rule: kitchen.clone(),
+                kind: ProblemKind::UnknownField {
+                    field: "trigers".into(),
+                    part: Part::Rule,
+                    nearest: Some("triggers"),
+                },
+            },
+            Problem {
+                line: 3,
+                rule: kitchen,
+                kind: ProblemKind::Empty {
+                    field: "actions".into(),
+                },
+            },
+            Problem {
+                line: 4,
+                rule: second.clone(),
+                kind: missing("triggers"),
+            },
+            Problem {
+                line: 4,
+                rule: second,
+                kind: missing("actions"),
+            },
+        ])
+    );
+}
+
+/// One mistake, and there are no rules at all; and all of the mistakes are
+/// told at once, by line.
+#[test]
+fn everything_is_told_at_once_and_nothing_runs() {
+    let text = r#"
+- alias: Good
+  triggers:
+    - trigger: state
+      entity_id: light.a
+  actions:
+    - action: light.turn_on
+- alias: Bad
+  mode: quued
+  triggers:
+    - trigger: state
+      entity_id: Kitchen lamp
+      form: "on"
+    - trigger: time
+      at: "06:45"
+  actions:
+    - action: turn_on
+    - dely: 5
+- triggers: []
+  actions:
+    - action: light.turn_on
+      data:
+        text: "{{ states('sensor.a') }}"
+"#;
+    assert_eq!(
+        told(text),
+        "line 9, rule \"Bad\": `mode` cannot be `quued`; did you mean `queued`?\n\
+         line 12, rule \"Bad\": `Kitchen lamp` is not the id of an entity; an id looks like \
+         `light.stairs`\n\
+         line 13, rule \"Bad\": `form` is not a field of a `state` trigger; did you mean `from`?\n\
+         line 14, rule \"Bad\": a trigger of the kind `time` is not possible yet\n\
+         line 17, rule \"Bad\": `turn_on` is not the name of an action; a name looks like \
+         `light.turn_on`\n\
+         line 18, rule \"Bad\": `dely` is not a field of a step; did you mean `delay`?\n\
+         line 19, rule 3: there is nothing in `triggers`\n\
+         line 23, rule 3: a template in `text` is not possible yet"
+    );
+}
+
+#[test]
+fn a_text_that_is_no_list_of_rules() {
+    let list = "line 1: the text has to be a list of rules, and every rule starts with a dash, \
+                as in `- alias: Hallway`";
+    check(
+        &[
+            ("alias: A\ntriggers: []\n", list),
+            ("just words", list),
+            (
+                "# mine\nautomation:\n  - alias: A\n",
+                "line 2: leave out the line `automation:`; the text has to be the list of rules \
+                 alone, and every rule starts with a dash",
+            ),
+            (
+                "automation kitchen:\n  - alias: A\n",
+                "line 1: leave out the line `automation kitchen:`; the text has to be the list of \
+                 rules alone, and every rule starts with a dash",
+            ),
+            (
+                "[]\n---\n[]\n",
+                "line 2: `---` starts a second text; all rules stand in one list",
+            ),
+            (
+                "- id: a\n---\n- id: b\n",
+                "line 1, rule 1: a rule needs `triggers`\n\
+                 line 1, rule 1: a rule needs `actions`\n\
+                 line 2, rule 1: `---` starts a second text; all rules stand in one list",
+            ),
+            (
+                // Two files put together, each with its own mark.
+                "\u{feff}[]\n\u{feff}[]\n",
+                "line 2: this line has an invisible character in it, as copied texts have; type \
+                 it again with ordinary spaces",
+            ),
+            (
+                "- A\n",
+                "line 1, rule 1: `A` stands where a rule is expected; it needs fields with a \
+                 name and a colon",
+            ),
+        ],
+        told,
+    );
+}
+
+#[test]
+fn a_text_that_is_no_yaml() {
+    check(
+        &[
+            (
+                "- alias: A\n\tmode: single\n",
+                "line 2, rule 1: a tab stands at the beginning of the line; indent with \
+                 spaces",
+            ),
+            (
+                "- alias: 'A\n  mode: single\n",
+                "line 1, rule 1: a quotation mark opens here and does not close",
+            ),
+            (
+                "- alias: A\n  data: [1, 2\n",
+                "line 2, rule \"A\": a bracket opens here and does not close",
+            ),
+            (
+                "- alias: A\n  data: {a: 1]\n",
+                "line 2, rule \"A\": the brackets in this line do not belong together",
+            ),
+            (
+                "- alias: Hello: world\n",
+                "line 1, rule \"Hello\": a second colon stands in this line; put the text in quotes if \
+                 the colon belongs to it",
+            ),
+            (
+                "- alias: A\n  mode single\n  id: a\n",
+                "line 2, rule \"A\": the name of a field needs a colon and a space behind it, as \
+                 in `to: \"on\"`",
+            ),
+            (
+                "- alias: A\n  mode:\"single\"\n  id: a\n",
+                "line 2, rule \"A\": the name of a field needs a colon and a space behind it, as \
+                 in `to: \"on\"`",
+            ),
+            (
+                "- alias: A\n  id: \"a\n  mode: \"single\"\n",
+                "line 3, rule \"A\": something stands behind a text in quotes; a quotation mark \
+                 is missing here or in a line above",
+            ),
+            (
+                "- alias: A\n  id: a: b\n",
+                "line 2, rule \"A\": a second colon stands in this line; put the text in quotes \
+                 if the colon belongs to it",
+            ),
+            (
+                // One space more than the line above.
+                "- alias: A\n   mode: single\n",
+                "line 2, rule 1: this line starts at another place than the lines it belongs to; \
+                 check the spaces at its beginning",
+            ),
+            (
+                "- triggers:\n   - trigger: state\n      entity_id: light.a\n",
+                "line 3, rule 1: this line starts at another place than the lines it belongs to; \
+                 check the spaces at its beginning",
+            ),
+            (
+                "- alias: A\n  mode:\u{a0}single\n",
+                "line 2, rule \"A\": this line has an invisible character in it, as copied texts \
+                 have; type it again with ordinary spaces",
+            ),
+            (
+                "- alias: A\n\u{a0} mode: single\n",
+                "line 2, rule \"A\": this line has an invisible character in it, as copied texts \
+                 have; type it again with ordinary spaces",
+            ),
+            (
+                "- alias: A\n mode: single\n",
+                "line 2, rule \"A\": this line starts at another place than the lines it belongs \
+                 to; check the spaces at its beginning",
+            ),
+            (
+                "- alias: A\n  mode: @home\n",
+                "line 2, rule \"A\": a text that starts with `@` has to stand in quotes",
+            ),
+            (
+                "- alias: A\n  triggers: *night\n  conditions: *night\n  actions: *day\n",
+                "line 2, rule \"A\": `*night` repeats a block that is marked `&night`, and there \
+                 is none above\n\
+                 line 3, rule \"A\": `*night` repeats a block that is marked `&night`, and there \
+                 is none above\n\
+                 line 4, rule \"A\": `*day` repeats a block that is marked `&day`, and there is \
+                 none above",
+            ),
+            (
+                "- &a\n  alias: A\n  triggers: *a\n  actions: *a\n",
+                "line 3, rule \"A\": this block would contain itself\n\
+                 line 4, rule \"A\": this block would contain itself",
+            ),
+            (
+                "- triggers: *a\n  actions: *a\n  [a, b]: c\n",
+                "line 1, rule 1: `*a` repeats a block that is marked `&a`, and there is none \
+                 above\n\
+                 line 2, rule 1: `*a` repeats a block that is marked `&a`, and there is none \
+                 above\n\
+                 line 3, rule 1: the name of a field has to be a word",
+            ),
+        ],
+        told,
+    );
+}
+
+/// The most common slip with templates: YAML takes `{{` for its own brackets.
+#[test]
+fn a_template_without_quotes() {
+    for template in [
+        "{{ is_state('light.a', 'on') }}",
+        "{{ states('sensor.a') }} degrees",
+        "{% if true %}on{% endif %}",
+    ] {
+        assert_eq!(
+            told_of_trigger(&format!("trigger: template\nvalue_template: {template}")),
+            "line 5, rule \"A\": a template has to stand in quotes, as in `\"{{ … }}\"`",
+            "{template}"
+        );
+    }
+}
+
+/// Rules before a place that cannot be read are looked at as well.
+#[test]
+fn problems_above_a_line_that_cannot_be_read() {
+    assert_eq!(
+        told("- alias: A\n  trigers: []\n  action: []\n- alias: 'B\n"),
+        "line 2, rule \"A\": `trigers` is not a field of a rule; did you mean `triggers`?\n\
+         line 3, rule \"A\": there is nothing in `action`\n\
+         line 4, rule 2: a quotation mark opens here and does not close"
+    );
+}
+
+#[test]
+fn fields_of_a_rule() {
+    check(
+        &[
+            (
+                "- id: a\n",
+                "line 1, rule 1: a rule needs `triggers`\nline 1, rule 1: a rule needs `actions`",
+            ),
+            (
+                "- alias: A\n  enabled: false\n  triggers: &t\n    - trigger: state\n      \
+                 entity_id: light.a\n  actions: &a\n    - action: light.turn_on\n- alias: A\n  \
+                 alias: B\n  triggers: *t\n  trigger: *t\n  actions: *a\n  Mode: single\n  \
+                 zzz: 1\n",
+                "line 2, rule \"A\": `enabled` is not a field of a rule; did you mean \
+                 `initial_state`?\n\
+                 line 9, rule \"A\": `alias` stands here a second time; the first one is in line \
+                 8\n\
+                 line 11, rule \"A\": `trigger` is the older name of `triggers`; keep one of the \
+                 two\n\
+                 line 13, rule \"A\": `Mode` is not a field of a rule; did you mean `mode`?\n\
+                 line 14, rule \"A\": `zzz` is not a field of a rule",
+            ),
+            (
+                "- id: a\n  triggers: &t\n    - trigger: state\n      entity_id: light.a\n  \
+                 actions: &a\n    - action: light.turn_on\n- id: 'a'\n  triggers: *t\n  actions: \
+                 *a\n",
+                "line 7, rule 2: another rule has the id `a` already, in line 1",
+            ),
+            (
+                "- id:\n  alias: [A]\n  mode: queued\n  initial_state: maybe\n  variables:\n    \
+                 a: 1\n  triggers: light\n  conditions: 5\n  actions:\n",
+                "line 1, rule 1: there is nothing behind `id`; it needs a text\n\
+                 line 2, rule 1: `alias` needs a text, not a list\n\
+                 line 3, rule 1: the mode `queued` is not possible yet; a rule here runs once at \
+                 a time (`single`)\n\
+                 line 4, rule 1: `initial_state` needs `true` or `false`, not `maybe`\n\
+                 line 5, rule 1: variables are not possible yet\n\
+                 line 7, rule 1: `light` stands where a trigger is expected; it needs fields \
+                 with a name and a colon\n\
+                 line 8, rule 1: `5` stands where a condition is expected; it needs fields with \
+                 a name and a colon\n\
+                 line 9, rule 1: there is nothing in `actions`",
+            ),
+            (
+                "- alias: A\n  use_blueprint:\n    path: stairs.yaml\n",
+                "line 2, rule \"A\": a rule made from a blueprint is not possible yet",
+            ),
+            (
+                "- alias: A\n  triggers: !input trigger\n  actions: !include actions.yaml\n",
+                "line 2, rule \"A\": `!input` is not possible yet; write what it stands for\n\
+                 line 3, rule \"A\": `!include` is not possible yet; write what it stands for",
+            ),
+            (
+                "- &a\n  alias: A\n  triggers:\n    - trigger: state\n      entity_id: light.a\n  \
+                 actions:\n    - action: light.turn_on\n- <<: *a\n  id: b\n  triggers: []\n  \
+                 actions: []\n",
+                "line 8, rule 2: taking over the fields of another block (`<<`) is not possible \
+                 yet; write them out\n\
+                 line 10, rule 2: there is nothing in `triggers`\n\
+                 line 11, rule 2: there is nothing in `actions`",
+            ),
+        ],
+        told,
+    );
+}
+
+#[test]
+fn triggers_that_are_wrong() {
+    check(
+        &[
+            (
+                "entity_id: light.a",
+                "line 4, rule \"A\": a trigger needs `trigger`",
+            ),
+            (
+                "triger: state\nentity_id: light.a",
+                "line 4, rule \"A\": `triger` is not a field of a trigger; did you mean \
+                 `trigger`?",
+            ),
+            (
+                "trigger: stat\nentity_id: light.a",
+                "line 4, rule \"A\": `trigger` cannot be `stat`; did you mean `state`?",
+            ),
+            (
+                "trigger: xyz",
+                "line 4, rule \"A\": `trigger` cannot be `xyz`; it can be `state`, \
+                 `numeric_state`, `event` or `template`",
+            ),
+            (
+                "trigger: state\nplatform: state\nentity_id: light.a",
+                "line 5, rule \"A\": `platform` is the older name of `trigger`; keep one of the \
+                 two",
+            ),
+            (
+                "trigger: state\nabove: 5",
+                "line 4, rule \"A\": a `state` trigger needs `entity_id`\n\
+                 line 5, rule \"A\": `above` is not a field of a `state` trigger",
+            ),
+            (
+                "trigger: state\nentity_id: []\nto: []",
+                "line 5, rule \"A\": there is nothing in `entity_id`\n\
+                 line 6, rule \"A\": there is nothing in `to`",
+            ),
+            (
+                "trigger: state\nentity_id: [light.a, light]\nto: true",
+                "line 5, rule \"A\": `light` is not the id of an entity; an id looks like \
+                 `light.stairs`\n\
+                 line 6, rule \"A\": `true` without quotes is not a state; write `on` or `off`, \
+                 or put it in quotes if the state is really called that",
+            ),
+            (
+                "trigger: state\nentity_id: “light.a”\nto: “on”",
+                "line 5, rule \"A\": `“light.a”` stands in printed quotation marks, which belong \
+                 to the text here; use the straight ones, as in `\"on\"`\n\
+                 line 6, rule \"A\": `“on”` stands in printed quotation marks, which belong to \
+                 the text here; use the straight ones, as in `\"on\"`",
+            ),
+            (
+                // It cannot be seen, and nothing would ever be equal to it.
+                "trigger: state\nentity_id: light.a\nto: on\u{a0}\nfrom: \"off\u{200b}\"",
+                "line 6, rule \"A\": this line has an invisible character in it, as copied texts \
+                 have; type it again with ordinary spaces\n\
+                 line 7, rule \"A\": this line has an invisible character in it, as copied texts \
+                 have; type it again with ordinary spaces",
+            ),
+            (
+                "trigger: ‘event’\nevent_type: ring",
+                "line 4, rule \"A\": `‘event’` stands in printed quotation marks, which belong \
+                 to the text here; use the straight ones, as in `\"on\"`",
+            ),
+            (
+                "trigger: numeric_state\nentity_id: sensor.a",
+                "line 4, rule \"A\": a `numeric_state` trigger needs `above` or `below`",
+            ),
+            (
+                "trigger: numeric_state\nentity_id: sensor.a\nabove: warm\nbelow: [1]",
+                "line 6, rule \"A\": `above` needs a number, not `warm`\n\
+                 line 7, rule \"A\": `below` needs a number, not a list",
+            ),
+            (
+                "trigger: numeric_state\nentity_id: sensor.a\nabove: 25\nbelow: 17.5",
+                "line 7, rule \"A\": no number is above 25 and below 17.5 at the same time",
+            ),
+            (
+                "trigger: event\nevent_data: 5",
+                "line 4, rule \"A\": an `event` trigger needs `event_type`\n\
+                 line 5, rule \"A\": `event_data` needs fields with a name and a colon, not `5`",
+            ),
+            (
+                "trigger: template\nvalue_template: is_state('light.a', 'on')",
+                "line 5, rule \"A\": there is no template in `value_template`; a template looks \
+                 like `\"{{ is_state('light.stairs', 'on') }}\"`",
+            ),
+        ],
+        told_of_trigger,
+    );
+}
+
+#[test]
+fn conditions_that_are_wrong() {
+    check(
+        &[
+            (
+                "conditon: state\nentity_id: light.a",
+                "line 6, rule \"A\": `conditon` is not a field of a condition; did you mean \
+                 `condition`?",
+            ),
+            (
+                "entity_id: light.a",
+                "line 6, rule \"A\": a condition needs `condition`",
+            ),
+            (
+                "condition: numeric-state\nentity_id: light.a",
+                "line 6, rule \"A\": `condition` cannot be `numeric-state`; did you mean \
+                 `numeric_state`?",
+            ),
+            (
+                "condition: state\nentity_id: light.a",
+                "line 6, rule \"A\": a `state` condition needs `state`",
+            ),
+            (
+                "condition: state\nentity_id: light.a\nstate: on\nmatch: every",
+                "line 9, rule \"A\": `match` cannot be `every`; it can be `all` or `any`",
+            ),
+            (
+                "condition: state\nentity_id: light.a\nstate:",
+                "line 8, rule \"A\": there is nothing behind `state`; it needs a state",
+            ),
+            (
+                "condition: or\nconditions: []",
+                "line 7, rule \"A\": there is nothing in `conditions`",
+            ),
+            ("and: []", "line 6, rule \"A\": there is nothing in `and`"),
+            (
+                "condition: numeric_state\nentity_id: sensor.a\nabove: 5\nbelow: 5",
+                "line 9, rule \"A\": no number is above 5 and below 5 at the same time",
+            ),
+            (
+                "is_state('light.a', 'on')",
+                "line 6, rule \"A\": `is_state('light.a', 'on')` stands where a condition is \
+                 expected; it needs fields with a name and a colon",
+            ),
+        ],
+        told_of_condition,
+    );
+}
+
+#[test]
+fn steps_that_are_wrong() {
+    check(
+        &[
+            (
+                "alias: nothing",
+                "line 6, rule \"A\": a step needs `action`",
+            ),
+            (
+                "acton: light.turn_on",
+                "line 6, rule \"A\": `acton` is not a field of a step; did you mean `action`?",
+            ),
+            (
+                "action: light.turn_on\nservice: light.turn_on",
+                "line 7, rule \"A\": `service` is the older name of `action`; keep one of the two",
+            ),
+            (
+                "action: light.turn_on\ntarget:\n  entity_id: light\n  entity: light.a\ndta: {}",
+                "line 8, rule \"A\": `light` is not the id of an entity; an id looks like \
+                 `light.stairs`\n\
+                 line 9, rule \"A\": `entity` is not a field of a target; did you mean \
+                 `entity_id`?\n\
+                 line 10, rule \"A\": `dta` is not a field of an `action` step; did you mean \
+                 `data`?",
+            ),
+            (
+                "action: light.turn_on\ntarget:\n  entity_id: light.a\ndata:\n  entity_id: light.b",
+                "line 10, rule \"A\": `entity_id` stands here a second time; the first one is in \
+                 line 8",
+            ),
+            (
+                "action: light.turn_on\ndata:\n  flash: on\n  code: 0123\n  hex: 0x1F",
+                "line 8, rule \"A\": `on` without quotes can be a word, or a yes; write `\"on\"` \
+                 for the word, or `true`\n\
+                 line 9, rule \"A\": `0123` without quotes is not read as the same number \
+                 everywhere; put it in quotes if it is a text, such as a code\n\
+                 line 10, rule \"A\": `0x1F` without quotes is not read as the same number \
+                 everywhere; put it in quotes if it is a text, such as a code",
+            ),
+            (
+                "delay: 5:00",
+                "line 6, rule \"A\": `5:00` without quotes can be 5 hours or 5 minutes; write \
+                 hours, minutes and seconds, as in `\"00:05:00\"`",
+            ),
+            (
+                "delay: soon",
+                "line 6, rule \"A\": `delay` needs a duration such as `\"00:05:00\"` or \
+                 `minutes: 5`, not `soon`",
+            ),
+            (
+                "delay: -5",
+                "line 6, rule \"A\": `delay` needs a duration such as `\"00:05:00\"` or \
+                 `minutes: 5`, not `-5`",
+            ),
+            (
+                "delay:\n  minute: 5",
+                "line 7, rule \"A\": `minute` is not a field of a duration; did you mean \
+                 `minutes`?",
+            ),
+            (
+                "delay:\n  minutes: five",
+                "line 7, rule \"A\": `minutes` needs a number, not `five`",
+            ),
+            (
+                "delay:\n  days: 800",
+                "line 6, rule \"A\": this is longer than a rule can wait, about two years",
+            ),
+            (
+                "repeat:\n  count: 2.5\n  sequence: []",
+                "line 7, rule \"A\": `count` needs a whole number, not `2.5`",
+            ),
+            (
+                "repeat:\n  sequence: []",
+                "line 7, rule \"A\": a `repeat` step needs `count`",
+            ),
+            (
+                "choose:\n  - conditions: []\n    sequnce: []",
+                "line 8, rule \"A\": `sequnce` is not a field of an option; did you mean \
+                 `sequence`?",
+            ),
+            (
+                "choose:\n  - sequence: []",
+                "line 7, rule \"A\": an option needs `conditions`",
+            ),
+            (
+                "if: []\nelse: []",
+                "line 6, rule \"A\": there is nothing in `if`\n\
+                 line 6, rule \"A\": an `if` step needs `then`",
+            ),
+            (
+                "wait_for_trigger: []",
+                "line 6, rule \"A\": there is nothing in `wait_for_trigger`",
+            ),
+        ],
+        told_of_step,
+    );
+}
+
+/// What Home Assistant can do and a home here cannot yet is refused, not
+/// left out: a trigger that never comes would be a rule that seems to work.
+#[test]
+fn triggers_that_are_not_possible_yet() {
+    let state = "trigger: state\nentity_id: light.a\n";
+    let number = "trigger: numeric_state\nentity_id: sensor.a\nabove: 5\n";
+    for kind in [
+        "time",
+        "time_pattern",
+        "homeassistant",
+        "sun",
+        "zone",
+        "mqtt",
+        "webhook",
+        "tag",
+        "calendar",
+        "conversation",
+        "geo_location",
+        "persistent_notification",
+        "device",
+        "light.turned_on",
+    ] {
+        assert_eq!(
+            told_of_trigger(&format!("trigger: {kind}\nat: \"06:45\"")),
+            format!("line 4, rule \"A\": a trigger of the kind `{kind}` is not possible yet")
+        );
+    }
+    let cases = [
+        (
+            format!("{state}to: \"off\"\nfor: \"00:03:20\""),
+            "line 7, rule \"A\": waiting until something has lasted for a while (`for`) is not \
+             possible yet",
+        ),
+        (
+            // The value of an attribute need not be a text: not a word about it.
+            format!("{state}attribute: brightness\nfrom: true\nto: [[1], null]"),
+            "line 6, rule \"A\": looking at an attribute (`attribute`) is not possible yet; a \
+             rule looks at the state",
+        ),
+        (
+            format!("{state}to: null"),
+            "line 6, rule \"A\": an empty `to`, for a change to any state, is not possible yet",
+        ),
+        (
+            format!("{state}from:"),
+            "line 6, rule \"A\": an empty `from`, for a change from any state, is not possible \
+             yet",
+        ),
+        (
+            format!("{state}not_from: unavailable"),
+            "line 6, rule \"A\": leaving states out (`not_from`) is not possible yet",
+        ),
+        (
+            format!("{state}to: \"{{{{ x }}}}\""),
+            "line 6, rule \"A\": a template in `to` is not possible yet",
+        ),
+        (
+            format!("{state}variables:\n  a: 1"),
+            "line 6, rule \"A\": variables are not possible yet",
+        ),
+        (
+            format!("{state}enabled: \"{{{{ x }}}}\""),
+            "line 6, rule \"A\": a template in `enabled` is not possible yet",
+        ),
+        (
+            format!("{number}value_template: \"{{{{ state.state }}}}\""),
+            "line 7, rule \"A\": calculating the number first (`value_template`) is not possible \
+             yet",
+        ),
+        (
+            format!("{number}below: sensor.outside"),
+            "line 7, rule \"A\": the state of another entity as the limit (`below`) is not \
+             possible yet; write a number",
+        ),
+        (
+            "trigger: event\nevent_type: ring\ncontext:\n  user_id: a".into(),
+            "line 6, rule \"A\": asking who is behind an event (`context`) is not possible yet",
+        ),
+        (
+            "trigger: event\nevent_type: ring\nevent_data:\n  button: [1, 2]".into(),
+            "line 7, rule \"A\": a list in `event_data` is not possible yet",
+        ),
+        (
+            "trigger: event\nevent_type: [ring, state_reported]".into(),
+            "line 5, rule \"A\": reacting to the event `state_reported` is not possible yet",
+        ),
+        (
+            "trigger: event\nevent_type: homeassistant_started".into(),
+            "line 5, rule \"A\": reacting to the event `homeassistant_started` is not possible \
+             yet",
+        ),
+    ];
+    let cases: Vec<(&str, &str)> = cases.iter().map(|(a, b)| (a.as_str(), *b)).collect();
+    check(&cases, told_of_trigger);
+}
+
+#[test]
+fn conditions_that_are_not_possible_yet() {
+    for kind in ["time", "sun", "zone", "trigger", "device", "light.is_on"] {
+        assert_eq!(
+            told_of_condition(&format!("condition: {kind}\nafter: \"21:10\"")),
+            format!("line 6, rule \"A\": a condition of the kind `{kind}` is not possible yet")
+        );
+    }
+    check(
+        &[
+            // The value of an attribute may be a list, which is described at
+            // <https://www.home-assistant.io/conditions/state/>.
+            (
+                "condition: state\nentity_id: cover.awning\nattribute: notches\nstate:\n  - - 1\n    \
+                 - 2\n    - \"end\"",
+                "line 8, rule \"A\": looking at an attribute (`attribute`) is not possible yet; a \
+                 rule looks at the state",
+            ),
+            (
+                "condition: state\nentity_id: light.a\nstate: \"on\"\nfor:\n  minutes: 7",
+                "line 9, rule \"A\": waiting until something has lasted for a while (`for`) is \
+                 not possible yet",
+            ),
+            (
+                "condition: state\nentity_id: light.a\nstate: input_select.mode",
+                "line 8, rule \"A\": comparing with the state of `input_select.mode` is not \
+                 possible yet",
+            ),
+            (
+                "condition: numeric_state\nentity_id: sensor.a\nabove: input_number.limit",
+                "line 8, rule \"A\": the state of another entity as the limit (`above`) is not \
+                 possible yet; write a number",
+            ),
+        ],
+        told_of_condition,
+    );
+}
+
+#[test]
+fn steps_that_are_not_possible_yet() {
+    for (step, field) in [
+        ("wait_template: \"{{ x }}\"", "wait_template"),
+        ("event: hens_counted", "event"),
+        ("device_id: abc\ndomain: light", "device_id"),
+        ("scene: scene.evening", "scene"),
+        ("variables:\n  a: 1", "variables"),
+        ("stop: \"\"", "stop"),
+        ("parallel: []", "parallel"),
+        ("set_conversation_response: x", "set_conversation_response"),
+    ] {
+        assert_eq!(
+            told_of_step(step),
+            format!("line 6, rule \"A\": the step `{field}` is not possible yet")
+        );
+    }
+    check(
+        &[
+            (
+                "repeat:\n  while: []\n  sequence: []",
+                "line 7, rule \"A\": repeating with `while` is not possible yet; a number of \
+                 times (`count`) is",
+            ),
+            (
+                "wait_for_trigger:\n  - trigger: state\n    entity_id: [light.a, light.b]",
+                "line 6, rule \"A\": waiting for more than one thing at a time is not possible \
+                 yet",
+            ),
+            (
+                "wait_for_trigger:\n  - trigger: state\n    entity_id: light.a\ntimeout: 5",
+                "line 9, rule \"A\": going on when the time is up is not possible yet; with \
+                 `continue_on_timeout: false` the rule stops then",
+            ),
+            (
+                "action: light.turn_on\ncontinue_on_error: true\nresponse_variable: x",
+                "line 7, rule \"A\": going on after a step that failed (`continue_on_error`) is \
+                 not possible yet\n\
+                 line 8, rule \"A\": using the answer of an action (`response_variable`) is not \
+                 possible yet",
+            ),
+            (
+                "action: light.turn_on\ntarget:\n  area_id: attic\n  exclude: {}",
+                "line 8, rule \"A\": choosing with `area_id` is not possible yet; name the \
+                 entities with `entity_id`\n\
+                 line 9, rule \"A\": choosing with `exclude` is not possible yet; name the \
+                 entities with `entity_id`",
+            ),
+            (
+                "action: light.turn_on\ndata:\n  area_id: attic",
+                "line 8, rule \"A\": choosing with `area_id` is not possible yet; name the \
+                 entities with `entity_id`",
+            ),
+            (
+                "action: \"{{ x }}\"\ntarget: \"{{ x }}\"\ndata: \"{{ x }}\"",
+                "line 6, rule \"A\": a template in `action` is not possible yet\n\
+                 line 7, rule \"A\": a template in `target` is not possible yet\n\
+                 line 8, rule \"A\": a template in `data` is not possible yet",
+            ),
+            (
+                "delay: \"{{ x }}\"",
+                "line 6, rule \"A\": a template in `delay` is not possible yet",
+            ),
+            (
+                "action: light.turn_on\ndata:\n  a: { b: [\"{% x %}\"] }",
+                "line 8, rule \"A\": a template in `b` is not possible yet",
+            ),
+        ],
+        told_of_step,
+    );
+}
+
+/// What a template may use is what the engine knows, with what it means in
+/// Home Assistant.
+#[test]
+fn templates_that_cannot_be_used() {
+    let tell = |template: &str| {
+        told_of_condition(&format!(
+            "condition: template\nvalue_template: \"{template}\""
+        ))
+    };
+    let unknown =
+        |name: &str| format!("line 7, rule \"A\": a template cannot use `{name}` here yet");
+    for good in [
+        "{{ is_state('light.a', 'on') }}",
+        "{{ states('sensor.a') | float(0) > 20 }}",
+        "{{ states('sensor.a') | int > 20 }}",
+        "{{ state_attr('climate.a', 'temperature') | float(18.5) | round(1) < 20 }}",
+        "{% set warm = states('sensor.a') | float(0) > 20 %}{{ warm }}",
+        "{{ states('sensor.a') in ['a | b', 'c'] and not states('light.a') is none }}",
+        "{# now() #}{{ 'now() | nope' == states('sensor.a') }}",
+        "{% for i in range(3) %}{{ i }}{% endfor %}",
+    ] {
+        assert_eq!(tell(good), "1 rules", "{good}");
+    }
+    for (template, name) in [
+        ("{{ has_value('sensor.a') }}", "has_value"),
+        ("{{ trigger.from_state.state == 'idle' }}", "trigger"),
+        ("{{ now().hour < 9 }}", "now"),
+        ("{{ states('sensor.a') > today_at('05:50') }}", "today_at"),
+        ("{{ states('light.a') | bool }}", "bool"),
+        ("{{ states('sensor.a') | is_number }}", "is_number"),
+        ("{{ states('sensor.a') is match('x') }}", "match"),
+        (
+            "{{ states.cover.skylight.state == 'open' }}",
+            "states.cover",
+        ),
+        ("{{ states | list }}", "states"),
+        ("{{ states('sensor.a', with_unit=True) }}", "with_unit"),
+        ("{{ states('sensor.a').split(',') }}", "split"),
+        ("{{ states('sensor.a') | int(0) }}", "int(…)"),
+        ("{{ states('sensor.a') | float(default=0) }}", "default"),
+        ("{{ states('sensor.a') | float(0, 1) }}", "float(…)"),
+        (
+            "{{ states('sensor.a') | float(0) | round(1, 'floor') }}",
+            "round(…)",
+        ),
+        (
+            "{{ states('sensor.a') | float(0) | round(1, default=0) }}",
+            "default",
+        ),
+        ("{% include 'x' %}", "include"),
+        ("{%- import 'x' as y -%}", "import"),
+        ("{%- filter nope -%}a{%- endfilter -%}", "nope"),
+        ("{{- states('sensor.a')|nope -}}", "nope"),
+    ] {
+        assert_eq!(tell(template), unknown(name), "{template}");
+    }
+    assert_eq!(
+        tell("{{ is_stat('light.a', 'on') }}"),
+        format!("{}; did you mean `is_state`?", unknown("is_stat"))
+    );
+    assert_eq!(
+        tell("{{ is_state('light.a', ['on', 'off']) }}"),
+        "line 7, rule \"A\": a list in `is_state` is not possible yet"
+    );
+    assert_eq!(
+        tell("{{ states('sensor.a') | float > 20 }}"),
+        "line 7, rule \"A\": `float` needs the number to use when there is none, as in \
+         `float(0)`"
+    );
+    for broken in ["{{ states('light.a' }}", "{{ }}", "{% if %}", "{{ 'a }}"] {
+        assert_eq!(
+            tell(broken),
+            "line 7, rule \"A\": the template has a mistake in it; check its brackets, quotes \
+             and commas",
+            "{broken}"
+        );
+    }
+}
+
+/// The engine reads a template level by level, and each link of a chain is a
+/// level of its own. A template that is too long is told, whatever it is made
+/// of.
+#[test]
+fn a_template_that_is_too_long() {
+    let tell = |template: &str| {
+        told_of_condition(&format!(
+            "condition: template\nvalue_template: \"{template}\""
+        ))
+    };
+    let too_long = "line 7, rule \"A\": this template is too long; make it shorter, or several \
+                    conditions of it";
+    let is_on = "is_state('light.a', 'on')";
+    let some = vec![is_on; 60].join(" and ");
+    assert_eq!(tell(&format!("{{{{ {some} }}}}")), "1 rules");
+    for (template, times) in [
+        ("{{ 1 @ }}", "+1"),
+        ("{{ 1 @ }}", " and 1"),
+        ("{{ 1 @ }}", "|abs"),
+        ("{{ @ 1 }}", "not "),
+        ("{{ @ 1 }}", "- "),
+        ("{{ 1@ }}", ".a"),
+        ("{{ a@ }}", "[0]"),
+        ("{{ 1 @ }}", " if 1 else 1"),
+        ("{% if 0 %}@{% endif %}", "{% elif 0 %}a"),
+        ("{{ 1 @ }}", "%}+1"),
+        ("{# #}{{ 'it\\\\'s' @ }}", "~1"),
+        ("{% raw %}{{{% endraw %}{{ 1 @ }}", "+1"),
+        ("{% filter abs @ %}{% endfilter %}", "|abs"),
+    ] {
+        let template = template.replace('@', &times.repeat(20_000));
+        assert_eq!(tell(&template), too_long, "{times}");
+    }
+    let calls = |n: usize| format!("{{{{ {}1{} }}}}", "states(".repeat(n), ")".repeat(n));
+    assert_eq!(tell(&calls(16)), "1 rules");
+    for n in [17, 100, 10_000] {
+        assert_eq!(tell(&calls(n)), too_long, "{n}");
+    }
+}
+
+/// Fields that Home Assistant has and that change nothing here are taken, and
+/// a note says so. The list is complete.
+#[test]
+fn fields_without_an_effect_are_noted() -> TestResult {
+    let file = read(
+        r#"
+- alias: A
+  mode: single
+  max: 4
+  max_exceeded: silent
+  trace: { stored_traces: 3 }
+  hide_entity: true
+  triggers:
+    - trigger: state
+      id: motion
+      alias: Someone moves
+      entity_id: light.a
+  conditions:
+    - condition: state
+      alias: It is dark
+      entity_id: light.a
+      state: "off"
+  actions:
+    - alias: Light
+      action: light.turn_on
+      metadata: {}
+    - alias: Pause
+      delay: 4
+      continue_on_error: false
+    - choose:
+        - alias: Never
+          conditions: []
+          sequence:
+            - alias: Group
+              metadata: {}
+              sequence: []
+    - wait_for_trigger:
+        trigger: state
+        entity_id: light.a
+      continue_on_timeout: true
+"#,
+    )?;
+    let notes: Vec<String> = file.notes.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        notes,
+        [
+            "`hide_entity` of a rule has no effect here (line 7)",
+            "`max` of a rule has no effect here (line 4)",
+            "`max_exceeded` of a rule has no effect here (line 5)",
+            "`trace` of a rule has no effect here (line 6)",
+            "`alias` of a trigger has no effect here (line 11)",
+            "`id` of a trigger has no effect here (line 10)",
+            "`alias` of a condition has no effect here (line 15)",
+            "`alias` of a step has no effect here (lines 19, 22, 29)",
+            "`continue_on_timeout` of a step has no effect here (line 35)",
+            "`metadata` of a step has no effect here (lines 21, 30)",
+            "`alias` of an option has no effect here (line 26)",
+        ]
+    );
+    Ok(())
+}
+
+/// A text has an end, a depth and, with everything it repeats written out, a
+/// size.
+#[test]
+fn a_text_that_is_too_much() {
+    let long = "# x\n".repeat(MAX_BYTES / 4 + 1);
+    assert_eq!(
+        told(&long),
+        "line 1: this is too much text; up to 1048576 bytes are read"
+    );
+    let deep = format!("- {}{}\n", "[".repeat(100), "]".repeat(100));
+    let nested = "- ".repeat(100);
+    let steps = format!(
+        "- triggers:\n    - trigger: state\n      entity_id: light.a\n  actions:\n{}",
+        "    - condition: state\n      entity_id: light.a\n      state: \"on\"\n".repeat(100)
+    );
+    for text in [deep, nested, steps] {
+        let told = told(&text);
+        assert!(
+            told.contains("too many blocks stand inside one another here; up to 64 are read"),
+            "{told}"
+        );
+    }
+    // Ten times ten times ten … of the same.
+    let mut wide = vec!["- &a0 [x, x, x, x, x, x, x, x, x, x]\n".to_owned()];
+    for n in 1..12 {
+        let repeated = format!("*a{}, ", n - 1).repeat(10);
+        wide.push(format!("- &a{n} [{repeated}]\n"));
+    }
+    let wide = wide.concat();
+    let one_large = format!(
+        "- &a \"{}\"\n{}",
+        "x".repeat(500_000),
+        "- *a\n".repeat(50_000)
+    );
+    // Every pair of states is a trigger of its own.
+    let states: Vec<String> = (0..2_000).map(|n| format!("s{n}")).collect();
+    let states = states.join(", ");
+    let pairs = format!(
+        "- triggers:\n    - trigger: state\n      entity_id: light.a\n      from: [{states}]\n      \
+         to: [{states}]\n  actions:\n    - action: light.turn_on\n"
+    );
+    for text in [wide, one_large, pairs] {
+        let told = told(&text);
+        assert!(
+            told.contains("with everything it repeats written out, this is too much to read"),
+            "{}",
+            told.chars().take(300).collect::<String>()
+        );
+    }
+}
+
+/// The Portal says these sentences in its own languages: it gets the parts.
+#[test]
+fn kinds_can_be_told_apart_without_the_sentence() {
+    for (text, kind) in [
+        ("- alias: 'A\n", ProblemKind::Unreadable(Unreadable::Quote)),
+        (
+            "- alias: A\n  variables: {}\n",
+            ProblemKind::NotYet(NotYet::Variables),
+        ),
+        (
+            "- alias: A\n  mode: 5\n",
+            ProblemKind::WrongWord {
+                field: "mode",
+                word: "5".into(),
+                words: &["single", "restart", "queued", "parallel"],
+                nearest: None,
+            },
+        ),
+    ] {
+        let problems = from_text(text).err().unwrap_or_default();
+        assert!(
+            problems.iter().any(|problem| problem.kind == kind),
+            "{problems:?}"
+        );
+    }
+}

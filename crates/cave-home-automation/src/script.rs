@@ -14,11 +14,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::time::sleep;
 
-use crate::automation::conditions::Condition;
-use crate::automation::triggers::Trigger;
+use crate::automation::conditions::{Condition, all_met};
+use crate::automation::triggers::{Trigger, Watch};
 use crate::context::Context;
 use crate::error::{HassError, HassResult};
-use crate::event_bus::{EVENT_STATE_CHANGED, Event, EventBus, ListenerFn};
+use crate::event_bus::{Event, EventBus, ListenerFn, MATCH_ALL};
 use crate::service::ServiceRegistry;
 use crate::state::StateMachine;
 
@@ -73,7 +73,8 @@ pub enum Action {
     Repeat { count: u32, sequence: Vec<Self> },
 
     /// First branch whose `conditions` pass runs its sequence; if none
-    /// matches and `default` is set, that runs.
+    /// matches and `default` is set, that runs. A condition that cannot be
+    /// answered does not pass, here and in [`Action::If`].
     ///
     /// # Upstream: `homeassistant/helpers/script.py::_async_step_choose`
     Choose {
@@ -204,13 +205,7 @@ fn execute<'a>(
             }
             Action::Choose { choose, default } => {
                 for branch in choose {
-                    let all_pass = branch
-                        .conditions
-                        .iter()
-                        .try_fold(true, |acc, c| -> HassResult<bool> {
-                            Ok(acc && c.evaluate(&rctx.sm)?)
-                        })?;
-                    if all_pass {
+                    if all_met(&branch.conditions, &rctx.sm) {
                         return run_sequence(&branch.sequence, rctx, context).await;
                     }
                 }
@@ -221,7 +216,7 @@ fn execute<'a>(
                 then,
                 otherwise,
             } => {
-                if condition.evaluate(&rctx.sm)? {
+                if all_met(std::slice::from_ref(condition), &rctx.sm) {
                     run_sequence(then, rctx, context).await
                 } else {
                     run_sequence(otherwise, rctx, context).await
@@ -238,18 +233,13 @@ async fn wait_for_trigger(
 ) -> HassResult<()> {
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     let tx = Arc::new(Mutex::new(Some(tx)));
-    let trigger_clone = trigger.clone();
+    let watch = Watch::new(trigger.clone(), &rctx.sm);
     let sm_for_listener = rctx.sm.clone();
-    let event_type = trigger
-        .subscribed_event_type()
-        .unwrap_or(EVENT_STATE_CHANGED);
+    let event_type = trigger.subscribed_event_type().unwrap_or(MATCH_ALL);
     let cb: ListenerFn = {
         let tx_for_cb = tx.clone();
         Arc::new(move |event: &Event| {
-            if trigger_clone
-                .matches(event, Some(&sm_for_listener))
-                .unwrap_or(false)
-            {
+            if watch.reacts(event, &sm_for_listener).unwrap_or(false) {
                 // Take the sender out first so the lock is released before
                 // the waiter is woken.
                 let sender = tx_for_cb.lock().take();
