@@ -402,6 +402,40 @@ fn an_action_has_a_target_and_options() -> TestResult {
     Ok(())
 }
 
+/// One room or several, by their ids, alone and together with an entity. The
+/// word `none` is no room. In a file of Home Assistant a room stands in the
+/// target (<https://www.home-assistant.io/docs/scripts/perform-actions/>), and
+/// the data end up in the same place (`async_prepare_call_from_config` in
+/// `helpers/service.py`).
+#[test]
+fn an_action_can_be_for_a_room() -> TestResult {
+    let both = json!({"area_id": ["cellar"], "entity_id": ["light.ramp"]});
+    for (aim, data) in [
+        (
+            "target: { area_id: cellar }",
+            json!({"area_id": ["cellar"]}),
+        ),
+        ("data: { area_id: cellar }", json!({"area_id": ["cellar"]})),
+        (
+            "target: { area_id: [shed, cellar, shed] }",
+            json!({"area_id": ["shed", "cellar"]}),
+        ),
+        (
+            "target: { area_id: cellar, entity_id: light.ramp }",
+            both.clone(),
+        ),
+        ("target: { area_id: cellar }\n  entity_id: light.ramp", both),
+        ("target: { area_id: none }", json!({"area_id": "none"})),
+    ] {
+        assert_eq!(
+            actions(&format!("- action: light.turn_off\n  {aim}\n"))?,
+            json!([calls("light", "turn_off", &data)]),
+            "{aim}"
+        );
+    }
+    Ok(())
+}
+
 /// The forms are described at
 /// <https://www.home-assistant.io/docs/automation/durations/> and
 /// <https://www.home-assistant.io/building-blocks/delay/>.

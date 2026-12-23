@@ -22,10 +22,13 @@
 //! are [`SESSIONS`] others that were used more recently, and when its browser
 //! signs in again. A page that is open uses it all the time.
 //!
-//! While the hub runs it measures that with the clock that only goes forward.
-//! The file has the time of the calendar, and a hub without a battery for its
-//! clock may have the wrong one until it has asked in the network: a time that
-//! has not come yet counts as now.
+//! While the hub runs it measures that with a clock that only goes forward.
+//! For a session that was not used since the start it needs the calendar, and
+//! the date may be wrong: a hub without a battery for its clock starts in 1970
+//! and has the right date when it has asked in the network. So the file keeps
+//! the date of such a session until it is used again, a date that has not come
+//! yet counts as today, and by the calendar alone nobody is signed out for
+//! good before the hub has run for a while ([`Sessions::end_unused`]).
 
 use crate::hex;
 use crate::limits::{LONGEST_ABSENCE, LONGEST_COOKIE, SESSIONS};
@@ -119,23 +122,40 @@ pub struct SignedIn {
 }
 
 struct Session {
-    /// When it was used last while this hub was running, or when the hub
-    /// started.
-    used: Instant,
-    /// How long it had not been used by then.
-    absent: Duration,
+    used: Used,
     /// When the browser was given its cookie last.
     renewed: Option<Instant>,
 }
 
-impl Session {
-    fn absence(&self, now: Instant) -> Duration {
-        self.absent + now.saturating_duration_since(self.used)
+/// When a session was used last. In the order of the variants: any time before
+/// the start is longer ago than every time since.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Used {
+    /// Before this hub was started, in seconds since 1970, as the file says.
+    Before(u64),
+    /// Since then.
+    At(Instant),
+}
+
+impl Used {
+    /// Whether that is too long ago.
+    fn is_over(self, now: Instant, today: u64) -> bool {
+        let absence = match self {
+            Self::Before(date) => Duration::from_secs(today.saturating_sub(date)),
+            Self::At(time) => now.saturating_duration_since(time),
+        };
+        absence > LONGEST_ABSENCE
     }
 
-    const fn touch(&mut self, now: Instant) {
-        self.used = now;
-        self.absent = Duration::ZERO;
+    /// What the file has to say about it.
+    fn date(self, now: Instant, today: u64) -> u64 {
+        match self {
+            Self::Before(date) => date,
+            Self::At(time) => {
+                let absence = now.saturating_duration_since(time);
+                today.saturating_sub(absence.as_secs())
+            }
+        }
     }
 }
 
@@ -149,18 +169,16 @@ pub struct Sessions {
 
 impl Sessions {
     /// The sessions that were begun with `password` and are in `kept`: for
-    /// each when it was used last, in seconds since 1970. It is `today`.
-    pub fn new(password: &str, kept: &BTreeMap<Id, u64>, today: SystemTime) -> Self {
+    /// each when it was used last, in seconds since 1970.
+    pub fn new(password: &str, kept: &BTreeMap<Id, u64>) -> Self {
         let mut beginning = Sha256::new();
         for part in ["cave-home session", password] {
             beginning.update(part);
             beginning.update([0]);
         }
-        let (now, today) = (Instant::now(), seconds(today));
-        let open = kept.iter().map(|(id, used)| {
+        let open = kept.iter().map(|(id, date)| {
             let session = Session {
-                used: now,
-                absent: Duration::from_secs(today.saturating_sub(*used)),
+                used: Used::Before(*date),
                 renewed: None,
             };
             (*id, session)
@@ -178,32 +196,26 @@ impl Sessions {
         Id(hash.finalize().into())
     }
 
-    /// Who comes with these cookies, `None` if nobody is signed in with one of
-    /// them. The session is used by that.
-    pub fn find(&self, cookies: Vec<Cookie>) -> Option<SignedIn> {
+    /// Who comes with these cookies on this date, `None` if nobody is signed in
+    /// with one of them. The session is used by that.
+    pub fn find(&self, cookies: Vec<Cookie>, today: SystemTime) -> Option<SignedIn> {
         cookies.into_iter().find_map(|cookie| {
             let id = self.id(&cookie);
-            self.touch(id).then_some(SignedIn { id, cookie })
+            self.touch(id, today).then_some(SignedIn { id, cookie })
         })
     }
 
-    /// Use the session `id`. Returns whether there is one.
-    pub fn touch(&self, id: Id) -> bool {
-        let now = Instant::now();
-        let mut open = self.open.lock();
-        let is_open = open.get_mut(&id).map(|session| {
-            let is_open = session.absence(now) <= LONGEST_ABSENCE;
+    /// Use the session `id`. Returns whether there is one that is not over. One
+    /// that is over stays where it is: with another date it may not be.
+    pub fn touch(&self, id: Id, today: SystemTime) -> bool {
+        let (now, today) = (Instant::now(), seconds(today));
+        self.open.lock().get_mut(&id).is_some_and(|session| {
+            let is_open = !session.used.is_over(now, today);
             if is_open {
-                session.touch(now);
+                session.used = Used::At(now);
             }
             is_open
-        });
-        if is_open == Some(false) {
-            open.remove(&id);
-            drop(open);
-            self.changed.notify_one();
-        }
-        is_open == Some(true)
+        })
     }
 
     /// Begin a session for the browser that gets `cookie`. Those with an id in
@@ -214,21 +226,20 @@ impl Sessions {
         let mut open = self.open.lock();
         for id in in_use {
             if let Some(session) = open.get_mut(id) {
-                session.touch(now);
+                session.used = Used::At(now);
             }
         }
         let mut ended = Vec::new();
         while open.len() >= SESSIONS {
-            let by_absence = open.iter().max_by_key(|(_, session)| session.absence(now));
-            let Some(id) = by_absence.map(|(id, _)| *id) else {
+            let least_recent = open.iter().min_by_key(|(_, session)| session.used);
+            let Some(id) = least_recent.map(|(id, _)| *id) else {
                 break;
             };
             open.remove(&id);
             ended.push(id);
         }
         let session = Session {
-            used: now,
-            absent: Duration::ZERO,
+            used: Used::At(now),
             renewed: Some(now),
         };
         open.insert(self.id(cookie), session);
@@ -258,22 +269,37 @@ impl Sessions {
         })
     }
 
+    /// End the sessions that are over by now. Those in `in_use` have a page
+    /// open. Returns whether that was everybody.
+    ///
+    /// It is not to be asked for right after the start, when the date may be a
+    /// wrong one.
+    pub fn end_unused(&self, in_use: &[Id], today: SystemTime) -> bool {
+        let (now, today) = (Instant::now(), seconds(today));
+        let mut open = self.open.lock();
+        let was_anybody_in = !open.is_empty();
+        open.retain(|id, session| {
+            if in_use.contains(id) {
+                session.used = Used::At(now);
+            }
+            !session.used.is_over(now, today)
+        });
+        was_anybody_in && open.is_empty()
+    }
+
     /// What is to be kept, as [`new`](Self::new) takes it. Those in `in_use`
-    /// have a page open, and one that has ended is not among them.
+    /// have a page open.
     pub fn to_keep(&self, in_use: &[Id], today: SystemTime) -> BTreeMap<Id, u64> {
         let (now, today) = (Instant::now(), seconds(today));
-        let mut kept = BTreeMap::new();
-        self.open.lock().retain(|id, session| {
+        let mut open = self.open.lock();
+        let kept = open.iter_mut().map(|(id, session)| {
             if in_use.contains(id) {
-                session.touch(now);
+                session.used = Used::At(now);
             }
-            let absence = session.absence(now);
-            let lasts = absence <= LONGEST_ABSENCE;
-            if lasts {
-                kept.insert(*id, today.saturating_sub(absence.as_secs()));
-            }
-            lasts
+            (*id, session.used.date(now, today))
         });
+        let kept = kept.collect();
+        drop(open);
         kept
     }
 
@@ -295,7 +321,7 @@ mod tests {
 
     use super::{Cookie, Id, RENEWAL, Sessions};
     use crate::limits::{LONGEST_ABSENCE, SESSIONS};
-    use crate::testing::TestResult;
+    use crate::testing::{TestError, TestResult};
     use hyper::HeaderMap;
     use hyper::header::{COOKIE, HeaderValue};
     use std::collections::BTreeMap;
@@ -308,11 +334,16 @@ mod tests {
     const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
     fn none() -> Sessions {
-        Sessions::new(PASSWORD, &BTreeMap::new(), SystemTime::now())
+        Sessions::new(PASSWORD, &BTreeMap::new())
     }
 
     fn is_in(sessions: &Sessions, cookie: &Cookie) -> bool {
-        sessions.find(vec![cookie.clone()]).is_some()
+        is_in_on(SystemTime::now(), sessions, cookie)
+    }
+
+    /// Whether `cookie` lets a browser in on this `date`.
+    fn is_in_on(date: SystemTime, sessions: &Sessions, cookie: &Cookie) -> bool {
+        sessions.find(vec![cookie.clone()], date).is_some()
     }
 
     fn begun(sessions: &Sessions) -> std::io::Result<Cookie> {
@@ -332,13 +363,33 @@ mod tests {
         }
         advance(LONGEST_ABSENCE + MOMENT).await;
         assert!(!is_in(&sessions, &cookie));
+        assert!(sessions.end_unused(&[], SystemTime::now()));
         assert!(sessions.to_keep(&[], SystemTime::now()).is_empty());
         // So does one that nobody comes with any more.
         begun(&sessions)?;
         advance(LONGEST_ABSENCE).await;
+        assert!(!sessions.end_unused(&[], SystemTime::now()));
         assert_eq!(sessions.to_keep(&[], SystemTime::now()).len(), 1);
         advance(MOMENT).await;
+        assert!(sessions.end_unused(&[], SystemTime::now()));
         assert!(sessions.to_keep(&[], SystemTime::now()).is_empty());
+        assert!(!sessions.end_unused(&[], SystemTime::now()), "nobody is in");
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn when_some_sessions_end_the_others_stay() -> TestResult {
+        let sessions = none();
+        let (page, unused) = (begun(&sessions)?, begun(&sessions)?);
+        advance(LONGEST_ABSENCE).await;
+        let recent = begun(&sessions)?;
+        advance(MOMENT).await;
+        let today = SystemTime::now();
+        assert!(!sessions.end_unused(&[sessions.id(&page)], today));
+        let kept: Vec<Id> = sessions.to_keep(&[], today).into_keys().collect();
+        assert_eq!(kept.len(), 2);
+        assert!(!kept.contains(&sessions.id(&unused)));
+        assert!(is_in(&sessions, &page) && is_in(&sessions, &recent));
         Ok(())
     }
 
@@ -355,11 +406,6 @@ mod tests {
         sessions.end(sessions.id(&cookie));
         assert!(is_news().await);
 
-        let cookie = begun(&sessions)?;
-        assert!(is_news().await);
-        advance(LONGEST_ABSENCE + MOMENT).await;
-        assert!(!is_in(&sessions, &cookie));
-        assert!(is_news().await);
         Ok(())
     }
 
@@ -413,7 +459,7 @@ mod tests {
 
         // After a start the hub does not know when that was.
         let today = SystemTime::now();
-        let after = Sessions::new(PASSWORD, &sessions.to_keep(&[], today), today);
+        let after = Sessions::new(PASSWORD, &sessions.to_keep(&[], today));
         assert!(after.renew(id));
         assert!(!after.renew(id));
         sessions.end(id);
@@ -431,12 +477,81 @@ mod tests {
         let used: Vec<u64> = kept.values().copied().collect();
         assert_eq!(used, [19_970 * DAY.as_secs()]);
 
-        let later = |days: u32| Sessions::new(PASSWORD, &kept, monday + days * DAY);
-        assert!(is_in(&later(60), &cookie), "on the ninetieth day");
-        assert!(!is_in(&later(61), &cookie));
+        let is_in_after = |days: u32| {
+            let after = Sessions::new(PASSWORD, &kept);
+            is_in_on(monday + days * DAY, &after, &cookie)
+        };
+        assert!(is_in_after(60), "on the ninetieth day");
+        assert!(!is_in_after(61));
         // The clock of the hub is not right yet: it says 1970.
-        let without_a_clock = Sessions::new(PASSWORD, &kept, UNIX_EPOCH);
-        assert!(is_in(&without_a_clock, &cookie));
+        assert!(is_in_on(
+            UNIX_EPOCH,
+            &Sessions::new(PASSWORD, &kept),
+            &cookie
+        ));
+        Ok(())
+    }
+
+    /// The sessions of a hub that has been started with `kept` in its file.
+    fn started(kept: &BTreeMap<Id, u64>) -> Sessions {
+        Sessions::new(PASSWORD, kept)
+    }
+
+    /// Day 20,000 is in October of 2024.
+    fn day(number: u32) -> SystemTime {
+        UNIX_EPOCH + number * DAY
+    }
+
+    /// A session that was used last on day 20,000, and what the file has of it.
+    fn kept_since_then() -> Result<(Cookie, BTreeMap<Id, u64>), TestError> {
+        let sessions = none();
+        let cookie = begun(&sessions)?;
+        Ok((cookie, sessions.to_keep(&[], day(20_000))))
+    }
+
+    /// A hub without a battery for its clock starts in 1970 and is told the
+    /// right date a moment later. If it loses its power before the next save,
+    /// the file has what it had.
+    #[tokio::test(start_paused = true)]
+    async fn a_wrong_date_at_the_start_does_not_get_into_the_file() -> TestResult {
+        let (cookie, kept) = kept_since_then()?;
+        let sessions = started(&kept);
+        assert_eq!(sessions.to_keep(&[], UNIX_EPOCH), kept);
+        assert_eq!(sessions.to_keep(&[], day(20_010)), kept);
+        // Its use is what changes the date.
+        assert!(is_in_on(day(20_010), &sessions, &cookie));
+        let used: Vec<u64> = sessions.to_keep(&[], day(20_010)).into_values().collect();
+        assert_eq!(used, [20_010 * DAY.as_secs()]);
+        Ok(())
+    }
+
+    /// To start is not to use.
+    #[tokio::test(start_paused = true)]
+    async fn a_session_that_nobody_uses_ends_however_often_the_hub_starts() -> TestResult {
+        let (cookie, mut kept) = kept_since_then()?;
+        for today in [20_030, 20_060, 20_090] {
+            let sessions = started(&kept);
+            sessions.to_keep(&[], UNIX_EPOCH);
+            kept = sessions.to_keep(&[], day(today));
+        }
+        assert!(is_in_on(day(20_090), &started(&kept), &cookie));
+        assert!(!is_in_on(day(20_091), &started(&kept), &cookie));
+        Ok(())
+    }
+
+    /// Nobody is signed out for good by a date that is months ahead and is put
+    /// right in the first hour.
+    #[tokio::test(start_paused = true)]
+    async fn a_date_that_is_too_late_at_the_start_ends_no_session() -> TestResult {
+        let (cookie, kept) = kept_since_then()?;
+        let sessions = started(&kept);
+        assert_eq!(sessions.to_keep(&[], day(20_100)), kept);
+        assert!(!is_in_on(day(20_100), &sessions, &cookie));
+        assert!(is_in_on(day(20_010), &sessions, &cookie));
+        // It does when the hub has run for a while with that date.
+        let sessions = started(&kept);
+        assert!(sessions.end_unused(&[], day(20_100)));
+        assert!(!is_in_on(day(20_010), &sessions, &cookie));
         Ok(())
     }
 
@@ -446,9 +561,9 @@ mod tests {
         let cookie = begun(&sessions)?;
         let today = SystemTime::now();
         let kept = sessions.to_keep(&[], today);
-        assert!(is_in(&Sessions::new(PASSWORD, &kept, today), &cookie));
+        assert!(is_in(&Sessions::new(PASSWORD, &kept), &cookie));
         for other in ["acde-fhjk-mnpt", "", "acde-fhjk-mnpr\0"] {
-            assert!(!is_in(&Sessions::new(other, &kept, today), &cookie));
+            assert!(!is_in(&Sessions::new(other, &kept), &cookie));
         }
         Ok(())
     }

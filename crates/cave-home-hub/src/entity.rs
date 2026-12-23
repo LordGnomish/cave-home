@@ -34,6 +34,15 @@ pub struct NewEntity {
     pub device: Option<DeviceInfo>,
 }
 
+/// The way to an entity, and what is remembered of it.
+pub struct Adapter {
+    /// `None` if it takes no commands.
+    pub control: Option<Arc<dyn Control>>,
+    /// Whether it was closing when it last moved. A toggle moves it the other
+    /// way then.
+    pub was_closing: bool,
+}
+
 impl Home {
     /// Add `entity`. Returns its entity id, `light.reading_lamp` say: from now
     /// on, and after every restart, the same for this platform, domain and
@@ -59,7 +68,15 @@ impl Home {
         let id = home.known.write().add(entity)?;
         home.has_changed();
         // Dropped at the end and not under the lock: it is code of the adapter.
-        let before = home.adapters.lock().insert(id.clone(), control);
+        let before = {
+            let mut adapters = home.adapters.lock();
+            let was_closing = adapters.get(&id).is_some_and(|before| before.was_closing);
+            let adapter = Adapter {
+                control,
+                was_closing,
+            };
+            adapters.insert(id.clone(), adapter)
+        };
         if before.is_some() {
             home.show_name(&id);
         } else {
@@ -85,6 +102,12 @@ impl Home {
     ) -> Result<(), Refused> {
         let _turn = self.inner.turn()?;
         self.inner.added(entity_id)?;
+        if let "opening" | "closing" = state {
+            let mut adapters = self.inner.adapters.lock();
+            if let Some(adapter) = adapters.get_mut(entity_id) {
+                adapter.was_closing = state == "closing";
+            }
+        }
         self.inner.write(entity_id, state, attributes);
         Ok(())
     }

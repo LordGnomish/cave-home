@@ -6,10 +6,9 @@
 //! that has happened before. The stream comes first and the look after it:
 //! what happens in between is then in the stream.
 
-use super::light::LightChange;
 use super::link::Link;
 use super::pairing::{PairedBridge, StoredError};
-use super::shown::{Shown, Ways};
+use super::shown::Shown;
 use super::view::{View, presses};
 use super::words::Language;
 use crate::errors::{HueError, HueResult};
@@ -18,7 +17,7 @@ use crate::v2::controllers::base::V2Request;
 use crate::v2::events::{CONNECTION_TIMEOUT, HueEvent};
 use crate::v2::eventstream::OpenStream;
 use crate::v2::state::Resources;
-use cave_home_hub::{ControlError, Home, Refused};
+use cave_home_hub::{Home, Refused};
 use parking_lot::Mutex;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -137,7 +136,6 @@ pub struct HueDevices {
 
 struct Shared {
     status: Mutex<HueStatus>,
-    ways: Ways,
     link: Arc<Link>,
 }
 
@@ -195,14 +193,12 @@ impl HueDevices {
                     reason: std::io::Error::other(error),
                 })?;
         let link = Arc::new(Link::new(transport, pace.light_gap, pace.group_gap));
-        let ways = Ways::default();
         let shared = Arc::new(Shared {
             status: Mutex::new(HueStatus::Connecting),
-            ways: ways.clone(),
             link: link.clone(),
         });
         let mut connection = Connection {
-            shown: Shown::new(home.clone(), link, ways, pace.look_again),
+            shown: Shown::new(home.clone(), link, pace.look_again),
             shared: shared.clone(),
             certificate,
             known: Resources::default(),
@@ -230,24 +226,6 @@ impl HueDevices {
     #[must_use]
     pub fn status(&self) -> HueStatus {
         *self.shared.status.lock()
-    }
-
-    /// Switch the lamp or the group `entity_id` on, as `change` says.
-    ///
-    /// The services of the home take a brightness and nothing else, so this is
-    /// the way to a colour until they do. It is answered when the bridge has
-    /// taken it.
-    ///
-    /// # Errors
-    /// The bridge has not taken it, or this is no lamp of the bridge, or none
-    /// that can do that.
-    pub async fn set_light(
-        &self,
-        entity_id: &str,
-        change: LightChange,
-    ) -> Result<(), ControlError> {
-        let way = self.shared.ways.lock().get(entity_id).cloned();
-        way.ok_or(ControlError::NotSupported)?.turn_on(change).await
     }
 
     /// End the connection, and wait until it has ended. The lamps are not
@@ -410,7 +388,6 @@ impl Connection {
 
     fn end(&mut self) {
         self.shared.link.is_up(false);
-        self.shared.ways.lock().clear();
         // A home that has stopped says so, and shows nothing any more.
         let _ = self.shown.nothing_is_known();
         *self.shared.status.lock() = HueStatus::Stopped;

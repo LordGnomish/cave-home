@@ -22,9 +22,9 @@
 //!
 //! # What the home does not have
 //!
-//! That a rule names an entity the home does not know is no mistake in the
-//! file: a lamp can come later. The home follows the rule, and the log says
-//! once what is missing.
+//! That a rule names an entity or a room the home does not know is no mistake
+//! in the file: a lamp can come later. The home follows the rule, and the log
+//! says once what is missing.
 
 mod missing;
 

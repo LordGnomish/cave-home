@@ -237,7 +237,7 @@ ours     = "src/home/devices.rs, src/home/link.rs — retries when the bridge is
 
 [[mapped]]
 upstream = "home-assistant/core/homeassistant/components/hue/v2/light.py::HueLight + components/light/__init__.py::{capability_attributes,state_attributes}"
-ours     = "src/home/light.rs, src/home/view.rs::Index::lamp — on, brightness, white in Kelvin, colour; colours as util/color.py gives them (src/v2/color.rs)"
+ours     = "src/home/light.rs, src/home/view.rs::Index::lamp — on, brightness, white in Kelvin, colour; colours as util/color.py gives them (src/v2/color.rs). In which of these ways a lamp is asked for a colour, the home decides (cave-home-hub, src/services/light.rs)"
 
 [[mapped]]
 upstream = "home-assistant/core/homeassistant/components/hue/v2/group.py::GroupedHueLight"
@@ -280,14 +280,9 @@ priority = "phase-2"
 note     = "The home does not use the controllers: `src/v2/state.rs` keeps everything. `apply_event` of the controllers still takes whole resources only."
 
 [[unmapped]]
-area     = "Colour and white through the services of the home and in its rules"
-priority = "phase-1b"
-note     = "`light.turn_on` of cave-home-hub takes a brightness and refuses the rest. `HueDevices::set_light` can do it already, for code that has it."
-
-[[unmapped]]
 area     = "Transitions, effects, timed effects and flash of a lamp"
 priority = "phase-1b"
-note     = "The attribute `supported_features` is 0 and there is no `effect_list`. Follows the services of the home."
+note     = "The attribute `supported_features` is 0 and there is no `effect_list`, so the home does not ask for them. It can since 2026-12-23."
 
 [[unmapped]]
 area     = "The colour mode of lamps that are not certified (HueLight._color_temp_active)"
