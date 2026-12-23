@@ -31,4 +31,9 @@ pub enum ControlError {
     /// There is no way to it at the moment, for this reason.
     #[error("the device cannot be reached: {0}")]
     Unreachable(String),
+    /// It has the function, and not for what it is asked: a mode it does not
+    /// know, a number beyond its limits. This says why, in a sentence of its
+    /// own.
+    #[error("{0}")]
+    Unsuitable(String),
 }
