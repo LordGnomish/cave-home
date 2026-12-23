@@ -8,7 +8,8 @@
 
 use crate::support::{Scratch, TestError, TestResult, device, entity};
 use cave_home_hub::{
-    AreaEntry, DeviceEntry, DeviceInfo, FILE_NAME, Home, NewEntity, OwnEntity, RegistryEntry,
+    AreaEntry, DeviceEntry, DeviceInfo, FILE_NAME, Home, NewEntity, OwnEntity, Refused,
+    RegistryEntry,
 };
 use std::fs;
 
@@ -100,6 +101,30 @@ async fn what_a_person_has_removed_is_gone_for_good() -> TestResult {
     let home = scratch.home()?;
     let light = home.add(lamp("Reading lamp"), None)?;
     let (entity, device) = known(&home, &light)?;
+    assert_eq!(entity.entity_id, "light.reading_lamp");
+    assert_eq!((entity.name, entity.area_id), (None, None));
+    assert_eq!((device.name_by_user, device.area_id), (None, None));
+    Ok(())
+}
+
+/// A bridge may give the number of a lamp that has left it to the next one, and
+/// its adapter knows that: the next one is not to have the name, the room and the
+/// rules of the first.
+#[test]
+fn what_an_adapter_has_the_home_forget_is_gone_for_good() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let kitchen = home.areas().create("Kitchen")?;
+    let hall = home.areas().create("Hall")?;
+    let light = named(&home, &kitchen, &hall)?;
+    light.forget()?;
+    assert_eq!(home.entities().list(), []);
+    assert_eq!(home.devices().list(), []);
+    let gone = Refused::Removed("light.lamp".to_owned());
+    assert_eq!(light.forget(), Err(gone));
+
+    let next = home.add(lamp("Reading lamp"), None)?;
+    let (entity, device) = known(&home, &next)?;
     assert_eq!(entity.entity_id, "light.reading_lamp");
     assert_eq!((entity.name, entity.area_id), (None, None));
     assert_eq!((device.name_by_user, device.area_id), (None, None));
