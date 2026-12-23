@@ -6,6 +6,7 @@
 //! what a page must not contain. No test compares a whole page letter by
 //! letter.
 
+mod browsers;
 mod home;
 mod html;
 mod live;

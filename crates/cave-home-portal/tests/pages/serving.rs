@@ -66,7 +66,7 @@ fn style_sheet() -> Result<String, Box<dyn std::error::Error>> {
     Ok(rules)
 }
 
-fn script() -> Result<String, Box<dyn std::error::Error>> {
+pub fn script() -> Result<String, Box<dyn std::error::Error>> {
     let (home, states) = furnished();
     let page = page_of(&home, &states, Lang::En)?;
     let address = page.only("script")?.get("src").ok_or("no address")?;
