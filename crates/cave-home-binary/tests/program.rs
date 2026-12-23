@@ -497,7 +497,11 @@ impl Home {
         let mut lamp = Lamp(connect(self.devices)?);
         lamp.0.write_all(&[&[0x10, length], &body[..]].concat())?;
         // CONNACK: Session Present 0, return code 0 (§3.2).
-        lamp.expect([0x20, 0x02, 0x00, 0x00])?;
+        let mut answer = [0_u8; 4];
+        lamp.0.read_exact(&mut answer)?;
+        if answer != [0x20, 0x02, 0x00, 0x00] {
+            return Err(format!("the lamp is not let in: {answer:?}").into());
+        }
         Ok(lamp)
     }
 
@@ -549,6 +553,39 @@ impl Lamp {
         self.0.write_all(&[0xc0, 0x00])?;
         self.expect([0xd0, 0x00])
     }
+}
+
+/// The most likely slip of the first hour. The lamp tries again and again, and
+/// the log says it once.
+#[test]
+fn a_lamp_with_a_wrong_password_is_one_line_in_the_log() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let mut home = Home::start(data_dir.path())?;
+    let right = home.login.clone();
+    home.login.1 = right.1.replace('-', "");
+    for _ in 0..3 {
+        // CONNACK with return code 4 (§3.2.2.3).
+        let refused = home.lamp("porch").err().ok_or("it was let in")?;
+        assert!(refused.to_string().contains("[32, 2, 0, 4]"), "{refused}");
+    }
+    let typed = std::mem::replace(&mut home.login, right.clone());
+    home.lamp("porch")?.expect_served()?;
+    let printed = home.stop()?;
+    let about: Vec<&String> = printed
+        .iter()
+        .filter(|line| line.contains("could not"))
+        .collect();
+    assert_eq!(
+        about,
+        [
+            "cave-home: a device at 127.0.0.1 could not sign in to your home: its user name or its \
+          password is wrong"
+        ]
+    );
+    for private in [&typed.1, &right.1, "porch"] {
+        assert!(!printed.iter().any(|line| line.contains(private)));
+    }
+    Ok(())
 }
 
 #[test]
