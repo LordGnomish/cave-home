@@ -89,8 +89,9 @@ fn everything_that_is_said() -> TestResult {
         "wind_bearing": 201.4,
     });
     assert_eq!(now.condition, Some("snowy"));
+    // There is no temperature of minus nothing.
+    assert_eq!(now.attributes["temperature"].to_string(), "0.0");
     assert_eq!(Value::Object(now.attributes), expected);
-    assert!(!expected["temperature"].to_string().starts_with('-'));
     expected["datetime"] = json!("2027-01-05T06:00:00+00:00");
     expected["condition"] = json!("snowy");
     expected["precipitation"] = json!(1.25);
@@ -140,13 +141,16 @@ fn what_is_no_forecast() -> TestResult {
     ] {
         assert_eq!(Forecast::read(text.as_bytes()), None, "{text}");
     }
-    // One moment that makes no sense does not take the others with it, and they
-    // can come in any order.
-    let hour = time::Duration::HOUR;
-    let entries = [json!("?"), entry(START + hour, 2.0)?, entry(START, 1.0)?];
-    let forecast = read(&entries)?;
-    let now = forecast.now(START.unix_timestamp()).ok_or("nothing")?;
-    assert_eq!(now.attributes["temperature"], 1.0);
+    // One moment that makes no sense does not take the others with it. They can
+    // come in any order, and twice.
+    let mut entries = vec![json!("?")];
+    for (hour, temperature) in [(2, 3.0), (0, 1.0), (1, 2.0), (0, 1.0)] {
+        let mut one = entry(START + time::Duration::hours(hour), temperature)?;
+        next(&mut one, 1, "rain", &json!({}));
+        entries.push(one);
+    }
+    let hourly = read(&entries)?.hourly(START.unix_timestamp());
+    assert_eq!(each(&hourly, "temperature"), [1.0, 2.0, 3.0]);
     Ok(())
 }
 
@@ -192,7 +196,13 @@ fn some_days(sixes: i64) -> Result<Vec<Value>, time::error::Format> {
         one["data"]["instant"]["details"]["wind_speed"] = json!(f64::from(hour) / 10.0);
         let rain = json!({ "precipitation_amount": 0.1, "probability_of_precipitation": hour });
         next(&mut one, 1, "lightrain", &rain);
-        let six = json!({ "precipitation_amount": 0.6, "air_temperature_max": 25.5 });
+        // The hours from 18 on end at midnight, and those after them behind it.
+        let highest = match hour {
+            12 => 26.5,
+            13..18 => 40.0,
+            _ => 25.5,
+        };
+        let six = json!({ "precipitation_amount": 0.6, "air_temperature_max": highest });
         next(&mut one, 6, "cloudy", &six);
         entries.push(one);
     }
@@ -224,7 +234,7 @@ fn days() -> TestResult {
     );
     assert_eq!(each(&days, "condition"), ["cloudy", "rainy"]);
     // Six hours that go on behind midnight are not those of the day.
-    assert_eq!(each(&days, "temperature"), [25.5, 29.0]);
+    assert_eq!(each(&days, "temperature"), [26.5, 29.0]);
     assert_eq!(each(&days, "templow"), [3.0, -9.0]);
     // From nine o'clock on, and then each hour once.
     assert_eq!(each(&days, "precipitation"), [1.5, 2.4]);
@@ -234,6 +244,26 @@ fn days() -> TestResult {
     let days = forecast.daily(&clock("UTC")?, START.unix_timestamp() + 17 * HOUR);
     assert_eq!(days[0]["datetime"], "2027-01-05T12:00:00+00:00");
     assert_eq!(days[0]["precipitation"], 0.1);
+    Ok(())
+}
+
+/// What falls in six hours is not counted again hour by hour.
+#[test]
+fn each_hour_counts_once() -> TestResult {
+    let mut entries = vec![entry(START, 1.0)?];
+    next(
+        &mut entries[0],
+        6,
+        "rain",
+        &json!({ "precipitation_amount": 6.0 }),
+    );
+    for hour in 1..8 {
+        let mut one = entry(START + time::Duration::hours(hour), 1.0)?;
+        next(&mut one, 1, "rain", &json!({ "precipitation_amount": 1.0 }));
+        entries.push(one);
+    }
+    let days = read(&entries)?.daily(&clock("UTC")?, START.unix_timestamp());
+    assert_eq!(each(&days, "precipitation"), [8.0]);
     Ok(())
 }
 
