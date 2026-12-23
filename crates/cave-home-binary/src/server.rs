@@ -1074,6 +1074,135 @@ mod tests {
         Ok(())
     }
 
+    /// Addresses only programs on this computer reach: 127.0.0.0/8 and `::1`,
+    /// the former also when a socket shows it as an IPv6 address.
+    const HERE: [&str; 6] = [
+        "127.0.0.1:6443",
+        "127.0.0.2:6443",
+        "127.255.255.254:1",
+        "[::1]:6443",
+        "[::ffff:127.0.0.1]:6443",
+        "[::ffff:127.9.9.9]:6443",
+    ];
+
+    /// Addresses other computers may reach, among them every address there is.
+    const ELSEWHERE: [&str; 6] = [
+        "0.0.0.0:6443",
+        "[::]:6443",
+        "192.0.2.7:6443",
+        "203.0.113.7:6443",
+        "[2001:db8::7]:6443",
+        "[::ffff:192.0.2.7]:6443",
+    ];
+
+    #[test]
+    fn a_home_that_other_computers_can_reach_says_what_that_means() -> TestResult {
+        for address in ELSEWHERE {
+            let address: std::net::SocketAddr = address.parse()?;
+            let line = open_to_others(address).ok_or("nothing is said")?;
+            // Where it is, what whoever gets there can do, and why.
+            assert!(line.contains(&address.ip().to_string()), "{line}");
+            assert!(line.contains(&address.port().to_string()), "{line}");
+            assert!(line.contains("other computers"), "{line}");
+            assert!(line.contains("can change your home"), "{line}");
+            assert!(line.contains("does not ask for a sign-in yet"), "{line}");
+            // And what a person can do about it.
+            assert!(line.contains("`--bind`"), "{line}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_home_that_only_this_computer_can_reach_says_nothing_about_others() -> TestResult {
+        for address in HERE {
+            assert_eq!(open_to_others(address.parse()?), None, "{address}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn what_a_home_says_about_other_computers_is_free_of_technical_words() -> TestResult {
+        let line = open_to_others("0.0.0.0:6443".parse()?).ok_or("nothing is said")?;
+        let lower = line.to_ascii_lowercase();
+        for word in [
+            "server",
+            "node",
+            "interface",
+            "loopback",
+            "certificate",
+            "client",
+            "credential",
+            "token",
+            "http",
+            "tls",
+        ] {
+            assert!(!lower.contains(word), "`{word}` in: {line}");
+        }
+        Ok(())
+    }
+
+    /// The lines of the log that say where the home's own port is.
+    fn announced(listener: &TcpListener, asks: bool) -> std::io::Result<Vec<String>> {
+        let mut lines = Vec::new();
+        announce(listener, "http", asks, |line| lines.push(line.to_string()))?;
+        Ok(lines)
+    }
+
+    /// A socket without an address in the place of a listener: it says that
+    /// it is at 0.0.0.0, and no port is open.
+    fn at_every_address() -> std::io::Result<TcpListener> {
+        use std::os::fd::AsFd;
+        let socket = tokio::net::TcpSocket::new_v4()?;
+        let socket = socket.as_fd().try_clone_to_owned()?;
+        TcpListener::from_std(std::net::TcpListener::from(socket))
+    }
+
+    #[tokio::test]
+    async fn the_log_says_once_that_other_computers_can_reach_the_home() -> TestResult {
+        let listener = at_every_address()?;
+        let address = listener.local_addr()?;
+        assert!(address.ip().is_unspecified(), "{address}");
+        let expected = [
+            format!("apiserver listening on {address} (http)"),
+            open_to_others(address).ok_or("nothing is said")?,
+        ];
+        assert_eq!(announced(&listener, false)?, expected);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_log_says_only_where_the_home_is_when_no_stranger_can_change_it() -> TestResult {
+        // Nobody else gets there.
+        let here = TcpListener::bind("127.0.0.1:0").await?;
+        let expected = format!("apiserver listening on {} (http)", here.local_addr()?);
+        assert_eq!(announced(&here, false)?, [expected]);
+        // Whoever gets there has to show a certificate.
+        let open = at_every_address()?;
+        let expected = format!("apiserver listening on {} (http)", open.local_addr()?);
+        assert_eq!(announced(&open, true)?, [expected]);
+        Ok(())
+    }
+
+    #[cfg(feature = "tls")]
+    #[test]
+    fn a_home_asks_for_certificates_when_it_knows_whose_to_accept() {
+        use crate::tls::TlsConfig;
+        let mut cfg = RuntimeConfig::server(node());
+        assert!(!asks_for_certificates(&cfg));
+        // Encrypted, and still for whoever connects.
+        let tls = TlsConfig::new("/x/home.crt", "/x/home.key");
+        cfg.tls = Some(tls.clone());
+        assert!(!asks_for_certificates(&cfg));
+        cfg.tls = Some(tls.with_client_ca("/x/household.crt"));
+        assert!(asks_for_certificates(&cfg));
+    }
+
+    #[cfg(not(feature = "tls"))]
+    #[test]
+    fn a_home_without_encryption_asks_for_no_certificates() {
+        assert!(!asks_for_certificates(&RuntimeConfig::server(node())));
+    }
+
     #[test]
     fn bring_up_order_starts_storage_before_apiserver() -> TestResult {
         let order = planned_order(NodeIntent::PrimaryHub)?;

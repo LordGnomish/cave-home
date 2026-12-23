@@ -661,3 +661,19 @@ fn the_plan_of_settings_that_are_not_valid_is_a_message() -> TestResult {
     assert!(output.stdout.is_empty(), "{output:?}");
     Ok(())
 }
+
+// ---- what a home says about other computers ----------------------------------------------
+
+#[test]
+fn a_home_for_this_computer_says_nothing_about_others() -> TestResult {
+    let data_dir = Scratch::new()?;
+    // All of 127.0.0.0/8 is this computer, not only 127.0.0.1.
+    let own = Ipv4Addr::new(127, 0, 0, 2);
+    let home = Home::start_at("run", data_dir.path(), own, Ipv4Addr::LOCALHOST)?;
+    let printed = home.stop()?;
+    assert!(
+        !printed.iter().any(|line| line.contains("other computers")),
+        "{printed:#?}"
+    );
+    Ok(())
+}
