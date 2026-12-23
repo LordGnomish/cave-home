@@ -70,6 +70,42 @@ impl Number {
         value.is_finite().then(|| Self::from(value))
     }
 
+    /// The number that something has measured and says as `text`, `None` if it
+    /// is none: also `+5`, `05`, `.5` and `5.`, and with spaces around it, as
+    /// Home Assistant reads them. It is not written like that again.
+    #[must_use]
+    pub fn measured(text: &str) -> Option<Self> {
+        let text = text.trim();
+        let (sign, unsigned) = text.strip_prefix('-').map_or_else(
+            || ("", text.strip_prefix('+').unwrap_or(text)),
+            |unsigned| ("-", unsigned),
+        );
+        let digits = unsigned.bytes().take_while(u8::is_ascii_digit).count();
+        let (whole, rest) = unsigned.split_at(digits);
+        let has_decimals = rest
+            .strip_prefix('.')
+            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
+        if whole.is_empty() && !has_decimals {
+            return None;
+        }
+        let whole = match whole.trim_start_matches('0') {
+            "" => "0",
+            whole => whole,
+        };
+        let rest = if has_decimals {
+            rest
+        } else {
+            rest.strip_prefix('.').unwrap_or(rest)
+        };
+        let usual = format!("{sign}{whole}{rest}");
+        // One with very many digits is as good as it can be.
+        let nearest = || {
+            let is_whole = rest.is_empty();
+            is_whole.then(|| usual.parse::<f64>().ok())?.map(Self::from)
+        };
+        Self::parse(&usual).or_else(nearest)
+    }
+
     fn exact(text: &str, whole: &str, decimals: &str) -> Option<Self> {
         let digits: i64 = format!("{whole}{decimals}").parse().ok()?;
         let is_negative = text.starts_with('-');

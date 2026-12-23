@@ -46,14 +46,15 @@ fn what_numbers_did_is_what_home_assistant_makes_of_them() -> TestResult {
         if meter == Meter::Total {
             rule.resets = resets(None, &states(&history[1], 2));
         }
+        // The first five minutes begin with the last state before them.
         let all = states(&history[1], 1);
+        let earlier = all.iter().take_while(|state| state.at <= 0).count();
+        let all = &all[earlier.saturating_sub(1)..];
         let first = all.first().ok_or("no state")?.at;
         let expected = list(&history[2]);
         let end = i64::try_from(expected.len())? * FIVE_MINUTES;
-        let windows = windows_of(None, &all, (first, end), FIVE_MINUTES, &rule);
-        // The sum of Home Assistant begins with the first five minutes.
-        let before = windows.iter().filter(|window| window.start < 0);
-        let mut sum: f64 = before.map(|window| window.growth.value()).sum();
+        let windows = windows_of(None, all, (first, end), FIVE_MINUTES, &rule);
+        let mut sum = 0.0;
         let mut said = 0.0;
         for (place, expected) in (0..).zip(expected) {
             let start = place * FIVE_MINUTES;
