@@ -7,5 +7,6 @@ mod commands;
 mod house;
 mod lamps;
 mod pairing;
+mod removed;
 mod sensors;
 mod support;

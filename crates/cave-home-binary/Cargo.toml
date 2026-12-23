@@ -53,8 +53,10 @@ cave-home-mqtt                = { path = "../cave-home-mqtt", features = ["runti
 # and the automations (ADR-035).
 cave-home-hub                 = { path = "../cave-home-hub" }
 
-# The sign-in for the household's devices: made at the first start, in a file.
-cave-home-sign-in             = { path = "../cave-home-sign-in" }
+# The devices of the household in the running home: those with Tasmota, and what
+# belongs to a Hue bridge.
+cave-home-devices             = { path = "../cave-home-devices" }
+cave-home-hue                 = { path = "../cave-home-hue" }
 
 # The reader for the rules in the file of the household (`rules`), and what
 # they are made of. The data of their actions are JSON values.
@@ -64,8 +66,11 @@ serde_json                    = "1"
 # What the parts of the home say about themselves, for the log.
 tracing                       = "0.1"
 
-# The household-facing Portal view-model, mounted alongside the control plane.
-cave-home-portal              = { path = "../cave-home-portal" }
+# The sign-in for the household's devices: made at the first start, in a file.
+cave-home-sign-in             = { path = "../cave-home-sign-in" }
+
+# The page of the home, the Portal, for the phones of the family.
+cave-home-portal-server       = { path = "../cave-home-portal-server" }
 
 # TLS for the apiserver listener (off by default; the plain-HTTP path is the
 # baseline). `ring` is the offline crypto provider — matching cave-home-unifi —
