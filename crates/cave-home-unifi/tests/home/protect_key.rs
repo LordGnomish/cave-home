@@ -106,6 +106,40 @@ async fn a_key_is_enough_to_see_who_is_there() -> TestResult {
     house.stop().await
 }
 
+/// Something short is told in one message when it is over, and nothing before.
+#[tokio::test]
+async fn a_ring_that_is_told_when_it_is_over_is_heard() -> TestResult {
+    let house = cameras(json!("UVC Example Doorbell")).await?;
+    let home = &house.home;
+    let bell = "event.front_door_doorbell";
+    until_it_is(home, bell, "unknown").await?;
+    let mut changes = Changes::of(home);
+    let ring = |id: &str, end: Value| {
+        json!({"id": id, "modelKey": "event", "type": "ring", "start": 1, "end": end,
+            "device": "cam-door"})
+    };
+    // One that goes on has been told before, when nobody listened.
+    says(&house, EVENTS, "update", &ring("before", Value::Null));
+    says(&house, EVENTS, "update", &ring("r1", json!(2)));
+    // It is still the same one.
+    says(&house, EVENTS, "update", &ring("r1", json!(3)));
+    until(home, "it has rung", || {
+        shown(home, bell)["event_id"] == "r1"
+    })
+    .await?;
+    says(&house, EVENTS, "add", &ring("r2", Value::Null));
+    says(&house, EVENTS, "update", &ring("r2", json!(9)));
+    until(home, "it has rung again", || {
+        shown(home, bell)["event_id"] == "r2"
+    })
+    .await?;
+    let gone = json!({"id": "cam-door", "modelKey": "camera", "state": "DISCONNECTED"});
+    says(&house, DEVICES, "update", &gone);
+    until_it_is(home, bell, "unavailable").await?;
+    assert_eq!(changes.so_far(bell).len(), 3, "it rang twice, and is away");
+    house.stop().await
+}
+
 /// This interface does not say which camera is a doorbell, if the console does
 /// not tell its type. The first ring does.
 #[tokio::test]
