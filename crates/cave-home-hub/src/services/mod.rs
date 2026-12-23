@@ -23,7 +23,8 @@
 //! - Something a service does not take, a value it cannot use or no target at
 //!   all is an error; there has been no call then.
 //! - The devices are asked at the same time. If one of them could not be, the
-//!   others have been all the same, and the call returns the error.
+//!   others have been all the same, and the call returns the error. A mistake in
+//!   an adapter is one of its device as well.
 //! - The general services pass a call on to the domains of its entities, and
 //!   leave out what has no such service ([`general`]).
 //!
@@ -59,10 +60,12 @@ use crate::service::{Asked, Entity, Field, Fields, Whom};
 use crate::{Attributes, Clock, Command, Control, ControlError, Refused, RegistryEntry};
 use cave_home_automation::service::{ServiceHandler, ServiceResponse, service_handler};
 use cave_home_automation::{HassError, HassResult, ServiceCall, ServiceRegistry, SupportsResponse};
+use futures::FutureExt;
 use futures::future::{BoxFuture, join_all};
 use regex::Regex;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use target::Target;
@@ -314,7 +317,10 @@ async fn carry_out(
 ) -> HassResult<ServiceResponse> {
     // The home is not held while the entities are asked.
     let asked = asked(&*running(&home)?, &offer, &call)?.into_iter();
-    let answers = asked.map(|one| async move { (one.id, one.is_named, one.answer.await) });
+    let answers = asked.map(|one| async move {
+        let answer = AssertUnwindSafe(one.answer).catch_unwind().await;
+        (one.id, one.is_named, answer.unwrap_or_else(|_| mistake()))
+    });
     let (mut said, mut failed) = (Map::new(), Vec::new());
     for (id, is_named, answer) in join_all(answers).await {
         match answer {
@@ -332,6 +338,13 @@ async fn carry_out(
         return Err(invalid(offer.domain, offer.name, &why));
     }
     Ok(call.return_response.then_some(Value::Object(said)))
+}
+
+/// The answer of a device whose adapter has a mistake in it. The others are
+/// asked all the same.
+fn mistake() -> Result<ServiceResponse, ControlError> {
+    let why = "the part of your home that speaks with it has failed";
+    Err(ControlError::Unreachable(why.to_owned()))
 }
 
 /// An entity that is asked for something as soon as somebody waits for the

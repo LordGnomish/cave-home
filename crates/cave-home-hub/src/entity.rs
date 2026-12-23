@@ -230,7 +230,6 @@ impl Home {
         let _turn = home.turn()?;
         let id = home.known.write().add(entity)?;
         home.has_changed();
-        // Dropped at the end and not under the lock: it is code of the adapter.
         let before = {
             let mut adapters = home.adapters.lock();
             let before = adapters.get(&id);
@@ -246,6 +245,7 @@ impl Home {
         } else {
             home.write(&id, STATE_UNKNOWN, home.abilities(&id));
         }
+        home.let_go(before);
         Ok(id)
     }
 
@@ -318,13 +318,23 @@ impl Home {
         let _turn = home.turn()?;
         remove(&mut home.known.write(), entity_id)?;
         home.has_changed();
-        let _control = home.adapters.lock().remove(entity_id);
+        let before = home.adapters.lock().remove(entity_id);
         home.states.async_remove(entity_id, None);
+        home.let_go(before);
         Ok(())
     }
 }
 
 impl Inner {
+    /// Drop `owned`, which is code of an adapter. It may wait for a thread of its
+    /// own, and that one for a turn to report something, so whoever has the turn
+    /// must not do it.
+    pub fn let_go<T: Send + 'static>(&self, owned: Option<T>) {
+        if let Some(owned) = owned {
+            self.tasks.spawn_blocking(move || drop(owned));
+        }
+    }
+
     /// Give every entity the home knows from before a state: `unavailable`, as
     /// Home Assistant does (`RegistryEntry.write_unavailable_state`,
     /// `helpers/entity_registry.py`, release 2026.5.2).

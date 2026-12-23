@@ -237,16 +237,21 @@ impl Drop for ServiceHandle {
         let Some(home) = self.home.upgrade() else {
             return;
         };
-        // A home that has stopped offers nothing any more. In one that has
-        // not, nobody can register another one in between.
-        let Ok(_turn) = home.turn() else { return };
+        // Nobody can register another one in between: only whoever has the turn
+        // can, and in a home that has stopped nobody gets it.
+        let _turn = home.turn();
         let services = home.services.services();
-        let named = services.get(self.domain).and_then(|own| own.get(self.name));
+        // As the registry has them.
+        let named = services.get(&self.domain.to_ascii_lowercase());
+        let named = named.and_then(|own| own.get(&self.name.to_ascii_lowercase()));
         let is_still_there = named
             .is_some_and(|service| Weak::ptr_eq(&Arc::downgrade(&service.handler), &self.handler));
         drop(services);
         if is_still_there {
+            // What it does is code of whoever has offered it.
+            let handler = self.handler.upgrade();
             home.services.remove(self.domain, self.name);
+            home.let_go(handler);
         }
     }
 }
@@ -278,8 +283,10 @@ impl Home {
         F: Future<Output = Result<ServiceResponse, ControlError>> + Send + 'static,
     {
         let (domain, name) = (service.domain, service.name);
-        if services::is_own(domain, name) {
-            return Err(Refused::OwnService(format!("{domain}.{name}")));
+        // In large letters or not: the registry does not tell them apart.
+        let (named, own) = (domain.to_ascii_lowercase(), name.to_ascii_lowercase());
+        if services::is_own(&named, &own) {
+            return Err(Refused::OwnService(format!("{named}.{own}")));
         }
         let ask = Arc::new(ask);
         let read = service.read;

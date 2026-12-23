@@ -49,7 +49,9 @@ pub struct HomeConfig {
 /// same home.
 ///
 /// It is to be stopped ([`stop`](Self::stop)). One that is only dropped ends
-/// as well, and does not save what has changed last.
+/// as well, and does not save what has changed last. If something that it holds,
+/// a [`Control`](crate::Control) or a listener say, holds the home, then only a
+/// stop ends it.
 #[derive(Clone)]
 pub struct Home {
     pub(crate) inner: Arc<Inner>,
@@ -449,11 +451,12 @@ impl Inner {
         let rules = std::mem::take(&mut *self.rules.lock());
         drop(rules);
         runtime.shutdown_timeout(PATIENCE);
-        // An adapter may hold the home, which holds the way to its devices.
-        let adapters = std::mem::take(&mut *self.adapters.lock());
-        drop(adapters);
         let saved = self.save();
         *self.files.lock() = None;
+        // An adapter may hold the home, which holds the way to its devices. It is
+        // code of the adapter that ends here, and nobody knows how long it takes.
+        let adapters = std::mem::take(&mut *self.adapters.lock());
+        drop(adapters);
         drop(place);
         saved
     }
