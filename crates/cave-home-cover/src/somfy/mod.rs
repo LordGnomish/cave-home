@@ -97,6 +97,9 @@ pub struct Pace {
     pub longest_run: Duration,
     /// After so long somebody looks at everything in any case.
     pub look_again: Duration,
+    /// The same after a box has started anew: it knows only half of what it has
+    /// at first.
+    pub settle: Duration,
 }
 
 impl Default for Pace {
@@ -113,6 +116,7 @@ impl Default for Pace {
             busy_times: 4,
             longest_run: Duration::from_secs(5 * 60),
             look_again: Duration::from_secs(60 * 60),
+            settle: Duration::from_secs(60),
         }
     }
 }

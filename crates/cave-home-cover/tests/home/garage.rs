@@ -181,6 +181,29 @@ async fn a_door_somebody_has_closed_by_hand_is_not_moved() -> TestResult {
     house.stop().await
 }
 
+/// Somebody opens the door at the wall and drives in. With the usual two wires
+/// an order to close it would only stop it, or turn it round above the car.
+#[tokio::test]
+async fn a_door_that_somebody_else_moves_is_left_alone() -> TestResult {
+    let house = House::start().await?;
+    for (number, moves, other, same) in [
+        (4, "opening", "cover.close_cover", "cover.open_cover"),
+        (3, "closing", "cover.open_cover", "cover.close_cover"),
+    ] {
+        house.device.is("door", number);
+        house.until_state(ID, moves).await?;
+        let said = refused(&house.home, other, ID).await?;
+        assert!(said.contains("moves at the moment"), "{said}");
+        house.wants(same).await?;
+    }
+    assert_eq!(house.device.orders(), [""; 0]);
+    // One that knows both ways can turn it.
+    house.device.is("secv", 2);
+    house.wants("cover.open_cover").await?;
+    assert_eq!(house.device.orders(), [OPEN]);
+    house.stop().await
+}
+
 /// One that can tell the door which way to go can turn it round.
 #[tokio::test]
 async fn a_door_that_knows_both_ways_can_be_turned() -> TestResult {

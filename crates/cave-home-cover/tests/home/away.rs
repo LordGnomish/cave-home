@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A box that is away, starts anew, is slow, or says something odd.
 
-use crate::devices::{AWNING, awning};
+use crate::devices::{AWNING, awning, wind};
 use crate::support::{House, Scratch, TestResult, config, home_in, quick, until, within};
 use crate::tahoma::{Obeys, Tahoma};
 use cave_home_cover::somfy::{Somfy, SomfyStatus};
@@ -21,6 +21,35 @@ async fn a_box_that_comes_back_is_found_again() -> TestResult {
     house.tahoma.comes_back().await?;
     house.until_state(ID, "closed").await?;
     assert_eq!(house.somfy.status(), SomfyStatus::Connected);
+    house.stop().await
+}
+
+/// A box that has just started has not found everything yet. Somebody looks
+/// again after a minute, and not only after an hour.
+#[tokio::test]
+async fn a_box_that_comes_back_is_looked_at_twice() -> TestResult {
+    let mut house = House::set_up(vec![awning(), wind()], |config| {
+        config.pace.settle = Duration::from_millis(300);
+    })
+    .await?;
+    house.tahoma.goes_away().await;
+    house.until_state(ID, "unavailable").await?;
+    house.tahoma.has(vec![wind()]);
+    house.tahoma.comes_back().await?;
+    house.until_it_is(SomfyStatus::Connected).await?;
+    assert_eq!(house.state(ID), "unavailable");
+    house.tahoma.has(vec![awning(), wind()]);
+    house.until_state(ID, "open").await?;
+    // The same when nobody has missed it.
+    house.tahoma.has(vec![wind()]);
+    house.tahoma.forgets_listeners();
+    house.until_state(ID, "unavailable").await?;
+    house.tahoma.has(vec![awning(), wind()]);
+    house.until_state(ID, "open").await?;
+    // That is enough for the next hour.
+    let looks = house.tahoma.asked("setup");
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert!(house.tahoma.asked("setup") <= looks + 1);
     house.stop().await
 }
 
