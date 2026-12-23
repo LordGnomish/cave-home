@@ -13,6 +13,7 @@ use crate::area::{Domain, Entity};
 use crate::control;
 use crate::label::{Lang, Phrase};
 use crate::palette::Colour;
+use crate::player;
 use crate::words::{self, Words};
 
 /// A raw device reading as the rest of cave-home reports it. Deliberately
@@ -180,11 +181,21 @@ pub enum ActionKind {
     Unlock,
     /// Run a scene.
     Run,
+    /// Let a player play.
+    Play,
+    /// Let it wait where it is.
+    Pause,
+    /// End what it plays.
+    Stop,
+    /// Go on with what comes next.
+    Next,
+    /// Go back to what was before.
+    Previous,
 }
 
 impl ActionKind {
     /// Every action, for exhaustive iteration.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 12] = [
         Self::TurnOn,
         Self::TurnOff,
         Self::Open,
@@ -192,6 +203,11 @@ impl ActionKind {
         Self::Lock,
         Self::Unlock,
         Self::Run,
+        Self::Play,
+        Self::Pause,
+        Self::Stop,
+        Self::Next,
+        Self::Previous,
     ];
 
     /// The word for the action in a form. It is the same in every language and
@@ -206,6 +222,11 @@ impl ActionKind {
             Self::Lock => "lock",
             Self::Unlock => "unlock",
             Self::Run => "run",
+            Self::Play => "play",
+            Self::Pause => "pause",
+            Self::Stop => "stop",
+            Self::Next => "next",
+            Self::Previous => "previous",
         }
     }
 
@@ -229,6 +250,11 @@ impl ActionKind {
             Self::Lock => Phrase::ActionLock.text(lang),
             Self::Unlock => Phrase::ActionUnlock.text(lang),
             Self::Run => Phrase::ActionRun.text(lang),
+            Self::Play => words::PLAY.text(lang),
+            Self::Pause => words::PAUSE.text(lang),
+            Self::Stop => words::STOP.text(lang),
+            Self::Next => words::NEXT.text(lang),
+            Self::Previous => words::PREVIOUS.text(lang),
         }
     }
 }
@@ -270,6 +296,10 @@ pub fn tile(entity: &Entity, state: &EntityState, lang: Lang) -> Tile {
     let (status, active) = render_domain(entity.domain, state, lang);
     let mut kinds = next_actions(entity.domain, state);
     kinds.retain(|kind| can(entity.domain, state, *kind));
+    if entity.domain == Domain::MediaPlayer {
+        // The first one that it can do. The others are on its page.
+        kinds.truncate(1);
+    }
     Tile {
         name: entity.name.clone(),
         status,
@@ -293,10 +323,15 @@ pub fn next_actions(domain: Domain, state: &EntityState) -> Vec<ActionKind> {
         Domain::Light | Domain::Switch if !state.has_state() => {
             vec![ActionKind::TurnOn, ActionKind::TurnOff]
         }
-        Domain::Light | Domain::Switch | Domain::MediaPlayer if is_on(domain, state) => {
-            vec![ActionKind::TurnOff]
+        Domain::Light | Domain::Switch | Domain::MediaPlayer if !is_on(domain, state) => {
+            vec![ActionKind::TurnOn]
         }
-        Domain::Light | Domain::Switch | Domain::MediaPlayer => vec![ActionKind::TurnOn],
+        Domain::Light | Domain::Switch => vec![ActionKind::TurnOff],
+        Domain::MediaPlayer => match &*state.token() {
+            "playing" => vec![ActionKind::TurnOff, ActionKind::Pause],
+            "paused" | "idle" | "on" => vec![ActionKind::TurnOff, ActionKind::Play],
+            _ => vec![ActionKind::TurnOff],
+        },
         Domain::Lock => lock(&state.token(), Lang::En).1.to_vec(),
         Domain::Cover => cover(state, Lang::En).2.to_vec(),
         Domain::Scene => vec![ActionKind::Run],
@@ -304,21 +339,14 @@ pub fn next_actions(domain: Domain, state: &EntityState) -> Vec<ActionKind> {
     }
 }
 
-/// `MediaPlayerEntityFeature.TURN_ON` and `TURN_OFF`
-/// (`homeassistant/components/media_player/const.py`).
-const PLAYER_GOES_ON: u32 = 128;
-const PLAYER_GOES_OFF: u32 = 256;
-
 /// Whether the button for `kind` on the tile of a device of `domain` would do
 /// something, as the device says itself. For a light, a switch and a scene there
 /// is nothing to say. What a lock wants a code for has its field on the page of
 /// the lock: a tile has no room for one.
 fn can(domain: Domain, state: &EntityState, kind: ActionKind) -> bool {
-    let has = |feature| control::features(state).is_some_and(|has| has & feature != 0);
     let moves = || control::moves_of_a_cover(state);
     match (domain, kind) {
-        (Domain::MediaPlayer, ActionKind::TurnOn) => has(PLAYER_GOES_ON),
-        (Domain::MediaPlayer, ActionKind::TurnOff) => has(PLAYER_GOES_OFF),
+        (Domain::MediaPlayer, kind) => player::can(state, kind),
         (Domain::Lock, _) => !control::needs_a_code(state, kind),
         (Domain::Cover, ActionKind::Open) => moves().is_some_and(|has| has.open.is_some()),
         (Domain::Cover, ActionKind::Close) => moves().is_some_and(|has| has.close.is_some()),
@@ -353,7 +381,7 @@ pub fn asks_first(domain: Domain, state: &EntityState, kind: ActionKind) -> bool
 }
 
 /// Whether a light, a switch, a player or a thermostat is on.
-fn is_on(domain: Domain, state: &EntityState) -> bool {
+pub(crate) fn is_on(domain: Domain, state: &EntityState) -> bool {
     match domain {
         // One that is paused is on (Home Assistant, state_active.ts).
         Domain::MediaPlayer => state.has_state() && !["off", "standby"].contains(&&*state.token()),
@@ -368,9 +396,13 @@ fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bo
     match domain {
         Domain::Light | Domain::Switch | Domain::MediaPlayer => {
             let on = is_on(domain, state);
-            let phrase = if on { Phrase::On } else { Phrase::Off };
-            let known = state.has_state().then(|| phrase.text(lang));
-            let status = known.unwrap_or_else(|| words::UNKNOWN.text(lang));
+            let status = match (domain, &*state.token()) {
+                _ if !state.has_state() => words::UNKNOWN.text(lang),
+                (Domain::MediaPlayer, "playing") => words::PLAYING.text(lang),
+                (Domain::MediaPlayer, "paused") => words::PAUSED.text(lang),
+                _ if on => Phrase::On.text(lang),
+                _ => Phrase::Off.text(lang),
+            };
             (status.to_string(), on)
         }
         Domain::Lock => {
@@ -728,21 +760,21 @@ mod tests {
     /// on.
     #[test]
     fn a_player_is_off_when_it_says_so() {
-        for (state, on) in [
-            ("playing", true),
-            ("paused", true),
-            ("idle", true),
-            ("buffering", true),
-            ("on", true),
-            ("off", false),
-            ("standby", false),
+        for (state, word, on) in [
+            ("playing", "Playing", true),
+            ("paused", "Paused", true),
+            ("idle", "On", true),
+            ("buffering", "On", true),
+            ("on", "On", true),
+            ("off", "Off", false),
+            ("standby", "Off", false),
         ] {
             let player = EntityState::on_off(state).with_number("supported_features", ON_AND_OFF);
             let (status, active, offers) = says(Domain::MediaPlayer, &player);
-            let (word, action) = if on {
-                ("On", ActionKind::TurnOff)
+            let action = if on {
+                ActionKind::TurnOff
             } else {
-                ("Off", ActionKind::TurnOn)
+                ActionKind::TurnOn
             };
             assert_eq!(
                 (&*status, active, offers),
@@ -756,7 +788,7 @@ mod tests {
     /// for nobody.
     #[test]
     fn a_player_has_a_button_for_what_it_has_said_it_can_do() {
-        use ActionKind::{TurnOff, TurnOn};
+        use ActionKind::{Pause, TurnOff, TurnOn};
         for (features, when_on, when_off) in [
             (None, None, None),
             (Some(0.0), None, None),
@@ -775,8 +807,11 @@ mod tests {
                 let expected: Vec<ActionKind> = expected.into_iter().collect();
                 assert_eq!(offers, expected, "{features:?} {state}");
                 // What is next goes by the state alone.
-                let next = if state == "off" { TurnOn } else { TurnOff };
-                assert_eq!(next_actions(Domain::MediaPlayer, &player), [next]);
+                let next = match state {
+                    "off" => &[TurnOn][..],
+                    _ => &[TurnOff, Pause],
+                };
+                assert_eq!(next_actions(Domain::MediaPlayer, &player), next);
             }
         }
     }

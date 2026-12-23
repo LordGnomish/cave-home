@@ -91,7 +91,7 @@ spec = "A button calls the service of the home for it, if the page offers it at 
 ours = "src/action.rs::carry_out, src/refusal.rs::{Refusal,Refusals}"
 
 [[mapped]]
-spec = "The page of a device, and a call with a value: brightness, a white, a colour, an effect, a position, a temperature, a mode, a programme. The code of a lock goes from the form into the call and nowhere else; after five that have not moved the lock it takes one a minute, whoever types it. It is asked for by the names Home Assistant has for the services, and only for what the page offers at this moment. A test compares that with what the home takes, for 256 kinds of covers, 24 of lights, 15 of locks and 192 of thermostats. The page says since when a device is as it is once that has changed: a start of the home is no change. The stream of the page has the device, what belongs to it, and nothing else"
+spec = "The page of a device, and a call with a value: brightness, a white, a colour, an effect, a position, a temperature, a mode, a programme, how loud, a source. The code of a lock goes from the form into the call and nowhere else; after five that have not moved the lock it takes one a minute, whoever types it. It is asked for by the names Home Assistant has for the services, and only for what the page offers at this moment. A test compares that with what the home takes, for 256 kinds of covers, 24 of lights, 15 of locks and 192 of thermostats. The page says since when a device is as it is once that has changed: a start of the home is no change. The stream of the page has the device, what belongs to it, and nothing else"
 ours = "src/device.rs::Device, src/wish.rs::carry_out, src/codes.rs::Codes, src/changes.rs::Changes, src/site/device.rs"
 
 [[mapped]]

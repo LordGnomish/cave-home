@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a person can set on the page of a device.
 //!
-//! A light, a cover, a lock and a thermostat say what they can do or want to
-//! know, in the attributes Home Assistant has for that. The page offers this and
+//! A light, a cover, a lock, a thermostat and a player say what they can do or want
+//! to know, in the attributes Home Assistant has for that. The page offers this and
 //! nothing else, by the rules of its frontend (`src/data/light.ts`,
 //! `src/data/cover.ts`, `src/data/lock.ts`, `src/data/climate.ts` and
 //! `src/dialogs/more-info/controls`; `parity.manifest.toml` says of which
@@ -15,6 +15,7 @@
 use crate::area::Domain;
 use crate::label::{Lang, Phrase};
 use crate::palette::Colour;
+use crate::player::{self, Volume};
 use crate::viewmodel::{self, ActionKind, EntityState};
 use crate::warmth::{Warm, Warmth};
 use crate::words::{self, Words};
@@ -55,6 +56,10 @@ pub enum Control {
         /// What the lock can be asked for with it.
         actions: Vec<ActionKind>,
     },
+    /// The buttons of something that plays.
+    Player(Vec<ActionKind>),
+    /// How loud it is.
+    Volume(Volume),
 }
 
 /// What there is a list for.
@@ -66,6 +71,8 @@ pub enum Choice {
     Programme,
     /// How fast the fan of a thermostat runs.
     FanSpeed,
+    /// Where the sound of a player comes from.
+    Source,
 }
 
 /// What of a cover moves.
@@ -111,6 +118,15 @@ pub enum Wish {
     Warmth(Warm),
     /// This one of a list.
     Choice(Choice, String),
+    /// A player that plays, waits, stops, or goes to another track.
+    Player(ActionKind),
+    /// A player, so loud in percent.
+    Volume(u8),
+    /// Louder by a step of its own.
+    Louder,
+    Quieter,
+    /// Silent, or not any more.
+    Mute(bool),
     /// A lock that wants a code, locked or unlocked. The code is in a field of
     /// its own ([`crate::serving::field::CODE`]) and not in here, so that
     /// nobody prints it with this.
@@ -118,11 +134,17 @@ pub enum Wish {
 }
 
 /// The words for all this in a form, in [`crate::serving::field::ACTION`]. The
-/// first five come with a value.
+/// first five come with a value, and there are more with the parts of a cover,
+/// the lists and the temperatures.
 pub(crate) const BRIGHTNESS: &str = "brightness";
 pub(crate) const WHITE: &str = "white";
 pub(crate) const COLOUR: &str = "colour";
 pub(crate) const EFFECT: &str = "effect";
+pub(crate) const VOLUME: &str = "volume";
+pub(crate) const LOUDER: &str = "louder";
+pub(crate) const QUIETER: &str = "quieter";
+pub(crate) const MUTE: &str = "mute";
+pub(crate) const UNMUTE: &str = "unmute";
 
 impl Choice {
     /// The word for it in a form, which comes with a value.
@@ -131,6 +153,7 @@ impl Choice {
             Self::Mode => "mode",
             Self::Programme => "programme",
             Self::FanSpeed => "fan_speed",
+            Self::Source => "source",
         }
     }
 
@@ -220,6 +243,7 @@ pub fn controls(domain: Domain, state: &EntityState) -> Vec<Control> {
         Domain::Cover => of_a_cover(state),
         Domain::Lock => of_a_lock(state).into_iter().collect(),
         Domain::Climate => of_a_thermostat(state),
+        Domain::MediaPlayer => of_a_player(state),
         _ => Vec::new(),
     }
 }
@@ -391,6 +415,14 @@ fn of_a_thermostat(state: &EntityState) -> Vec<Control> {
     warmth.into_iter().chain(choices).collect()
 }
 
+fn of_a_player(state: &EntityState) -> Vec<Control> {
+    let buttons = Some(player::buttons(state)).filter(|buttons| !buttons.is_empty());
+    let volume = player::volume(state).map(Control::Volume);
+    let source = choice(Choice::Source, state.text("source"), player::sources(state));
+    let controls = [buttons.map(Control::Player), volume, source];
+    controls.into_iter().flatten().collect()
+}
+
 /// A list of `all`, `None` if there is nothing to choose from.
 fn choice(of: Choice, now: Option<&str>, all: Vec<String>) -> Option<Control> {
     let now = all.iter().find(|one| Some(&***one) == now).cloned();
@@ -500,6 +532,18 @@ impl Wish {
                 let wanted = actions.find(|action| action.word() == word);
                 wanted.map(Self::WithCode)
             }
+            Control::Player(buttons) => {
+                let mut buttons = buttons.iter().copied();
+                let wanted = buttons.find(|kind| kind.word() == word);
+                wanted.map(Self::Player)
+            }
+            Control::Volume(volume) => match word {
+                VOLUME if volume.can_be_set => percent(0).map(Self::Volume),
+                LOUDER if !volume.can_be_set => Some(Self::Louder),
+                QUIETER if !volume.can_be_set => Some(Self::Quieter),
+                MUTE | UNMUTE => volume.is_muted.map(|_| Self::Mute(word == MUTE)),
+                _ => None,
+            },
             _ => None,
         };
         controls(domain, state).iter().find_map(read)
@@ -517,6 +561,10 @@ impl Wish {
             })
         };
         let more = match self {
+            Self::Mute(is_wanted) => {
+                let volume = player::volume(state);
+                return volume.and_then(|volume| volume.is_muted) == Some(*is_wanted);
+            }
             Self::Open(part) => moves(*part).and_then(|moves| moves.open),
             Self::Close(part) => moves(*part).and_then(|moves| moves.close),
             _ => return false,
@@ -525,11 +573,14 @@ impl Wish {
     }
 }
 
-/// What a slider is moved to by its two buttons: the next ten below and above,
-/// or where it is at the end.
-pub(crate) fn steps(now: u8, least: u8) -> [u8; 2] {
-    let less = now.saturating_sub(1) / 10 * 10;
-    [less.max(least), (now / 10 + 1).saturating_mul(10).min(100)]
+/// What a slider is moved to by its two buttons: the next multiple of `step` below
+/// and above, or where it is at the end. `None` where nobody knows from where.
+pub(crate) fn steps(now: Option<u8>, least: u8, step: u8) -> [Option<u8>; 2] {
+    now.map_or([None; 2], |now| {
+        let less = now.saturating_sub(1) / step * step;
+        let more = (now / step + 1).saturating_mul(step);
+        [Some(less.max(least)), Some(more.min(100))]
+    })
 }
 
 /// What a white of so many kelvin is called. The borders are those of

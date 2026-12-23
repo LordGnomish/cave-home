@@ -235,10 +235,10 @@ fn a_cover_offers_what_it_has_said_it_can_do() -> TestResult {
 #[test]
 fn other_devices_have_the_button_of_their_tile_and_no_more() -> TestResult {
     for domain in Domain::ALL {
-        if matches!(domain, Domain::Light | Domain::Cover) {
+        if matches!(domain, Domain::Light | Domain::Cover | Domain::MediaPlayer) {
             continue;
         }
-        // A thermostat and a speaker with everything Home Assistant has.
+        // A thermostat with everything Home Assistant has.
         let state = EntityState::on_off("on")
             .with_number("current_temperature", 20.0)
             .with_number("supported_features", 4095.0)

@@ -201,6 +201,19 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … in that list | Düşük | Low | Niedrig |
 | … | Orta | Medium | Mittel |
 | … | Yüksek | High | Hoch |
+| Player: it plays | Oynatılıyor | Playing | Läuft |
+| … it waits | Duraklatıldı | Paused | Pause |
+| … button | Oynat | Play | Abspielen |
+| … | Duraklat | Pause | Pause |
+| … button that is a drawing, for a screen reader | Önceki parça | Previous track | Vorheriger Titel |
+| … | Sonraki parça | Next track | Nächster Titel |
+| Player: slider | Ses düzeyi | Volume | Lautstärke |
+| … button at its left end | Sesi azalt | Quieter | Leiser |
+| … button at its right end | Sesi artır | Louder | Lauter |
+| … it is silent | Sessiz | Muted | Stumm |
+| … button for that | Sesi kapat | Mute | Ton aus |
+| … button for the end of it | Sesi aç | Sound on | Ton an |
+| Player: above the list of where the sound can come from | Kaynak | Source | Quelle |
 | Any list: the device has not said which one it is | Lütfen seç | Please choose | Bitte wählen |
 | Garage, gate or door: before it opens, with its name and its room | {} açılsın mı? | Open {}? | {} öffnen? |
 | … the answer | Evet, aç | Yes, open | Ja, öffnen |

@@ -24,6 +24,7 @@
 
 mod device;
 mod names;
+mod player;
 mod question;
 mod room;
 mod sign_out;

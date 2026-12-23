@@ -32,6 +32,7 @@ fn no_text_is_a_copy_of_another_language() {
         "Name",
         "November",
         "Orange",
+        "Pause",
         "Pink",
         "September",
         "Warm",

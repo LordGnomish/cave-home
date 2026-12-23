@@ -68,6 +68,8 @@ pub fn drawing(name: &str, on: bool) -> &'static str {
         // ---- buttons ----
         ("minus", _) => r#"<path d="M5.6 12h12.8"/>"#,
         ("plus", _) => r#"<path d="M5.6 12h12.8M12 5.6v12.8"/>"#,
+        ("previous", _) => r#"<path d="M6.4 5.8v12.4M18 6.2v11.6L9.6 12z"/>"#,
+        ("next", _) => r#"<path d="M17.6 5.8v12.4M6 6.2v11.6l8.4-5.8z"/>"#,
         // ---- rooms ----
         ("sofa", _) => concat!(
             r#"<path d="M5.4 10.6V7.8a3 3 0 0 1 3-3h7.2a3 3 0 0 1 3 3v2.8"/>"#,

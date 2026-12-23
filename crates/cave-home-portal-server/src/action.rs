@@ -98,6 +98,11 @@ pub const fn service(kind: ActionKind) -> &'static str {
         ActionKind::Close => "close_cover",
         ActionKind::Lock => "lock",
         ActionKind::Unlock => "unlock",
+        ActionKind::Play => "media_play",
+        ActionKind::Pause => "media_pause",
+        ActionKind::Stop => "media_stop",
+        ActionKind::Next => "media_next_track",
+        ActionKind::Previous => "media_previous_track",
     }
 }
 
@@ -110,7 +115,9 @@ const fn opposite(kind: ActionKind) -> Option<ActionKind> {
         ActionKind::Close => Some(ActionKind::Open),
         ActionKind::Lock => Some(ActionKind::Unlock),
         ActionKind::Unlock => Some(ActionKind::Lock),
-        ActionKind::Run => None,
+        ActionKind::Play => Some(ActionKind::Pause),
+        ActionKind::Pause => Some(ActionKind::Play),
+        ActionKind::Run | ActionKind::Stop | ActionKind::Next | ActionKind::Previous => None,
     }
 }
 
@@ -122,11 +129,7 @@ fn is_under_way(kind: ActionKind, state: &str) -> bool {
         ActionKind::Lock => state == "locking",
         // A lock that opens the door as well is unlocked by that.
         ActionKind::Unlock => ["unlocking", "opening"].contains(&state),
-        ActionKind::Open
-        | ActionKind::Close
-        | ActionKind::TurnOn
-        | ActionKind::TurnOff
-        | ActionKind::Run => false,
+        _ => false,
     }
 }
 
@@ -189,7 +192,7 @@ mod tests {
             let domain = view::kind(&format!("{name}.x")).ok_or("no such kind")?;
             kinds.insert(domain);
             for state in [
-                "on", "off", "open", "closed", "locked", "unlocked", "jammed",
+                "on", "off", "open", "closed", "locked", "unlocked", "jammed", "playing", "paused",
             ] {
                 let state = EntityState::on_off(state).with_number("current_temperature", 20.0);
                 for kind in next_actions(domain, &state) {

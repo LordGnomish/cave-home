@@ -5,7 +5,9 @@
 use crate::client::{Answer, Browser, Client};
 use crate::serving::has_headers;
 use crate::support::{Does, Hub, Scratch, TestError, TestResult};
-use cave_home_hub::command::{Climate, Color, Cover, HvacMode, Percent, Temperature, TurnOn};
+use cave_home_hub::command::{
+    Climate, Color, Cover, HvacMode, MediaPlayer, Percent, Temperature, TurnOn,
+};
 use cave_home_hub::{Command, ControlError, DeviceInfo, NewEntity};
 use cave_home_portal::label::Lang;
 use cave_home_portal::live::{HOME_CHANGED, STILL_THERE};
@@ -285,6 +287,45 @@ async fn what_is_set_on_the_page_of_a_thermostat_arrives_there() -> TestResult {
         (*says, *word, *value, Some(command))
     });
     arrives("climate", "heat", cases).await
+}
+
+#[tokio::test]
+async fn what_is_set_on_the_page_of_a_player_arrives_there() -> TestResult {
+    let all = json!({
+        "supported_features": 23997,
+        "volume_level": 0.4,
+        "source": "TV",
+        "source_list": ["TV", "Radio"],
+    });
+    let mut silent = all.clone();
+    silent["is_volume_muted"] = json!(true);
+    // It only goes by steps, like its remote control, and cannot wait.
+    let steps = json!({ "supported_features": 1024 + 4096 });
+    let to = |player| Some(Command::MediaPlayer(player));
+    let cases = [
+        (&all, "previous", "", to(MediaPlayer::Previous)),
+        (&all, "pause", "", to(MediaPlayer::Pause)),
+        (&all, "next", "", to(MediaPlayer::Next)),
+        (&all, "volume", "35", to(MediaPlayer::Volume(0.35))),
+        (&all, "volume", "0", to(MediaPlayer::Volume(0.0))),
+        (&all, "mute", "", to(MediaPlayer::Mute(true))),
+        (&all, "unmute", "", None),
+        (&silent, "unmute", "", to(MediaPlayer::Mute(false))),
+        (&silent, "mute", "", None),
+        (
+            &all,
+            "source",
+            "Radio",
+            to(MediaPlayer::Source("Radio".to_owned())),
+        ),
+        (&all, "turn_off", "", to(MediaPlayer::Off)),
+        // It plays already.
+        (&all, "play", "", None),
+        (&steps, "stop", "", to(MediaPlayer::Stop)),
+        (&steps, "louder", "", to(MediaPlayer::VolumeUp)),
+        (&steps, "quieter", "", to(MediaPlayer::VolumeDown)),
+    ];
+    arrives("media_player", "playing", cases).await
 }
 
 /// Somebody sets both temperatures one after the other, and the device takes its

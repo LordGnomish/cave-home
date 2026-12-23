@@ -79,6 +79,50 @@ type Row = (
     Option<&'static str>,
 );
 
+/// What plays, and can be asked for what it has said.
+fn players() -> Vec<Row> {
+    vec![
+        (
+            "media_player",
+            "playing",
+            json!({ "supported_features": 384 }),
+            Some("Playing"),
+            Some("turn_off"),
+        ),
+        (
+            "media_player",
+            "paused",
+            json!({ "supported_features": 256 }),
+            Some("Paused"),
+            Some("turn_off"),
+        ),
+        // A loudspeaker that is always on.
+        (
+            "media_player",
+            "playing",
+            json!({ "supported_features": 16385 }),
+            Some("Playing"),
+            Some("pause"),
+        ),
+        (
+            "media_player",
+            "idle",
+            json!({ "supported_features": 16385 }),
+            Some("On"),
+            Some("play"),
+        ),
+        // It has not said that it can be switched on, or anything at all.
+        (
+            "media_player",
+            "off",
+            json!({ "supported_features": 256 }),
+            Some("Off"),
+            None,
+        ),
+        ("media_player", "playing", json!({}), Some("Playing"), None),
+    ]
+}
+
 /// The devices that can be asked for something.
 fn reports() -> Vec<Row> {
     let nothing = || json!({});
@@ -134,30 +178,7 @@ fn reports() -> Vec<Row> {
         ("lock", "locking", nothing(), Some("Locking"), None),
         // Two buttons; this is the first one.
         ("lock", "jammed", nothing(), Some("Jammed"), Some("lock")),
-        (
-            "media_player",
-            "playing",
-            json!({ "supported_features": 384 }),
-            Some("On"),
-            Some("turn_off"),
-        ),
-        (
-            "media_player",
-            "paused",
-            json!({ "supported_features": 256 }),
-            Some("On"),
-            Some("turn_off"),
-        ),
-        // It has not said that it can be switched on, or the gate that it can
-        // be closed.
-        (
-            "media_player",
-            "off",
-            json!({ "supported_features": 256 }),
-            Some("Off"),
-            None,
-        ),
-        ("media_player", "playing", nothing(), Some("On"), None),
+        // This gate has not said that it can be closed.
         (
             "cover",
             "open",
@@ -290,6 +311,7 @@ async fn every_kind_of_device_says_what_it_has_reported() -> TestResult {
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
     let mut rows = reports();
+    rows.extend(players());
     rows.extend(measured());
     rows.extend(sensors());
     let mut ids = Vec::new();

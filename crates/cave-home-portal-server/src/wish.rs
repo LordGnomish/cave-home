@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What happens when somebody sets something on the page of a device: how
-//! bright, which colour, how far open.
+//! bright, which colour, how far open, how loud.
 //!
 //! It is a call of a service of the home, as for a button ([`crate::action`]),
 //! and the device is asked only for what its page offers at this moment
@@ -122,7 +122,15 @@ fn call(wish: &Wish) -> (&'static str, Value) {
         Wish::Choice(Choice::Mode, mode) => ("set_hvac_mode", json!({ "hvac_mode": mode })),
         Wish::Choice(Choice::Programme, one) => ("set_preset_mode", json!({ "preset_mode": one })),
         Wish::Choice(Choice::FanSpeed, one) => ("set_fan_mode", json!({ "fan_mode": one })),
-        Wish::WithCode(kind) => (action::service(*kind), json!({})),
+        Wish::Choice(Choice::Source, one) => ("select_source", json!({ "source": one })),
+        Wish::Volume(percent) => {
+            let level = f64::from(*percent) / 100.0;
+            ("volume_set", json!({ "volume_level": level }))
+        }
+        Wish::Louder => ("volume_up", json!({})),
+        Wish::Quieter => ("volume_down", json!({})),
+        Wish::Mute(is_silent) => ("volume_mute", json!({ "is_volume_muted": is_silent })),
+        Wish::WithCode(kind) | Wish::Player(kind) => (action::service(*kind), json!({})),
     }
 }
 
@@ -156,7 +164,7 @@ mod tests {
     const CODE: &str = "2580";
 
     /// Everything a page can ask for.
-    const WISHES: [(&str, &str); 22] = [
+    const WISHES: [(&str, &str); 33] = [
         ("brightness", "40"),
         ("white", "40"),
         ("colour", "#00ff00"),
@@ -179,6 +187,17 @@ mod tests {
         ("programme", "eco"),
         ("fan_speed", "auto"),
         ("fan_speed", "Fast"),
+        ("previous", ""),
+        ("play", ""),
+        ("pause", ""),
+        ("next", ""),
+        ("volume", "0"),
+        ("volume", "40"),
+        ("quieter", ""),
+        ("louder", ""),
+        ("mute", ""),
+        ("unmute", ""),
+        ("source", "TV"),
     ];
 
     /// What a device may say: its kind, its state and its attributes.
@@ -259,6 +278,30 @@ mod tests {
         thermostats.collect()
     }
 
+    /// With each of the features alone, with all but each, and with all of them.
+    fn players() -> Vec<Said> {
+        let every = [1, 4, 8, 16, 32, 128, 256, 1024, 2048, 4096, 16384];
+        let all: u32 = every.iter().sum();
+        let without = every.map(|feature| all - feature);
+        let features = every.into_iter().chain(without).chain([0, all]);
+        let players = features.flat_map(|features| {
+            let states = ["playing", "paused", "idle", "on", "buffering", "off"];
+            states.map(|state| {
+                [false, true].map(|is_a_guess| {
+                    let says = json!({
+                        "supported_features": features,
+                        "assumed_state": is_a_guess,
+                        "is_volume_muted": is_a_guess,
+                        "volume_level": 0.4,
+                        "source_list": ["TV", "Radio"],
+                    });
+                    ("media_player", state, says)
+                })
+            })
+        });
+        players.flatten().collect()
+    }
+
     /// The page and the home read by themselves what a device can do. They have
     /// to come to the same: a button that the home refuses would be there for
     /// nothing.
@@ -277,7 +320,8 @@ mod tests {
             hub.home.add_entity(entity, Some(device.clone()))
         };
         let covers = covers().into_iter().chain(locks());
-        let everything = lights().into_iter().chain(covers).chain(thermostats());
+        let everything = lights().into_iter().chain(covers);
+        let everything = everything.chain(thermostats()).chain(players());
         let codes = Codes::default();
         let mut asked = 0;
         for (domain, state, attributes) in everything {
@@ -308,8 +352,8 @@ mod tests {
                         assert_eq!((done, times), (Ok(()), 1), "{what}");
                         asked += 1;
                     }
-                    // It is locked already, or this is the button of its tile.
-                    None if done.is_ok() && domain == "lock" => {
+                    // It is as wanted already, or this is the button of its tile.
+                    None if done.is_ok() && ["lock", "media_player"].contains(&domain) => {
                         let tile = viewmodel::tile(&entity, &reported, Lang::En);
                         let mut actions = tile.actions.iter();
                         let has_one = actions.any(|action| action.kind.word() == word);
@@ -322,7 +366,7 @@ mod tests {
                 }
             }
         }
-        assert!(asked > 1900, "{asked}");
+        assert!(asked > 2900, "{asked}");
         Ok(())
     }
 }

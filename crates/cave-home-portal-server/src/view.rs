@@ -112,12 +112,11 @@ pub fn kind(id: &str) -> Option<Domain> {
 /// What the pages read of the `state` of a device of `domain`.
 fn reported(domain: Domain, state: &State) -> EntityState {
     let mut shown = EntityState::on_off(&state.state);
-    let number = |name: &str| state.attributes.get(name).and_then(Value::as_f64);
     let text = |name: &str| text(state, name);
     if let Some(class) = text("device_class") {
         shown = shown.with_string("device_class", class);
     }
-    let (name, value) = match domain {
+    let value = match domain {
         Domain::Light => return light(shown, state),
         Domain::Cover => return cover(shown, state),
         Domain::Lock => {
@@ -131,7 +130,7 @@ fn reported(domain: Domain, state: &State) -> EntityState {
             };
         }
         Domain::Climate => return thermostat(shown, state),
-        Domain::MediaPlayer => ("supported_features", number("supported_features")),
+        Domain::MediaPlayer => return player(shown, state),
         // The state of a sensor is text. Home Assistant takes it for a number
         // if it has a unit, a state class, or a class of something that is
         // measured (frontend, src/common/entity/compute_state_display.ts): the
@@ -145,16 +144,16 @@ fn reported(domain: Domain, state: &State) -> EntityState {
                 // `nan` or `inf`: a thermometer that has lost its probe.
                 return EntityState::on_off("unknown");
             }
-            ("value", value)
+            value
         }
         _ => return shown,
     };
     if let Some(value) = value {
-        shown = shown.with_number(name, value);
+        shown = shown.with_number("value", value);
     }
     match text("unit_of_measurement") {
-        Some(unit) if domain == Domain::Sensor => shown.with_string("unit", unit),
-        _ => shown,
+        Some(unit) => shown.with_string("unit", unit),
+        None => shown,
     }
 }
 
@@ -186,6 +185,13 @@ fn with_texts(shown: EntityState, state: &State, names: &[&str]) -> EntityState 
             Some(text) => shown.with_string(name, text),
             None => shown,
         })
+}
+
+/// `shown` with those of `names` that are true in `state`.
+fn with_flags(shown: EntityState, state: &State, names: &[&str]) -> EntityState {
+    let is_true = |name: &&&str| state.attributes.get(**name) == Some(&Value::Bool(true));
+    let names = names.iter().filter(is_true);
+    names.fold(shown, |shown, name| shown.with_string(name, "yes"))
 }
 
 /// `shown` with the lists of texts of `state` that have one of these `names`.
@@ -269,8 +275,24 @@ fn cover(shown: EntityState, state: &State) -> EntityState {
     let shut = shut.and_then(Value::as_array).into_iter().flatten();
     let shut = shut.filter_map(Value::as_f64).map(|at| at.to_string());
     let shown = shown.with_list("closed_tilt_positions", shut);
-    if state.attributes.get("assumed_state") == Some(&Value::Bool(true)) {
-        return shown.with_string("assumed_state", "yes");
-    }
-    shown
+    with_flags(shown, state, &["assumed_state"])
+}
+
+/// What plays, how loud and from where, and what a player can do.
+fn player(shown: EntityState, state: &State) -> EntityState {
+    let numbers = ["volume_level", "supported_features"];
+    let shown = with_numbers(shown, state, &numbers.map(|name| (name, name)));
+    let texts = [
+        "source",
+        "media_title",
+        "media_content_type",
+        "media_artist",
+        "media_playlist",
+        "media_series_title",
+        "media_channel",
+        "app_name",
+    ];
+    let shown = with_texts(shown, state, &texts);
+    let shown = with_lists(shown, state, &["source_list"]);
+    with_flags(shown, state, &["is_volume_muted", "assumed_state"])
 }
