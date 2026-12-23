@@ -29,6 +29,9 @@
 //! | 18.x | 1 byte  | call or learn a scene                              |
 //! | 20.x | 1 byte  | modes of heating and cooling                       |
 //! | 29.x | 8 byte  | signed 64-bit                                      |
+//! | 232.x| 3 byte  | red, green and blue                                |
+//! | 242.x| 6 byte  | point of the CIE 1931 color space and brightness   |
+//! | 251.x| 6 byte  | red, green, blue and white                         |
 
 use crate::error::{KnxError, Result};
 
@@ -981,6 +984,117 @@ pub mod dpt29 {
             ))
         })?;
         Ok(i64::from_be_bytes(bytes))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// DPT 232.x, 242.x and 251.x — colors.
+// ---------------------------------------------------------------------------
+
+/// DPT 232.600: red, green and blue.
+pub mod dpt232 {
+    use super::{Result, expect_len};
+
+    #[must_use]
+    pub const fn encode(color: [u8; 3]) -> [u8; 3] {
+        color
+    }
+
+    /// # Errors
+    /// There are not three bytes.
+    pub fn decode(bytes: &[u8]) -> Result<[u8; 3]> {
+        expect_len(bytes, 3, "DPT 232")?;
+        Ok([bytes[0], bytes[1], bytes[2]])
+    }
+}
+
+/// DPT 242.600: a point of the CIE 1931 color space and a brightness.
+pub mod dpt242 {
+    use super::{Result, conv, expect_len};
+
+    /// What is `None` stays as it is.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub struct Xyy {
+        /// `x` and `y`, both from 0 to 1.
+        pub point: Option<(f64, f64)>,
+        pub brightness: Option<u8>,
+    }
+
+    const POINT: u8 = 2;
+    const BRIGHTNESS: u8 = 1;
+
+    /// # Errors
+    /// The point is not between 0 and 1.
+    pub fn encode(color: Xyy) -> Result<[u8; 6]> {
+        let (x, y) = color.point.unwrap_or_default();
+        if !((0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y)) {
+            return Err(conv(format!("DPT 242: ({x}, {y}) is not between 0 and 1")));
+        }
+        let axis = |value: f64| ((value * 65535.0).round_ties_even() as u16).to_be_bytes();
+        let ([x0, x1], [y0, y1]) = (axis(x), axis(y));
+        let point = if color.point.is_some() { POINT } else { 0 };
+        let brightness = color.brightness.map_or(0, |_| BRIGHTNESS);
+        let is_valid = point | brightness;
+        Ok([x0, x1, y0, y1, color.brightness.unwrap_or(0), is_valid])
+    }
+
+    /// The point with five digits: more are not in it.
+    ///
+    /// # Errors
+    /// There are not six bytes.
+    pub fn decode(bytes: &[u8]) -> Result<Xyy> {
+        expect_len(bytes, 6, "DPT 242")?;
+        let axis = |high: u8, low: u8| {
+            let value = f64::from(u16::from_be_bytes([high, low])) / 65535.0;
+            (value * 100_000.0).round_ties_even() / 100_000.0
+        };
+        let point = (axis(bytes[0], bytes[1]), axis(bytes[2], bytes[3]));
+        Ok(Xyy {
+            point: (bytes[5] & POINT != 0).then_some(point),
+            brightness: (bytes[5] & BRIGHTNESS != 0).then_some(bytes[4]),
+        })
+    }
+}
+
+/// DPT 251.600: red, green, blue and white.
+pub mod dpt251 {
+    use super::{Result, expect_len};
+
+    /// Red, green, blue and white. What is `None` stays as it is.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Rgbw(pub [Option<u8>; 4]);
+
+    impl Rgbw {
+        #[must_use]
+        pub fn all(color: [u8; 4]) -> Self {
+            Self(color.map(Some))
+        }
+    }
+
+    /// The bit that says that a part is meant: 8 for red, 1 for white.
+    const fn bit(part: usize) -> u8 {
+        8 >> part
+    }
+
+    #[must_use]
+    pub fn encode(color: Rgbw) -> [u8; 6] {
+        let mut bytes = [0; 6];
+        for (part, value) in color.0.into_iter().enumerate() {
+            if let Some(value) = value {
+                bytes[part] = value;
+                bytes[5] |= bit(part);
+            }
+        }
+        bytes
+    }
+
+    /// # Errors
+    /// There are not six bytes.
+    pub fn decode(bytes: &[u8]) -> Result<Rgbw> {
+        expect_len(bytes, 6, "DPT 251")?;
+        Ok(Rgbw(std::array::from_fn(|part| {
+            (bytes[5] & bit(part) != 0).then_some(bytes[part])
+        })))
     }
 }
 
