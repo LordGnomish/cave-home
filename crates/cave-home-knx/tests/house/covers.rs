@@ -205,7 +205,8 @@ async fn somebody_at_the_wall_comes_first() -> TestResult {
 /// after that, so the blind does what the hub wants, and is stopped.
 #[tokio::test]
 async fn a_button_before_the_command_is_through() -> TestResult {
-    let (interface, hub) = shutter(QUICK).await?;
+    let slow = "  travelling_time_down: 1.0\n  travelling_time_up: 1.0\n";
+    let (interface, hub) = shutter(slow).await?;
     interface.says("3/0/1", DOWN)?;
     hub.until_it_is("cover.shutter", "closed").await?;
     interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(200));

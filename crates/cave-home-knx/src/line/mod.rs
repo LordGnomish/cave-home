@@ -334,10 +334,8 @@ impl Line {
     /// more.
     pub fn send(&mut self, ticket: u64, telegram: GroupTelegram) {
         match &mut self.state {
-            State::Open {
-                link,
-                since: Some(_),
-            } => link.send(ticket, telegram),
+            // One that is not open yet says so itself.
+            State::Open { link, .. } => link.send(ticket, telegram),
             _ => self
                 .events
                 .push_back(LineEvent::NotSent(ticket, NotSent::NoConnection)),

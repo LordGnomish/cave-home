@@ -91,7 +91,9 @@ async fn a_command_changes_nothing_until_the_lamp_says_so() -> TestResult {
     interface.question("1/1/1").await?;
     // How bright it would be does not say that it is on.
     interface.says("1/3/1", byte(77))?;
-    interface.says("1/1/1", OFF)?;
+    interface.says("1/0/2", ON)?;
+    hub.until_it_is("light.cellar", "on").await?;
+    assert_eq!(changes.so_far(), [""; 0]);
     interface.says("1/1/1", ON)?;
     hub.until_it_is("light.kitchen", "on").await?;
     assert_eq!(changes.so_far(), ["on"]);
