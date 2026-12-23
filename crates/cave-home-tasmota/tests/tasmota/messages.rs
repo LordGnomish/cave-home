@@ -12,18 +12,18 @@ const OFF: Option<bool> = Some(false);
 
 #[test]
 fn a_device_is_online_and_offline_as_its_last_will_says() -> TestResult {
-    let mut hub = Hub::new("tasmota_XXXXXX")?;
+    let mut hub = Hub::new("tasmota_005301")?;
     assert_eq!(hub.device.is_online(), None);
     // MQTT: the broker has kept `Online` for the hub.
-    let changes = hub.finds("tele/tasmota_XXXXXX/LWT", "Online")?;
+    let changes = hub.finds("tele/tasmota_005301/LWT", "Online")?;
     assert_eq!(changes, [Change::Online]);
     assert_eq!(hub.device.is_online(), Some(true));
     // The Will, published by the broker.
-    let changes = hub.hears("tele/tasmota_XXXXXX/LWT", "Offline")?;
+    let changes = hub.hears("tele/tasmota_005301/LWT", "Offline")?;
     assert_eq!(changes, [Change::Online]);
     assert_eq!(hub.device.is_online(), Some(false));
     // Twice the same is no news.
-    assert_eq!(hub.hears("tele/tasmota_XXXXXX/LWT", "Offline")?, []);
+    assert_eq!(hub.hears("tele/tasmota_005301/LWT", "Offline")?, []);
     Ok(())
 }
 
@@ -75,23 +75,26 @@ fn a_device_that_goes_to_sleep_is_not_online() -> TestResult {
     // DeepSleep: it says `Offline` itself, and until when it sleeps. The
     // answer to `DeepSleepTime` and the report of such a device are signs of
     // life like all others.
-    let mut hub = Hub::with_online("demo-sensor")?;
-    let going_to_sleep = r#"{"DeepSleep":{"Time":"2021-06-27T15:04:00","Epoch":1624799040}}"#;
-    assert_eq!(hub.hears("stat/demo-sensor/DEEPSLEEP", going_to_sleep)?, []);
+    let mut hub = Hub::with_online("garden-sensor")?;
+    let going_to_sleep = r#"{"DeepSleep":{"Time":"2026-12-23T15:00:00","Epoch":1798038000}}"#;
+    assert_eq!(
+        hub.hears("stat/garden-sensor/DEEPSLEEP", going_to_sleep)?,
+        []
+    );
     assert_eq!(hub.device.is_online(), Some(true), "not yet");
-    hub.hears("tele/demo-sensor/LWT", "Offline")?;
-    for topic in ["stat/demo-sensor/DEEPSLEEP", "stat/demo-sensor/RESULT"] {
+    hub.hears("tele/garden-sensor/LWT", "Offline")?;
+    for topic in ["stat/garden-sensor/DEEPSLEEP", "stat/garden-sensor/RESULT"] {
         assert_eq!(hub.hears(topic, going_to_sleep)?, []);
         assert_eq!(hub.device.is_online(), Some(false));
     }
     for (topic, payload) in [
-        ("stat/demo-sensor/RESULT", r#"{"DeepSleepTime":300}"#),
+        ("stat/garden-sensor/RESULT", r#"{"DeepSleepTime":900}"#),
         (
-            "tele/demo-sensor/STATE",
-            r#"{"Uptime":"0T00:00:14","Wifi":{"DeepSleep":300}}"#,
+            "tele/garden-sensor/STATE",
+            r#"{"Uptime":"0T00:00:21","Wifi":{"DeepSleep":900}}"#,
         ),
     ] {
-        hub.hears("tele/demo-sensor/LWT", "Offline")?;
+        hub.hears("tele/garden-sensor/LWT", "Offline")?;
         hub.hears(topic, payload)?;
         assert_eq!(hub.device.is_online(), Some(true), "{payload}");
     }
@@ -103,15 +106,15 @@ fn a_device_that_goes_to_sleep_is_not_online() -> TestResult {
 #[test]
 fn power_is_said_in_json_and_as_a_word_and_is_news_once() -> TestResult {
     // MQTT, "Command flow".
-    let mut hub = Hub::with_online("tasmota_switch")?;
-    let changes = hub.hears("stat/tasmota_switch/RESULT", r#"{"POWER":"OFF"}"#)?;
+    let mut hub = Hub::with_online("hall_lamp")?;
+    let changes = hub.hears("stat/hall_lamp/RESULT", r#"{"POWER":"OFF"}"#)?;
     assert_eq!(changes, [Change::Outputs, Change::Output(Output::FIRST)]);
     assert_eq!(hub.outputs(), [(1, OFF)]);
-    assert_eq!(hub.hears("stat/tasmota_switch/POWER", "OFF")?, []);
+    assert_eq!(hub.hears("stat/hall_lamp/POWER", "OFF")?, []);
 
-    let changes = hub.hears("stat/tasmota_switch/RESULT", r#"{"POWER":"ON"}"#)?;
+    let changes = hub.hears("stat/hall_lamp/RESULT", r#"{"POWER":"ON"}"#)?;
     assert_eq!(changes, [Change::Output(Output::FIRST)]);
-    assert_eq!(hub.hears("stat/tasmota_switch/POWER", "ON")?, []);
+    assert_eq!(hub.hears("stat/hall_lamp/POWER", "ON")?, []);
     assert_eq!(hub.device.is_on(Output::FIRST), ON);
     Ok(())
 }
@@ -119,10 +122,10 @@ fn power_is_said_in_json_and_as_a_word_and_is_news_once() -> TestResult {
 #[test]
 fn each_of_several_outputs_has_its_own_state() -> TestResult {
     // MQTT, "Examples"; TuyaMCU.
-    let mut hub = Hub::with_online("GD-30W")?;
-    hub.hears("stat/GD-30W/RESULT", r#"{"POWER1":"ON"}"#)?;
-    hub.hears("stat/GD-30W/POWER1", "ON")?;
-    hub.hears("stat/GD-30W/POWER4", "OFF")?;
+    let mut hub = Hub::with_online("floor-lamp")?;
+    hub.hears("stat/floor-lamp/RESULT", r#"{"POWER1":"ON"}"#)?;
+    hub.hears("stat/floor-lamp/POWER1", "ON")?;
+    hub.hears("stat/floor-lamp/POWER4", "OFF")?;
     assert_eq!(hub.outputs(), [(1, ON), (4, OFF)]);
     assert_eq!(hub.device.is_on(output(2)?), None);
     Ok(())
@@ -144,12 +147,12 @@ fn power_and_power1_are_the_same_output() -> TestResult {
 #[test]
 fn json_on_the_power_topic_is_read_as_json() -> TestResult {
     // DeepSleep: a device with SetOption4 says both on one topic.
-    let mut hub = Hub::with_online("demo-sensor")?;
-    hub.hears("stat/demo-sensor/POWER", r#"{"POWER":"ON"}"#)?;
+    let mut hub = Hub::with_online("garden-sensor")?;
+    hub.hears("stat/garden-sensor/POWER", r#"{"POWER":"ON"}"#)?;
     assert_eq!(hub.outputs(), [(1, ON)]);
-    assert_eq!(hub.hears("stat/demo-sensor/POWER", "ON")?, []);
+    assert_eq!(hub.hears("stat/garden-sensor/POWER", "ON")?, []);
     assert_eq!(
-        hub.hears("stat/demo-sensor/POWER", r#"{"POWER":"OFF"}"#)?,
+        hub.hears("stat/garden-sensor/POWER", r#"{"POWER":"OFF"}"#)?,
         [Change::Output(Output::FIRST)]
     );
     Ok(())
@@ -161,7 +164,7 @@ fn a_regular_report_has_all_outputs() -> TestResult {
     let mut hub = Hub::with_online("tasmota")?;
     hub.hears(
         "tele/tasmota/STATE",
-        r#"{"Time":"2019-10-31T11:14:59","Uptime":"0T18:36:12","UptimeSec":66972,"Vcc":3.423,"Heap":28,"SleepMode":"Dynamic","Sleep":50,"LoadAvg":19,"MqttCount":6,"POWER":"OFF","Wifi":{"AP":1,"SSId":"Home","BSSId":"00:00:5E:00:53:F0","Channel":13,"RSSI":100,"LinkCount":1,"Downtime":"0T00:00:06"}}"#,
+        r#"{"Time":"2026-12-23T07:45:10","Uptime":"2T03:14:05","UptimeSec":184445,"Vcc":3.3,"Heap":26,"SleepMode":"Dynamic","Sleep":50,"LoadAvg":21,"MqttCount":3,"POWER":"OFF","Wifi":{"AP":1,"SSId":"OurHome","BSSId":"00:00:5E:00:53:10","Channel":6,"RSSI":74,"LinkCount":2,"Downtime":"0T00:00:04"}}"#,
     )?;
     assert_eq!(hub.outputs(), [(1, OFF)]);
     assert_eq!(hub.device.light(), None);
@@ -169,7 +172,7 @@ fn a_regular_report_has_all_outputs() -> TestResult {
     // DeepSleep: a device without any. What was heard before is gone.
     let changes = hub.hears(
         "tele/tasmota/STATE",
-        r#"{"Time":"2019-09-04T13:08:48","Epoch":1567595328,"Uptime":"0T00:00:14","UptimeSec":14,"Heap":24,"SleepMode":"Dynamic","Sleep":50,"LoadAvg":20,"MqttCount":1,"Wifi":{"AP":1,"SSId":"Home","BSSId":"00:00:5E:00:53:F0","Channel":11,"RSSI":100,"LinkCount":1,"Downtime":"0T00:00:08","DeepSleep":300,"Heap":25160}}"#,
+        r#"{"Time":"2026-12-23T07:50:02","Epoch":1798012202,"Uptime":"0T00:00:21","UptimeSec":21,"Heap":23,"SleepMode":"Dynamic","Sleep":50,"LoadAvg":24,"MqttCount":1,"Wifi":{"AP":1,"SSId":"OurHome","BSSId":"00:00:5E:00:53:10","Channel":6,"RSSI":61,"LinkCount":1,"Downtime":"0T00:00:05","DeepSleep":900,"Heap":24800}}"#,
     )?;
     assert_eq!(changes, [Change::Outputs]);
     assert_eq!(hub.outputs(), []);
@@ -226,7 +229,7 @@ fn own_words_come_before_those_of_the_documentation() -> TestResult {
 fn numbers_and_other_spellings_of_on_and_off_are_understood() -> TestResult {
     // Commands, "How to use commands": 0, off and false; 1, on and true.
     // Rules has a message with "1".
-    let mut hub = Hub::with_online("wemos-4")?;
+    let mut hub = Hub::with_online("kettle")?;
     for (value, expected) in [
         (r#""1""#, ON),
         (r#""0""#, OFF),
@@ -238,9 +241,9 @@ fn numbers_and_other_spellings_of_on_and_off_are_understood() -> TestResult {
         (r#""Off""#, OFF),
         (r#""TRUE""#, ON),
     ] {
-        hub.hears("stat/wemos-4/RESULT", format!(r#"{{"POWER1":{value}}}"#))?;
+        hub.hears("stat/kettle/RESULT", format!(r#"{{"POWER1":{value}}}"#))?;
         assert_eq!(hub.device.is_on(Output::FIRST), expected, "{value}");
-        hub.hears("stat/wemos-4/POWER1", value.trim_matches('"'))?;
+        hub.hears("stat/kettle/POWER1", value.trim_matches('"'))?;
         assert_eq!(hub.device.is_on(Output::FIRST), expected, "{value}");
     }
     Ok(())
@@ -249,17 +252,17 @@ fn numbers_and_other_spellings_of_on_and_off_are_understood() -> TestResult {
 #[test]
 fn an_output_whose_state_cannot_be_read_is_there_all_the_same() -> TestResult {
     // openHAB: a report with `"POWER":"POWER"`.
-    let mut hub = Hub::with_online("tasmota-E8A6E4")?;
+    let mut hub = Hub::with_online("heater")?;
     hub.hears(
-        "tele/tasmota-E8A6E4/STATE",
-        r#"{"Time":"2017-07-25T12:06:28", "Uptime":68, "Vcc":3.122, "POWER":"POWER", "Wifi":{"AP":1, "SSID":"Home", "RSSI":100, "APMac":"00:00:5E:00:53:F0"}}"#,
+        "tele/heater/STATE",
+        r#"{"Time":"2026-12-23T08:10:00", "Uptime":340, "Vcc":3.2, "POWER":"POWER", "Wifi":{"AP":1, "SSID":"OurHome", "RSSI":88, "APMac":"00:00:5E:00:53:10"}}"#,
     )?;
     assert_eq!(hub.outputs(), [(1, None)]);
-    hub.hears("stat/tasmota-E8A6E4/RESULT", r#"{"POWER":"OFF"}"#)?;
+    hub.hears("stat/heater/RESULT", r#"{"POWER":"OFF"}"#)?;
     assert_eq!(hub.outputs(), [(1, OFF)]);
 
     hub.hears(
-        "tele/tasmota-E8A6E4/STATE",
+        "tele/heater/STATE",
         r#"{"POWER1":null,"POWER2":["ON"],"POWER3":"ON","POWER4":""}"#,
     )?;
     assert_eq!(hub.outputs(), [(1, None), (2, None), (3, ON), (4, None)]);
@@ -295,27 +298,27 @@ fn power_of_something_else_is_no_output() -> TestResult {
         // Matter.
         (
             "stat/tasmota/RESULT",
-            r#"{"MtrUpdate":{"Ep":9,"Name":"Light0","Power":true}}"#,
+            r#"{"MtrUpdate":{"Ep":4,"Name":"Pantry","Power":true}}"#,
         ),
-        ("stat/tasmota/COMMAND", r#"{"Name":"Light0","Power":1}"#),
+        ("stat/tasmota/COMMAND", r#"{"Name":"Pantry","Power":1}"#),
         // Commands, `ZbReceived`: a lamp behind a gateway.
         (
             "tele/tasmota/SENSOR",
-            r#"{"ZbReceived":{"0x5ADF":{"Dimmer":254,"Endpoint":1,"LinkQuality":70}}}"#,
+            r#"{"ZbReceived":{"0x1C4E":{"Dimmer":130,"Endpoint":1,"LinkQuality":55}}}"#,
         ),
         // MCP230xx.
         (
             "stat/tasmota/RESULT",
-            r#"{"S29cmnd_D0":{"COMMAND":"ON","STATE":"ON"}}"#,
+            r#"{"S29cmnd_D3":{"COMMAND":"ON","STATE":"ON"}}"#,
         ),
         // Buttons-and-Switches: the household names a switch as it likes.
         (
             "tele/tasmota/SENSOR",
-            r#"{"Time":"2021-01-01T00:00:00","Switch1":"OFF"}"#,
+            r#"{"Time":"2026-12-23T08:00:00","Switch1":"OFF"}"#,
         ),
         (
             "tele/tasmota/SENSOR",
-            r#"{"Time":"2021-01-01T00:00:00","POWER":"ON","Dimmer":20}"#,
+            r#"{"Time":"2026-12-23T08:00:00","POWER":"ON","Dimmer":20}"#,
         ),
         // Numbers no output has.
         ("stat/tasmota/RESULT", r#"{"POWER0":"ON","POWER33":"ON"}"#),
@@ -337,10 +340,10 @@ fn power_of_something_else_is_no_output() -> TestResult {
 #[test]
 fn a_device_that_reports_a_brightness_is_a_light() -> TestResult {
     // TuyaMCU: five outputs and a brightness, on `stat`.
-    let mut hub = Hub::with_online("GD-30W")?;
+    let mut hub = Hub::with_online("floor-lamp")?;
     let changes = hub.hears(
-        "stat/GD-30W/STATE",
-        r#"{"Time":"2019-10-25T19:54:18","Uptime":"0T01:45:51","UptimeSec":6351,"Heap":27,"SleepMode":"Dynamic","Sleep":0,"LoadAvg":999,"MqttCount":1,"POWER1":"ON","POWER2":"OFF","POWER3":"ON","POWER4":"OFF","POWER5":"ON","Dimmer":100,"Fade":"OFF","Speed":1,"LedTable":"OFF","Wifi":{"AP":1,"SSId":"Home","BSSId":"00:00:5E:00:53:F0","Channel":10,"RSSI":24,"LinkCount":1,"Downtime":"0T00:00:08"}}"#,
+        "stat/floor-lamp/STATE",
+        r#"{"Time":"2026-12-23T19:20:30","Uptime":"1T02:03:04","UptimeSec":93784,"Heap":25,"SleepMode":"Dynamic","Sleep":0,"LoadAvg":980,"MqttCount":2,"POWER1":"ON","POWER2":"OFF","POWER3":"ON","POWER4":"OFF","POWER5":"ON","Dimmer":70,"Fade":"OFF","Speed":1,"LedTable":"OFF","Wifi":{"AP":1,"SSId":"OurHome","BSSId":"00:00:5E:00:53:10","Channel":6,"RSSI":48,"LinkCount":1,"Downtime":"0T00:00:07"}}"#,
     )?;
     assert_eq!(
         hub.outputs(),
@@ -352,7 +355,7 @@ fn a_device_that_reports_a_brightness_is_a_light() -> TestResult {
             // Home-Assistant, Commands: relays are numbered before lights.
             output: output(5)?,
             kind: LightKind::Dimmable,
-            brightness: Some(100),
+            brightness: Some(70),
             white_temperature: None,
             color: None,
             white: None,
@@ -589,17 +592,17 @@ fn a_device_that_is_set_up_differently_after_a_restart_is_what_it_is_now() -> Te
 
 #[test]
 fn a_plug_that_measures_energy_is_not_a_light() -> TestResult {
-    let mut hub = Hub::with_online("pow1")?;
-    hub.hears("tele/pow1/STATE", r#"{"Vcc":3.504,"POWER":"ON"}"#)?;
-    // Sonoff-Pow-R2.
+    let mut hub = Hub::with_online("washer")?;
+    hub.hears("tele/washer/STATE", r#"{"Vcc":3.3,"POWER":"ON"}"#)?;
+    // The form is described in Sonoff-Pow-R2.
     for (topic, payload) in [
         (
-            "tele/pow1/SENSOR",
-            r#"{"Time":"2018-02-15T17:37:10","ENERGY":{"TotalStartTime":"2018-11-14T18:39:40","Total":6.294,"Yesterday":5.340,"Today":0.954,"Period":217,"Power":2635,"ApparentPower":2650,"ReactivePower":282,"Factor":0.99,"Voltage":227,"Current":11.661}}"#,
+            "tele/washer/SENSOR",
+            r#"{"Time":"2026-12-23T18:05:00","ENERGY":{"TotalStartTime":"2026-10-01T09:30:00","Total":41.7,"Yesterday":0.92,"Today":1.31,"Period":155,"Power":1870,"ApparentPower":1928,"ReactivePower":469,"Factor":0.97,"Voltage":231,"Current":8.345}}"#,
         ),
         (
-            "stat/pow1/STATUS8",
-            r#"{"StatusSNS":{"Time":"2018-11-15T08:54:18","ENERGY":{"TotalStartTime":"2018-11-14T18:39:40","Total":6.404,"Yesterday":5.340,"Today":1.064,"Power":2629,"ApparentPower":2645,"ReactivePower":288,"Factor":0.99,"Voltage":226,"Current":11.677}}}"#,
+            "stat/washer/STATUS8",
+            r#"{"StatusSNS":{"Time":"2026-12-23T18:05:12","ENERGY":{"TotalStartTime":"2026-10-01T09:30:00","Total":41.8,"Yesterday":0.92,"Today":1.32,"Power":1858,"ApparentPower":1916,"ReactivePower":468,"Factor":0.97,"Voltage":230,"Current":8.33}}}"#,
         ),
     ] {
         assert_eq!(hub.hears(topic, payload)?, []);
@@ -614,15 +617,15 @@ fn a_plug_that_measures_energy_is_not_a_light() -> TestResult {
 #[test]
 fn a_device_says_model_and_firmware_when_it_starts() -> TestResult {
     // AWS-IoT has the values themselves, openHAB an object around them.
-    let values = r#"{"Module":"Sonoff Basic","Version":"9.0.0.2(sonoff)","FallbackTopic":"cmnd/DVES_005301_fb/","GroupTopic":"sonoffs"}"#;
+    let values = r#"{"Module":"Wall plug","Version":"12.4.0(plugs)","FallbackTopic":"cmnd/DVES_005301_fb/","GroupTopic":"plugs"}"#;
     for payload in [values.to_owned(), format!(r#"{{"Info1":{values}}}"#)] {
         let mut hub = Hub::with_online("tasmota")?;
         assert_eq!(
             hub.hears("tele/tasmota/INFO1", payload)?,
             [Change::Model, Change::Firmware]
         );
-        assert_eq!(hub.device.model(), Some("Sonoff Basic"));
-        assert_eq!(hub.device.firmware(), Some("9.0.0.2(sonoff)"));
+        assert_eq!(hub.device.model(), Some("Wall plug"));
+        assert_eq!(hub.device.firmware(), Some("12.4.0(plugs)"));
     }
     Ok(())
 }

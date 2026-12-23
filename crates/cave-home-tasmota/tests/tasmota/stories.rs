@@ -243,21 +243,21 @@ fn a_lamp_with_colors() -> TestResult {
 #[test]
 fn a_plug_that_measures_what_the_washing_machine_uses() -> TestResult {
     let mut home = Home::with(Tasmota {
-        topic: "pow1",
+        topic: "washer",
         device_name: "Washing machine",
         output_names: vec!["Washing machine"],
         outputs: vec![true],
         ..lamp()
     })?;
     home.device_starts()?;
-    // Sonoff-Pow-R2, "Telemetry", shortened.
+    // The form is described in Sonoff-Pow-R2.
     let sensor = (
-        "tele/pow1/SENSOR".to_owned(),
-        r#"{"Time":"2018-02-15T17:37:10","ENERGY":{"Total":6.294,"Power":2635,"Factor":0.99,"Voltage":227,"Current":11.661}}"#.to_owned(),
+        "tele/washer/SENSOR".to_owned(),
+        r#"{"Time":"2026-12-23T18:05:00","ENERGY":{"Total":41.7,"Power":1870,"Factor":0.97,"Voltage":231,"Current":8.345}}"#.to_owned(),
     );
     assert_eq!(home.hears(vec![sensor])?, []);
     // MQTT: more power than there should be.
-    let warning = ("tele/pow1/POWER_HIGH".to_owned(), "ON".to_owned());
+    let warning = ("tele/washer/POWER_HIGH".to_owned(), "ON".to_owned());
     assert_eq!(home.hears(vec![warning])?, []);
 
     assert_eq!(home.hub.device.light(), None);

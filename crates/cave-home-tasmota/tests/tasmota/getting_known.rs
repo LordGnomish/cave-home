@@ -41,7 +41,7 @@ const STATE: Message = (
 );
 const FIRMWARE: Message = (
     "stat/lamp/STATUS2",
-    r#"{"StatusFWR":{"Version":"9.0.0.2(sonoff)"}}"#,
+    r#"{"StatusFWR":{"Version":"12.4.0(plugs)"}}"#,
 );
 /// The regular report, which nobody has asked for.
 const REPORT: Message = (
@@ -99,7 +99,7 @@ fn a_device_is_asked_for_one_thing_after_the_other_and_for_each_once() -> TestRe
     let mut hub = known_lamp()?;
     assert_eq!(hub.device.address(), Some("00:00:5E:00:53:01".parse()?));
     assert_eq!(hub.device.name(), Some("Reading lamp"));
-    assert_eq!(hub.device.firmware(), Some("9.0.0.2(sonoff)"));
+    assert_eq!(hub.device.firmware(), Some("12.4.0(plugs)"));
     assert_eq!(hub.outputs(), [(1, Some(false))]);
     assert!(hub.device.light().is_some());
     assert!(asks_into_silence(&mut hub, 3600).is_empty());
@@ -112,7 +112,7 @@ fn a_device_is_not_asked_for_what_it_has_said_by_itself() -> TestResult {
     // What a device says after a start: AWS-IoT, DeepSleep.
     hub.hears(
         "tele/lamp/INFO1",
-        r#"{"Module":"Sonoff Basic","Version":"9.0.0.2(sonoff)"}"#,
+        r#"{"Module":"Wall plug","Version":"12.4.0(plugs)"}"#,
     )?;
     hub.hears(REPORT.0, REPORT.1)?;
     go_through(&mut hub, &INTERVIEW[..3])?;
@@ -199,9 +199,9 @@ fn the_questions_go_where_the_device_listens() -> TestResult {
             "lamp/cmnd/Status",
         ),
         (
-            "lights/%prefix%/%topic%/".parse()?,
-            "lights/tele/lamp/LWT",
-            "lights/cmnd/lamp/Status",
+            "plugs/%prefix%/%topic%/".parse()?,
+            "plugs/tele/lamp/LWT",
+            "plugs/cmnd/lamp/Status",
         ),
     ] {
         let mut hub = Hub::with_layout(full_topic, "lamp")?;
@@ -316,10 +316,10 @@ fn a_device_with_other_words_for_on_and_off_is_asked_for_them() -> TestResult {
 
 #[test]
 fn the_model_of_a_device_with_a_template_is_the_name_of_the_template() -> TestResult {
-    // Modules: module 0 "is named after the template NAME field". Templates.
+    // Modules, Templates: module 0 has the name of the template.
     let template = (
         "stat/lamp/RESULT",
-        r#"{"NAME":"Merged","GPIO":[416,0,418,0,417,2720,0,0,2624,32,2656,224,0,0],"FLAG":0,"BASE":45}"#,
+        r#"{"NAME":"Kitchen board","GPIO":[32,0,224,0,0,0,0,0,0,416,417,418,0,0],"FLAG":0,"BASE":18}"#,
     );
     let with_template = (
         "stat/lamp/STATUS",
@@ -330,7 +330,7 @@ fn the_model_of_a_device_with_a_template_is_the_name_of_the_template() -> TestRe
     interview.push((("cmnd/lamp/Template", ""), template));
     let mut hub = Hub::with_online("lamp")?;
     go_through(&mut hub, &interview)?;
-    assert_eq!(hub.device.model(), Some("Merged"));
+    assert_eq!(hub.device.model(), Some("Kitchen board"));
     assert_eq!(hub.asks(), None);
 
     // A device that has said its model by itself is not asked.
@@ -507,8 +507,7 @@ fn what_a_new_device_said_before_its_address_is_asked_again() -> TestResult {
 
 #[test]
 fn two_devices_with_one_topic_are_noticed() -> TestResult {
-    // FAQ: "You have more than one device connected with the same %topic%".
-    // Both hear the question, and both answer.
+    // FAQ: a common mistake. Both hear the question, and both answer.
     let mut hub = Hub::with_online("lamp")?;
     assert_eq!(hub.asks(), Some(asked(ASK_ADDRESS)));
     assert_eq!(hub.hears(ADDRESS.0, ADDRESS.1)?, [Change::Address]);

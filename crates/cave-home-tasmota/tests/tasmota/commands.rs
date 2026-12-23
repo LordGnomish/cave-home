@@ -54,7 +54,7 @@ fn an_output_goes_on_and_off_and_changes_over() -> TestResult {
 
 #[test]
 fn each_output_is_told_by_its_number() -> TestResult {
-    // MQTT: "`cmnd/tasmota/POWER4 off` turns off the 4th relay".
+    // MQTT: the number of the relay stands behind `POWER`.
     let hub = device_with(r#"{"POWER1":"OFF","POWER4":"ON"}"#)?;
     let fourth = output(4)?;
     assert_eq!(
@@ -253,9 +253,9 @@ fn a_command_goes_where_the_device_listens() -> TestResult {
             "lamp/cmnd/POWER1",
         ),
         (
-            "tasmota/bedroom/%topic%/%prefix%/".parse()?,
-            "tasmota/bedroom/lamp/tele/STATE",
-            "tasmota/bedroom/lamp/cmnd/POWER1",
+            "house/nursery/%topic%/%prefix%/".parse()?,
+            "house/nursery/lamp/tele/STATE",
+            "house/nursery/lamp/cmnd/POWER1",
         ),
     ] {
         let mut hub = Hub::with_layout(full_topic, "lamp")?;
