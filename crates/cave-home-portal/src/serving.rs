@@ -6,24 +6,30 @@
 //! |---|---|
 //! | `GET` [`HOME`] | [`Pages::home`], with [`PAGE_HEADERS`] |
 //! | `POST` [`ACTION`] with [`field::ENTITY`], [`field::ACTION`], [`field::TOKEN`] | `303 See Other` to [`HOME`] as soon as the device has been told, or [`Pages::problem`] with [`Problem::status`] |
-//! | `GET` [`EVENTS`] | the events of [`crate::live`], with [`EVENT_HEADERS`] |
+//! | `GET` [`Address::Device`] | [`Pages::device`], with [`PAGE_HEADERS`] |
+//! | `POST` [`Address::Device`] with the fields of [`ACTION`], and [`field::VALUE`] for what needs one | `303 See Other` to the same address, or as for [`ACTION`] |
+//! | `GET` [`EVENTS`] | the events of [`crate::live`] for the home, with [`EVENT_HEADERS`] |
+//! | `GET` [`Address::events`] | the events for that page |
 //! | `GET` [`SIGN_IN`] | [`Pages::sign_in`], with [`PAGE_HEADERS`] |
 //! | `POST` [`SIGN_IN`] with [`field::NAME`], [`field::PASSWORD`], [`field::TOKEN`] | `303 See Other` to [`HOME`], or [`Pages::sign_in`] again |
 //! | `GET` of an address [`file()`] knows | the file, with [`File::headers`]; without a sign-in, the page for signing in needs them too |
 //!
 //! Somebody who has to sign in first is sent to [`SIGN_IN`] with `303 See
-//! Other`, from [`HOME`], [`ACTION`] and [`EVENTS`] alike: the script of the
-//! page follows and opens the sign-in. It makes no difference whether a form
-//! comes from the script or from the browser itself; the answer is the same.
+//! Other`, from [`HOME`], [`ACTION`], [`EVENTS`] and every [`Address`] alike:
+//! the script of the page follows and opens the sign-in. It makes no difference
+//! whether a form comes from the script or from the browser itself; the answer
+//! is the same.
 //!
+//! [`Pages::device`]: crate::page::Pages::device
 //! [`Pages::home`]: crate::page::Pages::home
 //! [`Pages::sign_in`]: crate::page::Pages::sign_in
 //! [`Pages::problem`]: crate::page::Pages::problem
 //! [`Problem::status`]: crate::page::Problem::status
 
-use crate::palette::{Colour, Palette};
+use crate::palette::{Colour, Palette, WHITES};
 use crate::theme::{Mode, Theme};
 use std::borrow::Cow;
+use std::fmt::Write;
 
 /// The page of the home.
 pub const HOME: &str = "/";
@@ -37,12 +43,115 @@ pub const EVENTS: &str = "/events";
 /// The page for signing in, and where its form goes.
 pub const SIGN_IN: &str = "/sign-in";
 
+/// In front of the id of a device.
+const DEVICE: &str = "/device/";
+
+/// In the address of the events, in front of the page they are for.
+const FOR_THE_PAGE: &str = "page=";
+
+/// Where a page with devices on it is.
+///
+/// Its forms go to it as well, except for those of the home, and lead back to
+/// it. An id is in it with a `%` and two digits for every byte that an address
+/// does not have as it is (RFC 3986, section 2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Address {
+    /// [`HOME`]. Its forms go to [`ACTION`].
+    Home,
+    /// The page of the device with this id.
+    Device(String),
+}
+
+impl Address {
+    /// The page at `path`, `None` if there is none that has devices.
+    #[must_use]
+    pub fn of(path: &str) -> Option<Self> {
+        if path == HOME {
+            return Some(Self::Home);
+        }
+        let id = decoded(path.strip_prefix(DEVICE)?)?;
+        (!id.is_empty()).then_some(Self::Device(id))
+    }
+
+    /// The page that asks for its events with `query`, the part of the address
+    /// behind the `?`.
+    #[must_use]
+    pub fn of_events(query: Option<&str>) -> Option<Self> {
+        query.map_or(Some(Self::Home), |query| {
+            Self::of(query.strip_prefix(FOR_THE_PAGE)?)
+        })
+    }
+
+    /// The path of the page.
+    #[must_use]
+    pub fn path(&self) -> String {
+        match self {
+            Self::Home => HOME.to_owned(),
+            Self::Device(id) => format!("{DEVICE}{}", encoded(id)),
+        }
+    }
+
+    /// Where the forms of the page go.
+    #[must_use]
+    pub fn forms(&self) -> String {
+        match self {
+            Self::Home => ACTION.to_owned(),
+            Self::Device(_) => self.path(),
+        }
+    }
+
+    /// Where the page gets its events from.
+    #[must_use]
+    pub fn events(&self) -> String {
+        match self {
+            Self::Home => EVENTS.to_owned(),
+            Self::Device(_) => format!("{EVENTS}?{FOR_THE_PAGE}{}", self.path()),
+        }
+    }
+}
+
+/// `id` as a part of an address.
+fn encoded(id: &str) -> String {
+    let mut encoded = String::with_capacity(id.len());
+    for byte in id.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            // Writing to a string does not fail.
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+    encoded
+}
+
+/// The id behind a part of an address, `None` if it is not written the way
+/// [`encoded`] writes it: one page has one address.
+fn decoded(part: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(part.len());
+    let mut rest = part.bytes();
+    while let Some(byte) = rest.next() {
+        bytes.push(if byte == b'%' {
+            let mut digit = || char::from(rest.next()?).to_digit(16);
+            let (high, low) = (digit()?, digit()?);
+            u8::try_from(16 * high + low).ok()?
+        } else {
+            byte
+        });
+    }
+    let id = String::from_utf8(bytes).ok()?;
+    (encoded(&id) == part).then_some(id)
+}
+
 /// The names of the fields in the forms.
 pub mod field {
     /// The id of the device.
     pub const ENTITY: &str = "entity";
-    /// What to do, as [`crate::viewmodel::ActionKind::from_word`] reads it.
+    /// What to do: one of the actions of a tile
+    /// ([`crate::viewmodel::ActionKind::from_word`]), or something else that the
+    /// page of a device offers ([`crate::control::Wish::read`]).
     pub const ACTION: &str = "action";
+    /// How much, or which one: for what the page of a device offers.
+    pub const VALUE: &str = "value";
     /// The form token the server gave with the page.
     pub const TOKEN: &str = "token";
     /// The name of the person who signs in.
@@ -175,6 +284,7 @@ pub(crate) fn colours_address(theme: &Theme) -> String {
 fn colours(accent: Colour) -> (String, String) {
     let variables = |mode| {
         let look = Palette::new(accent, mode);
+        let [warm, white, cold] = WHITES;
         [
             ("page", look.page),
             ("tile", look.tile),
@@ -186,6 +296,9 @@ fn colours(accent: Colour) -> (String, String) {
             ("quiet", look.quiet),
             ("accent", look.accent),
             ("on-accent", look.on_accent),
+            ("warm", warm),
+            ("white", white),
+            ("cold", cold),
         ]
         .map(|(name, colour)| format!("--{name}: {colour};"))
         .join(" ")

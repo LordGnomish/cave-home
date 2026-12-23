@@ -11,6 +11,7 @@
 
 use crate::area::{Domain, Entity};
 use crate::label::{Lang, Phrase};
+use crate::palette::Colour;
 use crate::words::{self, Words};
 
 /// A raw device reading as the rest of cave-home reports it. Deliberately
@@ -24,8 +25,10 @@ pub struct EntityState {
     /// Named numeric attributes (brightness 0..=255, temperature, position %, …).
     pub numbers: Vec<(String, f64)>,
     /// Named string attributes (`unit`; `device_class` for what a sensor means
-    /// by on and off, …).
+    /// by on and off; `colour` for the one a light shows, as `#rrggbb`, …).
     pub strings: Vec<(String, String)>,
+    /// Named lists (`supported_color_modes`, `effect_list`).
+    pub lists: Vec<(String, Vec<String>)>,
     /// Whether the device is currently reachable.
     pub available: bool,
 }
@@ -38,6 +41,7 @@ impl EntityState {
             state: state.to_string(),
             numbers: Vec::new(),
             strings: Vec::new(),
+            lists: Vec::new(),
             available: true,
         }
     }
@@ -49,6 +53,7 @@ impl EntityState {
             state: String::new(),
             numbers: Vec::new(),
             strings: Vec::new(),
+            lists: Vec::new(),
             available: false,
         }
     }
@@ -67,15 +72,40 @@ impl EntityState {
         self
     }
 
-    fn number(&self, key: &str) -> Option<f64> {
+    /// Attach a list (builder style).
+    #[must_use]
+    pub fn with_list<T: Into<String>>(
+        mut self,
+        key: &str,
+        values: impl IntoIterator<Item = T>,
+    ) -> Self {
+        let values = values.into_iter().map(Into::into).collect();
+        self.lists.push((key.to_string(), values));
+        self
+    }
+
+    pub(crate) fn number(&self, key: &str) -> Option<f64> {
         self.numbers.iter().find(|(k, _)| k == key).map(|(_, v)| *v)
     }
 
-    fn text(&self, key: &str) -> Option<&str> {
+    pub(crate) fn text(&self, key: &str) -> Option<&str> {
         self.strings
             .iter()
             .find(|(k, _)| k == key)
             .map(|(_, v)| v.as_str())
+    }
+
+    /// A list, an empty one if there is none.
+    pub(crate) fn list(&self, key: &str) -> &[String] {
+        self.lists
+            .iter()
+            .find(|(k, _)| k == key)
+            .map_or(&[], |(_, v)| v.as_slice())
+    }
+
+    /// The colour a light shows.
+    pub(crate) fn colour(&self) -> Option<Colour> {
+        Colour::from_hex(self.text("colour")?)
     }
 
     /// Whether there is something to show for a device of `domain`.
@@ -105,7 +135,7 @@ impl EntityState {
     }
 
     /// The state token in small letters.
-    fn token(&self) -> String {
+    pub(crate) fn token(&self) -> String {
         self.state.to_ascii_lowercase()
     }
 

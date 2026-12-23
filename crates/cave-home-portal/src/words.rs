@@ -262,6 +262,313 @@ pub const STANDS_STILL: Words = Words {
     tr: "Bu sayfa, açıldığı andaki durumu gösterir. Değişiklikleri görmek için sayfayı yenile.",
 };
 
+// ---- the page of a device --------------------------------------------------
+
+/// What the links at the top of a page are, for a screen reader.
+pub const WAY_BACK: Words = Words {
+    en: "Back",
+    de: "Zurück",
+    tr: "Geri",
+};
+
+/// Since when something is as it is. `{}` is a time, and a day in front of it if
+/// that was not today.
+pub const LAST_CHANGE: Words = Words {
+    en: "Last change: {}",
+    de: "Letzte Änderung: {}",
+    tr: "Son değişiklik: {}",
+};
+
+/// In front of the time.
+pub const YESTERDAY: Words = Words {
+    en: "yesterday",
+    de: "gestern",
+    tr: "dün",
+};
+
+/// The months, in front of the time.
+pub const JANUARY: Words = Words {
+    en: "January",
+    de: "Januar",
+    tr: "Ocak",
+};
+
+pub const FEBRUARY: Words = Words {
+    en: "February",
+    de: "Februar",
+    tr: "Şubat",
+};
+
+pub const MARCH: Words = Words {
+    en: "March",
+    de: "März",
+    tr: "Mart",
+};
+
+pub const APRIL: Words = Words {
+    en: "April",
+    de: "April",
+    tr: "Nisan",
+};
+
+pub const MAY: Words = Words {
+    en: "May",
+    de: "Mai",
+    tr: "Mayıs",
+};
+
+pub const JUNE: Words = Words {
+    en: "June",
+    de: "Juni",
+    tr: "Haziran",
+};
+
+pub const JULY: Words = Words {
+    en: "July",
+    de: "Juli",
+    tr: "Temmuz",
+};
+
+pub const AUGUST: Words = Words {
+    en: "August",
+    de: "August",
+    tr: "Ağustos",
+};
+
+pub const SEPTEMBER: Words = Words {
+    en: "September",
+    de: "September",
+    tr: "Eylül",
+};
+
+pub const OCTOBER: Words = Words {
+    en: "October",
+    de: "Oktober",
+    tr: "Ekim",
+};
+
+pub const NOVEMBER: Words = Words {
+    en: "November",
+    de: "November",
+    tr: "Kasım",
+};
+
+pub const DECEMBER: Words = Words {
+    en: "December",
+    de: "Dezember",
+    tr: "Aralık",
+};
+
+/// The months from January on.
+pub(crate) const MONTHS: [Words; 12] = [
+    JANUARY, FEBRUARY, MARCH, APRIL, MAY, JUNE, JULY, AUGUST, SEPTEMBER, OCTOBER, NOVEMBER,
+    DECEMBER,
+];
+
+/// A slider.
+pub const BRIGHTNESS: Words = Words {
+    en: "Brightness",
+    de: "Helligkeit",
+    tr: "Parlaklık",
+};
+
+/// The button at its left end.
+pub const DARKER: Words = Words {
+    en: "Darker",
+    de: "Dunkler",
+    tr: "Daha karanlık",
+};
+
+/// The button at its right end.
+pub const BRIGHTER: Words = Words {
+    en: "Brighter",
+    de: "Heller",
+    tr: "Daha aydınlık",
+};
+
+/// A slider from [`WARM`] to [`COLD`].
+pub const WHITE_LIGHT: Words = Words {
+    en: "White light",
+    de: "Weißes Licht",
+    tr: "Beyaz ışık",
+};
+
+/// Its left end.
+pub const WARM: Words = Words {
+    en: "Warm",
+    de: "Warm",
+    tr: "Sıcak",
+};
+
+/// Its right end.
+pub const COLD: Words = Words {
+    en: "Cold",
+    de: "Kalt",
+    tr: "Soğuk",
+};
+
+/// The button at its left end.
+pub const WARMER: Words = Words {
+    en: "Warmer",
+    de: "Wärmer",
+    tr: "Daha sıcak",
+};
+
+/// The button at its right end.
+pub const COLDER: Words = Words {
+    en: "Colder",
+    de: "Kälter",
+    tr: "Daha soğuk",
+};
+
+/// What a light shows.
+pub const WARM_WHITE: Words = Words {
+    en: "Warm white",
+    de: "Warmweiß",
+    tr: "Sıcak beyaz",
+};
+
+/// What a light shows, and one of its colours.
+pub const PLAIN_WHITE: Words = Words {
+    en: "White",
+    de: "Weiß",
+    tr: "Beyaz",
+};
+
+/// What a light shows.
+pub const COLD_WHITE: Words = Words {
+    en: "Cold white",
+    de: "Kaltweiß",
+    tr: "Soğuk beyaz",
+};
+
+/// Above the colours.
+pub const COLOUR: Words = Words {
+    en: "Colour",
+    de: "Farbe",
+    tr: "Renk",
+};
+
+/// The colours, all around the circle.
+pub const RED: Words = Words {
+    en: "Red",
+    de: "Rot",
+    tr: "Kırmızı",
+};
+
+pub const ORANGE: Words = Words {
+    en: "Orange",
+    de: "Orange",
+    tr: "Turuncu",
+};
+
+pub const YELLOW: Words = Words {
+    en: "Yellow",
+    de: "Gelb",
+    tr: "Sarı",
+};
+
+pub const GREEN: Words = Words {
+    en: "Green",
+    de: "Grün",
+    tr: "Yeşil",
+};
+
+pub const TURQUOISE: Words = Words {
+    en: "Turquoise",
+    de: "Türkis",
+    tr: "Turkuaz",
+};
+
+pub const BLUE: Words = Words {
+    en: "Blue",
+    de: "Blau",
+    tr: "Mavi",
+};
+
+pub const PURPLE: Words = Words {
+    en: "Purple",
+    de: "Lila",
+    tr: "Mor",
+};
+
+pub const PINK: Words = Words {
+    en: "Pink",
+    de: "Pink",
+    tr: "Pembe",
+};
+
+/// The field for all other colours.
+pub const OTHER_COLOUR: Words = Words {
+    en: "Another colour",
+    de: "Andere Farbe",
+    tr: "Başka bir renk",
+};
+
+/// A list of what the light can play. The names in it are those of the light.
+pub const EFFECT: Words = Words {
+    en: "Effect",
+    de: "Effekt",
+    tr: "Efekt",
+};
+
+/// In the list while the light plays none.
+pub const CHOOSE_EFFECT: Words = Words {
+    en: "Choose an effect",
+    de: "Effekt wählen",
+    tr: "Bir efekt seç",
+};
+
+/// A slider.
+pub const HOW_FAR_OPEN: Words = Words {
+    en: "How far open",
+    de: "Wie weit offen",
+    tr: "Ne kadar açık",
+};
+
+/// The button at its left end.
+pub const CLOSE_A_LITTLE: Words = Words {
+    en: "Close a little",
+    de: "Etwas schließen",
+    tr: "Biraz kapat",
+};
+
+/// The button at its right end.
+pub const OPEN_A_LITTLE: Words = Words {
+    en: "Open a little",
+    de: "Etwas öffnen",
+    tr: "Biraz aç",
+};
+
+/// A button that stops a blind or a door.
+pub const STOP: Words = Words {
+    en: "Stop",
+    de: "Stopp",
+    tr: "Durdur",
+};
+
+/// The slats of a blind, for the buttons and the slider that turn them.
+pub const SLATS: Words = Words {
+    en: "Slats",
+    de: "Lamellen",
+    tr: "Lameller",
+};
+
+/// The button behind a slider, a colour or a list. Only a page without the
+/// script has it.
+pub const SET: Words = Words {
+    en: "Set",
+    de: "Übernehmen",
+    tr: "Uygula",
+};
+
+/// Above what the same device also measures or does.
+pub const SAME_DEVICE: Words = Words {
+    en: "Also from this device",
+    de: "Vom selben Gerät",
+    tr: "Aynı cihazdan",
+};
+
 // ---- signing in -------------------------------------------------------------
 
 /// The heading of the page and its button.
@@ -400,6 +707,51 @@ pub const ALL: &[Words] = &[
     BACK,
     FAILED,
     STANDS_STILL,
+    WAY_BACK,
+    LAST_CHANGE,
+    YESTERDAY,
+    JANUARY,
+    FEBRUARY,
+    MARCH,
+    APRIL,
+    MAY,
+    JUNE,
+    JULY,
+    AUGUST,
+    SEPTEMBER,
+    OCTOBER,
+    NOVEMBER,
+    DECEMBER,
+    BRIGHTNESS,
+    DARKER,
+    BRIGHTER,
+    WHITE_LIGHT,
+    WARM,
+    COLD,
+    WARMER,
+    COLDER,
+    WARM_WHITE,
+    PLAIN_WHITE,
+    COLD_WHITE,
+    COLOUR,
+    RED,
+    ORANGE,
+    YELLOW,
+    GREEN,
+    TURQUOISE,
+    BLUE,
+    PURPLE,
+    PINK,
+    OTHER_COLOUR,
+    EFFECT,
+    CHOOSE_EFFECT,
+    HOW_FAR_OPEN,
+    CLOSE_A_LITTLE,
+    OPEN_A_LITTLE,
+    STOP,
+    SLATS,
+    SET,
+    SAME_DEVICE,
     SIGN_IN,
     WRONG_ENTRY,
     LATER_ENTRY,

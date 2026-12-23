@@ -19,14 +19,17 @@
 //!   and scenes, and the Developer-view gate ([`dashboard::Dashboard::for_mode`]).
 //! - [`autogen`] — zero-config default dashboard generation from a [`area::Home`].
 //! - [`viewmodel`] — raw entity state → a friendly, localised [`viewmodel::Tile`].
+//! - [`control`] — what can be set on the page of a device: what it has said
+//!   it can do, and nothing else.
+//! - [`moment`] — when something happened, in words.
 //! - [`view_mode`] — the Resident vs Developer toggle (default Resident; hidden
 //!   on mobile), Charter §6.3.
 //! - [`theme`] — theme/branding + responsive breakpoint → column hints.
 //! - [`palette`] — the colours of the pages, readable with any accent colour.
 //! - [`label`] — the EN/DE/TR UI vocabulary, verified jargon-free.
 //! - [`words`] — the sentences of the pages in the same three languages.
-//! - [`page`] — the pages as HTML: the home, the sign-in, and the one for when
-//!   something went wrong.
+//! - [`page`] — the pages as HTML: the home, a device, the sign-in, and the
+//!   one for when something went wrong.
 //! - [`live`] — the events that keep an open page up to date.
 //! - [`serving`] — what a server has to know to send all this: addresses, form
 //!   fields, headers, and the style sheet, colours, script and icon.
@@ -106,6 +109,7 @@ pub mod area;
 pub mod autogen;
 pub mod card;
 pub mod cluster;
+pub mod control;
 pub mod dashboard;
 pub mod energy;
 mod html;
@@ -115,6 +119,7 @@ pub mod jarvis;
 pub mod label;
 pub mod live;
 pub mod metrics;
+pub mod moment;
 pub mod page;
 pub mod palette;
 pub mod serving;
@@ -127,6 +132,7 @@ pub mod words;
 pub use area::{Area, Domain, Entity, Home};
 pub use autogen::auto_dashboard;
 pub use card::Card;
+pub use control::{Control, Wish};
 pub use dashboard::{Dashboard, Favorite, View};
 pub use energy::{
     BackupToggle, EnergyFlowView, EnergyMode, EnergyPage, FlowEdge, FlowNode, HistoryGraph,
@@ -136,7 +142,8 @@ pub use hue::{HueBridgeStatus, HueLightRow, HuePage, HueSceneChip};
 pub use jarvis::{Interaction, JarvisPage, MicStatus, UnderstoodBy};
 pub use label::{Lang, Phrase};
 pub use metrics::{MetricsPage, NodeUsageTile, WorkloadUsageTile};
-pub use page::{DeviceSignIn, Entry, HomeView, Pages, Problem};
+pub use moment::Moment;
+pub use page::{DeviceSignIn, DeviceView, Entry, HomeView, Pages, Problem};
 pub use palette::{Colour, Palette};
 pub use theme::{Breakpoint, Mode, Theme, ThemeError};
 pub use view_mode::{Surface, ViewMode};

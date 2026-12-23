@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Keeps the page of the home up to date while it is open.
+// Keeps a page with devices on it up to date while it is open.
 //
 // The page works without this script: it shows the home as it was when it was
 // loaded, and every button is a form that loads it again. The script saves
 // that. It takes the changes from the home (src/live.rs says what is sent),
-// sends the forms without leaving the page, and says when it cannot hear the
-// home. All its texts are in the page.
+// sends the forms without leaving the page, lets a light follow a finger on a
+// slider, and says when it cannot hear the home. All its texts are in the page.
 //
 // It is for Chrome 66, Firefox 58, Safari 12.1 (iOS 12.2) and later: the
 // tablet on the wall is often one that gets no new browser any more. What only
@@ -20,6 +20,8 @@
   if (!window.EventSource || !("signal" in Request.prototype)) return;
 
   const { body } = document;
+  // A slider sends by itself from now on, and its button for that is hidden.
+  body.dataset.script = "runs";
   // A screen reader says what changes in these two. Only one can be seen.
   const notice = document.getElementById("notice");
   const spoken = document.getElementById("spoken");
@@ -50,7 +52,7 @@
   // What a tile says, for somebody who does not see it. Nothing for one that
   // only measures: it would never stop.
   const saysOf = (place) => {
-    const name = place.querySelector("h3");
+    const name = place.querySelector("h1, h3");
     const status = place.querySelector(".status");
     const measures = place.querySelector("[data-measures]");
     return name && status && !measures ? `${name.textContent}: ${status.textContent}` : "";
@@ -67,7 +69,7 @@
   // Puts a new tile into its place. Whoever was on a button of the old one is
   // on the same button of the new one, or on the tile if that has none.
   const put = (place, tile) => {
-    const buttons = () => [...place.querySelectorAll("button")];
+    const buttons = () => [...place.querySelectorAll("a, button")];
     const captions = () => buttons().map((button) => button.textContent).join();
     const before = captions();
     const focused = buttons().indexOf(document.activeElement);
@@ -82,6 +84,61 @@
     const button = buttons()[focused];
     if (!button) place.tabIndex = -1;
     focus(button || place);
+  };
+
+  // Makes a part of the page like `fresh` and leaves alone what is the same:
+  // the focus or a finger may be on it.
+  const renew = (old, fresh) => {
+    if (old.nodeName !== fresh.nodeName) {
+      old.replaceWith(fresh);
+      return;
+    }
+    if (old.nodeName === "#text") {
+      if (old.nodeValue !== fresh.nodeValue) old.nodeValue = fresh.nodeValue;
+      return;
+    }
+    if (held.has(old)) {
+      if (finger || !agree(old, fresh)) return;
+      clearTimeout(held.get(old));
+      held.delete(old);
+    }
+    for (const name of old.getAttributeNames()) {
+      if (!fresh.hasAttribute(name)) old.removeAttribute(name);
+    }
+    for (const name of fresh.getAttributeNames()) {
+      const value = fresh.getAttribute(name);
+      if (old.getAttribute(name) !== value) old.setAttribute(name, value);
+    }
+    const [before, after] = [old, fresh].map((part) => [...part.childNodes]);
+    for (const [number, child] of after.entries()) {
+      if (before[number]) renew(before[number], child);
+      else old.appendChild(child);
+    }
+    for (const child of before.slice(after.length)) child.remove();
+    // What somebody has moved does not go by its attribute any more.
+    if (old.closest("input, select") === old) old.value = fresh.value;
+  };
+
+  // Shows what is new about a device in one of its places: a tile, or the part
+  // of a page that is about this device alone.
+  const fill = (place, fresh) => {
+    if (!place.dataset.panel) {
+      put(place, fresh);
+      return;
+    }
+    const forms = () => [...place.querySelectorAll("form")];
+    const before = new Map(forms().map((form) => [form, form.textContent]));
+    const wasHere = place.contains(document.activeElement);
+    renew(place.firstElementChild, fresh);
+    for (const form of forms()) {
+      if (form.textContent === before.get(form)) continue;
+      settle(form);
+      touch(form);
+    }
+    if (wasHere && !place.contains(document.activeElement)) {
+      place.tabIndex = -1;
+      focus(place);
+    }
   };
 
   // What has changed, by device, until it is said: a scene that switches eight
@@ -114,17 +171,16 @@
     const template = document.createElement("template");
     template.innerHTML = html;
     const forms = [...template.content.querySelectorAll("form")];
-    const actions = forms.map((form) => form.getAttribute("action"));
     for (const place of here) {
       // On a page a form also says where it comes back to.
-      for (const [number, form] of forms.entries()) {
-        form.setAttribute("action", `${actions[number]}#${place.id}`);
+      for (const form of forms) {
+        form.setAttribute("action", `${body.dataset.forms}#${place.id}`);
       }
       // Something has changed that the tile does not show. A new one would
       // take the press of a finger that is on its button.
-      if (place.innerHTML === template.innerHTML) continue;
+      if (!place.dataset.panel && place.innerHTML === template.innerHTML) continue;
       const before = saysOf(place);
-      put(place, template.content.cloneNode(true));
+      fill(place, template.content.cloneNode(true).firstElementChild);
       const after = saysOf(place);
       if (after && after !== before) say(entity, after);
     }
@@ -157,6 +213,9 @@
       if (!done && answer.ok) {
         take(await answer.text());
         done = true;
+      } else if (answer.status === 404) {
+        // What the page is about is gone. The home has a page that says so.
+        location.reload();
       }
     } catch {
       // The home cannot be heard. If that lasts, the stream finds out as well.
@@ -195,6 +254,7 @@
     const fresh = page.querySelector("main");
     const main = document.querySelector("main");
     if (!fresh) return;
+    document.title = page.title;
     // Everything but the tiles.
     const frame = (root) => {
       const copy = root.cloneNode(true);
@@ -209,7 +269,9 @@
       const tiles = places(fresh);
       for (const [number, place] of places(main).entries()) {
         const tile = tiles[number];
-        if (place.innerHTML !== tile.innerHTML) put(place, tile.firstElementChild);
+        if (place.dataset.panel || place.innerHTML !== tile.innerHTML) {
+          fill(place, tile.firstElementChild);
+        }
       }
       return;
     }
@@ -248,57 +310,26 @@
 
   // ---- buttons ----
 
-  // The request of a press that is on its way, by place.
-  const asked = new WeakMap();
-  const settle = (place) => {
-    asked.delete(place);
-    place.removeAttribute("aria-busy");
-  };
-
-  // When the button of a place was pressed or became another one. A press
-  // counts after half a second of rest: nobody has read a button that is
-  // younger. The second tap of a double tap comes sooner, and so does a key
-  // that is held down. By then the lamp may be on, and the button in the same
-  // place would turn it off again.
-  const touched = new WeakMap();
-  const touch = (place) => touched.set(place, performance.now());
-  const rests = (place) => !touched.has(place) || performance.now() - touched.get(place) >= 500;
-
-  // A key that is held down is one press, however late it begins to repeat.
-  document.addEventListener("keydown", (event) => {
-    const { target } = event;
-    if (event.repeat && event.key === "Enter" && target.closest("[data-entity]")) {
-      event.preventDefault();
-    }
-  });
-
-  document.addEventListener("submit", async (event) => {
-    const form = event.target;
-    const place = form.closest("[data-entity]");
-    if (!place) return;
-    const counts = rests(place) && !asked.has(place);
-    touch(place);
-    if (!counts) {
-      event.preventDefault();
-      return;
-    }
+  // Sends a form. The promise is for the moment at which that has worked, or
+  // the page says why it has not.
+  const send = (form) => {
     // Not `form.action`: that is the field with this name.
     const [request, end] = ask(form.getAttribute("action"), inTime, {
       method: "POST",
       body: new URLSearchParams(new FormData(form)),
     });
-    // Not before the request: a browser that cannot make it sends the form.
-    event.preventDefault();
-    asked.set(place, request);
-    place.setAttribute("aria-busy", "true");
     tell("");
+    return outcome(request, end);
+  };
+
+  const outcome = async (request, end) => {
     try {
       const answer = await request;
       if (leave(answer)) return;
       if (answer.ok) {
         // It is done, however long the page behind this answer takes.
         end();
-        // Without a stream nobody else says what the button has done.
+        // Without a stream nobody else says what has come of it.
         if (!stream) load();
         return;
       }
@@ -310,11 +341,176 @@
     } catch {
       tell(body.dataset.failed);
       lose();
-    } finally {
-      // After the device has answered, this may be a newer one.
-      if (asked.get(place) === request) settle(place);
+    }
+  };
+
+  // What a press is about: a tile, whose one button is a new one after each
+  // change, or a form on the page of a device, which stays.
+  const spotOf = (form, place) => (place.dataset.panel ? form : place);
+
+  // The press that is on its way, by spot.
+  const asked = new WeakMap();
+  const settle = (spot) => {
+    asked.delete(spot);
+    spot.removeAttribute("aria-busy");
+  };
+
+  // When the button of a spot was pressed or became another one. A press
+  // counts after half a second of rest: nobody has read a button that is
+  // younger. The second tap of a double tap comes sooner, and so does a key
+  // that is held down. By then the lamp may be on, and the button in the same
+  // place would turn it off again.
+  const touched = new WeakMap();
+  const touch = (spot) => touched.set(spot, performance.now());
+  const rests = (spot) => !touched.has(spot) || performance.now() - touched.get(spot) >= 500;
+
+  document.addEventListener("keydown", (event) => {
+    const { target } = event;
+    if (target.closest("[type=range], select")) typed = performance.now();
+    // A key that is held down is one press, however late it begins to repeat.
+    if (event.repeat && event.key === "Enter" && target.closest("[data-entity]")) {
+      event.preventDefault();
     }
   });
+
+  document.addEventListener("submit", async (event) => {
+    const form = event.target;
+    const place = form.closest("[data-entity]");
+    if (!place) return;
+    if (form.querySelector("button").getAttribute("aria-disabled")) {
+      event.preventDefault();
+      return;
+    }
+    if (place.dataset.panel && new FormData(form).has("value")) {
+      event.preventDefault();
+      pick(form);
+      return;
+    }
+    const spot = spotOf(form, place);
+    const counts = rests(spot) && !asked.has(spot);
+    touch(spot);
+    if (!counts) {
+      event.preventDefault();
+      return;
+    }
+    // "Off" and "stop" are not to be undone by what a slider still has to say.
+    chosen.clear();
+    const request = send(form);
+    // Not before the request: a browser that cannot make it sends the form.
+    event.preventDefault();
+    asked.set(spot, request);
+    spot.setAttribute("aria-busy", "true");
+    await request;
+    // After the device has answered, this may be a newer one.
+    if (asked.get(spot) === request) settle(spot);
+  });
+
+  // ---- sliders, colours and lists ----
+
+  // Whether a finger is on the page, and when a key was pressed on a slider or
+  // a list.
+  let finger = false;
+  let typed = 0;
+  for (const [kind, isOn] of [
+    ["mousedown", true],
+    ["touchstart", true],
+    ["mouseup", false],
+    ["touchend", false],
+    ["touchcancel", false],
+  ]) {
+    document.addEventListener(kind, () => {
+      finger = isOn;
+    });
+  }
+
+  // What somebody has set and the device has not said yet. It stays as it is
+  // for two seconds after the last move: what a lamp says meanwhile is where it
+  // was a moment ago, and would pull the slider away from the finger. Then the
+  // page shows again where the device says it is.
+  const held = new Map();
+  const hold = (control) => {
+    clearTimeout(held.get(control));
+    const wait = () => {
+      if (finger || sending || chosen.size > 0) {
+        hold(control);
+        return;
+      }
+      held.delete(control);
+      load();
+    };
+    held.set(control, setTimeout(wait, 2000));
+  };
+
+  const fieldOf = (control) => control.querySelector("[type=range], [type=color], select");
+  const agree = (control, fresh) => {
+    const [here, there] = [control, fresh].map(fieldOf);
+    return !here || !there || here.value === there.value;
+  };
+
+  // What the device is still to be asked for, by what it is about. Of a finger
+  // that moves only the last place counts.
+  const chosen = new Map();
+  let sending = false;
+  let sent = 0;
+  let soon;
+
+  // One after the other, so that the last one arrives last, and three a second
+  // at most. A key that is held down counts when it is let go.
+  const askNext = async () => {
+    clearTimeout(soon);
+    if (sending || chosen.size === 0) return;
+    const rest = Math.max(sent + 334, typed + 600) - performance.now();
+    if (rest > 0) {
+      soon = setTimeout(askNext, rest);
+      return;
+    }
+    const [[about, form]] = chosen;
+    chosen.delete(about);
+    sending = true;
+    sent = performance.now();
+    await send(form);
+    sending = false;
+    askNext();
+  };
+
+  // Somebody has moved `field`, or it was moved by a button next to it.
+  const move = (field, isLast) => {
+    const control = field.closest(".control");
+    hold(control);
+    const level = control.querySelector(".level");
+    if (level) {
+      const says = control.dataset.says.replace("{}", field.value);
+      level.textContent = says;
+      field.setAttribute("aria-valuetext", says);
+    } else {
+      field.removeAttribute("aria-valuetext");
+    }
+    if (!isLast) return;
+    const { form } = field;
+    chosen.set(new FormData(form).get("action"), form);
+    askNext();
+  };
+
+  // A button with a value: the next ten of a slider, or a colour.
+  const pick = (form) => {
+    const field = fieldOf(form.closest(".control"));
+    const step = Number(form.dataset.step);
+    if (step) {
+      const tens = field.value / 10;
+      field.value = 10 * (step < 0 ? Math.ceil(tens) - 1 : Math.floor(tens) + 1);
+    } else {
+      field.value = new FormData(form).get("value");
+    }
+    move(field, true);
+  };
+
+  // A light follows the finger. Everything else waits until it is let go.
+  for (const kind of ["input", "change"]) {
+    document.addEventListener(kind, ({ target }) => {
+      if (!target.closest(".control")) return;
+      move(target, kind === (target.dataset.follows ? "input" : "change"));
+    });
+  }
 
   // ---- the connection to the home ----
 
@@ -374,7 +570,15 @@
     load();
   };
 
+  // Which day it is. A page says "yesterday", and is wrong the next day.
+  let today = new Date().getDate();
+
   const check = () => {
+    const now = new Date().getDate();
+    if (now !== today) {
+      today = now;
+      load();
+    }
     if (!stream) return;
     // Until the stream is there, this is an answer like any other.
     const limit = stream.readyState === EventSource.OPEN ? patience : inTime;

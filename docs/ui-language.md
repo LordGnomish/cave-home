@@ -120,6 +120,51 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | Page hears from the hub again | Evinle yeniden bağlantı kuruldu. | Connected to your home again. | Wieder mit deinem Zuhause verbunden. |
 | Button did nothing | Olmadı. Biraz bekle ve yeniden dene. | That did not work. Wait a moment and try again. | Das hat nicht geklappt. Warte einen Moment und versuche es noch einmal. |
 | Page does not update by itself | Bu sayfa, açıldığı andaki durumu gösterir. Değişiklikleri görmek için sayfayı yenile. | This page shows how things were when it was opened. Load it again to see what has changed. | Diese Seite zeigt, wie es beim Öffnen war. Lade sie neu, um Änderungen zu sehen. |
+| Links at the top of a page: to the home and to the room | Geri | Back | Zurück |
+| Device: since when it is as it is | Son değişiklik: {} | Last change: {} | Letzte Änderung: {} |
+| … before the time: the day before today | dün | yesterday | gestern |
+| … before the time: the month | Ocak | January | Januar |
+| … | Şubat | February | Februar |
+| … | Mart | March | März |
+| … | Nisan | April | April |
+| … | Mayıs | May | Mai |
+| … | Haziran | June | Juni |
+| … | Temmuz | July | Juli |
+| … | Ağustos | August | August |
+| … | Eylül | September | September |
+| … | Ekim | October | Oktober |
+| … | Kasım | November | November |
+| … | Aralık | December | Dezember |
+| Light: slider | Parlaklık | Brightness | Helligkeit |
+| … button at its left end | Daha karanlık | Darker | Dunkler |
+| … button at its right end | Daha aydınlık | Brighter | Heller |
+| Light: slider from warm to cold | Beyaz ışık | White light | Weißes Licht |
+| … its left end | Sıcak | Warm | Warm |
+| … its right end | Soğuk | Cold | Kalt |
+| … button at its left end | Daha sıcak | Warmer | Wärmer |
+| … button at its right end | Daha soğuk | Colder | Kälter |
+| Light: it shows a warm white | Sıcak beyaz | Warm white | Warmweiß |
+| … a white, also as one of the colours | Beyaz | White | Weiß |
+| … a cold white | Soğuk beyaz | Cold white | Kaltweiß |
+| Light: above its colours | Renk | Colour | Farbe |
+| … a colour | Kırmızı | Red | Rot |
+| … | Turuncu | Orange | Orange |
+| … | Sarı | Yellow | Gelb |
+| … | Yeşil | Green | Grün |
+| … | Turkuaz | Turquoise | Türkis |
+| … | Mavi | Blue | Blau |
+| … | Mor | Purple | Lila |
+| … | Pembe | Pink | Pink |
+| … field for all other colours | Başka bir renk | Another colour | Andere Farbe |
+| Light: list of its effects | Efekt | Effect | Effekt |
+| … while it plays none | Bir efekt seç | Choose an effect | Effekt wählen |
+| Blind or door: slider | Ne kadar açık | How far open | Wie weit offen |
+| … button at its left end | Biraz kapat | Close a little | Etwas schließen |
+| … button at its right end | Biraz aç | Open a little | Etwas öffnen |
+| Blind or door: button | Durdur | Stop | Stopp |
+| Blind: its slats | Lameller | Slats | Lamellen |
+| Slider, colour or list on a page that does not update by itself: button | Uygula | Set | Übernehmen |
+| Device: above what else belongs to it | Aynı cihazdan | Also from this device | Vom selben Gerät |
 | Sign-in: heading, button | Giriş yap | Sign in | Anmelden |
 | Sign-in: wrong password | Şifre doğru değil. Kontrol et ve yeniden dene. | The password is not right. Check it and try again. | Das Passwort stimmt nicht. Prüfe es und versuche es noch einmal. |
 | Sign-in: too many others at the same moment | Şu anda başkaları giriş yapıyor. Biraz bekle ve yeniden dene. | Others are signing in right now. Wait a moment and try again. | Gerade melden sich andere an. Warte einen Moment und versuche es noch einmal. |

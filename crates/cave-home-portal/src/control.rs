@@ -1,0 +1,372 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What a person can set on the page of a device.
+//!
+//! A light and a cover say what they can do, in the attributes Home Assistant
+//! has for that. The page offers this and nothing else, by the rules of its
+//! frontend (release 20260429.4: `src/data/light.ts`, `src/data/cover.ts` and
+//! `src/dialogs/more-info/controls`). A form is read by the same rules, so
+//! nobody can ask a device for what its page does not offer.
+//!
+//! The numbers are those of a slider: percent, and for a white how far it is
+//! from the warmest to the coldest one the light has.
+
+use crate::area::Domain;
+use crate::palette::Colour;
+use crate::viewmodel::EntityState;
+use crate::words::{self, Words};
+
+/// Something that can be set, and how it is now.
+///
+/// `None` is what the device does not say: a light that is off has no
+/// brightness, and one that shows a colour has no white.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Control {
+    /// How bright a light is, from 1 to 100.
+    Brightness(Option<u8>),
+    /// Which white it shows: 0 is the warmest one it has, 100 the coldest.
+    White(Option<u8>),
+    /// Which colour it shows.
+    Colour(Option<Colour>),
+    /// Which of its effects it plays, and what it calls them.
+    Effect {
+        now: Option<String>,
+        all: Vec<String>,
+    },
+    /// The buttons that move something.
+    Move(Part, Moves),
+    /// How far something is open, from 0 to 100.
+    Position(Part, Option<u8>),
+}
+
+/// What of a cover moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    /// All of it.
+    Cover,
+    /// The slats of a blind, which only turn.
+    Slats,
+}
+
+/// The buttons there are, `None` for one the cover does not have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Moves {
+    /// Whether it can be opened further.
+    pub open: Option<bool>,
+    /// Whether it can be stopped, always when there is such a button: what the
+    /// cover says about itself may be late.
+    pub stop: Option<bool>,
+    /// Whether it can be closed further.
+    pub close: Option<bool>,
+}
+
+/// What a person wants of a device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Wish {
+    /// A light, so bright in percent.
+    Brightness(u8),
+    /// A light with the white of so many kelvin.
+    Kelvin(u32),
+    /// A light with the white lamp it has besides the coloured ones.
+    WhiteLamp,
+    /// A light in this colour.
+    Colour(Colour),
+    /// A light that plays this effect.
+    Effect(String),
+    Open(Part),
+    Stop(Part),
+    Close(Part),
+    /// A cover, so far open in percent.
+    Position(Part, u8),
+}
+
+/// The words for all this in a form, in [`crate::serving::field::ACTION`]. The
+/// first five come with a value.
+pub(crate) const BRIGHTNESS: &str = "brightness";
+pub(crate) const WHITE: &str = "white";
+pub(crate) const COLOUR: &str = "colour";
+pub(crate) const EFFECT: &str = "effect";
+
+impl Part {
+    /// The word for how far it is open, which comes with a value.
+    pub(crate) const fn position(self) -> &'static str {
+        match self {
+            Self::Cover => "position",
+            Self::Slats => "slats",
+        }
+    }
+
+    /// The words for opening, stopping and closing it.
+    pub(crate) const fn moves(self) -> [&'static str; 3] {
+        match self {
+            Self::Cover => ["open", "stop", "close"],
+            Self::Slats => ["open_slats", "stop_slats", "close_slats"],
+        }
+    }
+}
+
+/// The colours of a page: what a lamp shows well, all around the circle.
+pub(crate) const COLOURS: [(Words, Colour); 8] = [
+    (words::RED, Colour::new(0xff, 0x00, 0x00)),
+    (words::ORANGE, Colour::new(0xff, 0x80, 0x00)),
+    (words::YELLOW, Colour::new(0xff, 0xd0, 0x00)),
+    (words::GREEN, Colour::new(0x00, 0xff, 0x00)),
+    (words::TURQUOISE, Colour::new(0x00, 0xff, 0xd0)),
+    (words::BLUE, Colour::new(0x00, 0x00, 0xff)),
+    (words::PURPLE, Colour::new(0x90, 0x00, 0xff)),
+    (words::PINK, Colour::new(0xff, 0x00, 0x90)),
+];
+
+/// For a light that has no whites from warm to cold to choose from.
+pub(crate) const PLAIN_WHITE: Colour = Colour::new(0xff, 0xff, 0xff);
+
+/// The modes of a light in which it has a colour, and not only a white
+/// (`modesSupportingColor`).
+const COLOURED: [&str; 5] = ["hs", "xy", "rgb", "rgbw", "rgbww"];
+
+/// `LightEntityFeature.EFFECT`.
+const HAS_EFFECTS: u32 = 4;
+
+/// The whites of a light that does not say which it has, in kelvin
+/// (`homeassistant/components/light/const.py`, release 2026.5.2).
+const USUAL_WHITES: [f64; 2] = [2000.0, 6535.0];
+
+/// What can be set of a device of `domain` in this `state`, in the order of
+/// its page. Nothing of one that does not answer.
+#[must_use]
+pub fn controls(domain: Domain, state: &EntityState) -> Vec<Control> {
+    if !state.is_known(domain) {
+        return Vec::new();
+    }
+    match domain {
+        Domain::Light => of_a_light(state),
+        Domain::Cover => of_a_cover(state),
+        _ => Vec::new(),
+    }
+}
+
+fn of_a_light(state: &EntityState) -> Vec<Control> {
+    let modes = state.list("supported_color_modes");
+    let has = |mode: &str| modes.iter().any(|known| known == mode);
+    let has_colours = COLOURED.into_iter().any(has);
+    let is_on = state.token() == "on";
+    let shows = state.text("color_mode").filter(|_| is_on);
+
+    let mut controls = Vec::new();
+    if has_colours || ["brightness", "color_temp", "white"].into_iter().any(has) {
+        let level = state.number("brightness").filter(|_| is_on);
+        let level = level.map(|of_255| nearest(of_255 / 255.0 * 100.0).max(1));
+        controls.push(Control::Brightness(level));
+    }
+    if has("color_temp") {
+        let kelvin = state.number("color_temp_kelvin");
+        let kelvin = kelvin.filter(|kelvin| shows == Some("color_temp") && *kelvin > 0.0);
+        let [warmest, coldest] = mireds(state);
+        let way = kelvin.map(|kelvin| (1e6 / kelvin - warmest) / (coldest - warmest));
+        controls.push(Control::White(way.map(|way| nearest(way * 100.0))));
+    }
+    if has_colours {
+        let is_colour = shows.is_some_and(|mode| COLOURED.contains(&mode));
+        controls.push(Control::Colour(state.colour().filter(|_| is_colour)));
+    }
+    let effects = state.list("effect_list");
+    if features(state).unwrap_or(0) & HAS_EFFECTS != 0 && !effects.is_empty() {
+        let now = state.text("effect").filter(|_| is_on);
+        let now = now.filter(|now| effects.iter().any(|effect| effect == now));
+        controls.push(Control::Effect {
+            now: now.map(str::to_owned),
+            all: effects.to_vec(),
+        });
+    }
+    controls
+}
+
+/// The warmest and the coldest white of a light in mireds, a million divided
+/// by the kelvin. On this scale equal steps look equal.
+fn mireds(state: &EntityState) -> [f64; 2] {
+    let said = ["min_color_temp_kelvin", "max_color_temp_kelvin"].map(|name| state.number(name));
+    let [warmest, coldest] = match said {
+        [Some(warmest), Some(coldest)] if 0.0 < warmest && warmest < coldest => [warmest, coldest],
+        _ => USUAL_WHITES,
+    };
+    [1e6 / warmest, 1e6 / coldest]
+}
+
+fn of_a_cover(state: &EntityState) -> Vec<Control> {
+    let (position, tilt) = (state.number("position"), state.number("tilt_position"));
+    let features = features(state).unwrap_or_else(|| {
+        // The rule of `CoverEntity.supported_features`
+        // (`homeassistant/components/cover/__init__.py`, release 2026.5.2).
+        let all = |part: Option<f64>, features| part.map_or(0, |_| features);
+        1 + 2 + 8 + all(position, 4) + all(tilt, 16 + 32 + 64 + 128)
+    });
+    // It may be somewhere else than it says.
+    let is_a_guess = state.text("assumed_state").is_some();
+    let token = state.token();
+    let is_at = |end: f64, word: &str| position.map_or(token == word, |position| position == end);
+    let moves = |bits: [u32; 3], opens: bool, closes: bool| {
+        let has = |bit: u32| features & bit != 0;
+        let [open, close, stop] = bits;
+        Moves {
+            open: has(open).then_some(is_a_guess || opens),
+            stop: has(stop).then_some(true),
+            close: has(close).then_some(is_a_guess || closes),
+        }
+    };
+    let opens = !is_at(100.0, "open") && token != "opening";
+    let closes = !is_at(0.0, "closed") && token != "closing";
+    let slats = moves([16, 32, 64], tilt != Some(100.0), tilt != Some(0.0));
+    let part = |part, moves: Moves, has_position: bool, now: Option<f64>| {
+        let has_buttons = moves.open.or(moves.stop).or(moves.close).is_some();
+        let buttons = has_buttons.then_some(Control::Move(part, moves));
+        let slider = has_position.then(|| Control::Position(part, now.map(nearest)));
+        buttons.into_iter().chain(slider)
+    };
+    part(
+        Part::Cover,
+        moves([1, 2, 8], opens, closes),
+        features & 4 != 0,
+        position,
+    )
+    .chain(part(Part::Slats, slats, features & 128 != 0, tilt))
+    .collect()
+}
+
+/// `supported_features`, `None` if the device does not say.
+fn features(state: &EntityState) -> Option<u32> {
+    whole(state.number("supported_features")?)
+}
+
+impl Wish {
+    /// What a form of the page of a device wants, `None` if the device does not
+    /// offer it.
+    #[must_use]
+    pub fn read(domain: Domain, state: &EntityState, word: &str, value: &str) -> Option<Self> {
+        let percent = |least: u8| {
+            let percent: Option<u8> = value.parse().ok();
+            percent.filter(|percent| (least..=100).contains(percent))
+        };
+        let read = |control: &Control| match control {
+            Control::Brightness(_) if word == BRIGHTNESS => percent(1).map(Self::Brightness),
+            Control::White(_) if word == WHITE => {
+                let [warmest, coldest] = mireds(state);
+                let way = f64::from(percent(0)?) / 100.0;
+                let mired = (coldest - warmest).mul_add(way, warmest);
+                whole(1e6 / mired).map(Self::Kelvin)
+            }
+            Control::Colour(_) if word == COLOUR => {
+                let colour = Colour::from_hex(value)?;
+                let modes = state.list("supported_color_modes");
+                let has_a_white_lamp = modes.iter().any(|mode| mode == "white");
+                Some(if colour == PLAIN_WHITE && has_a_white_lamp {
+                    Self::WhiteLamp
+                } else {
+                    Self::Colour(colour)
+                })
+            }
+            Control::Effect { all, .. } if word == EFFECT => {
+                let effect = all.iter().find(|effect| *effect == value);
+                effect.cloned().map(Self::Effect)
+            }
+            Control::Move(part, moves) => {
+                let [open, stop, close] = part.moves();
+                [
+                    (open, moves.open, Self::Open(*part)),
+                    (stop, moves.stop, Self::Stop(*part)),
+                    (close, moves.close, Self::Close(*part)),
+                ]
+                .into_iter()
+                .find_map(|(name, has, wish)| (has.is_some() && name == word).then_some(wish))
+            }
+            Control::Position(part, _) if word == part.position() => {
+                percent(0).map(|percent| Self::Position(*part, percent))
+            }
+            _ => None,
+        };
+        controls(domain, state).iter().find_map(read)
+    }
+
+    /// Whether the device is as wanted already, or on its way there: it need
+    /// not be asked.
+    #[must_use]
+    pub fn is_done(&self, state: &EntityState) -> bool {
+        let moves = |of: Part| {
+            let mut controls = of_a_cover(state).into_iter();
+            controls.find_map(|control| match control {
+                Control::Move(part, moves) if part == of => Some(moves),
+                _ => None,
+            })
+        };
+        let more = match self {
+            Self::Open(part) => moves(*part).and_then(|moves| moves.open),
+            Self::Close(part) => moves(*part).and_then(|moves| moves.close),
+            _ => return false,
+        };
+        more == Some(false)
+    }
+}
+
+/// What a slider is moved to by its two buttons: the next ten below and above,
+/// or where it is at the end.
+pub(crate) fn steps(now: u8, least: u8) -> [u8; 2] {
+    let less = now.saturating_sub(1) / 10 * 10;
+    [less.max(least), (now / 10 + 1).saturating_mul(10).min(100)]
+}
+
+/// What a white of so many kelvin is called. The borders are those of
+/// EN 12464-1 for light that looks warm, neither and cool.
+pub(crate) fn white(kelvin: f64) -> Words {
+    if kelvin < 3300.0 {
+        words::WARM_WHITE
+    } else if kelvin <= 5300.0 {
+        words::PLAIN_WHITE
+    } else {
+        words::COLD_WHITE
+    }
+}
+
+/// What a colour is called: by the part of the circle it is in, or white if
+/// there is hardly a colour in it.
+pub(crate) fn name(colour: Colour) -> Words {
+    let [red, green, blue] = colour.parts().map(f64::from);
+    let (most, least) = (red.max(green).max(blue), red.min(green).min(blue));
+    let range = most - least;
+    if range <= most * 0.2 {
+        return words::PLAIN_WHITE;
+    }
+    // The hue, as in the model HSV.
+    let hue = if most <= red {
+        ((green - blue) / range).rem_euclid(6.0)
+    } else if most <= green {
+        (blue - red) / range + 2.0
+    } else {
+        (red - green) / range + 4.0
+    } * 60.0;
+    [
+        (15.0, words::RED),
+        (40.0, words::ORANGE),
+        (70.0, words::YELLOW),
+        (150.0, words::GREEN),
+        (195.0, words::TURQUOISE),
+        (255.0, words::BLUE),
+        (300.0, words::PURPLE),
+        (345.0, words::PINK),
+    ]
+    .into_iter()
+    .find_map(|(end, name)| (hue < end).then_some(name))
+    .unwrap_or(words::RED)
+}
+
+/// The number from 0 to 100 that is next to `value`.
+fn nearest(value: f64) -> u8 {
+    let far = |number: &u8| (f64::from(*number) - value).abs();
+    let numbers = 0..=100;
+    numbers
+        .min_by(|one, other| far(one).total_cmp(&far(other)))
+        .unwrap_or_default()
+}
+
+/// `value` as a whole number, `None` if it is none from 0 on.
+fn whole(value: f64) -> Option<u32> {
+    // Written and read, because a cast would say nothing about what is beyond.
+    format!("{value:.0}").parse().ok()
+}
