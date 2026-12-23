@@ -6,8 +6,10 @@ use super::house::{House, bridge_itself, connect, house, lamp, quick, until};
 use super::support::{Log, Scratch, TestResult, within};
 use crate::home::devices::Pace;
 use crate::home::{HueStatus, Language, PairedBridge, StoredError};
-use cave_home_hub::{Home, HomeConfig};
-use serde_json::json;
+use cave_home_hub::{Event, Home, HomeConfig};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::sync::mpsc::channel;
 use std::time::Duration;
 
 #[tokio::test]
@@ -303,6 +305,44 @@ async fn it_ends_when_it_is_stopped_and_when_the_home_is() -> TestResult {
         .await?;
     within(house_2.devices.stop()).await?;
     Ok(())
+}
+
+/// The lamp has no power before the hub starts again and afterwards. Whoever
+/// listens hears of nothing, and so does a rule that warns of it.
+#[tokio::test]
+async fn a_lamp_without_power_has_not_changed_when_the_hub_starts_again() -> TestResult {
+    let mut house = House::start(house(1, &["Kitchen"])).await?;
+    let radio = json!([
+        {"id": "d1-radio", "type": "zigbee_connectivity", "status": "connectivity_issue"},
+    ]);
+    house.bridge.happens("update", &radio)?;
+    house.is("light.lamp_1", "unavailable").await?;
+    within(house.devices.stop()).await?;
+    within(house.home.stop()).await??;
+
+    let data_dir = house.folder.path().to_owned();
+    house.home = Home::start(HomeConfig { data_dir })?;
+    let (sender, heard) = channel();
+    let listener = move |event: &Event| {
+        if event.data["entity_id"] == "light.lamp_1" {
+            let _ = sender.send(event.data["new_state"]["state"].clone());
+        }
+    };
+    let bus = house.home.bus();
+    let _listening = bus.async_listen_dyn("state_changed", Arc::new(listener));
+    house.devices = connect(&house.folder, &house.home, quick())?;
+    house
+        .until("the bridge is connected", || {
+            house.devices.status() == HueStatus::Connected
+        })
+        .await?;
+    house.is("light.kitchen", "off").await?;
+    let heard: Vec<Value> = heard.try_iter().collect();
+    assert!(
+        heard.iter().all(|state| state == "unavailable"),
+        "{heard:?}"
+    );
+    house.stop().await
 }
 
 #[tokio::test]
