@@ -123,6 +123,9 @@ pub(super) struct Reader<'f> {
     /// The variables of the rule that is read, those of its blocks as well.
     variables: BTreeSet<String>,
     pairs: usize,
+    /// It reads a trigger that a step waits for, which knows what has started
+    /// the rule.
+    pub(super) is_in_run: bool,
 }
 
 /// When a template is asked.
@@ -162,6 +165,7 @@ pub(super) fn rules(document: &Document, found: &mut Findings) -> Vec<Rule> {
         names: Names::new(),
         variables: BTreeSet::new(),
         pairs: 0,
+        is_in_run: false,
     };
     let mut rules = Vec::new();
     for item in items {
@@ -660,10 +664,11 @@ impl Reader<'_> {
 
     /// Tells what keeps `template`, which stands at `at`, from being used.
     pub(super) fn checked(&mut self, at: Place, template: &str, asked: Asked) -> Read<()> {
+        let before: &[&str] = if self.is_in_run { &[] } else { &GIVEN };
         let names = template::Known {
             names: &self.names,
             variables: &self.variables,
-            is_limited: asked == Asked::Before,
+            before: (asked == Asked::Before).then_some(before),
         };
         let mut told = None;
         for problem in template::check(names, template) {

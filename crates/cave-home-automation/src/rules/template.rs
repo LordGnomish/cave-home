@@ -125,8 +125,9 @@ pub(super) struct Known<'k> {
     pub names: &'k Names,
     /// The variables of the rule.
     pub variables: &'k BTreeSet<String>,
-    /// Whether it has to get along without the home.
-    pub is_limited: bool,
+    /// Set if it has to get along without the home: the names that have no
+    /// value then either.
+    pub before: Option<&'k [&'static str]>,
 }
 
 /// How deep the engine goes for the blocks of a template: an `{% elif %}`
@@ -180,8 +181,8 @@ pub(super) fn check(known: Known<'_>, template: &str) -> Vec<ProblemKind> {
             problems.push(unknown(&name));
         }
     }
-    if known.is_limited {
-        problems.extend(of_the_home(names, &blocks));
+    if let Some(before) = known.before {
+        problems.extend(of_the_home(names, before, &blocks));
     }
     let variables = variables(&blocks);
     let compared = written.comparisons.iter();
@@ -330,7 +331,7 @@ fn is_only_looked_for(blocks: &[Block<'_>], name: &str) -> bool {
 }
 
 /// What a template without the home names all the same.
-fn of_the_home(names: &Names, blocks: &[Block<'_>]) -> Vec<ProblemKind> {
+fn of_the_home(names: &Names, without: &[&str], blocks: &[Block<'_>]) -> Vec<ProblemKind> {
     let mut problems = Vec::new();
     for block in blocks {
         for (index, token) in block.tokens.iter().enumerate() {
@@ -339,7 +340,7 @@ fn of_the_home(names: &Names, blocks: &[Block<'_>]) -> Vec<ProblemKind> {
                 .and_then(|before| block.tokens.get(before));
             let Token::Name(name) = token else { continue };
             let is_field = before == Some(&Token::Sign('.'));
-            if !is_field && !names.is_limited(name) {
+            if !is_field && (!names.is_limited(name) || without.contains(name)) {
                 problems.push(ProblemKind::AskedBefore {
                     name: (*name).to_owned(),
                 });

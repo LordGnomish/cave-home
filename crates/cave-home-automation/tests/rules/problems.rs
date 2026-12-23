@@ -1206,3 +1206,38 @@ fn kinds_can_be_told_apart_without_the_sentence() {
         );
     }
 }
+
+/// A trigger asks some things once, when the rule begins to look: nothing has
+/// started it then.
+#[test]
+fn what_is_asked_before_anything_happens() {
+    let rule = |more: &str| {
+        format!(
+            "- alias: A\n  trigger_variables:\n    {more}\n  triggers:\n    - trigger: event\n      \
+             event_type: go\n  actions:\n    - delay: 1\n"
+        )
+    };
+    assert_eq!(told(&rule("a: \"{{ 1 + 1 }}\"")), "1 rules");
+    let line = |line: u8, name: &str| {
+        format!(
+            "line {line}, rule \"A\": this template is asked once, when your home begins to follow \
+             the rule, and cannot use `{name}`"
+        )
+    };
+    assert_eq!(told(&rule("a: \"{{ trigger.id }}\"")), line(3, "trigger"));
+    assert_eq!(
+        told(&rule("a: \"{{ states('light.a') }}\"")),
+        line(3, "states")
+    );
+    assert_eq!(
+        told_of_trigger("trigger: event\nevent_type: \"{{ trigger.id }}\""),
+        line(5, "trigger")
+    );
+    // A step that waits knows what has started the rule.
+    assert_eq!(
+        told_of_step(
+            "wait_for_trigger:\n  trigger: event\n  event_type: \"{{ trigger.id }}_done\""
+        ),
+        "1 rules"
+    );
+}

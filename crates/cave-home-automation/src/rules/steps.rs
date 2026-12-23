@@ -788,7 +788,9 @@ impl Reader<'_> {
 
     /// A wait for one trigger or for the first of several.
     fn wait(&mut self, given: &Given<'_>, spot: Spot<'_>) -> Read<StepKind> {
+        self.is_in_run = true;
         let triggers = self.triggers(spot);
+        self.is_in_run = false;
         let (timeout, goes_on) = self.timeout(given)?;
         Ok(StepKind::WaitForTrigger {
             triggers,
