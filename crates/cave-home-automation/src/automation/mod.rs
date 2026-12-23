@@ -8,6 +8,7 @@
 pub mod conditions;
 pub mod engine;
 pub mod triggers;
+pub(crate) mod watch;
 
 pub use conditions::Condition;
 pub use engine::{Automation, AutomationConfig, AutomationEngine, AutomationHandle};

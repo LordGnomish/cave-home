@@ -51,4 +51,12 @@ impl Zone {
             .and_then(|offset| moment.checked_to_offset(offset))
             .unwrap_or(moment)
     }
+
+    /// When the clocks of this place are turned next, behind `moment`: from
+    /// this second on they show another time than they would have.
+    pub fn next_turn(&self, moment: OffsetDateTime) -> Option<OffsetDateTime> {
+        let moment = Timestamp::from_second(moment.unix_timestamp()).ok()?;
+        let turn = self.0.following(moment).next()?;
+        OffsetDateTime::from_unix_timestamp(turn.timestamp().as_second()).ok()
+    }
 }

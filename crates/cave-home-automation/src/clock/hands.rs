@@ -5,8 +5,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use parking_lot::Mutex;
-use time::OffsetDateTime;
-use tokio::time::Instant;
+use time::{OffsetDateTime, UtcOffset};
+use tokio::sync::Notify;
+use tokio::time::{Instant, sleep_until, timeout};
 
 use super::Clock;
 use super::zone::Zone;
@@ -16,25 +17,39 @@ use super::zone::Zone;
 pub(super) struct Reading {
     /// The time it is, in UTC. Somebody can set it.
     pub shown: OffsetDateTime,
+    /// How long the clock has been running. Nobody can set this. The time in
+    /// which the computer sleeps does not count.
+    pub running: Duration,
 }
 
 #[derive(Debug, Clone)]
 pub(super) enum Hands {
-    System,
+    /// Those of the computer, looked at from this moment on.
+    System(Instant),
     Test(Arc<Turned>),
 }
 
 impl Hands {
-    pub const fn system() -> Self {
-        Self::System
+    pub fn system() -> Self {
+        Self::System(Instant::now())
     }
 
     pub fn read(&self) -> Reading {
         match self {
-            Self::System => Reading {
+            Self::System(began) => Reading {
                 shown: OffsetDateTime::now_utc(),
+                running: began.elapsed(),
             },
             Self::Test(turned) => turned.read(),
+        }
+    }
+
+    /// Waits until the clock has been [running](Reading::running) for `time`,
+    /// however it is set in the meantime.
+    pub async fn sleep_until(&self, time: Duration) {
+        match self {
+            Self::System(began) => sleep_until(*began + time).await,
+            Self::Test(turned) => turned.sleep_until(time).await,
         }
     }
 }
@@ -44,6 +59,8 @@ impl Hands {
 pub(super) struct Turned {
     began: Instant,
     turns: Mutex<Turns>,
+    /// Told when the test lets time pass.
+    passes: Notify,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -57,8 +74,22 @@ struct Turns {
 impl Turned {
     fn read(&self) -> Reading {
         let Turns { start, passed } = *self.turns.lock();
+        let running = self.began.elapsed() + passed;
         Reading {
-            shown: start + self.began.elapsed() + passed,
+            shown: start + running,
+            running,
+        }
+    }
+
+    async fn sleep_until(&self, time: Duration) {
+        loop {
+            // Before the look at the clock, so that no time passes unseen
+            // between the two.
+            let passes = self.passes.notified();
+            let left = time.saturating_sub(self.read().running);
+            if left.is_zero() || timeout(left, passes).await.is_err() {
+                return;
+            }
         }
     }
 }
@@ -88,9 +119,10 @@ impl TestClock {
         Self(Arc::new(Turned {
             began: Instant::now(),
             turns: Mutex::new(Turns {
-                start: moment.to_offset(time::UtcOffset::UTC),
+                start: moment.to_offset(UtcOffset::UTC),
                 passed: Duration::ZERO,
             }),
+            passes: Notify::new(),
         }))
     }
 
@@ -101,16 +133,16 @@ impl TestClock {
         Clock::new(Hands::Test(self.0.clone()), Zone::utc())
     }
 
-    /// Let `time` pass.
+    /// Let `time` pass. Whoever has waited for this long goes on.
     pub fn pass(&self, time: Duration) {
         self.0.turns.lock().passed += time;
+        self.0.passes.notify_waiters();
     }
 
     /// Set the clock to `moment`, as somebody sets the clock of a computer:
     /// no time passes, and nobody is told.
     pub fn set(&self, moment: OffsetDateTime) {
         let mut turns = self.0.turns.lock();
-        turns.start =
-            moment.to_offset(time::UtcOffset::UTC) - self.0.began.elapsed() - turns.passed;
+        turns.start = moment.to_offset(UtcOffset::UTC) - self.0.began.elapsed() - turns.passed;
     }
 }

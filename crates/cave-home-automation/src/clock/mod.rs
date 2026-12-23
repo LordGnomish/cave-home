@@ -11,12 +11,14 @@
 //! what time it is for a condition, and how long something has to wait.
 //! A test gives it one that it can turn ([`TestClock`]).
 
+mod alarms;
 mod hands;
 mod times;
 mod zone;
 
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use time::OffsetDateTime;
 
@@ -24,15 +26,25 @@ pub use hands::TestClock;
 pub use times::Weekday;
 pub use zone::UnknownZone;
 
+use alarms::Alarms;
 use hands::Hands;
-pub(crate) use times::time_of_day;
 use zone::Zone;
+
+pub(crate) use alarms::Alarm;
+pub(crate) use times::{LAST_HOUR, LAST_MINUTE, Numbers, Times, time_of_day};
 
 /// A clock, and the time zone whose time it shows. A clone is the same clock.
 #[derive(Clone)]
 pub struct Clock(Arc<Inner>);
 
 struct Inner {
+    face: Face,
+    alarms: Alarms,
+}
+
+/// What makes the time a clock shows.
+#[derive(Clone)]
+struct Face {
     hands: Hands,
     zone: Zone,
 }
@@ -51,28 +63,41 @@ impl Clock {
     /// # Errors
     /// There is no such name.
     pub fn in_zone(self, name: &str) -> Result<Self, UnknownZone> {
-        Ok(Self::new(self.0.hands.clone(), Zone::named(name)?))
+        Ok(Self::new(self.0.face.hands.clone(), Zone::named(name)?))
     }
 
     fn new(hands: Hands, zone: Zone) -> Self {
-        Self(Arc::new(Inner { hands, zone }))
+        let face = Face { hands, zone };
+        Self(Arc::new(Inner {
+            alarms: Alarms::new(face.clone()),
+            face,
+        }))
     }
 
     /// The time it is, as people in the time zone write it.
     #[must_use]
     pub fn now(&self) -> OffsetDateTime {
-        self.0.zone.show(self.utc_now())
+        self.0.face.zone.show(self.utc_now())
     }
 
     /// The name of the time zone, if it has one: a computer can be given the
     /// rules of a zone without its name.
     #[must_use]
     pub fn zone(&self) -> Option<&str> {
-        self.0.zone.name()
+        self.0.face.zone.name()
+    }
+
+    /// Waits for `time` from now on. It is no matter for this whether somebody
+    /// sets the clock.
+    pub(crate) fn sleep(&self, time: Duration) -> impl Future<Output = ()> + Send + 'static {
+        let hands = self.0.face.hands.clone();
+        // From now on, not from the moment somebody begins to wait.
+        let end = hands.read().running + time;
+        async move { hands.sleep_until(end).await }
     }
 
     pub(crate) fn utc_now(&self) -> OffsetDateTime {
-        self.0.hands.read().shown
+        self.0.face.hands.read().shown
     }
 }
 

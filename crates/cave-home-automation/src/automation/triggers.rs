@@ -3,20 +3,19 @@
 //! `homeassistant/components/homeassistant/triggers/*.py`.
 //!
 //! Phase 1 covers: state, event, `numeric_state`, template, time,
-//! `time_pattern`, homeassistant (start/stop).
+//! `time_pattern`, homeassistant (start/stop). How a trigger goes to work is
+//! in `watch.rs`.
 //!
 //! # Upstream: `home-assistant/core@456202325ac4:homeassistant/components/homeassistant/triggers/`
-
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::clock::{LAST_HOUR, LAST_MINUTE, Numbers, Times, Weekday, time_of_day};
 use crate::error::{HassError, HassResult};
 use crate::event_bus::Event;
 use crate::num::{is_above, is_below};
-use crate::state::{STATE_UNAVAILABLE, STATE_UNKNOWN, State, StateMachine};
+use crate::state::{STATE_UNAVAILABLE, STATE_UNKNOWN, State};
 
 /// Variants of a trigger declaration — the YAML the user writes maps
 /// 1:1 to these variants.
@@ -63,12 +62,26 @@ pub enum Trigger {
     /// # Upstream: `homeassistant/components/homeassistant/triggers/template.py`
     Template { value_template: String },
 
-    /// Fire at an absolute clock time "HH:MM[:SS]".
+    /// Fire every day when the clock of the home shows the time "HH:MM" or
+    /// "HH:MM:SS".
+    ///
+    /// On a day on which the clocks leave this time out it does not come, and
+    /// on one on which they show it twice it comes twice.
     ///
     /// # Upstream: `homeassistant/components/homeassistant/triggers/time.py`
     Time { at: String },
 
-    /// Cron-style minute/hour/seconds match.
+    /// The same on some days of the week.
+    ///
+    /// # Upstream: `homeassistant/components/homeassistant/triggers/time.py`
+    Weekly { at: String, weekday: Vec<Weekday> },
+
+    /// Fire in every second in which the hours, the minutes and the seconds
+    /// match: a number, every nth (`/5`, counted from 0) or all of them (`*`).
+    ///
+    /// Of three units that are not all given, those below one that is are 0,
+    /// and the others match always: `minutes: "/20"` is every twenty minutes,
+    /// at the full minute.
     ///
     /// # Upstream: `homeassistant/components/homeassistant/triggers/time_pattern.py`
     TimePattern {
@@ -92,8 +105,8 @@ pub enum Trigger {
 impl Trigger {
     /// Subscribed event type for triggers that wire directly to the bus
     /// (state / event / `numeric_state` / template / homeassistant). The
-    /// time-based triggers are driven by the scheduler tick — they
-    /// return `None` here.
+    /// time-based triggers wait for the clock of the home — they return
+    /// `None` here.
     #[must_use]
     pub fn subscribed_event_type(&self) -> Option<&'static str> {
         match self {
@@ -106,20 +119,23 @@ impl Trigger {
                 _ => Some(crate::event_bus::EVENT_HASS_START),
             },
             // `Event`: event_type is dynamic; engine matches manually.
-            // `Time` / `TimePattern`: driven by the scheduler tick.
-            Self::Event { .. } | Self::Time { .. } | Self::TimePattern { .. } => None,
+            // The others: no event, but the clock.
+            Self::Event { .. }
+            | Self::Time { .. }
+            | Self::Weekly { .. }
+            | Self::TimePattern { .. } => None,
         }
     }
 
     /// Evaluate against an event — returns true when what the trigger
     /// describes holds. The state machine is needed for `numeric_state` and
-    /// `template` evaluation; the time-based variants are not called
-    /// here (the engine wires them through a scheduler tick instead).
+    /// `template` evaluation; the time-based variants never match an
+    /// event ([`matches_tick`](Self::matches_tick)).
     ///
     /// A `numeric_state` or `template` trigger holds for as long as the
     /// value is inside the limits or the template is true. That a rule starts
-    /// only when this *becomes* so is the part of `Watch`, which the engine
-    /// has for each trigger.
+    /// only when this *becomes* so is the part of the engine, which watches
+    /// each trigger.
     pub fn matches(
         &self,
         event: &Event,
@@ -165,104 +181,71 @@ impl Trigger {
                     "shutdown" => crate::event_bus::EVENT_HASS_STOP,
                     _ => crate::event_bus::EVENT_HASS_START,
                 }),
-            Self::Time { .. } | Self::TimePattern { .. } => Ok(false),
+            Self::Time { .. } | Self::Weekly { .. } | Self::TimePattern { .. } => Ok(false),
         }
     }
 
-    /// Check whether the trigger's "tick" condition fires at `tick`.
+    /// Whether the trigger fires in the second in which a clock shows `tick`.
+    /// Never for one that does not go by the clock.
     #[must_use]
     pub fn matches_tick(&self, tick: time::OffsetDateTime) -> bool {
+        let times = self.times().ok().flatten();
+        times.is_some_and(|times| times.contain(tick))
+    }
+
+    /// The times at which the trigger fires, `None` for one that does not go
+    /// by the clock.
+    ///
+    /// # Errors
+    /// What stands there is no time, or there is none like it.
+    pub(crate) fn times(&self) -> HassResult<Option<Times>> {
         match self {
-            Self::Time { at } => parse_hms(at).is_some_and(|(h, m, s)| {
-                tick.hour() == h && tick.minute() == m && tick.second() == s
-            }),
+            Self::Time { at } => daily(at, &Weekday::ALL).map(Some),
+            Self::Weekly { at, weekday } if weekday.is_empty() => Err(HassError::ConfigInvalid(
+                format!("there is no day of the week for `{at}`"),
+            )),
+            Self::Weekly { at, weekday } => daily(at, weekday).map(Some),
             Self::TimePattern {
                 hours,
                 minutes,
                 seconds,
-            } => {
-                let h_ok = hours
-                    .as_deref()
-                    .is_none_or(|h| cron_match(h, u32::from(tick.hour()), 23));
-                let m_ok = minutes
-                    .as_deref()
-                    .is_none_or(|m| cron_match(m, u32::from(tick.minute()), 59));
-                let s_ok = seconds
-                    .as_deref()
-                    .is_none_or(|s| cron_match(s, u32::from(tick.second()), 59));
-                h_ok && m_ok && s_ok
-            }
-            _ => false,
+            } => pattern(hours.as_deref(), minutes.as_deref(), seconds.as_deref()).map(Some),
+            _ => Ok(None),
         }
     }
 }
 
-/// A trigger at work, with what it remembers between two events.
-///
-/// Only what is new starts a rule. A state trigger finds both sides of a
-/// change in the event; a `numeric_state` or `template` trigger has to know
-/// whether it held before. It is armed while it does not hold, and only an
-/// armed one reacts. What holds already when the watch begins has not
-/// become so, and what cannot be told at that moment (an entity without a
-/// state, a template with an error) does not arm it either.
-///
-/// # Upstream: `homeassistant/components/homeassistant/triggers/numeric_state.py`
-///   (`armed_entities`) and `homeassistant/components/template/trigger.py` (`armed`)
-#[derive(Debug)]
-pub(crate) struct Watch {
-    trigger: Trigger,
-    armed: AtomicBool,
+/// `at` on each of `days`.
+fn daily(at: &str, days: &[Weekday]) -> HassResult<Times> {
+    let time = time_of_day(at)
+        .ok_or_else(|| HassError::ConfigInvalid(format!("`{at}` is no time of day")))?;
+    Ok(Times::at(time, days))
 }
 
-impl Watch {
-    /// Begins to watch, with the states of this moment.
-    pub(crate) fn new(trigger: Trigger, sm: &Arc<StateMachine>) -> Self {
-        let armed = match &trigger {
-            Trigger::NumericState {
-                entity_id,
-                above,
-                below,
-            } => sm
-                .get(entity_id)
-                .is_some_and(|s| is_within(&s.state, *above, *below) == Some(false)),
-            Trigger::Template { value_template } => {
-                crate::template::Template::new(value_template, sm.clone())
-                    .render_bool(&Value::Null)
-                    .is_ok_and(|holds| !holds)
-            }
-            _ => true,
-        };
-        Self {
-            trigger,
-            armed: AtomicBool::new(armed),
-        }
+/// The times of a `time_pattern` trigger. Units below one that is given are 0
+/// (`async_attach_trigger` in `time_pattern.py` of release 2026.5.2).
+fn pattern(hours: Option<&str>, minutes: Option<&str>, seconds: Option<&str>) -> HassResult<Times> {
+    let minutes = minutes.or_else(|| hours.map(|_| "0"));
+    let seconds = seconds.or_else(|| minutes.map(|_| "0"));
+    if seconds.is_none() {
+        let nothing = "a pattern needs hours, minutes or seconds";
+        return Err(HassError::ConfigInvalid(nothing.into()));
     }
-
-    /// Whether the trigger reacts to `event`.
-    pub(crate) fn reacts(&self, event: &Event, sm: &Arc<StateMachine>) -> HassResult<bool> {
-        match &self.trigger {
-            Trigger::NumericState { entity_id, .. }
-                if !is_state_change_of(event, entity_id)
-                    || payload_state(event, "new_state").is_none() =>
-            {
-                Ok(false)
-            }
-            Trigger::NumericState { .. } | Trigger::Template { .. } => {
-                let holds = self.trigger.matches(event, Some(sm))?;
-                Ok(if holds {
-                    self.armed.swap(false, Ordering::SeqCst)
-                } else {
-                    self.armed.store(true, Ordering::SeqCst);
-                    false
-                })
-            }
-            _ => self.trigger.matches(event, Some(sm)),
-        }
-    }
+    let numbers = |unit: Option<&str>, name: &str, last: u8| {
+        let pattern = unit.unwrap_or("*");
+        Numbers::of_pattern(pattern, last).ok_or_else(|| {
+            HassError::ConfigInvalid(format!("`{pattern}` is no pattern for the {name}"))
+        })
+    };
+    Ok(Times::every_day(
+        numbers(hours, "hours", LAST_HOUR)?,
+        numbers(minutes, "minutes", LAST_MINUTE)?,
+        numbers(seconds, "seconds", LAST_MINUTE)?,
+    ))
 }
 
 /// `true` when `event` is a `state_changed` event about `entity_id`.
-fn is_state_change_of(event: &Event, entity_id: &str) -> bool {
+pub(super) fn is_state_change_of(event: &Event, entity_id: &str) -> bool {
     event.event_type == crate::event_bus::EVENT_STATE_CHANGED
         && event
             .data
@@ -274,7 +257,7 @@ fn is_state_change_of(event: &Event, entity_id: &str) -> bool {
 
 /// The `state` string of the `old_state` / `new_state` object (`key`) in
 /// a `state_changed` payload, if there is one.
-fn payload_state<'a>(event: &'a Event, key: &str) -> Option<&'a str> {
+pub(super) fn payload_state<'a>(event: &'a Event, key: &str) -> Option<&'a str> {
     event
         .data
         .get(key)
@@ -352,28 +335,6 @@ pub(crate) fn is_within(state: &str, above: Option<f64>, below: Option<f64>) -> 
             && below.is_none_or(|b| is_below(value, b))
             && (above.is_some() || below.is_some()),
     )
-}
-
-fn parse_hms(s: &str) -> Option<(u8, u8, u8)> {
-    let parts: Vec<&str> = s.split(':').collect();
-    let h = parts.first()?.parse::<u8>().ok()?;
-    let m = parts.get(1)?.parse::<u8>().ok()?;
-    let s = parts.get(2).and_then(|x| x.parse::<u8>().ok()).unwrap_or(0);
-    Some((h, m, s))
-}
-
-/// Minimal cron-style pattern matcher (supports `*`, `*/N`, integer
-/// literal). HA's full cron grammar is larger; this is the MVP slice.
-fn cron_match(pattern: &str, value: u32, max: u32) -> bool {
-    if pattern == "*" {
-        return true;
-    }
-    if let Some(stripped) = pattern.strip_prefix("*/") {
-        if let Ok(step) = stripped.parse::<u32>() {
-            return step != 0 && value % step == 0 && value <= max;
-        }
-    }
-    pattern.parse::<u32>().is_ok_and(|p| p == value)
 }
 
 /// Recursive "expected is a subset of actual" check for `event_data`
