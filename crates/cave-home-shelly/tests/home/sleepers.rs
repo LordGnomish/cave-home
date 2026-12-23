@@ -861,3 +861,27 @@ async fn what_answers_at_its_address_comes_first() -> TestResult {
     assert_eq!(hub.state("sensor.guest_humidity"), None);
     hub.stop().await
 }
+
+#[tokio::test]
+async fn a_sensor_that_calls_needs_no_password_at_its_address() -> TestResult {
+    let mut bath = Modern::plug_in(bath().locked("open sesame")).await?;
+    let mut told = bath.told()?;
+    told.password = None;
+    bath.unplug().await;
+    let hub = Hub::set_up(ShellyConfig {
+        pace: impatient(),
+        ..settings(vec![told])?
+    })?;
+    hub.until_there_is_trouble().await?;
+    // On a line of its own it wants none.
+    bath.with(|model| model.password = None);
+    let is_there = async { hub.until_it_is("sensor.bath_humidity", "55.0").await };
+    bath.wakes_up(hub.visitors()?, is_there).await?;
+    bath.with(|model| model.password = Some("open sesame".to_owned()));
+    let asked = bath.asked_for("Shelly.GetDeviceInfo").len();
+    bath.plug_in_again().await?;
+    bath.is_asked("Shelly.GetDeviceInfo", asked + 1).await?;
+    hub.until_there_is_no_trouble().await?;
+    is_fine_for(&hub, Duration::from_millis(300)).await?;
+    hub.stop().await
+}

@@ -14,7 +14,7 @@ use crate::gen2::line::{Line, Said};
 use crate::memory::Kept;
 use crate::net::{NoAnswer, ask};
 use crate::orders::{NotDone, Orders};
-use crate::places::{Knock, News, Seat, heard};
+use crate::places::{Knock, News, Seat, Taken, heard};
 use crate::shown::Shown;
 use crate::{Address, LOG, Pace, Password, ShellyDevice, Trouble, gen1, gen2};
 use cave_home_hub::Refused;
@@ -24,8 +24,8 @@ use std::future::pending;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::watch;
-use tokio::time::{Instant, sleep_until};
+use tokio::sync::{mpsc, watch};
+use tokio::time::{Instant, sleep_until, timeout};
 
 /// How many of its periods a device that sleeps may be silent before it is
 /// taken for gone (`UPDATE_PERIOD_MULTIPLIER`, `components/shelly/const.py`).
@@ -80,6 +80,10 @@ enum End {
     Trouble(Trouble),
     /// The device has found the hub by itself, and somebody looks after it.
     Visits,
+    /// Somebody else has it for a moment.
+    Busy,
+    /// It was found at its address, and this one has only called.
+    Leave,
     /// It has gone to sleep.
     Asleep,
     /// Another device may be there now: ask again who it is.
@@ -131,6 +135,8 @@ pub struct Keeper {
     call: Option<(Box<Line>, Said)>,
     /// The device that is at the address and has found the hub by itself.
     guest: Option<String>,
+    /// Whoever had the device because it had called, until they have ended.
+    leaving: Option<mpsc::Sender<News>>,
     /// The number of the device in the list of those the hub was told about.
     place: Option<usize>,
 }
@@ -202,6 +208,7 @@ impl Keeper {
             told: None,
             call: None,
             guest: None,
+            leaving: None,
             place: None,
             shared,
         }
@@ -234,6 +241,10 @@ impl Keeper {
         loop {
             if let Some((line, said)) = self.call.take() {
                 let end = self.later(*line, Some(said)).await;
+                if matches!(end, End::Leave) {
+                    self.leaves();
+                    return Ok(());
+                }
                 self.ended(end, None)?;
                 // One that has only called, and has not become known, is
                 // nobody to wait for: it calls again, or is told by its
@@ -252,7 +263,7 @@ impl Keeper {
                 }
                 if let Some(Known::Later(known)) = &self.known {
                     // It calls when it has a new battery, and is this one then.
-                    let _ = self.shared.places.take(&known.info.mac, &self.seat);
+                    self.shared.places.wait_for(&known.info.mac, &self.seat);
                 }
             }
             if self.try_at.is_some_and(|at| at <= now) {
@@ -263,21 +274,25 @@ impl Keeper {
             }
             let wake = [self.try_at, self.deadline()].into_iter().flatten().min();
             tokio::select! {
-                biased;
-                Some(news) = self.seat.news.recv() => match news {
-                    News::Called(line, said) => self.call = Some((line, said)),
-                    News::Told(said) => {
-                        self.has_told(&said)?;
-                        if self.known.is_some() {
-                            self.is_fine();
-                        }
-                        // It is awake.
-                        self.try_at = self.address.is_some().then(Instant::now);
-                    }
-                },
-                knock = heard(&mut self.seat.knocks) => self.hears(&knock),
-                () = until(wake) => {}
+                           biased;
+                           Some(news) = self.seat.news.recv() => match news {
+                               News::Called(line, said) => self.call = Some((line, said)),
+                               News::Leave => {
+            self.leaves();
+            return Ok(());
             }
+                               News::Told(said) => {
+                                   self.has_told(&said)?;
+                                   if self.known.is_some() {
+                                       self.is_fine();
+                                   }
+                                   // It is awake.
+                                   self.try_at = self.address.is_some().then(Instant::now);
+                               }
+                           },
+                           knock = heard(&mut self.seat.knocks) => self.hears(&knock),
+                           () = until(wake) => {}
+                       }
         }
     }
 
@@ -296,7 +311,16 @@ impl Keeper {
             return Ok(());
         }
         self.says(None);
+        self.shared.places.is_in(&self.seat);
         self.show()
+    }
+
+    /// Let go of the device: it was found at its address.
+    fn leaves(&self) {
+        if let (Some(memory), Some(known)) = (&self.shared.memory, &self.known) {
+            memory.forget(known.mac());
+        }
+        // What it has shown is hidden at the end.
     }
 
     /// Have the home show what is known.
@@ -397,15 +421,37 @@ impl Keeper {
             self.known = None;
             self.shown.clear()?;
         }
+        if let Some(leaving) = self.leaving.take_if(|leaving| !leaving.is_closed()) {
+            // It may have had too much to hear.
+            let _ = leaving.try_send(News::Leave);
+            self.leaving = Some(leaving);
+            return Err(End::Busy);
+        }
         let taken = self.shared.places.take(mac, &self.seat);
-        self.guest = (taken == Err(true)).then(|| mac.to_owned());
-        taken.map_err(|is_visitor| {
-            if is_visitor {
-                End::Visits
-            } else {
-                End::Trouble(Trouble::Twice)
-            }
+        self.guest = (taken == Err(Taken::Visits)).then(|| mac.to_owned());
+        taken.map_err(|why| match why {
+            Taken::Twice => End::Trouble(Trouble::Twice),
+            Taken::Calls => End::Busy,
+            Taken::Visits => End::Visits,
         })
+    }
+
+    /// Have the device `mac`, which was found at its address, although somebody
+    /// has it that has called. They show nothing of it any more when this is
+    /// done: both would be the same entities.
+    async fn claims(&mut self, mac: &str) -> Result<(), End> {
+        self.guest = None;
+        let Some(before) = self.shared.places.claim(mac, &self.seat) else {
+            return Ok(());
+        };
+        let _ = before.try_send(News::Leave);
+        let is_gone = timeout(self.pace().answer, before.closed()).await.is_ok();
+        if is_gone {
+            Ok(())
+        } else {
+            self.leaving = Some(before);
+            Err(End::Busy)
+        }
     }
 
     /// The device has said something.
@@ -425,6 +471,7 @@ impl Keeper {
         if let (None, Some(mac)) = (&self.address, &self.expected) {
             self.shared.refused.lock().remove(mac);
         }
+        self.shared.places.is_in(&self.seat);
         self.is_fine();
         self.orders.open();
     }
@@ -437,6 +484,14 @@ impl Keeper {
             }
         }
         self.says(None);
+    }
+
+    /// The device is in the home, and somebody else looks after it.
+    fn is_elsewhere(&mut self) {
+        if let Some(known) = self.known.take() {
+            self.guest = Some(known.mac().to_owned());
+        }
+        self.is_fine();
     }
 
     /// Whether the device that is meant, or that was here last, has found the
@@ -477,7 +532,7 @@ impl Keeper {
             }
             End::Trouble(Trouble::Silent) if self.address.is_some() && self.is_visitor() => {
                 // It sleeps, and it is in the home all the same.
-                self.is_fine();
+                self.is_elsewhere();
                 self.orders.close(NotDone::NoAnswer);
                 self.try_at = Some(now + pace.longest_pause);
                 return Ok(());
@@ -488,8 +543,13 @@ impl Keeper {
                 self.try_at = Some(now);
                 return Ok(());
             }
+            End::Leave => return Ok(()),
+            End::Busy => {
+                self.try_at = self.address.as_ref().map(|_| now + pace.first_pause);
+                return Ok(());
+            }
             End::Visits => {
-                self.is_fine();
+                self.is_elsewhere();
                 self.try_at = Some(now + pace.longest_pause);
                 return Ok(());
             }
@@ -531,7 +591,9 @@ impl Keeper {
             _ => NotDone::NoAnswer,
         });
         self.says(Some(trouble));
-        if let (Some(memory), Some(known)) = (&self.shared.memory, &self.known) {
+        // What somebody else has written stays.
+        let is_own = self.address.is_none() || !self.is_visitor();
+        if let (Some(memory), Some(known), true) = (&self.shared.memory, &self.known, is_own) {
             memory.forget(known.mac());
         }
         if self.told != Some(trouble) && self.is_to_be_named() {

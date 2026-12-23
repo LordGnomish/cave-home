@@ -3,13 +3,16 @@
 //! itself.
 
 use crate::thing::{mac, version};
-use crate::value::{Fields, LONGEST_SLEEP, at, is_yes, overlay, text};
+use crate::value::{Fields, LONGEST_SLEEP, at, is_yes, overlay, size, size_of, text};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::Duration;
 
 /// How many parts a device may have. The largest one has a tenth of them.
 const PARTS: usize = 512;
+
+/// How much is kept of a device. The largest one says a tenth of it.
+const MOST: usize = 512 * 1024;
 
 /// What a device is (`Shelly.GetDeviceInfo`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,24 +133,35 @@ impl Known {
     /// not taken, and neither is a part that says nothing.
     pub fn is_now(&mut self, mut news: Fields) {
         news.retain(|_, part| part.is_object());
-        if let Some(status) = self.room_for(&news) {
+        if let Some(status) = self.room_for(&news, false) {
             overlay(status, news);
         }
     }
 
-    /// The status, if it does not get too many parts with `news`.
-    fn room_for(&mut self, news: &Fields) -> Option<&mut Fields> {
+    /// The status, if it does not get too many parts with `news`, or too long.
+    /// `is_whole` is for news that take the place of what was there.
+    fn room_for(&mut self, news: &Fields, is_whole: bool) -> Option<&mut Fields> {
+        let before = self.size();
         let status = self.status.as_object_mut()?;
+        let replaced = news.keys().filter(|_| is_whole);
+        let replaced: usize = replaced.filter_map(|name| status.get(name)).map(size).sum();
+        if before - replaced + size_of(news) > MOST {
+            return None;
+        }
         let is_new = |name: &&String| !status.contains_key(*name);
         let count = status.len() + news.keys().filter(is_new).count();
         (count <= PARTS).then_some(status)
+    }
+
+    fn size(&self) -> usize {
+        size(&self.config) + size(&self.status)
     }
 
     /// Take the whole status of some parts: what one of them does not name any
     /// more is over. An error is named only while there is one.
     pub fn is_wholly(&mut self, mut news: Fields) {
         news.retain(|_, part| part.is_object());
-        if let Some(status) = self.room_for(&news) {
+        if let Some(status) = self.room_for(&news, true) {
             status.extend(news);
         }
     }
@@ -155,12 +169,15 @@ impl Known {
     /// Know the components that `before` had, where the device has not said
     /// anything else about them.
     pub fn keep_extra(&mut self, before: &Self) {
+        let mut all = self.size();
         for key in &before.extra {
-            if self.extra.len() >= PARTS {
-                return;
-            }
             if self.extra.contains(key) {
                 continue;
+            }
+            let part = |all: &Value| size(&all[key.as_str()]) + key.len() + 4;
+            all += part(&before.config) + part(&before.status);
+            if self.extra.len() >= PARTS || all > MOST {
+                return;
             }
             self.extra.push(key.clone());
             for (all, known) in [
@@ -175,6 +192,7 @@ impl Known {
     /// Take a page of the components a household has made or paired
     /// (`Shelly.GetComponents`).
     pub fn learn(&mut self, components: &[Value]) {
+        let mut all = self.size();
         for component in components {
             let Some(key) = text(component, &["key"]) else {
                 continue;
@@ -182,6 +200,12 @@ impl Known {
             let part = |name: &str| at(component, &[name]).and_then(Value::as_object).cloned();
             let mut config = part("config").unwrap_or_default();
             config.extend(part("attrs").unwrap_or_default());
+            let status = part("status").unwrap_or_default();
+            // The status takes the place of the one before.
+            all += size_of(&config) + size_of(&status) + 2 * key.len() + 8;
+            if all - size(&self.status[key]).min(all) > MOST {
+                return;
+            }
             if !self.extra.iter().any(|known| known == key) {
                 if self.extra.len() >= PARTS {
                     return;
@@ -193,9 +217,19 @@ impl Known {
                 overlay(all, news);
             }
             if let Value::Object(all) = &mut self.status {
-                let status = part("status").unwrap_or_default();
                 all.insert(key.to_owned(), Value::Object(status));
             }
+        }
+    }
+
+    /// Whether the valve `key` follows its gateway.
+    pub fn follows(&mut self, key: &str, enable: Value) {
+        if let Value::Object(all) = &mut self.config {
+            let one = Fields::from_iter([("enable".to_owned(), enable)]);
+            overlay(
+                all,
+                Fields::from_iter([(key.to_owned(), Value::Object(one))]),
+            );
         }
     }
 
