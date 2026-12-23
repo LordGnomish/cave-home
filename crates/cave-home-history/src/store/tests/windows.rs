@@ -113,3 +113,14 @@ fn windows_add_up() {
     assert_eq!((sum.covered, sum.changes), (230, 2));
     assert_eq!(Sum::default().mean(), None);
 }
+
+#[test]
+fn a_number_with_many_digits_is_not_cut_short() {
+    let exact = 21.299_999_999_999_997;
+    let states = [at(0, "21.299999999999997")];
+    let windows = windows_of(None, &states, (0, 100), 100, Meter::None);
+    let numbers = windows
+        .iter()
+        .map(|w| (w.smallest.value(), w.largest.value()));
+    assert_eq!(numbers.collect::<Vec<_>>(), [(exact, exact)]);
+}
