@@ -20,10 +20,9 @@ spec-source       = "Public native-API wire format (plaintext frame: 0x00 preamb
 prohibited-source = ["esphome/esphome firmware C++ (GPL-3.0, clean-room — NOT read)", "ESPHome Python codegen (GPL-3.0, clean-room — NOT read)"]
 attestation       = "No esphome/esphome GPL-3.0 firmware or codegen source was ever read / consulted (clean-room). Protocol facts (frame layout, varint, message IDs) are from the public api.proto and the MIT aioesphomeapi client."
 
-# Phase-1 MVP is pure logic: std-only, no external crates, no network/TLS/Noise.
-# The TCP transport, Noise (encrypted) frame helper, full protobuf message bodies,
-# OTA, bluetooth-proxy and cave-home-core integration are Phase-1b/Phase-2 (manifest).
 [dependencies]
+# Reads and writes the fields of the messages; the kubelet port uses it as well.
+prost = "0.14"
 
 [dev-dependencies]
 
