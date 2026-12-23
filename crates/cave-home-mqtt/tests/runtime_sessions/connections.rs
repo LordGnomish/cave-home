@@ -3,6 +3,7 @@
 //! the ones above that are told.
 
 use super::{Device, Home, PINGREQ, TestError, TestResult, VERSIONS, Version, log, open_broker};
+use cave_home_mqtt::packet::QoS;
 use cave_home_mqtt::runtime::{
     DEFAULT_MAX_CONNECTIONS, DEFAULT_MAX_CONNECTIONS_PER_ADDRESS, Server,
 };
@@ -310,6 +311,70 @@ async fn the_connections_of_a_home_are_no_concern_of_these_limits() -> TestResul
     for device in &mut devices {
         device.send(&PINGREQ).await?;
         device.expect(&super::PINGRESP).await?;
+    }
+    Ok(())
+}
+
+/// The router starts again, and all devices of the home come back before the
+/// server has noticed that they were gone. Each finds its own place, however many
+/// they are, and there is no more room for others than before.
+#[tokio::test]
+async fn a_whole_home_that_comes_back_finds_its_places() -> TestResult {
+    const DEVICES: usize = 64;
+    for (altogether, per_address) in [(DEVICES, 2 * DEVICES), (2 * DEVICES, DEVICES)] {
+        for version in VERSIONS {
+            let server = server().with_max_connections(altogether);
+            let home = Home::of(server.with_max_connections_per_address(per_address)).await?;
+            let mut rounds = Vec::new();
+            for round in 0..3 {
+                let mut devices = Vec::new();
+                for number in 0..DEVICES {
+                    let device = from(HERE, home.address).await?;
+                    let client_id = format!("device-{number}");
+                    let (device, code) = answer(device, version, &client_id).await?;
+                    assert_eq!(code, Some(0), "{version:?} {round} {number}");
+                    devices.push(device);
+                }
+                // The connections before are still open on their side.
+                rounds.push(devices);
+            }
+            for device in rounds.last_mut().ok_or("no devices")? {
+                device.expect_nothing().await?;
+            }
+            let device = from(HERE, home.address).await?;
+            let (_, code) = answer(device, version, "one-more").await?;
+            assert!(code.is_some_and(|code| code != 0), "{version:?} {code:?}");
+        }
+    }
+    Ok(())
+}
+
+/// A connection whose place another one has taken takes a while to close when
+/// nobody reads from it. There are only so many of these at a time.
+#[tokio::test]
+async fn connections_that_are_being_closed_have_a_limit_as_well() -> TestResult {
+    for (altogether, per_address) in [(1, 100), (100, 1)] {
+        let server = server()
+            .with_max_connections(altogether)
+            .with_max_connections_per_address(per_address)
+            .with_close_timeout(Duration::from_secs(24 * 3600));
+        let home = Home::of(server).await?;
+        // Far more than the system takes for a client that does not read.
+        let publisher = home.hub.publisher();
+        publisher
+            .publish_retained("picture", vec![0x5a; 8_000_000], QoS::AtLeastOnce)
+            .await?;
+        let mut there = Vec::new();
+        for _ in 0..50 {
+            let device = from(HERE, home.address).await?;
+            let Ok((mut device, Some(0))) = answer(device, Version::V5, "app").await else {
+                break;
+            };
+            device.subscribe(Version::V5, "picture", 0).await?;
+            there.push(device);
+        }
+        // Twice the limit, and those that are heard out.
+        assert_eq!(there.len(), 2 + 32, "{altogether} {per_address}");
     }
     Ok(())
 }

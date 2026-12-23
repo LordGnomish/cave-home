@@ -105,6 +105,7 @@ fn what_is_on_disk_is_what_the_broker_knows() -> TestResult {
     limits.max_in_flight = 3;
     let mut open: Vec<(String, PacketV5)> = Vec::new();
     let mut seen = BTreeSet::new();
+    let (mut gone_on, mut fallen_short) = (0, 0);
     home.connect("hub", 0);
     for number in 0..20_000 {
         home.broker.set_session_limits(limits);
@@ -132,6 +133,20 @@ fn what_is_on_disk_is_what_the_broker_knows() -> TestResult {
             assert!(!home.save().unwrap_or(false));
             home.disk.break_down(false);
         }
+        // Something else takes the room for a new file, and the calendar is set, for
+        // which one is begun: the old one goes on.
+        if dice.below(50) == 0 {
+            let before = home.disk.file();
+            let room = before.len() * usize::try_from(dice.below(50))? / 100;
+            home.disk.contents().capacity = Some(before.len() + room);
+            home.clock.calendar += 3_600_000;
+            if home.save().is_err() {
+                fallen_short += 1;
+            } else if home.disk.file().starts_with(&before) {
+                gone_on += 1;
+            }
+            home.disk.contents().capacity = None;
+        }
         home.save()?;
         let kept = as_published(kept_on(home.disk.clone())?, home.clock.calendar);
         let known = as_published(home.known(), home.clock.calendar);
@@ -149,6 +164,11 @@ fn what_is_on_disk_is_what_the_broker_knows() -> TestResult {
             home.connect("hub", 0);
         }
     }
+    // That was enough for what has changed, and at other times it was not.
+    assert!(
+        gone_on > 10 && fallen_short > 10,
+        "{gone_on} {fallen_short}"
+    );
     // There was a lot of it.
     assert!(seen.len() > 50, "{seen:?}");
     Ok(())

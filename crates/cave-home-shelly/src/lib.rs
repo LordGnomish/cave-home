@@ -72,10 +72,9 @@
 //!
 //! # What is missing
 //!
-//! Devices are not found by themselves, `cave-home run` does not start this
-//! yet, and the home has no service for a `text`: [`Shelly::set_text`] is the
-//! way until it has. The whole list is in `parity.manifest.toml`, the sources
-//! are in `SOURCES.md`.
+//! Devices are not found by themselves, and `cave-home run` does not start
+//! this yet. The whole list is in `parity.manifest.toml`, the sources are in
+//! `SOURCES.md`.
 
 mod adapter;
 mod address;

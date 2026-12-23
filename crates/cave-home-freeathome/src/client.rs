@@ -27,7 +27,7 @@ use tokio_tungstenite::tungstenite::handshake::client::generate_key;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 
-use crate::config::ClientConfig;
+use crate::config::{ClientConfig, without_sign_in};
 use crate::error::{FreeAtHomeError, Result};
 use crate::event::{FreeAtHomeEvent, parse_ws_frame};
 use crate::metrics::Metrics;
@@ -83,7 +83,10 @@ impl FreeAtHomeClient {
         Url::parse(&config.rest_base_url())
             .ok()
             .filter(|url| is_plain && url.has_host())
-            .ok_or_else(|| FreeAtHomeError::Config(format!("`{}` is no address", config.host())))?;
+            .ok_or_else(|| {
+                let host = without_sign_in(config.host());
+                FreeAtHomeError::Config(format!("`{host}` is no address"))
+            })?;
         let failed = |e: rustls::Error| FreeAtHomeError::Config(e.to_string());
         let http = reqwest::Client::builder()
             .use_preconfigured_tls(certificate.client().map_err(failed)?)

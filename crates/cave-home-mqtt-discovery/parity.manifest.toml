@@ -1,0 +1,264 @@
+# cave-home-mqtt-discovery — parity manifest.
+#
+# Devices that introduce themselves on the message broker inside the hub, in
+# the format Home Assistant calls MQTT discovery, and the running home.
+#
+# Port method: a behavioural reimplementation. What an announcement means, which
+# states and attributes a thing has and what a device is told was read in the
+# source of Home Assistant, release 2026.5.2 (Apache-2.0). Taken over as they
+# are: the short names of the fields, the lists of classes with their units,
+# and the formulas for colors. Nothing else is transcribed line by line.
+#
+# Home Assistant itself has been asked, too: its own code of that release was
+# run with the announcements, messages and commands in tests/data, and its
+# answers are next to them. All of these examples are our own. No firmware of a
+# device and no program that announces devices was opened.
+
+[crate]
+name             = "cave-home-mqtt-discovery"
+upstream_repo    = "home-assistant/core"
+upstream_release = "2026.5.2"
+upstream_subpath = "homeassistant/components/mqtt"
+port_method      = "behavioural reimplementation (read in the source of the release above; not line-by-line, except the tables and formulas named above)"
+upstream_license = "Apache-2.0"
+adr              = "ADR-002, ADR-007, ADR-035"
+spec_sources     = [
+    "home-assistant/core 2026.5.2, homeassistant/components/mqtt/{discovery,abbreviations,schemas,entity,models,util,const,config}.py — announcements, devices, availability, attributes, templates",
+    "home-assistant/core 2026.5.2, homeassistant/components/mqtt/{switch,binary_sensor,sensor,cover,lock,climate,button,number,select,event}.py and light/*.py — the kinds",
+    "home-assistant/core 2026.5.2, homeassistant/components/{switch,light,binary_sensor,sensor,cover,lock,climate,button,number,select,event}/ — states, attributes, classes and services",
+    "home-assistant/core 2026.5.2, homeassistant/util/color.py, homeassistant/helpers/{config_validation,template}, homeassistant/helpers/device_registry.py",
+    "docs/adr/ADR-035-one-home-core.md — an adapter adds entities to the one home and creates no bus and no states of its own",
+    "docs/ui-language.md, docs/CHARTER.md §6.3 (words for the household)",
+]
+ported_at        = "2026-12-23"
+linux_min_kernel = "7.1"
+rust_min_version = "1.85"
+
+[ratios]
+# Counted, not estimated: 21 entries under [[mapped]], 18 under [[unmapped]].
+# The scope is what these two lists say.
+fill_ratio          = 0.54
+fill_ratio_basis    = "21 [[mapped]] of 39 [[mapped]] + [[unmapped]] entries in this file"
+test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant
+adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
+honest_ratio        = 1.00  # 0.54 / (0.54 + (1-0.54)*(1-1.00))
+
+# ---- mapped (implemented and tested in this crate) ---------------------------
+
+[[mapped]]
+upstream = "discovery.py::{async_start,async_discovery_message_received}, TOPIC_MATCHER — where things are announced, with and without a node; an empty message removes; a changed one changes; the same one does nothing"
+ours     = "src/announcement.rs, src/devices/mod.rs::Devices::announce"
+
+[[mapped]]
+upstream = "discovery.py::{_parse_device_config,_replace_all_abbreviations,_replace_topic_base,_merge_common_device_options}, abbreviations.py — devices with all their parts, short names, `~`, options in common"
+ours     = "src/announcement.rs, src/abbreviations.rs"
+
+[[mapped]]
+upstream = "discovery.py, `migrate_discovery` — a thing that moves between the two forms and stays the same"
+ours     = "src/devices/mod.rs"
+
+[[mapped]]
+upstream = "schemas.py::MQTT_AVAILABILITY_*, entity.py::MqttAvailabilityMixin — available by one topic, by a list with all, any or latest, or always; with a template"
+ours     = "src/entity.rs"
+
+[[mapped]]
+upstream = "entity.py::MqttAttributesMixin — attributes of a device's own, without those that belong to the kind"
+ours     = "src/entity.rs. At most 128 with 16 KiB"
+
+[[mapped]]
+upstream = "entity.py::device_info_from_specifications, schemas.py::MQTT_ENTITY_DEVICE_INFO_SCHEMA — the device with identifiers, connections, names, versions, suggested area and the one it is reached by"
+ours     = "src/entity.rs::device. `configuration_url` is checked and not kept: the home has no place for it"
+
+[[mapped]]
+upstream = "entity.py::MqttEntity.{_set_entity_name,_init_entity_id}, helpers/entity_platform.py — names, `default_entity_id`, `unique_id`, ids that stay after a restart"
+ours     = "src/entity.rs, src/devices/mod.rs"
+
+[[mapped]]
+upstream = "models.py::{MqttValueTemplate,MqttCommandTemplate}, helpers/template — templates for messages and commands: numbers, texts, lists, JSON, tests"
+ours     = "src/template/. 467 templates with a message give what they give in Home Assistant; fifteen that do not are listed with the reason in src/template/tests.rs"
+
+[[mapped]]
+upstream = "client.py, `birth_message` and `will_message` — `online` and `offline` at homeassistant/status"
+ours     = "src/adapter.rs. Both are kept by the broker, other than in Home Assistant unless it is set so: this broker begins with the hub, before any device is connected. The end by a loss of power is not said, as the broker ends with it"
+
+[[mapped]]
+upstream = "switch.py — on and off, assumed states, classes"
+ours     = "src/kinds/switch.rs"
+
+[[mapped]]
+upstream = "light/schema_basic.py, components/light — brightness, white, color temperature, hs, xy, rgb, rgbw, rgbww, effects, each on a topic of its own; `on_command_type`"
+ours     = "src/kinds/light/basic.rs, src/colors.rs"
+
+[[mapped]]
+upstream = "light/schema_json.py — the same in one JSON object, with flash and transition"
+ours     = "src/kinds/light/json.rs"
+
+[[mapped]]
+upstream = "light/schema_template.py — the same in a message of any form, with templates"
+ours     = "src/kinds/light/template.rs. A brightness above 255 is 255 here"
+
+[[mapped]]
+upstream = "binary_sensor.py — states, `off_delay`, `expire_after`, classes"
+ours     = "src/kinds/binary_sensor.rs, src/moments.rs"
+
+[[mapped]]
+upstream = "sensor.py, components/sensor/const.py — class, unit and `state_class` that go together, `options`, `expire_after`, `last_reset`, dates and moments"
+ours     = "src/kinds/sensor.rs, src/classes.rs, src/moments.rs"
+
+[[mapped]]
+upstream = "cover.py — open, close, stop, position and tilt, turned round ranges, assumed states"
+ours     = "src/kinds/cover.rs"
+
+[[mapped]]
+upstream = "lock.py — lock, unlock, open, five states, codes with a format"
+ours     = "src/kinds/lock.rs"
+
+[[mapped]]
+upstream = "climate.py — modes, what it does now, one temperature or two, humidity, presets, fan, swing, power"
+ours     = "src/kinds/climate.rs. The home is in degrees Celsius; a thermostat in degrees Fahrenheit is told and read in those"
+
+[[mapped]]
+upstream = "button.py, number.py, select.py"
+ours     = "src/kinds/{button,number,select}.rs"
+
+[[mapped]]
+upstream = "event.py — kinds of events with attributes; an event the broker has kept did not happen now"
+ours     = "src/kinds/event.rs"
+
+[[mapped]]
+upstream = "components/{light,switch,cover,lock,climate,button,number,select}/__init__.py — what the services of the home want of a thing"
+ours     = "src/control.rs::Outlet. The services themselves are in cave-home-hub"
+
+# ---- unmapped (not in this crate) --------------------------------------------
+
+[[unmapped]]
+area     = "Starting it with the hub"
+priority = "phase-1b"
+note     = "cave-home run does not start this adapter yet."
+
+[[unmapped]]
+area     = "device_automation (device_trigger.py): buttons of a remote control as triggers"
+priority = "phase-1b"
+note     = "The home has no triggers that belong to a device. The announcement is named in the log. `event` does the same with an entity."
+
+[[unmapped]]
+area     = "Fans, humidifiers, valves, water heaters (fan.py, humidifier.py, valve.py, water_heater.py)"
+priority = "phase-1b"
+note     = "Not reached in the first step, which has the kinds a home has most of. The announcement is named in the log."
+
+[[unmapped]]
+area     = "Alarm panels and sirens (alarm_control_panel.py, siren.py)"
+priority = "phase-1b"
+note     = "As above."
+
+[[unmapped]]
+area     = "Texts, dates, times and scenes (text.py, date.py, datetime.py, time.py, scene.py)"
+priority = "phase-1b"
+note     = "As above."
+
+[[unmapped]]
+area     = "Updates of the devices' own programs (update.py)"
+priority = "phase-1b"
+note     = "As above."
+
+[[unmapped]]
+area     = "Vacuum cleaners and lawn mowers (vacuum.py, lawn_mower.py)"
+priority = "phase-2"
+note     = "As above."
+
+[[unmapped]]
+area     = "Pictures (camera.py, image.py), `encoding` other than utf-8"
+priority = "phase-2"
+note     = "The broker inside the hub is not the way for pictures (Frigate has its own). An announcement with another encoding is left out."
+
+[[unmapped]]
+area     = "Where people are, tags and messages for people (device_tracker.py, tag.py, notify.py)"
+priority = "phase-2"
+note     = "Not reached in the first step. The announcement is named in the log."
+
+[[unmapped]]
+area     = "Things that are not shown until somebody wants them (`enabled_by_default: false`), and `entity_category`"
+priority = "phase-1b"
+note     = "The home knows neither. The first are not added, and the second is checked and not used."
+
+[[unmapped]]
+area     = "Units a household has chosen (components/sensor/__init__.py, util/unit_conversion.py), `suggested_display_precision`, `force_update`, `group`"
+priority = "phase-1b"
+note     = "A sensor keeps the unit of the device. The others are checked and not used."
+
+[[unmapped]]
+area     = "Assumed states after a restart (RestoreEntity)"
+priority = "phase-1b"
+note     = "The home does not keep attributes. A device that never says how it is, is unknown until it is told something."
+
+[[unmapped]]
+area     = "Templates that see the home: states(), now(), this, regular expressions, macros, include"
+priority = "phase-2"
+note     = "The announcement is left out, and the log names the template."
+
+[[unmapped]]
+area     = "The order of the names in a JSON object, in templates (`value_json.keys() | first`)"
+priority = "phase-2"
+note     = "Here it is that of the alphabet. The features for it in serde_json and minijinja would count for all crates of the workspace."
+
+[[unmapped]]
+area     = "A thing whose announcement was taken away in a message that got lost"
+priority = "phase-1b"
+note     = "It stays until the next start, unavailable or as it was last. What is asked for once more is only what is there."
+
+[[unmapped]]
+area     = "A person who removes a thing or a device (entity.py::async_clear_discovery_topic_if_entity_removed, async_remove_config_entry_device)"
+priority = "phase-1b"
+note     = "The announcement the broker has kept is not cleared, so the thing comes back with the next start. A thing whose announcement was taken away while the hub was off stays, unavailable."
+
+[[unmapped]]
+area     = "Things that are written in configuration.yaml, and devices that were set up by hand (config_flow.py)"
+priority = "phase-2"
+note     = "This crate is about devices that introduce themselves."
+
+[[unmapped]]
+area     = "Discovery for other integrations (`async_get_mqtt`), notices in the Portal (repairs.py), diagnostics.py, debug_info.py"
+priority = "deferred"
+note     = "What cannot be shown is in the log."
+
+# ---- spec_test ----------------------------------------------------------------
+
+[[spec_test]]
+designed_for = "305 announcements of every kind, with messages and commands; states, attributes, devices and what a device is told are those of Home Assistant, but for six steps that are listed with the reason in src/devices/tests.rs"
+ours         = "tests/data/{announcements,home_assistant}.json, src/devices/tests.rs"
+
+[[spec_test]]
+designed_for = "467 templates with a message and 500 colors with the results of Home Assistant; templates that are too long or take too many steps"
+ours         = "tests/data/{templates,colors}.json, src/template/tests.rs, src/colors.rs"
+
+[[spec_test]]
+designed_for = "A lamp that introduces itself, changes, moves, goes and comes back; the last will"
+ours         = "tests/discovery/showing.rs, tests/discovery/coming_and_going.rs"
+
+[[spec_test]]
+designed_for = "The restart of the hub with everything kept, in any order; messages that got lost"
+ours         = "tests/discovery/restart.rs, tests/discovery/lost.rs"
+
+[[spec_test]]
+designed_for = "Commands by the services of the home; a device nobody reaches"
+ours         = "tests/discovery/commands.rs"
+
+[[spec_test]]
+designed_for = "An automation from the text of an automations.yaml that switches such a lamp"
+ours         = "tests/discovery/rules.rs"
+
+[[spec_test]]
+designed_for = "Ten thousand announcements of one device; a home that is full; how often it is told; what is in the log"
+ours         = "tests/discovery/limits.rs, tests/discovery/log.rs"
+
+[[spec_test]]
+designed_for = "A Tasmota device that both adapters know"
+ours         = "tests/discovery/native.rs"
+
+[[spec_test]]
+designed_for = "With a clock that the test moves: off_delay and expire_after"
+ours         = "tests/discovery/time.rs"
+
+[[spec_test]]
+designed_for = "The end in every order: adapter, home, broker"
+ours         = "tests/discovery/ending.rs"
