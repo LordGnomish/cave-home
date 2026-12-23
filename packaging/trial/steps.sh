@@ -96,7 +96,7 @@ before_the_restart() {
     step "The home belongs to a user of its own, and nobody else reads it"
     same "$(stat -c '%U:%G %a' "$data")" "cave-home:cave-home 700" "the data folder"
     same "$(stat -c '%U %a' "$data/device-sign-in.txt")" "cave-home 600" "the sign-in"
-    same "$(ps -o user:20= -p "$(main_process)" | tr -d ' ')" cave-home "the user of the program"
+    same "$(stat -c %U "/proc/$(main_process)")" cave-home "the user of the program"
 
     follow "The password for your devices"
     said "$(password)"
@@ -113,12 +113,17 @@ before_the_restart() {
     [ "$(main_process)" != "$first" ] || fail "the program was not killed"
     same "$(password)" "$(cat /trial/password)" "the password after that"
 
+    step "It starts however often it was started before"
+    local _
+    for _ in 1 2 3 4 5 6 7; do systemctl restart cave-home || fail "no start any more"; done
+    soon answers
+
     step "A setting"
     sed -i 's/^CAVE_HOME_OPTIONS=.*/CAVE_HOME_OPTIONS="--port 7443 --bind localhost"/' "$settings"
     systemctl restart cave-home
     soon curl --silent --fail --max-time 2 http://127.0.0.1:7443/healthz
     sed -i 's/^CAVE_HOME_OPTIONS=.*/CAVE_HOME_OPTIONS="--log-level info"/' "$settings"
-    systemctl restart cave-home
+    follow "Your rules and settings"
     soon answers
 
     step "A stop is a stop in order"
@@ -196,7 +201,7 @@ after_the_restart() {
 
     step "A home that was switched off stays off during an update"
     systemctl disable --quiet --now cave-home
-    dpkg --install newer.deb >/dev/null
+    dpkg --install newer.deb >/dev/null 2>&1 || fail "the update"
     if systemctl is-enabled --quiet cave-home; then fail "the update switched the start on"; fi
     if systemctl is-active --quiet cave-home; then fail "the update started the home"; fi
     systemctl enable --quiet --now cave-home
@@ -206,9 +211,6 @@ after_the_restart() {
     if systemctl is-active --quiet cave-home; then fail "the home still runs"; fi
     [ ! -e /usr/bin/cave-home ] || fail "the program is still there"
     nothing_is_lost
-    [ ! -e /etc/systemd/system/multi-user.target.wants/cave-home.service ] \
-        || systemctl cat cave-home >/dev/null 2>&1 \
-        || step "(the link for the start waits for a new installation)"
 
     step "Installed again, the home is the same"
     apt-get install --yes ./newer.deb </dev/null >/dev/null 2>&1 || fail "the second installation"

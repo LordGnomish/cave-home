@@ -1,0 +1,35 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+set -e
+
+# Also when an update or a removal was broken off.
+case "$1" in
+    configure | abort-upgrade | abort-deconfigure | abort-remove) ;;
+    *) exit 0 ;;
+esac
+
+systemd-sysusers cave-home.conf
+
+# The settings belong to the household. They are no "conffile": an update
+# would stop with a question whenever both sides have changed it.
+if [ "$1" = configure ] && [ -z "$2" ] && [ ! -e /etc/default/cave-home ]; then
+    install -D -m 644 /usr/share/cave-home/settings /etc/default/cave-home
+fi
+
+# Start with the computer, unless somebody has switched that off.
+if deb-systemd-helper --quiet was-enabled cave-home.service; then
+    deb-systemd-helper enable cave-home.service >/dev/null
+else
+    deb-systemd-helper update-state cave-home.service >/dev/null || true
+fi
+
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+    # After an update this ends the old program and starts the new one. A home
+    # that is switched off stays off.
+    deb-systemd-invoke restart cave-home.service >/dev/null || true
+fi
+
+if [ "$1" = configure ] && [ -z "$2" ]; then
+    echo "Your home is installed. It starts now, and whenever this computer starts."
+fi

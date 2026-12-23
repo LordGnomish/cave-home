@@ -1,0 +1,22 @@
+# The settings of cave-home. An update never changes this file.
+#
+# Write options between the quotes, one after the other with a space between
+# them, and start your home again afterwards:
+#
+#     sudo systemctl restart cave-home
+#
+# These are the ones you may want:
+#
+#   --name <name>        a name for your home: letters, numbers and dashes
+#   --log-level info     write more into the log
+#   --device-bind 127.0.0.1
+#                        only programs on this computer can connect as devices
+#   --device-port <number>
+#                        another port for your devices (1883 otherwise)
+#
+# All of them: cave-home help run
+#
+# Leave --data-dir out: your home is always kept in /var/lib/cave-home. And
+# think before you use --bind: whoever reaches your home itself can change it,
+# without a password.
+CAVE_HOME_OPTIONS=""

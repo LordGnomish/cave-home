@@ -36,6 +36,12 @@ Start with:
 - [`docs/adr/ADR-002-license-decision.md`](docs/adr/ADR-002-license-decision.md) — Apache-2.0 + clean-room mandate for GPL upstreams.
 - [`docs/upstream/REFERENCES.md`](docs/upstream/REFERENCES.md) — the upstream stack and per-upstream port method.
 
+### On a Raspberry Pi or a small PC
+
+Download one file, install it with one command, and your home runs, now and
+after every restart: [`docs/install.md`](docs/install.md) shows how, step by
+step, for somebody who has never used Linux.
+
 ### Try it from a checkout
 
 On Linux, with the stable Rust toolchain:

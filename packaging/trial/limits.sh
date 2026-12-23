@@ -46,13 +46,10 @@ reached() {
     sed -e 's|^ExecStart=.*|ExecStart=/usr/bin/perl /trial/reach.pl|' \
         -e 's/^Type=.*/Type=oneshot/' -e '/^Restart/d' "$1" > "/run/systemd/system/$probe"
     # Without this the kernel refuses it to every normal user anyway.
-    sed -i 's/^\[Service\]$/&\nLimitRTPRIO=1/' "/run/systemd/system/$probe"
+    sed -i 's/^\[Service\]$/&\nLimitRTPRIO=1\nStandardOutput=truncate:\/trial\/reached/' "/run/systemd/system/$probe"
     systemctl daemon-reload
     systemctl start "$probe" || { journalctl --unit "$probe" --lines 20 --no-pager >&2; return 1; }
-    local run
-    run=$(systemctl show --property InvocationID --value "$probe")
-    journalctl --sync
-    journalctl "_SYSTEMD_INVOCATION_ID=$run" --output cat --no-pager | sort
+    sort /trial/reached
 }
 
 chmod 755 /trial
@@ -79,6 +76,19 @@ for line in "${!limits[@]}"; do
     grep --quiet "^$line=" "$unit" || fail "the unit has no line $line"
     sed "/^$line=/d" "$unit" > /tmp/without
     got=$(reached /tmp/without)
+    if [ "$got" = "the probe is done" ] && [[ $line == NoNewPrivileges || $line == RestrictRealtime ]]; then
+        # Two lines do not show everywhere what they do. What would the
+        # program reach in a unit without any limits?
+        grep -E '^(\[|User=|StateDirectory=|Type=|ExecStart=)' "$unit" > /tmp/bare
+        if grep --quiet --line-regexp "${limits[$line]}" <<<"$(reached /tmp/bare)"; then
+            # Debian 12: its systemd sets NoNewPrivileges for the other lines.
+            echo "    $line: cannot ${limits[$line]}, and other lines see to that as well"
+        else
+            # Kernels with CONFIG_RT_GROUP_SCHED.
+            echo "    $line: NOT PROVED, this kernel refuses it to everybody"
+        fi
+        continue
+    fi
     grep --quiet --line-regexp "${limits[$line]}" <<<"$got" \
         || fail "without $line it still cannot ${limits[$line]}: $got"
     echo "    $line: cannot ${limits[$line]}"

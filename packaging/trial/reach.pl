@@ -53,7 +53,7 @@ sub written {
 
 my %reached = (
     'be-root'           => sub { $> == 0 },
-    'hold-capabilities' => sub { hex(status('CapBnd')) != 0 },
+    'hold-capabilities' => sub { status('CapBnd') !~ /^0+$/ },
     'gain-privileges'   => sub { status('NoNewPrivs') == 0 },
     'write-files-others-can-read' => sub {
         written("$folder/probe") or die "its own folder: $!";

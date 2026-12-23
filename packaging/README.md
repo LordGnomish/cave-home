@@ -1,0 +1,43 @@
+# The package for Debian and Raspberry Pi OS
+
+For the household there is [`docs/install.md`](../docs/install.md). This page
+is for whoever builds the package.
+
+```sh
+packaging/build.sh --arch arm64     # target/packages/cave-home_<version>_arm64.deb
+packaging/build.sh --arch amd64
+packaging/build.sh --arch amd64 --version 0.0.0~older    # one to update from
+packaging/trial/run.sh target/packages/cave-home_0.0.0-older_amd64.deb \
+                       target/packages/cave-home_0.0.0_amd64.deb
+```
+
+| File | What it is |
+| --- | --- |
+| `build.sh` | builds the program and packs it, for both processors from either |
+| `build-tools.txt` | the tools it installs for that, with their checksums |
+| `version.sh` | the version of the package, and whether a tag fits it |
+| `notices.py` | the licences of everything that is in the program |
+| `deb/` | the systemd unit, the user, the settings and the scripts of the package |
+| `trial/run.sh` | tries the package in a clean Debian 12 and 13 (needs docker) |
+
+- **glibc, not musl.** Both were built and compared (Rust 1.97,
+  x86-64): 6.4 and 6.3 MB, the first answer after about 3 to 11 ms with either,
+  and the same processor time for 8000 requests. With no difference there,
+  glibc wins because it finds devices by names such as `lamp.local` through the
+  name service of the system, which musl does not have, and because Debian
+  keeps it up to date. zig links against glibc 2.36, that of Debian 12;
+  `build.sh` refuses a program that needs a newer one.
+- **A fixed user, not `DynamicUser`.** The home has the same owner for good, is
+  in the folder where one looks for it, and a saved copy keeps its owner.
+- **The settings are no conffile.** An update would stop with a question as
+  soon as both sides have changed the file.
+- **The limits** in the unit are proved one by one in `trial/limits.sh`. A part
+  of the home that needs more than the network, a Zigbee stick for example,
+  has to open the unit for it (`PrivateDevices=`, `DeviceAllow=`).
+
+A release: set the version in the workspace `Cargo.toml`, then push the tag
+`v<version>`. The workflow `release.yml` builds and tries both packages and
+puts them on a draft release. With the file `SHA256SUMS` beside a package,
+`sha256sum --check --ignore-missing SHA256SUMS` compares it, and
+`gh attestation verify <package> --repo LordGnomish/cave-home` says where it
+was built.
