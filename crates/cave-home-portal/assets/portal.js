@@ -7,16 +7,33 @@
 // that. It takes the changes from the home (src/live.rs says what is sent),
 // sends the forms without leaving the page, and says when it cannot hear the
 // home. All its texts are in the page.
+//
+// It is for Chrome 66, Firefox 58, Safari 12.1 (iOS 12.2) and later: the
+// tablet on the wall is often one that gets no new browser any more. What only
+// newer ones have is not used here, and tests/pages/browsers.rs sees to that.
+// A browser that is older cannot read the script, or stops at its first line.
+// The page is then the one without a script.
 "use strict";
 
 (() => {
+  // Safari before 12.1 can read all of this, but it cannot end a request.
+  if (!window.EventSource || !("signal" in Request.prototype)) return;
+
   const { body } = document;
   // A screen reader says what changes in these two. Only one can be seen.
   const notice = document.getElementById("notice");
   const spoken = document.getElementById("spoken");
   // How long the home may be silent, and how long an answer may take.
   const patience = Number(body.dataset.patience) * 1000;
-  const inTime = () => AbortSignal.timeout(10000);
+  const inTime = 10000;
+
+  // Asks the home for something. Chrome before 72 and Firefox before 61 leave
+  // the sign-in out if nobody tells them.
+  const ask = (address, options) => {
+    const end = new AbortController();
+    setTimeout(() => end.abort(), inTime);
+    return fetch(address, { credentials: "same-origin", signal: end.signal, ...options });
+  };
 
   // ---- tiles ----
 
@@ -31,16 +48,25 @@
     return name && status && !measures ? `${name.textContent}: ${status.textContent}` : "";
   };
 
+  // Chrome on Android and Safari before 15 do not know `preventScroll`. The
+  // page goes back to where somebody is reading.
+  const focus = (element) => {
+    const { scrollX, scrollY } = window;
+    element.focus({ preventScroll: true });
+    scrollTo(scrollX, scrollY);
+  };
+
   // Puts a new tile into its place. Whoever was on a button of the old one is
   // on the same button of the new one, or on the tile if that has none.
   const put = (place, tile) => {
     const buttons = () => [...place.querySelectorAll("button")];
     const focused = buttons().indexOf(document.activeElement);
-    place.replaceChildren(tile);
+    place.textContent = "";
+    place.appendChild(tile);
     if (focused < 0) return;
     const button = buttons()[focused];
     if (!button) place.tabIndex = -1;
-    (button ?? place).focus({ preventScroll: true });
+    focus(button || place);
   };
 
   // What has changed, by device, until it is said: a scene that switches eight
@@ -62,7 +88,7 @@
 
   const change = (message) => {
     const { entity, html } = message;
-    loading?.set(entity, message);
+    if (loading) loading.set(entity, message);
     const here = places(document).filter((place) => place.dataset.entity === entity);
     if (here.length === 0) {
       if (elsewhere.has(entity)) return;
@@ -96,7 +122,7 @@
     const meanwhile = new Map();
     loading = meanwhile;
     try {
-      const answer = await fetch(location.pathname, { signal: inTime() });
+      const answer = await ask(location.pathname);
       if (!leave(answer) && answer.ok) take(await answer.text());
     } catch {
       // The home cannot be heard. The stream finds out as well, and says so.
@@ -114,7 +140,7 @@
   // was updated or got another colour.
   const files = (page) =>
     [...page.querySelectorAll("link[href], script[src]")].map(
-      (file) => file.getAttribute("href") ?? file.getAttribute("src"),
+      (file) => file.getAttribute("href") || file.getAttribute("src"),
     );
 
   const take = (html) => {
@@ -132,7 +158,7 @@
     const frame = (root) => {
       const copy = root.cloneNode(true);
       for (const place of places(copy)) {
-        place.replaceChildren();
+        place.textContent = "";
         place.removeAttribute("tabindex");
       }
       return copy.innerHTML;
@@ -145,12 +171,12 @@
       }
       return;
     }
-    const place = document.activeElement?.closest("[data-entity]");
+    const { activeElement } = document;
+    const place = activeElement && activeElement.closest("[data-entity]");
     main.replaceWith(fresh);
-    if (place) {
-      const same = document.getElementById(place.id);
-      same?.querySelector("button")?.focus({ preventScroll: true });
-    }
+    const same = place && document.getElementById(place.id);
+    const button = same && same.querySelector("button");
+    if (button) focus(button);
   };
 
   // Somebody who has to sign in first is sent to that page, whatever was asked
@@ -181,25 +207,29 @@
   document.addEventListener("submit", async (event) => {
     const form = event.target;
     if (!form.closest("[data-entity]")) return;
+    if (form.getAttribute("aria-busy")) {
+      event.preventDefault();
+      return;
+    }
+    // Not `form.action`: that is the field with this name.
+    const request = ask(form.getAttribute("action"), {
+      method: "POST",
+      body: new URLSearchParams(new FormData(form)),
+    });
+    // Not before the request: a browser that cannot make it sends the form.
     event.preventDefault();
-    if (form.ariaBusy === "true") return;
-    form.ariaBusy = "true";
+    form.setAttribute("aria-busy", "true");
     tell("");
     try {
-      // Not `form.action`: that is the field with this name.
-      const answer = await fetch(form.getAttribute("action"), {
-        method: "POST",
-        body: new URLSearchParams(new FormData(form)),
-        signal: inTime(),
-      });
+      const answer = await request;
       const html = await answer.text();
       if (leave(answer)) return;
       if (!answer.ok) {
         // The page about the problem says what to do.
         const page = new DOMParser().parseFromString(html, "text/html");
-        const what = page.querySelector("h1")?.textContent;
-        const next = page.querySelector(".next")?.textContent;
-        tell(what && next ? `${what}. ${next}` : body.dataset.failed);
+        const what = page.querySelector("h1");
+        const next = page.querySelector(".next");
+        tell(what && next ? `${what.textContent}. ${next.textContent}` : body.dataset.failed);
       } else if (!stream) {
         // Nobody else would say what the button has done.
         take(html);
@@ -208,7 +238,7 @@
       tell(body.dataset.failed);
       lose();
     } finally {
-      form.ariaBusy = null;
+      form.removeAttribute("aria-busy");
     }
   });
 
@@ -222,7 +252,7 @@
 
   const connect = () => {
     clearTimeout(next);
-    stream?.close();
+    if (stream) stream.close();
     stream = new EventSource(body.dataset.events);
     const hear = (what) => (event) => {
       heard = Date.now();
@@ -250,24 +280,27 @@
   // The stream has ended, or was silent for too long. The pauses between two
   // attempts grow up to ten seconds.
   const lose = () => {
-    stream?.close();
+    if (stream) stream.close();
     stream = undefined;
     clearTimeout(next);
     next = setTimeout(connect, pause);
     pause = Math.min(pause * 2, 10000);
     // A phone that wakes up is back in a moment, and nobody has to read that.
-    worry ??= setTimeout(() => {
-      body.dataset.connection = "lost";
-      show(body.dataset.lost);
-    }, 3000);
+    if (!worry) {
+      worry = setTimeout(() => {
+        body.dataset.connection = "lost";
+        show(body.dataset.lost);
+      }, 3000);
+    }
     // If somebody has to sign in again, this is where the page notices.
     load();
   };
 
   const check = () => {
+    if (!stream) return;
     // Until the stream is there, this is an answer like any other.
-    const limit = stream?.readyState === EventSource.OPEN ? patience : 10000;
-    if (stream && Date.now() - heard > limit) lose();
+    const limit = stream.readyState === EventSource.OPEN ? patience : inTime;
+    if (Date.now() - heard > limit) lose();
   };
 
   // The phone was put away, or changed its network: no pause now.
@@ -286,7 +319,7 @@
   // A page that somebody comes back to is as it was, without its stream.
   addEventListener("pagehide", () => {
     clearTimeout(next);
-    stream?.close();
+    if (stream) stream.close();
     stream = undefined;
   });
   addEventListener("pageshow", (event) => {
