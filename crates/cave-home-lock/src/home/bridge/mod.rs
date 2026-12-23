@@ -285,7 +285,24 @@ impl Bridge {
     }
 
     /// Ask the bridge `what`, with everything after the first `?`.
+    ///
+    /// A signature that it has heard already it does not accept, as if the access
+    /// code were wrong. Another program can have hit on the same one, or this hub
+    /// before it was started again. Nothing has happened then, so it is asked once
+    /// more, with another signature.
     async fn ask(&mut self, what: &str, with: &str, within: Duration) -> Result<Bytes, AskError> {
+        match self.ask_once(what, with, within).await {
+            Err(AskError::Refused(Trouble::WrongToken)) => self.ask_once(what, with, within).await,
+            other => other,
+        }
+    }
+
+    async fn ask_once(
+        &mut self,
+        what: &str,
+        with: &str,
+        within: Duration,
+    ) -> Result<Bytes, AskError> {
         let path = format!("/{what}?{with}{}", self.signer.sign());
         let answered = get(&self.address, &path, within).await;
         let answered = answered.map_err(|why| match why {
