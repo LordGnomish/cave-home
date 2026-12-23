@@ -167,11 +167,9 @@ impl<T: Default> Lesson<T> {
         }
     }
 
-    /// Since when it is to be asked for, if it is. What was never asked for comes
-    /// before what may hang once more.
-    fn is_due(&self, now: Instant) -> Option<(bool, Instant)> {
-        let since = self.at.filter(|at| *at <= now)?;
-        Some((self.is_tried, since))
+    /// Since when it is to be asked for, if it is.
+    fn due(&self, now: Instant) -> Option<Instant> {
+        self.at.filter(|at| *at <= now)
     }
 
     /// The answer is there. Without one of use it is asked again, later each
@@ -333,10 +331,12 @@ impl Work {
         // It is large for a small computer.
         let presets = ("/presets.json", PRESETS, answer * 3);
         let lists = [
-            (self.effects.is_due(now), Errand::Effects, effects),
-            (self.palettes.is_due(now), Errand::Palettes, palettes),
-            (self.presets.is_due(now), Errand::Presets, presets),
+            (self.effects.due(now), Errand::Effects, effects),
+            (self.palettes.due(now), Errand::Palettes, palettes),
+            (self.presets.due(now), Errand::Presets, presets),
         ];
+        // The one that waits longest: one that hangs again and again holds up none
+        // that nobody has asked for yet.
         let due = lists.into_iter().filter(|(since, ..)| since.is_some());
         let first = due.min_by_key(|(since, ..)| *since);
         let (_, errand, (path, limit, within)) = first.filter(|_| !self.in_doubt)?;
