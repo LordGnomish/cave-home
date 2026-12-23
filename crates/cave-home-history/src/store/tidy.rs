@@ -260,8 +260,9 @@ impl History {
         let saved = log.write_out(self.settings.keep_free);
         drop(log);
         unfinished.moves.push(it);
-        saved?;
-        self.finish_moves(&mut unfinished)
+        let moved = saved.and_then(|()| self.finish_moves(&mut unfinished));
+        drop(unfinished);
+        moved
     }
 
     /// Bring what was moved to all files, and then forget that it was: the
@@ -302,7 +303,7 @@ impl History {
                 together(id, parts)
             });
             let new = self.write(about, entities)?;
-            self.replace(unfinished, vec![new], &[old.clone()])?;
+            self.replace(unfinished, vec![new], std::slice::from_ref(&old))?;
         }
         if moves.iter().any(|it| it.to.is_none()) {
             self.remove_set_aside()?;

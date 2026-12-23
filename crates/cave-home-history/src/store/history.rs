@@ -303,11 +303,11 @@ impl History {
     /// because the home was off, or will be. They stay unknown until something
     /// is [recorded](Self::record) again.
     pub fn break_off(&self, at: i64) {
-        let ids: Vec<Arc<str>> = self.view.read().entities.keys().cloned().collect();
+        let known = self.view.read().entities.clone();
         // When a meter began again stays true.
         let is_known =
             |id: &Arc<str>| split(id).1 != Some(LAST_RESET) && self.state_at(id, at).is_some();
-        let changes = ids.into_iter().filter(is_known).map(|entity_id| Change {
+        let changes = known.into_keys().filter(is_known).map(|entity_id| Change {
             entity_id,
             at,
             value: Value::Nothing,

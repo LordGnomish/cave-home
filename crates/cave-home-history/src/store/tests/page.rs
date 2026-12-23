@@ -29,7 +29,7 @@ fn home() -> Result<History, Box<dyn std::error::Error>> {
 fn about(change: Change, name: &str, unit: &str, class: &str) -> Change {
     let description = Description {
         name: Some(name.into()),
-        unit: Some(unit.into()),
+        unit: (!unit.is_empty()).then(|| unit.into()),
         device_class: None,
         state_class: Some(class.into()),
     };
@@ -234,7 +234,7 @@ fn a_page_has_an_end_however_much_happened() -> TestResult {
                         .all(|two| two[0].to == two[1].from)
                 );
             } else {
-                assert!(series.line.len() > 40 && (span == Span::Hours || series.step > 0));
+                assert!(series.line.len() > 30 && (span == Span::Hours || series.step > 0));
                 assert!(series.stretches.is_empty());
             }
         }

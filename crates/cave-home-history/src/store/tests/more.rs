@@ -107,7 +107,7 @@ fn north_is_between_350_and_10_degrees() -> TestResult {
         );
         assert!(days.iter().all(|day| day.growth.abs() < f64::EPSILON));
         let line = history.line(id, START, START + DAY, 3);
-        let is_north = |mean: f64| mean > 349.0 || mean < 11.0;
+        let is_north = |mean: f64| !(11.0..=349.0).contains(&mean);
         let means = line.iter().filter_map(|p| p.value).map(|v| v.mean);
         assert!(
             means.clone().count() > 0 && means.clone().all(is_north),

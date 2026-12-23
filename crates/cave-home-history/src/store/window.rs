@@ -127,12 +127,11 @@ impl Sum {
     }
 
     pub fn add(&mut self, window: &Window) {
-        let share = match self.meter {
-            Meter::Angle => window.growth.value(),
-            _ => {
-                self.growth += window.growth.value();
-                1.0
-            }
+        let share = if self.meter == Meter::Angle {
+            window.growth.value()
+        } else {
+            self.growth += window.growth.value();
+            1.0
         };
         self.hold(window.mean.value(), window.covered, share);
         self.changes = self.changes.saturating_add(window.changes);

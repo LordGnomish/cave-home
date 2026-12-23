@@ -141,12 +141,8 @@ impl History {
     #[must_use]
     pub fn attributes(&self, id: &str) -> Vec<Arc<str>> {
         let first = format!("{id}{OF}");
-        let view = self.view.read();
-        let known = view.entities.keys();
-        known
-            .filter_map(|known| known.strip_prefix(&*first))
-            .map(Arc::from)
-            .collect()
+        let name = |known: &Arc<str>| known.strip_prefix(&*first).map(Arc::from);
+        self.view.read().entities.keys().filter_map(name).collect()
     }
 
     /// The entities of which there is a history, in the order of their ids.
@@ -243,11 +239,23 @@ impl History {
     /// that a short peak can be seen.
     #[must_use]
     pub fn line(&self, id: &str, from: i64, to: i64, most: usize) -> Vec<Point> {
+        self.line_with_step(id, from, to, most).0
+    }
+
+    /// The line, and for how long each point stands; 0 if the points are the
+    /// states themselves.
+    pub(super) fn line_with_step(
+        &self,
+        id: &str,
+        from: i64,
+        to: i64,
+        most: usize,
+    ) -> (Vec<Point>, i64) {
         let one = self.one(id);
         let to = to.min(one.known_until);
         let parts = i64::try_from(most).unwrap_or(i64::MAX);
         if from >= to || parts == 0 {
-            return Vec::new();
+            return (Vec::new(), 0);
         }
         // One part more than it has points begins before `from`.
         let width = (to - from - 1) / (parts - 1).max(1) + 1;
@@ -255,7 +263,7 @@ impl History {
             let before = one.standing(from - 1).map(|(standing, _)| standing);
             let states = one.states(from, to);
             if states.len() < most {
-                return exact_line(before.as_ref(), &states, from);
+                return (exact_line(before.as_ref(), &states, from), 0);
             }
             let rule = Rule::from(one.meter(to));
             let windows = windows_of(before.as_ref(), &states, (from, to), width, &rule);
@@ -273,15 +281,13 @@ impl History {
             for window in &windows {
                 sum.add(window);
             }
-            return known(&sum)
-                .map(|value| Point {
-                    at: from,
-                    value: Some(value),
-                })
-                .into_iter()
-                .collect();
+            let point = known(&sum).map(|value| Point {
+                at: from,
+                value: Some(value),
+            });
+            return (point.into_iter().collect(), to - from);
         }
-        line_of(&windows, width, (from, to), one.meter(to))
+        (line_of(&windows, width, (from, to), one.meter(to)), width)
     }
 
     /// What the numbers of the entities `ids` did from the time `from` to
@@ -378,6 +384,12 @@ impl History {
         events
     }
 
+    /// What is known about the entity or attribute `id` now.
+    pub(super) fn known(&self, id: &str) -> Option<Arc<Description>> {
+        let view = self.view.read();
+        view.entities.get(id).map(|(_, known)| known.clone())
+    }
+
     /// What was known about the entity `id` at the time `at`: what it was
     /// called then.
     #[must_use]
@@ -442,9 +454,8 @@ impl One {
 
     /// When the meter began again from `from` on and before `to`.
     fn resets(&self, meter: Meter, from: i64, to: i64) -> Vec<i64> {
-        let one = match (&self.last_reset, meter) {
-            (Some(one), Meter::Total | Meter::Increasing) => one,
-            _ => return Vec::new(),
+        let (Some(one), Meter::Total | Meter::Increasing) = (&self.last_reset, meter) else {
+            return Vec::new();
         };
         let before = one.standing(from - 1).map(|(standing, _)| standing.value);
         resets(before.as_ref(), &one.states(from, to))
