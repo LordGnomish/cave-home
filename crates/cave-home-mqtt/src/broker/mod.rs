@@ -61,6 +61,17 @@ pub enum Action {
     },
 }
 
+/// How the client identifier of every client inside the process begins
+/// ([`Broker::connect_local`]): the one called `hub` is `$local/hub`.
+///
+/// These identifiers are not for the network. A CONNECT that names one is
+/// refused with Reason Code 0x85, Client Identifier not valid (5.0 §3.1.3.1
+/// `[MQTT-3.1.3-8]`; return code 0x02 in 3.1.1, `[MQTT-3.1.3-9]`), whether
+/// or not there is such a client. A server has to take every identifier of
+/// 1 to 23 letters and digits (`[MQTT-3.1.3-5]` in both versions); none of
+/// these is one, so no device loses an identifier it is entitled to.
+pub const LOCAL_CLIENT_PREFIX: &str = "$local/";
+
 /// The clean-room MQTT broker decision core.
 pub struct Broker {
     config: BrokerConfig,
@@ -142,21 +153,16 @@ impl Broker {
             let cid = if c.client_id.is_empty() {
                 "<unauthenticated>".to_owned()
             } else {
-                c.client_id.clone()
+                c.client_id
             };
-            actions.push(Action::Send {
-                client_id: cid.clone(),
-                packet: PacketV5::ConnAck(ConnAckV5 {
-                    session_present: false,
-                    reason_code: ReasonCode::BadUserNameOrPassword,
-                    properties: vec![],
-                }),
-            });
-            actions.push(Action::Drop {
-                client_id: cid,
-                reason: ReasonCode::BadUserNameOrPassword,
-            });
-            return actions;
+            return refuse_connect(cid, ReasonCode::BadUserNameOrPassword);
+        }
+
+        // §3.1.3.1 [MQTT-3.1.3-8] — the identifiers of the clients inside
+        // the process are not for the network. After the sign-in: who does
+        // not have one learns nothing about identifiers.
+        if c.client_id.starts_with(LOCAL_CLIENT_PREFIX) {
+            return refuse_connect(c.client_id, ReasonCode::ClientIdentifierNotValid);
         }
 
         // §3.1.3.1 — assign a client id when the payload one is empty.
@@ -279,6 +285,70 @@ impl Broker {
         will.filter(|w| session_ends || will_delay_from(&w.properties) == 0)
     }
 
+    // ---- Clients inside the process --------------------------------------
+
+    /// Connect a client that lives in this process, under `name`, and return
+    /// its client identifier: the name behind [`LOCAL_CLIENT_PREFIX`].
+    /// `None` when there is a client with this name already.
+    ///
+    /// It is a client like every other one: it has a session, the hook sees
+    /// it, and it counts in the metrics. It subscribes and unsubscribes with
+    /// [`Self::handle`], and its connection ends with
+    /// [`Self::network_disconnect`]. These things are different:
+    ///
+    /// * It needs no sign-in, and the topic rules do not apply to it: they
+    ///   are for what comes from the network.
+    /// * It has no Will, and its session ends together with its connection.
+    /// * Messages to it have no packet identifier at any `QoS`, and it
+    ///   acknowledges none ([`Session::packet_id_for`]).
+    /// * It publishes with [`Self::publish_local`].
+    pub fn connect_local(&mut self, name: &str) -> Option<String> {
+        let client_id = format!("{LOCAL_CLIENT_PREFIX}{name}");
+        if self.sessions.contains_key(&client_id) {
+            return None;
+        }
+        let mut session = Session::new(client_id.clone(), 0);
+        session.connected = true;
+        session.local = true;
+        self.sessions.insert(client_id.clone(), session);
+        self.metrics.on_client_connected();
+        if let Some(h) = self.hook.clone() {
+            h.on_connect(&client_id);
+        }
+        Some(client_id)
+    }
+
+    /// A message from the client `client_id` inside the process
+    /// ([`Self::connect_local`]). It is stored and routed like the PUBLISH of
+    /// any other client. What a PUBACK would tell is returned instead, at
+    /// every `QoS`: `message` needs no packet identifier, and there is no
+    /// acknowledgement among the actions.
+    ///
+    /// Returns how many sessions have a matching subscription, and what is
+    /// to be done. With none the message has been taken all the same; a
+    /// PUBACK says No matching subscribers then (§3.4.2.1).
+    ///
+    /// # Errors
+    /// The Reason Code of a message that is not taken: Topic Name invalid,
+    /// or Not authorized when the hook rejects it.
+    pub fn publish_local(
+        &mut self,
+        client_id: &str,
+        message: &PublishV5,
+    ) -> Result<(usize, Vec<Action>), ReasonCode> {
+        self.admit_publish(client_id, message)?;
+        Ok(self.take_publish(client_id, message))
+    }
+
+    /// Whether the topic rules let the client `client_id` do `action` on
+    /// `topic`. They are asked with the user name of its connection, and not
+    /// at all for a client inside the process.
+    fn may(&self, client_id: &str, action: AclAction, topic: &str) -> bool {
+        let session = self.sessions.get(client_id);
+        let user_name = session.and_then(|s| s.username.as_deref());
+        session.is_some_and(|s| s.local) || self.auth.authorize(user_name, action, topic)
+    }
+
     // ---- Post-CONNECT packet dispatch ------------------------------------
 
     /// Dispatch a packet from an already-connected `client_id` (§3.x).
@@ -346,10 +416,6 @@ impl Broker {
     // ---- SUBSCRIBE / UNSUBSCRIBE -----------------------------------------
 
     fn on_subscribe(&mut self, client_id: &str, s: &SubscribeV5) -> Vec<Action> {
-        let username = self
-            .sessions
-            .get(client_id)
-            .and_then(|s| s.username.clone());
         let mut reason_codes = Vec::with_capacity(s.subscriptions.len());
         // (filter, granted-qos) pairs whose retained messages to deliver.
         let mut deliver_retained: Vec<(String, QoS)> = Vec::new();
@@ -359,10 +425,7 @@ impl Broker {
                 reason_codes.push(ReasonCode::TopicFilterInvalid);
                 continue;
             }
-            if !self
-                .auth
-                .authorize(username.as_deref(), AclAction::Subscribe, &sub.topic_filter)
-            {
+            if !self.may(client_id, AclAction::Subscribe, &sub.topic_filter) {
                 reason_codes.push(ReasonCode::NotAuthorized);
                 continue;
             }
@@ -409,11 +472,7 @@ impl Broker {
             for (topic, msg) in hits {
                 let qos = qos_min(msg.qos, granted);
                 if let Some(sess) = self.sessions.get_mut(client_id) {
-                    let packet_id = if qos == QoS::AtMostOnce {
-                        None
-                    } else {
-                        Some(sess.next_id())
-                    };
+                    let packet_id = sess.packet_id_for(qos);
                     let p = PublishV5 {
                         topic,
                         qos,
@@ -461,9 +520,15 @@ impl Broker {
 
     // ---- PUBLISH ---------------------------------------------------------
 
-    fn on_publish(&mut self, client_id: &str, p: &PublishV5) -> Vec<Action> {
+    /// Whether the broker takes the message `p` of the client `client_id`:
+    /// its topic name is valid, the hook lets it pass, and the topic rules
+    /// allow it. Nothing has been stored or routed yet.
+    ///
+    /// # Errors
+    /// The Reason Code of a message that is not taken.
+    fn admit_publish(&mut self, client_id: &str, p: &PublishV5) -> Result<(), ReasonCode> {
         if !valid_topic_name(&p.topic) {
-            return ack_publish_error(client_id, p, ReasonCode::TopicNameInvalid);
+            return Err(ReasonCode::TopicNameInvalid);
         }
         self.metrics.on_message_received(p.payload.len());
 
@@ -478,20 +543,44 @@ impl Broker {
             });
             if decision == PublishDecision::Reject {
                 self.metrics.on_message_dropped();
-                return ack_publish_error(client_id, p, ReasonCode::NotAuthorized);
+                return Err(ReasonCode::NotAuthorized);
             }
         }
 
-        let username = self
-            .sessions
-            .get(client_id)
-            .and_then(|s| s.username.clone());
-        if !self
-            .auth
-            .authorize(username.as_deref(), AclAction::Publish, &p.topic)
-        {
+        if !self.may(client_id, AclAction::Publish, &p.topic) {
             self.metrics.on_message_dropped();
-            return ack_publish_error(client_id, p, ReasonCode::NotAuthorized);
+            return Err(ReasonCode::NotAuthorized);
+        }
+        Ok(())
+    }
+
+    /// Store the message `p` of the client `client_id` if it is to be
+    /// retained, and route it. Returns how many sessions have a matching
+    /// subscription, and the Send actions.
+    fn take_publish(&mut self, client_id: &str, p: &PublishV5) -> (usize, Vec<Action>) {
+        if p.retain && self.config.retain_available {
+            self.retained.apply(
+                &p.topic,
+                RetainedMessage {
+                    payload: p.payload.clone(),
+                    qos: p.qos,
+                    properties: p.properties.clone(),
+                },
+            );
+        }
+        self.route_publish(
+            Some(client_id),
+            &p.topic,
+            p.qos,
+            &p.payload,
+            &p.properties,
+            p.retain,
+        )
+    }
+
+    fn on_publish(&mut self, client_id: &str, p: &PublishV5) -> Vec<Action> {
+        if let Err(reason) = self.admit_publish(client_id, p) {
+            return ack_publish_error(client_id, p, reason);
         }
 
         // §3.3.1.2 — QoS 2 duplicate: re-acknowledge without re-routing.
@@ -507,26 +596,7 @@ impl Broker {
             }
         }
 
-        if p.retain && self.config.retain_available {
-            self.retained.apply(
-                &p.topic,
-                RetainedMessage {
-                    payload: p.payload.clone(),
-                    qos: p.qos,
-                    properties: p.properties.clone(),
-                },
-            );
-        }
-
-        let (delivered, mut actions) = self.route_publish(
-            Some(client_id),
-            &p.topic,
-            p.qos,
-            &p.payload,
-            &p.properties,
-            p.retain,
-        );
-
+        let (delivered, mut actions) = self.take_publish(client_id, p);
         let reason = if delivered > 0 {
             ReasonCode::Success
         } else {
@@ -598,11 +668,7 @@ impl Broker {
             let Some(sess) = self.sessions.get_mut(&id) else {
                 continue;
             };
-            let packet_id = if qos == QoS::AtMostOnce {
-                None
-            } else {
-                Some(sess.next_id())
-            };
+            let packet_id = sess.packet_id_for(qos);
             let pkt = PublishV5 {
                 topic: topic.to_owned(),
                 qos,
@@ -743,6 +809,24 @@ const fn granted_code(qos: QoS) -> ReasonCode {
         QoS::AtLeastOnce => ReasonCode::GrantedQoS1,
         QoS::ExactlyOnce => ReasonCode::GrantedQoS2,
     }
+}
+
+/// The answer to a CONNECT that is refused: the CONNACK with `reason_code`
+/// and the end of its connection (§3.2.2.2 `[MQTT-3.2.2-7]`).
+fn refuse_connect(client_id: String, reason_code: ReasonCode) -> Vec<Action> {
+    let connack = Action::Send {
+        client_id: client_id.clone(),
+        packet: PacketV5::ConnAck(ConnAckV5 {
+            session_present: false,
+            reason_code,
+            properties: vec![],
+        }),
+    };
+    let end = Action::Drop {
+        client_id,
+        reason: reason_code,
+    };
+    vec![connack, end]
 }
 
 fn pubrec(client_id: &str, packet_id: u16, reason: ReasonCode) -> Action {

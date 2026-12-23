@@ -4,6 +4,7 @@
 //! bookkeeping (§4.3) and, for a persistent session (§3.1.2.11 Session
 //! Expiry Interval > 0), the messages queued while it is offline.
 
+use crate::packet::QoS;
 use crate::v5::packet::{PublishV5, SubscriptionV5};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -14,8 +15,12 @@ pub struct Session {
     pub username: Option<String>,
     /// §3.1.2.11 — seconds the session survives after disconnect.
     pub session_expiry_secs: u32,
-    /// Whether a network connection is currently bound to this session.
+    /// Whether a network connection is currently bound to this session, or
+    /// the client inside the process it belongs to is there.
     pub connected: bool,
+    /// Whether the client lives inside this process
+    /// ([`Broker::connect_local`](super::Broker::connect_local)).
+    pub local: bool,
     pub subscriptions: Vec<SubscriptionV5>,
     next_packet_id: u16,
     /// `QoS` 1/2 PUBLISH sent to the client, awaiting PUBACK / PUBREC.
@@ -36,6 +41,7 @@ impl Session {
             username: None,
             session_expiry_secs,
             connected: false,
+            local: false,
             subscriptions: Vec::new(),
             next_packet_id: 0,
             outgoing_unacked: HashMap::new(),
@@ -59,6 +65,21 @@ impl Session {
                 return self.next_packet_id;
             }
         }
+    }
+
+    /// The packet identifier of a message that is sent to the client at
+    /// `qos`: [`Self::next_id`], or none at `QoS` 0 (§2.2.1
+    /// `[MQTT-2.2.1-2]`).
+    ///
+    /// None at any `QoS` for a client inside the process. The identifier is
+    /// there for the acknowledgement; such a client has the message as soon
+    /// as it is handed over and acknowledges nothing. A message without an
+    /// identifier is not kept in [`Self::outgoing_unacked`].
+    pub fn packet_id_for(&mut self, qos: QoS) -> Option<u16> {
+        if qos == QoS::AtMostOnce || self.local {
+            return None;
+        }
+        Some(self.next_id())
     }
 
     /// Add or replace a subscription by topic filter. Returns `true` if a
