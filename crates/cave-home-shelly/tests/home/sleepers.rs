@@ -885,3 +885,34 @@ async fn a_sensor_that_calls_needs_no_password_at_its_address() -> TestResult {
     is_fine_for(&hub, Duration::from_millis(300)).await?;
     hub.stop().await
 }
+
+#[tokio::test]
+async fn a_word_from_the_old_address_does_not_keep_the_new_one_out() -> TestResult {
+    let mut model = bath();
+    model.status["sys"]["wakeup_period"] = json!(1);
+    let mut old = Modern::plug_in(model).await?;
+    let mut new = Modern::plug_in(bath()).await?;
+    let told = vec![old.told()?, new.told()?];
+    new.unplug().await;
+    let hub = Hub::set_up(ShellyConfig {
+        pace: impatient(),
+        ..settings(told)?
+    })?;
+    hub.until_it_is("sensor.bath_humidity", "55.0").await?;
+    old.unplug().await;
+    hub.until_it_is("sensor.bath_humidity", "unavailable")
+        .await?;
+    // It says who it is, and nothing more.
+    let asked = old.asked_for("Shelly.GetConfig").len();
+    old.with(|model| {
+        model
+            .answers
+            .insert("Shelly.GetConfig".to_owned(), Fault::Never)
+    });
+    old.plug_in_again().await?;
+    old.is_asked("Shelly.GetConfig", asked + 1).await?;
+    old.unplug().await;
+    new.plug_in_again().await?;
+    hub.until_it_is("sensor.bath_humidity", "55.0").await?;
+    hub.stop().await
+}
