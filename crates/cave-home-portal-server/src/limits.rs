@@ -130,8 +130,9 @@ pub const TRIES_OF_ONE_ADDRESS: Pace = Pace {
 
 /// The tries of all addresses together: two a second, however many computers
 /// take part. That is what makes the password long enough
-/// ([`crate::sign_in::People`]). It is not slower because everybody who signs in then
-/// waits for the others, half a second for each address that is trying too.
+/// ([`crate::sign_in::People`]). It is not slower because everybody who signs
+/// in then waits for the others, half a second for each address that is trying
+/// too.
 pub const TRIES_OF_ALL: Pace = Pace {
     free: 20,
     first_pause: Duration::from_millis(500),
@@ -144,3 +145,35 @@ pub const WRONG_TRIES_COUNT_FOR: Duration = Duration::from_secs(15 * 60);
 /// The addresses whose wrong tries are remembered. For one more the one is
 /// forgotten that tried longest ago; the pace of all together stays.
 pub const REMEMBERED_ADDRESSES: usize = 256;
+
+/// What is said above about one number and another.
+const _: () = {
+    /// The connections a browser opens to one address.
+    const OF_A_BROWSER: usize = 6;
+    assert!(STREAMS_OF_A_SESSION < OF_A_BROWSER);
+    assert!(STREAMS < CONNECTIONS_OF_ONE_ADDRESS);
+    // So whoever has a page open does not have to make room for a sign-in.
+    assert!(STREAMS < SESSIONS);
+    assert!(LONGEST_ABSENCE.as_secs() < LONGEST_COOKIE.as_secs());
+    assert!(TRIES_OF_ONE_ADDRESS.free < TRIES_OF_ALL.free);
+};
+
+#[cfg(test)]
+mod tests {
+    use super::TIME_FOR_A_DEVICE;
+    use crate::testing::TestResult;
+    use std::path::Path;
+    use std::time::Duration;
+
+    #[test]
+    fn the_script_of_the_page_hears_that_a_device_does_not_respond() -> TestResult {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let path = path.join("../cave-home-portal/assets/portal.js");
+        let script = std::fs::read_to_string(path)?;
+        let (_, after) = script.split_once("AbortSignal.timeout(").ok_or("no time")?;
+        let (waits, _) = after.split_once(')').ok_or("no time")?;
+        let waits = Duration::from_millis(waits.parse()?);
+        assert!(TIME_FOR_A_DEVICE < waits, "{waits:?}");
+        Ok(())
+    }
+}
