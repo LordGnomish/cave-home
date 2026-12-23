@@ -9,7 +9,7 @@ mod scratch;
 
 use cave_home_sign_in::{Purpose, SignIn, SignInError, random};
 use scratch::Scratch;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
@@ -53,6 +53,19 @@ impl Purpose for Sledges {
     const REMARK: &'static str = "The sign-in for the sledges.";
     const WHOSE: &'static str = "your sledges";
     const WHO_NEEDS_IT: &'static str = "your sledges then need";
+}
+
+/// Its letters: a password of 200,000 characters.
+#[derive(Debug)]
+struct Letters;
+
+impl Purpose for Letters {
+    const FILE_NAME: &'static str = "letter-sign-in.txt";
+    const USER_NAME: &'static str = "desk";
+    const GROUPS: usize = 50_000;
+    const REMARK: &'static str = "The sign-in for the letters.";
+    const WHOSE: &'static str = "your letters";
+    const WHO_NEEDS_IT: &'static str = "your letters then need";
 }
 
 /// What stops a start, as the person at the hub reads it.
@@ -142,6 +155,25 @@ fn a_password_is_as_long_as_its_purpose_wants_it() -> TestResult {
 }
 
 #[test]
+fn every_character_is_as_likely_as_any_other() -> TestResult {
+    let folder = Scratch::new()?;
+    let letters = SignIn::<Letters>::load_or_create(folder.path())?;
+    let mut counts = BTreeMap::new();
+    for character in letters.password().chars().filter(|one| *one != '-') {
+        *counts.entry(character).or_insert(0_u32) += 1;
+    }
+    assert_eq!(counts.values().sum::<u32>(), 200_000);
+    let expected = 200_000.0 / 19.0;
+    let distance = |count: &u32| (f64::from(*count) - expected).powi(2) / expected;
+    let distances: f64 = counts.values().map(distance).sum();
+    // Pearson's chi-squared test with 18 degrees of freedom: with even chances
+    // it is above 120 less than once in 10^16 times. With the bytes that are
+    // left out it would be about 290.
+    assert!(distances < 120.0, "{distances}: {counts:?}");
+    Ok(())
+}
+
+#[test]
 fn the_file_of_one_purpose_is_damage_in_the_place_of_another() -> TestResult {
     let folder = Scratch::new()?;
     let boats = SignIn::<Boats>::load_or_create(folder.path())?;
@@ -158,6 +190,34 @@ fn the_file_of_one_purpose_is_damage_in_the_place_of_another() -> TestResult {
         assert!(!message.contains(boats.password()), "{message}");
     }
     assert_eq!(fs::read(folder.path().join(Kites::FILE_NAME))?, content);
+    Ok(())
+}
+
+#[test]
+fn a_whole_sign_in_with_something_else_is_damage_as_well() -> TestResult {
+    let folder = Scratch::new()?;
+    let boats = SignIn::<Boats>::load_or_create(folder.path())?;
+    let whole = fs::read_to_string(boats.path())?;
+    let is_damaged = || {
+        let message = refusal::<Boats>(folder.path())?;
+        assert!(message.contains("is damaged"), "{message}");
+        Ok::<_, &str>(())
+    };
+    // A line that no sign-in has, and one so far down that nobody reads it.
+    let far_down = "\n".repeat(4096) + &whole;
+    for content in [whole.clone() + "colour: blue\n", far_down] {
+        put::<Boats>(folder.path(), content.as_bytes())?;
+        is_damaged()?;
+    }
+    put::<Boats>(folder.path(), whole.as_bytes())?;
+    let again = SignIn::<Boats>::load_or_create(folder.path())?;
+    assert_eq!(again.password(), boats.password());
+
+    // Something that is no file is not opened, because that might not end.
+    fs::remove_file(boats.path())?;
+    fs::create_dir(boats.path())?;
+    fs::set_permissions(boats.path(), fs::Permissions::from_mode(0o700))?;
+    is_damaged()?;
     Ok(())
 }
 
