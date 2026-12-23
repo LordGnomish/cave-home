@@ -388,6 +388,31 @@ async fn sensors_tell_how_it_is_in_a_room() -> TestResult {
     Ok(())
 }
 
+/// It sleeps when the stick is back. How warm it was says nothing about now,
+/// but a battery is as it was.
+#[tokio::test]
+async fn a_battery_is_known_while_its_device_sleeps() -> TestResult {
+    let scratch = Scratch::new()?;
+    let house = House::new(&scratch, vec![Device::climate(CLIMATE)]).await?;
+    let battery = "sensor.climate_battery";
+    house.until_it_is(battery, "90").await?;
+    house
+        .until_it_is("sensor.climate_temperature", "21.5")
+        .await?;
+    house.stick.with(|world| {
+        world.device(CLIMATE).listens = false;
+        world.plugged = false;
+    });
+    house.until_it_is(battery, "unavailable").await?;
+    house.stick.with(|world| world.plugged = true);
+    house.until_it_is(battery, "90").await?;
+    house
+        .until_it_is("sensor.climate_temperature", "unknown")
+        .await?;
+    house.stop().await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn sensors_tell_that_something_has_happened() -> TestResult {
     for (kind, class) in [

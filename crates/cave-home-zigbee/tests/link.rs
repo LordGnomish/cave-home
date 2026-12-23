@@ -6,6 +6,7 @@
 
 use cave_home_zigbee::ezsp::ash::{AshFramer, Frame};
 use cave_home_zigbee::ezsp::link::{Down, Link, LinkEvent};
+use cave_home_zigbee::ezsp::ncp::{Ncp, NcpError};
 use std::time::{Duration, Instant};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -320,5 +321,42 @@ fn a_host_that_is_busy_says_so_until_it_is_not() -> TestResult {
     assert_eq!(bench.written()?, [ack(0)]);
     bench.wait(Duration::from_secs(3));
     assert_eq!(bench.written()?, []);
+    Ok(())
+}
+
+/// A stick that takes every frame and answers none of the commands in them. The
+/// clock of this test jumps to whatever is due next.
+#[tokio::test(start_paused = true)]
+async fn a_stick_that_answers_no_command_is_given_up() -> TestResult {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let (hub, mut stick) = tokio::io::duplex(1024);
+    let taking = tokio::spawn(async move {
+        let mut framer = AshFramer::new();
+        let mut buffer = [0; 256];
+        while let Ok(count @ 1..) = stick.read(&mut buffer).await {
+            framer.push(&buffer[..count]);
+            while let Some(Ok(frame)) = framer.next_frame() {
+                let answer = match Frame::from_ash(&frame) {
+                    Ok(Frame::Reset) => Frame::ResetAck {
+                        version: 2,
+                        code: 0x0b,
+                    },
+                    Ok(Frame::Data { number, .. }) => ack((number + 1) & 7),
+                    _ => continue,
+                };
+                if stick.write_all(&answer.to_bytes()).await.is_err() {
+                    return;
+                }
+            }
+        }
+    });
+    let start = tokio::time::Instant::now();
+    let refused = Ncp::connect(Box::new(hub)).await;
+    assert!(matches!(refused, Err(NcpError::Gone(_))));
+    let waited = start.elapsed();
+    assert!((9..=12).contains(&waited.as_secs()), "{waited:?}");
+    // The line is closed with it.
+    taking.await?;
     Ok(())
 }
