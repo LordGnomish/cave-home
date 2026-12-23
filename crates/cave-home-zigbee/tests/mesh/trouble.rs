@@ -506,6 +506,28 @@ async fn getting_to_know_a_device_goes_on_where_it_stopped() -> TestResult {
     Ok(())
 }
 
+/// It is there as soon as it has told what it is, and that is said once.
+#[tokio::test]
+async fn a_new_device_is_told_in_order() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mesh = start(&stick, &scratch).await?;
+    let (known, mut events) = mesh.subscribe();
+    assert!(known.is_empty());
+    add(&stick, &mesh, vec![Device::lamp(LAMP)]).await?;
+    mesh.stop().await?;
+    let mut told = Vec::new();
+    while let Some(event) = events.recv().await {
+        match event {
+            MeshEvent::Device(device) => told.push(format!("{:?}", device.stage)),
+            MeshEvent::Available { available, .. } => told.push(available.to_string()),
+            _ => {}
+        }
+    }
+    assert_eq!(told, ["Described", "true", "Configured"]);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_device_that_is_removed_leaves() -> TestResult {
     let scratch = Scratch::new()?;
