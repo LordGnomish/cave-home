@@ -460,30 +460,43 @@ async fn a_lamp_from_before_a_restart_is_asked_for_a_colour_at_once() -> TestRes
     Ok(())
 }
 
-/// An adapter that cannot tell how its device is does not say that it can do
-/// nothing any more.
-#[test]
-fn who_does_not_know_how_a_device_is_takes_nothing_from_it() -> TestResult {
+/// What a thing is and can do is what its adapter has said last, whatever the
+/// state is. A bell that is announced once more without its picture has none, and
+/// nobody knows when it was pressed. In Home Assistant that comes with every state
+/// from the entity as it is now, and never from the state before it
+/// (`__async_calculate_state`, `helpers/entity.py`).
+#[tokio::test]
+async fn a_report_says_everything_anew_whatever_the_state_is() -> TestResult {
     let scratch = Scratch::new()?;
     let home = scratch.home()?;
+    let bell = home.add(entity("button", "1", "Thing"), None)?;
+    let id = bell.id().ok_or("no id")?;
+    let (first, then) = (json!({ "icon": "mdi:star", "a": 1 }), json!({ "a": 1 }));
+    for looks in [&first, &then] {
+        bell.report("unknown", all(looks))?;
+        assert_eq!(seen(&home, &id)?, ("unknown".to_owned(), looks.clone()));
+    }
+    bell.set_available(false)?;
+    assert_eq!(seen(&home, &id)?, ("unavailable".to_owned(), json!({})));
+
+    // The word is one that a device has said, and so is what comes with it.
     let blind = home.add(entity("cover", "1", "Thing"), None)?;
     let id = blind.id().ok_or("no id")?;
     let can = json!({ "supported_features": 3, "device_class": "blind" });
-    blind.report("open", all(&can))?;
-    for state in ["unknown", "unavailable"] {
-        blind.report(state, Attributes::new())?;
-        assert_eq!(seen(&home, &id)?, (state.to_owned(), can.clone()));
+    let less = json!({ "supported_features": cover::OPEN });
+    for state in ["unknown", "unavailable", "open"] {
+        blind.report("open", all(&can))?;
+        blind.report(state, all(&less))?;
+        assert_eq!(seen(&home, &id)?, (state.to_owned(), less.clone()));
+        blind.set_available(false)?;
+        blind.set_available(true)?;
+        assert_eq!(seen(&home, &id)?, ("unknown".to_owned(), less.clone()));
     }
-    // What it does say counts.
-    blind.report(
-        "unknown",
-        all(&json!({ "supported_features": cover::OPEN })),
-    )?;
-    let less = json!({ "supported_features": cover::OPEN, "device_class": "blind" });
+    // It is what a restart brings back as well.
+    home.stop().await?;
+    let home = scratch.home()?;
+    home.add(entity("cover", "1", "Thing"), None)?;
     assert_eq!(seen(&home, &id)?, ("unknown".to_owned(), less));
-    // And this is the word of the device itself.
-    blind.report("closed", Attributes::new())?;
-    assert_eq!(seen(&home, &id)?, ("closed".to_owned(), json!({})));
     Ok(())
 }
 
