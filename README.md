@@ -265,7 +265,15 @@ which address of the computer:
 - **127.0.0.1:6443**, the home's own port, for programs on this computer such
   as `cargo run --bin cavehomectl -- get nodes`. A web page gets no answer
   there. It does not ask for a sign-in yet: whoever reaches it can change the
-  home. Think of that before you open it to other computers.
+  home. Think of that before you open it to other computers with `--bind`. It
+  then answers a page that only asks to read something, too, because a browser
+  does not say there that a page asks; but it does not let the page see the
+  answer. It takes these names, each with the number of the port, and answers
+  `403` to any other: the address that was reached, `127.0.0.1`, `localhost`,
+  what stands after `--bind`, and the name of the computer, also with `.local`.
+  So whoever forwards the port, or publishes it from a container, has to keep
+  its number (`-p 6443:6443`), or say another one with `--port`, and ask for
+  `localhost` or for one of the other names.
 
 There are no cameras and no voice control yet, and some commands are not
 ready, `status` and `node list` among them: `cargo run --bin cave-home -- help`
