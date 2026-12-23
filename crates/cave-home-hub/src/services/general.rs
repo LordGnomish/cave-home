@@ -2,14 +2,25 @@
 //! `homeassistant.turn_on`, `turn_off` and `toggle`: the service of that name
 //! of whatever it is for (`async_handle_turn_service`,
 //! `components/homeassistant/__init__.py`).
+//!
+//! What else a call says, how bright or how slowly say, is for each kind of
+//! device among them. A kind that the call names is told all of it, and refuses
+//! what it does not take. One that is only found through a room or a device is
+//! told what it takes: a lamp that cannot be dimmed hangs on a `switch` in this
+//! home, and goes on with the others in its room. What none of them takes is a
+//! slip, and then nobody is asked.
+//!
+//! Whoever switches a room on means its lamps and not its scenes, of which the
+//! last one would win, nor a script or the siren. Those go on by their names alone
+//! ([`BY_NAME`]).
 
-use super::target::{ENTITY_ID, Target};
-use super::{invalid, named_values, running};
+use super::target::{AREA_ID, DEVICE_ID, ENTITY_ID, Named, TARGETS, Target};
+use super::{find, invalid, named_values, running};
 use crate::home::Inner;
-use cave_home_automation::service::{ServiceResponse, service_handler};
-use cave_home_automation::{HassResult, ServiceCall, ServiceRegistry, SupportsResponse};
+use cave_home_automation::service::{Service, ServiceResponse, service_handler};
+use cave_home_automation::{HassError, HassResult, ServiceCall, ServiceRegistry, SupportsResponse};
 use futures::future::join_all;
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
 
@@ -17,6 +28,10 @@ use std::sync::{Arc, Weak};
 const GENERAL: &str = "homeassistant";
 
 const SERVICES: [&str; 3] = ["turn_on", "turn_off", "toggle"];
+
+/// What has an effect of its own when it goes on. In Home Assistant all of it goes
+/// on with the room.
+const BY_NAME: [&str; 3] = ["scene", "script", "siren"];
 
 /// Whether `domain.name` is one of these.
 pub fn is_own(domain: &str, name: &str) -> bool {
@@ -56,13 +71,57 @@ fn checked(data: &Value) -> Result<Value, String> {
 async fn pass_on(home: Weak<Inner>, call: ServiceCall) -> HassResult<ServiceResponse> {
     let service = call.service.as_str();
     let refused = |why: String| invalid(GENERAL, service, &why);
-    let fields = named_values(&call.data).map_err(refused)?;
-    let target = Target::read(&fields).map_err(refused)?;
-    let (services, found) = {
-        let home = running(&home)?;
-        let found = target.as_ref().map(|target| target.entities(&home).0);
-        (home.services.clone(), found.flatten().unwrap_or_default())
+    let is_for_nobody =
+        || tracing::error!(target: "cave_home_hub", "{GENERAL}.{service} is for no entity");
+    let mut fields = named_values(&call.data).map_err(refused)?;
+    let Some(target) = Target::read(&fields).map_err(refused)? else {
+        is_for_nobody();
+        return Ok(None);
     };
+    let (services, mut found) = {
+        let home = running(&home)?;
+        (home.services.clone(), target.found(&home))
+    };
+    // Here and once, and not again by each kind of device.
+    found.say(GENERAL, service);
+    found.known.write(&mut fields);
+    let entities = found.entities.take().unwrap_or_default();
+    if entities.is_empty() {
+        if found.is_whole() {
+            is_for_nobody();
+        }
+        return Ok(None);
+    }
+    let shares = shares(&services, service, &fields, entities)?;
+    let calls = shares.into_iter().map(|(domain, data)| {
+        let (services, context) = (&services, Some(call.context.clone()));
+        async move {
+            let data = Some(Value::Object(data));
+            services.call(&domain, service, data, context, false).await
+        }
+    });
+    // All of them, and only then what went wrong with whom.
+    let failed = join_all(calls).await.into_iter().filter_map(Result::err);
+    let mut failed: Vec<HassError> = failed.collect();
+    if failed.len() > 1 {
+        let failed: Vec<String> = failed.into_iter().map(why).collect();
+        return Err(HassError::Other(failed.join("; ")));
+    }
+    failed.pop().map_or(Ok(None), Err)
+}
+
+/// What `service` of each domain is told that has entities in `found`: all
+/// `fields`, or those it takes if none of its entities is named. Of what goes on
+/// [`BY_NAME`] only those that are named are told anything.
+///
+/// # Errors
+/// There is a field that none of them is told.
+fn shares(
+    services: &ServiceRegistry,
+    service: &str,
+    fields: &Map<String, Value>,
+    found: Named,
+) -> HassResult<Vec<(String, Map<String, Value>)>> {
     // The ones that are named, by domain. A domain without any has some in the
     // rooms or devices.
     let mut by_domain: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -71,14 +130,13 @@ async fn pass_on(home: Weak<Inner>, call: ServiceCall) -> HassResult<ServiceResp
         let ids = by_domain.entry(domain.to_owned()).or_default();
         ids.extend(is_named.then_some(id));
     }
-    if by_domain.is_empty() {
-        tracing::error!(target: "cave_home_hub", "{GENERAL}.{service} is for no entity");
-        return Ok(None);
-    }
-    let mut calls = Vec::new();
+    let known = services.services();
+    // Which field somebody is not told, and why.
+    let (mut shares, mut left_out) = (Vec::new(), Vec::new());
     for (domain, ids) in by_domain {
         // To itself it would pass it on for ever.
-        if domain == GENERAL || !services.has_service(&domain, service) {
+        let own = known.get(&domain).filter(|_| domain != GENERAL);
+        let Some(own) = own.and_then(|own| own.get(service)) else {
             if !ids.is_empty() {
                 tracing::warn!(
                     target: "cave_home_hub",
@@ -87,24 +145,60 @@ async fn pass_on(home: Weak<Inner>, call: ServiceCall) -> HassResult<ServiceResp
                 );
             }
             continue;
-        }
+        };
         // The rooms and devices stay: the service finds what it can ask there.
-        let mut data = fields.clone();
-        if ids.is_empty() {
-            data.remove(ENTITY_ID);
-        } else {
-            data.insert(ENTITY_ID.to_owned(), ids.into());
+        let mut share = fields.clone();
+        if service != "turn_off" && BY_NAME.contains(&domain.as_str()) {
+            if ids.is_empty() {
+                continue;
+            }
+            share.remove(AREA_ID);
+            share.remove(DEVICE_ID);
         }
-        let (services, service) = (services.clone(), call.service.clone());
-        let context = Some(call.context.clone());
-        calls.push(async move {
-            let data = Some(Value::Object(data));
-            services.call(&domain, &service, data, context, false).await
-        });
+        if ids.is_empty() {
+            share.remove(ENTITY_ID);
+            for (name, value) in fields {
+                if let Some(why) = refusal(own, name, value) {
+                    share.remove(name);
+                    left_out.push((name, why));
+                }
+            }
+        } else {
+            share.insert(ENTITY_ID.to_owned(), ids.into());
+        }
+        shares.push((domain, share));
     }
-    // All of them, and only then the error of one.
-    for answer in join_all(calls).await {
-        answer?;
+    let is_told = |name: &str| shares.iter().any(|(_, share)| share.contains_key(name));
+    if let Some((slip, _)) = left_out.iter().find(|(name, _)| !is_told(name)) {
+        let why = left_out.iter().filter(|(name, _)| name == slip);
+        let why: Vec<&str> = why.map(|(_, why)| why.as_str()).collect();
+        return Err(HassError::ServiceValidationError(why.join("; ")));
     }
-    Ok(None)
+    Ok(shares)
+}
+
+/// Why `service` does not take the field `name`, `None` if it does.
+///
+/// Of a service that another crate offers only that crate knows it, so it is
+/// asked with the `value`, and for nobody.
+fn refusal(service: &Service, name: &str, value: &Value) -> Option<String> {
+    if TARGETS.contains(&name) {
+        return None;
+    }
+    let (domain, named) = (&service.domain, &service.name);
+    if let Some(own) = find(domain, named) {
+        let takes = own.takes.iter().any(|group| group.contains(&name));
+        return (!takes).then(|| format!("{domain}.{named} does not take `{name}`"));
+    }
+    let check = service.schema.as_ref()?;
+    let refused = check(&json!({ ENTITY_ID: [], name: value })).err();
+    refused.map(why)
+}
+
+/// What `error` says, without what kind of error it is.
+fn why(error: HassError) -> String {
+    match error {
+        HassError::ServiceValidationError(why) => why,
+        other => other.to_string(),
+    }
 }

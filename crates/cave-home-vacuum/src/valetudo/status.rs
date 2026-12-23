@@ -14,6 +14,8 @@ pub enum Status {
     Connected,
     /// It does not answer. It is tried again and again.
     Away,
+    /// It answers, and not with what the home has to know.
+    Unclear,
     /// It wants a password, and the home has none for it.
     NeedsPassword,
     WrongPassword,
@@ -24,7 +26,8 @@ pub enum Status {
 impl Status {
     pub(super) const fn of(fault: &Fault) -> Self {
         match fault {
-            Fault::NoAnswer(_) | Fault::Refused(..) | Fault::Odd(_) => Self::Away,
+            Fault::NoAnswer(_) => Self::Away,
+            Fault::Refused(..) | Fault::Odd(_) => Self::Unclear,
             Fault::NeedsPassword => Self::NeedsPassword,
             Fault::WrongPassword => Self::WrongPassword,
             Fault::SomethingElse(_) => Self::SomethingElse,
@@ -44,6 +47,15 @@ impl Status {
                  er im Heimnetz eine neue Adresse bekommen, trage diese ein.",
                 "Robot süpürgen yanıt vermiyor. Açık mı, Wi-Fi'a bağlı mı, kontrol et. Ev ağında \
                  adresi değiştiyse yenisini yaz.",
+            ],
+            Self::Unclear => [
+                "Your robot vacuum answers, but your home does not understand it. Switch it off and \
+                 on again. If that does not help, install the current version of Valetudo on it.",
+                "Dein Saugroboter antwortet, aber dein Zuhause versteht ihn nicht. Schalte ihn aus \
+                 und wieder ein. Hilft das nicht, installiere die aktuelle Version von Valetudo \
+                 auf ihm.",
+                "Robot süpürgen yanıt veriyor ama evin onu anlamıyor. Onu kapatıp yeniden aç. İşe \
+                 yaramazsa Valetudo'nun güncel sürümünü yükle.",
             ],
             Self::NeedsPassword => [
                 "Your robot vacuum asks for a name and a password. Write down the ones you have \

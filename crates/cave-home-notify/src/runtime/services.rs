@@ -347,6 +347,14 @@ impl Speaker {
         Ok(())
     }
 
+    const fn data<'a>(&'a self, person: &'a str, wish: &'a Wish) -> Data<'a> {
+        Data {
+            fields: &wish.data,
+            person,
+            left_out: &self.left_out,
+        }
+    }
+
     /// Whether `person` is told `wish`, or was told the same a moment ago. What
     /// they are not told costs nothing, and what they cannot be told now was not
     /// said.
@@ -356,12 +364,14 @@ impl Speaker {
     fn may_say(&self, person: &str, wish: &Wish) -> Result<bool, String> {
         let tick = self.began.elapsed().as_secs();
         let topic = Topic::new(person).map_err(|error| error.to_string())?;
-        // The same words, louder, are another message.
-        let all = format!("{}\0{}", wish.text, Value::Object(wish.data.clone()));
-        let title = wish.title.clone().unwrap_or_default();
-        let notification = Notification::new(topic.clone(), title, all, tick);
+        let tag = self.data(person, wish).text("tag");
         // What takes a message away has the same words for each of them.
-        let is_clear = wish.text == CLEAR;
+        let is_clear = wish.text == CLEAR && tag.is_some();
+        // The same words, louder, are another message.
+        let name = tag.as_deref().map(sequence).unwrap_or_default() + "\0";
+        let all = format!("{name}{}\0{}", wish.text, Value::Object(wish.data.clone()));
+        let title = wish.title.clone().unwrap_or_default();
+        let notification = Notification::new(topic, title, all, tick);
         let mut said = self.said.as_ref().map(Mutex::lock);
         if !is_clear
             && said
@@ -376,10 +386,11 @@ impl Speaker {
             ));
         }
         if let Some(said) = &mut said {
-            if is_clear {
+            if tag.is_some() {
                 // The phone does not show it any more.
-                said.forget(&topic);
-            } else {
+                said.forget(|key| key.topic() == person && key.body().starts_with(&name));
+            }
+            if !is_clear {
                 said.prune(tick);
                 said.admit(&notification);
             }
@@ -406,11 +417,7 @@ impl Speaker {
         now: u64,
     ) -> Result<(Message, Vec<Answer>), String> {
         let id = || secrets::id().map_err(|error| format!("could not make up an id ({error})"));
-        let data = Data {
-            fields: &wish.data,
-            person,
-            left_out: &self.left_out,
-        };
+        let data = self.data(person, wish);
         let tag = data.text("tag");
         let mut message = Message::new(id()?, Event::Message, person, now);
         message.expires = Some(now + KEPT_FOR);

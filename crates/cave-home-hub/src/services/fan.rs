@@ -66,7 +66,7 @@ pub const FAN: Kind = Kind {
             read: |fields| {
                 let mode = fields.need("preset_mode")?.text()?;
                 Ok(Box::new(move |fan| {
-                    let mode = fan.one_of("preset_modes", "preset_mode", &mode)?;
+                    let mode = fan.one_of_any("preset_modes", "preset_mode", &mode)?;
                     Ok(Command::Fan(Fan::Preset(mode)))
                 }))
             },
@@ -118,7 +118,7 @@ fn on(fields: Fields<'_>) -> Result<Choose, String> {
     let preset = fields.get("preset_mode").map(Field::text).transpose()?;
     Ok(Box::new(move |fan| {
         let preset = preset.as_deref();
-        let preset = preset.map(|mode| fan.one_of("preset_modes", "preset_mode", mode));
+        let preset = preset.map(|mode| fan.one_of_any("preset_modes", "preset_mode", mode));
         let preset = preset.transpose()?;
         let speed = speed.filter(|_| fan.can(SET_SPEED));
         if speed.is_some_and(|speed| speed.get() == 0) {
