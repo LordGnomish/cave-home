@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Values that a household has made in the app of its device.
 
-use crate::modern::{Model, Modern};
-use crate::support::{Hub, TestResult, settings};
-use cave_home_hub::ControlError;
+use crate::modern::{Fault, Model, Modern};
+use crate::support::{Hub, TestResult, impatient, settings};
 use serde_json::{Value, json};
 
 fn made(key: &str, name: &str, ui: &Value, more: &Value, value: &Value) -> Value {
@@ -132,9 +131,9 @@ async fn a_value_is_what_the_household_has_made_of_it() -> TestResult {
         garden.asked_for("Button.Trigger"),
         [json!({"id": 200, "event": "single_push"})]
     );
-    let adapter = hub.adapter.as_ref().ok_or("no adapter")?;
     let note = "text.garden_note";
-    adapter.set_text(note, "tulips & roses").await?;
+    let text = json!({"value": "tulips & roses"});
+    hub.call("text.set_value", note, text).await?;
     hub.until_it_is(note, "tulips & roses").await?;
     assert_eq!(
         garden.asked_for("Enum.Set"),
@@ -144,10 +143,6 @@ async fn a_value_is_what_the_household_has_made_of_it() -> TestResult {
         .await?;
     let option = json!({"option": "short"});
     hub.refused("select.select_option", program, option).await?;
-    for id in [minutes, "text.somewhere_else"] {
-        let answer = adapter.set_text(id, "5").await;
-        assert_eq!(answer, Err(ControlError::NotSupported), "{id}");
-    }
     hub.stop().await
 }
 
@@ -177,5 +172,44 @@ async fn a_value_that_changes_in_silence_is_noticed() -> TestResult {
     hub.until_it_is("switch.garden_automatic", "off").await?;
     garden.with(|model| model.components[0]["status"]["value"] = json!(true));
     hub.until_it_is("switch.garden_automatic", "on").await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_device_that_is_busy_for_a_moment_keeps_its_values() -> TestResult {
+    let mut garden = Modern::plug_in(watering()).await?;
+    let mut config = settings(vec![garden.told()?])?;
+    config.pace = impatient();
+    let hub = Hub::set_up(config)?;
+    hub.until_it_is("text.garden_note", "roses").await?;
+    let busy = |model: &mut Model| {
+        let fault = Fault::Error(-103, "Resource unavailable");
+        model
+            .answers
+            .insert("Shelly.GetComponents".to_owned(), fault);
+    };
+    garden.unplug().await;
+    hub.until_it_is("text.garden_note", "unavailable").await?;
+    garden.with(busy);
+    garden.plug_in_again().await?;
+    hub.until_it_is("update.garden_update", "off").await?;
+    assert!(hub.home.entities().get("text.garden_note").is_some());
+    // It is asked again, and nothing has to happen for that.
+    garden.with(|model| {
+        model.answers.clear();
+        model.components[5]["status"]["value"] = json!("tulips");
+    });
+    hub.until_it_is("text.garden_note", "tulips").await?;
+
+    // The same for a hub that has just been started.
+    let mut hub = hub.restart().await?;
+    garden.with(busy);
+    let mut config = settings(vec![garden.told()?])?;
+    config.pace = impatient();
+    hub.look_after(config)?;
+    hub.until_it_is("update.garden_update", "off").await?;
+    assert!(hub.home.entities().get("text.garden_note").is_some());
+    garden.with(|model| model.answers.clear());
+    hub.until_it_is("text.garden_note", "tulips").await?;
     hub.stop().await
 }

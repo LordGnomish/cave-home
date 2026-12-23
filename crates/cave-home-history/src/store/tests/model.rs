@@ -6,7 +6,7 @@ use super::support::{Dice, TestResult};
 use crate::store::history::{History, Sizes};
 use crate::store::segment::DAY;
 use crate::store::value::{Change, Description, Entry, Number, Value};
-use crate::store::window::{Meter, Standing, Sum, windows_of};
+use crate::store::window::{Meter, Rule, Standing, Sum, windows_of};
 use crate::store::zone::{Period, Zone};
 use crate::store::{Keep, Settings};
 use std::collections::BTreeMap;
@@ -78,8 +78,14 @@ impl Model {
     pub fn sum(&self, id: &str, from: i64, to: i64, meter: Meter) -> Sum {
         let before = self.standing(id, from - 1);
         let states = self.states(id, from, to);
-        let mut sum = Sum::default();
-        for window in windows_of(before.as_ref(), &states, (from, to), DAY, meter) {
+        let mut sum = Sum::new(meter);
+        for window in windows_of(
+            before.as_ref(),
+            &states,
+            (from, to),
+            DAY,
+            &Rule::from(meter),
+        ) {
             sum.add(&window);
         }
         sum
@@ -244,10 +250,10 @@ fn compare_days(history: &History, model: &Model, now: i64) -> TestResult {
                 "{id} on {day}"
             );
             assert!(
-                close(found.growth, expected.growth, 0.006),
+                close(found.growth, expected.growth(), 0.006),
                 "{id} on {day}: {} {}",
                 found.growth,
-                expected.growth
+                expected.growth()
             );
             assert_eq!(found.changes, expected.changes, "{id} on {day}");
         }

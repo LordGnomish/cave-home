@@ -45,7 +45,8 @@ pub fn auto_dashboard(home: &Home, lang: Lang) -> Dashboard {
             .iter()
             .map(|e| Card::default_for(e.domain, e.id.clone()))
             .collect();
-        dash.push_view(View::new(area.name.clone(), area.icon.clone(), cards));
+        let view = View::new(area.name.clone(), area.icon.clone(), cards);
+        dash.push_view(view.of_room(area.id.clone()));
     }
 
     // Catch-all for unassigned devices.

@@ -153,7 +153,12 @@ fn save(path: &Path, devices: BTreeMap<String, Kept>) -> io::Result<()> {
     let version = VERSION;
     let text = serde_json::to_string(&File { version, devices })?;
     let new = path.with_extension("new");
-    let mut file = std::fs::File::create(&new)?;
+    // One may be left from a hub that has lost its power.
+    match std::fs::remove_file(&new) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let mut file = cave_home_files::create(&new)?;
     file.write_all(text.as_bytes())?;
     file.sync_all()?;
     drop(file);
