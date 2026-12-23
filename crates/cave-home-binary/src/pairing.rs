@@ -9,7 +9,7 @@
 use crate::configuration::no_home_in;
 use cave_home_hue::home::{
     FindError, FoundBridge, Language, PairedBridge, PairingError, StoredError, ask_hue_for_bridges,
-    find_bridges,
+    digits, find_bridges,
 };
 use std::fmt::Write as _;
 use std::future::Future;
@@ -168,12 +168,29 @@ pub fn forget_hue(
             Err(error) => unusable = Some(error),
         }
     }
-    if paired.is_empty() {
+    // Those whose files are missing, and whose lamps are still there.
+    let lost = PairedBridge::lost(folder);
+    let of_lost = which.and_then(|which| {
+        let id = which.to_ascii_lowercase();
+        lost.iter().find(|lost| **lost == id || digits(lost) == id)
+    });
+    if let Some(id) = of_lost {
+        let question = format!(
+            "Your home does not know how to reach the bridge {} any more. Its lamps leave your \
+             home, with the names and rooms you gave them here. Type yes if you want that:",
+            digits(id)
+        );
+        return forget_lost(folder, id, &question, ask);
+    }
+    if paired.is_empty() && lost.is_empty() {
         let error = unusable.unwrap_or(StoredError::NotPaired);
         // Its file can be lost, and its lamps are still there.
         return match which {
             Some(digits) if matches!(error, StoredError::NotPaired) => {
-                forget_lost(folder, digits, ask)
+                let question = "Your home does not know how to reach any Hue bridge. All Hue \
+                                lamps that are still in it leave it, with the names and rooms \
+                                you gave them here. Type yes if you want that:";
+                forget_lost(folder, digits, question, ask)
             }
             _ => Err(error.message(ENGLISH).to_owned()),
         };
@@ -197,6 +214,13 @@ pub fn forget_hue(
                 bridge.host()
             );
         }
+        for id in &lost {
+            let digits = digits(id);
+            let _ = write!(
+                error,
+                "\n  cave-home hue forget {digits}    nobody can say how to reach it any more"
+            );
+        }
         return Err(error);
     };
     let (digits, host) = (bridge.digits(), bridge.host());
@@ -216,17 +240,15 @@ pub fn forget_hue(
     ))
 }
 
-/// The same for a bridge that has no file in `folder` any more, by its `digits`.
+/// The same for a bridge that has no file in `folder` any more, by its `digits`,
+/// if somebody says yes to `question`.
 fn forget_lost(
     folder: &Path,
     digits: &str,
+    question: &str,
     ask: &mut impl FnMut(&str) -> Option<String>,
 ) -> Result<String, String> {
-    says_yes(
-        "Your home does not know how to reach any Hue bridge. All Hue lamps that are still in it \
-         leave it, with the names and rooms you gave them here. Type yes if you want that:",
-        ask,
-    )?;
+    says_yes(question, ask)?;
     PairedBridge::forget_lost(folder, digits).map_err(|reason| {
         if reason.kind() == ErrorKind::InvalidInput {
             format!(

@@ -334,6 +334,35 @@ async fn a_bridge_is_found_paired_and_forgotten() -> TestResult {
     Ok(())
 }
 
+/// A bridge whose file is missing can be forgotten beside another one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bridge_that_is_missing_can_be_forgotten() -> TestResult {
+    let home = Scratch::new()?;
+    let folder = home.path();
+    let certificate = "ab".repeat(32);
+    let bridge = format!(
+        r#"{{"version": 1, "host": "192.0.2.21", "bridge_id": "00005e005301",
+        "application_key": "example", "certificate": "{certificate}"}}"#
+    );
+    std::fs::write(folder.join("hue-bridge.json"), bridge)?;
+    for id in ["00005e005301", "00005e005304"] {
+        std::fs::write(folder.join(format!("hue-bridge-{id}.known")), "")?;
+    }
+    let (is_good, said) = hue(folder, &["forget"], "").await?;
+    assert!(
+        !is_good && said.contains("005301") && said.contains("005304"),
+        "{said}"
+    );
+    let mark = folder.join("hue-bridge-00005e005304.forgotten");
+    let (is_good, said) = hue(folder, &["forget", "005304"], "no\n").await?;
+    assert!(!is_good && said.contains("bridge 005304"), "{said}");
+    assert!(!mark.exists());
+    let (is_good, said) = hue(folder, &["forget", "005304"], "yes\n").await?;
+    assert!(is_good && mark.exists(), "{said}");
+    assert!(folder.join("hue-bridge.json").exists());
+    Ok(())
+}
+
 /// A file that is damaged is not lost without a word.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_damaged_file_is_put_aside_and_told() -> TestResult {

@@ -36,6 +36,7 @@ If no bridge is found:
 | A lamp or a plug | `light`, with the brightness, whites, colours and effects it has |
 | A room or a zone | `light`, for all of its lamps together |
 | A scene | `scene`; `hue.activate_scene` can do more with it than `scene.turn_on` |
+| The scenes of a room or a zone together | `select`, which says which one is on |
 | A motion sensor | `binary_sensor` for motion, `sensor` for temperature, light and battery |
 | A sensor at a door or a window | `binary_sensor` |
 | A switch, a dial or a doorbell | `event`, and `hue_event` for your rules, as in Home Assistant |
@@ -44,11 +45,16 @@ If no bridge is found:
 the rooms come from the Hue app. If you change one of them in your home, yours
 counts there.
 
+Some things can be switched off that are no lamps: the place in which lamps
+notice who moves (MotionAware), and the automations of the Hue app. For one that
+runs like a film, "somebody is at home" for example, on and off are start and
+stop.
+
 A motion sensor also has two switches, one for noticing motion and one for the
 light level. While one is off, that sensor says `unknown`, in the Hue app as
 well. A rule can switch them by their names. "Switch off everything in the hall"
-leaves them alone, but `entity_id: all` with `switch.turn_off` does not: that is
-every switch of your home, these two as well, as in Home Assistant. Name the
+leaves all of these alone, but `entity_id: all` with `switch.turn_off` does not: that is
+every switch of your home, these as well, as in Home Assistant. Name the
 switches you mean in such a rule, or a room.
 
 ```yaml
@@ -82,14 +88,12 @@ room in your home.
   and look through your rules.
 - **You do not want the bridge in your home any more.** `sudo cave-home hue
   forget` with its digits asks you once, and removes it with its lamps, and with
-  the names and rooms you gave them. In the Hue app, remove your home from the list of
-  connected apps as well.
-
+  the names and rooms you gave them. In the Hue app, remove your
+  home from the list of connected apps as well.
 - **You have copied your home to another computer** without the files that begin
   with `hue-bridge`. Pair the bridge again: until then its lamps are not
-  available, and they keep their names and rooms. If you have several bridges,
-  pair all of them before you start your home there: it takes the lamps of one
-  that is missing for old lamps of the others.
+  available, and they keep their names and rooms. The log says which bridge is
+  missing, and `sudo cave-home hue forget` with its digits lets its lamps go.
 
 What the matter is with a bridge stands in the log of your home, with what to do
 about it: `journalctl -u cave-home`.
@@ -100,7 +104,6 @@ about it: `journalctl -u cave-home`.
   shows whether that is running.
 - The single colours of a light strip that has several. A scene of the Hue app
   shows them.
-- Switching the automations of the Hue app on and off. They go on in the bridge.
 - Finding a bridge in another network than that of your home, or by IPv6. Put
   its address behind the command.
 - Lamps by Bluetooth, without a bridge.
