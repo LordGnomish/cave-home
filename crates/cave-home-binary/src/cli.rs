@@ -901,6 +901,33 @@ mod tests {
     }
 
     #[test]
+    fn the_devices_are_those_of_the_home_in_the_data_folder() -> TestResult {
+        let mut flags = ConfigLayer::empty(Layer::Flags);
+        let command = |flags: &ConfigLayer| Command::Devices {
+            flags: Box::new(flags.clone()),
+        };
+        assert_eq!(parse(&argv(&["devices"]))?, command(&flags));
+        flags.data_dir = Some("/srv/ch".to_string());
+        let line = ["devices", "--data-dir", "/srv/ch"];
+        assert_eq!(parse(&argv(&line))?, command(&flags));
+
+        let refused = |arguments: &[&str]| parse(&argv(&[&["devices"], arguments].concat())).err();
+        assert_eq!(
+            refused(&["lamp"]),
+            Some(ParseError::UnexpectedArgument("lamp".to_string()))
+        );
+        assert_eq!(
+            refused(&["--port", "4001"]),
+            Some(ParseError::UnknownFlag("--port".to_string()))
+        );
+        assert_eq!(
+            refused(&["--data-dir"]),
+            Some(ParseError::MissingValue("--data-dir".to_string()))
+        );
+        Ok(())
+    }
+
+    #[test]
     fn node_list_and_join_parse() -> TestResult {
         assert_eq!(parse(&argv(&["node", "list"]))?, Command::NodeList);
         assert_eq!(
@@ -1015,6 +1042,7 @@ mod tests {
         let topics = [
             None,
             Some("run"),
+            Some("devices"),
             Some("status"),
             Some("config"),
             Some("node"),
@@ -1059,6 +1087,7 @@ mod tests {
         }
         for command in [
             "run",
+            "devices",
             "check-automations",
             "config check",
             "config show",
@@ -1076,7 +1105,7 @@ mod tests {
             let page = help_text(Some(topic));
             assert!(page.contains("Not ready yet"), "{page}");
         }
-        for topic in ["run", "check-automations", "config", "version"] {
+        for topic in ["run", "devices", "check-automations", "config", "version"] {
             let page = help_text(Some(topic));
             assert!(!page.contains("Not ready yet"), "{page}");
         }
@@ -1270,7 +1299,14 @@ mod tests {
     /// An option four columns from the left, what it is about in the 26th.
     #[test]
     fn the_options_stand_in_columns() -> TestResult {
-        for topic in ["run", "check-automations", "server", "agent", "etcd"] {
+        for topic in [
+            "run",
+            "devices",
+            "check-automations",
+            "server",
+            "agent",
+            "etcd",
+        ] {
             let page = help_text(Some(topic));
             let (_, options) = page.split_once("Options:\n").ok_or("no options")?;
             for line in options.lines().take_while(|line| !line.is_empty()) {
@@ -1310,8 +1346,9 @@ mod tests {
 
     #[test]
     fn every_command_shows_a_page_of_its_own_when_it_is_asked_for_help() -> TestResult {
-        let commands: [(&[&str], &str); 17] = [
+        let commands: [(&[&str], &str); 18] = [
             (&["run"], "run"),
+            (&["devices"], "devices"),
             (&["check-automations"], "check-automations"),
             (&["check-automations", "rules.yaml"], "check-automations"),
             (&["server"], "server"),
@@ -1351,6 +1388,7 @@ mod tests {
         for topic in [
             None,
             Some("run"),
+            Some("devices"),
             Some("check-automations"),
             Some("server"),
             Some("agent"),
@@ -1416,6 +1454,7 @@ mod tests {
             "when it starts",
             "changes nothing",
             "failing exit code",
+            "`cave-home devices`",
         ] {
             assert!(words.contains(expected), "{expected}: {page}");
         }

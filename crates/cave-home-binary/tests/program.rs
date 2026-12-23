@@ -1364,8 +1364,8 @@ fn a_copy_that_cannot_be_written_is_a_line_and_stops_no_home() -> TestResult {
 // ---- rules about something the home does not have ----------------------------------------
 
 /// What a home says when it does not know an entity.
-const UNKNOWN: &str = "yet — check the name; if the device is still to come, the rule works as \
-                       soon as it is there";
+const UNKNOWN: &str = "yet — check the name, `cave-home devices` lists them; if the device is \
+                       still to come, the rule works as soon as it is there";
 
 /// A rule without a name that begins with a number and a template, neither of
 /// them of something the home of [`home_with_stairs`] has.
@@ -1637,6 +1637,142 @@ fn the_rules_can_be_checked_while_the_home_runs() -> TestResult {
         assert_eq!(fs::read(data_dir.path().join(COPY))?, copy);
     }
     home.stop()?;
+    Ok(())
+}
+
+// ---- what the devices are called in a rule -----------------------------------------------
+
+/// A data folder of a home that knows a few things, saved by the home core.
+fn home_with_a_kitchen() -> Result<Scratch, TestError> {
+    let data_dir = Scratch::new()?;
+    let home = cave_home_hub::Home::start(cave_home_hub::HomeConfig {
+        data_dir: data_dir.path().to_owned(),
+    })?;
+    let plug = cave_home_hub::DeviceInfo {
+        name: Some("Plug".to_owned()),
+        identifiers: [("test".to_owned(), "plug".to_owned())].into(),
+        ..Default::default()
+    };
+    let add = |domain: &str, name: &str, device| {
+        home.add_entity(
+            cave_home_hub::NewEntity {
+                platform: "test".to_owned(),
+                unique_id: name.to_owned(),
+                domain: domain.to_owned(),
+                name: name.to_owned(),
+                device,
+            },
+            None,
+        )
+    };
+    let kitchen = home.areas().create("Kitchen")?;
+    let hall = home.areas().create("Hall")?;
+    // Its room is that of its device; the light has one of its own.
+    let kettle = add("switch", "Kettle", Some(plug))?;
+    let device = home
+        .entities()
+        .get(&kettle)
+        .and_then(|entity| entity.device_id);
+    let device = device.ok_or("no device")?;
+    home.devices().set_area(&device, Some(&kitchen.id))?;
+    let ceiling = add("light", "Ceiling", None)?;
+    home.entities().set_area(&ceiling, Some(&hall.id))?;
+    // Somebody has given it another name, and its id has stayed.
+    home.entities().rename(&ceiling, Some("Hall light"))?;
+    // Neither a room nor one line.
+    add("sensor", "Out\nside", None)?;
+    tokio::runtime::Runtime::new()?.block_on(home.stop())?;
+    Ok(data_dir)
+}
+
+/// What `cave-home devices` says about the home of [`home_with_a_kitchen`].
+const KITCHEN: &str = "\
+What your devices are called in a rule, and on the page of your home:
+
+  light.ceiling    Hall light, Hall
+  sensor.outside   Out side
+  switch.kettle    Kettle, Kitchen
+";
+
+/// `cave-home devices` for the home with its data in `data_dir`: what it says,
+/// and its exit code.
+fn devices(data_dir: &Path) -> Result<(String, i32), TestError> {
+    let output = Command::new(env!("CARGO_BIN_EXE_cave-home"))
+        .args(["devices", "--data-dir"])
+        .arg(data_dir)
+        .output()?;
+    let code = output.status.code().ok_or("it was ended by a signal")?;
+    let (said, nothing) = if code == 0 {
+        (output.stdout, output.stderr)
+    } else {
+        (output.stderr, output.stdout)
+    };
+    assert_eq!(String::from_utf8(nothing)?, "");
+    Ok((String::from_utf8(said)?, code))
+}
+
+#[test]
+fn the_devices_are_listed_with_what_they_are_called_in_a_rule() -> TestResult {
+    let data_dir = home_with_a_kitchen()?;
+    let before = everything_in(data_dir.path())?;
+    assert_eq!(devices(data_dir.path())?, (KITCHEN.to_owned(), 0));
+    assert_eq!(everything_in(data_dir.path())?, before);
+
+    // The home may run meanwhile, and has the folder for itself.
+    let here = Ipv4Addr::LOCALHOST;
+    let home = Home::start_at("run", data_dir.path(), here, here)?;
+    assert_eq!(devices(data_dir.path())?, (KITCHEN.to_owned(), 0));
+    home.stop()?;
+    Ok(())
+}
+
+#[test]
+fn a_home_that_knows_no_device_yet_lists_none() -> TestResult {
+    let scratch = Scratch::new()?;
+    let empty = scratch.path().join("empty");
+    let without_devices = scratch.path().join("home");
+    fs::create_dir(&without_devices)?;
+    let nothing = r#"{ "version": 1, "rooms": [], "devices": [], "entities": [] }"#;
+    fs::write(without_devices.join(cave_home_hub::FILE_NAME), nothing)?;
+    for data_dir in [&empty, &without_devices] {
+        let (said, code) = devices(data_dir)?;
+        assert_eq!(code, 0, "{said}");
+        assert!(said.contains("does not know a device yet"), "{said}");
+        // Whoever has a home elsewhere sees where this one is.
+        assert!(said.contains(&*data_dir.to_string_lossy()), "{said}");
+    }
+    assert!(!empty.exists());
+    Ok(())
+}
+
+#[test]
+fn names_that_cannot_be_read_are_a_message() -> TestResult {
+    let cases: [(Put, &str); 5] = [
+        (|path| fs::write(path, "rooms"), "damaged"),
+        (|path| fs::write(path, "{ \"version\": 1 }"), "damaged"),
+        (
+            |path| fs::write(path, "{ \"version\": 2 }"),
+            "newer version",
+        ),
+        (|path| fs::create_dir(path), "cannot be read"),
+        (
+            |path| std::os::unix::fs::symlink(path, path),
+            "cannot be read",
+        ),
+    ];
+    for (put, expected) in cases {
+        let data_dir = Scratch::new()?;
+        let path = data_dir.path().join(cave_home_hub::FILE_NAME);
+        put(&path)?;
+        let (said, code) = devices(data_dir.path())?;
+        assert_eq!(code, 1, "{said}");
+        assert_eq!(said.lines().count(), 1, "{said}");
+        assert!(said.contains(expected), "{expected}: {said}");
+        assert!(said.contains(&*path.to_string_lossy()), "{said}");
+        for word in TECHNICAL.iter().chain(&UNDER_THE_HOOD) {
+            assert!(!said.to_ascii_lowercase().contains(word), "{said}");
+        }
+    }
     Ok(())
 }
 
