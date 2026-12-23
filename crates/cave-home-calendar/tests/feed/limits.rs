@@ -29,16 +29,17 @@ fn problems(text: &str) -> Result<Vec<String>, String> {
 #[test]
 fn a_rule_for_every_second() -> TestResult {
     let clock = clock("UTC")?;
-    for often in [
-        "YEARLY;BYDAY=MO,TU,WE,TH,FR,SA,SU",
-        "MONTHLY;BYDAY=MO,TU,WE,TH,FR,SA,SU",
-        "DAILY",
-        "DAILY;COUNT=4294967295",
-        "HOURLY",
-        "HOURLY;COUNT=4294967295",
+    // The first event of the coming days is all that the last question is about.
+    for (often, is_found) in [
+        ("YEARLY;BYDAY=MO,TU,WE,TH,FR,SA,SU", false),
+        ("MONTHLY;BYDAY=MO,TU,WE,TH,FR,SA,SU", false),
+        ("DAILY", true),
+        ("DAILY;COUNT=4294967295", false),
+        ("HOURLY", true),
+        ("HOURLY;COUNT=4294967295", false),
     ] {
         let rule = format!("RRULE:FREQ={often};{}", every_second());
-        let odd = format!("BEGIN:VEVENT\nDTSTART:20270101T000000\n{rule}\nEND:VEVENT\n");
+        let odd = format!("BEGIN:VEVENT\nDTSTART:20260101T000000\n{rule}\nEND:VEVENT\n");
         let good = "BEGIN:VEVENT\nSUMMARY:good\nDTSTART:20270105\nEND:VEVENT";
         let calendar = calendar(&format!("{}{good}", odd.repeat(3)))?;
         let to = datetime!(2027-06-01 0:00 UTC);
@@ -48,7 +49,7 @@ fn a_rule_for_every_second() -> TestResult {
             events.iter().any(|event| event.summary() == "good"),
             "{often}"
         );
-        assert!(!calendar.is_complete(&clock, NOW), "{often}");
+        assert_eq!(calendar.is_complete(&clock, NOW), is_found, "{often}");
     }
     Ok(())
 }
@@ -107,7 +108,7 @@ fn changes_of_many_rows() -> TestResult {
         problems(&many(1000, 1000))?,
         [
             "line 6002: more events have the same `UID` than your home can follow, and what this \
-             one changes about the others is left out"
+             one and others change about them is left out"
         ]
     );
     Ok(())

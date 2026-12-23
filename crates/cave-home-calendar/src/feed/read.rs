@@ -6,7 +6,7 @@
 //! that somebody has written wrongly does not take the others out of the home.
 
 use super::lines::{self, Line};
-use super::problem::{Problem, What, cut};
+use super::problem::{Problem, Problems, What, cut};
 use super::repeat::{Effort, Repeat};
 use super::series::{Change, Lasts, Series, Texts, Then};
 use super::when::{self, When, Whose};
@@ -16,8 +16,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// How much of what is wrong is told.
-const MOST_PROBLEMS: usize = 100;
+/// How many blocks can be in each other. A calendar has three.
+const DEEPEST: usize = 16;
+
+/// How often a change can belong to more than one row of events.
+const MOST_CHANGES: usize = 200_000;
 
 /// A calendar, and what in it cannot be used.
 #[derive(Debug, Clone)]
@@ -49,19 +52,22 @@ pub fn read(bytes: &[u8]) -> Result<Read, Problem> {
     if bytes.len() > MAX_BYTES {
         return Err(Problem::new(1, What::TooLong));
     }
-    let mut problems = Vec::new();
-    let lines = lines::lines(bytes, &mut problems);
+    let mut problems = Problems::default();
+    let lines = lines::lines(bytes, &mut problems)?;
     let blocks = blocks(lines, &mut problems)?;
     let mut zones = HashMap::new();
+    let of_zones = Effort::of_zones();
     for (block, parts) in &blocks.zones {
-        let Some(name) = value(&block.lines, "TZID") else {
+        let Some(name) = value(&block.lines, "TZID").map(lines::text) else {
             continue;
         };
+        // Those of a parameter have none around them.
+        let name = name.trim().to_owned();
         // A description of a zone that the world knows is not looked at.
-        if zone::named(name).is_none() {
-            match zone::described(block.at, parts) {
-                Ok(zone) => drop(zones.insert(name.to_owned(), Some(Arc::new(zone)))),
-                Err(problem) => problems.push(problem),
+        if zone::named(&name).is_none() {
+            match zone::described(block.at, parts, &of_zones) {
+                Ok(zone) => drop(zones.insert(name, Some(Arc::new(zone)))),
+                Err(problem) => problems.tell(problem),
             }
         }
     }
@@ -74,8 +80,7 @@ pub fn read(bytes: &[u8]) -> Result<Read, Problem> {
     let events = blocks.events.iter();
     let events = events.filter_map(|block| reader.event(block)).collect();
     let mut problems = reader.problems;
-    problems.sort_by_key(|problem| problem.line);
-    problems.truncate(MOST_PROBLEMS);
+    let series = put_together(events, &mut problems);
     let own = |name| value(&blocks.own, name);
     let name = own("NAME").or_else(|| own("X-WR-CALNAME"));
     let name = name.map(|name| lines::text(name).trim().to_owned());
@@ -88,9 +93,9 @@ pub fn read(bytes: &[u8]) -> Result<Read, Problem> {
         calendar: Calendar {
             name: name.filter(|name| !name.is_empty()),
             refresh,
-            series: put_together(events),
+            series,
         },
-        problems,
+        problems: problems.told(),
     })
 }
 
@@ -100,7 +105,7 @@ fn value<'l>(lines: &'l [Line], name: &str) -> Option<&'l str> {
 }
 
 /// Sorts `lines` by the blocks they are in.
-fn blocks(lines: Vec<Line>, problems: &mut Vec<Problem>) -> Result<Blocks, Problem> {
+fn blocks(lines: Vec<Line>, problems: &mut Problems) -> Result<Blocks, Problem> {
     let mut found = Blocks::default();
     let mut open: Vec<Block> = Vec::new();
     let mut parts: Vec<Part> = Vec::new();
@@ -115,6 +120,9 @@ fn blocks(lines: Vec<Line>, problems: &mut Vec<Problem>) -> Result<Blocks, Probl
                     break;
                 }
                 is_calendar = true;
+                if open.len() == DEEPEST {
+                    return Err(Problem::new(line.at, What::TooDeep));
+                }
                 open.push(Block {
                     at: line.at,
                     name,
@@ -123,7 +131,7 @@ fn blocks(lines: Vec<Line>, problems: &mut Vec<Problem>) -> Result<Blocks, Probl
             }
             "END" => {
                 let Some(place) = open.iter().rposition(|block| block.name == name) else {
-                    problems.push(Problem::new(line.at, What::WrongEnd));
+                    problems.tell(Problem::new(line.at, What::WrongEnd));
                     continue;
                 };
                 // What is inside of it and has no end of its own ends as well.
@@ -156,6 +164,8 @@ fn blocks(lines: Vec<Line>, problems: &mut Vec<Problem>) -> Result<Blocks, Probl
 /// An event as it is written: one, a whole series, or the change of one in a
 /// series.
 struct Draft {
+    /// Its line.
+    at: usize,
     uid: String,
     /// For the later of two that change the same one.
     sequence: i64,
@@ -168,7 +178,7 @@ struct Draft {
 struct Reader {
     /// `None` for one that nobody knows, which was told.
     zones: HashMap<String, Option<Arc<Zone>>>,
-    problems: Vec<Problem>,
+    problems: Problems,
     effort: Effort,
 }
 
@@ -177,7 +187,7 @@ struct LeftOut;
 
 impl Reader {
     fn tell(&mut self, line: &Line, what: What) -> LeftOut {
-        self.problems.push(Problem::new(line.at, what));
+        self.problems.tell(Problem::new(line.at, what));
         LeftOut
     }
 
@@ -236,7 +246,7 @@ impl Reader {
         let text = |name: &str| line(name).map(|line| lines::text(&line.value));
         let some_text = |name| text(name).filter(|text| !text.is_empty());
         let Some(start) = line("DTSTART") else {
-            self.problems.push(Problem::new(block.at, What::NoStart));
+            self.problems.tell(Problem::new(block.at, What::NoStart));
             return Err(LeftOut);
         };
         let first = self.when(start)?;
@@ -275,6 +285,7 @@ impl Reader {
         let sequence = line("SEQUENCE").and_then(|line| line.value.trim().parse().ok());
         let uid = text("UID").unwrap_or_default();
         Ok(Draft {
+            at: block.at,
             sequence: sequence.unwrap_or(0),
             changes,
             is_cancelled: status.as_deref() == Some("CANCELLED"),
@@ -293,7 +304,7 @@ impl Reader {
                 ends,
                 more,
                 except,
-                changed: Vec::new(),
+                changed: Arc::default(),
             },
             uid,
         })
@@ -322,7 +333,7 @@ impl Reader {
 }
 
 /// Puts the changes of single events into their series.
-fn put_together(drafts: Vec<Draft>) -> Vec<Series> {
+fn put_together(drafts: Vec<Draft>, problems: &mut Problems) -> Vec<Series> {
     let mut series: Vec<Series> = Vec::new();
     let mut of: HashMap<String, Vec<usize>> = HashMap::new();
     let mut other: Vec<Draft> = Vec::new();
@@ -336,9 +347,11 @@ fn put_together(drafts: Vec<Draft>) -> Vec<Series> {
             series.push(draft.series);
         }
     }
+    leave_out(&mut of, &other, problems);
     // The last one that says something about an event is right.
     other.sort_by_key(|draft| draft.sequence);
     let mut seen = HashSet::new();
+    let mut changed: HashMap<String, Vec<Change>> = HashMap::new();
     for draft in other.into_iter().rev() {
         let Some((which, is_for_all_behind)) = draft.changes else {
             continue;
@@ -346,22 +359,52 @@ fn put_together(drafts: Vec<Draft>) -> Vec<Series> {
         if !draft.uid.is_empty() && !seen.insert((draft.uid.clone(), which.wall())) {
             continue;
         }
-        let theirs = of.get(&draft.uid).map(Vec::as_slice).unwrap_or_default();
+        let has_series = of.contains_key(&draft.uid);
         let instead = (!draft.is_cancelled).then_some(draft.series);
-        for place in theirs {
+        // It stands for itself, also without its series.
+        let is_alone = !has_series || !is_for_all_behind;
+        if has_series {
             let then = match &instead {
                 _ if !is_for_all_behind => Then::GoOn,
                 Some(instead) => Then::Move(Box::new(instead.clone())),
                 None => Then::End,
             };
-            if let Some(series) = series.get_mut(*place) {
-                let which = which.clone();
-                series.changed.push(Change { which, then });
-            }
+            let changed = changed.entry(draft.uid).or_default();
+            changed.push(Change { which, then });
         }
-        // It stands for itself, also without its series.
-        let is_alone = theirs.is_empty() || !is_for_all_behind;
         series.extend(instead.filter(|_| is_alone));
     }
+    for (uid, changed) in changed {
+        let changed = Arc::new(changed);
+        for place in of.get(&uid).into_iter().flatten() {
+            if let Some(series) = series.get_mut(*place) {
+                series.changed = changed.clone();
+            }
+        }
+    }
     series
+}
+
+/// Takes those series out of `of` that would have to be compared with too many
+/// changes. One for each of them is what a calendar has.
+fn leave_out(of: &mut HashMap<String, Vec<usize>>, changes: &[Draft], problems: &mut Problems) {
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for draft in changes {
+        *counts.entry(&draft.uid).or_default() += 1;
+    }
+    let mut left = MOST_CHANGES;
+    for draft in changes {
+        // At the first of them.
+        let Some(count) = counts.remove(draft.uid.as_str()) else {
+            continue;
+        };
+        let series = of.get(&draft.uid).map_or(0, Vec::len);
+        let more = series.saturating_sub(1).saturating_mul(count);
+        if let Some(less) = left.checked_sub(more) {
+            left = less;
+        } else {
+            problems.tell(Problem::new(draft.at, What::TooManyChanges));
+            of.remove(&draft.uid);
+        }
+    }
 }
