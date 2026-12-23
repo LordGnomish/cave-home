@@ -1,23 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Which request is answered with what (`cave_home_portal::serving`).
 
+mod device;
+
 use crate::action;
 use crate::answer::{self, Answer};
 use crate::events::Events;
 use crate::form::Form;
 use crate::language;
 use crate::origin;
-use crate::sessions::{Cookie, Sessions};
+use crate::sessions::{Cookie, Sessions, SignedIn};
 use crate::settings::DeviceAccess;
 use crate::sign_in::{self, People, SignIn};
 use crate::streams::Streams;
 use crate::tries::Tries;
 use crate::view::View;
+use crate::wish;
 use cave_home_hub::Home;
 use cave_home_portal::autogen::auto_dashboard;
 use cave_home_portal::label::Lang;
 use cave_home_portal::page::{DeviceSignIn, Entry, HomeView, Pages, Problem};
-use cave_home_portal::serving::{self, field};
+use cave_home_portal::serving::{self, Address, field};
 use cave_home_portal::theme::Theme;
 use cave_home_portal::view_mode::{Surface, ViewMode};
 use cave_home_sign_in::Purpose;
@@ -64,14 +67,25 @@ impl Site {
             Method::GET | Method::HEAD => match path {
                 serving::HOME => self.home(reader),
                 serving::SIGN_IN => reader.entrance(StatusCode::OK, FIRST),
-                serving::EVENTS => self.events(reader, request.method() == Method::HEAD),
-                path => serving::file(path)
-                    .map_or_else(|| reader.problem(Problem::NoPage), answer::file),
+                serving::EVENTS => match Address::of_events(request.uri().query()) {
+                    Some(page) => self.events(reader, page, request.method() == Method::HEAD),
+                    None => reader.problem(Problem::NoPage),
+                },
+                path => match Address::of(path) {
+                    Some(Address::Device(id)) => self.device(reader, &id),
+                    _ => serving::file(path)
+                        .map_or_else(|| reader.problem(Problem::NoPage), answer::file),
+                },
             },
             Method::POST => match path {
                 serving::SIGN_IN => self.sign_in(address, reader, &host, request).await,
-                serving::ACTION => self.action(reader, &host, request).await,
-                _ => reader.problem(Problem::NoPage),
+                serving::ACTION => self.action(reader, &host, request, Address::Home).await,
+                path => match Address::of(path) {
+                    Some(page @ Address::Device(_)) => {
+                        self.action(reader, &host, request, page).await
+                    }
+                    _ => reader.problem(Problem::NoPage),
+                },
             },
             _ => reader.problem(Problem::NoPage),
         }
@@ -100,7 +114,12 @@ impl Site {
                 password_file: &self.device_sign_in.password_file,
             },
         });
-        let answer = answer::page(StatusCode::OK, html);
+        self.kept(answer::page(StatusCode::OK, html), &signed_in)
+    }
+
+    /// `answer`, and with it now and then the cookie, so that the browser keeps
+    /// it.
+    fn kept(&self, answer: Answer, signed_in: &SignedIn) -> Answer {
         if self.sessions.renew(signed_in.id) {
             let cookie = signed_in.cookie.for_somebody_signed_in();
             return answer::with_cookie(answer, &cookie);
@@ -108,8 +127,8 @@ impl Site {
         answer
     }
 
-    /// The stream of an open page, or only its headers.
-    fn events(&self, reader: Reader, is_for_the_head: bool) -> Answer {
+    /// The stream of the open page `page`, or only its headers.
+    fn events(&self, reader: Reader, page: Address, is_for_the_head: bool) -> Answer {
         let Some(signed_in) = self.sessions.find(reader.cookies) else {
             return answer::see_other(serving::SIGN_IN);
         };
@@ -126,11 +145,18 @@ impl Site {
         }
         let token = signed_in.cookie.form_token();
         let events = Events::new(stream, self.home.clone(), reader.lang, token);
-        answer::events(Some(events))
+        answer::events(Some(events.of_page(page)))
     }
 
-    /// Somebody has pressed the button of a device.
-    async fn action(&self, reader: Reader, host: &str, request: Request<Incoming>) -> Answer {
+    /// Somebody has pressed the button of a device, or set something, on
+    /// `page`.
+    async fn action(
+        &self,
+        reader: Reader,
+        host: &str,
+        request: Request<Incoming>,
+        page: Address,
+    ) -> Answer {
         let Some(signed_in) = self.sessions.find(reader.cookies.clone()) else {
             return answer::see_other(serving::SIGN_IN);
         };
@@ -142,8 +168,13 @@ impl Site {
         };
         let device = form.field(field::ENTITY).unwrap_or_default();
         let word = form.field(field::ACTION).unwrap_or_default();
-        match action::carry_out(&self.home, device, word).await {
-            Ok(()) => answer::see_other(serving::HOME),
+        let value = form.field(field::VALUE).unwrap_or_default();
+        let done = match page {
+            Address::Home => action::carry_out(&self.home, device, word).await,
+            Address::Device(_) => wish::carry_out(&self.home, device, word, value).await,
+        };
+        match done {
+            Ok(()) => device::back_to(&page),
             Err(problem) => reader.problem(problem),
         }
     }
@@ -248,6 +279,7 @@ mod tests {
     use super::Reader;
     use crate::testing::{Hub, TestResult};
     use cave_home_portal::label::Lang;
+    use cave_home_portal::serving::Address;
     use hyper::StatusCode;
     use std::collections::BTreeMap;
     use std::thread;
@@ -273,7 +305,8 @@ mod tests {
             let page = threads.spawn(|| {
                 let _runtime = runtime.enter();
                 let lang = Lang::En;
-                site.events(Reader { lang, cookies }, false).status()
+                let reader = Reader { lang, cookies };
+                site.events(reader, Address::Home, false).status()
             });
             // It is waiting for the stream once it has used its session.
             while used() == before {

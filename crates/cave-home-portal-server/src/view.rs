@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the home knows and its devices report, in the words of the pages.
 //!
-//! The home core has the ids, states and attributes of Home Assistant; a tile
-//! reads a few numbers and words of its own
+//! The home core has the ids, states and attributes of Home Assistant; the
+//! pages read a few numbers and words of their own
 //! (`cave_home_portal::viewmodel`). Everything is in the order of the ids,
 //! which stay when somebody changes a name.
 
-use cave_home_hub::{Home, State};
+use cave_home_hub::{Home, State, color};
 use cave_home_portal::area::{self, Area, Domain, Entity};
+use cave_home_portal::palette::Colour;
 use cave_home_portal::viewmodel::EntityState;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -92,20 +93,17 @@ pub fn kind(id: &str) -> Option<Domain> {
     }
 }
 
-/// What a tile for `domain` reads of `state`.
+/// What the pages read of the `state` of a device of `domain`.
 fn reported(domain: Domain, state: &State) -> EntityState {
     let mut shown = EntityState::on_off(&state.state);
-    let attribute = |name: &str| state.attributes.get(name);
-    let number = |name: &str| attribute(name).and_then(Value::as_f64);
-    let text = |name: &str| {
-        let text = attribute(name).and_then(Value::as_str);
-        text.filter(|text| !text.is_empty())
-    };
+    let number = |name: &str| state.attributes.get(name).and_then(Value::as_f64);
+    let text = |name: &str| text(state, name);
     if let Some(class) = text("device_class") {
         shown = shown.with_string("device_class", class);
     }
     let (name, value) = match domain {
-        Domain::Cover => ("position", number("current_position")),
+        Domain::Light => return light(shown, state),
+        Domain::Cover => return cover(shown, state),
         Domain::Climate => ("current_temperature", number("current_temperature")),
         // The state of a sensor is text. Home Assistant takes it for a number
         // if it has a unit or a state class (frontend 20260429.4,
@@ -127,4 +125,84 @@ fn reported(domain: Domain, state: &State) -> EntityState {
         Some(unit) if domain == Domain::Sensor => shown.with_string("unit", unit),
         _ => shown,
     }
+}
+
+fn text<'s>(state: &'s State, name: &str) -> Option<&'s str> {
+    let text = state.attributes.get(name)?.as_str()?;
+    (!text.is_empty()).then_some(text)
+}
+
+/// `shown` with the numbers of `state` that have one of these `names`: what
+/// they are called there, and on the pages.
+fn with_numbers(shown: EntityState, state: &State, names: &[(&str, &str)]) -> EntityState {
+    names.iter().fold(shown, |shown, (theirs, ours)| {
+        match state.attributes.get(*theirs).and_then(Value::as_f64) {
+            Some(number) => shown.with_number(ours, number),
+            None => shown,
+        }
+    })
+}
+
+/// How a light shines, and what it can do.
+fn light(shown: EntityState, state: &State) -> EntityState {
+    let numbers = [
+        "brightness",
+        "color_temp_kelvin",
+        "min_color_temp_kelvin",
+        "max_color_temp_kelvin",
+        "supported_features",
+    ];
+    let mut shown = with_numbers(shown, state, &numbers.map(|name| (name, name)));
+    for name in ["color_mode", "effect"] {
+        if let Some(text) = text(state, name) {
+            shown = shown.with_string(name, text);
+        }
+    }
+    if let Some(colour) = colour(state) {
+        shown = shown.with_string("colour", &colour.to_string());
+    }
+    for name in ["supported_color_modes", "effect_list"] {
+        let list = state.attributes.get(name).and_then(Value::as_array);
+        let list = list.into_iter().flatten().filter_map(Value::as_str);
+        shown = shown.with_list(name, list);
+    }
+    shown
+}
+
+/// The colour a light shows, `None` if it says none. It may say it in any of
+/// the ways there are, and one is enough.
+fn colour(state: &State) -> Option<Colour> {
+    let numbers = |name: &str| -> Option<Vec<f64>> {
+        let list = state.attributes.get(name)?.as_array()?;
+        list.iter().map(Value::as_f64).collect()
+    };
+    if let Some([red, green, blue]) = numbers("rgb_color").as_deref() {
+        // Written and read, because a cast would say nothing about what is
+        // beyond.
+        let byte = |value: &f64| format!("{value:.0}").parse().ok();
+        return Some(Colour::new(byte(red)?, byte(green)?, byte(blue)?));
+    }
+    let (red, green, blue) = match (
+        numbers("hs_color").as_deref(),
+        numbers("xy_color").as_deref(),
+    ) {
+        (Some([hue, saturation]), _) => color::hs_to_rgb(*hue, *saturation),
+        (_, Some([x, y])) => color::xy_to_rgb(*x, *y),
+        _ => return None,
+    };
+    Some(Colour::new(red, green, blue))
+}
+
+/// How far a cover is open, and what it can do.
+fn cover(shown: EntityState, state: &State) -> EntityState {
+    let numbers = [
+        ("current_position", "position"),
+        ("current_tilt_position", "tilt_position"),
+        ("supported_features", "supported_features"),
+    ];
+    let shown = with_numbers(shown, state, &numbers);
+    if state.attributes.get("assumed_state") == Some(&Value::Bool(true)) {
+        return shown.with_string("assumed_state", "yes");
+    }
+    shown
 }

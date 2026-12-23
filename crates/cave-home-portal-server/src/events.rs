@@ -4,12 +4,14 @@
 //! hyper asks for the next event when the browser has taken enough of those
 //! before. The tile is made only then, so it is never older than that.
 
+use crate::device::news;
 use crate::streams::{Next, Stream};
 use crate::view::{self, Places};
 use cave_home_hub::Home;
 use cave_home_portal::label::Lang;
 use cave_home_portal::live::{HOME_CHANGED, LONGEST_SILENCE, STILL_THERE, device_changed};
 use cave_home_portal::page::Pages;
+use cave_home_portal::serving::Address;
 use cave_home_portal::theme::Theme;
 use std::future::Future;
 use std::pin::Pin;
@@ -29,6 +31,8 @@ pub struct Events {
     home: Home,
     lang: Lang,
     form_token: String,
+    /// Which page it is. It hears of what it shows.
+    page: Address,
     /// The rooms the page knows, or is about to load.
     places: Places,
     look: Pin<Box<Sleep>>,
@@ -38,7 +42,7 @@ pub struct Events {
 
 impl Events {
     /// The events on `stream` for a reader of `lang` whose forms have
-    /// `form_token`.
+    /// `form_token`, and who has the page of the home open.
     pub fn new(stream: Stream, home: Home, lang: Lang, form_token: String) -> Self {
         Self {
             is_new: true,
@@ -47,9 +51,15 @@ impl Events {
             home,
             lang,
             form_token,
+            page: Address::Home,
             look: Box::pin(sleep(LOOK_AGAIN)),
             silence: Box::pin(sleep(LONGEST_SILENCE)),
         }
+    }
+
+    /// The same for a reader who has another page open.
+    pub fn of_page(self, page: Address) -> Self {
+        Self { page, ..self }
     }
 
     /// The next event, `None` if the stream is at its end.
@@ -60,7 +70,8 @@ impl Events {
             }
             match self.stream.poll_next(context) {
                 Poll::Ready(Some(Next::Device(id))) => {
-                    // One that is gone by now is the next news.
+                    // One that is gone by now is the next news, and one that
+                    // is not on the page is none.
                     if let Some(event) = self.device_changed(&id) {
                         break event;
                     }
@@ -84,14 +95,20 @@ impl Events {
         Poll::Ready(Some(event))
     }
 
+    /// `None` if the page does not show the device.
     fn device_changed(&self, id: &str) -> Option<String> {
-        let (device, state) = view::tile(&self.home.states().get(id)?)?;
         let pages = Pages {
             theme: &Theme::default_in(self.lang),
             lang: self.lang,
             form_token: &self.form_token,
         };
-        Some(device_changed(&pages, &device, Some(&state)))
+        match &self.page {
+            Address::Home => {
+                let (device, state) = view::tile(&self.home.states().get(id)?)?;
+                Some(device_changed(&pages, &device, Some(&state)))
+            }
+            Address::Device(shown) => news(&self.home, &pages, shown, id),
+        }
     }
 
     /// The page loads itself again, and then knows the rooms as they are now.

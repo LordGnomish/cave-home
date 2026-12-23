@@ -74,6 +74,7 @@ mod accept;
 mod action;
 mod answer;
 mod connection;
+mod device;
 mod error;
 mod events;
 mod form;
@@ -94,6 +95,7 @@ mod streams;
 mod testing;
 mod tries;
 mod view;
+mod wish;
 mod words;
 
 pub use error::PortalError;
