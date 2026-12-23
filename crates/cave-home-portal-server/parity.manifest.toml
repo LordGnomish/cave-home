@@ -138,7 +138,7 @@ note     = "The home core says nothing when a room gets another name or a device
 [[unmapped]]
 area     = "The addresses that a proxy reports"
 priority = "phase-2"
-note     = "X-Forwarded-For is not read, so everybody behind a proxy has one address: 64 connections, and one pace after wrong passwords. It needs a setting that says which proxy to believe."
+note     = "X-Forwarded-For is not read, so everybody behind a proxy has one address: 64 connections, four tries that wait, and one pace after wrong passwords. It needs a setting that says which proxy to believe."
 
 [[unmapped]]
 area     = "An API for apps"
@@ -153,7 +153,7 @@ note     = "docs/ui-language.md has the sentences in three languages; the whole 
 [[unmapped]]
 area     = "Tests with a browser in CI, and with other browsers than Chromium"
 priority = "phase-1b"
-note     = "CI has no browser. By hand, with Chromium at the size of a phone against examples/portal.rs: signing in with a wrong and the right password; what the cookie is; a button, and its change on a second open page; new, renamed and removed devices; a hub that loses its power and comes back; signing in again after a new password file; the same without a script, with a device that does not respond; the page of a home without a device; forms on a page from elsewhere, and the home in a frame of it; the stop with open pages; six open pages of one browser. With Firefox 162: signing in, and that the page of a home where nothing happens stays connected. Not tried: Safari and a real phone."
+note     = "CI has no browser. By hand, with Chromium at the size of a phone against examples/portal.rs: signing in with a wrong and the right password, with a name of one's own, and while others at the same address do; the address of the page for signing in when somebody is in already; what the cookie is; a button, and its change on a second open page; new, renamed and removed devices; a hub that loses its power and comes back; signing in again after a new password file; the same without a script, with a device that does not respond; the page of a home without a device; forms on a page from elsewhere, and the home in a frame of it; the stop with open pages; six open pages of one browser. With Firefox 162: signing in, and that the page of a home where nothing happens stays connected. Not tried: Safari and a real phone."
 
 # ---- spec_test ---------------------------------------------------------------
 
