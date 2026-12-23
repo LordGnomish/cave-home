@@ -972,6 +972,33 @@ async fn a_slip_does_not_hide_where_the_rules_are() -> TestResult {
     Ok(())
 }
 
+/// The rules move from the sections into a file, and there is a slip in it. Those
+/// from before stay until it is corrected, however often the home starts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rules_that_move_into_a_file_with_a_slip_stay_as_they_were() -> TestResult {
+    let tea = "{alias: Tea, triggers: [{trigger: time, at: \"16:00\"}], actions: [{delay: 1}]}";
+    let folder = home_with(&[(FILE, &format!("automation: [{tea}]\n"))])?;
+    let path = folder.path();
+    said(path).await?;
+    write(&folder, FILE, "automation: !include rules.yaml\n")?;
+    write(
+        &folder,
+        "rules.yaml",
+        &format!("- {}\n", tea.replace("alias", "alais")),
+    )?;
+    let expected = format!(
+        "your home follows the 1 rule it had before, kept in {0}/{COPY}, until {0}/rules.yaml is \
+         all right",
+        path.display()
+    );
+    for _ in 0..3 {
+        let said = said(path).await?;
+        let last = said.last().ok_or("it said nothing")?;
+        assert!(last.starts_with(&expected), "{said:#?}");
+    }
+    Ok(())
+}
+
 /// Somebody has taken all rules out, and later they write one with a slip. Those
 /// from long ago do not come back.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
