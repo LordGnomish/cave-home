@@ -185,6 +185,9 @@ async fn a_trigger_is_a_button() -> TestResult {
         .point
         .behave(|manners| manners.obeys = crate::point::Obeys::Aloud);
     house.call("button.press", id, Value::Null).await?;
+    house
+        .until("the press is shown", || house.state(id) != "unknown")
+        .await?;
     let first = house.state(id);
     assert!(first.ends_with("+00:00") && first.len() == 29, "{first}");
     // Whatever else happens in the house, it stays as it was.

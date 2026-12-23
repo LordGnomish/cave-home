@@ -22,8 +22,8 @@ pub const PLATFORM: &str = "freeathome";
 const MANUFACTURER: &str = "ABB Busch-Jaeger";
 
 /// The temperatures a thermostat takes, in degrees Celsius.
-pub const LOWEST: f64 = 7.0;
-pub const HIGHEST: f64 = 35.0;
+const LOWEST: f64 = 7.0;
+const HIGHEST: f64 = 35.0;
 /// The steps it takes them in.
 const STEP: f64 = 0.5;
 

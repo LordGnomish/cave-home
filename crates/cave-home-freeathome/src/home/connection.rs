@@ -7,8 +7,7 @@
 //! happened before. What it says while the answer is on its way is newer than
 //! the answer, and is put on top of it.
 
-use super::services::Services;
-use super::shown::{Shown, Ways};
+use super::shown::Shown;
 use super::stored;
 use super::things::{View, press, things};
 use super::way::Link;
@@ -98,15 +97,13 @@ impl FreeAtHome {
         let address = ClientConfig::new(&config.address, config.credentials.clone());
         let client = FreeAtHomeClient::new(address, &certificate)?;
         let link = Arc::new(Link::new(client.clone()));
-        let ways = Ways::default();
         let shared = Arc::new(Shared {
             status: Mutex::new(FreeAtHomeStatus::Connecting),
             client,
             link: link.clone(),
         });
-        let services = Services::register(home, &ways);
         let mut connection = Connection {
-            shown: Shown::new(home.clone(), link, ways, config.pace.patience),
+            shown: Shown::new(home.clone(), link, config.pace.patience),
             shared: shared.clone(),
             config: config.clone(),
             // A given one takes the place of the one that was remembered.
@@ -117,8 +114,6 @@ impl FreeAtHome {
         };
         let (stop, stopped) = oneshot::channel::<()>();
         let task = tokio::spawn(async move {
-            // They end with the task, however that ends.
-            let _services = services;
             tokio::select! {
                 () = connection.run() => {}
                 _ = stopped => {}
@@ -326,6 +321,7 @@ impl Connection {
                     let after = self.take(house).await?;
                     look_at = look_at.min(looked_at + after);
                 }
+                () = link.pressed.notified() => self.shown.presses()?,
                 () = link.troubled.notified() => {
                     look_at = look_at.min(soon(looked_at, &pace));
                 }

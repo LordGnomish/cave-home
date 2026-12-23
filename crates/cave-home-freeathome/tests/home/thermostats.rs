@@ -92,7 +92,7 @@ async fn a_radiator_heats_or_does_not() -> TestResult {
         .await?;
     let data = json!({ "hvac_mode": "cool" });
     let why = house.refused("climate.set_hvac_mode", id, data).await?;
-    assert!(why.contains("cannot do that"), "{why}");
+    assert!(why.contains("takes `heat`, `off`"), "{why}");
     house.stop().await
 }
 
@@ -129,7 +129,7 @@ async fn a_thermostat_takes_commands() -> TestResult {
         ),
         (
             "climate.set_hvac_mode",
-            json!({ "hvac_mode": false }),
+            json!({ "hvac_mode": "off" }),
             vec![(66, "0")],
         ),
         ("climate.turn_on", Value::Null, vec![(66, "1")]),
@@ -154,5 +154,11 @@ async fn a_thermostat_takes_commands() -> TestResult {
         .call("homeassistant.turn_off", id, Value::Null)
         .await?;
     house.until_state(id, "off").await?;
+    // With a temperature any mode may come along, also one it does not have.
+    let before = house.point.commands("Living room heating").len();
+    let data = json!({ "temperature": 20, "hvac_mode": "cool" });
+    let why = house.refused("climate.set_temperature", id, data).await?;
+    assert!(why.contains("cannot do that"), "{why}");
+    assert_eq!(house.point.commands("Living room heating").len(), before);
     house.stop().await
 }

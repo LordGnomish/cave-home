@@ -2,18 +2,13 @@
 //! The end, in every order.
 
 use crate::support::{Changes, House, TestResult, quick, within};
-use cave_home_automation::SupportsResponse;
-use cave_home_automation::service::service_handler;
 use cave_home_freeathome::{FreeAtHome, FreeAtHomeStatus};
 use serde_json::{Value, json};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 #[tokio::test]
 async fn after_a_stop_nothing_happens_any_more() -> TestResult {
     let house = House::start().await?;
-    assert!(house.home.services().has_service("lock", "unlock"));
     let shared = &house.home;
     let changes = Changes::of(shared, "light.kitchen_ceiling");
     within(house.free_at_home.stop()).await?;
@@ -22,8 +17,6 @@ async fn after_a_stop_nothing_happens_any_more() -> TestResult {
             .states()
             .is_state("light.kitchen_ceiling", "unavailable")
     );
-    assert!(!shared.services().has_service("lock", "unlock"));
-    assert!(shared.services().has_service("cover", "open_cover"));
     let requests = house.point.signed().len();
     house.point.says("Kitchen ceiling", 256, "0")?;
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -56,38 +49,6 @@ async fn it_ends_when_the_home_stops_first() -> TestResult {
     Ok(())
 }
 
-/// A service of somebody else stays as it is, during and after.
-#[tokio::test]
-async fn services_of_others_are_left_alone() -> TestResult {
-    let mut house = House::start().await?;
-    house.free_at_home.stop().await;
-    let calls = Arc::new(AtomicUsize::new(0));
-    let counted = calls.clone();
-    house.home.services().register(
-        "lock",
-        "unlock",
-        service_handler(move |_| {
-            counted.fetch_add(1, Ordering::SeqCst);
-            async { Ok(None) }
-        }),
-        None,
-        SupportsResponse::None,
-    );
-    let config = crate::support::config(&house.point, house.folder.path(), quick());
-    house.free_at_home = FreeAtHome::start(&config, &house.home)?;
-    house.until_state("cover.kitchen_blind", "open").await?;
-    house
-        .call("lock.unlock", "lock.front_door", Value::Null)
-        .await?;
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert_eq!(house.point.written(), []);
-    house.free_at_home.stop().await;
-    assert!(house.home.services().has_service("lock", "unlock"));
-    assert!(!house.home.services().has_service("lock", "lock"));
-    within(house.home.stop()).await??;
-    Ok(())
-}
-
 /// Nobody has stopped it: it is only gone.
 #[tokio::test]
 async fn it_ends_when_it_is_dropped() -> TestResult {
@@ -99,7 +60,6 @@ async fn it_ends_when_it_is_dropped() -> TestResult {
         }
     };
     within(waiting).await?;
-    assert!(!house.home.services().has_service("lock", "unlock"));
     // The lamps are as they were, and nobody asks them for anything.
     let data = json!({ "entity_id": "switch.bath_fan" });
     let services = house.home.services();

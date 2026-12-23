@@ -8,7 +8,6 @@ use super::{LOG, time};
 use cave_home_core::AreaRegistry;
 use cave_home_free_home::DeviceSerial;
 use cave_home_hub::{AreaEntry, Attributes, Control, DeviceInfo, Home, NewEntity, Refused};
-use parking_lot::Mutex;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -18,14 +17,10 @@ use tokio::time::Instant;
 /// What tells an entity from all others: its domain and its unique id.
 type Key = (String, String);
 
-/// The way to each thing that takes commands, by its entity id.
-pub type Ways = Arc<Mutex<BTreeMap<String, Arc<Way>>>>;
-
 /// The entities of an access point in the home.
 pub struct Shown {
     home: Home,
     link: Arc<Link>,
-    ways: Ways,
     /// How long something may be missing before it is taken for gone.
     patience: Duration,
     entities: BTreeMap<Key, Entity>,
@@ -51,11 +46,10 @@ struct Entity {
 }
 
 impl Shown {
-    pub fn new(home: Home, link: Arc<Link>, ways: Ways, patience: Duration) -> Self {
+    pub fn new(home: Home, link: Arc<Link>, patience: Duration) -> Self {
         Self {
             home,
             link,
-            ways,
             patience,
             entities: BTreeMap::new(),
             rooms: BTreeMap::new(),
@@ -131,6 +125,17 @@ impl Shown {
         entity.show(&self.home, thing)
     }
 
+    /// Have the home show which buttons were pressed.
+    ///
+    /// # Errors
+    /// [`Refused::Stopped`]
+    pub fn presses(&mut self) -> Result<(), Refused> {
+        for entity in self.entities.values_mut() {
+            entity.show_press(&self.home)?;
+        }
+        Ok(())
+    }
+
     /// Remove the device `serial` for good: the access point has said that it
     /// is gone.
     ///
@@ -147,7 +152,6 @@ impl Shown {
     }
 
     fn forget(&mut self, entity_id: &str, key: &Key) -> Result<(), Refused> {
-        self.ways.lock().remove(entity_id);
         self.entities.remove(key);
         self.missing.remove(key);
         match self.home.remove_entity(entity_id) {
@@ -260,9 +264,6 @@ impl Shown {
         };
         let control = way.clone().map(|way| way as Arc<dyn Control>);
         let id = self.home.add_entity(new, control)?;
-        if let Some(way) = &way {
-            self.ways.lock().insert(id.clone(), way.clone());
-        }
         let (reported, pressed) = before
             .map(|entity| (entity.reported, entity.pressed))
             .unwrap_or_default();
@@ -382,7 +383,7 @@ impl Entity {
                     home.set_available(&self.id, true)?;
                     self.reported = Some(Default::default());
                 }
-                return Ok(());
+                return self.show_press(home);
             }
             None => {
                 attributes.insert("event_type".to_owned(), Value::Null);
@@ -397,6 +398,16 @@ impl Entity {
             self.reported = Some(new);
         }
         Ok(())
+    }
+
+    /// The state of a button is when it was pressed last.
+    fn show_press(&mut self, home: &Home) -> Result<(), Refused> {
+        let Some(way) = self.way.as_ref().filter(|_| self.reported.is_some()) else {
+            return Ok(());
+        };
+        way.take_press().map_or(Ok(()), |time| {
+            home.report(&self.id, &time, Attributes::new())
+        })
     }
 
     /// When a wall switch was pressed last stays true, and to come back with

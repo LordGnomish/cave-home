@@ -2,7 +2,7 @@
 //! A finger on a slider.
 
 use crate::point::Obeys;
-use crate::support::{House, TestResult, within};
+use crate::support::{Changes, House, TestResult, within};
 use futures_util::future::join_all;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -127,10 +127,22 @@ async fn presses_are_not_passed_over() -> TestResult {
     house
         .point
         .behave(|manners| manners.slow_command = Duration::from_millis(50));
-    let presses = (0..5).map(|_| house.call("button.press", "button.stairs_light", Value::Null));
+    let id = "button.stairs_light";
+    let presses = (0..5).map(|_| house.call("button.press", id, Value::Null));
     for answer in within(join_all(presses)).await? {
         answer?;
     }
     assert_eq!(house.point.commands("Stairs light").len(), 5);
+    // A rule hears of each.
+    house
+        .until("it is shown", || house.state(id) != "unknown")
+        .await?;
+    let shown = Changes::of(&house.home, id);
+    for count in 1..=3 {
+        house.call("button.press", id, Value::Null).await?;
+        house
+            .until("one more", || shown.so_far().len() == count)
+            .await?;
+    }
     house.stop().await
 }

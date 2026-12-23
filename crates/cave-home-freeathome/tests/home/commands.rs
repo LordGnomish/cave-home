@@ -172,7 +172,7 @@ async fn what_a_service_does_not_take_is_an_error_before_anybody_is_asked() -> T
             "climate.set_preset_mode",
             heating,
             json!({ "preset_mode": "away" }),
-            "`eco` or `none`",
+            "takes `none`, `eco`",
         ),
         (
             "climate.set_hvac_mode",
@@ -184,7 +184,7 @@ async fn what_a_service_does_not_take_is_an_error_before_anybody_is_asked() -> T
             "climate.set_hvac_mode",
             heating,
             json!({ "hvac_mode": "dry" }),
-            "cannot do that",
+            "takes `heat_cool`, `off`",
         ),
     ] {
         let said = house.refused(service, id, data).await?;

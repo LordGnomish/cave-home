@@ -19,7 +19,6 @@
 //! ```
 
 mod connection;
-mod services;
 mod shown;
 mod stored;
 mod things;

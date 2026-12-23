@@ -55,12 +55,10 @@ it, and what becomes of it in [`cave-home-hub`](../cave-home-hub).
 
 ## Services
 
-`light`, `switch` and `cover` have those of the home. For the rest the home has
-none yet, so this crate registers them for as long as it runs, with the names
-and fields of Home Assistant: `climate.turn_on`,
-`turn_off`, `toggle`, `set_temperature`, `set_hvac_mode`, `set_preset_mode`;
-`lock.lock`, `unlock`; `button.press`. One that is there already is left alone,
-and does nothing for free@home then.
+They are those of the home: `light`, `switch`, `cover`, `climate`, `lock` and
+`button.press`. A thermostat goes on, off and to a temperature, and saves energy
+with the preset `eco`. A door opener takes no code and has no latch to pull. The
+state of a button is when it was pressed last from here.
 
 A command changes the state when the access point says so, and not before. A
 command that fails is the error of the call. For each thing one command is on

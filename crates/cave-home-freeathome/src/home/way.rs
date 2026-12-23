@@ -10,12 +10,13 @@
 //! (<https://developer.eu.mybuildings.abb.com/fah_local/samples>).
 
 use super::things::{mode_when_on, whites};
+use super::time;
 use crate::client::FreeAtHomeClient;
 use crate::error::FreeAtHomeError;
 use cave_home_free_home::{
     Channel, ChannelId, DatapointId, DeviceSerial, Function, Pairing, Value,
 };
-use cave_home_hub::command::{Color, Cover, TurnOn};
+use cave_home_hub::command::{Climate, Color, Cover, HvacMode, Lock, Temperature, TurnOn};
 use cave_home_hub::{BoxFuture, Command, Control, ControlError};
 use parking_lot::Mutex;
 use std::sync::Arc;
@@ -44,6 +45,8 @@ pub struct Link {
     room: Semaphore,
     /// Told when a command has had no answer.
     pub troubled: Notify,
+    /// Told when a button was pressed.
+    pub pressed: Notify,
 }
 
 impl Link {
@@ -53,6 +56,7 @@ impl Link {
             is_up: AtomicBool::new(false),
             room: Semaphore::new(AT_ONCE),
             troubled: Notify::new(),
+            pressed: Notify::new(),
         }
     }
 
@@ -148,7 +152,6 @@ pub enum Wish {
     Position(u8),
     Slats(u8),
     Temperature(f64),
-    Mode(String),
     Eco(bool),
     Lock,
     Unlock,
@@ -179,6 +182,8 @@ pub struct Way {
     moved_at: Mutex<Option<Instant>>,
     /// How the home shows the thing.
     state: Mutex<String>,
+    /// When the button was pressed, until the home shows it.
+    pressed: Mutex<Option<String>>,
 }
 
 impl Way {
@@ -191,12 +196,18 @@ impl Way {
             eco: Lane::default(),
             moved_at: Mutex::default(),
             state: Mutex::default(),
+            pressed: Mutex::default(),
         }
     }
 
     /// The home shows the thing as `state` from now on.
     pub fn is_shown(&self, state: &str) {
         state.clone_into(&mut self.state.lock());
+    }
+
+    /// When the button was pressed, if the home does not show it yet.
+    pub fn take_press(&self) -> Option<String> {
+        self.pressed.lock().take()
     }
 
     /// Whether the blind moves, or somebody has just asked it to.
@@ -244,8 +255,40 @@ impl Way {
         self.ask(&wish).await
     }
 
+    async fn set_climate(&self, command: Climate) -> Result<(), ControlError> {
+        let wish = match command {
+            Climate::On(_) => Wish::On,
+            Climate::Off => Wish::Off,
+            Climate::Mode(mode) => self.target.mode(mode)?,
+            Climate::Temperature {
+                to: Temperature::To(degrees),
+                mode,
+            } => {
+                if let Some(mode) = mode {
+                    self.ask(&self.target.mode(mode)?).await?;
+                }
+                Wish::Temperature(degrees)
+            }
+            Climate::Preset(preset) => Wish::Eco(preset == "eco"),
+            Climate::Temperature { .. }
+            | Climate::Humidity(_)
+            | Climate::FanMode(_)
+            | Climate::SwingMode(_)
+            | Climate::SwingHorizontalMode(_) => return Err(ControlError::NotSupported),
+        };
+        self.ask(&wish).await
+    }
+
+    /// A press that the access point has taken is what the button has to show.
+    async fn press(&self) -> Result<(), ControlError> {
+        self.ask(&Wish::Press).await?;
+        *self.pressed.lock() = Some(time::now());
+        self.link.pressed.notify_one();
+        Ok(())
+    }
+
     /// Ask for `wish`. It is done when the access point has taken it.
-    pub async fn ask(&self, wish: &Wish) -> Result<(), ControlError> {
+    async fn ask(&self, wish: &Wish) -> Result<(), ControlError> {
         let (pairing, value) = self.target.command(wish)?;
         let moves = match wish {
             Wish::Open | Wish::Close | Wish::Position(_) => Some(Some(Instant::now())),
@@ -314,6 +357,15 @@ impl Way {
 }
 
 impl Target {
+    /// What to ask of a thermostat that is to work in `mode`.
+    fn mode(&self, mode: HvacMode) -> Result<Wish, ControlError> {
+        match mode {
+            HvacMode::Off => Ok(Wish::Off),
+            mode if mode.word() == mode_when_on(self.function) => Ok(Wish::On),
+            _ => Err(ControlError::NotSupported),
+        }
+    }
+
     /// What to write for `wish`, and where. Whether there is such a datapoint
     /// says [`Way::write`].
     fn command(&self, wish: &Wish) -> Result<(Pairing, Value), ControlError> {
@@ -357,12 +409,6 @@ impl Target {
                     Pairing::ControllerOnOffRequest,
                     Value::Bool(*wish == Wish::On),
                 ),
-                Wish::Mode(mode) if mode == "off" => {
-                    (Pairing::ControllerOnOffRequest, Value::Bool(false))
-                }
-                Wish::Mode(mode) if mode == mode_when_on(self.function) => {
-                    (Pairing::ControllerOnOffRequest, Value::Bool(true))
-                }
                 // In the steps it takes them in.
                 Wish::Temperature(degrees) => (
                     Pairing::SetTargetTemperature,
@@ -388,6 +434,10 @@ impl Control for Way {
                 Command::TurnOn(wanted) => self.turn_on(&wanted).await,
                 Command::TurnOff(_) => self.ask(&Wish::Off).await,
                 Command::Cover(command) => self.move_cover(command).await,
+                Command::Climate(command) => self.set_climate(command).await,
+                Command::Lock(Lock::Lock, _) => self.ask(&Wish::Lock).await,
+                Command::Lock(Lock::Unlock, _) => self.ask(&Wish::Unlock).await,
+                Command::Press => self.press().await,
                 _ => Err(ControlError::NotSupported),
             }
         })

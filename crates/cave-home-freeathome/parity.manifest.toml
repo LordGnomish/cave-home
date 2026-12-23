@@ -60,8 +60,8 @@ spec = "Commands: one at a time for each thing and the newest behind it, four at
 ours = "src/home/way.rs"
 
 [[mapped]]
-spec = "climate.*, lock.*, button.press with the fields of Home Assistant"
-ours = "src/home/services.rs"
+spec = "What a light, a switch, a cover, a thermostat, a door opener and a button are asked for by the services of the home"
+ours = "src/home/way.rs"
 
 # ---- differences to the integration for Home Assistant ----------------------
 
