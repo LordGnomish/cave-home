@@ -347,7 +347,7 @@ async fn what_goes_wrong_once_does_not_end_the_rule() -> TestResult {
     let listening = home.listen("automation_triggered", move |_| {
         assert!(failed.swap(true, Ordering::SeqCst), "on purpose");
     });
-    home.wait(3_600).await;
+    home.wait(3_660).await;
     assert_eq!(
         said(&mut home).await,
         ["Lunch start calendar.family calendar 0:00:00"]
@@ -358,7 +358,7 @@ async fn what_goes_wrong_once_does_not_end_the_rule() -> TestResult {
     home.wait(120).await;
     family.has(&[("Tea", ELEVEN, NOON)]);
     home.states.set_calendars(Some(Arc::new(family)));
-    home.wait(3_600).await;
+    home.wait(3_660).await;
     assert_eq!(
         said(&mut home).await,
         ["Tea start calendar.family calendar 0:00:00"]

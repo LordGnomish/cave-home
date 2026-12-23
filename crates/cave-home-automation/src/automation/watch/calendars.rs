@@ -90,7 +90,9 @@ impl Reader {
 async fn keep(watch: Weak<Watch>, mut course: Course) {
     loop {
         let next = watch.upgrade().and_then(|watch| {
-            let pause = course.look(&watch)?;
+            let mut pause = Some(LOOK);
+            watch.safely(|| pause = course.look(&watch));
+            let pause = pause?;
             // Counted from the look at the clock, and not from now.
             let next = course.running + pause;
             Some(watch.around.sm.clock().sleep_until(next))
@@ -183,7 +185,7 @@ impl Course {
             }
             let (_, entity_id, event) = &key;
             let fire = || watch.begins(edge, entity_id, event);
-            watch.around.bus.in_turn(&mut { fire });
+            watch.safely(|| watch.around.bus.in_turn(&mut { fire }));
             self.begun.push(key);
         }
         Some(pause)
