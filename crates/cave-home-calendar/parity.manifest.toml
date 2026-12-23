@@ -11,7 +11,7 @@
 #
 # - src/feed and src/home, the calendars of a running home. They read what
 #   others keep (files, addresses on the internet) and show it as Home Assistant
-#   2026.5.2 does (Apache-2.0, read in its source: a behavioural
+#   2026.12.3 does (Apache-2.0, read in its source: a behavioural
 #   reimplementation, nothing transcribed line by line).
 # - the first engine (src/date.rs, ical/, event.rs, rrule.rs, agenda.rs,
 #   label.rs), std only. It treats times as floating and knows the common rules
@@ -49,15 +49,15 @@ test_port_ratio         = 0.0   # clean-room: tests designed from the RFC worked
 adr_justified_ratio     = 1.00  # every unfilled item below carries a phase disposition + note
 honest_ratio            = 1.00  # 0.67 / (0.67 + (1-0.67)*(1-1.00))
 
-# ---- mapped (Home Assistant 2026.5.2, behaviour) -----------------------------
+# ---- mapped (Home Assistant 2026.12.3, behaviour) -----------------------------
 
 [[mapped]]
-upstream = "homeassistant/components/calendar/__init__.py::CalendarEntity (state, state_attributes)"
+upstream = "homeassistant/components/calendar/entity.py::CalendarEntity (state, state_attributes)"
 ours     = "src/home/calendars.rs::View — `on` while an event goes on, else `off` with the next one of the coming five years (365 days for a remote calendar there)"
 
 [[mapped]]
-upstream = "homeassistant/components/calendar/__init__.py::async_get_events_service"
-ours     = "src/home/service.rs — at most 5000 events in an answer"
+upstream = "homeassistant/components/calendar/services.py::async_get_events_service"
+ours     = "src/home/service.rs — at most 5000 events in an answer, each with its `status` if the calendar says one; what is cancelled is not there"
 
 [[mapped]]
 upstream = "homeassistant/components/calendar/trigger.py"
@@ -72,8 +72,8 @@ upstream = "homeassistant/components/remote_calendar/{client,coordinator}.py"
 ours     = "src/home/{address,fetch,kept,calendars}.rs — with ETag, limits, pauses that grow and the last good content on disk, which are not there; it stays available when a server does not answer"
 
 [[mapped]]
-upstream = "ical 13.2.2: calendar_stream.py, event.py, recur_adapter.py, iter.py, compat/ (what Home Assistant reads calendars with)"
-ours     = "src/feed/ — 15,000 random calendars give the same events. Not the same: a cancelled event is not there; the change of an event whose time is that of Greenwich takes its place, and is not shown beside it; `UNTIL` with a day includes that day; BYWEEKNO, BYYEARDAY, BYHOUR and rules more often than daily count; one wrong event does not take the calendar out"
+upstream = "ical 14.3.1: calendar_stream.py, event.py, recur_adapter.py, iter.py, compat/ (what Home Assistant reads calendars with)"
+ours     = "src/feed/ — 15,000 random calendars give the same events, and 13,600 more with BYWEEKNO, BYYEARDAY, BYHOUR and rules by the hour and the minute, but for 3 of those. Not the same: the change of an event whose time is that of Greenwich takes its place, and is not shown beside it; `UNTIL` with a day includes that day; an event that also lists days (RDATE) and falls twice on one moment in the night in which clocks are put forward is there once (those 3); a status that nobody knows, and one wrong event do not take the calendar out"
 
 # ---- spec_section (clean-room reimpl present in this crate) -----------------
 

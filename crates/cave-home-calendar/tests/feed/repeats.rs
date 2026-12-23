@@ -263,10 +263,11 @@ fn a_rule_by_the_minute_in_one_hour() -> TestResult {
     Ok(())
 }
 
-/// The hours of a rule say nothing about which part of a whole day is asked for.
+/// The hours of a rule say nothing about which part of a whole day is asked for,
+/// and two of them do not make two days of it.
 #[test]
 fn a_whole_day_with_a_rule_by_the_hour() -> TestResult {
-    let event = "BEGIN:VEVENT\nSUMMARY:a\nDTSTART:20270101\nRRULE:FREQ=HOURLY;BYHOUR=20\n\
+    let event = "BEGIN:VEVENT\nSUMMARY:a\nDTSTART:20270101\nRRULE:FREQ=HOURLY;BYHOUR=8,20\n\
                  END:VEVENT";
     let (from, to) = (
         datetime!(2027-01-05 1:00 UTC),
