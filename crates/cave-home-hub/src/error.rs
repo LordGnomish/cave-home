@@ -79,8 +79,7 @@ pub enum Refused {
     RoomWithoutName,
     #[error("there is a room with the name `{0}` already")]
     RoomExists(String),
-    /// Nothing tells the home the time yet, nor its automations that it starts
-    /// or stops.
+    /// Nothing tells the automations of a home yet that it starts or stops.
     #[error("nothing in the home starts an automation by `{0}` yet")]
     Trigger(&'static str),
     #[error("the automation cannot be used: {0}")]

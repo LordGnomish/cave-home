@@ -8,6 +8,7 @@ use crate::storage::HomeFile;
 use crate::views::{Areas, Devices, Entities, States};
 use crate::{Control, HomeError, Refused, services};
 use cave_home_automation::automation::{AutomationEngine, AutomationHandle};
+use cave_home_automation::clock::Clock;
 use cave_home_automation::scene::SceneRegistry;
 use cave_home_automation::{EventBus, ServiceRegistry, StateMachine};
 use parking_lot::{Mutex, ReentrantMutex, ReentrantMutexGuard, RwLock};
@@ -18,7 +19,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
-use tokio::runtime::{Builder, Runtime};
+use tokio::runtime::{Builder, Handle, Runtime};
 use tokio::sync::Notify;
 
 /// How long a change waits for the next one before it is written: a new
@@ -30,6 +31,9 @@ const SOON: Duration = Duration::from_secs(1);
 const PATIENCE: Duration = Duration::from_secs(5);
 
 /// The settings of a home.
+///
+/// It goes by the clock and the time zone of the computer. In another time
+/// zone it goes by the clock given to [`PreparedHome::with_clock`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HomeConfig {
     /// The data folder. The home keeps [`FILE_NAME`](crate::FILE_NAME) in it.
@@ -69,7 +73,9 @@ pub struct Inner {
     pub adapters: Mutex<HashMap<String, Option<Arc<dyn Control>>>>,
     /// Whether the home runs. Whoever changes it holds this: see
     /// [`turn`](Self::turn).
-    running: ReentrantMutex<Cell<bool>>,
+    running: Arc<ReentrantMutex<Cell<bool>>>,
+    /// The way to start something in the home.
+    pub tasks: Handle,
     /// Told when something may have to be written.
     changed: Arc<Notify>,
     file: Mutex<HomeFile>,
@@ -97,13 +103,12 @@ impl Home {
             .enable_all()
             .build()
             .map_err(HomeError::NoThread)?;
-        let bus: Arc<dyn EventBus> = Arc::new(HomeBus::new(runtime.handle().clone()));
+        let tasks = runtime.handle().clone();
+        let running = Arc::new(ReentrantMutex::new(Cell::new(true)));
+        let bus: Arc<dyn EventBus> = Arc::new(HomeBus::new(tasks.clone(), running.clone()));
         let states = Arc::new(StateMachine::new(bus.clone()));
         let services = Arc::new(ServiceRegistry::new(bus.clone()));
-        // No scenes: those of the engine write states instead of asking
-        // devices (ADR-035).
-        let scenes = Arc::new(SceneRegistry::new());
-        let engine = AutomationEngine::new(states.clone(), services.clone(), bus.clone(), scenes);
+        let engine = engine(&states, &services, &bus);
         Ok(PreparedHome(Self {
             inner: Arc::new(Inner {
                 bus,
@@ -113,7 +118,8 @@ impl Home {
                 rules: Mutex::default(),
                 known: RwLock::new(known),
                 adapters: Mutex::default(),
-                running: ReentrantMutex::new(Cell::new(true)),
+                running,
+                tasks,
                 changed: Arc::default(),
                 file_path: file.path().to_owned(),
                 file: Mutex::new(file),
@@ -168,6 +174,13 @@ impl Home {
     #[must_use]
     pub fn bus(&self) -> &Arc<dyn EventBus> {
         &self.inner.bus
+    }
+
+    /// The clock the home goes by: what time it is there, and in which time
+    /// zone.
+    #[must_use]
+    pub fn clock(&self) -> &Clock {
+        self.inner.states.clock()
     }
 
     /// The states of all entities.
@@ -232,7 +245,41 @@ impl fmt::Debug for Home {
     }
 }
 
+/// The engine of a home. It has no scenes: those of the engine write states
+/// instead of asking devices (ADR-035).
+fn engine(
+    states: &Arc<StateMachine>,
+    services: &Arc<ServiceRegistry>,
+    bus: &Arc<dyn EventBus>,
+) -> AutomationEngine {
+    let scenes = Arc::new(SceneRegistry::new());
+    AutomationEngine::new(states.clone(), services.clone(), bus.clone(), scenes)
+}
+
 impl PreparedHome {
+    /// Have the home go by `clock` instead of that of the computer: in another
+    /// time zone, or in a test by one that the test turns
+    /// ([`TestClock`](crate::TestClock)).
+    ///
+    /// ```no_run
+    /// use cave_home_hub::{Clock, Home, HomeConfig};
+    ///
+    /// # fn run() -> Result<(), Box<dyn std::error::Error>> {
+    /// let config = HomeConfig { data_dir: "/var/lib/cave-home".into() };
+    /// let clock = Clock::system().in_zone("Europe/Istanbul")?;
+    /// let home = Home::prepare(config)?.with_clock(clock).start();
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn with_clock(mut self, clock: Clock) -> Self {
+        // Nobody else has the home yet, and nothing in it has happened.
+        if let Some(inner) = Arc::get_mut(&mut self.0.inner) {
+            inner.states = Arc::new(StateMachine::with_clock(inner.bus.clone(), clock));
+            inner.engine = engine(&inner.states, &inner.services, &inner.bus);
+        }
+        self
+    }
+
     /// Start the home. The entities it knows are not available until their
     /// adapters add them again.
     #[must_use = "a home that nobody holds ends"]
