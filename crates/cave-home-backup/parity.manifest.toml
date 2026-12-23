@@ -1,0 +1,110 @@
+# cave-home-backup — parity manifest.
+#
+# Copies of a home on another disk, and the way back from one onto a new disk.
+#
+# Port method: first-party. There is no upstream: how the parts of the home keep
+# their files is read from their own code, and the form of a copy is made of two
+# public formats.
+
+[crate]
+name             = "cave-home-backup"
+upstream_repo    = "none"
+port_method      = "first-party"
+upstream_license = "n/a"
+spec_sources     = [
+    "docs/CHARTER.md §6.3 / ADR-007 — what a person reads is in the words of the home",
+    "https://age-encryption.org/v1 — the format of a locked copy, written by the crate `age` (MIT or Apache-2.0)",
+    "https://www.gnu.org/software/tar/manual/html_node/Standard.html — the archive in it, written by the crate `tar` (MIT or Apache-2.0)",
+    "renameat2(2) — RENAME_EXCHANGE: two folders change places in one step",
+    "https://bford.info/cachedir/ — the file that says that a folder can be made again",
+    "https://www.sqlite.org/howtocorrupt.html — why a database has to copy itself",
+]
+ported_at        = "2026-12-23"
+linux_min_kernel = "7.1"
+rust_min_version = "1.85"
+
+[ratios]
+# Counted, not estimated: 9 entries under [[mapped]], 4 under [[unmapped]].
+fill_ratio          = 0.69
+fill_ratio_basis    = "9 [[mapped]] of 13 [[mapped]] + [[unmapped]] entries in this file"
+test_port_ratio     = 0.0   # the tests are written for this crate
+adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
+honest_ratio        = 1.00  # 0.69 / (0.69 + (1-0.69)*(1-1.00))
+
+# ---- mapped (implemented and tested) -----------------------------------------
+
+[[mapped]]
+spec = "Each file is copied as it was at one moment, whoever writes it meanwhile, and the files of a folder that belong together as they were at one moment"
+ours = "src/steady.rs, src/folder.rs"
+
+[[mapped]]
+spec = "A part of the home that copies its own files, a database for one"
+ours = "src/copying.rs::{Part,Copying}"
+
+[[mapped]]
+spec = "A copy is a tar archive in the age format, with who made it at the beginning and a list with sizes and SHA-256 sums at the end; one that was cut off, changed, or made by a newer program is refused"
+ours = "src/contents.rs, src/copying.rs::Order, src/reading.rs"
+
+[[mapped]]
+spec = "The hub keeps only the half of the key that locks; the other half is shown once"
+ours = "src/key.rs"
+
+[[mapped]]
+spec = "A folder that is known by a file in it, so that nothing is written below a disk that is not there; a copy has its name after it was read again from the disk"
+ours = "src/place.rs, src/backup.rs"
+
+[[mapped]]
+spec = "The last copies of days, weeks and months are kept"
+ours = "src/keep.rs"
+
+[[mapped]]
+spec = "A home is restored all or nothing, in one step of the file system, with its permissions, for the owner of the folder; one that was there is kept aside"
+ours = "src/restore.rs, src/owner.rs"
+
+[[mapped]]
+spec = "A copy at a quiet minute of every night by the clock of the home, after a missed night, and an hour after one that failed"
+ours = "src/night.rs, src/nightly.rs"
+
+[[mapped]]
+spec = "How the copies are doing, as two entities, two events and a sentence"
+ours = "src/nightly.rs, src/settings.rs::Status, src/error.rs"
+
+# ---- unmapped (not in this crate) --------------------------------------------
+
+[[unmapped]]
+area     = "`cave-home run` starts the nightly copies"
+priority = "phase-1b"
+note     = "`Nightly::start` is there and tested with a running home; the program does not call it yet."
+
+[[unmapped]]
+area     = "Copies on a WebDAV or S3 server"
+priority = "phase-1b"
+note     = "Only a folder for now. A drive of another computer can be one."
+
+[[unmapped]]
+area     = "Restoring in the place of a data folder that is a disk of its own"
+priority = "phase-2"
+note     = "It cannot change places with another folder in one step. The command refuses and names a folder in it that works."
+
+[[unmapped]]
+area     = "The sentences in Turkish and German"
+priority = "phase-2"
+note     = "The program's log and commands are English as well."
+
+# ---- spec_test ---------------------------------------------------------------
+
+[[spec_test]]
+designed_for = "What is in a copy and what is not, odd names, links, permissions, owners; a home and its history that are written all the time; a database"
+ours         = "tests/copies/{files,running,database}.rs::*"
+
+[[spec_test]]
+designed_for = "The program killed at a hundred random moments while it copies, restores and replaces a home; full disks; a stick that is not there; a copy that was cut off or changed"
+ours         = "tests/copies/{killed,disk,place,damage}.rs::*, src/copying.rs::tests, src/reading.rs::tests"
+
+[[spec_test]]
+designed_for = "The way back; the same with the tools age and tar"
+ours         = "tests/copies/{restore,tool}.rs::*"
+
+[[spec_test]]
+designed_for = "The copies of a running home by its clock, its entities and events"
+ours         = "tests/nightly/main.rs::*, src/night.rs::tests, src/keep.rs::tests"

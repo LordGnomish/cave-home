@@ -4,13 +4,13 @@
 //! [`cave_home_automation::rules`] reads the text of an `automations.yaml`, and
 //! what stands in a script is the same as what stands in a rule. So the steps
 //! are written into a rule, every value in the line it has in the file, and
-//! what that reader says about it is said with the right line. Whatever it
-//! learns to read, scripts can do as well.
+//! what that reader says about it is said with the right line. A step that a
+//! rule can do and a script cannot yet is told as well.
 
 use crate::problem::Findings;
 use crate::reader::tagged;
 use crate::yaml::{Field, Node, Value};
-use cave_home_automation::automation::Action;
+use cave_home_automation::automation::{Action, AutomationConfig};
 use cave_home_automation::rules;
 use serde_json::json;
 
@@ -20,6 +20,34 @@ pub fn read(node: &Node, found: &mut Findings) -> Option<Vec<Action>> {
     if matches!(&node.value, Value::Nothing) || node.value == Value::List(Vec::new()) {
         return Some(Vec::new());
     }
+    let before = found.problems.len();
+    let config = rule_with(node, found)?;
+    let Some(plan) = &config.plan else {
+        return Some(config.actions);
+    };
+    let steps = plan.whole_steps();
+    if steps.is_none() {
+        // The one that says more is told, or the place where they begin.
+        if let Value::List(items) = &node.value {
+            for item in items {
+                let of_one = rule_with(item, found).and_then(|config| config.plan);
+                if of_one.is_some_and(|plan| plan.whole_steps().is_none()) {
+                    found.tell(item.line, MORE);
+                }
+            }
+        }
+        if found.problems.len() == before {
+            found.tell(node.line, MORE);
+        }
+    }
+    steps
+}
+
+/// Said of a step that a rule can do and a script cannot.
+const MORE: &str = "a rule in `automations.yaml` can do this step, and a script cannot yet";
+
+/// A rule with the steps in `node`. What is wrong with them is told.
+fn rule_with(node: &Node, found: &mut Findings) -> Option<AutomationConfig> {
     let before = found.problems.len();
     let mut rule = Rule {
         text: String::new(),
@@ -33,11 +61,7 @@ pub fn read(node: &Node, found: &mut Findings) -> Option<Vec<Action>> {
         return None;
     }
     match rules::from_text(&rule.text) {
-        Ok(read) => read
-            .rules
-            .into_iter()
-            .next()
-            .map(|rule| rule.config.actions),
+        Ok(read) => read.rules.into_iter().next().map(|rule| rule.config),
         Err(problems) => {
             for problem in problems {
                 found.tell(problem.line.max(node.line), problem.kind.to_string());
@@ -158,6 +182,67 @@ mod tests {
             "action: light.turn_on\n",
         ] {
             assert_eq!(told(text)?, [], "{text}");
+        }
+        Ok(())
+    }
+
+    /// A step that a script would do without its condition, or once instead of
+    /// again and again, is told. Those that say all of it are not.
+    #[test]
+    fn a_step_that_says_more_than_a_script_does_is_told() -> Result<(), String> {
+        let unlock = "- {action: lock.unlock, target: {entity_id: lock.a}}\n";
+        for (step, is_told) in [
+            (
+                "- {condition: state, entity_id: lock.b, state: locked}\n",
+                false,
+            ),
+            (
+                "- {condition: numeric_state, entity_id: sensor.a, above: 5}\n",
+                false,
+            ),
+            (
+                "- condition: template\n  value_template: \"{{ true }}\"\n",
+                false,
+            ),
+            ("- {repeat: {count: 2, sequence: [{delay: 1}]}}\n", false),
+            (
+                "- {condition: state, entity_id: lock.b, attribute: door, state: shut}\n",
+                true,
+            ),
+            (
+                "- {if: [{condition: state, entity_id: lock.b, attribute: door, state: shut}], then: [{delay: 1}]}\n",
+                true,
+            ),
+            (
+                "- choose: [{conditions: [{condition: trigger, id: a}], sequence: [{delay: 1}]}]\n",
+                true,
+            ),
+            (
+                "- {repeat: {while: [{condition: state, entity_id: lock.b, state: locked}], sequence: [{delay: 1}]}}\n",
+                true,
+            ),
+            (
+                "- {wait_for_trigger: [{trigger: state, entity_id: lock.b}], timeout: 5}\n",
+                true,
+            ),
+            (
+                "- {wait_for_trigger: [{trigger: state, entity_id: lock.b}], timeout: 5, continue_on_timeout: false}\n",
+                false,
+            ),
+            (
+                "- {wait_for_trigger: [{trigger: state, entity_id: [lock.b, lock.c]}]}\n",
+                true,
+            ),
+            ("- {parallel: [{delay: 1}]}\n", true),
+            ("- {stop: enough}\n", true),
+            ("- {variables: {a: 1}}\n", true),
+            ("- {delay: 1, enabled: \"{{ 1 > 2 }}\"}\n", true),
+            ("- {action: light.turn_on, continue_on_error: true}\n", true),
+            ("- sequence: [{delay: 1}, {stop: enough}]\n", true),
+        ] {
+            let text = format!("- delay: 1\n{step}{unlock}");
+            let lines: Vec<usize> = told(&text)?.into_iter().map(|(line, _)| line).collect();
+            assert_eq!(lines, if is_told { vec![2] } else { vec![] }, "{step}");
         }
         Ok(())
     }

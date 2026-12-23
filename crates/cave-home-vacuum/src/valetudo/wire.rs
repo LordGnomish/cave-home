@@ -225,7 +225,12 @@ pub struct DndTime {
 }
 
 impl DndTime {
+    /// Some robots call midnight 24:00
+    /// (`RoborockDoNotDisturbCapability.convertTime`).
     fn minutes(&self) -> Option<u16> {
+        if (self.hour, self.minute) == (24, 0) {
+            return Some(0);
+        }
         (self.hour < 24 && self.minute < 60).then(|| self.hour * 60 + self.minute)
     }
 }
