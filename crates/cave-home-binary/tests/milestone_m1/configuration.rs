@@ -3,6 +3,7 @@
 //! a mistake takes nothing away that worked before.
 
 use crate::address::own_address;
+use crate::browser::Phone;
 use crate::program::{Program, says};
 use crate::scratch::Scratch;
 use crate::support::{TestError, TestResult};
@@ -187,7 +188,6 @@ async fn a_home_is_what_its_files_say() -> TestResult {
         fs::set_permissions(folder.join(name), fs::Permissions::from_mode(0o600))?;
     }
     let about = [
-        "configuration.yaml, line 2: `name` of your home is not used yet",
         "configuration.yaml, line 8: `currency` of your home is not used yet",
         "configuration.yaml, line 28: your home does not follow Deniz: whoever agrees to that has \
          `followed: true` here",
@@ -292,6 +292,23 @@ automation:
     for text in [said, known, copy, told.concat()] {
         assert!(!text.contains("private-12345"), "{text}");
     }
+    Ok(())
+}
+
+/// It is above every page, and the one for signing in is a page as well.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_page_has_the_name_that_the_household_has_given_its_home() -> TestResult {
+    let settings = "homeassistant: {name: Haus am See & Co}\n";
+    let folder = home_with(&[(FILE, settings)])?;
+    let home = Program::run(folder.path(), &[]).await?;
+    let mut phone = Phone::new(home.page()?);
+    let entrance = phone.open("/sign-in").await?.body;
+    phone.sign_in(&home.for_people()?).await?;
+    for page in [entrance, phone.home().await?] {
+        assert!(page.contains("Haus am See &amp; Co"), "{page}");
+        assert!(!page.contains("Our home"), "{page}");
+    }
+    home.stop().await?;
     Ok(())
 }
 

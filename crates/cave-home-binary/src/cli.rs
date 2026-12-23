@@ -2028,13 +2028,13 @@ mod tests {
         Ok(())
     }
 
-    /// Until the page shows it, nobody is to wonder why it does not.
+    /// Nobody is to wonder why the page does not show it.
     #[test]
-    fn the_name_of_the_home_is_said_to_be_on_no_page_yet() -> TestResult {
+    fn the_name_on_the_page_is_said_to_stand_somewhere_else() -> TestResult {
         for topic in ["run", "server", "agent", "etcd"] {
             let page = help_text(Some(topic));
             let text = about(&page, "--name").ok_or("not explained")?;
-            assert!(text.contains("does not show it yet"), "{topic}: {text}");
+            assert!(text.contains("configuration.yaml"), "{topic}: {text}");
         }
         Ok(())
     }

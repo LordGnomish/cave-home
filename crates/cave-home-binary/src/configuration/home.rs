@@ -151,10 +151,12 @@ mod tests {
     }
 
     #[test]
-    fn a_home_has_a_place_a_time_zone_and_a_language() -> TestResult {
-        let fields = "latitude: -33.86, longitude: \"151.21\", elevation: 58, radius: 40, \
-                      time_zone: Australia/Sydney, language: en-GB, unit_system: Metric";
+    fn a_home_has_a_name_a_place_a_time_zone_and_a_language() -> TestResult {
+        let fields = "name: Casa Ada, latitude: -33.86, longitude: \"151.21\", elevation: 58, \
+                      radius: 40, time_zone: Australia/Sydney, language: en-GB, unit_system: \
+                      Metric";
         let expected = HomeSettings {
+            name: Some("Casa Ada".to_owned()),
             place: Some(Place::new(-33.86, 151.21, 58.0)?),
             radius: Some(40.0),
             time_zone: Some("Australia/Sydney".to_owned()),

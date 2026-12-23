@@ -1011,6 +1011,21 @@ fn names_and_rooms_that_cannot_be_read_end_the_program_with_a_message() -> TestR
     Ok(())
 }
 
+/// Nobody can make a folder there, and the system says that something above it
+/// is missing.
+#[test]
+fn a_data_folder_that_cannot_be_ends_the_program_with_a_message() -> TestResult {
+    let path = Path::new("/proc/cave-home-data");
+    let (api, devices) = free_places(own_address())?;
+    let output = output_of(&mut start_at("run", path, api, devices))?;
+    let message = refused(&output);
+    assert_eq!(output.status.code(), Some(1), "{message}");
+    assert_eq!(message.lines().count(), 1, "{message}");
+    let expected = "the data folder `/proc/cave-home-data` cannot be written";
+    assert!(message.contains(expected), "{message}");
+    Ok(())
+}
+
 /// Both of its ports are others, as the message about a port that is taken
 /// advises. Only the folder is the same.
 #[test]
@@ -1776,6 +1791,29 @@ fn a_long_list_of_what_the_home_does_not_have_is_cut() -> TestResult {
     Ok(())
 }
 
+/// The check does not know the home, and is as short about what would do nothing
+/// in every one.
+#[test]
+fn a_long_list_of_what_would_do_nothing_is_cut_and_counted() -> TestResult {
+    const MOST: usize = 50;
+    let data_dir = Scratch::new()?;
+    let path = data_dir.path().join(RULES);
+    for more in [0, 1, 10] {
+        let ids: Vec<String> = (0..MOST + more).map(|n| format!("switch.s{n}")).collect();
+        let text = rule("Stairs").replace("light.stairs", &format!("[{}]", ids.join(", ")));
+        fs::write(&path, text)?;
+        let (said, code) = check(&[&path.to_string_lossy()])?;
+        let said: Vec<&str> = said.lines().collect();
+        assert_eq!(code, 1, "{said:#?}");
+        assert_eq!(said.len(), MOST + usize::from(more > 0) + 1, "{said:#?}");
+        if more > 0 {
+            let rest = said[MOST];
+            assert!(rest.contains(&format!("{more} more")), "{rest}");
+        }
+    }
+    Ok(())
+}
+
 // ---- the rules without a home ------------------------------------------------------------
 
 /// `cave-home check-automations` with `arguments`: what it prints and its exit
@@ -2022,6 +2060,21 @@ fn an_action_for_another_kind_of_device_is_said_at_the_start_and_by_the_check() 
         path.display()
     );
     assert_eq!((said, code), (expected, 1));
+    Ok(())
+}
+
+/// A person writes `script.flash` with whatever that script asks for, a lamp for
+/// example. It is not for a script what `light.toggle` has it for.
+#[test]
+fn what_a_rule_gives_a_script_is_no_action_for_another_kind() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let path = data_dir.path().join(RULES);
+    for (action, code) in [("script.flash", 0), ("script.turn_on", 1)] {
+        let text = rule("Porch").replace("light.toggle", action);
+        fs::write(&path, text.replace("target:", "data:"))?;
+        let (said, found) = check(&[&path.to_string_lossy()])?;
+        assert_eq!(found, code, "{action}: {said}");
+    }
     Ok(())
 }
 
