@@ -211,6 +211,47 @@ async fn entities_can_be_left_out() -> TestResult {
     Ok(())
 }
 
+/// What can happen to an `event`.
+fn can_be(types: &[&str]) -> Attributes {
+    Attributes::from([("event_types".to_owned(), Value::from(types.to_vec()))])
+}
+
+/// A door that knows who opens it says when somebody came home. That is nobody
+/// else's business, also where the settings name it.
+#[tokio::test(flavor = "multi_thread")]
+async fn when_somebody_came_home_is_not_written_down() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let passed = add(&home, "event", "Street door access")?;
+    let bell = add(&home, "event", "Street door doorbell")?;
+    let who_passes = can_be(&["access_denied", "access_granted"]);
+    // One has come in before the recorder starts.
+    home.report(&passed, "2026-12-01T07:00:00.000+00:00", who_passes.clone())?;
+    let settings = RecorderSettings {
+        include: Choice {
+            entity_ids: [passed.clone(), bell.clone()].into(),
+            ..Choice::default()
+        },
+        private_events: ["access_granted".to_owned()].into(),
+        ..settings()
+    };
+    let recorder = Recorder::start(&home, &scratch.0, settings)?;
+    home.report(&passed, "2026-12-01T07:30:00.000+00:00", who_passes)?;
+    home.set_available(&passed, false)?;
+    home.remove_entity(&passed)?;
+    home.report(&bell, "2026-12-01T08:00:00.000+00:00", can_be(&["ring"]))?;
+    let history = recorder.history();
+    has(&history, &bell, 2).await?;
+    assert_eq!(told(&history, &passed), [""; 0]);
+    assert_eq!(
+        told(&history, &bell),
+        ["unknown", "2026-12-01T08:00:00.000+00:00"]
+    );
+    recorder.stop().await?;
+    home.stop().await?;
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_name_and_a_removal_are_written_down() -> TestResult {
     let scratch = Scratch::new()?;

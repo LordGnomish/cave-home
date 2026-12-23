@@ -39,6 +39,7 @@ use cave_home_hub::{Event, Home, ListenerHandle};
 use choice::wants;
 use inbox::{Inbox, Report};
 use serde_json::Value as Json;
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -64,6 +65,9 @@ pub struct RecorderSettings {
     /// pattern before a kind.
     pub include: Choice,
     pub exclude: Choice,
+    /// What an `event` can be of which there is never a history, whatever the two
+    /// above say: `access_granted` tells when somebody came home.
+    pub private_events: BTreeSet<String>,
     /// How often what has happened is brought to the disk: a power cut costs
     /// so much at most. It is not written when nothing has happened.
     ///
@@ -82,6 +86,7 @@ impl Default for RecorderSettings {
             history: Settings::default(),
             include: Choice::default(),
             exclude: Choice::default(),
+            private_events: BTreeSet::new(),
             save_every: Duration::from_secs(1),
             queue: 20_000,
         }
