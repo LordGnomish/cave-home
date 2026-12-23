@@ -28,10 +28,17 @@
 //! What Home Assistant has and this home does not is refused like anything
 //! unknown, so that nobody takes it for done.
 
+mod button;
+mod climate;
 mod cover;
+mod fan;
 mod fields;
 mod general;
 mod light;
+mod lock;
+mod number;
+mod scene;
+mod select;
 mod switch;
 mod target;
 
@@ -48,7 +55,18 @@ use std::sync::{Arc, Weak};
 use target::Target;
 
 /// The services of all domains that have entities.
-const KINDS: [&Kind; 3] = [&light::LIGHT, &switch::SWITCH, &cover::COVER];
+const KINDS: [&Kind; 10] = [
+    &light::LIGHT,
+    &switch::SWITCH,
+    &cover::COVER,
+    &climate::CLIMATE,
+    &lock::LOCK,
+    &fan::FAN,
+    &button::BUTTON,
+    &select::SELECT,
+    &number::NUMBER,
+    &scene::SCENE,
+];
 
 /// What there is to ask of the entities of one domain.
 struct Kind {
@@ -73,6 +91,21 @@ struct Service {
 /// What a call asks of one entity, or why it cannot.
 type Ask = Box<dyn Fn(&Entity) -> Result<Command, String> + Send + Sync>;
 
+/// A service that takes nothing besides whom it is for, and for which an entity
+/// needs all of one of `needs`.
+const fn plain(
+    name: &'static str,
+    needs: &'static [u32],
+    read: fn(Fields<'_>) -> Result<Ask, String>,
+) -> Service {
+    Service {
+        name,
+        takes: &[],
+        needs,
+        read,
+    }
+}
+
 /// An entity as its device has reported it.
 struct Entity {
     state: State,
@@ -93,6 +126,50 @@ impl Entity {
     fn features(&self) -> Option<u32> {
         let features = self.state.attributes.get("supported_features")?.as_u64()?;
         u32::try_from(features).ok()
+    }
+
+    /// Whether it has said that it can do `feature`.
+    fn can(&self, feature: u32) -> bool {
+        self.features()
+            .is_some_and(|features| features & feature != 0)
+    }
+
+    /// The words in the attribute `name`, a list.
+    fn words(&self, name: &str) -> Vec<&str> {
+        let list = self.state.attributes.get(name).and_then(Value::as_array);
+        let words = list.into_iter().flatten().filter_map(Value::as_str);
+        words.collect()
+    }
+
+    /// `word`, the field `name`, if it is in the attribute `list`.
+    fn one_of(&self, list: &str, name: &str, word: &str) -> Result<String, String> {
+        let known = self.words(list);
+        if known.is_empty() {
+            Err(format!("the device has no `{list}`"))
+        } else if known.contains(&word) {
+            Ok(word.to_owned())
+        } else {
+            let known = known.join("`, `");
+            Err(format!("the device takes `{known}` for `{name}`"))
+        }
+    }
+
+    /// `value`, the field `name`, if it is not beyond the limits that are in
+    /// the attributes `least` and `most`, or the ones given here.
+    fn within(
+        &self,
+        name: &str,
+        value: f64,
+        least: (&str, f64),
+        most: (&str, f64),
+    ) -> Result<f64, String> {
+        let limit = |(attribute, usual)| self.number(attribute).unwrap_or(usual);
+        let (least, most) = (limit(least), limit(most));
+        if (least..=most).contains(&value) {
+            Ok(value)
+        } else {
+            Err(format!("the device takes {least} to {most} for `{name}`"))
+        }
     }
 }
 

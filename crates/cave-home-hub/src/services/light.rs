@@ -18,7 +18,7 @@
 //!
 //! On with a brightness of 0 is off.
 
-use super::fields::{Fields, byte, list, number, text, whole, within};
+use super::fields::{Fields, byte, list, number, text, transition, whole, within};
 use super::{Ask, Entity, Kind, Service};
 use crate::Command;
 use crate::color::{self, Whites};
@@ -26,7 +26,6 @@ use crate::command::{Color, Flash, TurnOff, TurnOn};
 use crate::feature::light::{EFFECT, FLASH, TRANSITION};
 use serde_json::Value;
 use std::num::NonZeroU8;
-use std::time::Duration;
 
 const LEVELS: [&str; 4] = [
     "brightness",
@@ -197,17 +196,15 @@ fn turn_off(off: TurnOff, light: &Entity) -> Command {
 }
 
 fn read_off(fields: Fields<'_>) -> Result<TurnOff, String> {
-    let transition = fields.get("transition").map(|value| {
-        let seconds = number("transition", value)?;
-        Ok::<_, String>(Duration::from_secs_f64(seconds.clamp(0.0, 6553.0)))
-    });
+    let time = fields.get("transition");
+    let time = time.map(|value| transition("transition", value));
     let flash = fields.get("flash").map(|value| match value.as_str() {
         Some("short") => Ok(Flash::Short),
         Some("long") => Ok(Flash::Long),
         _ => Err("takes `short` or `long` for `flash`".to_owned()),
     });
     Ok(TurnOff {
-        transition: transition.transpose()?,
+        transition: time.transpose()?,
         flash: flash.transpose()?,
     })
 }

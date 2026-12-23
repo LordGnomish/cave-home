@@ -7,8 +7,10 @@
 //! part behind it is left out. Only `true` and `false` are no numbers here,
 //! which Python takes for 1 and 0.
 
+use crate::command::Percent;
 use serde_json::{Map, Value};
 use std::ops::RangeInclusive;
+use std::time::Duration;
 
 /// The fields of a call, by name.
 #[derive(Clone, Copy)]
@@ -99,6 +101,35 @@ pub fn within(name: &str, value: f64, range: RangeInclusive<f64>) -> Result<f64,
         let (least, most) = (range.start(), range.end());
         Err(format!("takes {least} to {most} for `{name}`"))
     }
+}
+
+/// The part of a hundred in `value`, the field `name`.
+pub fn percent(name: &str, value: &Value) -> Result<Percent, String> {
+    let value = within(name, whole(name, value)?, 0.0..=100.0)?;
+    Percent::new(byte(value)).ok_or_else(|| format!("takes 0 to 100 for `{name}`"))
+}
+
+/// The seconds in `value`, the field `name`: at least none, and not more than a
+/// light and a scene of Home Assistant can have (`VALID_TRANSITION`,
+/// `components/light/__init__.py`).
+pub fn transition(name: &str, value: &Value) -> Result<Duration, String> {
+    let seconds = number(name, value)?.clamp(0.0, 6553.0);
+    Ok(Duration::from_secs_f64(seconds))
+}
+
+/// Yes or no in `value`, the field `name`, also as a word or a number.
+pub fn yes_or_no(name: &str, value: &Value) -> Result<bool, String> {
+    let said = match value {
+        Value::Bool(said) => Some(*said),
+        Value::String(word) => match word.trim().to_lowercase().as_str() {
+            "1" | "true" | "yes" | "on" | "enable" => Some(true),
+            "0" | "false" | "no" | "off" | "disable" => Some(false),
+            _ => None,
+        },
+        Value::Number(number) => number.as_f64().map(|number| number != 0.0),
+        _ => None,
+    };
+    said.ok_or_else(|| format!("takes `true` or `false` for `{name}`"))
 }
 
 /// The list in `value`, the field `name`, of as many entries as asked for.
