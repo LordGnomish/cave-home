@@ -516,6 +516,36 @@ mod tests {
         Ok(())
     }
 
+    /// After a power cut the router is not there yet, and five of them ask it for
+    /// something. And the system does not wait for more than a minute when the
+    /// home is to stop.
+    #[tokio::test(start_paused = true)]
+    async fn many_that_are_slow_have_a_time_together() -> TestResult {
+        let (place, diary) = (Place::new()?, Diary::new());
+        let parts: Vec<Box<dyn Part>> = (0..5)
+            .map(|_| {
+                let slow = Duration::from_secs(40);
+                Box::new(Actor {
+                    slow,
+                    ..actor("slow", &diary)
+                }) as Box<dyn Part>
+            })
+            .collect();
+        let adapters = Adapters::start(parts, place.with()).await;
+        let tries = [0, 10, 20, 21, 22].map(|at| (at, "slow tries"));
+        expect(&diary, &tries);
+        assert_eq!(diary.begin.elapsed().as_secs(), 23);
+        // All of them run in the end.
+        sleep(Duration::from_secs(60)).await;
+        diary.take();
+        let begin = Instant::now();
+        adapters.stop().await;
+        assert_eq!(begin.elapsed().as_secs(), 23);
+        let stops = [83, 93, 103, 104, 105].map(|at| (at, "slow stops"));
+        expect(&diary, &stops);
+        Ok(())
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_stop_does_not_wait_for_ever() -> TestResult {
         let (place, diary) = (Place::new()?, Diary::new());
