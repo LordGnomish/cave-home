@@ -12,6 +12,7 @@ mod forms;
 mod hours;
 mod lasting;
 mod limits;
+mod log;
 mod moments;
 mod once;
 mod problems;
