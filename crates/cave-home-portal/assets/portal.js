@@ -435,10 +435,18 @@
     }
   };
 
+  // When the page has moved under the finger.
+  let moved = -500;
+
   // The button of a question. The second tap of a double tap does not close it
   // again. A question that opens below the edge of the screen comes into sight,
   // so far that its answer is above the finger: whoever taps on does not say yes.
   document.addEventListener("click", (event) => {
+    if (performance.now() - moved < 500) {
+      // It was for what was there before.
+      event.preventDefault();
+      return;
+    }
     const button = event.target.closest("summary");
     const place = button && button.closest("[data-entity], .together");
     if (!place) return;
@@ -457,7 +465,7 @@
       if (!question.open || below <= 0) return;
       const answers = question.querySelectorAll("button");
       const last = answers[answers.length - 1].getBoundingClientRect();
-      touch(spotOf(button, place));
+      moved = performance.now();
       scrollBy(0, Math.min(Math.max(below, last.bottom + 24 - clientY), top));
     });
   });
