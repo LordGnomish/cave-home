@@ -119,12 +119,15 @@ impl Clock {
         let runtime = Handle::try_current().map_err(|_| {
             HassError::msg("a rule by the clock can only be made in a Tokio runtime")
         })?;
+        // One reading for the alarm and for a timer that starts with it: what
+        // is due before the first turn of that task is due all the same.
+        let now = alarms.shared.face.hands.read();
         let mut set = alarms.shared.set.lock();
         let number = set.next;
         set.next += 1;
         let entry = Entry {
             times,
-            due: times.next(self.utc_now(), &alarms.shared.face.zone),
+            due: times.next(now.shown, &alarms.shared.face.zone),
             rang: None,
             ring: Arc::new(ring),
         };
@@ -132,7 +135,8 @@ impl Clock {
         drop(set);
         let mut keeper = alarms.timer.lock();
         if keeper.as_ref().is_none_or(AbortHandle::is_finished) {
-            *keeper = Some(runtime.spawn(keep(alarms.shared.clone())).abort_handle());
+            let task = runtime.spawn(keep(alarms.shared.clone(), now));
+            *keeper = Some(task.abort_handle());
         } else {
             alarms.shared.changed.notify_one();
         }
@@ -165,10 +169,9 @@ impl Drop for Alarms {
     }
 }
 
-/// The timer.
-async fn keep(alarms: Arc<Shared>) {
+/// The timer. The clock was looked at `before`.
+async fn keep(alarms: Arc<Shared>, mut before: Reading) {
     let hands = &alarms.face.hands;
-    let mut before = hands.read();
     loop {
         let now = hands.read();
         let due = alarms.set.lock().due(before, now, &alarms.face);
