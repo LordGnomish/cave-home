@@ -56,6 +56,10 @@ const NEVER: &str = "never";
 /// (`PRIVACY_ZONE_NAME` of `uiprotect`).
 const PRIVACY_ZONE: &str = "pyufp_privacy_zone";
 
+/// How often the cameras are looked at although the console has said nothing
+/// (`DEVICE_UPDATE_INTERVAL` of `uiprotect`).
+const LOOK_EVERY: Duration = Duration::from_secs(15 * 60);
+
 /// How many rings are remembered, so that one is not heard twice.
 const RINGS: usize = 32;
 
@@ -200,6 +204,8 @@ pub struct ProtectSide {
     watch: Watch,
     /// The clock of `watch` begins here.
     start: Instant,
+    /// When the home has seen all of it.
+    looked: Instant,
     /// The settings for all cameras.
     console: Value,
     /// The last rings, the oldest first.
@@ -271,6 +277,7 @@ impl ProtectSide {
             shown: Shown::new(home, PLATFORM),
             watch: Watch::default(),
             start: Instant::now(),
+            looked: Instant::now(),
             console: Value::Null,
             rings: VecDeque::new(),
         }
@@ -665,6 +672,7 @@ impl Side for ProtectSide {
             // What has ended meanwhile was not heard.
             self.watch.forget();
         }
+        self.looked = Instant::now();
         self.console = all.console;
         let cameras: BTreeMap<String, Value> = all
             .cameras
@@ -725,6 +733,10 @@ impl Side for ProtectSide {
     fn moment(&mut self) -> std::result::Result<(), Refused> {
         let over = self.watch.ends_by(self.now());
         self.tell(over, None)
+    }
+
+    fn next_look(&self) -> Option<Instant> {
+        Some(self.looked + LOOK_EVERY)
     }
 }
 

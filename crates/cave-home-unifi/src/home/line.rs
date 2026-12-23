@@ -34,6 +34,10 @@ const LOOK_PAUSE: Duration = Duration::from_secs(2);
 /// be things at the console that it tells about and does not list.
 const LOOK_GAP: Duration = Duration::from_secs(10);
 
+/// How long after a look for no reason the next one may come. A console that
+/// has too much to do does not get more to do because of it.
+const IDLE_GAP: Duration = Duration::from_secs(30);
+
 /// How much the console may say during a look, in bytes. When it is more, the
 /// home looks once more instead.
 const MOST_MEANWHILE: usize = 4 * 1024 * 1024;
@@ -258,9 +262,13 @@ impl<W: Wire, S: Side<All = W::All>> Line<W, S> {
         let wire = self.wire.clone();
         let mut looking: Option<BoxFuture<'_, Result<W::All>>> = None;
         let mut look_at = None;
+        // Whether somebody needs the look that is on its way.
+        let mut is_needed = false;
         let mut may_wonder_at = Instant::now();
+        let mut may_idle_at = Instant::now();
         let mut meanwhile = Meanwhile::default();
         loop {
+            let idle_at = self.side.next_look().map(|at| at.max(may_idle_at));
             let told = tokio::select! {
                 biased;
                 () = has_ended(&mut self.stop) => return End::Stopped,
@@ -296,7 +304,9 @@ impl<W: Wire, S: Side<All = W::All>> Line<W, S> {
                         }
                         Err(error) => {
                             tracing::debug!(target: "cave_home_unifi", "a look has failed: {error}");
-                            look_at = Some(Instant::now() + LOOK_PAUSE);
+                            if is_needed {
+                                look_at = Some(Instant::now() + LOOK_PAUSE);
+                            }
                             Ok(())
                         }
                     }
@@ -309,7 +319,14 @@ impl<W: Wire, S: Side<All = W::All>> Line<W, S> {
                 // this one, which may be too old for that.
                 () = until(look_at), if looking.is_none() => {
                     look_at = None;
+                    is_needed = true;
                     may_wonder_at = Instant::now() + LOOK_GAP;
+                    looking = Some(wire.look());
+                    Ok(())
+                }
+                () = until(idle_at), if looking.is_none() && look_at.is_none() => {
+                    is_needed = false;
+                    may_idle_at = Instant::now() + IDLE_GAP;
                     looking = Some(wire.look());
                     Ok(())
                 }

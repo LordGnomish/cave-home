@@ -62,6 +62,11 @@ const ALWAYS: [&str; 3] = ["mac", "name", "oui"];
 /// is somewhere else.
 pub const LONGEST_AWAY_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// How long the console may say nothing about any phone before it is asked. Its
+/// stream can be open and silent (`WEBSOCKET_FALLBACK_INTERVAL` of Home
+/// Assistant).
+const QUIET: Duration = Duration::from_secs(30);
+
 type Fields = Map<String, Value>;
 
 /// What the home knows a phone by, and the switch for a device.
@@ -218,6 +223,8 @@ pub struct NetworkSide {
     start: Instant,
     /// `None` if the console does not say how late it is.
     clock: Option<Clock>,
+    /// When the console has said something about any phone.
+    heard: Instant,
 }
 
 impl NetworkSide {
@@ -253,6 +260,7 @@ impl NetworkSide {
             wifi: BTreeMap::new(),
             start: Instant::now(),
             clock: None,
+            heard: Instant::now(),
         }
     }
 
@@ -446,6 +454,7 @@ impl Side for NetworkSide {
 
     fn show(&mut self, all: NetworkAll, is_new: bool) -> std::result::Result<(), Refused> {
         self.clock = all.clock;
+        self.heard = Instant::now();
         let (now, delay) = (self.now(), self.settings.away_after);
         if is_new {
             // Nobody has listened. Whoever was at home then is given time: the
@@ -520,6 +529,9 @@ impl Side for NetworkSide {
             return Ok(Next::Listen);
         };
         let about = message["meta"]["message"].as_str().unwrap_or_default();
+        if about == "sta:sync" {
+            self.heard = Instant::now();
+        }
         for item in message["data"].as_array().into_iter().flatten() {
             match about {
                 "sta:sync" => {
@@ -573,6 +585,10 @@ impl Side for NetworkSide {
             self.show_client(address)?;
         }
         Ok(())
+    }
+
+    fn next_look(&self) -> Option<Instant> {
+        Some(self.heard + QUIET)
     }
 }
 
