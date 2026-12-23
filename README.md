@@ -136,9 +136,10 @@ sudo systemctl restart cave-home
   shows.
 - When a rule cannot do its work later on, the log says that too.
 
-Not possible yet, for example: rules by the clock or the sun, a state that has
-to last (`for`), an action for a whole room. The home says so instead of
-leaving something out.
+Rules by the clock go by the time zone of the computer the home runs on.
+
+Not possible yet, for example: rules by the sun, an action for a whole room.
+The home says so instead of leaving something out.
 [The whole list](crates/cave-home-automation/parity.manifest.toml) is under
 `[[unmapped]]`, with what each part needs.
 

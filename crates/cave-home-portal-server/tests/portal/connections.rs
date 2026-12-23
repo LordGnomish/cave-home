@@ -2,8 +2,10 @@
 //! How many browsers the home talks to at once.
 
 use crate::client::Client;
-use crate::support::{Hub, Scratch, TestError, TestResult};
+use crate::support::{Does, Hub, Scratch, TestError, TestResult};
+use cave_home_hub::ControlError;
 use std::net::{IpAddr, Ipv4Addr};
+use tokio::task::yield_now;
 
 const REQUEST: &str = "GET /attic HTTP/1.1\r\nHost: hub\r\n\r\n";
 
@@ -37,26 +39,103 @@ async fn connected(hub: &Hub, computer: IpAddr, count: usize) -> Result<Vec<Clie
     Ok(clients)
 }
 
+/// All but one of the connections there can be, from two computers.
+async fn nearly_all(hub: &Hub) -> Result<Vec<Client>, TestError> {
+    let mut clients = connected(hub, computer(2), OF_ONE_ADDRESS).await?;
+    clients.extend(connected(hub, computer(3), AT_ONCE - OF_ONE_ADDRESS - 1).await?);
+    Ok(clients)
+}
+
+/// All the connections there can be. The last one has not asked for anything.
+async fn a_full_house(hub: &Hub) -> Result<Vec<Client>, TestError> {
+    let mut clients = nearly_all(hub).await?;
+    clients.push(Client::connect_from(computer(3), hub.address).await?);
+    Ok(clients)
+}
+
 #[tokio::test]
-async fn one_more_than_there_is_room_for_waits_and_nobody_else_does() -> TestResult {
+async fn while_there_is_a_place_left_a_connection_has_as_many_answers_as_it_wants() -> TestResult {
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
-    let mut clients = connected(&hub, computer(1), OF_ONE_ADDRESS).await?;
-    clients.extend(connected(&hub, computer(2), AT_ONCE - OF_ONE_ADDRESS).await?);
+    let mut clients = nearly_all(&hub).await?;
+    for _ in 0..3 {
+        for client in &mut clients {
+            is_served(client).await?;
+        }
+    }
+    assert_eq!(hub.lines.all(), [""; 0]);
+    hub.stop().await
+}
 
-    let mut waiting = Client::connect_from(computer(3), hub.address).await?;
+/// A connection is closed with its next answer then, so whoever waits has a
+/// place soon. The browser of the other one opens another connection when it
+/// needs one.
+#[tokio::test]
+async fn one_more_than_there_is_room_for_has_the_place_of_the_next_one_that_is_answered()
+-> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let mut clients = a_full_house(&hub).await?;
+    let mut waiting = Client::connect_from(computer(4), hub.address).await?;
     waiting.send(REQUEST).await?;
-    for client in &mut clients {
-        is_served(client).await?;
+    // Whoever says nothing keeps the place, up to the end of its time.
+    while hub.lines.all().is_empty() {
+        yield_now().await;
     }
     assert!(!waiting.has_heard()?, "there was room for one more");
 
-    drop(clients.pop());
+    let mut next = clients.swap_remove(0);
+    next.send(REQUEST).await?;
+    let answer = next.answer().await?;
+    assert_eq!(answer.status, 404);
+    assert_eq!(answer.header("connection"), Some("close"));
+    assert_eq!(next.rest().await?, "");
+    drop(next);
     assert_eq!(waiting.answer().await?.status, 404);
-    for client in &mut clients {
-        is_served(client).await?;
-    }
+    // With room for others nobody has to go any more.
+    drop(clients);
+    let mut another = connected(&hub, computer(4), 1).await?.remove(0);
+    is_served(&mut another).await?;
+
+    // The person at the hub is told, and not each time.
+    let lines = hub.lines.all();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("nobody else can open"), "{lines:?}");
     hub.stop().await
+}
+
+/// The page has told its reader by then that the button did not work.
+#[tokio::test]
+async fn what_a_browser_has_given_up_while_it_waited_is_not_done_any_more() -> TestResult {
+    // This lamp stays off, so every press asks it.
+    static WITHOUT_POWER: ControlError = ControlError::Unreachable(String::new());
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let does = Does::Nothing(&WITHOUT_POWER);
+    let (lamp, mut asked) = hub.add_switched("light", "Lamp", "off", does)?;
+    let mut browser = hub.signed_in("en").await?;
+    let token = browser.get("/").await?.token()?;
+    let origin = format!("http://{}", hub.address);
+    let fields = [
+        ("entity", &*lamp),
+        ("action", "turn_on"),
+        ("token", &*token),
+    ];
+    let press = browser.form("/action", &origin, &fields);
+
+    let clients = a_full_house(&hub).await?;
+    let mut gives_up = hub.client().await?;
+    gives_up.send(&press).await?;
+    drop(gives_up);
+    let mut waits = hub.client().await?;
+    waits.send(&press).await?;
+    drop(clients);
+    assert_eq!(waits.answer().await?.status, 503);
+    // Whatever was begun has come to its end then.
+    hub.stop().await?;
+    asked.try_recv()?;
+    assert!(asked.try_recv().is_err(), "it was asked twice");
+    Ok(())
 }
 
 #[tokio::test]

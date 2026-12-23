@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! One connection of a browser, from its first request to its last answer.
 
+use crate::guests::Room;
 use crate::limits::{LARGEST_HEAD, TIME_FOR_A_HEAD};
 use crate::patience::Patient;
 use crate::portal::Ending;
 use crate::site::Site;
+use hyper::header::{CONNECTION, HeaderValue};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
@@ -12,18 +14,48 @@ use std::convert::Infallible;
 use std::net::IpAddr;
 use std::pin::pin;
 use std::sync::Arc;
-use tokio::io::{AsyncRead, AsyncWrite};
+use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite, Interest};
+use tokio::net::TcpStream;
+use tokio::time::{sleep, timeout};
+
+/// Whether the browser has closed the connection before anybody has looked at
+/// it. It may have waited for its turn for long, and its page has told the
+/// reader by now that the button did not work. So it must not work any more.
+pub async fn is_given_up(stream: &TcpStream) -> bool {
+    // tokio takes a new connection for open until it has asked the system,
+    // which it does before the next timer is due.
+    sleep(Duration::from_millis(1)).await;
+    let state = timeout(Duration::ZERO, stream.ready(Interest::READABLE)).await;
+    matches!(state, Ok(Ok(state)) if state.is_read_closed())
+}
 
 /// Answer the requests that come from `address` over `stream` until the
 /// browser closes it, takes too long, or the Portal is `closing`. A request
 /// that is being answered then is answered to the end.
-pub async fn serve<T>(stream: T, address: IpAddr, site: Arc<Site>, mut closing: Ending)
-where
+///
+/// While there is no `room` for anybody else the connection ends with its next
+/// answer, and whoever waits has its place. The browser opens another one when
+/// it needs it, and may have to wait then.
+pub async fn serve<T>(
+    stream: T,
+    address: IpAddr,
+    site: Arc<Site>,
+    room: Arc<Room>,
+    mut closing: Ending,
+) where
     T: AsyncRead + AsyncWrite + Unpin,
 {
     let answers = service_fn(move |request| {
-        let site = site.clone();
-        async move { Ok::<_, Infallible>(site.answer(address, request).await) }
+        let (site, room) = (site.clone(), room.clone());
+        async move {
+            let mut answer = site.answer(address, request).await;
+            if room.is_full() {
+                let close = HeaderValue::from_static("close");
+                answer.headers_mut().insert(CONNECTION, close);
+            }
+            Ok::<_, Infallible>(answer)
+        }
     });
     let patient = Patient::new(stream, closing.clone());
     let connection = http1::Builder::new()
@@ -56,7 +88,7 @@ mod tests {
     use crate::streams::Stream;
     use crate::testing::{Hub, TestError, TestResult};
     use cave_home_hub::Attributes;
-    use cave_home_portal::live::HOME_CHANGED;
+    use cave_home_portal::live::{HOME_CHANGED, STILL_THERE};
     use std::task::{Context, Poll, Waker};
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
@@ -216,6 +248,35 @@ mod tests {
         Ok(())
     }
 
+    /// hyper is between the two, and looks at the connection anew with
+    /// everything that arrives.
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_that_is_done_ends_in_time_whatever_arrives() -> TestResult {
+        const NOW_AND_THEN: Duration = Duration::from_millis(300);
+        let hub = Hub::new()?;
+        let head = head_of_a_form("/attic", &Cookie::new()?, 1_000_000);
+        for has_sent in [0, 30_000] {
+            let mut connection = hub.connect(ROOM);
+            let browser = &mut connection.browser;
+            browser.write_all(head.as_bytes()).await?;
+            browser.write_all(&vec![b'x'; has_sent]).await?;
+            until(browser, "</html>").await?;
+            let begun = Instant::now();
+            while !connection.serving.is_finished() && begun.elapsed() < 10 * TIME_TO_HEAR {
+                // It cannot be sent any more once the connection is closed.
+                let _ = connection.browser.write_u8(b'x').await;
+                sleep(NOW_AND_THEN).await;
+            }
+            let took = begun.elapsed();
+            assert!(took >= TIME_TO_HEAR, "{took:?} after {has_sent} bytes");
+            assert!(
+                took <= TIME_TO_HEAR + NOW_AND_THEN,
+                "{took:?} after {has_sent} bytes"
+            );
+        }
+        Ok(())
+    }
+
     /// Nobody is waited for at the stop who has had an answer.
     #[tokio::test(start_paused = true)]
     async fn a_stop_does_not_wait_for_the_rest_of_what_is_refused() -> TestResult {
@@ -270,6 +331,7 @@ mod tests {
         browser.write_all(request.as_bytes()).await?;
         let head = until(browser, "\r\n\r\n").await?;
         assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+        assert_eq!(part(browser).await?, STILL_THERE);
         Ok(())
     }
 

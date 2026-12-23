@@ -27,10 +27,12 @@ pub struct Patient<T> {
     /// The Portal waits for nobody who has had an answer when it stops.
     stopping: Ending,
     /// By when what is being written has to be gone, `None` if there is
-    /// nothing. At the end, by when the browser has to be done.
+    /// nothing.
     due: Option<Instant>,
-    /// Whether everything has been written that ever will be.
-    is_shut: bool,
+    /// By when the browser has to be done, once everything has been written
+    /// that ever will be. hyper flushes each time before it asks for the end,
+    /// so this is not kept in `due`.
+    listens_until: Option<Instant>,
     clock: Option<Pin<Box<Sleep>>>,
 }
 
@@ -40,7 +42,7 @@ impl<T> Patient<T> {
             stream,
             stopping,
             due: None,
-            is_shut: false,
+            listens_until: None,
             clock: None,
         }
     }
@@ -116,14 +118,12 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncWrite for Patient<T> {
     /// read and thrown away until the browser is done as well, for
     /// [`TIME_TO_HEAR`] at most.
     fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        if !self.is_shut {
+        let until = if let Some(until) = self.listens_until {
+            until
+        } else {
             ready!(Pin::new(&mut self.stream).poll_shutdown(context))?;
-            self.is_shut = true;
-            self.due = None;
-        }
-        let due = *self
-            .due
-            .get_or_insert_with(|| Instant::now() + TIME_TO_HEAR);
+            *self.listens_until.insert(Instant::now() + TIME_TO_HEAR)
+        };
         // Somebody who always has more to send never lets it come to a wait, so
         // the clock is looked at after every piece, and other connections have
         // their turn after some.
@@ -132,14 +132,14 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncWrite for Patient<T> {
             let mut buffer = ReadBuf::new(&mut scratch);
             match Pin::new(&mut self.stream).poll_read(context, &mut buffer) {
                 Poll::Ready(Ok(())) if !buffer.filled().is_empty() => {
-                    if Instant::now() >= due {
+                    if Instant::now() >= until {
                         return Poll::Ready(Ok(()));
                     }
                 }
                 // The other side is done as well, or gone.
                 Poll::Ready(_) => return Poll::Ready(Ok(())),
                 Poll::Pending if self.stopping.has_begun() => return Poll::Ready(Ok(())),
-                Poll::Pending => return self.wait(due, context).map(Ok),
+                Poll::Pending => return self.wait(until, context).map(Ok),
             }
         }
         context.waker().wake_by_ref();
