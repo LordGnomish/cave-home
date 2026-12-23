@@ -76,12 +76,10 @@ async fn a_wall_switch_starts_a_rule() -> TestResult {
   triggers:
     - trigger: state
       entity_id: event.sink_left_wall_switch
-      not_from: unavailable
   conditions:
-    - condition: state
-      entity_id: event.sink_left_wall_switch
-      attribute: event_type
-      state: 'on'
+    - condition: template
+      value_template: >-
+        {{ state_attr('event.sink_left_wall_switch', 'event_type') == 'on' }}
   actions:
     - action: homeassistant.turn_off
       target:

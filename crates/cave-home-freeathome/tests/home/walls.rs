@@ -104,16 +104,18 @@ async fn what_is_only_repeated_is_no_press() -> TestResult {
         .until("the press is there", || house.state(id) != "unknown")
         .await?;
     let pressed = house.state(id);
+    // An automation would take anything else for a press.
+    let changes = Changes::of(&house.home, id);
 
     // The access point starts again, and the switch was not touched.
     house.point.goes_away().await;
     house.until_it_is(FreeAtHomeStatus::Away).await?;
-    assert_eq!(house.state(id), "unavailable");
     house.point.comes_back().await?;
     house.until_it_is(FreeAtHomeStatus::Connected).await?;
     house.until_state("light.kitchen_ceiling", "on").await?;
     house.until_heard().await?;
     assert_eq!(house.state(id), pressed);
     assert_eq!(house.attribute(id, "event_type"), json!("on"));
+    assert_eq!(changes.so_far(), Vec::<String>::new());
     house.stop().await
 }

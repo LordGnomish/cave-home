@@ -1,61 +1,104 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 cave-home contributors
-//! The async SysAP client: real REST + WebSocket I/O over the tested cores.
+//! The way to a System Access Point: requests over HTTPS, and the WebSocket on
+//! which it says what changes.
 //!
-//! Everything network-shaped lives here and nowhere else. The request shapes,
-//! event parsing, state cache and metrics are all pure and tested in their own
-//! modules; this module wires them to `reqwest` (REST) and `tokio-tungstenite`
-//! (the live WebSocket), so the untestable surface is as thin as possible. The
-//! WebSocket read loop ([`run_event_loop`]) is generic over the stream, so the
-//! live-update path is exercised in tests with an in-memory message stream.
+//! No request goes through a proxy or follows a redirect, none waits without a
+//! limit, and no answer is longer than [`LONGEST_ANSWER`]. The other end has to
+//! have the certificate it had before ([`crate::tls`]).
 
+use std::fmt;
 use std::sync::Arc;
-use std::time::Instant;
-
-use futures_util::{Stream, StreamExt as _};
-use tokio_tungstenite::Connector;
-use tokio_tungstenite::tungstenite::http::HeaderValue;
-use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
-use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+use std::time::Duration;
 
 use cave_home_free_home::{ChannelId, DatapointId, DeviceSerial, SysAp};
+use futures_util::{SinkExt as _, StreamExt as _};
+use parking_lot::Mutex;
+use reqwest::Url;
+use serde_json::Value as Json;
+use tokio::net::TcpStream;
+use tokio::time::{Instant, timeout, timeout_at};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
+use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode};
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
+use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
 
 use crate::config::ClientConfig;
-use crate::device::Device;
 use crate::error::{FreeAtHomeError, Result};
 use crate::event::{FreeAtHomeEvent, parse_ws_frame};
 use crate::metrics::Metrics;
-use crate::model::{ConfigurationResponse, DeviceListResponse};
+use crate::model::DeviceListResponse;
 use crate::rest::{HttpMethod, RestRequest};
+use crate::tls::AccessPointCertificate;
+
+/// How long the access point has to take a connection.
+const CONNECT_LIMIT: Duration = Duration::from_secs(5);
+
+/// How long it has for an answer, and for opening the WebSocket.
+const ANSWER_LIMIT: Duration = Duration::from_secs(10);
+
+/// How long it has for the whole configuration, which is a large answer from a
+/// small computer.
+const CONFIGURATION_LIMIT: Duration = Duration::from_secs(60);
+
+/// The longest answer that is read. A device with four channels takes about ten
+/// kilobytes, so this is room for some hundreds of them.
+pub const LONGEST_ANSWER: usize = 8 * 1024 * 1024;
+
+/// The longest message on the WebSocket, which can have several whole devices
+/// in it.
+const LONGEST_MESSAGE: usize = 2 * 1024 * 1024;
 
 /// A connected (or connectable) free@home System Access Point client.
 #[derive(Clone)]
 pub struct FreeAtHomeClient {
     http: reqwest::Client,
     config: ClientConfig,
+    certificate: Arc<AccessPointCertificate>,
+    socket_tls: Arc<rustls::ClientConfig>,
     metrics: Arc<Metrics>,
     /// The resolved SysAP UUID (datapoint/device paths are addressed by it).
     /// Seeded from the config override, otherwise learned from the first
     /// devicelist/configuration response. Shared across clones.
-    sysap_uuid: Arc<std::sync::Mutex<Option<String>>>,
+    sysap_uuid: Arc<Mutex<Option<String>>>,
+}
+
+impl fmt::Debug for FreeAtHomeClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FreeAtHomeClient")
+            .field("config", &self.config)
+            .finish_non_exhaustive()
+    }
 }
 
 impl FreeAtHomeClient {
-    /// Build a client from a connection config.
-    ///
-    /// Honours [`ClientConfig::insecure_tls`] for REST by accepting a
-    /// self-signed SysAP certificate.
-    pub fn new(config: ClientConfig) -> Result<Self> {
+    /// Build a client from a connection config, for the access point with this
+    /// `certificate`.
+    pub fn new(config: ClientConfig, certificate: &Arc<AccessPointCertificate>) -> Result<Self> {
+        let host = config.host();
+        let is_plain = !host.is_empty() && !host.contains(['/', '\\', '?', '#', '@']);
+        Url::parse(&config.rest_base_url())
+            .ok()
+            .filter(|url| is_plain && url.has_host())
+            .ok_or_else(|| FreeAtHomeError::Config(format!("`{}` is no address", config.host())))?;
+        let failed = |e: rustls::Error| FreeAtHomeError::Config(e.to_string());
         let http = reqwest::Client::builder()
-            .danger_accept_invalid_certs(config.insecure_tls())
+            .use_preconfigured_tls(certificate.client().map_err(failed)?)
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(CONNECT_LIMIT)
             .build()
             .map_err(|e| FreeAtHomeError::Http(e.to_string()))?;
         let seed = config.sysap_uuid().map(ToString::to_string);
         Ok(Self {
             http,
             config,
+            certificate: certificate.clone(),
+            socket_tls: Arc::new(certificate.client().map_err(failed)?),
             metrics: Arc::new(Metrics::new()),
-            sysap_uuid: Arc::new(std::sync::Mutex::new(seed)),
+            sysap_uuid: Arc::new(Mutex::new(seed)),
         })
     }
 
@@ -64,76 +107,68 @@ impl FreeAtHomeClient {
         &self.config
     }
 
+    /// The certificate the access point has to have.
+    pub const fn certificate(&self) -> &Arc<AccessPointCertificate> {
+        &self.certificate
+    }
+
     /// The shared metrics registry.
     pub fn metrics(&self) -> &Metrics {
         &self.metrics
     }
 
-    /// The `Authorization` header this client sends, if using Basic auth.
-    pub fn authorization_header(&self) -> Option<String> {
+    /// The `Authorization` header this client sends.
+    pub fn authorization_header(&self) -> String {
         self.config.auth().basic_auth_header_value()
     }
 
     /// Issue one REST request and return the response body.
     pub async fn send_rest(&self, request: RestRequest) -> Result<String> {
         let url = request.url(&self.config.rest_base_url());
-        let mut builder = match request.method() {
+        let builder = match request.method() {
             HttpMethod::Get => self.http.get(url),
             HttpMethod::Put => {
                 let body = request.body().unwrap_or_default().to_string();
                 self.http.put(url).body(body)
             }
         };
-        if let Some(auth) = self.authorization_header() {
-            builder = builder.header(reqwest::header::AUTHORIZATION, auth);
-        }
-
+        let limit = match request {
+            RestRequest::Configuration => CONFIGURATION_LIMIT,
+            _ => ANSWER_LIMIT,
+        };
         let start = Instant::now();
-        let response = builder.send().await.map_err(|e| {
-            self.metrics.record_error();
-            FreeAtHomeError::Http(e.to_string())
-        })?;
+        let answer = builder
+            .header(reqwest::header::AUTHORIZATION, self.authorization_header())
+            .timeout(limit)
+            .send()
+            .await;
         let elapsed = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-        self.metrics.observe_latency_ms(elapsed);
-
-        let status = response.status();
-        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-            self.metrics.record_auth_failure();
-            return Err(FreeAtHomeError::Auth(format!(
-                "SysAP rejected credentials ({status})"
-            )));
+        if answer.is_ok() {
+            self.metrics.observe_latency_ms(elapsed);
         }
-        if !status.is_success() {
-            self.metrics.record_error();
-            return Err(FreeAtHomeError::Http(format!("SysAP returned {status}")));
+        let body = match answer {
+            Ok(response) => read(response).await,
+            Err(error) => Err(failed(&error)),
+        };
+        match &body {
+            Ok(_) => {}
+            Err(FreeAtHomeError::Auth(_)) => self.metrics.record_auth_failure(),
+            Err(_) => self.metrics.record_error(),
         }
-        response
-            .text()
-            .await
-            .map_err(|e| FreeAtHomeError::Http(e.to_string()))
+        body
     }
 
-    /// Fetch the full SysAP configuration tree.
-    pub async fn configuration(&self) -> Result<ConfigurationResponse> {
-        let response =
-            ConfigurationResponse::parse(&self.send_rest(RestRequest::Configuration).await?)?;
-        if let Some((uuid, _)) = response.first_sysap() {
-            self.cache_uuid(uuid);
-        }
-        Ok(response)
-    }
-
-    /// Discover every device the SysAP exposes.
-    ///
-    /// Fetches the configuration tree and projects it (via the brain's topology
-    /// parser) into one typed [`Device`] per in-scope channel — actuators and
-    /// sensors alike — each carrying its function, room and last-reported state.
-    pub async fn discover(&self) -> Result<Vec<Device>> {
-        let raw = self.send_rest(RestRequest::Configuration).await?;
-        let sysap =
-            SysAp::parse_get_all(&raw).map_err(|e| FreeAtHomeError::Domain(e.to_string()))?;
-        self.cache_uuid(&sysap.id);
-        Ok(crate::discovery::discover(&sysap))
+    /// Fetch everything the access point knows: the devices with their
+    /// channels and datapoints, and the plan of the house.
+    pub async fn configuration(&self) -> Result<SysAp> {
+        let text = self.send_rest(RestRequest::Configuration).await?;
+        // Some megabytes of text keep a small computer busy for a while.
+        let house = tokio::task::spawn_blocking(move || SysAp::parse_get_all(&text)).await;
+        let house = house
+            .map_err(|e| FreeAtHomeError::Decode(e.to_string()))?
+            .map_err(|e| FreeAtHomeError::Decode(e.to_string()))?;
+        self.cache_uuid(&house.id);
+        Ok(house)
     }
 
     /// Fetch the device list.
@@ -160,25 +195,15 @@ impl FreeAtHomeClient {
         })
     }
 
-    /// Read the cached UUID, if known.
     fn cached_uuid(&self) -> Option<String> {
-        // The cache is a plain Option<String>; a poisoned lock still holds a
-        // consistent value, so recover rather than panic.
-        self.sysap_uuid
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        self.sysap_uuid.lock().clone()
     }
 
     /// Cache the learned UUID (first writer wins; refreshes are idempotent).
     fn cache_uuid(&self, uuid: &str) {
-        let mut guard = self
-            .sysap_uuid
+        self.sysap_uuid
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.is_none() {
-            *guard = Some(uuid.to_string());
-        }
+            .get_or_insert_with(|| uuid.to_string());
     }
 
     /// Fetch one device's detail document.
@@ -195,11 +220,16 @@ impl FreeAtHomeClient {
         datapoint: DatapointId,
     ) -> Result<String> {
         let uuid = self.sysap_uuid().await?;
-        self.send_rest(RestRequest::get_datapoint(uuid, serial, channel, datapoint))
-            .await
+        let request = RestRequest::get_datapoint(&uuid, serial, channel, datapoint);
+        let answer: Json = serde_json::from_str(&self.send_rest(request).await?)?;
+        answer[&uuid]["values"][0]
+            .as_str()
+            .map(ToString::to_string)
+            .ok_or_else(|| FreeAtHomeError::Decode("the answer has no value".to_string()))
     }
 
-    /// Write a value to one input datapoint.
+    /// Write a value to one input datapoint. It is done when the access point
+    /// says that it has taken it.
     pub async fn set_datapoint(
         &self,
         serial: DeviceSerial,
@@ -208,235 +238,193 @@ impl FreeAtHomeClient {
         value: impl Into<String>,
     ) -> Result<()> {
         let uuid = self.sysap_uuid().await?;
-        self.send_rest(RestRequest::set_datapoint(
-            uuid, serial, channel, datapoint, value,
-        ))
-        .await
-        .map(|_| ())
-    }
-
-    /// Open the live WebSocket, run the read loop, and reconnect with backoff.
-    ///
-    /// Runs until a fatal error; transient disconnects trigger a backed-off
-    /// reconnect. Each datapoint update increments the state-change counter
-    /// before `on_event` sees it.
-    pub async fn subscribe<F>(&self, mut on_event: F) -> Result<()>
-    where
-        F: FnMut(FreeAtHomeEvent),
-    {
-        let mut backoff = crate::reconnect::Backoff::new(
-            std::time::Duration::from_secs(1),
-            std::time::Duration::from_secs(60),
-        );
-        loop {
-            match self.connect_stream().await {
-                Ok(stream) => {
-                    backoff.reset();
-                    self.metrics.set_connected(true);
-                    let metrics = Arc::clone(&self.metrics);
-                    let result = run_event_loop(stream, |ev| {
-                        if ev.as_datapoint_update().is_some() {
-                            metrics.inc_state_changes();
-                        }
-                        on_event(ev);
-                    })
-                    .await;
-                    self.metrics.set_connected(false);
-                    result?;
-                }
-                Err(e) => {
-                    self.metrics.record_reconnect();
-                    tracing::warn!(error = %e, "free@home WebSocket connect failed; backing off");
-                    tokio::time::sleep(backoff.next_delay()).await;
-                }
-            }
-        }
-    }
-
-    /// Establish the authenticated WebSocket stream.
-    async fn connect_stream(
-        &self,
-    ) -> Result<
-        tokio_tungstenite::WebSocketStream<
-            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-        >,
-    > {
-        let mut request = self
-            .config
-            .ws_url()
-            .as_str()
-            .into_client_request()
-            .map_err(|e| FreeAtHomeError::WebSocket(e.to_string()))?;
-        if let Some(auth) = self.authorization_header() {
-            let value = HeaderValue::from_str(&auth)
-                .map_err(|e| FreeAtHomeError::WebSocket(e.to_string()))?;
-            request.headers_mut().insert(AUTHORIZATION, value);
-        }
-
-        let connector = if self.config.insecure_tls() {
-            Some(Connector::Rustls(insecure_rustls_config()?))
+        let request = RestRequest::set_datapoint(&uuid, serial, channel, datapoint, value);
+        let answer: Json = serde_json::from_str(&self.send_rest(request).await?)?;
+        // `{"<uuid>": {"result": "OK"}}`
+        let result = answer[&uuid]["result"].as_str().unwrap_or_default();
+        if result.eq_ignore_ascii_case("ok") {
+            Ok(())
         } else {
-            None
-        };
+            Err(FreeAtHomeError::Refused(format!("it says `{result}`")))
+        }
+    }
 
-        let (stream, _response) =
-            tokio_tungstenite::connect_async_tls_with_config(request, None, false, connector)
-                .await
-                .map_err(|e| FreeAtHomeError::WebSocket(e.to_string()))?;
-        Ok(stream)
+    /// Open the WebSocket. A `ping` goes out after so much silence, and the
+    /// connection is lost when there has been none of either for three times
+    /// as long.
+    pub async fn events(&self, ping: Duration) -> Result<Events> {
+        let failed = |e: SocketError| match e {
+            SocketError::Http(answer)
+                if [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN].contains(&answer.status()) =>
+            {
+                self.metrics.record_auth_failure();
+                FreeAtHomeError::Auth(format!("SysAP rejected credentials ({})", answer.status()))
+            }
+            e => FreeAtHomeError::WebSocket(e.to_string()),
+        };
+        let mut request = self.config.ws_url().into_client_request().map_err(failed)?;
+        let value = HeaderValue::from_str(&self.authorization_header())
+            .map_err(|e| FreeAtHomeError::WebSocket(e.to_string()))?;
+        request.headers_mut().insert(AUTHORIZATION, value);
+        let limits = WebSocketConfig {
+            max_message_size: Some(LONGEST_MESSAGE),
+            max_frame_size: Some(LONGEST_MESSAGE),
+            ..WebSocketConfig::default()
+        };
+        let connector = Connector::Rustls(self.socket_tls.clone());
+        let opening = tokio_tungstenite::connect_async_tls_with_config(
+            request,
+            Some(limits),
+            true,
+            Some(connector),
+        );
+        let (socket, _) = timeout(ANSWER_LIMIT, opening)
+            .await
+            .map_err(|_| FreeAtHomeError::WebSocket("no answer in time".to_string()))?
+            .map_err(failed)?;
+        let now = Instant::now();
+        Ok(Events {
+            socket,
+            ping,
+            heard_at: now,
+            asked_at: now,
+        })
     }
 }
 
-/// Drive a WebSocket message stream, decoding text frames into events.
-///
-/// Generic over the stream so the live-update path is unit-testable. Stops on a
-/// `Close` frame or when the stream ends; non-text frames are ignored.
-pub async fn run_event_loop<S, F>(mut stream: S, mut on_event: F) -> Result<()>
-where
-    S: Stream<Item = std::result::Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
-    F: FnMut(FreeAtHomeEvent),
-{
-    while let Some(message) = stream.next().await {
-        let message = message.map_err(|e| FreeAtHomeError::WebSocket(e.to_string()))?;
-        match message {
-            Message::Text(text) => {
-                for event in parse_ws_frame(&text)? {
-                    on_event(event);
+/// The text of an answer, if it is one.
+async fn read(mut response: reqwest::Response) -> Result<String> {
+    let status = response.status();
+    if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+        return Err(FreeAtHomeError::Auth(format!(
+            "SysAP rejected credentials ({status})"
+        )));
+    }
+    if !status.is_success() {
+        return Err(FreeAtHomeError::Refused(format!("SysAP returned {status}")));
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| failed(&e))? {
+        body.extend_from_slice(&chunk);
+        if body.len() > LONGEST_ANSWER {
+            return Err(FreeAtHomeError::Decode(
+                "the answer is too long".to_string(),
+            ));
+        }
+    }
+    String::from_utf8(body).map_err(|e| FreeAtHomeError::Decode(e.to_string()))
+}
+
+/// Why a request has no answer, with everything behind it: "connection
+/// refused" is not in the first sentence.
+fn failed(error: &reqwest::Error) -> FreeAtHomeError {
+    let mut text = error.to_string();
+    let mut cause = std::error::Error::source(error);
+    while let Some(error) = cause {
+        text = format!("{text}: {error}");
+        cause = error.source();
+    }
+    if error.is_timeout() {
+        FreeAtHomeError::Timeout(text)
+    } else {
+        FreeAtHomeError::Http(text)
+    }
+}
+
+/// What the access point says on the WebSocket. The connection ends when this
+/// is dropped.
+pub struct Events {
+    socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    ping: Duration,
+    /// When the last frame came, whatever was in it.
+    heard_at: Instant,
+    /// When the last ping went.
+    asked_at: Instant,
+}
+
+impl fmt::Debug for Events {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Events").finish_non_exhaustive()
+    }
+}
+
+impl Events {
+    /// What the next message says, `None` when the access point has ended the
+    /// connection. This can be dropped at any time without losing a message.
+    pub async fn next(&mut self) -> Result<Option<Vec<FreeAtHomeEvent>>> {
+        loop {
+            let deaf_at = self.heard_at + 3 * self.ping;
+            let ping_at = self.heard_at.max(self.asked_at) + self.ping;
+            match timeout_at(deaf_at.min(ping_at), self.socket.next()).await {
+                Ok(Some(frame)) => {
+                    self.heard_at = Instant::now();
+                    match frame.map_err(|e| FreeAtHomeError::WebSocket(e.to_string()))? {
+                        Message::Text(text) => return parse_ws_frame(&text).map(Some),
+                        Message::Close(_) => return Ok(None),
+                        _ => {}
+                    }
+                }
+                Ok(None) => return Ok(None),
+                Err(_) if Instant::now() >= deaf_at => {
+                    let silence = "nothing was heard for too long";
+                    return Err(FreeAtHomeError::WebSocket(silence.to_string()));
+                }
+                Err(_) => {
+                    self.asked_at = Instant::now();
+                    let ping = self.socket.send(Message::Ping(Vec::new()));
+                    if let Ok(sent) = timeout_at(deaf_at, ping).await {
+                        sent.map_err(|e| FreeAtHomeError::WebSocket(e.to_string()))?;
+                    }
                 }
             }
-            Message::Close(_) => break,
-            _ => {}
         }
     }
-    Ok(())
-}
-
-/// A rustls config that accepts any server certificate.
-///
-/// For LAN SysAPs that ship a self-signed certificate; gated behind
-/// [`ClientConfig::insecure_tls`]. Certificate pinning is the future hardening.
-fn insecure_rustls_config() -> Result<Arc<rustls::ClientConfig>> {
-    use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-    use rustls::crypto::CryptoProvider;
-    use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-    use rustls::{DigitallySignedStruct, SignatureScheme};
-
-    #[derive(Debug)]
-    struct AcceptAny(Arc<CryptoProvider>);
-
-    impl ServerCertVerifier for AcceptAny {
-        fn verify_server_cert(
-            &self,
-            _end_entity: &CertificateDer<'_>,
-            _intermediates: &[CertificateDer<'_>],
-            _server_name: &ServerName<'_>,
-            _ocsp_response: &[u8],
-            _now: UnixTime,
-        ) -> std::result::Result<ServerCertVerified, rustls::Error> {
-            Ok(ServerCertVerified::assertion())
-        }
-
-        fn verify_tls12_signature(
-            &self,
-            _message: &[u8],
-            _cert: &CertificateDer<'_>,
-            _dss: &DigitallySignedStruct,
-        ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
-            Ok(HandshakeSignatureValid::assertion())
-        }
-
-        fn verify_tls13_signature(
-            &self,
-            _message: &[u8],
-            _cert: &CertificateDer<'_>,
-            _dss: &DigitallySignedStruct,
-        ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
-            Ok(HandshakeSignatureValid::assertion())
-        }
-
-        fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-            self.0.signature_verification_algorithms.supported_schemes()
-        }
-    }
-
-    // The provider rustls selects from its crate features: ring, the only one
-    // this workspace enables. `ring::default_provider()` is deprecated since
-    // rustls 0.23.48; the default builder is the remaining public route to it.
-    let provider = Arc::clone(rustls::ClientConfig::builder().crypto_provider());
-    let config = rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
-        .with_safe_default_protocol_versions()
-        .map_err(|e| FreeAtHomeError::WebSocket(e.to_string()))?
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(AcceptAny(provider)))
-        .with_no_client_auth();
-    Ok(Arc::new(config))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::auth::AuthMethod;
-    use crate::config::ClientConfig;
-    use crate::event::FreeAtHomeEvent;
-    use futures_util::stream;
-    use tokio_tungstenite::tungstenite::Message;
+    use crate::auth::Credentials;
 
-    fn config() -> ClientConfig {
-        ClientConfig::new("192.168.1.10", AuthMethod::basic("user", "pass"))
+    fn client(host: &str) -> Result<FreeAtHomeClient> {
+        let config = ClientConfig::new(host, Credentials::new("user", "pass"));
+        FreeAtHomeClient::new(config, &AccessPointCertificate::new(None))
     }
 
     #[test]
-    fn the_insecure_tls_config_offers_the_ring_provider_defaults() -> Result<()> {
-        let config = insecure_rustls_config()?;
-        let provider = config.crypto_provider();
-        let groups: Vec<_> = provider.kx_groups.iter().map(|g| g.name()).collect();
-        let ring_groups: Vec<_> = rustls::crypto::ring::DEFAULT_KX_GROUPS
-            .iter()
-            .map(|g| g.name())
-            .collect();
-        assert_eq!(groups, ring_groups);
-        assert_eq!(
-            provider.cipher_suites,
-            rustls::crypto::ring::DEFAULT_CIPHER_SUITES
-        );
+    fn client_builds_from_config() -> Result<()> {
+        assert_eq!(client("192.168.1.10")?.config().host(), "192.168.1.10");
         Ok(())
     }
 
     #[test]
-    fn client_builds_from_config() {
-        let client = FreeAtHomeClient::new(config()).expect("client");
-        assert_eq!(client.config().host(), "192.168.1.10");
+    fn client_exposes_authorization_header() -> Result<()> {
+        let header = client("192.168.1.10")?.authorization_header();
+        assert_eq!(header, "Basic dXNlcjpwYXNz");
+        Ok(())
     }
 
     #[test]
-    fn client_exposes_authorization_header() {
-        let client = FreeAtHomeClient::new(config()).expect("client");
-        assert_eq!(
-            client.authorization_header(),
-            Some("Basic dXNlcjpwYXNz".to_string())
-        );
+    fn an_address_that_is_none_is_said_at_once() {
+        for host in [
+            "",
+            "  ",
+            "two words",
+            "example.com:x",
+            "example.com/x",
+            "me@example.com",
+        ] {
+            let refused = client(host).err();
+            assert!(
+                matches!(refused, Some(FreeAtHomeError::Config(_))),
+                "{host}: {refused:?}"
+            );
+        }
     }
 
-    #[tokio::test]
-    async fn event_loop_dispatches_parsed_events() {
-        let frame = r#"{ "u": { "datapoints": { "ABB700C12345/ch0000/odp0000": "1" } } }"#;
-        let messages = vec![
-            Ok(Message::Text(frame.to_string())),
-            Ok(Message::Close(None)),
-        ];
-        let s = stream::iter(messages);
-        let mut got = Vec::new();
-        run_event_loop(s, |ev| got.push(ev)).await.expect("loop ok");
-        assert_eq!(got.len(), 1);
-        assert!(matches!(got[0], FreeAtHomeEvent::DatapointUpdate(_)));
-    }
-
-    #[tokio::test]
-    async fn event_loop_ignores_non_text_frames() {
-        let messages = vec![Ok(Message::Ping(Vec::new())), Ok(Message::Close(None))];
-        let s = stream::iter(messages);
-        let mut count = 0usize;
-        run_event_loop(s, |_| count += 1).await.expect("loop ok");
-        assert_eq!(count, 0);
+    #[test]
+    fn nobody_reads_the_password_in_a_client() -> Result<()> {
+        assert!(!format!("{:?}", client("192.168.1.10")?).contains("pass"));
+        Ok(())
     }
 }
