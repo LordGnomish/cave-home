@@ -127,8 +127,11 @@ struct Versioned<T> {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Devices {
-    devices: Vec<Device>,
+pub struct Devices {
+    pub devices: Vec<Device>,
+    /// Whether there may be more in the network: the list was lost once.
+    #[serde(default)]
+    pub incomplete: bool,
 }
 
 /// The data folder of a network.
@@ -153,13 +156,16 @@ impl Folder {
         self.write(NETWORK_FILE, network)
     }
 
-    pub fn devices(&self) -> Result<Vec<Device>, MeshError> {
-        let devices: Option<Devices> = read(&self.0.join(DEVICES_FILE))?;
-        Ok(devices.map(|kept| kept.devices).unwrap_or_default())
+    pub fn devices(&self) -> Result<Devices, MeshError> {
+        let devices = read(&self.0.join(DEVICES_FILE))?;
+        Ok(devices.unwrap_or(Devices {
+            devices: Vec::new(),
+            incomplete: true,
+        }))
     }
 
-    pub fn save_devices(&self, devices: Vec<Device>) -> Result<(), MeshError> {
-        self.write(DEVICES_FILE, &Devices { devices })
+    pub fn save_devices(&self, devices: &Devices) -> Result<(), MeshError> {
+        self.write(DEVICES_FILE, devices)
     }
 
     fn write<T: Serialize>(&self, name: &str, content: &T) -> Result<(), MeshError> {

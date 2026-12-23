@@ -5,14 +5,14 @@
 
 use super::bits::{ByteReader, ByteWriter};
 use super::disk::{Disk, Output};
-use super::value::{Description, Number, Parts, Value};
+use super::value::{Description, Move, Number, Parts, Value};
 use std::collections::{HashMap, VecDeque};
 use std::io::{Error, ErrorKind, Result};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The version of every file this program writes, and the newest it reads.
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 
 /// The first bytes of a log.
 const MAGIC: [u8; 4] = *b"CHHL";
@@ -51,6 +51,9 @@ pub enum Op {
     /// The clock was wrong: every state in this log and in those from the
     /// number `first` on was so many milliseconds later.
     Shift { first: u64, by: i64 },
+    /// An entity has another id, or is taken out, with all that was told
+    /// about it before.
+    Move(Move),
 }
 
 /// The version as every file has it after its first four bytes, whatever the
@@ -306,6 +309,7 @@ const NOTHING: u8 = 3;
 const DECIMAL: u8 = 4;
 const FLOAT: u8 = 5;
 const WORD: u8 = 6;
+const MOVE: u8 = 7;
 
 /// The content of a record.
 struct Content<'a> {
@@ -376,6 +380,14 @@ impl<'a> Content<'a> {
                     self.bytes.size(text.map_or(0, |text| text.len() + 1));
                     self.bytes.0.extend(text.unwrap_or("").as_bytes());
                 }
+            }
+            Op::Move(it) => {
+                self.bytes.0.push(MOVE);
+                self.bytes.unsigned(it.before);
+                self.bytes.signed(0);
+                self.bytes.text(&it.from);
+                // No id is empty.
+                self.bytes.text(it.to.as_deref().unwrap_or(""));
             }
             Op::Shift { first, by } => {
                 self.bytes.0.push(SHIFT);
@@ -471,7 +483,8 @@ fn read_header(content: &[u8]) -> std::result::Result<u64, Reading> {
     }
     let number = bytes.array().map(u64::from_le_bytes);
     let number = number.ok_or(Reading::Damaged)?;
-    if content.get(..HEADER) == Some(&header(number)) {
+    let expected = content.get(16..HEADER);
+    if expected == Some(&crc32fast::hash(&content[..16]).to_le_bytes()[..]) {
         Ok(number)
     } else {
         Err(Reading::Damaged)
@@ -520,6 +533,16 @@ fn read_op(
     let by = bytes.signed()?;
     if what == SHIFT {
         ops.push(Op::Shift { first: number, by });
+        return Some(());
+    }
+    if what == MOVE {
+        let from = bytes.text()?.into();
+        let to = Some(bytes.text()?).filter(|to| !to.is_empty());
+        ops.push(Op::Move(Move {
+            from,
+            to: to.map(Arc::from),
+            before: number,
+        }));
         return Some(());
     }
     *at = at.wrapping_add(by);
