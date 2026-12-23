@@ -189,6 +189,7 @@ impl PreparedHousehold {
         household.adapters = Adapters::start(core.parts, with).await;
         let copy = settings.to_keep();
         let rules = automations::follow_those(home, &core.folder, settings.rules, log_line);
+        household.adapters.rules_are_there();
         if let Some(line) = copy.keep(&core.folder, rules) {
             log_line(&line);
         }

@@ -260,6 +260,25 @@ impl Reading {
         made.value.filter(|_| counts_in_part)
     }
 
+    /// Whether the home has nothing of the section `name` because of a mistake, and
+    /// not because nobody has written one.
+    #[must_use]
+    pub fn is_in_doubt(&self, name: &str) -> bool {
+        let is_left_out = |(_, left_out): &(Place, String)| left_out == name;
+        matches!(self.state, State::Before | State::Lost) || self.left_out.iter().any(is_left_out)
+    }
+
+    /// What stands in the sections `name`, and what stood there before: one of the
+    /// two will count, and nobody has read them yet.
+    #[must_use]
+    pub fn whatever_counts(&self, name: &str) -> Vec<Node> {
+        let both = [Some(self.now.clone()), self.earlier()];
+        let sections = both.iter().flatten().flat_map(|one| &one.sections);
+        let sections = sections.filter(|section| section.name == name);
+        let nodes = sections.filter_map(|section| section.content.clone().ok());
+        nodes.collect()
+    }
+
     /// A `file` with settings of its own cannot be used, and that is told, a line
     /// for each thing.
     pub fn other_file(&mut self, file: &str, told: &str) {

@@ -5,7 +5,7 @@
 //!
 //! It begins when one of the two sections is there, and never by itself: nobody
 //! is to find out later that it was all written down. Where people are is never
-//! kept, whatever stands in the section.
+//! kept, whatever stands in the section, and neither is a password.
 
 use super::{Adapter, NotNow, With};
 use crate::Component;
@@ -45,6 +45,8 @@ impl Adapter for History {
         let mut settings = sections.into_iter().flatten().reduce(both)?;
         let people = PEOPLE.map(str::to_owned);
         settings.leave_out.kinds.extend(people);
+        let passwords = super::helpers::passwords(reading);
+        settings.leave_out.entity_ids.extend(passwords);
         Some(settings)
     }
 

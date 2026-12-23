@@ -66,9 +66,10 @@ cave-home-hue                 = { path = "../cave-home-hue" }
 cave-home-configuration       = { path = "../cave-home-configuration" }
 
 # What else the household can write there: a KNX installation, its place and its
-# people, and that the home remembers what happens; and in a file of its own, who
+# people, timers, scenes and scripts, and that the home remembers what happens; and in a file of its own, who
 # gets messages. Ids are made of names as everywhere else.
 cave-home-core                = { path = "../cave-home-core" }
+cave-home-helpers             = { path = "../cave-home-helpers" }
 cave-home-history             = { path = "../cave-home-history" }
 cave-home-knx                 = { path = "../cave-home-knx" }
 cave-home-notify              = { path = "../cave-home-notify" }
