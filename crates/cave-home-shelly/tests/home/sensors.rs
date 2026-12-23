@@ -3,6 +3,8 @@
 
 use crate::modern::{Model, Modern};
 use crate::support::{Hub, TestResult};
+use cave_home_hub::ControlError;
+use cave_home_shelly::Setting;
 use serde_json::json;
 
 #[tokio::test]

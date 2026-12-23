@@ -3,7 +3,7 @@
 
 use crate::classic::{Classic, Fault, Model};
 use crate::support::{Changes, Hub, TestResult, impatient, quick, settings};
-use cave_home_shelly::{Changes as Door, Pace, ShellyConfig};
+use cave_home_shelly::{Changes as Door, Pace, Setting, ShellyConfig};
 use serde_json::json;
 use std::time::Duration;
 
@@ -268,6 +268,21 @@ async fn an_older_blind_is_a_blind_and_no_relays() -> TestResult {
     kitchen.with(|model| model.set("roller_0", "roller", json!("close")));
     kitchen.tells(hub.changes()?).await?;
     hub.until_it_is("cover.kitchen", "closing").await?;
+    hub.call("cover.stop_cover", "cover.kitchen", json!({}))
+        .await?;
+    hub.until_it_is("cover.kitchen", "open").await?;
+    hub.call(
+        "cover.set_cover_position",
+        "cover.kitchen",
+        json!({"position": 40}),
+    )
+    .await?;
+    hub.until_it_has("cover.kitchen", "current_position", json!(40))
+        .await?;
+    assert_eq!(
+        kitchen.asked_for("/roller"),
+        ["/roller/0?go=stop", "/roller/0?go=to_pos&roller_pos=40"]
+    );
     hub.stop().await
 }
 
@@ -449,9 +464,39 @@ async fn a_radiator_has_a_thermostat() -> TestResult {
         hub.state("number.radiator_valve_position").as_deref(),
         Some("35.0")
     );
-    radiator.with(|model| model.set("sensor_0", "targetTemp", json!(4.0)));
+    let id = "climate.radiator";
+    let adapter = hub.adapter.as_ref().ok_or("no adapter")?;
+    let mode = |mode: &str| Setting::HvacMode(mode.to_owned());
+    adapter.set(id, Setting::Temperature(22.5)).await?;
     radiator.tells(hub.changes()?).await?;
-    hub.until_it_is("climate.radiator", "off").await?;
+    hub.until_it_has(id, "temperature", json!(22.5)).await?;
+    // Off is as cold as it gets, and on is as warm as it was.
+    adapter.set(id, mode("off")).await?;
+    radiator.tells(hub.changes()?).await?;
+    hub.until_it_is(id, "off").await?;
+    adapter.set(id, mode("heat")).await?;
+    radiator.tells(hub.changes()?).await?;
+    hub.until_it_has(id, "temperature", json!(22.5)).await?;
+    adapter
+        .set(id, Setting::PresetMode("Holiday".to_owned()))
+        .await?;
+    adapter
+        .set(id, Setting::PresetMode("none".to_owned()))
+        .await?;
+    adapter
+        .set("number.radiator_valve_position", Setting::Number(50.0))
+        .await?;
+    assert_eq!(
+        radiator.asked_for("/thermostat"),
+        [
+            "/thermostat/0?target_t=22.5&target_t_enabled=1",
+            "/thermostat/0?target_t=4.0&target_t_enabled=1",
+            "/thermostat/0?target_t=22.5&target_t_enabled=1",
+            "/thermostat/0?schedule=1&schedule_profile=2",
+            "/thermostat/0?schedule=0",
+            "/thermostat/0?pos=50",
+        ]
+    );
     hub.stop().await
 }
 

@@ -3,6 +3,8 @@
 
 use crate::modern::{Model, Modern};
 use crate::support::{Hub, TestResult};
+use cave_home_hub::ControlError;
+use cave_home_shelly::Setting;
 use serde_json::{Value, json};
 
 fn made(key: &str, name: &str, ui: &Value, more: &Value, value: &Value) -> Value {
@@ -111,6 +113,36 @@ async fn a_value_is_what_the_household_has_made_of_it() -> TestResult {
     );
     garden.changes("enum:200", json!({"value": "long"}));
     hub.until_it_is("select.garden_program", "long").await?;
+
+    let adapter = hub.adapter.as_ref().ok_or("no adapter")?;
+    for (id, setting, state) in [
+        ("number.garden_minutes", Setting::Number(20.0), "20.0"),
+        (
+            "select.garden_program",
+            Setting::Option("A little".to_owned()),
+            "A little",
+        ),
+        (
+            "text.garden_note",
+            Setting::Text("tulips & roses".to_owned()),
+            "tulips & roses",
+        ),
+    ] {
+        adapter.set(id, setting).await?;
+        hub.until_it_is(id, state).await?;
+    }
+    assert_eq!(
+        garden.asked_for("Enum.Set"),
+        [json!({"id": 200, "value": "short"})]
+    );
+    for (id, setting) in [
+        ("number.garden_minutes", Setting::Number(61.0)),
+        ("select.garden_program", Setting::Option("short".to_owned())),
+        ("text.garden_note", Setting::Number(1.0)),
+    ] {
+        let answer = adapter.set(id, setting).await;
+        assert_eq!(answer, Err(ControlError::NotSupported), "{id}");
+    }
     hub.stop().await
 }
 

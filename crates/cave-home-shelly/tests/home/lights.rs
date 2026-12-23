@@ -165,3 +165,88 @@ async fn lamps_with_colours_say_which_they_have() -> TestResult {
     );
     hub.stop().await
 }
+
+#[tokio::test]
+async fn a_colour_goes_out_in_the_form_the_lamp_knows() -> TestResult {
+    let shelf = Modern::plug_in(colorful()).await?;
+    let hub = Hub::with(vec![shelf.told()?])?;
+    hub.until_it_is("light.whites", "on").await?;
+    let on = "light.turn_on";
+    let warm = json!({"color_temp_kelvin": 3000, "transition": 0.1});
+    hub.call(on, "light.whites", warm).await?;
+    assert_eq!(
+        shelf.asked_for("CCT.Set"),
+        [json!({"id": 0, "on": true, "ct": 3000, "transition_duration": 0.5})]
+    );
+    hub.until_it_has("light.whites", "color_temp_kelvin", json!(3000))
+        .await?;
+    // It has nothing to be blue with, and shines as before.
+    hub.call(
+        on,
+        "light.colors",
+        json!({"rgb_color": [0, 0, 255], "brightness_pct": 100}),
+    )
+    .await?;
+    assert_eq!(
+        shelf.asked_for("RGB.Set"),
+        [json!({"id": 0, "on": true, "brightness": 100, "rgb": [0, 0, 255]})]
+    );
+    hub.until_it_has("light.colors", "rgb_color", json!([0, 0, 255]))
+        .await?;
+    hub.call(on, "light.both", json!({"rgbw_color": [1, 2, 3, 4]}))
+        .await?;
+    hub.call("light.turn_off", "light.both", json!({"transition": 3}))
+        .await?;
+    assert_eq!(
+        shelf.asked_for("RGBW.Set"),
+        [
+            json!({"id": 0, "on": true, "rgb": [1, 2, 3], "white": 4}),
+            json!({"id": 0, "on": false, "transition_duration": 3.0}),
+        ]
+    );
+    hub.until_it_is("light.both", "off").await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_lamp_of_two_kinds_is_told_which_one_to_be() -> TestResult {
+    let model = Model::new("shellyduobulbg3", "S3BL-C010007AEU", "00005E005323")
+        .called("Lamp")
+        .having(
+            "rgbcct:0",
+            json!({"name": null}),
+            json!({"output": true, "brightness": 60.0, "mode": "cct", "ct": 4000, "rgb": [255, 0, 0]}),
+        );
+    let lamp = Modern::plug_in(model).await?;
+    let hub = Hub::with(vec![lamp.told()?])?;
+    hub.until_it_has("light.lamp", "color_mode", json!("color_temp"))
+        .await?;
+    assert_eq!(
+        hub.attribute("light.lamp", "supported_color_modes"),
+        json!(["color_temp", "rgb"])
+    );
+    hub.call(
+        "light.turn_on",
+        "light.lamp",
+        json!({"rgb_color": [0, 255, 0]}),
+    )
+    .await?;
+    hub.until_it_has("light.lamp", "color_mode", json!("rgb"))
+        .await?;
+    hub.call(
+        "light.turn_on",
+        "light.lamp",
+        json!({"color_temp_kelvin": 2700}),
+    )
+    .await?;
+    hub.until_it_has("light.lamp", "color_temp_kelvin", json!(2700))
+        .await?;
+    assert_eq!(
+        lamp.asked_for("RGBCCT.Set"),
+        [
+            json!({"id": 0, "on": true, "rgb": [0, 255, 0], "mode": "rgb"}),
+            json!({"id": 0, "on": true, "ct": 2700, "mode": "cct"}),
+        ]
+    );
+    hub.stop().await
+}

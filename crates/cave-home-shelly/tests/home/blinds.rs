@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Blinds, with and without a position, and their slats.
 
-use crate::modern::{Model, Modern};
-use crate::support::{Hub, TestResult};
-use serde_json::json;
+use crate::modern::{Fault, Model, Modern};
+use crate::support::{Hub, TestResult, call};
+use serde_json::{Value, json};
+use std::time::Duration;
 
 pub fn blind() -> Model {
     Model::new("shelly2pmg3", "S3SW-002P16EU", "00005E005331")
@@ -45,7 +46,7 @@ async fn a_blind_has_a_position_and_slats() -> TestResult {
     hub.until_it_is("cover.bedroom", "closed").await?;
     assert_eq!(hub.attribute("cover.bedroom", "is_closed"), json!(true));
     let asked = blind.asked_for("Cover.GetStatus").len();
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(blind.asked_for("Cover.GetStatus").len() <= asked + 1);
     hub.stop().await
 }
@@ -68,5 +69,85 @@ async fn a_blind_that_does_not_know_where_it_is_opens_and_closes() -> TestResult
     );
     blind.changes("cover:0", json!({"state": "open"}));
     hub.until_it_is("cover.bedroom", "open").await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_blind_goes_where_somebody_wants_it() -> TestResult {
+    let blind = Modern::plug_in(blind()).await?;
+    let hub = Hub::with(vec![blind.told()?])?;
+    let id = "cover.bedroom";
+    hub.until_it_is(id, "open").await?;
+    hub.call("cover.open_cover", id, json!({})).await?;
+    hub.until_it_is(id, "opening").await?;
+    hub.call("cover.stop_cover", id, json!({})).await?;
+    hub.until_it_is(id, "open").await?;
+    hub.call("cover.set_cover_position", id, json!({"position": 10}))
+        .await?;
+    hub.until_it_is(id, "closing").await?;
+    hub.call(
+        "cover.set_cover_tilt_position",
+        id,
+        json!({"tilt_position": 70}),
+    )
+    .await?;
+    hub.until_it_has(id, "current_tilt_position", json!(70))
+        .await?;
+    hub.call("cover.close_cover_tilt", id, json!({})).await?;
+    hub.until_it_has(id, "current_tilt_position", json!(0))
+        .await?;
+    hub.call("cover.open_cover_tilt", id, json!({})).await?;
+    hub.until_it_has(id, "current_tilt_position", json!(100))
+        .await?;
+    assert_eq!(
+        blind.asked_for("Cover.GoToPosition"),
+        [
+            json!({"id": 0, "pos": 10}),
+            json!({"id": 0, "slat_pos": 70}),
+            json!({"id": 0, "slat_pos": 0}),
+            json!({"id": 0, "slat_pos": 100}),
+        ]
+    );
+    hub.call("cover.stop_cover_tilt", id, json!({})).await?;
+    hub.call("cover.close_cover", id, json!({})).await?;
+    assert_eq!(blind.asked_for("Cover.Stop").len(), 2);
+    assert_eq!(blind.asked_for("Cover.Close"), [json!({"id": 0})]);
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_blind_that_is_stopped_does_not_go_on_later() -> TestResult {
+    let blind = Modern::plug_in(blind()).await?;
+    let hub = Hub::with(vec![blind.told()?])?;
+    let id = "cover.bedroom";
+    hub.until_it_is(id, "open").await?;
+    let slow = Fault::Slow(Duration::from_millis(200));
+    blind.with(|model| model.answers.insert("Cover.Open".to_owned(), slow));
+    let ask = |service: &str, mut data: Value| {
+        data["entity_id"] = json!(id);
+        call(hub.home.clone(), service.to_owned(), data)
+    };
+    let later = |millis| tokio::time::sleep(Duration::from_millis(millis));
+    let (open, position, slats, stop) = tokio::join!(
+        ask("cover.open_cover", json!({})),
+        async {
+            later(50).await;
+            ask("cover.set_cover_position", json!({"position": 80})).await
+        },
+        async {
+            later(70).await;
+            ask("cover.set_cover_tilt_position", json!({"tilt_position": 5})).await
+        },
+        async {
+            later(100).await;
+            ask("cover.stop_cover", json!({})).await
+        },
+    );
+    for answer in [open, position, slats, stop] {
+        answer?;
+    }
+    // Both wishes were still waiting when somebody pressed stop.
+    assert_eq!(blind.asked_for("Cover.GoToPosition"), Vec::<Value>::new());
+    assert_eq!(blind.asked_for("Cover.Stop").len(), 1);
     hub.stop().await
 }
