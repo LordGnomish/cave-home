@@ -53,7 +53,7 @@ pub fn is_text(id: &str) -> bool {
 }
 
 /// Whether the entity `id` is to be recorded, as the recorder of Home
-/// Assistant decides it (`helpers/entityfilter.py`, release 2026.5.2): an id
+/// Assistant decides it (`helpers/entityfilter.py`): an id
 /// that is named decides before a pattern and a pattern before a kind, and an
 /// entity that is named nowhere is recorded unless something is included by
 /// kind or by pattern, or nothing is excluded. What [is private](is_private)
