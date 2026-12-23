@@ -45,6 +45,8 @@ pub struct Model {
     /// How often somebody has asked for tokens.
     pub token_requests: u32,
     pub lasts: i64,
+    /// Whether new tokens bring a new one to renew them with.
+    pub is_rotating: bool,
     /// The codes of browsers that have signed in, each with its challenge.
     pub codes: BTreeMap<String, String>,
     /// The questions, and the commands with what they say.
@@ -191,6 +193,7 @@ pub fn winter() -> Model {
         is_signed_out: false,
         token_requests: 0,
         lasts: 3600,
+        is_rotating: true,
         codes: BTreeMap::new(),
         questions: Vec::new(),
         commands: Vec::new(),
@@ -480,7 +483,10 @@ fn token(model: &mut Model, body: &str) -> Mood {
                 // A code is good once.
                 model.codes.remove(of("code")) == Some(URL_SAFE_NO_PAD.encode(verifier))
             }
-            "refresh_token" => of("refresh_token") == format!("refresh-{}", model.tokens),
+            "refresh_token" if model.is_rotating => {
+                of("refresh_token") == format!("refresh-{}", model.tokens)
+            }
+            "refresh_token" => of("refresh_token") == "refresh-1",
             _ => false,
         };
     if !is_right {
@@ -488,11 +494,11 @@ fn token(model: &mut Model, body: &str) -> Mood {
     }
     model.tokens += 1;
     let number = model.tokens;
-    says(
-        200,
-        &json!({
-            "access_token": format!("access-{number}"), "refresh_token": format!("refresh-{number}"),
-            "token_type": "Bearer", "expires_in": model.lasts,
-        }),
-    )
+    let mut granted = json!({
+        "access_token": format!("access-{number}"), "token_type": "Bearer", "expires_in": model.lasts,
+    });
+    if model.is_rotating || number == 1 {
+        granted["refresh_token"] = json!(format!("refresh-{number}"));
+    }
+    says(200, &granted)
 }

@@ -160,6 +160,21 @@ async fn the_wish_of_the_supply_comes_back_as_it_was() -> TestResult {
     hub.stop().await
 }
 
+/// A sensor that has only a few states has no others, whatever the bridge says.
+#[tokio::test]
+async fn a_word_that_means_nothing_here_is_not_shown() -> TestResult {
+    let mut hub = Hub::empty().await?;
+    let table = json!({ "id": "x", "values": [{ "value": "activity", "topic": "x/does" }] });
+    hub.look_after(vec![serde_json::from_value(table)?], quick())
+        .await?;
+    let activity = "sensor.heat_pump_activity";
+    hub.says("x/does", "cooling").await?;
+    hub.until_it_is(activity, "cooling").await?;
+    hub.says("x/does", "humming").await?;
+    hub.until_it_is(activity, "unknown").await?;
+    hub.stop().await
+}
+
 #[test]
 fn a_mistake_in_a_table_is_named() -> TestResult {
     let wrong = |values: serde_json::Value| -> Result<String, crate::support::TestError> {

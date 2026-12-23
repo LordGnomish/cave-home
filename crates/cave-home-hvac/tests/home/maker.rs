@@ -680,3 +680,115 @@ async fn nothing_goes_to_the_maker_before_somebody_has_agreed() -> TestResult {
     assert!(settings.servers.api.starts_with("https://"));
     hub.stop().await
 }
+
+/// RFC 6749 leaves it to the maker whether the token for that is a new one too.
+#[tokio::test]
+async fn tokens_can_be_renewed_with_the_same_one_again() -> TestResult {
+    let (mut hub, portal) = signed_in().await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    portal.with(|model| model.is_rotating = false);
+    let path = hub.scratch.path().join(TOKENS);
+    for tokens in [2, 3] {
+        hub.stop_adapter().await?;
+        let mut saved: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+        saved["until"] = json!(0);
+        std::fs::write(&path, saved.to_string())?;
+        // Somebody has copied it carelessly.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
+        portal.with(|model| model.questions.clear());
+        hub.start(config(&hub, &portal)).await?;
+        hub.until_it_is(HOT_WATER, "50").await?;
+        assert_eq!(portal.with(|model| model.tokens), tokens);
+    }
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_sign_in_is_for_one_client_and_one_owner() -> TestResult {
+    let (log, _guard) = Log::new();
+    let mut hub = Hub::empty().await?;
+    let portal = Portal::open(winter()).await?;
+    sign_in(&hub, &portal).await?;
+    let path = hub.scratch.path().join(TOKENS);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
+    let mut config = config(&hub, &portal);
+    if let Some(maker) = &mut config.maker {
+        maker.client_id = "another".to_owned();
+    }
+    hub.start(config).await?;
+    within("a line in the log", async {
+        while own(&log).is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await?;
+    assert!(own(&log)[0].contains("not signed in"));
+    assert_eq!(portal.with(|model| model.token_requests), 1);
+    assert_eq!(
+        std::fs::metadata(&path)?.permissions().mode() & 0o777,
+        0o600
+    );
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn the_pauses_grow_while_the_maker_does_not_answer() -> TestResult {
+    let mut hub = Hub::empty().await?;
+    let portal = Portal::open(winter()).await?;
+    sign_in(&hub, &portal).await?;
+    portal.with(|model| model.mood = Mood::Says(503, String::new()));
+    let mut config = config(&hub, &portal);
+    config.pace.first_pause = Duration::from_millis(40);
+    config.pace.longest_pause = Duration::from_secs(60);
+    hub.start(config).await?;
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    // At 0, 40, 120, 280, 600 and 1240 milliseconds, and not every 40.
+    let asked = portal.with(|model| model.questions.len());
+    assert!((2..=6).contains(&asked), "{asked}");
+    hub.stop().await
+}
+
+/// With a look every hour, somebody who has changed something still sees it
+/// soon.
+#[tokio::test]
+async fn after_a_command_the_home_looks_at_once() -> TestResult {
+    let mut hub = Hub::empty().await?;
+    let portal = Portal::open(winter()).await?;
+    sign_in(&hub, &portal).await?;
+    let mut config = config(&hub, &portal);
+    config.pace.maker.every = Some(Duration::from_secs(3600));
+    config.pace.maker.who_is_there = Duration::from_secs(3600);
+    hub.start(config).await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    hub.call("number.set_value", HOT_WATER, json!({ "value": 55 }))
+        .await?;
+    hub.until_it_is(HOT_WATER, "55").await?;
+    // Who is there, how it was, and how it is now.
+    assert_eq!(portal.with(|model| model.questions.len()), 3);
+    hub.stop().await
+}
+
+/// The first answers after a command may still say how it was before.
+#[tokio::test]
+async fn a_change_that_is_late_is_looked_for_again() -> TestResult {
+    let mut hub = Hub::empty().await?;
+    let portal = Portal::open(winter()).await?;
+    sign_in(&hub, &portal).await?;
+    portal.with(|model| model.is_prompt = false);
+    let mut config = config(&hub, &portal);
+    config.pace.maker.every = Some(Duration::from_secs(3600));
+    config.pace.maker.who_is_there = Duration::from_secs(3600);
+    config.pace.maker.after_a_change = Duration::from_millis(200);
+    hub.start(config).await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    hub.call("number.set_value", HOT_WATER, json!({ "value": 55 }))
+        .await?;
+    portal
+        .until("a look that is too early", |model| {
+            model.questions.len() == 3
+        })
+        .await?;
+    portal.with(|model| model.set("heating.dhw.temperature.main", "value", json!(55)));
+    hub.until_it_is(HOT_WATER, "55").await?;
+    hub.stop().await
+}
