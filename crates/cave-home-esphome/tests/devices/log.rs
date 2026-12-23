@@ -262,6 +262,45 @@ async fn something_else_is_at_the_address() -> TestResult {
     Ok(())
 }
 
+/// Each message is short enough, and all of them together are not.
+#[tokio::test]
+async fn an_introduction_that_is_too_long() -> TestResult {
+    let mut setup = setup();
+    for key in 1..=20 {
+        setup = setup.with(&ListEntitiesSwitchResponse {
+            key,
+            name: "x".repeat(60_000),
+            ..ListEntitiesSwitchResponse::default()
+        });
+    }
+    let node = setup.plug_in().await?;
+    let line = said(at(&node)).await?;
+    assert!(
+        line.contains("sends more at once than your home can take"),
+        "{line}"
+    );
+    Ok(())
+}
+
+/// The connection was fine until then.
+#[tokio::test]
+async fn a_device_that_says_something_strange_later() -> TestResult {
+    let (log, _listening) = Log::new();
+    let scratch = Scratch::new()?;
+    let mut setup = setup();
+    // The state of a switch whose key ends too early.
+    setup.states = vec![(26, vec![0x0d, 1])];
+    let node = setup.plug_in().await?;
+    let hub = Hub::start(&scratch, vec![at(&node)])?;
+    let line = log.line(1).await?;
+    assert!(
+        line.contains("says something your home does not understand"),
+        "{line}"
+    );
+    hub.until_it_is("switch.garage", "unavailable").await?;
+    hub.stop().await
+}
+
 /// Names in another alphabet: the ids of both are `___`.
 #[tokio::test]
 async fn two_things_that_cannot_be_told_apart() -> TestResult {

@@ -261,6 +261,7 @@ async fn a_call_with_something_wrong_does_nothing() -> TestResult {
     hub.call("cover.open_cover", "cover.barn", json!({}))
         .await?;
     hub.call("cover.open_cover", "none", json!({})).await?;
+    hub.call("lock.unlock", DOOR, json!({})).await?;
     assert_eq!(node.commands_left(), 0);
     hub.stop().await
 }

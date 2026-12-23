@@ -377,3 +377,66 @@ async fn what_is_hidden_or_unknown_is_left_out() -> TestResult {
     assert_eq!(hub.ids(), ["switch.weather_station_pump"]);
     hub.stop().await
 }
+
+/// A name can have anything in it, and be as long as a message.
+#[tokio::test]
+async fn names_are_one_short_line() -> TestResult {
+    let scratch = Scratch::new()?;
+    let node = station()
+        .with(&ListEntitiesSwitchResponse {
+            key: 1,
+            object_id: "pump".into(),
+            name: format!(" Pump\n\u{1b}[31m  {}", "x".repeat(300)),
+            ..ListEntitiesSwitchResponse::default()
+        })
+        .plug_in()
+        .await?;
+    let hub = Hub::start(&scratch, vec![at(&node)])?;
+    hub.until("the pump", |hub| !hub.home.states().all(None).is_empty())
+        .await?;
+    let name = hub.home.states().all(None).remove(0).name();
+    assert_eq!(
+        name,
+        format!("Weather Station Pump [31m {}", "x".repeat(110))
+    );
+    hub.stop().await
+}
+
+/// A person has removed something that the device still does. It is no trouble
+/// for the rest, and back when the device introduces itself again.
+#[tokio::test]
+async fn what_a_person_removes_comes_back_with_the_device() -> TestResult {
+    let scratch = Scratch::new()?;
+    let switch = |key, name: &str| ListEntitiesSwitchResponse {
+        key,
+        name: name.into(),
+        ..ListEntitiesSwitchResponse::default()
+    };
+    let is = |key, state| SwitchStateResponse {
+        key,
+        state,
+        device_id: 0,
+    };
+    let node = station()
+        .with(&switch(1, "Pump"))
+        .with(&switch(2, "Fountain"))
+        .being(&is(1, true))
+        .being(&is(2, true))
+        .plug_in()
+        .await?;
+    let (pump, fountain) = (
+        "switch.weather_station_pump",
+        "switch.weather_station_fountain",
+    );
+    let hub = Hub::start(&scratch, vec![at(&node)])?;
+    hub.until_it_is(fountain, "on").await?;
+    hub.home.remove_entity(pump)?;
+    node.says(&is(1, false));
+    node.says(&is(2, false));
+    hub.until_it_is(fountain, "off").await?;
+    assert_eq!(hub.ids(), [fountain]);
+    let (setup, address) = node.unplug().await?;
+    let _node = setup.plug_in_at(address).await?;
+    hub.until_it_is(pump, "off").await?;
+    hub.stop().await
+}

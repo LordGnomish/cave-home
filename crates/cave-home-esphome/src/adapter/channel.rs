@@ -282,3 +282,175 @@ fn seal(
     push_sealed(bytes, &[&frame[..written]]);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Channel, Greeting, LONGEST_MESSAGE, PATTERN, PROLOGUE};
+    use crate::adapter::key::Key;
+    use crate::adapter::trouble::Trouble;
+    use crate::frame::ApiFrame;
+    use snow::{Builder, TransportState};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
+
+    type TestError = Box<dyn std::error::Error + Send + Sync>;
+    type TestResult = Result<(), TestError>;
+
+    const KEY: [u8; 32] = [5; 32];
+
+    fn sealed(content: &[u8]) -> Result<Vec<u8>, TestError> {
+        let length = u16::try_from(content.len())?.to_be_bytes();
+        Ok([&b"\x01"[..], &length, content].concat())
+    }
+
+    /// The device's side of the handshake, which sends `hello` first.
+    async fn device(stream: &mut DuplexStream, hello: &[u8]) -> Result<TransportState, TestError> {
+        let mut handshake = Builder::new(PATTERN.parse()?)
+            .prologue(PROLOGUE)?
+            .psk(0, &KEY)?
+            .build_responder()?;
+        // The greeting, and the first message with a zero before it.
+        let mut first = [0; 3 + 3 + 1 + 48];
+        stream.read_exact(&mut first).await?;
+        let mut answer = [0; 64];
+        handshake.read_message(&first[7..], &mut answer)?;
+        stream.write_all(&sealed(hello)?).await?;
+        let length = handshake.write_message(&[], &mut answer[1..])?;
+        answer[0] = 0;
+        stream.write_all(&sealed(&answer[..=length])?).await?;
+        Ok(handshake.into_transport_mode()?)
+    }
+
+    type Opened = Result<Channel<DuplexStream>, Trouble>;
+
+    /// Both sides of an encrypted connection.
+    async fn encrypted() -> Result<(Opened, DuplexStream, TransportState), TestError> {
+        let (ours, mut theirs) = duplex(LONGEST_MESSAGE);
+        let key = Key::from(KEY);
+        let check = |greeting: &Greeting| {
+            assert_eq!(greeting.name.as_deref(), Some("plug"));
+            assert_eq!(greeting.mac.as_deref(), Some("00005e005330"));
+            Ok(())
+        };
+        let hello = b"\x01plug\x0000005e005330\0";
+        let (channel, cipher) = tokio::join!(
+            Channel::open(ours, Some(&key), check),
+            device(&mut theirs, hello)
+        );
+        Ok((channel, theirs, cipher?))
+    }
+
+    fn unwrap<T>(result: Result<T, Trouble>) -> Result<T, TestError> {
+        result.map_err(|trouble| format!("{trouble:?}").into())
+    }
+
+    /// The network cuts messages where it likes, and puts them together.
+    #[tokio::test]
+    async fn messages_arrive_in_pieces() -> TestResult {
+        let messages = [(25, vec![7; 300]), (7, Vec::new()), (26, vec![1])];
+        let (channel, mut theirs, mut cipher) = encrypted().await?;
+        let mut bytes = Vec::new();
+        for (number, body) in &messages {
+            let head = [u16::try_from(*number)?, u16::try_from(body.len())?];
+            let head: Vec<u8> = head.iter().flat_map(|part| part.to_be_bytes()).collect();
+            let mut frame = vec![0; 400];
+            let length = cipher.write_message(&[&head, &body[..]].concat(), &mut frame)?;
+            bytes.extend(sealed(&frame[..length])?);
+        }
+        let plain: Vec<u8> = messages
+            .iter()
+            .flat_map(|(number, body)| ApiFrame::new(*number, body.clone()).encode())
+            .collect();
+        let (ours, mut other) = duplex(LONGEST_MESSAGE);
+        let plain_channel = unwrap(Channel::open(ours, None, |_| Ok(())).await)?;
+
+        let connections = [
+            (unwrap(channel)?, &mut theirs, bytes),
+            (plain_channel, &mut other, plain),
+        ];
+        for (mut channel, theirs, bytes) in connections {
+            for at_once in [1, 2, 3, 7, bytes.len()] {
+                // An encrypted message can be read once only.
+                if at_once != 1 && channel.cipher.is_some() {
+                    break;
+                }
+                let mut read = Vec::new();
+                for piece in bytes.chunks(at_once) {
+                    theirs.write_all(piece).await?;
+                    // Whoever waits is interrupted, by an order say.
+                    tokio::select! {
+                        biased;
+                        frame = channel.next() => {
+                            let frame = unwrap(frame)?;
+                            read.push((frame.message_type, frame.payload));
+                        }
+                        () = tokio::task::yield_now() => {}
+                    }
+                }
+                while read.len() < messages.len() {
+                    let frame = unwrap(channel.next().await)?;
+                    read.push((frame.message_type, frame.payload));
+                }
+                assert_eq!(read, messages, "{at_once} at once");
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_message_that_was_changed_on_the_way_is_not_read() -> TestResult {
+        for (content, change) in [(&b"\0\x07\0\0"[..], 1), (b"\0\x07\0", 0)] {
+            let (channel, mut theirs, mut cipher) = encrypted().await?;
+            let mut frame = [0; 64];
+            let length = cipher.write_message(content, &mut frame)?;
+            frame[2] ^= change;
+            theirs.write_all(&sealed(&frame[..length])?).await?;
+            // The second one is whole and too short to be a message.
+            assert_eq!(unwrap(channel)?.next().await, Err(Trouble::Garbled));
+        }
+        Ok(())
+    }
+
+    /// Before 2022.2 a device said nothing about itself, and before 2025.4
+    /// only its name.
+    #[test]
+    fn a_greeting_can_be_short() {
+        let greeting = |name: Option<&str>, mac: Option<&str>| {
+            Ok(Greeting {
+                name: name.map(str::to_owned),
+                mac: mac.map(str::to_owned),
+            })
+        };
+        for (frame, expected) in [
+            (&b"\x01"[..], greeting(None, None)),
+            (b"\x01plug", greeting(None, None)),
+            (b"\x01plug\0", greeting(Some("plug"), None)),
+            (b"\x01plug\0rest", greeting(Some("plug"), None)),
+            (b"\x01plug\0mac\0", greeting(Some("plug"), Some("mac"))),
+            (b"\x01plug\0mac\0rest", greeting(Some("plug"), Some("mac"))),
+            (b"", Err(Trouble::Garbled)),
+            // Another way to make the keys.
+            (b"\x02plug\0", Err(Trouble::Garbled)),
+        ] {
+            assert_eq!(Greeting::read(frame), expected, "{frame:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_device_that_refuses_says_why() -> TestResult {
+        for (answer, expected) in [
+            (&b"\x01Handshake MAC failure"[..], Trouble::WrongKey),
+            (b"\x01Bad indicator byte", Trouble::Garbled),
+            (b"", Trouble::Garbled),
+            // It says yes, and does not have the key.
+            (&[0; 49], Trouble::WrongKey),
+        ] {
+            let (ours, mut theirs) = duplex(1024);
+            theirs.write_all(&sealed(b"\x01plug\0")?).await?;
+            theirs.write_all(&sealed(answer)?).await?;
+            let key = Key::from(KEY);
+            let opened = Channel::open(ours, Some(&key), |_| Ok(())).await;
+            assert_eq!(opened.err(), Some(expected), "{answer:?}");
+        }
+        Ok(())
+    }
+}
