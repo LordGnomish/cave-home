@@ -195,3 +195,30 @@ fn a_line_with_many_parameters() -> TestResult {
     assert_eq!(next.start_text(), "2027-01-05T00:00:00+00:00");
     Ok(())
 }
+
+/// Days that are listed one by one have a limit for the whole calendar.
+#[test]
+fn lists_of_days() -> TestResult {
+    let event = |count: usize| {
+        let days = "20270105,".repeat(count) + "20270106";
+        format!("BEGIN:VEVENT\nSUMMARY:a\nDTSTART:20270104\nRDATE:{days}\nEND:VEVENT\n")
+    };
+    assert_eq!(problems(&text(&event(50_000)))?, [""; 0]);
+    let read = Calendar::read(text(&(event(90_000) + &event(90_000) + &event(5))).as_bytes())?;
+    let told: Vec<String> = read.problems.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        told,
+        [
+            "line 10: the calendar lists more days than your home can follow, and the rest of them \
+             is left out"
+        ]
+    );
+    let to = datetime!(2027-02-01 0:00 UTC);
+    let events = read.calendar.events(&clock("UTC")?, NOW, to, 100);
+    assert!(
+        events
+            .iter()
+            .any(|event| event.start_text() == "2027-01-05")
+    );
+    Ok(())
+}
