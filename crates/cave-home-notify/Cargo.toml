@@ -77,7 +77,7 @@ hyper-util  = { version = "0.1", default-features = false, features = ["tokio"],
 # E-mail: the letter in the form mail servers want, and the talk with them.
 lettre      = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "ring", "webpki-roots"], optional = true }
 parking_lot = { version = "0.12", optional = true }
-reqwest     = { version = "0.12", default-features = false, features = ["rustls-tls"], optional = true }
+reqwest     = { version = "0.12", default-features = false, features = ["json", "rustls-tls"], optional = true }
 serde       = { version = "1", features = ["derive", "rc"], optional = true }
 serde_json  = { version = "1", optional = true }
 sha2        = { version = "0.10", optional = true }

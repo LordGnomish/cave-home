@@ -34,6 +34,11 @@ pub struct Limits {
     pub kept_messages: usize,
     /// The messages of a topic that wait for their time.
     pub waiting_messages: usize,
+    /// How long another server has for a message.
+    pub delivery_patience: Duration,
+    /// The pause after a message that another server has not taken. Each
+    /// further one is twice as long, up to ten minutes.
+    pub first_pause: Duration,
 }
 
 impl Default for Limits {
@@ -48,6 +53,8 @@ impl Default for Limits {
             keepalive: Duration::from_secs(45),
             kept_messages: 500,
             waiting_messages: 50,
+            delivery_patience: Duration::from_secs(20),
+            first_pause: Duration::from_secs(5),
         }
     }
 }

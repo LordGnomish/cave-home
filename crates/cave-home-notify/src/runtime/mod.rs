@@ -14,6 +14,7 @@ mod server;
 mod services;
 mod settings;
 mod times;
+mod ways;
 mod yaml;
 
 use std::time::{SystemTime, UNIX_EPOCH};

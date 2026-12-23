@@ -7,6 +7,7 @@ use super::post::{FILE_NAME, Post};
 use super::server::Server;
 use super::services::Speaker;
 use super::settings::Settings;
+use super::ways::Ways;
 use cave_home_hub::{Context, Event, EventOrigin, Home, Refused};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -31,6 +32,8 @@ pub enum NotifyError {
          make the folder writable for cave-home", path.display()
     )]
     Folder { path: PathBuf, reason: io::Error },
+    #[error("messages cannot go out by `{name}`: {why} — see `other_ways` in notifications.yaml")]
+    Way { name: String, why: String },
     #[error("the messages of your home cannot start: {0}")]
     Home(#[from] Refused),
 }
@@ -40,6 +43,7 @@ pub enum NotifyError {
 pub struct Notifications {
     server: Arc<Server>,
     speaker: Arc<Speaker>,
+    ways: Arc<Ways>,
     closing: watch::Sender<bool>,
     /// The one who answers phones, and those who look after the time.
     answering: JoinHandle<()>,
@@ -60,21 +64,26 @@ impl Notifications {
         limits: Limits,
     ) -> Result<Self, NotifyError> {
         let (names, access) = (settings.accounts(), settings.access.clone());
-        let (room, place) = (limits.room(), folder.to_owned());
+        let (limits_for_ways, place) = (limits.clone(), folder.to_owned());
         // Passwords take their time, and so does a disk.
         let opened = spawn_blocking(move || {
+            let (room, limits) = (limits_for_ways.room(), limits_for_ways);
             let accounts = Accounts::open(&place, names)?;
             let post = Post::open(&place, access.topics(), room).map_err(|reason| {
                 let path = place.join(FILE_NAME);
                 NotifyError::Folder { path, reason }
             })?;
-            Ok::<_, NotifyError>((Arc::new(accounts), Arc::new(post)))
+            let ways = Ways::open(&place, &settings, &limits)
+                .map_err(|(name, why)| NotifyError::Way { name, why })?;
+            Ok::<_, NotifyError>((settings, Arc::new(accounts), Arc::new(post), Arc::new(ways)))
         });
         let opened = opened.await.map_err(|error| NotifyError::Folder {
             path: folder.to_owned(),
             reason: io::Error::other(error),
         });
-        let (accounts, post) = opened??;
+        let (settings, accounts, post, ways) = opened??;
+        let takes = ways.clone();
+        post.forward(Box::new(move |message| takes.take(message)));
         let (closing, closes) = watch::channel(false);
         let bus = home.bus().clone();
         let answered = Box::new(move |says| {
@@ -107,10 +116,14 @@ impl Notifications {
         ));
         let mut tasks = JoinSet::new();
         tasks.spawn(async move { post.look_after_time().await });
+        for run in ways.runs() {
+            tasks.spawn(run);
+        }
         Ok(Self {
             answering: tokio::spawn(server.clone().run(listener)),
             server,
             speaker,
+            ways,
             closing,
             tasks,
         })
@@ -141,7 +154,11 @@ impl Notifications {
         let _ = self.closing.send(true);
         let _ = (&mut self.answering).await;
         self.tasks.shutdown().await;
-        let post = self.server.post.clone();
-        let _ = spawn_blocking(move || post.close()).await;
+        let (post, ways) = (self.server.post.clone(), self.ways.clone());
+        let closed = spawn_blocking(move || {
+            post.close();
+            ways.close();
+        });
+        let _ = closed.await;
     }
 }

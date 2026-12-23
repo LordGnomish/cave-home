@@ -32,7 +32,8 @@ async fn messages_are_kept_for_twelve_hours() -> TestResult {
             "id": id, "time": time, "expires": time + 12 * HOUR,
             "event": "message", "topic": "anna", "message": age.to_string(),
         } } });
-        lines.push_str(&format!("{written}\n"));
+        lines += &written.to_string();
+        lines.push('\n');
     }
     scratch.write(MESSAGES_FILE, &lines)?;
     let hub = Hub::start(scratch, HOUSEHOLD, wide()).await?;

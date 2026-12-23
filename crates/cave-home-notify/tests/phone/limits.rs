@@ -104,7 +104,7 @@ async fn an_address_has_so_many_connections() -> TestResult {
         .await?;
     assert!(rest(&mut other).await?.starts_with("HTTP/1.1 200"));
     // And there is room again when one has gone.
-    held.pop();
+    assert!(held.pop().is_some() && held.len() == 2);
     within(async {
         while hub.http.get(hub.url("/v1/health")).send().await.is_err() {
             tokio::time::sleep(Duration::from_millis(10)).await;

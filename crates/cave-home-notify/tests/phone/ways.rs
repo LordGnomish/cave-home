@@ -126,12 +126,12 @@ async fn an_email_over_tls() -> TestResult {
         assert!(!letter.text.contains("\nBcc:"), "{}", letter.text);
         assert!(letter.text.contains("\nSubject: "), "{}", letter.text);
         assert!(letter.text.contains("charset=utf-8"), "{}", letter.text);
-        assert!(
-            letter.text.contains("example.org/cellar"),
-            "{}",
-            letter.text
-        );
-        assert!(letter.text.contains("\nMessage-ID: <"), "{}", letter.text);
+        // As mail writes letters that others may not know (RFC 2045), in lines
+        // of 76.
+        let text = letter.text.replace("=\r\n", "");
+        assert!(text.contains("\r\n=C3=87ok =C4=B1slak\r\n"), "{text}");
+        assert!(text.contains("\r\nhttps://example.org/cellar"), "{text}");
+        assert!(letter.text.contains("Message-ID: <"), "{}", letter.text);
         hub.stop().await?;
     }
     Ok(())
@@ -321,10 +321,7 @@ async fn an_iphone_is_woken() -> TestResult {
         .as_str()
         .ok_or("no id")?
         .to_owned();
-    let topic: String = Sha256::digest(hub.url("/anna"))
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let topic = format!("{:x}", Sha256::digest(hub.url("/anna")));
     for _ in 0..2 {
         let request = upstream.next().await?;
         let line = request.head.lines().next();

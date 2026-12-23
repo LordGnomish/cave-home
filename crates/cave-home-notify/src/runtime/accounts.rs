@@ -326,11 +326,7 @@ fn hash(password: &str) -> Result<String, AccountsError> {
 
 /// The SHA-256 of `bytes`, in hexadecimal digits.
 pub fn sha256(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(64);
-    for byte in Sha256::digest(bytes) {
-        let _ = write!(text, "{byte:02x}");
-    }
-    text
+    format!("{:x}", Sha256::digest(bytes))
 }
 
 fn read(path: &Path) -> Result<Kept, AccountsError> {
