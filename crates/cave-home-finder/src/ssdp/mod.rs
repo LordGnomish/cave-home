@@ -54,6 +54,7 @@ pub struct Job {
 
 #[derive(Debug)]
 struct Root {
+    link: u32,
     place: SocketAddr,
     path: String,
     hue_bridge: Option<String>,
@@ -82,8 +83,8 @@ struct Said {
 }
 
 impl Neighbours {
-    /// Something arrived from `from`. What is of no use is left out.
-    pub fn hear(&mut self, from: IpAddr, bytes: &[u8], now: Instant) {
+    /// Something arrived from `from` in the network `link`. What is of no use is left out.
+    pub fn hear(&mut self, link: u32, from: IpAddr, bytes: &[u8], now: Instant) {
         let Some(said) = read(bytes, from) else {
             return;
         };
@@ -99,6 +100,7 @@ impl Neighbours {
         };
         let ends = now + said.lasts;
         if let Some(root) = self.roots.get_mut(&said.uuid) {
+            root.link = link;
             root.heard = now;
             root.ends = ends;
             root.hue_bridge = said.hue_bridge.or_else(|| root.hue_bridge.take());
@@ -117,6 +119,7 @@ impl Neighbours {
             return;
         }
         let root = Root {
+            link,
             place,
             path,
             hue_bridge: said.hue_bridge,
@@ -177,6 +180,11 @@ impl Neighbours {
     /// Forget who has not been heard for too long.
     pub fn forget(&mut self, now: Instant) {
         self.roots.retain(|_, root| root.ends > now);
+    }
+
+    /// The network is away for too long.
+    pub fn link_is_gone(&mut self, link: u32) {
+        self.roots.retain(|_, root| root.link != link);
     }
 
     /// When there is something to do again.
@@ -255,7 +263,7 @@ fn read(bytes: &[u8], from: IpAddr) -> Option<Said> {
 fn locate(url: &str, from: IpAddr) -> Option<(SocketAddr, String)> {
     let url: Uri = url.parse().ok()?;
     let authority = url.authority()?;
-    if url.scheme_str() != Some("http") || authority.as_str().contains('@') {
+    if url.scheme_str() != Some("http") {
         return None;
     }
     let ip: Ipv4Addr = authority.host().parse().ok()?;

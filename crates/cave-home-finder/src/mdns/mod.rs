@@ -34,9 +34,6 @@ const MOST: usize = 1000;
 const MOST_OF_ONE: usize = 500;
 /// The most messages that are sent into one network at a time.
 const MOST_MESSAGES: usize = 12;
-/// How long a network can be away before its devices are forgotten: a Wi-Fi
-/// that begins again needs less.
-const AWAY: Duration = Duration::from_secs(120);
 
 /// A service that is looked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,11 +74,14 @@ pub struct Announced {
 pub struct Listener {
     wanted: Vec<(Wanted, Name)>,
     links: BTreeMap<u32, Link>,
+    away: Duration,
     random: Rng,
 }
 
 impl Listener {
-    pub fn new(wanted: Vec<Wanted>) -> Self {
+    /// `away` is how long a network can be away before its devices are
+    /// forgotten.
+    pub fn new(wanted: Vec<Wanted>, away: Duration) -> Self {
         let wanted = wanted
             .into_iter()
             .map(|wanted| (wanted, Name::of(&format!("{}.local", wanted.service))))
@@ -89,6 +89,7 @@ impl Listener {
         Self {
             wanted,
             links: BTreeMap::new(),
+            away,
             random: Rng::new(),
         }
     }
@@ -117,7 +118,7 @@ impl Listener {
 
     pub fn link_went(&mut self, link: u32, now: Instant) {
         if let Some(link) = self.links.get_mut(&link) {
-            link.is_away(now + AWAY);
+            link.is_away(now + self.away);
         }
     }
 

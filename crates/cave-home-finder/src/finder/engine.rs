@@ -46,13 +46,15 @@ pub(super) struct Engine {
     random: Rng,
 
     networks: BTreeMap<u32, Network>,
+    /// The ones that are away, and until when they are waited for.
+    gone: BTreeMap<u32, Instant>,
     to_us: mpsc::Sender<Heard>,
     heard: mpsc::Receiver<Heard>,
 
     listener: Listener,
     neighbours: Neighbours,
     fetches: JoinSet<(Job, Option<Description>)>,
-    answers: BTreeMap<(Kind, String), (Sighting, Instant)>,
+    answers: BTreeMap<(Kind, String), Answer>,
     sticks: Vec<Sighting>,
 
     book: Book,
@@ -64,6 +66,13 @@ pub(super) struct Engine {
     save_at: Option<Instant>,
     network_troubles: Vec<Trouble>,
     save_trouble: Option<Trouble>,
+}
+
+/// What has answered to a search.
+struct Answer {
+    sighting: Sighting,
+    link: u32,
+    ends: Instant,
 }
 
 struct Network {
@@ -81,13 +90,14 @@ impl Engine {
         let (to_us, heard) = mpsc::channel(WAITING);
         let now = Instant::now();
         Self {
-            config,
             shared,
             random: Rng::new(),
             networks: BTreeMap::new(),
             to_us,
             heard,
-            listener: Listener::new(table::services()),
+            listener: Listener::new(table::services(), config.away),
+            config,
+            gone: BTreeMap::new(),
             neighbours: Neighbours::default(),
             fetches: JoinSet::new(),
             answers: BTreeMap::new(),
@@ -135,7 +145,7 @@ impl Engine {
             self.book.wake(),
             self.update_at,
             self.save_at,
-            self.answers.values().map(|(_, ends)| *ends).min(),
+            self.answers.values().map(|answer| answer.ends).min(),
             self.networks
                 .values()
                 .map(|network| network.search.next())
@@ -175,7 +185,7 @@ impl Engine {
         let neighbours_wake = self.neighbours.wake().is_some_and(|at| at <= now);
         self.neighbours.forget(now);
         let count = self.answers.len();
-        self.answers.retain(|_, (_, ends)| *ends > now);
+        self.answers.retain(|_, answer| answer.ends > now);
         let is_shorter = self.answers.len() < count;
         let book_wakes = self.book.wake().is_some_and(|at| at <= now);
         if listener_wakes || neighbours_wake || is_shorter || book_wakes {
@@ -215,7 +225,20 @@ impl Engine {
         for number in gone {
             self.networks.remove(&number);
             self.listener.link_went(number, now);
+            self.gone.insert(number, now + self.config.away);
         }
+        self.gone.retain(|number, until| {
+            if there.iter().any(|link| link.number == *number) {
+                return false;
+            }
+            let is_waited_for = *until > now;
+            if !is_waited_for {
+                self.neighbours.link_is_gone(*number);
+                self.answers.retain(|_, answer| answer.link != *number);
+                self.update_at = Some(now);
+            }
+            is_waited_for
+        });
         let mut troubles = Vec::new();
         for link in there {
             if let Err(error) = self.enter(link.clone(), now) {
@@ -302,29 +325,34 @@ impl Engine {
             return;
         }
         if heard.way == Way::Announcement {
-            self.neighbours.hear(from, bytes, now);
+            self.neighbours.hear(heard.link, from, bytes, now);
         } else if let Some(gateway) = knx::read(bytes, from) {
-            self.answered(from, table::by_knx(&gateway, now));
+            self.answered(heard.link, from, table::by_knx(&gateway, now));
         } else if let Some(reply) = unifi::read(bytes) {
             if let Some(sighting) = table::by_unifi(&reply, from, now) {
-                self.answered(from, sighting);
+                self.answered(heard.link, from, sighting);
             }
         } else {
-            self.neighbours.hear(from, bytes, now);
+            self.neighbours.hear(heard.link, from, bytes, now);
         }
     }
 
-    fn answered(&mut self, from: IpAddr, sighting: Sighting) {
+    fn answered(&mut self, link: u32, from: IpAddr, sighting: Sighting) {
         let key = (sighting.kind, sighting.unique_id.clone());
         let (all, of_one) = MOST_ANSWERS;
         let is_there = self.answers.contains_key(&key);
-        let from_there = |(one, _): &&(Sighting, Instant)| one.ips().any(|ip| ip == from);
+        let from_there = |answer: &&Answer| answer.sighting.ips().any(|ip| ip == from);
         if is_there
             || (self.answers.len() < all
                 && self.answers.values().filter(from_there).count() < of_one)
         {
             let ends = sighting.heard + ANSWER;
-            self.answers.insert(key, (sighting, ends));
+            let answer = Answer {
+                sighting,
+                link,
+                ends,
+            };
+            self.answers.insert(key, answer);
         }
     }
 
@@ -336,7 +364,7 @@ impl Engine {
         let mut sightings: Vec<Sighting> = announced.iter().filter_map(table::by_service).collect();
         let seen = self.neighbours.seen();
         sightings.extend(seen.iter().filter_map(table::by_description));
-        sightings.extend(self.answers.values().map(|(one, _)| one.clone()));
+        sightings.extend(self.answers.values().map(|answer| answer.sighting.clone()));
         sightings.extend(self.sticks.iter().cloned());
         let changes = self.book.update(sightings, now);
         if changes.is_empty() {

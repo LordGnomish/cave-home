@@ -38,6 +38,9 @@ pub struct Config {
     /// the list. Many can be seen in several ways, and answer in one after the
     /// other.
     pub settle: Duration,
+    /// How long a network can be away before its devices are gone: a Wi-Fi that
+    /// begins again needs less than two minutes.
+    pub away: Duration,
     pub ports: Ports,
 }
 
@@ -51,6 +54,7 @@ impl Config {
             interfaces: Interfaces::Home,
             sticks: Some(StickPlaces::default()),
             settle: Duration::from_secs(2),
+            away: Duration::from_secs(120),
             ports: Ports::default(),
         }
     }

@@ -175,15 +175,15 @@ async fn the_device() -> TestResult {
     // Two gateways, the second with an address of another network.
     ip("addr add 203.0.113.9/32 dev device0")?;
     let own = Ipv4Addr::new(192, 0, 2, 9);
-    let mut gateways = Vec::new();
-    for (address, number, name) in [(own, 1, "Near"), (Ipv4Addr::new(203, 0, 113, 9), 2, "Far")] {
+    let gateway = |address, number, name| {
         let answer = crate::knx::tests::answer(3671, [0, 0xfa, 0, 0, 0, number], name);
-        let gateway = Neighbour::start_in(own, address, crate::knx::GROUP, move |question| {
+        Neighbour::start_in(own, address, crate::knx::GROUP, move |question| {
             let is_search = question.get(..4) == Some(&[6, 16, 2, 1]);
             is_search.then(|| answer.clone())
-        })?;
-        gateways.push(gateway);
-    }
+        })
+    };
+    let _near = gateway(own, 1, "Near")?;
+    let _far = gateway(Ipv4Addr::new(203, 0, 113, 9), 2, "Far")?;
     // The hub ends this program. If the hub has failed, the folder is gone.
     while folder.exists() {
         tokio::time::sleep(Duration::from_millis(100)).await;
