@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `input_text`: a text a person writes.
 
-use super::{Data, Done, Helper, Kind, Saved, Service, UNKNOWN, attributes, data, needed, only};
+use super::{
+    Data, Done, Form, Helper, Kind, Saved, Service, UNKNOWN, attributes, data, needed, only,
+};
 use crate::value;
 use crate::when::Now;
 use serde_json::json;
@@ -11,44 +13,46 @@ const LONGEST: i64 = 255;
 
 pub const KIND: Kind = Kind {
     domain: "input_text",
-    article: "an",
-    settings: &[
-        "min",
-        "max",
-        "initial",
-        "unit_of_measurement",
-        "pattern",
-        "mode",
-    ],
-    read: |block, found| {
-        let before = found.problems.len();
-        let min = block.whole("min", (0, LONGEST), found).unwrap_or(0);
-        let max = block.whole("max", (1, LONGEST), found).unwrap_or(100);
-        let settings = Settings {
-            min,
-            max,
-            initial: block.text("initial", found),
-            unit: block.text("unit_of_measurement", found),
-            pattern: block.text("pattern", found),
-            mode: block
-                .one_of("mode", &["text", "password"], found)
-                .unwrap_or("text"),
-        };
-        let line = |name| block.get(name).map_or(block.line, |(line, _)| line);
-        if min > max {
-            found.tell(
-                line("min"),
-                format!("`min` cannot be more than `max`, which is {max}"),
-            );
-        } else if settings
-            .initial
-            .as_ref()
-            .is_some_and(|text| !settings.takes(text))
-        {
-            let what = format!("`initial` has to have from {min} to {max} characters");
-            found.tell(line("initial"), what);
-        }
-        (found.problems.len() == before).then_some(super::Settings::Text(settings))
+    form: Form::Named {
+        article: "an",
+        settings: &[
+            "min",
+            "max",
+            "initial",
+            "unit_of_measurement",
+            "pattern",
+            "mode",
+        ],
+        read: |block, found| {
+            let before = found.problems.len();
+            let min = block.whole("min", (0, LONGEST), found).unwrap_or(0);
+            let max = block.whole("max", (1, LONGEST), found).unwrap_or(100);
+            let settings = Settings {
+                min,
+                max,
+                initial: block.text("initial", found),
+                unit: block.text("unit_of_measurement", found),
+                pattern: block.text("pattern", found),
+                mode: block
+                    .one_of("mode", &["text", "password"], found)
+                    .unwrap_or("text"),
+            };
+            let line = |name| block.get(name).map_or(block.line, |(line, _)| line);
+            if min > max {
+                found.tell(
+                    line("min"),
+                    format!("`min` cannot be more than `max`, which is {max}"),
+                );
+            } else if settings
+                .initial
+                .as_ref()
+                .is_some_and(|text| !settings.takes(text))
+            {
+                let what = format!("`initial` has to have from {min} to {max} characters");
+                found.tell(line("initial"), what);
+            }
+            (found.problems.len() == before).then_some(super::Settings::Text(settings))
+        },
     },
     services: &[Service {
         name: "set_value",

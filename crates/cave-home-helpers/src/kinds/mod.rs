@@ -16,9 +16,12 @@ pub mod select;
 pub mod text;
 pub mod timer;
 
+use crate::config::Thing;
 use crate::problem::Findings;
 use crate::reader::Block;
+use crate::scene;
 use crate::when::Now;
+use crate::yaml::Node;
 use cave_home_hub::Attributes;
 use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
@@ -29,12 +32,22 @@ pub type Data = Map<String, Value>;
 /// One kind: how it is written in a file, and its services.
 pub struct Kind {
     pub domain: &'static str,
-    /// `a` or `an`
-    pub article: &'static str,
-    /// The names of its settings, besides `name` and `icon`.
-    pub settings: &'static [&'static str],
-    pub read: fn(&Block<'_>, &mut Findings) -> Option<Settings>,
+    pub form: Form,
     pub services: &'static [Service],
+}
+
+/// How the section of a kind looks.
+pub enum Form {
+    /// Names, each with its settings.
+    Named {
+        /// `a` or `an`
+        article: &'static str,
+        /// The names of the settings, besides `name` and `icon`.
+        settings: &'static [&'static str],
+        read: fn(&Block<'_>, &mut Findings) -> Option<Settings>,
+    },
+    /// Whatever this reads. Returns the line of each.
+    Own(fn(&Node, &mut Findings) -> Vec<(usize, Thing)>),
 }
 
 /// One of its services.
@@ -47,12 +60,13 @@ pub struct Service {
     pub answers: bool,
 }
 
-pub static KINDS: [Kind; 9] = [
+pub static KINDS: [Kind; 10] = [
     boolean::KIND,
     button::KIND,
     counter::KIND,
     datetime::KIND,
     number::KIND,
+    scene::KIND,
     schedule::KIND,
     select::KIND,
     text::KIND,
@@ -67,6 +81,7 @@ pub enum Settings {
     Counter(counter::Settings),
     DateTime(datetime::Settings),
     Number(number::Settings),
+    Scene(scene::Settings),
     Schedule(schedule::Settings),
     Select(select::Settings),
     Text(text::Settings),
@@ -82,6 +97,7 @@ impl Settings {
             Self::Counter(settings) => Box::new(counter::Counter::new(settings)),
             Self::DateTime(settings) => Box::new(datetime::DateTime::new(settings)),
             Self::Number(settings) => Box::new(number::Number::new(settings)),
+            Self::Scene(settings) => Box::new(scene::Scene::new(settings)),
             Self::Schedule(settings) => Box::new(schedule::Schedule::new(settings)),
             Self::Select(settings) => Box::new(select::Select::new(settings)),
             Self::Text(settings) => Box::new(text::Text::new(settings)),
@@ -99,7 +115,7 @@ pub struct Saved {
 }
 
 /// What has become of something.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Done {
     /// The state is to be written, even if it is the same.
     pub write: bool,
@@ -108,6 +124,19 @@ pub struct Done {
     pub events: Vec<(&'static str, Data)>,
     /// The answer to a question.
     pub answer: Option<Value>,
+    /// What is to be done in the home now that it has been written.
+    pub act: Option<Act>,
+}
+
+/// Something that takes time, so that it is not done in one turn.
+#[derive(Debug, PartialEq)]
+pub enum Act {
+    /// Bring entities into a state.
+    Reach {
+        wanted: scene::Wanted,
+        /// How many seconds that may take.
+        transition: Option<f64>,
+    },
 }
 
 impl Done {

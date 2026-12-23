@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `input_datetime`: a date, a time of day, or both.
 
-use super::{Data, Done, Helper, Kind, Saved, Service, attributes, data, given, only};
+use super::{Data, Done, Form, Helper, Kind, Saved, Service, attributes, data, given, only};
 use crate::value;
 use crate::when::{EPOCH, Now, clock, day};
 use serde_json::{Value, json};
@@ -9,48 +9,50 @@ use time::{Date, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 
 pub const KIND: Kind = Kind {
     domain: "input_datetime",
-    article: "an",
-    settings: &["has_date", "has_time", "initial"],
-    read: |block, found| {
-        let before = found.problems.len();
-        let has_date = block.yes_or_no("has_date", found).unwrap_or(false);
-        let has_time = block.yes_or_no("has_time", found).unwrap_or(false);
-        if found.problems.len() == before && !has_date && !has_time {
-            let what = "it needs `has_date: true`, `has_time: true` or both";
-            found.tell(block.line, what);
-        }
-        let (kind, read): (&str, fn(&str) -> Option<Initial>) = match (has_date, has_time) {
-            (true, true) => ("a date and a time like `\"2026-12-24 18:30:00\"`", |text| {
-                value::date_time(text).map(|(shown, offset)| Initial::Both(shown, offset))
-            }),
-            (true, false) => ("a date like `\"2026-12-24\"`", |text| {
-                value::date(text).map(Initial::Date)
-            }),
-            _ => ("a time like `\"18:30:00\"`", |text| {
-                value::time_of_day(text).map(Initial::Time)
-            }),
-        };
-        let initial = if found.problems.len() == before {
-            block.text("initial", found).filter(|text| !text.is_empty())
-        } else {
-            None
-        };
-        let initial = initial.and_then(|text| {
-            let initial = read(&text);
-            if initial.is_none() {
-                let line = block.get("initial").map_or(block.line, |(line, _)| line);
-                found.tell(
-                    line,
-                    format!("`initial` has to be {kind}, and `{text}` is not"),
-                );
+    form: Form::Named {
+        article: "an",
+        settings: &["has_date", "has_time", "initial"],
+        read: |block, found| {
+            let before = found.problems.len();
+            let has_date = block.yes_or_no("has_date", found).unwrap_or(false);
+            let has_time = block.yes_or_no("has_time", found).unwrap_or(false);
+            if found.problems.len() == before && !has_date && !has_time {
+                let what = "it needs `has_date: true`, `has_time: true` or both";
+                found.tell(block.line, what);
             }
-            initial
-        });
-        (found.problems.len() == before).then_some(super::Settings::DateTime(Settings {
-            has_date,
-            has_time,
-            initial,
-        }))
+            let (kind, read): (&str, fn(&str) -> Option<Initial>) = match (has_date, has_time) {
+                (true, true) => ("a date and a time like `\"2026-12-24 18:30:00\"`", |text| {
+                    value::date_time(text).map(|(shown, offset)| Initial::Both(shown, offset))
+                }),
+                (true, false) => ("a date like `\"2026-12-24\"`", |text| {
+                    value::date(text).map(Initial::Date)
+                }),
+                _ => ("a time like `\"18:30:00\"`", |text| {
+                    value::time_of_day(text).map(Initial::Time)
+                }),
+            };
+            let initial = if found.problems.len() == before {
+                block.text("initial", found).filter(|text| !text.is_empty())
+            } else {
+                None
+            };
+            let initial = initial.and_then(|text| {
+                let initial = read(&text);
+                if initial.is_none() {
+                    let line = block.get("initial").map_or(block.line, |(line, _)| line);
+                    found.tell(
+                        line,
+                        format!("`initial` has to be {kind}, and `{text}` is not"),
+                    );
+                }
+                initial
+            });
+            (found.problems.len() == before).then_some(super::Settings::DateTime(Settings {
+                has_date,
+                has_time,
+                initial,
+            }))
+        },
     },
     services: &[Service {
         name: "set_datetime",

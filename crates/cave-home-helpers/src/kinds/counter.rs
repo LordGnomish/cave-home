@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `counter`: a whole number that goes up and down by steps.
 
-use super::{Data, Done, Helper, Kind, Saved, Service, attributes, data, needed, nothing, only};
+use super::{
+    Data, Done, Form, Helper, Kind, Saved, Service, attributes, data, needed, nothing, only,
+};
 use crate::value;
 use crate::when::Now;
 use crate::yaml::Value;
@@ -13,25 +15,27 @@ const ANY: (i64, i64) = (i64::MIN, i64::MAX);
 
 pub const KIND: Kind = Kind {
     domain: "counter",
-    article: "a",
-    settings: &["initial", "minimum", "maximum", "restore", "step"],
-    read: |block, found| {
-        let before = found.problems.len();
-        // `maximum:` with nothing behind it is none.
-        let mut limit = |name| {
-            let is_none = |node: &crate::yaml::Node| matches!(node.value, Value::Nothing);
-            let is_there = block.get(name).is_some_and(|(_, node)| !is_none(node));
-            is_there.then(|| block.whole(name, ANY, found)).flatten()
-        };
-        let (minimum, maximum) = (limit("minimum"), limit("maximum"));
-        let settings = Settings {
-            initial: block.whole("initial", COUNT, found).unwrap_or(0),
-            step: block.whole("step", COUNT, found).unwrap_or(1),
-            restore: block.yes_or_no("restore", found).unwrap_or(true),
-            minimum,
-            maximum,
-        };
-        (found.problems.len() == before).then_some(super::Settings::Counter(settings))
+    form: Form::Named {
+        article: "a",
+        settings: &["initial", "minimum", "maximum", "restore", "step"],
+        read: |block, found| {
+            let before = found.problems.len();
+            // `maximum:` with nothing behind it is none.
+            let mut limit = |name| {
+                let is_none = |node: &crate::yaml::Node| matches!(node.value, Value::Nothing);
+                let is_there = block.get(name).is_some_and(|(_, node)| !is_none(node));
+                is_there.then(|| block.whole(name, ANY, found)).flatten()
+            };
+            let (minimum, maximum) = (limit("minimum"), limit("maximum"));
+            let settings = Settings {
+                initial: block.whole("initial", COUNT, found).unwrap_or(0),
+                step: block.whole("step", COUNT, found).unwrap_or(1),
+                restore: block.yes_or_no("restore", found).unwrap_or(true),
+                minimum,
+                maximum,
+            };
+            (found.problems.len() == before).then_some(super::Settings::Counter(settings))
+        },
     },
     services: &[
         Service {

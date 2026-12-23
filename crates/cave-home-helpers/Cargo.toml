@@ -27,6 +27,8 @@ cave-home-automation = { path = "../cave-home-automation" }
 cave-home-core       = { path = "../cave-home-core" }
 # The home all of this is in.
 cave-home-hub        = { path = "../cave-home-hub" }
+# Several devices are asked at the same time.
+futures = "0.3"
 # Reads YAML into events that know their lines; the reader of rules in
 # cave-home-automation uses it as well.
 granit-parser = { version = "3", default-features = false, features = ["std"] }

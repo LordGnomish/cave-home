@@ -284,7 +284,6 @@ fn merged(fields: Vec<Field>) -> Vec<Field> {
 
 impl Node {
     /// The value of the field `name`, if this is a block that has it.
-    #[cfg(test)]
     pub fn field(&self, name: &str) -> Option<&Self> {
         match &self.value {
             Value::Fields(fields) => fields

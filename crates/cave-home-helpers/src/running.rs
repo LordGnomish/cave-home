@@ -9,16 +9,17 @@
 
 use crate::calls::{Targets, split};
 use crate::config::{Config, Thing};
-use crate::kinds::{Data, Done, Due, Helper, KINDS, Kind, Service};
+use crate::kinds::{Act, Data, Done, Due, Helper, KINDS, Kind, Service};
 use crate::memory::Memory;
 use crate::when::{Now, Zone};
-use crate::{HelpersError, saving};
+use crate::{HelpersError, acting, saving, scene};
 use cave_home_automation::HassResult;
 use cave_home_automation::SupportsResponse;
 use cave_home_automation::service::{ServiceCall, ServiceResponse, service_handler};
 use cave_home_hub::{
     BoxFuture, Clock, Context, Event, EventOrigin, HassError, Home, NewEntity, Refused,
 };
+use futures::future::join_all;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -64,18 +65,18 @@ pub struct Running {
 }
 
 /// A helper in the home.
-struct Unit {
+pub struct Unit {
     /// What it is written down with, `timer.bath` say.
     id: String,
     /// Its id in the home, in nearly every case the same.
-    entity_id: String,
-    thing: Mutex<Thing>,
+    pub entity_id: String,
+    pub thing: Mutex<Thing>,
     helper: Mutex<Box<dyn Helper>>,
     alarm: Mutex<Option<Alarm>>,
 }
 
 /// Something that waits, until this is dropped.
-struct Alarm {
+pub struct Alarm {
     due: Due,
     number: u64,
     task: AbortHandle,
@@ -84,6 +85,12 @@ struct Alarm {
 impl Drop for Alarm {
     fn drop(&mut self) {
         self.task.abort();
+    }
+}
+
+impl Unit {
+    pub fn is_of(&self, domain: &str) -> bool {
+        self.thing.lock().domain == domain
     }
 }
 
@@ -128,6 +135,7 @@ impl Helpers {
                 running.offer(kind, service);
             }
         }
+        running.offer_scenes();
         let keeper = tasks.spawn(saving::keep(memory, changed)).abort_handle();
         Ok(Self { running, keeper })
     }
@@ -163,7 +171,8 @@ impl Helpers {
         } else {
             Ok(())
         };
-        for unit in running.units.lock().values() {
+        running.remove_made();
+        for unit in running.all() {
             // A home that has stopped says so, and that is as good.
             let _ = running.home.set_available(&unit.entity_id, false);
         }
@@ -184,7 +193,10 @@ impl Helpers {
                     .remove(kind.domain, service.name);
             }
         }
-        for unit in self.running.units.lock().values() {
+        for service in acting::SERVICES {
+            self.running.home.services().remove(scene::DOMAIN, service);
+        }
+        for unit in self.running.all() {
             *unit.alarm.lock() = None;
         }
     }
@@ -197,12 +209,17 @@ impl Drop for Helpers {
 }
 
 impl Running {
-    fn now(&self) -> Now {
+    pub fn now(&self) -> Now {
         Now::of(self.home.clock(), &self.zone)
     }
 
+    /// All helpers there are at the moment.
+    pub fn all(&self) -> Vec<Arc<Unit>> {
+        self.units.lock().values().cloned().collect()
+    }
+
     /// Do `step` in its turn, unless the home has stopped.
-    fn in_turn<T>(&self, mut step: impl FnMut() -> T) -> Result<T, Refused> {
+    pub fn in_turn<T>(&self, mut step: impl FnMut() -> T) -> Result<T, Refused> {
         let mut done = None;
         self.home.bus().in_turn(&mut || done = Some(step()));
         done.ok_or(Refused::Stopped)
@@ -220,20 +237,20 @@ impl Running {
     }
 
     fn replace(self: &Arc<Self>, config: Config) {
-        let ids: BTreeSet<String> = config.ids().into_iter().collect();
+        let ids: BTreeSet<String> = config.things.iter().map(Thing::id).collect();
+        self.forget_made();
+        // A scene that a service has made is in no file.
+        let is_made = |unit: &Arc<Unit>| unit.thing.lock().is_made;
         let mut gone = Vec::new();
         self.units.lock().retain(|id, unit| {
-            let is_there = ids.contains(id);
+            let is_there = ids.contains(id) || is_made(unit);
             if !is_there {
                 gone.push(unit.clone());
             }
             is_there
         });
         for unit in gone {
-            *unit.alarm.lock() = None;
-            if let Err(error) = self.home.remove_entity(&unit.entity_id) {
-                tracing::warn!(target: "cave_home_helpers", "{error}");
-            }
+            self.remove(&unit);
         }
         for thing in config.things {
             let id = thing.id();
@@ -245,6 +262,15 @@ impl Running {
         }
         if self.memory.only(|id| ids.contains(id), self.now().moment) {
             self.is_due();
+        }
+    }
+
+    /// Remove `unit` from the home for good.
+    pub fn remove(&self, unit: &Unit) {
+        self.units.lock().remove(&unit.id);
+        *unit.alarm.lock() = None;
+        if let Err(error) = self.home.remove_entity(&unit.entity_id) {
+            tracing::warn!(target: "cave_home_helpers", "{error}");
         }
     }
 
@@ -265,18 +291,19 @@ impl Running {
     }
 
     /// Have `thing` as an entity of the home.
-    fn add(self: &Arc<Self>, id: String, thing: Thing) {
-        let entity_id = match self.entity_id(&id, &thing) {
+    pub fn add(self: &Arc<Self>, id: String, thing: Thing) {
+        let entity_id = match self.entity_id(&thing) {
             Ok(entity_id) => entity_id,
             Err(error) => {
                 tracing::error!(target: "cave_home_helpers", "{id}: {error}");
                 return;
             }
         };
-        if entity_id != id {
+        let wanted = format!("{}.{}", thing.domain, thing.object_id);
+        if entity_id != wanted {
             tracing::warn!(
                 target: "cave_home_helpers",
-                "{id} is called `{entity_id}` in your home, because something else has that name"
+                "{wanted} is called `{entity_id}` in your home, because something else has that name"
             );
         }
         let mut helper = thing.settings.helper();
@@ -294,13 +321,14 @@ impl Running {
 
     /// The id of `thing` in the home. A home makes the id of something new of
     /// its name; here it is the one that stands in the file.
-    fn entity_id(&self, id: &str, thing: &Thing) -> Result<String, Refused> {
-        let known = self.home.entities().get(id);
+    fn entity_id(&self, thing: &Thing) -> Result<String, Refused> {
+        let id = format!("{}.{}", thing.domain, thing.object_id);
+        let known = self.home.entities().get(&id);
         let is_known = known
             .is_some_and(|entry| entry.platform == thing.domain && entry.unique_id == thing.key);
         if !is_known {
             self.home
-                .add_entity(entity(thing, thing.key.clone()), None)?;
+                .add_entity(entity(thing, thing.object_id.clone()), None)?;
         }
         self.home
             .add_entity(entity(thing, thing.shown_name()), None)
@@ -319,7 +347,7 @@ impl Running {
                 attributes.insert("icon".to_owned(), json!(icon));
             }
             let state = shown.state.clone();
-            if self.memory.set(&unit.id, shown) {
+            if !unit.thing.lock().is_made && self.memory.set(&unit.id, shown) {
                 self.is_due();
             }
             if let Err(error) = self.home.report(&unit.entity_id, &state, attributes) {
@@ -378,7 +406,7 @@ impl Running {
             async move {
                 let running = running.upgrade();
                 let running = running.ok_or_else(|| HassError::msg(Refused::Stopped))?;
-                running.serve(kind, service, &call)
+                running.answer(kind, service, &call).await
             }
         });
         let invalid = move |why: String| {
@@ -402,11 +430,33 @@ impl Running {
         );
     }
 
+    /// Carry out a call of `service`, with what takes time.
+    async fn answer(
+        self: &Arc<Self>,
+        kind: &Kind,
+        service: &Service,
+        call: &ServiceCall,
+    ) -> HassResult<ServiceResponse> {
+        let mut acts = Vec::new();
+        let served = self.serve(kind, service, call, &mut acts);
+        let mut failed: Vec<String> = Vec::new();
+        for answer in join_all(acts.into_iter().map(|act| self.act(act, &call.context))).await {
+            failed.extend(answer.err().map(|error| error.to_string()));
+        }
+        let answer = served?;
+        if failed.is_empty() {
+            Ok(answer)
+        } else {
+            Err(HassError::Other(failed.join("; ")))
+        }
+    }
+
     fn serve(
         self: &Arc<Self>,
         kind: &Kind,
         service: &Service,
         call: &ServiceCall,
+        acts: &mut Vec<Act>,
     ) -> HassResult<ServiceResponse> {
         let (targets, data) = split(&call.data).map_err(HassError::msg)?;
         let data = (service.check)(&data).map_err(HassError::msg)?;
@@ -419,6 +469,7 @@ impl Running {
                         if let Some(answer) = done.answer.take() {
                             answers.insert(unit.entity_id.clone(), answer);
                         }
+                        acts.extend(done.act.take());
                         self.tell(&unit, done, &call.context);
                     }
                     Err(why) => failed.push(format!("{}: {why}", unit.entity_id)),
@@ -436,11 +487,8 @@ impl Running {
     /// The helpers of `kind` that a call is for. The log names those that are
     /// not there.
     fn meant(&self, kind: &Kind, service: &Service, targets: &Targets) -> Vec<Arc<Unit>> {
-        let is_kind = |unit: &&Arc<Unit>| unit.thing.lock().domain == kind.domain;
-        let units: Vec<Arc<Unit>> = {
-            let units = self.units.lock();
-            units.values().filter(is_kind).cloned().collect()
-        };
+        let is_kind = |unit: &Arc<Unit>| unit.is_of(kind.domain);
+        let units: Vec<Arc<Unit>> = self.all().into_iter().filter(is_kind).collect();
         let Targets::Named { entities, rooms } = targets else {
             return units;
         };

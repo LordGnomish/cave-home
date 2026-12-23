@@ -2,8 +2,8 @@
 //! `input_select`: one of several texts.
 
 use super::{
-    Data, Done, Helper, Kind, Saved, Service, UNKNOWN, attributes, data, given, needed, nothing,
-    only,
+    Data, Done, Form, Helper, Kind, Saved, Service, UNKNOWN, attributes, data, given, needed,
+    nothing, only,
 };
 use crate::value;
 use crate::when::Now;
@@ -11,30 +11,32 @@ use serde_json::{Value, json};
 
 pub const KIND: Kind = Kind {
     domain: "input_select",
-    article: "an",
-    settings: &["options", "initial"],
-    read: |block, found| {
-        let before = found.problems.len();
-        block.needs("options", found);
-        let options = block.texts("options", found);
-        let initial = block.text("initial", found);
-        let line = |name| block.get(name).map_or(block.line, |(line, _)| line);
-        if let Some(options) = &options {
-            if options.is_empty() {
-                found.tell(line("options"), "`options` needs at least one text");
-            } else if let Some(initial) = initial.as_ref().filter(|i| !options.contains(i)) {
-                let what =
-                    format!("`initial` has to be one of the options, and `{initial}` is not");
-                found.tell(line("initial"), what);
+    form: Form::Named {
+        article: "an",
+        settings: &["options", "initial"],
+        read: |block, found| {
+            let before = found.problems.len();
+            block.needs("options", found);
+            let options = block.texts("options", found);
+            let initial = block.text("initial", found);
+            let line = |name| block.get(name).map_or(block.line, |(line, _)| line);
+            if let Some(options) = &options {
+                if options.is_empty() {
+                    found.tell(line("options"), "`options` needs at least one text");
+                } else if let Some(initial) = initial.as_ref().filter(|i| !options.contains(i)) {
+                    let what =
+                        format!("`initial` has to be one of the options, and `{initial}` is not");
+                    found.tell(line("initial"), what);
+                }
             }
-        }
-        if found.problems.len() > before {
-            return None;
-        }
-        Some(super::Settings::Select(Settings {
-            options: each_once(&options?),
-            initial,
-        }))
+            if found.problems.len() > before {
+                return None;
+            }
+            Some(super::Settings::Select(Settings {
+                options: each_once(&options?),
+                initial,
+            }))
+        },
     },
     services: &[
         Service {

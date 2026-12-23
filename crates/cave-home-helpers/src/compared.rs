@@ -6,6 +6,8 @@
 use crate::calls::{Targets, split};
 use crate::config::{Config, Text};
 use crate::kinds::{Done, Due, Helper, KINDS, Saved};
+use crate::reach::{self, Shown};
+use crate::scene;
 use crate::value;
 use crate::when::{Now, Zone};
 use crate::yaml;
@@ -60,7 +62,7 @@ impl Played {
     fn load(&mut self, config: Config, before: &Map<String, Value>) -> TestResult {
         let mut gone = std::mem::take(&mut self.units);
         for thing in config.things {
-            let id = format!("{}.{}", thing.domain, thing.key);
+            let id = format!("{}.{}", thing.domain, thing.object_id);
             let done = if let Some(mut unit) = gone.remove(&id) {
                 let done = if unit.thing == thing {
                     Done::default()
@@ -235,6 +237,46 @@ fn play(case: &Value) -> Result<Value, Box<dyn Error>> {
     Ok(Value::Array(shown))
 }
 
+/// Fails with the first of `others`.
+fn none_differs(mut others: Vec<String>) {
+    let count = others.len();
+    others.truncate(9);
+    assert!(count == 0, "{count} differ:\n{}", others.join("\n"));
+}
+
+#[test]
+fn scenes_ask_for_what_they_ask_for_in_home_assistant() -> TestResult {
+    let cases = include_str!("../tests/compared/scenes.yaml");
+    let cases = yaml::read(cases).map_err(|(line, why)| format!("{line}: {why}"))?;
+    let cases = cases.ok_or("no cases")?.json();
+    let there: Value = serde_json::from_str(include_str!("../tests/compared/scenes.json"))?;
+    let mut others = Vec::new();
+    for case in cases.as_array().into_iter().flatten() {
+        let name = case["name"].as_str().ok_or("no name")?;
+        let there = there[name].as_array().into_iter().flatten();
+        for there in there.filter_map(Value::as_object).flatten() {
+            let (id, asked_there) = there;
+            let wanted = scene::shown(&case["scene"][id]).ok_or("no state")?;
+            let is: Option<Shown> = case["there"].get(id).map(|is| Shown {
+                state: is["state"].as_str().unwrap_or_default().to_owned(),
+                attributes: serde_json::from_value(is["attributes"].clone()).unwrap_or_default(),
+            });
+            let domain = id.split('.').next().unwrap_or_default();
+            let calls =
+                is.and_then(|is| reach::calls(domain, &is, &wanted, case["transition"].as_f64()));
+            // A number is a number, with a point or without.
+            let asked = json!(calls.unwrap_or_default()).to_string();
+            let asked = asked.replace(".0", "").replace('"', "");
+            let expected = asked_there.to_string().replace(".0", "").replace('"', "");
+            if asked != expected {
+                others.push(format!("{name}, {id}:\n  {asked}\n  {expected}"));
+            }
+        }
+    }
+    none_differs(others);
+    Ok(())
+}
+
 #[test]
 fn helpers_do_what_they_do_in_home_assistant() -> TestResult {
     let cases = include_str!("../tests/compared/helpers.yaml");
@@ -271,8 +313,6 @@ fn helpers_do_what_they_do_in_home_assistant() -> TestResult {
             others.push(format!("{name}: {here}, there {there}"));
         }
     }
-    let count = others.len();
-    others.truncate(9);
-    assert!(count == 0, "{count} differ:\n{}", others.join("\n"));
+    none_differs(others);
     Ok(())
 }

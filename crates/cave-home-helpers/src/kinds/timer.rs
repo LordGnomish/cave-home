@@ -3,7 +3,7 @@
 //! over.
 
 use super::{
-    Data, Done, Due, Helper, Kind, Saved, Service, attributes, data, given, nothing, only,
+    Data, Done, Due, Form, Helper, Kind, Saved, Service, attributes, data, given, nothing, only,
 };
 use crate::value;
 use crate::when::{Now, iso};
@@ -16,20 +16,22 @@ const PAUSED: &str = "paused";
 
 pub const KIND: Kind = Kind {
     domain: "timer",
-    article: "a",
-    settings: &["duration", "restore"],
-    read: |block, found| {
-        let before = found.problems.len();
-        let duration = block.duration("duration", found);
-        if duration.is_some_and(Duration::is_negative) {
-            let line = block.get("duration").map_or(block.line, |(line, _)| line);
-            found.tell(line, "`duration` cannot be less than nothing");
-        }
-        let settings = Settings {
-            duration: whole_seconds(duration.unwrap_or_default()),
-            restore: block.yes_or_no("restore", found).unwrap_or(false),
-        };
-        (found.problems.len() == before).then_some(super::Settings::Timer(settings))
+    form: Form::Named {
+        article: "a",
+        settings: &["duration", "restore"],
+        read: |block, found| {
+            let before = found.problems.len();
+            let duration = block.duration("duration", found);
+            if duration.is_some_and(Duration::is_negative) {
+                let line = block.get("duration").map_or(block.line, |(line, _)| line);
+                found.tell(line, "`duration` cannot be less than nothing");
+            }
+            let settings = Settings {
+                duration: whole_seconds(duration.unwrap_or_default()),
+                restore: block.yes_or_no("restore", found).unwrap_or(false),
+            };
+            (found.problems.len() == before).then_some(super::Settings::Timer(settings))
+        },
     },
     services: &[
         Service {
@@ -119,7 +121,7 @@ impl Timer {
         Done {
             write: true,
             events: vec![(event, data)],
-            answer: None,
+            ..Done::default()
         }
     }
 
@@ -166,7 +168,7 @@ impl Timer {
         Ok(Done {
             write: true,
             events: vec![("timer.changed", Data::new())],
-            answer: None,
+            ..Done::default()
         })
     }
 

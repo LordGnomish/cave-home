@@ -2,7 +2,7 @@
 //! `schedule`: a plan for the days of the week, which is on between the times
 //! that stand in it.
 
-use super::{Data, Done, Due, Helper, Kind, Saved, Service, attributes, nothing};
+use super::{Data, Done, Due, Form, Helper, Kind, Saved, Service, attributes, nothing};
 use crate::problem::Findings;
 use crate::reader::Block;
 use crate::value;
@@ -27,13 +27,15 @@ const END_OF_DAY: &str = "23:59:59.999999";
 
 pub const KIND: Kind = Kind {
     domain: "schedule",
-    article: "a",
-    settings: &DAYS,
-    read: |block, found| {
-        let before = found.problems.len();
-        block.needs("name", found);
-        let days = DAYS.map(|day| read_day(block, day, found));
-        (found.problems.len() == before).then_some(super::Settings::Schedule(Settings { days }))
+    form: Form::Named {
+        article: "a",
+        settings: &DAYS,
+        read: |block, found| {
+            let before = found.problems.len();
+            block.needs("name", found);
+            let days = DAYS.map(|day| read_day(block, day, found));
+            (found.problems.len() == before).then_some(super::Settings::Schedule(Settings { days }))
+        },
     },
     services: &[Service {
         name: "get_schedule",

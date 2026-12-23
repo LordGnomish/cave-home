@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The things of a home that are no devices.
+mod acting;
 mod calls;
 #[cfg(test)]
 mod compared;
@@ -8,9 +9,11 @@ mod error;
 mod kinds;
 mod memory;
 mod problem;
+mod reach;
 mod reader;
 mod running;
 mod saving;
+mod scene;
 mod value;
 mod when;
 mod yaml;

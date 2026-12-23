@@ -1,56 +1,60 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `input_number`: a number between two limits, with a slider or a box.
 
-use super::{Data, Done, Helper, Kind, Saved, Service, attributes, data, needed, nothing, only};
+use super::{
+    Data, Done, Form, Helper, Kind, Saved, Service, attributes, data, needed, nothing, only,
+};
 use crate::value::{self, python, real};
 use crate::when::Now;
 use serde_json::{Value, json};
 
 pub const KIND: Kind = Kind {
     domain: "input_number",
-    article: "an",
-    settings: &[
-        "min",
-        "max",
-        "initial",
-        "step",
-        "unit_of_measurement",
-        "mode",
-    ],
-    read: |block, found| {
-        let before = found.problems.len();
-        block.needs("min", found);
-        block.needs("max", found);
-        let (min, max) = (block.number("min", found), block.number("max", found));
-        let initial = block.number("initial", found);
-        let step = block.read("step", "a number above 0", found, |value| {
-            value::number(value).filter(|step| *step >= 1e-9)
-        });
-        let unit = block.text("unit_of_measurement", found);
-        let mode = block.one_of("mode", &["slider", "box"], found);
-        let line = |name| block.get(name).map_or(block.line, |(line, _)| line);
-        if let (Some(min), Some(max)) = (min, max) {
-            if min >= max {
-                found.tell(
-                    line("max"),
-                    format!("`max` has to be more than `min`, which is {min}"),
-                );
-            } else if initial.is_some_and(|initial| !(min..=max).contains(&initial)) {
-                let what = format!("`initial` has to be from {min} to {max}");
-                found.tell(line("initial"), what);
+    form: Form::Named {
+        article: "an",
+        settings: &[
+            "min",
+            "max",
+            "initial",
+            "step",
+            "unit_of_measurement",
+            "mode",
+        ],
+        read: |block, found| {
+            let before = found.problems.len();
+            block.needs("min", found);
+            block.needs("max", found);
+            let (min, max) = (block.number("min", found), block.number("max", found));
+            let initial = block.number("initial", found);
+            let step = block.read("step", "a number above 0", found, |value| {
+                value::number(value).filter(|step| *step >= 1e-9)
+            });
+            let unit = block.text("unit_of_measurement", found);
+            let mode = block.one_of("mode", &["slider", "box"], found);
+            let line = |name| block.get(name).map_or(block.line, |(line, _)| line);
+            if let (Some(min), Some(max)) = (min, max) {
+                if min >= max {
+                    found.tell(
+                        line("max"),
+                        format!("`max` has to be more than `min`, which is {min}"),
+                    );
+                } else if initial.is_some_and(|initial| !(min..=max).contains(&initial)) {
+                    let what = format!("`initial` has to be from {min} to {max}");
+                    found.tell(line("initial"), what);
+                }
             }
-        }
-        if found.problems.len() > before {
-            return None;
-        }
-        Some(super::Settings::Number(Settings {
-            min: min?,
-            max: max?,
-            initial,
-            step: step.unwrap_or(1.0),
-            unit,
-            mode: mode.unwrap_or("slider"),
-        }))
+            if found.problems.len() > before {
+                return None;
+            }
+            Some(super::Settings::Number(Settings {
+                min: min?,
+                max: max?,
+                initial,
+                step: step.unwrap_or(1.0),
+                unit,
+                mode: mode.unwrap_or("slider"),
+            }))
+        },
     },
     services: &[
         Service {

@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `input_boolean`: a switch that a person or a rule turns.
 
-use super::{Data, Done, Helper, Kind, Saved, Service, attributes, nothing};
+use super::{Data, Done, Form, Helper, Kind, Saved, Service, attributes, nothing};
 use crate::when::Now;
 
 pub const KIND: Kind = Kind {
     domain: "input_boolean",
-    article: "an",
-    settings: &["initial"],
-    read: |block, found| {
-        let before = found.problems.len();
-        let initial = block.yes_or_no("initial", found);
-        (found.problems.len() == before).then_some(super::Settings::Boolean(Settings { initial }))
+    form: Form::Named {
+        article: "an",
+        settings: &["initial"],
+        read: |block, found| {
+            let before = found.problems.len();
+            let initial = block.yes_or_no("initial", found);
+            (found.problems.len() == before)
+                .then_some(super::Settings::Boolean(Settings { initial }))
+        },
     },
     services: &[
         Service {

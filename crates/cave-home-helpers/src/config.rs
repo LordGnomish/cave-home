@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a home has besides its devices, read from the texts of its files.
 
-use crate::kinds::{KINDS, Kind, Settings};
+use crate::kinds::{Form, KINDS, Settings};
 use crate::problem::{Findings, Problem, cut};
 use crate::reader::Block;
 use crate::yaml::{self, Node, Value};
@@ -52,16 +52,21 @@ pub struct Config {
 pub struct Thing {
     /// `timer`
     pub domain: &'static str,
-    /// `bath`, behind the point in its id.
+    /// What tells it from the others of its domain for ever: in most cases the
+    /// name it has in the file.
     pub key: String,
+    /// `bath`, behind the point in its id.
+    pub object_id: String,
     /// What a person calls it.
     pub name: Option<String>,
     pub icon: Option<String>,
     pub settings: Settings,
+    /// Whether a service has made it, so that it ends with the home.
+    pub is_made: bool,
 }
 
 impl Thing {
-    /// `timer.bath`
+    /// What it is written down with, `timer.bath` say.
     pub fn id(&self) -> String {
         format!("{}.{}", self.domain, self.key)
     }
@@ -74,7 +79,7 @@ impl Thing {
 }
 
 /// Where something was read, for one that is there twice.
-type Places = HashMap<(&'static str, String), (String, usize)>;
+type Places = HashMap<String, (String, usize)>;
 
 impl Config {
     /// Read `texts`. A home that does half of what a person wrote does
@@ -112,7 +117,9 @@ impl Config {
     /// The ids of everything in it, `timer.bath` say.
     #[must_use]
     pub fn ids(&self) -> Vec<String> {
-        self.things.iter().map(Thing::id).collect()
+        let ids = self.things.iter();
+        ids.map(|thing| format!("{}.{}", thing.domain, thing.object_id))
+            .collect()
     }
 
     fn sections(&mut self, root: &Node, given: &[&str], places: &mut Places, found: &mut Findings) {
@@ -137,60 +144,74 @@ impl Config {
         let Some(kind) = KINDS.iter().find(|kind| kind.domain == name) else {
             return;
         };
-        let entries = match &node.value {
-            Value::Nothing => return,
-            Value::Fields(entries) => entries,
-            Value::Tagged { tag, text } => {
-                let what = format!("the file of `{} {}` is not here", cut(tag), cut(text));
-                found.tell(node.line, what);
-                return;
-            }
-            _ => {
-                let what = format!("below `{}:` belong names, each with a colon", kind.domain);
-                found.tell(node.line, what);
-                return;
-            }
+        if let Value::Tagged { tag, text } = &node.value {
+            let what = format!("the file of `{} {}` is not here", cut(tag), cut(text));
+            found.tell(node.line, what);
+            return;
+        }
+        let things = match kind.form {
+            _ if matches!(node.value, Value::Nothing) => return,
+            Form::Own(read) => read(node, found),
+            Form::Named {
+                article,
+                settings,
+                read,
+            } => named(node, kind.domain, found, |key, node, found| {
+                let what = format!("{article} {}", kind.domain);
+                let mut known = vec!["name", "icon"];
+                known.extend(settings);
+                let block = Block::of(node, &what, &known, found)?;
+                let (name, icon) = (block.text("name", found), block.icon(found));
+                Some(Thing {
+                    domain: kind.domain,
+                    key: key.to_owned(),
+                    object_id: key.to_owned(),
+                    name,
+                    icon,
+                    settings: read(&block, found)?,
+                    is_made: false,
+                })
+            }),
         };
-        for entry in entries {
-            found.part = Some(format!("{} \"{}\"", kind.domain, cut(&entry.name)));
-            if is_key(&entry.name) {
-                let place = (found.file.clone(), entry.line);
-                let id = (kind.domain, entry.name.clone());
-                if let Some((file, line)) = places.insert(id, place) {
-                    let what =
-                        format!("there is one with this name already, in {file}, line {line}");
-                    found.tell(entry.line, what);
-                }
-            } else {
-                let what = "a name here has small letters from a to z, digits, and one `_` between \
-                            two of them";
-                found.tell(entry.line, what);
+        for (line, thing) in things {
+            let place = (found.file.clone(), line);
+            if let Some((file, first)) = places.insert(thing.id(), place) {
+                let what = format!("there is one with this name already, in {file}, line {first}");
+                found.part = Some(format!("{} \"{}\"", thing.domain, thing.key));
+                found.tell(line, what);
+                found.part = None;
             }
-            if let Some(thing) = read_thing(kind, &entry.name, &entry.value, found) {
-                self.things.push(thing);
-            }
-            found.part = None;
+            self.things.push(thing);
         }
     }
 }
 
-fn read_thing(kind: &Kind, key: &str, node: &Node, found: &mut Findings) -> Option<Thing> {
-    let article = format!("{} {}", kind.article, kind.domain);
-    let mut known = vec!["name", "icon"];
-    known.extend(kind.settings);
-    let mut block = Block::of(node, &article, &known, found)?;
-    // With nothing below it, the line of the name is the one to look at.
-    if matches!(node.value, Value::Nothing) {
-        block.line = node.line;
+/// What `read` makes of the entries in `node`, each of which has a name.
+/// Returns the line of each.
+pub fn named(
+    node: &Node,
+    domain: &str,
+    found: &mut Findings,
+    read: impl Fn(&str, &Node, &mut Findings) -> Option<Thing>,
+) -> Vec<(usize, Thing)> {
+    let Value::Fields(entries) = &node.value else {
+        let what = format!("below `{domain}:` belong names, each with a colon");
+        found.tell(node.line, what);
+        return Vec::new();
+    };
+    let mut things = Vec::new();
+    for entry in entries {
+        found.part = Some(format!("{domain} \"{}\"", cut(&entry.name)));
+        if !is_key(&entry.name) {
+            let what = "a name here has small letters from a to z, digits, and one `_` between \
+                        two of them";
+            found.tell(entry.line, what);
+        }
+        let thing = read(&entry.name, &entry.value, found);
+        things.extend(thing.map(|thing| (entry.line, thing)));
+        found.part = None;
     }
-    let (name, icon) = (block.text("name", found), block.icon(found));
-    Some(Thing {
-        domain: kind.domain,
-        key: key.to_owned(),
-        name,
-        icon,
-        settings: (kind.read)(&block, found)?,
-    })
+    things
 }
 
 /// `cv.slug`
