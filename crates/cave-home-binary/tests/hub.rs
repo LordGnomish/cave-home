@@ -20,7 +20,7 @@ use cave_home_binary::Component;
 use cave_home_binary::cli::ServeRole;
 use cave_home_binary::config::{Config, ConfigLayer, Layer, NodeRole};
 use cave_home_binary::server::{
-    RuntimeConfig, run_until, run_until_on_listeners, run_until_on_listeners_with_home,
+    Listeners, RuntimeConfig, run_until, run_until_on_listeners, run_until_on_listeners_with_home,
 };
 use cave_home_binary::sign_in::FILE_NAME;
 use cave_home_hub::{
@@ -102,6 +102,11 @@ impl Login {
     }
 }
 
+/// The open ports of a hub: its own one, and the one for the devices.
+const fn ports(own: TcpListener, devices: Option<TcpListener>) -> Listeners {
+    Listeners { own, devices }
+}
+
 /// A running hub.
 struct Home {
     /// Where the hub answers `/healthz`.
@@ -128,8 +133,7 @@ impl Home {
         let (sender, core) = oneshot::channel();
         let running = tokio::spawn(run_until_on_listeners_with_home(
             config,
-            api_listener,
-            Some(device_listener),
+            ports(api_listener, Some(device_listener)),
             |core: &cave_home_hub::Home| {
                 let _ = sender.send(core.clone());
             },
@@ -588,7 +592,8 @@ async fn whoever_is_given_the_home_core_has_it_before_the_rules() -> TestResult 
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let mut followed = None;
     let started = |core: &cave_home_hub::Home| followed = Some(core.automations().list().len());
-    let running = run_until_on_listeners_with_home(config, listener, None, started, async {});
+    let running =
+        run_until_on_listeners_with_home(config, ports(listener, None), started, async {});
     within("a start and a stop", running).await??;
     assert_eq!(followed, Some(0));
     Ok(())
@@ -622,8 +627,7 @@ async fn has_a_home_core(role: ServeRole, flags: &ConfigLayer) -> Result<bool, T
     let mut found = None;
     let running = run_until_on_listeners_with_home(
         config,
-        listener,
-        None,
+        ports(listener, None),
         |core: &cave_home_hub::Home| found = Some(core.clone()),
         async {},
     );
@@ -703,9 +707,13 @@ async fn starts_without_a_port_for_devices(role: ServeRole, flags: &ConfigLayer)
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let api = listener.local_addr()?;
     let (stop, stopped) = oneshot::channel::<()>();
-    let running = tokio::spawn(run_until_on_listeners(config, listener, None, async {
-        let _ = stopped.await;
-    }));
+    let running = tokio::spawn(run_until_on_listeners(
+        config,
+        ports(listener, None),
+        async {
+            let _ = stopped.await;
+        },
+    ));
     let healthy = healthz(api).await?;
     assert!(healthy.starts_with("HTTP/1.1 200"), "{healthy}");
     let _ = stop.send(());
@@ -793,8 +801,7 @@ async fn a_sign_in_that_cannot_be_used_stops_the_start() -> TestResult {
     let (api, devices) = (api_listener.local_addr()?, device_listener.local_addr()?);
     let start = run_until_on_listeners(
         config,
-        api_listener,
-        Some(device_listener),
+        ports(api_listener, Some(device_listener)),
         std::future::pending(),
     );
     let error = within("the end of the start", start)
@@ -820,8 +827,7 @@ async fn names_and_rooms_that_cannot_be_read_stop_the_start() -> TestResult {
     let mut started = false;
     let start = run_until_on_listeners_with_home(
         config,
-        api_listener,
-        Some(device_listener),
+        ports(api_listener, Some(device_listener)),
         |_: &cave_home_hub::Home| started = true,
         std::future::pending(),
     );
@@ -893,8 +899,7 @@ async fn a_hub_that_ends_by_itself_stops_its_home_core_as_well() -> TestResult {
         let (sender, core) = oneshot::channel();
         let running = tokio::spawn(run_until_on_listeners_with_home(
             config,
-            own,
-            Some(for_devices),
+            ports(own, Some(for_devices)),
             |core: &cave_home_hub::Home| {
                 let _ = sender.send(core.clone());
             },
@@ -927,8 +932,7 @@ async fn a_hub_that_can_take_no_more_devices_stops_with_an_error() -> TestResult
     let failing = TcpListener::from_std(failing)?;
     let running = tokio::spawn(run_until_on_listeners(
         config,
-        api_listener,
-        Some(failing),
+        ports(api_listener, Some(failing)),
         std::future::pending(),
     ));
     healthz(api).await?;
@@ -964,8 +968,7 @@ async fn a_hub_whose_own_port_cannot_be_used_stops_with_an_error() -> TestResult
     let devices = device_listener.local_addr()?;
     let running = tokio::spawn(run_until_on_listeners(
         config,
-        failing,
-        Some(device_listener),
+        ports(failing, Some(device_listener)),
         std::future::pending(),
     ));
     std::net::UdpSocket::bind("127.0.0.1:0")?.send_to(b"hello", address)?;

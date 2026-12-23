@@ -55,6 +55,7 @@ pub mod bootstrap;
 pub mod cli;
 pub mod config;
 pub mod health;
+mod household;
 pub mod http;
 pub mod lifecycle;
 pub mod log;

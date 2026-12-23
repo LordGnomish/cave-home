@@ -47,7 +47,7 @@ use tokio::sync::{Mutex, oneshot, watch};
 
 use cave_home_apiserver_rs::gvk::GroupVersionResource;
 use cave_home_apiserver_rs::registry::Registry;
-use cave_home_hub::{DataFolder, Home, HomeConfig, HomeError, PreparedHome};
+use cave_home_hub::{Home, HomeConfig};
 use cave_home_orchestration::bringup::BringUpPlan;
 use cave_home_orchestration::component::Component;
 use cave_home_orchestration::role::NodeIntent;
@@ -55,11 +55,11 @@ use cave_home_orchestration::role::NodeIntent;
 use crate::accept::Arrivals;
 use crate::cli::ServeRole;
 use crate::config::Config;
+use crate::household::{PreparedHousehold, take_folder};
 use crate::log::log_line;
-use crate::messaging::{Messaging, MessagingConfig};
+use crate::messaging::MessagingConfig;
 use crate::node::LocalNode;
-use crate::sign_in::SignIn;
-use crate::{apirest, automations, http};
+use crate::{apirest, http};
 
 /// The shared, in-process apiserver store every component reconciles against.
 pub type SharedRegistry = Arc<Mutex<Registry>>;
@@ -83,7 +83,7 @@ pub struct RuntimeConfig {
     pub device_messaging: Option<MessagingConfig>,
     /// The home core on this node, with the devices, rooms, states and
     /// automations of the household; `None` for a node that has none. It
-    /// follows the rules in [`automations::FILE_NAME`] in its folder.
+    /// follows the rules in [`crate::automations::FILE_NAME`] in its folder.
     pub home_core: Option<HomeConfig>,
     /// TLS material for the apiserver listener (`tls` feature). `Some` serves
     /// over HTTPS — and mutual TLS when a client CA is configured; `None` (the
@@ -251,7 +251,7 @@ where
 
 /// Open `port` on `address`. An error names both, and `option`, with which the
 /// port is chosen.
-async fn bind(address: &str, port: u16, option: &str) -> std::io::Result<TcpListener> {
+pub(crate) async fn bind(address: &str, port: u16, option: &str) -> std::io::Result<TcpListener> {
     TcpListener::bind((address, port)).await.map_err(|error| {
         let message = if error.kind() == std::io::ErrorKind::AddrInUse {
             format!(
@@ -263,6 +263,17 @@ async fn bind(address: &str, port: u16, option: &str) -> std::io::Result<TcpList
         };
         std::io::Error::new(error.kind(), message)
     })
+}
+
+/// The ports of a node, as far as a caller has opened them already.
+#[derive(Debug)]
+pub struct Listeners {
+    /// The home's own port.
+    pub own: TcpListener,
+    /// The port for the household's devices. With `None` it is opened as
+    /// [`RuntimeConfig::device_messaging`] says. A node without device
+    /// messaging closes a listener it is given.
+    pub devices: Option<TcpListener>,
 }
 
 /// Run the full node on an already-bound listener until `shutdown` resolves.
@@ -283,16 +294,18 @@ pub async fn run_until_on_listener<S>(
 where
     S: std::future::Future<Output = ()> + Send + 'static,
 {
-    run_until_on_listeners(cfg, listener, None, shutdown).await
+    let listeners = Listeners {
+        own: listener,
+        devices: None,
+    };
+    run_until_on_listeners(cfg, listeners, shutdown).await
 }
 
 /// [`run_until_on_listener`] with a listener for the household's devices too.
 ///
-/// With `None` the port in [`RuntimeConfig::device_messaging`] is bound here; a
-/// node without device messaging closes a listener it is given.
-///
-/// The data folder is taken for this program first ([`DataFolder`]), and is free
-/// again when everything has stopped.
+/// The data folder is taken for this program first
+/// ([`DataFolder`](cave_home_hub::DataFolder)), and is free again when
+/// everything has stopped.
 ///
 /// Device messaging needs its port and the sign-in, and the home core what it
 /// knows about the home, before anything of the home starts, so that a home
@@ -306,7 +319,7 @@ where
 /// and the error is returned.
 ///
 /// The rules of the household are read when the home core runs. Whatever is
-/// wrong with them, the home starts ([`automations::follow`]).
+/// wrong with them, the home starts ([`crate::automations::follow`]).
 ///
 /// Other errors of `accept` stop nothing: neither one of a single connection
 /// nor that there is no room for another one at the moment.
@@ -314,19 +327,18 @@ where
 /// # Errors
 /// Another home runs with the data folder; the port for the devices is taken, or
 /// their sign-in cannot be used ([`crate::sign_in::SignInError`]); the home core
-/// cannot start, or could not save everything when it stopped ([`HomeError`]);
-/// the error of `accept` that says that one of the two listening sockets cannot
-/// be used.
+/// cannot start, or could not save everything when it stopped
+/// ([`HomeError`](cave_home_hub::HomeError)); the error of `accept` that says
+/// that one of the two listening sockets cannot be used.
 pub async fn run_until_on_listeners<S>(
     cfg: RuntimeConfig,
-    listener: TcpListener,
-    device_listener: Option<TcpListener>,
+    listeners: Listeners,
     shutdown: S,
 ) -> std::io::Result<()>
 where
     S: std::future::Future<Output = ()> + Send + 'static,
 {
-    run_until_on_listeners_with_home(cfg, listener, device_listener, |_| {}, shutdown).await
+    run_until_on_listeners_with_home(cfg, listeners, |_| {}, shutdown).await
 }
 
 /// [`run_until_on_listeners`] for a caller who wants to use the home core:
@@ -337,8 +349,7 @@ where
 /// As [`run_until_on_listeners`].
 pub async fn run_until_on_listeners_with_home<H, S>(
     cfg: RuntimeConfig,
-    listener: TcpListener,
-    device_listener: Option<TcpListener>,
+    listeners: Listeners,
     started: H,
     shutdown: S,
 ) -> std::io::Result<()>
@@ -346,10 +357,13 @@ where
     H: FnOnce(&Home),
     S: std::future::Future<Output = ()> + Send + 'static,
 {
+    let Listeners {
+        own: listener,
+        devices,
+    } = listeners;
     // This program's until everything has stopped.
     let folder = take_folder(&cfg)?;
-    let devices = prepare_messaging(&cfg, device_listener).await?;
-    let home = prepare_home(&cfg, folder.as_ref())?;
+    let household = PreparedHousehold::prepare(&cfg, folder.as_ref(), devices).await?;
     let registry = seeded_registry(&cfg.node);
 
     let order = planned_order(cfg.intent).map_err(|e| {
@@ -394,19 +408,13 @@ where
         supervisors.push((*component, stop_tx, handle));
     }
 
-    // Device messaging comes after the control plane, and the home core after
-    // that (`bootstrap::Plan`).
-    let messaging = devices.map(start_messaging);
-    let home = home.map(start_home);
-    if let (Some(home), Some(core)) = (&home, &cfg.home_core) {
-        started(home);
-        automations::follow(home, &core.data_dir, log_line);
-    }
+    // What the household has comes after the control plane.
+    let household = household.start(started);
 
-    // When the caller's future resolves, the home core stops, then device
-    // messaging, and only then the flag flips. `serving` is dropped when the
-    // apiserver ends for a reason of its own, or with this whole future: nothing
-    // waits for the caller then.
+    // When the caller's future resolves, the household's part stops, and only
+    // then the flag flips. `serving` is dropped when the apiserver ends for a
+    // reason of its own, or with this whole future: nothing waits for the
+    // caller then.
     let (serving, serving_ended) = oneshot::channel::<()>();
     let shutdown_task = tokio::spawn(async move {
         let end = async {
@@ -415,18 +423,16 @@ where
                 _ = serving_ended => {}
             }
         };
-        let mut saved = Ok(());
-        let home_stops = async { saved = stop_home(home).await };
-        let outcome = messaging_until(messaging, end, home_stops).await;
+        let outcome = household.run_until(end).await;
         let _ = tx.send(true);
-        outcome.and(saved)
+        outcome
     });
 
     // Serve until the top-level shutdown flag flips — the listener drains first,
     // so no new requests are accepted while components wind down.
     let served = serve(listener, registry.clone(), rx.clone(), tls_listener).await;
     drop(serving);
-    let messaging_ended = shutdown_task.await.map_err(std::io::Error::other);
+    let household_ended = shutdown_task.await.map_err(std::io::Error::other);
     served?;
     log_line("apiserver drained; stopping components in reverse dependency order");
 
@@ -439,7 +445,7 @@ where
         let _ = handle.await;
         log_line(&format!("stopped {}", component.id()));
     }
-    messaging_ended??;
+    household_ended??;
     log_line("home stopped cleanly");
     Ok(())
 }
@@ -493,131 +499,6 @@ fn asks_for_certificates(cfg: &RuntimeConfig) -> bool {
 #[cfg(not(feature = "tls"))]
 const fn asks_for_certificates(_cfg: &RuntimeConfig) -> bool {
     false
-}
-
-/// What device messaging starts with, once everything that can go wrong
-/// before the start has not.
-struct Devices {
-    listener: TcpListener,
-    address: std::net::SocketAddr,
-    sign_in: SignIn,
-}
-
-/// Open the port for the household's devices, unless `listener` is it, and
-/// get their sign-in. `None` for a node without device messaging.
-async fn prepare_messaging(
-    cfg: &RuntimeConfig,
-    listener: Option<TcpListener>,
-) -> std::io::Result<Option<Devices>> {
-    let Some(messaging) = &cfg.device_messaging else {
-        return Ok(None);
-    };
-    let listener = match listener {
-        Some(listener) => listener,
-        None => bind(&messaging.bind_addr, messaging.bind_port, "--device-port").await?,
-    };
-    let address = listener.local_addr()?;
-    let sign_in = SignIn::load_or_create(&messaging.data_dir).map_err(std::io::Error::other)?;
-    Ok(Some(Devices {
-        listener,
-        address,
-        sign_in,
-    }))
-}
-
-/// Start device messaging and say where the devices connect and where their
-/// sign-in is. What the sign-in is, is not said.
-fn start_messaging(devices: Devices) -> Messaging {
-    let Devices {
-        listener,
-        address,
-        sign_in,
-    } = devices;
-    let which = if sign_in.is_new() {
-        "a new sign-in"
-    } else {
-        "the sign-in"
-    };
-    let messaging = Messaging::start(listener, &sign_in);
-    log_line(&format!(
-        "{which} for your devices is in {}",
-        sign_in.path().display()
-    ));
-    log_line(&format!("your devices can connect to {address}"));
-    messaging
-}
-
-/// Run device messaging, if the node has it, until `end` resolves or its
-/// listening socket cannot be used, then wait for `before`, and have it
-/// stopped when this returns.
-async fn messaging_until<E, B>(
-    messaging: Option<Messaging>,
-    end: E,
-    before: B,
-) -> std::io::Result<()>
-where
-    E: std::future::Future<Output = ()>,
-    B: std::future::Future<Output = ()>,
-{
-    let Some(messaging) = messaging else {
-        end.await;
-        before.await;
-        return Ok(());
-    };
-    let outcome = messaging.run_until(end, before).await;
-    log_line("your devices are disconnected");
-    outcome
-}
-
-/// Take the data folder, before anything in it is read or created: one program
-/// at a time writes the files of a home. `None` for a node that keeps none.
-fn take_folder(cfg: &RuntimeConfig) -> std::io::Result<Option<DataFolder>> {
-    let home = cfg.home_core.as_ref().map(|home| &home.data_dir);
-    let devices = cfg
-        .device_messaging
-        .as_ref()
-        .map(|devices| &devices.data_dir);
-    let taken = home.or(devices).map(DataFolder::take).transpose();
-    taken.map_err(std::io::Error::other)
-}
-
-/// Read what the home core knows about the home, from the `folder` that has
-/// been taken for it. `None` for a node without one.
-fn prepare_home(
-    cfg: &RuntimeConfig,
-    folder: Option<&DataFolder>,
-) -> std::io::Result<Option<PreparedHome>> {
-    let (Some(config), Some(folder)) = (cfg.home_core.clone(), folder) else {
-        return Ok(None);
-    };
-    let prepared = Home::prepare_in(folder, config).map_err(std::io::Error::other)?;
-    Ok(Some(prepared))
-}
-
-/// Start the home core and say where the file is that it keeps. There is none
-/// before the home knows something.
-fn start_home(prepared: PreparedHome) -> Home {
-    let home = prepared.start();
-    log_line(&format!(
-        "what your home knows about its devices and rooms is kept in {}",
-        home.file_path().display()
-    ));
-    home
-}
-
-/// Stop the home core, if the node has one. The log says at once when
-/// something could not be saved: the stop goes on, and may end with another
-/// error than this one.
-async fn stop_home(home: Option<Home>) -> std::io::Result<()> {
-    let Some(home) = home else {
-        return Ok(());
-    };
-    let stopped: Result<(), HomeError> = home.stop().await;
-    match &stopped {
-        Ok(()) => log_line("what your home knows about its devices and rooms is saved"),
-        Err(error) => log_line(&error.to_string()),
-    }
-    stopped.map_err(std::io::Error::other)
 }
 
 /// Launch with the real OS signal (Ctrl-C / SIGTERM) as the shutdown trigger.

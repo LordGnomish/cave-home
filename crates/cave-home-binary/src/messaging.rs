@@ -21,12 +21,11 @@ use crate::sign_in::{SignIn, USER_NAME};
 use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
 use cave_home_mqtt::runtime::Server;
-use std::future::Future;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::net::TcpListener;
-use tokio::task::JoinHandle;
+use tokio::task::{JoinError, JoinHandle};
 
 /// What device messaging needs to know.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +43,8 @@ pub(crate) struct Messaging {
     server: Arc<Server>,
     /// The accept loop.
     serving: JoinHandle<io::Result<()>>,
+    /// How that has ended, if it has before the stop.
+    ended: Option<Result<io::Result<()>, JoinError>>,
 }
 
 impl Messaging {
@@ -56,33 +57,36 @@ impl Messaging {
         let server = Arc::new(Server::new(Broker::new(BrokerConfig::default(), auth)));
         let accepting = server.clone();
         let serving = tokio::spawn(async move { accepting.serve_tcp(listener).await });
-        Self { server, serving }
+        Self {
+            server,
+            serving,
+            ended: None,
+        }
     }
 
-    /// Run until `end` resolves or the listening socket cannot be used any
-    /// more, wait for `before`, the stop of what relies on the devices, and
-    /// disconnect every device ([`Server::stop`]). When this returns the port
-    /// is free and nothing of device messaging runs any more.
+    /// Wait until the listening socket cannot be used any more. As long as it
+    /// can, this waits, and can be given up and asked again.
+    pub(crate) async fn ends_by_itself(&mut self) {
+        if self.ended.is_none() {
+            self.ended = Some((&mut self.serving).await);
+        }
+    }
+
+    /// Disconnect every device ([`Server::stop`]). Whatever relies on the
+    /// devices has been stopped before. When this returns the port is free and
+    /// nothing of device messaging runs any more.
     ///
     /// # Errors
     /// The error that says that the listening socket cannot be used
     /// ([`Server::serve_tcp`]).
-    pub(crate) async fn run_until<E, B>(self, end: E, before: B) -> io::Result<()>
-    where
-        E: Future<Output = ()>,
-        B: Future<Output = ()>,
-    {
+    pub(crate) async fn stop(self) -> io::Result<()> {
         let Self {
             server,
-            mut serving,
+            serving,
+            ended,
         } = self;
-        let ended_early = tokio::select! {
-            () = end => None,
-            ended = &mut serving => Some(ended),
-        };
-        before.await;
         server.stop().await;
-        let ended = match ended_early {
+        let ended = match ended {
             Some(ended) => ended,
             None => serving.await,
         };
