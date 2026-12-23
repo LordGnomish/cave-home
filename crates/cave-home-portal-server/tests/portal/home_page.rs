@@ -258,11 +258,13 @@ fn sensors() -> Vec<Row> {
         row("007", unit(""), "007"),
         row("Rain", nothing(), "Rain"),
         // A number to a computer, and none to a person. A thermometer that has
-        // lost its probe has a unit all the same.
+        // lost its probe says this, and has measured nothing.
+        row("nan", unit("°C"), "Not responding"),
+        row("-inf", measured(), "Not responding"),
+        row("Infinity", unit("kW"), "Not responding"),
+        // Without a unit it is a word like every other.
         row("nan", nothing(), "nan"),
-        row("nan", unit("°C"), "nan"),
         row("Infinity", nothing(), "Infinity"),
-        row("-inf", measured(), "-inf"),
     ]
 }
 
