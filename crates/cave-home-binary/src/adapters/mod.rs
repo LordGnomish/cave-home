@@ -4,7 +4,8 @@
 //! which order.
 //!
 //! **An adapter is entered here**, with an [`Adapter`] in a file of its own and a
-//! line in [`ALL`]. Everything else is the same for all of them:
+//! line in [`ALL`]. What a person writes for it stands in a page of its own below
+//! `docs/devices/`. Everything else is the same for all of them:
 //!
 //! - They start one after the other, before the rules and the page: whoever
 //!   follows what happens first, then who is there, then the devices. The next one
