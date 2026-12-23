@@ -2,6 +2,7 @@
 //! Scenes in a running home.
 
 use crate::support::{Lived, TestResult, config, for_entity, until};
+use cave_home_hub::command::{Color, Cover, Percent, TurnOff, TurnOn};
 use cave_home_hub::{Attributes, BoxFuture, Command, Control, ControlError, Home, NewEntity};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -225,5 +226,79 @@ async fn a_scene_of_the_moment_does_not_outlive_a_power_failure() -> TestResult 
     assert_eq!(after.state("scene.before"), None);
     assert!(after.home.entities().get("scene.before").is_none());
     after.stop().await?;
+    lived.stop().await
+}
+
+/// A device that only notes what it is asked for.
+struct Notes(Arc<Mutex<Vec<Command>>>);
+
+impl Control for Notes {
+    fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
+        self.0.lock().push(command);
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// Colours, the time a change takes and the position of a cover go to the
+/// devices through the services of the home.
+#[tokio::test]
+async fn colours_and_positions_reach_the_devices() -> TestResult {
+    let lived = Lived::new(
+        "scene:\n  - name: Film\n    entities:\n      light.wall: {state: on, brightness: 51, \
+         color_mode: xy, xy_color: [0.3, 0.4]}\n      light.floor: off\n      cover.blind: \
+         {state: open, current_position: 30}\n",
+    )?;
+    let mut asked = Vec::new();
+    for (domain, name, state, attributes) in [
+        (
+            "light",
+            "wall",
+            "off",
+            json!({"supported_color_modes": ["xy"], "supported_features": 32}),
+        ),
+        (
+            "light",
+            "floor",
+            "on",
+            json!({"supported_color_modes": ["brightness"], "supported_features": 32}),
+        ),
+        (
+            "cover",
+            "blind",
+            "closed",
+            json!({"supported_features": 15, "current_position": 0}),
+        ),
+    ] {
+        let notes = Arc::new(Mutex::default());
+        let entity = NewEntity {
+            platform: "test".to_owned(),
+            unique_id: name.to_owned(),
+            domain: domain.to_owned(),
+            name: name.to_owned(),
+            device: None,
+        };
+        let control = Arc::new(Notes(notes.clone()));
+        let id = lived.home.add_entity(entity, Some(control))?;
+        let attributes = serde_json::from_value(attributes)?;
+        lived.home.report(&id, state, attributes)?;
+        asked.push(notes);
+    }
+    let data = json!({"entity_id": "scene.film", "transition": 2});
+    lived.call("scene.turn_on", data).await?;
+    let transition = Some(Duration::from_secs(2));
+    let wall = Command::TurnOn(TurnOn {
+        brightness: std::num::NonZeroU8::new(51),
+        color: Some(Color::Xy(0.3, 0.4)),
+        transition,
+        ..TurnOn::default()
+    });
+    assert_eq!(*asked[0].lock(), [wall]);
+    let floor = Command::TurnOff(TurnOff {
+        transition,
+        ..TurnOff::default()
+    });
+    assert_eq!(*asked[1].lock(), [floor]);
+    let half = Percent::new(30).ok_or("no percent")?;
+    assert_eq!(*asked[2].lock(), [Command::Cover(Cover::Position(half))]);
     lived.stop().await
 }
