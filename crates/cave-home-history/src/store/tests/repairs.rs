@@ -593,6 +593,70 @@ fn a_move_is_told_twice_if_the_other_way_was_in_between() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn a_move_is_about_what_came_after_the_same_one_too() -> TestResult {
+    let disk = TestDisk::default();
+    let history = a_full_disk(&disk)?;
+    disk.set_room(None);
+    let (guest, other) = ("light.guest", "light.other");
+    let visit = |day: i64, state| {
+        let at = START + day * DAY + HOUR;
+        [change(guest, at, state), change(guest, at + HOUR, "")]
+    };
+    let unread = |day: i64| format!("-{}-", START.div_euclid(DAY) + day);
+    history.record(&visit(1, "first"));
+    history.tidy(START + 4 * DAY + HOUR, false)?;
+    drop(history);
+    // The first visit cannot be read, and is to go to the other.
+    disk.set_broken(Some(&unread(1)));
+    let history = open(&disk)?;
+    assert!(history.rename(guest, other).is_err());
+    history.record(&visit(5, "second"));
+    history.save()?;
+    history.tidy(START + 6 * DAY + HOUR, false)?;
+    drop(history);
+    // At the next start nothing can be read.
+    disk.set_broken(Some("-1-"));
+    let history = open(&disk)?;
+    assert!(history.rename(guest, other).is_err());
+    drop(history);
+    disk.set_broken(None);
+    let history = open(&disk)?;
+    history.tidy(START + 6 * DAY + HOUR, false)?;
+    assert_eq!(told(&history, other), ["first", "", "second", ""]);
+    assert_eq!(told(&history, guest), [""; 0]);
+    Ok(())
+}
+
+#[test]
+fn all_that_came_after_a_move_is_told_again_with_it() -> TestResult {
+    let disk = TestDisk::default();
+    let history = a_full_disk(&disk)?;
+    disk.set_room(None);
+    // It was there on one day, of which nothing can be written anew.
+    let (guest, other, third) = ("light.guest", "light.other", "light.third");
+    let at = START + DAY + HOUR;
+    history.record(&[change(guest, at, "on"), change(guest, at + HOUR, "")]);
+    history.tidy(START + 4 * DAY + HOUR, false)?;
+    disk.refuse(Some(&format!("-{}-", START.div_euclid(DAY) + 1)));
+    assert!(history.rename(guest, other).is_err());
+    let at = START + 5 * DAY;
+    history.record(&[change(guest, at, "off")]);
+    assert!(history.rename(guest, third).is_err());
+    // The earlier one gets its first id back.
+    assert!(history.rename(other, guest).is_err());
+    history.save()?;
+    assert!(history.tidy(at + DAY + HOUR, false).is_err());
+    drop(history);
+    disk.refuse(None);
+    let history = open(&disk)?;
+    history.tidy(at + DAY + HOUR, false)?;
+    assert_eq!(told(&history, guest), ["on", ""]);
+    assert_eq!(told(&history, third), ["off"]);
+    assert_eq!(told(&history, other), [""; 0]);
+    Ok(())
+}
+
 // ---- two states of one moment ---------------------------------------------
 
 #[test]
@@ -852,6 +916,29 @@ fn a_beginning_before_midnight_counts_for_the_first_number_after_it() -> TestRes
             history.tidy(at(49), true)?;
         }
     }
+    Ok(())
+}
+
+#[test]
+fn a_beginning_counts_once_also_when_only_averages_are_left() -> TestResult {
+    let reset = "sensor.energy#last_reset";
+    let history = home(&TestDisk::default(), "UTC")?;
+    let at = |hour: i64| START + hour * HOUR;
+    history.record(&[
+        of_class("total", change(METER, at(1), "100")),
+        change(reset, at(1), "monday"),
+        change(METER, at(2), "105"),
+        change(reset, at(3), "tuesday"),
+        change(METER, at(3), "7"),
+        change(METER, at(4), "unavailable"),
+    ]);
+    let day = START + 20 * DAY;
+    history.tidy(day, true)?;
+    history.record(&[change(METER, day + HOUR, "9")]);
+    history.know_until(day + 2 * HOUR);
+    let days = days(&history, METER, day + 2 * HOUR);
+    let last = days.last().ok_or("no day")?;
+    assert!(last.start == day && is(last.growth, 2.0), "{last:?}");
     Ok(())
 }
 
