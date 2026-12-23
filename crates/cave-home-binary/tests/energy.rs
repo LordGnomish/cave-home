@@ -394,6 +394,9 @@ energy:
     .await?;
     let said = program.stop().await?;
     assert!(!said.contains(PASSWORD), "{said}");
+    // The forecast keeps what was really made as well.
+    let made = std::fs::read_to_string(folder.join("solar-forecast.json"))?;
+    assert!(made.contains("sensor.roof_total_energy"), "{made}");
 
     // Nothing more is made after that, and the day has its 2 kWh all the same.
     let before = times(&wallbox, MORE);

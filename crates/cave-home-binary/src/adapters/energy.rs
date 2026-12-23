@@ -198,12 +198,17 @@ fn settings(section: &Section<'_>, home: &HomeSettings) -> Option<EnergyConfig> 
 mod tests {
     use super::*;
     use crate::configuration::testing::{home_with, told};
+    use cave_home_energy::Lang;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
     fn read(fields: &str) -> std::io::Result<(Option<EnergyConfig>, Vec<String>)> {
         let mut reading = home_with(&format!("energy:\n{fields}"))?;
-        let settings = Balance::read(&mut reading, &HomeSettings::default());
+        let home = HomeSettings {
+            language: Some("tr".to_owned()),
+            ..HomeSettings::default()
+        };
+        let settings = Balance::read(&mut reading, &home);
         Ok((settings, told(reading)))
     }
 
@@ -232,6 +237,7 @@ mod tests {
         let (settings, told) = read(HOUSE)?;
         assert_eq!(told, [""; 0]);
         let settings = settings.ok_or("no house")?;
+        assert_eq!(settings.language, Lang::Tr);
         let grid = settings.grid.ok_or("no grid")?;
         assert_eq!(Some(grid.power.entity), name("meter"));
         assert!(grid.power.inverted);

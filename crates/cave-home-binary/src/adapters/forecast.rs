@@ -69,6 +69,7 @@ mod tests {
     use super::*;
     use crate::configuration::testing::{home_with, told};
     use cave_home_automation::place::Place;
+    use cave_home_energy::Lang;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
     type Read = (Option<SolarForecastConfig>, Vec<String>);
@@ -86,6 +87,7 @@ mod tests {
         let mut reading = home_with(text)?;
         let home = HomeSettings {
             place,
+            language: Some("tr".to_owned()),
             ..HomeSettings::default()
         };
         let settings = Forecast::read(&mut reading, &home);
@@ -96,7 +98,9 @@ mod tests {
     fn a_roof_is_where_the_home_is() -> TestResult {
         let (settings, told) = read(ROOF, Some(Place::new(41.0, 29.0, 0.0)?))?;
         assert_eq!(told, [""; 0]);
-        let roofs = settings.ok_or("no roof")?.roofs;
+        let settings = settings.ok_or("no roof")?;
+        assert_eq!(settings.language, Lang::Tr);
+        let roofs = settings.roofs;
         assert!((roofs.site.latitude_deg() - 41.0).abs() < f64::EPSILON);
         assert!((roofs.site.longitude_deg() - 29.0).abs() < f64::EPSILON);
         assert_eq!(roofs.roofs.len(), 1);

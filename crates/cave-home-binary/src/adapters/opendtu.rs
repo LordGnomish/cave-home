@@ -78,20 +78,29 @@ fn settings(section: &Section<'_>, home: &HomeSettings) -> Vec<OpenDtuConfig> {
 mod tests {
     use super::*;
     use crate::configuration::testing::{home_with, told};
+    use cave_home_automation::place::Place;
+    use cave_home_energy::Lang;
+    use std::time::Duration;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
     type Read = (Option<Vec<OpenDtuConfig>>, Vec<String>);
 
     fn read(section: &str) -> std::io::Result<Read> {
         let mut reading = home_with(&format!("opendtu: {section}\n"))?;
-        let settings = Microinverters::read(&mut reading, &HomeSettings::default());
+        let home = HomeSettings {
+            place: Place::new(52.5, 13.4, 0.0).ok(),
+            language: Some("tr".to_owned()),
+            ..HomeSettings::default()
+        };
+        let settings = Microinverters::read(&mut reading, &home);
         Ok((settings, told(reading)))
     }
 
     #[test]
     fn with_a_password_or_without() -> TestResult {
-        let (settings, told) =
-            read("[{host: 192.0.2.10}, {host: 192.0.2.11, port: 8080, password: 4711}]")?;
+        let (settings, told) = read(
+            "[{host: 192.0.2.10}, {host: 192.0.2.11, port: 8080, password: 4711, scan_interval: 5}]",
+        )?;
         assert_eq!(told, [""; 0]);
         let settings = settings.ok_or("no OpenDTU")?;
         let shown: Vec<_> = settings
@@ -105,6 +114,11 @@ mod tests {
                 ("192.0.2.11:8080".to_owned(), Some("4711")),
             ]
         );
+        for (config, seconds) in settings.iter().zip([10, 5]) {
+            assert_eq!(config.pace.poll, Duration::from_secs(seconds));
+            assert_eq!(config.language, Lang::Tr);
+            assert!(config.site.is_some());
+        }
         Ok(())
     }
 
