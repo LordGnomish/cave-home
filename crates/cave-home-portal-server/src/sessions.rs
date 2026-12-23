@@ -5,9 +5,7 @@
 //! it is in. It is `HttpOnly`, so that a script does not see it, and
 //! `SameSite=Lax`, so that a browser does not add it to a form of another
 //! page. It is not `Secure`: a browser sends such a cookie over HTTPS only
-//! (RFC 6265, section 4.1.2.5), and the home has no HTTPS yet. So the cookie
-//! is as readable in the network of the home as everything else on the way to
-//! a browser.
+//! (RFC 6265, section 4.1.2.5), and the home has no HTTPS yet.
 //!
 //! # What the hub keeps
 //!

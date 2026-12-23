@@ -130,7 +130,7 @@ pub const TRIES_OF_ONE_ADDRESS: Pace = Pace {
 
 /// The tries of all addresses together: two a second, however many computers
 /// take part. That is what makes the password long enough
-/// ([`crate::sign_in`]). It is not slower because everybody who signs in then
+/// ([`crate::sign_in::People`]). It is not slower because everybody who signs in then
 /// waits for the others, half a second for each address that is trying too.
 pub const TRIES_OF_ALL: Pace = Pace {
     free: 20,

@@ -33,6 +33,42 @@
 //! # Ok(())
 //! # }
 //! ```
+//!
+//! # Signing in
+//!
+//! Everybody in the home signs in with the same name and password ([`People`]).
+//! The hub makes them up at its first start, in `portal-sign-in.txt` in the
+//! data folder. After a few wrong tries the next one has to wait, up to ten
+//! seconds from the same address and half a second from any other. Nobody is
+//! locked out.
+//!
+//! A browser that has signed in has a cookie with 256 random bits. It stays
+//! signed in, over every restart, until nobody has used it for 90 days: the
+//! hub keeps a hash of the cookie in `portal-sessions.json`. With a new
+//! `portal-sign-in.txt` everybody signs in again. The cookie has no `Secure`,
+//! because there is no HTTPS yet.
+//!
+//! A form counts only with the token of its session, and only from a page of
+//! the home.
+//!
+//! # Limits
+//!
+//! Whatever a browser can take has an end: connections, the size and the time
+//! of a request, the time for an answer, open pages, sessions. Every number is
+//! in `src/limits.rs`, with its reason.
+//!
+//! # Behind a proxy
+//!
+//! It has to pass on `Host` as the browser has sent it, because the page that
+//! a form comes from is compared with it, and every event at once. Everybody
+//! who comes through it has one address here (`X-Forwarded-For` is not read),
+//! and shares what is counted for each address: the connections, and the
+//! pauses after a wrong password.
+//!
+//! # The log
+//!
+//! [`Log`] gets a sentence for the person at the hub now and then, with
+//! nothing of the household's in it. docs/ui-language.md has all of them.
 
 mod accept;
 mod action;
