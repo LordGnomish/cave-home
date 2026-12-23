@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The lamps, sensors and buttons of a Hue bridge in the home.
 //!
-//! A person presses the button on the bridge and the home is paired with it
-//! ([`PairedBridge::pair`]), once. From then on [`HueDevices::start`] brings
+//! The home looks for a bridge ([`find_bridges`]), a person presses the button
+//! on it and the home is paired with it ([`PairedBridge::pair`]), once. From then on [`HueDevices::start`] brings
 //! everything the bridge knows into the home, keeps it up to date, and passes
 //! on what the home asks for, until [`HueDevices::stop`].
 //!
@@ -33,6 +33,7 @@
 //! shows of it, release 2026.5.2 (`components/hue/v2`, Apache-2.0).
 //!
 //! - `devices`: the connection, from its start to its stop.
+//! - `finding`: which bridges there are, and where.
 //! - `view`: what the bridge knows, as things of the home. It decides nothing
 //!   by what was there before.
 //! - `shown`: the difference between that and what the home has already.
@@ -40,6 +41,7 @@
 //! - `link`: commands, one after the other and not too many of them.
 
 mod devices;
+mod finding;
 mod light;
 mod link;
 pub mod pairing;
@@ -49,6 +51,7 @@ mod view;
 mod words;
 
 pub use devices::{HueConfig, HueDevices, HueStatus};
+pub use finding::{FindError, FoundBridge, ask_hue_for_bridges, find_bridges};
 pub use pairing::{PairedBridge, PairingError, StoredError};
 pub use words::Language;
 

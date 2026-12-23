@@ -33,7 +33,8 @@ const GROUP: &str = "grouped_light";
 
 /// The way of all commands to one bridge.
 pub struct Link {
-    transport: ReqwestTransport,
+    /// It changes when the bridge gets another address.
+    transport: Lock<ReqwestTransport>,
     /// Whether the bridge was there when somebody looked last.
     is_up: AtomicBool,
     /// How many commands have found no bridge.
@@ -67,7 +68,7 @@ impl Lane {
 impl Link {
     pub fn new(transport: ReqwestTransport, light_gap: Duration, group_gap: Duration) -> Self {
         Self {
-            transport,
+            transport: Lock::new(transport),
             is_up: AtomicBool::new(false),
             failures: AtomicU64::new(0),
             troubled: Notify::new(),
@@ -78,8 +79,13 @@ impl Link {
         }
     }
 
-    pub const fn transport(&self) -> &ReqwestTransport {
-        &self.transport
+    pub fn transport(&self) -> ReqwestTransport {
+        self.transport.lock().clone()
+    }
+
+    /// Reach the bridge by `transport` from now on.
+    pub fn go_by(&self, transport: ReqwestTransport) {
+        *self.transport.lock() = transport;
     }
 
     /// Say whether the bridge is there. While it is not, no command waits for
@@ -117,7 +123,7 @@ impl Link {
         let mut pause = BUSY_PAUSE;
         let mut again = true;
         loop {
-            match self.transport.put(&path, body.clone()).await {
+            match self.transport().put(&path, body.clone()).await {
                 Ok(answer) => {
                     let mut errors = answer.errors.into_iter().map(|error| error.description);
                     // The lamp may be off at the wall. Home Assistant takes

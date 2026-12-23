@@ -6,6 +6,7 @@
 //! that has happened before. The stream comes first and the look after it:
 //! what happens in between is then in the stream.
 
+use super::finding::{self, mdns};
 use super::link::Link;
 use super::pairing::{PairedBridge, StoredError};
 use super::scenes::{Scenes, Services};
@@ -21,6 +22,7 @@ use crate::v2::state::Resources;
 use cave_home_hub::{Home, Refused};
 use parking_lot::Mutex;
 use std::collections::HashSet;
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -55,6 +57,19 @@ pub enum HueStatus {
 }
 
 impl HueStatus {
+    /// One or two words for how it is.
+    #[must_use]
+    pub const fn label(self, language: Language) -> &'static str {
+        language.of(match self {
+            Self::Connecting => ["Connecting …", "Wird verbunden …", "Bağlanıyor …"],
+            Self::Connected => ["Connected", "Verbunden", "Bağlı"],
+            Self::Away => ["Not responding", "Antwortet nicht", "Yanıt vermiyor"],
+            Self::PairAgain => ["Add it again", "Neu hinzufügen", "Yeniden ekle"],
+            Self::OtherBridge => ["Another bridge", "Andere Bridge", "Başka bir Bridge"],
+            Self::Stopped => ["Turned off", "Ausgeschaltet", "Kapalı"],
+        })
+    }
+
     /// What is the matter and what to do about it, `None` if there is nothing
     /// to do.
     #[must_use]
@@ -63,13 +78,13 @@ impl HueStatus {
             Self::Connecting | Self::Connected | Self::Stopped => return None,
             Self::Away => [
                 "Your Hue bridge is not responding. Check that it has power and is connected to \
-                 your home network. If your home network has given it a new address, add the \
-                 bridge again.",
+                 your home network. If it is and stays silent for some minutes, add the bridge \
+                 again.",
                 "Deine Hue Bridge antwortet nicht. Prüfe, ob sie Strom hat und mit deinem \
-                 Heimnetz verbunden ist. Hat sie im Heimnetz eine neue Adresse bekommen, füge die \
+                 Heimnetz verbunden ist. Ist das so und bleibt sie einige Minuten stumm, füge die \
                  Bridge neu hinzu.",
-                "Hue Bridge yanıt vermiyor. Elektriği var mı, ev ağına bağlı mı, kontrol et. Ev \
-                 ağında adresi değiştiyse Bridge'i yeniden ekle.",
+                "Hue Bridge yanıt vermiyor. Elektriği var mı, ev ağına bağlı mı, kontrol et. Öyleyse \
+                 ve birkaç dakika sessiz kalırsa Bridge'i yeniden ekle.",
             ],
             Self::PairAgain => [
                 "Your Hue bridge does not know your home any more. Add the bridge again and press \
@@ -109,6 +124,11 @@ pub struct Pace {
     /// After so long somebody looks again when something is not known or
     /// missing.
     pub look_again: Duration,
+    /// Where the home asks for a bridge that has another address now, how long
+    /// it listens for the answer, and how often it does so at most.
+    pub network: SocketAddr,
+    pub listen: Duration,
+    pub search_gap: Duration,
 }
 
 impl Default for Pace {
@@ -120,6 +140,9 @@ impl Default for Pace {
             longest_pause: Duration::from_secs(30),
             quiet: CONNECTION_TIMEOUT,
             look_again: Duration::from_secs(10),
+            network: mdns::EVERYBODY,
+            listen: finding::LISTEN,
+            search_gap: Duration::from_secs(60),
         }
     }
 }
@@ -209,6 +232,10 @@ impl HueDevices {
             pace,
             has_looked: false,
             look_at: None,
+            paired,
+            data_dir: config.data_dir.clone(),
+            has_failed: false,
+            searched_at: None,
         };
         let (stop, stopped) = oneshot::channel::<()>();
         let task = tokio::spawn(async move {
@@ -264,6 +291,14 @@ struct Connection {
     has_looked: bool,
     /// When somebody has to look again.
     look_at: Option<Instant>,
+    /// The bridge, and where that is kept.
+    paired: PairedBridge,
+    data_dir: PathBuf,
+    /// Whether the last attempt has failed as well. The bridge may only have
+    /// been restarted.
+    has_failed: bool,
+    /// When it was looked for in the home network last.
+    searched_at: Option<Instant>,
 }
 
 impl Connection {
@@ -279,23 +314,72 @@ impl Connection {
                 Err(End::Stopped) => return,
             };
             if self.has_looked {
+                self.has_failed = false;
                 // It was there a moment ago, and may be there again in the next.
                 tracing::info!(target: "cave_home_hue", "the connection to the bridge is lost: {error}");
                 if started.elapsed() > self.pace.longest_pause {
                     pause = self.pace.first_pause;
                 }
-            } else if self.lost(&error).is_err() {
-                return;
+            } else {
+                if self.lost(&error).is_err() {
+                    return;
+                }
+                let is_known = matches!(error, HueError::Unauthorized(_));
+                if self.has_failed && !is_known && self.has_moved().await {
+                    pause = self.pace.first_pause;
+                    continue;
+                }
+                self.has_failed = true;
             }
             sleep(pause).await;
             pause = (pause * 2).min(self.pace.longest_pause);
         }
     }
 
+    /// Whether the bridge is at another address now. Then that is where it is
+    /// reached from now on, also after the next start.
+    ///
+    /// Anybody can say in the home network to be this bridge. So it is asked
+    /// for something: only the one that was paired has its certificate, and no
+    /// other gets to see the key.
+    async fn has_moved(&mut self) -> bool {
+        let is_soon = self
+            .searched_at
+            .is_some_and(|searched_at| searched_at.elapsed() < self.pace.search_gap);
+        if is_soon {
+            return false;
+        }
+        self.searched_at = Some(Instant::now());
+        let heard = mdns::ask(self.pace.network, self.pace.listen).await;
+        for bridge in heard.unwrap_or_default() {
+            let host = bridge.host();
+            let is_it = bridge.id().as_deref() == Some(self.paired.bridge_id());
+            if !is_it || host == self.paired.host() {
+                continue;
+            }
+            let moved = self.paired.at(host);
+            let Ok((transport, certificate)) = moved.transport() else {
+                continue;
+            };
+            if transport.get("resource/bridge").await.is_err() {
+                continue;
+            }
+            tracing::info!(target: "cave_home_hue", "the bridge has another address now");
+            if let Err(error) = moved.keep(&self.data_dir).await {
+                tracing::warn!(target: "cave_home_hue", "{error}");
+            }
+            self.shared.link.go_by(transport);
+            self.certificate = certificate;
+            self.paired = moved;
+            return true;
+        }
+        false
+    }
+
     /// Be connected until the connection ends.
     async fn connected(&mut self) -> Result<(), End> {
         let link = self.shared.link.clone();
-        let mut stream = OpenStream::open(link.transport(), "").await?;
+        let mut stream = OpenStream::open(&link.transport(), "").await?;
         self.look().await?;
         self.has_looked = true;
         let mut quiet_until = Instant::now() + self.pace.quiet;
