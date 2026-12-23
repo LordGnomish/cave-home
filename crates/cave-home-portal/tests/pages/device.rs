@@ -134,7 +134,7 @@ fn words_of(words: &[&str]) -> BTreeSet<String> {
 
 // ---- what is offered -------------------------------------------------------
 
-/// Home Assistant, frontend 20260429.4, src/data/light.ts.
+/// Home Assistant, frontend, src/data/light.ts.
 #[test]
 fn a_light_offers_what_it_has_said_it_can_do() -> TestResult {
     let (bright, white, colour) = ("brightness", "white", "colour");
@@ -183,9 +183,8 @@ fn a_light_offers_what_it_has_said_it_can_do() -> TestResult {
     Ok(())
 }
 
-/// Home Assistant, frontend 20260429.4, src/data/cover.ts. What a cover can do
-/// that does not say so is a rule of its core, release 2026.5.2
-/// (`CoverEntity.supported_features`).
+/// Home Assistant, frontend, src/data/cover.ts. What a cover can do that does not
+/// say so is a rule of its core (`CoverEntity.supported_features`).
 #[test]
 fn a_cover_offers_what_it_has_said_it_can_do() -> TestResult {
     let moves = ["open", "stop", "close"];

@@ -307,7 +307,7 @@ fn a_thermostat_can_stay_between_two_temperatures() -> TestResult {
     Ok(())
 }
 
-/// Home Assistant, core 2026.5.2, `components/climate/const.py`.
+/// Home Assistant, core, `components/climate/const.py`.
 #[test]
 fn a_thermostat_offers_what_it_has_said_it_can_do() -> TestResult {
     let all = |features: f64| {

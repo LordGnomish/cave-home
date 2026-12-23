@@ -39,7 +39,7 @@ spec_sources     = [
     "docs/ui-language.md (normative home-world UI vocabulary + 'never show in UI' jargon list, error-message style)",
     "WCAG 2.2, level AA (contrast 1.4.3 and 1.4.11, state not by colour alone 1.4.1, reflow at 320 px 1.4.10, visible focus 2.4.7 and 2.4.11, target size 2.5.8)",
     "WHATWG HTML (forms, server-sent events) and Fetch; Content Security Policy Level 3; RFC 3986, RFC 8259",
-    "Home Assistant (Apache-2.0), read for what a state means and what a device offers, no code taken: frontend 20260429.4 (src/common/entity/{compute_state_display,state_active}.ts, src/common/number/format_number.ts, src/data/{cover,light,lock}.ts, src/dialogs/more-info/controls/more-info-{cover,light}.ts, src/components/ha-control-slider.ts), core 2026.5.2 (components/{binary_sensor,cover,light,lock,sensor})",
+    "Home Assistant (Apache-2.0), read for what a state means and what a device offers, no code taken: frontend 20261125.7 (src/common/entity/{compute_state_display,state_active}.ts, src/common/number/format_number.ts, src/data/{climate,cover,light,lock,sensor}.ts, src/dialogs/more-info/controls/more-info-{climate,cover,light,lock}.ts, src/components/ha-control-slider.ts, src/components/entity/ha-entity-toggle.ts, src/state-control/climate/ha-state-control-climate-temperature.ts), core 2026.12.3 (components/{binary_sensor,climate,cover,light,lock,media_player,sensor})",
     "EN 12464-1: from how many kelvin on light looks warm, neither, or cool",
     "MDN browser-compat-data 8.1.14 (CC0-1.0): since when browsers have what the script and the style sheet use",
     "Web engines of televisions: webostv.developer.lge.com 'Web API and Web Engine', developer.samsung.com 'Web Engine Specifications'",
@@ -55,7 +55,7 @@ linux_min_kernel = "7.1"
 # anew with them: 0.25 is the model alone.
 fill_ratio              = 0.25
 fill_ratio_basis        = "area/hierarchy model + typed card model + auto-dashboard generator + entity→tile view-model (light/switch/lock/cover/climate/sensor/scene/camera) + EN/DE/TR labels + Developer-view gate + theme/responsive model, all implemented & tested; the pages of 2026-12-23 (home, sign-in, problems, events, files, headers) are implemented & tested and not counted yet; the server, the sign-in and the subscription to the states are in cave-home-portal-server; REST API, editor persistence, other pages deferred"
-test_count              = 277   # 109 unit + 166 integration + 2 doc tests; what the script does is not among them, see [[unmapped]]
+test_count              = 279   # 109 unit + 168 integration + 2 doc tests; what the script does is not among them, see [[unmapped]]
 test_port_ratio         = 0.0   # tests designed first-party, none ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-019 phase disposition
 honest_ratio            = 1.00  # 0.25 / (0.25 + (1-0.25)*(1-1.00)) = 1.00
@@ -157,6 +157,16 @@ note     = "ADR-019: cave-home-portal-server sends the pages, takes their forms 
 area     = "Words for every class of a sensor that is on or off"
 priority = "phase-1b"
 note     = "ADR-019: battery_charging, connectivity, plug, power, running and update say 'On' and 'Off'. Home Assistant has a pair of words for each but power."
+
+[[unmapped]]
+area     = "How fast a cover moves, and the angle of its slats"
+priority = "phase-1b"
+note     = "ADR-019: Home Assistant has the attributes supported_speeds, tilt_start_angle and tilt_end_angle for them. No device of the home says them yet. The page has one button for each direction and no picture of the slats."
+
+[[unmapped]]
+area     = "The name of a device in front of the name that somebody has given one of its parts"
+priority = "permanent"
+note     = "Home Assistant shows 'Hall sensor Reading lamp' for a part that somebody has called 'Reading lamp' (helpers/entity_registry.py, async_get_legacy_friendly_name). The page has one field for a name, and what somebody writes into it is what every page shows."
 
 [[unmapped]]
 area     = "HTML for the models that have none yet"

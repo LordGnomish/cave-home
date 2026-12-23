@@ -3,10 +3,11 @@
 //!
 //! A light, a cover, a lock and a thermostat say what they can do or want to
 //! know, in the attributes Home Assistant has for that. The page offers this and
-//! nothing else, by the rules of its frontend (release 20260429.4:
-//! `src/data/light.ts`, `src/data/cover.ts`, `src/data/lock.ts`,
-//! `src/data/climate.ts` and `src/dialogs/more-info/controls`). A form is read by the same rules, so
-//! nobody can ask a device for what its page does not offer.
+//! nothing else, by the rules of its frontend (`src/data/light.ts`,
+//! `src/data/cover.ts`, `src/data/lock.ts`, `src/data/climate.ts` and
+//! `src/dialogs/more-info/controls`; `parity.manifest.toml` says of which
+//! release). A form is read by the same rules, so nobody can ask a device for
+//! what its page does not offer.
 //!
 //! The numbers are those of a slider: percent, and for a white how far it is
 //! from the warmest to the coldest one the light has.
@@ -134,7 +135,7 @@ impl Choice {
     }
 
     /// What the page calls `name`, one of the list, if it is a word of Home
-    /// Assistant (`homeassistant/components/climate/const.py`, release 2026.5.2).
+    /// Assistant (`homeassistant/components/climate/const.py`).
     /// Everything else is a name that the device has given it.
     pub(crate) fn says(self, name: &str, lang: Lang) -> Option<&'static str> {
         let words = match (self, name) {
@@ -204,7 +205,7 @@ const COLOURED: [&str; 5] = ["hs", "xy", "rgb", "rgbw", "rgbww"];
 const HAS_EFFECTS: u32 = 4;
 
 /// The whites of a light that does not say which it has, in kelvin
-/// (`homeassistant/components/light/const.py`, release 2026.5.2).
+/// (`homeassistant/components/light/const.py`).
 const USUAL_WHITES: [f64; 2] = [2000.0, 6535.0];
 
 /// What can be set of a device of `domain` in this `state`, in the order of
@@ -291,7 +292,7 @@ fn of_a_cover(state: &EntityState) -> Vec<Control> {
     let (position, tilt) = (state.number("position"), state.number("tilt_position"));
     let features = features(state).unwrap_or_else(|| {
         // The rule of `CoverEntity.supported_features`
-        // (`homeassistant/components/cover/__init__.py`, release 2026.5.2).
+        // (`homeassistant/components/cover/entity.py`).
         let all = |part: Option<f64>, features| part.map_or(0, |_| features);
         1 + 2 + 8 + all(position, 4) + all(tilt, 16 + 32 + 64 + 128)
     });
