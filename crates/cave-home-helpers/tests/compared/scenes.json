@@ -1,0 +1,79 @@
+{
+ "lamps that are as they should be are left alone": [
+  {"light.a": []},
+  {"light.b": []},
+  {"light.c": []}
+ ],
+ "lamps": [
+  {"light.a": [["turn_on", {"transition": 3}]]},
+  {"light.b": [["turn_on", {"transition": 3, "brightness": 200, "rgb_color": [1, 2, 3]}]]},
+  {"light.c": [["turn_off", {"transition": 3}]]},
+  {"light.d": [["turn_on", {"transition": 3, "brightness": 9, "color_temp_kelvin": 2700}]]},
+  {"light.e": [["turn_on", {"transition": 3, "brightness": 77, "white": 77}]]},
+  {"light.f": [["turn_on", {"transition": 3, "rgbw_color": [1, 2, 3, 4]}]]},
+  {"light.g": []},
+  {"light.h": []},
+  {"light.i": [["turn_on", {"transition": 3, "effect": "rainbow"}]]},
+  {"light.j": [["turn_on", {"transition": 3, "brightness": 5}]]},
+  {"light.k": [["turn_on", {"transition": 3, "hs_color": [5, 6]}]]},
+  {"light.none": []}
+ ],
+ "switches and what is like them": [
+  {"switch.a": [["turn_on", {}]]},
+  {"switch.b": [["turn_off", {}]]},
+  {"switch.c": []},
+  {"switch.d": []},
+  {"input_boolean.a": [["turn_off", {}]]},
+  {"lock.a": [["lock", {}]]},
+  {"lock.b": [["unlock", {}]]},
+  {"lock.c": [["open", {}]]},
+  {"lock.d": []}
+ ],
+ "covers": [
+  {"cover.whole": [["set_cover_position", {"position": 30}]]},
+  {"cover.same": []},
+  {"cover.other": [["open_cover", {}]]},
+  {"cover.simple": [["open_cover", {}]]},
+  {"cover.simple_down": [["close_cover", {}]]},
+  {"cover.simple_half": [["open_cover", {}]]},
+  {"cover.slats": [["set_cover_position", {"position": 100}], ["set_cover_tilt_position", {"tilt_position": 30}]]},
+  {"cover.slats_down": [["close_cover", {}], ["close_cover_tilt", {}]]},
+  {"cover.only_position": [["set_cover_position", {"position": 100}]]},
+  {"cover.old": [["set_cover_position", {"position": 60}]]},
+  {"cover.old_simple": [["close_cover", {}]]},
+  {"cover.wrong": []}
+ ],
+ "fans and heating": [
+  {"fan.a": [["turn_on", {"percentage": 60}], ["oscillate", {"oscillating": true}]]},
+  {"fan.b": [["set_percentage", {"percentage": 50}]]},
+  {"fan.c": [["set_preset_mode", {"preset_mode": "sleep"}]]},
+  {"fan.d": [["turn_off", {}]]},
+  {"fan.e": [["set_direction", {"direction": "reverse"}], ["oscillate", {"oscillating": true}]]},
+  {"climate.a": [["set_hvac_mode", {"hvac_mode": "heat"}], ["set_temperature", {"temperature": 21.5}], ["set_preset_mode", {"preset_mode": "eco"}], ["set_fan_mode", {"fan_mode": "low"}]]},
+  {"climate.b": [["set_hvac_mode", {"hvac_mode": "heat_cool"}], ["set_temperature", {"target_temp_high": 23, "target_temp_low": 19}], ["set_humidity", {"humidity": 50}]]}
+ ],
+ "the helpers and what is like them": [
+  {"input_number.a": [["set_value", {"value": "4"}]]},
+  {"input_number.b": []},
+  {"input_number.c": []},
+  {"number.a": [["set_value", {"value": "4.5"}]]},
+  {"input_text.a": [["set_value", {"value": "bread"}]]},
+  {"text.a": [["set_value", {"value": "bread"}]]},
+  {"input_select.a": [["select_option", {"option": "y"}]]},
+  {"input_select.b": [["set_options", {"options": ["y", "z"]}], ["select_option", {"option": "z"}]]},
+  {"input_select.c": []},
+  {"select.a": [["select_option", {"option": "y"}]]},
+  {"select.b": []},
+  {"input_datetime.time": [["set_datetime", {"time": "08:00:00"}]]},
+  {"input_datetime.date": [["set_datetime", {"date": "2026-01-02"}]]},
+  {"input_datetime.both": [["set_datetime", {"datetime": "2026-01-02 08:00:00"}]]},
+  {"input_datetime.other": []},
+  {"counter.a": [["set_value", {"value": "4"}]]},
+  {"counter.b": []},
+  {"timer.a": [["start", {"duration": "0:02:00"}]]},
+  {"timer.b": [["pause", {}]]},
+  {"timer.c": [["cancel", {}]]},
+  {"timer.d": []},
+  {"sensor.a": []}
+ ]
+}

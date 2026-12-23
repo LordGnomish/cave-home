@@ -28,7 +28,7 @@ use parking_lot::RwLock;
 use time::OffsetDateTime;
 
 pub use hands::TestClock;
-pub use times::Weekday;
+pub use times::{Weekday, time_of_day};
 pub use zone::UnknownZone;
 
 use alarms::Alarms;
@@ -39,7 +39,7 @@ use crate::place::Place;
 
 pub(crate) use alarms::Alarm;
 pub(crate) use moments::{Horizon, Moments, SunTime};
-pub(crate) use times::{LAST_HOUR, LAST_MINUTE, Numbers, Times, time_of_day};
+pub(crate) use times::{LAST_HOUR, LAST_MINUTE, Numbers, Times};
 
 /// A clock, and the time zone whose time it shows. A clone is the same clock.
 #[derive(Clone)]

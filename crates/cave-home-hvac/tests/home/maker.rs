@@ -1,0 +1,794 @@
+// SPDX-License-Identifier: Apache-2.0
+//! A heat pump by way of its maker.
+
+use crate::log::{Log, own};
+use crate::portal::{Mood, Portal, winter};
+use crate::support::{Hub, TestError, TestResult, quick, within};
+use cave_home_hvac::home::{
+    HeatPumpConfig, HeatPumps, MakerPace, NoMaker, NotStarted, Pace, SignIn, SignInError,
+};
+use serde_json::{Value, json};
+use std::os::unix::fs::PermissionsExt as _;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::{TcpListener, TcpStream};
+
+const HEATING: &str = "climate.e3_vitocal_250a_heating";
+const HOT_WATER: &str = "number.e3_vitocal_250a_hot_water_target_temperature";
+const EXTRA: &str = "switch.e3_vitocal_250a_extra_heat";
+const TOKENS: &str = "heat-pump-sign-in.json";
+
+fn pace() -> Pace {
+    Pace {
+        maker: MakerPace {
+            every: Some(Duration::from_millis(40)),
+            after_a_change: Duration::from_millis(5),
+            signed_in_yet: Duration::from_millis(20),
+            who_is_there: Duration::from_millis(100),
+            ..MakerPace::default()
+        },
+        ..quick()
+    }
+}
+
+fn config(hub: &Hub, portal: &Portal) -> HeatPumpConfig {
+    HeatPumpConfig {
+        maker: Some(portal.settings()),
+        pace: pace(),
+        ..HeatPumpConfig::new(hub.scratch.path())
+    }
+}
+
+/// Somebody signs in.
+async fn sign_in(hub: &Hub, portal: &Portal) -> TestResult {
+    let sign_in = SignIn::begin(&portal.settings(), hub.scratch.path())?;
+    let address = portal.sign_in(sign_in.address())?;
+    Ok(sign_in.finish(&address).await?)
+}
+
+async fn signed_in() -> Result<(Hub, Portal), TestError> {
+    let mut hub = Hub::empty().await?;
+    let portal = Portal::open(winter()).await?;
+    // The calls in here are quicker than those of a house.
+    let mut config = config(&hub, &portal);
+    if let Some(maker) = &mut config.maker {
+        maker.calls_in_ten_minutes = 100_000;
+        maker.calls_in_a_day = 100_000;
+    }
+    sign_in(&hub, &portal).await?;
+    hub.start(config).await?;
+    Ok((hub, portal))
+}
+
+#[tokio::test]
+async fn the_home_shows_what_the_maker_says() -> TestResult {
+    let (hub, _portal) = signed_in().await?;
+    for (entity, state) in [
+        ("sensor.e3_vitocal_250a_outside_temperature", "-2.4"),
+        ("sensor.e3_vitocal_250a_supply_temperature", "33"),
+        ("sensor.e3_vitocal_250a_return_temperature", "28.1"),
+        ("sensor.e3_vitocal_250a_hot_water_temperature", "48.3"),
+        ("binary_sensor.e3_vitocal_250a_compressor", "on"),
+        ("sensor.e3_vitocal_250a_compressor_starts", "2210"),
+        ("sensor.e3_vitocal_250a_compressor_hours", "8123"),
+        // The maker says kilowatts for the one and watts for the other.
+        ("sensor.e3_vitocal_250a_electricity_use", "1200"),
+        ("sensor.e3_vitocal_250a_heat_output", "4600"),
+        (
+            "sensor.e3_vitocal_250a_heat_from_each_unit_of_electricity_today",
+            "3.75",
+        ),
+        (
+            "sensor.e3_vitocal_250a_heat_from_each_unit_of_electricity_this_year",
+            "3.9",
+        ),
+        ("binary_sensor.e3_vitocal_250a_defrosting", "off"),
+        ("binary_sensor.e3_vitocal_250a_fault", "off"),
+        ("sensor.e3_vitocal_250a_quieter_now", "slightly"),
+        ("button.e3_vitocal_250a_hot_water_now", "unknown"),
+        (HOT_WATER, "50"),
+        (HEATING, "auto"),
+    ] {
+        hub.until_it_is(entity, state).await?;
+    }
+    let looks = hub.attributes(HEATING);
+    assert_eq!(looks["current_temperature"], json!(20.4));
+    assert_eq!(looks["temperature"], json!(21.0));
+    assert_eq!(
+        (&looks["min_temp"], &looks["max_temp"]),
+        (&json!(3.0), &json!(37.0))
+    );
+    assert_eq!(looks["hvac_modes"], json!(["off", "auto"]));
+    assert_eq!(
+        looks["preset_modes"],
+        json!(["comfort", "eco", "home", "sleep"])
+    );
+    assert_eq!(looks["preset_mode"], "home");
+    assert_eq!(looks["hvac_action"], "heating");
+    assert_eq!(looks["heating_curve_shift"], json!(-1.0));
+    let devices = hub.home.devices().list();
+    assert_eq!(devices.len(), 1);
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn what_the_home_wants_goes_to_the_maker() -> TestResult {
+    let (hub, portal) = signed_in().await?;
+    hub.until_it_is(HEATING, "auto").await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    let program = |name: &str| format!("heating.circuits.0.operating.programs.{name}");
+    let mode = "heating.circuits.0.operating.modes.active/setMode".to_owned();
+    let main = "heating.dhw.temperature.main/setTargetTemperature".to_owned();
+    let once = "heating.dhw.oneTimeCharge";
+    let comfort = program("comfort");
+    for (service, entity, data, commands, shows) in [
+        (
+            "number.set_value",
+            HOT_WATER,
+            json!({ "value": 52 }),
+            vec![(main, json!({ "temperature": 52 }))],
+            (HOT_WATER, "state", json!("52")),
+        ),
+        (
+            "climate.set_temperature",
+            HEATING,
+            json!({ "temperature": 22 }),
+            vec![(
+                format!("{}/setTemperature", program("normal")),
+                json!({ "targetTemperature": 22.0 }),
+            )],
+            (HEATING, "temperature", json!(22.0)),
+        ),
+        (
+            "climate.set_preset_mode",
+            HEATING,
+            json!({ "preset_mode": "comfort" }),
+            vec![(format!("{comfort}/activate"), json!({}))],
+            (HEATING, "temperature", json!(24.0)),
+        ),
+        (
+            "climate.set_preset_mode",
+            HEATING,
+            json!({ "preset_mode": "eco" }),
+            vec![
+                (format!("{comfort}/deactivate"), json!({})),
+                (format!("{}/activate", program("eco")), json!({})),
+            ],
+            (HEATING, "preset_mode", json!("eco")),
+        ),
+        (
+            "climate.set_preset_mode",
+            HEATING,
+            json!({ "preset_mode": "home" }),
+            vec![(format!("{}/deactivate", program("eco")), json!({}))],
+            (HEATING, "preset_mode", json!("home")),
+        ),
+        (
+            "climate.turn_off",
+            HEATING,
+            json!({}),
+            vec![(mode, json!({ "mode": "standby" }))],
+            (HEATING, "state", json!("off")),
+        ),
+        (
+            "button.press",
+            "button.e3_vitocal_250a_hot_water_now",
+            json!({}),
+            vec![(format!("{once}/activate"), json!({}))],
+            (
+                "binary_sensor.e3_vitocal_250a_hot_water_once",
+                "state",
+                json!("on"),
+            ),
+        ),
+    ] {
+        portal.with(|model| model.commands.clear());
+        hub.call(service, entity, data).await?;
+        assert_eq!(portal.commands(), commands, "{service}");
+        let (entity, name, value) = shows;
+        if name == "state" {
+            hub.until_it_is(entity, value.as_str().unwrap_or_default())
+                .await?;
+        } else {
+            hub.until_it_has(entity, name, value).await?;
+        }
+    }
+    // Night comes by itself, and nobody can switch it on.
+    let why = hub
+        .refused(
+            "climate.set_preset_mode",
+            HEATING,
+            json!({ "preset_mode": "sleep" }),
+        )
+        .await?;
+    assert!(why.contains("by the times"), "{why}");
+    hub.stop().await
+}
+
+/// The maker takes a command and says something old for a moment. Whoever turns
+/// it back at once means that.
+#[tokio::test]
+async fn a_command_counts_before_the_maker_says_so() -> TestResult {
+    let (hub, portal) = signed_in().await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    portal.with(|model| model.is_prompt = false);
+    hub.call("number.set_value", HOT_WATER, json!({ "value": 55 }))
+        .await?;
+    // The state is still what the heat pump says.
+    assert_eq!(hub.state(HOT_WATER).as_deref(), Some("50"));
+    hub.call("number.set_value", HOT_WATER, json!({ "value": 50 }))
+        .await?;
+    let told: Vec<Value> = portal
+        .commands()
+        .into_iter()
+        .map(|(_, body)| body["temperature"].clone())
+        .collect();
+    assert_eq!(told, [json!(55), json!(50)]);
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_command_that_is_not_taken_is_an_error() -> TestResult {
+    let (hub, portal) = signed_in().await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    let failed = json!({ "data": { "success": false, "reason": "COMMAND_EXECUTION_FAILED" } });
+    let away = json!({ "statusCode": 400, "errorType": "DEVICE_COMMUNICATION_ERROR" });
+    for (mood, says) in [
+        (Mood::Says(200, failed.to_string()), "has not done it"),
+        (Mood::Says(400, "{}".to_owned()), "has not done it"),
+        (Mood::Says(400, away.to_string()), "does not answer"),
+        (Mood::Says(502, "<html>".to_owned()), "cannot be reached"),
+    ] {
+        portal.with(|model| model.command_mood = mood);
+        let why = hub
+            .refused("number.set_value", HOT_WATER, json!({ "value": 55 }))
+            .await?;
+        assert!(why.contains(says), "{why}");
+        assert_eq!(hub.state(HOT_WATER).as_deref(), Some("50"));
+    }
+    portal.with(|model| model.command_mood = Mood::Willing);
+    hub.call("number.set_value", HOT_WATER, json!({ "value": 55 }))
+        .await?;
+    hub.until_it_is(HOT_WATER, "55").await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn features_come_and_go() -> TestResult {
+    let (hub, portal) = signed_in().await?;
+    let action = "hvac_action";
+    hub.until_it_has(HEATING, action, json!("heating")).await?;
+    let room = portal.with(|model| {
+        let is_room = |one: &Value| one["feature"] == "heating.circuits.0.sensors.temperature.room";
+        let place = model.features.iter().position(is_room)?;
+        // Summer: the circuit rests, and says nothing about its programmes.
+        model.features.retain(|one| {
+            let name = one["feature"].as_str().unwrap_or_default();
+            !name.contains(".programs.") && !name.contains("consumption.summary.heating")
+        });
+        model.set(
+            "heating.circuits.0.operating.modes.active",
+            "value",
+            json!("dhw"),
+        );
+        model.set("heating.compressors.0", "active", json!(false));
+        Some(place)
+    });
+    assert!(room.is_some());
+    hub.until_it_is(HEATING, "off").await?;
+    hub.until_it_has(HEATING, action, json!("off")).await?;
+    assert_eq!(
+        hub.attribute(HEATING, "supported_features"),
+        json!(128 | 256)
+    );
+    let energy = "sensor.e3_vitocal_250a_electricity_for_heating_today";
+    hub.until_it_is(energy, "unavailable").await?;
+    // Heat for the rooms without its electricity would be too good.
+    let ratio = "sensor.e3_vitocal_250a_heat_from_each_unit_of_electricity_today";
+    hub.until_it_is(ratio, "unknown").await?;
+    let why = hub
+        .refused(
+            "climate.set_temperature",
+            HEATING,
+            json!({ "temperature": 20 }),
+        )
+        .await;
+    assert!(why.is_ok());
+    portal.with(|model| model.features = winter().features);
+    hub.until_it_is(HEATING, "auto").await?;
+    hub.until_it_is(energy, "10").await?;
+    portal.with(|model| {
+        let errors = json!([{ "errorCode": "F.160", "timestamp": "2026-02-03T10:00:00Z" }]);
+        model.set("device.messages.errors.raw", "entries", errors);
+    });
+    let fault = "binary_sensor.e3_vitocal_250a_fault";
+    hub.until_it_is(fault, "on").await?;
+    assert_eq!(hub.attribute(fault, "errors"), json!(["F.160"]));
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_token_that_ended_is_renewed_without_a_word() -> TestResult {
+    let (log, _guard) = Log::new();
+    let (mut hub, portal) = signed_in().await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    portal.with(|model| {
+        model.set("heating.dhw.temperature.main", "value", json!(51));
+    });
+    hub.until_it_is(HOT_WATER, "51").await?;
+    // One that is about to end is renewed before it does.
+    portal.with(|model| model.lasts = 30);
+    hub.stop_adapter().await?;
+    let path = hub.scratch.path().join(TOKENS);
+    let mut tokens: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+    tokens["until"] = json!(0);
+    std::fs::write(&path, tokens.to_string())?;
+    hub.start(config(&hub, &portal)).await?;
+    hub.until_it_is(HOT_WATER, "51").await?;
+    let now: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+    let newest = portal.with(|model| model.tokens);
+    assert!(newest >= 2);
+    assert_eq!(now["refresh"], format!("refresh-{newest}"));
+    assert_eq!(own(&log), Vec::<String>::new());
+    hub.stop().await?;
+    // Nothing that could be used by others is in any line, whoever wrote it.
+    for line in log.lines() {
+        for secret in ["access-", "refresh-", "code-", "Bearer"] {
+            assert!(!line.contains(secret), "{line}");
+        }
+    }
+    Ok(())
+}
+
+/// The first answer is 401 although the token should be good for an hour.
+#[tokio::test]
+async fn a_token_that_is_not_good_any_more_is_renewed_once() -> TestResult {
+    let (hub, portal) = signed_in().await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    let path = hub.scratch.path().join(TOKENS);
+    let mut hub = hub;
+    hub.stop_adapter().await?;
+    let mut tokens: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+    tokens["access"] = json!("something-else");
+    std::fs::write(&path, tokens.to_string())?;
+    hub.start(config(&hub, &portal)).await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    assert_eq!(portal.with(|model| model.tokens), 2);
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn somebody_who_is_signed_out_is_told_and_can_sign_in_again() -> TestResult {
+    let (log, _guard) = Log::new();
+    let (hub, portal) = signed_in().await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    portal.with(|model| {
+        model.is_signed_out = true;
+        model.tokens += 1;
+    });
+    hub.until_it_is(HOT_WATER, "unavailable").await?;
+    let lines = own(&log);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("not signed in"), "{lines:?}");
+    // It waits for somebody, and asks nothing until then.
+    let asked = || portal.with(|model| (model.questions.len(), model.token_requests));
+    let before = asked();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(asked(), before);
+    portal.with(|model| model.is_signed_out = false);
+    sign_in(&hub, &portal).await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    assert_eq!(own(&log).len(), 1);
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn at_the_limit_the_home_waits_until_the_maker_answers_again() -> TestResult {
+    let (log, _guard) = Log::new();
+    let (hub, portal) = signed_in().await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    let reset = hub.home.clock().now().unix_timestamp() + 3 * 3600;
+    let full = json!({
+        "statusCode": 429, "errorType": "RATE_LIMIT_EXCEEDED",
+        "extendedPayload": { "name": "ViCare day limit", "requestCountLimit": 1450, "limitReset": reset * 1000 },
+    });
+    portal.with(|model| {
+        model.questions.clear();
+        model.mood = Mood::Says(429, full.to_string());
+    });
+    portal
+        .until("the limit", |model| !model.questions.is_empty())
+        .await?;
+    let why = hub
+        .refused("number.set_value", HOT_WATER, json!({ "value": 55 }))
+        .await?;
+    assert!(
+        why.contains("takes nothing more from your home until"),
+        "{why}"
+    );
+    // Not one more question, and what was said last still counts.
+    assert_eq!(portal.with(|model| model.questions.len()), 1);
+    assert_eq!(portal.commands(), []);
+    assert_eq!(hub.state(HOT_WATER).as_deref(), Some("50"));
+    let lines = own(&log);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("no questions left"), "{lines:?}");
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn the_last_calls_are_for_people() -> TestResult {
+    let mut hub = Hub::empty().await?;
+    let portal = Portal::open(winter()).await?;
+    sign_in(&hub, &portal).await?;
+    let mut config = config(&hub, &portal);
+    if let Some(maker) = &mut config.maker {
+        maker.calls_in_ten_minutes = 20;
+    }
+    hub.start(config).await?;
+    portal
+        .until("eighteen questions", |model| model.questions.len() == 18)
+        .await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    for value in [51, 52] {
+        hub.call("number.set_value", HOT_WATER, json!({ "value": value }))
+            .await?;
+    }
+    let why = hub
+        .refused("number.set_value", HOT_WATER, json!({ "value": 53 }))
+        .await?;
+    assert!(why.contains("nothing more"), "{why}");
+    assert_eq!(
+        portal.with(|model| (model.questions.len(), model.commands.len())),
+        (18, 2)
+    );
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn an_answer_that_makes_no_sense_changes_nothing() -> TestResult {
+    let (log, _guard) = Log::new();
+    let (hub, portal) = signed_in().await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    for mood in [
+        Mood::Says(500, "{}".to_owned()),
+        Mood::Says(200, "<html>".to_owned()),
+        Mood::Says(200, "{\"data\": 7}".to_owned()),
+        Mood::Endless,
+    ] {
+        portal.with(|model| {
+            model.questions.clear();
+            model.mood = mood.clone();
+        });
+        portal
+            .until("two tries", |model| model.questions.len() >= 2)
+            .await?;
+        assert_eq!(hub.state(HOT_WATER).as_deref(), Some("50"), "{mood:?}");
+    }
+    let lines = own(&log);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    portal.with(|model| {
+        model.mood = Mood::Willing;
+        model.set("heating.dhw.temperature.main", "value", json!(44));
+    });
+    hub.until_it_is(HOT_WATER, "44").await?;
+    hub.stop().await
+}
+
+/// The maker takes half a minute for an answer about the heat pump, or gives
+/// none. Whoever wants something does not wait behind that.
+#[tokio::test]
+async fn a_command_does_not_wait_behind_a_slow_answer() -> TestResult {
+    let (hub, portal) = signed_in().await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    portal.with(|model| {
+        model.questions.clear();
+        model.mood = Mood::Silent;
+    });
+    portal
+        .until("a question", |model| !model.questions.is_empty())
+        .await?;
+    let began = std::time::Instant::now();
+    hub.call("number.set_value", HOT_WATER, json!({ "value": 55 }))
+        .await?;
+    assert!(began.elapsed() < Duration::from_secs(15));
+    assert_eq!(portal.commands().len(), 1);
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn it_can_be_stopped_while_the_maker_says_nothing() -> TestResult {
+    let (hub, portal) = signed_in().await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    portal.with(|model| {
+        model.questions.clear();
+        model.mood = Mood::Silent;
+    });
+    portal
+        .until("a question", |model| !model.questions.is_empty())
+        .await?;
+    let began = std::time::Instant::now();
+    hub.stop().await?;
+    assert!(began.elapsed() < Duration::from_secs(20));
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_is_too_old_does_not_count() -> TestResult {
+    let mut hub = Hub::empty().await?;
+    let portal = Portal::open(winter()).await?;
+    sign_in(&hub, &portal).await?;
+    let mut config = config(&hub, &portal);
+    config.pace.maker.stale = Duration::from_millis(500);
+    hub.start(config).await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    portal.with(|model| model.mood = Mood::Says(503, String::new()));
+    hub.until_it_is(HOT_WATER, "unavailable").await?;
+    portal.with(|model| model.mood = Mood::Willing);
+    hub.until_it_is(HOT_WATER, "50").await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_heat_pump_that_the_maker_does_not_reach_is_not_there() -> TestResult {
+    let (hub, portal) = signed_in().await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    portal.with(|model| model.status = "Offline");
+    hub.until_it_is(HOT_WATER, "unavailable").await?;
+    portal.with(|model| model.status = "Online");
+    hub.until_it_is(HOT_WATER, "50").await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn extra_heat_goes_back_by_way_of_the_maker_as_well() -> TestResult {
+    let (hub, portal) = signed_in().await?;
+    hub.until_it_is(EXTRA, "off").await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    hub.call("switch.turn_on", EXTRA, json!({})).await?;
+    hub.until_it_is(EXTRA, "on").await?;
+    assert_eq!(hub.state(HOT_WATER).as_deref(), Some("55"));
+    hub.call("switch.turn_off", EXTRA, json!({})).await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    hub.until_it_is(EXTRA, "off").await?;
+    let told: Vec<Value> = portal
+        .commands()
+        .into_iter()
+        .map(|(_, body)| body["temperature"].clone())
+        .collect();
+    assert_eq!(told, [json!(55), json!(50)]);
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn somebody_signs_in_with_the_address_from_the_browser() -> TestResult {
+    let hub = Hub::empty().await?;
+    let portal = Portal::open(winter()).await?;
+    let sign_in = SignIn::begin(&portal.settings(), hub.scratch.path())?;
+    let other = SignIn::begin(&portal.settings(), hub.scratch.path())?;
+    let back = portal.sign_in(sign_in.address())?;
+    let of_another = portal.sign_in(other.address())?;
+    let state = back.split_once("state=").ok_or("no state")?.1;
+    for wrong in [
+        "",
+        "code-1",
+        "http://localhost:4200/?code=code-1",
+        &of_another,
+        &format!("http://localhost:4200/?state={state}"),
+    ] {
+        let answer = sign_in.finish(wrong).await;
+        assert!(
+            matches!(answer, Err(SignInError::NotTheAnswer)),
+            "{wrong}: {answer:?}"
+        );
+    }
+    let refused = format!("http://localhost:4200/?error=access_denied&state={state}");
+    assert!(matches!(
+        sign_in.finish(&refused).await,
+        Err(SignInError::NotAllowed)
+    ));
+    let path = hub.scratch.path().join(TOKENS);
+    assert!(!path.exists());
+    // With what a phone puts around it.
+    sign_in.finish(&format!("  {back}#\n")).await?;
+    assert_eq!(
+        std::fs::metadata(&path)?.permissions().mode() & 0o777,
+        0o600
+    );
+    // Once is enough.
+    assert!(matches!(
+        sign_in.finish(&back).await,
+        Err(SignInError::TooLate)
+    ));
+    let shown = format!("{sign_in:?}");
+    assert!(shown.contains("Secret(..)"), "{shown}");
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn the_browser_can_come_back_to_the_hub() -> TestResult {
+    let hub = Hub::empty().await?;
+    let portal = Portal::open(winter()).await?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let hub_address = listener.local_addr()?;
+    let mut settings = portal.settings();
+    settings.redirect = format!("http://{hub_address}/");
+    let sign_in = SignIn::begin(&settings, hub.scratch.path())?;
+    let back = portal.sign_in(sign_in.address())?;
+    let path = back
+        .strip_prefix(&format!("http://{hub_address}"))
+        .ok_or("another address")?
+        .to_owned();
+    let browser = async {
+        for (asks, says) in [
+            ("/favicon.ico".to_owned(), "404"),
+            ("/?code=code-1&state=of-somebody-else".to_owned(), "400"),
+            (path, "200"),
+        ] {
+            let mut line = TcpStream::connect(hub_address).await?;
+            line.write_all(format!("GET {asks} HTTP/1.1\r\nHost: hub\r\n\r\n").as_bytes())
+                .await?;
+            let mut answer = String::new();
+            line.read_to_string(&mut answer).await?;
+            assert!(answer.starts_with(&format!("HTTP/1.1 {says} ")), "{answer}");
+        }
+        Ok::<_, TestError>(())
+    };
+    let listening = sign_in.listen(&listener, Duration::from_secs(20));
+    let (hub_side, browser_side) =
+        within("the sign-in", async { tokio::join!(listening, browser) }).await?;
+    browser_side?;
+    hub_side?;
+    assert!(hub.scratch.path().join(TOKENS).exists());
+    let nobody = SignIn::begin(&settings, hub.scratch.path())?;
+    let nobody = nobody.listen(&listener, Duration::from_millis(20)).await;
+    assert!(matches!(nobody, Err(SignInError::Nobody)));
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn nothing_goes_to_the_maker_before_somebody_has_agreed() -> TestResult {
+    let hub = Hub::empty().await?;
+    let portal = Portal::open(winter()).await?;
+    let good = portal.settings();
+    let mut nobody = good.clone();
+    nobody.data_goes_to_the_maker = false;
+    let mut nameless = good.clone();
+    nameless.client_id = " ".to_owned();
+    let mut open = good.clone();
+    open.servers.api = "http://example.com/iot".to_owned();
+    for (settings, wrong) in [
+        (nobody, NoMaker::NobodyAgreed),
+        (nameless, NoMaker::NoClient),
+        (open, NoMaker::Address("http://example.com/iot".to_owned())),
+    ] {
+        let begun = SignIn::begin(&settings, hub.scratch.path());
+        assert!(matches!(begun, Err(SignInError::NoMaker(ref why)) if *why == wrong));
+        let mut config = config(&hub, &portal);
+        config.maker = Some(settings);
+        match HeatPumps::start(config, &hub.home).await {
+            Err(NotStarted::Maker(why)) => assert_eq!(why, wrong),
+            Err(other) => return Err(other.into()),
+            Ok(_) => return Err(format!("{wrong} was not noticed").into()),
+        }
+    }
+    assert_eq!(portal.with(|model| model.questions.len()), 0);
+    // By default nobody has.
+    let settings: cave_home_hvac::home::MakerSettings =
+        serde_json::from_value(json!({ "client_id": "x" }))?;
+    assert!(!settings.data_goes_to_the_maker);
+    assert!(settings.servers.api.starts_with("https://"));
+    hub.stop().await
+}
+
+/// RFC 6749 leaves it to the maker whether the token for that is a new one too.
+#[tokio::test]
+async fn tokens_can_be_renewed_with_the_same_one_again() -> TestResult {
+    let (mut hub, portal) = signed_in().await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    portal.with(|model| model.is_rotating = false);
+    let path = hub.scratch.path().join(TOKENS);
+    for tokens in [2, 3] {
+        hub.stop_adapter().await?;
+        let mut saved: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+        saved["until"] = json!(0);
+        std::fs::write(&path, saved.to_string())?;
+        // Somebody has copied it carelessly.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
+        portal.with(|model| model.questions.clear());
+        hub.start(config(&hub, &portal)).await?;
+        hub.until_it_is(HOT_WATER, "50").await?;
+        assert_eq!(portal.with(|model| model.tokens), tokens);
+    }
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_sign_in_is_for_one_client_and_one_owner() -> TestResult {
+    let (log, _guard) = Log::new();
+    let mut hub = Hub::empty().await?;
+    let portal = Portal::open(winter()).await?;
+    sign_in(&hub, &portal).await?;
+    let path = hub.scratch.path().join(TOKENS);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
+    let mut config = config(&hub, &portal);
+    if let Some(maker) = &mut config.maker {
+        maker.client_id = "another".to_owned();
+    }
+    hub.start(config).await?;
+    within("a line in the log", async {
+        while own(&log).is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await?;
+    assert!(own(&log)[0].contains("not signed in"));
+    assert_eq!(portal.with(|model| model.token_requests), 1);
+    assert_eq!(
+        std::fs::metadata(&path)?.permissions().mode() & 0o777,
+        0o600
+    );
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn the_pauses_grow_while_the_maker_does_not_answer() -> TestResult {
+    let mut hub = Hub::empty().await?;
+    let portal = Portal::open(winter()).await?;
+    sign_in(&hub, &portal).await?;
+    portal.with(|model| model.mood = Mood::Says(503, String::new()));
+    let mut config = config(&hub, &portal);
+    config.pace.first_pause = Duration::from_millis(40);
+    config.pace.longest_pause = Duration::from_secs(60);
+    hub.start(config).await?;
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    // At 0, 40, 120, 280, 600 and 1240 milliseconds, and not every 40.
+    let asked = portal.with(|model| model.questions.len());
+    assert!((2..=6).contains(&asked), "{asked}");
+    hub.stop().await
+}
+
+/// With a look every hour, somebody who has changed something still sees it
+/// soon.
+#[tokio::test]
+async fn after_a_command_the_home_looks_at_once() -> TestResult {
+    let mut hub = Hub::empty().await?;
+    let portal = Portal::open(winter()).await?;
+    sign_in(&hub, &portal).await?;
+    let mut config = config(&hub, &portal);
+    config.pace.maker.every = Some(Duration::from_secs(3600));
+    config.pace.maker.who_is_there = Duration::from_secs(3600);
+    hub.start(config).await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    hub.call("number.set_value", HOT_WATER, json!({ "value": 55 }))
+        .await?;
+    hub.until_it_is(HOT_WATER, "55").await?;
+    // Who is there, how it was, and how it is now.
+    assert_eq!(portal.with(|model| model.questions.len()), 3);
+    hub.stop().await
+}
+
+/// The first answers after a command may still say how it was before.
+#[tokio::test]
+async fn a_change_that_is_late_is_looked_for_again() -> TestResult {
+    let mut hub = Hub::empty().await?;
+    let portal = Portal::open(winter()).await?;
+    sign_in(&hub, &portal).await?;
+    portal.with(|model| model.is_prompt = false);
+    let mut config = config(&hub, &portal);
+    config.pace.maker.every = Some(Duration::from_secs(3600));
+    config.pace.maker.who_is_there = Duration::from_secs(3600);
+    config.pace.maker.after_a_change = Duration::from_millis(200);
+    hub.start(config).await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    hub.call("number.set_value", HOT_WATER, json!({ "value": 55 }))
+        .await?;
+    portal
+        .until("a look that is too early", |model| {
+            model.questions.len() == 3
+        })
+        .await?;
+    portal.with(|model| model.set("heating.dhw.temperature.main", "value", json!(55)));
+    hub.until_it_is(HOT_WATER, "55").await?;
+    hub.stop().await
+}

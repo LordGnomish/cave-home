@@ -78,7 +78,9 @@ impl Control for Silent {
 pub struct Hub {
     pub home: Home,
     pub show: Show,
-    _folder: Folder,
+    /// What the log was told.
+    pub lines: Lines,
+    pub folder: Folder,
 }
 
 /// A connection to a [`Hub`] that is only in memory.
@@ -94,14 +96,16 @@ pub struct Connection {
 impl Hub {
     pub fn new() -> Result<Self, TestError> {
         let folder = Folder::new()?;
+        let lines = Lines::default();
         let prepared = PreparedPortal::prepare(PortalConfig {
             data_dir: folder.path().to_owned(),
+            name: None,
             device_sign_in: DeviceAccess {
                 address: "192.0.2.7".to_owned(),
                 name: "lamps".to_owned(),
                 password_file: "lamp-password.txt".to_owned(),
             },
-            log: Lines::default().log(),
+            log: lines.log(),
         })?;
         let home = Home::start(HomeConfig {
             data_dir: folder.path().to_owned(),
@@ -109,7 +113,8 @@ impl Hub {
         Ok(Self {
             show: prepared.show(home.clone()),
             home,
-            _folder: folder,
+            lines,
+            folder,
         })
     }
 

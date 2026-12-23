@@ -37,3 +37,160 @@ pub mod cover {
     pub const STOP_TILT: u32 = 64;
     pub const SET_TILT_POSITION: u32 = 128;
 }
+
+/// A heater, a thermostat or an air conditioner (`ClimateEntityFeature`,
+/// `components/climate/const.py`). It has none of them if it does not say.
+pub mod climate {
+    /// One temperature. Its limits are `min_temp` and `max_temp`.
+    pub const TARGET_TEMPERATURE: u32 = 1;
+    /// Two temperatures to stay between.
+    pub const TARGET_TEMPERATURE_RANGE: u32 = 2;
+    /// A humidity. Its limits are `min_humidity` and `max_humidity`.
+    pub const TARGET_HUMIDITY: u32 = 4;
+    /// The modes in `fan_modes`.
+    pub const FAN_MODE: u32 = 8;
+    /// The modes in `preset_modes`.
+    pub const PRESET_MODE: u32 = 16;
+    /// The modes in `swing_modes`.
+    pub const SWING_MODE: u32 = 32;
+    pub const TURN_OFF: u32 = 128;
+    pub const TURN_ON: u32 = 256;
+    /// The modes in `swing_horizontal_modes`.
+    pub const SWING_HORIZONTAL_MODE: u32 = 512;
+}
+
+/// A lock (`LockEntityFeature`, `components/lock/__init__.py`). Every lock can
+/// be locked and unlocked. One that wants a code says so with `code_format`, a
+/// regular expression.
+pub mod lock {
+    /// Open the door as well.
+    pub const OPEN: u32 = 1;
+}
+
+/// A valve (`ValveEntityFeature`, `components/valve/__init__.py`). It has none
+/// of them if it does not say.
+pub mod valve {
+    pub const OPEN: u32 = 1;
+    pub const CLOSE: u32 = 2;
+    pub const SET_POSITION: u32 = 4;
+    pub const STOP: u32 = 8;
+}
+
+/// A fan (`FanEntityFeature`, `components/fan/__init__.py`). It has none of them
+/// if it does not say.
+pub mod fan {
+    /// A speed in percent. A fan with few speeds says with `percentage_step`
+    /// how far they are from one another: 25 if it has four.
+    pub const SET_SPEED: u32 = 1;
+    /// Turn from side to side.
+    pub const OSCILLATE: u32 = 2;
+    /// Turn the other way round.
+    pub const DIRECTION: u32 = 4;
+    /// The modes in `preset_modes`.
+    pub const PRESET_MODE: u32 = 8;
+    pub const TURN_OFF: u32 = 16;
+    pub const TURN_ON: u32 = 32;
+}
+
+/// A siren (`SirenEntityFeature`, `components/siren/const.py`). It has none of
+/// them if it does not say.
+pub mod siren {
+    pub const TURN_ON: u32 = 1;
+    pub const TURN_OFF: u32 = 2;
+    /// The tones in `available_tones`.
+    pub const TONES: u32 = 4;
+    pub const VOLUME_SET: u32 = 8;
+    pub const DURATION: u32 = 16;
+}
+
+/// A robot that cleans the floor (`VacuumEntityFeature`,
+/// `components/vacuum/const.py`). It has none of them if it does not say.
+pub mod vacuum {
+    pub const PAUSE: u32 = 4;
+    pub const STOP: u32 = 8;
+    pub const RETURN_HOME: u32 = 16;
+    /// The words in `fan_speed_list`.
+    pub const FAN_SPEED: u32 = 32;
+    pub const LOCATE: u32 = 512;
+    pub const CLEAN_SPOT: u32 = 1024;
+    pub const START: u32 = 8192;
+}
+
+/// A robot that mows the lawn (`LawnMowerEntityFeature`,
+/// `components/lawn_mower/const.py`). It has none of them if it does not say.
+pub mod lawn_mower {
+    pub const START_MOWING: u32 = 1;
+    pub const PAUSE: u32 = 2;
+    pub const DOCK: u32 = 4;
+}
+
+/// A television, a radio, a loudspeaker (`MediaPlayerEntityFeature`,
+/// `components/media_player/const.py`). It has none of them if it does not say.
+pub mod media_player {
+    pub const PAUSE: u32 = 1;
+    pub const SEEK: u32 = 2;
+    /// Any volume. One that can do this can be made louder and quieter as well,
+    /// as long as it reports its `volume_level`.
+    pub const VOLUME_SET: u32 = 4;
+    pub const VOLUME_MUTE: u32 = 8;
+    pub const PREVIOUS_TRACK: u32 = 16;
+    pub const NEXT_TRACK: u32 = 32;
+    pub const TURN_ON: u32 = 128;
+    pub const TURN_OFF: u32 = 256;
+    pub const PLAY_MEDIA: u32 = 512;
+    /// Louder and quieter, by a step of its own.
+    pub const VOLUME_STEP: u32 = 1024;
+    /// The words in `source_list`.
+    pub const SELECT_SOURCE: u32 = 2048;
+    pub const STOP: u32 = 4096;
+    pub const CLEAR_PLAYLIST: u32 = 8192;
+    pub const PLAY: u32 = 16384;
+    pub const SHUFFLE_SET: u32 = 32768;
+    /// The words in `sound_mode_list`.
+    pub const SELECT_SOUND_MODE: u32 = 65536;
+    pub const REPEAT_SET: u32 = 262_144;
+    /// Play together with others.
+    pub const GROUPING: u32 = 524_288;
+}
+
+/// A humidifier (`HumidifierEntityFeature`, `components/humidifier/const.py`).
+/// Every one can be switched, and told a humidity.
+pub mod humidifier {
+    /// The words in `available_modes`.
+    pub const MODES: u32 = 1;
+}
+
+/// A water heater (`WaterHeaterEntityFeature`,
+/// `components/water_heater/__init__.py`). It has none of them if it does not
+/// say.
+pub mod water_heater {
+    pub const TARGET_TEMPERATURE: u32 = 1;
+    /// The words in `operation_list`.
+    pub const OPERATION_MODE: u32 = 2;
+    pub const AWAY_MODE: u32 = 4;
+    pub const ON_OFF: u32 = 8;
+}
+
+/// An alarm (`AlarmControlPanelEntityFeature`,
+/// `components/alarm_control_panel/const.py`). Every one can be disarmed. One
+/// that is armed without a code says so with a `code_arm_required` of `false`.
+pub mod alarm_control_panel {
+    pub const ARM_HOME: u32 = 1;
+    pub const ARM_AWAY: u32 = 2;
+    pub const ARM_NIGHT: u32 = 4;
+    pub const TRIGGER: u32 = 8;
+    pub const ARM_VACATION: u32 = 32;
+}
+
+/// The software of a device (`UpdateEntityFeature`,
+/// `components/update/const.py`). It has none of them if it does not say.
+///
+/// It reports `installed_version` and `latest_version`, and `in_progress` while
+/// it installs one.
+pub mod update {
+    pub const INSTALL: u32 = 1;
+    /// Any version, and not only the latest one.
+    pub const SPECIFIC_VERSION: u32 = 2;
+    /// Save what is on the device first.
+    pub const BACKUP: u32 = 8;
+}

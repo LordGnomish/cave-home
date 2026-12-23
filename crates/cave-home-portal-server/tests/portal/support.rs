@@ -30,6 +30,14 @@ pub async fn within<F: Future>(step: F) -> Result<F::Output, TestError> {
         .map_err(|_| format!("not within {} seconds", WAIT.as_secs()).into())
 }
 
+/// What `message` says besides `path`, in small letters. Whoever runs the tests
+/// can have any words in the name of the folder for temporary files.
+pub fn besides(path: &Path, message: &str) -> String {
+    let path = path.display().to_string();
+    assert!(message.contains(&path), "{message}");
+    message.replace(&path, "").to_lowercase()
+}
+
 /// Tells the folders of one test process apart.
 static NUMBER: AtomicU32 = AtomicU32::new(0);
 
@@ -87,6 +95,7 @@ pub fn settings(folder: &Path) -> (PortalConfig, Lines) {
     let lines = Lines::default();
     let config = PortalConfig {
         data_dir: folder.to_owned(),
+        name: None,
         device_sign_in: DeviceAccess {
             address: "192.0.2.7".to_owned(),
             name: "lamps".to_owned(),
@@ -155,14 +164,29 @@ impl Hub {
         Self::start_on(TcpListener::bind("127.0.0.1:0").await?, folder)
     }
 
+    /// [`start`](Self::start) for a home that has this name.
+    pub async fn start_called(name: Option<&str>, folder: &Path) -> Result<Self, TestError> {
+        let (config, lines) = settings(folder);
+        let name = name.map(str::to_owned);
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        Self::start_with(listener, PortalConfig { name, ..config }, lines)
+    }
+
     /// [`start`](Self::start) with a listener that is there already.
     pub fn start_on(listener: TcpListener, folder: &Path) -> Result<Self, TestError> {
-        let address = listener.local_addr()?;
         let (config, lines) = settings(folder);
+        Self::start_with(listener, config, lines)
+    }
+
+    fn start_with(
+        listener: TcpListener,
+        config: PortalConfig,
+        lines: Lines,
+    ) -> Result<Self, TestError> {
+        let address = listener.local_addr()?;
+        let data_dir = config.data_dir.clone();
         let prepared = PreparedPortal::prepare(config)?;
-        let home = Home::start(HomeConfig {
-            data_dir: folder.to_owned(),
-        })?;
+        let home = Home::start(HomeConfig { data_dir })?;
         Ok(Self {
             password: prepared.sign_in().password().to_owned(),
             portal: prepared.start(listener, home.clone()),

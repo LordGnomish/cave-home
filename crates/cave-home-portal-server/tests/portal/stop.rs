@@ -1,13 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The end: nothing of the Portal runs any more, and its port is free.
 
+use crate::client::Client;
 use crate::support::{Does, Hub, Scratch, TestResult, settings, within};
+use cave_home_automation::SupportsResponse;
+use cave_home_automation::service::service_handler;
 use cave_home_hub::{Home, HomeConfig};
 use cave_home_portal_server::PreparedPortal;
+use serde_json::json;
 use std::net::UdpSocket;
 use std::os::fd::OwnedFd;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
-use tokio::sync::oneshot;
+use tokio::sync::{Notify, oneshot};
+use tokio::task::yield_now;
 
 #[tokio::test]
 async fn a_stop_closes_every_connection_and_frees_the_port() -> TestResult {
@@ -24,6 +31,50 @@ async fn a_stop_closes_every_connection_and_frees_the_port() -> TestResult {
     TcpListener::bind(address).await?;
     assert_eq!(silent.rest().await?, "");
     assert_eq!(idle.rest().await?, "");
+    Ok(())
+}
+
+/// Somebody presses a button, and then the hub stops. The device still does it,
+/// and the browser hears that.
+#[tokio::test]
+async fn an_answer_that_comes_during_the_stop_is_heard() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let (asked, may_answer) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let device = (asked.clone(), may_answer.clone());
+    let handler = service_handler(move |_| {
+        let (asked, may_answer) = device.clone();
+        async move {
+            asked.notify_one();
+            may_answer.notified().await;
+            Ok(None)
+        }
+    });
+    let services = hub.home.services();
+    services.register("scene", "turn_on", handler, None, SupportsResponse::None);
+    let scene = hub.add("scene", "Evening", Some(("unknown", json!({}))))?;
+    let mut browser = hub.signed_in("en").await?;
+    let token = browser.get("/").await?.token()?;
+    let origin = format!("http://{}", hub.address);
+    let fields = [("entity", &*scene), ("action", "run"), ("token", &*token)];
+    let mut client = hub.client().await?;
+    client
+        .send(browser.form("/action", &origin, &fields))
+        .await?;
+    within(asked.notified()).await?;
+
+    let address = hub.address;
+    let answer = async {
+        // Nobody gets in any more, so the stop has begun.
+        while Client::connect(address).await.is_ok() {
+            yield_now().await;
+        }
+        may_answer.notify_one();
+        client.answer().await
+    };
+    let (stopped, answer) = tokio::join!(hub.stop(), answer);
+    stopped?;
+    assert_eq!(answer?.leads_to(), Some("/"));
     Ok(())
 }
 
@@ -89,7 +140,10 @@ async fn a_device_that_does_not_answer_holds_up_no_stop() -> TestResult {
     });
     within(asked.recv()).await?.ok_or("nobody was asked")?;
     let address = hub.address;
+    let begun = Instant::now();
     hub.stop().await?;
+    let took = begun.elapsed();
+    assert!(took >= Duration::from_secs(5), "{took:?}");
     TcpListener::bind(address).await?;
     let answer = within(pressed).await??;
     assert!(answer.is_err(), "the stop has waited for it: {answer:?}");

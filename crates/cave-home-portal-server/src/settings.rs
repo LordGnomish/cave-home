@@ -12,6 +12,10 @@ pub struct PortalConfig {
     /// people of the home, `portal-sign-in.txt`, and who is signed in,
     /// `portal-sessions.json`.
     pub data_dir: PathBuf,
+    /// What somebody who lives there calls the home. It is above every page and
+    /// in the title of its tab. Without a name, or with nothing but blanks, the
+    /// pages say "Our home" in the language of whoever reads them.
+    pub name: Option<String>,
     /// What a person enters in a device, for the page of a home that has none
     /// yet.
     pub device_sign_in: DeviceAccess,
@@ -36,7 +40,8 @@ pub struct DeviceAccess {
 /// Takes what the Portal has to say to the person at the hub, a line at a
 /// time and without an end of line.
 ///
-/// Nothing of the household's is in a line: no name, no state, no password.
+/// Nothing of the household's is in a line: no name of a person or a device, no
+/// state, no password.
 #[derive(Clone)]
 pub struct Log(Arc<dyn Fn(&str) + Send + Sync>);
 

@@ -171,6 +171,9 @@ async fn a_toggle_goes_by_where_the_cover_is_and_whether_it_moves() -> TestResul
         ("closing", all, Some(40), Cover::Stop),
         ("opening", both, Some(40), Cover::Close),
         ("closing", both, Some(40), Cover::Open),
+        // It has just begun, and goes on.
+        ("opening", both, Some(0), Cover::Open),
+        ("closing", both, Some(100), Cover::Open),
         // One that does not say what it can do can stop.
         ("closing", None, None, Cover::Stop),
     ] {
@@ -203,6 +206,10 @@ async fn a_cover_that_was_stopped_goes_back() -> TestResult {
         call(&home, "toggle", json!({})).await?;
         assert_eq!(one(&mut asked)?, expected, "after {moves}");
     }
+    // Somebody has opened it all the way since, by hand.
+    say(&home, "open", None, Some(100), None)?;
+    call(&home, "toggle", json!({})).await?;
+    assert_eq!(one(&mut asked)?, Cover::Close);
     Ok(())
 }
 
@@ -258,6 +265,8 @@ async fn a_cover_can_do_what_it_says() -> TestResult {
         (Some(0), Some(5), Some(5), 0),
         (Some(OPEN), Some(5), None, OPEN),
         (Some(OPEN | CLOSE), None, None, OPEN | CLOSE),
+        (Some(OPEN_TILT), None, None, OPEN_TILT),
+        (Some(CLOSE_TILT), None, None, CLOSE_TILT),
         (
             Some(SET_POSITION | STOP_TILT),
             None,
