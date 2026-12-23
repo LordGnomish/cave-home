@@ -268,8 +268,9 @@ pub fn rest(home: &Home) {
 
 /// What `cave-home check-automations` says about the file at `path`.
 ///
-/// The file is read as [`follow`] reads it, and nothing is changed, so a home
-/// can be running meanwhile. What that home does not have is not known here.
+/// The file is read as [`follow`] reads it, an engine is asked as the one of a
+/// home is, and nothing is changed, so a home can be running meanwhile. What
+/// that home does not have is not known here.
 ///
 /// # Errors
 /// What it says about a file whose rules the home would not follow, or that has
