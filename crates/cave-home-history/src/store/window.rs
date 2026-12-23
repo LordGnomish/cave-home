@@ -78,8 +78,8 @@ impl Meter {
 pub struct Rule {
     pub meter: Meter,
     /// When the meter has begun again at 0 and said so (`last_reset`), in
-    /// their order. It counts for [`Meter::Total`] only: one that only grows
-    /// shows it by its number.
+    /// their order. There are some for [`Meter::Total`] only: one that only
+    /// grows shows it by its number.
     pub resets: Vec<i64>,
     /// By how much the windows begin later than whole multiples of their
     /// width: where the clock is half an hour off, so are the hours.
@@ -259,7 +259,7 @@ pub fn windows_of(
             if let Some((since, last)) = last {
                 let next = rule.resets.partition_point(|at| *at <= since);
                 let next = rule.resets.get(next).filter(|at| **at <= until);
-                let has_begun_again = rule.meter == Meter::Total && next.is_some();
+                let has_begun_again = next.is_some();
                 sum.growth += if has_begun_again {
                     number.value()
                 } else {

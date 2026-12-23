@@ -10,8 +10,9 @@ use super::support::{Dice, TestResult};
 use crate::store::history::History;
 use crate::store::page::Span;
 use crate::store::segment::{DAY, HOUR};
-use crate::store::value::{Entry, Number, Value};
+use crate::store::value::{Change, Description, Entry, Number, Value};
 use crate::store::window::{Meter, Rule, Sum, Window, windows_of};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const METER: &str = "sensor.energy";
@@ -220,7 +221,7 @@ fn what_happens_goes_to_files_while_a_move_waits() -> TestResult {
     disk.set_room(None);
     // The file of a day cannot be written anew.
     let broken = START.div_euclid(DAY) + 2;
-    disk.set_broken(Some(&format!("detail-{broken}-")));
+    disk.refuse(Some(&format!("detail-{broken}-")));
     assert!(history.rename("sensor.first", "sensor.third").is_err());
     let at = START + 6 * DAY;
     history.record(&[change("sensor.first", at, "7")]);
@@ -234,7 +235,7 @@ fn what_happens_goes_to_files_while_a_move_waits() -> TestResult {
     };
     assert!(has_day(&disk));
     // The order is not forgotten, and is not about what came after it.
-    disk.set_broken(None);
+    disk.refuse(None);
     let after = open(&disk.after_power_cut(&mut Dice::new(1)))?;
     after.tidy(at + HOUR, false)?;
     history.tidy(at + HOUR, false)?;
@@ -242,6 +243,88 @@ fn what_happens_goes_to_files_while_a_move_waits() -> TestResult {
     assert_eq!(told(&after, "sensor.third"), ["1", "1", "1", "1"]);
     assert_eq!(told(&history, "sensor.first"), ["7"]);
     assert_eq!(told(&history, "sensor.third"), ["1", "1", "1", "1"]);
+    Ok(())
+}
+
+/// Four days with a move of `sensor.first` to `sensor.third` that waits: the
+/// file of the second day cannot be written.
+fn a_move_that_waits(disk: &TestDisk) -> Result<History, Box<dyn std::error::Error>> {
+    let history = a_full_disk(disk)?;
+    disk.set_room(None);
+    // It is known by its unit in the files only.
+    let first = Change {
+        description: Some(Arc::new(Description {
+            unit: Some("°C".into()),
+            ..Description::default()
+        })),
+        ..change("sensor.first", START + 3 * DAY + 5, "1")
+    };
+    history.record(&[first]);
+    history.tidy(START + 4 * DAY + HOUR, false)?;
+    history.record(&[change("sensor.first", START + 4 * DAY + 2 * HOUR, "1")]);
+    history.save()?;
+    disk.refuse(Some(&format!("detail-{}-", START.div_euclid(DAY) + 1)));
+    assert!(history.rename("sensor.first", "sensor.third").is_err());
+    Ok(history)
+}
+
+#[test]
+fn a_day_is_not_closed_with_two_that_have_the_same_id() -> TestResult {
+    let disk = TestDisk::default();
+    let history = a_move_that_waits(&disk)?;
+    let now = START + 5 * DAY + HOUR;
+    history.record(&[change("sensor.first", START + 2 * DAY + HOUR, "7")]);
+    assert!(history.tidy(now, false).is_err());
+    disk.refuse(None);
+    history.tidy(now, false)?;
+    assert_eq!(told(&history, "sensor.first"), ["7"]);
+    assert_eq!(told(&history, "sensor.third"), ["1"; 6]);
+    Ok(())
+}
+
+#[test]
+fn a_move_that_waits_is_told_again_and_done_once() -> TestResult {
+    for number in 1.. {
+        let disk = TestDisk::default();
+        let history = a_move_that_waits(&disk)?;
+        // In the log in which the move is.
+        let at = START + 5 * DAY;
+        history.record(&[change("sensor.first", at, "7")]);
+        history.save()?;
+        disk.fail_at(number);
+        assert!(history.tidy(at + DAY + HOUR, false).is_err());
+        drop(history);
+        let is_done = !disk.is_off();
+        let disk = disk.after_power_cut(&mut Dice::new(number));
+        let history = open(&disk)?;
+        assert_eq!(told(&history, "sensor.first"), ["7"], "{number}");
+        assert_eq!(told(&history, "sensor.third"), ["1"; 6], "{number}");
+        let unit = |id: &str| history.known(id).map(|known| known.unit.clone());
+        assert_eq!(unit("sensor.first"), Some(None), "{number}");
+        assert_eq!(unit("sensor.third"), Some(Some("°C".into())), "{number}");
+        if is_done {
+            assert!(number > 5);
+            break;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn what_the_log_says_of_a_moved_one_has_its_description() -> TestResult {
+    let disk = TestDisk::default();
+    drop(a_move_that_waits(&disk)?);
+    let disk = disk.after_power_cut(&mut Dice::new(1));
+    disk.set_broken(Some("unfinished"));
+    let history = open(&disk)?;
+    let hot = history.view.read().hot.clone();
+    let in_memory = hot.entities.get("sensor.third").ok_or("not there")?;
+    let units: Vec<_> = in_memory
+        .descriptions()
+        .iter()
+        .map(|d| d.1.unit.clone())
+        .collect();
+    assert_eq!(units, [Some("°C".into())]);
     Ok(())
 }
 
@@ -300,29 +383,52 @@ fn moves_that_wait_are_done_one_after_the_other() -> TestResult {
 
 #[test]
 fn the_new_one_is_known_when_the_old_one_goes_in_the_same_moment() -> TestResult {
-    for (old, new) in [
-        ("binary_sensor.a", "binary_sensor.b"),
-        ("binary_sensor.b", "binary_sensor.a"),
-    ] {
+    let (a, b) = ("binary_sensor.a", "binary_sensor.b");
+    // The old one, the new one, and the id that they have together.
+    for (old, new, id) in [(a, b, a), (a, b, b), (b, a, a), (b, a, b)] {
         for in_files in [false, true] {
-            let history = open(&TestDisk::default())?;
-            let at = START + 5 * HOUR;
-            history.record(&[
-                change(old, START, "off"),
-                change(old, at, ""),
-                change(new, at, "on"),
-            ]);
-            if in_files {
-                history.tidy(START + 2 * DAY + HOUR, true)?;
-            }
-            history.rename(old, new)?;
-            history.know_until(START + 3 * DAY);
-            for hours in [6, 30, 60] {
-                let found = history.state_at(new, START + hours * HOUR);
-                let found = found.map(|s| s.value.to_string());
-                assert_eq!(found.as_deref(), Some("on"), "{old} {in_files} {hours}");
+            // If both say something, it is the one that had the id already.
+            for (last, expected) in [("", "on"), ("open", if id == new { "on" } else { "open" })] {
+                let history = open(&TestDisk::default())?;
+                let at = START + 5 * HOUR;
+                history.record(&[
+                    change(old, START, "off"),
+                    change(old, at, last),
+                    change(new, at, "on"),
+                ]);
+                if in_files {
+                    history.tidy(START + 2 * DAY + HOUR, true)?;
+                }
+                history.rename(if id == new { old } else { new }, id)?;
+                history.know_until(START + 3 * DAY);
+                for hours in [6, 30, 60] {
+                    let found = history.state_at(id, START + hours * HOUR);
+                    let found = found.map(|s| s.value.to_string());
+                    let case = format!("{old} to {new} as {id}, {in_files}, {last}, {hours}");
+                    assert_eq!(found.as_deref(), Some(expected), "{case}");
+                }
             }
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn what_comes_late_for_the_moment_from_which_nothing_was_known_counts() -> TestResult {
+    let id = "binary_sensor.door";
+    let history = open(&TestDisk::default())?;
+    let at = START + 5 * HOUR;
+    history.record(&[change(id, START, "off"), change(id, at, "")]);
+    let now = START + DAY + HOUR;
+    history.tidy(now, true)?;
+    history.record(&[change(id, at, "on")]);
+    history.know_until(now);
+    for _ in 0..2 {
+        for time in [at, at + HOUR, now - 1] {
+            let found = history.state_at(id, time).map(|s| s.value.to_string());
+            assert_eq!(found.as_deref(), Some("on"), "{}", time - at);
+        }
+        history.tidy(now, true)?;
     }
     Ok(())
 }
@@ -355,12 +461,17 @@ fn a_history_is_not_taken_out_before_every_file_was_read() -> TestResult {
     let history = a_full_disk(&disk)?;
     disk.set_room(None);
     let second = START + 6 * DAY;
+    history.record(&[change("light.guest", START + DAY + HOUR, "on")]);
+    history.record(&[change("light.guest", START + DAY + 2 * HOUR, "")]);
+    history.tidy(START + 4 * DAY + HOUR, false)?;
     drop(history);
     // The disk does not read the file of the second day at the start.
     let unread = format!("detail-{}-", START.div_euclid(DAY) + 1);
     disk.set_broken(Some(&unread));
     let history = open(&disk)?;
     assert!(history.remove("sensor.first").is_err());
+    // It is in that file only.
+    assert!(history.remove("light.guest").is_err());
     // What comes later is a new one, and the files are kept in order.
     history.record(&[change("sensor.first", second, "7")]);
     history.save()?;
@@ -383,6 +494,33 @@ fn a_history_is_not_taken_out_before_every_file_was_read() -> TestResult {
     let history = open(&disk)?;
     history.tidy(second + DAY + HOUR, false)?;
     assert_eq!(told(&history, "sensor.first"), ["7"]);
+    assert!(!has(&disk, "light.guest"));
+    history.remove("sensor.first")?;
+    assert!(!has(&disk, "sensor.first"));
+    Ok(())
+}
+
+#[test]
+fn a_damaged_log_goes_with_a_history_that_is_taken_out() -> TestResult {
+    let disk = TestDisk::default();
+    let history = open(&disk)?;
+    for n in 0..3 {
+        history.record(&[change("sensor.first", START + n, &n.to_string())]);
+        history.save()?;
+    }
+    drop(history);
+    let names = disk.names();
+    let [log] = &names[..] else {
+        return Err("not one log".into());
+    };
+    let mut content = disk.content(log).ok_or("no content")?;
+    // The second record: after the header, and the first one with the id.
+    let marks = content.windows(2).enumerate();
+    let mut marks = marks.filter(|(_, two)| *two == [0xCA, 0x5E]);
+    let second = marks.nth(1).ok_or("no second record")?.0;
+    content[second + 6] ^= 0xFF;
+    disk.put(log, &content);
+    let history = open(&disk)?;
     history.remove("sensor.first")?;
     assert!(!has(&disk, "sensor.first"));
     Ok(())

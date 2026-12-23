@@ -597,8 +597,8 @@ impl History {
     }
 
     /// The numbers of details that are gone and from which there are averages
-    /// yet, where `sources` have the same content: a file that was written
-    /// anew for another reason, or one of which the averages were not made.
+    /// yet, where one of `sources` was written in their place: for a move or a
+    /// repair, or by a tidying that could not write the averages.
     fn averages_from(&self, sources: &[Arc<Segment>]) -> Vec<u64> {
         let segments = self.view.read().segments.clone();
         let averages = segments.iter().filter(|s| {
@@ -607,7 +607,7 @@ impl History {
         });
         let is_theirs = |number: &u64| {
             let mut sealed = sources.iter().filter(|source| source.about.is_sealed);
-            sealed.any(|s| s.about.source == *number || s.about.replaces.contains(number))
+            sealed.any(|s| s.about.replaces.contains(number))
         };
         let numbers = averages.map(|s| s.about.source).filter(is_theirs);
         let numbers: BTreeSet<u64> = numbers.collect();
