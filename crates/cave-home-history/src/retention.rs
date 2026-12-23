@@ -163,6 +163,7 @@ impl Partitioned {
 mod tests {
     use super::*;
     use crate::sample::{Sample, SampleError};
+    use std::cmp::Ordering;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -264,7 +265,10 @@ mod tests {
         assert_eq!(parts.keep_raw.len(), 1);
         assert_eq!(parts.roll_up.len(), 2);
         assert_eq!(parts.evict.len(), 1);
-        assert_eq!(parts.evict.samples()[0].value(), 4.0);
+        assert_eq!(
+            parts.evict.samples()[0].value().partial_cmp(&4.0),
+            Some(Ordering::Equal)
+        );
         Ok(())
     }
 
@@ -280,7 +284,10 @@ mod tests {
         assert_eq!(parts.roll_up.len(), 2);
         let rolled = parts.rolled(60, Aggregator::Mean);
         assert_eq!(rolled.len(), 1);
-        assert_eq!(rolled.samples()[0].value(), 15.0);
+        assert_eq!(
+            rolled.samples()[0].value().partial_cmp(&15.0),
+            Some(Ordering::Equal)
+        );
         Ok(())
     }
 

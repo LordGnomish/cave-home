@@ -556,31 +556,34 @@ fn read_entity(bytes: &mut ByteReader<'_>, words: &[Arc<str>], offset: &mut u64)
             Some((at, Arc::new(description)))
         })
         .collect::<Option<_>>()?;
+    let (mut opening, mut closing) = (None, None);
+    for standing in [&mut opening, &mut closing] {
+        if bytes.byte()? == 1 {
+            *standing = Some(read_standing(bytes, words)?);
+        }
+    }
     Some(Listed {
         id,
         descriptions,
-        opening: read_standing(bytes, words)?,
-        closing: read_standing(bytes, words)?,
+        opening,
+        closing,
         states: read_blocks(bytes, offset)?,
         windows: read_blocks(bytes, offset)?,
     })
 }
 
-fn read_standing(bytes: &mut ByteReader<'_>, words: &[Arc<str>]) -> Option<Option<Standing>> {
-    if bytes.byte()? == 0 {
-        return Some(None);
-    }
+fn read_standing(bytes: &mut ByteReader<'_>, words: &[Arc<str>]) -> Option<Standing> {
     let since = bytes.signed()?;
     let mut value = || -> Option<Value> {
         let len = bytes.size()?;
         let state = decode_states(bytes.bytes(len)?, 1, words)?.pop()?;
         Some(state.value)
     };
-    Some(Some(Standing {
+    Some(Standing {
         since,
         value: value()?,
         number: value()?.number(),
-    }))
+    })
 }
 
 /// The blocks of an entity, which come one after the other from `offset` on.

@@ -2,7 +2,7 @@
 //! A run of states or averages in as few bits as is simple.
 //!
 //! The way of Gorilla (Pelkonen and others, "Gorilla: A Fast, Scalable,
-//! In-Memory Time Series Database", VLDB 2015), which InfluxDB uses as well: a
+//! In-Memory Time Series Database", VLDB 2015), which `InfluxDB` uses as well: a
 //! time as the difference to the difference before, an `f64` as the XOR with
 //! the one before. Most devices say decimals, `21.5`, and those are kept as
 //! the difference of their digits, which takes less.
@@ -81,7 +81,7 @@ struct Numbers {
 
 impl Numbers {
     /// The digits before with `decimals` decimals.
-    fn with_decimals(&mut self, decimals: u8) {
+    const fn with_decimals(&mut self, decimals: u8) {
         while self.decimals < decimals {
             self.digits = self.digits.wrapping_mul(10);
             self.decimals += 1;

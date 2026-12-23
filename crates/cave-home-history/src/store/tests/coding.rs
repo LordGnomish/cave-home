@@ -96,7 +96,7 @@ fn any_value(dice: &mut Dice) -> Value {
 }
 
 #[test]
-fn states_of_every_kind_come_back() -> TestResult {
+fn states_of_every_kind_come_back() {
     let mut dice = Dice::new(2);
     for round in 0..200 {
         let mut at = dice.below(1 << 41) - (1 << 40);
@@ -123,7 +123,6 @@ fn states_of_every_kind_come_back() -> TestResult {
         let half = &block[..block.len() / 2];
         assert_ne!(decode_states(half, states.len(), &words), Some(states));
     }
-    Ok(())
 }
 
 #[test]

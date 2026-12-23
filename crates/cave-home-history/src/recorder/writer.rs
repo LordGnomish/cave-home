@@ -54,8 +54,8 @@ impl Writer {
 
     /// Write until somebody says stop, or nobody can say it any more.
     pub fn run(mut self, orders: &Receiver<Stop>, every: Duration) {
-        let (tidying, tidier) = start_tidier(&self.history);
-        let mut tidied = steady() - TIDY_EVERY;
+        let (to_tidier, tidier) = start_tidier(&self.history);
+        let mut last_order = steady() - TIDY_EVERY;
         let mut said = 0;
         let stop = loop {
             let order = orders.recv_timeout(every);
@@ -67,10 +67,10 @@ impl Writer {
                 Err(RecvTimeoutError::Timeout) => {}
             }
             let now = steady();
-            if now - tidied >= TIDY_EVERY {
-                tidied = now;
+            if now - last_order >= TIDY_EVERY {
+                last_order = now;
                 // If it is still at it, it will be told the next time.
-                let _ = tidying.try_send((self.dating.date(now), self.dating.may_forget(now)));
+                let _ = to_tidier.try_send((self.dating.date(now), self.dating.may_forget(now)));
                 said = self.say_lost(said);
             }
         };
@@ -78,7 +78,7 @@ impl Writer {
             .break_off(self.dating.date(steady()).max(self.last() + 1));
         let saved = self.history.save();
         self.say_lost(said);
-        drop(tidying);
+        drop(to_tidier);
         if let Some(tidier) = tidier {
             let _ = tidier.join();
         }

@@ -41,5 +41,9 @@ tracing     = { version = "0.1", optional = true }
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 
+[[example]]
+name              = "much_history"
+required-features = ["store"]
+
 [lints]
 workspace = true

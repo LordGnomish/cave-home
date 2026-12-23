@@ -69,11 +69,12 @@ impl<'a> BitReader<'a> {
 
 /// A number that is less than zero as one that is not: 0, -1, 1, -2, …
 pub const fn zigzag(value: i64) -> u64 {
-    ((value << 1) ^ (value >> 63)).cast_unsigned()
+    u64::from_ne_bytes(((value << 1) ^ (value >> 63)).to_ne_bytes())
 }
 
 pub const fn unzigzag(value: u64) -> i64 {
-    (value >> 1).cast_signed() ^ -((value & 1).cast_signed())
+    let half = i64::from_ne_bytes((value >> 1).to_ne_bytes());
+    if value & 1 == 0 { half } else { !half }
 }
 
 /// Writes whole bytes: small numbers in few of them, texts with their length.

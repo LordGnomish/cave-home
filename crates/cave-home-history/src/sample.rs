@@ -199,6 +199,7 @@ impl Series {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cmp::Ordering;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -222,7 +223,10 @@ mod tests {
         // (temperature below zero, net power export, …).
         assert!(Sample::new(10, -5.0).is_ok());
         assert!(Sample::new(10, 0.0).is_ok());
-        assert_eq!(s(10, 21.5)?.value(), 21.5);
+        assert_eq!(
+            s(10, 21.5)?.value().partial_cmp(&21.5),
+            Some(Ordering::Equal)
+        );
         assert_eq!(s(10, 21.5)?.timestamp(), 10);
         Ok(())
     }

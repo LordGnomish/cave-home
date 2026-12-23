@@ -61,7 +61,7 @@ impl Dating {
     /// Look at the clock of the computer again. When it is right and was not
     /// before, returns by how much everything since the start was later than
     /// it was said to be.
-    pub fn look(&mut self, wall: i64, steady: i64) -> Option<i64> {
+    pub const fn look(&mut self, wall: i64, steady: i64) -> Option<i64> {
         let offset = wall - steady;
         let was_set = (offset - self.wall).abs() > MINUTE;
         self.wall = offset;

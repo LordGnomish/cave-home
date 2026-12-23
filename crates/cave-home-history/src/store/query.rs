@@ -132,13 +132,12 @@ impl History {
     /// The entities of which there is a history, in the order of their ids.
     #[must_use]
     pub fn entities(&self) -> Vec<Entity> {
-        let view = self.view.read();
-        let entities = view.entities.iter();
-        let entity = |(id, (_, description)): (&Arc<str>, &(i64, Arc<Description>))| Entity {
-            entity_id: id.clone(),
-            description: description.clone(),
+        let known = self.view.read().entities.clone();
+        let entity = |(entity_id, (_, description))| Entity {
+            entity_id,
+            description,
         };
-        entities.map(entity).collect()
+        known.into_iter().map(entity).collect()
     }
 
     /// The states of the entities `ids` from the time `from` on and before
@@ -250,7 +249,9 @@ impl History {
         };
         if parts == 1 {
             let mut sum = Sum::default();
-            windows.iter().for_each(|window| sum.add(window));
+            for window in &windows {
+                sum.add(window);
+            }
             return known(&sum)
                 .map(|value| Point {
                     at: from,

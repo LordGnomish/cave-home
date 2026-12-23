@@ -378,12 +378,16 @@ fn reading_goes_on_while_the_files_change() -> TestResult {
         });
         let mut looks = 0;
         while !writer.is_finished() || looks < 3 {
-            let least = last.load(std::sync::atomic::Ordering::SeqCst);
+            let written = last.load(std::sync::atomic::Ordering::SeqCst);
             let states = history
                 .states(&["light.hall"], START, i64::MAX)
                 .remove(0)
                 .changes;
-            assert!(states.len() as i64 >= least, "{} of {least}", states.len());
+            assert!(
+                i64::try_from(states.len())? >= written,
+                "{} of {written}",
+                states.len()
+            );
             assert!(states.windows(2).all(|w| w[1].at - w[0].at == 120_000));
             looks += 1;
         }

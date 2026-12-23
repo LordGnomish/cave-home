@@ -239,6 +239,8 @@ impl History {
                 value,
             });
         }
+        drop(view);
+        drop(log);
         lost
     }
 
@@ -266,6 +268,8 @@ impl History {
             at,
             description: description.clone(),
         });
+        drop(view);
+        drop(log);
     }
 
     /// Say that nobody knows from the time `at` on what the states are,
@@ -306,6 +310,8 @@ impl History {
         let first = self.first_log.load(Ordering::Relaxed).max(view.hot_log);
         view.hot.shift(first, by);
         log.tell(Op::Shift { first, by });
+        drop(view);
+        drop(log);
     }
 
     /// Say that the home was there until `now`: the states that have not

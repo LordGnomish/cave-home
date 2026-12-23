@@ -87,7 +87,9 @@ fn power_cut(number: u64, days: &[(i64, Vec<Vec<Change>>)]) -> Result<bool, Box<
         let (id, at) = last.ok_or("an empty part")?;
         let found = history.states(&[&id], at, at + 1);
         if !found[0].changes.is_empty() {
-            part.iter().for_each(|change| with_last.add(change));
+            for change in part {
+                with_last.add(change);
+            }
         }
     }
     let now = with_last.0.values().filter_map(|s| s.keys().last()).max();
@@ -122,10 +124,11 @@ fn a_power_cut_at_any_moment_costs_only_what_was_not_saved() -> TestResult {
             }
         };
         let threads: Vec<_> = (0..workers as u64).map(|w| scope.spawn(work(w))).collect();
-        let joined = threads
-            .into_iter()
-            .map(|t| t.join().map_err(|_| "a comparison failed"));
-        joined.collect::<Vec<_>>()
+        let mut results = Vec::new();
+        for thread in threads {
+            results.push(thread.join().map_err(|_| "a comparison failed"));
+        }
+        results
     });
     for result in results {
         // There was something to interrupt.

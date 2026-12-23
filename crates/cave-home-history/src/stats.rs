@@ -165,6 +165,7 @@ pub fn find_gaps(series: &Series, expected_interval: i64) -> Vec<Gap> {
 mod tests {
     use super::*;
     use crate::sample::{Sample, SampleError};
+    use std::cmp::Ordering;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -184,10 +185,10 @@ mod tests {
     fn summary_basic_stats() -> TestResult {
         let sum = summarize(&series(&[(0, 2.0), (1, 4.0), (2, 6.0)])?).ok_or("non-empty")?;
         assert_eq!(sum.count, 3);
-        assert_eq!(sum.min, 2.0);
-        assert_eq!(sum.max, 6.0);
-        assert_eq!(sum.mean, 4.0);
-        assert_eq!(sum.sum, 12.0);
+        assert_eq!(sum.min.partial_cmp(&2.0), Some(Ordering::Equal));
+        assert_eq!(sum.max.partial_cmp(&6.0), Some(Ordering::Equal));
+        assert_eq!(sum.mean.partial_cmp(&4.0), Some(Ordering::Equal));
+        assert_eq!(sum.sum.partial_cmp(&12.0), Some(Ordering::Equal));
         Ok(())
     }
 
@@ -205,7 +206,7 @@ mod tests {
             (7, 9.0),
         ])?)
         .ok_or("non-empty")?;
-        assert_eq!(sum.mean, 5.0);
+        assert_eq!(sum.mean.partial_cmp(&5.0), Some(Ordering::Equal));
         assert!((sum.stddev - 2.0).abs() < 1e-12, "stddev = {}", sum.stddev);
         Ok(())
     }
@@ -213,7 +214,7 @@ mod tests {
     #[test]
     fn stddev_of_constant_is_zero() -> TestResult {
         let sum = summarize(&series(&[(0, 7.0), (1, 7.0), (2, 7.0)])?).ok_or("non-empty")?;
-        assert_eq!(sum.stddev, 0.0);
+        assert_eq!(sum.stddev.partial_cmp(&0.0), Some(Ordering::Equal));
         Ok(())
     }
 
@@ -254,8 +255,14 @@ mod tests {
 
     #[test]
     fn integral_single_or_empty_is_zero() -> TestResult {
-        assert_eq!(integral(&Series::empty()), 0.0);
-        assert_eq!(integral(&series(&[(5, 99.0)])?), 0.0);
+        assert_eq!(
+            integral(&Series::empty()).partial_cmp(&0.0),
+            Some(Ordering::Equal)
+        );
+        assert_eq!(
+            integral(&series(&[(5, 99.0)])?).partial_cmp(&0.0),
+            Some(Ordering::Equal)
+        );
         Ok(())
     }
 

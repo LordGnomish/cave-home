@@ -63,6 +63,7 @@ impl History {
             if may_forget { self.forget(now) } else { Ok(()) },
             self.keep_limit(),
         ];
+        drop(unfinished);
         steps.into_iter().collect()
     }
 
@@ -244,7 +245,7 @@ impl History {
                 result = Err(error);
             }
         }
-        result.and(self.disk.sync_folder())
+        result.and_then(|()| self.disk.sync_folder())
     }
 
     /// Put `sources` together to one file. `before` is for a day that is

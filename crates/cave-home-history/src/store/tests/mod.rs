@@ -7,6 +7,7 @@ mod files;
 mod model;
 mod power;
 mod questions;
+mod scale;
 mod support;
 mod trouble;
 mod windows;

@@ -24,8 +24,9 @@ const MARK: [u8; 2] = [0xCA, 0x5E];
 /// The mark, the length of the content, the checksum and the number.
 const RECORD: usize = 18;
 
-/// Zeros that are written at once.
-const ZEROS: usize = 1 << 16;
+/// Zeros that are written at once: a page. With more the kernel would keep the
+/// file in larger pieces, and count a whole one for each save.
+const ZEROS: usize = 1 << 12;
 /// The most that goes into one record.
 const MOST: usize = 1 << 18;
 
@@ -55,7 +56,7 @@ pub enum Op {
 /// The version as every file has it after its first four bytes, whatever the
 /// version: the number, and the number with every bit turned round. So a
 /// version that is damaged is not taken for a newer one.
-pub fn version() -> [u8; 4] {
+pub const fn version() -> [u8; 4] {
     let [a, b] = VERSION.to_le_bytes();
     [a, b, !a, !b]
 }
@@ -496,29 +497,30 @@ fn read_ops(content: &[u8], entities: &mut HashMap<u64, Arc<str>>) -> Vec<Op> {
     let (mut ops, mut at) = (Vec::new(), 0);
     let mut bytes = ByteReader(content);
     while !bytes.is_empty() {
-        match read_op(&mut bytes, entities, &mut at) {
-            Some(Some(op)) => ops.push(op),
-            Some(None) => {}
-            None => break,
+        if read_op(&mut bytes, entities, &mut at, &mut ops).is_none() {
+            break;
         }
     }
     ops
 }
 
+/// Read what is said next. `None` if it makes no sense.
 fn read_op(
     bytes: &mut ByteReader<'_>,
     entities: &mut HashMap<u64, Arc<str>>,
     at: &mut i64,
-) -> Option<Option<Op>> {
+    ops: &mut Vec<Op>,
+) -> Option<()> {
     let what = bytes.byte()?;
     let number = bytes.unsigned()?;
     if what == ENTITY {
         entities.insert(number, bytes.text()?.into());
-        return Some(None);
+        return Some(());
     }
     let by = bytes.signed()?;
     if what == SHIFT {
-        return Some(Some(Op::Shift { first: number, by }));
+        ops.push(Op::Shift { first: number, by });
+        return Some(());
     }
     *at = at.wrapping_add(by);
     let entity = entities.get(&number).cloned();
@@ -535,11 +537,12 @@ fn read_op(
             device_class: text()?,
             state_class: text()?,
         });
-        return Some(entity.map(|entity| Op::Describe {
+        ops.extend(entity.map(|entity| Op::Describe {
             entity,
             at: *at,
             description,
         }));
+        return Some(());
     }
     let value = match what {
         NOTHING => Value::Nothing,
@@ -551,9 +554,10 @@ fn read_op(
         WORD => Value::Word(bytes.text()?.into()),
         _ => return None,
     };
-    Some(entity.map(|entity| Op::State {
+    ops.extend(entity.map(|entity| Op::State {
         entity,
         at: *at,
         value,
-    }))
+    }));
+    Some(())
 }

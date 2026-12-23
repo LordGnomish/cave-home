@@ -184,18 +184,24 @@ impl TestDisk {
     /// The disk after the power came back. What was not brought to the disk
     /// is decided by `dice`: all of it is there, nothing of it, or a part.
     pub fn after_power_cut(&self, dice: &mut Dice) -> Self {
-        let before = self.state();
+        let after = self.state().after_power_cut(dice);
+        Self(Arc::new(Mutex::new(after)))
+    }
+}
+
+impl State {
+    fn after_power_cut(&self, dice: &mut Dice) -> Self {
         let luck = dice.below(4);
-        let mut names = before.kept.clone();
+        let mut names = self.kept.clone();
         let kept = match luck {
             0 => 0,
-            1 => before.since.len(),
-            _ => dice.index(before.since.len() + 1),
+            1 => self.since.len(),
+            _ => dice.index(self.since.len() + 1),
         };
-        for changes in &before.since[..kept] {
+        for changes in &self.since[..kept] {
             apply(&mut names, changes);
         }
-        let files = before.files.iter().map(|file| {
+        let files = self.files.iter().map(|file| {
             let mut kept = file.kept.clone();
             for (at, bytes) in &file.since {
                 let there = match luck {
@@ -218,12 +224,70 @@ impl TestDisk {
                 since: Vec::new(),
             }
         });
-        Self(Arc::new(Mutex::new(State {
+        Self {
             files: files.collect(),
             seen: names.clone(),
             kept: names,
-            ..State::default()
-        })))
+            ..Self::default()
+        }
+    }
+
+    fn list(&self) -> Vec<(String, u64)> {
+        let size = |file: &usize| self.files[*file].seen.len() as u64;
+        let names = self.seen.iter();
+        names
+            .map(|(name, file)| (name.clone(), size(file)))
+            .collect()
+    }
+
+    fn sync_folder(&mut self) -> Result<()> {
+        if !self.step()? {
+            return Err(off());
+        }
+        self.kept = self.seen.clone();
+        self.since.clear();
+        Ok(())
+    }
+
+    fn write_at(&mut self, file: usize, at: u64, bytes: &[u8]) -> Result<()> {
+        self.check_file(file)?;
+        let at = usize::try_from(at).map_err(Error::other)?;
+        let grows = (at + bytes.len()).saturating_sub(self.files[file].seen.len()) as u64;
+        if self.room.is_some_and(|room| self.used() + grows > room) {
+            return Err(ErrorKind::StorageFull.into());
+        }
+        let goes_on = self.step()?;
+        self.done.bytes += bytes.len() as u64;
+        let file = &mut self.files[file];
+        write(&mut file.seen, at, bytes);
+        file.since.push((at, bytes.to_vec()));
+        if goes_on { Ok(()) } else { Err(off()) }
+    }
+
+    fn sync(&mut self, file: usize) -> Result<()> {
+        if !self.step()? {
+            return Err(off());
+        }
+        let file = &mut self.files[file];
+        let mut pages: Vec<usize> = Vec::new();
+        for (at, bytes) in std::mem::take(&mut file.since) {
+            write(&mut file.kept, at, &bytes);
+            pages.extend(at / 4096..(at + bytes.len()).div_ceil(4096));
+        }
+        pages.sort_unstable();
+        pages.dedup();
+        self.done.pages += pages.len() as u64;
+        self.done.syncs += 1;
+        Ok(())
+    }
+
+    fn read_at(&self, file: usize, at: u64, len: usize) -> Result<Vec<u8>> {
+        self.check_file(file)?;
+        let at = usize::try_from(at).map_err(Error::other)?;
+        let bytes = self.files[file].seen.get(at..at + len);
+        bytes
+            .map(<[u8]>::to_vec)
+            .ok_or_else(|| ErrorKind::UnexpectedEof.into())
     }
 }
 
@@ -235,12 +299,7 @@ struct Open {
 
 impl Disk for TestDisk {
     fn list(&self) -> Result<Vec<(String, u64)>> {
-        let state = self.state();
-        let size = |file: &usize| state.files[*file].seen.len() as u64;
-        let names = state.seen.iter();
-        Ok(names
-            .map(|(name, file)| (name.clone(), size(file)))
-            .collect())
+        Ok(self.state().list())
     }
 
     fn create(&self, name: &str) -> Result<Box<dyn Output>> {
@@ -284,13 +343,7 @@ impl Disk for TestDisk {
     }
 
     fn sync_folder(&self) -> Result<()> {
-        let mut state = self.state();
-        if !state.step()? {
-            return Err(off());
-        }
-        state.kept = state.seen.clone();
-        state.since.clear();
-        Ok(())
+        self.state().sync_folder()
     }
 
     fn free(&self) -> Result<u64> {
@@ -303,48 +356,16 @@ impl Disk for TestDisk {
 
 impl Output for Open {
     fn write_at(&mut self, at: u64, bytes: &[u8]) -> Result<()> {
-        let mut state = self.disk.state();
-        state.check_file(self.file)?;
-        let at = usize::try_from(at).map_err(Error::other)?;
-        let grows = (at + bytes.len()).saturating_sub(state.files[self.file].seen.len()) as u64;
-        if state.room.is_some_and(|room| state.used() + grows > room) {
-            return Err(ErrorKind::StorageFull.into());
-        }
-        let goes_on = state.step()?;
-        state.done.bytes += bytes.len() as u64;
-        let file = &mut state.files[self.file];
-        write(&mut file.seen, at, bytes);
-        file.since.push((at, bytes.to_vec()));
-        if goes_on { Ok(()) } else { Err(off()) }
+        self.disk.state().write_at(self.file, at, bytes)
     }
 
     fn sync(&mut self) -> Result<()> {
-        let mut state = self.disk.state();
-        if !state.step()? {
-            return Err(off());
-        }
-        let file = &mut state.files[self.file];
-        let mut pages: Vec<usize> = Vec::new();
-        for (at, bytes) in std::mem::take(&mut file.since) {
-            write(&mut file.kept, at, &bytes);
-            pages.extend(at / 4096..(at + bytes.len()).div_ceil(4096));
-        }
-        pages.sort_unstable();
-        pages.dedup();
-        state.done.pages += pages.len() as u64;
-        state.done.syncs += 1;
-        Ok(())
+        self.disk.state().sync(self.file)
     }
 }
 
 impl Input for Open {
     fn read_at(&self, at: u64, len: usize) -> Result<Vec<u8>> {
-        let state = self.disk.state();
-        state.check_file(self.file)?;
-        let at = usize::try_from(at).map_err(Error::other)?;
-        let bytes = state.files[self.file].seen.get(at..at + len);
-        bytes
-            .map(<[u8]>::to_vec)
-            .ok_or_else(|| ErrorKind::UnexpectedEof.into())
+        self.disk.state().read_at(self.file, at, len)
     }
 }

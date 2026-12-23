@@ -264,7 +264,9 @@ fn it_knows_what_a_simple_list_knows() -> TestResult {
                 changes.reverse();
             }
             for some in changes.chunks(7) {
-                some.iter().for_each(|change| model.add(change));
+                for change in some {
+                    model.add(change);
+                }
                 assert_eq!(history.record(some), 0);
                 history.save()?;
             }
