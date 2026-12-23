@@ -157,6 +157,32 @@ async fn an_automation_that_is_removed_or_switched_off_does_nothing() -> TestRes
     Ok(())
 }
 
+/// Both messages of a short press arrive together, and the first step of the
+/// rule waits for the second one.
+#[tokio::test]
+async fn a_short_press_is_not_missed() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let button = home.add_entity(entity("binary_sensor", "1", "Button"), None)?;
+    let (control, mut asked) = notes();
+    let lamp = home.add_entity(entity("light", "2", "Lamp"), control)?;
+    let mut config = rule("press", &button, "toggle", &json!({ "entity_id": lamp }))?;
+    let let_go = json!({
+        "action": "wait_for_trigger",
+        "trigger": { "platform": "state", "entity_id": button, "to": "off" },
+        "timeout_ms": 500,
+    });
+    config.actions.insert(0, serde_json::from_value(let_go)?);
+    home.automations().add(config)?;
+    for times in 1..=50 {
+        home.report(&button, "on", Attributes::new())?;
+        home.report(&button, "off", Attributes::new())?;
+        assert_eq!(within(asked.recv()).await?, Some(ON));
+        has_run(&home, "press", times).await?;
+    }
+    Ok(())
+}
+
 /// Nothing in the home tells the engine that the home starts or stops: such a
 /// rule would wait for ever without a word.
 #[test]
