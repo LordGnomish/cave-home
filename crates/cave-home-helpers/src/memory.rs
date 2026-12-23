@@ -18,6 +18,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use time::{Duration, OffsetDateTime};
 
 /// The file in the data folder of the home.
@@ -47,8 +48,11 @@ struct Stored {
 pub struct Memory {
     path: PathBuf,
     states: Mutex<BTreeMap<String, Remembered>>,
-    /// Whether something is not in the file yet. Held while it is written.
-    is_due: Mutex<bool>,
+    /// Whether something is not in the file yet.
+    is_due: AtomicBool,
+    /// Held while the file is written. Nobody who changes something in the
+    /// home waits for this: a disk can take its time.
+    writing: Mutex<()>,
 }
 
 impl Memory {
@@ -77,7 +81,8 @@ impl Memory {
         Ok(Self {
             path,
             states: Mutex::new(kept.collect()),
-            is_due: Mutex::new(false),
+            is_due: AtomicBool::new(false),
+            writing: Mutex::default(),
         })
     }
 
@@ -121,27 +126,30 @@ impl Memory {
 
     /// Something is not in the file yet.
     pub fn is_due(&self) {
-        *self.is_due.lock() = true;
+        self.is_due.store(true, Ordering::SeqCst);
     }
 
     /// Whether something is not in the file yet.
     pub fn has_more(&self) -> bool {
-        *self.is_due.lock()
+        self.is_due.load(Ordering::SeqCst)
     }
 
     /// Write what is not in the file yet.
     pub fn save(&self) -> io::Result<()> {
-        let mut is_due = self.is_due.lock();
-        if *is_due {
-            let stored = Stored {
-                version: VERSION,
-                states: self.states.lock().clone(),
-            };
-            write(&self.path, &stored)?;
-            *is_due = false;
+        let writing = self.writing.lock();
+        if !self.is_due.swap(false, Ordering::SeqCst) {
+            return Ok(());
         }
-        drop(is_due);
-        Ok(())
+        let stored = Stored {
+            version: VERSION,
+            states: self.states.lock().clone(),
+        };
+        let written = write(&self.path, &stored);
+        if written.is_err() {
+            self.is_due();
+        }
+        drop(writing);
+        written
     }
 }
 
@@ -204,4 +212,54 @@ fn write(path: &Path, stored: &Stored) -> io::Result<()> {
     // The new name is on the disk as well.
     path.parent()
         .map_or(Ok(()), |folder| File::open(folder)?.sync_all())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FILE_NAME, Memory};
+    use crate::kinds::Saved;
+    use cave_home_hub::Attributes;
+    use std::error::Error;
+    use std::fs;
+    use time::OffsetDateTime;
+
+    /// What could not be written is still to be written, and the file of
+    /// before is there in full.
+    #[test]
+    fn a_disk_that_takes_nothing_is_tried_again() -> Result<(), Box<dyn Error>> {
+        let name = format!("cave-home-helpers-memory-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder)?;
+        let memory = Memory::open(&folder, OffsetDateTime::UNIX_EPOCH)?;
+        let worth = |state: &str| Saved {
+            state: state.to_owned(),
+            attributes: Attributes::new(),
+        };
+        let file = || fs::read_to_string(folder.join(FILE_NAME));
+        assert!(memory.set("counter.a", worth("one")));
+        memory.is_due();
+        memory.save()?;
+        assert!(file()?.contains("one"));
+
+        // Something stands where the new file is written.
+        let place = folder.join(format!(".{FILE_NAME}.unfinished"));
+        fs::create_dir(&place)?;
+        assert!(memory.set("counter.a", worth("two")));
+        memory.is_due();
+        assert!(memory.save().is_err());
+        assert!(memory.has_more());
+        assert!(file()?.contains("one"));
+        fs::remove_dir(&place)?;
+        memory.save()?;
+        assert!(!memory.has_more());
+        assert!(file()?.contains("two"));
+        // Nothing new is nothing to write.
+        assert!(!memory.set("counter.a", worth("two")));
+        fs::remove_file(folder.join(FILE_NAME))?;
+        memory.save()?;
+        assert!(file().is_err());
+        fs::remove_dir_all(&folder)?;
+        Ok(())
+    }
 }

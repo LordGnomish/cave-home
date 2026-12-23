@@ -206,8 +206,8 @@ mod tests {
     use serde_json::json;
     use time::macros::{date, datetime, offset};
 
-    /// Compared with the functions of Home Assistant on 2026-12-23
-    /// (`tools/compare.py values`).
+    /// The values here and below were given to the functions of Home Assistant
+    /// on 2026-12-23. Only `1e30` is a whole number there.
     #[test]
     fn a_duration_is_what_it_is_there() {
         for (value, seconds) in [

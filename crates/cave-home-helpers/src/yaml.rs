@@ -399,7 +399,8 @@ mod tests {
         Ok(node.map_or(serde_json::Value::Null, |node| node.json()))
     }
 
-    /// Compared with `yaml.safe_load` of `PyYAML` 6.0.3 on 2026-12-23.
+    /// Compared with `yaml.safe_load` of `PyYAML` 6.0.3 on 2026-12-23. A date is
+    /// a value of its own there.
     #[test]
     fn a_text_without_quotes_means_what_it_means_there() -> TestResult {
         for (text, value) in [

@@ -138,3 +138,24 @@ async fn a_home_that_stops_first_is_told() -> TestResult {
     );
     Ok(())
 }
+
+/// A home with more helpers than anybody has starts and goes on at once.
+#[tokio::test]
+async fn a_thousand_helpers_are_no_burden() -> TestResult {
+    use std::fmt::Write;
+    let mut text = "counter:\n".to_owned();
+    for number in 0..1000 {
+        writeln!(text, "  c{number}: {{name: Number {number}}}")?;
+    }
+    let begun = std::time::Instant::now();
+    let lived = Lived::new(&text)?;
+    lived.call("counter.increment", for_entity("all")).await?;
+    lived.helpers.reload(config(&text)?)?;
+    let took = begun.elapsed();
+    assert_eq!(lived.state("counter.c999").as_deref(), Some("1"));
+    assert_eq!(lived.home.states().all(Some("counter")).len(), 1000);
+    // Far more than it needs, and far less than something that takes a
+    // thousand times as long for a thousand as for one.
+    assert!(took < Duration::from_secs(20), "{took:?}");
+    lived.stop().await
+}

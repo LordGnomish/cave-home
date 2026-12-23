@@ -362,23 +362,14 @@ impl Running {
         self.all().into_iter().find(is_it)
     }
 
-    /// Remove the scenes that services had made before the power failed. In
-    /// Home Assistant they are gone after a start as well.
+    /// Remove the scenes that services had made before this start. In Home
+    /// Assistant they are gone then as well.
     pub fn forget_made(&self) {
         for entry in self.home.entities().list() {
             let is_made = entry.platform == DOMAIN && entry.unique_id.starts_with(MADE);
             if is_made && self.scene(&entry.entity_id).is_none() {
                 // The only error is that it is gone.
                 let _ = self.home.remove_entity(&entry.entity_id);
-            }
-        }
-    }
-
-    /// Remove all of them.
-    pub fn remove_made(&self) {
-        for unit in self.all() {
-            if unit.thing.lock().is_made {
-                self.remove(&unit);
             }
         }
     }

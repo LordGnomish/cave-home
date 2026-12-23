@@ -172,7 +172,6 @@ impl Helpers {
         } else {
             Ok(())
         };
-        running.remove_made();
         for unit in running.all() {
             // A home that has stopped says so, and that is as good.
             let _ = running.home.set_available(&unit.entity_id, false);

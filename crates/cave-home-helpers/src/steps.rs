@@ -135,6 +135,11 @@ mod tests {
         let lines: Vec<usize> = told(text)?.into_iter().map(|(line, _)| line).collect();
         assert_eq!(lines, [6, 10]);
         assert!(told(text)?[1].1.contains("`sequence`"));
+        // The items of a list have lines of their own.
+        let text =
+            "- action: light.turn_on\n  target:\n    entity_id:\n      - light.a\n      - lamp\n";
+        let lines: Vec<usize> = told(text)?.into_iter().map(|(line, _)| line).collect();
+        assert_eq!(lines, [5]);
         Ok(())
     }
 

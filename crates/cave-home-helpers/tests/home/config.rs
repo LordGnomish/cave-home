@@ -228,3 +228,33 @@ fn what_is_wrong_with_scenes_and_scripts_is_said() {
         ),
     ]);
 }
+
+/// Whatever somebody writes there is an answer, and it is about a line that is
+/// there.
+#[test]
+fn every_slip_has_an_answer() {
+    const TEXT: &str = "timer:\n  a: &a {duration: \"0:01:00\", restore: yes}\n  b: *a\n\
+        input_number:\n  n: {min: 0, max: 1.5}\nscene:\n  - name: S\n    entities:\n      \
+        light.a: {state: 'on', brightness: 5}\nscript:\n  s:\n    sequence:\n      - delay: 5\n\
+        schedule:\n  p:\n    name: P\n    monday: [{from: '07:00', to: '24:00'}]\n\
+        input_datetime:\n  d: {has_date: true, initial: '2025-01-01'}\n";
+    assert_eq!(told(TEXT), Vec::<String>::new());
+    let lines = TEXT.lines().count();
+    let look = |text: &str| {
+        for said in told(text) {
+            let line = said.trim_start_matches("line ");
+            let line: String = line.chars().take_while(char::is_ascii_digit).collect();
+            let line = line.parse().unwrap_or(0);
+            assert!((1..=lines + 1).contains(&line), "{said}\n{text}");
+        }
+    };
+    for (at, _) in TEXT.char_indices() {
+        let (before, after) = TEXT.split_at(at);
+        look(before);
+        look(&(before.to_owned() + &after[1..]));
+        for slip in ["\"", ":", "{", "]", "*", "\n", "\t", "ü"] {
+            look(&format!("{before}{slip}{after}"));
+            look(&format!("{before}{slip}{}", &after[1..]));
+        }
+    }
+}

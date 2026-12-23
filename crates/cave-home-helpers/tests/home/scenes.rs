@@ -163,10 +163,16 @@ async fn a_scene_of_the_moment_brings_everything_back() -> TestResult {
         .await?;
     assert_eq!(lived.state("scene.before"), None);
 
-    // One that is left ends with the home.
+    // One that is left ends with the home, and nobody writes down when it was
+    // turned on.
     lived.call("scene.create", data).await?;
     let lived = lived.restart(HOME, Duration::ZERO).await?;
     assert_eq!(lived.state("scene.before"), None);
+    let kept = std::fs::read_to_string(lived.scratch.path().join(cave_home_helpers::FILE_NAME))?;
+    assert!(
+        kept.contains("scene.film") && !kept.contains("before"),
+        "{kept}"
+    );
     lived.stop().await
 }
 

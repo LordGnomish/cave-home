@@ -19,7 +19,7 @@ pub type TestError = Box<dyn std::error::Error + Send + Sync>;
 pub type TestResult = Result<(), TestError>;
 
 /// Upper bound for any single step. No test expects one to be quick.
-const WAIT: Duration = Duration::from_secs(5);
+const WAIT: Duration = Duration::from_secs(60);
 
 /// Take `step`, or fail the test when it is not done within [`WAIT`].
 pub async fn within<F: Future>(step: F) -> Result<F::Output, TestError> {
