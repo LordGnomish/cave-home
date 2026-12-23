@@ -6,25 +6,72 @@ license.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 repository.workspace   = true
-description = "cave-home-knx — KNX datapoint-type (DPT) codec + group-telegram model: pure-logic, std-only engine built from the public KNX standard (xknx MIT public behavior referenced; KNXd strong-copyleft source NOT read — clean-room recusal for the deferred gateway)"
+description = "cave-home-knx — a KNX installation in the home: tunnels to a KNX interface over UDP and TCP, routing, the datapoint types, a knx.yaml in the way of Home Assistant, and the lights, blinds, thermostats, sensors and scenes in it (ADR-011, ADR-035)"
 
 [package.metadata.cave-home]
-upstream    = "Public KNX standard (DPT tables, cEMI/APCI framing); XKNX/xknx (MIT) public behavior referenced; KNXd (strong copyleft, NOT read — clean-room recusal)"
-port-method = "spec-based (public KNX DPT/APCI tables) + xknx-MIT public-behavior reference"
-adr         = "ADR-011"
+upstream    = "home-assistant/core, XKNX/xknx and the public KNX specification"
+# How a thing on the bus looks in the home, the file and the rules of the
+# connection, written anew: nothing is transcribed line by line.
+port-method = "behavioural-reimplementation"
+adr         = "ADR-011, ADR-035"
 
+# The releases whose source the behaviour was read from.
+[package.metadata.upstream.home-assistant]
+repo    = "home-assistant/core"
+release = "2026.5.2"
+subpath = "homeassistant/components/{knx,cover,climate,scene,light}"
+
+[package.metadata.upstream.xknx]
+repo    = "XKNX/xknx"
+release = "3.15.0"
+
+# A server for other KNX programs, which nobody has begun.
 [package.metadata.clean-room]
-component         = "gateway (knxd-equivalent, deferred to Phase 1b)"
+component         = "gateway (knxd-equivalent)"
 reason            = "KNXd is strong copyleft — license-incompatible with cave-home Apache-2.0"
 spec-source       = "KNX Association public service-code table + KNX/IP framing"
 prohibited-source = ["KNXd (selfbus/knxd)", "Wireshark KNX dissector"]
 attestation       = "No KNXd or Wireshark KNX dissector source consulted at any point."
 
-# Phase-1 MVP is pure logic: std-only, no external crates, no network/hardware.
-# The KNXnet/IP, TPUART and gateway-daemon transports are Phase-1b (see manifest).
+[features]
+default = ["runtime"]
+# `runtime` is what talks to a house: the connection to a KNX interface, the
+# reader of `knx.yaml`, and the adapter that brings the lamps into the home.
+# Without it (`--no-default-features`) the crate is the codec alone, which needs
+# nothing but the standard library.
+runtime = [
+    "dep:cave-home-automation",
+    "dep:cave-home-hub",
+    "dep:futures",
+    "dep:granit-parser",
+    "dep:serde_json",
+    "dep:socket2",
+    "dep:time",
+    "dep:tokio",
+    "dep:tracing",
+]
+
 [dependencies]
+# The home the lamps and blinds are in, and the way a service of it is written.
+cave-home-automation = { path = "../cave-home-automation", optional = true }
+cave-home-hub        = { path = "../cave-home-hub", optional = true }
+futures              = { version = "0.3", optional = true }
+serde_json           = { version = "1", optional = true }
+# Reads YAML into events that know their lines. Pure Rust without `unsafe`, kept
+# up, for Rust 1.81; cave-home-automation reads `automations.yaml` with it. Only
+# `src/installation/yaml.rs` knows it.
+granit-parser = { version = "3", default-features = false, features = ["std"], optional = true }
+# Routing shares its port with other programs on the hub (SO_REUSEADDR), which
+# neither the standard library nor tokio can set before a socket is bound.
+# tokio is built on it.
+socket2 = { version = "0.6", optional = true }
+# The moment a scene was called, as Home Assistant writes it.
+time    = { version = "0.3", features = ["formatting", "macros"], optional = true }
+tokio   = { version = "1", features = ["rt", "macros", "net", "io-util", "sync", "time"], optional = true }
+tracing = { version = "0.1", optional = true }
 
 [dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
 
 [lints]
 workspace = true
