@@ -70,6 +70,8 @@ pub type Found = (u16, Option<Way>);
 /// What the task has to do with the session it has.
 struct Connection {
     session: Session,
+    /// Where the device was when the session began.
+    address: Option<SocketAddr>,
     subscription: Subscription,
     calls: mpsc::Receiver<Exchange>,
     /// When the device has to have said something.
@@ -78,7 +80,6 @@ struct Connection {
 
 /// Why the task looks up.
 enum Next {
-    Stop,
     Order(Order),
     Request(Request),
     Done(Order, Result<(), Failed>),
@@ -119,8 +120,13 @@ impl Member {
             Some((session, calls)) => self.watch(session, calls, &mut picture).await.ok(),
             None => None,
         };
-        // The home has stopped if anything here says so.
-        let _ = self.look_after(&mut picture, &mut connection).await;
+        // Whatever it waits for, it does not go on with that when it has to
+        // stop. The home has stopped if it ends by itself with an error.
+        let mut stop = self.stop.clone();
+        tokio::select! {
+            _ = stop.wait_for(|stop| *stop) => {}
+            _ = self.look_after(&mut picture, &mut connection) => {}
+        }
         if let Some(connection) = &connection {
             connection.session.close().await;
         }
@@ -143,7 +149,6 @@ impl Member {
             let due = connection.as_ref().map(|connection| connection.due);
             let next = tokio::select! {
                 biased;
-                _ = self.stop.wait_for(|stop| *stop) => Next::Stop,
                 Some(request) = self.requests.recv() => Next::Request(request),
                 (order, done) = whenever(&mut current) => Next::Done(order, done),
                 call = calls(connection) => call.map_or(Next::Silent, Next::Call),
@@ -154,7 +159,6 @@ impl Member {
             };
             let mut is_lost = false;
             match next {
-                Next::Stop => return Ok(()),
                 Next::Request(Request::Leave(told)) => {
                     let has_heard = self.leave(connection).await;
                     self.things.remove()?;
@@ -193,17 +197,20 @@ impl Member {
                 Next::Silent | Next::Again => is_lost = true,
                 Next::Network => {
                     let now = self.shared.hub.network.member(&self.instance);
-                    let has_moved = now.is_some() && now != address;
-                    address = now;
-                    if has_moved {
-                        pause = FIRST_PAUSE;
-                        // It has said that it is there, after it has started
-                        // maybe. If there is a session, does it still know it?
-                        if let Some(connection) = connection {
-                            is_lost = !is_alive(&connection.session).await;
-                        } else {
-                            again = Instant::now();
-                        }
+                    let before = std::mem::replace(&mut address, now);
+                    let Some(now) = &address else { continue };
+                    if before.as_ref() == Some(now) {
+                        continue;
+                    }
+                    pause = FIRST_PAUSE;
+                    again = Instant::now();
+                    if let Some(connection) = connection {
+                        // One that had said goodbye has forgotten the session,
+                        // and at an address it has left nobody answers.
+                        let old = connection.address;
+                        let has_stayed =
+                            before.is_some() && old.is_some_and(|old| now.addresses.contains(&old));
+                        is_lost = !has_stayed || !is_alive(&connection.session).await;
                     }
                 }
             }
@@ -253,12 +260,7 @@ impl Member {
         if let Some(old) = connection.take() {
             old.session.close().await;
         }
-        let mut stop = self.stop.clone();
-        let connected = tokio::select! {
-            connected = self.connect(picture) => connected,
-            _ = stop.wait_for(|stop| *stop) => return Ok(()),
-        };
-        match connected {
+        match self.connect(picture).await {
             Ok(new) => {
                 *connection = Some(new);
                 Ok(())
@@ -382,6 +384,7 @@ impl Member {
             let _ = ready.send(());
         }
         Ok(Connection {
+            address: self.known.address,
             due: Instant::now() + subscription.latest + GRACE.min(subscription.latest),
             session,
             subscription,
