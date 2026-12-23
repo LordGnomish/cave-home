@@ -13,6 +13,7 @@ use crate::session::Timing;
 use std::net::SocketAddr;
 use std::time::Duration;
 use tokio::sync::mpsc;
+use tokio::time::timeout;
 
 /// The kinds of messages (4.11.1).
 pub mod opcode {
@@ -33,6 +34,10 @@ pub const ESTABLISHED: [u8; 8] = [0; 8];
 /// How long a device has to say how its passcode is made into a key.
 const FIRST_ANSWER: Duration = Duration::from_secs(10);
 
+/// How long making a session takes at most, whoever is called. Everybody can
+/// say that he is a device.
+const LIMIT: Duration = Duration::from_secs(20);
+
 /// The body of `message`, which is to be of the kind `expected`.
 fn body(message: Payload, expected: u8) -> Result<Vec<u8>> {
     if message.protocol == SECURE_CHANNEL && message.opcode == expected {
@@ -51,6 +56,14 @@ fn refused(message: &Payload) -> MatterError {
         Some([4, 0]) => "the device is busy".into(),
         _ => "the device has answered something else".into(),
     })
+}
+
+/// Tell the device that what it has said does not fit, so that it need not wait
+/// for more (`INVALID_PARAMETER`, 4.11.1.3).
+async fn give_up(exchange: &Exchange) {
+    let why = vec![1, 0, 0, 0, 0, 0, 2, 0];
+    // Without this it stops by itself after a while.
+    let _ = exchange.send(SECURE_CHANNEL, STATUS_REPORT, why).await;
 }
 
 /// Wait until the device says that the session is there.
@@ -74,6 +87,13 @@ pub async fn with_passcode(
     timing: Timing,
     passcode: u32,
 ) -> Result<Session> {
+    let session = agree(link, address, timing, passcode);
+    timeout(LIMIT, session)
+        .await
+        .unwrap_or(Err(MatterError::Timeout))
+}
+
+async fn agree(link: &Link, address: SocketAddr, timing: Timing, passcode: u32) -> Result<Session> {
     let reserved = link.reserve()?;
     let mut exchange = link.call(address, timing);
     let (hub, request) = Commissioner::begin(passcode, reserved.id());
@@ -88,7 +108,13 @@ pub async fn with_passcode(
     let (hub, pake1) = agreed.map_err(|error| MatterError::Internal(error.to_string()))??;
     exchange.send(SECURE_CHANNEL, opcode::PAKE1, pake1).await?;
     let pake2 = body(exchange.receive(PATIENCE).await?, opcode::PAKE2)?;
-    let (established, pake3) = hub.on_pake2(&pake2)?;
+    let (established, pake3) = match hub.on_pake2(&pake2) {
+        Ok(agreed) => agreed,
+        Err(error) => {
+            give_up(&exchange).await;
+            return Err(error);
+        }
+    };
     exchange.send(SECURE_CHANNEL, opcode::PAKE3, pake3).await?;
     is_established(&mut exchange).await?;
     Ok(reserved.begin(NewSession {
@@ -111,6 +137,20 @@ pub async fn with_passcode(
 /// # Errors
 /// The device is not there, or is another one.
 pub async fn with_member(
+    link: &Link,
+    way: (SocketAddr, Timing),
+    us: &Membership,
+    node: u64,
+    known: Option<&Resumption>,
+    calls: mpsc::Sender<Exchange>,
+) -> Result<(Session, Resumption)> {
+    let session = meet(link, way, us, node, known, calls);
+    timeout(LIMIT, session)
+        .await
+        .unwrap_or(Err(MatterError::Timeout))
+}
+
+async fn meet(
     link: &Link,
     (address, timing): (SocketAddr, Timing),
     us: &Membership,
@@ -140,15 +180,21 @@ pub async fn with_member(
         // report at once.
         let address = exchange.address().unwrap_or(address);
         let session = reserved.begin_with(new(&established, address), calls);
-        let told = exchange.send(SECURE_CHANNEL, STATUS_REPORT, ESTABLISHED.to_vec());
-        if let Err(error) = told.await {
-            session.close().await;
-            return Err(error);
-        }
+        let unfinished = session.clone().unless_kept();
+        exchange
+            .send(SECURE_CHANNEL, STATUS_REPORT, ESTABLISHED.to_vec())
+            .await?;
+        unfinished.keep();
         return Ok((session, established.resumption));
     }
     let sigma2 = body(answer, opcode::SIGMA2)?;
-    let (established, sigma3) = hub.on_sigma2(us, &sigma2)?;
+    let (established, sigma3) = match hub.on_sigma2(us, &sigma2) {
+        Ok(agreed) => agreed,
+        Err(error) => {
+            give_up(&exchange).await;
+            return Err(error);
+        }
+    };
     exchange
         .send(SECURE_CHANNEL, opcode::SIGMA3, sigma3)
         .await?;

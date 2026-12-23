@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A connection that is lost, and an access point that starts again.
 
+use crate::house::{KITCHEN, UUID, device, dimmer, serial};
 use crate::point::{AccessPoint, Line};
 use crate::support::{Changes, House, TestResult, quick, within};
 use cave_home_freeathome::{FreeAtHomeStatus, Pace};
@@ -143,5 +144,87 @@ async fn the_pauses_grow() -> TestResult {
     // After 0.1, 0.2, 0.4, 0.8 and 1.6 seconds.
     let looks = house.point.looks() - before;
     assert!((3..=6).contains(&looks), "{looks}");
+    house.stop().await
+}
+
+/// What is announced while the answer is on its way may not be in it.
+#[tokio::test]
+async fn what_is_announced_at_the_start_is_looked_at() -> TestResult {
+    let mut known = crate::house::house();
+    let asleep = &mut known[UUID]["devices"][serial(3)];
+    asleep["unresponsive"] = json!(true);
+    let point = AccessPoint::with(known).await?;
+    point.behave(|manners| manners.slow = Duration::from_millis(400));
+    let folder = crate::support::Scratch::new()?;
+    let data_dir = folder.path().to_owned();
+    let home = cave_home_hub::Home::start(cave_home_hub::HomeConfig { data_dir })?;
+    let config = crate::support::config(&point, folder.path(), quick());
+    let free_at_home = cave_home_freeathome::FreeAtHome::start(&config, &home)?;
+    let house = House {
+        point,
+        home,
+        free_at_home,
+        folder,
+    };
+    house
+        .until("somebody asks", || house.point.looks() == 1)
+        .await?;
+    let lamp = device(
+        "Pantry",
+        vec![dimmer("0012", "Pantry lamp", KITCHEN, "1", "100")],
+    );
+    house.point.changes(|house| {
+        house["devices"][serial(40)] = lamp;
+        house["devices"][serial(3)]["unresponsive"] = json!(false);
+        json!({ "devicesAdded": [serial(40)], "devices": { serial(3): {} } })
+    });
+    house.until_it_is(FreeAtHomeStatus::Connected).await?;
+    house.until_state("light.pantry_lamp", "on").await?;
+    house.until_state("light.reading_lamp", "on").await?;
+    house.stop().await
+}
+
+/// A long pause is no short interruption: the home says that nobody is there.
+#[tokio::test]
+async fn a_long_pause_is_seen() -> TestResult {
+    let pace = Pace {
+        first_pause: Duration::from_secs(6),
+        ..Pace::default()
+    };
+    let mut house = House::with(AccessPoint::start().await?, pace).await?;
+    house.point.comes_back().await?;
+    house.until_it_is(FreeAtHomeStatus::Away).await?;
+    assert_eq!(house.point.looks(), 1);
+    assert_eq!(house.state("light.kitchen_ceiling"), "unavailable");
+    house.until_state("light.kitchen_ceiling", "on").await?;
+    house.stop().await
+}
+
+/// After a connection that has lasted, the pauses begin anew.
+#[tokio::test]
+async fn a_connection_that_has_lasted_was_a_good_one() -> TestResult {
+    let pace = Pace {
+        first_pause: Duration::from_millis(50),
+        longest_pause: Duration::from_millis(1600),
+        ..quick()
+    };
+    let mut house = House::with(AccessPoint::start().await?, pace).await?;
+    let mut last = Duration::ZERO;
+    for number in 2..=7 {
+        if number == 7 {
+            tokio::time::sleep(Duration::from_millis(1700)).await;
+        }
+        let started = std::time::Instant::now();
+        house.point.comes_back().await?;
+        house
+            .until("the connection is made again", || {
+                house.point.looks() == number && house.point.listeners() == 1
+            })
+            .await?;
+        house.until_heard().await?;
+        last = started.elapsed();
+    }
+    // The sixth pause in a row would be 1.6 seconds.
+    assert!(last < Duration::from_secs(1), "{last:?}");
     house.stop().await
 }
