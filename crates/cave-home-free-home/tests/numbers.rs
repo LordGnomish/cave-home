@@ -42,6 +42,10 @@ fn a_function_has_several_numbers() {
         (Function::BlindSensor, &[0x0003, 0x1040, 0x1048]),
         (Function::StaircaseLightSensor, &[0x0004, 0x1020, 0x1205]),
         (Function::Scene, &[0x4800, 0x4801, 0x4804]),
+        (Function::HeatingActuator, &[0x0027]),
+        (Function::CoolingActuator, &[0x0024, 0x00e8]),
+        (Function::HeatingCoolingActuator, &[0x0029, 0x00ea]),
+        (Function::AirQualitySensor, &[0x00bd, 0x00f3, 0x0110]),
     ] {
         assert!(numbers.contains(&function.id()), "{function:?}");
         for number in numbers {
@@ -69,6 +73,8 @@ fn new_functions_have_a_kind() {
         (Function::DoorOpener, DeviceKind::Lock),
         (Function::Trigger, DeviceKind::Button),
         (Function::RainSensor, DeviceKind::Sensor),
+        (Function::AirQualitySensor, DeviceKind::Sensor),
+        (Function::HeatingCoolingActuator, DeviceKind::Valve),
     ] {
         assert_eq!(function.device_kind(), kind);
     }
@@ -87,8 +93,15 @@ fn datapoints_have_the_documented_numbers() {
         (Pairing::FrostAlarm, 38, ValueShape::Bool, false),
         (Pairing::RainAlarm, 39, ValueShape::Bool, false),
         (Pairing::WindowDoorPosition, 41, ValueShape::Number, false),
-        (Pairing::HeatingValue, 48, ValueShape::Percent, false),
-        (Pairing::CoolingValue, 50, ValueShape::Percent, false),
+        (Pairing::HeatingValue, 48, ValueShape::Percent, true),
+        (Pairing::CoolingValue, 50, ValueShape::Percent, true),
+        (Pairing::InfoHeatingValue, 305, ValueShape::Percent, false),
+        (Pairing::InfoCoolingValue, 306, ValueShape::Percent, false),
+        (Pairing::Humidity, 337, ValueShape::Percent, false),
+        (Pairing::CarbonDioxide, 1563, ValueShape::Number, false),
+        (Pairing::VocIndex, 1570, ValueShape::Number, false),
+        (Pairing::CarbonDioxideAlarm, 1576, ValueShape::Bool, false),
+        (Pairing::VocAlarm, 1577, ValueShape::Bool, false),
         (
             Pairing::TargetTemperature,
             51,

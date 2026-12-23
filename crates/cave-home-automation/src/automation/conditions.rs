@@ -7,15 +7,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use time::{OffsetDateTime, Time};
 
+use crate::automation::checks::{Moment, is_true};
 use crate::automation::places;
 use crate::automation::triggers::is_within;
 use crate::clock::{Weekday, time_of_day};
 use crate::error::{HassError, HassResult};
 use crate::state::{State, StateMachine};
-use crate::template::Template;
+use crate::template::Variables;
 
 /// AST of a condition expression.
 ///
@@ -141,13 +141,17 @@ impl ConditionStateValue {
 impl Condition {
     /// Evaluate this condition.
     pub fn evaluate(&self, sm: &Arc<StateMachine>) -> HassResult<bool> {
-        self.evaluate_at(sm, sm.clock().now())
+        self.evaluate_at(&Moment::new(sm, &Variables::new()))
     }
 
-    /// The same at the time `now`. All parts of a condition get the same one:
+    /// The same at a certain moment. All parts of a condition get the same one:
     /// otherwise the hour could be looked at in front of midnight, and the day
     /// of the week behind it.
-    fn evaluate_at(&self, sm: &Arc<StateMachine>, now: OffsetDateTime) -> HassResult<bool> {
+    pub(crate) fn evaluate_at(&self, at: &Moment<'_>) -> HassResult<bool> {
+        let (sm, now) = (at.home, at.now);
+        let any = |conditions: &[Self], wanted| {
+            any_is(conditions.iter().map(|c| c.evaluate_at(at)), wanted)
+        };
         match self {
             Self::State {
                 entity_id,
@@ -168,10 +172,7 @@ impl Condition {
                 above,
                 below,
             } => is_within(entity_id, &known(sm, entity_id)?.state, *above, *below),
-            Self::Template { value_template } => {
-                let rendered = Template::new(value_template, sm.clone()).render(&Value::Null)?;
-                Ok(rendered.trim().eq_ignore_ascii_case("true"))
-            }
+            Self::Template { value_template } => is_true(value_template, sm, at.variables),
             Self::Time { after, before } => {
                 let (after, before) = (after.as_deref(), before.as_deref());
                 places::is_met_by_the_sun(sm.clock(), now, after, before)?.map_or_else(
@@ -180,27 +181,25 @@ impl Condition {
                 )
             }
             Self::Weekday { weekday } => Ok(weekday.contains(&now.weekday().into())),
-            Self::And { conditions } => Ok(!any_is(conditions, false, sm, now)?),
-            Self::Or { conditions } => any_is(conditions, true, sm, now),
-            Self::Not { conditions } => Ok(!any_is(conditions, true, sm, now)?),
+            Self::And { conditions } => Ok(!any(conditions, false)?),
+            Self::Or { conditions } => any(conditions, true),
+            Self::Not { conditions } => Ok(!any(conditions, true)?),
         }
     }
 }
 
-/// Whether the answer of one of `conditions` is `wanted`. One that has no
-/// answer hides nothing: the others are asked as well, and the first error is
-/// that of the whole only if none of them says it.
+/// Whether one of `answers` is `wanted`. One that is an error hides nothing:
+/// the others are asked as well, and the first error is that of the whole only
+/// if none of them says it.
 ///
 /// # Upstream: `homeassistant/helpers/condition.py::{And,Or,Not}ConditionChecker`
-fn any_is(
-    conditions: &[Condition],
+pub(super) fn any_is(
+    answers: impl Iterator<Item = HassResult<bool>>,
     wanted: bool,
-    sm: &Arc<StateMachine>,
-    now: OffsetDateTime,
 ) -> HassResult<bool> {
     let mut first = None;
-    for condition in conditions {
-        match condition.evaluate_at(sm, now) {
+    for answer in answers {
+        match answer {
             Ok(answer) if answer == wanted => return Ok(true),
             Ok(_) => {}
             Err(error) => first = first.or(Some(error)),
@@ -213,28 +212,20 @@ fn any_is(
 /// that it is not in a certain state: a mistyped id must not meet a `not`.
 ///
 /// # Upstream: `homeassistant/helpers/condition.py::state`
-fn known(sm: &StateMachine, entity_id: &str) -> HassResult<State> {
+pub(super) fn known(sm: &StateMachine, entity_id: &str) -> HassResult<State> {
     sm.get(entity_id)
         .ok_or_else(|| HassError::ConditionError(format!("unknown entity {entity_id}")))
 }
 
-/// Whether every one of `conditions` is met. One that cannot be answered (a
-/// template with an error, a state that is not a number) is not met: that is
-/// logged, and what asked goes on as if the answer were no.
-///
-/// # Upstream: `homeassistant/helpers/script.py::_test_conditions`
-pub(crate) fn all_met(conditions: &[Condition], sm: &Arc<StateMachine>) -> bool {
-    let now = sm.clock().now();
-    conditions.iter().all(|condition| {
-        condition.evaluate_at(sm, now).unwrap_or_else(|err| {
-            tracing::warn!(
-                target: "cave_home_automation::conditions",
-                error = %err,
-                "a condition has no answer and counts as not met"
-            );
-            false
-        })
-    })
+/// Whether it is `after` or later and not yet `before` at `now`.
+pub(super) fn minute_window(
+    now: OffsetDateTime,
+    after: Option<Time>,
+    before: Option<Time>,
+) -> bool {
+    let after = after.map_or(0, seconds);
+    let before = before.map_or(DAY, seconds);
+    is_between(seconds_of_day(now), after, before)
 }
 
 /// The seconds of a day, on every day a clock shows.
@@ -267,11 +258,15 @@ fn time_window_contains(
 ) -> HassResult<bool> {
     let after = time_bound("after", after)?.unwrap_or(0);
     let before = time_bound("before", before)?.unwrap_or(DAY);
-    Ok(if after < before {
-        (after..before).contains(&now_sec)
+    Ok(is_between(now_sec, after, before))
+}
+
+fn is_between(now: u32, after: u32, before: u32) -> bool {
+    if after < before {
+        (after..before).contains(&now)
     } else {
-        now_sec >= after || now_sec < before
-    })
+        now >= after || now < before
+    }
 }
 
 /// Seconds since midnight of the `after` / `before` bound called `name`,
