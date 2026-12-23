@@ -78,6 +78,7 @@ async fn blinds_go_where_they_are_sent() -> TestResult {
                 0xFFF9,
                 Value::Array([0_u8, 1, 2, 5, 8].map(Value::from).into()),
             ),
+            (0x102, 0xFFFC, Value::from(0x17_u32)),
         ],
     );
     let (house, device) = House::with(blind).await?;
@@ -432,4 +433,88 @@ async fn what_can_only_be_switched_is_only_switched() -> TestResult {
     }
     assert_eq!(last(&blind), None);
     Ok(())
+}
+
+/// To go on is to do what it did last.
+#[tokio::test]
+async fn a_thermostat_goes_on_as_before() -> TestResult {
+    let thermostat = |more: Option<bool>, mode: u8| -> TestResult<Memory> {
+        let more = more.map(|is_on| (6, 0, Value::Bool(is_on)));
+        let own = [
+            (0x201, 0, Value::Signed(2050)),
+            (0x201, 0x1C, Value::from(mode)),
+            (0x201, 0xFFFC, Value::from(3_u32)),
+        ];
+        let all = own.into_iter().chain(more);
+        Ok(Memory::new(0xFFF1, 0x8000)?.with(1, &[0x0301], all))
+    };
+    let modes = |device: &Device| {
+        let all = device.written().into_iter();
+        all.filter_map(|(_, value)| value.number::<u8>())
+            .collect::<Vec<_>>()
+    };
+    let id = "climate.example_lamp";
+    let on = json!({"entity_id": id});
+    let (house, device) = House::with(thermostat(None, 3)?).await?;
+    // It is on, and stays as it is.
+    house.call("climate.turn_on", on.clone()).await?;
+    assert_eq!(modes(&device), [] as [u8; 0]);
+    device.set(at(1, 0x201, 0x1C), Value::from(0_u8)).await;
+    house.is(id, "off").await?;
+    // Also when it was away in the meantime.
+    device.end_sessions().await;
+    house.until(|_| device.sessions().1 > 0).await?;
+    house.is(id, "off").await?;
+    house.call("climate.turn_on", on.clone()).await?;
+    assert_eq!(modes(&device), [3]);
+    // Nobody knows what it did, so it is what the home chooses.
+    let (house, device) = House::with(thermostat(None, 0)?).await?;
+    house.call("climate.turn_on", on.clone()).await?;
+    assert_eq!(modes(&device), [4]);
+
+    // One with a switch of its own is switched on, and knows the rest.
+    let (house, device) = House::with(thermostat(Some(false), 3)?).await?;
+    assert_eq!(house.state(id).as_deref(), Some("off"));
+    house.call("climate.turn_on", on.clone()).await?;
+    assert_eq!(last(&device), Some((6, 1, vec![])));
+    assert_eq!(modes(&device), [] as [u8; 0]);
+    house.is(id, "cool").await?;
+    let (house, device) = House::with(thermostat(Some(false), 0)?).await?;
+    house.call("climate.turn_on", on).await?;
+    assert_eq!(last(&device), Some((6, 1, vec![])));
+    assert_eq!(modes(&device), [4]);
+    Ok(())
+}
+
+/// A bolt that is out does not let the door close.
+#[tokio::test]
+async fn an_open_door_is_not_locked_and_somebody_is_told() -> TestResult {
+    let lock = Memory::new(0xFFF1, 0x8000)?.with(
+        1,
+        &[0x000A],
+        [
+            (0x101, 0, Value::from(2_u8)),
+            (0x101, 3, Value::from(0_u8)),
+            (0x101, 0xFFFC, Value::from(0x20_u32)),
+        ],
+    );
+    let (house, device) = House::with(lock).await?;
+    let data = json!({"entity_id": "lock.example_lamp"});
+    let why = async |service: &str| -> TestResult<String> {
+        let told = house.call(service, data.clone()).await;
+        Ok(told.err().ok_or("it was done")?.to_string())
+    };
+    device.refuse(0x101, 0, 1);
+    device.refuse(0x101, 1, 1);
+    assert!(why("lock.lock").await?.contains("door is open"));
+    assert!(why("lock.unlock").await?.contains("does not want to"));
+    device.set(at(1, 0x101, 3), Value::from(1_u8)).await;
+    let door = "binary_sensor.example_lamp_door";
+    house.is(door, "off").await?;
+    assert!(why("lock.lock").await?.contains("does not want to"));
+    // The lock decides, and not what its contact says.
+    device.set(at(1, 0x101, 3), Value::from(0_u8)).await;
+    house.is(door, "on").await?;
+    device.refuse(0x101, 0, 0);
+    house.call("lock.lock", data.clone()).await
 }

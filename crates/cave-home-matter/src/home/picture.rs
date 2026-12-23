@@ -295,6 +295,27 @@ mod tests {
         }
     }
 
+    /// The status 0x9D came with Matter 1.4: the device has it, and its maker
+    /// has decided that we may not see it.
+    #[test]
+    fn what_we_may_not_see_is_not_there() {
+        let at = Attribute {
+            endpoint: 1,
+            cluster: LOCKS,
+            attribute: FEATURES,
+        };
+        let report = AttributeReport {
+            at,
+            value: Err(0x9D),
+            is_added: false,
+        };
+        assert!(!is_incomplete(std::slice::from_ref(&report)));
+        let mut picture = Picture::default();
+        assert_eq!(picture.take(vec![report]), Changes::Of([].into()));
+        assert_eq!(picture.open(), []);
+        assert!(picture.get(1, LOCKS, FEATURES).is_none());
+    }
+
     /// It is asked for until it is said, or until it turns out not to be there.
     #[test]
     fn what_a_device_could_not_say_is_open() {

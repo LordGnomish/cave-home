@@ -5,6 +5,7 @@
 
 mod away;
 mod bridge;
+mod closures;
 mod commands;
 mod discovery;
 mod ending;
@@ -12,6 +13,7 @@ mod joining;
 mod kinds;
 mod lamps;
 mod log;
+mod names;
 mod network;
 #[path = "../common/relay.rs"]
 mod relay;

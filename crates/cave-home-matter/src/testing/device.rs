@@ -72,6 +72,8 @@ pub enum Habit {
     LosesLastAnswer,
     /// When it is asked for that word once more, it has no time.
     BusyAfterThat,
+    /// Somebody has to agree to its terms before it belongs to a home.
+    WantsConsent,
 }
 
 /// What a device keeps when it is without power.
@@ -889,7 +891,8 @@ impl Shared {
         let name = (command.cluster, command.command);
         let refused = self.state.lock().refuses.get(&name).copied();
         // A door is opened only by a command that was announced.
-        let too_slow = command.cluster == 0x101 && !is_timed;
+        let opens = [(0x104, 1), (0x105, 0)].contains(&name) || command.cluster == 0x101;
+        let too_slow = opens && !is_timed;
         let has_lost = !self.has(Habit::LosesLastAnswer);
         let is_busy = name == (0x30, 4) && has_lost && self.has(Habit::BusyAfterThat);
         let refused = refused.or_else(|| is_busy.then_some(0x9C));
@@ -997,6 +1000,9 @@ impl Shared {
             // Nobody is adding it, or not any more (`NoFailSafe`).
             (0x30, 4) if self.state.lock().new_member.is_none() => {
                 (5, named([(0, Value::from(3_u8)), (1, Value::from(""))]))
+            }
+            (0x30, 4) if self.has(Habit::WantsConsent) => {
+                (5, named([(0, Value::from(6_u8)), (1, Value::from(""))]))
             }
             (0x30, 4) => {
                 self.state.lock().stay();
