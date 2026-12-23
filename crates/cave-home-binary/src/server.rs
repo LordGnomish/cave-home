@@ -46,7 +46,7 @@ use tokio::sync::{Mutex, oneshot, watch};
 
 use cave_home_apiserver_rs::gvk::GroupVersionResource;
 use cave_home_apiserver_rs::registry::Registry;
-use cave_home_hub::{Home, HomeConfig, HomeError, PreparedHome};
+use cave_home_hub::{DataFolder, Home, HomeConfig, HomeError, PreparedHome};
 use cave_home_orchestration::bringup::BringUpPlan;
 use cave_home_orchestration::component::Component;
 use cave_home_orchestration::role::NodeIntent;
@@ -289,6 +289,9 @@ where
 /// With `None` the port in [`RuntimeConfig::device_messaging`] is bound here; a
 /// node without device messaging closes a listener it is given.
 ///
+/// The data folder is taken for this program first ([`DataFolder`]), and is free
+/// again when everything has stopped.
+///
 /// Device messaging needs its port and the sign-in, and the home core what it
 /// knows about the home, before anything of the home starts, so that a home
 /// does not run in part. Device messaging then starts after the control
@@ -304,10 +307,11 @@ where
 /// nor that there is no room for another one at the moment.
 ///
 /// # Errors
-/// The port for the devices is taken, or their sign-in cannot be used
-/// ([`crate::sign_in::SignInError`]); the home core cannot start, or could not
-/// save everything when it stopped ([`HomeError`]); the error of `accept` that
-/// says that one of the two listening sockets cannot be used.
+/// Another home runs with the data folder; the port for the devices is taken, or
+/// their sign-in cannot be used ([`crate::sign_in::SignInError`]); the home core
+/// cannot start, or could not save everything when it stopped ([`HomeError`]);
+/// the error of `accept` that says that one of the two listening sockets cannot
+/// be used.
 pub async fn run_until_on_listeners<S>(
     cfg: RuntimeConfig,
     listener: TcpListener,
@@ -337,8 +341,10 @@ where
     H: FnOnce(&Home),
     S: std::future::Future<Output = ()> + Send + 'static,
 {
+    // This program's until everything has stopped.
+    let folder = take_folder(&cfg)?;
     let devices = prepare_messaging(&cfg, device_listener).await?;
-    let home = prepare_home(&cfg)?;
+    let home = prepare_home(&cfg, folder.as_ref())?;
     let registry = seeded_registry(&cfg.node);
 
     let order = planned_order(cfg.intent).map_err(|e| {
@@ -557,11 +563,29 @@ where
     outcome
 }
 
-/// Read what the home core knows about the home. `None` for a node without
-/// one.
-fn prepare_home(cfg: &RuntimeConfig) -> std::io::Result<Option<PreparedHome>> {
-    let prepared = cfg.home_core.clone().map(Home::prepare).transpose();
-    prepared.map_err(std::io::Error::other)
+/// Take the data folder, before anything in it is read or created: one program
+/// at a time writes the files of a home. `None` for a node that keeps none.
+fn take_folder(cfg: &RuntimeConfig) -> std::io::Result<Option<DataFolder>> {
+    let home = cfg.home_core.as_ref().map(|home| &home.data_dir);
+    let devices = cfg
+        .device_messaging
+        .as_ref()
+        .map(|devices| &devices.data_dir);
+    let taken = home.or(devices).map(DataFolder::take).transpose();
+    taken.map_err(std::io::Error::other)
+}
+
+/// Read what the home core knows about the home, from the `folder` that has
+/// been taken for it. `None` for a node without one.
+fn prepare_home(
+    cfg: &RuntimeConfig,
+    folder: Option<&DataFolder>,
+) -> std::io::Result<Option<PreparedHome>> {
+    let (Some(config), Some(folder)) = (cfg.home_core.clone(), folder) else {
+        return Ok(None);
+    };
+    let prepared = Home::prepare_in(folder, config).map_err(std::io::Error::other)?;
+    Ok(Some(prepared))
 }
 
 /// Start the home core and say where the file is that it keeps. There is none

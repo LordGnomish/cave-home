@@ -17,7 +17,7 @@ use cave_home_core::util::slugify;
 use cave_home_core::{
     AreaEntry, AreaRegistry, DeviceEntry, DeviceInfo, DeviceRegistry, EntityRegistry, RegistryEntry,
 };
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The registries, and what they have no place for.
 #[derive(Default)]
@@ -529,33 +529,21 @@ fn identity(stored: &StoredDevice) -> DeviceInfo {
     }
 }
 
-/// The rooms `stored`, each under its id. `None` if two have one id or one
-/// name, or one has none.
+/// The rooms `stored`, each under its id. `None` if two have one id, or one
+/// has no id or no name.
 ///
-/// The registry makes the id of a room from the name it is created with, and
-/// the room keeps it when it gets another name. So each one is created with
-/// its id for a name, is then called something no room is called, out of the
-/// way of the next one, and gets its own name when all of them are there.
+/// Two of them may have one name: which names are one may have changed since
+/// they were written down, and a home does not stay out of use for that.
 fn areas_from(stored: &[StoredRoom]) -> Option<AreaRegistry> {
     let areas = AreaRegistry::new();
-    let taken: HashSet<String> = stored
-        .iter()
-        .flat_map(|room| [room.id.clone(), slugify(&room.name)])
-        .collect();
-    let mut free = (0_u32..)
-        .map(|number| format!("room{number}"))
-        .filter(|name| !taken.contains(name));
-    for room in stored {
-        let made = areas.create(room.id.as_str()).ok()?;
-        if made.id != room.id {
-            return None;
-        }
-        areas.update(&made.id, called(&free.next()?)).ok()?;
-    }
-    for room in stored {
-        areas.update(&room.id, called(&room.name)).ok()?;
-    }
-    Some(areas)
+    let all_there = stored.iter().all(|room| {
+        areas.restore(AreaEntry {
+            id: room.id.clone(),
+            name: room.name.trim().to_owned(),
+            ..AreaEntry::default()
+        })
+    });
+    all_there.then_some(areas)
 }
 
 /// The part of an entity id behind the dot, for one that is new: from its

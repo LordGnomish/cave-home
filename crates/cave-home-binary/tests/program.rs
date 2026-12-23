@@ -646,6 +646,40 @@ fn names_and_rooms_that_cannot_be_read_end_the_program_with_a_message() -> TestR
     Ok(())
 }
 
+/// Both of its ports are others, as the message about a port that is taken
+/// advises. Only the folder is the same.
+#[test]
+fn a_second_home_on_the_same_data_folder_does_not_start() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let localhost = Ipv4Addr::LOCALHOST;
+    let mut first = Home::start_at("run", data_dir.path(), localhost, localhost)?;
+    // An address no other test uses, so that a free port there stays free.
+    let here = Ipv4Addr::new(127, 0, 0, 7);
+    let api = TcpListener::bind((here, 0))?.local_addr()?;
+    let devices = TcpListener::bind((here, 0))?.local_addr()?;
+    let second = start_at("run", data_dir.path(), api, devices).output()?;
+    let message = refused(&second);
+    assert_eq!(second.status.code(), Some(1), "{message}");
+    assert_eq!(message.lines().count(), 1, "{message}");
+    assert!(message.contains("another cave-home"), "{message}");
+    let folder = data_dir.path().to_string_lossy();
+    assert!(message.contains(&*folder), "{message}");
+    for word in TECHNICAL.iter().chain(&UNDER_THE_HOOD) {
+        assert!(!message.to_ascii_lowercase().contains(word), "{message}");
+    }
+    // Nothing of it has run, and the first one does not mind.
+    let printed = String::from_utf8(second.stdout)?;
+    assert_eq!(printed.lines().count(), 1, "{printed}");
+    first.expect_healthy()?;
+
+    // Now it ends without a stop, as with a power cut. Nothing it has left is
+    // in the way of the next one.
+    first.program.kill()?;
+    first.program.wait()?;
+    let next = Home::start_at("run", data_dir.path(), localhost, localhost)?;
+    next.expect_healthy()
+}
+
 /// What a person calls the parts of a hub, in the order they start.
 const PARTS: [&str; 7] = [
     "Home foundation",
