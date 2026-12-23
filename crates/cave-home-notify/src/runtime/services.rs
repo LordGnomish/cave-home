@@ -17,7 +17,7 @@ use super::{KEPT_FOR, LONGEST_MESSAGE, LONGEST_TITLE, accounts, actions, now, se
 use crate::{DedupCache, Notification, Priority, RateLimiter, Topic};
 use cave_home_automation::service::service_handler;
 use cave_home_automation::{HassError, HassResult, SupportsResponse};
-use cave_home_hub::{Attributes, Home, NewEntity, Refused};
+use cave_home_hub::{AreaEntry, Attributes, Home, NewEntity, Refused};
 use futures_util::future::join_all;
 use parking_lot::Mutex;
 use reqwest::Url;
@@ -132,6 +132,17 @@ impl Speaker {
             speaker.register(name, None);
         }
         speaker.register_send_message();
+        for Listed { person, .. } in &speaker.people {
+            let room = person.room.as_deref();
+            if let Some(room) = room.filter(|room| speaker.room(room).is_none()) {
+                tracing::warn!(
+                    target: "cave_home_notify",
+                    "there is no room `{room}` in your home yet — {} has the messages for it as \
+                     soon as there is",
+                    person.name
+                );
+            }
+        }
         Ok(speaker)
     }
 
@@ -274,15 +285,29 @@ impl Speaker {
         Ok(once(people))
     }
 
+    /// The room with the name or the id `room`.
+    fn room(&self, room: &str) -> Option<AreaEntry> {
+        let areas = self.home.areas();
+        let has_name = |area: &AreaEntry| area.name.to_lowercase() == room.to_lowercase();
+        areas
+            .get(room)
+            .or_else(|| areas.list().into_iter().find(has_name))
+    }
+
     /// The entities of the people, and of the family, that are in the room `room`.
     fn in_room(&self, room: &str) -> Vec<String> {
-        let entities = self.people.iter().map(|listed| &listed.entity);
-        let entities = entities.chain([&self.family]);
-        let is_there = |entity: &&String| {
+        let entities = self.people.iter();
+        let entities = entities.map(|listed| (&listed.entity, listed.person.room.as_deref()));
+        let entities = entities.chain([(&self.family, None)]);
+        let is_there = |(entity, from_file): &(&String, Option<&str>)| {
             let area = self.home.entities().area_of(entity);
+            let area = area.or_else(|| self.room(from_file.as_deref()?));
             area.is_some_and(|area| area.id == room)
         };
-        let found: Vec<String> = entities.filter(is_there).cloned().collect();
+        let found: Vec<String> = entities
+            .filter(is_there)
+            .map(|(entity, _)| entity.clone())
+            .collect();
         if found.is_empty() {
             tracing::warn!(
                 target: "cave_home_notify",
@@ -306,13 +331,7 @@ impl Speaker {
     }
 
     async fn tell_one(&self, person: &str, wish: &Wish, shared: Option<u64>) -> Result<(), String> {
-        let tick = self.began.elapsed().as_secs();
-        if !self.pace.lock().take(person, tick) {
-            return Err(format!(
-                "has too many messages for `{person}` at once; a rule may be running in circles"
-            ));
-        }
-        if self.was_said(person, wish, tick) {
+        if !self.may_say(person, wish)? {
             tracing::info!(
                 target: "cave_home_notify",
                 "`{person}` was told the same a moment ago and is not told again"
@@ -328,21 +347,45 @@ impl Speaker {
         Ok(())
     }
 
-    fn was_said(&self, person: &str, wish: &Wish, tick: u64) -> bool {
-        let (Some(said), Ok(topic)) = (&self.said, Topic::new(person)) else {
-            return false;
-        };
-        // What takes a message away has the same words for each of them.
-        if wish.text == CLEAR {
-            return false;
-        }
+    /// Whether `person` is told `wish`, or was told the same a moment ago. What
+    /// they are not told costs nothing, and what they cannot be told now was not
+    /// said.
+    ///
+    /// # Errors
+    /// They have had too many.
+    fn may_say(&self, person: &str, wish: &Wish) -> Result<bool, String> {
+        let tick = self.began.elapsed().as_secs();
+        let topic = Topic::new(person).map_err(|error| error.to_string())?;
         // The same words, louder, are another message.
         let all = format!("{}\0{}", wish.text, Value::Object(wish.data.clone()));
         let title = wish.title.clone().unwrap_or_default();
-        let notification = Notification::new(topic, title, all, tick);
-        let mut said = said.lock();
-        said.prune(tick);
-        !said.admit(&notification)
+        let notification = Notification::new(topic.clone(), title, all, tick);
+        // What takes a message away has the same words for each of them.
+        let is_clear = wish.text == CLEAR;
+        let mut said = self.said.as_ref().map(Mutex::lock);
+        if !is_clear
+            && said
+                .as_ref()
+                .is_some_and(|said| said.is_repeat(&notification))
+        {
+            return Ok(false);
+        }
+        if !self.pace.lock().take(person, tick) {
+            return Err(format!(
+                "has too many messages for `{person}` at once; a rule may be running in circles"
+            ));
+        }
+        if let Some(said) = &mut said {
+            if is_clear {
+                // The phone does not show it any more.
+                said.forget(&topic);
+            } else {
+                said.prune(tick);
+                said.admit(&notification);
+            }
+        }
+        drop(said);
+        Ok(true)
     }
 
     /// The state of a notify entity is the time of its last message.

@@ -340,7 +340,7 @@ mod tests {
         let scratch = Scratch::new("slow")?;
         let post = scratch.open()?;
         let (before, mut listener) = post.listen(&topics(), &Since::All, false);
-        assert!(before.is_empty());
+        assert_eq!(before.len(), 0);
         for number in 0..600 {
             let topic = if number % 2 == 0 { "a" } else { "b" };
             post.publish(message(topic, &number.to_string(), 0), Vec::new())
@@ -392,7 +392,7 @@ mod tests {
         fleeting.expires = None;
         post.publish(fleeting, Vec::new()).await.map_err(full)?;
         assert_eq!(listener.next().await.ok_or("no more")?.id, "1");
-        assert!(post.listen(&topics(), &Since::All, false).0.is_empty());
+        assert_eq!(post.listen(&topics(), &Since::All, false).0.len(), 0);
         Ok(())
     }
 
@@ -409,7 +409,7 @@ mod tests {
         drop(post);
         let post = scratch.open()?;
         let (before, mut listener) = post.listen(&topics(), &Since::All, false);
-        assert!(before.is_empty());
+        assert_eq!(before.len(), 0);
         tokio::select! {
             () = post.look_after_time() => return Err("the time stands still".into()),
             heard = listener.next() => assert_eq!(heard.ok_or("no more")?.id, "1"),

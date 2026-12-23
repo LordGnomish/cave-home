@@ -48,6 +48,11 @@ impl Zone {
         })
     }
 
+    /// How many milliseconds after the hour in UTC an hour begins here.
+    pub(super) fn later(&self, at: i64) -> i64 {
+        (-self.offset(at)).rem_euclid(super::segment::HOUR)
+    }
+
     fn offset(&self, at: i64) -> i64 {
         Timestamp::from_millisecond(at)
             .map_or(0, |at| i64::from(self.0.to_offset(at).seconds()) * 1_000)

@@ -82,7 +82,7 @@ async fn a_stick_that_is_pulled_out_ends_the_line() -> TestResult {
     drop(stick);
     let mut rest = Vec::new();
     timeout(WAIT, line.read_to_end(&mut rest)).await??;
-    assert!(rest.is_empty());
+    assert_eq!(rest, [0_u8; 0]);
     Ok(())
 }
 
@@ -133,6 +133,6 @@ async fn a_stick_on_the_network_is_a_line_as_well() -> TestResult {
     drop(stick);
     let mut rest = Vec::new();
     timeout(WAIT, line.read_to_end(&mut rest)).await??;
-    assert!(rest.is_empty());
+    assert_eq!(rest, [0_u8; 0]);
     Ok(())
 }

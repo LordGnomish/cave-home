@@ -49,40 +49,24 @@ pub fn valid_topic_filter(filter: &str) -> bool {
 /// not match a topic whose first level starts `$`.
 #[must_use]
 pub fn topic_matches(filter: &str, topic: &str) -> bool {
-    let f: Vec<&str> = filter.split('/').collect();
-    let t: Vec<&str> = topic.split('/').collect();
+    // Called for every subscription and every message, so it makes no lists.
+    let (mut levels, mut names) = (filter.split('/'), topic.split('/'));
 
     // §4.7.2 — leading wildcard must not match a $-topic.
-    if matches!(f.first(), Some(&"#" | &"+")) {
-        if let Some(first) = t.first() {
-            if first.starts_with('$') {
-                return false;
-            }
-        }
+    let first = filter.split('/').next();
+    if matches!(first, Some("#" | "+")) && topic.starts_with('$') {
+        return false;
     }
 
-    let mut fi = 0;
-    let mut ti = 0;
-    while fi < f.len() {
-        match f[fi] {
-            "#" => return true, // matches this level and all below, incl. none
-            "+" => {
-                if ti >= t.len() {
-                    return false;
-                }
-                fi += 1;
-                ti += 1;
-            }
-            literal => {
-                if ti >= t.len() || t[ti] != literal {
-                    return false;
-                }
-                fi += 1;
-                ti += 1;
-            }
+    loop {
+        match (levels.next(), names.next()) {
+            // This level and all below, incl. none.
+            (Some("#"), _) | (None, None) => return true,
+            (Some("+"), Some(_)) => {}
+            (Some(level), Some(name)) if level == name => {}
+            _ => return false,
         }
     }
-    ti == t.len()
 }
 
 /// A parsed shared-subscription filter (§4.8.2): `$share/{group}/{filter}`.
