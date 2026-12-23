@@ -10,7 +10,7 @@ use crate::support::{TestError, TestResult, within};
 use cave_home_zigbee_stick::devices::Device;
 use cave_home_zigbee_stick::stick::Stick;
 use std::fs;
-use std::io::{BufRead, BufReader, Lines};
+use std::io::{BufRead, BufReader, Lines, Read};
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::Duration;
@@ -42,6 +42,7 @@ impl Asked {
             .arg("--data-dir")
             .arg(folder)
             .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .spawn()?;
         let output = process.stdout.take().ok_or("no output")?;
         let lines = BufReader::new(output).lines();
@@ -57,6 +58,18 @@ impl Asked {
             }
         }
         Err(format!("it ended without `{text}`").into())
+    }
+
+    /// What it says when it ends because something cannot be done.
+    fn fails(&mut self) -> Result<String, TestError> {
+        for line in &mut self.lines {
+            line?;
+        }
+        assert!(!self.process.wait()?.success());
+        let mut why = String::new();
+        let errors = self.process.stderr.as_mut().ok_or("no errors")?;
+        errors.read_to_string(&mut why)?;
+        Ok(why)
     }
 }
 
@@ -291,6 +304,63 @@ async fn the_network_of_another_home_stays_until_somebody_agrees() -> TestResult
     assert!(done.contains("You have a new Zigbee network"), "{done}");
     assert_ne!(stick.with(|world| world.network.clone()), before);
     home.wait_for("your Zigbee network runs").await?;
+    home.stop().await?;
+    Ok(())
+}
+
+/// The stick is broken, and there is a new one. What joins again has its name
+/// back, and what does not can be removed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_stick_takes_the_place_of_a_broken_one() -> TestResult {
+    let settings = |stick: &Stick| format!("zigbee:\n  port: tcp://{}\n", stick.port);
+    let broken = Stick::new(14).await?;
+    let folder = home_with(&settings(&broken))?;
+    let folder = folder.path();
+    let mut home = Program::run(folder, &[]).await?;
+    home.wait_for("your Zigbee network runs").await?;
+    let mut joining = Asked::new(folder, &["zigbee", "join"])?;
+    joining.wait_for("New devices can join")?;
+    assert!(broken.with(|world| world.join(Device::lamp(LAMP))));
+    joining.wait_for("light.colour_lamp")?;
+    assert!(broken.with(|world| world.join(Device::plug(PLUG))));
+    joining.wait_for("switch.plug")?;
+    // It breaks while somebody waits for another device.
+    broken.with(|world| world.plugged = false);
+    let why = joining.fails()?;
+    assert!(why.contains("Zigbee stick"), "{why}");
+    home.stop().await?;
+
+    let new = Stick::new(14).await?;
+    new.with(|world| world.address = 0x0200_0000_0000_0002);
+    fs::write(folder.join("configuration.yaml"), settings(&new))?;
+    let mut home = Program::run(folder, &[]).await?;
+    home.wait_for("this is not the Zigbee stick your devices know")
+        .await?;
+    does(folder, &["zigbee", "new-network", "--forget-devices"])?;
+    let known = does(folder, &["zigbee", "devices"])?;
+    let (first, left) = known
+        .split_once("Not in the network any more")
+        .ok_or("none")?;
+    assert_eq!(first, "");
+    assert!(left.contains("light.colour_lamp") && left.contains("switch.plug"));
+
+    let mut joining = Asked::new(folder, &["zigbee", "join"])?;
+    joining.wait_for("New devices can join")?;
+    assert!(new.with(|world| world.join(Device::lamp(LAMP))));
+    joining.wait_for("light.colour_lamp")?;
+    drop(joining);
+    let known = does(folder, &["zigbee", "devices"])?;
+    let (here, left) = known
+        .split_once("Not in the network any more")
+        .ok_or("none")?;
+    assert!(here.contains("light.colour_lamp"), "{known}");
+    assert!(
+        left.contains("switch.plug") && !left.contains("light"),
+        "{known}"
+    );
+    does(folder, &["zigbee", "remove", "switch.plug"])?;
+    let known = does(folder, &["zigbee", "devices"])?;
+    assert!(!known.contains("switch.plug"), "{known}");
     home.stop().await?;
     Ok(())
 }
