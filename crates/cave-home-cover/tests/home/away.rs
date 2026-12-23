@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A box that is away, starts anew, is slow, or says something odd.
 
-use crate::devices::{AWNING, awning};
+use crate::devices::{AWNING, awning, motor, wind};
 use crate::support::{House, Scratch, TestResult, config, home_in, quick, until, within};
 use crate::tahoma::{Obeys, Tahoma};
 use cave_home_cover::somfy::{Somfy, SomfyStatus};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::time::Duration;
 
 const ID: &str = "cover.terrace_awning";
@@ -21,6 +21,59 @@ async fn a_box_that_comes_back_is_found_again() -> TestResult {
     house.tahoma.comes_back().await?;
     house.until_state(ID, "closed").await?;
     assert_eq!(house.somfy.status(), SomfyStatus::Connected);
+    house.stop().await
+}
+
+/// A box that has just started has not found everything yet. Somebody looks
+/// again after a minute, and not only after an hour.
+#[tokio::test]
+async fn a_box_that_comes_back_is_looked_at_twice() -> TestResult {
+    let mut house = House::set_up(vec![awning(), wind()], |config| {
+        config.pace.settle = Duration::from_millis(300);
+    })
+    .await?;
+    house.tahoma.goes_away().await;
+    house.until_state(ID, "unavailable").await?;
+    house.tahoma.has(vec![wind()]);
+    house.tahoma.comes_back().await?;
+    house.until_it_is(SomfyStatus::Connected).await?;
+    assert_eq!(house.state(ID), "unavailable");
+    house.tahoma.has(vec![awning(), wind()]);
+    house.until_state(ID, "open").await?;
+    // The same when nobody has missed it.
+    house.tahoma.has(vec![wind()]);
+    house.tahoma.forgets_listeners();
+    house.until_state(ID, "unavailable").await?;
+    house.tahoma.has(vec![awning(), wind()]);
+    house.until_state(ID, "open").await?;
+    // That is enough for the next hour.
+    let looks = house.tahoma.asked("setup");
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert!(house.tahoma.asked("setup") <= looks + 1);
+    house.stop().await
+}
+
+/// As long as it does not say what a motor can do, somebody looks every minute.
+#[tokio::test]
+async fn a_box_is_looked_at_until_it_says_what_a_motor_can_do() -> TestResult {
+    let url = "rts://1234-1234-1234/1";
+    let mut house = House::set_up(vec![motor(url, "Terrace awning")], |config| {
+        config.pace.settle = Duration::from_millis(50);
+    })
+    .await?;
+    house.tahoma.goes_away().await;
+    house.until_state(ID, "unavailable").await?;
+    let bare = json!({ "deviceURL": url, "label": "RTS 1", "definition": {} });
+    house.tahoma.has(vec![bare]);
+    house.tahoma.comes_back().await?;
+    let looks = house.tahoma.asked("setup");
+    house
+        .until("it was looked at again and again", || {
+            house.tahoma.asked("setup") > looks + 4
+        })
+        .await?;
+    assert_eq!(house.state(ID), "unknown");
+    assert_eq!(house.attribute(ID, "supported_features"), json!(11));
     house.stop().await
 }
 
@@ -110,7 +163,7 @@ async fn an_answer_that_nobody_can_read_is_no_devices() -> TestResult {
 /// One device that is described oddly does not take the others with it.
 #[tokio::test]
 async fn an_odd_device_is_left_out() -> TestResult {
-    let odd = serde_json::json!([null, 7, { "deviceURL": 7 }, { "deviceURL": "x" }]);
+    let odd = json!([null, 7, { "deviceURL": 7 }, { "deviceURL": "x" }]);
     let mut devices = odd.as_array().cloned().unwrap_or_default();
     devices.push(awning());
     let house = House::with(devices).await?;

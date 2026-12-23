@@ -135,10 +135,20 @@ automation:
         for: "00:05:00"
       - trigger: state
         entity_id: cover.terrace_awning
-        to: [open, opening]
+        to: opening
+      - trigger: state
+        entity_id: cover.terrace_awning
+        to: open
+        not_from: closing
+      - trigger: state
+        entity_id: cover.terrace_awning
+        to: open
+        for: "00:05:00"
       - trigger: state
         entity_id: cover.terrace_awning
         from: unavailable
+      - trigger: homeassistant
+        event: start
     conditions:
       - condition: or
         conditions:
@@ -158,17 +168,20 @@ automation:
 The wind is in metres per second: 10 are 36 kilometres per hour. Which wind your
 awning can stand is in its papers.
 
-The awning comes in for three reasons:
+The awning comes in for five reasons:
 
 - The wind rises above that.
 - The sensor is silent for five minutes, because its battery is empty say. Nobody
   knows then how the wind blows.
-- Somebody opens the awning while one of the two is so, or the box is back after it
-  was away.
+- Somebody opens the awning while one of the two is so.
+- It is still out after five minutes, because something was in its way say. Your
+  home tries it again then, and not at once: it would push against whatever is
+  there. For that, the motor has to say where it is.
+- The box is back after it was away, or your home has just started, and one of the
+  two is so already.
 
 If the box itself does not answer, your home cannot move the awning at all. That is
-what the last trigger is for: it looks at the wind again when the box is back, also
-for a motor that never says where it is.
+why it looks at the wind again as soon as the box is back.
 
 ## If something does not work
 
@@ -181,3 +194,6 @@ is in the log:
 - **This is not the box your home knows.** Your home remembers the box it has met
   first and gives the token to no other. If you have replaced or reset the box,
   delete the file `somfy.json` in the data folder and start your home again.
+- **Your box has nothing with a name from your settings.** Look for the name in the
+  app, and write it as it stands there. If you change a name in the app later, your
+  home still knows which motor you meant, and says what it is called now.

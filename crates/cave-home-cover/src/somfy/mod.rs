@@ -25,6 +25,7 @@ mod connection;
 mod failures;
 mod kinds;
 mod line;
+mod names;
 mod orders;
 mod said;
 mod stored;
@@ -50,7 +51,7 @@ pub struct SomfyConfig {
     /// The token that the app has shown.
     pub token: Token,
     /// The data folder. The certificate of the box is remembered there in
-    /// [`FILE_NAME`].
+    /// [`FILE_NAME`], and which device has which name of the settings.
     pub data_dir: PathBuf,
     /// What the household says of its devices, by their names in the app.
     pub wishes: BTreeMap<String, Wish>,

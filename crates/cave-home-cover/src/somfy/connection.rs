@@ -7,10 +7,12 @@
 //! looks at everything, because nobody knows what has happened in between.
 
 use super::line::{Failed, Line};
+use super::names::{Missing, Names};
 use super::orders::{Motor, Shared};
 use super::said::{Device, Event, Setup};
-use super::things::{self, Beside, PLATFORM, unknown_wishes};
-use super::{SomfyConfig, SomfyError, SomfyStatus, stored};
+use super::stored::{self, Stored};
+use super::things::{self, Beside, PLATFORM};
+use super::{SomfyConfig, SomfyError, SomfyStatus};
 use crate::LOG;
 use crate::shown::Shown;
 use cave_home_freeathome::{Backoff, Fingerprint};
@@ -18,7 +20,7 @@ use cave_home_hub::feature::cover::{SET_POSITION, SET_TILT_POSITION};
 use cave_home_hub::service::{EntityService, ServiceHandle, Whom};
 use cave_home_hub::{Control, Home, Refused};
 use parking_lot::Mutex;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -80,13 +82,16 @@ impl Somfy {
         if !is_a_host(&config.host) {
             return Err(SomfyError::Address(config.host.clone()));
         }
-        let known = stored::load(&config.data_dir).map_err(|error| SomfyError::Stored {
+        let saved = stored::load(&config.data_dir).map_err(|error| SomfyError::Stored {
             path: config.data_dir.join(stored::FILE_NAME),
             reason: error.to_string(),
         })?;
+        let known = saved.as_ref().map(|saved| saved.certificate);
         Line::new(&config.host, config.port, &config.token, known).map_err(SomfyError::NoWay)?;
         let status = Arc::new(Mutex::new(SomfyStatus::Connecting));
-        let shared = Shared::new(config.pace, config.wishes.clone());
+        let names = saved.as_ref().map(|saved| saved.names.clone());
+        let names = Names::new(config.wishes.clone(), names.unwrap_or_default());
+        let shared = Shared::new(config.pace, names);
         // Only a home that has stopped does not take it.
         let service = offer(home, &shared).ok();
         let mut connection = Connection {
@@ -95,9 +100,10 @@ impl Somfy {
             config: config.clone(),
             status: status.clone(),
             known,
-            is_saved: known.is_some(),
+            saved,
+            whole: BTreeMap::new(),
+            told: BTreeSet::new(),
             rooms: BTreeMap::new(),
-            has_told_wishes: false,
             listener: None,
             was_there: false,
         };
@@ -190,10 +196,14 @@ struct Connection {
     /// The certificate the box has to have, `None` before it has taken the
     /// token for the first time.
     known: Option<Fingerprint>,
-    is_saved: bool,
+    /// What is remembered in the data folder.
+    saved: Option<Stored>,
+    /// The devices as they were when the box last said what they can do.
+    whole: BTreeMap<String, Device>,
+    /// The doors with one button of which the household has read.
+    told: BTreeSet<String>,
     /// The names of the rooms by their ids.
     rooms: BTreeMap<String, String>,
-    has_told_wishes: bool,
     /// The line and the id under which the box keeps what happens.
     listener: Option<(Arc<Line>, String)>,
     /// Whether the box has answered since it was tried last.
@@ -265,6 +275,7 @@ impl Connection {
         let setup = line.setup().await?;
         // It has taken the token: it is the box of this home.
         self.known = self.known.or_else(|| line.certificate());
+        self.shared.names.lock().learn(&setup.devices);
         self.remember().await;
         self.was_there = true;
         self.shared.connected_by(Some(line.clone()));
@@ -287,8 +298,8 @@ impl Connection {
         let mut is_new = false;
         let mut asked_at = Instant::now();
         // A box that has just started knows only half of what it has.
-        let mut is_settled = false;
-        let mut look_at = asked_at + pace.settle;
+        let mut since = asked_at;
+        let mut look_at = since + pace.settle;
         loop {
             self.shared.runs.lock().forget_older(pace.longest_run);
             let is_busy = !self.shared.runs.lock().is_empty();
@@ -324,7 +335,7 @@ impl Connection {
                     self.shared.runs.lock().forget();
                     let listener = line.register().await?;
                     self.listener = Some((line.clone(), listener));
-                    is_settled = false;
+                    since = asked_at;
                     look_at = asked_at;
                 }
                 Err(failed) => return Err(failed.into()),
@@ -332,9 +343,16 @@ impl Connection {
             if Instant::now() >= look_at {
                 match line.setup().await {
                     Ok(setup) => {
-                        self.take(setup)?;
-                        let is_late = std::mem::replace(&mut is_settled, true);
-                        let pause = if is_late {
+                        self.shared.names.lock().learn(&setup.devices);
+                        self.remember().await;
+                        let is_settled = since.elapsed() >= pace.settle;
+                        if is_settled {
+                            self.tell_missing(&setup);
+                            self.tell_buttons(&setup);
+                        }
+                        let is_whole = self.take(setup)?;
+                        let is_done = is_settled && is_whole;
+                        let pause = if is_done {
                             pace.look_again
                         } else {
                             pace.settle
@@ -348,15 +366,21 @@ impl Connection {
         }
     }
 
-    /// Keep the certificate in the data folder, if it is not there yet.
+    /// Keep the certificate and the names in the data folder, if they are not
+    /// there yet.
     async fn remember(&mut self) {
-        let Some(certificate) = self.known.filter(|_| !self.is_saved) else {
+        let Some(certificate) = self.known else {
             return;
         };
-        let folder = self.config.data_dir.clone();
-        let saving = tokio::task::spawn_blocking(move || stored::save(&folder, certificate));
+        let names = self.shared.names.lock().known().clone();
+        let now = Stored { certificate, names };
+        if self.saved.as_ref() == Some(&now) {
+            return;
+        }
+        let (folder, stored) = (self.config.data_dir.clone(), now.clone());
+        let saving = tokio::task::spawn_blocking(move || stored::save(&folder, stored));
         match saving.await.unwrap_or_else(|error| Err(error.into())) {
-            Ok(()) => self.is_saved = true,
+            Ok(()) => self.saved = Some(now),
             Err(error) => tracing::warn!(
                 target: LOG,
                 "your Somfy box could not be remembered in `{}` ({error}) — make the folder \
@@ -366,31 +390,59 @@ impl Connection {
         }
     }
 
-    /// This is everything the box knows.
-    fn take(&mut self, setup: Setup) -> Result<(), Refused> {
-        if !std::mem::replace(&mut self.has_told_wishes, true) {
-            for name in unknown_wishes(&self.config.wishes, &setup.devices) {
+    /// Tell the household of the names in its settings that nothing has.
+    fn tell_missing(&self, setup: &Setup) {
+        let missing = self.shared.names.lock().missing(&setup.devices);
+        for Missing { name, now } in missing {
+            if let Some(now) = now {
+                tracing::warn!(
+                    target: LOG,
+                    "your Somfy box calls `{name}` now `{now}` — what your settings say of it \
+                     still counts, and you can write the new name into them"
+                );
+            } else {
                 tracing::warn!(
                     target: LOG,
                     "your settings say something about `{name}`, and your Somfy box has nothing \
                      with this name"
                 );
             }
-            for device in &setup.devices {
-                if things::waits_for_a_word(device, &self.shared.wish(device)) {
-                    tracing::warn!(
-                        target: LOG,
-                        "`{}` has one button that opens, stops and closes in turn, so your home \
-                         does not move it — with `one_button: true` in your settings it does",
-                        device.label
-                    );
-                }
+        }
+    }
+
+    /// Tell the household once of each door that waits for its word.
+    fn tell_buttons(&mut self, setup: &Setup) {
+        for device in &setup.devices {
+            let waits = things::waits_for_a_word(device, &self.shared.wish(device));
+            if waits && self.told.insert(device.url.clone()) {
+                tracing::warn!(
+                    target: LOG,
+                    "`{}` has one button that opens, stops and closes in turn, so your home \
+                     does not move it — with `one_button: true` in your settings it does",
+                    device.label
+                );
+            }
+        }
+    }
+
+    /// This is everything the box knows. Returns whether it says of everything
+    /// what that can do, as far as it ever has.
+    fn take(&mut self, setup: Setup) -> Result<bool, Refused> {
+        let mut is_whole = true;
+        let mut devices = setup.devices;
+        for device in &mut devices {
+            if device.is_whole() {
+                self.whole.insert(device.url.clone(), device.clone());
+            } else if let Some(before) = self.whole.get(&device.url) {
+                device.is_still(before);
+                is_whole = false;
             }
         }
         self.rooms = setup.rooms;
-        let devices = setup.devices.into_iter();
+        let devices = devices.into_iter();
         *self.shared.devices.lock() = devices.map(|one| (one.url.clone(), one)).collect();
-        self.show()
+        self.show()?;
+        Ok(is_whole)
     }
 
     /// Have the home show everything as it is known.
@@ -408,6 +460,8 @@ impl Connection {
             };
             all.extend(things::things(device, &beside, motor));
         }
+        // Whoever hears that the wind is known again finds the awning there.
+        all.sort_by_key(|thing| thing.control.is_none());
         self.shown.show(all)
     }
 
@@ -464,6 +518,7 @@ impl Connection {
                 Event::Changed => look = true,
                 Event::Removed(url) => {
                     self.shared.devices.lock().remove(&url);
+                    self.whole.remove(&url);
                     gone.push(url);
                 }
                 Event::Execution(id, progress) => drop(goings.insert(id, progress)),

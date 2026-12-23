@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The certificate of the box, remembered in the data folder.
+//! What is remembered of the box in the data folder: its certificate, and which
+//! device has which name of the settings.
 
 use cave_home_freeathome::Fingerprint;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write as _};
 use std::path::Path;
@@ -12,28 +14,39 @@ use std::path::Path;
 pub const FILE_NAME: &str = "somfy.json";
 
 #[derive(Serialize, Deserialize)]
-struct Stored {
+struct Content {
     certificate: String,
+    /// The names in the settings, by the addresses of the devices.
+    #[serde(default)]
+    names: BTreeMap<String, String>,
 }
 
-/// The certificate that was remembered in `folder`, `None` if there is none.
-pub fn load(folder: &Path) -> io::Result<Option<Fingerprint>> {
+/// What is remembered of the box.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stored {
+    pub certificate: Fingerprint,
+    /// The name in the settings that a device had last, by its address.
+    pub names: BTreeMap<String, String>,
+}
+
+/// What was remembered in `folder`, `None` if nothing was.
+pub fn load(folder: &Path) -> io::Result<Option<Stored>> {
     let text = match fs::read(folder.join(FILE_NAME)) {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         text => text?,
     };
-    let stored: Stored = serde_json::from_slice(&text)?;
-    let certificate = stored.certificate.parse();
-    certificate.map(Some).map_err(io::Error::other)
+    let Content { certificate, names } = serde_json::from_slice(&text)?;
+    let certificate = certificate.parse().map_err(io::Error::other)?;
+    Ok(Some(Stored { certificate, names }))
 }
 
-/// Remember `certificate` in `folder`. The file has its name only when all of
-/// it is written.
-pub fn save(folder: &Path, certificate: Fingerprint) -> io::Result<()> {
-    let stored = Stored {
-        certificate: certificate.to_string(),
-    };
-    let mut content = serde_json::to_vec_pretty(&stored)?;
+/// Remember `stored` in `folder`. The file has its name only when all of it is
+/// written.
+pub fn save(folder: &Path, stored: Stored) -> io::Result<()> {
+    let mut content = serde_json::to_vec_pretty(&Content {
+        certificate: stored.certificate.to_string(),
+        names: stored.names,
+    })?;
     content.push(b'\n');
     let unfinished = folder.join(format!(".{FILE_NAME}.unfinished"));
     // What an interrupted start has left there.

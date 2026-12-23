@@ -841,18 +841,6 @@ pub fn waits_for_a_word(device: &Device, wish: &Wish) -> bool {
     Kind::wished(device, wish).is_some_and(|kind| !kind.moves)
 }
 
-/// Those in the wishes of the household that no device answers to, by the names
-/// they were given in the app.
-pub fn unknown_wishes(wishes: &BTreeMap<String, Wish>, devices: &[Device]) -> Vec<String> {
-    let is_there = |name: &str| {
-        devices
-            .iter()
-            .any(|one| one.label == name || one.url == name)
-    };
-    let names = wishes.keys().filter(|name| !is_there(name));
-    names.cloned().collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

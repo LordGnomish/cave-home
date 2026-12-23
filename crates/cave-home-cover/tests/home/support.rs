@@ -4,12 +4,14 @@
 
 use crate::tahoma::{TOKEN, Tahoma};
 use cave_home_cover::somfy::{Pace, Somfy, SomfyConfig, SomfyStatus, Token};
-use cave_home_hub::{Home, HomeConfig};
+use cave_home_hub::{Home, HomeConfig, TestClock};
 use serde_json::{Value, json};
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
+use time::OffsetDateTime;
 
 pub type TestError = Box<dyn std::error::Error + Send + Sync>;
 pub type TestResult = Result<(), TestError>;
@@ -55,6 +57,25 @@ impl Drop for Scratch {
 pub fn home_in(folder: &Scratch) -> Result<Home, TestError> {
     let data_dir = folder.path().to_owned();
     Ok(Home::start(HomeConfig { data_dir })?)
+}
+
+/// The same, a while after its start. A home tells the rules after ten seconds
+/// that it has started, and that is not to happen somewhere in a test.
+pub async fn started_home_in(folder: &Scratch) -> Result<Home, TestError> {
+    let data_dir = folder.path().to_owned();
+    let hands = TestClock::at(OffsetDateTime::now_utc());
+    let home = Home::prepare(HomeConfig { data_dir })?;
+    let home = home.with_clock(hands.clock()).start();
+    let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
+    let _listening = home.bus().async_listen_dyn(
+        "homeassistant_started",
+        Arc::new(move |_| {
+            let _ = tell.send(());
+        }),
+    );
+    hands.pass(Duration::from_secs(10));
+    within(told.recv()).await?.ok_or("it has not started")?;
+    Ok(home)
 }
 
 /// The pace of the tests: short pauses, and long limits where nothing is to
@@ -104,7 +125,7 @@ impl House {
     ) -> Result<Self, TestError> {
         let tahoma = Tahoma::start(devices).await?;
         let folder = Scratch::new()?;
-        let home = home_in(&folder)?;
+        let home = started_home_in(&folder).await?;
         let mut config = config(&tahoma, &folder, quick())?;
         change(&mut config);
         let somfy = Somfy::start(&config, &home)?;

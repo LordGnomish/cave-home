@@ -97,6 +97,21 @@ impl Device {
         })
     }
 
+    /// Whether the box says what it is and what it can do. One that has just
+    /// started does not yet. What only measures can do nothing at any time.
+    pub fn is_whole(&self) -> bool {
+        let has_kind = !self.class.is_empty() || !self.widget.is_empty();
+        has_kind && !self.commands.is_empty()
+    }
+
+    /// It is still what it was `before`, and can do the same.
+    pub fn is_still(&mut self, before: &Self) {
+        self.class.clone_from(&before.class);
+        self.widget.clone_from(&before.widget);
+        self.commands.clone_from(&before.commands);
+        self.known.clone_from(&before.known);
+    }
+
     /// The part before the number of a device with several parts.
     pub fn base(&self) -> &str {
         self.url
