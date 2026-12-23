@@ -222,3 +222,18 @@ fn angles_add_up_as_directions() {
     let (parts, whole) = (sum.mean().unwrap_or(-1.0), whole[0].mean.value());
     assert!((parts - whole).abs() < 0.05, "{parts} {whole}");
 }
+
+#[test]
+fn saying_for_the_first_time_when_it_began_is_no_new_beginning() -> TestResult {
+    let id = "sensor.energy";
+    let history = home(&TestDisk::default(), "UTC")?;
+    history.record(&[
+        of_class("total", change(id, START, "100")),
+        change("sensor.energy#last_reset", START + HOUR, "monday"),
+        change(id, START + HOUR, "101"),
+    ]);
+    history.know_until(START + DAY);
+    let days = days(&history, id, START + DAY);
+    assert!((days[0].growth - 1.0).abs() < 1e-9, "{}", days[0].growth);
+    Ok(())
+}
