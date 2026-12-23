@@ -266,9 +266,8 @@ pub fn follow_those<L: FnMut(&str)>(
 ) -> Vec<(String, Node)> {
     let Rules { source, before } = rules;
     let copy = data_dir.join(COPY_NAME);
-    // Why not these, the file that a person corrects then, and how. What says that
-    // they are in a file of their own is all right, and is kept.
-    let (told, to_correct, what_to_do, of_file) = match source {
+    // Why not these, the file that a person corrects then, and how.
+    let (told, to_correct, what_to_do) = match source {
         Source::File { name, path, nodes } => match follow_file(home, &name, &path) {
             Ok((text, followed)) => {
                 for line in &followed.about {
@@ -310,12 +309,7 @@ pub fn follow_those<L: FnMut(&str)>(
                     "correct it, check it with {}, and start your home again",
                     by_hand(&command)
                 );
-                (
-                    error.told(&Lines::File(&name)),
-                    path,
-                    what_to_do,
-                    Some(nodes),
-                )
+                (error.told(&Lines::File(&name)), path, what_to_do)
             }
         },
         Source::Sections {
@@ -334,8 +328,8 @@ pub fn follow_those<L: FnMut(&str)>(
                     log(&verdict(&path, &followed, None));
                     return nodes;
                 }
-                Some(Err(told)) => (told, to_correct, what_to_do, None),
-                None => (Vec::new(), to_correct, what_to_do, None),
+                Some(Err(told)) => (told, to_correct, what_to_do),
+                None => (Vec::new(), to_correct, what_to_do),
             }
         }
     };
@@ -347,7 +341,7 @@ pub fn follow_those<L: FnMut(&str)>(
         "your home follows {instead} until {} is all right — {what_to_do}",
         to_correct.display()
     ));
-    of_file.unwrap_or(nodes)
+    nodes
 }
 
 /// Have `home` follow the rules it had before, and say which these are: those
