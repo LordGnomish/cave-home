@@ -168,7 +168,7 @@ async fn what_the_hub_cannot_do_has_a_page_that_says_so() -> TestResult {
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
     let (odd, _) = hub.add_switched("switch", "Odd", "off", Does::Nothing(&NOT_SUPPORTED))?;
-    // No part of the home has a service for doors yet.
+    // Nothing in the home leads to this door.
     let door = hub.add("lock", "Door", Some(("locked", json!({}))))?;
     let mut browser = hub.signed_in("en").await?;
     let answer = press(&mut browser, &odd, "turn_on").await?;

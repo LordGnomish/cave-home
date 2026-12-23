@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Blinds in the home: with a position they tell, and with one that is worked
+//! out from the time they take.
+
+use crate::hub::{Changes, Hub};
+use crate::interface::Interface;
+use crate::support::{TestError, TestResult};
+use cave_home_knx::Payload;
+use cave_home_knx::knxip::{Status, Transport};
+use serde_json::json;
+use std::time::{Duration, Instant};
+
+const UP: Payload = Payload::Small(0);
+const DOWN: Payload = Payload::Small(1);
+
+fn byte(value: u8) -> Payload {
+    Payload::Bytes(vec![value])
+}
+
+async fn command(interface: &Interface, address: &str, value: Payload) -> TestResult {
+    let expected = (address.to_owned(), value);
+    let heard = interface.command().await?;
+    if heard == expected {
+        Ok(())
+    } else {
+        Err(format!("{heard:?} instead of {expected:?}").into())
+    }
+}
+
+/// A blind that goes to positions and tells them.
+#[tokio::test]
+async fn a_blind_with_positions() -> TestResult {
+    let interface = Interface::start(Transport::Udp).await?;
+    interface.knows("3/2/1", byte(0))?;
+    let text = "
+cover:
+  name: Office
+  move_long_address: 3/0/1
+  move_short_address: 3/1/1
+  stop_address: 3/4/1
+  position_address: 3/3/1
+  position_state_address: 3/2/1
+  angle_address: 3/5/1
+  angle_state_address: 3/6/1
+  travelling_time_down: 1000
+  travelling_time_up: 1000
+";
+    let hub = Hub::start(&interface, text).await?;
+    hub.until_it_is("cover.office", "open").await?;
+    interface.says("3/6/1", byte(51))?;
+    hub.until_it_has("cover.office", "current_tilt_position", json!(80))
+        .await?;
+    assert_eq!(
+        hub.attributes("cover.office"),
+        json!({
+            "device_class": "blind",
+            "supported_features": 255,
+            "is_closed": false,
+            "current_position": 100,
+            "current_tilt_position": 80,
+        })
+    );
+    let id = hub
+        .home
+        .entities()
+        .get("cover.office")
+        .map(|entity| entity.unique_id);
+    assert_eq!(id.as_deref(), Some("3/0/1_3/3/1"));
+
+    hub.call("cover.close_cover", "cover.office", json!({}))
+        .await?;
+    command(&interface, "3/0/1", DOWN).await?;
+    hub.until_it_is("cover.office", "closing").await?;
+    interface.says("3/2/1", byte(255))?;
+    hub.until_it_is("cover.office", "closed").await?;
+    assert_eq!(hub.attributes("cover.office")["is_closed"], true);
+
+    let half = json!({ "position": 40 });
+    hub.call("cover.set_cover_position", "cover.office", half)
+        .await?;
+    command(&interface, "3/3/1", byte(153)).await?;
+    hub.until_it_is("cover.office", "opening").await?;
+    interface.says("3/2/1", byte(153))?;
+    hub.until_it_is("cover.office", "open").await?;
+    assert_eq!(hub.attributes("cover.office")["current_position"], 40);
+
+    // It is stopped on its way, and says where it is.
+    hub.call("cover.open_cover", "cover.office", json!({}))
+        .await?;
+    command(&interface, "3/0/1", UP).await?;
+    hub.until_it_is("cover.office", "opening").await?;
+    hub.call("cover.stop_cover", "cover.office", json!({}))
+        .await?;
+    command(&interface, "3/4/1", DOWN).await?;
+    hub.until_it_is("cover.office", "open").await?;
+
+    let tilt = json!({ "tilt_position": 100 });
+    hub.call("cover.set_cover_tilt_position", "cover.office", tilt)
+        .await?;
+    command(&interface, "3/5/1", byte(0)).await?;
+    hub.call("cover.close_cover_tilt", "cover.office", json!({}))
+        .await?;
+    command(&interface, "3/5/1", byte(255)).await?;
+    hub.stop().await?;
+    assert_eq!(interface.mistakes(), [""; 0]);
+    Ok(())
+}
+
+/// A shutter that knows up, down and one step, and takes 200 milliseconds.
+async fn shutter(more: &str) -> Result<(Interface, Hub), TestError> {
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = format!(
+        "cover:\n  name: Shutter\n  move_long_address: 3/0/1\n  move_short_address: 3/1/1\n  \
+         device_class: shutter\n{more}"
+    );
+    let hub = Hub::start(&interface, &text).await?;
+    assert_eq!(hub.state("cover.shutter").as_deref(), Some("unknown"));
+    Ok((interface, hub))
+}
+
+const QUICK: &str = "  travelling_time_down: 0.2\n  travelling_time_up: 0.2\n";
+
+/// It tells nothing, so its position is worked out from the time.
+#[tokio::test]
+async fn a_shutter_without_positions() -> TestResult {
+    let (interface, hub) = shutter(QUICK).await?;
+    let attributes = hub.attributes("cover.shutter");
+    assert_eq!(attributes["device_class"], "shutter");
+    assert_eq!(
+        attributes["supported_features"],
+        1 | 2 | 4 | 8 | 16 | 32 | 64
+    );
+    // Nobody knows where it is: only an end can be reached.
+    let half = json!({ "position": 50 });
+    let refusal = hub.refusal("cover.set_cover_position", "cover.shutter", half.clone());
+    let refusal = refusal.await?;
+    assert!(
+        refusal.ends_with(
+            "cover.shutter: nobody knows yet where it is; open or close it once to its end"
+        ),
+        "{refusal}"
+    );
+    let up = json!({ "position": 100 });
+    hub.call("cover.set_cover_position", "cover.shutter", up)
+        .await?;
+    command(&interface, "3/0/1", UP).await?;
+    hub.until_it_is("cover.shutter", "open").await?;
+
+    // The slats and the shutter have one motor.
+    hub.call("cover.stop_cover_tilt", "cover.shutter", json!({}))
+        .await?;
+    command(&interface, "3/1/1", DOWN).await?;
+
+    let mut changes = Changes::of(&hub.home, "cover.shutter");
+    // Somebody at the wall.
+    interface.says("3/0/1", DOWN)?;
+    hub.until_it_is("cover.shutter", "closed").await?;
+    assert_eq!(changes.so_far(), ["closing", "closed"]);
+
+    // Half way, and then the hub stops it.
+    let begin = Instant::now();
+    hub.call("cover.set_cover_position", "cover.shutter", half)
+        .await?;
+    command(&interface, "3/0/1", UP).await?;
+    command(&interface, "3/1/1", UP).await?;
+    assert!(begin.elapsed() >= Duration::from_millis(100));
+    hub.until_it_is("cover.shutter", "open").await?;
+    let position = hub.attributes("cover.shutter")["current_position"].clone();
+    assert!(
+        position.as_u64().is_some_and(|at| (45..=100).contains(&at)),
+        "{position}"
+    );
+    hub.stop().await
+}
+
+/// Another telegram in between: the hub does not stop what somebody else has
+/// begun.
+#[tokio::test]
+async fn somebody_at_the_wall_comes_first() -> TestResult {
+    let slow = "  travelling_time_down: 1.0\n  travelling_time_up: 1.0\n";
+    let (interface, hub) = shutter(slow).await?;
+    hub.call("cover.close_cover", "cover.shutter", json!({}))
+        .await?;
+    command(&interface, "3/0/1", DOWN).await?;
+    hub.until_it_is("cover.shutter", "closed").await?;
+    // The other way, and on in the same way.
+    for (pressed, end) in [(DOWN, "closed"), (UP, "open")] {
+        let half = json!({ "position": 50 });
+        hub.call("cover.set_cover_position", "cover.shutter", half)
+            .await?;
+        command(&interface, "3/0/1", UP).await?;
+        interface.says("3/0/1", pressed)?;
+        let position = if end == "open" { 100 } else { 0 };
+        hub.until(end, |hub| {
+            let is_there = hub.attributes("cover.shutter")["current_position"] == position;
+            is_there && hub.state("cover.shutter").as_deref() == Some(end)
+        })
+        .await?;
+    }
+    // Somebody stops it before it is there.
+    let half = json!({ "position": 50 });
+    hub.call("cover.set_cover_position", "cover.shutter", half)
+        .await?;
+    command(&interface, "3/0/1", DOWN).await?;
+    interface.says("3/1/1", DOWN)?;
+    hub.until_it_is("cover.shutter", "open").await?;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    // The next thing the hub says is what it is asked for now, and no stop.
+    hub.call("cover.close_cover", "cover.shutter", json!({}))
+        .await?;
+    command(&interface, "3/0/1", DOWN).await?;
+    hub.stop().await
+}
+
+/// Somebody presses a button while the command is still on its way. It comes
+/// after that, so the blind does what the hub wants, and is stopped.
+#[tokio::test]
+async fn a_button_before_the_command_is_through() -> TestResult {
+    let slow = "  travelling_time_down: 1.0\n  travelling_time_up: 1.0\n";
+    let (interface, hub) = shutter(slow).await?;
+    interface.says("3/0/1", DOWN)?;
+    hub.until_it_is("cover.shutter", "closed").await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(200));
+    let half = json!({ "position": 50 });
+    let button = async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        interface.says("3/0/1", DOWN)
+    };
+    let command_to_go = hub.call("cover.set_cover_position", "cover.shutter", half);
+    let (gone, pressed) = tokio::join!(command_to_go, button);
+    gone?;
+    pressed?;
+    command(&interface, "3/0/1", UP).await?;
+    command(&interface, "3/1/1", UP).await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn toggle_stops_and_turns_round() -> TestResult {
+    let long = "  travelling_time_down: 100\n  travelling_time_up: 100\n  invert_updown: true\n";
+    let (interface, hub) = shutter(long).await?;
+    let toggle = || hub.call("cover.toggle", "cover.shutter", json!({}));
+    hub.call("cover.close_cover", "cover.shutter", json!({}))
+        .await?;
+    // The other way round.
+    command(&interface, "3/0/1", UP).await?;
+    hub.until_it_is("cover.shutter", "closed").await?;
+    toggle().await?;
+    command(&interface, "3/0/1", DOWN).await?;
+    hub.until_it_is("cover.shutter", "opening").await?;
+    toggle().await?;
+    // The step that stops it goes the way it was going.
+    command(&interface, "3/1/1", DOWN).await?;
+    hub.until("the stop", |hub| {
+        !matches!(
+            hub.state("cover.shutter").as_deref(),
+            Some("opening" | "closing")
+        )
+    })
+    .await?;
+    hub.call("homeassistant.toggle", "cover.shutter", json!({}))
+        .await?;
+    command(&interface, "3/0/1", UP).await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn calls_that_are_none() -> TestResult {
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "cover: {name: Awning, position_address: 3/3/1, invert_position: true}";
+    let hub = Hub::start(&interface, text).await?;
+    for (service, data, why) in [
+        ("cover.set_cover_position", json!({}), "needs a `position`"),
+        (
+            "cover.set_cover_position",
+            json!({ "position": 101 }),
+            "takes 0 to 100 for `position`",
+        ),
+        (
+            "cover.set_cover_position",
+            json!({ "position": "half" }),
+            "takes a whole number for `position`",
+        ),
+        (
+            "cover.open_cover",
+            json!({ "speed": 1 }),
+            "does not take `speed`",
+        ),
+        ("cover.stop_cover", json!({}), "cannot do that"),
+        ("cover.stop_cover_tilt", json!({}), "cannot do that"),
+        ("cover.open_cover_tilt", json!({}), "cannot do that"),
+    ] {
+        let refusal = hub.refusal(service, "cover.awning", data).await?;
+        assert!(refusal.contains(why), "{service}: {refusal}");
+    }
+    // Without up and down it goes to its ends by position.
+    hub.call("cover.open_cover", "all", json!({})).await?;
+    command(&interface, "3/3/1", byte(255)).await?;
+    hub.until_it_is("cover.awning", "open").await?;
+    // Nobody is meant, or somebody who is not there.
+    hub.call("cover.close_cover", "cover.nobody", json!({}))
+        .await?;
+    let position = json!({ "position": "25" });
+    hub.call("cover.set_cover_position", "cover.awning", position)
+        .await?;
+    command(&interface, "3/3/1", byte(64)).await?;
+    // Without the bus nobody is asked, and nothing waits for later.
+    interface.behaves(|conduct| conduct.refuses = Some(Status::NoMoreConnections));
+    interface.hangs_up();
+    hub.until_it_is("cover.awning", "unavailable").await?;
+    hub.call("cover.open_cover", "cover.awning", json!({}))
+        .await?;
+    interface.behaves(|conduct| conduct.refuses = None);
+    hub.until_it_is("cover.awning", "unknown").await?;
+    hub.call("cover.close_cover", "cover.awning", json!({}))
+        .await?;
+    command(&interface, "3/3/1", byte(0)).await?;
+    hub.stop().await
+}
+
+/// Slats without a group that stops them do not say that they can be stopped.
+#[tokio::test]
+async fn slats_that_cannot_be_stopped() -> TestResult {
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "cover: {name: Slats, position_address: 3/3/1, angle_address: 3/5/1}";
+    let hub = Hub::start(&interface, text).await?;
+    let features = hub.attributes("cover.slats")["supported_features"].clone();
+    assert_eq!(features, 1 | 2 | 4 | 128);
+    hub.stop().await
+}

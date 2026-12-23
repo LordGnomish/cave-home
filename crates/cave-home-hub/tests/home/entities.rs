@@ -2,7 +2,7 @@
 //! Entities, as the adapter of a device family adds them, and their states.
 
 use crate::support::{Scratch, TestResult, attributes, device, entity};
-use cave_home_hub::{Attributes, Event, NewEntity, Refused};
+use cave_home_hub::{Attributes, Event, NewEntity, OwnEntity, Refused};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::mpsc::channel;
@@ -275,6 +275,117 @@ fn a_removed_entity_leaves_nothing_behind() -> TestResult {
         home.add_entity(entity("switch", "plug-1", "Left"), None)?,
         "switch.left"
     );
+    Ok(())
+}
+
+/// The lamp `unique_id` of `platform`, and all of them are called the same.
+fn lamp_of(platform: &str, unique_id: &str) -> NewEntity {
+    NewEntity {
+        platform: platform.to_owned(),
+        ..entity("light", unique_id, "Lamp")
+    }
+}
+
+/// Somebody removes a lamp, and another one gets its entity id: of another
+/// adapter, or of the same one. Whoever has added the first one cannot switch
+/// the second one by mistake.
+#[test]
+fn whoever_has_added_an_entity_speaks_for_that_one_and_no_other() -> TestResult {
+    for other in [lamp_of("hue", "1"), lamp_of("mqtt", "2")] {
+        let scratch = Scratch::new()?;
+        let home = scratch.home()?;
+        let first = home.add(lamp_of("mqtt", "1"), None)?;
+        let id = first.id().ok_or("it is there")?;
+        first.report("on", attributes([("brightness", json!(9))]))?;
+        assert!(home.states().is_state(&id, "on"));
+        home.remove_entity(&id)?;
+        assert_eq!(first.id(), None);
+        let gone = || Err(Refused::Removed("light.lamp".to_owned()));
+        assert_eq!(first.report("on", Attributes::new()), gone());
+
+        let second = home.add(other.clone(), None)?;
+        assert_eq!(second.id(), Some(id.clone()), "the id is given again");
+        second.report("off", Attributes::new())?;
+        assert_eq!(first.id(), None);
+        assert_eq!(first.report("on", Attributes::new()), gone());
+        assert_eq!(first.set_available(false), gone());
+        assert_eq!(first.remove(), gone());
+        assert!(home.states().is_state(&id, "off"), "{other:?}");
+        assert_eq!(second.id(), Some(id));
+
+        // Added again it is the same thing, under an id of its own.
+        let again = home.add(lamp_of("mqtt", "1"), None)?;
+        assert_eq!(again.id().as_deref(), Some("light.lamp_2"));
+        first.report("on", Attributes::new())?;
+        assert!(home.states().is_state("light.lamp_2", "on"));
+        assert!(home.states().is_state("light.lamp", "off"));
+        first.remove()?;
+        assert_eq!(again.id(), None);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_adapter_says_everything_through_its_entity() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let lamp = home.add(lamp_of("mqtt", "1"), None)?;
+    assert_eq!((lamp.domain(), lamp.unique_id()), ("light", "1"));
+    let is = |state: &str| home.states().is_state("light.lamp", state);
+    assert!(is("unknown"));
+    lamp.report("on", Attributes::new())?;
+    assert!(is("on"));
+    lamp.set_available(false)?;
+    assert!(is("unavailable"));
+    // It is the same one for whoever adds it with a new name.
+    let renamed = NewEntity {
+        name: "Desk".to_owned(),
+        ..lamp_of("mqtt", "1")
+    };
+    home.add(renamed, None)?.report("off", Attributes::new())?;
+    assert!(is("off"));
+    lamp.remove()?;
+    assert!(home.states().get("light.lamp").is_none());
+    assert_eq!(home.entities().list(), []);
+
+    let lamp = home.add(lamp_of("mqtt", "1"), None)?;
+    home.stop().await?;
+    assert_eq!(lamp.report("on", Attributes::new()), Err(Refused::Stopped));
+    assert_eq!(lamp.remove(), Err(Refused::Stopped));
+    let refused = home.add(lamp_of("mqtt", "2"), None);
+    assert_eq!(refused.err(), Some(Refused::Stopped));
+    Ok(())
+}
+
+/// What an adapter had before the last start and does not find any more, it can
+/// remove without adding it first.
+#[tokio::test]
+async fn an_adapter_finds_its_entities_from_before() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    for new in [
+        lamp_of("mqtt", "1"),
+        lamp_of("hue", "1"),
+        lamp_of("mqtt", "2"),
+    ] {
+        home.add(new, None)?;
+    }
+    home.stop().await?;
+    drop(home);
+    let home = scratch.home()?;
+    let ids = |own: &[OwnEntity]| -> Vec<String> {
+        own.iter().map(|one| one.unique_id().to_owned()).collect()
+    };
+    let own = home.own_entities("mqtt");
+    assert_eq!(ids(&own), ["1", "2"]);
+    // It says nothing for one that it has not found again.
+    let first = own.first().ok_or("one of them")?;
+    let not_yet = Refused::NotAdded("light.lamp".to_owned());
+    assert_eq!(first.report("on", Attributes::new()), Err(not_yet));
+    first.remove()?;
+    assert_eq!(ids(&home.own_entities("mqtt")), ["2"]);
+    assert_eq!(ids(&home.own_entities("hue")), ["1"]);
+    assert!(home.own_entities("knx").is_empty());
     Ok(())
 }
 
