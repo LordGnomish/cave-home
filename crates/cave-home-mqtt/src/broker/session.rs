@@ -28,6 +28,22 @@ pub struct Session {
     pub outgoing: Outgoing,
     /// `QoS` 2 PUBLISH received from the client; PUBREC sent, awaiting PUBREL.
     pub incoming_qos2: HashSet<u16>,
+    /// Those of them that were on disk when the power failed. The client may
+    /// have released them since, and used them for something new.
+    pub(super) recalled: HashSet<u16>,
+    /// What the place on disk knows of the session.
+    pub(super) noted: Noted,
+}
+
+/// What the place on disk knows of a session, apart from the messages in it.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Noted {
+    /// There is something of it there.
+    pub any: bool,
+    /// The user, the interval and the subscriptions are there as they are now.
+    pub session: bool,
+    /// So is what has come from the client, and whether it is away.
+    pub progress: bool,
 }
 
 impl Session {
@@ -42,7 +58,14 @@ impl Session {
             subscriptions: Vec::new(),
             outgoing: Outgoing::default(),
             incoming_qos2: HashSet::new(),
+            recalled: HashSet::new(),
+            noted: Noted::default(),
         }
+    }
+
+    /// Whether the session outlasts its connection (§3.1.2.11.2).
+    pub(super) const fn is_kept(&self) -> bool {
+        self.session_expiry_secs != 0 && !self.local
     }
 
     /// Add or replace a subscription by topic filter. Returns `true` if a
@@ -53,9 +76,11 @@ impl Session {
             .iter_mut()
             .find(|s| s.topic_filter == sub.topic_filter)
         {
+            self.noted.session &= *existing == sub;
             *existing = sub;
             true
         } else {
+            self.noted.session = false;
             self.subscriptions.push(sub);
             false
         }
@@ -66,6 +91,8 @@ impl Session {
     pub fn remove_subscription(&mut self, filter: &str) -> bool {
         let before = self.subscriptions.len();
         self.subscriptions.retain(|s| s.topic_filter != filter);
-        self.subscriptions.len() != before
+        let was_there = self.subscriptions.len() != before;
+        self.noted.session &= !was_there;
+        was_there
     }
 }
