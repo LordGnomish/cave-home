@@ -37,6 +37,8 @@ pub enum What {
     NoStart,
     #[error("`{0}` is no day and no time, and the event is left out")]
     NoTime(String),
+    #[error("a text in this event is longer than your home keeps, and is cut")]
+    LongText,
     #[error("`{0}` is no day and no time, and is left out")]
     NoDate(String),
     #[error("`{0}` does not say how long the event takes, and the event is left out")]

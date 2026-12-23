@@ -7,8 +7,8 @@ use super::problem::{Problem, Problems, What};
 /// ten megabytes they are twenty letters long then.
 const MOST_LINES: usize = 500_000;
 
-/// The most parameters of a line that are looked at. People have three or four.
-const MOST_PARAMETERS: usize = 32;
+/// The parameters that somebody asks for. The others are not kept.
+const PARAMETERS: [&str; 2] = ["TZID", "RANGE"];
 
 /// One line, `NAME;PARAMETER=value:value`, with those that continue it.
 #[derive(Debug, Clone)]
@@ -17,14 +17,14 @@ pub struct Line {
     pub at: usize,
     /// In capitals.
     pub name: String,
-    parameters: Vec<(String, String)>,
+    parameters: Vec<(&'static str, String)>,
     pub value: String,
 }
 
 impl Line {
     /// The value of the parameter `name`.
     pub fn parameter(&self, name: &str) -> Option<&str> {
-        let found = self.parameters.iter().find(|(known, _)| known == name);
+        let found = self.parameters.iter().find(|(known, _)| *known == name);
         found.map(|(_, value)| value.as_str())
     }
 }
@@ -77,12 +77,16 @@ fn line(at: usize, text: &str) -> Option<Line> {
     while let Some(text) = rest {
         let one;
         (one, rest) = split(text, ';').map_or((text, None), |(one, rest)| (one, Some(rest)));
-        if parameters.len() == MOST_PARAMETERS {
-            break;
-        }
         if let Some((name, value)) = one.split_once('=') {
-            let value = value.trim().trim_matches('"').to_owned();
-            parameters.push((name.trim().to_ascii_uppercase(), value));
+            let name = name.trim();
+            let known = PARAMETERS
+                .iter()
+                .find(|known| known.eq_ignore_ascii_case(name));
+            // The first one counts.
+            let is_there = |known: &str| parameters.iter().any(|(there, _)| *there == known);
+            if let Some(known) = known.filter(|known| !is_there(known)) {
+                parameters.push((*known, value.trim().trim_matches('"').to_owned()));
+            }
         }
     }
     let name = name.trim().to_ascii_uppercase();

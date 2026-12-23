@@ -12,6 +12,7 @@ use super::series::{Change, Lasts, Series, Status, Texts, Then};
 use super::when::{self, When, Whose};
 use super::zone::{self, Part, Zone};
 use super::{Calendar, MAX_BYTES};
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,6 +22,10 @@ const DEEPEST: usize = 16;
 
 /// The most days that a calendar can list one by one (`RDATE`, `EXDATE`).
 const MOST_DAYS: usize = 100_000;
+
+/// The longest text of an event, in bytes. Every event that it is in has it, and
+/// so has the state of the calendar.
+const LONGEST_TEXT: usize = 16 * 1024;
 
 /// How often a change can belong to more than one row of events.
 const MOST_CHANGES: usize = 200_000;
@@ -59,16 +64,17 @@ pub fn read(bytes: &[u8]) -> Result<Read, Problem> {
     let lines = lines::lines(bytes, &mut problems)?;
     let blocks = blocks(lines, &mut problems)?;
     let mut zones = HashMap::new();
-    let of_zones = Effort::of_zones();
+    let mut room = zone::Room::new();
     for (block, parts) in &blocks.zones {
         let Some(name) = value(&block.lines, "TZID").map(lines::text) else {
             continue;
         };
         // Those of a parameter have none around them.
         let name = name.trim().to_owned();
-        // A description of a zone that the world knows is not looked at.
-        if zone::named(&name).is_none() {
-            match zone::described(block.at, parts, &of_zones) {
+        // A description of a zone that the world knows is not looked at, and one
+        // that is there again neither.
+        if !zones.contains_key(&name) && zone::named(&name).is_none() {
+            match zone::described(block.at, parts, &mut room) {
                 Ok(zone) => drop(zones.insert(name, Some(Arc::new(zone)))),
                 Err(problem) => problems.tell(problem),
             }
@@ -199,9 +205,12 @@ impl Reader {
 
     /// Whose clock shows the times in `line`.
     fn whose(&mut self, line: &Line) -> Whose {
-        let Some(name) = line.parameter("TZID").filter(|name| !name.is_empty()) else {
+        // It has no marks in front of its commas, but for some programs.
+        let name = line.parameter("TZID").map(lines::text).unwrap_or_default();
+        let name = name.trim();
+        if name.is_empty() {
             return Whose::Home;
-        };
+        }
         if matches!(name.to_ascii_uppercase().as_str(), "UTC" | "GMT" | "Z") {
             return Whose::Greenwich;
         }
@@ -257,7 +266,17 @@ impl Reader {
 
     fn draft(&mut self, block: &Block) -> Result<Draft, LeftOut> {
         let line = |name: &str| block.lines.iter().find(|line| line.name == name);
-        let text = |name: &str| line(name).map(|line| lines::text(&line.value));
+        let is_cut = Cell::new(false);
+        let cut_text = |mut text: String| {
+            if text.len() > LONGEST_TEXT {
+                is_cut.set(true);
+                let end = (0..=LONGEST_TEXT).rev();
+                let end = end.into_iter().find(|end| text.is_char_boundary(*end));
+                text.truncate(end.unwrap_or_default());
+            }
+            text
+        };
+        let text = |name: &str| line(name).map(|line| cut_text(lines::text(&line.value)));
         let some_text = |name| text(name).filter(|text| !text.is_empty());
         let Some(start) = line("DTSTART") else {
             self.problems.tell(Problem::new(block.at, What::NoStart));
@@ -294,10 +313,22 @@ impl Reader {
             Ok((self.when(line)?, is_for_all_behind))
         });
         let changes = changes.transpose()?;
+        // Half a rule or half a day would be a wrong one.
+        let is_short = |text: &String| text.len() <= LONGEST_TEXT;
+        let rule = rule.filter(is_short);
         let recurrence_id = line("RECURRENCE-ID").map(|line| line.value.trim().to_owned());
+        let recurrence_id = recurrence_id.filter(is_short);
         let status = line("STATUS").map(|line| line.value.trim().to_ascii_uppercase());
         let sequence = line("SEQUENCE").and_then(|line| line.value.trim().parse().ok());
         let uid = text("UID").unwrap_or_default();
+        let (summary, description, location) = (
+            text("SUMMARY").unwrap_or_default(),
+            some_text("DESCRIPTION"),
+            some_text("LOCATION"),
+        );
+        if is_cut.get() {
+            self.problems.tell(Problem::new(block.at, What::LongText));
+        }
         Ok(Draft {
             at: block.at,
             sequence: sequence.unwrap_or(0),
@@ -305,9 +336,9 @@ impl Reader {
             is_cancelled: status.as_deref() == Some("CANCELLED"),
             series: Series {
                 texts: Arc::new(Texts {
-                    summary: text("SUMMARY").unwrap_or_default(),
-                    description: some_text("DESCRIPTION"),
-                    location: some_text("LOCATION"),
+                    summary,
+                    description,
+                    location,
                     uid: Some(uid.clone()).filter(|uid| !uid.is_empty()),
                     recurrence_id,
                     rrule: rule,

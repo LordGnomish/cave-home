@@ -276,6 +276,16 @@ impl Reading {
         matches!(self.state, State::Before | State::Lost) || self.left_out.iter().any(is_left_out)
     }
 
+    /// Whether there is a section whose name is nearly `name`: a slip, perhaps.
+    #[must_use]
+    pub fn has_nearly(&self, name: &str) -> bool {
+        let is_near = |section: &str| {
+            section != name && cave_home_configuration::nearest(section, [name]).is_some()
+        };
+        let mut sections = self.now.sections.iter();
+        sections.any(|section| is_near(&section.name))
+    }
+
     /// What stands in the sections `name`, and what stood there before: one of the
     /// two will count, and nobody has read them yet.
     #[must_use]

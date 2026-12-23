@@ -16,10 +16,12 @@
 //! # Upstream: `homeassistant/components/calendar/trigger.py`
 //!   (`CalendarEventListener`)
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use minijinja::value::Value;
+use serde_json::{Map, Value as Json};
 use time::OffsetDateTime;
 use tokio::runtime::Handle;
 use tokio::task::{AbortHandle, spawn_blocking};
@@ -93,12 +95,17 @@ async fn keep(watch: Weak<Watch>, mut course: Course) {
         let Some(watch) = watch.upgrade() else { return };
         let now = course.look(&watch);
         let since = course.since;
+        let pause = watch.around.sm.clock().sleep_until(course.running + LOOK);
         // A calendar can have much in it. Everything else in the home goes on
         // while it is searched.
         let asked = spawn_blocking(move || (starts(&watch, since, now + LOOK), watch));
         let Ok((starts, watch)) = asked.await else {
-            return;
+            // It has failed, which somebody has logged. The next question may be
+            // answered.
+            pause.await;
+            continue;
         };
+        drop(pause);
         let pause = course.hear(&watch, now, starts);
         // Counted from the look at the clock, and not from now.
         let next = watch.around.sm.clock().sleep_until(course.running + pause);
@@ -122,8 +129,9 @@ struct Course {
     /// running.
     shown: OffsetDateTime,
     running: Duration,
-    /// The events of the last day that have started the rule.
-    begun: Vec<(OffsetDateTime, String, CalendarEvent)>,
+    /// The events of the last day that have started the rule, each with the hash
+    /// of what it says.
+    begun: Vec<(OffsetDateTime, String, u64)>,
     /// The log says already that there is no such calendar.
     is_told: bool,
 }
@@ -187,12 +195,14 @@ impl Course {
                 entity_id,
                 event,
             } = start;
-            let key = (moment, entity_id, event);
+            let said = event.said.say();
+            let mut hash = DefaultHasher::new();
+            (event.start, event.end, &said).hash(&mut hash);
+            let key = (moment, entity_id, hash.finish());
             if self.begun.contains(&key) {
                 continue;
             }
-            let (_, entity_id, event) = &key;
-            let fire = || watch.begins(entity_id, event);
+            let fire = || watch.begins(&key.1, &said);
             watch.around.bus.in_turn(&mut { fire });
             self.begun.push(key);
         }
@@ -236,7 +246,7 @@ fn starts(watch: &Watch, since: OffsetDateTime, to: OffsetDateTime) -> Option<Ve
 }
 
 impl Watch {
-    fn begins(&self, entity_id: &str, event: &CalendarEvent) {
+    fn begins(&self, entity_id: &str, event: &Map<String, Json>) {
         let Eye::Calendar(edge) = &self.eye else {
             return;
         };
@@ -250,10 +260,7 @@ impl Watch {
             ("event".to_owned(), Value::from(kind)),
             ("offset".to_owned(), Value::from_object(Span(edge.offset))),
             ("entity_id".to_owned(), Value::from(entity_id)),
-            (
-                "calendar_event".to_owned(),
-                Value::from_serialize(&event.said),
-            ),
+            ("calendar_event".to_owned(), Value::from_serialize(event)),
             (
                 "description".to_owned(),
                 Value::from("calendar event state change"),

@@ -32,7 +32,8 @@ impl Adapter for Calendars {
     fn read(reading: &mut Reading, _: &HomeSettings) -> Option<CalendarsConfig> {
         let read = |section: &Section<'_>| Some(calendars(section));
         let calendars = reading.section("calendar", read);
-        if calendars.is_none() && reading.is_in_doubt("calendar") {
+        let is_in_doubt = reading.is_in_doubt("calendar") || reading.has_nearly("calendar");
+        if calendars.is_none() && is_in_doubt {
             return None;
         }
         // A home without them forgets those that it had.
