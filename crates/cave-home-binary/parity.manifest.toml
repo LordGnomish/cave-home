@@ -184,7 +184,7 @@ spec = "`check-config [--data-dir <path>]`, also as `config check`, reads the se
 ours = "src/configuration/mod.rs::check, src/automations.rs::look"
 
 [[mapped]]
-spec = "`hue pair [address] [--ask-hue] [--data-dir <path>]` makes a Hue bridge a part of the home, with somebody at its button for up to 90 seconds; a home that runs finds it within a minute. Without an address it looks in the network of the home, takes the only bridge that is new or asks for the number of one; Hue on the internet is asked only with `--ask-hue`. Another bridge stays. `hue find` lists the bridges and changes nothing, `hue forget <digits>` removes one. The words of the bridge for a person are in the log whenever that changes"
+spec = "`hue pair [address] [--ask-hue] [--data-dir <path>]` makes a Hue bridge a part of the home, with somebody at its button for up to 90 seconds; a home that runs finds it within a minute. Without an address it looks in the network of the home, takes the only bridge that is new or asks for the number of one; Hue on the internet is asked only with `--ask-hue`. Another bridge stays. `hue find` lists the bridges and changes nothing, `hue forget <digits>` removes one when somebody has said yes; without that the lamps of a bridge whose file is missing stay. The words of the bridge for a person are in the log whenever that changes"
 ours = "src/pairing.rs, src/adapters/hue.rs::watch"
 
 [[mapped]]

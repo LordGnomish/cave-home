@@ -7,7 +7,7 @@ use super::{Adapter, NotNow, With};
 use crate::configuration::{HomeSettings, Reading};
 use crate::log::log_line;
 use cave_home_hue::home::{
-    BridgeState, HueConfig, HueDevices, HueStatus, Language, PairedBridge, StoredError,
+    BridgeState, HueConfig, HueDevices, HueStatus, Language, PairedBridge, StoredError, digits,
 };
 use std::collections::BTreeMap;
 use std::future::{Future, ready};
@@ -66,11 +66,14 @@ fn connect(language: Language, with: &With) -> Result<Running, NotNow> {
         language,
     };
     let paired = PairedBridge::all(&with.folder).into_iter().flatten();
+    let paired: Vec<PairedBridge> = paired.collect();
+    let count = paired.len();
     let mut told = Told::new();
     for bridge in paired {
         // The line comes first: what the bridge has to say follows it in the
         // log.
-        log_line("your home connects to your Hue bridge");
+        let line = "your home connects to your Hue bridge".to_owned();
+        log_line(&which(line, bridge.bridge_id(), count));
         told.insert(bridge.bridge_id().to_owned(), HueStatus::Connecting);
     }
     let devices = HueDevices::start(&config, &with.home);
@@ -105,14 +108,18 @@ fn news(bridges: &[BridgeState], told: &mut Told) -> Vec<String> {
     told.retain(|id, _| {
         let is_there = bridges.iter().any(|bridge| bridge.bridge_id == *id);
         if !is_there {
-            news.push("your home has forgotten a Hue bridge".to_owned());
+            let digits = digits(id);
+            news.push(format!(
+                "your home has no connection to the Hue bridge {digits} any more"
+            ));
         }
         is_there
     });
     for bridge in bridges {
         let id = &bridge.bridge_id;
         let before = told.insert(id.clone(), bridge.status).unwrap_or_else(|| {
-            news.push("your home connects to your Hue bridge".to_owned());
+            let line = "your home connects to your Hue bridge".to_owned();
+            news.push(which(line, id, bridges.len()));
             HueStatus::Connecting
         });
         let now = bridge.status;
@@ -127,15 +134,19 @@ fn news(bridges: &[BridgeState], told: &mut Told) -> Vec<String> {
             }
             None => continue,
         };
-        // Which one it is counts only if there are several.
-        let digits = id.get(id.len().saturating_sub(6)..).unwrap_or(id);
-        news.push(if bridges.len() > 1 {
-            format!("{line} (It is the one with {digits} on it.)")
-        } else {
-            line.to_owned()
-        });
+        news.push(which(line.to_owned(), id, bridges.len()));
     }
     news
+}
+
+/// `line` about the bridge with the id `bridge_id`, and which one that is if it
+/// is one of several.
+fn which(line: String, bridge_id: &str, count: usize) -> String {
+    if count > 1 {
+        format!("{line} (It is the one with {} on it.)", digits(bridge_id))
+    } else {
+        line
+    }
 }
 
 #[cfg(test)]
@@ -166,16 +177,17 @@ mod tests {
         assert_eq!(hear(&[bridge(ONE, Away)]), [""; 0]);
         assert_eq!(
             hear(&[bridge(ONE, Away), bridge(OTHER, Connecting)]),
-            [connects]
+            [format!("{connects} (It is the one with 005304 on it.)")]
         );
         let again = "your Hue bridge is there again (It is the one with 005301 on it.)";
         assert_eq!(
             hear(&[bridge(ONE, Connected), bridge(OTHER, Connected)]),
             [again]
         );
-        let gone = "your home has forgotten a Hue bridge";
-        assert_eq!(hear(&[bridge(OTHER, Connected)]), [gone]);
-        assert_eq!(hear(&[]), [gone]);
+        let gone =
+            |digits| format!("your home has no connection to the Hue bridge {digits} any more");
+        assert_eq!(hear(&[bridge(OTHER, Connected)]), [gone("005301")]);
+        assert_eq!(hear(&[]), [gone("005304")]);
     }
 
     #[test]

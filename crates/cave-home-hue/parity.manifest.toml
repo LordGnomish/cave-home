@@ -285,7 +285,7 @@ ours     = "src/home/finding.rs, src/home/finding/mdns.rs, src/home/devices.rs::
 
 [[mapped]]
 upstream = "home-assistant/core/homeassistant/components/hue/switch.py::{HueMotionSensorEnabledEntity,HueLightSensorEnabledEntity}"
-ours     = "src/home/view.rs::Index::enabling, src/home/link.rs::Enabling — settings of the device, which a call for a whole room leaves out"
+ours     = "src/home/view.rs::Index::enabling, src/home/link.rs::Enabling — settings of the device, which a call for a room or a device leaves out. `entity_id: all` has them, as there (helpers/service.py::entity_service_call takes every entity for `all`; only helpers/target.py::_include_entry looks at the category)"
 
 [[mapped]]
 upstream = "home-assistant/core/homeassistant/components/hue/__init__.py::{async_setup_entry,async_unload_entry} (an entry for each bridge)"

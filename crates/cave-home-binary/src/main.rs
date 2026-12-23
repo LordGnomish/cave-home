@@ -102,7 +102,7 @@ fn dispatch(command: &Command) -> ExitCode {
         Command::ForgetHue { bridge, flags } => match resolve(Some(flags)) {
             Ok(cfg) => {
                 let folder = Path::new(&cfg.data_dir);
-                say(pairing::forget_hue(folder, bridge.as_deref()))
+                say(pairing::forget_hue(folder, bridge.as_deref(), &mut ask))
             }
             Err(code) => code,
         },
@@ -222,12 +222,14 @@ fn pair_hue(folder: &Path, address: Option<&str>, ask_hue: bool) -> ExitCode {
         if let Some(address) = address {
             return pairing::pair_hue_at(folder, address, &mut say).await;
         }
-        let ask = |question: &str| {
-            println!("{question}");
-            pairing::typed()
-        };
         pairing::pair_hue(folder, ask_hue, &mut Person { say, ask }).await
     })
+}
+
+/// Ask the person at the command something.
+fn ask(question: &str) -> Option<String> {
+    println!("{question}");
+    pairing::typed()
 }
 
 /// Do something with Hue bridges, and print what comes of it. `work` is given

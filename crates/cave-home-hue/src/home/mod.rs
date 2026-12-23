@@ -58,7 +58,7 @@ mod words;
 pub use bridges::{BridgeState, HueDevices};
 pub use devices::{HueConfig, HueStatus};
 pub use finding::{FindError, FoundBridge, ask_hue_for_bridges, find_bridges};
-pub use pairing::{PairedBridge, PairingError, StoredError};
+pub use pairing::{PairedBridge, PairingError, StoredError, digits};
 pub use words::Language;
 
 #[cfg(test)]

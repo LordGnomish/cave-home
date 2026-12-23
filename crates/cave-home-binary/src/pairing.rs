@@ -46,6 +46,8 @@ enum State {
     Ours,
     /// The home was paired with it, and the bridge does not know that any more.
     PairAgain,
+    /// The home is paired with it, and it does not say whether it knows that.
+    Silent,
     /// It cannot be used.
     TooOld,
 }
@@ -84,7 +86,7 @@ pub async fn pair_hue_at<S: FnMut(&str)>(
     let others = PairedBridge::all(folder).into_iter().flatten();
     let others = others.filter(|other| other.bridge_id() != paired.bridge_id());
     for other in others {
-        let (host, short) = (other.host(), short(other.bridge_id()));
+        let (host, short) = (other.host(), other.digits());
         let _ = write!(
             done,
             "\nThe bridge {short} at {host} stays in your home as well. If the new one has taken \
@@ -144,11 +146,17 @@ where
 }
 
 /// Have the home with its data in `folder` forget the Hue bridge `which`: the
-/// last six digits of its id, all of them, or its address.
+/// last six digits of its id, all of them, or its address. Somebody has to say
+/// yes to that.
 ///
 /// # Errors
-/// It is not clear which one that is, or it cannot be removed.
-pub fn forget_hue(folder: &Path, which: Option<&str>) -> Result<String, String> {
+/// It is not clear which one that is, nobody has said yes, or it cannot be
+/// removed. Nothing has changed then.
+pub fn forget_hue(
+    folder: &Path,
+    which: Option<&str>,
+    ask: &mut impl FnMut(&str) -> Option<String>,
+) -> Result<String, String> {
     let mut paired = Vec::new();
     let mut unusable = None;
     for one in PairedBridge::all(folder) {
@@ -162,12 +170,18 @@ pub fn forget_hue(folder: &Path, which: Option<&str>) -> Result<String, String> 
     }
     if paired.is_empty() {
         let error = unusable.unwrap_or(StoredError::NotPaired);
-        return Err(error.message(ENGLISH).to_owned());
+        // Its file can be lost, and its lamps are still there.
+        return match which {
+            Some(digits) if matches!(error, StoredError::NotPaired) => {
+                forget_lost(folder, digits, ask)
+            }
+            _ => Err(error.message(ENGLISH).to_owned()),
+        };
     }
     let is_meant = |bridge: &&PairedBridge| {
         which.is_some_and(|which| {
             let id = which.to_ascii_lowercase();
-            bridge.host() == which || bridge.bridge_id() == id || short(bridge.bridge_id()) == id
+            bridge.host() == which || bridge.bridge_id() == id || bridge.digits() == id
         })
     };
     let Some(bridge) = paired.iter().find(is_meant) else {
@@ -179,21 +193,60 @@ pub fn forget_hue(folder: &Path, which: Option<&str>) -> Result<String, String> 
             let _ = write!(
                 error,
                 "\n  cave-home hue forget {}    the one at {}",
-                short(bridge.bridge_id()),
+                bridge.digits(),
                 bridge.host()
             );
         }
         return Err(error);
     };
+    let (digits, host) = (bridge.digits(), bridge.host());
+    says_yes(
+        &format!(
+            "The bridge {digits} at {host} leaves your home with all its lamps, and with the names \
+             and rooms you gave them here. Type yes if you want that:"
+        ),
+        ask,
+    )?;
     bridge
         .forget(folder)
         .map_err(|reason| told(&PairingError::NotSaved { reason }, folder))?;
-    Ok(
-        "Your home has forgotten the bridge. Its lamps leave the page within a minute, or with \
-         the next start, and the names and rooms you gave them here are gone. The Hue app still \
-         lists your home until you remove it there."
-            .to_owned(),
-    )
+    Ok(format!(
+        "Your home has forgotten the bridge {digits}. Its lamps leave the page within a minute, or \
+         with the next start. The Hue app still lists your home until you remove it there."
+    ))
+}
+
+/// The same for a bridge that has no file in `folder` any more, by its `digits`.
+fn forget_lost(
+    folder: &Path,
+    digits: &str,
+    ask: &mut impl FnMut(&str) -> Option<String>,
+) -> Result<String, String> {
+    says_yes(
+        "Your home does not know how to reach any Hue bridge. All Hue lamps that are still in it \
+         leave it, with the names and rooms you gave them here. Type yes if you want that:",
+        ask,
+    )?;
+    PairedBridge::forget_lost(folder, digits).map_err(|reason| {
+        if reason.kind() == ErrorKind::InvalidInput {
+            format!(
+                "`{digits}` is not what is printed on a bridge: these are six digits or letters."
+            )
+        } else {
+            told(&PairingError::NotSaved { reason }, folder)
+        }
+    })?;
+    Ok("The Hue lamps leave your home within a minute, or with the next start.".to_owned())
+}
+
+/// Whether somebody says yes to `question`. Nothing happens otherwise.
+fn says_yes(question: &str, ask: &mut impl FnMut(&str) -> Option<String>) -> Result<(), String> {
+    let answer = ask(question).unwrap_or_default();
+    if answer.trim().eq_ignore_ascii_case("yes") {
+        Ok(())
+    } else {
+        Err("Nothing was changed.".to_owned())
+    }
 }
 
 impl Seen {
@@ -201,12 +254,6 @@ impl Seen {
     const fn is_free(&self) -> bool {
         matches!(self.state, State::New | State::PairAgain)
     }
-}
-
-/// What is printed on a bridge of its id.
-fn short(bridge_id: &str) -> &str {
-    let start = bridge_id.len().saturating_sub(6);
-    bridge_id.get(start..).unwrap_or(bridge_id)
 }
 
 /// The files in `folder` that are damaged.
@@ -255,8 +302,11 @@ where
         let state = match ours {
             _ if bridge.is_too_old => State::TooOld,
             None => State::New,
-            Some(ours) if ours.is_known_at(&bridge.host).await => State::Ours,
-            Some(_) => State::PairAgain,
+            Some(ours) => match ours.is_known_at(&bridge.host).await {
+                Some(true) => State::Ours,
+                Some(false) => State::PairAgain,
+                None => State::Silent,
+            },
         };
         seen.push(Seen { bridge, state });
     }
@@ -273,9 +323,10 @@ fn listed(seen: &[Seen]) -> String {
             State::New => "",
             State::Ours => "belongs to your home",
             State::PairAgain => "does not know your home any more",
+            State::Silent => "belongs to your home, but is busy just now",
             State::TooOld => "is too old or needs an update",
         };
-        let (host, short) = (&one.bridge.host, short(&one.bridge.bridge_id));
+        let (host, short) = (&one.bridge.host, one.bridge.digits());
         let line = format!("{number:>3}  {host:width$}  {short}  {about}");
         line.trim_end().to_owned()
     });
@@ -294,7 +345,12 @@ fn choose<'s>(
         .map(|one| &one.bridge)
         .collect();
     let first = match free[..] {
-        [] if seen.iter().any(|one| one.state == State::Ours) => return Ok(None),
+        [] if seen
+            .iter()
+            .any(|one| matches!(one.state, State::Ours | State::Silent)) =>
+        {
+            return Ok(None);
+        }
         [] => return Err(PairingError::TooOld.message(ENGLISH).to_owned()),
         [only] => return Ok(Some(only)),
         [first, ..] => first,
@@ -448,6 +504,8 @@ mod tests {
     fn whoever_has_nothing_to_choose_reads_why() {
         let ours = [seen(20, State::Ours), seen(21, State::TooOld)];
         assert_eq!(chosen(&ours, &[]), (Ok(None), Vec::new()));
+        // It has not said that somebody has to press its button.
+        assert_eq!(chosen(&[seen(20, State::Silent)], &[]).0, Ok(None));
         let (none, _) = chosen(&[seen(21, State::TooOld)], &[]);
         let error = none.err().unwrap_or_default();
         assert!(error.contains("too old"), "{error}");
@@ -460,12 +518,29 @@ mod tests {
             seen(122, State::Ours),
             seen(23, State::PairAgain),
             seen(24, State::TooOld),
+            seen(25, State::Silent),
         ]);
         let expected = "  1  192.0.2.21   005315
   2  192.0.2.122  00537a  belongs to your home
   3  192.0.2.23   005317  does not know your home any more
-  4  192.0.2.24   005318  is too old or needs an update";
+  4  192.0.2.24   005318  is too old or needs an update
+  5  192.0.2.25   005319  belongs to your home, but is busy just now";
         assert_eq!(list, expected);
+    }
+
+    #[test]
+    fn nobody_is_forgotten_without_a_yes() {
+        for (answer, is_yes) in [
+            (Some("yes\n"), true),
+            (Some(" Yes "), true),
+            (Some("y"), false),
+            (Some("no"), false),
+            (Some(""), false),
+            (None, false),
+        ] {
+            let said = says_yes("Is it so?", &mut |_: &str| answer.map(str::to_owned));
+            assert_eq!(said.is_ok(), is_yes, "{answer:?}");
+        }
     }
 
     #[test]

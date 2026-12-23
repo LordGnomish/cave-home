@@ -37,6 +37,18 @@ pub const FILE_NAME: &str = "hue-bridge.json";
 /// What the file of a further bridge begins and ends with, around its id.
 const FURTHER: (&str, &str) = ("hue-bridge-", ".json");
 
+/// The same for the names a file has while it is written, when a person pairs
+/// the bridge and when the home keeps its new address. Each bridge has its own,
+/// because several can move at once, and so has each of the two programs.
+const PAIRING: (&str, &str) = (".hue-bridge-", ".json.unfinished");
+const MOVING: (&str, &str) = (".hue-bridge-", ".json.moving");
+
+/// The name that earlier versions had for both.
+const BEFORE: &str = ".hue-bridge.json.unfinished";
+
+/// The same for the mark that a person has had the home forget the bridge.
+const FORGOTTEN: (&str, &str) = ("hue-bridge-", ".forgotten");
+
 /// What a file is called from then on that could not be used, behind its name.
 const DAMAGED: &str = ".damaged";
 
@@ -230,16 +242,14 @@ impl PairedBridge {
         }
 
         // Before the key is asked for: one that cannot be kept is lost.
-        let folder = data_dir.to_owned();
-        in_background(move || create_unfinished(&folder).map(drop)).await?;
-        let leave = |error| {
-            let _ = fs::remove_file(unfinished(data_dir));
-            error
-        };
-        let application_key = ask_for_key(&bridge).await.map_err(leave)?;
-        let certificate = certificate
-            .fingerprint()
-            .ok_or_else(|| leave(PairingError::NoAnswer))?;
+        let unfinished = place(data_dir, &bridge_id, PAIRING);
+        in_background(move || {
+            create_unfinished(&unfinished)?;
+            fs::remove_file(unfinished)
+        })
+        .await?;
+        let application_key = ask_for_key(&bridge).await?;
+        let certificate = certificate.fingerprint().ok_or(PairingError::NoAnswer)?;
         let paired = Self {
             host: host.trim().to_owned(),
             bridge_id,
@@ -275,25 +285,46 @@ impl PairedBridge {
         all
     }
 
-    /// Leave nothing of this bridge in the folder `data_dir`. The bridge itself
-    /// is not told: it lists the home among its apps until somebody removes it
+    /// Have the home forget this bridge: its files leave the folder `data_dir`,
+    /// and a mark with its id says that its lamps can go. The bridge itself is
+    /// not told: it lists the home among its apps until somebody removes it
     /// there.
     ///
     /// # Errors
     /// The disk refuses.
     pub fn forget(&self, data_dir: &Path) -> io::Result<()> {
+        mark(data_dir, &self.bridge_id)?;
         for path in self.places(data_dir) {
             fs::remove_file(path)?;
         }
         File::open(data_dir)?.sync_all()
     }
 
-    /// Whether the bridge is at the address `host` and still takes the key.
-    pub async fn is_known_at(&self, host: &str) -> bool {
-        let Ok((transport, _)) = self.at(host.to_owned()).transport() else {
-            return false;
-        };
-        transport.get("resource/bridge").await.is_ok()
+    /// Have the home forget a bridge whose file is lost already. `digits` are
+    /// those of its id that somebody knows. With no other bridge there, all Hue
+    /// lamps leave the home.
+    ///
+    /// # Errors
+    /// These are no 6 to 16 hexadecimal digits, or the disk refuses.
+    pub fn forget_lost(data_dir: &Path, digits: &str) -> io::Result<()> {
+        let is_id =
+            (6..=16).contains(&digits.len()) && digits.bytes().all(|byte| byte.is_ascii_hexdigit());
+        if !is_id {
+            return Err(ErrorKind::InvalidInput.into());
+        }
+        mark(data_dir, &digits.to_ascii_lowercase())
+    }
+
+    /// Whether the bridge at the address `host` is this one and still takes the
+    /// key. `None` if it gives no answer that says so.
+    pub async fn is_known_at(&self, host: &str) -> Option<bool> {
+        let (transport, certificate) = self.at(host.to_owned()).transport().ok()?;
+        match transport.get("resource/bridge").await {
+            Ok(_) => Some(true),
+            Err(HueError::Unauthorized(_)) => Some(false),
+            Err(_) if certificate.is_other() => Some(false),
+            Err(_) => None,
+        }
     }
 
     /// The files in the folder `data_dir` that are about this bridge.
@@ -371,6 +402,12 @@ impl PairedBridge {
         &self.bridge_id
     }
 
+    /// The last six digits of its id, which are printed on it.
+    #[must_use]
+    pub fn digits(&self) -> &str {
+        digits(&self.bridge_id)
+    }
+
     /// The same bridge at the address `host`.
     pub(super) fn at(&self, host: String) -> Self {
         Self {
@@ -385,10 +422,13 @@ impl PairedBridge {
         let (folder, bridge) = (data_dir.to_owned(), self.clone());
         in_background(move || {
             for path in bridge.places(&folder) {
-                let there = Self::load_from(&path);
-                if there.is_ok_and(|there| there.at(bridge.host.clone()) == bridge) {
-                    save(&folder, &path, &bridge.to_stored())?;
-                }
+                // Another program can pair it once more at any moment.
+                let is_still = || {
+                    let there = Self::load_from(&path);
+                    there.is_ok_and(|there| there.at(bridge.host.clone()) == bridge)
+                };
+                let unfinished = place(&folder, &bridge.bridge_id, MOVING);
+                save(&unfinished, &path, &bridge.to_stored(), is_still)?;
             }
             Ok(())
         })
@@ -400,17 +440,22 @@ impl PairedBridge {
     async fn keep(&self, data_dir: &Path) -> Result<(), PairingError> {
         let (folder, bridge) = (data_dir.to_owned(), self.clone());
         in_background(move || {
-            let stored = bridge.to_stored();
-            if let Some(path) = bridge.places(&folder).first() {
-                return save(&folder, path, &stored);
-            }
             let first = folder.join(FILE_NAME);
-            let path = match Self::load_from(&first) {
-                Err(StoredError::NotPaired | StoredError::Damaged { .. }) => first,
-                _ => folder.join(format!("{}{}{}", FURTHER.0, bridge.bridge_id, FURTHER.1)),
+            let path = if let Some(path) = bridge.places(&folder).into_iter().next() {
+                path
+            } else {
+                let path = match Self::load_from(&first) {
+                    Err(StoredError::NotPaired | StoredError::Damaged { .. }) => first,
+                    _ => place(&folder, &bridge.bridge_id, FURTHER),
+                };
+                set_aside(&path)?;
+                path
             };
-            set_aside(&path)?;
-            save(&folder, &path, &stored)
+            let unfinished = place(&folder, &bridge.bridge_id, PAIRING);
+            save(&unfinished, &path, &bridge.to_stored(), || true)?;
+            remove(&folder.join(BEFORE))?;
+            // It belongs to the home again.
+            unmark(&folder, &bridge.bridge_id)
         })
         .await
     }
@@ -421,6 +466,13 @@ impl PairedBridge {
         let transport = ReqwestTransport::new(&self.host, &self.application_key, &certificate)?;
         Ok((transport, certificate))
     }
+}
+
+/// The last six digits of an id, which are printed on the bridge.
+#[must_use]
+pub fn digits(bridge_id: &str) -> &str {
+    let start = bridge_id.len().saturating_sub(6);
+    bridge_id.get(start..).unwrap_or(bridge_id)
 }
 
 /// What a bridge says about itself to everybody.
@@ -486,43 +538,75 @@ async fn in_background(
         .map_err(|reason| PairingError::NotSaved { reason })
 }
 
-/// The name the file has while it is written.
-fn unfinished(folder: &Path) -> PathBuf {
-    folder.join(format!(".{FILE_NAME}.unfinished"))
+/// The place in `folder` for the bridge with the id `bridge_id`, with a name
+/// that begins and ends as `name` says.
+fn place(folder: &Path, bridge_id: &str, name: (&str, &str)) -> PathBuf {
+    folder.join(format!("{}{bridge_id}{}", name.0, name.1))
 }
 
-/// A new, empty file under that name, for its owner only, in a folder that is
-/// made if it is missing. What an interrupted write has left is removed.
-fn create_unfinished(folder: &Path) -> io::Result<File> {
-    cave_home_files::create_folder(folder)?;
-    let path = unfinished(folder);
-    match fs::remove_file(&path) {
-        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
-        _ => {}
+/// Remove what is at `path`, if there is anything.
+fn remove(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
     }
-    cave_home_files::create(&path)
+}
+
+/// A new, empty file at `path`, for its owner only, in a folder that is made if
+/// it is missing. What an interrupted write has left there is removed.
+fn create_unfinished(path: &Path) -> io::Result<File> {
+    if let Some(folder) = path.parent() {
+        cave_home_files::create_folder(folder)?;
+    }
+    remove(path)?;
+    cave_home_files::create(path)
+}
+
+/// Leave a mark in `folder` that the home has to forget the bridge.
+fn mark(folder: &Path, bridge_id: &str) -> io::Result<()> {
+    create_unfinished(&place(folder, bridge_id, FORGOTTEN)).map(drop)
+}
+
+/// The home has forgotten the bridge, or has it again.
+pub fn unmark(folder: &Path, bridge_id: &str) -> io::Result<()> {
+    remove(&place(folder, bridge_id, FORGOTTEN))
+}
+
+/// The ids of the bridges that the home with its data in `folder` has to
+/// forget, or the last digits of them.
+#[must_use]
+pub fn marked(folder: &Path) -> BTreeSet<String> {
+    let paths = named(folder, FORGOTTEN).unwrap_or_default();
+    let names = paths.iter().filter_map(|path| path.file_name()?.to_str());
+    let ids = names.filter_map(|name| {
+        let id = name.strip_prefix(FORGOTTEN.0)?.strip_suffix(FORGOTTEN.1)?;
+        Some(id.to_owned())
+    });
+    ids.collect()
+}
+
+/// The files in `folder` with a name that begins and ends as `name` says.
+fn named(folder: &Path, name: (&str, &str)) -> io::Result<BTreeSet<PathBuf>> {
+    let mut paths = BTreeSet::new();
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let there = entry.file_name();
+        let is_one = there
+            .to_str()
+            .is_some_and(|there| there.starts_with(name.0) && there.ends_with(name.1));
+        if is_one {
+            paths.insert(entry.path());
+        }
+    }
+    Ok(paths)
 }
 
 /// The files about bridges in `folder`, the first one before the others, and
 /// what is in them. A folder that cannot be read counts as such a file.
 fn files(folder: &Path) -> Vec<(PathBuf, Result<PairedBridge, StoredError>)> {
-    let names = || -> io::Result<BTreeSet<PathBuf>> {
-        let mut paths = BTreeSet::new();
-        for entry in fs::read_dir(folder)? {
-            let entry = entry?;
-            let name = entry.file_name();
-            let is_one = name
-                .to_str()
-                .is_some_and(|name| name.starts_with(FURTHER.0) && name.ends_with(FURTHER.1));
-            if is_one {
-                paths.insert(entry.path());
-            }
-        }
-        Ok(paths)
-    };
     let mut paths = vec![folder.join(FILE_NAME)];
     let mut unreadable = None;
-    match names() {
+    match named(folder, FURTHER) {
         Ok(further) => paths.extend(further),
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(reason) => {
@@ -551,19 +635,33 @@ fn set_aside(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Write `stored` to `path`, which is in `folder`.
-fn save(folder: &Path, path: &Path, stored: &Stored) -> io::Result<()> {
+/// Write `stored` to `path`, by way of `unfinished` in the same folder. What is
+/// at `path` stays if it is not to be written any more (`is_still`).
+fn save(
+    unfinished: &Path,
+    path: &Path,
+    stored: &Stored,
+    is_still: impl Fn() -> bool,
+) -> io::Result<()> {
+    if !is_still() {
+        return Ok(());
+    }
     let mut content = serde_json::to_vec_pretty(stored)?;
     content.push(b'\n');
-    let mut file = create_unfinished(folder)?;
-    let written = file
-        .write_all(&content)
-        .and_then(|()| file.sync_all())
-        .and_then(|()| fs::rename(unfinished(folder), path));
+    let mut file = create_unfinished(unfinished)?;
+    let written = file.write_all(&content).and_then(|()| file.sync_all());
+    let written = written.and_then(|()| {
+        if is_still() {
+            fs::rename(unfinished, path)
+        } else {
+            fs::remove_file(unfinished)
+        }
+    });
     if let Err(error) = written {
-        let _ = fs::remove_file(unfinished(folder));
+        let _ = fs::remove_file(unfinished);
         return Err(error);
     }
     // The new name is on the disk as well.
-    File::open(folder)?.sync_all()
+    path.parent()
+        .map_or(Ok(()), |folder| File::open(folder)?.sync_all())
 }

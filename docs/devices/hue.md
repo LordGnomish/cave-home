@@ -47,7 +47,9 @@ counts there.
 A motion sensor also has two switches, one for noticing motion and one for the
 light level. While one is off, that sensor says `unknown`, in the Hue app as
 well. A rule can switch them by their names. "Switch off everything in the hall"
-leaves them alone:
+leaves them alone, but `entity_id: all` with `switch.turn_off` does not: that is
+every switch of your home, these two as well, as in Home Assistant. Name the
+switches you mean in such a rule, or a room.
 
 ```yaml
 automation:
@@ -79,9 +81,15 @@ room in your home.
   home, also if they are the same ones, so give them their names and rooms again,
   and look through your rules.
 - **You do not want the bridge in your home any more.** `sudo cave-home hue
-  forget` with its digits removes it with its lamps, and with the names and
-  rooms you gave them. In the Hue app, remove your home from the list of
+  forget` with its digits asks you once, and removes it with its lamps, and with
+  the names and rooms you gave them. In the Hue app, remove your home from the list of
   connected apps as well.
+
+- **You have copied your home to another computer** without the files that begin
+  with `hue-bridge`. Pair the bridge again: until then its lamps are not
+  available, and they keep their names and rooms. If you have several bridges,
+  pair all of them before you start your home there: it takes the lamps of one
+  that is missing for old lamps of the others.
 
 What the matter is with a bridge stands in the log of your home, with what to do
 about it: `journalctl -u cave-home`.

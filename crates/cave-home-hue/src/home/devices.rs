@@ -300,7 +300,7 @@ impl Connection {
             if self.has_looked {
                 self.has_failed = false;
                 // It was there a moment ago, and may be there again in the next.
-                tracing::info!(target: "cave_home_hue", "the connection to the bridge is lost: {error}");
+                tracing::info!(target: "cave_home_hue", "the connection to the bridge {} is lost: {error}", self.paired.digits());
                 if started.elapsed() > self.pace.longest_pause {
                     pause = self.pace.first_pause;
                 }
@@ -335,7 +335,7 @@ impl Connection {
         let Some((moved, transport, certificate)) = found.ok().flatten() else {
             return false;
         };
-        tracing::info!(target: "cave_home_hue", "the bridge has another address now");
+        tracing::info!(target: "cave_home_hue", "the bridge {} has another address now", moved.digits());
         *self.shared.paired.lock() = moved.clone();
         if let Err(error) = moved.keep_address(&self.data_dir).await {
             tracing::warn!(target: "cave_home_hue", "{error}");
@@ -445,7 +445,7 @@ impl Connection {
         // The reason is in the log before anybody tells what to do about it.
         let before = *self.shared.status.lock();
         if before != status {
-            tracing::warn!(target: "cave_home_hue", "the bridge is not there ({status:?}): {error}");
+            tracing::warn!(target: "cave_home_hue", "the bridge is not there ({status:?}): {error} (bridge {})", self.paired.digits());
         }
         *self.shared.status.lock() = status;
         self.shown.nothing_is_known()

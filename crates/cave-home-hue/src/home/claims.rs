@@ -57,8 +57,9 @@ impl Claims {
     /// The bridge is no part of the home any more.
     pub fn remove(&self, bridge: &str) {
         let mut inner = self.0.lock();
-        inner.bridges.remove(bridge);
-        inner.strangers.clear();
+        if inner.bridges.remove(bridge).is_some() {
+            inner.strangers.clear();
+        }
     }
 
     /// Say whether there may be a bridge that nobody can say anything about.
