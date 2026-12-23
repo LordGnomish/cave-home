@@ -67,10 +67,10 @@ all of them are there, press Ctrl and C.
 You give it a name and a room on the page of your home.
 
 Some devices have a code on their label. With the code and the address that
-stands next to it, only this one can join:
+stands next to it, only this one can join. The command asks you for both:
 
 ```sh
-sudo cave-home zigbee join --code "83FE D340 …" --address 0200000000000001
+sudo cave-home zigbee join --code
 ```
 
 These two show your devices, and remove one of them:

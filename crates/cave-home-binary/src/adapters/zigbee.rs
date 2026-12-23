@@ -15,10 +15,10 @@ use cave_home_configuration::Expected;
 use cave_home_hub::{Home, OwnEntity};
 use cave_home_zigbee::home::{PLATFORM, Zigbee, device_of, things_of};
 use cave_home_zigbee::mesh::{
-    Device, Eui64, Mesh, MeshConfig, MeshError, MeshEvent, MeshStatus, Port,
+    Device, Eui64, Mesh, MeshConfig, MeshError, MeshEvent, MeshStatus, Port, Stage,
 };
 use cave_home_zigbee::pairing::InstallCode;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::future::{Future, ready};
 use std::sync::Arc;
@@ -26,7 +26,7 @@ use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 use tokio::task::JoinHandle;
-use tokio::time::{Instant, sleep, timeout, timeout_at};
+use tokio::time::{Instant, interval, sleep, timeout, timeout_at};
 
 /// The section, and to whom the orders go.
 const NAME: &str = "zigbee";
@@ -42,6 +42,9 @@ const SOON: Duration = Duration::from_secs(5);
 
 /// How long the stick may take for its last order.
 const LAST: Duration = Duration::from_secs(2);
+
+/// How long a device may say nothing after it has joined before that is told.
+const SILENCE: Duration = Duration::from_secs(10);
 
 /// How often somebody looks whether it has.
 const LOOK: Duration = Duration::from_millis(50);
@@ -163,6 +166,27 @@ struct Network {
     joining: Arc<Mutex<()>>,
 }
 
+/// How far a device has got that joins.
+struct Seen {
+    /// Its name, if it has told what it is.
+    name: Option<String>,
+    since: Instant,
+    /// Whether the person has read something about it since then.
+    is_told: bool,
+    is_ready: bool,
+}
+
+impl Seen {
+    fn new(name: Option<String>) -> Self {
+        Self {
+            name,
+            since: Instant::now(),
+            is_told: false,
+            is_ready: false,
+        }
+    }
+}
+
 /// Lets nobody join any more when it is dropped, whatever the reason is.
 struct Open {
     mesh: Mesh,
@@ -263,44 +287,68 @@ impl Network {
                  says, not too far from the stick. Press Ctrl-C when all of them are there."
             )
         });
-        let mut joined = BTreeSet::new();
+        let before = self.mesh.newcomers();
+        let mut seen: BTreeMap<Eui64, Seen> = BTreeMap::new();
+        let mut look = interval(LOOK);
         loop {
             let device = tokio::select! {
                 device = next(&mut events, end) => device,
                 why = self.breaks_down() => return Err(why),
+                _ = look.tick() => {
+                    self.tell_of_slow_ones(&before, &mut seen, say);
+                    continue;
+                }
             };
             let Some(device) = device else { break };
-            if !joined.insert(device.address) {
+            let is_ready = device.stage == Stage::Configured;
+            let known = seen.entry(device.address);
+            let known = known.or_insert_with(|| Seen::new(None));
+            if known.is_ready {
                 continue;
             }
-            say.say(self.found(&device).await);
-            if only
-                .as_ref()
-                .is_some_and(|(address, _)| *address == device.address)
-            {
-                break;
+            if is_ready {
+                known.is_ready = true;
+                say.say(self.found(&device).await);
+                let address = device.address;
+                if only.as_ref().is_some_and(|(only, _)| *only == address) {
+                    break;
+                }
+            } else if known.name.is_none() {
+                *known = Seen::new(Some(called(&device)));
             }
         }
-        match joined.len() {
-            0 => Err(
-                "No device has joined. Reset it once more, closer to the stick, and try again. \
-                 `cave-home help zigbee` says what else can help."
-                    .to_owned(),
-            ),
-            1 => Ok(
-                "One device has joined. Its name and its room are up to you, on the page of \
-                     your home."
-                    .to_owned(),
-            ),
-            count => Ok(format!(
-                "{count} devices have joined. Their names and rooms are up to you, on the page of \
-                 your home."
-            )),
+        outcome(&seen)
+    }
+
+    /// Tells of those that take their time, each of them once.
+    fn tell_of_slow_ones(&self, before: &[Eui64], seen: &mut BTreeMap<Eui64, Seen>, say: &Say) {
+        for address in self.mesh.newcomers() {
+            if !before.contains(&address) {
+                seen.entry(address).or_insert_with(|| Seen::new(None));
+            }
+        }
+        for (address, device) in seen {
+            if device.is_ready || device.is_told {
+                continue;
+            }
+            let waited = device.since.elapsed();
+            match &device.name {
+                Some(name) if waited >= SOON => say.say(format!(
+                    "{name} has joined, and is still being set up. That can take a few minutes: \
+                     press its button now and then if it has a battery."
+                )),
+                None if waited >= SILENCE => say.say(format!(
+                    "A device has joined that has not said yet what it is ({address}). If nothing \
+                     more comes, bring it closer to the stick and reset it once more."
+                )),
+                _ => continue,
+            }
+            device.is_told = true;
         }
     }
 
-    /// What there is to say about a device that has just told what it is. The home
-    /// makes something of it in the same moment.
+    /// What there is to say about a device that is set up. The home makes something
+    /// of it in the same moment.
     async fn found(&self, device: &Device) -> String {
         let name = called(device);
         let is_there = || !things_of(&self.home, device.address).is_empty();
@@ -335,13 +383,25 @@ impl Network {
         let mut parts = Vec::new();
         parts.extend(self.trouble());
         for (device, is_there) in &devices {
-            let how = if *is_there {
+            let how = if !*is_there {
+                " — cannot be reached"
+            } else if device.stage == Stage::Configured {
                 ""
             } else {
-                " — cannot be reached"
+                " — still being set up"
             };
-            let things = self.lines(&things_of(&self.home, device.address));
+            let mut things = self.lines(&things_of(&self.home, device.address));
+            if things.is_empty() {
+                things = format!("\n  {}   nothing that your home knows", device.address);
+            }
             parts.push(format!("{}{how}{things}", called(device)));
+        }
+        let newcomers = self.mesh.newcomers();
+        for address in &newcomers {
+            parts.push(format!(
+                "A device that has not said yet what it is — bring it closer to the stick and \
+                 reset it once more, or remove it\n  {address}"
+            ));
         }
         let mut left = self.home.own_entities(PLATFORM);
         left.retain(|own| {
@@ -355,7 +415,7 @@ impl Network {
                 self.lines(&left)
             ));
         }
-        if devices.is_empty() && left.is_empty() {
+        if devices.is_empty() && newcomers.is_empty() && left.is_empty() {
             parts.push(
                 "No Zigbee device has joined yet: `cave-home zigbee join` lets one in.".to_owned(),
             );
@@ -364,14 +424,26 @@ impl Network {
     }
 
     async fn remove(&self, entity_id: &str) -> Result<String, String> {
-        let address = device_of(&self.home, entity_id).ok_or_else(|| {
+        let by_address = || {
+            let address: Eui64 = entity_id.parse().ok()?;
+            let mut devices = self.mesh.devices().into_iter();
+            let is_known = devices.any(|(device, _)| device.address == address)
+                || self.mesh.newcomers().contains(&address);
+            is_known.then_some(address)
+        };
+        let address = device_of(&self.home, entity_id).or_else(by_address);
+        let address = address.ok_or_else(|| {
             format!(
                 "`{}` is no Zigbee device of your home: `cave-home zigbee devices` shows them.",
                 one_line(entity_id, 60)
             )
         })?;
         let things = self.lines(&things_of(&self.home, address));
-        let gone = format!("Your home has forgotten the device. This is gone with it:{things}");
+        let gone = if things.is_empty() {
+            "Your home has forgotten the device.".to_owned()
+        } else {
+            format!("Your home has forgotten the device. This is gone with it:{things}")
+        };
         match self.mesh.remove(address).await {
             Ok(has_heard) => {
                 soon(|| things_of(&self.home, address).is_empty()).await;
@@ -407,6 +479,55 @@ impl Network {
             })),
             Err(error) => Err(self.trouble().unwrap_or_else(|| sentence(&error))),
         }
+    }
+}
+
+/// What has come of it when nobody can join any more.
+fn outcome(seen: &BTreeMap<Eui64, Seen>) -> Result<String, String> {
+    let ready = seen.values().filter(|device| device.is_ready).count();
+    let slow = seen.values().filter(|device| !device.is_ready);
+    let (slow, silent): (Vec<&Seen>, _) = slow.partition(|device| device.name.is_some());
+    let mut said = Vec::new();
+    match ready {
+        0 => {}
+        1 => said.push(
+            "One device has joined. Its name and its room are up to you, on the page of your home."
+                .to_owned(),
+        ),
+        count => said.push(format!(
+            "{count} devices have joined. Their names and rooms are up to you, on the page of \
+             your home."
+        )),
+    }
+    if !slow.is_empty() {
+        let names: Vec<&str> = slow
+            .iter()
+            .filter_map(|device| device.name.as_deref())
+            .collect();
+        said.push(format!(
+            "Still being set up: {}. `cave-home zigbee devices` shows when that is done.",
+            names.join(", ")
+        ));
+    }
+    if !silent.is_empty() {
+        said.push(
+            "A device has joined and has not said what it is: bring it closer to the stick, and \
+             reset it once more. `cave-home zigbee devices` shows it."
+                .to_owned(),
+        );
+    }
+    if said.is_empty() {
+        said.push(
+            "No device has joined. Reset it once more, closer to the stick, and try again. \
+             `cave-home help zigbee` says what else can help."
+                .to_owned(),
+        );
+    }
+    let said = said.join("\n");
+    if ready + slow.len() > 0 {
+        Ok(said)
+    } else {
+        Err(said)
     }
 }
 
@@ -525,6 +646,29 @@ mod tests {
         assert_eq!(read, None);
         assert!(told[0].contains("`replace_other_network`"), "{told:?}");
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_end_says_who_has_joined_and_who_has_not_said_what_it_is() {
+        let device = |name: Option<&str>, is_ready| Seen {
+            is_ready,
+            ..Seen::new(name.map(str::to_owned))
+        };
+        let said = |devices: Vec<Seen>| {
+            let numbered = (0..).map(Eui64).zip(devices);
+            outcome(&numbered.collect())
+        };
+        let (door, silent) = (Some("Door"), None);
+        let nobody = said(Vec::new());
+        assert!(nobody.is_err_and(|said| said.contains("No device has joined")));
+        let one = said(vec![device(door, true)]);
+        assert!(one.is_ok_and(|said| said.starts_with("One device has joined.")));
+        let two = said(vec![device(door, true), device(door, true)]);
+        assert!(two.is_ok_and(|said| said.starts_with("2 devices have joined.")));
+        let slow = said(vec![device(door, false)]);
+        assert!(slow.is_ok_and(|said| said.starts_with("Still being set up: Door.")));
+        let mute = said(vec![device(silent, false)]);
+        assert!(mute.is_err_and(|said| said.contains("has not said what it is")));
     }
 
     #[test]

@@ -55,6 +55,10 @@ pub enum Command {
     Order {
         to: &'static str,
         words: Vec<String>,
+        /// What the person is asked first. The answers are the last words. They
+        /// are none of the command line, which everybody on this computer can
+        /// read.
+        asks: &'static [&'static str],
         flags: Box<ConfigLayer>,
     },
     /// Print the resolved configuration.
@@ -374,6 +378,9 @@ fn parse_hue(rest: &[String]) -> Result<Command, ParseError> {
     }
 }
 
+/// What is on the label of a device that joins with a code.
+const LABEL: &[&str] = &["The code on the label: ", "The address on the label: "];
+
 /// What a person wants of the Zigbee network. The words are for the adapter in
 /// the home that runs, which knows whether they are right.
 fn parse_zigbee(rest: &[String]) -> Result<Command, ParseError> {
@@ -393,14 +400,13 @@ fn parse_zigbee(rest: &[String]) -> Result<Command, ParseError> {
         return Err(ParseError::UnknownCommand(format!("zigbee {sub}")));
     }
     let mut flags = ConfigLayer::empty(Layer::Flags);
-    let (mut code, mut address, mut entity, mut agreed) = (None, None, None, None);
+    let (mut has_code, mut entity, mut agreed) = (false, None, None);
     let mut it = tail.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "-h" | "--help" => return Ok(help()),
             "--data-dir" => flags.data_dir = Some(take(&mut it, arg)?),
-            "--code" if sub == "join" => code = Some(take(&mut it, arg)?),
-            "--address" if sub == "join" => address = Some(take(&mut it, arg)?),
+            "--code" if sub == "join" => has_code = true,
             "--forget-devices" if sub == "new-network" => agreed = Some(arg.clone()),
             other if other.starts_with('-') => {
                 return Err(ParseError::UnknownFlag(other.to_string()));
@@ -409,23 +415,16 @@ fn parse_zigbee(rest: &[String]) -> Result<Command, ParseError> {
             other => return Err(ParseError::UnexpectedArgument(other.to_string())),
         }
     }
-    let missing = match (sub, &code, &address, &entity) {
-        ("join", Some(_), None, _) => {
-            Some("device has this code: `--address` with the address on the label")
-        }
-        ("join", None, Some(_), _) => {
-            Some("code the device with this address has: `--code` with the code on the label")
-        }
-        ("remove", _, _, None) => Some("device: `cave-home zigbee devices` shows them"),
-        _ => None,
-    };
-    if let Some(what) = missing {
-        return Err(ParseError::MissingArgument(what));
+    if sub == "remove" && entity.is_none() {
+        return Err(ParseError::MissingArgument(
+            "device: `cave-home zigbee devices` shows them",
+        ));
     }
-    let words = [Some(sub.to_string()), code, address, entity, agreed];
+    let words = [Some(sub.to_string()), entity, agreed];
     Ok(Command::Order {
         to: "zigbee",
         words: words.into_iter().flatten().collect(),
+        asks: if has_code { LABEL } else { &[] },
         flags: Box::new(flags),
     })
 }
@@ -820,15 +819,16 @@ cave-home zigbee — let Zigbee devices join your home, or remove them
   zigbee devices           show your Zigbee devices, and which of them cannot
                            be reached
   zigbee remove <device>   remove a device and everything that belongs to it.
-                           One of its names is enough, light.porch for example
+                           One of its names is enough, light.porch for example,
+                           or its address if it has none
   zigbee new-network       begin again, if your stick is broken or has the
                            network of another home. It says first what you lose
 
   Options:
-    --code <code>        only with join: let one device in, with the code on
-                         its label
-    --address <address>  only with join, and with a code: the address of the
-                         device, 16 digits from 0 to F on the same label
+    --code               only with join: let one device in, with the code on
+                         its label. The command asks for the code, and for the
+                         address of the device: 16 digits from 0 to F on the
+                         same label.
     --data-dir <path>    where your home's data is (/var/lib/cave-home unless
                          you say otherwise)
 
@@ -1275,8 +1275,15 @@ mod tests {
             Command::Order {
                 to: "zigbee",
                 words: argv(words),
+                asks: &[],
                 flags: Box::new(flags),
             }
+        };
+        let with_a_code = Command::Order {
+            to: "zigbee",
+            words: argv(&["join"]),
+            asks: LABEL,
+            flags: Box::new(ConfigLayer::empty(Layer::Flags)),
         };
         let cases: [(&[&str], Command); 7] = [
             (&["join"], order(&["join"], None)),
@@ -1284,10 +1291,7 @@ mod tests {
                 &["join", "--data-dir", "/srv/ch"],
                 order(&["join"], Some("/srv/ch")),
             ),
-            (
-                &["join", "--address", "00a1", "--code", "83 fe"],
-                order(&["join", "83 fe", "00a1"], None),
-            ),
+            (&["join", "--code"], with_a_code),
             (&["devices"], order(&["devices"], None)),
             (
                 &["remove", "light.porch"],
@@ -1314,18 +1318,18 @@ mod tests {
     #[test]
     fn an_order_for_zigbee_is_complete_and_has_nothing_else() {
         let refused = |arguments: &[&str]| parse(&argv(&[&["zigbee"], arguments].concat())).err();
-        for arguments in [
-            &[][..],
-            &["remove"],
-            &["join", "--code", "83 fe"],
-            &["join", "--address", "00a1"],
-        ] {
+        for arguments in [&[][..], &["remove"]] {
             let error = refused(arguments);
             assert!(
                 matches!(error, Some(ParseError::MissingArgument(_))),
                 "{arguments:?}: {error:?}"
             );
         }
+        // Everybody on this computer can read a command line.
+        assert_eq!(
+            refused(&["join", "--code", "83 fe"]),
+            Some(ParseError::UnexpectedArgument("83 fe".to_string()))
+        );
         assert_eq!(
             refused(&["leave"]),
             Some(ParseError::UnknownCommand("zigbee leave".to_string()))
