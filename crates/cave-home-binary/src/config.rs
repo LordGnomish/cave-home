@@ -74,7 +74,8 @@ impl NodeRole {
     }
 }
 
-/// Severity of a log threshold, low to high.
+/// How much the parts of the home tell the log about what does not go as it
+/// should ([`crate::log`]), the least first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LogLevel {
     Error,
@@ -176,7 +177,7 @@ impl ConfigLayer {
             // look for it.
             device_addr: Some("0.0.0.0".to_string()),
             device_port: Some(1883),
-            log_level: Some(LogLevel::Info),
+            log_level: Some(LogLevel::Warn),
         }
     }
 
@@ -481,7 +482,7 @@ mod tests {
         assert_eq!(cfg.node_name, "cave-home");
         assert_eq!(cfg.role, NodeRole::Hub);
         assert_eq!(cfg.bind_port, 6443);
-        assert_eq!(cfg.log_level, LogLevel::Info);
+        assert_eq!(cfg.log_level, LogLevel::Warn);
         // Hub enables every pillar.
         assert_eq!(cfg.components, Component::ALL.into_iter().collect());
         Ok(())
@@ -507,7 +508,7 @@ mod tests {
         assert_eq!(cfg.node_name, "livingroom");
         assert_eq!(cfg.bind_port, 9000);
         // Untouched fields fall back to defaults.
-        assert_eq!(cfg.log_level, LogLevel::Info);
+        assert_eq!(cfg.log_level, LogLevel::Warn);
         Ok(())
     }
 
@@ -515,14 +516,14 @@ mod tests {
     fn env_overrides_file() -> TestResult {
         let mut file = ConfigLayer::empty(Layer::File);
         file.bind_port = Some(9000);
-        file.log_level = Some(LogLevel::Warn);
+        file.log_level = Some(LogLevel::Error);
         let mut env = ConfigLayer::empty(Layer::Env);
         env.bind_port = Some(9100);
         let cfg = Config::resolve_standard(&file, &env, &flags_layer())?;
         assert_eq!(cfg.bind_port, 9100, "env beats file");
         assert_eq!(
             cfg.log_level,
-            LogLevel::Warn,
+            LogLevel::Error,
             "file value kept where env silent"
         );
         Ok(())

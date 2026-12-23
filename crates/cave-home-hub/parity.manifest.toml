@@ -29,6 +29,7 @@ spec_sources     = [
     "home-assistant/core 2026.5.2, homeassistant/components/{light,switch,homeassistant}/__init__.py — turn_on, turn_off, toggle",
     "home-assistant/core 2026.5.2, homeassistant/helpers/script.py — running scripts end when the program stops",
     "home-assistant/core 2026.5.2, homeassistant/core_config.py — a home has a time zone; what is by the clock is read in cave-home-automation",
+    "home-assistant/core 2026.5.2, homeassistant/runner.py — one program at a time with a folder",
     "docs/adr/ADR-035-one-home-core.md — which crate provides what",
     "docs/CHARTER.md §5 (one process; Home Assistant's behaviour wins), §6.3 (words for the household)",
 ]
@@ -76,8 +77,8 @@ upstream = "homeassistant/helpers/target.py — an entity without an area of its
 ours     = "src/known.rs::Known::area_of, src/views.rs::Entities::area_of"
 
 [[mapped]]
-upstream = "homeassistant/helpers/storage.py::Store — JSON with a version, written some time after a change and at the stop, in full under another name and then renamed"
-ours     = "src/storage.rs — one file for the three registries, in a format of its own; one that is damaged or newer ends the start"
+upstream = "homeassistant/helpers/storage.py::Store — JSON with a version, written some time after a change and at the stop, in full under another name and then renamed; homeassistant/runner.py::ensure_single_execution — one program at a time with the folder, refused at the start"
+ours     = "src/storage.rs — one file for the three registries, in a format of its own; one that is damaged or newer ends the start. src/saving.rs — a write that fails is tried again until it is done, which Home Assistant leaves to the next change. src/folder.rs::DataFolder — the lock is on the folder itself; without one where the file system has none, with a line in the log"
 
 [[mapped]]
 upstream = "homeassistant/helpers/service.py::entity_service_call — the entities of the domain that are available, a warning for the others that were named, all devices at the same time, the error after all of them"
@@ -213,12 +214,20 @@ designed_for = "Entities: unknown, reported, unavailable and back; the same id f
 ours         = "tests/home/entities.rs"
 
 [[spec_test]]
-designed_for = "Names and rooms: which name wins, the room of an entity and of its device, a room renamed and removed, a room that a device suggests"
+designed_for = "Names and rooms: which name wins, the room of an entity and of its device, a room renamed and removed, a room that a device suggests, rooms whose names differ only in a sign or a mark"
 ours         = "tests/home/rooms.rs"
 
 [[spec_test]]
-designed_for = "The restart: names, rooms and ids; a literal file of version 1 with every field; permissions; written soon, whole, and not when nothing has changed; damage of every kind and a newer version, each left as it is; homes in which things happen by chance, each known again after every restart"
-ours         = "tests/home/restart.rs"
+designed_for = "The restart: names, rooms and ids; a literal file of version 1 with every field; two rooms with one name; permissions; written soon, whole, and not when nothing has changed; damage of every kind and a newer version, each left as it is; homes in which things happen by chance, each known again after every restart; a write that ended in an error"
+ours         = "tests/home/restart.rs, src/storage.rs::tests"
+
+[[spec_test]]
+designed_for = "A disk that is full for a while: what could not be written is, as soon as that is possible and without another change; the pauses between the attempts; what the log says about it, once"
+ours         = "tests/log.rs, src/saving.rs::tests"
+
+[[spec_test]]
+designed_for = "One home at a time with a data folder: the second one does not start, is told what to do and changes nothing; free after a stop, and when nobody holds the home; taken by the program for its home; a file system without locks. The end of a program that is killed is in tests/program.rs of cave-home-binary"
+ours         = "tests/home/data_folder.rs, src/folder.rs::tests"
 
 [[spec_test]]
 designed_for = "Services: the state follows the report and not the call; toggle; brightness, with the rounding of Python; calls that are not valid; who is asked and who is left out; errors of a device; the general services; the list of services"

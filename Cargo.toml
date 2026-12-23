@@ -8,6 +8,7 @@ members = [
     "crates/cave-home-matter",
     "crates/cave-home-automation",
     "crates/cave-home-hub",
+    "crates/cave-home-devices",
     "crates/cave-home-integrations",
     "crates/cave-home-camera",
     "crates/cave-home-voice",

@@ -4,9 +4,10 @@
 use crate::automations::Automations;
 use crate::bus::HomeBus;
 use crate::known::Known;
+use crate::saving::until_saved;
 use crate::storage::HomeFile;
 use crate::views::{Areas, Devices, Entities, States};
-use crate::{Control, HomeError, Refused, services};
+use crate::{Control, DataFolder, HomeError, Refused, services};
 use cave_home_automation::automation::{AutomationEngine, AutomationHandle};
 use cave_home_automation::clock::Clock;
 use cave_home_automation::scene::SceneRegistry;
@@ -78,7 +79,8 @@ pub struct Inner {
     pub tasks: Handle,
     /// Told when something may have to be written.
     changed: Arc<Notify>,
-    file: Mutex<HomeFile>,
+    /// `None` once the home has stopped: another one may have the folder.
+    file: Mutex<Option<HomeFile>>,
     file_path: PathBuf,
     /// Where everything runs that the home starts, `None` once it has stopped.
     runtime: Mutex<Option<Runtime>>,
@@ -90,9 +92,25 @@ impl Home {
     ///
     /// # Errors
     /// The home cannot start, for a reason that is a sentence for the person
-    /// at the hub. A file that is there has not been changed.
+    /// at the hub, another home in the same folder for instance. A file that is
+    /// there has not been changed.
     pub fn prepare(config: HomeConfig) -> Result<PreparedHome, HomeError> {
-        let (mut file, stored) = HomeFile::open(config.data_dir)?;
+        let folder = DataFolder::take(config.data_dir.as_path())?;
+        Self::prepare_in(&folder, config)
+    }
+
+    /// [`prepare`](Self::prepare) for a program that has taken the folder of
+    /// `config` already. If `folder` is another one, the home takes its own.
+    ///
+    /// # Errors
+    /// Those of [`prepare`](Self::prepare).
+    pub fn prepare_in(folder: &DataFolder, config: HomeConfig) -> Result<PreparedHome, HomeError> {
+        let folder = if folder.path() == config.data_dir {
+            folder.clone()
+        } else {
+            DataFolder::take(config.data_dir)?
+        };
+        let (mut file, stored) = HomeFile::open(folder)?;
         let known = Known::from_stored(&stored).ok_or_else(|| file.damaged())?;
         file.says(known.to_stored());
         // One thread, as Home Assistant has one event loop. What an adapter
@@ -122,7 +140,7 @@ impl Home {
                 tasks,
                 changed: Arc::default(),
                 file_path: file.path().to_owned(),
-                file: Mutex::new(file),
+                file: Mutex::new(Some(file)),
                 runtime: Mutex::new(Some(runtime)),
             }),
         }))
@@ -141,8 +159,9 @@ impl Home {
     ///
     /// Everything the home has started ends, wherever it is, and what has
     /// changed last is written. From then on every change is
-    /// [`Refused::Stopped`]; what the home knew can still be read. A second
-    /// stop waits for the first and does nothing.
+    /// [`Refused::Stopped`]; what the home knew can still be read. Another home
+    /// can start with the data folder. A second stop waits for the first and
+    /// does nothing.
     ///
     /// Not to be called from a task of the home itself, a
     /// [`Control::command`] say: it would end that task as well, and wait for
@@ -287,7 +306,13 @@ impl PreparedHome {
         let Self(home) = self;
         services::register(&home.inner.services, &Arc::downgrade(&home.inner));
         home.inner.show_known();
-        if home.inner.file.lock().is_due() {
+        let is_due = home
+            .inner
+            .file
+            .lock()
+            .as_ref()
+            .is_some_and(HomeFile::is_due);
+        if is_due {
             home.inner.changed.notify_one();
         }
         let (inner, changed) = (Arc::downgrade(&home.inner), home.inner.changed.clone());
@@ -303,19 +328,18 @@ async fn keep(home: Weak<Inner>, changed: Arc<Notify>) {
     loop {
         changed.notified().await;
         tokio::time::sleep(SOON).await;
-        let Some(home) = home.upgrade() else {
-            return;
-        };
-        let saved = tokio::task::spawn_blocking(move || home.save()).await;
-        if let Ok(Err(error)) = saved {
-            // It is tried again with the next change and at the stop, which
-            // returns the error if it is still not possible then.
-            tracing::error!(
-                target: "cave_home_hub",
-                "the names and rooms are not saved yet: {error}"
-            );
-        }
+        until_saved(|| save(home.clone())).await;
     }
+}
+
+/// Write what `home` knows, unless it is gone. It is held only for that.
+async fn save(home: Weak<Inner>) -> io::Result<()> {
+    let Some(home) = home.upgrade() else {
+        return Ok(());
+    };
+    // There is no answer when the home stops meanwhile, which saves by itself.
+    let saved = tokio::task::spawn_blocking(move || home.save()).await;
+    saved.unwrap_or(Ok(()))
 }
 
 impl Inner {
@@ -348,7 +372,7 @@ impl Inner {
     fn save(&self) -> io::Result<()> {
         let mut file = self.file.lock();
         let known = self.known.read().to_stored();
-        file.save(known)
+        file.as_mut().map_or(Ok(()), |file| file.save(known))
     }
 
     /// See [`Home::stop`]. The error is that of the last write.
@@ -367,6 +391,7 @@ impl Inner {
         let adapters = std::mem::take(&mut *self.adapters.lock());
         drop(adapters);
         let saved = self.save();
+        *self.file.lock() = None;
         drop(place);
         saved
     }

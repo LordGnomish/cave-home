@@ -3,6 +3,7 @@
 //! Portal and the program see it.
 
 mod automations;
+mod data_folder;
 mod entities;
 mod hours;
 mod restart;

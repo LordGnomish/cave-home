@@ -28,6 +28,9 @@ cave-home-automation = { path = "../cave-home-automation" }
 # The registries of devices, entities and areas.
 cave-home-core       = { path = "../cave-home-core" }
 futures     = "0.3"
+# The lock on the data folder (flock(2)). The standard library has one from Rust
+# 1.89 on.
+nix         = { version = "0.29", features = ["fs"] }
 parking_lot = "0.12"
 serde       = { version = "1", features = ["derive"] }
 serde_json  = "1"
@@ -40,7 +43,7 @@ tracing     = "0.1"
 [dev-dependencies]
 # Moments for the clock of a home, in the types that clock has.
 time  = { version = "0.3", features = ["macros"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "test-util"] }
 
 [lints]
 workspace = true

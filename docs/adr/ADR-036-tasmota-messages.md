@@ -53,7 +53,9 @@ not read.**
    nothing in the home is built on an identity that changes later. A
    different address in the first answer after a device has connected is
    another device; a second address after the first is a second device with
-   the same topic.
+   the same topic. A device says that it is there before it listens, so one
+   that is plugged in later can miss that question; it is asked once more
+   behind all others.
 
 3. **Its state is what it says, never what it was told.** A command changes
    nothing in the crate; the answer of the device does. Whether it is online
@@ -79,9 +81,11 @@ not read.**
    behind them: MQTT delivers nothing to a device that has not subscribed
    yet, which a device that has just announced itself may not have done, and
    the documentation's FAQ describes devices that cannot be reached for 30
-   seconds at a time. `Status 0`, which answers everything at once, is not
-   used: it makes the device send the names of the household's wireless
-   networks and other things the home has no use for.
+   seconds at a time. What the broker has kept answers no question: a
+   household can have it keep the regular reports, and such a report can be
+   from before the device was switched off. `Status 0`, which answers
+   everything at once, is not used: it makes the device send the names of the
+   household's wireless networks and other things the home has no use for.
 
 6. **A light is what the documentation calls one.** Its five light types, one
    to five channels, are the crate's five kinds. A device is a light when it

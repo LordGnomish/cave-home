@@ -4,18 +4,29 @@
 //! WebSocket / TLS listeners (behind the `runtime` feature) drive this
 //! core but contain no protocol logic, which keeps the broker fully
 //! unit-testable without sockets.
+//!
+//! It has no clock either. Whoever drives it tells it the time
+//! ([`Broker::advance`]), and it says when it wants to be told again
+//! ([`Broker::next_due`]).
 
 pub mod auth;
+mod away;
+mod expiry;
 pub mod hooks;
+pub mod outgoing;
 pub mod retain;
 pub mod session;
 pub mod topic;
 
 use crate::broker::auth::{AclAction, Authenticator};
+use crate::broker::away::Away;
+use crate::broker::expiry::set_time_left;
 use crate::broker::hooks::{BrokerHook, PublishDecision, PublishEvent};
+use crate::broker::outgoing::{Intake, Outgoing};
 use crate::broker::retain::{RetainedMessage, RetainedStore};
 use crate::broker::session::Session;
 use crate::broker::topic::{topic_matches, valid_topic_filter, valid_topic_name};
+use crate::limits::SessionLimits;
 use crate::metrics::BrokerMetrics;
 use crate::packet::QoS;
 use crate::v5::packet::{
@@ -26,8 +37,10 @@ use crate::v5::packet::{
 use crate::v5::property::Property;
 use crate::v5::reason::ReasonCode;
 use bytes::Bytes;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+use std::num::{NonZeroU16, NonZeroU32};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Broker-wide capabilities advertised in CONNACK and applied to `QoS` /
 /// retain handling.
@@ -75,9 +88,16 @@ pub const LOCAL_CLIENT_PREFIX: &str = "$local/";
 /// The clean-room MQTT broker decision core.
 pub struct Broker {
     config: BrokerConfig,
+    limits: SessionLimits,
     auth: Authenticator,
     retained: RetainedStore,
     sessions: HashMap<String, Session>,
+    /// Those of them whose clients are not connected.
+    away: Away,
+    /// The time, once the broker has been told ([`Self::advance`]).
+    now: Option<Instant>,
+    /// [`Self::take_full_sessions`].
+    full: BTreeSet<String>,
     wills: HashMap<String, Will>,
     next_auto: u64,
     metrics: BrokerMetrics,
@@ -89,9 +109,13 @@ impl Broker {
     pub fn new(config: BrokerConfig, auth: Authenticator) -> Self {
         Self {
             config,
+            limits: SessionLimits::DEFAULT,
             auth,
             retained: RetainedStore::default(),
             sessions: HashMap::new(),
+            away: Away::default(),
+            now: None,
+            full: BTreeSet::new(),
             wills: HashMap::new(),
             next_auto: 0,
             metrics: BrokerMetrics::default(),
@@ -104,6 +128,30 @@ impl Broker {
     pub fn with_hook(mut self, hook: Arc<dyn BrokerHook>) -> Self {
         self.hook = Some(hook);
         self
+    }
+
+    /// Set what is kept in the sessions at most; without this call it is
+    /// [`SessionLimits::DEFAULT`]. How many messages may be under way to a
+    /// client, and how much memory they may take, is decided when it connects:
+    /// these two apply to the connections accepted afterwards.
+    pub const fn set_session_limits(&mut self, limits: SessionLimits) {
+        self.limits = limits;
+    }
+
+    /// What is kept in the sessions at most ([`Self::set_session_limits`]).
+    #[must_use]
+    pub const fn session_limits(&self) -> SessionLimits {
+        self.limits
+    }
+
+    /// The client identifiers of the sessions that have reached a limit on what
+    /// waits in them since this was last called, for whoever keeps a log. Each
+    /// is named once when the first message is dropped, and not again until
+    /// everything that waited has been sent and the limit is reached anew.
+    /// The dropped messages themselves are counted in the
+    /// [metrics](BrokerMetrics::deliveries_dropped).
+    pub fn take_full_sessions(&mut self) -> BTreeSet<String> {
+        std::mem::take(&mut self.full)
     }
 
     #[must_use]
@@ -137,11 +185,98 @@ impl Broker {
         m.render_prometheus()
     }
 
+    // ---- The time --------------------------------------------------------
+
+    /// Tell the broker what time it is. When it has come,
+    ///
+    /// * the sessions end whose client has been away for longer than their
+    ///   Session Expiry Interval, with their subscriptions and messages (§4.1.1
+    ///   `[MQTT-4.1.0-2]`);
+    /// * the Wills are published whose Will Delay Interval has passed, or whose
+    ///   session ends before that (§3.1.3.2.2);
+    /// * the messages are not sent any more whose Message Expiry Interval has
+    ///   passed (§3.3.2.3.3 `[MQTT-3.3.2-5]`), and a retained one is discarded
+    ///   (§3.3.1.3).
+    ///
+    /// Call it before every packet and every end of a connection that is
+    /// brought to the broker, and at [`Self::next_due`]. What happens in
+    /// between happens at the time that was told last. Time does not go back:
+    /// an earlier `now` than the last one changes nothing.
+    ///
+    /// A broker that is never told the time keeps every session until there
+    /// are too many, publishes every Will without a delay, and sends every
+    /// message with the interval it was published with. When it is told for
+    /// the first time, the clients that are away count as having left at that
+    /// moment; messages that were published before do not expire.
+    pub fn advance(&mut self, now: Instant) -> Vec<Action> {
+        let now = self.now.map_or(now, |before| before.max(now));
+        if self.now.replace(now).is_none() {
+            let left: Vec<String> = self.away.clients().map(str::to_owned).collect();
+            for client_id in left {
+                let end = self.end_of(&client_id);
+                self.away.set_end(&client_id, end);
+            }
+        }
+        let mut actions = Vec::new();
+        while let Some(client_id) = self.due(now) {
+            if self.away.has_ended(&client_id, now) {
+                self.end_session(&client_id);
+            } else {
+                self.away.release_will(&client_id);
+            }
+            self.publish_will_of(&client_id, &mut actions);
+        }
+        self.retained.drop_expired(now);
+        self.end_surplus_sessions(&mut actions);
+        actions
+    }
+
+    /// When the next session ends or the next Will is published unless the
+    /// client comes back, or the next retained message expires: the moment at
+    /// which [`Self::advance`] is to be called at the latest. `None` when
+    /// nothing is going to happen by itself.
+    ///
+    /// A message that waits for a client is not among them. When its time is
+    /// over that shows at the moment at which it would be sent.
+    #[must_use]
+    pub fn next_due(&self) -> Option<Instant> {
+        let away = self.away.next_due().map(|(due, _)| due);
+        away.into_iter().chain(self.retained.next_expiry()).min()
+    }
+
+    /// A client for which there is something to be done at `now`.
+    fn due(&self, now: Instant) -> Option<String> {
+        let (due, client_id) = self.away.next_due()?;
+        (due <= now).then(|| client_id.to_owned())
+    }
+
+    /// So many seconds from now. `None` when the broker does not know the time.
+    fn after(&self, seconds: u32) -> Option<Instant> {
+        let wait = Duration::from_secs(u64::from(seconds));
+        self.now.and_then(|now| now.checked_add(wait))
+    }
+
+    /// When a message with these `properties` expires if it has come now
+    /// (§3.3.2.3.3).
+    fn expiry_of(&self, properties: &[Property]) -> Option<Instant> {
+        expiry::interval(properties).and_then(|seconds| self.after(seconds))
+    }
+
+    /// When the session of `client_id` ends if its client has left now: when
+    /// the Session Expiry Interval has passed, and never with 0xFFFFFFFF
+    /// (§3.1.2.11.2).
+    fn end_of(&self, client_id: &str) -> Option<Instant> {
+        match self.sessions.get(client_id)?.session_expiry_secs {
+            u32::MAX => None,
+            seconds => self.after(seconds),
+        }
+    }
+
     // ---- CONNECT ---------------------------------------------------------
 
-    /// §3.1 — process a CONNECT, returning the CONNACK plus any takeover
-    /// drop, the Will of the connection that was taken over, and
-    /// queued-message deliveries.
+    /// §3.1 — process a CONNECT, returning any takeover drop, the CONNACK,
+    /// what a session that continues has not had acknowledged and what has
+    /// waited in it, and the Will of the connection that was taken over.
     pub fn connect(&mut self, mut c: ConnectV5) -> Vec<Action> {
         let mut actions = Vec::new();
         let username = c.username.clone();
@@ -165,10 +300,15 @@ impl Broker {
             return refuse_connect(c.client_id, ReasonCode::ClientIdentifierNotValid);
         }
 
+        // §3.1.2.11.3, §3.1.2.11.4 — a Protocol Error, which a CONNACK may
+        // report before the connection is closed (§4.13.1 [MQTT-4.13.1-1]).
+        let Some(intake) = intake_from(&c.properties, &self.limits) else {
+            return refuse_connect(c.client_id, ReasonCode::ProtocolError);
+        };
+
         // §3.1.3.1 — assign a client id when the payload one is empty.
         let (client_id, assigned) = if c.client_id.is_empty() {
-            self.next_auto += 1;
-            (format!("auto-{}", self.next_auto), true)
+            (self.assign_client_id(), true)
         } else {
             (c.client_id.clone(), false)
         };
@@ -176,13 +316,10 @@ impl Broker {
         // §3.1.4 — a second connection with the same id takes over.
         let old_will = self.take_over(&client_id, c.clean_start, &mut actions);
 
-        let session_expiry = session_expiry_from(&c.properties);
-        let session_present = if c.clean_start {
-            self.sessions.remove(&client_id);
-            false
-        } else {
-            self.sessions.contains_key(&client_id)
-        };
+        let session_present = self.sessions.contains_key(&client_id);
+        // §3.1.2.11.2 — "If the Session Expiry Interval is absent the value 0
+        // is used."
+        let session_expiry = session_expiry_property(&c.properties).unwrap_or(0);
 
         let will = c.will.take();
         {
@@ -193,7 +330,9 @@ impl Broker {
             sess.connected = true;
             sess.session_expiry_secs = session_expiry;
             sess.username = username;
+            sess.outgoing.connect(intake);
         }
+        self.away.remove(&client_id);
         if let Some(w) = will {
             self.wills.insert(client_id.clone(), w);
         }
@@ -216,30 +355,37 @@ impl Broker {
             }),
         });
 
-        // The Will of a connection that was taken over, after the CONNACK:
-        // a session that continues may itself be subscribed to its topic,
-        // and the CONNACK is the first packet for the new connection
-        // ([MQTT-3.2.0-1]). A session that ended has no subscriptions left.
-        if let Some(w) = old_will {
-            actions.extend(self.publish_will(&client_id, &w));
+        // §4.4 [MQTT-4.4.0-1] — a session that continues: what the client has
+        // not acknowledged, and then what has waited for it. The CONNACK is
+        // the first packet for the new connection ([MQTT-3.2.0-1]).
+        if let Some(sess) = self.sessions.get(&client_id) {
+            actions.extend(sess.outgoing.released().map(|id| pubrel(&client_id, id)));
         }
+        self.send_next(&client_id, &mut actions);
 
-        // Deliver anything queued while the (resumed) session was offline.
-        if session_present {
-            if let Some(sess) = self.sessions.get_mut(&client_id) {
-                let queued: Vec<PublishV5> = sess.queued.drain(..).collect();
-                for p in queued {
-                    if let Some(pid) = p.packet_id {
-                        sess.outgoing_unacked.insert(pid, p.clone());
-                    }
-                    actions.push(Action::Send {
-                        client_id: client_id.clone(),
-                        packet: PacketV5::Publish(p),
-                    });
-                }
+        // The Will of a connection that was taken over is newer than all of
+        // that, and the session may itself be subscribed to its topic. A
+        // session that ended has no subscriptions left.
+        if let Some(w) = old_will {
+            self.publish_will(&client_id, w, &mut actions);
+        }
+        self.end_surplus_sessions(&mut actions);
+        actions
+    }
+
+    /// A client identifier for a client that has none (§3.1.3.1
+    /// `[MQTT-3.1.3-6]`): a number the broker has not given out yet, and "not
+    /// used by any other Session currently in the Server" (§3.2.2.3.7
+    /// `[MQTT-3.2.2-16]`). A client may have chosen such an identifier
+    /// itself, whether it is connected or its session is stored.
+    fn assign_client_id(&mut self) -> String {
+        loop {
+            self.next_auto += 1;
+            let client_id = format!("auto-{}", self.next_auto);
+            if !self.sessions.contains_key(&client_id) {
+                return client_id;
             }
         }
-        actions
     }
 
     /// §3.1.4 `[MQTT-3.1.4-3]` — a CONNECT for the client identifier of a
@@ -247,25 +393,26 @@ impl Broker {
     /// to be closed (`Drop`), and its Will is published as §3.1.2.5
     /// describes.
     ///
-    /// The session of the existing connection ends with that connection
-    /// when the new CONNECT has Clean Start 1, or when the existing
-    /// connection has a Session Expiry Interval of 0 or none: such a
-    /// session "ends when the Network Connection is closed" (§3.1.2.11.2),
-    /// and a 3.1.1 session started with `CleanSession` 1 is one (3.1.1
-    /// `[MQTT-3.1.2-6]`). Its state is discarded here: the subscriptions,
-    /// the messages that are not completely acknowledged, and whatever
-    /// else the session holds (§4.1). The CONNECT then starts a new
+    /// The session of the client ends when the new CONNECT has Clean Start 1,
+    /// whether or not the client is connected (§3.1.2.4 `[MQTT-3.1.2-4]`), or
+    /// when the existing connection has a Session Expiry Interval of 0 or none:
+    /// such a session "ends when the Network Connection is closed"
+    /// (§3.1.2.11.2), and a 3.1.1 session started with `CleanSession` 1 is one
+    /// (3.1.1 `[MQTT-3.1.2-6]`). Its state is discarded here: the
+    /// subscriptions, the messages that are not completely acknowledged, and
+    /// whatever else the session holds (§4.1). The CONNECT then starts a new
     /// session, and its CONNACK has Session Present 0 (`[MQTT-3.2.2-3]`).
     /// Any other session continues on the new connection.
     ///
-    /// Returns the Will if it is to be published. It is not, and is
-    /// discarded, when the session continues and the Will has a Will Delay
-    /// Interval other than 0, which a new connection to the session cancels
-    /// (§3.1.3.2.2 `[MQTT-3.1.3-9]`). A 3.1.1 Will has no delay and is
-    /// always published (3.1.1 `[MQTT-3.1.2-8]`).
-    ///
-    /// Whether or not a connection is taken over, the Will stored under the
-    /// client identifier does not outlive the CONNECT.
+    /// Returns the Will if it is to be published. That is the Will of the
+    /// existing connection, or one that is still held back, or that of a
+    /// connection whose client has sent DISCONNECT and whose end the broker has
+    /// not heard of yet. It is not published, and is discarded, when the
+    /// session continues and the Will has a Will Delay Interval other than 0,
+    /// which a new connection to the session cancels (§3.1.3.2.2
+    /// `[MQTT-3.1.3-9]`). A 3.1.1 Will has no delay and is always published
+    /// (3.1.1 `[MQTT-3.1.2-8]`). So the Will stored under the client identifier
+    /// does not outlive the CONNECT.
     fn take_over(
         &mut self,
         client_id: &str,
@@ -273,14 +420,17 @@ impl Broker {
         actions: &mut Vec<Action>,
     ) -> Option<Will> {
         let will = self.wills.remove(client_id);
-        let existing = self.sessions.get(client_id).filter(|s| s.connected)?;
-        let session_ends = clean_start || existing.session_expiry_secs == 0;
-        actions.push(Action::Drop {
-            client_id: client_id.to_owned(),
-            reason: ReasonCode::SessionTakenOver,
-        });
+        let session = self.sessions.get(client_id);
+        if session.is_some_and(|s| s.connected) {
+            actions.push(Action::Drop {
+                client_id: client_id.to_owned(),
+                reason: ReasonCode::SessionTakenOver,
+            });
+        }
+        // One that is not there has ended with the DISCONNECT.
+        let session_ends = clean_start || session.is_none_or(|s| s.session_expiry_secs == 0);
         if session_ends {
-            self.sessions.remove(client_id);
+            self.end_session(client_id);
         }
         will.filter(|w| session_ends || will_delay_from(&w.properties) == 0)
     }
@@ -300,7 +450,8 @@ impl Broker {
     ///   are for what comes from the network.
     /// * It has no Will, and its session ends together with its connection.
     /// * Messages to it have no packet identifier at any `QoS`, and it
-    ///   acknowledges none ([`Session::packet_id_for`]).
+    ///   acknowledges none. The identifier is there for the acknowledgement,
+    ///   and such a client has a message as soon as it is handed over.
     /// * It publishes with [`Self::publish_local`].
     pub fn connect_local(&mut self, name: &str) -> Option<String> {
         let client_id = format!("{LOCAL_CLIENT_PREFIX}{name}");
@@ -337,7 +488,9 @@ impl Broker {
         message: &PublishV5,
     ) -> Result<(usize, Vec<Action>), ReasonCode> {
         self.admit_publish(client_id, message)?;
-        Ok(self.take_publish(client_id, message))
+        let (subscribers, mut actions) = self.take_publish(client_id, message);
+        self.end_surplus_sessions(&mut actions);
+        Ok((subscribers, actions))
     }
 
     /// Whether the topic rules let the client `client_id` do `action` on
@@ -353,31 +506,20 @@ impl Broker {
 
     /// Dispatch a packet from an already-connected `client_id` (§3.x).
     pub fn handle(&mut self, client_id: &str, packet: PacketV5) -> Vec<Action> {
+        let mut actions = self.dispatch(client_id, packet);
+        self.end_surplus_sessions(&mut actions);
+        actions
+    }
+
+    fn dispatch(&mut self, client_id: &str, packet: PacketV5) -> Vec<Action> {
         match packet {
             PacketV5::Subscribe(s) => self.on_subscribe(client_id, &s),
             PacketV5::Unsubscribe(u) => self.on_unsubscribe(client_id, &u),
             PacketV5::Publish(p) => self.on_publish(client_id, &p),
             PacketV5::PubAck(a) => {
-                if let Some(s) = self.sessions.get_mut(client_id) {
-                    s.outgoing_unacked.remove(&a.packet_id);
-                }
-                vec![]
+                self.after_ack(client_id, |outgoing| outgoing.acknowledged(a.packet_id))
             }
-            PacketV5::PubRec(r) => {
-                // Subscriber acknowledged our QoS 2 PUBLISH: release it.
-                if let Some(s) = self.sessions.get_mut(client_id) {
-                    s.outgoing_unacked.remove(&r.packet_id);
-                    s.outgoing_pubrel.insert(r.packet_id);
-                }
-                vec![Action::Send {
-                    client_id: client_id.to_owned(),
-                    packet: PacketV5::PubRel(PubRelV5 {
-                        packet_id: r.packet_id,
-                        reason_code: ReasonCode::Success,
-                        properties: vec![],
-                    }),
-                }]
-            }
+            PacketV5::PubRec(r) => self.on_pubrec(client_id, &r),
             PacketV5::PubRel(r) => {
                 // Publisher released a QoS 2 message: complete the handshake.
                 if let Some(s) = self.sessions.get_mut(client_id) {
@@ -393,10 +535,7 @@ impl Broker {
                 }]
             }
             PacketV5::PubComp(c) => {
-                if let Some(s) = self.sessions.get_mut(client_id) {
-                    s.outgoing_pubrel.remove(&c.packet_id);
-                }
-                vec![]
+                self.after_ack(client_id, |outgoing| outgoing.completed(c.packet_id))
             }
             PacketV5::PingReq => vec![Action::Send {
                 client_id: client_id.to_owned(),
@@ -411,6 +550,97 @@ impl Broker {
             | PacketV5::PingResp
             | PacketV5::Auth(_) => vec![],
         }
+    }
+
+    // ---- Messages on their way to a client -------------------------------
+
+    /// Address `message`, whose time is over at `expires`, to `client_id`,
+    /// whose subscription it matches.
+    ///
+    /// At `QoS` 1 and 2 it takes its place behind the messages that wait for
+    /// the client, and what may be sent now is sent ([`Outgoing`]). What is not
+    /// acknowledged is not kept: a message at `QoS` 0 is sent at once or, for
+    /// a client that is not connected, not at all (§4.1), and so is every
+    /// message to a client inside the process ([`Self::connect_local`]).
+    fn deliver(
+        &mut self,
+        client_id: &str,
+        message: PublishV5,
+        expires: Option<Instant>,
+        actions: &mut Vec<Action>,
+    ) {
+        let Some(sess) = self.sessions.get_mut(client_id) else {
+            return;
+        };
+        if message.qos == QoS::AtMostOnce || sess.local {
+            if !sess.connected {
+                return;
+            }
+            if sess.outgoing.takes(&message) {
+                actions.push(publish_to(client_id, message));
+            } else {
+                self.metrics.on_deliveries_dropped(1);
+            }
+            return;
+        }
+        // What has waited too long is not in its way. The message itself has
+        // not waited: with an interval of 0 it is sent now or not at all.
+        sess.outgoing.drop_expired(self.now);
+        sess.outgoing.push(message, expires);
+        self.fill_places(client_id, actions);
+    }
+
+    /// Send `client_id` what may be sent now of the messages that wait for it.
+    fn send_next(&mut self, client_id: &str, actions: &mut Vec<Action>) {
+        if let Some(sess) = self.sessions.get_mut(client_id) {
+            sess.outgoing.drop_expired(self.now);
+            self.fill_places(client_id, actions);
+        }
+    }
+
+    /// Send `client_id` as many of the messages that wait for it as there are
+    /// places for (§4.9), and keep of the others what the limits allow.
+    fn fill_places(&mut self, client_id: &str, actions: &mut Vec<Action>) {
+        let Some(sess) = self.sessions.get_mut(client_id) else {
+            return;
+        };
+        while let Some(message) = sess.outgoing.next_message(self.now) {
+            actions.push(publish_to(client_id, message));
+        }
+        if sess.outgoing.make_room(&self.limits, self.now) {
+            self.full.insert(client_id.to_owned());
+        }
+        let dropped = sess.outgoing.take_dropped();
+        self.metrics.on_deliveries_dropped(dropped);
+        self.away.set_bytes(client_id, sess.outgoing.bytes());
+    }
+
+    /// `client_id` has acknowledged a message, which `ack` takes note of. The
+    /// next one may have a place now.
+    fn after_ack(&mut self, client_id: &str, ack: impl FnOnce(&mut Outgoing)) -> Vec<Action> {
+        let mut actions = Vec::new();
+        if let Some(sess) = self.sessions.get_mut(client_id) {
+            ack(&mut sess.outgoing);
+            self.send_next(client_id, &mut actions);
+        }
+        actions
+    }
+
+    /// §4.3.3 `[MQTT-4.3.3-4]` — a PUBREC with a Reason Code below 0x80 is
+    /// answered with PUBREL, whether or not its identifier is known. With any
+    /// other one the client has refused the message, and that is the end of it
+    /// (§4.4 `[MQTT-4.4.0-2]`).
+    fn on_pubrec(&mut self, client_id: &str, r: &PubRecV5) -> Vec<Action> {
+        let accepted = !r.reason_code.is_error();
+        let next = self.after_ack(client_id, |outgoing| {
+            outgoing.received(r.packet_id, accepted);
+        });
+        let mut actions = Vec::with_capacity(1 + next.len());
+        if accepted {
+            actions.push(pubrel(client_id, r.packet_id));
+        }
+        actions.extend(next);
+        actions
     }
 
     // ---- SUBSCRIBE / UNSUBSCRIBE -----------------------------------------
@@ -469,27 +699,19 @@ impl Broker {
                 .into_iter()
                 .map(|(t, m)| (t.to_owned(), m.clone()))
                 .collect();
-            for (topic, msg) in hits {
-                let qos = qos_min(msg.qos, granted);
-                if let Some(sess) = self.sessions.get_mut(client_id) {
-                    let packet_id = sess.packet_id_for(qos);
-                    let p = PublishV5 {
-                        topic,
-                        qos,
-                        retain: true, // §3.3.1.3 retained delivery has RETAIN=1
-                        dup: false,
-                        packet_id,
-                        properties: msg.properties,
-                        payload: msg.payload,
-                    };
-                    if let Some(pid) = packet_id {
-                        sess.outgoing_unacked.insert(pid, p.clone());
-                    }
-                    actions.push(Action::Send {
-                        client_id: client_id.to_owned(),
-                        packet: PacketV5::Publish(p),
-                    });
-                }
+            for (topic, mut msg) in hits {
+                let expires = self.retained.expiry(&topic);
+                set_time_left(&mut msg.properties, expires, self.now);
+                let p = PublishV5 {
+                    topic,
+                    qos: qos_min(msg.qos, granted),
+                    retain: true, // §3.3.1.3 retained delivery has RETAIN=1
+                    dup: false,
+                    packet_id: None,
+                    properties: msg.properties,
+                    payload: msg.payload,
+                };
+                self.deliver(client_id, p, expires, &mut actions);
             }
         }
         actions
@@ -519,6 +741,18 @@ impl Broker {
     }
 
     // ---- PUBLISH ---------------------------------------------------------
+
+    /// Whether `p` is a message at `QoS` 2 the broker has received already and
+    /// the client has not released yet (§4.3.3 `[MQTT-4.3.3-10]`): the client
+    /// sends it again when it has not seen the PUBREC, on a new connection
+    /// above all (§4.4). The PUBREC is all it is to have. The message has
+    /// been to the hook and in the metrics, and is with its subscribers.
+    fn has_received(&self, client_id: &str, p: &PublishV5) -> bool {
+        let session = self.sessions.get(client_id);
+        p.qos == QoS::ExactlyOnce
+            && p.packet_id
+                .is_some_and(|id| session.is_some_and(|s| s.incoming_qos2.contains(&id)))
+    }
 
     /// Whether the broker takes the message `p` of the client `client_id`:
     /// its topic name is valid, the hook lets it pass, and the topic rules
@@ -559,14 +793,13 @@ impl Broker {
     /// subscription, and the Send actions.
     fn take_publish(&mut self, client_id: &str, p: &PublishV5) -> (usize, Vec<Action>) {
         if p.retain && self.config.retain_available {
-            self.retained.apply(
-                &p.topic,
-                RetainedMessage {
-                    payload: p.payload.clone(),
-                    qos: p.qos,
-                    properties: p.properties.clone(),
-                },
-            );
+            let message = RetainedMessage {
+                payload: p.payload.clone(),
+                qos: p.qos,
+                properties: p.properties.clone(),
+            };
+            let expires = self.expiry_of(&p.properties);
+            self.retained.apply_until(&p.topic, message, expires);
         }
         self.route_publish(
             Some(client_id),
@@ -579,21 +812,11 @@ impl Broker {
     }
 
     fn on_publish(&mut self, client_id: &str, p: &PublishV5) -> Vec<Action> {
+        if let Some(pid) = p.packet_id.filter(|_| self.has_received(client_id, p)) {
+            return vec![pubrec(client_id, pid, ReasonCode::Success)];
+        }
         if let Err(reason) = self.admit_publish(client_id, p) {
             return ack_publish_error(client_id, p, reason);
-        }
-
-        // §3.3.1.2 — QoS 2 duplicate: re-acknowledge without re-routing.
-        if p.qos == QoS::ExactlyOnce {
-            if let Some(pid) = p.packet_id {
-                if self
-                    .sessions
-                    .get(client_id)
-                    .is_some_and(|s| s.incoming_qos2.contains(&pid))
-                {
-                    return vec![pubrec(client_id, pid, ReasonCode::Success)];
-                }
-            }
         }
 
         let (delivered, mut actions) = self.take_publish(client_id, p);
@@ -660,36 +883,20 @@ impl Broker {
             })
             .collect();
 
+        let expires = self.expiry_of(properties);
         let mut actions = Vec::new();
-        let mut delivered = 0;
+        let delivered = targets.len();
         for (id, qos, rap) in targets {
-            delivered += 1;
-            let forward_retain = retain_src && rap;
-            let Some(sess) = self.sessions.get_mut(&id) else {
-                continue;
-            };
-            let packet_id = sess.packet_id_for(qos);
             let pkt = PublishV5 {
                 topic: topic.to_owned(),
                 qos,
-                retain: forward_retain,
+                retain: retain_src && rap,
                 dup: false,
-                packet_id,
+                packet_id: None,
                 properties: properties.to_vec(),
                 payload: payload.clone(),
             };
-            if sess.connected {
-                if let Some(pid) = packet_id {
-                    sess.outgoing_unacked.insert(pid, pkt.clone());
-                }
-                actions.push(Action::Send {
-                    client_id: id,
-                    packet: PacketV5::Publish(pkt),
-                });
-            } else if qos != QoS::AtMostOnce {
-                sess.queued.push_back(pkt); // persistent session: queue QoS 1/2
-            }
-            // Offline QoS 0 is dropped (§4.1 / non-persistent fan-out).
+            self.deliver(&id, pkt, expires, &mut actions);
         }
         for _ in 0..delivered {
             self.metrics.on_message_sent(payload.len());
@@ -700,6 +907,20 @@ impl Broker {
     // ---- DISCONNECT / network teardown -----------------------------------
 
     fn on_disconnect(&mut self, client_id: &str, d: &DisconnectV5) -> Vec<Action> {
+        // §3.14.2.2.2 — the client can say anew how long its session is to be
+        // kept. It cannot have one kept that was to end with the connection:
+        // that is a Protocol Error and no valid DISCONNECT, so the Will stays,
+        // and the connection is closed as after any other one (§4.13.1).
+        let named = session_expiry_property(&d.properties);
+        if let (Some(seconds), Some(sess)) = (named, self.sessions.get_mut(client_id)) {
+            if sess.session_expiry_secs == 0 && seconds != 0 {
+                return vec![Action::Drop {
+                    client_id: client_id.to_owned(),
+                    reason: ReasonCode::ProtocolError,
+                }];
+            }
+            sess.session_expiry_secs = seconds;
+        }
         // MQTT 5.0 §3.14.4 [MQTT-3.14.4-3]: only reason code 0x00 (Normal
         // disconnection) discards the Will without publishing it. After any
         // other reason code (0x04 Disconnect with Will Message, or an error
@@ -715,71 +936,143 @@ impl Broker {
         vec![]
     }
 
-    /// Ungraceful network loss (§3.1.2.5): publish the Will, then detach.
+    /// The network connection of `client_id` has ended: its session is stored
+    /// or ends with it, and then the Will is published, unless a DISCONNECT has
+    /// discarded it (§3.1.2.5 `[MQTT-3.1.2-8]`: "after the Network Connection is
+    /// subsequently closed"). If the stored session is subscribed to the Will,
+    /// it waits there like any other message.
+    ///
+    /// A Will with a Will Delay Interval is held back as long as the session is
+    /// stored, and [`Self::advance`] publishes it when the interval has passed
+    /// or the session ends (§3.1.3.2.2). A client that is back before that was
+    /// never gone.
     pub fn network_disconnect(&mut self, client_id: &str) -> Vec<Action> {
         let mut actions = Vec::new();
-        if let Some(will) = self.wills.remove(client_id) {
-            actions.extend(self.publish_will(client_id, &will));
-        }
         self.detach(client_id);
-        actions
-    }
-
-    /// §3.1.2.5 — publish `will`, the Will Message of `client_id`: stored if
-    /// it is to be retained, and routed to the matching subscriptions.
-    fn publish_will(&mut self, client_id: &str, will: &Will) -> Vec<Action> {
-        if will.retain && self.config.retain_available {
-            self.retained.apply(
-                &will.topic,
-                RetainedMessage {
-                    payload: will.payload.clone(),
-                    qos: will.qos,
-                    properties: will.properties.clone(),
-                },
-            );
+        if !self.holds_back_the_will(client_id) {
+            self.publish_will_of(client_id, &mut actions);
         }
-        let (_n, actions) = self.route_publish(
-            Some(client_id),
-            &will.topic,
-            will.qos,
-            &will.payload,
-            &will.properties,
-            will.retain,
-        );
+        self.end_surplus_sessions(&mut actions);
         actions
     }
 
-    /// Mark the session offline; drop it entirely if it must not persist.
-    fn detach(&mut self, client_id: &str) {
-        let (was_connected, expire) = match self.sessions.get_mut(client_id) {
-            Some(sess) => {
-                let was = sess.connected;
-                sess.connected = false;
-                (was, sess.session_expiry_secs == 0)
-            }
-            None => return,
+    /// Hold the Will of `client_id` back if it has a delay and the session is
+    /// stored. Returns whether that is so.
+    fn holds_back_the_will(&mut self, client_id: &str) -> bool {
+        let will = self.wills.get(client_id);
+        let delay = will.map_or(0, |will| will_delay_from(&will.properties));
+        self.after(delay)
+            .is_some_and(|moment| delay != 0 && self.away.hold_will(client_id, moment))
+    }
+
+    /// Publish the Will of `client_id` if there is one.
+    fn publish_will_of(&mut self, client_id: &str, actions: &mut Vec<Action>) {
+        if let Some(will) = self.wills.remove(client_id) {
+            self.publish_will(client_id, will, actions);
+        }
+    }
+
+    /// §3.1.2.5 — publish `will`, the Will Message of `client_id`, like a
+    /// message the client has sent now. It has the Will Properties but for the
+    /// Will Delay Interval, which is about when to publish it and no property
+    /// of a message (§3.1.3.2, Table 2-4).
+    fn publish_will(&mut self, client_id: &str, will: Will, actions: &mut Vec<Action>) {
+        let mut properties = will.properties;
+        properties.retain(|p| !matches!(p, Property::WillDelayInterval(_)));
+        let message = PublishV5 {
+            topic: will.topic,
+            qos: will.qos,
+            retain: will.retain,
+            dup: false,
+            packet_id: None,
+            properties,
+            payload: will.payload,
         };
-        if was_connected {
-            self.metrics.on_client_disconnected();
-            if let Some(h) = self.hook.clone() {
-                h.on_disconnect(client_id);
-            }
+        let (_, routed) = self.take_publish(client_id, &message);
+        actions.extend(routed);
+    }
+
+    /// The client `client_id` is not connected any more. Its session is stored,
+    /// or ends with the connection if its Session Expiry Interval is 0
+    /// (§3.1.2.11.2).
+    fn detach(&mut self, client_id: &str) {
+        let Some(sess) = self.sessions.get_mut(client_id) else {
+            return;
+        };
+        // After a DISCONNECT the end of the connection is no news.
+        if !std::mem::replace(&mut sess.connected, false) {
+            return;
         }
-        if expire {
-            self.sessions.remove(client_id);
+        sess.outgoing.disconnect();
+        let is_stored = sess.session_expiry_secs != 0;
+        let bytes = sess.outgoing.bytes();
+        self.metrics.on_client_disconnected();
+        if let Some(h) = self.hook.clone() {
+            h.on_disconnect(client_id);
         }
+        if is_stored {
+            let end = self.end_of(client_id);
+            self.away.insert(client_id, end, bytes);
+        } else {
+            self.end_session(client_id);
+        }
+    }
+
+    /// End sessions as long as more is stored for the clients that are away
+    /// than the limits allow (§4.1.1, non-normative: "Stored Session State can
+    /// be discarded as a result of an administrator action, including an
+    /// automated response to defined conditions"). The messages that waited in
+    /// them are dropped, and a Will that was held back is published. That can be
+    /// a message for the sessions that are left, so this comes at the end of
+    /// everything that is done.
+    fn end_surplus_sessions(&mut self, actions: &mut Vec<Action>) {
+        while let Some(client_id) = self.away.surplus(&self.limits).map(str::to_owned) {
+            let session = self.sessions.get(&client_id);
+            let dropped = session.map_or(0, |sess| sess.outgoing.waiting());
+            self.metrics.on_deliveries_dropped(dropped as u64);
+            self.end_session(&client_id);
+            self.publish_will_of(&client_id, actions);
+        }
+    }
+
+    /// The session of `client_id` ends: everything that is kept for it goes,
+    /// but for its Will, which is still to be published.
+    fn end_session(&mut self, client_id: &str) {
+        self.sessions.remove(client_id);
+        self.away.remove(client_id);
+        self.full.remove(client_id);
     }
 }
 
-/// §3.1.2.11 — read the Session Expiry Interval property (default 0).
-fn session_expiry_from(props: &[Property]) -> u32 {
-    props
-        .iter()
-        .find_map(|p| match p {
-            Property::SessionExpiryInterval(v) => Some(*v),
-            _ => None,
-        })
-        .unwrap_or(0)
+/// The Session Expiry Interval of a CONNECT (§3.1.2.11.2) or a DISCONNECT
+/// (§3.14.2.2.2), in seconds, if there is one.
+fn session_expiry_property(props: &[Property]) -> Option<u32> {
+    props.iter().find_map(|p| match p {
+        Property::SessionExpiryInterval(v) => Some(*v),
+        _ => None,
+    })
+}
+
+/// What the client takes on this connection: the Receive Maximum of its
+/// CONNECT (§3.1.2.11.3, 65 535 when it is absent) as far as `limits` allow, and
+/// its Maximum Packet Size (§3.1.2.11.4). `None` when one of the two is 0, which
+/// is a Protocol Error.
+fn intake_from(props: &[Property], limits: &SessionLimits) -> Option<Intake> {
+    let mut receive_maximum = NonZeroU16::MAX;
+    let mut max_packet_size = None;
+    for property in props {
+        match property {
+            Property::ReceiveMaximum(v) => receive_maximum = NonZeroU16::new(*v)?,
+            Property::MaximumPacketSize(v) => max_packet_size = Some(NonZeroU32::new(*v)?),
+            _ => {}
+        }
+    }
+    let own_limit = NonZeroU16::new(limits.max_in_flight).unwrap_or(NonZeroU16::MIN);
+    Some(Intake {
+        places: receive_maximum.min(own_limit),
+        bytes: limits.max_in_flight_bytes,
+        max_packet_size,
+    })
 }
 
 /// §3.1.3.2.2 — read the Will Delay Interval of the Will Properties
@@ -827,6 +1120,24 @@ fn refuse_connect(client_id: String, reason_code: ReasonCode) -> Vec<Action> {
         reason: reason_code,
     };
     vec![connack, end]
+}
+
+fn publish_to(client_id: &str, message: PublishV5) -> Action {
+    Action::Send {
+        client_id: client_id.to_owned(),
+        packet: PacketV5::Publish(message),
+    }
+}
+
+fn pubrel(client_id: &str, packet_id: u16) -> Action {
+    Action::Send {
+        client_id: client_id.to_owned(),
+        packet: PacketV5::PubRel(PubRelV5 {
+            packet_id,
+            reason_code: ReasonCode::Success,
+            properties: vec![],
+        }),
+    }
 }
 
 fn pubrec(client_id: &str, packet_id: u16, reason: ReasonCode) -> Action {
