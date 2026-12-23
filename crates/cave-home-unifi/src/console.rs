@@ -273,6 +273,19 @@ mod tests {
     }
 
     #[test]
+    fn the_interface_for_a_key_has_paths_of_its_own() {
+        let console = Console::unifi_os("nvr.lan");
+        assert_eq!(
+            console.protect_integration_url("cameras"),
+            "https://nvr.lan:443/proxy/protect/integration/v1/cameras"
+        );
+        assert_eq!(
+            console.protect_subscribe_ws_url("events"),
+            "wss://nvr.lan:443/proxy/protect/integration/v1/subscribe/events"
+        );
+    }
+
+    #[test]
     fn websocket_urls_use_ws_scheme() {
         let c = Console::unifi_os("h");
         assert_eq!(

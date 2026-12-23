@@ -440,6 +440,22 @@ mod tests {
         assert!(evs[0].outcome.is_granted());
     }
 
+    #[tokio::test]
+    async fn devices_come_in_groups() -> Result<()> {
+        let client = client_returning(
+            br#"{"code":"SUCCESS","data":[
+                [{"id":"r1","location_id":"d1","name":"Reader"},{"id":"h1","location_id":"d1"}],
+                [], {"id":"r2","location_id":"d2"}, [{"name":"without an id"}]]}"#,
+        );
+        let devices = client.devices().await?;
+        let places: Vec<_> = devices
+            .iter()
+            .map(|device| (device.id.as_str(), device.location_id.as_str()))
+            .collect();
+        assert_eq!(places, [("r1", "d1"), ("h1", "d1"), ("r2", "d2")]);
+        Ok(())
+    }
+
     /// The door has opened, whatever else the answer says.
     #[tokio::test]
     async fn an_answer_without_data_is_one() -> Result<()> {
