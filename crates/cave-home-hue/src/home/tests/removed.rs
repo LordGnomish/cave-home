@@ -5,6 +5,7 @@
 use super::house::{House, house, sensors};
 use super::support::TestResult;
 use crate::home::HueStatus;
+use cave_home_hub::{Attributes, NewEntity};
 use serde_json::json;
 
 fn switched_on(light: &str) -> serde_json::Value {
@@ -61,5 +62,44 @@ async fn a_button_can_be_pressed_that_the_home_does_not_show() -> TestResult {
     )?;
     house.bridge.happens("update", &switched_on("l1"))?;
     house.is("light.lamp_1", "on").await?;
+    house.stop().await
+}
+
+/// Its id is free then, and somebody else may have it.
+#[tokio::test]
+async fn it_writes_nothing_to_what_has_its_id_now() -> TestResult {
+    let mut house = House::start(house(2, &["Kitchen"])).await?;
+    house.home.remove_entity("light.lamp_1")?;
+    let other = NewEntity {
+        platform: "example".to_owned(),
+        unique_id: "another lamp".to_owned(),
+        domain: "light".to_owned(),
+        name: "Lamp 1".to_owned(),
+        device: None,
+    };
+    assert_eq!(house.home.add_entity(other, None)?, "light.lamp_1");
+    house
+        .home
+        .report("light.lamp_1", "example", Attributes::new())?;
+
+    house.bridge.happens("update", &switched_on("l1"))?;
+    house.bridge.happens("update", &switched_on("l2"))?;
+    house.is("light.lamp_2", "on").await?;
+    assert_eq!(house.state("light.lamp_1")?.state, "example");
+    // The room does not count it among its lamps.
+    let lamps = house.attribute("light.kitchen", "entity_id")?;
+    assert_eq!(lamps, json!(["light.lamp_2"]));
+
+    house.bridge.goes_away().await;
+    house.is("light.lamp_2", "unavailable").await?;
+    assert_eq!(house.state("light.lamp_1")?.state, "example");
+    house.bridge.comes_back().await?;
+    house.is("light.lamp_2", "on").await?;
+    let gone = json!([{"id": "l1", "type": "light"}, {"id": "d1", "type": "device"}]);
+    house.bridge.happens("delete", &gone)?;
+    let off = json!([{"id": "l2", "type": "light", "on": {"on": false}}]);
+    house.bridge.happens("update", &off)?;
+    house.is("light.lamp_2", "off").await?;
+    assert_eq!(house.state("light.lamp_1")?.state, "example");
     house.stop().await
 }

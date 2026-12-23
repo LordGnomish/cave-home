@@ -304,6 +304,19 @@ impl Inner {
                     change["color_temperature"] = json!({"mirek_valid": false});
                 }
             }
+            // What it is told is an effect, and what it says is how it is.
+            let ended = change.get("effects_v2").is_some();
+            if let Some(change) = change.as_object_mut() {
+                change.remove("effects_v2");
+                if ended {
+                    change.insert("effects".to_owned(), json!({"effect": "no_effect"}));
+                }
+            }
+            for name in ["effects", "timed_effects"] {
+                if let Some(effect) = change.get(name).map(|told| told["effect"].clone()) {
+                    change[name] = json!({ "status": effect });
+                }
+            }
             change["id"] = json!(id);
             change["type"] = json!(kind);
             let _ = self.change("update", &json!([change]), aloud);
