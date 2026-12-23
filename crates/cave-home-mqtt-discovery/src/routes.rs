@@ -8,17 +8,16 @@
 
 use crate::fields::Problem;
 use cave_home_mqtt::broker::topic::topic_matches;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 /// The number of a thing.
 pub type Number = u64;
 
-/// The most things that listen to one topic: with each message on it all of
-/// them have something to do.
-const MOST_LISTENERS: usize = 256;
 /// The most filters with a wildcard. Each of them is looked at with every
 /// message.
 const MOST_WILDCARDS: usize = 64;
+/// The most of them that belong to one device.
+pub const MOST_WILDCARDS_OF_A_DEVICE: usize = 8;
 
 struct Listener {
     number: Number,
@@ -38,25 +37,19 @@ pub struct Routes {
     over: Vec<String>,
 }
 
-fn is_wildcard(filter: &str) -> bool {
+pub fn is_wildcard(filter: &str) -> bool {
     filter.contains(['+', '#'])
 }
 
 impl Routes {
-    /// Whether there is room for `number` to listen to `filters`.
-    pub fn check(&self, filters: &[String], number: Number) -> Result<(), Problem> {
-        let mut wildcards = self.wildcards.len();
-        for filter in filters {
-            let table = self.table(filter);
-            let listeners = table.get(filter);
-            let is_full = listeners.is_some_and(|listeners| {
-                listeners.len() >= MOST_LISTENERS
-                    && !listeners.iter().any(|known| known.number == number)
-            });
-            wildcards += usize::from(is_wildcard(filter) && listeners.is_none());
-            if is_full || (is_wildcard(filter) && wildcards > MOST_WILDCARDS) {
-                return Err(Problem::ListenersFull);
-            }
+    /// Whether there is room to listen to `filters`.
+    pub fn check(&self, filters: &[String]) -> Result<(), Problem> {
+        let new = filters
+            .iter()
+            .filter(|filter| is_wildcard(filter) && !self.wildcards.contains_key(*filter));
+        let new = new.count();
+        if new > 0 && self.wildcards.len() + new > MOST_WILDCARDS {
+            return Err(Problem::ListenersFull);
         }
         Ok(())
     }
@@ -150,22 +143,19 @@ impl Routes {
     /// Those who are to hear a message on `topic`, each with the filters it is
     /// for. `is_kept`: the broker had kept it.
     pub fn listeners(&mut self, topic: &str, is_kept: bool) -> Vec<(Number, Vec<String>)> {
-        let mut found: Vec<(Number, Vec<String>)> = Vec::new();
+        let mut found: BTreeMap<Number, Vec<String>> = BTreeMap::new();
         let mut add = |filter: &str, listeners: &mut Vec<Listener>, is_exact: bool| {
             for listener in listeners {
                 if is_kept && !listener.is_new {
                     continue;
                 }
                 // There is one kept message for a topic, and any number of
-                // them for a wildcard.
-                listener.is_new = is_kept && !is_exact;
-                match found
-                    .iter_mut()
-                    .find(|(number, _)| *number == listener.number)
-                {
-                    Some((_, filters)) => filters.push(filter.to_owned()),
-                    None => found.push((listener.number, vec![filter.to_owned()])),
-                }
+                // them for a wildcard. What others say meanwhile is not them.
+                listener.is_new = listener.is_new && !is_exact;
+                found
+                    .entry(listener.number)
+                    .or_default()
+                    .push(filter.to_owned());
             }
         };
         if let Some(listeners) = self.topics.get_mut(topic) {
@@ -176,7 +166,7 @@ impl Routes {
                 add(filter, listeners, false);
             }
         }
-        found
+        found.into_iter().collect()
     }
 }
 
@@ -235,24 +225,29 @@ mod tests {
     }
 
     #[test]
-    fn a_topic_has_room_for_so_many() {
+    fn there_is_room_for_so_many_wildcards() {
         let mut routes = Routes::default();
-        let topic = filters(&["a"]);
-        for number in 0..256 {
-            assert_eq!(routes.check(&topic, number), Ok(()));
-            routes.listen(number, &topic, &[]);
-        }
-        assert_eq!(routes.check(&topic, 5), Ok(()));
-        assert_eq!(routes.check(&topic, 256), Err(Problem::ListenersFull));
         for number in 0..64 {
             let filter = filters(&[&format!("{number}/+")]);
-            assert_eq!(routes.check(&filter, 1), Ok(()));
+            assert_eq!(routes.check(&filter), Ok(()));
             routes.listen(1, &filter, &[]);
         }
         assert_eq!(
-            routes.check(&filters(&["x/#"]), 1),
+            routes.check(&filters(&["x/#"])),
             Err(Problem::ListenersFull)
         );
-        assert_eq!(routes.check(&filters(&["5/+"]), 2), Ok(()));
+        assert_eq!(routes.check(&filters(&["5/+", "a"])), Ok(()));
+    }
+
+    #[test]
+    fn a_wildcard_waits_for_all_that_was_kept() {
+        let mut routes = Routes::default();
+        routes.listen(1, &filters(&["a/+"]), &[]);
+        assert_eq!(numbers(&mut routes, "a/1", true), [1]);
+        assert_eq!(numbers(&mut routes, "a/1", false), [1]);
+        assert_eq!(numbers(&mut routes, "a/2", true), [1]);
+        routes.ask_again();
+        assert_eq!(routes.next_again().as_deref(), Some("a/+"));
+        assert_eq!(numbers(&mut routes, "a/1", true), [1]);
     }
 }

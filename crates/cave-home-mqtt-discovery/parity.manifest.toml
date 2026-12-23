@@ -35,13 +35,13 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 21 entries under [[mapped]], 16 under [[unmapped]].
+# Counted, not estimated: 21 entries under [[mapped]], 18 under [[unmapped]].
 # The scope is what these two lists say.
-fill_ratio          = 0.57
-fill_ratio_basis    = "21 [[mapped]] of 37 [[mapped]] + [[unmapped]] entries in this file"
+fill_ratio          = 0.54
+fill_ratio_basis    = "21 [[mapped]] of 39 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.57 / (0.57 + (1-0.57)*(1-1.00))
+honest_ratio        = 1.00  # 0.54 / (0.54 + (1-0.54)*(1-1.00))
 
 # ---- mapped (implemented and tested in this crate) ---------------------------
 
@@ -75,11 +75,11 @@ ours     = "src/entity.rs, src/devices/mod.rs"
 
 [[mapped]]
 upstream = "models.py::{MqttValueTemplate,MqttCommandTemplate}, helpers/template — templates for messages and commands: numbers, texts, lists, JSON, tests"
-ours     = "src/template/. 426 templates with a message give what they give in Home Assistant; fifteen that do not are listed with the reason in src/template/tests.rs"
+ours     = "src/template/. 467 templates with a message give what they give in Home Assistant; fifteen that do not are listed with the reason in src/template/tests.rs"
 
 [[mapped]]
 upstream = "client.py, `birth_message` and `will_message` — `online` and `offline` at homeassistant/status"
-ours     = "src/adapter.rs. A stop is said; the end of the whole hub by a loss of power is not, as the broker ends with it"
+ours     = "src/adapter.rs. Both are kept by the broker, other than in Home Assistant unless it is set so: this broker begins with the hub, before any device is connected. The end by a loss of power is not said, as the broker ends with it"
 
 [[mapped]]
 upstream = "switch.py — on and off, assumed states, classes"
@@ -197,6 +197,16 @@ priority = "phase-2"
 note     = "The announcement is left out, and the log names the template."
 
 [[unmapped]]
+area     = "The order of the names in a JSON object, in templates (`value_json.keys() | first`)"
+priority = "phase-2"
+note     = "Here it is that of the alphabet. The features for it in serde_json and minijinja would count for all crates of the workspace."
+
+[[unmapped]]
+area     = "A thing whose announcement was taken away in a message that got lost"
+priority = "phase-1b"
+note     = "It stays until the next start, unavailable or as it was last. What is asked for once more is only what is there."
+
+[[unmapped]]
 area     = "A person who removes a thing or a device (entity.py::async_clear_discovery_topic_if_entity_removed, async_remove_config_entry_device)"
 priority = "phase-1b"
 note     = "The announcement the broker has kept is not cleared, so the thing comes back with the next start. A thing whose announcement was taken away while the hub was off stays, unavailable."
@@ -218,7 +228,7 @@ designed_for = "305 announcements of every kind, with messages and commands; sta
 ours         = "tests/data/{announcements,home_assistant}.json, src/devices/tests.rs"
 
 [[spec_test]]
-designed_for = "426 templates with a message and 500 colors with the results of Home Assistant; templates that are too long or take too many steps"
+designed_for = "467 templates with a message and 500 colors with the results of Home Assistant; templates that are too long or take too many steps"
 ours         = "tests/data/{templates,colors}.json, src/template/tests.rs, src/colors.rs"
 
 [[spec_test]]

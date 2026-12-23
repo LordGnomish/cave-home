@@ -29,10 +29,9 @@ use minijinja::value::Kwargs;
 use minijinja::{Environment, Error, ErrorKind, UndefinedBehavior, Value};
 use serde_json::Value as Json;
 use std::borrow::Cow;
-use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::io;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
 /// The most bytes a template can have.
 pub const MAX_LENGTH: usize = 4096;
@@ -160,9 +159,9 @@ pub struct Said<'m> {
     pub text: Cow<'m, str>,
     /// Whether the broker had kept it for later.
     pub is_kept: bool,
-    json: OnceCell<Option<Parsed>>,
+    json: OnceLock<Option<Parsed>>,
     /// What templates have made of it already.
-    made: RefCell<HashMap<Arc<str>, Result<String, NoResult>>>,
+    made: Mutex<HashMap<Arc<str>, Result<String, NoResult>>>,
 }
 
 struct Parsed {
@@ -175,8 +174,8 @@ impl<'m> Said<'m> {
         Self {
             text: text.into(),
             is_kept,
-            json: OnceCell::new(),
-            made: RefCell::default(),
+            json: OnceLock::new(),
+            made: Mutex::default(),
         }
     }
 
@@ -265,14 +264,17 @@ impl Template {
             return self.make(said, variables);
         }
         // Many things of one program listen to one topic with one template.
-        if let Some(made) = said.made.borrow().get(&self.source) {
-            return made.clone();
+        let known = || said.made.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = known().get(&self.source).cloned();
+        if let Some(made) = before {
+            return made;
         }
         let made = self.make(said, variables);
-        let mut known = said.made.borrow_mut();
+        let mut known = known();
         if known.len() < MAX_KNOWN {
             known.insert(self.source.clone(), made.clone());
         }
+        drop(known);
         made
     }
 

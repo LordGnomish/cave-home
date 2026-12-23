@@ -90,7 +90,8 @@
 //!   once, `unavailable` until they have introduced themselves again. The order
 //!   in which the broker hands out what it has kept does not matter. When the
 //!   hub has listened everywhere it says `online` at `homeassistant/status`, and
-//!   `offline` when it stops. Many devices answer by saying everything again.
+//!   `offline` when it stops, and both are kept for devices that connect later.
+//!   Many devices answer by saying everything again.
 //!
 //! # A device that the hub speaks to itself
 //!
@@ -121,11 +122,18 @@
 //! | things, devices | [`MAX_ENTITIES`], [`MAX_DEVICES`] | the next one is left out; those the home knows keep their place |
 //! | an announcement | 32 KiB for one thing, 256 KiB for a device | it is left out |
 //! | any other message | 1 MiB | it is not looked at |
-//! | a template | 4096 bytes, 10 000 steps for each message, 256 KiB of text | the announcement is left out, or the message is not used |
+//! | things that belong to no device | [`MAX_ENTITIES_WITHOUT_DEVICE`] | the next one is left out |
+//! | a template | 4096 bytes, 64 products, 10 000 steps for a message, fewer for a long one, 256 KiB of text | the announcement is left out, or the message is not used |
 //! | attributes of a thing | 128, with 16 KiB | the message is not used |
 //! | what the home is told of one thing | 20 states at once, then 5 a second | the last state is told when it is time |
-//! | things that listen to one topic | 256 | the next one is left out |
+//! | topics with a wildcard | 8 for a device, 64 in all | the next thing is left out |
+//! | names of a device, rooms that devices make | 8 of a kind, 64 | the next name, or the room, is not used |
+//! | how often a thing changes its announcement | 20 at once, then 5 a second | the last one counts when it is time |
 //! | lines in the log | 256 things that are left out | one more line says that there are more |
+//!
+//! A message goes to one listener after the other, and what somebody wants of a
+//! device comes in between. If the hub fails at something a thing has said, that
+//! thing is not available until it introduces itself again, and the others go on.
 //!
 //! When more arrives than the client can hold, the broker drops some of it and
 //! says so. The adapter then asks for everything once more, after a second, and
@@ -159,4 +167,6 @@ mod text;
 mod wish;
 
 pub use adapter::{MqttDiscovery, Settings};
-pub use devices::{MAX_DEVICES, MAX_ENTITIES, MAX_ENTITIES_OF_A_DEVICE};
+pub use devices::{
+    MAX_DEVICES, MAX_ENTITIES, MAX_ENTITIES_OF_A_DEVICE, MAX_ENTITIES_WITHOUT_DEVICE,
+};

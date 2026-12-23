@@ -21,6 +21,11 @@ pub const PLATFORM: &str = "mqtt";
 
 /// How many characters of a name, a model or a version are kept.
 const LONGEST_NAME: usize = 64;
+
+/// The most bytes of what a thing or a device is known by, and how many names
+/// of that kind a device has.
+const LONGEST_ID: usize = 255;
+pub const MAX_NAMES: usize = 8;
 /// The most attributes a device can give a thing by itself, and the most bytes
 /// all of them can have.
 const MAX_ATTRIBUTES: usize = 128;
@@ -172,7 +177,7 @@ impl Entity {
             own_name: own_name.unwrap_or_default(),
             description: Description {
                 domain: domain.to_owned(),
-                unique_id: fields.text("unique_id")?.filter(|id| !id.is_empty()),
+                unique_id: unique_id(fields)?,
                 name: one_line(&name, 2 * LONGEST_NAME),
                 object_id: object_id
                     .and_then(|id| Some(id.split_once('.')?.1.to_owned()))
@@ -388,6 +393,14 @@ impl Entity {
     }
 }
 
+fn unique_id(fields: Fields<'_>) -> Result<Option<String>, Problem> {
+    let id = fields.text("unique_id")?.filter(|id| !id.is_empty());
+    if id.as_ref().is_some_and(|id| id.len() > LONGEST_ID) {
+        return Err(Problem::Value("unique_id"));
+    }
+    Ok(id)
+}
+
 /// The bytes of `value`, roughly.
 fn size(value: &Value) -> usize {
     match value {
@@ -501,13 +514,15 @@ pub fn device(fields: Fields<'_>) -> Result<DeviceInfo, Problem> {
         connections.push((kind, value));
     }
     // What says nothing tells no device from another.
-    let is_something = |id: &String| !id.trim().is_empty();
+    let is_something = |id: &String| !id.trim().is_empty() && id.len() <= LONGEST_ID;
     let identifiers: Vec<_> = identifiers
         .into_iter()
         .filter(is_something)
+        .take(MAX_NAMES)
         .map(ours)
         .collect();
-    connections.retain(|(_, value)| is_something(value));
+    connections.retain(|(kind, value)| is_something(value) && kind.len() <= LONGEST_ID);
+    connections.truncate(MAX_NAMES);
     if identifiers.is_empty() && connections.is_empty() {
         return Err(Problem::NoIdentity);
     }

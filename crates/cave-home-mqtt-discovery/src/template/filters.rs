@@ -16,6 +16,7 @@ const MAX_MADE: usize = 1024 * 1024;
 /// Have `engine` know everything a template can use.
 pub fn add_to(engine: &mut Environment<'static>) {
     add_filters(engine);
+    add_more_filters(engine);
     add_functions(engine);
     add_tests(engine);
     engine.set_unknown_method_callback(method);
@@ -52,7 +53,10 @@ fn add_filters(engine: &mut Environment<'static>) {
         "float",
         |value: &Value, more: Rest<Value>, named: Kwargs| float(value, &more, &named),
     );
-    engine.add_filter("format", format);
+    engine.add_filter(
+        "format",
+        |state: &State, pattern: &Value, values: Rest<Value>| format(state, pattern, &values),
+    );
     engine.add_filter("from_json", |text: &str| {
         serde_json::from_str::<serde_json::Value>(text)
             .map(|json| Value::from_serialize(&json))
@@ -72,6 +76,9 @@ fn add_filters(engine: &mut Environment<'static>) {
     });
     engine.add_filter("is_number", |value: &Value| is_number(value));
     engine.add_filter("items", filters::items);
+}
+
+fn add_more_filters(engine: &mut Environment<'static>) {
     engine.add_filter("join", |value: &Value, more: Rest<Value>, named: Kwargs| {
         let between = option(&more, 0, &named, "d")?;
         let part = option(&more, 1, &named, "attribute")?;
@@ -147,10 +154,9 @@ fn add_filters(engine: &mut Environment<'static>) {
         let signs = option(&more, 0, &named, "chars")?;
         named.assert_all_used()?;
         let text = text::value(value);
-        Ok::<_, Error>(match signs.as_ref().and_then(Value::as_str) {
-            Some(signs) => text.trim_matches(|c| signs.contains(c)).to_owned(),
-            None => text.trim().to_owned(),
-        })
+        let signs = signs.as_ref().and_then(Value::as_str);
+        let is_sign = |c: char| signs.map_or_else(|| c.is_whitespace(), |signs| signs.contains(c));
+        Ok::<_, Error>(text.trim_matches(is_sign).to_owned())
     });
     engine.add_filter("upper", |value: &Value| text::value(value).to_uppercase());
 }
@@ -542,7 +548,7 @@ fn replace(text: &str, from: &str, to: &str, count: usize) -> Result<String, Err
 }
 
 /// `'%02x' | format(value)`.
-fn format(state: &State, pattern: &Value, values: Rest<Value>) -> Result<Value, Error> {
+fn format(state: &State, pattern: &Value, values: &[Value]) -> Result<Value, Error> {
     let text = pattern.as_str().unwrap_or_default();
     // `%9999d` is ten thousand characters, `%*d` as many as a device likes.
     let mut digits = 0;

@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use time::OffsetDateTime;
 use tokio::sync::{Notify, mpsc, oneshot};
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, yield_now};
 use tokio::time::{Instant, sleep_until};
 
 /// How many orders of the home wait while the adapter is busy. Whoever has
@@ -31,6 +31,9 @@ const GONE: &str = "offline";
 /// again it waits twice as long.
 const SOON: Duration = Duration::from_secs(1);
 const LATE: Duration = Duration::from_secs(600);
+
+/// After so long without a loss it waits as at the first time.
+const LONG_AGO: Duration = Duration::from_secs(3600);
 
 /// Where devices introduce themselves.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,6 +112,7 @@ impl MqttDiscovery {
             has_said_hello: false,
             catch_up: None,
             patience: SOON,
+            lost_at: None,
         };
         if let Err(error) = running.begin().await {
             drop(listening);
@@ -168,6 +172,15 @@ struct Running {
     /// When everything is asked for once more, because messages got lost.
     catch_up: Option<Instant>,
     patience: Duration,
+    /// When the last messages got lost.
+    lost_at: Option<Instant>,
+}
+
+/// Whatever ends the adapter: nobody listens to the devices any more.
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.devices.leave();
+    }
 }
 
 /// Something to do for the adapter.
@@ -176,6 +189,7 @@ enum Next {
     Order(Order),
     Look,
     Moment,
+    Listener,
     Message(Message),
     Ask,
 }
@@ -195,21 +209,27 @@ impl Running {
                 let Some(message) = message else {
                     break;
                 };
-                if self.hear(&message).await.is_err() {
+                let mut heard = self.hear(&message).await;
+                while heard.is_ok() && self.devices.is_hearing() {
+                    yield_now().await;
+                    heard = self.devices.hear_next(now());
+                }
+                if heard.is_err() {
                     // The home has stopped. The task ends with the next
                     // message.
                     break;
                 }
             }
-            tokio::task::yield_now().await;
+            yield_now().await;
         }
         Ok(())
     }
 
+    /// Take in `message`. Those who listen have still to hear it.
     async fn hear(&mut self, message: &Message) -> Result<(), Refused> {
         self.note_missed(message.missed);
         let (topic, payload) = (&message.topic, &message.payload);
-        let heard = self.devices.hear(topic, payload, message.retained, now());
+        let heard = self.devices.open(topic, payload, message.retained, now());
         self.listen().await;
         heard
     }
@@ -219,6 +239,10 @@ impl Running {
     async fn listen(&mut self) {
         // It fails if the broker has ended. The next message says so as well.
         for filter in self.devices.routes.take_over() {
+            // It is one for announcements as well.
+            if self.places.contains(&filter) {
+                continue;
+            }
             let _ = self.client.unsubscribe(&filter).await;
         }
         while let Some(filter) = self.devices.routes.next_new() {
@@ -237,17 +261,21 @@ impl Running {
         loop {
             let moment = self.next_moment();
             let is_waiting = self.is_waiting();
+            let is_hearing = self.devices.is_hearing();
             // In this order: what somebody wants does not wait behind
             // everything the devices have to say, and the broker is asked for
-            // more when there is nothing left of what it has sent.
+            // more when there is nothing left of what it has sent. A message
+            // goes to one listener after the other, with a look at all of this
+            // in between.
             let next = tokio::select! {
                 biased;
                 _ = &mut stopped => Next::Stop,
                 Some(order) = orders.recv() => Next::Order(order),
                 () = news.notified() => Next::Look,
                 () = until(moment) => Next::Moment,
-                message = self.client.next() => message.map_or(Next::Stop, Next::Message),
-                () = std::future::ready(()), if is_waiting => Next::Ask,
+                () = yield_now(), if is_hearing => Next::Listener,
+                message = self.client.next(), if !is_hearing => message.map_or(Next::Stop, Next::Message),
+                () = std::future::ready(()), if is_waiting && !is_hearing => Next::Ask,
             };
             let done = match next {
                 Next::Stop => break,
@@ -261,6 +289,7 @@ impl Running {
                     self.listen().await;
                     passed
                 }
+                Next::Listener => self.devices.hear_next(now()),
                 Next::Message(message) => self.hear(&message).await,
                 Next::Ask => {
                     // It fails if the broker has ended. The next message says
@@ -278,7 +307,6 @@ impl Running {
             // The broker may have ended before.
             let _ = self.say(GONE).await;
         }
-        self.devices.leave();
     }
 
     fn next_moment(&self) -> Option<Instant> {
@@ -305,16 +333,27 @@ impl Running {
         Ok(())
     }
 
+    /// It is kept, so that a device that connects later hears it as well.
     async fn say(&self, word: &'static str) -> Result<Accepted, LocalClientError> {
         let topic = &self.status_topic;
-        self.publisher.publish(topic, word, QoS::AtMostOnce).await
+        self.publisher
+            .publish_retained(topic, word, QoS::AtMostOnce)
+            .await
     }
 
     /// `missed` messages got lost: what they said is asked for once more, some
     /// time later.
     fn note_missed(&mut self, missed: u64) {
-        if missed > 0 && self.catch_up.is_none() {
-            self.catch_up = Some(Instant::now() + self.patience);
+        if missed == 0 {
+            return;
+        }
+        let now = Instant::now();
+        let before = self.lost_at.replace(now);
+        if self.catch_up.is_none() {
+            if before.is_none_or(|before| now - before >= LONG_AGO) {
+                self.patience = SOON;
+            }
+            self.catch_up = Some(now + self.patience);
             self.patience = LATE.min(self.patience * 2);
         }
     }
@@ -363,8 +402,10 @@ impl Running {
     /// Tell a device what is in `asked`, one after the other.
     ///
     /// The broker says whether anybody listens to a topic. If nobody does, the
-    /// device is not there, whatever it said last.
+    /// device is not there, whatever it said last. One that has heard a part of
+    /// it is there.
     async fn tell(&self, asked: &Asked) -> Result<(), AskError> {
+        let mut is_heard = false;
         for message in &asked.messages {
             let (topic, payload) = (&message.topic, message.payload.clone());
             let told = if message.retain {
@@ -375,12 +416,16 @@ impl Running {
                 self.publisher.publish(topic, payload, message.qos).await
             };
             match told {
-                Ok(Accepted::NoSubscribers) if !message.retain => return Err(not_connected()),
-                Ok(_) => {}
+                Ok(Accepted::NoSubscribers) if !message.retain => {}
+                Ok(_) => is_heard = true,
                 Err(error) => return Err(AskError::Unreachable(error.to_string())),
             }
         }
-        Ok(())
+        if is_heard || asked.messages.is_empty() {
+            Ok(())
+        } else {
+            Err(not_connected())
+        }
     }
 }
 

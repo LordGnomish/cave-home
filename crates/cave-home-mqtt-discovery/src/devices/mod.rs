@@ -3,18 +3,19 @@
 
 use crate::announcement::{self, Announcement, Id, Part, Place, Says};
 use crate::control::{Asked, Order, Outlet};
-use crate::entity::{Description, Entity, PLATFORM, View};
+use crate::entity::{Description, Entity, MAX_NAMES, PLATFORM, View};
 use crate::fields::{Fields, Problem};
 use crate::kinds::Thing;
 use crate::notes::Notes;
-use crate::routes::{Number, Routes};
+use crate::routes::{MOST_WILDCARDS_OF_A_DEVICE, Number, Routes, is_wildcard};
 use crate::template::Said;
 use crate::wish::{AskError, Wish};
 use cave_home_hub::{Control, DeviceInfo, Home, NewEntity, OwnEntity, Refused};
 use serde_json::{Map, Value};
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use time::OffsetDateTime;
@@ -28,6 +29,12 @@ pub const MAX_ENTITIES: usize = 4096;
 pub const MAX_DEVICES: usize = 512;
 /// The most things that belong to one device.
 pub const MAX_ENTITIES_OF_A_DEVICE: usize = 256;
+/// The most things that do not say which device they belong to.
+pub const MAX_ENTITIES_WITHOUT_DEVICE: usize = 1024;
+
+/// How many rooms there can be before a device makes no new one. The household
+/// can have more.
+const MAX_ROOMS: usize = 64;
 
 /// The most bytes of a message that is looked at.
 const MAX_MESSAGE: usize = 1024 * 1024;
@@ -64,8 +71,27 @@ struct Held {
     told: Option<View>,
     /// When the home would have been told everything if it was told evenly.
     even: Option<Instant>,
+    /// The same for what has changed about it.
+    even_changes: Option<Instant>,
+    /// How it is announced now, while that has to wait.
+    waiting: Option<Box<(Entity, u64)>>,
     /// When it is looked at again.
     due: Option<Instant>,
+}
+
+/// A device and its things.
+struct Family {
+    count: usize,
+    /// What it has said about itself, and what the home is told of that.
+    said: DeviceInfo,
+    settled: DeviceInfo,
+}
+
+/// A message that those who listen hear one after the other.
+struct Hearing {
+    topic: String,
+    said: Said<'static>,
+    listeners: VecDeque<(Number, Vec<String>)>,
 }
 
 /// The place of a thing in the home.
@@ -83,8 +109,10 @@ pub struct Devices {
     by_id: HashMap<Id, Number>,
     by_unique_id: HashMap<(String, String), Number>,
     by_source: HashMap<String, BTreeSet<Number>>,
-    /// How many things each device has.
-    counts: HashMap<String, usize>,
+    /// The devices, by what each is known by first, and how many things have
+    /// none.
+    families: HashMap<String, Family>,
+    alone: usize,
     /// What the home knows from before and nobody has announced again yet, by
     /// domain and unique id.
     remembered: HashSet<(String, String)>,
@@ -95,6 +123,16 @@ pub struct Devices {
     /// When that is looked at again.
     look_at: Option<Instant>,
     notes: Notes,
+    hearing: Option<Hearing>,
+    /// A message at which the tests have the hub fail.
+    #[cfg(test)]
+    fails_at: Option<&'static str>,
+}
+
+/// What `work` makes, `None` if the hub fails at it. What a device says can be
+/// something nobody has thought of, and then the others go on.
+fn unless_it_fails<T>(work: impl FnOnce() -> T) -> Option<T> {
+    catch_unwind(AssertUnwindSafe(work)).ok()
 }
 
 impl Devices {
@@ -115,7 +153,11 @@ impl Devices {
             by_id: HashMap::new(),
             by_unique_id: HashMap::new(),
             by_source: HashMap::new(),
-            counts: HashMap::new(),
+            families: HashMap::new(),
+            alone: 0,
+            hearing: None,
+            #[cfg(test)]
+            fails_at: None,
             routes: Routes::default(),
             due: BTreeSet::new(),
             native: HashSet::new(),
@@ -126,11 +168,31 @@ impl Devices {
         devices
     }
 
-    /// Take in a message.
+    /// Take in a message, with everybody who listens.
     ///
     /// # Errors
     /// The home has stopped.
+    #[cfg(test)]
     pub fn hear(
+        &mut self,
+        topic: &str,
+        payload: &[u8],
+        is_kept: bool,
+        now: Now,
+    ) -> Result<(), Refused> {
+        self.open(topic, payload, is_kept, now)?;
+        while self.is_hearing() {
+            self.hear_next(now)?;
+        }
+        Ok(())
+    }
+
+    /// Take in a message. Those who listen hear it one after the other, with
+    /// [`hear_next`](Self::hear_next).
+    ///
+    /// # Errors
+    /// The home has stopped.
+    pub fn open(
         &mut self,
         topic: &str,
         payload: &[u8],
@@ -140,30 +202,78 @@ impl Devices {
         if let Some(place) = Place::read(&self.prefix, topic) {
             let read = std::str::from_utf8(payload)
                 .map_err(|_| Problem::NotReadable)
-                .and_then(|payload| announcement::read(place, payload));
+                .and_then(|payload| {
+                    unless_it_fails(|| announcement::read(place, payload))
+                        .unwrap_or(Err(Problem::Failed))
+                });
             self.announce(topic, read, now)?;
         }
         let listeners = self.routes.listeners(topic, is_kept);
         if listeners.is_empty() || payload.len() > MAX_MESSAGE {
             return Ok(());
         }
-        let Ok(text) = std::str::from_utf8(payload) else {
-            return Ok(());
-        };
-        // Read once for all of them.
-        let said = Said::new(text, is_kept);
-        for (number, filters) in listeners {
-            let Some(held) = self.held.get_mut(&number) else {
-                continue;
-            };
-            let entity_id = held.shown.as_ref().map(|shown| &*shown.entity_id);
-            let entity_id = entity_id.unwrap_or_default();
-            held.entity.hear(topic, &said, entity_id, now, |filter| {
-                filters.iter().any(|known| known == filter)
+        if let Ok(text) = std::str::from_utf8(payload) {
+            self.hearing = Some(Hearing {
+                topic: topic.to_owned(),
+                // Read once for all of them.
+                said: Said::new(text.to_owned(), is_kept),
+                listeners: listeners.into(),
             });
-            self.show(number, now.0)?;
         }
         Ok(())
+    }
+
+    /// Whether somebody has still to hear the last message.
+    pub const fn is_hearing(&self) -> bool {
+        self.hearing.is_some()
+    }
+
+    /// Have the next one hear it.
+    ///
+    /// # Errors
+    /// The home has stopped.
+    pub fn hear_next(&mut self, now: Now) -> Result<(), Refused> {
+        let Some(mut hearing) = self.hearing.take() else {
+            return Ok(());
+        };
+        let Some((number, filters)) = hearing.listeners.pop_front() else {
+            return Ok(());
+        };
+        let Hearing { topic, said, .. } = &hearing;
+        let has_failed = self.held.get_mut(&number).is_some_and(|held| {
+            let entity_id = held.shown.as_ref().map(|shown| &*shown.entity_id);
+            let entity_id = entity_id.unwrap_or_default();
+            let entity = &mut held.entity;
+            let heard = unless_it_fails(|| {
+                #[cfg(test)]
+                assert_ne!(self.fails_at, Some(&*said.text));
+                entity.hear(topic, said, entity_id, now, |filter| {
+                    filters.iter().any(|known| known == filter)
+                });
+            });
+            heard.is_none()
+        });
+        if !hearing.listeners.is_empty() {
+            self.hearing = Some(hearing);
+        }
+        if has_failed {
+            self.set_aside(number)
+        } else {
+            self.show(number, now.0)
+        }
+    }
+
+    /// The hub has failed at what the thing `number` said. It is not available
+    /// until it is announced again, and the others go on.
+    fn set_aside(&mut self, number: Number) -> Result<(), Refused> {
+        if let Some(held) = self.held.get(&number) {
+            let source = held.source.clone();
+            self.notes.say(&source, &Problem::Failed);
+            if let Some(numbers) = self.by_source.get_mut(&source) {
+                numbers.remove(&number);
+            }
+        }
+        self.release(number)
     }
 
     fn announce(
@@ -249,30 +359,33 @@ impl Devices {
     ) -> Result<Result<(), Problem>, Refused> {
         let hash = hash(fields);
         let before = self.by_id.get(&id).copied();
-        if let Some(held) = before.and_then(|number| self.held.get(&number)) {
+        if let Some(held) = before.and_then(|number| self.held.get_mut(&number)) {
             if held.source != topic {
                 return Ok(Err(Problem::OtherPlace));
             }
             if held.hash == hash {
+                held.waiting = None;
                 return Ok(Ok(()));
             }
         }
-        let entity = match Entity::read(id.0, Fields(fields)) {
+        let read = unless_it_fails(|| Entity::read(id.0, Fields(fields)));
+        let entity = match read.unwrap_or(Err(Problem::Failed)) {
             Ok(entity) => entity,
             Err(problem) => return Ok(Err(problem)),
         };
         if let Some(number) = before {
-            return self.change(number, entity, hash, now);
+            return self.change_in_time(number, entity, hash, now);
         }
         let number = self.next;
-        let held = match self.newcomer(id, topic, entity, hash, number) {
+        let held = match self.newcomer(id, topic, entity, hash) {
             Ok(held) => held,
             Err(problem) => return Ok(Err(problem)),
         };
         self.next += 1;
-        if let Some(device) = &held.device {
-            *self.counts.entry(device.clone()).or_default() += 1;
-        }
+        self.count(
+            held.device.as_ref(),
+            held.entity.description.device.as_ref(),
+        );
         let unique = (held.id.0.to_owned(), held.unique_id.clone());
         self.by_unique_id.insert(unique, number);
         self.by_id.insert(held.id.clone(), number);
@@ -290,11 +403,10 @@ impl Devices {
         &self,
         id: Id,
         topic: &str,
-        entity: Entity,
+        mut entity: Entity,
         hash: u64,
-        number: Number,
     ) -> Result<Held, Problem> {
-        let description = &entity.description;
+        let description = &mut entity.description;
         // Without an id of its own it is told from others by its place.
         let unique_id = description
             .unique_id
@@ -304,19 +416,16 @@ impl Devices {
         if self.by_unique_id.contains_key(&unique) {
             return Err(Problem::SameId);
         }
+        let is_known = self.remembered.contains(&unique);
+        // One the household has already is not taken away from it.
+        description.is_wanted |= is_known;
         let device = description.device.as_ref().and_then(device_key);
-        let count = device.as_ref().and_then(|device| self.counts.get(device));
-        if count.is_some_and(|count| *count >= MAX_ENTITIES_OF_A_DEVICE) {
-            return Err(Problem::DeviceFull);
+        self.check_room(device.as_ref(), is_known)?;
+        if !is_known && self.held.len() + self.remembered.len() >= MAX_ENTITIES {
+            return Err(Problem::HomeFull);
         }
-        let is_new_device = device.is_some() && count.is_none();
-        if !self.remembered.contains(&unique) {
-            let entities = self.held.len() + self.remembered.len();
-            if entities >= MAX_ENTITIES || (is_new_device && self.counts.len() >= MAX_DEVICES) {
-                return Err(Problem::HomeFull);
-            }
-        }
-        self.routes.check(&entity.topics(), number)?;
+        let topics = entity.topics();
+        self.check_topics(&topics, device.as_ref(), None)?;
         Ok(Held {
             entity,
             source: topic.to_owned(),
@@ -327,8 +436,151 @@ impl Devices {
             shown: None,
             told: None,
             even: None,
+            even_changes: None,
+            waiting: None,
             due: None,
         })
+    }
+
+    /// Whether there is room for one more thing of `device`.
+    fn check_room(&self, device: Option<&String>, is_known: bool) -> Result<(), Problem> {
+        let Some(device) = device else {
+            return if is_known || self.alone < MAX_ENTITIES_WITHOUT_DEVICE {
+                Ok(())
+            } else {
+                Err(Problem::DeviceFull)
+            };
+        };
+        match self.families.get(device) {
+            Some(family) if family.count >= MAX_ENTITIES_OF_A_DEVICE => Err(Problem::DeviceFull),
+            None if !is_known && self.families.len() >= MAX_DEVICES => Err(Problem::HomeFull),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether there is room for the thing `number` of `device` to listen to
+    /// `topics`.
+    fn check_topics(
+        &self,
+        topics: &[String],
+        device: Option<&String>,
+        number: Option<Number>,
+    ) -> Result<(), Problem> {
+        let own = topics.iter().filter(|topic| is_wildcard(topic)).count();
+        if own > 0 {
+            let others = self
+                .held
+                .iter()
+                .filter(|(other, held)| Some(**other) != number && held.device.as_ref() == device);
+            let topics = others.flat_map(|(_, held)| held.entity.topics());
+            let others = topics.filter(|topic| is_wildcard(topic));
+            if own + others.count() > MOST_WILDCARDS_OF_A_DEVICE {
+                return Err(Problem::ListenersFull);
+            }
+        }
+        self.routes.check(topics)
+    }
+
+    /// Count one more thing of `device`, which has said `info` about itself.
+    fn count(&mut self, device: Option<&String>, info: Option<&DeviceInfo>) {
+        let Some((device, info)) = device.zip(info) else {
+            self.alone += 1;
+            return;
+        };
+        if let Some(family) = self.families.get_mut(device) {
+            family.count += 1;
+        } else {
+            let family = Family {
+                count: 1,
+                said: info.clone(),
+                settled: self.settle(info.clone()),
+            };
+            self.families.insert(device.clone(), family);
+        }
+    }
+
+    /// The same for one less.
+    fn uncount(&mut self, device: Option<&String>) {
+        let Some(device) = device else {
+            self.alone -= 1;
+            return;
+        };
+        if let Some(family) = self.families.get_mut(device) {
+            family.count -= 1;
+            if family.count == 0 {
+                self.families.remove(device);
+            }
+        }
+    }
+
+    /// `device` as the home is told. The home keeps every name it has ever
+    /// heard for a device, and every room, so there is an end to both.
+    fn settle(&self, mut device: DeviceInfo) -> DeviceInfo {
+        let known = self.home.devices().list().into_iter().find(|known| {
+            let mut identifiers = device.identifiers.iter();
+            identifiers.any(|name| known.identifiers.contains(name))
+                || device
+                    .connections
+                    .iter()
+                    .any(|name| known.connections.contains(name))
+        });
+        if let Some(known) = known {
+            for (names, known) in [
+                (&mut device.identifiers, &known.identifiers),
+                (&mut device.connections, &known.connections),
+            ] {
+                let mut room = MAX_NAMES.saturating_sub(known.len());
+                names.retain(|name| {
+                    let is_new = !known.contains(name);
+                    let has_room = !is_new || room > 0;
+                    room -= usize::from(is_new && has_room);
+                    has_room
+                });
+            }
+        }
+        device.suggested_area = device.suggested_area.filter(|room| {
+            let rooms = self.home.areas().list();
+            let is_room = |known: &str| known.to_lowercase() == room.to_lowercase();
+            rooms.len() < MAX_ROOMS || rooms.iter().any(|known| is_room(&known.name))
+        });
+        device
+    }
+
+    /// The same as the last time, if it has said the same.
+    fn settled(&mut self, key: Option<&String>, device: DeviceInfo) -> DeviceInfo {
+        let known = key.and_then(|key| self.families.get(key));
+        if let Some(family) = known.filter(|family| family.said == device) {
+            return family.settled.clone();
+        }
+        let settled = self.settle(device.clone());
+        if let Some(family) = key.and_then(|key| self.families.get_mut(key)) {
+            family.said = device;
+            family.settled = settled.clone();
+        }
+        settled
+    }
+
+    /// The announcement of the thing `number` has changed. One that changes all
+    /// the time does so as often as the home is told about a thing.
+    fn change_in_time(
+        &mut self,
+        number: Number,
+        entity: Entity,
+        hash: u64,
+        now: Now,
+    ) -> Result<Result<(), Problem>, Refused> {
+        let Some(held) = self.held.get_mut(&number) else {
+            return Ok(Ok(()));
+        };
+        if held.waiting.is_none() {
+            if let Ok(even) = in_time(held.even_changes, now.0) {
+                held.even_changes = Some(even);
+                return self.change(number, entity, hash, now);
+            }
+        }
+        held.waiting = Some(Box::new((entity, hash)));
+        self.show(number, now.0)?;
+        Ok(Ok(()))
     }
 
     /// The announcement of the thing `number` has changed.
@@ -339,12 +591,33 @@ impl Devices {
         hash: u64,
         now: Now,
     ) -> Result<Result<(), Problem>, Refused> {
-        if let Err(problem) = self.routes.check(&entity.topics(), number) {
+        let Some(held) = self.held.get(&number) else {
+            return Ok(Ok(()));
+        };
+        let device = entity.description.device.as_ref().and_then(device_key);
+        let is_other = held.device != device;
+        // What the household has is not taken away from it by a device.
+        entity.description.is_wanted |= held.shown.is_some();
+        let checked = if is_other {
+            self.check_room(device.as_ref(), false)
+        } else {
+            Ok(())
+        };
+        let topics = entity.topics();
+        let checked =
+            checked.and_then(|()| self.check_topics(&topics, device.as_ref(), Some(number)));
+        if let Err(problem) = checked {
             return Ok(Err(problem));
+        }
+        if is_other {
+            let before = held.device.clone();
+            self.count(device.as_ref(), entity.description.device.as_ref());
+            self.uncount(before.as_ref());
         }
         let Some(held) = self.held.get_mut(&number) else {
             return Ok(Ok(()));
         };
+        held.device = device;
         entity.take_over(&held.entity);
         let before = held.entity.topics();
         let is_same = held.entity.description == entity.description;
@@ -396,6 +669,11 @@ impl Devices {
             ..
         } = held.entity.description.clone();
         let unique = (domain, held.unique_id.clone());
+        let key = held.device.clone();
+        let device = device.map(|device| self.settled(key.as_ref(), device));
+        let Some(held) = self.held.get(&number) else {
+            return Ok(());
+        };
         let new = |name: String| NewEntity {
             platform: PLATFORM.to_owned(),
             unique_id: unique.1.clone(),
@@ -490,14 +768,7 @@ impl Devices {
         if let Some(due) = held.due {
             self.due.remove(&(due, number));
         }
-        if let Some(device) = held.device {
-            if let Some(count) = self.counts.get_mut(&device) {
-                *count -= 1;
-                if *count == 0 {
-                    self.counts.remove(&device);
-                }
-            }
-        }
+        self.uncount(held.device.as_ref());
         self.by_unique_id
             .remove(&(held.id.0.to_owned(), held.unique_id));
         self.by_id.remove(&held.id);
@@ -516,19 +787,21 @@ impl Devices {
             .as_ref()
             .filter(|_| held.told.as_ref() != Some(&view))
         {
-            let even = held.even.map_or(now, |even| even.max(now));
-            let earliest = even.checked_sub(EACH * (AT_ONCE - 1)).unwrap_or(now);
-            if earliest <= now {
+            let in_time = in_time(held.even, now);
+            if let Ok(even) = in_time {
                 let told = match view.clone() {
                     View::Away => own.set_available(false),
                     View::There(state, attributes) => own.report(&state, attributes),
                 };
                 unless_stopped(told)?;
                 held.told = Some(view);
-                held.even = Some(even + EACH);
-            } else {
-                later = Some(later.map_or(earliest, |later| later.min(earliest)));
+                held.even = Some(even);
             }
+            later = later.into_iter().chain(in_time.err()).min();
+        }
+        if held.waiting.is_some() {
+            let moment = in_time(held.even_changes, now).err().unwrap_or(now);
+            later = Some(later.map_or(moment, |later| later.min(moment)));
         }
         if held.due != later {
             if let Some(due) = held.due {
@@ -558,6 +831,17 @@ impl Devices {
             if let Some(held) = self.held.get_mut(&number) {
                 held.due = None;
                 held.entity.pass(now.0);
+                let even = in_time(held.even_changes, now.0);
+                if let Some((even, change)) = even.ok().zip(held.waiting.take_if(|_| even.is_ok()))
+                {
+                    held.even_changes = Some(even);
+                    let source = held.source.clone();
+                    let (entity, hash) = *change;
+                    if let Err(problem) = self.change(number, entity, hash, now)? {
+                        self.notes.say(&source, &problem);
+                    }
+                    continue;
+                }
             }
             self.show(number, now.0)?;
         }
@@ -636,7 +920,8 @@ impl Devices {
         let there = held.filter(|held| held.entity.view() != View::Away);
         let Held { entity, shown, .. } = there.ok_or_else(not_connected)?;
         let shown = shown.as_ref().ok_or_else(not_connected)?;
-        let (messages, then) = entity.ask(wish, &shown.entity_id, now)?;
+        let asked = unless_it_fails(|| entity.ask(wish, &shown.entity_id, now));
+        let (messages, then) = asked.unwrap_or(Err(AskError::Template))?;
         Ok(Asked {
             number,
             messages,
@@ -661,6 +946,19 @@ impl Devices {
                 let _ = shown.own.set_available(false);
             }
         }
+    }
+}
+
+/// Whether something can be told about a thing at `now` that would have been told
+/// everything at `even` if it was told evenly: when that is now, or else the
+/// moment from which on it can.
+fn in_time(even: Option<Instant>, now: Instant) -> Result<Instant, Instant> {
+    let even = even.map_or(now, |even| even.max(now));
+    let earliest = even.checked_sub(EACH * (AT_ONCE - 1)).unwrap_or(now);
+    if earliest <= now {
+        Ok(even + EACH)
+    } else {
+        Err(earliest)
     }
 }
 

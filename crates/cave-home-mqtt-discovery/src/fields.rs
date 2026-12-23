@@ -45,8 +45,10 @@ pub enum Problem {
     OtherPlace,
     /// It listens to everything devices say.
     ListensToAll,
-    /// Too many things listen to one topic.
+    /// Too many things, or too many of the device, listen with a wildcard.
     ListenersFull,
+    /// The hub has failed at it.
+    Failed,
     /// The device has as many things as one can have.
     DeviceFull,
     /// The home has as many things, or devices, as there is room for.
@@ -80,8 +82,9 @@ impl fmt::Display for Problem {
             }
             Self::SameId => f.write_str("another one has the same `unique_id`"),
             Self::OtherPlace => f.write_str("it has introduced itself in another place already"),
+            Self::Failed => f.write_str("your hub cannot deal with it"),
             Self::ListensToAll => f.write_str("it wants to hear everything your devices say"),
-            Self::ListenersFull => f.write_str("too many others listen to the same topic"),
+            Self::ListenersFull => f.write_str("too many parts listen to many topics at once"),
             Self::DeviceFull => f.write_str("its device has too many parts"),
             Self::HomeFull => f.write_str("there are more devices than your hub has room for"),
         }
@@ -247,11 +250,13 @@ impl<'a> Fields<'a> {
     /// Where the device says something.
     pub fn heard_on(self, name: &'static str) -> Result<Option<String>, Problem> {
         let topic = self.topic(name, valid_topic_filter)?;
-        // No device needs that, and each message would go to it.
-        if topic
-            .as_ref()
-            .is_some_and(|topic| topic.starts_with(['#', '+']))
-        {
+        // No device needs all of it, and each message would go to it. Two
+        // levels say what it is about: `+/+/gateway/sensor/+`.
+        let is_about_all = |topic: &String| {
+            let own = topic.split('/').filter(|level| !["+", "#"].contains(level));
+            topic.starts_with(['#', '+']) && own.count() < 2
+        };
+        if topic.as_ref().is_some_and(is_about_all) {
             return Err(Problem::ListensToAll);
         }
         Ok(topic)

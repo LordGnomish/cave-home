@@ -22,7 +22,7 @@ fn on_one_line(topic: &str) -> String {
 #[derive(Default)]
 pub struct Notes {
     /// What was said about what, until it is no longer so.
-    said: HashMap<String, String>,
+    pub said: HashMap<String, String>,
     is_full: bool,
 }
 
