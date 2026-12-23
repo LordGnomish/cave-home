@@ -12,6 +12,7 @@ its name leads there.
 | Philips Hue | nothing: `sudo cave-home hue pair 192.0.2.21` |
 | KNX | `knx:` |
 | Who is at home, zones, the sun | `person:`, `zone:`, `sun:`, `device_tracker:` |
+| [Calendars](calendars.md): the days of the bins, the family | `calendar:` |
 | What has happened | `recorder:` |
 | Messages to your phones | [`notifications.yaml`](../../crates/cave-home-notify/src/lib.rs) |
 

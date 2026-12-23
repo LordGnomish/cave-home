@@ -34,6 +34,7 @@ begins with `https://` or `webcal://`.
 next to `configuration.yaml`, and not in a picture that you show to somebody:
 
 ```yaml
+# secrets.yaml
 bins_calendar: "https://example.org/bins.ics?key=1234"
 ```
 
@@ -55,17 +56,21 @@ an address with `http://`. Such an address is not protected on its way.
 On the evening before the bins are collected, at seven:
 
 ```yaml
-- alias: Put out the bins
-  triggers:
-    - trigger: calendar
-      entity_id: calendar.bins
-      event: start
-      offset: "-05:00:00"
-  actions:
-    - action: light.turn_on
-      target:
-        entity_id: light.hallway
+automation:
+  - alias: Put out the bins
+    triggers:
+      - trigger: calendar
+        entity_id: calendar.bins
+        event: start
+        offset: "-05:00:00"
+    actions:
+      - action: light.turn_on
+        target:
+          entity_id: light.hallway
 ```
+
+In a file of its own, `automations.yaml`, the rule stands without the first
+line.
 
 A day begins at midnight, and `offset` is five hours before that. In a rule,
 `{{ trigger.calendar_event.summary }}` is the name of what comes, and
