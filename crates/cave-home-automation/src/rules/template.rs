@@ -398,12 +398,22 @@ fn outside(tokens: &[Token<'_>]) -> Vec<usize> {
 
 fn kind(tokens: &[Token<'_>], variables: &BTreeMap<&str, Kind>) -> Kind {
     let outside = outside(tokens);
-    let signs = |wanted: &[char]| {
-        outside
-            .iter()
-            .copied()
-            .find(|index| matches!(tokens[*index], Token::Sign(sign) if wanted.contains(&sign)))
-    };
+    // The signs between two values. A `-` behind another sign, or in front of
+    // everything, belongs to the value that follows.
+    let between: Vec<(usize, char)> = outside
+        .iter()
+        .filter_map(|&index| {
+            let is_behind_a_value = match tokens[..index].last()? {
+                Token::Sign(before) => matches!(before, ')' | ']' | '}'),
+                _ => true,
+            };
+            match tokens[index] {
+                Token::Sign(sign) if is_behind_a_value => Some((index, sign)),
+                _ => None,
+            }
+        })
+        .collect();
+    let has = |wanted: &[char]| between.iter().any(|(_, sign)| wanted.contains(sign));
     let is_question = outside.iter().any(|index| {
         matches!(
             tokens[*index],
@@ -414,15 +424,38 @@ fn kind(tokens: &[Token<'_>], variables: &BTreeMap<&str, Kind>) -> Kind {
     if is_question {
         return Kind::Other;
     }
-    if signs(&['~']).is_some() {
+    if has(&['~']) {
         return Kind::Text;
     }
     // Only numbers can be subtracted and divided.
-    if signs(&['-', '/', '%']).is_some() {
+    if has(&['-', '/', '%']) {
         return Kind::Number;
     }
-    if let Some(sign) = signs(&['+', '*']) {
-        return kind(&tokens[..sign], variables);
+    let mut parts = between
+        .iter()
+        .filter(|(_, sign)| matches!(sign, '+' | '*'))
+        .peekable();
+    if let Some((first, _)) = parts.peek() {
+        let mut so_far = kind(&tokens[..*first], variables);
+        while let Some((place, sign)) = parts.next() {
+            // What is added is of the same kind.
+            if *sign == '+' {
+                break;
+            }
+            let end = parts.peek().map_or(tokens.len(), |(next, _)| *next);
+            let factor = match &tokens[place + 1..end] {
+                // `**` is for numbers only.
+                [Token::Sign('*'), ..] => Kind::Number,
+                factor => kind(factor, variables),
+            };
+            so_far = match (so_far, factor) {
+                // `2 * 'ab'` is a text.
+                (Kind::Text, _) | (_, Kind::Text) => Kind::Text,
+                (Kind::Number, Kind::Number) => Kind::Number,
+                _ => Kind::Other,
+            };
+        }
+        return so_far;
     }
     let last_filter = outside
         .iter()
@@ -446,7 +479,7 @@ fn kind(tokens: &[Token<'_>], variables: &BTreeMap<&str, Kind>) -> Kind {
         };
     }
     match tokens {
-        [Token::Number(_)] => Kind::Number,
+        [Token::Number(_)] | [Token::Sign('-' | '+'), ..] => Kind::Number,
         [Token::Text(_)] => Kind::Text,
         [Token::Name(name)] => variables.get(name).copied().unwrap_or(Kind::Other),
         [Token::Name(STATES), Token::Sign('('), ..] if outside.len() == 2 => Kind::Text,
