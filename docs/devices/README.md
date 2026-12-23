@@ -19,6 +19,7 @@ its name leads there.
 | Devices with [ESPHome](esphome.md) | `esphome:` |
 | Who is at home, zones, the sun | `person:`, `zone:`, `sun:`, `device_tracker:` |
 | Switches, numbers and texts of your own, counters, timers, weekly plans, scenes, scripts | [`input_boolean:`, `timer:`, `scene:` and others](helpers.md) |
+| Several things as one: lamps, blinds, people, the mean of some sensors | [`group:` and `platform: group`](groups.md) |
 | What has happened | `recorder:` |
 | Messages to your phones | [`notifications.yaml`](../../crates/cave-home-notify/src/lib.rs) |
 

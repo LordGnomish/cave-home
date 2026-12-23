@@ -115,6 +115,13 @@ const ELSEWHERE: [(&str, &str); 3] = [
     ),
 ];
 
+/// Where that stands which people look for in the section `name`.
+#[must_use]
+pub fn elsewhere(name: &str) -> Option<&'static str> {
+    let found = ELSEWHERE.iter().find(|(known, _)| *known == name);
+    found.map(|(_, instead)| *instead)
+}
+
 /// The file of a home while its parts read their sections.
 pub struct Reading {
     folder: PathBuf,
@@ -376,8 +383,8 @@ impl Reading {
 
     /// The sections that nobody has read.
     fn tell_the_others(&mut self) {
-        let elsewhere = ELSEWHERE.iter().map(|(name, _)| *name);
-        let known: Vec<&str> = self.known.iter().copied().chain(elsewhere).collect();
+        let others = ELSEWHERE.iter().map(|(name, _)| *name);
+        let known: Vec<&str> = self.known.iter().copied().chain(others).collect();
         for section in &self.now.sections {
             let name = section.name.as_str();
             if self.known.contains(&name) || name == SAYS_NOTHING {
@@ -393,8 +400,8 @@ impl Reading {
                 continue;
             }
             let mut tell = |what: String| self.said.push(Problem::new(&section.place, what));
-            if let Some((_, instead)) = ELSEWHERE.iter().find(|(known, _)| *known == name) {
-                tell((*instead).to_owned());
+            if let Some(instead) = elsewhere(name) {
+                tell(instead.to_owned());
                 continue;
             }
             if let Some(near) = cave_home_configuration::nearest(name, known.iter().copied()) {
