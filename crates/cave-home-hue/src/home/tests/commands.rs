@@ -5,8 +5,6 @@ use super::bridge::{Obeys, Seen};
 use super::house::{House, ROOMS, house, quick};
 use super::support::{TestError, TestResult, within};
 use crate::home::devices::Pace;
-use crate::home::{LightChange, LightColor};
-use cave_home_hub::ControlError;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -87,16 +85,12 @@ async fn a_room_is_switched_with_one_command() -> TestResult {
 async fn a_lamp_is_given_a_colour_and_a_white() -> TestResult {
     let house = House::start(house(1, &["Kitchen"])).await?;
     let lamp = "light.lamp_1";
-    let change = |color| LightChange {
-        color: Some(color),
-        ..LightChange::default()
-    };
-    within(
-        house
-            .devices
-            .set_light(lamp, change(LightColor::Rgb(255, 120, 0))),
-    )
-    .await??;
+    house
+        .light(
+            "turn_on",
+            json!({"entity_id": lamp, "rgb_color": [255, 120, 0]}),
+        )
+        .await?;
     house
         .until("the lamp has its colour", || {
             house
@@ -109,12 +103,12 @@ async fn a_lamp_is_given_a_colour_and_a_white() -> TestResult {
 
     // 1000 K is more than the lamp can: it is as warm as it gets.
     for (kelvin, mirek, shown) in [(2700, 370, 2702), (1000, 500, 2000)] {
-        within(
-            house
-                .devices
-                .set_light(lamp, change(LightColor::Kelvin(kelvin))),
-        )
-        .await??;
+        house
+            .light(
+                "turn_on",
+                json!({"entity_id": lamp, "color_temp_kelvin": kelvin}),
+            )
+            .await?;
         house
             .until("the lamp has its white", || {
                 let found = house.attribute(lamp, "color_temp_kelvin");
@@ -128,10 +122,51 @@ async fn a_lamp_is_given_a_colour_and_a_white() -> TestResult {
             json!({"on": {"on": true}, "color_temperature": {"mirek": mirek}})
         );
     }
-    let nobody = house
-        .devices
-        .set_light("light.none", LightChange::default());
-    assert_eq!(within(nobody).await?, Err(ControlError::NotSupported));
+    house.stop().await
+}
+
+#[tokio::test]
+async fn a_lamp_is_asked_for_a_colour_as_far_as_it_has_any() -> TestResult {
+    let mut known = house(3, &["Kitchen"]);
+    for light in &mut known {
+        let without = match light["id"].as_str() {
+            Some("l1") => &["color_temperature"][..],
+            Some("l2") => &["color"],
+            Some("l3") => &["color", "color_temperature"],
+            _ => continue,
+        };
+        if let Some(light) = light.as_object_mut() {
+            light.retain(|name, _| !without.contains(&name.as_str()));
+        }
+    }
+    let house = House::start(known).await?;
+    let on = json!({"on": true});
+    // The colour that is next to the white, the white that is next to the
+    // colour, and nothing but on for a lamp that has neither.
+    for (lamp, asked, sent) in [
+        (
+            "light.lamp_1",
+            json!({"color_temp_kelvin": 2732}),
+            json!({"on": on, "color": {"xy": {"x": 0.522, "y": 0.387}}}),
+        ),
+        (
+            "light.lamp_2",
+            json!({"color_name": "orange"}),
+            json!({"on": on, "color_temperature": {"mirek": 500}}),
+        ),
+        (
+            "light.lamp_3",
+            json!({"color_name": "orange"}),
+            json!({ "on": on }),
+        ),
+    ] {
+        let mut data = asked;
+        data["entity_id"] = json!(lamp);
+        house.light("turn_on", data).await?;
+        house.is(lamp, "on").await?;
+        let last = house.bridge.commands().pop().ok_or("no command")?;
+        assert_eq!(last.body, sent, "{lamp}");
+    }
     house.stop().await
 }
 

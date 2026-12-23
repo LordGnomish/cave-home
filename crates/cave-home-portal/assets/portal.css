@@ -223,6 +223,12 @@ ul {
   max-width: 100%;
 }
 
+/* The second one of a lock that is jammed is no larger than the first. */
+.tile form + form {
+  flex-grow: 0;
+  margin-left: auto;
+}
+
 /* As wide as its longest word, and never wider than what the icon leaves. */
 .about,
 .name {

@@ -119,13 +119,14 @@ struct Device {
 impl Control for Device {
     fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
         Box::pin(async move {
+            let state = match command {
+                Command::TurnOn(_) => "on",
+                Command::TurnOff(_) => "off",
+                _ => return Err(ControlError::NotSupported),
+            };
             let _ = self.asked.send(command);
             match self.does {
                 Does::AsAsked => {
-                    let state = match command {
-                        Command::TurnOn { .. } => "on",
-                        Command::TurnOff => "off",
-                    };
                     if let Some(id) = self.id.get() {
                         let _ = self.home.report(id, state, Attributes::new());
                     }
