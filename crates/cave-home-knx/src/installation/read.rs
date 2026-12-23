@@ -432,10 +432,6 @@ impl Reader {
             _ => one,
         };
         for (index, item) in items.iter().enumerate() {
-            // Nobody reads on from there.
-            if self.problems.len() >= MAX_PROBLEMS {
-                return;
-            }
             let Value::Fields(fields) = &item.value else {
                 self.wrong(&field.name, item, Expected::Fields);
                 continue;
