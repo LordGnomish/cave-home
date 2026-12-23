@@ -143,6 +143,8 @@ async fn it_writes_down_what_happens_and_keeps_it_through_a_restart() -> TestRes
     assert_eq!(told(&history, &hall).last().map(String::as_str), Some("-"));
     let after = now()?;
     let states = history.states(&[&bath], 0, i64::MAX).remove(0).changes;
+    // Two clocks that count milliseconds, and never two states in one.
+    let (before, after) = (before - 10, after + 10);
     assert!(states.iter().all(|s| (before..=after).contains(&s.at)));
     let known = history.described(&bath, after).ok_or("no description")?;
     assert_eq!(known.name.as_deref(), Some("Bath"));
