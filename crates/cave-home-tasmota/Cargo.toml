@@ -1,0 +1,25 @@
+[package]
+name              = "cave-home-tasmota"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+repository.workspace   = true
+description = "cave-home-tasmota — what Tasmota devices say and understand over MQTT: topics, messages, a device that is getting known, commands. Pure logic, no network. Port method: clean-room from the public documentation; the firmware source was NOT read (ADR-036, Charter §6.1)"
+
+[package.metadata.cave-home]
+upstream    = "arendst/Tasmota (GPL-3.0, source NOT read)"
+port-method = "clean-room"
+spec-source = "Tasmota public documentation, https://tasmota.github.io/docs/ (the pages and what was taken from each: SOURCES.md) + MQTT 3.1.1 and 5.0 (OASIS) + RFC 8259 (JSON) + RFC 9542 (MAC addresses)"
+adr         = "ADR-036"
+
+[package.metadata.clean-room]
+component         = "The Tasmota firmware (the device side)"
+reason            = "The firmware is GPL-3.0 and may not be read for this crate (Charter §6.1, ADR-002). cave-home is the hub: it has to understand what the devices say, not to be one."
+spec-source       = "The public documentation for people who use Tasmota; SOURCES.md lists every page"
+prohibited-source = ["arendst/Tasmota firmware and its repository, issues and tests (NOT read)", "other implementations of its messages, Home Assistant's `tasmota` integration and HATasmota among them (NOT read)"]
+attestation       = "Implemented from the documentation; source not read. SOURCES.md names the one page that quotes a few lines of a driver, and says that nothing was taken from them."
+
+[lints]
+workspace = true
