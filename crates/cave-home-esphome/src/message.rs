@@ -3,11 +3,10 @@
 //! `ESPHome` native-API message-type registry.
 //!
 //! Every frame carries a numeric message type (the `id` of a message in the
-//! public `api.proto`). This enum is the registry for the core block — the
+//! `api.proto` that comes with `aioesphomeapi`, MIT). This enum is the registry for the core block — the
 //! connection handshake, device-info, entity listing, state streaming and log
-//! subscription messages, ids `1..=29`. Later message ids (Home Assistant
-//! service calls, time sync, the per-domain command messages, etc.) are
-//! Phase-2; see `parity.manifest.toml`.
+//! subscription messages, ids `1..=29`. What is in the messages, and those with
+//! higher ids that a home needs, is in [`crate::messages`].
 
 /// A native-API message type, identified by its `api.proto` id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

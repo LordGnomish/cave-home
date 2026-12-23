@@ -1,24 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 cave-home contributors
 //
-//! `cave-home-solar-sunspec` — a vendor-agnostic `SunSpec` register-map decoder
-//! for solar-inverter monitoring.
+//! `cave-home-solar-sunspec` — inverters, meters and batteries that speak
+//! `SunSpec`, in the home.
 //!
 //! # What this is
 //!
-//! `SunSpec` is an **open, public standard** maintained by the `SunSpec`
-//! Alliance (<https://sunspec.org/sunspec-information-model-specifications/>).
-//! It defines how solar inverters from SMA, Fronius, `SolarEdge`, Huawei,
-//! Goodwe, Kostal and others expose their data as a chain of typed *models*
-//! laid out in Modbus holding registers. This crate decodes that register map
-//! into typed, physical-unit readings — and then into plain sentences a
-//! household understands.
+//! `SunSpec` is an open, public standard of the `SunSpec` Alliance
+//! (<https://github.com/sunspec/models>). It says how solar inverters of many
+//! makers lay out what they know as a chain of typed *models* in Modbus
+//! registers.
 //!
-//! Everything here is **pure decode logic over a `&[u16]`**: no network, no
-//! serial port, no hardware. A caller reads the holding registers however it
-//! likes (TCP, RTU, a test fixture) and hands the words to this crate. The
-//! live transport and polling loop are deferred to Phase-1b — see the parity
-//! manifest.
+//! - `home` puts the devices into the running home: this is what a program
+//!   starts.
+//! - `modbus` is the connection to a device over Modbus TCP.
+//! - Everything else is what the registers mean: decoding over a `&[u16]`,
+//!   without a network. With `--no-default-features` the crate is only that.
 //!
 //! # Pipeline
 //!
@@ -30,8 +27,10 @@
 //! 3. [`scale`] — apply a `sunssf` power-of-ten scale factor to a raw point.
 //! 4. [`common`] — decode Model 1 (manufacturer / model / version / serial).
 //! 5. [`inverter`] — decode the inverter models (101/102/103 integer,
-//!    111/112/113 float) into an [`InverterReading`].
-//! 6. [`label`] — turn a reading into a grandma-friendly EN/DE/TR sentence.
+//!    111/112/113 float, 701) into an [`InverterReading`].
+//! 6. [`meter`], [`battery`], [`strings`] — the models for meters (201 to 204,
+//!    211 to 214), batteries (124, 713, 802) and the strings of a roof (160).
+//! 7. [`label`] — turn a reading into a grandma-friendly EN/DE/TR sentence.
 //!
 //! # Charter §6.3 grandma-friendly UX
 //!
@@ -69,25 +68,32 @@
 #![allow(clippy::cast_sign_loss)]
 #![allow(clippy::cast_possible_truncation)]
 
+pub mod battery;
 pub mod common;
 pub mod discovery;
 pub mod fault;
+#[cfg(feature = "home")]
+pub mod home;
 pub mod inverter;
 pub mod label;
 pub mod meter;
+#[cfg(feature = "home")]
+pub mod modbus;
 pub mod point;
 pub mod scale;
+pub mod strings;
 
 pub use common::{CommonModel, InverterFamily};
 pub use discovery::{DiscoveredModel, SUNSPEC_END_MODEL_ID, SUNSPEC_MARKER, discover};
 pub use fault::DecodeError;
-pub use inverter::{InverterPhase, InverterReading, OperatingState};
+pub use inverter::{InverterPhase, InverterReading, OperatingState, inverter_events};
 pub use label::{Lang, SolarStatus, describe};
 pub use meter::{MeterReading, decode_meter};
 pub use scale::ScaleFactor;
 
-/// Decode any supported inverter model — integer (101/102/103) or float
-/// (111/112/113) — from its payload, dispatching on the model id.
+/// Decode any supported inverter model — integer (101/102/103), float
+/// (111/112/113) or the newer one (701) — from its payload, dispatching on the
+/// model id.
 ///
 /// # Errors
 /// [`DecodeError::UnsupportedModel`] if `model_id` is not a known inverter
@@ -96,6 +102,7 @@ pub fn decode_inverter(model_id: u16, payload: &[u16]) -> Result<InverterReading
     match model_id {
         101..=103 => InverterReading::decode_integer(model_id, payload),
         111..=113 => InverterReading::decode_float(model_id, payload),
+        701 => InverterReading::decode_der(payload),
         _ => Err(DecodeError::UnsupportedModel { model_id }),
     }
 }
@@ -103,8 +110,7 @@ pub fn decode_inverter(model_id: u16, payload: &[u16]) -> Result<InverterReading
 /// Well-known TCP base registers where a `SunSpec` device places its `"SunS"`
 /// marker.
 ///
-/// A live transport (Phase-1b) probes these in order; the decode layer is
-/// address-agnostic. Source: `SunSpec` Modbus specification.
+/// They are looked at in this order; the decode layer is address-agnostic. Source: `SunSpec` Modbus specification.
 pub const SUNSPEC_BASE_REGISTERS: &[u16] = &[40_000, 50_000, 0];
 
 #[cfg(test)]
@@ -166,9 +172,9 @@ mod tests {
     fn float_model_dispatches_to_float_decoder() -> TestResult {
         let mut p = vec![0u16; 60];
         let bits = 2500.0f32.to_bits();
-        p[12] = (bits >> 16) as u16;
-        p[13] = (bits & 0xFFFF) as u16;
-        p[38] = 4; // MPPT
+        p[20] = (bits >> 16) as u16;
+        p[21] = (bits & 0xFFFF) as u16;
+        p[46] = 4; // MPPT
         let r = decode_inverter(111, &p)?;
         assert!((r.ac_power_w.ok_or("point is implemented")? - 2500.0).abs() < 1e-3);
         Ok(())

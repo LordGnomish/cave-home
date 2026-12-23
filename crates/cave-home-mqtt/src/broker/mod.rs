@@ -8,11 +8,15 @@
 //! It has no clock either. Whoever drives it tells it the time
 //! ([`Broker::advance`]), and it says when it wants to be told again
 //! ([`Broker::next_due`]).
+//!
+//! Nor does it have files. When somebody keeps what it knows, for after a power
+//! cut or an update, it says what has changed ([`kept`]).
 
 pub mod auth;
 mod away;
 mod expiry;
 pub mod hooks;
+pub mod kept;
 pub mod outgoing;
 pub mod retain;
 pub mod session;
@@ -22,9 +26,13 @@ use crate::broker::auth::{AclAction, Authenticator};
 use crate::broker::away::Away;
 use crate::broker::expiry::set_time_left;
 use crate::broker::hooks::{BrokerHook, PublishDecision, PublishEvent};
+use crate::broker::kept::{
+    Change, Changes, Clock, Kept, KeptClient, KeptLeave, KeptMessage, KeptProgress, KeptSession,
+    KeptWill, Pressing,
+};
 use crate::broker::outgoing::{Intake, Outgoing};
 use crate::broker::retain::{RetainedMessage, RetainedStore};
-use crate::broker::session::Session;
+use crate::broker::session::{Noted, Session};
 use crate::broker::topic::{topic_matches, valid_topic_filter, valid_topic_name};
 use crate::limits::{RetainedLimits, SessionLimits};
 use crate::metrics::BrokerMetrics;
@@ -37,8 +45,9 @@ use crate::v5::packet::{
 use crate::v5::property::Property;
 use crate::v5::reason::ReasonCode;
 use bytes::Bytes;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::num::{NonZeroU16, NonZeroU32};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -85,6 +94,22 @@ pub enum Action {
 /// these is one, so no device loses an identifier it is entitled to.
 pub const LOCAL_CLIENT_PREFIX: &str = "$local/";
 
+/// What has changed since it was last handed out ([`Broker::take_changes`]).
+/// What the sessions and the retained messages know themselves is there.
+#[derive(Default)]
+struct News {
+    /// The clients whose session has changed.
+    sessions: BTreeSet<String>,
+    /// The clients whose session was handed out and has ended.
+    ended: BTreeSet<String>,
+    /// The clients whose Will has changed.
+    wills: BTreeSet<String>,
+    /// The clients that had a Will when it was last handed out.
+    noted_wills: HashSet<String>,
+    /// How soon it has to be on disk, once somebody has not asked yet.
+    pressing: Option<Pressing>,
+}
+
 /// The clean-room MQTT broker decision core.
 pub struct Broker {
     config: BrokerConfig,
@@ -104,6 +129,8 @@ pub struct Broker {
     next_auto: u64,
     metrics: BrokerMetrics,
     hook: Option<Arc<dyn BrokerHook>>,
+    /// `None` when nobody keeps what the broker knows.
+    news: Option<News>,
 }
 
 impl Broker {
@@ -123,6 +150,7 @@ impl Broker {
             next_auto: 0,
             metrics: BrokerMetrics::default(),
             hook: None,
+            news: None,
         }
     }
 
@@ -169,6 +197,21 @@ impl Broker {
     #[must_use]
     pub const fn retained_limits(&self) -> RetainedLimits {
         self.retained.limits()
+    }
+
+    /// Whether `connect` comes from somebody the broker knows. Nothing happens
+    /// by this, and [`Self::connect`] asks again.
+    #[must_use]
+    pub fn signs_in(&self, connect: &ConnectV5) -> bool {
+        let password = connect.password.as_deref();
+        self.auth
+            .authenticate(connect.username.as_deref(), password)
+    }
+
+    /// `count` messages for a client have been left out on their way to it, for
+    /// the [metrics](BrokerMetrics::deliveries_dropped).
+    pub const fn have_been_left_out(&mut self, count: u64) {
+        self.metrics.on_deliveries_dropped(count);
     }
 
     /// The client identifier of the client whose message was the first one not
@@ -362,6 +405,8 @@ impl Broker {
                 .entry(client_id.clone())
                 .or_insert_with(|| Session::new(client_id.clone(), session_expiry));
             sess.connected = true;
+            sess.noted.session &=
+                sess.session_expiry_secs == session_expiry && sess.username == username;
             sess.session_expiry_secs = session_expiry;
             // What is kept in the session was for the user who had it before.
             if sess.username != username {
@@ -372,16 +417,20 @@ impl Broker {
                 sess.username = username;
             }
             sess.outgoing.connect(intake);
+            sess.earlier.clone_from(&sess.incoming_qos2);
         }
         self.away.remove(&client_id);
         if let Some(w) = will {
             self.wills.insert(client_id.clone(), w);
+            self.note_will(&client_id);
         }
+        if let Some(sess) = self.sessions.get_mut(&client_id) {
+            sess.noted.progress = false;
+        }
+        self.note_session(&client_id);
 
         self.metrics.on_client_connected();
-        if let Some(h) = self.hook.clone() {
-            h.on_connect(&client_id);
-        }
+        self.tell(|hook| hook.on_connect(&client_id));
 
         let mut props = Vec::new();
         if assigned {
@@ -480,7 +529,7 @@ impl Broker {
         clean_start: bool,
         actions: &mut Vec<Action>,
     ) -> Option<Will> {
-        let will = self.wills.remove(client_id);
+        let will = self.remove_will(client_id);
         let session = self.sessions.get(client_id);
         if session.is_some_and(|s| s.connected) {
             actions.push(Action::Drop {
@@ -494,6 +543,14 @@ impl Broker {
             self.end_session(client_id);
         }
         will.filter(|w| session_ends || will_delay_from(&w.properties) == 0)
+    }
+
+    /// Tell the hook what is happening. That goes on whatever the hook does with
+    /// it, a panic included.
+    fn tell(&self, news: impl FnOnce(&dyn BrokerHook)) {
+        if let Some(hook) = self.hook.as_deref() {
+            let _ = catch_unwind(AssertUnwindSafe(|| news(hook)));
+        }
     }
 
     // ---- Clients inside the process --------------------------------------
@@ -524,9 +581,7 @@ impl Broker {
         session.local = true;
         self.sessions.insert(client_id.clone(), session);
         self.metrics.on_client_connected();
-        if let Some(h) = self.hook.clone() {
-            h.on_connect(&client_id);
-        }
+        self.tell(|hook| hook.on_connect(&client_id));
         Some(client_id)
     }
 
@@ -585,8 +640,11 @@ impl Broker {
             PacketV5::PubRel(r) => {
                 // Publisher released a QoS 2 message: complete the handshake.
                 if let Some(s) = self.sessions.get_mut(client_id) {
-                    s.incoming_qos2.remove(&r.packet_id);
+                    s.recalled.remove(&r.packet_id);
+                    s.earlier.remove(&r.packet_id);
+                    s.noted.progress &= !s.incoming_qos2.remove(&r.packet_id);
                 }
+                self.note_session(client_id);
                 vec![Action::Send {
                     client_id: client_id.to_owned(),
                     packet: PacketV5::PubComp(PubCompV5 {
@@ -675,6 +733,7 @@ impl Broker {
         let dropped = sess.outgoing.take_dropped();
         self.metrics.on_deliveries_dropped(dropped);
         self.away.set_bytes(client_id, sess.outgoing.bytes());
+        self.note_session(client_id);
     }
 
     /// `client_id` has acknowledged a message, which `ack` takes note of. The
@@ -721,6 +780,11 @@ impl Broker {
                 reason_codes.push(ReasonCode::NotAuthorized);
                 continue;
             }
+            let session = self.sessions.get(client_id);
+            if !session.is_none_or(|sess| sess.has_room_for(&sub.topic_filter, &self.limits)) {
+                reason_codes.push(ReasonCode::QuotaExceeded);
+                continue;
+            }
             let granted = qos_min(sub.qos, self.config.max_qos);
             let stored = SubscriptionV5 {
                 qos: granted,
@@ -731,9 +795,7 @@ impl Broker {
                 .get_mut(client_id)
                 .is_some_and(|sess| sess.add_subscription(stored));
             reason_codes.push(granted_code(granted));
-            if let Some(h) = self.hook.clone() {
-                h.on_subscribe(client_id, &sub.topic_filter);
-            }
+            self.tell(|hook| hook.on_subscribe(client_id, &sub.topic_filter));
 
             let send_retained = match sub.retain_handling {
                 RetainHandling::SendOnSubscribe => true,
@@ -744,6 +806,8 @@ impl Broker {
                 deliver_retained.push((sub.topic_filter.clone(), granted));
             }
         }
+
+        self.note_session(client_id);
 
         let mut actions = vec![Action::Send {
             client_id: client_id.to_owned(),
@@ -793,6 +857,7 @@ impl Broker {
                 ReasonCode::NoSubscriptionExisted
             });
         }
+        self.note_session(client_id);
         vec![Action::Send {
             client_id: client_id.to_owned(),
             packet: PacketV5::UnsubAck(UnsubAckV5 {
@@ -810,16 +875,40 @@ impl Broker {
     /// sends it again when it has not seen the PUBREC, on a new connection
     /// above all (§4.4). The PUBREC is all it is to have. The message has
     /// been to the hook and in the metrics, and is with its subscribers.
+    ///
+    /// After a power cut the identifiers the broker knows can be those of a
+    /// minute before. A message without DUP under one of them is a new one: the
+    /// client sends nothing a second time without it (§3.3.1.1
+    /// `[MQTT-3.3.1-1]`).
     fn has_received(&self, client_id: &str, p: &PublishV5) -> bool {
         let session = self.sessions.get(client_id);
         p.qos == QoS::ExactlyOnce
-            && p.packet_id
-                .is_some_and(|id| session.is_some_and(|s| s.incoming_qos2.contains(&id)))
+            && p.packet_id.is_some_and(|id| {
+                session.is_some_and(|s| {
+                    s.incoming_qos2.contains(&id) && (p.dup || !s.recalled.contains(&id))
+                })
+            })
+    }
+
+    /// Whether `client_id` has as many messages at `QoS` 2 unreleased as it may
+    /// have: the Receive Maximum of the broker on one connection (§4.9), and
+    /// twice that with those that are left from earlier ones. A client that
+    /// comes back releases these before it sends anything new (§4.6).
+    fn leaves_too_many(&self, client_id: &str) -> bool {
+        let max = usize::from(self.limits.receive_maximum.max(1));
+        self.sessions.get(client_id).is_some_and(|sess| {
+            let all = sess.incoming_qos2.len();
+            all - sess.earlier.len() >= max || all >= 2 * max
+        })
     }
 
     /// Whether the broker takes the message `p` of the client `client_id`:
     /// its topic name is valid, the hook lets it pass, and the topic rules
     /// allow it. Nothing has been stored or routed yet.
+    ///
+    /// When the hook panics it has not let the message pass. A device is told so
+    /// with 0x83, Implementation specific error (§3.4.2.1), and is served as
+    /// before.
     ///
     /// # Errors
     /// The Reason Code of a message that is not taken.
@@ -830,17 +919,30 @@ impl Broker {
         self.metrics.on_message_received(p.payload.len());
 
         // Automation hook may veto the message (§ cave-home integration).
-        if let Some(h) = self.hook.clone() {
-            let decision = h.on_publish(&PublishEvent {
+        if let Some(hook) = &self.hook {
+            let event = PublishEvent {
                 client_id,
                 topic: &p.topic,
                 qos: p.qos,
                 retain: p.retain,
                 payload: &p.payload,
-            });
-            if decision == PublishDecision::Reject {
-                self.metrics.on_message_dropped();
-                return Err(ReasonCode::NotAuthorized);
+            };
+            match catch_unwind(AssertUnwindSafe(|| hook.on_publish(&event))) {
+                Ok(PublishDecision::Accept) => {}
+                Ok(PublishDecision::Reject) => {
+                    self.metrics.on_message_dropped();
+                    return Err(ReasonCode::NotAuthorized);
+                }
+                Err(panic) => {
+                    self.metrics.on_message_dropped();
+                    let session = self.sessions.get(client_id);
+                    // The part of the program that has published it is told in
+                    // the way programs are.
+                    if session.is_some_and(|sess| sess.local) {
+                        resume_unwind(panic);
+                    }
+                    return Err(ReasonCode::ImplementationSpecificError);
+                }
             }
         }
 
@@ -893,6 +995,13 @@ impl Broker {
         if let Some(pid) = p.packet_id.filter(|_| self.has_received(client_id, p)) {
             return vec![pubrec(client_id, pid, ReasonCode::Success)];
         }
+        // §3.3.4: it was told how many it may leave unreleased.
+        if p.qos == QoS::ExactlyOnce && self.leaves_too_many(client_id) {
+            return vec![Action::Drop {
+                client_id: client_id.to_owned(),
+                reason: ReasonCode::ReceiveMaximumExceeded,
+            }];
+        }
         if let Err(reason) = self.admit_publish(client_id, p) {
             return ack_publish_error(client_id, p, reason);
         }
@@ -920,8 +1029,10 @@ impl Broker {
             QoS::ExactlyOnce => {
                 if let Some(pid) = p.packet_id {
                     if let Some(s) = self.sessions.get_mut(client_id) {
-                        s.incoming_qos2.insert(pid);
+                        s.recalled.remove(&pid);
+                        s.noted.progress &= !s.incoming_qos2.insert(pid);
                     }
+                    self.note_session(client_id);
                     actions.push(pubrec(client_id, pid, reason));
                 }
             }
@@ -1000,7 +1111,9 @@ impl Broker {
                     reason: ReasonCode::ProtocolError,
                 }];
             }
+            sess.noted.session &= sess.session_expiry_secs == seconds;
             sess.session_expiry_secs = seconds;
+            self.note_session(client_id);
         }
         // MQTT 5.0 §3.14.4 [MQTT-3.14.4-3]: only reason code 0x00 (Normal
         // disconnection) discards the Will without publishing it. After any
@@ -1011,7 +1124,7 @@ impl Broker {
         // Will (3.1.1 §3.14.4 [MQTT-3.14.4-3]); its empty body decodes as
         // 0x00 (5.0 §3.14.2.1).
         if d.reason_code == ReasonCode::Success {
-            self.wills.remove(client_id);
+            self.remove_will(client_id);
         }
         self.detach(client_id);
         vec![]
@@ -1042,13 +1155,18 @@ impl Broker {
     fn holds_back_the_will(&mut self, client_id: &str) -> bool {
         let will = self.wills.get(client_id);
         let delay = will.map_or(0, |will| will_delay_from(&will.properties));
-        self.after(delay)
-            .is_some_and(|moment| delay != 0 && self.away.hold_will(client_id, moment))
+        let is_held = self
+            .after(delay)
+            .is_some_and(|moment| delay != 0 && self.away.hold_will(client_id, moment));
+        if is_held {
+            self.note_will(client_id);
+        }
+        is_held
     }
 
     /// Publish the Will of `client_id` if there is one.
     fn publish_will_of(&mut self, client_id: &str, actions: &mut Vec<Action>) {
-        if let Some(will) = self.wills.remove(client_id) {
+        if let Some(will) = self.remove_will(client_id) {
             self.publish_will(client_id, will, actions);
         }
     }
@@ -1088,12 +1206,14 @@ impl Broker {
         let is_stored = sess.session_expiry_secs != 0;
         let bytes = sess.outgoing.bytes();
         self.metrics.on_client_disconnected();
-        if let Some(h) = self.hook.clone() {
-            h.on_disconnect(client_id);
-        }
+        self.tell(|hook| hook.on_disconnect(client_id));
         if is_stored {
             let end = self.end_of(client_id);
             self.away.insert(client_id, end, bytes);
+            if let Some(sess) = self.sessions.get_mut(client_id) {
+                sess.noted.progress = false;
+            }
+            self.note_session(client_id);
         } else {
             self.end_session(client_id);
         }
@@ -1119,10 +1239,353 @@ impl Broker {
     /// The session of `client_id` ends: everything that is kept for it goes,
     /// but for its Will, which is still to be published.
     fn end_session(&mut self, client_id: &str) {
-        self.sessions.remove(client_id);
+        let session = self.sessions.remove(client_id);
         self.away.remove(client_id);
         self.full.remove(client_id);
+        if let (Some(session), Some(news)) = (session, &mut self.news) {
+            news.sessions.remove(client_id);
+            if session.noted.any {
+                news.ended.insert(client_id.to_owned());
+                news.pressing = Some(Pressing::Soon);
+            }
+        }
     }
+
+    // ---- The place on disk -----------------------------------------------
+
+    /// Go on where another broker has ended, of which `kept` is left, at
+    /// `clock`. Call it before anything else is done with the broker, and after
+    /// its limits have been set. From here on the broker remembers what changes
+    /// ([`Self::take_changes`]); with an empty `kept` it does only that.
+    ///
+    /// * Nobody is connected. A client that was when the power failed has left
+    ///   now, so its session lasts for its whole Session Expiry Interval from
+    ///   here, and its Will is published as if the connection had been lost now
+    ///   (5.0 and 3.1.1 §3.1.2.5: a server may do that "until a subsequent
+    ///   restart").
+    /// * What has come to its end by the calendar in the meantime has done so
+    ///   now. A calendar that has been set back takes no time off anything and
+    ///   adds none.
+    /// * If the other broker was not stopped ([`Kept::stopped`]), it may have
+    ///   gone on for a while after what is known here. The packet identifiers
+    ///   for each client begin half a round further on, so that none is used
+    ///   that the client may still have from then; and a message at `QoS` 2 is
+    ///   taken for one that has come already only if it has DUP 1.
+    ///
+    /// Returns what is to be done, as [`Self::advance`] does.
+    pub fn restore(&mut self, kept: Kept, clock: &Clock) -> Vec<Action> {
+        let mut actions = self.advance(clock.now);
+        self.begin_news();
+        let clock = clock.not_before(kept.written);
+        for (topic, message) in kept.retained {
+            self.retained.restore(&topic, message, &clock);
+        }
+        let mut clients: Vec<(String, KeptClient)> = kept.clients.into_iter().collect();
+        clients.sort_by_key(|(_, client)| client.progress.leave.map_or(u64::MAX, |l| l.number));
+        for (client_id, client) in clients {
+            self.restore_session(&client_id, client, &clock, kept.stopped);
+        }
+        for (client_id, kept) in kept.wills {
+            if self.wills.contains_key(&client_id) {
+                continue;
+            }
+            self.wills.insert(client_id.clone(), kept.will);
+            if let Some(news) = &mut self.news {
+                news.noted_wills.insert(client_id.clone());
+            }
+            let held = kept.until.map(|date| clock.moment(date));
+            let is_held = match held {
+                Some(moment) => self.away.hold_will(&client_id, moment),
+                None => self.holds_back_the_will(&client_id),
+            };
+            if !is_held {
+                self.publish_will_of(&client_id, &mut actions);
+            }
+        }
+        actions.extend(self.advance(clock.now));
+        actions
+    }
+
+    fn restore_session(
+        &mut self,
+        client_id: &str,
+        client: KeptClient,
+        clock: &Clock,
+        stopped: bool,
+    ) {
+        let KeptClient {
+            session,
+            progress,
+            messages,
+        } = client;
+        let is_new = !self.sessions.contains_key(client_id);
+        let Some(session) = session.filter(|_| is_new) else {
+            return;
+        };
+        let mut restored = Session::new(client_id.to_owned(), session.expiry_secs);
+        restored.username = session.username;
+        restored.subscriptions = session.subscriptions;
+        restored.outgoing = Outgoing::restored(&progress, messages, clock, !stopped);
+        restored.incoming_qos2 = progress.received.into_iter().collect();
+        if !stopped {
+            restored.recalled.clone_from(&restored.incoming_qos2);
+        }
+        restored.noted = Noted {
+            any: true,
+            session: true,
+            progress: stopped && progress.leave.is_some(),
+        };
+        let bytes = restored.outgoing.bytes();
+        self.sessions.insert(client_id.to_owned(), restored);
+        // Those who were connected come last, and have left just now.
+        if let Some(leave) = progress.leave {
+            let end = leave.end.map(|date| clock.moment(date));
+            self.away.insert_as(leave.number, client_id, end, bytes);
+        } else {
+            let end = self.end_of(client_id);
+            self.away.insert(client_id, end, bytes);
+        }
+        self.note_session(client_id);
+    }
+
+    /// Remember from now on what changes. Nothing has been handed out yet.
+    fn begin_news(&mut self) {
+        self.retained.all_is_new();
+        let mut news = News {
+            wills: self.wills.keys().cloned().collect(),
+            ..News::default()
+        };
+        for (client_id, sess) in self.sessions.iter_mut().filter(|(_, sess)| sess.is_kept()) {
+            sess.noted = Noted::default();
+            sess.outgoing.all_is_new();
+            news.sessions.insert(client_id.clone());
+        }
+        self.news = Some(news);
+    }
+
+    /// How soon that has to be on disk which has changed since this was last
+    /// asked; `None` when nothing has, or when nobody keeps it.
+    pub fn take_pressing(&mut self) -> Option<Pressing> {
+        let news = self.news.as_mut()?;
+        news.pressing.take().max(self.retained.take_pressing())
+    }
+
+    /// Take what has changed since the last time, as it is at `clock`. These are
+    /// a thousand changes or a megabyte at most, so that nobody waits long for
+    /// it; when there are more, [`Changes::complete`] is `false`, and the next
+    /// call returns more of them.
+    ///
+    /// With `anew` the changes that follow, up to the last, are everything there
+    /// is: for a place that is empty, or that nobody trusts any more.
+    ///
+    /// There are none before [`Self::restore`].
+    pub fn take_changes(&mut self, clock: &Clock, anew: bool) -> Changes {
+        if self.news.is_none() {
+            return Changes {
+                complete: true,
+                ..Changes::default()
+            };
+        }
+        if anew {
+            self.begin_news();
+        }
+        let mut portion = Portion::default();
+        let list = &mut portion.changes.list;
+        if let Some(news) = &mut self.news {
+            let ended = std::mem::take(&mut news.ended).into_iter();
+            list.extend(ended.map(|client_id| Change::Ended { client_id }));
+        }
+        while !portion.is_full() {
+            if !self.take_retained(clock, &mut portion)
+                && !self.take_will(clock, &mut portion)
+                && !self.take_session(clock, &mut portion)
+            {
+                portion.changes.complete = true;
+                break;
+            }
+        }
+        portion.changes
+    }
+
+    /// Take the change of one retained message. Returns `false` when there is
+    /// none.
+    fn take_retained(&mut self, clock: &Clock, portion: &mut Portion) -> bool {
+        let Some((topic, message)) = self.retained.take_message(clock) else {
+            return false;
+        };
+        let bytes = message.as_ref().map_or(0, bytes_of);
+        portion.add(Change::Retained { topic, message }, bytes);
+        true
+    }
+
+    /// Take the change of one Will.
+    fn take_will(&mut self, clock: &Clock, portion: &mut Portion) -> bool {
+        let Some(news) = &mut self.news else {
+            return false;
+        };
+        let Some(client_id) = news.wills.pop_first() else {
+            return false;
+        };
+        let will = self.wills.get(&client_id).map(|will| KeptWill {
+            will: will.clone(),
+            until: self
+                .away
+                .will_moment(&client_id)
+                .map(|moment| clock.date(moment)),
+        });
+        if will.is_some() {
+            news.noted_wills.insert(client_id.clone());
+        } else {
+            news.noted_wills.remove(&client_id);
+        }
+        let bytes = will.as_ref().map_or(0, |kept| kept.will.payload.len());
+        portion.add(Change::Will { client_id, will }, bytes);
+        true
+    }
+
+    /// Take the changes of one session, or as many as there is room for.
+    fn take_session(&mut self, clock: &Clock, portion: &mut Portion) -> bool {
+        let Some(news) = &mut self.news else {
+            return false;
+        };
+        let Some(client_id) = news.sessions.pop_first() else {
+            return false;
+        };
+        let Some(sess) = self.sessions.get_mut(&client_id) else {
+            return true;
+        };
+        let moved = sess.outgoing.take_moved();
+        let noted = std::mem::replace(
+            &mut sess.noted,
+            Noted {
+                any: true,
+                session: true,
+                progress: true,
+            },
+        );
+        if !noted.session {
+            let session = KeptSession {
+                username: sess.username.clone(),
+                expiry_secs: sess.session_expiry_secs,
+                subscriptions: sess.subscriptions.clone(),
+            };
+            let filters = session.subscriptions.iter();
+            let bytes = filters.map(|sub| sub.topic_filter.len()).sum();
+            let client_id = client_id.clone();
+            portion.add(Change::Session { client_id, session }, bytes);
+        }
+        if moved || !noted.progress {
+            let mut received: Vec<u16> = sess.incoming_qos2.iter().copied().collect();
+            received.sort_unstable();
+            let leave = self.away.leave(&client_id);
+            let progress = KeptProgress {
+                leave: leave.map(|(number, end)| KeptLeave {
+                    number,
+                    end: end.map(|end| clock.date(end)),
+                }),
+                received,
+                ..sess.outgoing.progress()
+            };
+            let client_id = client_id.clone();
+            let change = Change::Progress {
+                client_id,
+                progress,
+            };
+            portion.add(change, 0);
+        }
+        while let Some((number, message)) = sess.outgoing.take_message(clock) {
+            let bytes = message.as_ref().map_or(0, bytes_of);
+            let change = Change::Message {
+                client_id: client_id.clone(),
+                number,
+                message,
+            };
+            portion.add(change, bytes);
+            if portion.is_full() {
+                // There may be more of it.
+                news.sessions.insert(client_id);
+                break;
+            }
+        }
+        true
+    }
+
+    /// The session of `client_id` may have changed.
+    fn note_session(&mut self, client_id: &str) {
+        let (Some(news), Some(sess)) = (&mut self.news, self.sessions.get_mut(client_id)) else {
+            return;
+        };
+        sess.outgoing.keep(sess.is_kept());
+        if !sess.is_kept() {
+            // It is not to outlast its connection any more.
+            news.sessions.remove(client_id);
+            if std::mem::take(&mut sess.noted).any {
+                news.ended.insert(client_id.to_owned());
+                news.pressing = Some(Pressing::Soon);
+            }
+            return;
+        }
+        let own = match sess.noted {
+            Noted { session: false, .. } => Some(Pressing::Soon),
+            Noted {
+                progress: false, ..
+            } => Some(Pressing::Later),
+            _ => None,
+        };
+        let pressing = own.max(sess.outgoing.take_pressing());
+        if pressing.is_some() {
+            news.pressing = news.pressing.max(pressing);
+            if !news.sessions.contains(client_id) {
+                news.sessions.insert(client_id.to_owned());
+            }
+        }
+    }
+
+    /// The Will of `client_id` has changed.
+    fn note_will(&mut self, client_id: &str) {
+        let Some(news) = &mut self.news else {
+            return;
+        };
+        if self.wills.contains_key(client_id) || news.noted_wills.contains(client_id) {
+            news.wills.insert(client_id.to_owned());
+            news.pressing = news.pressing.max(Some(Pressing::Later));
+        } else {
+            news.wills.remove(client_id);
+        }
+    }
+
+    /// Take out the Will of `client_id`.
+    fn remove_will(&mut self, client_id: &str) -> Option<Will> {
+        let will = self.wills.remove(client_id)?;
+        self.note_will(client_id);
+        Some(will)
+    }
+}
+
+/// As many changes as are taken at once.
+#[derive(Default)]
+struct Portion {
+    changes: Changes,
+    bytes: usize,
+}
+
+impl Portion {
+    const MAX_CHANGES: usize = 1000;
+    const MAX_BYTES: usize = 1 << 20;
+
+    fn add(&mut self, change: Change, bytes: usize) {
+        self.changes.list.push(change);
+        self.bytes = self.bytes.saturating_add(bytes);
+    }
+
+    fn is_full(&self) -> bool {
+        self.changes.list.len() >= Self::MAX_CHANGES || self.bytes >= Self::MAX_BYTES
+    }
+}
+
+/// About how long `kept` is on disk.
+fn bytes_of(kept: &KeptMessage) -> usize {
+    kept.message.topic.len() + kept.message.payload.len()
 }
 
 /// The Session Expiry Interval of a CONNECT (§3.1.2.11.2) or a DISCONNECT
