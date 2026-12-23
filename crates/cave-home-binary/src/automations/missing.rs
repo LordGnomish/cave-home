@@ -2,11 +2,11 @@
 //! What the rules of a file name and the home does not have.
 //!
 //! The reader of the file cannot tell a slip from a name: only the home knows
-//! which entities there are, and what it can do. An entity may come later, and
-//! the rule works from then on. An action that is not there, or that does not
-//! take what the rule gives it, ends the rule at that step, each time and
-//! without a word to the household. So all of that is said when the home begins
-//! to follow the rules.
+//! which entities and rooms there are, and what it can do. One of them may come
+//! later, and the rule works from then on. An action that is not there, or that
+//! does not take what the rule gives it, ends the rule at that step, each time
+//! and without a word to the household. So all of that is said when the home
+//! begins to follow the rules.
 
 use crate::log::one_line;
 use cave_home_automation::automation::{Action, Condition, Trigger};
@@ -46,6 +46,8 @@ impl fmt::Display for Missing {
 pub(super) fn in_home(home: &Home, rules: &[Rule]) -> Vec<Missing> {
     let known = home.entities().list().into_iter();
     let known = known.map(|entity| entity.entity_id).collect();
+    let rooms = home.areas().list().into_iter();
+    let rooms = rooms.map(|room| room.id).collect();
     let actions = home.services().services();
     let mut missing: Vec<Missing> = Vec::new();
     // Where each of them is in the list.
@@ -56,6 +58,7 @@ pub(super) fn in_home(home: &Home, rules: &[Rule]) -> Vec<Missing> {
         }
         let mut look = Look {
             known: &known,
+            rooms: &rooms,
             actions: &actions,
             found: Vec::new(),
             seen: BTreeSet::new(),
@@ -85,6 +88,8 @@ pub(super) fn in_home(home: &Home, rules: &[Rule]) -> Vec<Missing> {
 struct Look<'h> {
     /// The ids of the entities the home knows.
     known: &'h BTreeSet<String>,
+    /// The ids of its rooms.
+    rooms: &'h BTreeSet<String>,
     /// What the home can do, by domain and name.
     actions: &'h HashMap<String, HashMap<String, Service>>,
     /// What the home does not have, each thing once, in the order of the rule.
@@ -153,6 +158,7 @@ impl Look<'_> {
                 } => {
                     self.action(domain, service, data);
                     self.entities_in(data);
+                    self.rooms_in(data);
                 }
                 Action::WaitForTrigger { trigger, .. } => self.trigger(trigger),
                 Action::Repeat { sequence, .. } => self.steps(sequence),
@@ -180,8 +186,8 @@ impl Look<'_> {
     fn entity(&mut self, id: &str) {
         if !self.known.contains(id) {
             self.miss(format!(
-                "your home does not know `{}` yet — check the name; if the device is still to \
-                 come, the rule works as soon as it is there",
+                "your home does not know `{}` yet — check the name, `cave-home devices` lists \
+                 them; if the device is still to come, the rule works as soon as it is there",
                 short(id)
             ));
         }
@@ -198,6 +204,21 @@ impl Look<'_> {
         for id in ids.iter().filter_map(Value::as_str) {
             if valid_entity_id(id) {
                 self.entity(id);
+            }
+        }
+    }
+
+    /// The rooms under `area_id` in `data`. The word `none` is no room, and
+    /// stands there without a list.
+    fn rooms_in(&mut self, data: &Value) {
+        let rooms = data.get("area_id").and_then(Value::as_array);
+        for id in rooms.into_iter().flatten().filter_map(Value::as_str) {
+            if !self.rooms.contains(id) {
+                self.miss(format!(
+                    "your home does not know the room `{}` yet — check the name; if the room is \
+                     still to come, the rule works as soon as it is there",
+                    short(id)
+                ));
             }
         }
     }
@@ -305,6 +326,7 @@ mod tests {
         let file = from_text(EVERYWHERE).map_err(|problems| format!("{problems:#?}"))?;
         let mut look = Look {
             known: &BTreeSet::new(),
+            rooms: &BTreeSet::new(),
             actions: &HashMap::new(),
             found: Vec::new(),
             seen: BTreeSet::new(),

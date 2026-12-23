@@ -75,8 +75,9 @@ struct Obedient {
 impl Control for Obedient {
     fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
         let state = match command {
-            Command::TurnOn { .. } => "on",
-            Command::TurnOff => "off",
+            Command::TurnOn(_) => "on",
+            Command::TurnOff(_) => "off",
+            _ => return Box::pin(std::future::ready(Err(ControlError::NotSupported))),
         };
         let id = self.id.get().map_or("", String::as_str);
         let reported = self.home.report(id, state, Attributes::new());

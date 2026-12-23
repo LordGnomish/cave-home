@@ -21,7 +21,7 @@
 # Port method: FIRST-PARTY. We treated the *concept* of a card-based,
 # area-organised household dashboard (the "Lovelace-class" target named in
 # Charter §3) and the normative UI vocabulary in docs/ui-language.md as the
-# spec. No Home Assistant frontend or Scrypted source was read or ported; the
+# spec. No Home Assistant frontend or Scrypted source was ported; the
 # card taxonomy, the auto-generation rules, and the Developer-view gate are our
 # own design. (The pre-uplift manifest's "line-by-line port of
 # home-assistant/core (frontend) + koush/scrypted" provenance was false and has
@@ -39,6 +39,7 @@ spec_sources     = [
     "docs/ui-language.md (normative home-world UI vocabulary + 'never show in UI' jargon list, error-message style)",
     "WCAG 2.2, level AA (contrast 1.4.3 and 1.4.11, state not by colour alone 1.4.1, reflow at 320 px 1.4.10, visible focus 2.4.7 and 2.4.11, target size 2.5.8)",
     "WHATWG HTML (forms, server-sent events) and Fetch; Content Security Policy Level 3; RFC 3986, RFC 8259",
+    "Home Assistant (Apache-2.0), read for what a state means and what a device offers, no code taken: frontend 20260429.4 (src/common/entity/{compute_state_display,state_active}.ts, src/common/number/format_number.ts, src/data/{cover,lock}.ts), core 2026.5.2 (components/{binary_sensor,cover,lock,sensor})",
     "MDN browser-compat-data 8.1.14 (CC0-1.0): since when browsers have what the script and the style sheet use",
     "Web engines of televisions: webostv.developer.lge.com 'Web API and Web Engine', developer.samsung.com 'Web Engine Specifications'",
 ]
@@ -53,7 +54,7 @@ linux_min_kernel = "7.1"
 # anew with them: 0.25 is the model alone.
 fill_ratio              = 0.25
 fill_ratio_basis        = "area/hierarchy model + typed card model + auto-dashboard generator + entity→tile view-model (light/switch/lock/cover/climate/sensor/scene/camera) + EN/DE/TR labels + Developer-view gate + theme/responsive model, all implemented & tested; the pages of 2026-12-23 (home, sign-in, problems, events, files, headers) are implemented & tested and not counted yet; server, REST API, auth, editor persistence, core subscription, other pages deferred"
-test_count              = 179   # 99 unit + 78 integration + 2 doc tests; what the script does is not among them, see [[unmapped]]
+test_count              = 190   # 106 unit + 82 integration + 2 doc tests; what the script does is not among them, see [[unmapped]]
 test_port_ratio         = 0.0   # tests designed first-party, none ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-019 phase disposition
 honest_ratio            = 1.00  # 0.25 / (0.25 + (1-0.25)*(1-1.00)) = 1.00
@@ -79,6 +80,10 @@ ours = "src/autogen.rs::auto_dashboard"
 [[mapped]]
 spec = "Raw entity (domain+state+attributes) → grandma-friendly tile: name, human status ('On'/'21°'/'Locked'), icon, actions, localised EN/DE/TR"
 ours = "src/viewmodel.rs::{tile,Tile,EntityState,Action,ActionKind}"
+
+[[mapped]]
+spec = "States as Home Assistant means them (ADR-035, decision 4): a door or a lock on its way, a lock that is jammed, what on and off mean for each class of sensor, a player that is paused, small amounts"
+ours = "src/viewmodel.rs + src/words.rs"
 
 [[mapped]]
 spec = "Developer-view toggle (Charter §6.3): ViewMode gates developer-only cards/pages; default Resident; hidden on mobile"
@@ -124,6 +129,11 @@ priority = "phase-1b"
 note     = "ADR-019: a server that sends the pages, takes their forms and dispatches the typed ActionKind set. Network-bound; src/serving.rs says what it answers to each request. No new UI logic, just transport."
 
 [[unmapped]]
+area     = "Words for every class of a sensor that is on or off"
+priority = "phase-1b"
+note     = "ADR-019: battery_charging, connectivity, plug, power, running and update say 'On' and 'Off'. Home Assistant has a pair of words for each but power."
+
+[[unmapped]]
 area     = "HTML for the models that have none yet"
 priority = "phase-1b"
 note     = "ADR-019: energy, Hue, UniFi and the voice assistant have a page model and no page; the cards of the Developer view, the summary of a room and the picture of a camera are left out of the home's page; a light has no control for brightness or colour, a thermostat none for the temperature, a sensor no history graph."
@@ -136,7 +146,7 @@ note     = "ADR-019: the events and the script that takes them are here (src/liv
 [[unmapped]]
 area     = "Automated tests of the script in a browser"
 priority = "phase-1b"
-note     = "ADR-019: the tests here look at the script as a text: it finds on the page what it looks for, has nothing its policy forbids, and uses only what its oldest browsers know. What it does was tried in Chromium against a small local server, by hand and not in CI, which has no browser: changes, buttons, double taps, the focus, a connection that is lost or silent, a load that fails, signing in again, an update of the home, and the buttons without a script. Older browsers were imitated there: Safari of iOS 12.2 and iPadOS 15, Chrome 66, 68 and 95 and Firefox 58, each without everything MDN's data does not list for it, in the script and in the style sheet. No old tablet, no phone, no television and no screen reader has been tried yet."
+note     = "ADR-019: the tests here look at the script as a text: it finds on the page what it looks for, has nothing its policy forbids, and uses only what its oldest browsers know. What it does was tried by hand and not in CI, which has no browser. In Chromium: changes, buttons, double taps, the focus, a connection that is lost, silent or slow (200 devices at 7 and 12 KB a second), a load that fails, six open pages of one browser, signing in again, an update of the home, and the buttons without a script. In Firefox 155 and WebKit 26.6: changes, buttons, two clicks, a key that is held down, a report while a button is pressed. Older browsers were imitated there: Safari of iOS 12.2 and iPadOS 15, Chrome 66, 68 and 95 and Firefox 58, each without everything MDN's data does not list for it, in the script and in the style sheet. No old tablet, no phone, no television, no Safari itself and no screen reader has been tried yet."
 
 [[unmapped]]
 area     = "cave-home-core entity/state subscription"
@@ -169,7 +179,7 @@ designed_for = "Auto-dashboard generation: one view per non-empty room, per-doma
 ours         = "src/autogen.rs::tests"
 
 [[spec_test]]
-designed_for = "Entity→tile view-model state text for light/switch/lock/climate/cover/sensor/scene + unavailable, localised EN/DE/TR"
+designed_for = "Entity→tile view-model state text for light/switch/lock/climate/cover/sensor/scene/player + unavailable, every class of a binary sensor, every state of a cover and a lock, numbers and small amounts, localised EN/DE/TR"
 ours         = "src/viewmodel.rs::tests"
 
 [[spec_test]]
