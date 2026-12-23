@@ -389,18 +389,18 @@ async fn expect_tasks(count: usize) -> TestResult {
 #[tokio::test]
 async fn a_stop_closes_every_connection_of_every_listener() -> TestResult {
     let tasks = Handle::current().metrics().num_alive_tasks();
-    let served = Served::start(Server::new(open_broker())).await?;
+    let hub = Served::start(Server::new(open_broker())).await?;
     let mut clients = Vec::new();
     for (listener, version) in CLIENTS {
         let name = format!("{listener:?}-{version:?}");
-        let mut link = served.client(listener, version, &name).await?;
+        let mut link = hub.client(listener, version, &name).await?;
         // Every client is subscribed to the Wills of all of them.
         link.send(&version.subscribe("gone/#")).await?;
         link.expect(0x90).await?;
         clients.push((name, version, link));
     }
 
-    within("the stop", served.server.stop()).await?;
+    within("the stop", hub.server.stop()).await?;
 
     // A 5.0 client is told, a 3.1.1 client is not, and nobody is sent the
     // Will of another client.
@@ -408,22 +408,20 @@ async fn a_stop_closes_every_connection_of_every_listener() -> TestResult {
         let farewell: Vec<Vec<u8>> = version.farewell().map(<[u8]>::to_vec).into_iter().collect();
         assert_eq!(link.rest().await?, farewell, "{name}");
     }
-    served.expect_stopped().await?;
+    hub.expect_stopped().await?;
     expect_tasks(tasks).await
 }
 
 #[tokio::test]
 async fn when_a_stop_has_returned_the_ports_are_free() -> TestResult {
-    let served = Served::start(Server::new(open_broker())).await?;
-    let addresses = served.addresses;
+    let hub = Served::start(Server::new(open_broker())).await?;
+    let addresses = hub.addresses;
     // The connections are still open on the side of the clients.
-    let _tcp = served
-        .client(Listener::Tcp, Version::V311, "lamp-1")
-        .await?;
-    let _tls = served.client(Listener::Tls, Version::V5, "lamp-2").await?;
-    let _ws = served.client(Listener::Ws, Version::V5, "lamp-3").await?;
+    let _tcp = hub.client(Listener::Tcp, Version::V311, "lamp-1").await?;
+    let _tls = hub.client(Listener::Tls, Version::V5, "lamp-2").await?;
+    let _ws = hub.client(Listener::Ws, Version::V5, "lamp-3").await?;
 
-    within("the stop", served.server.stop()).await?;
+    within("the stop", hub.server.stop()).await?;
 
     // At once, without a wait.
     for address in addresses {
@@ -437,17 +435,17 @@ async fn a_stop_does_not_wait_for_a_connection_without_connect() -> TestResult {
     let tasks = Handle::current().metrics().num_alive_tasks();
     // The wait for a CONNECT would last an hour.
     let server = Server::new(open_broker()).with_connect_timeout(Duration::from_secs(3600));
-    let served = Served::start(server).await?;
+    let hub = Served::start(server).await?;
     // Connections that have not sent a byte: neither a TLS handshake nor a
     // WebSocket upgrade has begun.
     let mut silent = Vec::new();
-    for address in served.addresses {
+    for address in hub.addresses {
         silent.push(TcpStream::connect(address).await?);
     }
     // Connections that have sent half a CONNECT.
     let mut begun = Vec::new();
     for listener in [Listener::Tcp, Listener::Tls, Listener::Ws] {
-        let mut link = within("a connection", served.link(listener)).await??;
+        let mut link = within("a connection", hub.link(listener)).await??;
         let connect = Version::V5.connect("half");
         link.send(&connect[..connect.len() / 2]).await?;
         begun.push((listener, link));
@@ -455,10 +453,10 @@ async fn a_stop_does_not_wait_for_a_connection_without_connect() -> TestResult {
     // The connections above have been accepted once these later ones are
     // answered.
     for listener in [Listener::Tcp, Listener::Tls, Listener::Ws] {
-        served.client(listener, Version::V5, "later").await?;
+        hub.client(listener, Version::V5, "later").await?;
     }
 
-    within("the stop", served.server.stop()).await?;
+    within("the stop", hub.server.stop()).await?;
 
     // Nothing is sent before a CONNACK (5.0 [MQTT-3.14.0-1]). How the end
     // of the connection shows is up to the system: half a CONNECT that was
@@ -472,7 +470,7 @@ async fn a_stop_does_not_wait_for_a_connection_without_connect() -> TestResult {
         let packet = link.next().await.unwrap_or(None);
         assert_eq!(packet, None, "{listener:?}");
     }
-    served.expect_stopped().await?;
+    hub.expect_stopped().await?;
     expect_tasks(tasks).await
 }
 
@@ -481,20 +479,18 @@ async fn a_client_that_does_not_read_holds_a_stop_up_for_the_close_timeout_only(
     const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
     let tasks = Handle::current().metrics().num_alive_tasks();
     let server = Server::new(open_broker()).with_close_timeout(CLOSE_TIMEOUT);
-    let served = Served::start(server).await?;
+    let hub = Served::start(server).await?;
     // Six clients subscribe and then do not read 12 messages of 1 MiB: less
     // than waits for a connection at most, more than its socket takes.
     let mut silent = Vec::new();
     for (listener, version) in CLIENTS {
         let name = format!("{listener:?}-{version:?}");
-        let mut link = served.client(listener, version, &name).await?;
+        let mut link = hub.client(listener, version, &name).await?;
         link.send(&version.subscribe("data")).await?;
         link.expect(0x90).await?;
         silent.push(link);
     }
-    let mut publisher = served
-        .client(Listener::Tcp, Version::V5, "publisher")
-        .await?;
+    let mut publisher = hub.client(Listener::Tcp, Version::V5, "publisher").await?;
     let message = Version::V5.publish("data", &vec![0x5a; MIB]);
     for _ in 0..12 {
         publisher.send(&message).await?;
@@ -504,13 +500,13 @@ async fn a_client_that_does_not_read_holds_a_stop_up_for_the_close_timeout_only(
     assert_eq!(publisher.next().await?.as_deref(), Some(&PINGRESP[..]));
 
     let begun = Instant::now();
-    within("the stop", served.server.stop()).await?;
+    within("the stop", hub.server.stop()).await?;
     // Their writers had the close timeout, all at the same time.
     assert!(begun.elapsed() >= CLOSE_TIMEOUT, "{:?}", begun.elapsed());
 
     // The client that reads has its DISCONNECT.
     assert_eq!(publisher.rest().await?, [SERVER_SHUTTING_DOWN]);
-    served.expect_stopped().await?;
+    hub.expect_stopped().await?;
     expect_tasks(tasks).await?;
     drop(silent);
     Ok(())
@@ -518,19 +514,19 @@ async fn a_client_that_does_not_read_holds_a_stop_up_for_the_close_timeout_only(
 
 #[tokio::test]
 async fn a_stopped_server_takes_no_connection() -> TestResult {
-    let served = Served::start(Server::new(open_broker())).await?;
-    let server = served.server.clone();
+    let hub = Served::start(Server::new(open_broker())).await?;
+    let server = hub.server.clone();
     // Two stops at the same time, and a third one afterwards.
     within("two stops", async {
         tokio::join!(server.stop(), server.stop())
     })
     .await?;
     within("a third stop", server.stop()).await?;
-    let addresses = served.addresses;
+    let addresses = hub.addresses;
     for address in addresses {
         assert!(TcpStream::connect(address).await.is_err(), "{address}");
     }
-    served.expect_stopped().await?;
+    hub.expect_stopped().await?;
 
     // A listener that is given to it now is closed again.
     let listener = TcpListener::bind("127.0.0.1:0").await?;

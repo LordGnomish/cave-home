@@ -36,7 +36,11 @@ pub(super) async fn serve_ws(hub: Arc<Hub>, sock: TcpStream, limits: Limits, dea
     };
     // The upgrade is part of the wait for CONNECT.
     let upgrade = tokio_tungstenite::accept_async_with_config(sock, Some(config));
-    let Some(Ok(ws)) = in_time(deadline, upgrade).await else {
+    let upgraded = tokio::select! {
+        ws = in_time(deadline, upgrade) => ws,
+        () = hub.stopping() => None,
+    };
+    let Some(Ok(ws)) = upgraded else {
         return;
     };
     let (mut sink, mut stream) = ws.split();
@@ -70,12 +74,13 @@ pub(super) async fn serve_ws(hub: Arc<Hub>, sock: TcpStream, limits: Limits, dea
     });
 
     // As on a byte stream: the connection is read until the client ends it,
-    // until its writer ends or until it is to be closed.
+    // until its writer ends, until it is to be closed or the server stops.
     let mut registration = None;
     let writer_ended = tokio::select! {
         () = read_ws(&hub, &mut stream, &tx, &mut registration, limits, deadline) => false,
         _ = &mut writer => true,
         () = tx.closing() => false,
+        () = hub.stopping() => false,
     };
     hub.finish(
         registration,
