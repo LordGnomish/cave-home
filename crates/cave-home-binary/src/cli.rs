@@ -468,8 +468,8 @@ fn take_port(it: &mut std::slice::Iter<'_, String>, flag: &str) -> Result<u16, P
 // What the pages of the commands that start something say about their options.
 // The text begins right after the quote, or the first line loses its indent.
 
-const NAME: &str = "    --name <name>        a name for this home (letters, numbers, dashes): the
-                         page of your home does not show it yet
+const NAME: &str = "    --name <name>        a name for this home (the letters a to z, numbers,
+                         dashes): the page of your home does not show it yet
 ";
 const KIND_AND_DATA: &str =
     "    --role <role>        hub, secondary, or ml (the kind of node this is)
@@ -643,8 +643,11 @@ cave-home check-config — look for mistakes in the settings of your home
   running. The settings are for the user it runs as: if the system started
   your home, put `sudo` in front.
 
-  A mistake never stops your home: until you have corrected it, your home
-  goes on with what stood there before.
+  It also looks at the options with which the system starts your home, in
+  /etc/default/cave-home. With a mistake there your home does not start.
+
+  Any other mistake does not stop your home: until you have corrected it, your
+  home goes on with what stood there before.
 
   It ends with a failing exit code if there is a mistake.
 
@@ -708,8 +711,9 @@ cave-home status — see how your home is doing
         Some("config") => "\
 cave-home config — see how your home is started
 
-  config show    print the addresses, ports and folders your home has when
-                 you start it without options
+  config show    print the addresses, ports and folders your home has as a
+                 service: with the options in /etc/default/cave-home, if
+                 that file is there
   config check   the same as `cave-home check-config`
 "
         .to_string(),
@@ -1700,11 +1704,11 @@ mod tests {
         Ok(())
     }
 
-    /// `config show` knows the settings a home has without options, and no others.
+    /// The service of the package has a file for its options.
     #[test]
     fn the_page_of_config_says_which_settings_it_shows_and_who_looks_at_the_others() {
         let page = help_text(Some("config"));
-        for expected in ["start it without options", "`cave-home check-config`"] {
+        for expected in [crate::options::PATH, "`cave-home check-config`"] {
             assert!(page.contains(expected), "{expected}: {page}");
         }
     }

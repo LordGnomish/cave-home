@@ -1,0 +1,289 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What a person has to know and only the log can say: one line each time it
+//! begins, with the topic and the reason, and nothing else a device has said.
+
+use crate::support::{Hub, Scratch, TestError, TestResult, lamp, place, plug_in, within};
+use serde_json::{Value, json};
+use std::fmt;
+use std::sync::{Arc, Mutex, PoisonError};
+use tokio::sync::Notify;
+use tracing::field::{Field, Visit};
+use tracing::span::{Attributes, Id, Record};
+use tracing::subscriber::{DefaultGuard, set_default};
+use tracing::{Event, Level, Metadata, Subscriber};
+
+/// What the adapter writes into the log.
+#[derive(Clone, Default)]
+struct Log {
+    lines: Arc<Mutex<Vec<String>>>,
+    news: Arc<Notify>,
+}
+
+impl Log {
+    /// The log of this thread, for as long as the guard lives. A test has one
+    /// thread, and the adapter runs on it.
+    fn new() -> (Self, DefaultGuard) {
+        let log = Self::default();
+        let guard = set_default(log.clone());
+        (log, guard)
+    }
+
+    /// Wait until there are `count` lines, and take them.
+    async fn take(&self, count: usize) -> Result<Vec<String>, TestError> {
+        let lines = || self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+        within("lines in the log", async {
+            while lines().len() < count {
+                self.news.notified().await;
+            }
+        })
+        .await?;
+        let taken = std::mem::take(&mut *lines());
+        assert_eq!(taken.len(), count, "{taken:?}");
+        Ok(taken)
+    }
+}
+
+impl Subscriber for Log {
+    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+        metadata.target() == "cave_home_mqtt_discovery" && *metadata.level() <= Level::INFO
+    }
+
+    fn new_span(&self, _span: &Attributes<'_>) -> Id {
+        Id::from_u64(1)
+    }
+
+    fn record(&self, _span: &Id, _values: &Record<'_>) {}
+
+    fn record_follows_from(&self, _span: &Id, _follows: &Id) {}
+
+    fn event(&self, event: &Event<'_>) {
+        struct Text(String);
+        impl Visit for Text {
+            fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+                if field.name() == "message" {
+                    self.0 = format!("{value:?}");
+                }
+            }
+        }
+        let mut text = Text(String::new());
+        event.record(&mut text);
+        let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+        lines.push(text.0);
+        drop(lines);
+        self.news.notify_one();
+    }
+
+    fn enter(&self, _span: &Id) {}
+
+    fn exit(&self, _span: &Id) {}
+}
+
+/// The line for the device at `topic`.
+fn line(topic: &str, reason: &str) -> String {
+    format!(
+        "the device at `{topic}` cannot be shown in your home as it introduces itself: {reason}"
+    )
+}
+
+#[tokio::test]
+async fn every_reason_is_said_once_with_its_topic() -> TestResult {
+    let scratch = Scratch::new()?;
+    let (log, _guard) = Log::new();
+    let hub = Hub::start(&scratch).await?;
+    let device = hub.device("house").await?;
+    let secret = "do not say this";
+    let with = |name: &str, value: Value| {
+        let mut says = json!({ "command_topic": "a", "name": secret });
+        says[name] = value;
+        says.to_string()
+    };
+    let wrong = [
+        ("switch", "{".to_owned(), "what it says about itself cannot be read"),
+        ("switch", format!("{{\"a\": \"{}\"}}", "x".repeat(40_000)), "it says more about itself than the hub reads"),
+        ("fan", with("name", json!("x")), "your home has nothing of this kind yet"),
+        ("switch", json!({ "name": secret }).to_string(), "it does not say its `command_topic`"),
+        ("switch", with("qos", json!(secret)), "nobody can use what it says for `qos`"),
+        ("switch", with("command_template", json!("{{ value")), "there is a mistake in its template `command_template`"),
+        ("switch", with("command_template", json!("{{ states('x') }}")), "its template `command_template` asks for something your hub does not have"),
+        ("switch", with("command_template", json!(format!("{{{{ value }}}}{}", "x".repeat(5000)))), "its template `command_template` is too large"),
+        ("number", json!({ "command_topic": "a", "min": 5, "max": 1 }).to_string(), "its `min` does not go together with its `max`"),
+        ("switch", with("device", json!({ "name": secret })), "its device has neither an identifier nor a connection"),
+        ("switch", with("state_topic", json!("#")), "it wants to hear everything your devices say"),
+        ("device", json!({ "device": { "identifiers": "1" }, "origin": { "name": "t" }, "components": {}, "name": secret }).to_string(), "it says something for all its parts that only one part can say"),
+    ];
+    for (number, (component, says, reason)) in wrong.iter().enumerate() {
+        let topic = format!("homeassistant/{component}/t{number}/config");
+        // A device often says the same again.
+        for _ in 0..3 {
+            device.say(&topic, says).await?;
+        }
+        assert_eq!(log.take(1).await?, [line(&topic, reason)]);
+    }
+    assert_eq!(hub.ids(), [] as [&str; 0]);
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_line_is_one_line_whatever_the_topic_is() -> TestResult {
+    let (log, _guard) = Log::new();
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let device = hub.device("odd").await?;
+    for name in ["a\nb".to_owned(), "x".repeat(5000)] {
+        let topic = format!("homeassistant/switch/{name}/config");
+        device.say(&topic, "{").await?;
+    }
+    for line in log.take(2).await? {
+        assert!(!line.contains('\n'), "{line}");
+        assert!(line.len() < 400, "{line}");
+    }
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn it_is_said_again_when_it_begins_again() -> TestResult {
+    let scratch = Scratch::new()?;
+    let (log, _guard) = Log::new();
+    let hub = Hub::start(&scratch).await?;
+    let device = plug_in(&hub, "reading").await?;
+    let wrong = json!({ "schema": "json" });
+    let topic = place("reading");
+    let expected = [line(&topic, "it does not say its `command_topic`")];
+    device.say(&topic, &wrong).await?;
+    assert_eq!(log.take(1).await?, expected);
+    device.say(&topic, lamp("reading")).await?;
+    device.say(&topic, &wrong).await?;
+    assert_eq!(log.take(1).await?, expected);
+    device.say(&topic, "").await?;
+    device.say(&topic, &wrong).await?;
+    assert_eq!(log.take(1).await?, expected);
+    // Another reason is another line.
+    device.say(&topic, "[]").await?;
+    let expected = line(&topic, "what it says about itself cannot be read");
+    assert_eq!(log.take(1).await?, [expected]);
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_thing_that_is_there_already_is_named() -> TestResult {
+    let scratch = Scratch::new()?;
+    let (log, _guard) = Log::new();
+    let hub = Hub::start(&scratch).await?;
+    let device = plug_in(&hub, "reading").await?;
+    let other = place("other");
+    device.say(&other, lamp("reading")).await?;
+    let reason = "another one has the same `unique_id`";
+    assert_eq!(log.take(1).await?, [line(&other, reason)]);
+    let mut part = lamp("reading");
+    part["platform"] = json!("light");
+    let whole = json!({
+        "device": part["device"].clone(), "origin": { "name": "tool" },
+        "components": { "reading": part.clone(), "second": { "platform": "fan", "unique_id": "f" } },
+    });
+    let whole_topic = "homeassistant/device/hall/config";
+    device.say(whole_topic, &whole).await?;
+    let mut lines = log.take(2).await?;
+    lines.sort();
+    let expected = [
+        line(&format!("{whole_topic} reading"), reason),
+        line(
+            &format!("{whole_topic} second"),
+            "your home has nothing of this kind yet",
+        ),
+    ];
+    assert_eq!(lines, expected);
+    // The same place in two ways: `light`, `hall reading`.
+    let topic = "homeassistant/light/hall/reading/config";
+    let mut first = lamp("first");
+    first["device"] = json!({ "identifiers": "x" });
+    device.say(topic, &first).await?;
+    hub.until("the first one is there", |hub| hub.ids().len() == 2)
+        .await?;
+    part["unique_id"] = json!("new");
+    let whole = json!({
+        "device": { "identifiers": "x" }, "origin": { "name": "tool" },
+        "components": { "reading": part },
+    });
+    device.say(whole_topic, &whole).await?;
+    let reason = "it has introduced itself in another place already";
+    let expected = [line(&format!("{whole_topic} reading"), reason)];
+    assert_eq!(log.take(1).await?, expected);
+    hub.stop().await
+}
+
+/// A thousand things nobody can use, and a device with more than there is room
+/// for, do not fill the disk.
+#[tokio::test]
+async fn the_log_has_an_end() -> TestResult {
+    let scratch = Scratch::new()?;
+    let (log, _guard) = Log::new();
+    let hub = Hub::start(&scratch).await?;
+    let device = hub.device("house").await?;
+    for number in 0..300 {
+        let says = json!({
+            "state_topic": "a", "unique_id": number, "name": number,
+            "device": { "identifiers": "loud" },
+        });
+        let topic = format!("homeassistant/sensor/loud/{number}/config");
+        device.say(&topic, says).await?;
+    }
+    let reason = "its device has too many parts";
+    let expected = [line("homeassistant/sensor/loud", reason)];
+    assert_eq!(log.take(1).await?, expected);
+    for number in 0..1000 {
+        let topic = format!("homeassistant/switch/w{number}/config");
+        device.say(&topic, "{}{").await?;
+    }
+    let lines = log.take(256).await?;
+    let last = "more devices than these cannot be shown in your home, and are not named here";
+    assert_eq!(lines.last().map(String::as_str), Some(last));
+    drop(plug_in(&hub, "reading").await?);
+    log.take(0).await?;
+    // One is right now, and there is room for one.
+    device.say("homeassistant/switch/w0/config", "").await?;
+    for name in ["new", "newer", "newest"] {
+        let topic = format!("homeassistant/switch/{name}/config");
+        device.say(&topic, "{}{").await?;
+    }
+    let lines = log.take(2).await?;
+    assert!(lines[0].contains("switch/new/config"), "{lines:?}");
+    assert_eq!(lines[1], last);
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_device_that_is_shown_already_is_no_mistake() -> TestResult {
+    let scratch = Scratch::new()?;
+    let (log, _guard) = Log::new();
+    let hub = Hub::start(&scratch).await?;
+    let address = ("mac".to_owned(), "00:00:5e:00:53:01".to_owned());
+    hub.home.add_entity(
+        cave_home_hub::NewEntity {
+            platform: "tasmota".to_owned(),
+            unique_id: "1".to_owned(),
+            domain: "switch".to_owned(),
+            name: "Plug".to_owned(),
+            device: Some(cave_home_hub::DeviceInfo {
+                connections: vec![address.clone()],
+                ..cave_home_hub::DeviceInfo::default()
+            }),
+        },
+        None,
+    )?;
+    let device = hub.device("plug").await?;
+    let says = json!({
+        "command_topic": "a", "name": "Plug", "unique_id": "p",
+        "device": { "connections": [address] },
+    });
+    let topic = "homeassistant/switch/plug/config";
+    device.say(topic, &says).await?;
+    let expected = format!(
+        "the device at `{topic}` is shown by your hub already, so what it says about itself is \
+         not used"
+    );
+    assert_eq!(log.take(1).await?, [expected]);
+    device.say(topic, &says).await?;
+    drop(plug_in(&hub, "reading").await?);
+    log.take(0).await?;
+    hub.stop().await
+}
