@@ -2,7 +2,7 @@
 //! What has happened since the last segment: in memory, and in the log.
 
 use super::segment::DAY;
-use super::value::{Description, Entry, Value};
+use super::value::{Description, Entry, Move, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -33,6 +33,15 @@ impl HotEntity {
             value: state.what.clone(),
         };
         states.map(entry).collect()
+    }
+
+    /// Have no two states at the same time.
+    fn spread(&mut self) {
+        let mut free = 0;
+        for state in &mut self.states {
+            state.at = state.at.max(free);
+            free = state.at + 1;
+        }
     }
 
     pub fn descriptions(&self) -> Vec<(i64, Arc<Description>)> {
@@ -99,16 +108,28 @@ impl Hot {
         entity.descriptions.insert(place, Logged { at, what, log });
     }
 
+    /// Have an entity under another id, or not at all.
+    pub fn move_entity(&mut self, it: &Move) {
+        for (id, entity) in std::mem::take(&mut self.entities) {
+            let Some(id) = it.now(&id) else {
+                self.len -= entity.states.len();
+                continue;
+            };
+            let known = self.entities.entry(id).or_default();
+            known.states.extend(entity.states);
+            known.descriptions.extend(entity.descriptions);
+            known.states.sort_by_key(|state| state.at);
+            known.descriptions.sort_by_key(|it| it.at);
+            known.spread();
+        }
+    }
+
     /// The clock was wrong: see [`Op::Shift`](super::log::Op::Shift).
     pub fn shift(&mut self, first: u64, by: i64) {
         for entity in self.entities.values_mut() {
             shift(&mut entity.descriptions, first, by);
             shift(&mut entity.states, first, by);
-            let mut free = 0;
-            for state in &mut entity.states {
-                state.at = state.at.max(free);
-                free = state.at + 1;
-            }
+            entity.spread();
         }
     }
 

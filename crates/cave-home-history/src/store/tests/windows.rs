@@ -2,7 +2,7 @@
 //! Averages over stretches of time.
 
 use crate::store::value::{Entry, Number, Value};
-use crate::store::window::{Meter, Standing, Sum, Window, windows_of};
+use crate::store::window::{Meter, Rule, Standing, Sum, Window, windows_of};
 
 fn at(at: i64, text: &str) -> Entry {
     let value = match text {
@@ -28,7 +28,7 @@ fn windows(
             value,
         }
     });
-    let windows = windows_of(before.as_ref(), states, (0, to), 100, meter);
+    let windows = windows_of(before.as_ref(), states, (0, to), 100, &Rule::from(meter));
     let row = |w: &Window| {
         let numbers = (w.smallest.value(), w.largest.value(), w.growth.value());
         (
@@ -102,8 +102,8 @@ fn a_meter_grows_and_may_begin_again() {
 #[test]
 fn windows_add_up() {
     let states = [at(20, "10"), at(170, "40"), at(250, "unavailable")];
-    let whole = windows_of(None, &states, (0, 400), 100, Meter::None);
-    let mut sum = Sum::default();
+    let whole = windows_of(None, &states, (0, 400), 100, &Rule::from(Meter::None));
+    let mut sum = Sum::new(Meter::None);
     for window in &whole {
         sum.add(window);
     }
@@ -111,14 +111,14 @@ fn windows_add_up() {
     let mean = sum.mean().unwrap_or(f64::NAN);
     assert!((mean - (1_500.0 + 3_200.0) / 230.0).abs() < 0.01, "{mean}");
     assert_eq!((sum.covered, sum.changes), (230, 2));
-    assert_eq!(Sum::default().mean(), None);
+    assert_eq!(Sum::new(Meter::None).mean(), None);
 }
 
 #[test]
 fn a_number_with_many_digits_is_not_cut_short() {
     let exact = 21.299_999_999_999_997;
     let states = [at(0, "21.299999999999997")];
-    let windows = windows_of(None, &states, (0, 100), 100, Meter::None);
+    let windows = windows_of(None, &states, (0, 100), 100, &Rule::from(Meter::None));
     let numbers = windows
         .iter()
         .map(|w| (w.smallest.value(), w.largest.value()));

@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The other ways out of the home, and the word that wakes an iPhone.
 
-use crate::others::{Mail, Web, log};
+use crate::others::{HANGS_UP, Mail, SILENCE, Web, acceptor, log};
 use crate::support::{Hub, Scratch, TestError, TestResult, json, texts, wide, within};
 use cave_home_notify::{Limits, SECRETS_FILE};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::net::SocketAddr;
 use std::time::{Duration, Instant};
-use tokio::net::TcpListener;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc2822;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
+use tokio::time::{sleep, timeout};
 
 /// Limits with which the next attempt comes soon.
 fn soon() -> Limits {
@@ -36,6 +41,15 @@ async fn tell(hub: &Hub, service: &str, data: Value) -> TestResult {
         .call("notify", service, Some(data), None, false)
         .await?;
     Ok(())
+}
+
+/// Wait until a request with `word` comes.
+async fn comes(web: &mut Web, word: &str) -> TestResult {
+    within(async {
+        while !web.next().await?.body.contains(word) {}
+        Ok(())
+    })
+    .await?
 }
 
 #[tokio::test]
@@ -189,22 +203,25 @@ async fn a_message_follows_nobody_elsewhere() -> TestResult {
 #[tokio::test]
 async fn the_pauses_grow() -> TestResult {
     log();
-    let mut web = Web::new(&["503 Down"; 4]).await?;
-    let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
-    let limits = Limits {
-        first_pause: Duration::from_millis(100),
-        ..wide()
-    };
-    let hub = Hub::with(&with_way("down", &fields), limits).await?;
-    tell(&hub, "ben", json!({ "message": "a" })).await?;
-    web.next().await?;
-    let began = Instant::now();
-    for _ in 0..4 {
+    for status in ["503 Down", "429 Slowly"] {
+        let mut web = Web::new(&[status; 4]).await?;
+        let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+        let limits = Limits {
+            first_pause: Duration::from_millis(100),
+            ..wide()
+        };
+        let hub = Hub::with(&with_way("down", &fields), limits).await?;
+        tell(&hub, "ben", json!({ "message": "a" })).await?;
         web.next().await?;
+        let began = Instant::now();
+        for _ in 0..4 {
+            web.next().await?;
+        }
+        // 100, 200, 400 and 800 milliseconds, all but the time the first answer
+        // took.
+        let waited = began.elapsed();
+        assert!(waited > Duration::from_millis(1400), "{status}: {waited:?}");
     }
-    // 100, 200, 400 and 800 milliseconds, all but the time the first answer
-    // took.
-    assert!(began.elapsed() > Duration::from_millis(1400));
     Ok(())
 }
 
@@ -313,11 +330,245 @@ async fn a_message_that_a_server_chokes_on_goes_behind_the_others() -> TestResul
     Ok(())
 }
 
+/// Whoever takes a message and does not answer, as a small script does that ends
+/// with an error, has trouble with this one.
+#[tokio::test]
+async fn a_message_without_an_answer_goes_behind_the_others() -> TestResult {
+    for trouble in [HANGS_UP, SILENCE] {
+        let mut web = Web::with(move |request| {
+            let is_bad = request.body.contains("poison");
+            if is_bad { trouble } else { "200 OK" }.to_owned()
+        })
+        .await?;
+        let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+        let limits = Limits {
+            first_pause: Duration::from_millis(500),
+            delivery_patience: Duration::from_millis(500),
+            ..wide()
+        };
+        let hub = Hub::with(&with_way("script", &fields), limits).await?;
+        for text in ["poison", "fire"] {
+            tell(&hub, "ben", json!({ "message": text })).await?;
+        }
+        for text in ["poison", "fire", "poison"] {
+            let body = web.next().await?.body;
+            assert!(body.contains(text), "{trouble}: {body}");
+        }
+    }
+    Ok(())
+}
+
+/// Messages that are never taken do not make the others wait for longer.
+#[tokio::test]
+async fn each_message_has_pauses_of_its_own() -> TestResult {
+    for trouble in ["502 Later", HANGS_UP, "429 Slowly"] {
+        let mut is_first = true;
+        let mut web = Web::with(move |request| {
+            let status = if request.body.contains("poison") {
+                "500 Broken"
+            } else if std::mem::take(&mut is_first) {
+                trouble
+            } else {
+                "200 OK"
+            };
+            status.to_owned()
+        })
+        .await?;
+        let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+        let hub = hub(Scratch::new()?, "patient", &fields).await?;
+        for number in 0..3 {
+            tell(
+                &hub,
+                "ben",
+                json!({ "message": format!("poison {number}") }),
+            )
+            .await?;
+        }
+        // Each of them has to wait for 800 milliseconds and more by then.
+        for _ in 0..15 {
+            web.next().await?;
+        }
+        tell(&hub, "ben", json!({ "message": "fire" })).await?;
+        comes(&mut web, "fire").await?;
+        let began = Instant::now();
+        comes(&mut web, "fire").await?;
+        let waited = began.elapsed();
+        assert!(waited < Duration::from_millis(700), "{trouble}: {waited:?}");
+    }
+    Ok(())
+}
+
+/// The pauses for all of them begin small again after any other answer.
+#[tokio::test]
+async fn the_pauses_for_all_begin_again() -> TestResult {
+    for answer in ["200 OK", "500 Broken", "403 No"] {
+        let slowly = "429 Slowly";
+        let statuses = [slowly, slowly, slowly, slowly, slowly, answer, slowly];
+        let mut web = Web::new(&statuses).await?;
+        let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+        let hub = hub(Scratch::new()?, "again", &fields).await?;
+        for text in ["one", "two"] {
+            tell(&hub, "ben", json!({ "message": text })).await?;
+        }
+        for _ in 0..statuses.len() {
+            web.next().await?;
+        }
+        let began = Instant::now();
+        assert!(web.next().await?.body.contains("two"));
+        // It was at 1600 milliseconds.
+        let waited = began.elapsed();
+        assert!(waited < Duration::from_millis(800), "{answer}: {waited:?}");
+    }
+    Ok(())
+}
+
+/// Who is new does not wait until it is the turn of one that was tried.
+#[tokio::test]
+async fn a_new_message_goes_out_at_once() -> TestResult {
+    let mut web = Web::with(|request| {
+        let is_bad = request.body.contains("poison");
+        if is_bad { "500 Broken" } else { "200 OK" }.to_owned()
+    })
+    .await?;
+    let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+    let hub = hub(Scratch::new()?, "prompt", &fields).await?;
+    tell(&hub, "ben", json!({ "message": "poison" })).await?;
+    for _ in 0..7 {
+        web.next().await?;
+    }
+    // The next try is after 3200 milliseconds, and the way has gone to sleep.
+    sleep(Duration::from_millis(300)).await;
+    let began = Instant::now();
+    tell(&hub, "ben", json!({ "message": "fire" })).await?;
+    assert!(web.next().await?.body.contains("fire"));
+    let waited = began.elapsed();
+    assert!(waited < Duration::from_millis(1600), "{waited:?}");
+    Ok(())
+}
+
+/// Whoever does not even take the connection is away, however long that takes to
+/// find out.
+#[tokio::test]
+async fn a_server_that_takes_no_connection_is_away() -> TestResult {
+    let socket = TcpSocket::new_v4()?;
+    socket.bind(SocketAddr::from(([127, 0, 0, 1], 0)))?;
+    let listener = socket.listen(1)?;
+    let address = listener.local_addr()?;
+    // Nobody takes these, and there is no place for more.
+    let mut open = Vec::new();
+    let short = Duration::from_millis(300);
+    while let Ok(stream) = timeout(short, TcpStream::connect(address)).await {
+        open.push(stream?);
+        assert!(open.len() < 20);
+    }
+    let fields = format!("    type: webhook\n    address: http://{address}/\n");
+    let limits = Limits {
+        delivery_patience: Duration::from_millis(500),
+        ..soon()
+    };
+    log();
+    let hub = Hub::with(&with_way("full_house", &fields), limits).await?;
+    tell(&hub, "ben", json!({ "message": "a" })).await?;
+    let line = log().line("`full_house`", "have to wait").await?;
+    assert!(line.contains("cannot be reached"), "{line}");
+    Ok(())
+}
+
+/// A connection from before may lead nowhere, so there is a new one each time.
+#[tokio::test]
+async fn each_message_has_a_connection_of_its_own() -> TestResult {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let fields = format!(
+        "    type: webhook\n    address: http://{}/\n",
+        listener.local_addr()?
+    );
+    let patience = Duration::from_secs(20);
+    let limits = Limits {
+        delivery_patience: patience,
+        ..soon()
+    };
+    let hub = Hub::with(&with_way("keeper", &fields), limits).await?;
+    let mut open = Vec::new();
+    for text in ["one", "two"] {
+        tell(&hub, "ben", json!({ "message": text })).await?;
+        // On an old one it would take the patience of the hub to find out.
+        let (mut stream, _) = timeout(patience / 2, listener.accept()).await??;
+        let mut request = Vec::new();
+        while !String::from_utf8_lossy(&request).contains(text) {
+            assert!(within(stream.read_buf(&mut request)).await?? > 0);
+        }
+        // This server would keep the connection.
+        let answer = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+        stream.write_all(answer).await?;
+        open.push(stream);
+        // There is time to put it aside for the next message.
+        sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(open.len(), 2);
+    Ok(())
+}
+
+/// The log says whether it is one message or all of them, and why.
+#[tokio::test]
+async fn the_log_says_what_waits() -> TestResult {
+    let mut web = Web::with(|request| {
+        let is_bad = request.body.contains("poison");
+        if is_bad { "500 Broken" } else { "200 OK" }.to_owned()
+    })
+    .await?;
+    let address = web.address;
+    let fields = format!("    type: webhook\n    address: http://{address}/\n");
+    let hub = hub(Scratch::new()?, "moody", &fields).await?;
+    for text in ["poison", "fire"] {
+        tell(&hub, "ben", json!({ "message": text })).await?;
+    }
+    comes(&mut web, "fire").await?;
+    let line = log().line("`moody`", "answer 500").await?;
+    assert!(line.contains("a message by `moody` has to wait"), "{line}");
+    // Now it is all of them.
+    drop(web);
+    let line = log().line("`moody`", "cannot be reached").await?;
+    assert!(line.contains("messages by `moody` have to wait"), "{line}");
+    let _web = Web::at(TcpListener::bind(address).await?, &[])?;
+    log().line("`moody`", "go out again").await?;
+    log().line("`moody`", "takes every message again").await?;
+    assert_eq!(log().about("`moody`").len(), 4);
+    Ok(())
+}
+
+/// After a power cut the hub is there before the router, and what is wrong
+/// besides shows up later.
+#[tokio::test]
+async fn a_new_reason_is_said() -> TestResult {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let address = listener.local_addr()?;
+    drop(listener);
+    let scratch = Scratch::new()?;
+    let fields = format!("    type: webhook\n    address: https://{address}/\n");
+    let hub = hub(Scratch::new()?, "power_cut", &fields).await?;
+    tell(&hub, "ben", json!({ "message": "a" })).await?;
+    log().line("`power_cut`", "cannot be reached").await?;
+    let _web = Web::with_tls_at(TcpListener::bind(address).await?, &scratch)?;
+    log().line("`power_cut`", "certificate").await?;
+    assert_eq!(log().about("`power_cut`").len(), 2);
+    Ok(())
+}
+
 /// A server that says how long it needs is given that time.
 #[tokio::test]
 async fn a_server_says_when_to_come_again() -> TestResult {
-    for status in ["429 Slowly", "503 Later"] {
-        let mut web = Web::new(&[&format!("{status}\r\nRetry-After: 2")]).await?;
+    // In seconds, or as a date, which has whole seconds only.
+    let date = OffsetDateTime::now_utc() + Duration::from_secs(4);
+    let date = date.format(&Rfc2822)?.replace("+0000", "GMT");
+    let answers = [
+        // Before the time in it has come.
+        ("503 Later", date),
+        ("429 Slowly", "2".to_owned()),
+        ("503 Later", "2".to_owned()),
+    ];
+    for (status, wait) in answers {
+        let answer = format!("{status}\r\nRetry-After: {wait}");
+        let mut web = Web::new(&[&answer]).await?;
         let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
         let hub = hub(Scratch::new()?, "slowly", &fields).await?;
         tell(&hub, "ben", json!({ "message": "a" })).await?;
@@ -329,6 +580,25 @@ async fn a_server_says_when_to_come_again() -> TestResult {
         let waited = began.elapsed();
         assert!(waited > Duration::from_millis(1900), "{status}: {waited:?}");
         assert!(again.body.contains("\"a\""), "{}", again.body);
+    }
+    Ok(())
+}
+
+/// Whoever asks for time means all of them, also in words nobody can read.
+#[tokio::test]
+async fn a_time_that_cannot_be_read_is_for_all() -> TestResult {
+    let mut web = Web::new(&["503 Later\r\nRetry-After: soon"]).await?;
+    let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+    let limits = Limits {
+        first_pause: Duration::from_millis(500),
+        ..wide()
+    };
+    let hub = Hub::with(&with_way("vague", &fields), limits).await?;
+    for text in ["one", "two"] {
+        tell(&hub, "ben", json!({ "message": text })).await?;
+    }
+    for text in ["one", "one", "two"] {
+        assert!(web.next().await?.body.contains(text), "{text}");
     }
     Ok(())
 }
@@ -394,28 +664,58 @@ async fn a_certificate_that_is_not_known_is_said() -> TestResult {
     Ok(())
 }
 
-/// The mail server says "later" (451), and takes it the second time.
+/// The mail server says "later" (451), or takes the letter and says nothing
+/// more. It gets it a second time.
 #[tokio::test]
 async fn an_email_is_tried_again() -> TestResult {
+    for answer in ["451 later", HANGS_UP, SILENCE] {
+        let scratch = Scratch::new()?;
+        let mut mail = Mail::new(&scratch, false, &[answer]).await?;
+        let fields = letters(mail.address, &scratch);
+        let limits = Limits {
+            first_pause: Duration::from_secs(1),
+            delivery_patience: Duration::from_secs(1),
+            ..wide()
+        };
+        let hub = Hub::start(scratch, &with_way("greylist", &fields), limits).await?;
+        tell(&hub, "ben", json!({ "message": "patience" })).await?;
+        // The mail server may take another one, so that goes first.
+        tell(&hub, "ben", json!({ "message": "quick" })).await?;
+        assert!(mail.next().await?.text.contains("quick"), "{answer}");
+        assert!(mail.next().await?.text.contains("patience"), "{answer}");
+    }
+    Ok(())
+}
+
+/// Letters keep their order while the mail server is away.
+#[tokio::test]
+async fn letters_wait_for_the_mail_server() -> TestResult {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let address = listener.local_addr()?;
+    drop(listener);
     let scratch = Scratch::new()?;
-    let mut mail = Mail::new(&scratch, false, &["451 later"]).await?;
-    let fields = format!(
+    let tls = acceptor(&scratch)?;
+    let fields = letters(address, &scratch);
+    let hub = hub(scratch, "post", &fields).await?;
+    for text in ["one", "two"] {
+        tell(&hub, "ben", json!({ "message": text })).await?;
+    }
+    log().line("`post`", "cannot be reached").await?;
+    let mut mail = Mail::at(TcpListener::bind(address).await?, tls, false, &[])?;
+    for text in ["one", "two"] {
+        assert!(mail.next().await?.text.contains(text), "{text}");
+    }
+    Ok(())
+}
+
+/// A way for letters to the mail server at `address`.
+fn letters(address: SocketAddr, scratch: &Scratch) -> String {
+    format!(
         "    type: email\n    server: 127.0.0.1\n    port: {}\n    from: a@example.org\n    to: \
          b@example.org\n    certificate: {}\n",
-        mail.address.port(),
+        address.port(),
         scratch.path().join("certificate.pem").display(),
-    );
-    let limits = Limits {
-        first_pause: Duration::from_secs(1),
-        ..wide()
-    };
-    let hub = Hub::start(scratch, &with_way("greylist", &fields), limits).await?;
-    tell(&hub, "ben", json!({ "message": "patience" })).await?;
-    // The mail server may take another one, so that goes first.
-    tell(&hub, "ben", json!({ "message": "quick" })).await?;
-    assert!(mail.next().await?.text.contains("quick"));
-    assert!(mail.next().await?.text.contains("patience"));
-    Ok(())
+    )
 }
 
 /// A server that wants nothing of it will not want it later either.
@@ -440,7 +740,7 @@ async fn a_message_that_is_refused_is_given_up_and_said() -> TestResult {
 #[tokio::test]
 async fn a_way_has_a_time_limit() -> TestResult {
     log();
-    let mut web = Web::new(&["silence"]).await?;
+    let mut web = Web::new(&[SILENCE]).await?;
     let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
     let limits = Limits {
         delivery_patience: Duration::from_millis(300),

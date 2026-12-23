@@ -5,8 +5,8 @@ use super::history::{History, day_of};
 use super::hot::HotEntity;
 use super::segment::{DAY, FIVE_MINUTES, HOUR, Kind, Listed, Segment};
 use super::tidy::{add_up, closing, in_order};
-use super::value::{Description, Entry, Number, Value};
-use super::window::{Meter, Standing, Sum, Window, windows_of};
+use super::value::{Description, Entry, LAST_RESET, Number, OF, Value, part};
+use super::window::{Meter, Rule, Standing, Sum, Window, resets, windows_of};
 use super::zone::{Period, Zone};
 use crate::aggregate::bucket_start;
 use std::collections::BTreeSet;
@@ -98,6 +98,8 @@ struct One {
     hot: Vec<HotEntity>,
     holes: Vec<(i64, i64)>,
     known_until: i64,
+    /// What it has said about when it began again, if it is a meter that does.
+    last_reset: Option<Box<Self>>,
 }
 
 /// How the averages of a day are known.
@@ -115,6 +117,9 @@ enum Way {
 
 impl History {
     fn one(&self, id: &str) -> One {
+        let reset = part(id, LAST_RESET);
+        let has_reset = self.view.read().entities.contains_key(&*reset);
+        let last_reset = has_reset.then(|| Box::new(self.one(&reset)));
         let view = self.view.read();
         let parts = view.frozen.iter().map(|frozen| &**frozen);
         let hot = parts.chain([&view.hot]);
@@ -126,13 +131,25 @@ impl History {
                 .collect(),
             holes: view.holes.clone(),
             known_until: self.known_until(),
+            last_reset,
         }
+    }
+
+    /// The attributes of the entity `id` of which there is a history, in the
+    /// order of their names. What is asked with their [ids](part) is
+    /// answered like that of an entity.
+    #[must_use]
+    pub fn attributes(&self, id: &str) -> Vec<Arc<str>> {
+        let first = format!("{id}{OF}");
+        let name = |known: &Arc<str>| known.strip_prefix(&*first).map(Arc::from);
+        self.view.read().entities.keys().filter_map(name).collect()
     }
 
     /// The entities of which there is a history, in the order of their ids.
     #[must_use]
     pub fn entities(&self) -> Vec<Entity> {
-        let known = self.view.read().entities.clone();
+        let mut known = self.view.read().entities.clone();
+        known.retain(|id, _| !id.contains(OF));
         let entity = |(entity_id, (_, description))| Entity {
             entity_id,
             description,
@@ -178,7 +195,7 @@ impl History {
                 is_average: false,
             });
         }
-        let (windows, width) = one.windows(bucket_start(at, HOUR), at + 1);
+        let (windows, width) = one.windows(at - HOUR + 1, at + 1);
         let is_around = |w: &&Window| (w.start..w.start + width).contains(&at);
         windows.iter().rev().find(is_around).map(|window| StateAt {
             value: Value::Number(window.mean),
@@ -222,11 +239,23 @@ impl History {
     /// that a short peak can be seen.
     #[must_use]
     pub fn line(&self, id: &str, from: i64, to: i64, most: usize) -> Vec<Point> {
+        self.line_with_step(id, from, to, most).0
+    }
+
+    /// The line, and for how long each point stands; 0 if the points are the
+    /// states themselves.
+    pub(super) fn line_with_step(
+        &self,
+        id: &str,
+        from: i64,
+        to: i64,
+        most: usize,
+    ) -> (Vec<Point>, i64) {
         let one = self.one(id);
         let to = to.min(one.known_until);
         let parts = i64::try_from(most).unwrap_or(i64::MAX);
         if from >= to || parts == 0 {
-            return Vec::new();
+            return (Vec::new(), 0);
         }
         // One part more than it has points begins before `from`.
         let width = (to - from - 1) / (parts - 1).max(1) + 1;
@@ -234,10 +263,10 @@ impl History {
             let before = one.standing(from - 1).map(|(standing, _)| standing);
             let states = one.states(from, to);
             if states.len() < most {
-                return exact_line(before.as_ref(), &states, from);
+                return (exact_line(before.as_ref(), &states, from), 0);
             }
-            let meter = Meter::None;
-            let windows = windows_of(before.as_ref(), &states, (from, to), width, meter);
+            let rule = Rule::from(one.meter(to));
+            let windows = windows_of(before.as_ref(), &states, (from, to), width, &rule);
             (windows, width)
         } else {
             let (windows, narrowest) = one.windows(from, to);
@@ -248,19 +277,17 @@ impl History {
             )
         };
         if parts == 1 {
-            let mut sum = Sum::default();
+            let mut sum = Sum::new(one.meter(to));
             for window in &windows {
                 sum.add(window);
             }
-            return known(&sum)
-                .map(|value| Point {
-                    at: from,
-                    value: Some(value),
-                })
-                .into_iter()
-                .collect();
+            let point = known(&sum).map(|value| Point {
+                at: from,
+                value: Some(value),
+            });
+            return (point.into_iter().collect(), to - from);
         }
-        line_of(&windows, width, (from, to))
+        (line_of(&windows, width, (from, to), one.meter(to)), width)
     }
 
     /// What the numbers of the entities `ids` did from the time `from` to
@@ -279,13 +306,14 @@ impl History {
     ) -> Vec<(Arc<str>, Vec<Statistics>)> {
         let statistics = |id: &&str| {
             let one = self.one(id);
+            let meter = one.meter(to);
             let mut all: Vec<((i64, i64), Sum)> = Vec::new();
             for window in one.windows(from, to).0 {
                 let is_in =
                     |((start, end), _): &((i64, i64), Sum)| (*start..*end).contains(&window.start);
                 if !all.last().is_some_and(is_in) {
                     let around = zone.around(window.start, period);
-                    all.push((around, Sum::default()));
+                    all.push((around, Sum::new(meter)));
                 }
                 if let Some((_, sum)) = all.last_mut() {
                     sum.add(&window);
@@ -298,7 +326,7 @@ impl History {
                     mean: sum.mean()?,
                     smallest: sum.smallest,
                     largest: sum.largest,
-                    growth: sum.growth,
+                    growth: sum.growth(),
                     changes: sum.changes,
                     known_for: sum.covered,
                 })
@@ -319,8 +347,8 @@ impl History {
     #[must_use]
     pub fn events(&self, ids: &[&str], from: i64, to: i64, most: usize) -> Vec<Event> {
         let all: Vec<One> = if ids.is_empty() {
-            let ids: Vec<_> = self.view.read().entities.keys().cloned().collect();
-            ids.iter().map(|id| self.one(id)).collect()
+            let entities = self.entities();
+            entities.iter().map(|e| self.one(&e.entity_id)).collect()
         } else {
             ids.iter().map(|id| self.one(id)).collect()
         };
@@ -354,6 +382,12 @@ impl History {
             events.clear();
         }
         events
+    }
+
+    /// What is known about the entity or attribute `id` now.
+    pub(super) fn known(&self, id: &str) -> Option<Arc<Description>> {
+        let view = self.view.read();
+        view.entities.get(id).map(|(_, known)| known.clone())
     }
 
     /// What was known about the entity `id` at the time `at`: what it was
@@ -411,6 +445,20 @@ impl One {
         known.sort_by_key(|(at, _)| *at);
         known.dedup_by(|b, a| a.1 == b.1);
         known
+    }
+
+    /// How its number was counted at the time `at`.
+    fn meter(&self, at: i64) -> Meter {
+        Meter::of(at_time(&self.descriptions(), at).map(|known| &**known))
+    }
+
+    /// When the meter began again from `from` on and before `to`.
+    fn resets(&self, meter: Meter, from: i64, to: i64) -> Vec<i64> {
+        let (Some(one), Meter::Total | Meter::Increasing) = (&self.last_reset, meter) else {
+            return Vec::new();
+        };
+        let before = one.standing(from - 1).map(|(standing, _)| standing.value);
+        resets(before.as_ref(), &one.states(from, to))
     }
 
     /// The states from `from` on and before `to`.
@@ -576,14 +624,17 @@ impl One {
                 Way::Both => self.late_states(time.0, time.1),
                 _ => self.states(time.0, time.1),
             };
-            let known = self.descriptions();
-            let meter = Meter::of(at_time(&known, time.1).map(|known| &**known));
+            let meter = self.meter(time.1);
+            let rule = Rule {
+                resets: self.resets(meter, time.0, time.1),
+                ..Rule::from(meter)
+            };
             windows.extend(windows_of(
                 before.as_ref(),
                 &states,
                 time,
                 FIVE_MINUTES,
-                meter,
+                &rule,
             ));
         }
         let mut width = FIVE_MINUTES;
@@ -602,7 +653,7 @@ impl One {
                 }
             }
         }
-        (add_up(windows), width)
+        (add_up(windows, self.meter(to)), width)
     }
 
     /// The days with states that are in no file of a day that is over.
@@ -664,12 +715,12 @@ fn exact_line(before: Option<&Standing>, states: &[Entry], from: i64) -> Vec<Poi
 }
 
 /// The line of `windows` with a point for each `width` milliseconds.
-fn line_of(windows: &[Window], width: i64, (from, to): (i64, i64)) -> Vec<Point> {
+fn line_of(windows: &[Window], width: i64, (from, to): (i64, i64), meter: Meter) -> Vec<Point> {
     let mut parts: Vec<(i64, Sum)> = Vec::new();
     for window in windows {
         let start = bucket_start(window.start, width);
         if parts.last().is_none_or(|(last, _)| *last != start) {
-            parts.push((start, Sum::default()));
+            parts.push((start, Sum::new(meter)));
         }
         if let Some((_, sum)) = parts.last_mut() {
             sum.add(window);

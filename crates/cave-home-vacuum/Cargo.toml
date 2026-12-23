@@ -6,12 +6,48 @@ license.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 repository.workspace   = true
-description = "cave-home-vacuum — robot vacuum (Valetudo for cloud-free Xiaomi/Roborock/Dreame); upstream: Hypfer/Valetudo (MIT) + HA vacuum-domain integrations; port method: spec-based (domain semantics) — adapters line-by-line in phase-1b (ADR-017)"
+description = "cave-home-vacuum — robot vacuums in the home, without a cloud: the adapter for robots with Valetudo, at their address and over the household's broker, and the decisions about a robot that need no robot; upstreams: Hypfer/Valetudo (Apache-2.0) + home-assistant/core vacuum (Apache-2.0); ADR-017, ADR-035"
 
 [package.metadata.cave-home]
-upstream    = "Hypfer/Valetudo + home-assistant/core (xiaomi_miio, vacuum-domain)"
-port-method = "spec-based (domain semantics) — adapters line-by-line in phase-1b"
-adr         = "ADR-017"
+upstream    = "Hypfer/Valetudo + home-assistant/core (vacuum)"
+port-method = "behavioural-reimplementation"
+adr         = "ADR-017, ADR-035"
+
+# What was read: the source of these releases, both Apache-2.0.
+[package.metadata.upstream.valetudo]
+repo    = "Hypfer/Valetudo"
+release = "2026.12.0"
+subpath = "backend/lib"
+
+[package.metadata.upstream.home-assistant]
+repo    = "home-assistant/core"
+release = "2026.5.2"
+subpath = "homeassistant/components/vacuum"
+
+[dependencies]
+# How the names of rooms are compared.
+cave-home-core = { path = "../cave-home-core" }
+# The running home: its entities, their states and the way to ask a device.
+cave-home-hub  = { path = "../cave-home-hub" }
+# The broker, for the client inside its process.
+cave-home-mqtt = { path = "../cave-home-mqtt", features = ["runtime"] }
+# The map comes over the broker as a zlib stream. In pure Rust, and in the
+# program already.
+flate2      = "1"
+parking_lot = "0.12"
+# HTTP to the robot. Without TLS, because Valetudo has none.
+reqwest     = { version = "0.12", default-features = false, features = ["json"] }
+serde       = { version = "1", features = ["derive"] }
+serde_json  = "1"
+thiserror   = "2"
+tokio       = { version = "1", features = ["rt", "macros", "sync", "time"] }
+tracing     = "0.1"
+
+[dev-dependencies]
+# Rules from the text of a file, and who is at home.
+cave-home-automation = { path = "../cave-home-automation" }
+cave-home-presence   = { path = "../cave-home-presence" }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "macros", "sync", "time"] }
 
 [lints]
 workspace = true

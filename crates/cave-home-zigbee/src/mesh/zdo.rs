@@ -87,7 +87,7 @@ impl Announcement {
 }
 
 /// What is behind the status of an answer, if that is success.
-fn success(answer: &[u8]) -> Option<Reader<'_>> {
+const fn success(answer: &[u8]) -> Option<Reader<'_>> {
     match answer {
         [_, 0, rest @ ..] => Some(Reader(rest)),
         _ => None,
@@ -95,7 +95,7 @@ fn success(answer: &[u8]) -> Option<Reader<'_>> {
 }
 
 /// The answer to [`bind`].
-pub fn is_success(answer: &[u8]) -> bool {
+pub const fn is_success(answer: &[u8]) -> bool {
     success(answer).is_some()
 }
 

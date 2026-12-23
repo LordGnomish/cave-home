@@ -10,7 +10,7 @@ use tokio::sync::mpsc::Receiver;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep, timeout};
 
 use super::device::NOWHERE;
-use super::file::{Key, StoredNetwork};
+use super::file::{Devices, Key, StoredNetwork};
 use super::interview::{BASIC, ZCL_VERSION, is_asked_by_buttons};
 use super::talk::Urgency;
 use super::{
@@ -166,12 +166,16 @@ impl Inner {
     pub async fn save_devices(&self) -> Result<(), MeshError> {
         // Before the list is taken: one who writes later writes a newer one.
         let turn = self.disk.clone().lock_owned().await;
-        let mut devices: Vec<Device> = self.with(|state| {
-            let devices = state.devices.values();
-            devices.map(|known| known.device.clone()).collect()
+        let mut kept = self.with(|state| Devices {
+            devices: state
+                .devices
+                .values()
+                .map(|known| known.device.clone())
+                .collect(),
+            incomplete: state.incomplete,
         });
-        devices.sort_by_key(|device| device.address);
-        self.on_disk_in(turn, move |folder| folder.save_devices(devices))
+        kept.devices.sort_by_key(|device| device.address);
+        self.on_disk_in(turn, move |folder| folder.save_devices(&kept))
             .await
     }
 
@@ -245,8 +249,7 @@ impl Inner {
         if stored.as_ref().is_some_and(other_stick) {
             return Err(MeshError::OtherStick);
         }
-        let is_new = stored.is_none();
-        if is_new
+        if stored.is_none()
             && !self.config.replace_other_network
             && self.with(|state| !state.devices.is_empty())
         {
@@ -270,11 +273,6 @@ impl Inner {
         } else {
             stored = Some(self.form(&ncp, &mut callbacks, address, stored).await?);
         }
-        if is_new {
-            // None of them is in this network.
-            self.with(State::forget_all);
-            self.changed.notify_one();
-        }
         let channel = stored.map_or(0, |stored| stored.channel);
         self.with(|state| state.hub = Some(address));
         self.status.send_replace(MeshStatus::Running {
@@ -293,6 +291,7 @@ impl Inner {
         address: Eui64,
         stored: Option<StoredNetwork>,
     ) -> Result<StoredNetwork, MeshError> {
+        let is_new = stored.is_none();
         let (network, options) = if let Some(mut network) = stored {
             network.frame_counter = network.frame_counter.saturating_add(COUNTER_AHEAD);
             ncp.set_value(FRAME_COUNTER, &network.frame_counter.to_le_bytes())
@@ -314,6 +313,12 @@ impl Inner {
         let keep = network.clone();
         self.on_disk(move |folder| folder.save_network(&keep))
             .await?;
+        if is_new {
+            // At once: the next start finds the new network in the folder, and
+            // cannot tell whose the devices are.
+            self.with(State::begin_anew);
+            self.save_devices().await?;
+        }
         ncp.set_initial_security(options, &GLOBAL_LINK_KEY_ZB3, &network.network_key.0, 0)
             .await?;
         ncp.form_network(NetworkParameters {
@@ -346,7 +351,13 @@ impl Inner {
                     }
                     Some(callback) => self.take(callback),
                 },
-                _ = look.tick() => self.look_around(),
+                _ = look.tick() => {
+                    self.look_around();
+                    // A line can be cut without a word. A question to the stick
+                    // finds out, and ends this if there is no answer.
+                    let ncp = ncp.clone();
+                    self.spawn(async move { let _ = ncp.eui64().await; });
+                }
                 _ = counter.tick() => {
                     let (inner, ncp) = (self.clone(), ncp.clone());
                     self.spawn(async move { inner.keep_counter(&ncp).await });
@@ -425,12 +436,11 @@ impl Inner {
             }
             let silent = addresses(state, |known| {
                 let device = &known.device;
-                known.is_ready()
-                    && !device.is_sleepy()
+                let is_asked = known.looks.open || known.refreshed || known.interviewed;
+                !device.is_sleepy()
                     && !device.left
                     && since(known) >= timing.silence
-                    && !known.looks.open
-                    && !known.refreshed
+                    && !is_asked
                     && known.looks.next.is_none_or(|next| next <= now)
             });
             for address in &silent {
@@ -451,6 +461,8 @@ impl Inner {
                     let endpoint = device.serving(BASIC).or_else(|| device.endpoints.first());
                     endpoint.map(|endpoint| endpoint.id)
                 });
+                // One that has not told what it is has none.
+                inner.interview(address);
                 if let Some(endpoint) = endpoint.flatten() {
                     // An answer of whatever kind is heard, and none is noted
                     // where the question is asked.
@@ -507,6 +519,12 @@ impl Inner {
                 }
             });
             self.changed.notify_one();
+            // It says so to everybody in a moment. That can be lost.
+            let inner = self.clone();
+            self.spawn(async move {
+                sleep(inner.config.timing.settle).await;
+                inner.interview(address);
+            });
         }
     }
 
@@ -557,6 +575,7 @@ impl Inner {
             };
             known.heard = Some(Instant::now());
             known.looks.count = 0;
+            known.looks.next = None;
             let had_left = std::mem::replace(&mut known.device.left, false);
             known.awake.notify_waiters();
             let back = known.is_ready() && !known.available;
@@ -596,10 +615,11 @@ impl Inner {
                         let _ = waiting.send(incoming.message);
                     }
                 }
-                let known = self.with(|state| state.shorts.get(&incoming.sender).copied());
-                if let Some(address) = known {
-                    self.heard(address);
-                }
+            }
+            // A question is a sign of life as well. The stick answers it.
+            let known = self.with(|state| state.shorts.get(&incoming.sender).copied());
+            if let Some(address) = known {
+                self.heard(address);
             }
             return;
         }

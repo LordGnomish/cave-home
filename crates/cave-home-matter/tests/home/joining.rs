@@ -2,14 +2,15 @@
 //! Somebody types the digits from the box, and the device is in the home.
 
 use crate::TestResult;
-use crate::device::{DIGITS, Device, Memory, at};
-use crate::support::Folder;
+use crate::device::{DIGITS, Device, Habit, Memory, NO_ANSWER, at};
+use crate::support::{Folder, House, until};
 use cave_home_matter::attestation::{Maker, NotGenuine, Trusted, WhoSigned};
 use cave_home_matter::commissioner::{Added, Hub, JoinError};
 use cave_home_matter::discovery::{Announcement, Kind, Network};
+use cave_home_matter::home::{AddError, Removed};
 use cave_home_matter::im::Attribute;
 use cave_home_matter::link::Link;
-use cave_home_matter::store::Store;
+use cave_home_matter::store::{FILE_NAME, Store};
 use cave_home_matter::tlv::Value;
 use cave_home_matter::x509::X509;
 use std::sync::Arc;
@@ -117,6 +118,8 @@ async fn the_code_of_another_device_does_not_open_this_one() -> TestResult {
     let added = home.add(&format!("{digits}{check}")).await;
     assert!(matches!(added, Err(JoinError::OtherCode)), "{added:?}");
     assert!(!lamp.is_member());
+    // It is told, and does not wait for an answer that never comes.
+    until(|| lamp.was_told() == Some(vec![1, 0, 0, 0, 0, 0, 2, 0])).await?;
     // It still waits for the right one.
     home.add(DIGITS).await?;
     Ok(())
@@ -227,7 +230,7 @@ async fn a_wrong_code_is_tried_once() -> TestResult {
 async fn a_request_from_before_is_not_taken() -> TestResult {
     let home = Home::new(Trusted::default()).await?;
     let mut memory = Memory::lamp()?;
-    memory.has_old_request = true;
+    memory.habits.insert(Habit::OldRequest);
     let lamp = Device::start(memory, &home.network).await?;
     let added = home.add(DIGITS).await;
     assert!(
@@ -237,8 +240,7 @@ async fn a_request_from_before_is_not_taken() -> TestResult {
     assert!(!lamp.is_member());
 
     let mut memory = lamp.stop().await?;
-    memory.has_old_request = false;
-    memory.signs_for_others = true;
+    memory.habits = [Habit::SignsForOthers].into();
     let lamp = Device::start(memory, &home.network).await?;
     let added = home.add(DIGITS).await;
     assert!(
@@ -246,5 +248,74 @@ async fn a_request_from_before_is_not_taken() -> TestResult {
         "{added:?}"
     );
     assert!(!lamp.is_member());
+    Ok(())
+}
+
+/// Somebody closes the page while the device is being added.
+#[tokio::test]
+async fn a_lamp_is_in_the_home_even_if_nobody_waits_for_it() -> TestResult {
+    let house = House::new().await?;
+    let mut memory = Memory::lamp()?;
+    memory.habits.insert(Habit::Slow);
+    let lamp = Device::start(memory, &house.network).await?;
+    // What comes last, and only looks nicer.
+    lamp.refuse(0x3E, 9, NO_ANSWER);
+    let adding = house.matter.add(DIGITS);
+    let joined = until(|| lamp.sessions().0 + lamp.tries().0 > 0);
+    tokio::select! {
+        added = adding => return Err(format!("too soon: {added:?}").into()),
+        joined = joined => joined?,
+    }
+    house
+        .until(|house| house.entities() == ["light.example_lamp"])
+        .await?;
+    let house = house.restart().await?;
+    house.is("light.example_lamp", "off").await
+}
+
+/// The disk is full. The device is not left as the member of a home that knows
+/// nothing of it.
+#[tokio::test]
+async fn a_device_the_home_cannot_remember_is_let_go() -> TestResult {
+    let house = House::new().await?;
+    let lamp = Device::start(Memory::lamp()?, &house.network).await?;
+    let folder = house.home.file_path().parent().ok_or("no folder")?;
+    // Nobody can write to a file that is a folder.
+    let in_the_way = folder.join(format!(".{FILE_NAME}.unfinished"));
+    std::fs::create_dir(&in_the_way)?;
+    let added = house.matter.add(DIGITS).await;
+    assert!(
+        matches!(added, Err(AddError::Join(JoinError::NotSaved(_)))),
+        "{added:?}"
+    );
+    assert!(!lamp.is_member() && lamp.has_other_home());
+    assert_eq!(house.matter.devices().await, []);
+    std::fs::remove_dir(&in_the_way)?;
+    // It is as the sentence says.
+    house.matter.add(DIGITS).await?;
+    assert!(lamp.is_member());
+    Ok(())
+}
+
+/// A fan is nothing the home knows from Matter yet. Somebody is told so, and
+/// can remove it again.
+#[tokio::test]
+async fn a_device_with_nothing_to_show_can_be_removed() -> TestResult {
+    let fan = Memory::new(0xFFF1, 0x8000)?.with(1, &[0x002B], [(0x202, 0, Value::from(0_u8))]);
+    let house = House::new().await?;
+    let device = Device::start(fan, &house.network).await?;
+    let added = house.matter.add(DIGITS).await?;
+    assert_eq!(added.entities, Vec::<String>::new());
+    let warning = added.warning.unwrap_or_default();
+    assert!(warning.contains("nothing of it"), "{warning}");
+    assert_eq!(added.name, "Example Lamp");
+    let all = house.matter.devices().await;
+    let ids: Vec<_> = all.iter().map(|one| one.id.clone()).collect();
+    assert_eq!(ids, std::slice::from_ref(&added.id));
+    let removed = house.matter.remove_device(&added.id).await?;
+    assert_eq!(removed, Removed::Everywhere);
+    assert!(!device.is_member());
+    assert!(house.matter.remove_device(&added.id).await.is_err());
+    assert!(house.matter.remove_device("lamp").await.is_err());
     Ok(())
 }

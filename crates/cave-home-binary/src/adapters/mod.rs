@@ -24,6 +24,7 @@ mod knx;
 mod messages;
 mod presence;
 mod tasmota;
+mod vacuums;
 
 use crate::Component;
 use crate::configuration::{HomeSettings, Reading};
@@ -48,6 +49,7 @@ const ALL: &[Entry] = &[
     entry::<announced::Announced>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
+    entry::<vacuums::Robots>(),
     entry::<messages::Messages>(),
 ];
 
