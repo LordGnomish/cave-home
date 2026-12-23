@@ -63,8 +63,11 @@ pub const DATETIME: Kind = Kind {
 fn date(text: &str) -> Option<Date> {
     let (year, rest) = text.split_once('-')?;
     let (month, day) = rest.split_once('-')?;
-    let are_digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
-    if year.len() != 4 || ![year, month, day].into_iter().all(are_digits) {
+    let is_number = |(text, digits): (&str, usize)| {
+        text.len() <= digits && text.bytes().all(|byte| byte.is_ascii_digit())
+    };
+    let parts = [(year, 4), (month, 2), (day, 2)];
+    if year.len() < 4 || !parts.into_iter().all(is_number) {
         return None;
     }
     let month = Month::try_from(month.parse::<u8>().ok()?).ok()?;
@@ -77,8 +80,12 @@ fn date(text: &str) -> Option<Date> {
 fn moment(text: &str, clock: &Clock) -> Option<OffsetDateTime> {
     let (day, rest) = text.split_once(['T', ' ']).unwrap_or((text, "00:00"));
     let (time, offset) = rest.split_at(rest.find(['Z', '+', '-']).unwrap_or(rest.len()));
-    let (time, less) = time.split_once('.').unwrap_or((time, "0"));
-    less.parse::<u64>().ok()?;
+    let is_with_seconds = time.split(':').count() == 3;
+    let time = match time.split_once('.') {
+        None => time,
+        Some((time, less)) if is_with_seconds && less.parse::<u64>().is_ok() => time,
+        Some(_) => return None,
+    };
     let shown = PrimitiveDateTime::new(date(day)?, time_of_day(time)?);
     let moment = match offset {
         "" => when_it_shows(clock, shown)?,
@@ -88,14 +95,19 @@ fn moment(text: &str, clock: &Clock) -> Option<OffsetDateTime> {
     Some(clock.show(moment))
 }
 
-/// `+03:00` or `-03:30`.
+/// `+03:00`, `-0330` or `+03`.
 fn ahead(offset: &str) -> Option<UtcOffset> {
     let (sign, by) = match offset.split_at_checked(1)? {
         ("+", by) => (1, by),
         ("-", by) => (-1, by),
         _ => return None,
     };
-    let by = time_of_day(by)?;
+    let by = match by.replace(':', "").split_at_checked(2)? {
+        (hours, "") => format!("{hours}:00"),
+        (hours, minutes) if minutes.len() == 2 => format!("{hours}:{minutes}"),
+        _ => return None,
+    };
+    let by = time_of_day(&by)?;
     let seconds = i32::from(by.hour()) * 3600 + i32::from(by.minute()) * 60;
     UtcOffset::from_whole_seconds(sign * seconds).ok()
 }
