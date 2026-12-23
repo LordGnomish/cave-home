@@ -156,6 +156,33 @@ fn rooms_are_renamed_and_keep_their_id() -> TestResult {
     Ok(())
 }
 
+#[tokio::test]
+async fn a_room_has_a_name_in_any_alphabet() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    for (name, id) in [
+        ("Çocuk odası", "cocuk_odasi"),
+        ("Кухня", "kukhnia"),
+        ("Küche 2", "kuche_2"),
+    ] {
+        assert_eq!(home.areas().create(name)?.id, id);
+    }
+    // Without its marks it is the same name.
+    assert_eq!(
+        home.areas().create("Cocuk Odasi"),
+        Err(Refused::RoomExists("Cocuk Odasi".to_owned()))
+    );
+    // A picture is no name.
+    assert_eq!(home.areas().create("🛁"), Err(Refused::RoomWithoutName));
+    home.stop().await?;
+
+    let home = scratch.home()?;
+    let rooms: Vec<_> = home.areas().list().into_iter().map(|r| r.name).collect();
+    assert_eq!(rooms, ["Çocuk odası", "Küche 2", "Кухня"]);
+    home.stop().await?;
+    Ok(())
+}
+
 #[test]
 fn there_is_no_name_and_no_room_for_what_is_not_there() -> TestResult {
     let scratch = Scratch::new()?;

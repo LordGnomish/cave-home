@@ -71,8 +71,76 @@ mod tests {
         assert_eq!(slugify("binary_sensor"), "binary_sensor");
         // all separators → empty
         assert_eq!(slugify("---"), "");
-        // unicode/punctuation folded out
-        assert_eq!(slugify("Büro 1"), "b_ro_1");
+    }
+
+    /// What Home Assistant makes of these names: python-slugify 8.0.4 with
+    /// text-unidecode 1.3, asked on 2026-12-23. A home that moves here keeps
+    /// the ids its automations go by.
+    #[test]
+    fn slugify_writes_letters_of_every_alphabet_in_ascii() {
+        for (name, slug) in [
+            ("Büro 1", "buro_1"),
+            ("Eßzimmer", "esszimmer"),
+            ("Çalışma odası", "calisma_odasi"),
+            ("İkinci kat ILIK", "ikinci_kat_ilik"),
+            ("Køkken Ærø", "kokken_aero"),
+            ("Łazienka", "lazienka"),
+            ("Κουζίνα", "kouzina"),
+            ("Кухня", "kukhnia"),
+            ("مطبخ", "mtbkh"),
+            ("廊下", "lang_xia"),
+            // a mark that stands behind its letter, as in names of files
+            ("Bu\u{308}ro", "buro"),
+        ] {
+            assert_eq!(slugify(name), slug, "{name}");
+        }
+    }
+
+    #[test]
+    fn slugify_reads_signs_as_home_assistant_does() {
+        for (name, slug) in [
+            ("Wohn&Essen", "wohn_essen"),
+            ("Kiler – alt kat", "kiler_alt_kat"),
+            ("Kazan 60 °C", "kazan_60_degc"),
+            ("Balkon 4,5 m²", "balkon_45_m2"),
+            ("Dolap 1, 2", "dolap_1_2"),
+            ("Tür ②", "tur_2"),
+            // the apostrophe of a typewriter separates, the printed one does not
+            ("Deniz'in ışığı", "deniz_in_isigi"),
+            ("Deniz’in ışığı", "denizin_isigi"),
+        ] {
+            assert_eq!(slugify(name), slug, "{name}");
+        }
+    }
+
+    #[test]
+    fn slugify_leaves_pictures_out() {
+        for (name, slug) in [
+            ("💡 Lamba", "lamba"),
+            ("☀️ Balkon", "balkon"),
+            ("⚡Priz ♨ Kombi", "priz_kombi"),
+            ("❤️", ""),
+            ("💡", ""),
+        ] {
+            assert_eq!(slugify(name), slug, "{name}");
+        }
+    }
+
+    #[test]
+    fn slugify_gives_an_id_or_nothing_for_every_character() {
+        for c in (0..=0x2_ffff).filter_map(char::from_u32) {
+            for name in [c.to_string(), format!("a{c}{c}b")] {
+                let slug = slugify(&name);
+                let is_id = slug.split('_').all(|part| {
+                    !part.is_empty()
+                        && part
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                });
+                assert!(slug.is_empty() || is_id, "{name:?} is {slug:?}");
+                assert_eq!(slugify(&slug), slug, "{name:?}");
+            }
+        }
     }
 
     #[test]
