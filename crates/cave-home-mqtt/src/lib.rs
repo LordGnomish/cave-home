@@ -26,7 +26,8 @@
 //! * [`metrics`] — broker counters + Prometheus exposition.
 //! * [`bridge`] — Mosquitto-compatible bridge topic mapping.
 //! * [`runtime`] (feature `runtime`) — async TCP / TLS / WebSocket
-//!   listeners that drive the core over real sockets.
+//!   listeners that drive the core over real sockets, and a client for the
+//!   program the broker runs in, inside its process.
 
 #![doc(html_root_url = "https://docs.rs/cave-home-mqtt")]
 
