@@ -336,7 +336,8 @@ async fn every_scene_is_called() -> TestResult {
 #[tokio::test]
 async fn nothing_waits_for_a_new_connection() -> TestResult {
     let interface = Interface::start(Transport::Udp).await?;
-    let text = "switch: [{name: A, address: 1/2/1}, {name: B, address: 1/2/2}]";
+    let text = "switch: [{name: A, address: 1/2/1}, {name: B, address: 1/2/2}, {name: C, address: \
+                1/2/3}]";
     let hub = Hub::start(&interface, text).await?;
     interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(200));
     let on = |id| hub.refusal("switch.turn_on", id, json!({}));
@@ -344,9 +345,10 @@ async fn nothing_waits_for_a_new_connection() -> TestResult {
         tokio::time::sleep(Duration::from_millis(50)).await;
         interface.hangs_up();
     };
-    let (a, b, ()) = tokio::join!(on("switch.a"), on("switch.b"), end);
-    assert!(a?.contains("no connection"));
-    assert!(b?.contains("no connection"));
+    let (a, b, c, ()) = tokio::join!(on("switch.a"), on("switch.b"), on("switch.c"), end);
+    for refusal in [a?, b?, c?] {
+        assert!(refusal.contains("no connection"), "{refusal}");
+    }
     hub.stop().await
 }
 

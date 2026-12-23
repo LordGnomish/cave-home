@@ -188,12 +188,8 @@ impl House {
     fn down(&mut self, trouble: Trouble) -> Result<(), Refused> {
         self.is_up = false;
         self.asking.end();
-        // No command waits for later.
-        for ticket in std::mem::take(&mut self.waiting) {
-            if let Some(UnderWay { by, .. }) = self.under_way.remove(&ticket) {
-                self.is_done(&by, Some(NotSent::NoConnection));
-            }
-        }
+        // What waits is still given to the line, which refuses it at once: no
+        // command waits for a new connection.
         for entity in &mut self.entities {
             entity.thing.forget();
             still(entity.own.set_available(false))?;
