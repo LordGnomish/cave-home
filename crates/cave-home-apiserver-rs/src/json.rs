@@ -671,12 +671,16 @@ impl<'a> ValueParser<'a> {
                     });
                 }
                 _ => {
-                    // Decode one UTF-8 scalar from the remaining bytes.
-                    let rest = std::str::from_utf8(&self.bytes[self.pos..])
-                        .map_err(|_| ParseError::InvalidEscape)?;
-                    let ch = rest.chars().next().ok_or(ParseError::UnexpectedEof)?;
-                    out.push(ch);
-                    self.pos += ch.len_utf8();
+                    // Everything up to the next byte that means something is
+                    // taken at once. These are ASCII, so none of them is a part
+                    // of another character.
+                    let rest = &self.bytes[self.pos..];
+                    let means_something = |b: &u8| matches!(b, b'"' | b'\\' | 0x00..=0x1F);
+                    let end = rest.iter().position(means_something);
+                    let plain = &rest[..end.unwrap_or(rest.len())];
+                    let text = std::str::from_utf8(plain).map_err(|_| ParseError::InvalidEscape)?;
+                    out.push_str(text);
+                    self.pos += plain.len();
                 }
             }
         }
