@@ -256,6 +256,30 @@ async fn a_passage_is_told_once_also_when_two_come_one_after_the_other() -> Test
     house.stop().await
 }
 
+async fn is_in(home: &Home, who: &str) -> TestResult {
+    until(home, who, || shown(home, LOCK)["changed_by"] == who).await
+}
+
+/// A hub that has only one door gives its own address for that door.
+#[tokio::test]
+async fn a_hub_that_calls_itself_the_door_is_at_its_door() -> TestResult {
+    let house = doors().await?;
+    let (home, mind) = (&house.home, &house.console.mind);
+    let hub = "00005e005321";
+    let mut message = insight("Mira", "ACCESS");
+    message["metadata"]["door"]["id"] = json!(hub);
+    mind.access_of(hub, "access.logs.insights.add", &message);
+    is_in(home, "Mira").await?;
+    let mut message = log("Jonas", "ACCESS");
+    message["_source"]["target"] = json!([
+        {"type": "device_config", "id": "door_entry_method", "display_name": "entry"},
+        {"type": "door", "id": hub, "display_name": "Street door"},
+    ]);
+    mind.access_of(hub, "access.logs.add", &message);
+    is_in(home, "Jonas").await?;
+    house.stop().await
+}
+
 #[tokio::test]
 async fn somebody_rings_at_the_door() -> TestResult {
     let house = doors().await?;

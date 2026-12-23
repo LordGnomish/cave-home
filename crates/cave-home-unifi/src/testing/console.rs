@@ -228,7 +228,12 @@ impl Mind {
 
     /// Access says that something has happened.
     pub fn access(&self, event: &str, data: &Value) {
-        let message = json!({"event": event, "event_object_id": "", "data": data});
+        self.access_of("", event, data);
+    }
+
+    /// The same about something at the hub with this address.
+    pub fn access_of(&self, hub: &str, event: &str, data: &Value) {
+        let message = json!({"event": event, "event_object_id": hub, "data": data});
         self.says(ACCESS, &Message::text(message.to_string()));
     }
 
