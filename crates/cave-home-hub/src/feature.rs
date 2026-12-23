@@ -38,6 +38,13 @@ pub mod light {
 /// One that does not say can be opened, closed and stopped. If it reports
 /// `current_position` it can also be moved to a position, and with
 /// `current_tilt_position` it can do all of that with its slats.
+///
+/// Slats are closed at a tilt of 0 and open at 100. Those that turn from one side
+/// to the other are closed at both ends and open in the middle, and those of some
+/// blinds are the wrong way round: such a cover reports `open_tilt_position`,
+/// from 0 to 100, and in `closed_tilt_positions` a list with 0, 100 or both, and
+/// `toggle_cover_tilt` goes by them. `tilt_start_angle` and `tilt_end_angle`, in
+/// degrees from -90 to 90, are only shown.
 pub mod cover {
     pub const OPEN: u32 = 1;
     pub const CLOSE: u32 = 2;
@@ -146,6 +153,7 @@ pub mod lawn_mower {
     pub const START_MOWING: u32 = 1;
     pub const PAUSE: u32 = 2;
     pub const DOCK: u32 = 4;
+    pub const STOP: u32 = 8;
 }
 
 /// A television, a radio, a loudspeaker (`MediaPlayerEntityFeature`,

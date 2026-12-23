@@ -149,8 +149,8 @@ impl OwnEntity {
 pub struct Adapter {
     /// `None` if it takes no commands.
     pub control: Option<Arc<dyn Control>>,
-    /// Whether it was closing when it last moved. A toggle moves it the other
-    /// way then.
+    /// Whether it was closing when it last moved, and a cover has not been
+    /// closed since. A toggle moves it the other way then.
     pub was_closing: bool,
     /// Whether its adapter can reach it. This is not read in its state, which
     /// can be any word that a device reports or a person writes.
@@ -306,8 +306,12 @@ impl Home {
         self.inner.added(entity_id)?;
         if let Some(adapter) = self.inner.adapters.lock().get_mut(entity_id) {
             adapter.is_available = true;
-            if let "opening" | "closing" = state {
-                adapter.was_closing = state == "closing";
+            match state {
+                "closing" => adapter.was_closing = true,
+                "opening" => adapter.was_closing = false,
+                // It can only have been opened since, whoever did it.
+                "closed" if entity_id.starts_with("cover.") => adapter.was_closing = false,
+                _ => {}
             }
         }
         self.inner.remember(entity_id, &attributes);

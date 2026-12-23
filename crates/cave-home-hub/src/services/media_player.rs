@@ -42,8 +42,7 @@ pub const MEDIA_PLAYER: Kind = Kind {
         plain("turn_off", &[TURN_OFF], |_| Ok(player(MediaPlayer::Off))),
         plain("toggle", &[TURN_ON | TURN_OFF], |_| {
             Ok(Box::new(|device| {
-                let is_off = device.is("off") || device.is("standby");
-                let command = if is_off {
+                let command = if device.is("off") {
                     MediaPlayer::On
                 } else {
                     MediaPlayer::Off
