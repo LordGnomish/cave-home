@@ -155,6 +155,14 @@ impl Areas<'_> {
         self.0.known.read().areas.get(id)
     }
 
+    /// The room called `name`, in large letters or small ones and whatever the
+    /// spaces in it. A rule and a call go by its `id`, which stays when somebody
+    /// changes the name.
+    #[must_use]
+    pub fn by_name(&self, name: &str) -> Option<AreaEntry> {
+        self.0.known.read().areas.get_by_name(name)
+    }
+
     /// Make a room. Its id comes from `name` and stays when the room is
     /// renamed.
     ///
