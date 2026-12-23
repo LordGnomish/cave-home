@@ -595,8 +595,6 @@ impl Thing for Thermostat {
         self.target.value = None;
         self.shift.value = None;
         self.base = None;
-        self.is_target_new = false;
-        self.is_shift_new = false;
         self.on.value = None;
         self.active.value = None;
         self.valve.value = None;

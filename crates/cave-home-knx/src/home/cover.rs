@@ -294,7 +294,6 @@ impl Thing for Blind {
         let target = self.target.hear(telegram);
         if let (true, Some(position)) = (target.news(), self.target.value) {
             self.stop_at = None;
-            self.is_stopping = false;
             self.goes(Self::turned(position, self.config.invert_position), now);
         }
         let position = self.position.hear(telegram);
@@ -423,7 +422,6 @@ impl Thing for Blind {
         self.asked = 0;
         self.stop_at = None;
         self.is_stopping = false;
-        self.is_to_tell = false;
         self.tell_at = None;
     }
 }

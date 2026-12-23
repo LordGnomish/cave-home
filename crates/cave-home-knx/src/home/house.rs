@@ -56,7 +56,6 @@ pub struct House {
 
 struct UnderWay {
     telegram: GroupTelegram,
-    counts: bool,
     by: By,
 }
 
@@ -360,7 +359,6 @@ impl House {
         let is_older = |sent: &UnderWay| {
             sent.telegram.destination.raw() == say.to.raw()
                 && sent.telegram.service == GroupService::Write
-                && !sent.counts
         };
         if let (By::Orders(orders), false) = (&mut by, say.counts) {
             let mut waiting = self.waiting.iter();
@@ -386,12 +384,7 @@ impl House {
         let ticket = self.next_ticket;
         self.next_ticket += 1;
         self.waiting.push_back(ticket);
-        let counts = say.counts;
-        let under_way = UnderWay {
-            telegram,
-            counts,
-            by,
-        };
+        let under_way = UnderWay { telegram, by };
         self.under_way.insert(ticket, under_way);
     }
 
