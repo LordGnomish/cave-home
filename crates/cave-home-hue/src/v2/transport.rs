@@ -201,7 +201,7 @@ impl ReqwestTransport {
 }
 
 /// Map a non-2xx HTTP status (plus the bridge's body) onto a typed [`HueError`].
-fn map_status(status: u16, body: &str) -> HueError {
+pub(crate) fn map_status(status: u16, body: &str) -> HueError {
     let desc = serde_json::from_str::<V2Envelope>(body)
         .ok()
         .and_then(|e| e.errors.into_iter().next())

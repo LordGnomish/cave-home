@@ -1,9 +1,53 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The lamps, sensors and buttons of a Hue bridge in the home.
+//!
+//! A person presses the button on the bridge and the home is paired with it
+//! ([`PairedBridge::pair`]), once. From then on [`HueDevices::start`] brings
+//! everything the bridge knows into the home, keeps it up to date, and passes
+//! on what the home asks for, until [`HueDevices::stop`].
+//!
+//! ```no_run
+//! use cave_home_hub::{Home, HomeConfig};
+//! use cave_home_hue::home::{HueConfig, HueDevices, Language, PairedBridge};
+//!
+//! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
+//! let config = HueConfig {
+//!     data_dir: "/var/lib/cave-home".into(),
+//!     language: Language::English,
+//! };
+//! // Once, when somebody has pressed the button:
+//! if let Err(error) = PairedBridge::pair(&config.data_dir, "192.0.2.10").await {
+//!     println!("{}", error.message(config.language));
+//! }
+//! // At every start:
+//! let home = Home::start(HomeConfig { data_dir: config.data_dir.clone() })?;
+//! let hue = HueDevices::start(&config, &home)?;
+//! // ...
+//! hue.stop().await;
+//! home.stop().await?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! What the home shows of a lamp, a sensor or a button is what Home Assistant
+//! shows of it, release 2026.5.2 (`components/hue/v2`, Apache-2.0).
+//!
+//! - `devices`: the connection, from its start to its stop.
+//! - `view`: what the bridge knows, as things of the home. It decides nothing
+//!   by what was there before.
+//! - `shown`: the difference between that and what the home has already.
+//! - `link`: commands, one after the other and not too many of them.
 
+mod devices;
+mod light;
+mod link;
 pub mod pairing;
+mod shown;
+mod view;
 mod words;
 
+pub use devices::{HueConfig, HueDevices, HueStatus};
+pub use light::{LightChange, LightColor};
 pub use pairing::{PairedBridge, PairingError, StoredError};
 pub use words::Language;
 
