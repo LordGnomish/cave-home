@@ -715,6 +715,40 @@ fn what_was_kept_only_fills_gaps() -> TestResult {
 }
 
 #[test]
+fn a_kept_report_does_not_make_a_light_of_a_device_that_is_none() -> TestResult {
+    // A plug in the place of a lamp, whose last report is still there.
+    let mut hub = Hub::with_online("lamp")?;
+    hub.hears("tele/lamp/STATE", r#"{"POWER":"OFF"}"#)?;
+    assert_eq!(hub.finds(KEPT_REPORT.0, KEPT_REPORT.1)?, []);
+    assert_eq!(hub.device.light(), None);
+    Ok(())
+}
+
+#[test]
+fn a_kept_model_is_used_until_the_device_says_what_it_is() -> TestResult {
+    // What a device said when it started (Commands, `InfoRetain`): this one
+    // the last time, or the one that had this topic before.
+    let mut hub = Hub::with_online("lamp")?;
+    let kept = r#"{"Module":"Desk lamp","Version":"9.1.0"}"#;
+    hub.finds("tele/lamp/INFO1", kept)?;
+    assert_eq!(hub.device.model(), Some("Desk lamp"));
+    assert_eq!(hub.device.firmware(), Some("9.1.0"));
+
+    let mut interview = INTERVIEW.to_vec();
+    interview[2].1 = ("stat/lamp/STATUS", r#"{"Status":{"Module":0}}"#);
+    let template = ("stat/lamp/RESULT", r#"{"NAME":"Kitchen board"}"#);
+    interview.insert(5, (("cmnd/lamp/Template", ""), template));
+    go_through(&mut hub, &interview)?;
+    assert_eq!(hub.device.model(), Some("Kitchen board"));
+    assert_eq!(hub.device.firmware(), Some("12.4.0(plugs)"));
+
+    // Asked once is enough, whatever is found later.
+    assert_eq!(hub.finds("tele/lamp/INFO1", kept)?, []);
+    assert_eq!(hub.asks(), None);
+    Ok(())
+}
+
+#[test]
 fn a_device_is_asked_for_names_and_words_that_were_kept() -> TestResult {
     let mut hub = Hub::with_online("lamp")?;
     for (topic, payload) in [
