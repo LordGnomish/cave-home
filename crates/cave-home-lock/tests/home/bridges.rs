@@ -208,6 +208,25 @@ async fn a_bridge_that_starts_again_changes_nothing_if_it_is_quick() -> TestResu
     hub.stop().await
 }
 
+/// It is there again, and has not heard anything of its locks yet.
+#[tokio::test]
+async fn a_bridge_that_has_forgotten_its_locks_is_no_reason_not_to_know() -> TestResult {
+    let (_scratch, bridge, hub) = house(pace()).await?;
+    let mut changes = Events::of(&hub.home, "state_changed");
+    // The lock can say more than the bridge.
+    if let Some(lock) = bridge.state().locks.get_mut(&FRONT) {
+        lock.is["state"] = json!(3);
+    }
+    bridge.forgets();
+    hub.until_it_is(FRONT_DOOR, "unlocked").await?;
+    assert_eq!(changes.states_of(FRONT_DOOR), ["unlocked"]);
+    // The lock is gone as well, and the bridge knows nothing of it.
+    bridge.reaches(FRONT, false);
+    bridge.forgets();
+    hub.until_it_is(FRONT_DOOR, "unavailable").await?;
+    hub.stop().await
+}
+
 #[tokio::test]
 async fn a_bridge_without_power_knows_nothing() -> TestResult {
     let (_scratch, bridge, hub) = house(pace()).await?;

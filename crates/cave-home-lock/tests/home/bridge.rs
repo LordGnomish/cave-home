@@ -218,6 +218,11 @@ impl Bridge {
         }
     }
 
+    /// Forget what it has heard of its locks, as it can when it starts again.
+    pub fn forgets(&self) {
+        self.state().remembers.clear();
+    }
+
     /// The questions about `what` until now.
     pub fn asked(&self, what: &str) -> Vec<BTreeMap<String, String>> {
         let asked = self.state().asked.clone();

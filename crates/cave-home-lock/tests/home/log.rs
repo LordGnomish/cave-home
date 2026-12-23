@@ -153,6 +153,22 @@ async fn what_is_wrong_with_a_bridge_is_said_in_plain_words() -> TestResult {
     Ok(())
 }
 
+/// Somebody else asks it something in the moment in which the hub starts.
+#[tokio::test]
+async fn a_bridge_that_is_busy_for_a_moment_is_none_that_does_not_answer() -> TestResult {
+    let (log, _listening) = Log::new();
+    let scratch = Scratch::new()?;
+    let bridge = Bridge::start(&[(FRONT, front_door())]).await?;
+    bridge.state().status = Some(503);
+    let trust = Duration::from_secs(30);
+    let hub = Hub::with(&scratch, bridge.at(Pace { trust, ..pace() })).await?;
+    bridge.is_asked("list", 2).await?;
+    bridge.state().status = None;
+    hub.until_it_is(FRONT_DOOR, "locked").await?;
+    assert!(log.lines().is_empty(), "{:?}", log.lines());
+    hub.stop().await
+}
+
 #[tokio::test]
 async fn a_bridge_outside_of_the_home_is_not_asked() -> TestResult {
     let (log, _listening) = Log::new();
