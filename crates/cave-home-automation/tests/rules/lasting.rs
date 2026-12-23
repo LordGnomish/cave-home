@@ -155,6 +155,8 @@ async fn a_state_that_was_left_stays_left() -> TestResult {
 async fn any_change_that_nothing_follows() -> TestResult {
     let dryer = "sensor.tumble_dryer";
     let mut home = home_with(lasting(changes(dryer, None, None), 5 * MINUTE))?;
+    let tasks = || Handle::current().metrics().num_alive_tasks();
+    let before = tasks();
     for state in ["warm", "hot", "cool"] {
         home.set(dryer, state)?;
         assert_eq!(home.moments(4 * MINUTE).await, NOTHING, "{state}");
@@ -163,6 +165,7 @@ async fn any_change_that_nothing_follows() -> TestResult {
     home.set(dryer, "warm")?;
     home.wait(2 * MINUTE).await;
     home.set_with(dryer, "warm", &[("door", json!("shut"))])?;
+    assert_eq!(tasks(), before + 1, "one timer for both");
     assert_eq!(home.moments(3 * MINUTE - 1).await, NOTHING);
     assert_eq!(home.moments(1).await.len(), 1, "warm for five minutes");
     assert_eq!(home.moments(2 * MINUTE - 1).await, NOTHING);

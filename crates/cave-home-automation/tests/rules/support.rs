@@ -62,7 +62,15 @@ impl Home {
 
     /// The same home by the clock `clock`.
     pub fn by(clock: Clock, actions: &[&str]) -> Result<Self, Box<dyn std::error::Error>> {
-        let bus: Arc<dyn EventBus> = Arc::new(InMemoryEventBus::new());
+        Self::on(Arc::new(InMemoryEventBus::new()), clock, actions)
+    }
+
+    /// The same home on the bus `bus`.
+    pub fn on(
+        bus: Arc<dyn EventBus>,
+        clock: Clock,
+        actions: &[&str],
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let states = Arc::new(StateMachine::with_clock(bus.clone(), clock));
         let services = Arc::new(ServiceRegistry::new(bus.clone()));
         let engine = AutomationEngine::new(
