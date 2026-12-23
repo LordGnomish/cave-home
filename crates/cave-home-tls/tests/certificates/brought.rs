@@ -109,29 +109,29 @@ async fn a_home_starts_whatever_the_files_are() -> TestResult {
     let locked = "-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n-----END ENCRYPTED PRIVATE KEY-----";
     let old = giver.give(&[DOMAIN], now - DAY)?;
     for (certificate, key, expected) in [
-        ("", &*key, "there is no certificate in `{certificate}`"),
-        (&*key, &key, "there is no certificate in `{certificate}`"),
-        (&certificate, "", "there is no key in `{key}`"),
-        (&certificate, &certificate, "there is no key in `{key}`"),
-        (&certificate, locked, "the key in `{key}` is locked"),
+        ("", &*key, "there is no certificate in `<certificate>`"),
+        (&*key, &key, "there is no certificate in `<certificate>`"),
+        (&certificate, "", "there is no key in `<key>`"),
+        (&certificate, &certificate, "there is no key in `<key>`"),
+        (&certificate, locked, "the key in `<key>` is locked"),
         (
             &certificate,
             &other_key,
-            "the key in `{key}` does not belong to the certificate in `{certificate}`",
+            "the key in `<key>` does not belong to the certificate in `<certificate>`",
         ),
-        (&old[0], &old[1], "the certificate in `{certificate}` ended"),
+        (&old[0], &old[1], "the certificate in `<certificate>` ended"),
         (
             "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----",
             &key,
-            "the certificate in `{certificate}` cannot be used",
+            "the certificate in `<certificate>` cannot be used",
         ),
     ] {
         let files = write(&folder, &[certificate.to_owned(), key.to_owned()])?;
         let mut home = Home::start(&folder, Some(&files), &HOME, now)?;
         let said = home.said();
         let expected = expected
-            .replace("{certificate}", &files.certificate.display().to_string())
-            .replace("{key}", &files.key.display().to_string());
+            .replace("<certificate>", &files.certificate.display().to_string())
+            .replace("<key>", &files.key.display().to_string());
         assert_eq!(said.len(), 1, "{said:?}");
         assert!(said[0].starts_with(&expected), "{said:?}\n{expected}");
         // Nothing of the key is in it.

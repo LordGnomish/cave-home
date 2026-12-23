@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The certificate a home makes for itself.
+
+use crate::authority::{Authority, key_of};
+use crate::files::{self, FOLDER};
+use crate::name::Name;
+use crate::pair::{Files, Pair};
+use crate::trouble::Trouble;
+use rcgen::{KeyPair, date_time_ymd};
+use rustls::pki_types::PrivateKeyDer;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+use time::{Duration, OffsetDateTime};
+
+const CERTIFICATE: &str = "home.crt";
+const KEY: &str = "home.key";
+
+/// How long one lasts. Apple's systems take one of up to 825 days from an authority
+/// that a person has installed (<https://support.apple.com/en-us/103769>).
+const LASTS: Duration = Duration::days(397);
+
+/// So long before its end there is a new one.
+const BEFORE_THE_END: Duration = Duration::days(30);
+
+/// It begins this long ago, for phones whose clock is behind.
+const BEFORE_NOW: Duration = Duration::days(1);
+
+/// The year in which the first hub had this program. One without a battery for its
+/// clock starts in 1970, and has the right date when it has asked in the network.
+const FIRST_YEAR: i32 = 2026;
+
+/// The authority of the home, and the certificate that the hub has from it.
+pub struct Own {
+    authority: Authority,
+    /// It stays the same: a device that remembers it goes on when the certificate
+    /// is another one.
+    key: KeyPair,
+    current: Option<Pair>,
+    /// Where they are kept, `None` if they are for this run only.
+    folder: Option<PathBuf>,
+    /// The names that it could not have, as told last.
+    left_out: Vec<Name>,
+}
+
+impl Own {
+    /// What is in `data_dir`, or new.
+    pub fn load_or_create(data_dir: &Path, names: &[Name]) -> Result<Self, Trouble> {
+        let authority = Authority::load_or_create(data_dir, names)?;
+        let folder = data_dir.join(FOLDER);
+        let path = folder.join(KEY);
+        let kept = files::read_if_there(&path)?;
+        // Nobody has to install this one, so a damaged one is replaced.
+        let kept = kept.and_then(|text| key_of(&text, &path).ok());
+        let key = if let Some(key) = kept {
+            key
+        } else {
+            let key = KeyPair::generate()?;
+            files::keep(&folder, KEY, &key.serialize_pem())?;
+            key
+        };
+        let files = Files {
+            certificate: folder.join(CERTIFICATE),
+            key: path,
+        };
+        Ok(Self {
+            authority,
+            key,
+            current: Pair::read(&files).ok(),
+            folder: Some(folder),
+            left_out: Vec::new(),
+        })
+    }
+
+    /// Those that are not kept.
+    pub fn for_now(names: &[Name]) -> Result<Self, Trouble> {
+        Ok(Self {
+            authority: Authority::for_now(names)?,
+            key: KeyPair::generate()?,
+            current: None,
+            folder: None,
+            left_out: Vec::new(),
+        })
+    }
+
+    pub const fn authority(&self) -> &Authority {
+        &self.authority
+    }
+
+    /// The certificate for a home called `names`: the one there is, or a new one if
+    /// that is for others or near its end. What there is to say is told to `say`.
+    pub fn certificate(
+        &mut self,
+        names: &[Name],
+        now: SystemTime,
+        mut say: impl FnMut(String),
+    ) -> Result<Pair, Trouble> {
+        let (mut names, left_out): (Vec<Name>, Vec<Name>) = names
+            .iter()
+            .cloned()
+            .partition(|name| self.authority.permits(name));
+        names.sort();
+        names.dedup();
+        if !left_out.is_empty() && left_out != self.left_out {
+            let names: Vec<String> = left_out.iter().map(|name| format!("`{name}`")).collect();
+            say(format!(
+                "phones that trust your home do not trust it as {}, because that is no name or \
+                 address inside a home: use another one for the encrypted page",
+                names.join(" or ")
+            ));
+        }
+        self.left_out = left_out;
+        let now = OffsetDateTime::from(now).max(date_time_ymd(FIRST_YEAR, 1, 1));
+        if let Some(current) = &self.current {
+            let mut has = current.names().to_vec();
+            has.sort();
+            let is_in_time = current.begins() <= now && now < current.ends() - BEFORE_THE_END;
+            if has == names && is_in_time {
+                return Ok(current.clone());
+            }
+        }
+        let begins = now - BEFORE_NOW;
+        let made = self
+            .authority
+            .sign(&self.key, &names, [begins, begins + LASTS])?;
+        let folder = self.folder.clone().unwrap_or_default();
+        let files = Files {
+            certificate: folder.join(CERTIFICATE),
+            key: folder.join(KEY),
+        };
+        let key = PrivateKeyDer::Pkcs8(self.key.serialize_der().into());
+        let made_of = Pair::of(&[made.der().clone()], key, &files)?;
+        if self.folder.is_some() {
+            // Without it on the disk there is another one after the next start.
+            if let Err(trouble) = files::keep(&folder, CERTIFICATE, &made.pem()) {
+                say(trouble.to_string());
+            }
+        }
+        self.current = Some(made_of.clone());
+        Ok(made_of)
+    }
+}

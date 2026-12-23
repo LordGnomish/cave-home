@@ -23,9 +23,9 @@ fn it_is_made_once_and_only_its_owner_can_read_it() -> TestResult {
         assert_eq!(other.title(), made.title());
         assert_eq!(other.path(), Some(&*folder.kept("authority.crt")));
     }
-    let mode = |name| std::fs::metadata(folder.kept(name)).map(|file| file.permissions().mode());
-    assert_eq!(mode("authority.key")? & 0o777, 0o600);
-    assert_eq!(mode("")? & 0o777, 0o700);
+    let who_can = |name| std::fs::metadata(folder.kept(name)).map(|file| file.permissions().mode());
+    assert_eq!(who_can("authority.key")? & 0o777, 0o600);
+    assert_eq!(who_can("")? & 0o777, 0o700);
     // The text for devices is the same certificate.
     let text = made.pem();
     let read = rustls_pemfile::certs(&mut text.as_bytes()).next();
