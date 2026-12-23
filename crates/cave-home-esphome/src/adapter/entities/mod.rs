@@ -344,3 +344,109 @@ fn assumed(attributes: &mut Attributes, is_assumed: bool) {
         set(attributes, "assumed_state", json!(true));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Thing, describe};
+    use crate::adapter::mac::{MacAddress, NoMacAddress};
+    use crate::adapter::session::Version;
+    use crate::adapter::wish::{CoverWish, Wish};
+    use crate::messages::{
+        CoverCommandRequest, CoverStateResponse, DeviceInfoResponse, ListEntitiesCoverResponse,
+        ListEntitiesLightResponse, ListEntitiesSensorResponse, ListEntitiesSwitchResponse, Listed,
+        Numbered, State,
+    };
+    use serde_json::json;
+
+    fn thing(listed: Listed) -> Thing {
+        Thing::new(listed, Version(1, 14))
+    }
+
+    /// Newer devices leave the object id out. For a thing without a name it is
+    /// made of the name for people, else of the other one, and of nothing when
+    /// that ends with the end of the address.
+    #[test]
+    fn a_thing_without_a_name_has_the_id_it_always_had() -> Result<(), NoMacAddress> {
+        let mac: MacAddress = "00:00:5E:00:53:32".parse()?;
+        for (name, friendly_name, object_id) in [
+            ("lamp-2", "Reading Lamp", "reading_lamp"),
+            ("lamp-2", "", "lamp-2"),
+            ("lamp-005332", "", ""),
+            ("lamp-005332", "Lamp", "lamp"),
+        ] {
+            let info = DeviceInfoResponse {
+                name: name.to_owned(),
+                friendly_name: friendly_name.to_owned(),
+                ..DeviceInfoResponse::default()
+            };
+            let listed = Listed::Switch(ListEntitiesSwitchResponse::default());
+            let unique_id = describe(&listed, &info, mac).unique_id;
+            assert_eq!(unique_id, format!("00:00:5E:00:53:32-switch-{object_id}"));
+        }
+        Ok(())
+    }
+
+    /// The door was closing when the connection was gone, and has been stopped
+    /// half way. One press opens it again.
+    #[test]
+    fn a_door_remembers_its_direction_without_the_connection() {
+        let is = |current_operation| {
+            State::Cover(CoverStateResponse {
+                position: 0.5,
+                current_operation,
+                ..CoverStateResponse::default()
+            })
+        };
+        let listed = Listed::Cover(ListEntitiesCoverResponse::default());
+        let mut before = thing(listed.clone());
+        before.hears(is(2));
+        before.state = None;
+        let mut door = thing(listed);
+        door.goes_on_from(before);
+        door.hears(is(0));
+        let open = CoverCommandRequest {
+            has_position: true,
+            position: 1.0,
+            ..CoverCommandRequest::default()
+        };
+        let told = door.message(&Wish::Cover(CoverWish::Toggle));
+        assert_eq!(told, Ok(open.body()));
+    }
+
+    #[test]
+    fn a_sensor_says_what_kind_of_number_it_has() {
+        for (state_class, legacy_last_reset_type, expected) in [
+            (0, 0, None),
+            (1, 0, Some("measurement")),
+            // What only grows was said like that once.
+            (1, 2, Some("total_increasing")),
+            (2, 0, Some("total_increasing")),
+            (3, 0, Some("total")),
+            (4, 0, Some("measurement_angle")),
+            (5, 0, None),
+        ] {
+            let sensor = thing(Listed::Sensor(ListEntitiesSensorResponse {
+                state_class,
+                legacy_last_reset_type,
+                ..ListEntitiesSensorResponse::default()
+            }));
+            let (_, attributes) = sensor.shown();
+            let shown = attributes.get("state_class").cloned();
+            assert_eq!(shown, expected.map(|class| json!(class)), "{state_class}");
+        }
+    }
+
+    /// White is a mode next to others. A light that has nothing else goes on
+    /// and off, and so does one that says nothing.
+    #[test]
+    fn white_alone_is_no_color_mode() {
+        for supported_color_modes in [vec![7], Vec::new()] {
+            let light = thing(Listed::Light(ListEntitiesLightResponse {
+                supported_color_modes,
+                ..ListEntitiesLightResponse::default()
+            }));
+            let (_, attributes) = light.shown();
+            assert_eq!(attributes["supported_color_modes"], json!(["onoff"]));
+        }
+    }
+}
