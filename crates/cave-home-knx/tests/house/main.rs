@@ -13,6 +13,7 @@ mod interface;
 mod line;
 mod log;
 mod rules;
+mod services;
 mod support;
 mod thermostats;
 mod trouble;

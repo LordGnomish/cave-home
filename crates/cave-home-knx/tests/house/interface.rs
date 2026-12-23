@@ -65,6 +65,8 @@ struct Bus {
     heard: VecDeque<GroupTelegram>,
     /// What the interface has to tell the hub.
     to_say: VecDeque<GroupTelegram>,
+    /// The same, already in bytes.
+    secured: VecDeque<Vec<u8>>,
     /// The interface ends the tunnel.
     hangs_up: bool,
     is_open: bool,
@@ -137,11 +139,19 @@ impl Interface {
     /// An interface at the same address as one before.
     pub async fn start_at(transport: Transport, address: SocketAddrV4) -> Result<Self, TestError> {
         let shared = Shared::default();
-        let udp = UdpSocket::bind(address).await?;
+        let (udp, listener) = within("a port that is free for both", async {
+            loop {
+                if let Ok(sockets) = Self::bind(transport, address).await {
+                    return sockets;
+                }
+                // Another test has it for the moment, over TCP perhaps.
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await?;
         let address = v4(udp.local_addr()?)?;
         let mut running = Vec::new();
-        if transport == Transport::Tcp {
-            let listener = TcpListener::bind(address).await?;
+        if let Some(listener) = listener {
             let shared = shared.clone();
             running.push(tokio::spawn(async move {
                 loop {
@@ -161,6 +171,19 @@ impl Interface {
             shared,
             running,
         })
+    }
+
+    /// The sockets at `address`, with the same port for both.
+    async fn bind(
+        transport: Transport,
+        address: SocketAddrV4,
+    ) -> io::Result<(UdpSocket, Option<TcpListener>)> {
+        let udp = UdpSocket::bind(address).await?;
+        let listener = match transport {
+            Transport::Udp => None,
+            Transport::Tcp => Some(TcpListener::bind(udp.local_addr()?).await?),
+        };
+        Ok((udp, listener))
     }
 
     /// How the hub gets to it.
@@ -213,6 +236,18 @@ impl Interface {
     pub fn asks(&self, address: &str) -> Result<(), TestError> {
         let telegram = GroupTelegram::read(IndividualAddress::parse(DEVICE)?, group(address)?);
         self.shared.bus().to_say.push_back(telegram);
+        self.shared.work.notify_one();
+        Ok(())
+    }
+
+    /// A device says something to the group `address` that only those with its
+    /// key can read (KNX Data Secure).
+    pub fn says_secured(&self, address: &str) -> Result<(), TestError> {
+        let [high, low] = group(address)?.to_bytes();
+        let frame = [
+            0x29, 0x00, 0xbc, 0xe0, 0x11, 0x07, high, low, 0x05, 0x03, 0xf1, 0x10, 0, 0, 0,
+        ];
+        self.shared.bus().secured.push_back(frame.to_vec());
         self.shared.work.notify_one();
         Ok(())
     }
@@ -521,6 +556,7 @@ async fn work(
         tunnel.queue.push_back(confirmation);
         shared.news.notify_waiters();
     }
+    tunnel.queue.extend(shared.bus().secured.drain(..));
     while let Some(telegram) = { shared.bus().to_say.pop_front() } {
         let cemi = Cemi::new(Message::Indication, telegram).encode();
         tunnel.queue.push_back(cemi.map_err(io::Error::other)?);

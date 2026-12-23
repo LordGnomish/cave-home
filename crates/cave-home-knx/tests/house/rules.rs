@@ -3,11 +3,12 @@
 
 use crate::hub::Hub;
 use crate::interface::Interface;
-use crate::support::TestResult;
+use crate::support::{TestResult, within};
 use cave_home_automation::rules;
 use cave_home_knx::Payload;
 use cave_home_knx::dpt::dpt9;
 use cave_home_knx::knxip::Transport;
+use std::time::Duration;
 
 const HOUSE: &str = r#"
 knx:
@@ -72,7 +73,17 @@ async fn the_blinds_go_down_at_dusk() -> TestResult {
     hub.until_it_has("cover.living_room", "current_position", 10.into())
         .await?;
     hub.until_it_is("sensor.light_outside", "3.0").await?;
-    let runs = hub.home.automations().get("Blinds down at dusk");
-    assert_eq!(runs.map(|rule| rule.run_count), Some(1));
+    // A run is counted when its last step is over, and nothing tells of that.
+    let runs = || {
+        let rule = hub.home.automations().get("Blinds down at dusk");
+        rule.map(|rule| rule.run_count)
+    };
+    let counted = async {
+        while runs() == Some(0) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    within("the end of the run", counted).await?;
+    assert_eq!(runs(), Some(1));
     hub.stop().await
 }

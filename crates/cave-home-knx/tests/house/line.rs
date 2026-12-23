@@ -304,6 +304,53 @@ async fn the_pauses_grow() -> TestResult {
     interface.asked(5).await
 }
 
+/// A connection that ends as soon as it is there is none to rely on: the pauses
+/// grow all the same. After one that lasted they begin anew.
+#[tokio::test]
+async fn the_pauses_grow_unless_a_connection_lasts() -> TestResult {
+    let interface = Interface::start(Transport::Udp).await?;
+    let times = Times {
+        first_pause: ms(200),
+        heartbeat: ms(500),
+        ..Times::default()
+    };
+    let mut line = up(&interface, times).await?;
+    let mut pauses = Vec::new();
+    for lasts in [false, false, true] {
+        if lasts {
+            interface.behaves(|conduct| conduct.is_slow = ms(700));
+            line.send(1, switch(1, true)?);
+            assert_eq!(next(&mut line).await?, LineEvent::Sent(1));
+        }
+        interface.hangs_up();
+        assert_eq!(next(&mut line).await?, LineEvent::Down(Trouble::Ended));
+        let begin = Instant::now();
+        let up = next(&mut line).await?;
+        assert!(matches!(up, LineEvent::Up { .. }), "{up:?}");
+        pauses.push(begin.elapsed());
+    }
+    assert!(pauses[0] >= ms(195) && pauses[1] >= ms(395), "{pauses:?}");
+    assert!(pauses[2] < ms(795), "{pauses:?}");
+    Ok(())
+}
+
+/// The cable of the interface is pulled while a telegram is on its way.
+#[tokio::test]
+async fn whoever_waits_hears_that_the_connection_broke() -> TestResult {
+    let interface = Interface::start(Transport::Tcp).await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_secs(3600));
+    let mut line = up(&interface, quick()).await?;
+    line.send(1, switch(1, true)?);
+    line.send(2, switch(2, true)?);
+    drop(interface);
+    for ticket in [1, 2] {
+        let gone = LineEvent::NotSent(ticket, NotSent::NoConnection);
+        assert_eq!(next(&mut line).await?, gone);
+    }
+    assert_eq!(next(&mut line).await?, LineEvent::Down(Trouble::Ended));
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_name_nobody_has() -> TestResult {
     let way = Way::tunnel("nobody.invalid");

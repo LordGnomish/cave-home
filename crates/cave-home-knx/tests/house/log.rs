@@ -170,6 +170,27 @@ async fn a_value_of_another_type_is_told_once() -> TestResult {
     hub.stop().await
 }
 
+/// Groups that are not in the file are nobody's business.
+#[tokio::test]
+async fn a_telegram_that_wants_a_key_is_told_once() -> TestResult {
+    let (log, _guard) = Log::new();
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "sensor: {name: Roof, state_address: 6/0/1, type: temperature}";
+    let hub = Hub::start(&interface, text).await?;
+    for address in ["6/0/2", "6/0/1", "6/0/1"] {
+        interface.says_secured(address)?;
+    }
+    interface.says("6/0/1", Payload::Bytes(vec![0x0c, 0x1a]))?;
+    hub.until_it_is("sensor.roof", "21.0").await?;
+    assert_eq!(log.count("KNX Secure"), 1, "{:?}", log.lines());
+    assert_eq!(
+        log.line("KNX Secure").await?,
+        "what is said at the address 6/0/1 is only for those who have a key (KNX Secure), which \
+         cave-home cannot do yet"
+    );
+    hub.stop().await
+}
+
 #[tokio::test]
 async fn what_the_file_has_and_the_home_has_not_is_told() -> TestResult {
     let (log, _guard) = Log::new();
