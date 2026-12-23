@@ -23,6 +23,7 @@ use cave_home_binary::copies;
 use cave_home_binary::log;
 use cave_home_binary::names;
 use cave_home_binary::options;
+use cave_home_binary::orders;
 use cave_home_binary::pairing::{self, Person};
 use cave_home_binary::server::{self, RuntimeConfig};
 use cave_home_binary::version::BuildInfo;
@@ -105,6 +106,13 @@ fn dispatch(command: &Command) -> ExitCode {
             Ok(cfg) => {
                 let folder = Path::new(&cfg.data_dir);
                 say(pairing::forget_hue(folder, bridge.as_deref(), &mut ask))
+            }
+            Err(code) => code,
+        },
+        Command::Order { to, words, flags } => match resolve(Some(flags)) {
+            Ok(cfg) => {
+                let folder = Path::new(&cfg.data_dir);
+                say(orders::give(folder, to, words, |line| println!("{line}")))
             }
             Err(code) => code,
         },

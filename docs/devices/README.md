@@ -10,6 +10,7 @@ its name leads there.
 | ------------ | ------------- |
 | Lamps, plugs and blinds with Tasmota | nothing: they [sign in](../../README.md#from-a-fresh-box-to-the-first-lamp) at your home |
 | [Philips Hue](hue.md) | nothing: `sudo cave-home hue pair` |
+| [Zigbee](zigbee.md), with a stick | `zigbee:` |
 | [Robot vacuums with Valetudo](robot-vacuums.md) | `valetudo:`, or nothing if they sign in at your home |
 | KNX | `knx:` |
 | [Who is at home, zones, the sun](people.md) | `person:`, `zone:`, `sun:`, `device_tracker:` |

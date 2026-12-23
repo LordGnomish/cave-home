@@ -59,6 +59,7 @@ impl Thing for Switch {
                     to,
                     service: GroupService::Response,
                     value: say_bit(value),
+                    counts: false,
                 });
             }
         }
@@ -130,12 +131,15 @@ impl Thing for Sensor {
     fn hear(&mut self, telegram: &GroupTelegram, _is_own: bool, _now: Instant) -> Heard {
         let mut heard = Heard::default();
         if telegram.service != GroupService::Read {
-            match self.kind.read(&telegram.payload) {
-                Ok(value) => {
-                    self.value = Some((value, telegram.source));
+            if let Ok(value) = self.kind.read(&telegram.payload) {
+                self.value = Some((value, telegram.source));
+                heard.is_news = true;
+            } else {
+                heard.is_unfit = true;
+                if self.kind.is_missing(&telegram.payload) {
+                    self.value = None;
                     heard.is_news = true;
                 }
-                Err(_) => heard.is_unfit = true,
             }
         }
         heard
@@ -294,7 +298,7 @@ impl Thing for Scene {
         let number = dpt17::encode(self.number).map_err(|_| Refusal::NotSupported)?;
         let to = self.to.first().ok_or(Refusal::NotSupported)?;
         match wish {
-            Wish::Activate => Ok(vec![Say::write(to, say_byte(number))]),
+            Wish::Activate => Ok(vec![Say::each(to, say_byte(number))]),
             _ => Err(Refusal::NotSupported),
         }
     }

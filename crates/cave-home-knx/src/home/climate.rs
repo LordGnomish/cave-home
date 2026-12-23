@@ -34,6 +34,11 @@ pub struct Thermostat {
     temperature: Point<f64>,
     target: Point<f64>,
     shift: Point<Shift>,
+    /// The temperature it has by itself, from which it is shifted. It is worked
+    /// out from its target and its shift, if both are from the same time.
+    base: Option<f64>,
+    is_target_new: bool,
+    is_shift_new: bool,
     on: Point<bool>,
     active: Point<bool>,
     valve: Point<u8>,
@@ -116,6 +121,9 @@ impl Thermostat {
             temperature: Point::heard(config.temperature.clone(), degrees),
             target: Point::new(config.target.clone(), config.target_state.clone(), degrees),
             shift: Point::new(config.shift.clone(), config.shift_state.clone(), shift),
+            base: None,
+            is_target_new: false,
+            is_shift_new: false,
             on: Point::new(config.on_off.clone(), config.on_off_state.clone(), bit),
             active: Point::heard(config.active.clone(), bit),
             valve: Point::heard(config.valve.clone(), percent),
@@ -252,8 +260,8 @@ impl Thermostat {
         })
     }
 
-    /// The temperature the thermostat has by itself, from which it shifts.
-    fn base(&self) -> Option<f64> {
+    /// See [`base`](Self::base).
+    fn work_out_base(&self) -> Option<f64> {
         let shift = match self.shift.value? {
             Shift::Steps(steps) => f64::from(steps) * self.config.step,
             Shift::Degrees(degrees) => degrees,
@@ -262,7 +270,7 @@ impl Thermostat {
     }
 
     fn limits(&self) -> (f64, f64) {
-        let base = self.base();
+        let base = self.base;
         let least = base.map(|base| base + self.config.shift_min);
         let most = base.map(|base| base + self.config.shift_max);
         (
@@ -275,11 +283,21 @@ impl Thermostat {
         let mut say = Vec::new();
         let target = self.target.target();
         if let Some(to) = self.shift.target() {
-            let Some(base) = self.base() else {
+            let Some(base) = self.base else {
                 let why = "the thermostat has not said yet from which temperature it starts";
                 return Err(Refusal::Unsuitable(why.to_owned()));
             };
-            let shift = (wanted - base).clamp(self.config.shift_min, self.config.shift_max);
+            let shift = wanted - base;
+            let Climate {
+                shift_min,
+                shift_max,
+                ..
+            } = self.config;
+            if !(shift_min..=shift_max).contains(&tenths(shift)) {
+                let (least, most) = (tenths(base + shift_min), tenths(base + shift_max));
+                let why = format!("it can be set from {least} to {most} °C at the moment");
+                return Err(Refusal::Unsuitable(why));
+            }
             let is_temperature = self
                 .config
                 .shift_is_temperature
@@ -493,17 +511,30 @@ impl Thing for Thermostat {
     }
 
     fn hear(&mut self, telegram: &GroupTelegram, _is_own: bool, _now: Instant) -> Heard {
+        let shift_before = self.shift.value;
         let shift = self.shift.hear(telegram);
+        let target = self.target.hear(telegram);
+        // With another shift it is set to another temperature.
+        let is_other = shift_before.is_some() && self.shift.value != shift_before;
+        let is_shifted = is_other || !shift.check.is_empty();
+        if is_shifted {
+            self.is_target_new = false;
+            self.is_shift_new = false;
+        }
+        self.is_shift_new |= shift.news();
+        self.is_target_new |= target.news();
+        if self.is_shift_new && self.is_target_new {
+            self.base = self.work_out_base().or(self.base);
+        }
         let mut heard = self
             .temperature
             .hear(telegram)
-            .and(self.target.hear(telegram))
+            .and(target)
             .and(self.on.hear(telegram))
             .and(self.active.hear(telegram))
             .and(self.valve.hear(telegram))
             .and(self.humidity.hear(telegram));
-        // With another shift it is set to another temperature.
-        if !shift.check.is_empty() {
+        if is_shifted {
             heard.check.extend(self.target.state());
         }
         let heard = heard.and(shift).and(self.hear_modes(telegram));
@@ -563,6 +594,7 @@ impl Thing for Thermostat {
         self.temperature.value = None;
         self.target.value = None;
         self.shift.value = None;
+        self.base = None;
         self.on.value = None;
         self.active.value = None;
         self.valve.value = None;

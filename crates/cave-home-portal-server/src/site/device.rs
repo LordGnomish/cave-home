@@ -14,7 +14,7 @@ impl Site {
         let Some(signed_in) = self.find(reader.cookies.clone()) else {
             return answer::see_other(serving::SIGN_IN);
         };
-        let Some(device) = Device::of(&self.home, id) else {
+        let Some(device) = Device::of(&self.home, &self.changes, id) else {
             return reader.problem(Problem::NoDevice);
         };
         let token = signed_in.cookie.form_token();

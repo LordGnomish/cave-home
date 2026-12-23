@@ -6,7 +6,7 @@ use crate::roof::{
     BASE, Chain, NOON, RUNNING, home, inverter, long, look_after, meter, place, roof,
 };
 use cave_home_energy::Lang;
-use cave_home_energy::testing::{TestResult, quick};
+use cave_home_energy::testing::TestResult;
 use cave_home_solar_sunspec::home::{SunSpec, SunSpecConfig};
 use serde_json::json;
 
@@ -133,7 +133,6 @@ async fn a_battery_and_the_strings_of_a_roof() -> TestResult {
     let config = SunSpecConfig {
         places: vec![place(&device, &[1])?],
         language: Lang::De,
-        pace: quick(),
         site: None,
     };
     let adapter = SunSpec::start(config, &home.home)?;

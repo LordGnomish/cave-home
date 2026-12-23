@@ -3,6 +3,7 @@
 
 mod asking;
 mod climate;
+mod cover;
 mod light;
 mod travel;
 
