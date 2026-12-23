@@ -34,6 +34,9 @@ tokio = { version = "1", features = ["rt-multi-thread"] }
 [dev-dependencies]
 assert_cmd = "2.0"
 predicates = "3.1"
+# A console on 127.0.0.1.
+cave-home-unifi = { path = "../cave-home-unifi", features = ["testing"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [lints]
 workspace = true
