@@ -9,12 +9,12 @@
 //! - They start one after the other, before the rules and the page: whoever
 //!   follows what happens first, then who is there, then the devices. The next one
 //!   waits for it, so that the rules find everything there is, but not longer than
-//!   [`FIRST`]. None of them waits for a bridge that is away.
+//!   its time ([`Patience`]). None of them waits for a bridge that is away.
 //! - One that cannot start is a line in the log, and the others go on. If it may
 //!   work later ([`NotNow::Later`]), it is tried again, with pauses that grow up
 //!   to [`LONGEST_PAUSE`].
-//! - They stop the other way round, before the home does. Each has [`LAST`] for
-//!   it, and what it has not done by then is left.
+//! - They stop the other way round, before the home does. What one of them has not
+//!   done in its time is left.
 
 mod history;
 mod hue;
@@ -35,7 +35,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, timeout_at};
 
 /// Every adapter, in the order in which they start.
 const ALL: [Entry; 6] = [
@@ -47,12 +47,16 @@ const ALL: [Entry; 6] = [
     entry::<messages::Messages>(),
 ];
 
-/// How long the start of the home waits for one adapter.
-const FIRST: Duration = Duration::from_secs(10);
+/// How long the home waits for one adapter, at its start and at its stop. Each of
+/// them has pauses of its own that are shorter.
+const EACH: Duration = Duration::from_secs(10);
 
-/// How long the stop of the home waits for one adapter. Each of them has pauses of
-/// its own that are shorter.
-const LAST: Duration = Duration::from_secs(10);
+/// How long it waits for all of them. The system that has started the home ends it
+/// a minute after it has asked it to stop, and by then everything has to be saved.
+const TOGETHER: Duration = Duration::from_secs(20);
+
+/// What one of them gets also when others have taken all of that.
+const AT_LEAST: Duration = Duration::from_secs(1);
 
 /// The pause before an adapter that could not start is tried again. The next one
 /// is twice as long.
@@ -190,10 +194,26 @@ struct Running {
     task: JoinHandle<()>,
 }
 
+/// The time the adapters have at the start of the home or at its stop.
+struct Patience(Instant);
+
+impl Patience {
+    /// It begins now.
+    fn begin() -> Self {
+        Self(Instant::now() + TOGETHER)
+    }
+
+    /// Until when the next one has time.
+    fn next(&self) -> Instant {
+        let now = Instant::now();
+        self.0.min(now + EACH).max(now + AT_LEAST)
+    }
+}
+
 impl Adapters {
     /// Starts `parts`, one after the other.
     pub async fn start(parts: Vec<Box<dyn Part>>, with: With) -> Self {
-        let with = Arc::new(with);
+        let (with, patience) = (Arc::new(with), Patience::begin());
         let mut adapters = Self::default();
         for part in parts {
             let (stop, stopped) = oneshot::channel();
@@ -202,7 +222,7 @@ impl Adapters {
             let task = tokio::spawn(look_after(part, with.clone(), stopped, tried));
             adapters.0.push(Running { name, stop, task });
             // Whatever has come of it, the next one can start.
-            let _ = timeout(FIRST, first).await;
+            let _ = timeout_at(patience.next(), first).await;
         }
         adapters
     }
@@ -210,6 +230,7 @@ impl Adapters {
     /// Stops them, the last one first, and waits until none of them runs any
     /// more, or has had its time.
     pub async fn stop(self) {
+        let patience = Patience::begin();
         for Running {
             name,
             stop,
@@ -217,7 +238,7 @@ impl Adapters {
         } in self.0.into_iter().rev()
         {
             let _ = stop.send(());
-            if timeout(LAST, &mut task).await.is_err() {
+            if timeout_at(patience.next(), &mut task).await.is_err() {
                 log_line(&format!("{name} did not end in time, and is left as it is"));
                 task.abort();
             }
@@ -279,7 +300,7 @@ mod tests {
     use cave_home_hub::HomeConfig;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::{Mutex, PoisonError};
-    use tokio::time::{Instant, advance};
+    use tokio::time::advance;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -563,7 +584,7 @@ mod tests {
         diary.take();
         let begin = Instant::now();
         adapters.stop().await;
-        assert_eq!(begin.elapsed(), LAST);
+        assert_eq!(begin.elapsed(), EACH);
         let lines = diary.take();
         assert!(
             lines.iter().any(|(_, line)| line == "a has stopped"),
