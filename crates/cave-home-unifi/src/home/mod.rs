@@ -279,6 +279,7 @@ pub struct Unifi {
 
 /// What is not a line.
 struct Rest {
+    memory: Arc<Memory>,
     hands: Hands,
     pictures: Pictures,
     services: Services,
@@ -424,6 +425,7 @@ impl Unifi {
             protect,
             access,
             rest: Rest {
+                memory,
                 services: Services::register(home, &ways, &hands),
                 pictures,
                 hands,
@@ -463,6 +465,9 @@ impl Unifi {
             }
         }
         self.rest.hands.rest().await;
+        let memory = self.rest.memory;
+        // It waits for the disk.
+        let _ = tokio::task::spawn_blocking(move || memory.save()).await;
     }
 }
 

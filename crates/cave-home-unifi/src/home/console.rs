@@ -60,8 +60,13 @@ impl Gate {
 
     /// Write what is new without holding up anybody.
     pub fn keep(&self) {
+        drop(self.kept());
+    }
+
+    /// Write what is new. It is in the file when the answer is there.
+    pub fn kept(&self) -> tokio::task::JoinHandle<()> {
         let memory = self.memory.clone();
-        tokio::task::spawn_blocking(move || memory.save());
+        tokio::task::spawn_blocking(move || memory.save())
     }
 
     pub fn transport(&self) -> std::result::Result<ReqwestTransport, StartError> {

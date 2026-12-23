@@ -751,7 +751,7 @@ impl Control for Curtain {
             let (wire, camera) = (self.wire.clone(), self.camera.clone());
             let done = self.hands.work(async move {
                 // How the camera was is in the file before it is changed.
-                wire.station.gate.keep();
+                let _ = wire.station.gate.kept().await;
                 wire.change(&camera, &changes).await
             });
             done.await.map_err(|error| refusal(&error))

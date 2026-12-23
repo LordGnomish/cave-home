@@ -584,9 +584,44 @@ mod real {
 
     #[cfg(test)]
     mod tests {
-        use super::TungsteniteConnector;
         use super::no_verify::NoVerify;
+        use super::{TungsteniteConnector, WsConnector, WsRequest};
+        use crate::error::UnifiError;
+        use futures_util::StreamExt;
         use rustls::client::danger::ServerCertVerifier;
+        use tokio::net::TcpListener;
+        use tokio_tungstenite::accept_async;
+        use tokio_tungstenite::tungstenite::Message;
+
+        type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
+
+        /// The other end is there and says nothing, not even that it is there.
+        #[tokio::test]
+        async fn a_console_that_has_gone_without_a_word_is_noticed() -> TestResult {
+            let listener = TcpListener::bind("127.0.0.1:0").await?;
+            let request = WsRequest {
+                url: format!("ws://{}/", listener.local_addr()?),
+                headers: Vec::new(),
+            };
+            let connector = TungsteniteConnector::new();
+            let console = async {
+                let (guest, _) = listener.accept().await?;
+                accept_async(guest).await.map_err(std::io::Error::other)
+            };
+            let (stream, console) = tokio::join!(connector.connect(request), console);
+            let (mut stream, mut console) = (stream?, console?);
+            // From here on nothing comes any more, so the clock runs by itself.
+            tokio::time::pause();
+            let begun = tokio::time::Instant::now();
+            let heard = stream.recv().await;
+            assert!(matches!(heard, Err(UnifiError::WebSocket(_))), "{heard:?}");
+            assert_eq!(begun.elapsed().as_secs(), 30);
+            // It was asked first.
+            tokio::time::resume();
+            let question = console.next().await.ok_or("nothing")??;
+            assert!(matches!(question, Message::Ping(_)), "{question:?}");
+            Ok(())
+        }
 
         #[test]
         fn the_connector_offers_the_ring_provider_defaults() -> Result<(), rustls::Error> {

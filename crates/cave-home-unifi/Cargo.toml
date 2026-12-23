@@ -51,7 +51,8 @@ url         = "2"
 rcgen       = { version = "0.13", default-features = false, features = ["ring"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tokio    = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "net", "io-util", "test-util"] }
-wiremock = "0.6"
+# 0.6.5 needs a later Rust than 1.85.
+wiremock = ">=0.6.0, <0.6.5"
 
 [lints]
 workspace = true
