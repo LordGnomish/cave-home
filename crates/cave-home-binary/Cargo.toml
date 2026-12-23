@@ -80,6 +80,7 @@ cave-home-history             = { path = "../cave-home-history" }
 cave-home-knx                 = { path = "../cave-home-knx" }
 cave-home-notify              = { path = "../cave-home-notify" }
 cave-home-presence            = { path = "../cave-home-presence" }
+cave-home-water               = { path = "../cave-home-water" }
 
 # The robot vacuums of the household.
 cave-home-vacuum              = { path = "../cave-home-vacuum" }

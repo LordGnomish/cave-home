@@ -1,33 +1,17 @@
-//! `cave-home-water` — irrigation intelligence for cave-home (ADR-013).
+//! `cave-home-water` — the water of a home (ADR-013).
 //!
-//! This crate is the **brain** that turns garden conditions into a watering
-//! verdict a household can act on: for each watering circuit it decides whether
-//! to water now and for how long (applying a seasonal/weather adjustment,
-//! gating on soil moisture, honouring rain delays), explains *why* when it
-//! skips, watches the flow while a circuit runs to spot a stuck valve or a
-//! burst pipe, and lays out the whole cycle as a single sequential run plan —
-//! all surfaced in plain language in EN / DE / TR.
+//! - [`opensprinkler`] brings the controller of a garden into the running home:
+//!   its stations are valves, its programmes switches, and rules water the lawn.
+//!   This is the part that `cave-home run` uses.
+//! - The rest is plain logic without a device: whether a circuit is to be
+//!   watered now and for how long ([`decision`], [`zone`]), one circuit after the
+//!   other ([`schedule`]), and whether as much water flows as should ([`flow`]),
+//!   in English, German and Turkish ([`label`]). **Nothing uses it yet.** An
+//!   `OpenSprinkler` decides all that by itself; this is for valves that have no
+//!   controller.
 //!
-//! # Scope (Phase 1 MVP)
-//!
-//! Implemented, real and tested here:
-//! - [`zone`] — the vendor-neutral watering-circuit model.
-//! - [`decision`] — the watering decision engine: seasonal-adjust math,
-//!   soil-moisture gating, rain-delay / disabled / window handling, and a
-//!   [`decision::SkipReason`] the UI can explain.
-//! - [`flow`] — flow monitoring: no-flow (stuck valve / cut supply) and
-//!   over-flow (burst pipe / leak) detection against a tolerance band.
-//! - [`schedule`] — sequential multi-zone run planning + total cycle duration.
-//! - [`label`] — the localisation surface (Charter §6.3, ADR-007).
-//!
-//! The **vendor I/O adapters** (`OpenSprinkler`, Rachio, B-hyve, Zigbee/Z-Wave
-//! valves), the **live weather / evapotranspiration feeds**, the
-//! **cave-home-core entity/state integration** and **real timezone-aware
-//! scheduling triggers** are network / hardware / clock-bound and are deferred
-//! to Phase 1b — every one is enumerated in `parity.manifest.toml`
-//! `[[unmapped]]` with an ADR-013 disposition. They feed their inputs into this
-//! engine (a [`zone::Zone`], a soil-moisture reading, a rain-delay flag, a
-//! seasonal percentage, a window flag) and reuse it unchanged.
+//! What is missing is in `parity.manifest.toml`, where the facts come from in
+//! `SOURCES.md`.
 //!
 //! # Example
 //!
@@ -50,6 +34,7 @@
 pub mod decision;
 pub mod flow;
 pub mod label;
+pub mod opensprinkler;
 pub mod schedule;
 pub mod zone;
 
