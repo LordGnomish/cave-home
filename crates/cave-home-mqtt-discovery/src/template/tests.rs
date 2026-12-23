@@ -160,6 +160,12 @@ fn a_template_that_asks_for_more_than_there_is_is_not_used() {
         "{{ _times(1, 2) }}",
         "{{ 1 | _less(2) }}",
         "{{ range(5) }}",
+        "{{ value[::-1] }}",
+        "{{ value[5:1:-1] }}",
+        "{{ value[::0] }}",
+        "{{ value[::value_json] }}",
+        "{{ [1] | select('large') | list }}",
+        "{{ [1] | map('md5') | list }}",
     ];
     for template in unknown {
         assert_eq!(read(template, "1"), "Unknown", "{template}");
@@ -217,8 +223,22 @@ fn a_template_has_an_end_and_a_size() {
     assert_eq!(read(large, r#"{"n": 5}"#), "5000000000000000000000");
     assert_eq!(read("{{ value is string * value }}", "1"), "Unknown");
     assert_eq!(read("{{ value * value is string }}", "1"), "Unknown");
-    let chain = format!("{{{{ 1{} }}}}", " * 1".repeat(90));
+    let chain = format!("{{{{ 1{} }}}}", " * 1".repeat(64));
     assert_eq!(read(&chain, ""), "1");
+    let chain = format!("{{{{ 1{} }}}}", " * 1".repeat(65));
+    assert_eq!(read(&chain, ""), "Large");
+    // What each step has to look at counts, too.
+    let each =
+        "{% for a in value_json %}{% if value_json | to_json == 'a' %}{% endif %}{% endfor %}1";
+    assert_eq!(read(each, "[1, 2, 3]"), "1");
+    assert_eq!(read(each, &format!("[{}1]", "1,".repeat(60_000))), "Failed");
+    assert_eq!(
+        read(
+            "{{ value_json | length }}",
+            &format!("[{}1]", "1,".repeat(60_000))
+        ),
+        "60001"
+    );
     // Steps.
     let list = format!("[{}1]", "1,".repeat(3000));
     let loops = "{% for a in value_json %}{% for b in value_json %}{{ b }}{% endfor %}{% endfor %}";
