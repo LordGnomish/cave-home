@@ -95,7 +95,7 @@ spec = "Another name for a device or a room, and another room for a device: all 
 ours = "src/names.rs, src/streams.rs::Streams::home_has_changed"
 
 [[mapped]]
-spec = "Signing out, here or everywhere: the sessions end with their open pages and in the file, and the browser forgets the cookie. Whoever knows the password can sign in again"
+spec = "Signing out, here or everywhere: the sessions end with their open pages and in the file, and the browser drops the cookie. Whoever knows the password can sign in again"
 ours = "src/site/sign_out.rs, src/sessions.rs::Sessions::end_all, src/streams.rs::Streams::end_all"
 
 [[mapped]]

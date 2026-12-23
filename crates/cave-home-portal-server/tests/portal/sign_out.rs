@@ -48,7 +48,7 @@ async fn somebody_signs_out_and_the_others_stay() -> TestResult {
 
     let answer = sign_out(&mut browser, "here").await?;
     assert_eq!(answer.leads_to(), Some("/sign-in"), "{answer:?}");
-    // The browser forgets the cookie.
+    // The browser drops the cookie.
     assert_eq!(
         answer.header("set-cookie"),
         Some("cave-home-session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")

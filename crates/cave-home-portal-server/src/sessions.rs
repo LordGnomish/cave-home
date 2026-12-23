@@ -95,7 +95,7 @@ impl Cookie {
     }
 
     /// The header `Set-Cookie` for somebody who has signed out: the browser
-    /// forgets the cookie.
+    /// drops the cookie.
     pub fn for_nobody() -> String {
         format!("{NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")
     }
