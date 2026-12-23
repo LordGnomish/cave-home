@@ -122,6 +122,8 @@ async fn a_time_that_is_known_does_not_change_with_every_look() -> TestResult {
     let hub = Hub::with(&garden)?;
     hub.until_it_is("valve.lawn", "open").await?;
     let before = hub.home.states().get("valve.lawn");
+    // Its clock and the one of the hub are never quite together.
+    garden.change(|garden| garden.later(3));
     let looks = garden.asked("/jc").len();
     while garden.asked("/jc").len() < looks + 5 {
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
