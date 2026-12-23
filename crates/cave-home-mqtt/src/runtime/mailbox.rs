@@ -1,5 +1,274 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What waits for a client inside the process.
+//!
+//! The broker puts messages in through the [`Slot`], which the registry of
+//! the clients holds; the client takes them out of the [`Mailbox`]. Neither
+//! waits for the other: [`Slot::post`] returns at once, whatever the client
+//! is doing. The two ends know of one another: when the slot is gone the
+//! mailbox hands out what is in it and then ends, and when the mailbox is
+//! gone nothing is kept any more.
+//!
+//! A client that is slower than its messages lets the mailbox fill up, so
+//! it has a limit, the same as the queue of a connection
+//! ([`Server::with_max_queued_bytes`](super::Server::with_max_queued_bytes))
+//! and on memory like that one ([`memory_of`]). What happens at the limit is
+//! different. A connection is closed, its client notices and comes back. The
+//! client in the process is the home itself: it would be deaf from then on.
+//! So messages are dropped, and the next one that is handed out says how
+//! many ([`Message::missed`]).
+//!
+//! # What is dropped
+//!
+//! Most of what devices publish are states: a lamp is on, a room has 21.5
+//! degrees. Of a state the last message counts and the ones before it do
+//! not. When a message does not fit, others make room for it:
+//!
+//! 1. those for which a newer one on the same topic waits, the oldest first;
+//! 2. when none of these is left, the oldest of all.
+//!
+//! As long as the last message of every topic fits, it is therefore handed
+//! out, however busy other topics are. Dropping simply the oldest would let
+//! a meter that reports every second push out the one message of a door
+//! that was opened. Keeping only the last message of every topic at any time
+//! would lose one of two presses of a button in a row, although there is
+//! room for both.
+//!
+//! Finding the message to drop takes a time that grows with the logarithm
+//! of what waits: the broker does it under its lock, for every message
+//! while a client is stuck.
+
+use super::outbox::{binary, text};
+use crate::packet::QoS;
+use crate::v5::packet::PublishV5;
+use bytes::Bytes;
+use std::collections::{BTreeMap, BTreeSet};
+use std::mem::size_of;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::Poll;
+use tokio::sync::Notify;
+use tokio::task::coop::consume_budget;
+
+/// A message that a [`LocalClient`](super::LocalClient) has received.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Message {
+    /// The topic it was published on.
+    pub topic: String,
+    /// What was published, byte for byte. Any client can have sent it: it
+    /// may be anything, also nothing at all.
+    pub payload: Bytes,
+    /// The `QoS` it was published with, or the Maximum `QoS` of the broker if
+    /// that is lower (5.0 `[MQTT-3.8.4-8]`).
+    pub qos: QoS,
+    /// Whether the broker had stored the message and sent it because of the
+    /// subscription (the RETAIN flag, 5.0 §3.3.1.3, 3.1.1 §3.3.1.3). It is
+    /// what the topic said last before the client subscribed, and it can be
+    /// old. `false` for a message that was published since, also when it is
+    /// to be retained.
+    pub retained: bool,
+    /// How many messages are missing between the one before and this one,
+    /// because the client was slower than they arrived. 0 when nothing is
+    /// missing, which is always the case as long as it keeps up
+    /// ([`LocalClient`](super::LocalClient), "A client that is too slow").
+    pub missed: u64,
+}
+
+/// The place of a message in the three collections of the mailbox, whatever
+/// its topic and its payload: 384 bytes on a 64-bit target.
+///
+/// They are B-trees. A node has room for eleven entries and is at least
+/// five full, so an entry takes up to 2.2 times its size. With the nodes
+/// above the lowest ones and what the allocator adds to each, it is less
+/// than three times the size of the three entries together.
+const PLACE: usize =
+    3 * (size_of::<(u64, Waiting)>() + size_of::<(String, u64)>() + size_of::<u64>());
+
+/// The memory `message` takes while it waits, in bytes: its place, its topic
+/// twice (the message has it, and the index of the topics), and its payload.
+/// Buffers are counted as for a packet that waits for a connection
+/// ([`outbox::memory_of`](super::outbox::memory_of)).
+fn memory_of(message: &Message) -> usize {
+    PLACE + 2 * text(&message.topic) + binary(&message.payload)
+}
+
+/// A message in the mailbox, and what it has been counted as.
+struct Waiting {
+    message: Message,
+    bytes: usize,
+}
+
+/// What is in a mailbox. A message is known by its number: they are numbered
+/// in the order they are posted.
+struct Contents {
+    waiting: BTreeMap<u64, Waiting>,
+    /// The newest waiting message of every topic.
+    newest: BTreeMap<String, u64>,
+    /// The waiting messages for which a newer one on the same topic waits.
+    replaced: BTreeSet<u64>,
+    /// The number of the next message.
+    next: u64,
+    /// The memory count of all waiting messages.
+    bytes: usize,
+    /// One of the two ends is gone: nothing comes in any more.
+    ended: bool,
+}
+
+impl Contents {
+    const EMPTY: Self = Self {
+        waiting: BTreeMap::new(),
+        newest: BTreeMap::new(),
+        replaced: BTreeSet::new(),
+        next: 0,
+        bytes: 0,
+        ended: false,
+    };
+
+    /// Put `message` behind the others.
+    fn add(&mut self, message: Message) {
+        let number = self.next;
+        self.next += 1;
+        if let Some(older) = self.newest.insert(message.topic.clone(), number) {
+            self.replaced.insert(older);
+        }
+        let bytes = memory_of(&message);
+        self.bytes = self.bytes.saturating_add(bytes);
+        self.waiting.insert(number, Waiting { message, bytes });
+    }
+
+    /// Take out the message with this number.
+    fn remove(&mut self, number: u64) -> Option<Message> {
+        let Waiting { message, bytes } = self.waiting.remove(&number)?;
+        self.bytes = self.bytes.saturating_sub(bytes);
+        self.replaced.remove(&number);
+        if self.newest.get(&message.topic) == Some(&number) {
+            self.newest.remove(&message.topic);
+        }
+        Some(message)
+    }
+
+    /// Drop one message to make room, the first in the order at the top of
+    /// this module, and have the one behind it say so.
+    fn drop_one(&mut self) {
+        let oldest = || self.waiting.keys().next().copied();
+        let Some(number) = self.replaced.first().copied().or_else(oldest) else {
+            return;
+        };
+        let missed = self.remove(number).map_or(0, |message| message.missed + 1);
+        if let Some((_, behind)) = self.waiting.range_mut(number..).next() {
+            behind.message.missed += missed;
+        }
+    }
+
+    /// The first message, `None` at the end. Pending when there is none now
+    /// and one may still come.
+    fn take(&mut self) -> Poll<Option<Message>> {
+        let first = self.waiting.keys().next().copied();
+        match first.and_then(|number| self.remove(number)) {
+            Some(message) => Poll::Ready(Some(message)),
+            None if self.ended => Poll::Ready(None),
+            None => Poll::Pending,
+        }
+    }
+}
+
+struct Shared {
+    /// [`Server::with_max_queued_bytes`](super::Server::with_max_queued_bytes).
+    limit: usize,
+    contents: Mutex<Contents>,
+    /// Told when a message has been posted, and when the slot is gone.
+    news: Notify,
+}
+
+impl Shared {
+    /// The contents. Nothing that holds the lock can fail half-way, so a
+    /// poisoned lock still guards consistent contents.
+    fn contents(&self) -> MutexGuard<'_, Contents> {
+        self.contents.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The end of a mailbox the broker puts messages in at.
+pub(super) struct Slot(Arc<Shared>);
+
+/// The end of a mailbox its client takes messages out at.
+pub(super) struct Mailbox(Arc<Shared>);
+
+/// A mailbox for messages that take up to `limit` bytes of memory together.
+pub(super) fn mailbox(limit: usize) -> (Slot, Mailbox) {
+    let shared = Arc::new(Shared {
+        limit,
+        contents: Mutex::new(Contents::EMPTY),
+        news: Notify::new(),
+    });
+    (Slot(shared.clone()), Mailbox(shared))
+}
+
+impl Slot {
+    /// Put a message into the mailbox, and take others out if it does not
+    /// fit next to them. The message itself always stays: alone, if it is
+    /// larger than the limit.
+    ///
+    /// What the client does not get of it are the properties of an MQTT 5.0
+    /// message.
+    pub(super) fn post(&self, publish: PublishV5) {
+        let mut contents = self.0.contents();
+        if contents.ended {
+            return;
+        }
+        contents.add(Message {
+            topic: publish.topic,
+            payload: publish.payload,
+            qos: publish.qos,
+            retained: publish.retain,
+            missed: 0,
+        });
+        // The new message is the last one, so it is never the one to go.
+        while contents.bytes > self.0.limit && contents.waiting.len() > 1 {
+            contents.drop_one();
+        }
+        drop(contents);
+        self.0.news.notify_one();
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.contents().ended = true;
+        self.0.news.notify_one();
+    }
+}
+
+impl Mailbox {
+    /// The next message, as soon as there is one; `None` when the slot is
+    /// gone and every message has been handed out.
+    ///
+    /// Nothing is lost when the future is dropped before it is done: a
+    /// message is taken in the same step in which it is returned.
+    pub(super) async fn next(&mut self) -> Option<Message> {
+        // While there is always another message, nothing below ever waits.
+        // Tokio's budget gives other tasks their turn in between.
+        consume_budget().await;
+        loop {
+            let first = self.0.contents().take();
+            if let Poll::Ready(message) = first {
+                return message;
+            }
+            self.0.news.notified().await;
+        }
+    }
+}
+
+impl Drop for Mailbox {
+    fn drop(&mut self) {
+        let emptied = Contents {
+            ended: true,
+            ..Contents::EMPTY
+        };
+        let left = std::mem::replace(&mut *self.0.contents(), emptied);
+        // Freed once the lock is open again: the broker may be waiting for
+        // it, and this can be a great many messages.
+        drop(left);
+    }
+}
 
 #[cfg(test)]
 mod tests {
