@@ -69,26 +69,34 @@ pub struct Rules {
 }
 
 pub enum Source {
-    /// In a file with nothing else in it, and `name` is what a person calls it:
-    /// [`FILE_NAME`], which need not be there, or one that a section includes.
-    File { name: String, path: PathBuf },
+    /// In a file with nothing else in it: [`FILE_NAME`], which need not be there, or
+    /// one that a section includes.
+    File {
+        /// What a person calls it.
+        name: String,
+        path: PathBuf,
+        /// The section that says so, for the copy.
+        nodes: Vec<(String, Node)>,
+    },
     /// In sections, perhaps in several files.
     Sections {
-        /// The file a person looks into.
+        /// The file they are read from.
         path: PathBuf,
+        /// The one that a person corrects, and how.
+        to_correct: PathBuf,
+        what_to_do: String,
         /// `None` if there is a mistake that hides the rules. It has been told.
         now: Option<Text>,
         /// For the copy.
         nodes: Vec<(String, Node)>,
-        /// What a person does who has read what is wrong.
-        what_to_do: String,
     },
 }
 
 /// The rules in the copy of the sections.
 pub struct Before {
     pub copy: PathBuf,
-    pub text: Text,
+    /// `None` if they stand in a file of their own, which has a copy of its own.
+    pub text: Option<Text>,
     pub nodes: Vec<(String, Node)>,
 }
 
@@ -101,6 +109,7 @@ impl Rules {
             source: Source::File {
                 name: FILE_NAME.to_owned(),
                 path: data_dir.join(FILE_NAME),
+                nodes: Vec::new(),
             },
             before: None,
         }
@@ -257,9 +266,10 @@ pub fn follow_those<L: FnMut(&str)>(
 ) -> Vec<(String, Node)> {
     let Rules { source, before } = rules;
     let copy = data_dir.join(COPY_NAME);
-    // Why not these, where they stand, and what a person does then.
-    let (told, path, what_to_do) = match source {
-        Source::File { name, path } => match follow_file(home, &name, &path) {
+    // Why not these, the file that a person corrects then, and how. What says that
+    // they are in a file of their own is all right, and is kept.
+    let (told, to_correct, what_to_do, of_file) = match source {
+        Source::File { name, path, nodes } => match follow_file(home, &name, &path) {
             Ok((text, followed)) => {
                 for line in &followed.about {
                     log(line);
@@ -277,7 +287,7 @@ pub fn follow_those<L: FnMut(&str)>(
                     ));
                 }
                 log(&verdict(&path, &followed, Some(&copy)));
-                return Vec::new();
+                return nodes;
             }
             Err(RulesError::Missing { path }) => {
                 log(&if is_there(&copy) {
@@ -292,7 +302,7 @@ pub fn follow_those<L: FnMut(&str)>(
                         path.display()
                     )
                 });
-                return Vec::new();
+                return nodes;
             }
             Err(error) => {
                 let command = format!("cave-home check-automations {}", typed(&path));
@@ -300,14 +310,20 @@ pub fn follow_those<L: FnMut(&str)>(
                     "correct it, check it with {}, and start your home again",
                     by_hand(&command)
                 );
-                (error.told(&Lines::File(&name)), path, what_to_do)
+                (
+                    error.told(&Lines::File(&name)),
+                    path,
+                    what_to_do,
+                    Some(nodes),
+                )
             }
         },
         Source::Sections {
             path,
+            to_correct,
+            what_to_do,
             now,
             nodes,
-            what_to_do,
         } => {
             let followed = now.as_ref().map(|text| follow_text(home, text));
             match followed {
@@ -318,8 +334,8 @@ pub fn follow_those<L: FnMut(&str)>(
                     log(&verdict(&path, &followed, None));
                     return nodes;
                 }
-                Some(Err(told)) => (told, path, what_to_do),
-                None => (Vec::new(), path, what_to_do),
+                Some(Err(told)) => (told, to_correct, what_to_do, None),
+                None => (Vec::new(), to_correct, what_to_do, None),
             }
         }
     };
@@ -329,14 +345,14 @@ pub fn follow_those<L: FnMut(&str)>(
     let (instead, nodes) = instead_of_them(home, &copy, before, &mut log);
     log(&format!(
         "your home follows {instead} until {} is all right — {what_to_do}",
-        path.display()
+        to_correct.display()
     ));
-    nodes
+    of_file.unwrap_or(nodes)
 }
 
 /// Have `home` follow the rules it had before, and say which these are: those
-/// from the sections, or else those in `copy`. `log` hears why, if they cannot be
-/// used. Returns the sections, which are to be kept.
+/// from the sections, which may be none, or else those in `copy`. `log` hears why,
+/// if they cannot be used. Returns the sections that are to be kept.
 fn instead_of_them<L: FnMut(&str)>(
     home: &Home,
     copy: &Path,
@@ -359,19 +375,31 @@ fn instead_of_them<L: FnMut(&str)>(
             ));
         }
     };
-    if let Some(Before { copy, text, nodes }) = before {
-        match follow_text(home, &text) {
-            Ok(Followed { on: on @ 1.., .. }) => return (kept_in(on, &copy), nodes),
-            Ok(_) => {}
+    let none = || "no rules".to_owned();
+    let mut nodes = Vec::new();
+    match before {
+        None => {}
+        Some(Before {
+            text: None,
+            nodes: of_file,
+            ..
+        }) => nodes = of_file,
+        Some(Before {
+            copy,
+            text: Some(text),
+            nodes,
+        }) => match follow_text(home, &text) {
+            Ok(Followed { on: 0, .. }) => return (none(), nodes),
+            Ok(Followed { on, .. }) => return (kept_in(on, &copy), nodes),
             Err(told) => in_vain(told.into_iter().next()),
-        }
+        },
     }
     match follow_file(home, COPY_NAME, copy) {
-        Ok((_, Followed { on: on @ 1.., .. })) => return (kept_in(on, copy), Vec::new()),
+        Ok((_, Followed { on: on @ 1.., .. })) => return (kept_in(on, copy), nodes),
         Ok(_) | Err(RulesError::Missing { .. }) => {}
         Err(error) => in_vain(error.told(&Lines::File(COPY_NAME)).into_iter().next()),
     }
-    ("no rules".to_owned(), Vec::new())
+    (none(), nodes)
 }
 
 /// Have `home` follow no rule any more, because it is about to stop.
@@ -453,7 +481,7 @@ pub fn check(path: &Path, clock: &Clock, is_read: bool) -> Result<String, String
 pub fn look(rules: &Rules, clock: &Clock) -> (Vec<String>, Result<String, String>) {
     let of_nobody = || "your home would follow none of these rules".to_owned();
     let (found, lines) = match &rules.source {
-        Source::File { name, path } => {
+        Source::File { name, path, .. } => {
             (read(path).map(|(_, file)| file), Lines::File(name.as_str()))
         }
         Source::Sections { now: None, .. } => return (Vec::new(), Err(of_nobody())),

@@ -283,46 +283,34 @@ impl Reading {
     fn rules(&mut self) -> Rules {
         self.known.push(RULES);
         let before = self.earlier().and_then(|before| {
-            let made = made_of(&before, RULES, as_text)?;
-            Some(Before {
-                copy: self.folder.join(COPY_NAME),
-                text: made.value?,
-                nodes: made.nodes,
-            })
-        });
-        let sections = self.now.sections.iter();
-        let sections: Vec<_> = sections.filter(|one| one.name == RULES).collect();
-        let file = match sections.as_slice() {
-            [] => {
-                let own_file = Rules::in_own_file(&self.folder);
-                return Rules { before, ..own_file };
-            }
-            // One file that says everything by itself, as Home Assistant has it.
-            [only] => only.file.as_ref().filter(|file| file.is_plain),
-            _ => None,
-        };
-        if let Some(file) = file {
-            let name = file.path.strip_prefix(&self.folder).unwrap_or(&file.path);
-            let source = Source::File {
-                name: name.display().to_string(),
-                path: file.path.clone(),
+            let (text, nodes) = match rules_in_a_file(&before, &self.folder) {
+                Some(Source::File { nodes, .. }) => (None, nodes),
+                _ => {
+                    let made = made_of(&before, RULES, as_text)?;
+                    (Some(made.value?), made.nodes)
+                }
             };
+            let copy = self.folder.join(COPY_NAME);
+            Some(Before { copy, text, nodes })
+        });
+        if let Some(source) = rules_in_a_file(&self.now, &self.folder) {
             return Rules { source, before };
         }
-        let made = made_of(&self.now, RULES, as_text);
-        let (now, nodes) = made.map_or((None, Vec::new()), |mut made| {
-            self.said.append(&mut made.problems);
-            (made.value, made.nodes)
-        });
+        let Some(mut made) = made_of(&self.now, RULES, as_text) else {
+            let own_file = Rules::in_own_file(&self.folder);
+            return Rules { before, ..own_file };
+        };
+        self.said.append(&mut made.problems);
         let read = match self.state {
             State::Before => COPY_NAME,
             _ => FILE_NAME,
         };
         let source = Source::Sections {
             path: self.folder.join(read),
-            now,
-            nodes,
+            to_correct: self.folder.join(FILE_NAME),
             what_to_do: self.what_to_do(),
+            now: made.value,
+            nodes: made.nodes,
         };
         Rules { source, before }
     }
@@ -416,7 +404,7 @@ impl Reading {
     /// which they can read a secret.
     fn open_to_others(&self, rules: &Rules) -> Vec<String> {
         let mut files = self.now.files.clone();
-        if let Source::File { name, path } = &rules.source {
+        if let Source::File { name, path, .. } = &rules.source {
             if !files.iter().any(|file| file.path == *path) {
                 files.extend(HomeFile::look(name, path));
             }
@@ -513,6 +501,24 @@ fn made_of<T>(
         problems,
         notes,
         nodes: parts,
+    })
+}
+
+/// The file with the rules, if there is one section for them in `settings`, and it
+/// names a file that says everything by itself, as Home Assistant has it.
+fn rules_in_a_file(settings: &Configuration, folder: &Path) -> Option<Source> {
+    let mut sections = settings.sections.iter().filter(|one| one.name == RULES);
+    let (Some(only), None) = (sections.next(), sections.next()) else {
+        return None;
+    };
+    let path = &only.file.as_ref().filter(|file| file.is_plain)?.path;
+    let name = path.strip_prefix(folder).unwrap_or(path);
+    let name = name.display().to_string();
+    let node = Node::of_file(&only.place, &name);
+    Some(Source::File {
+        name,
+        path: path.clone(),
+        nodes: vec![(only.key(), node)],
     })
 }
 

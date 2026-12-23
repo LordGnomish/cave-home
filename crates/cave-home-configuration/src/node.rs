@@ -16,7 +16,7 @@ use std::sync::Arc;
 pub struct Node {
     pub place: Place,
     pub value: Value,
-    /// Where the value comes from, if nobody is to see it.
+    /// Where the value comes from, if nobody is to see it, or if it is not here.
     pub(crate) origin: Option<Arc<Origin>>,
     /// What it and everything in it counts against the limit.
     pub(crate) size: usize,
@@ -54,6 +54,8 @@ pub enum Origin {
     Secret(String),
     /// `!env_var`, with everything behind it: the name, and perhaps a default.
     Variable(String),
+    /// `!include`, with the name of the file ([`Node::of_file`]).
+    File(String),
 }
 
 impl Origin {
@@ -65,6 +67,7 @@ impl Origin {
                 let name = words.split_whitespace().next().unwrap_or_default();
                 format!("what is in the environment variable `{}`", shown(name))
             }
+            Self::File(name) => format!("what is in the file `{}`", shown(name)),
         }
     }
 }
@@ -100,6 +103,17 @@ impl Node {
             origin: None,
             size: VALUE + text,
             depth: 0,
+        }
+    }
+
+    /// What stands for everything in the file `name`, for whoever writes a section
+    /// ([`text_of`](crate::text_of)): `!include name`. The file is not read, and
+    /// nothing of it is in here. `place` is where it is asked for.
+    #[must_use]
+    pub fn of_file(place: &Place, name: &str) -> Self {
+        Self {
+            origin: Some(Arc::new(Origin::File(name.to_owned()))),
+            ..Self::new(place.clone(), Value::Nothing)
         }
     }
 

@@ -14,7 +14,8 @@ use std::fmt::Write as _;
 pub enum Secrets {
     /// For a reader in this program.
     Open,
-    /// For a file: `!secret name` and `!env_var NAME` stand there again.
+    /// For a file: `!secret name` and `!env_var NAME` stand there again, and
+    /// `!include name` for [`Node::of_file`].
     Named,
 }
 
@@ -95,6 +96,7 @@ impl Writer {
                 Some(Origin::Variable(words)) => {
                     return Some(format!("!env_var {}", name_of(words)));
                 }
+                Some(Origin::File(name)) => return Some(format!("!include {}", name_of(name))),
                 None => {}
             }
         }
