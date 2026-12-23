@@ -26,6 +26,8 @@ pub struct Asked<'a> {
     pub word: &'a str,
     /// How bright, how far, how warm.
     pub value: &'a str,
+    /// Where the other one of two temperatures is by the page.
+    pub other: &'a str,
     /// What somebody has typed for a lock.
     pub code: &'a str,
     /// Whether somebody has answered the question. A code is an answer as well:
@@ -48,12 +50,13 @@ pub async fn carry_out(
     let &Asked {
         word,
         value,
+        other,
         code,
         is_sure,
     } = asked;
     let state = home.states().get(id).ok_or(Problem::NoDevice)?;
     let (device, reported) = view::tile(&state).ok_or(Problem::NoDevice)?;
-    let Some(wish) = Wish::read(device.domain, &reported, word, value) else {
+    let Some(wish) = Wish::read_with(device.domain, &reported, word, value, other) else {
         if device.domain == Domain::Cover && !action::is_silent(&device, &reported) {
             // A cover says itself which buttons it has.
             return Err(Problem::OldPage.into());
@@ -284,6 +287,7 @@ mod tests {
                 let asked_for = Asked {
                     word,
                     value,
+                    other: "",
                     code: CODE,
                     is_sure: true,
                 };

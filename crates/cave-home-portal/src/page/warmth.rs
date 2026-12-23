@@ -15,29 +15,58 @@ use crate::words::{self, Words};
 /// How a temperature is written, with the number in the place of `{}`.
 const DEGREES: &str = "{}°";
 
+/// One temperature that can be set.
+struct Shown {
+    /// The word for it in a form, and its id.
+    word: &'static str,
+    label: Words,
+    dial: Dial,
+    /// How warm it is, where that is said.
+    is: Option<Degrees>,
+    /// The word of the other one, and where that is.
+    other: Option<(&'static str, Degrees)>,
+}
+
 impl Pages<'_> {
     pub(super) fn warmth(&self, panel: &mut Markup, forms: &Forms<'_>, warmth: &Warmth) {
-        let is = warmth.is;
-        match warmth.wanted {
-            Wanted::One(dial) => self.dial(panel, forms, ONE, words::WANTED, dial, is),
-            Wanted::Between([low, high]) => {
-                self.dial(panel, forms, LOW, words::NOT_COLDER, low, is);
-                self.dial(panel, forms, HIGH, words::NOT_WARMER, high, None);
-            }
+        let shown = match warmth.wanted {
+            Wanted::One(dial) => vec![Shown {
+                word: ONE,
+                label: words::WANTED,
+                dial,
+                is: warmth.is,
+                other: None,
+            }],
+            Wanted::Between([low, high]) => vec![
+                Shown {
+                    word: LOW,
+                    label: words::NOT_COLDER,
+                    dial: low,
+                    is: warmth.is,
+                    other: Some((HIGH, high.now)),
+                },
+                Shown {
+                    word: HIGH,
+                    label: words::NOT_WARMER,
+                    dial: high,
+                    is: None,
+                    other: Some((LOW, low.now)),
+                },
+            ],
+        };
+        for one in &shown {
+            self.dial(panel, forms, one);
         }
     }
 
-    /// One temperature that can be set. `is` is how warm it is, where that is
-    /// said.
-    fn dial(
-        &self,
-        panel: &mut Markup,
-        forms: &Forms<'_>,
-        word: &str,
-        label: Words,
-        dial: Dial,
-        is: Option<Degrees>,
-    ) {
+    fn dial(&self, panel: &mut Markup, forms: &Forms<'_>, shown: &Shown) {
+        let &Shown {
+            word,
+            label,
+            dial,
+            is,
+            ..
+        } = shown;
         let place = [("class", "control warmth"), ("data-says", DEGREES)];
         panel.element("div", &place, |control| {
             if let Some(is) = is {
@@ -57,7 +86,7 @@ impl Pages<'_> {
                 div.text_in("span", &level, &wanted);
             });
             control.element("div", &[("class", "moves")], |row| {
-                self.half_a_degree(row, forms, word, dial);
+                self.half_a_degree(row, forms, shown);
             });
             forms.form(control, &[("class", "slide")], word, |form| {
                 let ends = [dial.least, dial.most, dial.step, dial.now];
@@ -73,13 +102,15 @@ impl Pages<'_> {
                     ("aria-valuetext", &*wanted),
                 ];
                 form.void("input", &input);
+                other_of(form, shown);
                 self.set(form, label);
             });
         });
     }
 
     /// The two buttons, the colder one first.
-    fn half_a_degree(&self, row: &mut Markup, forms: &Forms<'_>, word: &str, dial: Dial) {
+    fn half_a_degree(&self, row: &mut Markup, forms: &Forms<'_>, shown: &Shown) {
+        let &Shown { word, dial, .. } = shown;
         let by = dial.by().to_string();
         let ends = [
             (format!("-{by}"), "minus", words::COLDER),
@@ -89,6 +120,7 @@ impl Pages<'_> {
             let step = [("class", "step"), ("data-step", &*by)];
             forms.form(row, &step, word, |form| {
                 hidden(form, field::VALUE, &to.to_string());
+                other_of(form, shown);
                 let mut button = vec![("type", "submit")];
                 if to == dial.now {
                     // It goes no further. The button keeps the focus.
@@ -100,6 +132,20 @@ impl Pages<'_> {
                 });
             });
         }
+    }
+}
+
+/// Where the other one of two temperatures is. The script puts in where it was
+/// moved to a moment ago.
+fn other_of(form: &mut Markup, shown: &Shown) {
+    if let Some((word, now)) = shown.other {
+        let input = [
+            ("type", "hidden"),
+            ("name", field::OTHER),
+            ("value", &*now.to_string()),
+            ("data-of", word),
+        ];
+        form.void("input", &input);
     }
 }
 

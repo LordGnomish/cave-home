@@ -61,6 +61,7 @@ pub async fn carry_out(
         let asked = Asked {
             word,
             value: field(field::VALUE),
+            other: field(field::OTHER),
             code: field(field::CODE),
             is_sure,
         };

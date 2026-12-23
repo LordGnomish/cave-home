@@ -417,6 +417,19 @@ impl Wish {
     /// offer it.
     #[must_use]
     pub fn read(domain: Domain, state: &EntityState, word: &str, value: &str) -> Option<Self> {
+        Self::read_with(domain, state, word, value, "")
+    }
+
+    /// The same for a form that has the `other` one of two temperatures in it
+    /// ([`crate::serving::field::OTHER`]).
+    #[must_use]
+    pub fn read_with(
+        domain: Domain,
+        state: &EntityState,
+        word: &str,
+        value: &str,
+        other: &str,
+    ) -> Option<Self> {
         let percent = |least: u8| {
             let percent: Option<u8> = value.parse().ok();
             percent.filter(|percent| (least..=100).contains(percent))
@@ -456,7 +469,7 @@ impl Wish {
             Control::Position(part, _) if word == part.position() => {
                 percent(0).map(|percent| Self::Position(*part, percent))
             }
-            Control::Warmth(warmth) => warmth.read(word, value).map(Self::Warmth),
+            Control::Warmth(warmth) => warmth.read(word, value, other).map(Self::Warmth),
             Control::Choice { of, all, .. } if word == of.word() => {
                 let one = all.iter().find(|one| *one == value);
                 one.cloned().map(|one| Self::Choice(*of, one))

@@ -608,6 +608,11 @@
     }
     const [[about, form]] = chosen;
     chosen.delete(about);
+    // The other one of two temperatures goes along. What somebody has set a
+    // moment ago the device may not have said yet.
+    const other = form.querySelector("[name=other]");
+    const field = other && document.getElementById(other.dataset.of);
+    if (field && held.has(field.closest(".control"))) other.value = field.value;
     sending = true;
     sent = performance.now();
     await send(form);
@@ -637,11 +642,14 @@
   };
 
   // A button with a value: the next ten of a slider, the next half degree, or a
-  // colour. It counts in hundredths: those of a step add up without a rest.
+  // colour. The form has the next one after what the device says, where a slider
+  // may only be close to that. After the first press it goes on from the slider,
+  // and counts in hundredths: those of a step add up without a rest.
   const pick = (form) => {
-    const field = fieldOf(form.closest(".control"));
+    const control = form.closest(".control");
+    const field = fieldOf(control);
     const step = Math.round(form.dataset.step * 100);
-    if (step) {
+    if (step && held.has(control)) {
       const by = Math.abs(step);
       const at = Math.round(field.value * 100) / by;
       field.value = ((step < 0 ? Math.ceil(at) - 1 : Math.floor(at) + 1) * by) / 100;
