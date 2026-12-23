@@ -694,8 +694,12 @@ mod tests {
     }
 
     fn warm() -> Readings {
+        with(47.0)
+    }
+
+    fn with(degrees: f64) -> Readings {
         let target = Reading {
-            value: Some(Value::Number(47.0)),
+            value: Some(Value::Number(degrees)),
             takes: Some(Takes::Number(Limits {
                 min: 10.0,
                 max: 60.0,
@@ -729,6 +733,45 @@ mod tests {
         assert_eq!(answered.await?, Err(NotDone::Away));
         pump.learn(warm())?;
         assert_eq!(pump.next_job(), None);
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    /// The sun goes and comes back while the first way back is being written.
+    #[tokio::test]
+    async fn a_new_wish_during_the_way_back_has_a_way_back_too() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("once-more")?;
+        let mut now = Instant::now();
+        let mut writes = |pump: &mut Pump| {
+            now += std::time::Duration::from_secs(60);
+            let write = pump.next_write(now)?;
+            write.value.number()
+        };
+        pump.learn(warm())?;
+        let mut waiting = Vec::new();
+        let mut switch = |pump: &mut Pump, command: Command| {
+            let (order, answered) = order(Thing::ExtraHeat, command);
+            waiting.push(answered);
+            pump.take(order, Instant::now());
+        };
+        switch(&mut pump, Command::ON);
+        assert_eq!(writes(&mut pump), Some(52.0));
+        pump.written(&Ok(()));
+        pump.learn(with(52.0))?;
+        switch(&mut pump, Command::OFF);
+        assert_eq!(writes(&mut pump), Some(47.0));
+        switch(&mut pump, Command::ON);
+        pump.written(&Ok(()));
+        pump.learn(with(47.0))?;
+        assert_eq!(writes(&mut pump), Some(52.0));
+        pump.written(&Ok(()));
+        pump.learn(with(52.0))?;
+        switch(&mut pump, Command::OFF);
+        assert_eq!(writes(&mut pump), Some(47.0));
+        pump.written(&Ok(()));
+        for answered in waiting {
+            assert_eq!(answered.await?, Ok(()));
+        }
         std::fs::remove_dir_all(folder)?;
         Ok(())
     }

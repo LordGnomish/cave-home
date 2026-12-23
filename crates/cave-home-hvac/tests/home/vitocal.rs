@@ -136,8 +136,8 @@ pub fn winter() -> Model {
 /// The bridge, connected to the broker.
 pub struct Vitocal {
     model: Arc<Mutex<Model>>,
-    /// Data points to say without being asked.
-    says: mpsc::UnboundedSender<u64>,
+    /// What to say without being asked.
+    says: mpsc::UnboundedSender<Vec<(String, String)>>,
     news: Arc<Notify>,
     goodbye: Option<oneshot::Sender<bool>>,
     running: JoinHandle<TestResult>,
@@ -183,14 +183,15 @@ impl Vitocal {
 
     /// Something changes in it, and the bridge says so.
     pub fn changes(&self, number: u64, path: &str, value: Value) {
-        self.with(|model| {
+        let said = self.with(|model| {
             if let Some((_, point)) = model.points.get_mut(&number) {
                 if let Some(place) = point.pointer_mut(path) {
                     *place = value;
                 }
             }
+            said(model, number)
         });
-        let _ = self.says.send(number);
+        let _ = self.says.send(said);
     }
 
     /// What it has been told until now.
@@ -226,17 +227,14 @@ impl Vitocal {
 async fn run(
     mut wire: Wire,
     model: Arc<Mutex<Model>>,
-    mut to_say: mpsc::UnboundedReceiver<u64>,
+    mut to_say: mpsc::UnboundedReceiver<Vec<(String, String)>>,
     mut leaves: oneshot::Receiver<bool>,
     news: Arc<Notify>,
 ) -> TestResult {
     loop {
         let say: Vec<(String, String)> = tokio::select! {
             _ = &mut leaves => return Ok(()),
-            Some(number) = to_say.recv() => {
-                let model = model.lock().unwrap_or_else(PoisonError::into_inner);
-                said(&model, number)
-            }
+            Some(said) = to_say.recv() => said,
             packet = wire.packet() => {
                 let Some(packet) = packet? else { return Ok(()) };
                 // Everything else is an answer to a keep-alive.
