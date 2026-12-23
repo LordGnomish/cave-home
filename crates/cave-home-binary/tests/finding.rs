@@ -96,11 +96,13 @@ fn hears(socket: &UdpSocket, message: &[u8]) -> bool {
 /// What the bridge says: that it is there, where, and what its id is.
 fn introduction(id: &str, at: Ipv4Addr) -> Vec<u8> {
     let name = |text: &str| -> Vec<u8> {
-        let labels = text.split('.').flat_map(|label| {
-            let length = u8::try_from(label.len()).unwrap_or(u8::MAX);
-            std::iter::once(length).chain(label.bytes().collect::<Vec<_>>())
-        });
-        labels.chain([0]).collect()
+        let mut bytes = Vec::new();
+        for label in text.split('.') {
+            bytes.push(u8::try_from(label.len()).unwrap_or(u8::MAX));
+            bytes.extend(label.bytes());
+        }
+        bytes.push(0);
+        bytes
     };
     let record = |of: &str, kind: u8, data: &[u8]| -> Vec<u8> {
         let length = u16::try_from(data.len()).unwrap_or(u16::MAX);
