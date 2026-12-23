@@ -293,6 +293,24 @@ async fn what_nobody_waits_for_is_not_sent() -> TestResult {
     hub.stop().await
 }
 
+/// Half a color is none that anybody has wanted.
+#[tokio::test]
+async fn what_has_begun_is_brought_to_its_end() -> TestResult {
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "light: {name: Lamp, address: 1/0/1, brightness_address: 1/0/2, hue_address: \
+                1/0/3, saturation_address: 1/0/4}";
+    let hub = Hub::start(&interface, text).await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(100));
+    let data = json!({ "hs_color": [120, 100], "brightness": 9 });
+    let call = hub.call("light.turn_on", "light.lamp", data);
+    let impatient = tokio::time::timeout(Duration::from_millis(50), call).await;
+    assert!(impatient.is_err());
+    for address in ["1/0/3", "1/0/4", "1/0/2"] {
+        assert_eq!(interface.command().await?.0, address);
+    }
+    hub.stop().await
+}
+
 /// Two scenes at one address are two wishes.
 #[tokio::test]
 async fn every_scene_is_called() -> TestResult {

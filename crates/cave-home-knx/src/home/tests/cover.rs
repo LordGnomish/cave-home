@@ -148,6 +148,9 @@ fn no_stop_behind_a_newer_command() -> TestResult {
     bench.waits(4900);
     bench.wants(80);
     assert_eq!(bench.waits(200), []);
+    // Something else that does not come through is not meant.
+    bench.blind.is_not_sent(GroupAddress::parse(STEP)?);
+    assert_eq!(bench.waits(1), []);
     bench.blind.is_not_sent(GroupAddress::parse(LONG)?);
     assert_eq!(bench.waits(1), one(STEP, UP));
     Ok(())
@@ -179,6 +182,9 @@ fn stay_where_you_are() -> TestResult {
     assert_eq!(bench.wants(50), one(STEP, UP));
     bench.hears(STEP, UP, true)?;
     assert_eq!(bench.wants(50), []);
+    // It is about to go.
+    assert_eq!(bench.wants(90), one(LONG, UP));
+    assert_eq!(bench.wants(50), one(STEP, UP));
     Ok(())
 }
 
@@ -202,6 +208,13 @@ fn what_it_says_itself_counts() -> TestResult {
         bench.hears(AT, Payload::Bytes(vec![at]), false)?;
         assert_eq!(bench.waits(0), one(STEP, UP), "{at}");
     }
+    let mut bench = Bench::closed()?;
+    bench.hears(AT, Payload::Bytes(vec![0]), false)?;
+    bench.wants(50);
+    bench.hears(LONG, DOWN, true)?;
+    bench.waits(2000);
+    bench.hears(AT, Payload::Bytes(vec![150]), false)?;
+    assert_eq!(bench.waits(0), one(STEP, DOWN));
     Ok(())
 }
 
@@ -223,6 +236,7 @@ fn asked_at_the_end() -> TestResult {
     bench.waits(3000);
     let heard = bench.hears(STEP, UP, false)?;
     assert_eq!(heard.check, [GroupAddress::parse(AT)?]);
+    assert_eq!(bench.waits(0), []);
     Ok(())
 }
 
@@ -254,6 +268,27 @@ fn a_stop_is_said_until_it_is_through() -> TestResult {
     assert_eq!(bench.state().0, "opening");
     bench.waits(5000);
     assert_eq!(bench.state(), ("open".to_owned(), 100));
+    assert_eq!(said(bench.blind.once_more()), []);
+    Ok(())
+}
+
+/// Nothing that was to happen before the bus was gone happens after that.
+#[test]
+fn a_bus_that_is_gone() -> TestResult {
+    let mut bench = Bench::closed()?;
+    bench.wants(50);
+    bench.hears(LONG, UP, true)?;
+    assert_eq!(bench.waits(5000), one(STEP, UP));
+    bench.wants(80);
+    bench.blind.forget();
+    assert_eq!(bench.waits(5000), []);
+    assert_eq!(said(bench.blind.once_more()), []);
+    // What was on its way then is not waited for.
+    bench.hears(AT, Payload::Bytes(vec![255]), false)?;
+    bench.wants(50);
+    bench.hears(LONG, UP, true)?;
+    assert_eq!(bench.waits(5000), one(STEP, UP));
+    bench.blind.forget();
     assert_eq!(said(bench.blind.once_more()), []);
     Ok(())
 }

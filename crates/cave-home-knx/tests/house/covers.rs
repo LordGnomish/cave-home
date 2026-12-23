@@ -341,16 +341,15 @@ async fn closed(more: &str) -> Result<(Interface, Hub), TestError> {
 
 /// Two people, or a finger on a slider: the last place counts.
 #[tokio::test]
-async fn two_positions_at_once() -> TestResult {
+async fn many_positions_at_once() -> TestResult {
     let (interface, hub) = closed("").await?;
     interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(20));
     let to = |position: u8| {
         let data = json!({ "position": position });
         hub.call("cover.set_cover_position", "cover.shutter", data)
     };
-    let (first, second) = tokio::join!(to(30), to(50));
-    first?;
-    second?;
+    let (first, second, third) = tokio::join!(to(30), to(40), to(50));
+    first.and(second).and(third)?;
     // However many commands to go up there are, there is a stop behind them.
     while interface.command().await? != ("3/1/1".to_owned(), UP) {}
     hub.until_it_is("cover.shutter", "open").await?;
@@ -399,5 +398,22 @@ async fn a_blind_that_does_not_move() -> TestResult {
         Some("open"),
         "{changes:?}"
     );
+    hub.stop().await
+}
+
+/// A command that did not come through is not waited for.
+#[tokio::test]
+async fn a_command_that_gets_lost() -> TestResult {
+    let (interface, hub) = closed("").await?;
+    interface.behaves(|conduct| {
+        conduct.refuses_group.insert("3/0/1".to_owned(), 1);
+    });
+    let half = json!({ "position": 50 });
+    hub.refusal("cover.set_cover_position", "cover.shutter", half.clone())
+        .await?;
+    hub.call("cover.set_cover_position", "cover.shutter", half)
+        .await?;
+    command(&interface, "3/0/1", UP).await?;
+    command(&interface, "3/1/1", UP).await?;
     hub.stop().await
 }

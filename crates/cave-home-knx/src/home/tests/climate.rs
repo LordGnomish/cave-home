@@ -79,6 +79,9 @@ fn as_far_as_it_goes() -> TestResult {
         let why = "it can be set from 14 to 26 °C at the moment".to_owned();
         assert_eq!(bench.wants(degrees), Err(Refusal::Unsuitable(why)));
     }
+    // What is shown as 26 can be set, although it is a little more than that.
+    bench.hears("6/0/2", &[0x07, 0xcc])?;
+    assert_eq!(bench.wants(26.0), Ok(steps(6)));
     let standby = Wish::Preset("standby".to_owned());
     let refused = bench.room.wish(&standby, bench.now);
     assert_eq!(refused, Err(Refusal::NotSupported));
@@ -97,6 +100,22 @@ fn twice_before_it_has_answered() -> TestResult {
     assert_eq!(bench.wants(23.0), Ok(steps(3)));
     bench.hears("6/0/4", &[2])?;
     assert_eq!(bench.wants(23.0), Ok(steps(3)));
+    bench.hears("6/0/2", &TWENTY_TWO)?;
+    assert_eq!(bench.wants(23.0), Ok(steps(3)));
+    Ok(())
+}
+
+/// The same, and it tells its new temperature first.
+#[test]
+fn the_other_answer_first() -> TestResult {
+    let mut bench = Bench::new(ROOM)?;
+    bench.hears("6/0/2", &TWENTY)?;
+    bench.hears("6/0/4", &[0])?;
+    bench.hears("6/0/3", &[2])?;
+    bench.hears("6/0/2", &TWENTY_TWO)?;
+    assert_eq!(bench.wants(23.0), Ok(steps(3)));
+    // It is asked once more, because nobody knows which came first.
+    assert_eq!(bench.hears("6/0/4", &[2])?, ["6/0/2"]);
     bench.hears("6/0/2", &TWENTY_TWO)?;
     assert_eq!(bench.wants(23.0), Ok(steps(3)));
     Ok(())
