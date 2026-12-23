@@ -236,6 +236,8 @@ async fn new_software_for_a_device() -> TestResult {
         ("1.10.0", "1.10.0", "off"),
         ("1.10.0", "1.11", "on"),
         ("1.10.0", "1.9.9", "off"),
+        ("1.10", "1.10.0", "off"),
+        ("1.10", "v1.10", "off"),
         ("blue", "green", "on"),
     ] {
         node.says(&is(current, latest));
@@ -246,6 +248,15 @@ async fn new_software_for_a_device() -> TestResult {
         })
         .await?;
     }
+    node.says(&UpdateStateResponse {
+        in_progress: true,
+        // It does not know how far it is.
+        progress: 40.7,
+        ..is("1", "2")
+    });
+    let is_there = |hub: &Hub| hub.attributes(id)["in_progress"] == json!(true);
+    hub.until("the beginning", is_there).await?;
+    assert_eq!(hub.attributes(id)["update_percentage"], json!(null));
     node.says(&UpdateStateResponse {
         in_progress: true,
         has_progress: true,
@@ -295,7 +306,8 @@ async fn hot_water() -> TestResult {
     assert_eq!(hub.attributes(id), expected);
     node.says(&WaterHeaterStateResponse {
         mode: 0,
-        state: 0,
+        // It is on, and nobody is away.
+        state: 2,
         ..is
     });
     hub.until_it_is(id, "off").await?;
@@ -309,7 +321,7 @@ async fn an_alarm() -> TestResult {
     let alarm = ListEntitiesAlarmControlPanelResponse {
         key: 1,
         name: "Alarm".into(),
-        supported_features: 3,
+        supported_features: 64 + 3,
         requires_code: true,
         ..ListEntitiesAlarmControlPanelResponse::default()
     };

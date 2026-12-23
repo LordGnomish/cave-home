@@ -308,6 +308,21 @@ mod tests {
         }
     }
 
+    /// Home Assistant looks at the whole percent.
+    #[test]
+    fn a_valve_that_is_hardly_open_is_closed() {
+        let listed = ListEntitiesValveResponse {
+            supports_position: true,
+            ..ListEntitiesValveResponse::default()
+        };
+        let state = ValveStateResponse {
+            position: 0.004,
+            ..ValveStateResponse::default()
+        };
+        let shown = valve(&listed, Some(&state), &mut Attributes::new());
+        assert_eq!(shown.as_deref(), Some("closed"));
+    }
+
     #[test]
     fn a_valve_without_a_position_is_open_or_closed() {
         let listed = ListEntitiesValveResponse {
