@@ -42,10 +42,10 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 37 entries under [[mapped]], 22 under [[unmapped]].
+# Counted, not estimated: 38 entries under [[mapped]], 22 under [[unmapped]].
 # The scope is what these two lists say, not the whole of Home Assistant.
 fill_ratio          = 0.63
-fill_ratio_basis    = "37 [[mapped]] of 59 [[mapped]] + [[unmapped]] entries in this file"
+fill_ratio_basis    = "38 [[mapped]] of 60 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
 honest_ratio        = 1.00  # 0.63 / (0.63 + (1-0.63)*(1-1.00))
@@ -57,8 +57,12 @@ upstream = "homeassistant/core.py::HomeAssistant — one bus, one state machine,
 ours     = "src/home.rs::{Home,PreparedHome,HomeConfig}"
 
 [[mapped]]
-upstream = "homeassistant/helpers/entity.py::Entity.async_write_ha_state — the state is what the device reports; `unknown` before that, `unavailable` without its attributes when it cannot be reached; the name is the one of the registry"
-ours     = "src/entity.rs::Home::{report,set_available}. Other than there, the last state does not come back when the device does, only with its next report"
+upstream = "homeassistant/helpers/entity.py::Entity.{async_write_ha_state,__async_calculate_state} — the state is what the device reports; `unknown` before that, `unavailable` when it cannot be reached, both with what the entity is and can do and without its other attributes; the name is the one of the registry"
+ours     = "src/entity.rs::Home::{report,set_available}. Other than there, the last state does not come back when the device does, only with its next report. `entity_picture`, `attribution` and `assumed_state` are gone until then, and what has become new about a device that cannot be reached is seen then"
+
+[[mapped]]
+upstream = "homeassistant/helpers/entity_registry.py::RegistryEntry.{capabilities,supported_features,original_device_class,original_icon,unit_of_measurement}, and capability_attributes of the components — what an entity is and can do is known while its device cannot be reached, and after a restart"
+ours     = "src/abilities.rs. In a file of its own, because nothing is lost with it: a home starts without. `percentage_step` of a fan, `code_format` and `code_arm_required` are kept as well, which a service there asks the entity for"
 
 [[mapped]]
 upstream = "homeassistant/helpers/entity_registry.py::EntityRegistry.async_get_or_create — the same entity id for a platform, a domain and a unique id; made from the name, or from platform and unique id; the entity moves to the device its adapter names"
@@ -86,7 +90,7 @@ ours     = "src/storage.rs — one file for the three registries, in a format of
 
 [[mapped]]
 upstream = "homeassistant/helpers/service.py::entity_service_call — the entities of the domain that are available, a warning for the others that were named; what cannot do it is an error if it was named and left out if it was found; all devices at the same time, the error after all of them"
-ours     = "src/services/mod.rs::{carry_out,asked}"
+ours     = "src/services/mod.rs::{carry_out,asked}. Other than there, that holds as well for what only the service itself finds out, an air conditioner that takes two temperatures and no single one or a fan without any modes, and for a device that says so when it is asked"
 
 [[mapped]]
 upstream = "homeassistant/helpers/config_validation.py::{comp_entity_ids,entity_ids,make_entity_service_schema,ENTITY_SERVICE_FIELDS} — one id, several, `all`, `none`; nothing that is not known"
@@ -94,7 +98,7 @@ ours     = "src/services/mod.rs::checked, src/services/target.rs::Target::{read,
 
 [[mapped]]
 upstream = "homeassistant/helpers/target.py::{TargetSelection,async_extract_referenced_entity_ids,SelectedEntities.log_missing} — a call is for entities, rooms (area_id) and devices (device_id) together; what is named and missing is said"
-ours     = "src/services/target.rs::Target::entities"
+ours     = "src/services/target.rs::Target::found, src/services/mod.rs::asked. Other than there, what is there and only of another kind is not said to be missing, and a room that a call names by its name is said with its id"
 
 [[mapped]]
 upstream = "homeassistant/components/light/__init__.py::{LIGHT_TURN_ON_SCHEMA,LIGHT_TURN_OFF_SCHEMA,preprocess_turn_on_alternatives,process_turn_on_params,filter_turn_on_params,filter_turn_off_params,async_handle_light_on_service,async_handle_light_off_service,async_handle_toggle_service} — a brightness, a step of it, a colour in eight ways, effect, transition, flash; the colour converted into a way the light knows, what it cannot do left out; a brightness of 0 switches off"
@@ -174,7 +178,7 @@ ours     = "src/services/switch.rs"
 
 [[mapped]]
 upstream = "homeassistant/components/homeassistant/__init__.py::async_handle_turn_service — the general turn_on, turn_off, toggle"
-ours     = "src/services/general.rs. Other than there, what a call only finds through a room or a device and cannot do it is no error, as in every other service"
+ours     = "src/services/general.rs. Other than there, what a call only finds through a room or a device and cannot do it is no error, as in every other service. A kind of device of which none is named is told the fields that it takes, so that a plug goes on with the lamps of its room and not without them; what no kind takes is an error, and nobody is asked. A scene, a script and a siren go on only when the call names them, and there with the room they are in. The error names everybody who could not be asked, where Home Assistant raises the first one, and what is not there is said once"
 
 [[mapped]]
 upstream = "homeassistant/helpers/entity.py::ToggleEntity.async_toggle — by the state that is known"
@@ -319,6 +323,10 @@ designed_for = "Entities: unknown, reported, unavailable and back; the same id f
 ours         = "tests/home/entities.rs"
 
 [[spec_test]]
+designed_for = "What an entity can do, for one of nearly every kind: known while it is away, when it is back and after a restart; a service asks for that at once and for nothing else; an adapter that does not know how its device is; the file, and a home without it"
+ours         = "tests/home/abilities.rs, tests/log.rs"
+
+[[spec_test]]
 designed_for = "Names and rooms: which name wins, the room of an entity and of its device, a room renamed and removed, a room that a device suggests, rooms whose names differ only in a sign or a mark"
 ours         = "tests/home/rooms.rs"
 
@@ -363,7 +371,7 @@ designed_for = "Services of other crates: for entities, rooms and devices; for t
 ours         = "tests/home/own_services.rs, src/service/fields.rs::tests"
 
 [[spec_test]]
-designed_for = "Targets: entities, rooms and devices, each alone, several and all together; what is not there; what cannot do it, named and found; the general services in a room; a rule from the text of a file for a room; what a call says in the log"
+designed_for = "Targets: entities, rooms and devices, each alone, several and all together; what is not there; what cannot do it, named and found, and says so only when it is asked; the general services in a room, and what each kind of device is told; a rule from the text of a file for a room, and that it goes on behind what cannot do it; what a call says in the log"
 ours         = "tests/home/targets.rs, tests/log.rs"
 
 [[spec_test]]
