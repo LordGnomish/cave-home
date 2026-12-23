@@ -43,6 +43,8 @@
 //!   model (camera, detected types, score, start/end tick, thumbnail id).
 //! - [`event`] — the doorbell [`RingEvent`] and de-dupe / grouping of rapid
 //!   repeat detections of the same kind on the same camera ([`EventGrouper`]).
+//! - [`watch`] — what the cameras see at the moment, from the beginnings and
+//!   ends of events ([`Watch`]).
 //! - [`recording`] — the [`RecordMode`] model (Never / Always / Detections /
 //!   Schedule) and the [`should_record`] decision.
 //! - [`zone`] — named smart-detect [`Zone`]s and line-crossings, each arming a
@@ -98,6 +100,7 @@ pub mod event;
 pub mod label;
 pub mod privacy;
 pub mod recording;
+pub mod watch;
 pub mod zone;
 
 pub use detect::{DetectionEvent, SmartDetectType, Tick};
@@ -109,4 +112,5 @@ pub use event::{EventGrouper, RingEvent};
 pub use label::{Lang, detection_line, ring_line};
 pub use privacy::{PrivacySchedule, PrivacyState, TimeOfDay};
 pub use recording::{RecordMode, Schedule, should_record};
+pub use watch::{Sight, Watch};
 pub use zone::{LineCrossing, Zone};

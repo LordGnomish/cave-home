@@ -30,7 +30,8 @@
 //!   `PoE` port mode, `WLAN` enable / disable, port-forward toggle, device LED).
 //!   Every operation validates its inputs and yields a typed [`Command`].
 //! - [`presence`] — device-tracker home / away derivation from last-seen + a
-//!   timeout, the input to presence automations.
+//!   timeout, the input to presence automations, and [`Stay`], which follows a
+//!   phone over time as Home Assistant does.
 //! - [`network`]  — [`Wlan`], [`PortForward`], [`GuestNetwork`],
 //!   [`BandwidthProfile`] and the [`Vlan`] / subnet model.
 //! - [`summary`]  — connectivity summary: per-AP client counts, throughput
@@ -76,5 +77,5 @@ pub use label::Lang;
 pub use network::{
     BandwidthProfile, GuestNetwork, NetworkPurpose, PortForward, Protocol, Vlan, Wlan,
 };
-pub use presence::{Presence, presence_of};
+pub use presence::{AWAY_AFTER, Presence, Stay, presence_of};
 pub use summary::{ConnectivitySummary, InternetState, ThroughputSample, summarize};

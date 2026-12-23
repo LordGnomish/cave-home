@@ -1,4 +1,130 @@
 // SPDX-License-Identifier: Apache-2.0
+//! What the cameras see at the moment.
+//!
+//! A console says when something begins and when it ends, each time with the id
+//! of the event. Several can go on at once at the same camera, and one event can
+//! be about a person first and about a car as well a moment later. So a camera
+//! sees a person for as long as any event with a person in it goes on. Home
+//! Assistant 2026.5.2 decides it the same way
+//! (`ProtectEventBinarySensor`, `components/unifiprotect/binary_sensor.py`, with
+//! `uiprotect` 10.4.1, MIT).
+
+use crate::detect::SmartDetectType;
+use std::collections::VecDeque;
+
+/// How many events can go on at a time. When there are more, the end of the
+/// oldest one was missed.
+const MOST: usize = 256;
+
+/// What a camera can see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sight {
+    /// Something moves.
+    Motion,
+    /// It has recognised what it is.
+    Known(SmartDetectType),
+}
+
+/// Something has begun or ended at a camera.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    pub camera: String,
+    pub sight: Sight,
+    /// Whether the camera sees it now.
+    pub is_seen: bool,
+}
+
+/// An event that goes on.
+#[derive(Debug, Clone)]
+struct Going {
+    id: String,
+    camera: String,
+    sights: Vec<Sight>,
+}
+
+/// Everything that goes on at all cameras.
+#[derive(Debug, Clone, Default)]
+pub struct Watch {
+    /// The oldest first.
+    going: VecDeque<Going>,
+}
+
+impl Watch {
+    /// Whether `camera` sees this at the moment.
+    #[must_use]
+    pub fn is_seen(&self, camera: &str, sight: Sight) -> bool {
+        let mut going = self.going.iter();
+        going.any(|event| event.camera == camera && event.sights.contains(&sight))
+    }
+
+    /// The event `id` has begun at `camera`, or there is more in it than was
+    /// known. Returns what the camera sees now and has not seen before.
+    pub fn begins(&mut self, id: &str, camera: &str, sights: &[Sight]) -> Vec<Change> {
+        let place = self.going.iter().position(|event| event.id == id);
+        let mut changes = Vec::new();
+        if place.is_none() && self.going.len() >= MOST {
+            if let Some(oldest) = self.going.front().map(|event| event.id.clone()) {
+                changes = self.ends(&oldest);
+            }
+        }
+        let new = sights.iter().filter(|sight| !self.is_seen(camera, **sight));
+        changes.extend(new.map(|sight| Change {
+            camera: camera.to_owned(),
+            sight: *sight,
+            is_seen: true,
+        }));
+        if let Some(event) = place.and_then(|place| self.going.get_mut(place)) {
+            for sight in sights {
+                if !event.sights.contains(sight) {
+                    event.sights.push(*sight);
+                }
+            }
+        } else {
+            self.going.push_back(Going {
+                id: id.to_owned(),
+                camera: camera.to_owned(),
+                sights: sights.to_vec(),
+            });
+        }
+        changes
+    }
+
+    /// More is known about the event `id`, which has begun before. Nothing is
+    /// returned for one that nobody has heard of.
+    pub fn more_about(&mut self, id: &str, sights: &[Sight]) -> Vec<Change> {
+        let camera = self.camera_of(id).map(str::to_owned);
+        camera.map_or_else(Vec::new, |camera| self.begins(id, &camera, sights))
+    }
+
+    /// The camera of the event `id`, if that goes on.
+    #[must_use]
+    pub fn camera_of(&self, id: &str) -> Option<&str> {
+        let event = self.going.iter().find(|event| event.id == id)?;
+        Some(&event.camera)
+    }
+
+    /// The event `id` is over. Returns what its camera does not see any more.
+    pub fn ends(&mut self, id: &str) -> Vec<Change> {
+        let place = self.going.iter().position(|event| event.id == id);
+        let Some(event) = place.and_then(|place| self.going.remove(place)) else {
+            return Vec::new();
+        };
+        let over = event.sights.into_iter();
+        over.filter(|sight| !self.is_seen(&event.camera, *sight))
+            .map(|sight| Change {
+                camera: event.camera.clone(),
+                sight,
+                is_seen: false,
+            })
+            .collect()
+    }
+
+    /// Nobody has listened for a while: what went on then may be over.
+    pub fn forget(&mut self) {
+        self.going.clear();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

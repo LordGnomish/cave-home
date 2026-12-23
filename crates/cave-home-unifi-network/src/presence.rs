@@ -9,7 +9,16 @@
 //! The crate reads no clock: the caller supplies `now` and the `timeout`, both
 //! on the same monotonic tick scale as [`crate::client::NetworkClient::last_seen`].
 
+use std::time::Duration;
+
 use crate::client::NetworkClient;
+
+/// How long somebody's phone may be silent before its owner has left, unless
+/// the household says otherwise. A phone that sleeps is silent for minutes.
+///
+/// It is the default of Home Assistant 2026.5.2 (`DEFAULT_DETECTION_TIME`,
+/// `components/unifi/const.py`).
+pub const AWAY_AFTER: Duration = Duration::from_secs(300);
 
 /// Whether a tracked client is considered present.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +62,64 @@ pub fn presence_of(client: &NetworkClient, now: u64, timeout: u64) -> Presence {
         Presence::Home
     } else {
         Presence::Away
+    }
+}
+
+/// Whether the owner of a phone is at home, over time.
+///
+/// It goes by the rules of Home Assistant 2026.5.2
+/// (`UnifiScannerEntity`, `components/unifi/device_tracker.py`): a phone that is
+/// seen is at home at once and stays there until nothing has been heard of it
+/// for the whole delay. That it has disconnected only starts the delay again,
+/// because a phone does so to save its battery.
+///
+/// `now` is a moment on any clock that only goes forward.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Stay {
+    /// When the phone is away, `None` if it is away already.
+    until: Option<Duration>,
+}
+
+impl Stay {
+    /// The network says something about the phone, which was active last
+    /// `silent_for` ago. Something that old says nothing new.
+    pub fn heard_of(&mut self, now: Duration, silent_for: Duration, delay: Duration) {
+        if silent_for <= delay {
+            self.until = Some(now + delay);
+        }
+    }
+
+    /// The phone has connected, or has gone from one access point to another.
+    pub fn connected(&mut self, now: Duration, delay: Duration) {
+        self.until = Some(now + delay);
+    }
+
+    /// The phone has disconnected, or nobody could hear it for a while because
+    /// the network was away. If it was at home, it has the whole delay to come
+    /// back.
+    pub fn may_be_leaving(&mut self, now: Duration, delay: Duration) {
+        self.until = self.until.map(|_| now + delay);
+    }
+
+    /// Whether the phone is at home.
+    #[must_use]
+    pub fn presence(&self) -> Presence {
+        self.until.map_or(Presence::Away, |_| Presence::Home)
+    }
+
+    /// When it is away if nothing is heard of it until then.
+    #[must_use]
+    pub fn leaves_at(&self) -> Option<Duration> {
+        self.until
+    }
+
+    /// Have it be away if it is time. Returns whether it has just left.
+    pub fn check(&mut self, now: Duration) -> bool {
+        let leaves = self.until.is_some_and(|until| until <= now);
+        if leaves {
+            self.until = None;
+        }
+        leaves
     }
 }
 
