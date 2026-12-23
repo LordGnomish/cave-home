@@ -126,8 +126,8 @@ fn everything_is_told_at_once_and_nothing_runs() {
     - trigger: state
       entity_id: Kitchen lamp
       form: "on"
-    - trigger: sun
-      event: sunset
+    - trigger: calendar
+      event: start
   actions:
     - action: turn_on
     - dely: 5
@@ -143,7 +143,7 @@ fn everything_is_told_at_once_and_nothing_runs() {
          line 12, rule \"Bad\": `Kitchen lamp` is not the id of an entity; an id looks like \
          `light.stairs`\n\
          line 13, rule \"Bad\": `form` is not a field of a `state` trigger; did you mean `from`?\n\
-         line 14, rule \"Bad\": a trigger of the kind `sun` is not possible yet\n\
+         line 14, rule \"Bad\": a trigger of the kind `calendar` is not possible yet\n\
          line 17, rule \"Bad\": `turn_on` is not the name of an action; a name looks like \
          `light.turn_on`\n\
          line 18, rule \"Bad\": `dely` is not a field of a step; did you mean `delay`?\n\
@@ -412,7 +412,7 @@ fn triggers_that_are_wrong() {
             (
                 "trigger: xyz",
                 "line 4, rule \"A\": `trigger` cannot be `xyz`; it can be `state`, \
-                 `numeric_state`, `time`, `time_pattern`, `event` or `template`",
+                 `numeric_state`, `time`, `time_pattern`, `event`, `template`, `sun` or `zone`",
             ),
             (
                 "trigger: state\nplatform: state\nentity_id: light.a",
@@ -698,8 +698,6 @@ fn triggers_that_are_not_possible_yet() {
     let number = "trigger: numeric_state\nentity_id: sensor.a\nabove: 5\n";
     for kind in [
         "homeassistant",
-        "sun",
-        "zone",
         "mqtt",
         "webhook",
         "tag",
@@ -830,7 +828,7 @@ fn events_that_nothing_sends() {
 
 #[test]
 fn conditions_that_are_not_possible_yet() {
-    for kind in ["sun", "zone", "trigger", "device", "light.is_on"] {
+    for kind in ["trigger", "device", "light.is_on"] {
         assert_eq!(
             told_of_condition(&format!("condition: {kind}\nafter: \"21:10\"")),
             format!("line 6, rule \"A\": a condition of the kind `{kind}` is not possible yet")

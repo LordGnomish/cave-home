@@ -15,6 +15,9 @@ use tokio::time::Instant;
 
 const COOKIE: &str = "cave-home-session";
 
+/// Tells the page for signing in what it has to say.
+const MESSAGE: &str = "cave-home-message";
+
 /// The most connections of one address. The home has twice as many.
 const OF_ONE_ADDRESS: usize = 64;
 
@@ -30,6 +33,12 @@ fn attributes(answer: &Answer) -> Result<BTreeSet<String>, TestError> {
     let cookie = answer.header("set-cookie").ok_or("no cookie")?;
     let attributes = cookie.split(';').skip(1);
     Ok(attributes.map(|one| one.trim().to_owned()).collect())
+}
+
+/// What the page for signing in is told to say by `answer`.
+fn message(answer: &Answer) -> Option<&str> {
+    let cookie = answer.header("set-cookie")?.strip_prefix(MESSAGE)?;
+    cookie.strip_prefix('=')?.split(';').next()
 }
 
 fn is_the_page_for_signing_in(answer: &Answer, lang: Lang) {
@@ -140,43 +149,89 @@ async fn every_wrong_password_is_answered_alike() -> TestResult {
         nearly.replace_range(nearly.len() - 1.., last);
         nearly
     };
-    let mut bodies = Vec::new();
+    let mut answers = Vec::new();
     for (name, password) in [
         ("family", &*nearly),
         ("family", "acde-fhjk-mnp"),
         ("family", ""),
-        ("Ayşe", &*nearly),
+        ("Ayşe \"<b>&+%", &*nearly),
     ] {
         let mut browser = hub.browser("en");
-        let answer = browser.try_to_sign_in(name, password).await?;
-        assert_eq!(answer.status, 403, "{name} {password}");
-        is_the_page_for_signing_in(&answer, Lang::En);
+        let mut answer = browser.try_to_sign_in(name, password).await?;
+        assert_eq!(answer.leads_to(), Some("/sign-in"), "{name} {password}");
+        assert_eq!(answer.header("cache-control"), Some("no-store"));
+        assert_eq!(answer.body, "");
+        let page = browser.get("/sign-in").await?;
+        assert_eq!(page.status, 200);
+        is_the_page_for_signing_in(&page, Lang::En);
         let says = words::WRONG_ENTRY.text(Lang::En);
-        assert!(answer.body.contains(says), "{}", answer.body);
-        assert!(!password.is_empty() || !answer.body.contains(&nearly));
-        assert!(password.is_empty() || !answer.body.contains(password));
+        assert!(page.body.contains(says), "{}", page.body);
+        assert!(page.body.contains("value=\"family\""), "{}", page.body);
         assert_eq!(browser.get("/").await?.leads_to(), Some("/sign-in"));
-        let form = answer.body.replace(&answer.token()?, "");
-        bodies.push(form.replace(&format!("value=\"{name}\""), ""));
+        // So nothing of what somebody has typed is in one of them.
+        answer.headers.retain(|(name, _)| name != "date");
+        answers.push((answer.headers, page.body.replace(&page.token()?, "")));
     }
-    assert!(bodies.iter().all(|body| *body == bodies[0]), "{bodies:?}");
+    assert!(answers.iter().all(|one| *one == answers[0]), "{answers:?}");
     hub.stop().await
 }
 
+/// The page is not the answer to the form: a browser could not go back to that
+/// without sending the password once more, and shows an error of its own. It
+/// is the page for signing in, which says it once and is as before then.
 #[tokio::test]
-async fn the_name_is_there_again_after_a_wrong_password() -> TestResult {
+async fn the_page_for_signing_in_says_once_that_a_password_was_wrong() -> TestResult {
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
-    let mut browser = hub.browser("tr");
-    let typed = "Ayşe \"<b>&+%";
-    let answer = browser.try_to_sign_in(typed, "acde-fhjk-mnpr").await?;
-    let shown = "value=\"Ayşe &quot;&lt;b&gt;&amp;+%\"";
-    assert!(answer.body.contains(shown), "{}", answer.body);
+    let mut browser = hub.browser("de");
+    let before = browser.get("/sign-in").await?;
+    let answer = browser.try_to_sign_in("family", "please").await?;
+    let expected = ["HttpOnly", "Max-Age=60", "Path=/sign-in", "SameSite=Lax"];
+    assert_eq!(attributes(&answer)?, expected.map(str::to_owned).into());
+    // No other page is concerned.
+    assert!(!browser.head("GET /").contains(MESSAGE));
+
+    let says = words::WRONG_ENTRY.text(Lang::De);
+    let page = browser.get("/sign-in").await?;
+    assert!(page.body.contains(says), "{}", page.body);
+    let page = browser.get("/sign-in").await?;
+    assert_eq!(page.body, before.body);
+    assert_eq!(page.header("set-cookie"), None);
+    assert_eq!(browser.cookies.get(MESSAGE), None);
+
+    // Whoever gets in then and goes back to one of these is led home.
+    browser.try_to_sign_in("family", &hub.password).await?;
+    assert_eq!(browser.get("/sign-in").await?.leads_to(), Some("/"));
     hub.stop().await
 }
 
-/// A phone writes the first letter large, puts a blank behind a word it knows,
-/// and has the dash on another page of its keyboard.
+/// The browser was closed and opened again before the page came. It has lost
+/// the cookie of a visitor then, and needs both: a new one, and none for the
+/// message.
+#[tokio::test]
+async fn a_page_with_a_message_works_in_a_browser_that_has_nothing_else() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let mut browser = hub.browser("en");
+    browser.try_to_sign_in("family", "please").await?;
+    assert_eq!(
+        browser.cookies.remove(COOKIE).map(|cookie| cookie.len()),
+        Some(64)
+    );
+    let page = browser.get("/sign-in").await?;
+    assert!(page.body.contains(words::WRONG_ENTRY.text(Lang::En)));
+    let token = page.token()?;
+    assert_eq!(browser.cookies.get(MESSAGE), None);
+    let fields = [
+        ("token", &*token),
+        ("name", ""),
+        ("password", &hub.password),
+    ];
+    let answer = browser.post("/sign-in", &fields).await?;
+    assert_eq!(answer.leads_to(), Some("/"), "{answer:?}");
+    hub.stop().await
+}
+
 /// There is one sign-in for everybody, and the page has its name already.
 /// Whoever types their own, or the one that is there with the capital letters
 /// of another alphabet, is as right.
@@ -194,6 +249,8 @@ async fn it_makes_no_difference_which_name_somebody_types() -> TestResult {
     hub.stop().await
 }
 
+/// A phone writes the first letter large, puts a blank behind a word it knows,
+/// and has the dash on another page of its keyboard.
 #[tokio::test]
 async fn it_makes_no_difference_how_a_phone_writes_it() -> TestResult {
     let folder = Scratch::new()?;
@@ -213,6 +270,9 @@ async fn it_makes_no_difference_how_a_phone_writes_it() -> TestResult {
     hub.stop().await
 }
 
+/// What the browser has sent says why it was not the form of its page. With
+/// the cookie it can be sent back to a page that says so. Without one nothing
+/// could be said there, so the answer says it.
 #[tokio::test]
 async fn a_form_without_the_token_of_its_page_is_not_looked_at() -> TestResult {
     let folder = Scratch::new()?;
@@ -222,21 +282,28 @@ async fn a_form_without_the_token_of_its_page_is_not_looked_at() -> TestResult {
     let fields = [("name", "family"), ("password", &*hub.password)];
     let with_token = |token| [fields[0], fields[1], ("token", token)];
 
-    let mut without_cookie = hub.browser("en");
     let mut browser = hub.browser("en");
     browser.get("/sign-in").await?;
-    for answer in [
-        browser.post("/sign-in", &fields).await?,
-        browser.post("/sign-in", &with_token("")).await?,
-        browser.post("/sign-in", &with_token(&token)).await?,
-        without_cookie.post("/sign-in", &with_token(&token)).await?,
-    ] {
-        assert_eq!(answer.status, 403);
-        is_the_page_for_signing_in(&answer, Lang::En);
-        let wrong = words::WRONG_ENTRY.text(Lang::En);
-        assert!(!answer.body.contains(wrong), "nobody has looked at it");
+    for form in [&fields[..], &with_token(""), &with_token(&token)] {
+        let answer = browser.post("/sign-in", form).await?;
+        assert_eq!(answer.leads_to(), Some("/sign-in"), "{answer:?}");
+        assert_eq!(message(&answer), Some("failed"));
+        let page = browser.get("/sign-in").await?;
+        is_the_page_for_signing_in(&page, Lang::En);
+        let says = words::FAILED.text(Lang::En);
+        assert!(page.body.contains(says), "{}", page.body);
     }
-    // The page that came instead has a form that works.
+    let mut without_cookie = hub.browser("en");
+    let answer = without_cookie.post("/sign-in", &with_token(&token)).await?;
+    assert_eq!(answer.status, 403);
+    is_the_page_for_signing_in(&answer, Lang::En);
+    let says = words::NO_COOKIE_ENTRY.text(Lang::En);
+    assert!(answer.body.contains(says), "{}", answer.body);
+
+    // Each of the pages that came instead has a form that works.
+    let right = [("password", &*hub.password), ("token", &answer.token()?)];
+    let answer = without_cookie.post("/sign-in", &right).await?;
+    assert_eq!(answer.leads_to(), Some("/"));
     let answer = browser.try_to_sign_in("family", &hub.password).await?;
     assert_eq!(answer.leads_to(), Some("/"));
     hub.stop().await
@@ -365,8 +432,6 @@ async fn the_browser_that_was_away_longest_makes_room_for_another() -> TestResul
     hub.stop().await
 }
 
-/// Somebody has two pages for signing in open, and uses one and then the
-/// other. They are in already.
 /// This address is what somebody keeps, or sends to the others.
 #[tokio::test]
 async fn the_page_for_signing_in_leads_home_for_whoever_is_in() -> TestResult {
@@ -388,6 +453,8 @@ async fn the_page_for_signing_in_leads_home_for_whoever_is_in() -> TestResult {
     hub.stop().await
 }
 
+/// Somebody has two pages for signing in open, and uses one and then the
+/// other. They are in already.
 #[tokio::test]
 async fn an_old_page_for_signing_in_leads_home_for_whoever_is_in() -> TestResult {
     let folder = Scratch::new()?;
@@ -437,27 +504,34 @@ async fn after_five_wrong_tries_an_address_has_to_wait_and_no_other() -> TestRes
     let hub = Hub::start(folder.path()).await?;
     let mut child = hub.browser("en");
     let mut begun = Instant::now();
-    for _ in 0..5 {
+    for has_to_wait in [false, false, false, false, true] {
         // The pause begins later than this, with the answer to the fifth.
         begun = Instant::now();
         let answer = child.try_to_sign_in("family", "please").await?;
-        assert_eq!(answer.status, 403);
+        assert_eq!(answer.leads_to(), Some("/sign-in"));
+        // Then the page says that the next one can take longer.
+        let page = child.get("/sign-in").await?.body;
+        assert!(page.contains(words::WRONG_ENTRY.text(Lang::En)), "{page}");
+        let slow = page.contains(words::SLOW_ENTRY.text(Lang::En));
+        assert_eq!(slow, has_to_wait, "{page}");
     }
     let answer = child.try_to_sign_in("family", &hub.password);
     let waiting = async {
         let answer = answer.await?;
-        Ok::<_, TestError>((answer.status, begun.elapsed().as_millis()))
+        let is_in = answer.leads_to() == Some("/");
+        Ok::<_, TestError>((is_in, begun.elapsed().as_millis()))
     };
     let mut parent = hub.browser("en");
     parent.from = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2));
     let next_door = async {
         let answer = parent.try_to_sign_in("family", &hub.password).await?;
-        Ok::<_, TestError>((answer.status, begun.elapsed().as_millis()))
+        let is_in = answer.leads_to() == Some("/");
+        Ok::<_, TestError>((is_in, begun.elapsed().as_millis()))
     };
     let (waited, next_door) = within(async { tokio::join!(waiting, next_door) }).await?;
-    let ((status, waited), (other_status, other)) = (waited?, next_door?);
+    let ((is_in, waited), (other_is_in, other)) = (waited?, next_door?);
     // The right password is right all the same.
-    assert_eq!((status, other_status), (303, 303));
+    assert_eq!((is_in, other_is_in), (true, true));
     assert!(waited >= 1000, "{waited} ms");
     assert!(other < waited, "{other} ms, and {waited} ms");
     hub.stop().await
@@ -488,28 +562,56 @@ async fn one_more_than_four_of_one_address_is_told_to_try_again_later() -> TestR
     let mut child = hub.browser("en");
     for _ in 0..7 {
         let answer = child.try_to_sign_in("family", "please").await?;
-        assert_eq!(answer.status, 403);
+        assert_eq!(answer.leads_to(), Some("/sign-in"));
     }
     let token = child.get("/sign-in").await?.token()?;
     let mut waiting = Vec::new();
     for _ in 0..4 {
         waiting.push(sent(&hub, &child, &token, "please").await?);
     }
+    let lines = hub.lines.all();
     // Not even the right password is looked at now.
     let mut one_more = sent(&hub, &child, &token, &hub.password).await?;
     let answer = one_more.answer().await?;
-    assert_eq!(answer.status, 429);
-    is_the_page_for_signing_in(&answer, Lang::En);
-    assert!(answer.body.contains(words::LATER_ENTRY.text(Lang::En)));
-    assert!(answer.body.contains("value=\"Ayşe\""));
-    assert_eq!(answer.header("retry-after"), Some("10"));
-    assert_eq!(answer.header("set-cookie"), None);
+    assert_eq!(answer.leads_to(), Some("/sign-in"), "{answer:?}");
+    assert_eq!(hub.lines.all(), lines, "nobody was wrong");
+    // Its connection is for others.
+    assert_eq!(answer.header("connection"), Some("close"));
+    assert_eq!(one_more.rest().await?, "");
     assert!(!waiting[3].has_heard()?, "it did not wait");
+    child.keep_cookies_of(&answer)?;
+    let page = child.get("/sign-in").await?;
+    is_the_page_for_signing_in(&page, Lang::En);
+    let says = words::LATER_ENTRY.text(Lang::En);
+    assert!(page.body.contains(says), "{}", page.body);
+    assert!(page.body.contains("value=\"family\""), "{}", page.body);
+    let page = child.get("/sign-in").await?;
+    assert!(!page.body.contains(says), "it says so twice");
     // Another address has nothing to do with it.
     let mut parent = hub.browser("en");
     parent.from = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2));
     let answer = parent.try_to_sign_in("family", &hub.password).await?;
     assert_eq!(answer.leads_to(), Some("/"));
+    hub.stop().await
+}
+
+/// A connection that brings one password behind the other would have a place
+/// among those who wait for as long as they last. A browser brings one, and
+/// opens another connection in a few milliseconds.
+#[tokio::test]
+async fn a_connection_ends_with_a_try_that_did_not_succeed() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let mut browser = hub.browser("en");
+    let token = browser.get("/sign-in").await?.token()?;
+    let origin = format!("http://{}", hub.address);
+    let fields = [("token", &*token), ("password", "please")];
+    let mut client = hub.client().await?;
+    let form = browser.form("/sign-in", &origin, &fields);
+    client.send(form.repeat(10)).await?;
+    let answer = client.answer().await?;
+    assert_eq!(message(&answer), Some("wrong"), "{answer:?}");
+    assert_eq!(client.rest().await?, "", "another one was looked at");
     hub.stop().await
 }
 
@@ -535,9 +637,9 @@ async fn many_tries_at_once_take_the_page_from_nobody() -> TestResult {
     }
     assert_eq!(parent.get("/").await?.status, 200);
     // The first one was looked at, and the last one was not.
-    assert_eq!(tries[0].answer().await?.status, 403);
+    assert_eq!(message(&tries[0].answer().await?), Some("wrong"));
     let last = tries.last_mut().ok_or("nobody has tried")?;
-    assert_eq!(last.answer().await?.status, 429);
+    assert_eq!(message(&last.answer().await?), Some("later"));
     hub.stop().await
 }
 
@@ -556,14 +658,14 @@ async fn the_log_says_from_where_somebody_could_not_sign_in() -> TestResult {
     for number in 0..4 {
         let password = format!("sommer-{number}");
         let answer = browser.try_to_sign_in("Großmutter", &password).await?;
-        assert_eq!(answer.status, 403);
+        assert_eq!(message(&answer), Some("wrong"));
     }
     let lines = hub.lines.all();
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].contains("127.0.0.9"), "{lines:?}");
     assert!(lines[0].contains("could not sign in"), "{lines:?}");
-    let cookie = cookie(&browser)?;
-    for word in ["Großmutter", "sommer", &hub.password, &cookie, "Leselampe"] {
+    let cookie = browser.cookies.get(COOKIE).ok_or("no such cookie")?;
+    for word in ["Großmutter", "sommer", &hub.password, cookie, "Leselampe"] {
         assert!(!lines[0].contains(word), "{lines:?}");
     }
     hub.stop().await

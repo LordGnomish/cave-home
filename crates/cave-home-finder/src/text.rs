@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What a device says about itself, made fit to be shown and kept.
+
+/// More of a name or a model is not shown.
+const LONGEST: usize = 100;
+
+/// `text` without control characters and without space around it, cut at 100
+/// characters; nothing if nothing is left.
+pub fn clean(text: &str) -> Option<String> {
+    let kept: String = text
+        .chars()
+        .filter(|character| !character.is_control())
+        .collect();
+    let short: String = kept.trim().chars().take(LONGEST).collect();
+    let short = short.trim_end();
+    (!short.is_empty()).then(|| short.to_owned())
+}
+
+/// The hexadecimal digits of `text` in small letters, if there are `count` of
+/// them and nothing else but `:`, `-` and `.` between them.
+pub fn hex(text: &str, count: usize) -> Option<String> {
+    let digits: String = text
+        .chars()
+        .filter(|character| !matches!(character, ':' | '-' | '.'))
+        .collect::<String>()
+        .to_ascii_lowercase();
+    (digits.len() == count && digits.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(digits)
+}
+
+/// Bytes as hexadecimal digits.
+pub fn hex_of(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes.iter().fold(String::new(), |mut text, byte| {
+        // Writing into a string cannot fail.
+        let _ = write!(text, "{byte:02x}");
+        text
+    })
+}

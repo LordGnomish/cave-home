@@ -150,6 +150,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let portal = PreparedPortal::prepare(PortalConfig {
         data_dir: data_dir.clone().into(),
+        name: None,
         device_sign_in: DeviceAccess {
             address: "192.0.2.10".to_owned(),
             name: "home".to_owned(),

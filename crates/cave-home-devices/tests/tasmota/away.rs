@@ -4,7 +4,7 @@
 
 use crate::device::{Device, lamp, light, wall_switch};
 use crate::support::{Changes, Hub, Scratch, TestResult, broker, within};
-use cave_home_hub::{Event, RegistryEntry};
+use cave_home_hub::{Attributes, Event, NewEntity, RegistryEntry};
 use cave_home_mqtt::packet::QoS;
 use cave_home_mqtt::runtime::LocalClientError;
 use serde_json::json;
@@ -227,6 +227,41 @@ async fn after_messages_got_lost_it_is_known_who_is_there() -> TestResult {
 
 fn says(topic: &str, payload: &str) -> (String, String) {
     (topic.to_owned(), payload.to_owned())
+}
+
+/// Somebody has removed it from the home, and something else has got its name and
+/// with it its entity id. It does not speak for that.
+#[tokio::test]
+async fn a_lamp_that_was_removed_does_not_switch_whoever_has_its_name_now() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let lamp = lamp().plug_in(&hub).await?;
+    hub.until_it_is(LAMP, "off").await?;
+    hub.home.remove_entity(LAMP)?;
+    let other = hub.home.add(
+        NewEntity {
+            platform: "other".to_owned(),
+            unique_id: "1".to_owned(),
+            domain: "switch".to_owned(),
+            name: "Reading lamp".to_owned(),
+            device: None,
+        },
+        None,
+    )?;
+    assert_eq!(other.id().as_deref(), Some(LAMP));
+    other.report("off", Attributes::new())?;
+    // With the first of these it notices, with the second it is in the home
+    // again, under another id.
+    for _ in ["on", "off", "on"] {
+        lamp.press(0)?;
+    }
+    hub.until_it_is("switch.reading_lamp_2", "on").await?;
+    assert_eq!(hub.state(LAMP).as_deref(), Some("off"));
+    let _gone = lamp.unplug().await?;
+    hub.until_it_is("switch.reading_lamp_2", "unavailable")
+        .await?;
+    assert_eq!(hub.state(LAMP).as_deref(), Some("off"));
+    hub.stop().await
 }
 
 /// Somebody has removed it from the home, and it is still there.
