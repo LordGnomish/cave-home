@@ -216,7 +216,7 @@ impl Reader<'_> {
         Ok(only_once(ids.concat()))
     }
 
-    fn wrong_word(
+    pub(super) fn wrong_word(
         &mut self,
         spot: Spot<'_>,
         field: &'static str,

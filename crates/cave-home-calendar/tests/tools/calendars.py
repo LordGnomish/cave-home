@@ -1,0 +1,141 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Asks the `ical` package, which Home Assistant reads calendars with, what is
+in random calendars.
+
+    pip install ical==13.2.2
+    python3 tests/tools/calendars.py 200 1 > tests/feed/calendars.txt
+
+The first number is how many calendars there are, the second begins the row of
+random numbers. After the lines of a calendar comes one with the zone of the
+home and the time asked for, then the events in it, then an empty one.
+
+Many events are on the days on which clocks are turned. Left out is what is
+meant to be another answer here: events without an end, those that are
+cancelled, and the change of one whose time is that of Greenwich. `ical` does
+not find that one in its series and shows it twice.
+"""
+
+import datetime as dt
+import random
+import sys
+import zoneinfo
+
+from ical.calendar_stream import IcsCalendarStream
+
+HOMES = ["Europe/Berlin", "Europe/Istanbul", "America/New_York", "Asia/Tokyo"]
+ZONES = ["Europe/Berlin", "America/New_York", "Asia/Tokyo", "Australia/Sydney"]
+# The nights in which clocks are turned in Berlin, New York and Sydney.
+TURNS = ["20260329", "20261025", "20260308", "20261101", "20260405", "20261004"]
+DAYS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
+
+
+def day_of(row):
+    if row.random() < 0.5:
+        day = dt.datetime.strptime(row.choice(TURNS), "%Y%m%d")
+        return day + dt.timedelta(days=row.randint(-9, 2))
+    return dt.datetime(2026, 1, 1) + dt.timedelta(days=row.randint(0, 364))
+
+
+def rule(row):
+    kind = row.randint(0, 4)
+    if kind == 0:
+        text = "FREQ=DAILY"
+    elif kind == 1:
+        text = f"FREQ=WEEKLY;BYDAY={','.join(row.sample(DAYS, row.randint(1, 3)))}"
+    elif kind == 2:
+        text = f"FREQ=MONTHLY;BYDAY={row.choice([1, 2, 3, -1])}{row.choice(DAYS)}"
+    elif kind == 3:
+        text = f"FREQ=MONTHLY;BYMONTHDAY={row.choice([1, 15, 29, 31, -1])}"
+    else:
+        text = "FREQ=YEARLY"
+    if row.random() < 0.4:
+        text += f";INTERVAL={row.randint(2, 3)}"
+    if row.random() < 0.4:
+        text += f";COUNT={row.randint(1, 12)}"
+    return text
+
+
+def event(row, number):
+    """The lines of an event, and of one that changes a day of it."""
+    lines = ["BEGIN:VEVENT", "DTSTAMP:20260101T000000Z", f"UID:{number}"]
+    start = day_of(row)
+    kind = row.choice(["day", "home", "utc", "zone", "zone", "zone"])
+    if kind != "day":
+        hours = [0, 1, 2, 3, 9, 23] if row.random() < 0.7 else list(range(24))
+        start += dt.timedelta(hours=row.choice(hours), minutes=row.choice([0, 0, 30, 45]))
+    zone = row.choice(ZONES)
+
+    def shown(name, moment):
+        if kind == "day":
+            return f"{name};VALUE=DATE:{moment:%Y%m%d}"
+        text = f"{moment:%Y%m%dT%H%M%S}"
+        if kind == "utc":
+            return f"{name}:{text}Z"
+        return f"{name};TZID={zone}:{text}" if kind == "zone" else f"{name}:{text}"
+
+    lines.append(shown("DTSTART", start))
+    if kind == "day":
+        length = dt.timedelta(days=row.randint(1, 4))
+    else:
+        length = dt.timedelta(minutes=row.choice([15, 60, 90, 480, 1500]))
+    lines.append(shown("DTEND", start + length))
+    lines.append(f"SUMMARY:event {number}")
+    if row.random() < 0.4:
+        return [*lines, "END:VEVENT"]
+    text = rule(row)
+    lines.append(f"RRULE:{text}")
+    changed = []
+    others = [start + dt.timedelta(days=n) for n in (1, 7, 14, 28, 30, 31)]
+    for other in row.sample(others, row.randint(0, 2)):
+        lines.append(shown("EXDATE", other))
+    if row.random() < 0.3:
+        lines.append(shown("RDATE", start + dt.timedelta(days=row.randint(2, 40))))
+    if kind != "utc" and row.random() < 0.4:
+        which = row.choice([start, *others])
+        moved = which + dt.timedelta(days=row.randint(-2, 2))
+        changed = [
+            "BEGIN:VEVENT",
+            "DTSTAMP:20260101T000000Z",
+            f"UID:{number}",
+            shown("RECURRENCE-ID", which),
+            shown("DTSTART", moved),
+            shown("DTEND", moved + length),
+            f"SUMMARY:event {number} moved",
+            "END:VEVENT",
+        ]
+    return [*lines, "END:VEVENT", *changed]
+
+
+def main():
+    count, seed = int(sys.argv[1]), int(sys.argv[2])
+    row = random.Random(seed)
+    for _ in range(count):
+        lines = ["BEGIN:VCALENDAR", "PRODID:-//example.org//test//EN", "VERSION:2.0"]
+        for number in range(row.randint(1, 3)):
+            lines += event(row, number)
+        lines.append("END:VCALENDAR")
+        calendar = IcsCalendarStream.calendar_from_ics("\n".join(lines))
+        name = row.choice(HOMES)
+        home = zoneinfo.ZoneInfo(name)
+        since = day_of(row).replace(hour=row.randint(0, 23), tzinfo=home)
+        until = since + dt.timedelta(days=row.choice([1, 8, 30]))
+        print("\n".join(lines))
+        print(f"{name} {since:%Y%m%dT%H%M%S} {until:%Y%m%dT%H%M%S}")
+        for one in calendar.timeline_tz(home).overlapping(since, until):
+            start, end = one.start, one.end
+            if isinstance(start, dt.datetime):
+                # In between it is that of Greenwich: what the clocks leave out
+                # is then shown as they show it.
+                start, end = (
+                    (time if time.tzinfo else time.replace(tzinfo=home)).astimezone(dt.UTC)
+                    for time in (start, end)
+                )
+                # As a local calendar of Home Assistant has it.
+                if end <= start:
+                    end = start + dt.timedelta(minutes=30)
+                start, end = start.astimezone(home), end.astimezone(home)
+            print(start.isoformat(), end.isoformat(), one.recurrence_id, one.summary)
+        print()
+
+
+main()

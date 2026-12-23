@@ -366,8 +366,8 @@ impl Measure<'_> {
             return Ok(false);
         }
         let number = number_in(&value).ok_or_else(|| {
-            let shown = value::printed(&Value::from_serialize(&value));
-            HassError::ConditionError(format!("entity {id} state '{shown}' is not numeric"))
+            // The state itself is left out: this ends in the log.
+            HassError::ConditionError(format!("the state of {id} is not numeric"))
         })?;
         let is_beyond = |limit: Option<&Limit>, is: fn(f64, f64) -> bool| -> HassResult<bool> {
             let limit = match limit {
@@ -378,10 +378,8 @@ impl Measure<'_> {
                     if is_nothing(Some(&limit)) {
                         return Ok(false);
                     }
-                    number_in(&Json::String(limit.clone())).ok_or_else(|| {
-                        HassError::ConditionError(format!(
-                            "entity {id} state '{limit}' is not numeric"
-                        ))
+                    number_in(&Json::String(limit)).ok_or_else(|| {
+                        HassError::ConditionError(format!("the state of {id} is not numeric"))
                     })?
                 }
             };
@@ -423,9 +421,9 @@ pub fn duration(
                 .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
                 .filter(|length| *length <= Duration::from_millis(LONGEST_WAIT))
                 .ok_or_else(|| {
-                    let shown = value::printed(&Value::from_serialize(&given));
+                    let kind = value::kind(&given);
                     HassError::TemplateError(format!(
-                        "`{shown}` is not a time that a rule can wait"
+                        "this {kind} is not a time that a rule can wait"
                     ))
                 })
         }

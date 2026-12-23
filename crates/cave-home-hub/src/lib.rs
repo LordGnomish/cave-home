@@ -95,6 +95,7 @@
 mod abilities;
 mod automations;
 mod bus;
+mod calendars;
 pub mod color;
 pub mod command;
 mod control;
@@ -126,6 +127,7 @@ pub use views::{Areas, Devices, Entities, States};
 
 // What the interface is made of, so that an adapter needs no other crate.
 pub use cave_home_automation::automation::{Automation, AutomationConfig};
+pub use cave_home_automation::calendar::{CalendarEvent, Calendars};
 pub use cave_home_automation::clock::{Clock, TestClock, UnknownZone};
 pub use cave_home_automation::{
     Context, Event, EventBus, EventOrigin, HassError, ListenerHandle, ServiceRegistry, State,
