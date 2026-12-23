@@ -136,3 +136,45 @@ async fn a_search_ends_whatever_is_announced() -> TestResult {
     assert!(begin.elapsed() < Duration::from_secs(25));
     Ok(())
 }
+
+/// The lamp says where it is while it is looked for in wrong places.
+#[tokio::test]
+async fn what_is_announced_last_is_tried_next() -> TestResult {
+    let (house, lamp) = House::with(Memory::lamp()?.talkative()).await?;
+    let there = members(&house).pop().ok_or("nobody is there")?;
+    let memory = lamp.stop().await?;
+    let mut sockets = Vec::new();
+    for _ in 0..4 {
+        sockets.push(silent().await?);
+    }
+    let addresses = sockets.iter().map(|(_, address)| *address).collect();
+    house
+        .network
+        .announce(Kind::Member, Announcement { addresses, ..there });
+    house.is(LAMP, "unavailable").await?;
+    let lamp = Device::start(memory, &house.network).await?;
+    let begin = Instant::now();
+    until(|| lamp.is_watched()).await?;
+    assert!(begin.elapsed() < Duration::from_secs(25));
+    Ok(())
+}
+
+/// A device has a name for each home it is in, and a house has many devices.
+#[tokio::test]
+async fn devices_of_other_homes_take_no_room() -> TestResult {
+    let (house, lamp) = House::with(Memory::lamp()?).await?;
+    let (_socket, address) = silent().await?;
+    let other = |number: u64| Announcement {
+        instance: format!("{:016X}-{number:016X}", 7),
+        addresses: vec![address],
+        text: [].into(),
+    };
+    for number in 0..1100 {
+        house.network.announce(Kind::Member, other(number));
+    }
+    assert_eq!(members(&house).len(), 1);
+    let there = members(&house).pop().ok_or("nobody is there")?;
+    house.network.is_gone(Kind::Member, &there.instance);
+    let lamp = Device::start(lamp.stop().await?, &house.network).await?;
+    until(|| lamp.is_watched()).await
+}
