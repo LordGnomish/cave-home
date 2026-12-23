@@ -13,8 +13,8 @@ use cave_home_automation::clock::{Clock, TestClock};
 use cave_home_automation::scene::SceneRegistry;
 use cave_home_automation::service::service_handler;
 use cave_home_automation::{
-    Context, EventBus, EventOrigin, InMemoryEventBus, ServiceRegistry, StateMachine,
-    SupportsResponse,
+    Context, Event, EventBus, EventOrigin, InMemoryEventBus, ListenerHandle, ServiceRegistry,
+    StateMachine, SupportsResponse,
 };
 use serde_json::Value;
 use time::OffsetDateTime;
@@ -151,6 +151,17 @@ impl Home {
         while self.calls.try_recv().is_ok() {}
         let mut moments = self.moments.lock().unwrap_or_else(PoisonError::into_inner);
         moments.drain(..).map(shown).collect()
+    }
+
+    /// The ids of the contexts of the actions that are called from now on, for
+    /// as long as the handle is held.
+    pub fn contexts(&self) -> (ListenerHandle, UnboundedReceiver<String>) {
+        let (write, contexts) = unbounded_channel();
+        let note = move |event: &Event| {
+            let _ = write.send(event.context.id.clone());
+        };
+        let listening = self.bus.async_listen_dyn("call_service", Arc::new(note));
+        (listening, contexts)
     }
 
     /// Takes the rule that was added first out of the home.

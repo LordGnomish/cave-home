@@ -8,6 +8,7 @@ mod changes;
 mod clock;
 mod forms;
 mod hours;
+mod lasting;
 mod limits;
 mod moments;
 mod once;
