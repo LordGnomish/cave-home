@@ -315,6 +315,22 @@ impl Changes {
         Self::told_by(home, "state_reported")
     }
 
+    /// What `entity_id` has for `name` from now on.
+    pub fn attribute(home: &Home, entity_id: &str, name: &str) -> Values {
+        let (sender, values) = unbounded_channel();
+        let (entity_id, name) = (entity_id.to_owned(), name.to_owned());
+        let note = move |event: &Event| {
+            if event.data["entity_id"] == entity_id.as_str() {
+                let value = event.data["new_state"]["attributes"][&name].clone();
+                let _ = sender.send(value);
+            }
+        };
+        Values {
+            values,
+            _listening: home.bus().async_listen_dyn("state_changed", Arc::new(note)),
+        }
+    }
+
     fn told_by(home: &Home, event_type: &str) -> Self {
         let (sender, changes) = unbounded_channel();
         let note = move |event: &Event| {
@@ -340,5 +356,22 @@ impl Changes {
             }
         }
         states
+    }
+}
+
+/// The values of one attribute, as they change.
+pub struct Values {
+    values: UnboundedReceiver<Value>,
+    _listening: ListenerHandle,
+}
+
+impl Values {
+    /// Those until now.
+    pub fn values(&mut self) -> Vec<Value> {
+        let mut values = Vec::new();
+        while let Ok(value) = self.values.try_recv() {
+            values.push(value);
+        }
+        values
     }
 }

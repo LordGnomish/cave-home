@@ -14,6 +14,9 @@ use std::time::Duration;
 /// The first header byte of a PUBLISH at `QoS` 0 with RETAIN 1 (§3.3.1).
 const RETAINED: u8 = 0x31;
 
+/// So much further on the packet identifiers for a client begin after a start.
+const LATER: u16 = 40_503;
+
 /// With the usual times nothing would be written in this test but at the stop.
 #[tokio::test]
 async fn a_restart_costs_the_home_nothing() -> TestResult {
@@ -53,7 +56,7 @@ async fn a_restart_costs_the_home_nothing() -> TestResult {
         for (first, id, payload) in [
             (QOS_2 | DUP, 2, "two"),
             (QOS_1 | DUP, 3, "three"),
-            (QOS_1, 4, "four"),
+            (QOS_1, LATER + 4, "four"),
         ] {
             let command = version.publish(first, "lamp/set", Some(id), payload.as_bytes());
             lamp.expect(&command).await?;
@@ -62,7 +65,7 @@ async fn a_restart_costs_the_home_nothing() -> TestResult {
             ack(PUBCOMP, 1),
             ack(PUBREC, 2),
             ack(PUBACK, 3),
-            ack(PUBACK, 4),
+            ack(PUBACK, LATER + 4),
         ] {
             lamp.send(&answer).await?;
         }
@@ -107,7 +110,7 @@ async fn a_session_belongs_to_the_client_and_not_to_the_version() -> TestResult 
         let home = Home::on(Folder::at(&scratch.0), QUICK).await?;
         let mut valve = home.device(then, "valve", true).await?;
         valve
-            .expect(&then.publish(QOS_1, "valve", Some(1), b"open"))
+            .expect(&then.publish(QOS_1, "valve", Some(LATER + 1), b"open"))
             .await?;
         home.stop().await?;
     }

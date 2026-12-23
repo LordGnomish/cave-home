@@ -158,3 +158,23 @@ async fn a_lamp_that_has_left_meanwhile_leaves_the_home() -> TestResult {
     assert_eq!(house.home.entities().list().len(), 1);
     Ok(())
 }
+
+/// Whoever wants to remove a lamp can see first what goes with it.
+#[tokio::test]
+async fn a_lamp_goes_with_its_bridge() -> TestResult {
+    let (house, device) = House::with(bridge(2)?).await?;
+    let found = house.matter.device_of("light.lamp_1").await;
+    let found = found.ok_or("nobody knows it")?;
+    assert_eq!(found.name, "Attic");
+    assert_eq!(found.entities, ["light.lamp_0", "light.lamp_1"]);
+    assert!(house.matter.device_of("light.lamp_7").await.is_none());
+    // Also when it cannot be reached.
+    let (folder, _) = house.stop().await?;
+    let network = cave_home_matter::discovery::Network::by_hand();
+    drop(device.stop().await?);
+    let house = House::again(folder, network).await?;
+    let again = house.matter.device_of("light.lamp_1").await;
+    let again = again.ok_or("nobody knows it")?;
+    assert_eq!((&again.id, &again.entities), (&found.id, &found.entities));
+    Ok(())
+}

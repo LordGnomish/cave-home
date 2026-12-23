@@ -12,7 +12,8 @@
 //!
 //! The file is good at any moment. It has the state before a change or the one
 //! after it, and what a power cut has left behind the last whole change is cut
-//! off at the next start ([`Found::CutOff`]).
+//! off at the next start ([`Found::CutOff`]). A file that is damaged in the middle
+//! is not from a power cut: it stays under another name ([`Found::Damaged`]).
 //!
 //! # What can be lost
 //!
@@ -38,6 +39,9 @@
 //! Nobody but the storage waits for it. After an error everything is written
 //! anew at the next attempt, one minute later at first, then two, and an hour at
 //! last ([`Schedule`]).
+//!
+//! Where there is no room for a new file next to the old one, the old one goes on
+//! as long as there is room for what has changed.
 
 mod folder;
 mod journal;
@@ -80,6 +84,12 @@ pub trait Disk: Send {
         self.name()
     }
 
+    /// How many bytes more the disk takes, as far as it can tell. A new file is
+    /// begun in time then, and not where it does not fit.
+    fn room(&self) -> Option<u64> {
+        None
+    }
+
     /// The file from its beginning, `None` when there is none.
     ///
     /// # Errors
@@ -109,7 +119,10 @@ pub trait Disk: Send {
     /// one. At any moment there is one of the two.
     ///
     /// # Errors
-    /// Whatever keeps that from being done.
+    /// Whatever keeps that from being done. When there is no room
+    /// ([`StorageFull`](io::ErrorKind::StorageFull),
+    /// [`QuotaExceeded`](io::ErrorKind::QuotaExceeded)), the old one is still in
+    /// its place.
     fn replace(&mut self) -> io::Result<()>;
 
     /// Put the file out of the way without changing it, and return what it is
@@ -118,6 +131,15 @@ pub trait Disk: Send {
     /// # Errors
     /// Whatever keeps that from being done.
     fn set_aside(&mut self) -> io::Result<String>;
+
+    /// Have the file under a second name as well, under which it stays when
+    /// [`Self::replace`] puts another one in its place. Return that name.
+    ///
+    /// # Errors
+    /// Whatever keeps that from being done.
+    fn keep(&mut self) -> io::Result<String> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
 }
 
 /// Another program has the file.
@@ -134,8 +156,16 @@ pub enum Found {
     Nothing,
     /// The file is whole.
     Whole,
-    /// The end of the file was damaged or not whole, and does not count.
+    /// The end of the file was damaged or not whole, and does not count: that is
+    /// what a power cut leaves.
     CutOff,
+    /// The file is damaged somewhere else. What stands in front of that is there;
+    /// what stands behind it is not.
+    Damaged {
+        /// Under which name the file stays, if it could be kept. It is replaced
+        /// when there is something new.
+        kept_as: Option<String>,
+    },
     /// Nothing could be read, and the storage begins with nothing.
     Unreadable {
         error: io::Error,
@@ -241,7 +271,7 @@ impl Storage {
         let claimed = self.journal.claim();
         let result = claimed.and_then(|()| self.try_to_save(stopped, clock, take));
         if result.is_err() {
-            self.journal.is_lost();
+            self.is_lost();
         }
         if stopped {
             self.journal.release();
@@ -250,32 +280,54 @@ impl Storage {
         result
     }
 
+    /// Something has gone wrong half-way: everything is saved anew.
+    pub(crate) fn is_lost(&mut self) {
+        self.journal.is_lost();
+    }
+
     fn try_to_save(
         &mut self,
         stopped: bool,
         clock: impl Fn() -> Clock,
         mut take: impl FnMut(&Clock, bool) -> Changes,
     ) -> io::Result<bool> {
-        let mut now = clock();
+        let now = clock();
         // The moments in the file are by the calendar as it was then.
         if self.last.is_some_and(|last| has_been_set(&last, &now)) {
             self.journal.begin_anew();
         }
         self.last = Some(now);
-        let mut anew = self.journal.wants_all();
+        let anew = self.journal.wants_all();
         if anew {
             self.journal.begin_anew();
         }
+        match self.write(anew, stopped, &clock, &mut take) {
+            // Everything there is, once more.
+            Err(error) if self.journal.goes_on_with_the_old(&error) => {
+                self.write(true, stopped, &clock, &mut take)
+            }
+            result => result,
+        }
+    }
+
+    /// Write what has changed, or with `anew` everything there is, and the mark
+    /// behind it.
+    fn write(
+        &mut self,
+        mut anew: bool,
+        stopped: bool,
+        clock: &impl Fn() -> Clock,
+        take: &mut impl FnMut(&Clock, bool) -> Changes,
+    ) -> io::Result<bool> {
         loop {
+            let now = clock();
             let changes = take(&now, anew);
             anew = false;
             self.journal.write(&changes.list)?;
             if changes.complete {
-                break;
+                return self.journal.commit(now.calendar, stopped);
             }
-            now = clock();
         }
-        self.journal.commit(now.calendar, stopped)
     }
 }
 

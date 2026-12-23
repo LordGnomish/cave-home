@@ -21,6 +21,9 @@ use tokio::task::JoinHandle;
 /// that he is one.
 const MOST: usize = 1024;
 
+/// How many milliseconds are believed that a device has to be waited for.
+const SLOWEST: u32 = 5000;
+
 /// What a device can say about itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
@@ -56,11 +59,12 @@ impl Announcement {
         self.text.get(name)?.parse().ok()
     }
 
-    /// How fast it answers (4.3.4).
+    /// How fast it answers (4.3.4). Everybody can say this. When there is a
+    /// session, the device says it once more itself.
     #[must_use]
     pub fn timing(&self) -> Timing {
         let known = Timing::default();
-        let number = |name, known: u32| self.number(name).unwrap_or(known).min(Timing::LONGEST);
+        let number = |name, known: u32| self.number(name).unwrap_or(known).min(SLOWEST);
         Timing {
             idle_ms: number("SII", known.idle_ms),
             active_ms: number("SAI", known.active_ms),
@@ -236,7 +240,8 @@ impl Network {
 fn put(seen: &watch::Sender<Seen>, kind: Kind, device: Announcement) {
     let key = (kind, device.instance.to_ascii_uppercase());
     seen.send_if_modified(|seen| {
-        let is_full = seen.len() >= MOST && !seen.contains_key(&key);
+        let is_full = !seen.contains_key(&key)
+            && seen.keys().filter(|(other, _)| *other == kind).count() >= MOST;
         if is_full || device.addresses.is_empty() || seen.get(&key) == Some(&device) {
             return false;
         }
