@@ -3,7 +3,8 @@
 //! which of the phones that the home follows are on the Wi-Fi, and how a camera
 //! was set before somebody turned its privacy on.
 //!
-//! There is no password and no key in it.
+//! There is no password and no key in it. It says whom the home follows all the
+//! same, so it is for its owner only.
 
 use super::StartError;
 use super::address::MacAddress;
@@ -11,7 +12,8 @@ use crate::tls::Fingerprint;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io;
+use std::fs::File;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 /// The name of the file in the data folder of the home.
@@ -147,11 +149,29 @@ impl Memory {
         }
     }
 
-    /// Next to the file first, so that there is always a whole one.
+    /// Under another name first, and that is brought to the disk before it takes
+    /// the place of the one of before: there is always a whole one, also when the
+    /// power fails.
     fn write(&self, kept: &Kept) -> io::Result<()> {
-        let text = serde_json::to_vec_pretty(kept)?;
+        let mut text = serde_json::to_vec_pretty(kept)?;
+        text.push(b'\n');
         let new = self.path.with_extension("json.new");
-        std::fs::write(&new, text)?;
-        std::fs::rename(&new, &self.path)
+        // One may be left from a hub that has lost its power.
+        match std::fs::remove_file(&new) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        let mut file = cave_home_files::create(&new)?;
+        let written = file
+            .write_all(&text)
+            .and_then(|()| file.sync_all())
+            .and_then(|()| std::fs::rename(&new, &self.path));
+        if written.is_err() {
+            let _ = std::fs::remove_file(&new);
+            return written;
+        }
+        // The new name is on the disk as well.
+        let folder = self.path.parent().unwrap_or_else(|| Path::new("."));
+        File::open(folder)?.sync_all()
     }
 }

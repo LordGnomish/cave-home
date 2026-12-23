@@ -24,6 +24,8 @@ cave-home-unifi-access  = { path = "../cave-home-unifi-access" }
 cave-home-unifi-protect = { path = "../cave-home-unifi-protect" }
 # The running home: its entities, their states and the way to ask a device.
 cave-home-hub           = { path = "../cave-home-hub" }
+# Whose the files in the data folder are.
+cave-home-files         = { path = "../cave-home-files" }
 async-trait = "0.1"
 base64      = "0.22"
 # The messages of Protect may be compressed (zlib). In pure Rust.
