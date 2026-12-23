@@ -20,6 +20,7 @@ pub mod color;
 pub mod controllers;
 pub mod events;
 pub mod models;
+pub mod state;
 
 /// Real HTTP(S) CLIP-v2 transport (`runtime` feature).
 #[cfg(feature = "runtime")]

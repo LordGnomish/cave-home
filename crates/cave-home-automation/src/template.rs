@@ -229,13 +229,17 @@ impl Template {
     ///
     /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py::result_as_boolean`
     pub fn render_bool(&self, variables: &Value) -> HassResult<bool> {
-        let rendered = self.render(variables)?;
-        let lower = rendered.trim().to_ascii_lowercase();
-        let is_number_but_zero = lower
-            .parse::<f64>()
-            .is_ok_and(|n| n.is_finite() && n.abs() > 0.0);
-        Ok(is_number_but_zero || matches!(lower.as_str(), "true" | "yes" | "on" | "enable"))
+        self.render(variables).map(|rendered| is_yes(&rendered))
     }
+}
+
+/// Whether what a template rendered is a yes ([`Template::render_bool`]).
+pub(crate) fn is_yes(rendered: &str) -> bool {
+    let lower = rendered.trim().to_ascii_lowercase();
+    let is_number_but_zero = lower
+        .parse::<f64>()
+        .is_ok_and(|n| n.is_finite() && n.abs() > 0.0);
+    is_number_but_zero || matches!(lower.as_str(), "true" | "yes" | "on" | "enable")
 }
 
 /// What templates can use, for a look at one before it ever runs. The answers
@@ -409,18 +413,20 @@ mod tests {
         Ok(())
     }
 
-    /// Thermostat fixture for the numeric-filter tests: float, integer and
-    /// non-numeric attributes, the way a JSON integration reports them.
-    fn climate_machine() -> HassResult<Arc<StateMachine>> {
+    /// The greenhouse for the numeric-filter tests: how warm the soil is, the
+    /// coldest night so far, how many vents are open, what grows there and
+    /// when it was watered. Floats, an integer and a text, as devices that
+    /// speak JSON report them.
+    fn greenhouse() -> HassResult<Arc<StateMachine>> {
         machine_with(
-            "climate.living_room",
+            "climate.greenhouse",
             "heat",
             vec![
-                ("temperature", serde_json::json!(21.5)),
-                ("target_temp_low", serde_json::json!(-3.25)),
-                ("fan_speed", serde_json::json!(3)),
-                ("preset_mode", serde_json::json!("eco")),
-                ("last_seen", serde_json::json!(1_700_000_000.5)),
+                ("soil", serde_json::json!(21.5)),
+                ("coldest_night", serde_json::json!(-3.25)),
+                ("open_vents", serde_json::json!(3)),
+                ("plants", serde_json::json!("peppers")),
+                ("watered_at", serde_json::json!(1_700_000_000.5)),
             ],
         )
     }
@@ -436,10 +442,10 @@ mod tests {
         })
     }
 
-    /// Render every `(template, expected)` pair against the thermostat
-    /// fixture and report all mismatches together.
+    /// Render every `(template, expected)` pair against the greenhouse and
+    /// report all mismatches together.
     fn assert_renders(cases: &[(&str, &str)]) -> TestResult {
-        let sm = climate_machine()?;
+        let sm = greenhouse()?;
         let variables = numeric_variables();
         let mut mismatches = Vec::new();
         for &(src, expected) in cases {
@@ -470,7 +476,7 @@ mod tests {
             ("{{ '-0.5' | float }}", "-0.5"),
             ("{{ '1e3' | float }}", "1000.0"),
             (
-                "{{ state_attr('climate.living_room', 'fan_speed') | float }}",
+                "{{ state_attr('climate.greenhouse', 'open_vents') | float }}",
                 "3.0",
             ),
         ])
@@ -495,19 +501,19 @@ mod tests {
     fn template_float_filter_reads_float_state_attributes() -> TestResult {
         assert_renders(&[
             (
-                "{{ state_attr('climate.living_room', 'temperature') | float }}",
+                "{{ state_attr('climate.greenhouse', 'soil') | float }}",
                 "21.5",
             ),
             (
-                "{{ state_attr('climate.living_room', 'target_temp_low') | float }}",
+                "{{ state_attr('climate.greenhouse', 'coldest_night') | float }}",
                 "-3.25",
             ),
             (
-                "{{ state_attr('climate.living_room', 'temperature') | float(0.0) }}",
+                "{{ state_attr('climate.greenhouse', 'soil') | float(0.0) }}",
                 "21.5",
             ),
             (
-                "{{ state_attr('climate.living_room', 'temperature') | float > 21 }}",
+                "{{ state_attr('climate.greenhouse', 'soil') | float > 21 }}",
                 "True",
             ),
         ])
@@ -538,11 +544,11 @@ mod tests {
             ("{{ [1.5] | float(4.0) }}", "4.0"),
             ("{{ states('sensor.ghost') | float(7.0) }}", "7.0"),
             (
-                "{{ state_attr('climate.living_room', 'preset_mode') | float(18.5) }}",
+                "{{ state_attr('climate.greenhouse', 'plants') | float(18.5) }}",
                 "18.5",
             ),
             (
-                "{{ state_attr('climate.living_room', 'missing') | float(18.5) }}",
+                "{{ state_attr('climate.greenhouse', 'missing') | float(18.5) }}",
                 "18.5",
             ),
         ])
@@ -599,7 +605,7 @@ mod tests {
             ("{{ (-0.5) | as_timestamp }}", "-0.5"),
             ("{{ stamp | as_timestamp }}", "1710510600.5"),
             (
-                "{{ state_attr('climate.living_room', 'last_seen') | as_timestamp }}",
+                "{{ state_attr('climate.greenhouse', 'watered_at') | as_timestamp }}",
                 "1700000000.5",
             ),
             ("{{ (1.5 | as_timestamp) is defined }}", "True"),
@@ -619,17 +625,14 @@ mod tests {
             ("{{ (-3.7) | abs }}", "3.7"),
             ("{{ 3.7 > 3 }}", "True"),
             (
-                "{{ state_attr('climate.living_room', 'temperature') > 21 }}",
+                "{{ state_attr('climate.greenhouse', 'soil') > 21 }}",
                 "True",
             ),
             (
-                "{{ state_attr('climate.living_room', 'temperature') | round }}",
+                "{{ state_attr('climate.greenhouse', 'soil') | round }}",
                 "22.0",
             ),
-            (
-                "{{ state_attr('climate.living_room', 'temperature') | int }}",
-                "21",
-            ),
+            ("{{ state_attr('climate.greenhouse', 'soil') | int }}", "21"),
         ])
     }
 

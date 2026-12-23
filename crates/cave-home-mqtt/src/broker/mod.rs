@@ -26,7 +26,7 @@ use crate::broker::outgoing::{Intake, Outgoing};
 use crate::broker::retain::{RetainedMessage, RetainedStore};
 use crate::broker::session::Session;
 use crate::broker::topic::{topic_matches, valid_topic_filter, valid_topic_name};
-use crate::limits::SessionLimits;
+use crate::limits::{RetainedLimits, SessionLimits};
 use crate::metrics::BrokerMetrics;
 use crate::packet::QoS;
 use crate::v5::packet::{
@@ -98,6 +98,8 @@ pub struct Broker {
     now: Option<Instant>,
     /// [`Self::take_full_sessions`].
     full: BTreeSet<String>,
+    /// [`Self::take_full_retained`].
+    full_retained: Option<String>,
     wills: HashMap<String, Will>,
     next_auto: u64,
     metrics: BrokerMetrics,
@@ -116,6 +118,7 @@ impl Broker {
             away: Away::default(),
             now: None,
             full: BTreeSet::new(),
+            full_retained: None,
             wills: HashMap::new(),
             next_auto: 0,
             metrics: BrokerMetrics::default(),
@@ -152,6 +155,29 @@ impl Broker {
     /// [metrics](BrokerMetrics::deliveries_dropped).
     pub fn take_full_sessions(&mut self) -> BTreeSet<String> {
         std::mem::take(&mut self.full)
+    }
+
+    /// Set how many retained messages are kept at most, and how much memory of
+    /// them; without this call it is [`RetainedLimits::DEFAULT`]. What happens
+    /// at the limit is in [`retain`].
+    pub const fn set_retained_limits(&mut self, limits: RetainedLimits) {
+        self.retained.set_limits(limits);
+    }
+
+    /// How many retained messages are kept at most
+    /// ([`Self::set_retained_limits`]).
+    #[must_use]
+    pub const fn retained_limits(&self) -> RetainedLimits {
+        self.retained.limits()
+    }
+
+    /// The client identifier of the client whose message was the first one not
+    /// to be retained because there was no room, for whoever keeps a log. It is
+    /// named once, and not again until half of the room has been free and a
+    /// message finds none anew. Every such message is counted in the
+    /// [metrics](BrokerMetrics::retained_dropped).
+    pub const fn take_full_retained(&mut self) -> Option<String> {
+        self.full_retained.take()
     }
 
     #[must_use]
@@ -306,6 +332,14 @@ impl Broker {
             return refuse_connect(c.client_id, ReasonCode::ProtocolError);
         };
 
+        // §3.1.3.3 — the Will is a message the client gives to the broker now.
+        // When it is published nobody is there who could be told.
+        if let Some(will) = &c.will {
+            if let Err(reason_code) = self.admit_will(username.as_deref(), will) {
+                return refuse_connect(c.client_id, reason_code);
+            }
+        }
+
         // §3.1.3.1 — assign a client id when the payload one is empty.
         let (client_id, assigned) = if c.client_id.is_empty() {
             (self.assign_client_id(), true)
@@ -329,7 +363,14 @@ impl Broker {
                 .or_insert_with(|| Session::new(client_id.clone(), session_expiry));
             sess.connected = true;
             sess.session_expiry_secs = session_expiry;
-            sess.username = username;
+            // What is kept in the session was for the user who had it before.
+            if sess.username != username {
+                sess.outgoing.keep_for(|topic| {
+                    let auth = &self.auth;
+                    auth.authorize(username.as_deref(), AclAction::Subscribe, topic)
+                });
+                sess.username = username;
+            }
             sess.outgoing.connect(intake);
         }
         self.away.remove(&client_id);
@@ -371,6 +412,26 @@ impl Broker {
         }
         self.end_surplus_sessions(&mut actions);
         actions
+    }
+
+    /// Whether the broker takes `will` from a client that has signed in as
+    /// `username`: its topic is a Topic Name, and the topic rules let the client
+    /// publish there. The Reason Codes are those a PUBLISH is answered with
+    /// ([`Self::admit_publish`]); a CONNACK has them as well (§3.2.2.2).
+    ///
+    /// # Errors
+    /// The Reason Code of a Will that is not taken.
+    fn admit_will(&self, username: Option<&str>, will: &Will) -> Result<(), ReasonCode> {
+        if !valid_topic_name(&will.topic) {
+            return Err(ReasonCode::TopicNameInvalid);
+        }
+        if !self
+            .auth
+            .authorize(username, AclAction::Publish, &will.topic)
+        {
+            return Err(ReasonCode::NotAuthorized);
+        }
+        Ok(())
     }
 
     /// A client identifier for a client that has none (§3.1.3.1
@@ -475,9 +536,10 @@ impl Broker {
     /// every `QoS`: `message` needs no packet identifier, and there is no
     /// acknowledgement among the actions.
     ///
-    /// Returns how many sessions have a matching subscription, and what is
-    /// to be done. With none the message has been taken all the same; a
-    /// PUBACK says No matching subscribers then (§3.4.2.1).
+    /// Returns how many sessions it is for, and what is to be done: those
+    /// with a matching subscription whose clients may hear it. With none the
+    /// message has been taken all the same; a PUBACK says No matching
+    /// subscribers then (§3.4.2.1).
     ///
     /// # Errors
     /// The Reason Code of a message that is not taken: Topic Name invalid,
@@ -697,6 +759,7 @@ impl Broker {
                 .retained
                 .matching(&filter)
                 .into_iter()
+                .filter(|(topic, _)| self.may(client_id, AclAction::Subscribe, topic))
                 .map(|(t, m)| (t.to_owned(), m.clone()))
                 .collect();
             for (topic, mut msg) in hits {
@@ -789,17 +852,11 @@ impl Broker {
     }
 
     /// Store the message `p` of the client `client_id` if it is to be
-    /// retained, and route it. Returns how many sessions have a matching
-    /// subscription, and the Send actions.
+    /// retained, and route it. Returns how many sessions it is for, and the
+    /// Send actions.
     fn take_publish(&mut self, client_id: &str, p: &PublishV5) -> (usize, Vec<Action>) {
         if p.retain && self.config.retain_available {
-            let message = RetainedMessage {
-                payload: p.payload.clone(),
-                qos: p.qos,
-                properties: p.properties.clone(),
-            };
-            let expires = self.expiry_of(&p.properties);
-            self.retained.apply_until(&p.topic, message, expires);
+            self.retain(client_id, p);
         }
         self.route_publish(
             Some(client_id),
@@ -809,6 +866,27 @@ impl Broker {
             &p.properties,
             p.retain,
         )
+    }
+
+    /// Make the message `p` of the client `client_id` the retained one of its
+    /// topic (§3.3.1.3). If there is no room for it, it is published all the
+    /// same, and answered like any other. A PUBACK can say 0x97, Quota exceeded
+    /// (§3.4.2.1), but that is a refusal, and the publisher would take its
+    /// message for one that has reached nobody.
+    fn retain(&mut self, client_id: &str, p: &PublishV5) {
+        let message = RetainedMessage {
+            payload: p.payload.clone(),
+            qos: p.qos,
+            properties: p.properties.clone(),
+        };
+        let expires = self.expiry_of(&p.properties);
+        let was_full = self.retained.is_full();
+        if !self.retained.apply_until(&p.topic, message, expires) {
+            self.metrics.on_retained_dropped();
+            if !was_full {
+                self.full_retained = Some(client_id.to_owned());
+            }
+        }
     }
 
     fn on_publish(&mut self, client_id: &str, p: &PublishV5) -> Vec<Action> {
@@ -851,8 +929,9 @@ impl Broker {
         actions
     }
 
-    /// Fan a message out to every session with a matching subscription.
-    /// Returns the delivery count (sent or queued) and the Send actions.
+    /// Fan a message out to every session with a matching subscription whose
+    /// client may hear it. Returns the delivery count (sent or queued) and the
+    /// Send actions.
     fn route_publish(
         &mut self,
         publisher: Option<&str>,
@@ -879,7 +958,9 @@ impl Broker {
                     best = Some(best.map_or(sub.qos, |q| qos_max(q, sub.qos)));
                     rap |= sub.retain_as_published;
                 }
-                best.map(|q| (id.clone(), qos_min(src_qos, q), rap))
+                let qos = qos_min(src_qos, best?);
+                let may_hear = self.may(id, AclAction::Subscribe, topic);
+                may_hear.then(|| (id.clone(), qos, rap))
             })
             .collect();
 
