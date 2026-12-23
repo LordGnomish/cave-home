@@ -223,8 +223,13 @@ impl Interface {
 
     /// A device writes `value` to the group `address`.
     pub fn says(&self, address: &str, value: Payload) -> Result<(), TestError> {
+        self.says_as(DEVICE, address, value)
+    }
+
+    /// The same for whoever has the address `source`.
+    pub fn says_as(&self, source: &str, address: &str, value: Payload) -> Result<(), TestError> {
         let telegram = GroupTelegram {
-            source: IndividualAddress::parse(DEVICE)?,
+            source: IndividualAddress::parse(source)?,
             destination: group(address)?,
             service: GroupService::Write,
             payload: value,

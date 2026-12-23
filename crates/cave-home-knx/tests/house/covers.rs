@@ -3,7 +3,7 @@
 //! out from the time they take.
 
 use crate::hub::{Changes, Hub};
-use crate::interface::Interface;
+use crate::interface::{HUB, Interface};
 use crate::support::{TestError, TestResult};
 use cave_home_knx::Payload;
 use cave_home_knx::knxip::{Status, Transport};
@@ -505,5 +505,70 @@ async fn the_last_of_many_places_counts() -> TestResult {
     tokio::time::sleep(Duration::from_millis(1100)).await;
     let position = hub.attributes("cover.shutter")["current_position"].as_u64();
     assert!(position.is_some_and(|at| at < 60), "{position:?}");
+    hub.stop().await
+}
+
+/// The hub is about to stop one blind when all are closed. What stops the one way
+/// would stop the other as well.
+#[tokio::test]
+async fn no_stop_behind_a_command_for_all_blinds() -> TestResult {
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "cover:\n  - {name: Shutter, move_long_address: [3/0/1, 3/0/0], move_short_address: \
+                3/1/1, travelling_time_down: 1, travelling_time_up: 1}\n  - {name: All, \
+                move_long_address: 3/0/0}";
+    let hub = Hub::start(&interface, text).await?;
+    interface.says("3/0/1", DOWN)?;
+    hub.until_it_is("cover.shutter", "closed").await?;
+    let half = json!({ "position": 50 });
+    hub.call("cover.set_cover_position", "cover.shutter", half)
+        .await?;
+    command(&interface, "3/0/1", UP).await?;
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(400));
+    hub.call("cover.close_cover", "cover.all", json!({}))
+        .await?;
+    command(&interface, "3/0/0", DOWN).await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::ZERO);
+    hub.until_it_is("cover.shutter", "closed").await?;
+    hub.call("cover.open_cover", "cover.shutter", json!({}))
+        .await?;
+    command(&interface, "3/0/1", UP).await?;
+    hub.stop().await
+}
+
+/// Another program on the bus has the address of the hub, as every hub with
+/// routing has the same one. What it says is nothing the hub has wanted.
+#[tokio::test]
+async fn somebody_with_the_same_address() -> TestResult {
+    let (interface, hub) = closed("").await?;
+    let half = json!({ "position": 50 });
+    hub.call("cover.set_cover_position", "cover.shutter", half)
+        .await?;
+    command(&interface, "3/0/1", UP).await?;
+    command(&interface, "3/1/1", UP).await?;
+    interface.says_as(HUB, "3/0/1", UP)?;
+    hub.until_it_has("cover.shutter", "current_position", json!(100))
+        .await?;
+    hub.stop().await
+}
+
+/// Nobody is there to stop it later.
+#[tokio::test]
+async fn the_hub_stops_a_blind_before_it_ends() -> TestResult {
+    let (interface, mut hub) = closed("").await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(100));
+    let half = json!({ "position": 50 });
+    let knx = hub.knx.take().ok_or("no adapter")?;
+    let call = hub.call("cover.set_cover_position", "cover.shutter", half);
+    let end = async {
+        // The command to go up is on its way.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        knx.stop().await;
+    };
+    let (_, ()) = tokio::join!(call, end);
+    command(&interface, "3/0/1", UP).await?;
+    command(&interface, "3/1/1", UP).await?;
+    interface.is_free().await?;
+    assert_eq!(interface.mistakes(), [""; 0]);
     hub.stop().await
 }

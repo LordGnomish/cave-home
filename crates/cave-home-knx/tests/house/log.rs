@@ -272,3 +272,24 @@ async fn a_blind_that_cannot_be_stopped_is_told() -> TestResult {
         .await?;
     hub.stop().await
 }
+
+#[tokio::test]
+async fn a_device_without_a_value_is_told_once() -> TestResult {
+    let (log, _guard) = Log::new();
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "sensor: {name: Roof, state_address: 6/0/1, type: temperature}";
+    let hub = Hub::start(&interface, text).await?;
+    for value in [[0x0c, 0x1a], [0x7f, 0xff], [0x7f, 0xff]] {
+        interface.says("6/0/1", Payload::Bytes(value.to_vec()))?;
+    }
+    assert_eq!(
+        log.line("Roof").await?,
+        "the device behind \"Roof\" (address 6/0/1, line 1 of the file) says that it has no \
+         value at the moment"
+    );
+    hub.until_it_is("sensor.roof", "unknown").await?;
+    interface.says("6/0/1", Payload::Bytes(vec![0x0c, 0x1a]))?;
+    hub.until_it_is("sensor.roof", "21.0").await?;
+    assert_eq!(log.count("Roof"), 1, "{:?}", log.lines());
+    hub.stop().await
+}

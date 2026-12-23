@@ -261,6 +261,10 @@ fn a_stop_is_said_until_it_is_through() -> TestResult {
     let mut bench = stopping()?;
     bench.wants(80);
     assert_eq!(said(bench.blind.once_more()), []);
+    assert_eq!(bench.waits(100), []);
+    // That does not come through, so the stop is still to be said.
+    bench.blind.is_over(GroupAddress::parse(LONG)?);
+    assert_eq!(bench.waits(0), one(STEP, UP));
     let mut bench = stopping()?;
     bench.hears(LONG, UP, false)?;
     assert_eq!(said(bench.blind.once_more()), []);
@@ -293,5 +297,25 @@ fn a_bus_that_is_gone() -> TestResult {
     assert_eq!(bench.waits(5000), one(STEP, UP));
     bench.blind.forget();
     assert_eq!(said(bench.blind.once_more()), []);
+    Ok(())
+}
+
+/// As long as the stop is not through it goes on, and the home shows that.
+#[test]
+fn a_stop_that_takes_its_time() -> TestResult {
+    let mut bench = Bench::closed()?;
+    bench.wants(5);
+    bench.hears(LONG, UP, true)?;
+    assert_eq!(bench.waits(500), one(STEP, UP));
+    bench.waits(1700);
+    bench.hears(STEP, UP, true)?;
+    assert_eq!(bench.state(), ("open".to_owned(), 22));
+    // One that comes at once is taken to be right.
+    let mut bench = Bench::closed()?;
+    bench.wants(50);
+    bench.hears(LONG, UP, true)?;
+    bench.waits(5060);
+    bench.hears(STEP, UP, true)?;
+    assert_eq!(bench.state(), ("open".to_owned(), 50));
     Ok(())
 }
