@@ -18,8 +18,7 @@
 [crate]
 name             = "cave-home-solar-evcc"
 upstream_repo    = "evcc-io/evcc (its documentation and its interface)"
-upstream_release = "0.321.1"
-home_assistant_release = "2026.12.3"
+upstream_release = "evcc-io/evcc 0.321.1, home-assistant/core 2026.12.3"
 port_method      = "spec-based"
 upstream_license = "MIT"
 spec_sources     = [

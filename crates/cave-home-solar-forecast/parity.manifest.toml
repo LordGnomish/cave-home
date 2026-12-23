@@ -6,14 +6,14 @@
 #
 # Port method: the arithmetic is from public-domain standards and textbooks. The
 # sensors are those of Home Assistant's `components/forecast_solar`
-# (Apache-2.0, `home_assistant_release` below), read and written anew. No solar library was read.
+# (Apache-2.0, `upstream_release` below), read and written anew. No solar library was read.
 #
 # It asks nobody on the internet. Clouds come from sensors of the home.
 
 [crate]
 name             = "cave-home-solar-forecast"
 upstream_repo    = "none (clean-room from public-domain formulas)"
-home_assistant_release = "2026.12.3"
+upstream_release = "home-assistant/core 2026.12.3"
 port_method      = "spec-based (public-domain astronomy + clear-sky model)"
 upstream_license = "public-domain (formulas) / Apache-2.0 (target)"
 spec_sources     = [
