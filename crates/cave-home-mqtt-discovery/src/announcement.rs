@@ -346,6 +346,10 @@ mod tests {
         let device = place("homeassistant/device/a/config").ok_or("no place")?;
         let long = of_size(MAX_DEVICE_ANNOUNCEMENT + 1);
         assert_eq!(read(device, &long), Err(Problem::TooLong));
+        // One for a device holds more than one for a thing.
+        let most = of_size(MAX_DEVICE_ANNOUNCEMENT);
+        assert_ne!(read(device, &most), Err(Problem::TooLong));
+        assert_eq!(MAX_DEVICE_ANNOUNCEMENT, 262_144);
         let base = json!({ "~": "x".repeat(MAX_BASE + 1) }).to_string();
         assert_eq!(read(switch, &base), Err(Problem::Value("~")));
         Ok(())

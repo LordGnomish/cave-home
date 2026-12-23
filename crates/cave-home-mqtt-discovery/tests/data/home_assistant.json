@@ -12296,6 +12296,203 @@
      "state": "unknown",
      "attributes": {
       "is_closed": null,
+      "supported_features": 15
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "closing",
+     "attributes": {
+      "is_closed": false,
+      "supported_features": 15
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "closing",
+     "attributes": {
+      "is_closed": false,
+      "current_position": 40,
+      "supported_features": 15
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "open",
+     "attributes": {
+      "is_closed": false,
+      "current_position": 40,
+      "supported_features": 15
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "open",
+     "attributes": {
+      "is_closed": false,
+      "current_position": 40,
+      "supported_features": 15
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "c/set",
+     "OPEN",
+     0,
+     false
+    ]
+   ]
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "open",
+     "attributes": {
+      "is_closed": false,
+      "current_position": 100,
+      "supported_features": 15
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "open",
+     "attributes": {
+      "is_closed": false,
+      "current_position": 100,
+      "supported_features": 15
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "c/set",
+     "CLOSE",
+     0,
+     false
+    ]
+   ]
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "opening",
+     "attributes": {
+      "is_closed": false,
+      "current_position": 100,
+      "supported_features": 15
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "opening",
+     "attributes": {
+      "is_closed": false,
+      "current_position": 40,
+      "supported_features": 15
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "open",
+     "attributes": {
+      "is_closed": false,
+      "current_position": 40,
+      "supported_features": 15
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "open",
+     "attributes": {
+      "is_closed": false,
+      "current_position": 40,
+      "supported_features": 15
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "c/set",
+     "CLOSE",
+     0,
+     false
+    ]
+   ]
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "unknown",
+     "attributes": {
+      "is_closed": null,
       "supported_features": 3
      },
      "device": null
@@ -15488,6 +15685,126 @@
     [
      "m/set",
      "dry",
+     0,
+     false
+    ]
+   ]
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "unknown",
+     "attributes": {
+      "hvac_modes": [
+       "auto",
+       "off",
+       "cool",
+       "heat",
+       "dry",
+       "fan_only"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "supported_features": 384
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "unknown",
+     "attributes": {
+      "hvac_modes": [
+       "auto",
+       "off",
+       "cool",
+       "heat",
+       "dry",
+       "fan_only"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "supported_features": 384
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "m/set",
+     "heat",
+     0,
+     false
+    ]
+   ]
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "unknown",
+     "attributes": {
+      "hvac_modes": [
+       "dry",
+       "cool",
+       "heat",
+       "off"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "temperature": null,
+      "supported_features": 385
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "unknown",
+     "attributes": {
+      "hvac_modes": [
+       "dry",
+       "cool",
+       "heat",
+       "off"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "temperature": null,
+      "supported_features": 385
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "m/set",
+     "heat",
      0,
      false
     ]
@@ -19113,6 +19430,182 @@
       "color_mode": "brightness",
       "brightness": 7,
       "supported_features": 40
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "switch.plug",
+     "name": "Plug",
+     "state": "unavailable",
+     "attributes": {
+      "assumed_state": true
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "switch.plug",
+     "name": "Plug",
+     "state": "unavailable",
+     "attributes": {
+      "assumed_state": true
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "switch.plug",
+     "name": "Plug",
+     "state": "unknown",
+     "attributes": {
+      "assumed_state": true
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "switch.plug",
+     "name": "Plug",
+     "state": "unknown",
+     "attributes": {
+      "assumed_state": true,
+      "icon": "mdi:star"
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "switch.plug",
+     "name": "Plug",
+     "state": "unavailable",
+     "attributes": {
+      "assumed_state": true,
+      "icon": "mdi:star"
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "switch.plug",
+     "name": "Plug",
+     "state": "unavailable",
+     "attributes": {
+      "assumed_state": true,
+      "icon": "mdi:sun"
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "switch.plug",
+     "name": "Plug",
+     "state": "unknown",
+     "attributes": {
+      "assumed_state": true,
+      "icon": "mdi:sun"
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "switch.plug",
+     "name": "Plug",
+     "state": "unavailable",
+     "attributes": {
+      "assumed_state": true
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "switch.plug",
+     "name": "Plug",
+     "state": "unavailable",
+     "attributes": {
+      "assumed_state": true
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "switch.plug",
+     "name": "Plug",
+     "state": "unknown",
+     "attributes": {
+      "assumed_state": true
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "switch.plug",
+     "name": "Plug",
+     "state": "unavailable",
+     "attributes": {
+      "assumed_state": true
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "switch.plug",
+     "name": "Plug",
+     "state": "unknown",
+     "attributes": {
+      "assumed_state": true
      },
      "device": null
     }

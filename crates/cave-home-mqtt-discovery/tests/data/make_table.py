@@ -240,6 +240,7 @@ case("cover with a tilt of its own scale", "cover", C | {"stat_t": "c", "tilt_cm
 case("cover with a tilt that is assumed", "cover", C | {"tilt_cmd_t": "t/set"}, call("cover.open_cover_tilt", EC), call("cover.set_cover_tilt_position", EC, tilt_position=70), call("cover.close_cover_tilt", EC))
 case("cover without states", "cover", C, call("cover.open_cover", EC), call("cover.toggle", EC), call("cover.toggle", EC))
 case("cover toggled", "cover", C | {"stat_t": "c"}, say("c", "open"), call("cover.toggle", EC), say("c", "closing"), call("cover.toggle", EC), say("c", "closed"), call("cover.toggle", EC), say("c", "opening"), call("cover.toggle", EC), say("c", "stopped"), call("cover.toggle", EC))
+case("cover toggled at a position", "cover", P | {"stat_t": "c"}, say("c", "closing"), say("p", "40"), say("c", "stopped"), call("cover.toggle", EC), say("p", "100"), call("cover.toggle", EC), say("c", "opening"), say("p", "40"), say("c", "stopped"), call("cover.toggle", EC))
 case("cover toggled that cannot stop", "cover", C | {"stat_t": "c", "pl_stop": None}, say("c", "closing"), call("cover.toggle", EC), say("c", "opening"), call("cover.toggle", EC), call("cover.stop_cover", EC), say("c", "stopped"), call("cover.toggle", EC))
 case("cover that only opens", "cover", C | {"stat_t": "c", "pl_cls": None}, say("c", "open"), call("cover.close_cover", EC), call("cover.open_cover", EC))
 case("cover that says nothing in many ways", "cover", P | {"stat_t": "c", "stat_stopped": "-"}, say("c", ""), say("c", "open"), say("p", {}), say("p", {"tilt_position": 5}), say("p", {"position": "70"}))
@@ -283,6 +284,8 @@ case("climate with limits", "climate", H | {"min_temp": 5, "max_temp": 30, "temp
 case("climate with a precision that is none", "climate", H | {"precision": 0.3})
 case("climate toggled", "climate", H, say("m", "off"), call("climate.toggle", EH), say("m", "heat"), call("climate.toggle", EH), say("m", "None"), call("climate.toggle", EH))
 case("climate with two modes", "climate", H | {"modes": ["off", "dry"]}, say("m", "dry"), say("m", "heat"), call("climate.turn_on", EH))
+case("climate with all modes", "climate", {"name": "Room", "mode_cmd_t": "m/set", "mode_stat_t": "m"}, call("climate.turn_on", EH))
+case("climate with modes in another order", "climate", H | {"modes": ["dry", "cool", "heat", "off"]}, call("climate.turn_on", EH))
 case("climate with one mode", "climate", H | {"modes": ["dry"]}, call("climate.turn_on", EH), call("climate.turn_off", EH))
 case("climate with a mode nobody knows", "climate", H | {"modes": ["off", "heat", "boost"]}, say("m", "boost"), say("m", "heat"), call("climate.set_hvac_mode", EH, hvac_mode="boost"))
 case("climate with a fan that is assumed", "climate", H | {"fan_mode_cmd_t": "f/set"}, call("climate.set_fan_mode", EH, fan_mode="high"))
@@ -341,6 +344,9 @@ for kind, (config, word) in KINDS.items():
 for name, config, words in [("json", {"schema": "json", "sup_clrm": ["color_temp", "rgb"], "fx": True, "fx_list": ["a"]}, [{"state": "ON", "color_mode": "rgb", "color": {"r": 1, "g": 2, "b": 3}, "effect": "a", "brightness": 9}]), ("template", {"schema": "template", "cmd_on_tpl": "on", "cmd_off_tpl": "off", "stat_tpl": "{{ value }}", "bri_tpl": "7"}, ["on"])]:
     config = config | {"name": "Lamp", "uniq_id": "k", "cmd_t": "set", "stat_t": "state"}
     case(f"again, {name}", "light", config, *[say("state", word) for word in words], say("homeassistant/light/thing/config", config | {"ic": "mdi:star"}), call("light.turn_off", E), say("homeassistant/light/thing/config", config | {"schema": "basic"}))
+BOTH = {"cmd_t": "a", "name": "Plug", "uniq_id": "k", "avty_mode": "all", "avty": [{"t": "one"}, {"t": "two"}]}
+case("again, there on two topics", "switch", BOTH, say("one", "online"), say("two", "online"), say("homeassistant/switch/thing/config", BOTH | {"ic": "mdi:star"}), say("two", "offline"), say("homeassistant/switch/thing/config", BOTH | {"ic": "mdi:sun"}), say("two", "online"))
+case("again, there on one topic more", "switch", BOTH, say("one", "online"), say("two", "online"), say("homeassistant/switch/thing/config", BOTH | {"avty": [{"t": "one"}, {"t": "two"}, {"t": "three"}]}), say("three", "online"))
 case("light in a schema nobody knows", "light", {"schema": "other", "name": "Lamp", "cmd_t": "set", "cmd_on_tpl": "on", "cmd_off_tpl": "off"})
 for word in ["0", "false", "no", "off", "disable", "1", "true", "yes", "on", "enable", "No", 0, 1, 2, 0.5]:
     case(f"retained, {word}", "switch", {"cmd_t": "a", "name": "Plug", "ret": word}, call("switch.turn_on", "switch.plug"))

@@ -152,6 +152,15 @@ mod tests {
     }
 
     #[test]
+    fn what_is_no_number_has_a_name() {
+        assert_eq!(float(f64::INFINITY), "inf");
+        assert_eq!(float(f64::NEG_INFINITY), "-inf");
+        assert_eq!(float(f64::NAN), "nan");
+        assert_eq!(value(&Value::from(())), "None");
+        assert_eq!(value(&Value::UNDEFINED), "");
+    }
+
+    #[test]
     fn a_half_is_rounded_to_the_even_side_and_an_eighth_is_exact() {
         assert_eq!(float(rounded(2.5, 0)), "2.0");
         assert_eq!(float(rounded(0.125, 2)), "0.12");

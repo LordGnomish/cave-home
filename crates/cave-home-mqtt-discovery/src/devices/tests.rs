@@ -442,12 +442,62 @@ fn a_device_has_its_limits_for_attributes_and_names() -> TestResult {
     let large = json!({ "a": "x".repeat(10_000), "b": "x".repeat(10_000) });
     room.say("more", &large.to_string(), false)?;
     assert_eq!(count(&room), own + 1);
+    // What counts is everything in them, also in a list and in a map.
+    let long = "x".repeat(5000);
+    let list = json!([long, long]);
+    let map = json!({ long.clone(): long });
+    let large = json!({ "a": list, "b": map, "c": 1 });
+    room.say("more", &large.to_string(), false)?;
+    assert_eq!(count(&room), own + 1);
     // A message that is too long is not looked at.
     room.say("state", "ON", false)?;
     room.say("state", &format!("OFF{}", " ".repeat(MAX_MESSAGE)), false)?;
     room.devices.hear("state", &[0xff, 0xfe], false, room.now)?;
     assert!(room.home.states().is_state(&id, "on"));
     Ok(())
+}
+
+/// A bridge that is known, and one that is not.
+#[test]
+fn a_device_is_reached_through_another_one() -> TestResult {
+    let folder = Folder::new("bridge")?;
+    let mut room = Room::new(folder.home()?);
+    let device = |id: &str, via: &str| json!({ "device": { "identifiers": id, "name": id, "via_device": via } });
+    plug(
+        &mut room,
+        "a",
+        json!({ "device": { "identifiers": "bridge" } }),
+    )?;
+    plug(&mut room, "b", device("lamp", "bridge"))?;
+    plug(&mut room, "c", device("other", "nobody"))?;
+    let devices = room.home.devices().list();
+    let find = |id: &str| {
+        let is_it = |(_, name): &(String, String)| name == id;
+        devices
+            .iter()
+            .find(|device| device.identifiers.iter().any(is_it))
+    };
+    let bridge = find("bridge").ok_or("no bridge")?;
+    let lamp = find("lamp").ok_or("no lamp")?;
+    assert_eq!(lamp.via_device_id.as_ref(), Some(&bridge.id));
+    let other = find("other").ok_or("no other")?;
+    assert_eq!(other.via_device_id, None);
+    Ok(())
+}
+
+/// A light that is to be on with no light at all goes off.
+#[test]
+fn a_call_can_mean_something_else_than_its_name() {
+    let read = |service, data: Value| Wish::from_service("light", service, &data);
+    let off = Ok(Wish::TurnOff { transition: None });
+    assert_eq!(read("turn_on", json!({ "brightness": 0 })), off);
+    assert_eq!(read("turn_on", json!({ "white": 0 })), off);
+    let on = read("turn_on", json!({ "white": 1 }));
+    assert!(matches!(on, Ok(Wish::TurnOn(_))), "{on:?}");
+    let warmer = |data: Value| Wish::from_service("climate", "set_temperature", &data);
+    assert!(warmer(json!({ "target_temp_low": 20 })).is_err());
+    assert!(warmer(json!({ "target_temp_high": 20 })).is_err());
+    assert!(warmer(json!({ "target_temp_low": 20, "target_temp_high": 21 })).is_ok());
 }
 
 /// A thousand things do not share one topic, nor do all of them have

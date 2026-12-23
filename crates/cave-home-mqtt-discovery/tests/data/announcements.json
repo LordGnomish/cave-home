@@ -5610,6 +5610,92 @@
   ]
  },
  {
+  "name": "cover toggled at a position",
+  "component": "cover",
+  "config": {
+   "name": "Blind",
+   "cmd_t": "c/set",
+   "pos_t": "p",
+   "set_pos_t": "p/set",
+   "stat_t": "c"
+  },
+  "steps": [
+   {
+    "say": [
+     "c",
+     "closing",
+     false
+    ]
+   },
+   {
+    "say": [
+     "p",
+     "40",
+     false
+    ]
+   },
+   {
+    "say": [
+     "c",
+     "stopped",
+     false
+    ]
+   },
+   {
+    "call": [
+     "cover.toggle",
+     {
+      "entity_id": "cover.blind"
+     }
+    ]
+   },
+   {
+    "say": [
+     "p",
+     "100",
+     false
+    ]
+   },
+   {
+    "call": [
+     "cover.toggle",
+     {
+      "entity_id": "cover.blind"
+     }
+    ]
+   },
+   {
+    "say": [
+     "c",
+     "opening",
+     false
+    ]
+   },
+   {
+    "say": [
+     "p",
+     "40",
+     false
+    ]
+   },
+   {
+    "say": [
+     "c",
+     "stopped",
+     false
+    ]
+   },
+   {
+    "call": [
+     "cover.toggle",
+     {
+      "entity_id": "cover.blind"
+     }
+    ]
+   }
+  ]
+ },
+ {
   "name": "cover toggled that cannot stop",
   "component": "cover",
   "config": {
@@ -6982,6 +7068,53 @@
      false
     ]
    },
+   {
+    "call": [
+     "climate.turn_on",
+     {
+      "entity_id": "climate.room"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "climate with all modes",
+  "component": "climate",
+  "config": {
+   "name": "Room",
+   "mode_cmd_t": "m/set",
+   "mode_stat_t": "m"
+  },
+  "steps": [
+   {
+    "call": [
+     "climate.turn_on",
+     {
+      "entity_id": "climate.room"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "climate with modes in another order",
+  "component": "climate",
+  "config": {
+   "name": "Room",
+   "mode_cmd_t": "m/set",
+   "mode_stat_t": "m",
+   "temp_cmd_t": "t/set",
+   "temp_stat_t": "t",
+   "curr_temp_t": "now",
+   "modes": [
+    "dry",
+    "cool",
+    "heat",
+    "off"
+   ]
+  },
+  "steps": [
    {
     "call": [
      "climate.turn_on",
@@ -8718,6 +8851,116 @@
     "say": [
      "homeassistant/light/thing/config",
      "{\"schema\": \"basic\", \"cmd_on_tpl\": \"on\", \"cmd_off_tpl\": \"off\", \"stat_tpl\": \"{{ value }}\", \"bri_tpl\": \"7\", \"name\": \"Lamp\", \"uniq_id\": \"k\", \"cmd_t\": \"set\", \"stat_t\": \"state\"}",
+     false
+    ]
+   }
+  ]
+ },
+ {
+  "name": "again, there on two topics",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "uniq_id": "k",
+   "avty_mode": "all",
+   "avty": [
+    {
+     "t": "one"
+    },
+    {
+     "t": "two"
+    }
+   ]
+  },
+  "steps": [
+   {
+    "say": [
+     "one",
+     "online",
+     false
+    ]
+   },
+   {
+    "say": [
+     "two",
+     "online",
+     false
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/switch/thing/config",
+     "{\"cmd_t\": \"a\", \"name\": \"Plug\", \"uniq_id\": \"k\", \"avty_mode\": \"all\", \"avty\": [{\"t\": \"one\"}, {\"t\": \"two\"}], \"ic\": \"mdi:star\"}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "two",
+     "offline",
+     false
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/switch/thing/config",
+     "{\"cmd_t\": \"a\", \"name\": \"Plug\", \"uniq_id\": \"k\", \"avty_mode\": \"all\", \"avty\": [{\"t\": \"one\"}, {\"t\": \"two\"}], \"ic\": \"mdi:sun\"}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "two",
+     "online",
+     false
+    ]
+   }
+  ]
+ },
+ {
+  "name": "again, there on one topic more",
+  "component": "switch",
+  "config": {
+   "cmd_t": "a",
+   "name": "Plug",
+   "uniq_id": "k",
+   "avty_mode": "all",
+   "avty": [
+    {
+     "t": "one"
+    },
+    {
+     "t": "two"
+    }
+   ]
+  },
+  "steps": [
+   {
+    "say": [
+     "one",
+     "online",
+     false
+    ]
+   },
+   {
+    "say": [
+     "two",
+     "online",
+     false
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/switch/thing/config",
+     "{\"cmd_t\": \"a\", \"name\": \"Plug\", \"uniq_id\": \"k\", \"avty_mode\": \"all\", \"avty\": [{\"t\": \"one\"}, {\"t\": \"two\"}, {\"t\": \"three\"}]}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "three",
+     "online",
      false
     ]
    }

@@ -220,6 +220,11 @@ fn a_template_has_an_end_and_a_size() {
     let twice = "{% set a = value * 3000 %}{% set b = a ~ a %}{{ b | length }}";
     assert_eq!(read(twice, "ab"), "12000");
     assert_eq!(read(twice, &"ab".repeat(500)), "Failed");
+    // The longest text in the message counts, wherever it is.
+    let many = "{{ (value_json.a[0].b * 3000) | length }}";
+    assert_eq!(read(many, r#"{"a": [{"b": "xy"}]}"#), "6000");
+    let long = format!(r#"{{"a": [{{"b": "{}"}}]}}"#, "x".repeat(5000));
+    assert_eq!(read(many, &long), "Failed");
     // Steps.
     let list = format!("[{}1]", "1,".repeat(3000));
     let loops = "{% for a in value_json %}{% for b in value_json %}{{ b }}{% endfor %}{% endfor %}";
