@@ -297,6 +297,40 @@ async fn a_form_of_another_page_is_not_looked_at_and_changes_nothing() -> TestRe
     hub.stop().await
 }
 
+/// A proxy that puts another name into `Host` makes every page of the home one
+/// from elsewhere. The page cannot say more than that nobody is signed in, so
+/// the log says why.
+#[tokio::test]
+async fn the_log_says_when_the_home_has_two_names() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let mut browser = hub.browser("en");
+    let token = browser.get("/sign-in").await?.token()?;
+    let fields = [("name", "family"), ("password", "?"), ("token", &*token)];
+    // The home itself, and what no proxy makes of it.
+    let home = format!("http://{}", hub.address);
+    for origin in [&*home, "null", "ftp://example.org"] {
+        let form = browser.form("/sign-in", origin, &fields);
+        browser.ask(&form).await?;
+    }
+    let before = hub.lines.all().len();
+
+    let long = format!("https://{}.example.org", "x".repeat(4000));
+    for origin in [
+        "https://home.example.org",
+        "https://home.example.org",
+        &long,
+    ] {
+        let form = browser.form("/sign-in", origin, &fields);
+        assert_eq!(browser.ask(&form).await?.leads_to(), Some("/"));
+    }
+    let lines = hub.lines.all().split_off(before);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("https://home.example.org"), "{lines:?}");
+    assert!(lines[0].contains(&hub.address.to_string()), "{lines:?}");
+    hub.stop().await
+}
+
 #[tokio::test]
 async fn signing_in_again_ends_what_was_before() -> TestResult {
     let folder = Scratch::new()?;
