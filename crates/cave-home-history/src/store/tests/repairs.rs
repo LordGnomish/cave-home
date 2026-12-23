@@ -394,6 +394,60 @@ fn moves_that_wait_are_done_one_after_the_other() -> TestResult {
     Ok(())
 }
 
+/// How far the home was there is known by the last file, whichever is written
+/// anew when no log is left: a command does that, one after the other.
+#[test]
+fn a_move_does_not_change_until_when_the_home_was_there() -> TestResult {
+    let disk = TestDisk::default();
+    let history = open(&disk)?;
+    let day = |day: i64| START + day * DAY;
+    history.record(&[
+        change("light.old_1", day(0), "on"),
+        change("light.old_2", day(0) + 1, "on"),
+        change("light.old_1", day(1), ""),
+        change("light.old_2", day(1) + 1, ""),
+    ]);
+    for number in 0..30 {
+        let warm = (200 + number % 5).to_string();
+        history.record(&[
+            change("sensor.bath", day(number), &warm),
+            change("binary_sensor.door", day(number) + HOUR, "on"),
+        ]);
+        history.save()?;
+        history.know_until(day(number + 1));
+        history.tidy(day(number + 1) + HOUR, true)?;
+    }
+    let end = day(30) + 2 * HOUR;
+    history.break_off(end);
+    history.save()?;
+    drop(history);
+    for id in ["light.old_1", "light.old_2"] {
+        let history = open(&disk)?;
+        assert_eq!(history.known_until(), end, "{id}");
+        history.remove(id)?;
+    }
+    let history = open(&disk)?;
+    assert_eq!(history.known_until(), end);
+    history.tidy(end, true)?;
+    drop(history);
+    // Also when a file of old averages has to be repaired.
+    let name = disk.names().into_iter().find(|n| n.starts_with("hours-"));
+    let name = name.ok_or("no averages")?;
+    let mut content = disk.content(&name).ok_or("no content")?;
+    content[9] ^= 0xFF;
+    disk.put(&name, &content);
+    let history = open(&disk)?;
+    for id in ["binary_sensor.door", "sensor.bath"] {
+        let _ = told(&history, id);
+        let _ = super::more::days(&history, id, end);
+    }
+    history.tidy(end, true)?;
+    assert!(disk.names().iter().any(|name| name.starts_with("damaged-")));
+    drop(history);
+    assert_eq!(open(&disk)?.known_until(), end);
+    Ok(())
+}
+
 // ---- two states of one moment ---------------------------------------------
 
 #[test]
