@@ -65,10 +65,12 @@ cave-home-hue                 = { path = "../cave-home-hue" }
 # it includes.
 cave-home-configuration       = { path = "../cave-home-configuration" }
 
-# What else the household can write there: a KNX installation, its place and its
-# people, and that the home remembers what happens; and in a file of its own, who
-# gets messages. Ids are made of names as everywhere else.
+# What else the household can write there: a KNX installation, the awnings and
+# garage doors, its place and its people, and that the home remembers what
+# happens; and in a file of its own, who gets messages. Ids are made of names as
+# everywhere else.
 cave-home-core                = { path = "../cave-home-core" }
+cave-home-cover               = { path = "../cave-home-cover" }
 cave-home-history             = { path = "../cave-home-history" }
 cave-home-knx                 = { path = "../cave-home-knx" }
 cave-home-notify              = { path = "../cave-home-notify" }
@@ -114,6 +116,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "macro
 # Self-signed certs generated in-test so the TLS serving path is exercised for
 # real without checked-in key material.
 rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
+# The box from Somfy that the program talks to in a test speaks HTTPS.
+tokio-rustls         = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+cave-home-freeathome = { path = "../cave-home-freeathome" }
 
 [lints]
 workspace = true
