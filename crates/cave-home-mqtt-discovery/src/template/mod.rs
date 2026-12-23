@@ -28,8 +28,9 @@ use check::{Checked, check};
 use minijinja::value::Kwargs;
 use minijinja::{Environment, Error, ErrorKind, UndefinedBehavior, Value};
 use serde_json::Value as Json;
-use std::cell::OnceCell;
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::cell::{OnceCell, RefCell};
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::sync::{Arc, LazyLock};
 
@@ -39,6 +40,10 @@ pub const MAX_LENGTH: usize = 4096;
 /// The steps after which a template ends without a result. One that reads a
 /// value takes about ten.
 const STEPS: u64 = 10_000;
+
+/// The most steps times the bytes it has to do with: each step can look at all
+/// of them.
+const MAX_WORK: u64 = 32 * 1024 * 1024;
 
 /// The most bytes a template can make out of a message on the way to its
 /// result, worked out before it runs.
@@ -67,6 +72,7 @@ const FILTERS: [&str; 40] = [
     "from_json",
     "iif",
     "int",
+    "is_defined",
     "is_number",
     "items",
     "join",
@@ -84,7 +90,6 @@ const FILTERS: [&str; 40] = [
     "round",
     "select",
     "sort",
-    "split",
     "string",
     "sum",
     "title",
@@ -96,7 +101,17 @@ const FILTERS: [&str; 40] = [
 /// Functions a template can use.
 const FUNCTIONS: [&str; 7] = ["bool", "float", "iif", "int", "is_number", "max", "min"];
 /// Tests a template can use.
-const TESTS: [&str; 19] = [
+const TESTS: [&str; 29] = [
+    "gt",
+    "ge",
+    "lt",
+    "le",
+    "greaterthan",
+    "lessthan",
+    "equalto",
+    ">",
+    "<",
+    "==",
     "defined",
     "undefined",
     "none",
@@ -137,12 +152,17 @@ const METHODS: [&str; 12] = [
 /// of Home Assistant, `to_json`, has none.
 const TO_JSON_SPACED: &str = "tojson";
 
+/// How many results are remembered for a message.
+const MAX_KNOWN: usize = 64;
+
 /// What a device has said on one topic.
 pub struct Said<'m> {
-    pub text: &'m str,
+    pub text: Cow<'m, str>,
     /// Whether the broker had kept it for later.
     pub is_kept: bool,
     json: OnceCell<Option<Parsed>>,
+    /// What templates have made of it already.
+    made: RefCell<HashMap<Arc<str>, Result<String, NoResult>>>,
 }
 
 struct Parsed {
@@ -151,11 +171,12 @@ struct Parsed {
 }
 
 impl<'m> Said<'m> {
-    pub const fn new(text: &'m str, is_kept: bool) -> Self {
+    pub fn new(text: impl Into<Cow<'m, str>>, is_kept: bool) -> Self {
         Self {
-            text,
+            text: text.into(),
             is_kept,
             json: OnceCell::new(),
+            made: RefCell::default(),
         }
     }
 
@@ -167,7 +188,7 @@ impl<'m> Said<'m> {
 
     fn parsed(&self) -> Option<&Parsed> {
         let parse = || {
-            let json: Json = serde_json::from_str(self.text).ok()?;
+            let json: Json = serde_json::from_str(&self.text).ok()?;
             Some(Parsed {
                 value: Value::from_serialize(&json),
                 json,
@@ -198,6 +219,8 @@ pub struct Template {
     source: Arc<str>,
     /// `None` if there is nothing to calculate.
     copies: Option<u64>,
+    /// Whether it makes the same of a message for every thing.
+    is_only_of_message: bool,
 }
 
 impl Template {
@@ -214,16 +237,22 @@ impl Template {
             return Ok(Self {
                 source: text.into(),
                 copies: None,
+                is_only_of_message: true,
             });
         }
-        let Checked { source, copies } = check(text, own)?;
+        let Checked {
+            source,
+            copies,
+            is_only_of_message,
+        } = check(text, own)?;
         // Read once now, so that one with a mistake is found now.
-        ENGINE
+        ENGINES[0]
             .template_from_str(&source)
             .map_err(|_| Fault::Broken)?;
         Ok(Self {
             source: source.into(),
             copies: Some(copies),
+            is_only_of_message,
         })
     }
 
@@ -231,7 +260,23 @@ impl Template {
     ///
     /// # Errors
     /// It has no result for it.
-    pub fn read(&self, said: &Said<'_>, mut variables: Variables) -> Result<String, NoResult> {
+    pub fn read(&self, said: &Said<'_>, variables: Variables) -> Result<String, NoResult> {
+        if !self.is_only_of_message {
+            return self.make(said, variables);
+        }
+        // Many things of one program listen to one topic with one template.
+        if let Some(made) = said.made.borrow().get(&self.source) {
+            return made.clone();
+        }
+        let made = self.make(said, variables);
+        let mut known = said.made.borrow_mut();
+        if known.len() < MAX_KNOWN {
+            known.insert(self.source.clone(), made.clone());
+        }
+        made
+    }
+
+    fn make(&self, said: &Said<'_>, mut variables: Variables) -> Result<String, NoResult> {
         let Some(copies) = self.copies else {
             return Ok(self.source.to_string());
         };
@@ -240,11 +285,11 @@ impl Template {
         if made > MAX_MADE {
             return Err(NoResult::Failed);
         }
-        variables.insert("value", Value::from(said.text));
+        variables.insert("value", Value::from(&*said.text));
         if let Some(parsed) = said.parsed() {
             variables.insert("value_json", parsed.value.clone());
         }
-        self.run(variables)
+        self.run(variables, made)
     }
 
     /// What it makes of `value`, for a command.
@@ -256,11 +301,15 @@ impl Template {
             return Ok(self.source.to_string());
         }
         variables.entry("value").or_insert(value);
-        self.run(variables)
+        self.run(variables, 0)
     }
 
-    fn run(&self, variables: Variables) -> Result<String, NoResult> {
-        let template = ENGINE
+    /// `made`: the bytes it has to do with.
+    fn run(&self, variables: Variables, made: u64) -> Result<String, NoResult> {
+        let steps = MAX_WORK.checked_div(made).unwrap_or(STEPS);
+        let level = FUEL.iter().position(|fuel| *fuel <= steps);
+        let engine = &ENGINES[level.unwrap_or(FUEL.len() - 1)];
+        let template = engine
             .template_from_str(&self.source)
             .map_err(|_| NoResult::Failed)?;
         let mut result = Limited(Vec::new());
@@ -304,12 +353,17 @@ fn no_result(error: &Error) -> NoResult {
     }
 }
 
-/// The engine with everything a template can use. There is nothing in it a
-/// template could change, so all of them share it.
-static ENGINE: LazyLock<Environment<'static>> = LazyLock::new(|| {
+/// The engine with everything a template can use, once for each number of steps.
+/// There is nothing in it a template could change, so all of them share it.
+static ENGINES: LazyLock<[Environment<'static>; 6]> = LazyLock::new(|| FUEL.map(engine));
+
+/// The steps of each of them.
+const FUEL: [u64; 6] = [STEPS, 2500, 600, 150, 40, 15];
+
+fn engine(steps: u64) -> Environment<'static> {
     let mut engine = Environment::empty();
     engine.set_undefined_behavior(UndefinedBehavior::Lenient);
-    engine.set_fuel(Some(STEPS));
+    engine.set_fuel(Some(steps));
     engine.set_recursion_limit(50);
     engine.set_formatter(|out, _, value| {
         out.write_str(&crate::text::value(value))
@@ -317,7 +371,7 @@ static ENGINE: LazyLock<Environment<'static>> = LazyLock::new(|| {
     });
     filters::add_to(&mut engine);
     engine
-});
+}
 
 /// The value given by the name `name` or as the argument `place`.
 fn option(

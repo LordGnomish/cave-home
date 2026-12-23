@@ -12,6 +12,9 @@ use std::collections::HashMap;
 const MAX_TOKENS: usize = 600;
 const MAX_BRACKETS: usize = 16;
 
+/// The most products in a template. Each is a call around the one before it.
+const MAX_PRODUCTS: usize = 64;
+
 /// The most copies of what it is given that a template can make.
 const MAX_COPIES: u64 = 10_000;
 
@@ -46,6 +49,8 @@ pub struct Checked {
     pub source: String,
     /// How many copies of what it is given it can make.
     pub copies: u64,
+    /// Whether it makes the same of a message for every thing.
+    pub is_only_of_message: bool,
 }
 
 /// Look at `template`, which can use the names `own` besides those every
@@ -56,10 +61,20 @@ pub fn check(template: &str, own: &[&str]) -> Result<Checked, Fault> {
     if tokens.clone().count() > MAX_TOKENS || tokens.clone().any(|t| t.depth > MAX_BRACKETS) {
         return Err(Fault::Large);
     }
+    let count = |block: &Block<'_>| {
+        let places = 0..block.tokens.len();
+        places
+            .filter(|place| is_product(&block.tokens, *place))
+            .count()
+    };
+    if blocks.iter().map(count).sum::<usize>() > MAX_PRODUCTS {
+        return Err(Fault::Large);
+    }
     let mut edits = Vec::new();
     let mut sizes = Sizes::default();
     for block in &blocks {
         check_names(block)?;
+        check_slices(&block.tokens)?;
         // The order counts where several begin at one place: the first one is
         // around the others.
         comparisons(&block.tokens, &mut edits)?;
@@ -77,7 +92,11 @@ pub fn check(template: &str, own: &[&str]) -> Result<Checked, Fault> {
             return Err(Fault::Unknown);
         }
     }
+    let is_only_of_message = |(name, place): &(&str, bool)| {
+        ["value", "value_json"].contains(name) || (*place && FUNCTIONS.contains(name))
+    };
     Ok(Checked {
+        is_only_of_message: sizes.free.iter().all(is_only_of_message),
         source: edited(template, edits),
         copies: sizes.total,
     })
@@ -107,7 +126,9 @@ fn check_names(block: &Block<'_>) -> Result<(), Fault> {
             Kind::Name => {
                 let is_called = next.is_some_and(|token| token.is('('));
                 match before(1) {
-                    Some(sign) if sign.is('|') => FILTERS.contains(&token.text),
+                    Some(sign) if sign.is('|') => {
+                        FILTERS.contains(&token.text) && names_what_is_there(&tokens[index..])
+                    }
                     Some(sign) if sign.is('.') => {
                         !is_called
                             || METHODS.contains(&token.text)
@@ -128,6 +149,50 @@ fn check_names(block: &Block<'_>) -> Result<(), Fault> {
             _ => true,
         };
         if !is_known {
+            return Err(Fault::Unknown);
+        }
+    }
+    Ok(())
+}
+
+/// Whether the filter `tokens` begin with is given the name of a filter or of
+/// a test that is there: `select('odd')`.
+fn names_what_is_there(tokens: &[Token<'_>]) -> bool {
+    let [filter, bracket, name, ..] = tokens else {
+        return true;
+    };
+    if !bracket.is('(') || name.kind != Kind::Text {
+        return true;
+    }
+    let name = name.text.trim_matches(['\'', '"']);
+    match filter.text {
+        "map" => FILTERS.contains(&name),
+        "select" | "reject" => TESTS.contains(&name),
+        _ => true,
+    }
+}
+
+/// `a[1:5:2]` is a part of `a`. One that goes backwards is not among what the
+/// engine can do with everything.
+fn check_slices(tokens: &[Token<'_>]) -> Result<(), Fault> {
+    for (index, bracket) in tokens.iter().enumerate().filter(|(_, t)| t.is('[')) {
+        let inside = tokens[index + 1..]
+            .iter()
+            .take_while(|token| token.depth > bracket.depth);
+        let mut own = inside.filter(|token| token.depth == bracket.depth + 1);
+        let mut colons = own.by_ref().filter(|token| token.is(':'));
+        if colons.nth(1).is_none() {
+            continue;
+        }
+        let step: Vec<&Token<'_>> = own.collect();
+        let is_forward = match step[..] {
+            [] => true,
+            [step] => {
+                step.kind == Kind::Number && step.text.parse().is_ok_and(|step: u32| step > 0)
+            }
+            _ => false,
+        };
+        if !is_forward {
             return Err(Fault::Unknown);
         }
     }

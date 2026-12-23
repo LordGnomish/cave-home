@@ -64,7 +64,7 @@ impl Kind for Event {
             return None;
         }
         self.last = Some(Happened {
-            at: moments::write_utc(around.time, Digits::Three),
+            at: moments::write_utc(around.time, Digits::Three)?,
             what,
             more,
         });

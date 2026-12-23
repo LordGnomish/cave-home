@@ -170,7 +170,7 @@ impl Sensor {
         } else if let Some(offset) = moment.offset {
             // Without one nobody knows when it is.
             let at = moment.at.assume_offset(offset);
-            self.value = Some(moments::write_utc(at, Digits::None));
+            self.value = moments::write_utc(at, Digits::None);
         }
     }
 }

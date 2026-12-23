@@ -65,6 +65,9 @@ fn offset(text: &str) -> Option<(&str, Option<UtcOffset>)> {
         return Some((text, None));
     };
     let digits: String = text[place + 1..].chars().filter(|c| *c != ':').collect();
+    if !digits.is_ascii() {
+        return None;
+    }
     let (hours, minutes) = match digits.len() {
         2 => (two_digits(&digits)?, 0),
         4 => (two_digits(&digits[..2])?, two_digits(&digits[2..])?),
@@ -106,11 +109,14 @@ pub fn write(at: PrimitiveDateTime, offset: Option<UtcOffset>, digits: Digits) -
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}{fraction}{offset}")
 }
 
-/// `at` in UTC.
-pub fn write_utc(at: OffsetDateTime, digits: Digits) -> String {
-    let at = at.to_offset(UtcOffset::UTC);
+/// `at` in UTC, `None` if that is in no year with four digits.
+pub fn write_utc(at: OffsetDateTime, digits: Digits) -> Option<String> {
+    let at = at.checked_to_offset(UtcOffset::UTC)?;
+    if at.year() < 1 {
+        return None;
+    }
     let naive = PrimitiveDateTime::new(at.date(), at.time());
-    write(naive, Some(UtcOffset::UTC), digits)
+    Some(write(naive, Some(UtcOffset::UTC), digits))
 }
 
 #[cfg(test)]
@@ -158,6 +164,8 @@ mod tests {
             "2026-12-23T10:20:30+1",
             "2026-12-23T10:20:30.",
             "2026-12-23Tä",
+            "2026-12-23T10:20:30+1ä2",
+            "2026-12-23T10:20:30+ä1",
         ];
         for text in none {
             assert_eq!(written(text), None, "{text}");
@@ -168,11 +176,20 @@ mod tests {
     fn a_moment_is_shown_in_utc() -> Result<(), &'static str> {
         let moment = read("2026-01-01T00:30:15.123456+01:00").ok_or("not read")?;
         let at = moment.at.assume_offset(moment.offset.ok_or("no offset")?);
-        assert_eq!(write_utc(at, Digits::None), "2025-12-31T23:30:15+00:00");
         assert_eq!(
-            write_utc(at, Digits::Three),
-            "2025-12-31T23:30:15.123+00:00"
+            write_utc(at, Digits::None).as_deref(),
+            Some("2025-12-31T23:30:15+00:00")
         );
+        assert_eq!(
+            write_utc(at, Digits::Three).as_deref(),
+            Some("2025-12-31T23:30:15.123+00:00")
+        );
+        // At the ends of the calendar.
+        for text in ["9999-12-31T23:59:59-01:00", "0001-01-01T00:00:00+01:00"] {
+            let moment = read(text).ok_or("not read")?;
+            let at = moment.at.assume_offset(moment.offset.ok_or("no offset")?);
+            assert_eq!(write_utc(at, Digits::None), None, "{text}");
+        }
         Ok(())
     }
 }

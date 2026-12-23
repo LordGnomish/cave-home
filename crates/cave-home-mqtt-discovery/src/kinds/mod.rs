@@ -150,11 +150,11 @@ fn heard(template: Option<&Template>, said: &Said<'_>, around: &Around<'_>) -> O
 
 fn read(template: Option<&Template>, said: &Said<'_>, variables: Variables) -> Option<String> {
     let Some(template) = template else {
-        return Some(said.text.to_owned());
+        return Some(said.text.to_string());
     };
     match template.read(said, variables) {
         Ok(text) => Some(text),
-        Err(NoResult::Missing) => Some(said.text.to_owned()),
+        Err(NoResult::Missing) => Some(said.text.to_string()),
         Err(NoResult::Failed) => None,
     }
 }
@@ -167,7 +167,7 @@ fn heard_if_there(
     around: &Around<'_>,
 ) -> Option<String> {
     template.map_or_else(
-        || Some(said.text.to_owned()),
+        || Some(said.text.to_string()),
         |template| template.read(said, around.variables()).ok(),
     )
 }

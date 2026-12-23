@@ -64,17 +64,48 @@ fn add_filters(engine: &mut Environment<'static>) {
     engine.add_filter("int", |value: &Value, more: Rest<Value>, named: Kwargs| {
         int(value, &more, &named)
     });
+    engine.add_filter("is_defined", |value: &Value| {
+        if value.is_undefined() {
+            return Err(missing());
+        }
+        Ok(value.clone())
+    });
     engine.add_filter("is_number", |value: &Value| is_number(value));
     engine.add_filter("items", filters::items);
-    engine.add_filter("join", join);
+    engine.add_filter("join", |value: &Value, more: Rest<Value>, named: Kwargs| {
+        let between = option(&more, 0, &named, "d")?;
+        let part = option(&more, 1, &named, "attribute")?;
+        named.assert_all_used()?;
+        join(value, between.as_ref(), part.as_ref())
+    });
     engine.add_filter("last", filters::last);
     engine.add_filter("length", length);
     engine.add_filter("count", length);
     engine.add_filter("list", filters::list);
     engine.add_filter("lower", |value: &Value| text::value(value).to_lowercase());
     engine.add_filter("map", filters::map);
-    engine.add_filter("max", filters::max);
-    engine.add_filter("min", filters::min);
+    engine.add_filter(
+        "max",
+        |state: &State, value: Value, more: Rest<Value>, named: Kwargs| {
+            let part = option(&more, 1, &named, "attribute")?;
+            named.assert_all_used()?;
+            match part {
+                Some(part) => outermost(&value, &part, Ordering::Greater),
+                None => filters::max(state, value),
+            }
+        },
+    );
+    engine.add_filter(
+        "min",
+        |state: &State, value: Value, more: Rest<Value>, named: Kwargs| {
+            let part = option(&more, 1, &named, "attribute")?;
+            named.assert_all_used()?;
+            match part {
+                Some(part) => outermost(&value, &part, Ordering::Less),
+                None => filters::min(state, value),
+            }
+        },
+    );
     engine.add_filter(
         "multiply",
         |value: &Value, more: &Value, default: Option<Value>| {
@@ -100,15 +131,27 @@ fn add_filters(engine: &mut Environment<'static>) {
     );
     engine.add_filter("select", filters::select);
     engine.add_filter("sort", filters::sort);
-    engine.add_filter("split", filters::split);
     engine.add_filter("string", |value: &Value| text::value(value));
-    engine.add_filter("sum", filters::sum);
+    engine.add_filter("sum", |value: &Value, more: Rest<Value>, named: Kwargs| {
+        let part = option(&more, 0, &named, "attribute")?;
+        let start = option(&more, 1, &named, "start")?;
+        named.assert_all_used()?;
+        sum(value, part.as_ref(), start)
+    });
     engine.add_filter("title", |value: &Value| {
         filters::title(text::value(value).into())
     });
     engine.add_filter("to_json", |value: &Value| as_json(value, false));
     engine.add_filter(TO_JSON_SPACED, |value: &Value| as_json(value, true));
-    engine.add_filter("trim", |value: &Value| text::value(value).trim().to_owned());
+    engine.add_filter("trim", |value: &Value, more: Rest<Value>, named: Kwargs| {
+        let signs = option(&more, 0, &named, "chars")?;
+        named.assert_all_used()?;
+        let text = text::value(value);
+        Ok::<_, Error>(match signs.as_ref().and_then(Value::as_str) {
+            Some(signs) => text.trim_matches(|c| signs.contains(c)).to_owned(),
+            None => text.trim().to_owned(),
+        })
+    });
     engine.add_filter("upper", |value: &Value| text::value(value).to_uppercase());
 }
 
@@ -168,6 +211,18 @@ fn add_tests(engine: &mut Environment<'static>) {
     engine.add_test("eq", tests::is_eq);
     engine.add_test("ne", tests::is_ne);
     engine.add_test("in", tests::is_in);
+    for (names, is) in [
+        (["gt", "greaterthan", ">"], Ordering::Greater),
+        (["lt", "lessthan", "<"], Ordering::Less),
+    ] {
+        for name in names {
+            engine.add_test(name, move |a: &Value, b: &Value| Ok(compare(a, b)? == is));
+        }
+    }
+    engine.add_test("ge", |a: &Value, b: &Value| Ok(compare(a, b)?.is_ge()));
+    engine.add_test("le", |a: &Value, b: &Value| Ok(compare(a, b)?.is_le()));
+    engine.add_test("equalto", tests::is_eq);
+    engine.add_test("==", tests::is_eq);
     engine.add_test("is_number", |value: &Value| is_number(value));
 }
 
@@ -352,17 +407,18 @@ fn all(values: &[Value]) -> Value {
     }
 }
 
+fn whole(value: &Value) -> Option<i128> {
+    let is_whole = value.is_integer() || value.kind() == ValueKind::Bool;
+    is_whole
+        .then(|| i128::try_from(value.clone()).ok())
+        .flatten()
+}
+
 /// `a * b`: of two numbers, or a text as often as the number says.
 fn times(a: &Value, b: &Value) -> Result<Value, Error> {
     if a.is_undefined() || b.is_undefined() {
         return Err(missing());
     }
-    let whole = |value: &Value| {
-        let is_whole = value.is_integer() || value.kind() == ValueKind::Bool;
-        is_whole
-            .then(|| i128::try_from(value.clone()).ok())
-            .flatten()
-    };
     let numbers = whole(a).zip(whole(b));
     if let Some(product) = numbers.and_then(|(a, b)| a.checked_mul(b)) {
         return Ok(product.into());
@@ -399,7 +455,58 @@ fn compare(a: &Value, b: &Value) -> Result<Ordering, Error> {
     }
 }
 
-fn join(value: &Value, between: Option<&Value>) -> Result<String, Error> {
+/// What `item` has at `path`: `name`, `name.inside` or a number.
+fn part(item: &Value, path: &Value) -> Result<Value, Error> {
+    let Some(path) = path.as_str() else {
+        return item.get_item(path);
+    };
+    path.split('.').try_fold(item.clone(), |item, name| {
+        name.parse::<usize>().map_or_else(
+            |_| item.get_attr(name),
+            |place| item.get_item(&Value::from(place)),
+        )
+    })
+}
+
+/// The item in `values` whose `part` is the largest or the smallest one.
+fn outermost(values: &Value, path: &Value, is: Ordering) -> Result<Value, Error> {
+    let mut found: Option<(Value, Value)> = None;
+    for item in values.try_iter()? {
+        let own = part(&item, path)?;
+        let is_further = match &found {
+            Some((_, known)) => compare(&own, known)? == is,
+            None => true,
+        };
+        if is_further {
+            found = Some((item, own));
+        }
+    }
+    Ok(found.map_or(Value::UNDEFINED, |(item, _)| item))
+}
+
+fn sum(values: &Value, path: Option<&Value>, start: Option<Value>) -> Result<Value, Error> {
+    let mut whole = Some(0_i128);
+    let mut sum = 0.0;
+    let items = values.try_iter()?.map(|item| match path {
+        Some(path) => part(&item, path),
+        None => Ok(item),
+    });
+    for item in start.into_iter().map(Ok).chain(items) {
+        let item = item?;
+        if item.is_undefined() {
+            return Err(missing());
+        }
+        let value = (item.kind() != ValueKind::String).then(|| number(&item));
+        sum += value.flatten().ok_or_else(|| failed("this is no number"))?;
+        let own = item.is_integer().then(|| i128::try_from(item).ok());
+        whole = whole
+            .zip(own.flatten())
+            .and_then(|(sum, own)| sum.checked_add(own));
+    }
+    Ok(whole.map_or_else(|| Value::from(sum), Value::from))
+}
+
+fn join(value: &Value, between: Option<&Value>, path: Option<&Value>) -> Result<String, Error> {
     let between = between.map(text::value).unwrap_or_default();
     let mut joined = String::new();
     if value.is_undefined() {
@@ -409,6 +516,10 @@ fn join(value: &Value, between: Option<&Value>) -> Result<String, Error> {
         if index > 0 {
             joined.push_str(&between);
         }
+        let item = match path {
+            Some(path) => part(&item, path)?,
+            None => item,
+        };
         joined.push_str(&text::value(&item));
         if joined.len() > MAX_MADE {
             return Err(failed("this is too long"));
@@ -441,7 +552,25 @@ fn format(state: &State, pattern: &Value, values: Rest<Value>) -> Result<Value, 
             return Err(failed("this is too long"));
         }
     }
-    filters::format(state, pattern, values)
+    // Python takes what is before the point of a number for `%d`.
+    let mut signs = text.split('%').skip(1);
+    let mut kinds = Vec::new();
+    while let Some(sign) = signs.next() {
+        if sign.is_empty() {
+            // `%%`, and what stands behind it is text.
+            signs.next();
+            continue;
+        }
+        kinds.extend(sign.chars().find(|c| c.is_alphabetic()));
+    }
+    let values = values.iter().enumerate().map(|(place, value)| {
+        let is_whole = matches!(kinds.get(place), Some('d' | 'i' | 'u'));
+        let is_number = matches!(value.kind(), ValueKind::Number | ValueKind::Bool);
+        let number = number(value).filter(|_| is_whole && is_number && !value.is_integer());
+        let whole = number.and_then(text::whole);
+        whole.map_or_else(|| value.clone(), Value::from)
+    });
+    filters::format(state, pattern, Rest(values.collect()))
 }
 
 /// `value` as JSON, with or without a space behind each comma and colon.
@@ -489,6 +618,16 @@ fn method(state: &State, value: &Value, name: &str, given: &[Value]) -> Result<V
             ("split", 1) => match argument(0).unwrap_or_default() {
                 empty if empty.is_empty() => Err(failed("there is nothing to split at")),
                 sign => Ok(text.split(&sign).map(Value::from).collect()),
+            },
+            ("split", 2) => match (argument(0).unwrap_or_default(), whole(&given[1])) {
+                (sign, Some(count)) if !sign.is_empty() => Ok(usize::try_from(count).map_or_else(
+                    |_| text.split(&sign).map(Value::from).collect(),
+                    |count| {
+                        let parts = text.splitn(count.saturating_add(1), &sign);
+                        parts.map(Value::from).collect()
+                    },
+                )),
+                _ => Err(failed("there is nothing to split at")),
             },
             ("startswith", 1) => Ok(text.starts_with(&argument(0).unwrap_or_default()).into()),
             ("endswith", 1) => Ok(text.ends_with(&argument(0).unwrap_or_default()).into()),

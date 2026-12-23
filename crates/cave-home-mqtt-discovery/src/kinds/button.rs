@@ -38,7 +38,7 @@ impl Kind for Button {
             return Err(AskError::NotSupported);
         }
         let payload = worded(self.command_template.as_ref(), &*self.press, around, [])?;
-        self.pressed = Some(moments::write_utc(around.time, Digits::AsNeeded));
+        self.pressed = moments::write_utc(around.time, Digits::AsNeeded);
         Ok(vec![(self.command_topic.clone(), payload)])
     }
 }

@@ -115,7 +115,7 @@ impl Template {
         let word = self
             .is_on
             .as_ref()
-            .map_or_else(|| Some(said.text.to_owned()), read);
+            .map_or_else(|| Some(said.text.to_string()), read);
         match word.as_deref() {
             Some("on") => self.state.is_on = Some(true),
             Some("off") => self.state.is_on = Some(false),
