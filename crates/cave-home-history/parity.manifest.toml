@@ -9,29 +9,36 @@
 # timelines with duration-in-state, and EN/DE/TR phrasing.
 #
 # The engine is pure: std-only, no external crates, no clock, no network, no
-# storage. It operates on in-memory slices the storage layer will feed. The
-# on-disk storage engine of ADR-023 (WAL + columnar/LSM segments, write path +
-# compaction, query interface, ingestion endpoints, core recorder integration)
-# is storage/IO-bound and deferred to Phase 1b — each item is enumerated below
-# with an ADR-023 disposition.
+# storage. It operates on in-memory slices.
+#
+# Since 2026-12-23 the crate also has the store on disk (feature `store`): a
+# write-ahead log, sorted and compressed segments, compaction, roll-up and
+# eviction, and the questions; and the recorder (feature `recorder`), which
+# writes down what happens in the home of cave-home-hub.
 #
 # Port method: the analytics are implemented from *public, well-known
 # algorithms and definitions* (trapezoidal rule, population standard deviation,
 # linear-interpolation percentiles, Steinarsson's LTTB), all of which are
-# standard textbook / public-paper material and Apache-2.0-compatible. No GPL
-# source was read; the deferred storage layer will be a line-by-line port of the
-# permissive upstreams named in ADR-023.
+# standard textbook / public-paper material and Apache-2.0-compatible. The
+# store is written anew in the way of the storage engine of InfluxDB 2.x; none
+# of its source was read, and nothing of it is transcribed (amendment of
+# ADR-023). The coding of times and numbers follows the paper on Gorilla. What
+# is kept for how long and how averages and meters are calculated follows the
+# recorder and the sensor statistics of Home Assistant (Apache-2.0), which were
+# read for their behaviour. No GPL source was read.
 
 [crate]
 name             = "cave-home-history"
 upstream_repo    = "influxdata/influxdb (MIT, embedded default) + timescale/timescaledb (Apache-2.0, opt-in) + VictoriaMetrics/VictoriaMetrics (Apache-2.0, opt-in)"
-port_method      = "spec-based (analytics engine) + line-by-line (storage layer, deferred)"
+port_method      = "spec-based (analytics engine) + behavioural-reimplementation (store and recorder)"
 upstream_license = "Apache-2.0"
 spec_sources     = [
     "Trapezoidal rule for numerical integration (area under the curve) — standard numerical-analysis definition",
     "Population standard deviation σ = sqrt(Σ(x−μ)²/n) — standard descriptive-statistics definition",
     "Linear-interpolation percentile (NIST/Excel PERCENTILE.INC method) for median and p95",
     "Steinarsson, S. (2013) 'Downsampling Time Series for Visual Representation' — Largest-Triangle-Three-Buckets (LTTB) algorithm, public MSc thesis",
+    "Pelkonen et al. (2015) 'Gorilla: A Fast, Scalable, In-Memory Time Series Database', PVLDB 8(12) — delta-of-delta times and XOR numbers",
+    "home-assistant/core 2026.5.2 (Apache-2.0), homeassistant/components/recorder/{const,__init__,core,statistics}.py and homeassistant/components/sensor/recorder.py — read for the behaviour",
     "ADR-023 retention-ladder model (raw / 1-min / 1-hr tiers) — cave-home design doc",
 ]
 ported_at        = "2026-05-29"
@@ -43,11 +50,16 @@ linux_min_kernel = "7.1"
 # implemented and tested in full; the storage/IO layer remains and is entirely
 # ADR-justified Phase 1b. Charter §8 no-backcompat applies (no legacy schema
 # import). Charter §7 always-latest (no pinned-snapshot mode).
-fill_ratio              = 0.30
-fill_ratio_basis        = "history processing engine — aggregation/downsampling, window statistics (stddev/integral/time-weighted-mean/rate), retention/roll-up classification, LTTB + min/max decimation, gap detection, typed state-history with duration-in-state, EN/DE/TR phrasing — fully implemented & tested; on-disk storage engine + ingestion + core integration deferred"
+#
+# How the number comes about: of the ten areas ADR-023 names or implies (the
+# analytics, log, segments, compaction and roll-up, eviction and limit,
+# recorder, questions; a query language, network ingestion, other back-ends)
+# the first seven are there. It counts areas, not lines of the upstreams.
+fill_ratio              = 0.70
+fill_ratio_basis        = "7 of 10 areas: analytics, write-ahead log, segments, compaction + roll-up, eviction + size limit, recorder, questions; not there: query language, network ingestion, TimescaleDB/VictoriaMetrics back-ends"
 test_port_ratio         = 0.0   # tests designed from spec/algorithm, not ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-023 phase disposition
-honest_ratio            = 1.00  # 0.30 / (0.30 + unjustified_gap=0)
+honest_ratio            = 1.00  # 0.70 / (0.70 + unjustified_gap=0)
 
 # ---- mapped (real implementation present in this crate) --------------------
 
@@ -95,32 +107,65 @@ ours = "src/state_history.rs::{StateSample,StateTimeline}"
 spec = "Grandma-friendly EN/DE/TR chart phrasing (Charter §6.3, ADR-007, ADR-023)"
 ours = "src/label.rs::{average,no_data,time_in_state,humanize_duration}"
 
-# ---- unmapped (NOT in this crate; ADR-023 Phase 1b disposition) ------------
+[[mapped]]
+spec = "Write-ahead log: one checksummed record per save, read up to the last whole one after a power cut"
+ours = "src/store/log.rs::{Log,read_log}"
+
+[[mapped]]
+spec = "Sorted segments by entity and time: delta-of-delta times, digit deltas and XOR numbers, a dictionary of words, checksums per block and index"
+ours = "src/store/{segment,coding,bits}.rs"
+
+[[mapped]]
+spec = "Flush, compaction and roll-up to averages of five minutes and an hour; a file names the ones it replaces, so no step can be interrupted harmfully"
+ours = "src/store/tidy.rs"
+
+[[mapped]]
+spec = "Eviction by age (retention::RetentionPolicy) and by a limit for all files; a full disk stops the writing only"
+ours = "src/store/{tidy,history}.rs, src/store/mod.rs::{Settings,Keep}"
+
+[[mapped]]
+spec = "Time-weighted averages, smallest, largest and growth of a meter with its reset at less than 90 % (Home Assistant sensor statistics)"
+ours = "src/store/window.rs::{windows_of,Meter,Sum}"
+
+[[mapped]]
+spec = "Questions: states between two times, state at a time, last change, a line of at most N points, statistics per hour/day/week/month in a time zone, events in order"
+ours = "src/store/{query,zone}.rs"
+
+[[mapped]]
+spec = "Recorder of the running home: never holds up the bus, bounded queue with a count of what is lost, entities left out by id or kind, a clock that starts in 1970"
+ours = "src/recorder/"
+
+# ---- unmapped (NOT in this crate) ------------------------------------------
 
 [[unmapped]]
-area     = "On-disk storage engine: write-ahead log + columnar/LSM segment files"
+area     = "Attributes other than name, unit, device class and state class"
 priority = "phase-1b"
-note     = "ADR-023: the durable storage engine (WAL for crash-safety + columnar/LSM segments for year-scale retention) is storage/IO-bound. This pure analytics engine operates on the in-memory slices that layer reads back. Line-by-line port of the permissive InfluxDB 2.0 storage engine."
+note     = "ADR-023: a change of an attribute alone is not recorded: brightness of a light, the temperature a thermostat measures. Home Assistant keeps all attributes for ten days."
 
 [[unmapped]]
-area     = "Write path + compaction"
+area     = "last_reset of a meter, circular averages (wind direction), conversion of units"
 priority = "phase-1b"
-note     = "ADR-023: ingest buffering, flush-to-segment, and background compaction/roll-up execution are IO-bound and live with the storage engine. This crate already decides *what* to roll up and evict (retention::RetentionPolicy::partition); the storage layer executes it on disk."
+note     = "ADR-023: a meter of the class `total` is never taken to have begun again; an average of angles is the plain one; numbers are averaged in the unit they were said in."
 
 [[unmapped]]
-area     = "Query / SQL-ish interface"
+area     = "Page in the Portal, start in `cave-home run`, backup and removal of the history of one entity"
 priority = "phase-1b"
-note     = "ADR-023: the Flux-style query layer that selects ranges and series sits over the storage engine. cave-home's UX surfaces phrased results (src/label.rs), never a raw query — queries are an internal storage concern, deferred with it."
+note     = "ADR-023: the interface is there (recorder::Recorder, store::History); the crates that use it are later items."
+
+[[unmapped]]
+area     = "Query / SQL-ish interface (Flux)"
+priority = "permanent"
+note     = "Amendment of ADR-023: the questions a home asks are methods of store::History. cave-home's UX surfaces phrased results (src/label.rs), never a raw query."
+
+[[unmapped]]
+area     = "TimescaleDB and VictoriaMetrics as back-ends"
+priority = "phase-2"
+note     = "ADR-023 has them as an option for those who run them already."
 
 [[unmapped]]
 area     = "InfluxDB / Prometheus-style ingestion endpoints"
 priority = "phase-1b"
 note     = "ADR-023: network line-protocol / remote-write ingestion is network-bound. It maps wire samples onto sample::Sample then feeds this engine unchanged — no new analytics logic."
-
-[[unmapped]]
-area     = "cave-home-core recorder integration"
-priority = "phase-1b"
-note     = "ADR-023: wiring sensor State changes into the history store (and back out as chart tiles) lands once cave-home-core's entity/state API stabilises. The engine is already core-agnostic and crate-independent."
 
 [[unmapped]]
 area     = "Legacy SQLite-recorder schema import / pre-existing snapshot mode"
@@ -160,3 +205,27 @@ ours         = "src/state_history.rs::tests"
 [[spec_test]]
 designed_for = "Grandma-friendly UX carries no implementation jargon (Charter §6.3)"
 ours         = "src/label.rs::tests::ui_strings_carry_no_implementation_jargon"
+
+[[spec_test]]
+designed_for = "A power cut at every single operation of the disk, on a disk that keeps no more than a file system promises"
+ours         = "src/store/tests/power.rs, src/store/tests/disk.rs"
+
+[[spec_test]]
+designed_for = "Random histories compared with a plain list, through flushes, compaction, roll-up, eviction and restarts"
+ours         = "src/store/tests/model.rs"
+
+[[spec_test]]
+designed_for = "Full disk, damaged files, newer version, size limit, wrong clock, reading while writing"
+ours         = "src/store/tests/trouble.rs"
+
+[[spec_test]]
+designed_for = "The questions, with the days on which the clock changes"
+ours         = "src/store/tests/questions.rs"
+
+[[spec_test]]
+designed_for = "How much a day of 200 sensors writes; two years; a store of version 1"
+ours         = "src/store/tests/{scale,version}.rs, examples/much_history.rs (by hand)"
+
+[[spec_test]]
+designed_for = "The recorder in a running home; dating with a wrong clock; the bounded queue"
+ours         = "tests/recorder.rs, src/recorder/tests.rs"

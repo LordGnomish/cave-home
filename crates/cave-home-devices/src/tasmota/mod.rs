@@ -182,6 +182,11 @@ async fn run(
                 .await;
         }
     }
+    // Whoever is about to send an order gets an answer as well. One that comes
+    // into a queue nobody reads any more would stay there as long as somebody
+    // can send, and that is whoever waits for the answer.
+    orders.close();
+    while orders.recv().await.is_some() {}
     devices.leave();
 }
 
