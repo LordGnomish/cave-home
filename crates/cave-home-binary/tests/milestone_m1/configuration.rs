@@ -894,6 +894,14 @@ async fn rules_in_a_file_of_their_own_keep_their_own_copy() -> TestResult {
     let told = refused(&["check-automations", "--data-dir", "/nowhere", &rules_file])?;
     assert!(told.contains("where your home is"), "{told}");
 
+    // A slip in the other file does not hide where they are.
+    let settings = fs::read_to_string(path.join(FILE))?;
+    write(&folder, FILE, &format!("{settings}wled: \"\n"))?;
+    let after = said(path).await?;
+    let expected = format!("your home follows 1 rule from {rules_file}");
+    assert_eq!(follows(&after)?, expected, "{after:#?}");
+    write(&folder, FILE, &settings)?;
+
     fs::rename(path.join("rules.yaml"), path.join("tea.yaml"))?;
     let after = said(path).await?;
     let expected = format!(
@@ -906,6 +914,38 @@ async fn rules_in_a_file_of_their_own_keep_their_own_copy() -> TestResult {
     assert!(
         after.contains(&"configuration.yaml, line 2: there is no file `rules.yaml`".to_owned()),
         "{after:#?}"
+    );
+    Ok(())
+}
+
+/// Somebody has taken all rules out, and later they write one with a slip. Those
+/// from long ago do not come back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rules_that_were_taken_out_stay_out() -> TestResult {
+    let tea = "[{alias: Tea, triggers: [{trigger: time, at: \"16:00\"}], actions: [{delay: 1}]}]\n";
+    let folder = home_with(&[("automations.yaml", tea)])?;
+    let path = folder.path();
+    let last = |lines: Vec<String>| lines.last().cloned().ok_or("it said nothing");
+    let first = last(said(path).await?)?;
+    assert!(
+        first.starts_with("your home follows 1 rule from"),
+        "{first}"
+    );
+    write(&folder, FILE, "automation: []\n")?;
+    let without = last(said(path).await?)?;
+    assert!(
+        without.starts_with("your home follows no rules: "),
+        "{without}"
+    );
+    write(
+        &folder,
+        FILE,
+        &format!("automation: {}", tea.replace("alias", "alais")),
+    )?;
+    let with_a_slip = last(said(path).await?)?;
+    assert!(
+        with_a_slip.starts_with("your home follows no rules until"),
+        "{with_a_slip}"
     );
     Ok(())
 }

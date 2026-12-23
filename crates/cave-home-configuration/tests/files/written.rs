@@ -3,7 +3,7 @@
 //! with its lines.
 
 use crate::support::{Folder, TestResult, content, shown};
-use cave_home_configuration::{Configuration, Secrets, text_of};
+use cave_home_configuration::{Configuration, Node, Secrets, text_of};
 use std::fmt::Write as _;
 
 #[test]
@@ -207,5 +207,47 @@ fn sections_are_written_as_a_file_that_reads_the_same() -> TestResult {
         assert_eq!(before?, after?);
     }
     assert_eq!(copy.files[0].name, "copy.yaml");
+    Ok(())
+}
+
+/// What a file has in it can stay there.
+#[test]
+fn a_section_can_be_written_as_the_file_it_comes_from() -> TestResult {
+    let folder = Folder::with(&[
+        ("a.yaml", "- alias: Tea\n"),
+        ("our rules/b: \"1\".yaml", "- alias: Bath\n"),
+    ])?;
+    folder.write("configuration.yaml", "automation:\n")?;
+    let place = folder.read()?.sections[0].place.clone();
+    let all_of = |file: &str| Node::of_file(&place, file);
+    let absolute = folder.path().join("a.yaml").display().to_string();
+    let text = text_of(&[
+        ("automation".to_owned(), all_of("a.yaml")),
+        ("automation 2".to_owned(), all_of("our rules/b: \"1\".yaml")),
+        ("automation 3".to_owned(), all_of(&absolute)),
+    ]);
+    assert_eq!(
+        text,
+        format!(
+            "automation: !include a.yaml\n\
+             automation 2: !include \"our rules/b: \\\"1\\\".yaml\"\n\
+             automation 3: !include \"{absolute}\"\n"
+        )
+    );
+    folder.write("configuration.yaml", &text)?;
+    let home = folder.read()?;
+    let sections = home.sections.iter();
+    let read: Result<Vec<String>, _> = sections
+        .map(|one| {
+            one.content
+                .as_ref()
+                .map(shown)
+                .map_err(|told| crate::support::told(told))
+        })
+        .collect();
+    assert_eq!(
+        read?,
+        ["[{alias: Tea}]", "[{alias: Bath}]", "[{alias: Tea}]"]
+    );
     Ok(())
 }
