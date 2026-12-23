@@ -7,10 +7,11 @@
 //!
 //! # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py`
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use minijinja::value::Value as JinjaValue;
-use minijinja::{Environment, Error as JinjaError};
+use minijinja::{Environment, Error as JinjaError, ErrorKind as JinjaErrorKind};
 use parking_lot::RwLock;
 use serde_json::Value;
 use time::OffsetDateTime;
@@ -234,6 +235,56 @@ impl Template {
             .parse::<f64>()
             .is_ok_and(|n| n.is_finite() && n.abs() > 0.0);
         Ok(is_number_but_zero || matches!(lower.as_str(), "true" | "yes" | "on" | "enable"))
+    }
+}
+
+/// What templates can use, for a look at one before it ever runs. The answers
+/// come from the engine itself, with a home that has no states, so that they
+/// are those a template gets when it runs.
+pub(crate) struct Names(Environment<'static>);
+
+impl Names {
+    pub(crate) fn new() -> Self {
+        let bus = Arc::new(crate::event_bus::InMemoryEventBus::new());
+        let mut env = Environment::new();
+        Template::register_extensions(&mut env, Arc::new(StateMachine::new(bus)));
+        Self(env)
+    }
+
+    /// The names `src` looks up without having set them itself, functions
+    /// among them; `None` if it is not a template that can be read.
+    pub(crate) fn looked_up(&self, src: &str) -> Option<BTreeSet<String>> {
+        let template = self.0.template_from_str(src).ok()?;
+        Some(template.undeclared_variables(false).into_iter().collect())
+    }
+
+    /// Whether there is a function or a variable `name`.
+    pub(crate) fn has(&self, name: &str) -> bool {
+        self.0
+            .render_str(&format!("{{{{ {name} is defined }}}}"), ())
+            .is_ok_and(|answer| answer.eq_ignore_ascii_case("true"))
+    }
+
+    pub(crate) fn has_filter(&self, name: &str) -> bool {
+        self.answers(
+            &format!("{{{{ none|{name} }}}}"),
+            JinjaErrorKind::UnknownFilter,
+        )
+    }
+
+    pub(crate) fn has_test(&self, name: &str) -> bool {
+        self.answers(
+            &format!("{{{{ none is {name} }}}}"),
+            JinjaErrorKind::UnknownTest,
+        )
+    }
+
+    /// Whether `src` ends in anything but the error `unknown`.
+    fn answers(&self, src: &str, unknown: JinjaErrorKind) -> bool {
+        self.0
+            .render_str(src, ())
+            .err()
+            .is_none_or(|err| err.kind() != unknown)
     }
 }
 

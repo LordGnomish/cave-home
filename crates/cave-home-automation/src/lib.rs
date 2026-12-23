@@ -18,6 +18,8 @@
 //! - [`service`] — `Service`, `ServiceCall`, `ServiceRegistry`,
 //!   `SupportsResponse`.
 //! - [`automation`] — triggers, conditions, actions, engine.
+//! - [`rules`] — rules from the text of an `automations.yaml`, or what a
+//!   person has to change in it.
 //! - [`script`] — sequence runner (delay / choose / repeat / if /
 //!   `wait_for_trigger` / service / scene).
 //! - [`scene`] — snapshot + activate.
@@ -36,6 +38,7 @@ pub mod context;
 pub mod error;
 pub mod event_bus;
 mod num;
+pub mod rules;
 pub mod scene;
 pub mod script;
 pub mod service;
