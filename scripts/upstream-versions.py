@@ -403,7 +403,7 @@ class Wish:
     cargo chooses by itself are one."""
 
     library: str
-    numbers: tuple | None
+    numbers: tuple | None  # of one of them: the step is the same
     asked: set = dataclasses.field(default_factory=set)
     crates: dict = dataclasses.field(default_factory=dict)  # and the kind of dependency
 
@@ -427,7 +427,6 @@ def wishes(depends):
         asks = numbers(asks[1]) if asks else None
         wish = found.setdefault((library, step(asks) if asks else version), Wish(library, asks))
         wish.asked.add(version)
-        wish.numbers = asks and min(asks, wish.numbers)
         if crate:
             wish.crates[crate] = min(kind, wish.crates.get(crate, kind), key=list(KINDS).index)
     return list(found.values())

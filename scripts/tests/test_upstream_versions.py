@@ -305,6 +305,8 @@ class Manifests(Case):
         self.assertEqual(
             self.follows('upstream_repo = "none: the documents about door phones, and example/lamps for how a lamp looks"'),
             [("Door phone specification", "2.1"), ("example/lamps", "names no release")])
+        self.assertEqual(self.follows('upstream_repo = "none: example/lamps, and example/doors for its hinges"'),
+                         [("example/doors for its hinges", "names no release"), ("example/lamps", "names no release")])
         self.assertEqual(self.follows('upstream_repo = "first-party (the documents about door phones + our rules)"'),
                          [("Door phone specification", "2.1")])
 
