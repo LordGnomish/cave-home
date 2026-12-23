@@ -5,9 +5,9 @@
 //! for it, release 2026.5.2. The home asks an entity for nothing else, and
 //! refuses what a person asks of an entity that cannot do it.
 //!
-//! It belongs to every report: what one leaves out, the entity cannot do any
-//! more. While nobody knows how the entity is, and after a restart, the home
-//! goes by what was said last.
+//! It belongs to every report, also to one of `unknown`: what a report leaves
+//! out, the entity cannot do any more. While a device cannot be reached, and
+//! after a restart, the home goes by what was said last.
 //!
 //! - `supported_features` is a number, the sum of the constants here:
 //!   `json!(cover::OPEN | cover::CLOSE | cover::STOP)`.

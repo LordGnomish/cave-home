@@ -78,11 +78,9 @@ impl OwnEntity {
     }
 
     /// Write down what the device has reported: `state`, `on` say, and all of
-    /// its `attributes`. Those that are left out are gone.
-    ///
-    /// A state of `unknown` or `unavailable` says nothing about the device.
-    /// What it can do ([`feature`](crate::feature)) stays then as it was, unless
-    /// the attributes say something else about it.
+    /// its `attributes`. Those that are left out are gone, also those that say
+    /// what it can do ([`feature`](crate::feature)). So an adapter that does not
+    /// know how its device is reports `unknown` together with them.
     ///
     /// Only a device says what its state is. An adapter does not report what
     /// it has just asked the device for. As a report comes from the device,
@@ -250,7 +248,7 @@ impl Home {
                 adapter.was_closing = state == "closing";
             }
         }
-        let attributes = self.inner.remember(entity_id, state, attributes);
+        self.inner.remember(entity_id, &attributes);
         self.inner.write(entity_id, state, attributes);
         Ok(())
     }
@@ -313,23 +311,15 @@ impl Inner {
         self.known.read().abilities(entity_id)
     }
 
-    /// Remember what `entity_id` can do from a report of it, `said` with
-    /// `state`. Returns what stands in the state then: whoever does not know
-    /// how the device is does not say that it can do nothing any more.
-    fn remember(&self, entity_id: &str, state: &str, mut said: Attributes) -> Attributes {
-        let before = self.abilities(entity_id);
-        if let STATE_UNKNOWN | STATE_UNAVAILABLE = state {
-            for (name, value) in &before {
-                said.entry(name.clone()).or_insert_with(|| value.clone());
-            }
-        }
+    /// Remember what `entity_id` can do from a report of it, in which it has
+    /// `said` this.
+    fn remember(&self, entity_id: &str, said: &Attributes) {
         let domain = entity_id.split_once('.').map_or("", |(domain, _)| domain);
-        let now = abilities::of(domain, &said);
-        if now != before {
+        let now = abilities::of(domain, said);
+        if now != self.abilities(entity_id) {
             self.known.write().set_abilities(entity_id, now);
             self.has_changed();
         }
-        said
     }
 
     fn added(&self, entity_id: &str) -> Result<(), Refused> {

@@ -4,10 +4,12 @@
 //! An adapter reports it together with the state ([`crate::feature`]), and it
 //! holds as well while nobody knows how the device is: a heater that cannot be
 //! reached for a moment is one that takes a temperature all the same. So the
-//! home remembers it, and it stands in the state of an entity that is
-//! `unknown` or `unavailable`. In Home Assistant it does too, release 2026.5.2:
-//! the `capability_attributes` of the components, the `supported_features` and
-//! what the entity is (`__async_calculate_state`, `helpers/entity.py`).
+//! home remembers it, and it stands in the state of an entity that cannot be
+//! reached, or is back and has not reported yet. In Home Assistant it does too,
+//! release 2026.5.2: the `capability_attributes` of the components, the
+//! `supported_features` and what the entity is (`__async_calculate_state`,
+//! `helpers/entity.py`). There all of that comes from the entity as it is now,
+//! and here from its last report, which counts in full whatever the state is.
 //!
 //! It is there after a restart, as in the registry of Home Assistant
 //! (`capabilities` and `supported_features` of a `RegistryEntry`,
