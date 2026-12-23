@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! One event of a series that is different from the others.
 
-use crate::support::{TestResult, calendar, shown};
+use crate::support::{TestResult, calendar, clock, shown};
+use cave_home_calendar::feed::Event;
 use time::macros::datetime;
 
 const CHOIR: &str = "BEGIN:VEVENT
@@ -99,6 +100,18 @@ fn from_one_on() -> TestResult {
         at(26, "20:00", "21:00", "Choir"),
     ];
     assert_eq!(january(&format!("{CHOIR}{change}"))?, expected);
+    // Each of them still says which one it was.
+    let changed = calendar(&format!("{CHOIR}{change}"))?;
+    let (from, to) = (
+        datetime!(2027-01-05 0:00 UTC),
+        datetime!(2027-03-01 0:00 UTC),
+    );
+    let events = changed.events(&clock("UTC")?, from, to, 10);
+    let ids: Vec<_> = events.iter().filter_map(Event::recurrence_id).collect();
+    assert_eq!(
+        ids,
+        ["20270111T190000", "20270118T190000", "20270125T190000"]
+    );
     let ends = change.replace("SUMMARY:Choir", "STATUS:CANCELLED");
     assert_eq!(january(&format!("{CHOIR}{ends}"))?, expected[..1]);
     Ok(())

@@ -207,6 +207,16 @@ fn the_nights_in_which_clocks_are_turned() -> TestResult {
         nightly("Europe/Berlin", own, spring.0, spring.1)?[1],
         "2027-03-28T03:30:00+02:00 2027-03-28T04:00:00+02:00 ."
     );
+    // On the same days, long after the clocks were turned.
+    let morning = "DTSTART:20270101T100000";
+    let mornings = |(from, to)| nightly("Europe/Berlin", morning, from, to);
+    assert_eq!(
+        [&mornings(spring)?[1], &mornings(autumn)?[1]],
+        [
+            "2027-03-28T10:00:00+02:00 2027-03-28T10:30:00+02:00 .",
+            "2027-10-31T10:00:00+01:00 2027-10-31T10:30:00+01:00 ."
+        ]
+    );
     // At a quarter past two for the second time, it has begun at half past two
     // for the first time.
     let long = calendar(&format!(

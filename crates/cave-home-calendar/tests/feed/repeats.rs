@@ -2,6 +2,7 @@
 //! Rules by which events repeat, against python-dateutil.
 
 use crate::support::{TestResult, calendar, clock, shown};
+use cave_home_calendar::feed::Event;
 use jiff::civil::DateTime;
 use time::OffsetDateTime;
 use time::macros::datetime;
@@ -183,7 +184,7 @@ fn first(start: &str, rule: &str, most: usize) -> Result<String, Box<dyn std::er
     let since = datetime!(2024-01-01 0:00 UTC);
     let to = datetime!(2030-01-01 0:00 UTC);
     let events = calendar(&event)?.events(&clock("UTC")?, since, to, most);
-    let days: Vec<String> = events.iter().map(|event| event.start_text()).collect();
+    let days: Vec<String> = events.iter().map(Event::start_text).collect();
     Ok(days.join(" "))
 }
 

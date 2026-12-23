@@ -265,8 +265,21 @@ async fn a_clock_that_is_set() -> TestResult {
     home.wait(3700).await;
     assert_eq!(said(&mut home).await.len(), 1, "ten");
     hands.set(TEN - Duration::from_secs(300));
+    // What nobody has heard of yet is still to come, though the clock has shown
+    // that time before.
+    let early = TEN - Duration::from_secs(120);
+    family.has(&[
+        ("early", early, ELEVEN),
+        ("ten", TEN, ELEVEN),
+        ("eleven", ELEVEN, NOON),
+        ("noon", NOON, NOON + Duration::from_secs(60)),
+    ]);
     home.wait(700).await;
-    assert_eq!(said(&mut home).await, NOTHING, "ten was there");
+    assert_eq!(
+        said(&mut home).await,
+        ["early start calendar.family calendar 0:00:00"],
+        "ten was there"
+    );
     hands.set(NOON - Duration::from_secs(300));
     home.wait(90).await;
     assert_eq!(said(&mut home).await, NOTHING, "nobody was there at eleven");
@@ -282,7 +295,7 @@ async fn a_clock_that_is_set() -> TestResult {
     home.wait(90).await;
     hands.set(TEN - Duration::from_secs(300));
     home.wait(400).await;
-    assert_eq!(said(&mut home).await.len(), 1, "ten");
+    assert_eq!(said(&mut home).await.len(), 2, "early and ten");
     Ok(())
 }
 

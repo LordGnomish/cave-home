@@ -200,7 +200,7 @@ fn starts(
     let calendars = watch.around.sm.calendars()?;
     // An event that ends at the first moment counts, and is over then.
     let from = since.saturating_sub(edge.offset + SECOND);
-    let until = to.saturating_sub(edge.offset).saturating_add(SECOND);
+    let until = to.saturating_sub(edge.offset);
     let is_fixed = edge.aim.area_ids.is_empty() && edge.aim.device_ids.is_empty();
     let entity_ids = if is_fixed {
         edge.aim.entity_ids.clone()
