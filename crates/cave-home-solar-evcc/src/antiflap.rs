@@ -114,7 +114,7 @@ mod tests {
         // A cloud: condition flips to false, then back to true.
         assert!(!t.update(false, 5.0));
         assert!(!t.update(true, 40.0)); // restarted, only 40s of the new run
-        assert_eq!(t.held_seconds(), 40.0);
+        assert!((t.held_seconds() - 40.0).abs() < f64::EPSILON);
     }
 
     #[test]
@@ -140,9 +140,9 @@ mod tests {
     fn non_finite_elapsed_contributes_no_time() {
         let mut t = AntiFlapTimer::new(10.0);
         assert!(!t.update(true, f64::NAN));
-        assert_eq!(t.held_seconds(), 0.0);
+        assert!(t.held_seconds().abs() < f64::EPSILON);
         assert!(!t.update(true, f64::INFINITY));
-        assert_eq!(t.held_seconds(), 0.0);
+        assert!(t.held_seconds().abs() < f64::EPSILON);
     }
 
     #[test]

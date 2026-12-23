@@ -347,11 +347,11 @@ mod tests {
     #[test]
     fn polar_day_and_night_are_handled() {
         // Above the Arctic circle on the June solstice: midnight sun.
-        assert_eq!(sunrise_hour_angle_deg(80.0, 172), 360.0);
-        assert_eq!(daylight_hours(80.0, 172), 24.0);
+        assert!((sunrise_hour_angle_deg(80.0, 172) - 360.0).abs() < f64::EPSILON);
+        assert!((daylight_hours(80.0, 172) - 24.0).abs() < f64::EPSILON);
         // Same latitude in December: polar night.
-        assert_eq!(sunrise_hour_angle_deg(80.0, 355), 0.0);
-        assert_eq!(daylight_hours(80.0, 355), 0.0);
+        assert!(sunrise_hour_angle_deg(80.0, 355).abs() < f64::EPSILON);
+        assert!(daylight_hours(80.0, 355).abs() < f64::EPSILON);
     }
 
     #[test]
