@@ -298,8 +298,6 @@ fn of_a_cover(state: &EntityState) -> Vec<Control> {
     // It may be somewhere else than it says.
     let is_a_guess = state.text("assumed_state").is_some();
     let token = state.token();
-    let is_at =
-        |end: f64, word: &str| position == Some(end) || (position.is_none() && token == word);
     let moves = |bits: [u32; 3], opens: bool, closes: bool| {
         let has = |bit: u32| features & bit != 0;
         let [open, close, stop] = bits;
@@ -309,9 +307,23 @@ fn of_a_cover(state: &EntityState) -> Vec<Control> {
             close: has(close).then_some(is_a_guess || closes),
         }
     };
-    let opens = !is_at(100.0, "open") && token != "opening";
-    let closes = !is_at(0.0, "closed") && token != "closing";
-    let slats = moves([16, 32, 64], tilt != Some(100.0), tilt != Some(0.0));
+    // One that is open and does not say how far may be open a little.
+    let opens = position != Some(100.0) && token != "opening";
+    let is_closed = position.map_or(token == "closed", |position| position == 0.0);
+    let closes = !is_closed && token != "closing";
+    // Slats are level in the middle of many blinds, and closed on either side.
+    let level = state.number("open_tilt_position").unwrap_or(100.0);
+    let shut = state.list("closed_tilt_positions").iter();
+    let shut: Vec<f64> = shut.filter_map(|at| at.parse().ok()).collect();
+    let is_shut = |tilt| match &*shut {
+        [] => tilt == 0.0,
+        shut => shut.contains(&tilt),
+    };
+    let slats = moves(
+        [16, 32, 64],
+        tilt != Some(level),
+        !tilt.is_some_and(is_shut),
+    );
     let part = |part, moves: Moves, has_position: bool, now: Option<f64>| {
         let has_buttons = moves.open.or(moves.stop).or(moves.close).is_some();
         let buttons = has_buttons.then_some(Control::Move(part, moves));

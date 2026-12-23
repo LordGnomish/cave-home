@@ -261,9 +261,14 @@ fn cover(shown: EntityState, state: &State) -> EntityState {
     let numbers = [
         ("current_position", "position"),
         ("current_tilt_position", "tilt_position"),
+        ("open_tilt_position", "open_tilt_position"),
         ("supported_features", "supported_features"),
     ];
     let shown = with_numbers(shown, state, &numbers);
+    let shut = state.attributes.get("closed_tilt_positions");
+    let shut = shut.and_then(Value::as_array).into_iter().flatten();
+    let shut = shut.filter_map(Value::as_f64).map(|at| at.to_string());
+    let shown = shown.with_list("closed_tilt_positions", shut);
     if state.attributes.get("assumed_state") == Some(&Value::Bool(true)) {
         return shown.with_string("assumed_state", "yes");
     }
