@@ -742,6 +742,56 @@ mod tests {
     }
 
     #[test]
+    fn what_the_home_remembers_can_be_taken_out_or_go_on() -> TestResult {
+        let id = || "light.hall".to_owned();
+        let parsed = parse(&argv(&["history", "remove", "light.hall"]))?;
+        let flags = Box::new(ConfigLayer::empty(Layer::Flags));
+        assert_eq!(
+            parsed,
+            Command::HistoryRemove {
+                id: id(),
+                flags: flags.clone()
+            }
+        );
+        let line = ["history", "rename", "light.old", "light.hall"];
+        let from = "light.old".to_owned();
+        let expected = Command::HistoryRename {
+            from,
+            to: id(),
+            flags,
+        };
+        assert_eq!(parse(&argv(&line))?, expected);
+        let elsewhere = parse(&argv(&[
+            "history",
+            "remove",
+            "a.b",
+            "--data-dir",
+            "/srv/ch",
+        ]))?;
+        let Command::HistoryRemove { flags, .. } = elsewhere else {
+            return Err("expected HistoryRemove".into());
+        };
+        assert_eq!(flags.data_dir.as_deref(), Some("/srv/ch"));
+        for line in [
+            &["history"][..],
+            &["history", "remove"],
+            &["history", "rename", "a.b"],
+            &["history", "remove", "a.b", "c.d"],
+            &["history", "rename", "a.b", "c.d", "e.f"],
+            &["history", "burn", "a.b"],
+            &["history", "remove", "--all"],
+        ] {
+            assert!(parse(&argv(line)).is_err(), "{line:?}");
+        }
+        for line in [&["history", "--help"][..], &["history", "remove", "-h"]] {
+            let topic = Some("history".to_owned());
+            assert_eq!(parse(&argv(line))?, Command::Help { topic });
+        }
+        assert!(help_text(Some("history")).contains("history remove"));
+        Ok(())
+    }
+
+    #[test]
     fn empty_argv_is_no_command() {
         assert_eq!(parse(&[]).err(), Some(ParseError::NoCommand));
     }

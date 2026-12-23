@@ -156,31 +156,41 @@ mod tests {
         assert_eq!(read("sun:\n")?.0, None);
         for wanted in ["recorder:\n", "history:\n", "history: {}\nrecorder:\n"] {
             let (settings, told) = read(wanted)?;
-            let settings = settings.ok_or("it does not remember")?;
-            let usual = RecorderSettings::default();
-            assert_eq!(settings.history, usual.history);
-            assert_eq!(settings.save_every, usual.save_every);
-            // Whatever else it is.
-            assert_eq!(
-                settings.exclude.kinds,
-                words(&["device_tracker", "person", "zone"])
-            );
+            let mut usual = RecorderSettings::default();
+            usual.history.zone = zone_of(&HomeSettings::default());
+            assert_eq!(settings, Some(usual));
             assert_eq!(told, [""; 0]);
         }
         Ok(())
     }
 
     #[test]
-    fn how_long_how_often_and_what_not_stands_in_the_section() -> TestResult {
+    fn its_days_are_those_of_the_home() -> TestResult {
+        let mut reading = home_with("recorder:\n")?;
+        let home = HomeSettings {
+            time_zone: Some("Asia/Kolkata".to_owned()),
+            ..HomeSettings::default()
+        };
+        let settings = History::read(&mut reading, &home).ok_or("it does not remember")?;
+        assert_eq!(Some(settings.history.zone), Zone::named("Asia/Kolkata"));
+        Ok(())
+    }
+
+    #[test]
+    fn how_long_how_often_and_what_stands_in_the_section() -> TestResult {
         let text = "\
 recorder:
   purge_keep_days: 90
   commit_interval: 30
+  include:
+    domains: [light, sensor]
+    entities: camera.door
+    entity_globs: [binary_sensor.*_door, '*.garage']
   exclude:
     domains: camera
     entities: [sensor.garden, sensor.attic]
     entity_globs: sensor.x*
-history: {exclude: {entities: sensor.cellar}}
+history: {include: {domains: cover}, exclude: {entities: sensor.cellar, entity_globs: '*_y'}}
 ";
         let (settings, told) = read(text)?;
         let settings = settings.ok_or("it does not remember")?;
@@ -190,30 +200,49 @@ history: {exclude: {entities: sensor.cellar}}
             (90, 90, 3_653)
         );
         assert_eq!(settings.save_every, Duration::from_secs(30));
-        assert_eq!(
-            settings.exclude.entity_ids,
-            words(&["sensor.attic", "sensor.cellar", "sensor.garden"])
-        );
-        assert_eq!(
-            settings.exclude.kinds,
-            words(&["camera", "device_tracker", "person", "zone"])
-        );
+        let include = Choice {
+            entity_ids: words(&["camera.door"]),
+            kinds: words(&["cover", "light", "sensor"]),
+            globs: ["binary_sensor.*_door", "*.garage"]
+                .map(str::to_owned)
+                .into(),
+        };
+        assert_eq!(settings.include, include);
+        let exclude = Choice {
+            entity_ids: words(&["sensor.attic", "sensor.cellar", "sensor.garden"]),
+            kinds: words(&["camera"]),
+            globs: ["sensor.x*", "*_y"].map(str::to_owned).into(),
+        };
+        assert_eq!(settings.exclude, exclude);
+        assert_eq!(told, [""; 0]);
+        Ok(())
+    }
+
+    #[test]
+    fn whoever_wants_to_remember_where_people_are_is_told() -> TestResult {
+        let text = "recorder: {include: {domains: [person, light], entities: zone.home}}\n";
+        let (settings, told) = read(text)?;
+        assert!(settings.is_some());
         assert_eq!(
             told,
-            ["line 7: `entity_globs` of what your home does not remember is not used yet"]
+            ["person", "zone.home"].map(|name| format!(
+                "line 1: `{name}` is never written down, whatever stands here"
+            ))
         );
         Ok(())
     }
 
     #[test]
     fn a_mistake_is_told_and_nothing_is_written_down() -> TestResult {
-        let text = "recorder: {purge_keep_days: 0, exclude: {domains: [a.b], entities: camera}}\n";
+        let text = "recorder: {purge_keep_days: 0, include: {entity_globs: ''}, \
+                    exclude: {domains: [a.b], entities: camera}}\n";
         let (settings, told) = read(text)?;
         assert_eq!(settings, None);
         assert_eq!(
             told,
             [
                 "line 1: `purge_keep_days` needs a whole number from 1 to 3650, not `0`",
+                "line 1: `entity_globs` needs patterns such as `sensor.*_battery`, not ``",
                 "line 1: `domains` needs kinds of devices such as `camera`, not `a.b`",
                 "line 1: `entities` needs names such as `sensor.garden`, not `camera`",
             ]
