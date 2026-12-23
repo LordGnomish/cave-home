@@ -144,6 +144,17 @@ pub fn controls(domain: Domain, state: &EntityState) -> Vec<Control> {
     }
 }
 
+/// The buttons for all of a cover, `None` if it has said that it can be moved in
+/// other ways or in none.
+pub(crate) fn moves_of_a_cover(state: &EntityState) -> Option<Moves> {
+    let controls = of_a_cover(state).into_iter();
+    let mut moves = controls.filter_map(|control| match control {
+        Control::Move(Part::Cover, moves) => Some(moves),
+        _ => None,
+    });
+    moves.next()
+}
+
 fn of_a_light(state: &EntityState) -> Vec<Control> {
     let modes = state.list("supported_color_modes");
     let has = |mode: &str| modes.iter().any(|known| known == mode);

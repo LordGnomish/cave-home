@@ -3,8 +3,8 @@
 //! of a room, or of the home.
 //!
 //! It is one call of a service of the home, for a room or for everything.
-//! "All blinds" is a call for the blinds that are there at this moment, by
-//! their ids: a door is in the same room, and must not move.
+//! "All blinds" is a call for what has said that it is a blind, by the ids: a
+//! door is in the same room, and must not move.
 
 use crate::limits::TIME_FOR_A_DEVICE;
 use crate::view::View;
@@ -33,7 +33,8 @@ pub async fn carry_out(home: &Home, room: Option<&str>, what: Together) -> Resul
         Together::BlindsDown => {
             let blinds = blinds(home, room);
             if blinds.is_empty() {
-                return Ok(());
+                // The page as it is now has no such button.
+                return Err(Problem::OldPage);
             }
             ("cover", "close_cover", json!({ "entity_id": blinds }))
         }

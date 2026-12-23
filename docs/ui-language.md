@@ -112,7 +112,8 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | Room without a device | Bu odada henüz bir şey yok. Bir cihazı aç ve orada bu odayı seç. | There is nothing in this room yet. Open a device and choose the room there. | In diesem Raum ist noch nichts. Öffne ein Gerät und wähle dort den Raum. |
 | Room or home: button for all lights | Tüm ışıkları kapat | All lights off | Alle Lichter aus |
 | Room or home: button for all blinds | Tüm panjurları indir | All blinds down | Alle Rollläden runter |
-| … behind it, before the names of doors and windows | Bunlar da kapansın mı? | Close these too? | Das auch schließen? |
+| … behind it, before the names of doors, windows and what has not said what it is | Bunlar da kapansın mı? | Close these too? | Das auch schließen? |
+| … the same where nothing has said that it is a blind | Bunlar kapansın mı? | Close these? | Das schließen? |
 | … the answer that leaves them alone | Hayır, yalnızca panjurlar | No, only the blinds | Nein, nur die Rollläden |
 | … the answer that closes them as well | Evet, hepsini kapat | Yes, close everything | Ja, alles schließen |
 | Home without a device | İlk cihazını böyle eklersin | How to add your first device | So fügst du dein erstes Gerät hinzu |

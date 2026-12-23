@@ -3,12 +3,14 @@
 //! home: all lights off, all blinds down.
 //!
 //! A blind covers a window. What else closes, a door, a gate or a window, can
-//! hurt somebody, and whoever says "all blinds" does not mean it. It has a word
-//! of its own ([`Together::EverythingClosed`]), and the page asks before it
-//! sends that.
+//! hurt somebody, and whoever says "all blinds" does not mean it. A cover that
+//! has not said what it is may be any of these: a garage door on a relay often
+//! says nothing. All of them have a word of their own
+//! ([`Together::EverythingClosed`]), and the page asks before it sends that, with
+//! the name of each.
 
 use crate::area::{Domain, Entity};
-use crate::control::{self, Control, Part};
+use crate::control;
 use crate::viewmodel::EntityState;
 use std::collections::HashMap;
 
@@ -50,13 +52,12 @@ impl Together {
 /// 2026.5.2). The others are awning, damper, door, garage, gate and window.
 const BLINDS: [&str; 4] = ["blind", "curtain", "shade", "shutter"];
 
-/// Whether a cover is a blind. One that has not said what it is counts as one,
-/// because most of these are.
+/// Whether a cover has said that it is a blind.
 #[must_use]
 pub fn is_blind(state: &EntityState) -> bool {
     state
         .text("device_class")
-        .is_none_or(|class| BLINDS.contains(&class))
+        .is_some_and(|class| BLINDS.contains(&class))
 }
 
 /// What there is of each kind among some devices.
@@ -66,8 +67,10 @@ pub struct Kinds<'a> {
     pub lights: Vec<&'a Entity>,
     /// The blinds that can close.
     pub blinds: Vec<&'a Entity>,
-    /// What else can close.
-    pub doors: Vec<&'a Entity>,
+    /// What else can close: the doors, and what has not said what it is.
+    pub others: Vec<&'a Entity>,
+    /// Whether one of the others has not said it. Most of these are blinds.
+    has_unsaid: bool,
 }
 
 impl<'a> Kinds<'a> {
@@ -85,7 +88,8 @@ impl<'a> Kinds<'a> {
                     if is_blind(state) {
                         kinds.blinds.push(device);
                     } else {
-                        kinds.doors.push(device);
+                        kinds.others.push(device);
+                        kinds.has_unsaid |= state.text("device_class").is_none();
                     }
                 }
                 _ => {}
@@ -103,12 +107,14 @@ impl<'a> Kinds<'a> {
     /// The same for the blinds. There is none for doors alone.
     #[must_use]
     pub fn has_blinds(&self) -> bool {
-        !self.blinds.is_empty() && self.blinds.len() + self.doors.len() > 1
+        let has_some = !self.blinds.is_empty() || self.has_unsaid;
+        has_some && self.blinds.len() + self.others.len() > 1
     }
 }
 
+/// Whether a cover closes when it is told to. That goes for every one that can
+/// be reached, also before it has said where it is.
 fn can_close(state: &EntityState) -> bool {
-    control::controls(Domain::Cover, state)
-        .iter()
-        .any(|one| matches!(one, Control::Move(Part::Cover, moves) if moves.close.is_some()))
+    let moves = || control::moves_of_a_cover(state);
+    state.can_be_reached() && moves().is_some_and(|moves| moves.close.is_some())
 }

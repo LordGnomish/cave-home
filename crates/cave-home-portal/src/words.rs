@@ -201,22 +201,29 @@ pub const BLINDS_DOWN: Words = Words {
     tr: "Tüm panjurları indir",
 };
 
-/// Behind that button, if something would close that is no blind. The names
-/// of the doors follow.
+/// Behind that button, if something would close besides the blinds. The names
+/// of the doors follow, and of what has not said what it is.
 pub const CLOSE_THESE_TOO: Words = Words {
     en: "Close these too?",
     de: "Das auch schließen?",
     tr: "Bunlar da kapansın mı?",
 };
 
-/// The answer that leaves the doors alone.
+/// The same where nothing has said that it is a blind.
+pub const CLOSE_THESE: Words = Words {
+    en: "Close these?",
+    de: "Das schließen?",
+    tr: "Bunlar kapansın mı?",
+};
+
+/// The answer that leaves them alone.
 pub const ONLY_BLINDS: Words = Words {
     en: "No, only the blinds",
     de: "Nein, nur die Rollläden",
     tr: "Hayır, yalnızca panjurlar",
 };
 
-/// The answer that closes the doors as well.
+/// The answer that closes them as well.
 pub const EVERYTHING_CLOSED: Words = Words {
     en: "Yes, close everything",
     de: "Ja, alles schließen",
@@ -913,6 +920,7 @@ pub const ALL: &[Words] = &[
     LIGHTS_OFF,
     BLINDS_DOWN,
     CLOSE_THESE_TOO,
+    CLOSE_THESE,
     ONLY_BLINDS,
     EVERYTHING_CLOSED,
     FIRST_DEVICE,

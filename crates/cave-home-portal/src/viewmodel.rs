@@ -115,8 +115,7 @@ impl EntityState {
     /// number is enough. A scene has nothing to report, so it can be run
     /// without.
     pub(crate) fn is_known(&self, domain: Domain) -> bool {
-        self.available
-            && !self.state.eq_ignore_ascii_case("unavailable")
+        self.can_be_reached()
             && match domain {
                 Domain::Scene => true,
                 Domain::Climate => self.number("current_temperature").is_some(),
@@ -124,6 +123,11 @@ impl EntityState {
                 Domain::Cover => self.has_state() || self.number("position").is_some(),
                 _ => self.has_state(),
             }
+    }
+
+    /// Whether the home can ask the device, even if that has not said how it is.
+    pub(crate) fn can_be_reached(&self) -> bool {
+        self.available && !self.state.eq_ignore_ascii_case("unavailable")
     }
 
     /// Whether the state token says anything. The home core says `unknown`

@@ -55,7 +55,7 @@ linux_min_kernel = "7.1"
 # anew with them: 0.25 is the model alone.
 fill_ratio              = 0.25
 fill_ratio_basis        = "area/hierarchy model + typed card model + auto-dashboard generator + entity→tile view-model (light/switch/lock/cover/climate/sensor/scene/camera) + EN/DE/TR labels + Developer-view gate + theme/responsive model, all implemented & tested; the pages of 2026-12-23 (home, sign-in, problems, events, files, headers) are implemented & tested and not counted yet; the server, the sign-in and the subscription to the states are in cave-home-portal-server; REST API, editor persistence, other pages deferred"
-test_count              = 240   # 106 unit + 132 integration + 2 doc tests; what the script does is not among them, see [[unmapped]]
+test_count              = 242   # 106 unit + 134 integration + 2 doc tests; what the script does is not among them, see [[unmapped]]
 test_port_ratio         = 0.0   # tests designed first-party, none ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-019 phase disposition
 honest_ratio            = 1.00  # 0.25 / (0.25 + (1-0.25)*(1-1.00)) = 1.00
@@ -119,7 +119,7 @@ spec = "The page of a device: how it is and since when, what else belongs to the
 ours = "src/page/device.rs::DeviceView + src/control.rs::{Control,Wish} + src/moment.rs::Moment"
 
 [[mapped]]
-spec = "The page of a room: everything in it, with events of its own. One button for all lights and one for all blinds, in a room and in the home, from two of a kind on. If something would close that covers no window (the device classes awning, damper, door, garage, gate, window), the button asks first and names it"
+spec = "The page of a room: everything in it, with events of its own. One button for all lights and one for all blinds, in a room and in the home, from two of a kind on. If something would close that has not said that it covers a window (the device classes awning, damper, door, garage, gate, window, or none at all), the button asks first and names it, also when it has not said how it is"
 ours = "src/page/room.rs::RoomView + src/together.rs::{Together,Kinds,is_blind}"
 
 [[mapped]]

@@ -65,9 +65,9 @@ impl Pages<'_> {
         })
     }
 
-    /// The buttons for everything of one kind, if there is enough of it. A
-    /// door does not close by a button that says "blinds": that one asks
-    /// first, and says what else would close.
+    /// The buttons for everything of one kind, if there is enough of it. What
+    /// may be a door does not close by a button that says "blinds": that one
+    /// asks first, and names it.
     pub(super) fn together(&self, main: &mut Markup, kinds: &Kinds<'_>, address: &Address) {
         if !kinds.has_lights() && !kinds.has_blinds() {
             return;
@@ -93,7 +93,7 @@ impl Pages<'_> {
                 return;
             }
             let blinds = Some("blinds");
-            if kinds.doors.is_empty() {
+            if kinds.others.is_empty() {
                 form(row, Together::BlindsDown, blinds, words::BLINDS_DOWN);
                 return;
             }
@@ -101,17 +101,26 @@ impl Pages<'_> {
                 details.element("summary", &[], |summary| {
                     self.caption(summary, blinds, words::BLINDS_DOWN);
                 });
+                // Where nothing has said that it is a blind there is no answer
+                // that closes the blinds alone.
+                let asks = if kinds.blinds.is_empty() {
+                    words::CLOSE_THESE
+                } else {
+                    words::CLOSE_THESE_TOO
+                };
                 details.element("div", &[("class", "question")], |question| {
                     question.element("p", &[], |p| {
-                        p.text(words::CLOSE_THESE_TOO.text(self.lang));
-                        for (number, door) in kinds.doors.iter().enumerate() {
+                        p.text(asks.text(self.lang));
+                        for (number, other) in kinds.others.iter().enumerate() {
                             p.text(if number == 0 { " " } else { ", " });
                             let unnamed = words::DEVICE_WITHOUT_NAME.text(self.lang);
-                            name_in(p, shown(&door.name, unnamed));
+                            name_in(p, shown(&other.name, unnamed));
                         }
                     });
+                    if !kinds.blinds.is_empty() {
+                        form(question, Together::BlindsDown, None, words::ONLY_BLINDS);
+                    }
                     let everything = Together::EverythingClosed;
-                    form(question, Together::BlindsDown, None, words::ONLY_BLINDS);
                     form(question, everything, None, words::EVERYTHING_CLOSED);
                 });
             });

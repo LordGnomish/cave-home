@@ -95,7 +95,7 @@ spec = "The page of a device, and a call with a value: brightness, a white, a co
 ours = "src/device.rs::Device, src/wish.rs::carry_out, src/site/device.rs"
 
 [[mapped]]
-spec = "The page of a room, and one call for everything of a kind in a room (`area_id`) or in the home (`all`): light.turn_off and cover.close_cover. All blinds are asked by their ids, so that a door in the same room does not move; everything that closes is another word. One device that fails keeps no other from it, and the answer says so"
+spec = "The page of a room, and one call for everything of a kind in a room (`area_id`) or in the home (`all`): light.turn_off and cover.close_cover. All blinds are asked by their ids, so that a door in the same room does not move, nor a cover that has not said what it is; everything that closes is another word. One device that fails keeps no other from it, and the answer says so"
 ours = "src/site/room.rs, src/together.rs::carry_out, src/asked.rs::carry_out"
 
 [[mapped]]
