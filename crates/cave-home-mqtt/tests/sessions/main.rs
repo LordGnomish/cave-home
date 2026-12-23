@@ -11,13 +11,15 @@
 mod identifiers;
 mod in_flight;
 mod repeated;
+mod resume;
 
 use bytes::Bytes;
 use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Action, Broker, BrokerConfig};
 use cave_home_mqtt::packet::QoS;
 use cave_home_mqtt::v5::packet::{
-    ConnAckV5, ConnectV5, PacketV5, PublishV5, RetainHandling, SubscribeV5, SubscriptionV5,
+    ConnAckV5, ConnectV5, PacketV5, PubAckV5, PubCompV5, PubRecV5, PublishV5, RetainHandling,
+    SubscribeV5, SubscriptionV5,
 };
 use cave_home_mqtt::v5::property::Property;
 use cave_home_mqtt::v5::reason::ReasonCode;
@@ -76,6 +78,30 @@ fn message(topic: &str, qos: QoS, packet_id: Option<u16>, payload: &str) -> Publ
         properties: vec![],
         payload: Bytes::copy_from_slice(payload.as_bytes()),
     }
+}
+
+fn puback(packet_id: u16) -> PacketV5 {
+    PacketV5::PubAck(PubAckV5 {
+        packet_id,
+        reason_code: ReasonCode::Success,
+        properties: vec![],
+    })
+}
+
+fn pubrec(packet_id: u16, reason_code: ReasonCode) -> PacketV5 {
+    PacketV5::PubRec(PubRecV5 {
+        packet_id,
+        reason_code,
+        properties: vec![],
+    })
+}
+
+fn pubcomp(packet_id: u16) -> PacketV5 {
+    PacketV5::PubComp(PubCompV5 {
+        packet_id,
+        reason_code: ReasonCode::Success,
+        properties: vec![],
+    })
 }
 
 /// The broker sends `packet` to the client.

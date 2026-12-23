@@ -384,11 +384,25 @@ fn a_persistent_session_queues_qos1_and_qos2_while_offline() {
             deliver("sub", publish("home/b", QoS::AtLeastOnce, Some(2), b"two")),
         ]
     );
-    // The queue has been drained.
+    // §4.4 [MQTT-4.4.0-1]: the client has acknowledged neither, so both come
+    // again on the next connection, with their identifiers and DUP 1.
+    let again = |message: PublishV5| {
+        deliver(
+            "sub",
+            PublishV5 {
+                dup: true,
+                ..message
+            },
+        )
+    };
     assert_eq!(b.network_disconnect("sub"), []);
     assert_eq!(
         b.connect(connect("sub", false, 3600)),
-        [connack("sub", true)]
+        [
+            connack("sub", true),
+            again(publish("home/a", QoS::AtLeastOnce, Some(1), b"one")),
+            again(publish("home/b", QoS::AtLeastOnce, Some(2), b"two")),
+        ]
     );
 }
 

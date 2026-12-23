@@ -9,13 +9,13 @@
 //! own next to it, as "The Server might choose to send fewer than Receive
 //! Maximum messages" (§3.3.4): 100 messages, unless it is told otherwise.
 
-use super::{Home, broker, connack, hello, message, open_auth, send, subscribe};
+use super::{
+    Home, broker, connack, hello, message, open_auth, puback, pubcomp, pubrec, send, subscribe,
+};
 use cave_home_mqtt::broker::{Action, Broker, BrokerConfig};
 use cave_home_mqtt::limits::{DEFAULT_MAX_IN_FLIGHT, SessionLimits};
 use cave_home_mqtt::packet::QoS::{self, AtLeastOnce, AtMostOnce, ExactlyOnce};
-use cave_home_mqtt::v5::packet::{
-    ConnAckV5, ConnectV5, PacketV5, PubAckV5, PubCompV5, PubRecV5, PublishV5,
-};
+use cave_home_mqtt::v5::packet::{ConnAckV5, ConnectV5, PacketV5, PublishV5};
 use cave_home_mqtt::v5::property::Property;
 use cave_home_mqtt::v5::reason::ReasonCode;
 
@@ -28,30 +28,6 @@ fn lamp(receive_maximum: u16) -> ConnectV5 {
         properties: vec![Property::ReceiveMaximum(receive_maximum)],
         ..hello("lamp", 0)
     }
-}
-
-fn puback(packet_id: u16) -> PacketV5 {
-    PacketV5::PubAck(PubAckV5 {
-        packet_id,
-        reason_code: ReasonCode::Success,
-        properties: vec![],
-    })
-}
-
-fn pubrec(packet_id: u16, reason_code: ReasonCode) -> PacketV5 {
-    PacketV5::PubRec(PubRecV5 {
-        packet_id,
-        reason_code,
-        properties: vec![],
-    })
-}
-
-fn pubcomp(packet_id: u16) -> PacketV5 {
-    PacketV5::PubComp(PubCompV5 {
-        packet_id,
-        reason_code: ReasonCode::Success,
-        properties: vec![],
-    })
 }
 
 const NOTHING: [&str; 0] = [];
