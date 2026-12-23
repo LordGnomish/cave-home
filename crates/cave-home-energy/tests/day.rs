@@ -248,3 +248,34 @@ fn a_counter_that_says_a_little_less_for_good_goes_on_the_next_day() -> TestResu
     assert_eq!(meters.counted(next)?, "Some(\"00:00\") 12.0 0.5");
     Ok(())
 }
+
+/// The meter of the grid operator, which tells once a day, is looked at every
+/// few seconds all the same.
+#[test]
+fn a_counter_that_tells_once_a_day_has_counted_all_day() {
+    let midnight = datetime!(2021-06-01 00:00 UTC);
+    let mut counter = Counter::from(1000.0, midnight);
+    for hour in 1..24 {
+        counter.hear(1000.0, midnight + time::Duration::hours(hour));
+    }
+    counter.hear(1025.0, midnight + time::Duration::hours(24));
+    assert!((counter.sum() - 25.0).abs() < 1e-9, "{}", counter.sum());
+}
+
+/// It is new, and says 0 for a whole night.
+#[test]
+fn a_small_counter_that_is_back_where_it_was_has_not_counted_its_life() {
+    let evening = datetime!(2021-06-01 21:00 UTC);
+    let mut counter = Counter::from(800.0, evening);
+    counter.hear(0.0, evening);
+    counter.hear(801.0, evening + time::Duration::hours(10));
+    assert!(counter.sum().abs() < 1e-9, "{}", counter.sum());
+    counter.hear(803.0, evening + time::Duration::hours(11));
+    assert!((counter.sum() - 2.0).abs() < 1e-9, "{}", counter.sum());
+    // One that begins again every night comes there step by step.
+    let mut counter = Counter::from(30.0, evening);
+    for energy in [0.0, 10.0, 20.0, 29.0, 31.0] {
+        counter.hear(energy, evening);
+    }
+    assert!((counter.sum() - 31.0).abs() < 1e-9, "{}", counter.sum());
+}
