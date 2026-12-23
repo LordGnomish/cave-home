@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: Apache-2.0
+
+#[cfg(test)]
+mod tests {
+    use super::condition;
+
+    /// Every symbol there is, by its condition (`CONDITIONS_MAP`).
+    #[test]
+    fn every_symbol() {
+        let always = [
+            ("cloudy", "cloudy"),
+            ("fog", "fog"),
+            ("fair", "partlycloudy"),
+            ("partlycloudy", "partlycloudy"),
+            ("heavyrain", "pouring"),
+            ("heavyrainshowers", "pouring"),
+            ("rain", "rainy"),
+            ("lightrain", "rainy"),
+            ("rainshowers", "rainy"),
+            ("lightrainshowers", "rainy"),
+            ("snow", "snowy"),
+            ("lightsnow", "snowy"),
+            ("heavysnow", "snowy"),
+            ("snowshowers", "snowy"),
+            ("lightsnowshowers", "snowy"),
+            ("heavysnowshowers", "snowy"),
+            ("snowandthunder", "snowy"),
+            ("sleet", "snowy-rainy"),
+            ("lightsleet", "snowy-rainy"),
+            ("heavysleet", "snowy-rainy"),
+            ("sleetshowers", "snowy-rainy"),
+            ("lightsleetshowers", "snowy-rainy"),
+            ("heavysleetshowers", "snowy-rainy"),
+            ("rainandthunder", "lightning-rainy"),
+            ("lightrainandthunder", "lightning-rainy"),
+            ("heavyrainandthunder", "lightning-rainy"),
+            ("rainshowersandthunder", "lightning-rainy"),
+            ("lightrainshowersandthunder", "lightning-rainy"),
+            ("heavyrainshowersandthunder", "lightning-rainy"),
+            ("sleetandthunder", "lightning-rainy"),
+            ("lightsleetandthunder", "lightning-rainy"),
+            ("heavysleetandthunder", "lightning-rainy"),
+            ("sleetshowersandthunder", "lightning-rainy"),
+            ("lightssleetshowersandthunder", "lightning-rainy"),
+            ("heavysleetshowersandthunder", "lightning-rainy"),
+            ("lightsnowandthunder", "lightning-rainy"),
+            ("heavysnowandthunder", "lightning-rainy"),
+            ("snowshowersandthunder", "lightning-rainy"),
+            ("lightssnowshowersandthunder", "lightning-rainy"),
+            ("heavysnowshowersandthunder", "lightning-rainy"),
+        ];
+        for (symbol, expected) in always {
+            for time in ["", "_day", "_night", "_polartwilight"] {
+                let symbol = format!("{symbol}{time}");
+                assert_eq!(condition(&symbol), Some(expected), "{symbol}");
+            }
+        }
+        for (symbol, expected) in [
+            ("clearsky", "sunny"),
+            ("clearsky_day", "sunny"),
+            ("clearsky_night", "clear-night"),
+            ("clearsky_polartwilight", "clear-night"),
+        ] {
+            assert_eq!(condition(symbol), Some(expected), "{symbol}");
+        }
+        for symbol in [
+            "",
+            "_day",
+            "frogs",
+            "heavy",
+            "andthunder",
+            "heavyfog",
+            "showers",
+        ] {
+            assert_eq!(condition(symbol), None, "{symbol}");
+        }
+    }
+}
