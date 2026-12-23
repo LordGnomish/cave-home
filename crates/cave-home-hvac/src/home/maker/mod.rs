@@ -1,0 +1,656 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Heat pumps by way of their maker: the API of Viessmann Climate Solutions.
+//!
+//! The addresses, the names and the form of the answers are those of `PyViCare`
+//! 2.70.0 (Apache-2.0), which Home Assistant uses.
+
+mod api;
+mod budget;
+mod features;
+mod sign_in;
+mod tokens;
+
+pub use sign_in::{SignIn, SignInError};
+
+use super::entities::{About, one_line};
+use super::orders::{NotDone, Order};
+use super::point::What;
+use super::pump::{Place, Pump, Write};
+use super::{LOG, until};
+use api::{Api, Trouble, client};
+use cave_home_hub::Refused;
+use features::Features;
+use reqwest::Url;
+use serde::Deserialize;
+use serde_json::{Value as Json, json};
+use std::path::Path;
+use std::time::Duration;
+use thiserror::Error;
+use tokio::sync::{mpsc, watch};
+use tokio::time::Instant;
+
+/// How often it is asked which heat pumps there are and whether the maker
+/// reaches them.
+const WHO_IS_THERE: Duration = Duration::from_secs(15 * 60);
+/// That many calls a day.
+const CALLS_FOR_THAT: u32 = 96;
+
+/// What was read last counts for this long when there is nothing newer.
+const STALE: Duration = Duration::from_secs(15 * 60);
+
+/// How often the file is looked at while nobody is signed in.
+const SIGNED_IN_YET: Duration = Duration::from_secs(60);
+
+/// An answer that takes longer than this does not keep others waiting.
+const SLOW: Duration = Duration::from_secs(2);
+
+/// How often a change is looked for before it is left to the usual round.
+const LOOKS: u32 = 3;
+
+/// The account with the maker.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MakerSettings {
+    /// Whether somebody of the household has agreed: from then on the maker
+    /// hears from the home when it asks how the heat pump is and what somebody
+    /// sets, and answers over the internet.
+    #[serde(default)]
+    pub data_goes_to_the_maker: bool,
+    /// The client that somebody has made on the page for developers of the
+    /// maker.
+    pub client_id: String,
+    /// The address for the way back from the sign-in, letter by letter as it
+    /// is set for the client.
+    #[serde(default = "redirect")]
+    pub redirect: String,
+    /// How many seconds to wait from one look to the next, or longer if the
+    /// calls would not last for the day.
+    #[serde(default = "every")]
+    pub every_seconds: u32,
+    /// How many calls the maker answers in ten minutes and in a day.
+    #[serde(default = "in_ten_minutes")]
+    pub calls_in_ten_minutes: u32,
+    #[serde(default = "in_a_day")]
+    pub calls_in_a_day: u32,
+    #[serde(default)]
+    pub servers: Servers,
+}
+
+fn redirect() -> String {
+    "http://localhost:4200/".to_owned()
+}
+
+const fn every() -> u32 {
+    90
+}
+
+const fn in_ten_minutes() -> u32 {
+    120
+}
+
+const fn in_a_day() -> u32 {
+    1450
+}
+
+/// Where the maker is.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Servers {
+    pub authorize: String,
+    pub token: String,
+    pub api: String,
+}
+
+impl Default for Servers {
+    fn default() -> Self {
+        let sign_in = "https://iam.viessmann-climatesolutions.com/idp/v3";
+        Self {
+            authorize: format!("{sign_in}/authorize"),
+            token: format!("{sign_in}/token"),
+            api: "https://api.viessmann-climatesolutions.com/iot/v2".to_owned(),
+        }
+    }
+}
+
+/// Why the maker is not asked. The sentences are for the person at the hub.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum NoMaker {
+    #[error(
+        "nobody has agreed yet that data of your heat pump goes to its maker — set \
+         `data_goes_to_the_maker` if that is all right"
+    )]
+    NobodyAgreed,
+    #[error("the `client_id` from the maker's page for developers is missing")]
+    NoClient,
+    #[error("`{0}` is no safe address")]
+    Address(String),
+    #[error("this computer has no safe way to the maker")]
+    NoWay,
+}
+
+impl MakerSettings {
+    /// The settings for this client, with nobody having agreed yet.
+    #[must_use]
+    pub fn new(client_id: impl Into<String>) -> Self {
+        Self {
+            data_goes_to_the_maker: false,
+            client_id: client_id.into(),
+            redirect: redirect(),
+            every_seconds: every(),
+            calls_in_ten_minutes: in_ten_minutes(),
+            calls_in_a_day: in_a_day(),
+            servers: Servers::default(),
+        }
+    }
+
+    pub(super) fn check(&self) -> Result<(), NoMaker> {
+        if !self.data_goes_to_the_maker {
+            return Err(NoMaker::NobodyAgreed);
+        }
+        if self.client_id.trim().is_empty() {
+            return Err(NoMaker::NoClient);
+        }
+        let Servers {
+            authorize,
+            token,
+            api,
+        } = &self.servers;
+        for address in [authorize, token, api] {
+            let url = Url::parse(address).ok();
+            // Without encryption only to this computer itself.
+            let is_safe = url.is_some_and(|url| {
+                let is_here = ["127.0.0.1", "[::1]", "localhost"];
+                url.scheme() == "https"
+                    || url.host_str().is_some_and(|host| is_here.contains(&host))
+            });
+            if !is_safe {
+                return Err(NoMaker::Address(address.clone()));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// How long to wait for what, with the maker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MakerPace {
+    /// From one look to the next, whatever the settings say.
+    pub every: Option<Duration>,
+    /// Until a change is looked for. Each time after that it is twice as long.
+    pub after_a_change: Duration,
+    /// How often the file is looked at while nobody is signed in.
+    pub signed_in_yet: Duration,
+    /// How often it is asked which heat pumps there are.
+    pub who_is_there: Duration,
+    /// What was read last counts for this long.
+    pub stale: Duration,
+}
+
+impl Default for MakerPace {
+    fn default() -> Self {
+        Self {
+            every: None,
+            after_a_change: Duration::from_secs(5),
+            signed_in_yet: SIGNED_IN_YET,
+            who_is_there: WHO_IS_THERE,
+            stale: STALE,
+        }
+    }
+}
+
+/// A heat pump of the account.
+struct Device {
+    /// Its place in the API.
+    path: String,
+    pump: Pump,
+    features: Features,
+    /// Whether the maker reaches it, by its own list.
+    is_online: bool,
+    read: Option<Instant>,
+    next: Instant,
+    /// What was set, until it is in what the device says, and how often it was
+    /// looked for.
+    changed: Option<(Write, u32)>,
+    /// Whether the log says that the maker does not reach it.
+    is_said_away: bool,
+}
+
+pub struct Account {
+    api: Api,
+    place: Place,
+    every: Duration,
+    pace: MakerPace,
+    devices: Vec<Device>,
+    /// When to ask next which there are.
+    next: Instant,
+    /// Nothing is asked before this, after something has failed.
+    from: Option<Instant>,
+    pause: Duration,
+    /// What the log says already.
+    said: Option<Trouble>,
+}
+
+impl Account {
+    pub fn new(settings: &MakerSettings, folder: &Path, place: Place) -> Result<Self, NoMaker> {
+        settings.check()?;
+        let http = client().map_err(|_| NoMaker::NoWay)?;
+        Ok(Self {
+            api: Api::new(http, settings, folder),
+            every: Duration::from_secs(settings.every_seconds.max(1).into()),
+            pace: place.pace.maker,
+            pause: place.pace.first_pause,
+            place,
+            devices: Vec::new(),
+            next: Instant::now(),
+            from: None,
+            said: None,
+        })
+    }
+
+    /// Everything the maker and the home want of each other, until it is stopped
+    /// or the home has ended.
+    pub async fn run(mut self, mut orders: mpsc::Receiver<Order>, mut stop: watch::Receiver<()>) {
+        loop {
+            let next = self.next_moment();
+            tokio::select! {
+                biased;
+                _ = stop.changed() => break,
+                Some(order) = orders.recv() => {
+                    self.take(order);
+                }
+                () = until(Some(next)) => {}
+            }
+            // First what somebody waits for.
+            let written = tokio::select! {
+                biased;
+                _ = stop.changed() => break,
+                written = self.write_all() => written,
+            };
+            let jobs = self.devices.iter();
+            let write = jobs.filter_map(|device| device.pump.next_job()).min();
+            // A question may take a while. It is dropped where it is when the
+            // adapter is stopped, or when somebody wants something meanwhile.
+            let looked = tokio::select! {
+                biased;
+                _ = stop.changed() => break,
+                looked = self.look_around() => looked,
+                order = something_else(&mut orders, write) => {
+                    if let Some(order) = order {
+                        self.take(order);
+                    }
+                    Ok(())
+                }
+            };
+            if written.and(looked).is_err() {
+                break;
+            }
+        }
+        self.api.finish().await;
+        for device in &mut self.devices {
+            // The home may have stopped already.
+            let _ = device.pump.is_away(&NotDone::Ended);
+        }
+    }
+
+    fn take(&mut self, order: Order) {
+        let mut devices = self.devices.iter_mut();
+        let device = devices.find(|device| device.pump.about.key == order.device);
+        if let Some(device) = device {
+            device.pump.take(order, Instant::now());
+        }
+    }
+
+    fn time(&self) -> i64 {
+        self.place.home.clock().now().unix_timestamp()
+    }
+
+    fn next_moment(&self) -> Instant {
+        let looks = self.devices.iter().filter(|device| device.is_online);
+        let looks = looks.map(|device| device.next).chain([self.next]);
+        let looks = looks.map(|look| self.from.map_or(look, |from| look.max(from)));
+        let stale = self.devices.iter().filter(|device| device.pump.is_there());
+        let stale = stale.filter_map(|device| Some(device.read? + self.pace.stale));
+        let writes = self
+            .devices
+            .iter()
+            .filter_map(|device| device.pump.next_moment());
+        let all = looks.chain(stale).chain(writes);
+        all.min().unwrap_or(self.next)
+    }
+
+    async fn write_all(&mut self) -> Result<(), Refused> {
+        for place in 0..self.devices.len() {
+            self.write(place).await?;
+        }
+        Ok(())
+    }
+
+    /// Ask what is due. It can be dropped while a question is on its way: that
+    /// is asked again then.
+    async fn look_around(&mut self) -> Result<(), Refused> {
+        let now = Instant::now();
+        if self.from.is_none_or(|from| now >= from) {
+            if now >= self.next {
+                let found = self.find_devices().await;
+                self.next = Instant::now() + self.pace.who_is_there;
+                self.note(found)?;
+            }
+            for place in 0..self.devices.len() {
+                let device = &self.devices[place];
+                let is_due = device.is_online && Instant::now() >= device.next;
+                if is_due && self.from.is_none_or(|from| now >= from) {
+                    let looked = self.look(place).await?;
+                    self.note(looked)?;
+                }
+            }
+        }
+        let now = Instant::now();
+        for device in &mut self.devices {
+            let is_stale = device.read.is_none_or(|read| now >= read + self.pace.stale);
+            if device.pump.is_there() && is_stale {
+                device.pump.is_away(&NotDone::MakerAway)?;
+            }
+            // The time of the extra heat may be over.
+            device.pump.show()?;
+        }
+        Ok(())
+    }
+
+    /// Ask which heat pumps there are.
+    async fn find_devices(&mut self) -> Result<(), Trouble> {
+        let now = self.time();
+        let path = "/equipment/installations?includeGateways=true";
+        let answer = self.api.get(path, now).await?;
+        // An answer without a list says nothing about who is there.
+        let list = answer["data"].as_array().ok_or(Trouble::Away)?;
+        let found = devices(list);
+        for known in &mut self.devices {
+            known.is_online = false;
+        }
+        for Found {
+            path,
+            about,
+            is_online,
+        } in found
+        {
+            let mut known = self.devices.iter_mut();
+            if let Some(known) = known.find(|known| known.path == path) {
+                known.is_online = is_online;
+                continue;
+            }
+            self.devices.push(Device {
+                path,
+                pump: Pump::new(about, self.place.clone()),
+                features: Features::default(),
+                is_online,
+                read: None,
+                next: Instant::now(),
+                changed: None,
+                is_said_away: false,
+            });
+        }
+        for device in self.devices.iter_mut().filter(|device| !device.is_online) {
+            // The home has stopped if this is an error. The next one says so.
+            let _ = device.pump.is_away(&NotDone::Away);
+        }
+        Ok(())
+    }
+
+    fn between_looks(&self) -> Duration {
+        let count = self
+            .devices
+            .iter()
+            .filter(|device| device.is_online)
+            .count();
+        let at_least = self.api.budget.seconds_between(count, CALLS_FOR_THAT);
+        let every = self.every.max(Duration::from_secs(at_least));
+        self.pace.every.unwrap_or(every)
+    }
+
+    /// Ask how the heat pump at `place` is.
+    async fn look(&mut self, place: usize) -> Result<Result<(), Trouble>, Refused> {
+        let (now, every) = (self.time(), self.between_looks());
+        let device = &mut self.devices[place];
+        let path = format!("/features/{}/features/", device.path);
+        let answer = match self.api.get(&path, now).await {
+            Ok(answer) => answer,
+            Err(trouble) => {
+                device.next = Instant::now() + every;
+                if trouble != Trouble::DeviceAway {
+                    return Ok(Err(trouble));
+                }
+                device.pump.is_away(&NotDone::Away)?;
+                if !std::mem::replace(&mut device.is_said_away, true) {
+                    tracing::warn!(
+                        target: LOG,
+                        "the maker does not reach {} — check that it is on and connected to the \
+                         internet",
+                        device.pump.about.name
+                    );
+                }
+                return Ok(Ok(()));
+            }
+        };
+        let Some(data) = answer["data"].as_array() else {
+            device.next = Instant::now() + every;
+            return Ok(Err(Trouble::Away));
+        };
+        device.features = Features::read(data);
+        device.pump.about.serial = device.features.serial();
+        device.is_said_away = false;
+        device.read = Some(Instant::now());
+        device.pump.learn(device.features.readings())?;
+        // What was set may take a moment to be in the answers.
+        let is_done = device.changed.as_ref().is_none_or(|(write, looks)| {
+            let says = device.pump.says(write.point);
+            *looks >= LOOKS || says.is_some_and(|says| says.is_as_good_as(&write.value))
+        });
+        let mut wait = every;
+        if is_done {
+            device.changed = None;
+        } else if let Some((_, looks)) = &mut device.changed {
+            wait = every.min(self.pace.after_a_change * 2_u32.pow(*looks + 1));
+            *looks += 1;
+        }
+        device.next = Instant::now() + wait;
+        Ok(Ok(()))
+    }
+
+    /// Write what is due for the heat pump at `place`.
+    async fn write(&mut self, place: usize) -> Result<(), Refused> {
+        let now = self.time();
+        let device = &mut self.devices[place];
+        device.pump.mind_the_way_back();
+        let Some(write) = device.pump.next_write(Instant::now()) else {
+            return Ok(());
+        };
+        let calls = device.features.calls(&write);
+        let answer = match calls {
+            Err(why) => Err(why),
+            Ok(calls) => {
+                let mut answer = Ok(());
+                for call in calls {
+                    let path = format!(
+                        "/features/{}/features/{}/commands/{}",
+                        device.path, call.feature, call.command
+                    );
+                    let said = self.api.post(&path, &call.body, now).await;
+                    answer = said
+                        .map_err(|trouble| self.place.not_done(trouble))
+                        .and_then(|answer| is_done(&answer));
+                    if answer.is_err() {
+                        break;
+                    }
+                }
+                answer
+            }
+        };
+        if answer.is_ok() {
+            device.next = Instant::now() + self.pace.after_a_change;
+            // What a programme that was switched on makes of the rest is up to
+            // the device.
+            device.changed = (write.point.what != What::Program).then_some((write, 0));
+        }
+        device.pump.written(&answer);
+        Ok(())
+    }
+
+    /// Say in the log what is wrong, once, and wait before the next question.
+    fn note(&mut self, asked: Result<(), Trouble>) -> Result<(), Refused> {
+        let Err(trouble) = asked else {
+            self.said = None;
+            self.from = None;
+            self.pause = self.place.pace.first_pause;
+            return Ok(());
+        };
+        let wait = match trouble {
+            Trouble::NotSignedIn => {
+                for device in &mut self.devices {
+                    device.pump.is_away(&NotDone::NotSignedIn)?;
+                }
+                // As soon as somebody is.
+                self.next = Instant::now();
+                self.pace.signed_in_yet
+            }
+            Trouble::NoMoreUntil(until) => {
+                let left = until.saturating_sub(self.time()).max(1);
+                Duration::from_secs(left.unsigned_abs())
+            }
+            Trouble::Away | Trouble::DeviceAway | Trouble::Refused => {
+                let pause = self.pause;
+                self.pause = self.place.pace.next_pause(pause);
+                pause
+            }
+        };
+        self.from = Some(Instant::now() + wait);
+        if self.devices.is_empty() {
+            self.next = Instant::now();
+        }
+        let is_said = match (self.said, trouble) {
+            // The time in it is another one each time.
+            (Some(Trouble::NoMoreUntil(_)), Trouble::NoMoreUntil(_)) => true,
+            (said, trouble) => said == Some(trouble),
+        };
+        if !is_said {
+            self.said = Some(trouble);
+            let what = match trouble {
+                Trouble::NotSignedIn => {
+                    "your home is not signed in with the maker of the heat pump — sign in, in the \
+                     settings of the heat pump"
+                        .to_owned()
+                }
+                Trouble::NoMoreUntil(until) => format!(
+                    "your home has no questions left for the maker of the heat pump until {}; what \
+                     you see is from before",
+                    self.place.hour(until)
+                ),
+                Trouble::Away | Trouble::DeviceAway | Trouble::Refused => {
+                    "the maker of the heat pump does not answer — your home tries it again by \
+                     itself"
+                        .to_owned()
+                }
+            };
+            tracing::warn!(target: LOG, "{what}");
+        }
+        Ok(())
+    }
+}
+
+/// The next order, or nothing when it is time for a `write`, for somebody who
+/// is busy with a question. Most answers are there sooner than this looks, and
+/// a question that is dropped is one of those the maker counts.
+async fn something_else(
+    orders: &mut mpsc::Receiver<Order>,
+    write: Option<Instant>,
+) -> Option<Order> {
+    tokio::time::sleep(SLOW).await;
+    tokio::select! {
+        biased;
+        () = until(write) => None,
+        order = orders.recv() => order,
+    }
+}
+
+impl Place {
+    /// The hour of `time`, by the clock on the wall.
+    fn hour(&self, time: i64) -> String {
+        let now = self.home.clock().now();
+        let left = u64::try_from(time - now.unix_timestamp()).unwrap_or(0);
+        let then = now + Duration::from_secs(left);
+        format!("{:02}:{:02}", then.hour(), then.minute())
+    }
+
+    fn not_done(&self, trouble: Trouble) -> NotDone {
+        match trouble {
+            Trouble::NotSignedIn => NotDone::NotSignedIn,
+            Trouble::NoMoreUntil(until) => NotDone::NoMoreUntil(self.hour(until)),
+            Trouble::Away => NotDone::MakerAway,
+            Trouble::DeviceAway => NotDone::Away,
+            Trouble::Refused => NotDone::NotTaken,
+        }
+    }
+}
+
+/// Whether a command has been taken, by the answer to it.
+fn is_done(answer: &Json) -> Result<(), NotDone> {
+    if answer["data"]["success"] == json!(false) {
+        Err(NotDone::NotTaken)
+    } else {
+        Ok(())
+    }
+}
+
+/// A heat pump in the list of the maker.
+struct Found {
+    path: String,
+    about: About,
+    is_online: bool,
+}
+
+/// The heating devices in `installations`.
+fn devices(installations: &[Json]) -> Vec<Found> {
+    let list = |json: &Json, name: &str| json[name].as_array().cloned().unwrap_or_default();
+    let mut found = Vec::new();
+    for installation in installations {
+        for gateway in list(installation, "gateways") {
+            for device in list(&gateway, "devices") {
+                if device["deviceType"] != "heating" {
+                    continue;
+                }
+                let ids = [&installation["id"], &gateway["serial"], &device["id"]];
+                let [Some(installation), Some(gateway), Some(id)] = ids.map(id) else {
+                    continue;
+                };
+                let model = device["modelId"].as_str().unwrap_or("Heat pump");
+                let model = one_line(&model.replace('_', " "));
+                let is_offline = |json: &Json, name: &str| {
+                    json[name]
+                        .as_str()
+                        .is_some_and(|says| says.eq_ignore_ascii_case("offline"))
+                };
+                found.push(Found {
+                    path: format!("installations/{installation}/gateways/{gateway}/devices/{id}"),
+                    about: About {
+                        key: format!("{gateway}_{id}"),
+                        name: model.clone(),
+                        maker: Some("Viessmann".to_owned()),
+                        model: Some(model),
+                        serial: None,
+                    },
+                    is_online: !is_offline(&device, "status"),
+                });
+            }
+        }
+    }
+    found
+}
+
+/// A number or a word that can stand in an address as it is.
+fn id(json: &Json) -> Option<String> {
+    let id = json.as_str().map_or_else(
+        || json.as_u64().map(|id| id.to_string()),
+        |id| Some(id.to_owned()),
+    )?;
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    (!id.is_empty() && id.len() <= 64 && id.chars().all(is_plain)).then_some(id)
+}

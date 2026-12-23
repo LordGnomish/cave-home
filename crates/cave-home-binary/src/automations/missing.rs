@@ -19,7 +19,7 @@ use cave_home_automation::state::valid_entity_id;
 use cave_home_hub::{HassError, Home};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
-use std::fmt::{self, Write as _};
+use std::fmt::Write as _;
 
 /// The kinds of entities whose actions are for themselves alone, as in Home
 /// Assistant (`Platform` in `const.py` and the helpers, release 2026.5.2). A
@@ -89,15 +89,16 @@ pub(super) struct Missing {
     what: String,
 }
 
-impl fmt::Display for Missing {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "line {}, {}", self.line, self.rule)?;
-        match self.others {
-            0 => {}
-            1 => f.write_str(" and 1 more rule")?,
-            others => write!(f, " and {others} more rules")?,
-        }
-        write!(f, ": {}", self.what)
+impl Missing {
+    /// The line of the text, and what stands behind it in a message.
+    pub(super) fn line_and_rest(&self) -> (usize, String) {
+        let others = match self.others {
+            0 => String::new(),
+            1 => " and 1 more rule".to_owned(),
+            others => format!(" and {others} more rules"),
+        };
+        let rest = format!(", {}{others}: {}", self.rule, self.what);
+        (self.line, rest)
     }
 }
 

@@ -371,7 +371,7 @@ mod tests {
     fn instant_at_night_has_no_power() -> TestResult {
         let m = instant_at(iphofen()?, roof()?, 172, 0.0, 0.0)?;
         assert!(!m.sun.is_daylight());
-        assert_eq!(m.power_kw, 0.0);
+        assert!(m.power_kw.abs() < f64::EPSILON);
         Ok(())
     }
 

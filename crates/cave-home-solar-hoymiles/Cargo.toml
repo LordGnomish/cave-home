@@ -6,12 +6,50 @@ license.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 repository.workspace   = true
-description = "cave-home-solar-hoymiles — Hoymiles microinverter telemetry (HM/HMS/HMT series); upstream refs: lumapu/ahoy (AhoyDTU) + tbnobody/OpenDTU (copyleft, reference only), port method: clean-room (Hoymiles protocol spec + AhoyDTU public API docs; source not read). Upstream licence recorded in parity.manifest.toml."
+description = "cave-home-solar-hoymiles — Hoymiles microinverters in the home, through an OpenDTU that the household runs, and what they say over the radio; OpenDTU and AhoyDTU are GPL and their source is not read: written from the public documentation (ADR-002)"
 
 [package.metadata.cave-home]
 upstream    = "lumapu/ahoy (AhoyDTU) + tbnobody/OpenDTU (copyleft, reference only)"
 port-method = "clean-room"
 spec-source = "Hoymiles HM/HMS/HMT wire protocol (reverse-engineered, publicly documented) + AhoyDTU public API documentation"
+
+spec-url    = "https://www.opendtu.solar/firmware/web_api/, https://www.opendtu.solar/firmware/mqtt_topics/"
+
+[features]
+# The adapter that puts the inverters of an OpenDTU into the home. Without it
+# the crate is what an inverter says over the radio, and has no network.
+default = ["home"]
+home = [
+    "dep:cave-home-energy",
+    "dep:cave-home-hub",
+    "dep:cave-home-solar-forecast",
+    "dep:serde_json",
+    "dep:thiserror",
+    "dep:tokio",
+    "dep:tracing",
+]
+
+[dependencies]
+# Sensors as Home Assistant has them, and HTTP.
+cave-home-energy = { path = "../cave-home-energy", optional = true }
+cave-home-hub    = { path = "../cave-home-hub", optional = true }
+# Where the sun is: at night an inverter sleeps.
+cave-home-solar-forecast = { path = "../cave-home-solar-forecast", default-features = false, optional = true }
+serde_json  = { version = "1", optional = true }
+thiserror   = { version = "2", optional = true }
+tokio       = { version = "1", features = ["macros", "rt", "sync", "time"], optional = true }
+tracing     = { version = "0.1", optional = true }
+
+[dev-dependencies]
+cave-home-energy = { path = "../cave-home-energy", features = ["testing"] }
+parking_lot = "0.12"
+serde_json  = "1"
+time  = { version = "0.3", features = ["macros"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+
+[[test]]
+name              = "home"
+required-features = ["home"]
 
 [lints]
 workspace = true

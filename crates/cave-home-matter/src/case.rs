@@ -1,490 +1,511 @@
 // SPDX-License-Identifier: Apache-2.0
-//! CASE — Certificate-Authenticated Session Establishment.
+//! CASE: the session of two members of a home, who show each other their
+//! certificates (Matter core specification, 4.14.2).
 //!
-//! # Upstream: project-chip/connectedhomeip@5bb5c9e2:src/protocols/secure_channel/CASESession.cpp
+//! Like [`crate::pase`], each side is a chain of steps. Two who have had a
+//! session before can go on from that one ([`Resumption`]): it takes two
+//! messages less, and a small device a second less of work. If one of them has
+//! forgotten it, they make a new one without noticing.
 //!
-//! CASE replaces the PAKE proofs with **mutual certificate-chain
-//! validation**: both sides carry an NOC (Node Operational
-//! Certificate) signed by the household's ICAC + Root CA. Phase 1
-//! ports the Sigma1 / Sigma2 / Sigma3 exchange shape and the
-//! `DeriveSecureSession` step verbatim; the certificate validation
-//! is currently a structural check (matching `FabricId` + RCAC public
-//! key) rather than a full X.509 chain build — see
-//! `[[unmapped]] attestation_verifier` for the Phase 1b upgrade.
+//! | | who calls | who is called |
+//! |---|---|---|
+//! | the call | [`Initiator::begin`] | [`Responder::on_sigma1`] |
+//! | the answer | [`Initiator::on_sigma2`], [`Initiator::on_sigma2_resume`] | |
+//! | the certificate of the caller | | [`Responder::on_sigma3`] |
 
-use hkdf::Hkdf;
-use hmac::Mac;
-use sha2::Sha256;
-
+use crate::cert::{Certificate, Member, check_chain};
+use crate::crypto::{Key, KeyPair, Nonce, PublicKey, derive, hash, open, random, seal};
 use crate::error::{MatterError, Result};
-use crate::fabric::{FabricId, NodeId};
-use crate::mac::hmac_sha256;
+use crate::identity::{Membership, destination_id};
+use crate::session::{SessionKeys, Timing, exact, incomplete, read, session_id};
+use crate::tlv::Value;
+use std::fmt;
 
-const SESSION_KEY_BYTES: usize = 16;
+/// What each sealed part has as a nonce. A key is used for one of them, once.
+const SECOND: &Nonce = b"NCASE_Sigma2N";
+const THIRD: &Nonce = b"NCASE_Sigma3N";
+const RESUME_FIRST: &Nonce = b"NCASE_SigmaS1";
+const RESUME_SECOND: &Nonce = b"NCASE_SigmaS2";
 
-/// Per-direction encryption keys established by CASE.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CaseSessionKeys {
-    pub i2r_key: [u8; SESSION_KEY_BYTES],
-    pub r2i_key: [u8; SESSION_KEY_BYTES],
-    pub attestation_challenge: [u8; SESSION_KEY_BYTES],
+/// What both remember of a session, to go on from there the next time.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Resumption {
+    /// How they call it. It is another one after each time.
+    pub id: [u8; 16],
+    /// What only the two know.
+    pub secret: [u8; 32],
+    /// Who the other one is.
+    pub peer: Member,
 }
 
-/// Operational identity used by both peers.
-///
-/// # Upstream: `src/credentials/CHIPCertFromX509.cpp::ChipCertificateData` (subset)
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct OperationalCredentials {
-    pub fabric_id: FabricId,
-    pub node_id: NodeId,
-    /// Compact representation of the NOC ephemeral public key (32 bytes).
-    pub noc_public_key: [u8; 32],
-    /// Root CA identity — peers must share this to be in the same household.
-    pub root_ca_public_key: [u8; 32],
-}
-
-impl OperationalCredentials {
-    /// Check that the identity can take part in a handshake.
-    ///
-    /// # Errors
-    /// [`MatterError::Fabric`] if the fabric id or the node id is 0,
-    /// [`MatterError::Crypto`] if the root CA public key is all zeros.
-    pub fn validate(&self) -> Result<()> {
-        if self.fabric_id.0 == 0 {
-            return Err(MatterError::Fabric("fabric id must not be 0".into()));
-        }
-        if self.node_id.0 == 0 {
-            return Err(MatterError::Fabric("node id must not be 0".into()));
-        }
-        if self.root_ca_public_key == [0u8; 32] {
-            return Err(MatterError::Crypto("root CA pubkey not provisioned".into()));
-        }
-        Ok(())
+/// It does not show the secret.
+impl fmt::Debug for Resumption {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Resumption")
+            .field("peer", &self.peer)
+            .finish_non_exhaustive()
     }
 }
 
-/// CASE session state machine.
-///
-/// # Upstream: `src/protocols/secure_channel/CASESession.cpp::CASESession`
-#[derive(Debug)]
-pub struct CaseSession {
-    role: Role,
-    creds: OperationalCredentials,
-    initiator_random: [u8; 32],
-    responder_random: [u8; 32],
-    keys: Option<CaseSessionKeys>,
+/// The session both sides have in the end.
+#[derive(Debug, Clone)]
+pub struct Established {
+    pub keys: SessionKeys,
+    /// By which number the other side calls it.
+    pub peer_session: u16,
+    /// Who the other side is.
+    pub peer: Member,
+    /// How fast it answers, if it has said so.
+    pub timing: Option<Timing>,
+    /// What to remember for the next time.
+    pub resumption: Resumption,
 }
 
-/// Initiator (commissioner) or responder (device) role.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Role {
-    Initiator,
-    Responder,
+/// What a session that goes on from an earlier one has of it.
+struct Earlier<'a> {
+    random: &'a [u8; 32],
+    secret: &'a [u8; 32],
 }
 
-impl CaseSession {
-    /// Construct an initiator-side CASE session.
-    ///
-    /// # Errors
-    /// Whatever [`OperationalCredentials::validate`] reports.
-    pub fn new_initiator(creds: OperationalCredentials) -> Result<Self> {
-        creds.validate()?;
-        Ok(Self {
-            role: Role::Initiator,
-            creds,
-            initiator_random: random_32(),
-            responder_random: [0; 32],
-            keys: None,
-        })
+impl Earlier<'_> {
+    /// The seal that shows that somebody knows the secret (4.14.2.6.1).
+    fn seal(&self, id: &[u8; 16], info: &[u8], nonce: &Nonce) -> Result<Vec<u8>> {
+        let key: Key = derive(self.secret, &[&self.random[..], id].concat(), info)?;
+        seal(&key, nonce, &[], &[])
     }
 
-    /// Construct a responder-side CASE session.
-    ///
-    /// # Errors
-    /// Whatever [`OperationalCredentials::validate`] reports.
-    pub fn new_responder(creds: OperationalCredentials) -> Result<Self> {
-        creds.validate()?;
-        Ok(Self {
-            role: Role::Responder,
-            creds,
-            initiator_random: [0; 32],
-            responder_random: random_32(),
-            keys: None,
-        })
+    fn check(&self, id: &[u8; 16], info: &[u8], nonce: &Nonce, sealed: &[u8]) -> Result<()> {
+        let key: Key = derive(self.secret, &[&self.random[..], id].concat(), info)?;
+        open(&key, nonce, &[], sealed).map(|_| ())
     }
 
-    /// Initiator -> Sigma1.
-    ///
-    /// # Upstream: `src/protocols/secure_channel/CASESession.cpp::CASESession::SendSigma1`
-    #[must_use]
-    pub const fn send_sigma1(&self) -> Sigma1 {
-        Sigma1 {
-            initiator_random: self.initiator_random,
-            initiator_fabric_id: self.creds.fabric_id,
-            initiator_node_id: self.creds.node_id,
-            initiator_pubkey: self.creds.noc_public_key,
-        }
+    fn keys(&self, id: &[u8; 16]) -> Result<SessionKeys> {
+        let salt = [&self.random[..], id].concat();
+        SessionKeys::derive(self.secret, &salt, b"SessionResumptionKeys")
     }
+}
 
-    /// Responder consumes Sigma1, emits Sigma2.
-    ///
-    /// # Upstream: `src/protocols/secure_channel/CASESession.cpp::CASESession::HandleSigma1`
-    /// + `SendSigma2`
+const FIRST_INFO: &[u8] = b"Sigma1_Resume";
+const SECOND_INFO: &[u8] = b"Sigma2_Resume";
+
+/// What one side signs: its certificates, and the two keys of this
+/// conversation with its own first.
+fn to_be_signed(
+    certificate: &[u8],
+    middle: Option<&[u8]>,
+    own: &PublicKey,
+    other: &PublicKey,
+) -> Vec<u8> {
+    Value::structure([
+        (1, Some(Value::from(certificate))),
+        (2, middle.map(Value::from)),
+        (3, Some(Value::from(&own.as_bytes()[..]))),
+        (4, Some(Value::from(&other.as_bytes()[..]))),
+    ])
+    .to_bytes()
+}
+
+/// The sealed part in which `us` shows its certificates.
+fn show(
+    us: &Membership,
+    own: &PublicKey,
+    other: &PublicKey,
+    id: Option<&[u8; 16]>,
+    (key, nonce): (&Key, &Nonce),
+) -> Result<Vec<u8>> {
+    let middle = us.middle.as_deref();
+    let signature = us
+        .key
+        .sign(&to_be_signed(&us.certificate, middle, own, other))?;
+    let plain = Value::structure([
+        (1, Some(Value::from(&us.certificate[..]))),
+        (2, middle.map(Value::from)),
+        (3, Some(Value::from(&signature[..]))),
+        (4, id.map(|id| Value::from(&id[..]))),
+    ]);
+    seal(key, nonce, &[], &plain.to_bytes())
+}
+
+/// Who has shown its certificates in `sealed`, and what else is in there.
+fn check(
+    us: &Membership,
+    own: &PublicKey,
+    other: &PublicKey,
+    sealed: &[u8],
+    (key, nonce): (&Key, &Nonce),
+) -> Result<(Member, Value)> {
+    let value = read(&open(key, nonce, &[], sealed)?)?;
+    let bytes = |name| value.get(name).and_then(Value::bytes);
+    let certificate = bytes(1).ok_or_else(|| incomplete(1))?;
+    let middle = bytes(2);
+    let node = Certificate::from_bytes(certificate)?;
+    let between = middle.map(Certificate::from_bytes).transpose()?;
+    let member = check_chain(&node, between.as_ref(), &us.root)?;
+    if member.fabric != us.fabric() {
+        return Err(MatterError::Fabric("it belongs to another home".into()));
+    }
+    let signed = to_be_signed(certificate, middle, other, own);
+    let signature = bytes(3).ok_or_else(|| incomplete(3))?;
+    node.key().verify(&signed, signature)?;
+    Ok((member, value))
+}
+
+fn second_key(
+    us: &Membership,
+    shared: &[u8; 32],
+    random: &[u8; 32],
+    responder: &PublicKey,
+    sigma1: &[u8],
+) -> Result<Key> {
+    let said = hash(&[sigma1]);
+    let salt = [&us.group[..], random, responder.as_bytes(), &said].concat();
+    derive(shared, &salt, b"Sigma2")
+}
+
+fn third_key(us: &Membership, shared: &[u8; 32], said: &[&[u8]]) -> Result<Key> {
+    derive(shared, &[&us.group[..], &hash(said)].concat(), b"Sigma3")
+}
+
+fn session_keys(us: &Membership, shared: &[u8; 32], said: &[&[u8]]) -> Result<SessionKeys> {
+    let salt = [&us.group[..], &hash(said)].concat();
+    SessionKeys::derive(shared, &salt, b"SessionKeys")
+}
+
+/// Whoever calls, and waits for an answer.
+#[derive(Clone)]
+pub struct Initiator {
+    node: u64,
+    random: [u8; 32],
+    key: KeyPair,
+    sigma1: Vec<u8>,
+    known: Option<Resumption>,
+}
+
+impl Initiator {
+    /// Call the member `node` of the home of `us`, with `session` as our number
+    /// for the new session, and with what is `known` of the last one. Returns
+    /// the first message.
     ///
     /// # Errors
-    /// [`MatterError::IncorrectState`] if this session is not a responder,
-    /// [`MatterError::Fabric`] if Sigma1 names another fabric.
-    pub fn handle_sigma1(&mut self, msg: &Sigma1) -> Result<Sigma2> {
-        if self.role != Role::Responder {
-            return Err(MatterError::IncorrectState(
-                "handle_sigma1 needs responder".into(),
-            ));
-        }
-        if msg.initiator_fabric_id != self.creds.fabric_id {
-            return Err(MatterError::Fabric(format!(
-                "Sigma1 fabric mismatch: {:?} vs {:?}",
-                msg.initiator_fabric_id, self.creds.fabric_id
-            )));
-        }
-        self.initiator_random = msg.initiator_random;
-        Ok(Sigma2 {
-            responder_random: self.responder_random,
-            responder_pubkey: self.creds.noc_public_key,
-            responder_node_id: self.creds.node_id,
-        })
-    }
-
-    /// Initiator handles Sigma2, emits Sigma3.
-    ///
-    /// # Upstream: `src/protocols/secure_channel/CASESession.cpp::CASESession::HandleSigma2`
-    ///
-    /// # Errors
-    /// [`MatterError::IncorrectState`] if this session is not an initiator.
-    pub fn handle_sigma2(&mut self, msg: &Sigma2) -> Result<Sigma3> {
-        if self.role != Role::Initiator {
-            return Err(MatterError::IncorrectState(
-                "handle_sigma2 needs initiator".into(),
-            ));
-        }
-        self.responder_random = msg.responder_random;
-        let signature = hmac_sign(
-            b"sigma3-i",
-            &self.creds.root_ca_public_key,
-            &self.initiator_random,
-            &self.responder_random,
-        );
-        Ok(Sigma3 {
-            initiator_signature: signature,
-        })
-    }
-
-    /// Responder handles Sigma3, derives session keys.
-    ///
-    /// # Upstream: `src/protocols/secure_channel/CASESession.cpp::CASESession::HandleSigma3`
-    ///
-    /// # Errors
-    /// [`MatterError::IncorrectState`] if this session is not a responder,
-    /// [`MatterError::Fabric`] if `initiator_root_ca` is not this household's
-    /// root CA, [`MatterError::Handshake`] if the signature does not verify,
-    /// [`MatterError::Crypto`] if the key derivation fails.
-    pub fn handle_sigma3(
-        &mut self,
-        msg: &Sigma3,
-        initiator_root_ca: &[u8; 32],
-    ) -> Result<&CaseSessionKeys> {
-        if self.role != Role::Responder {
-            return Err(MatterError::IncorrectState(
-                "handle_sigma3 needs responder".into(),
-            ));
-        }
-        if initiator_root_ca != &self.creds.root_ca_public_key {
-            return Err(MatterError::Fabric(
-                "Sigma3 initiator's root CA does not match the household".into(),
-            ));
-        }
-        // Verify the initiator's Sigma3 signature.
-        let expected = hmac_sign(
-            b"sigma3-i",
-            initiator_root_ca,
-            &self.initiator_random,
-            &self.responder_random,
-        );
-        if expected != msg.initiator_signature {
-            return Err(MatterError::Handshake("Sigma3 signature mismatch".into()));
-        }
-        let keys = self.derive_secure_session()?;
-        Ok(self.keys.insert(keys))
-    }
-
-    /// Initiator-side finalisation (after sending Sigma3).
-    ///
-    /// # Errors
-    /// [`MatterError::IncorrectState`] if this session is not an initiator,
-    /// [`MatterError::Crypto`] if the key derivation fails.
-    pub fn finalize_initiator(&mut self) -> Result<&CaseSessionKeys> {
-        if self.role != Role::Initiator {
-            return Err(MatterError::IncorrectState(
-                "finalize needs initiator".into(),
-            ));
-        }
-        let keys = self.derive_secure_session()?;
-        Ok(self.keys.insert(keys))
-    }
-
-    /// Derive the per-direction CASE session keys.
-    ///
-    /// # Upstream: `src/protocols/secure_channel/CASESession.cpp::CASESession::DeriveSecureSession`
-    ///
-    /// # Errors
-    /// [`MatterError::Crypto`] if the HKDF expansion fails.
-    pub fn derive_secure_session(&self) -> Result<CaseSessionKeys> {
-        let mut ikm = Vec::with_capacity(96);
-        ikm.extend_from_slice(&self.initiator_random);
-        ikm.extend_from_slice(&self.responder_random);
-        ikm.extend_from_slice(&self.creds.root_ca_public_key);
-        let salt = b"SessionResumptionInfo";
-        let hk = Hkdf::<Sha256>::new(Some(salt.as_slice()), &ikm);
-        let mut okm = [0u8; SESSION_KEY_BYTES * 3];
-        hk.expand(b"CASESessionKeys", &mut okm)
-            .map_err(|_| MatterError::Crypto("HKDF expand failed".into()))?;
-        let mut s = CaseSessionKeys {
-            i2r_key: [0; SESSION_KEY_BYTES],
-            r2i_key: [0; SESSION_KEY_BYTES],
-            attestation_challenge: [0; SESSION_KEY_BYTES],
+    /// None that can happen.
+    pub fn begin(
+        us: &Membership,
+        node: u64,
+        session: u16,
+        known: Option<&Resumption>,
+    ) -> Result<(Self, Vec<u8>)> {
+        let (random, key) = (random(), KeyPair::generate());
+        let destination = destination_id(&us.group, &random, us.root.key(), us.fabric(), node);
+        let sealed = known
+            .map(|known| {
+                let earlier = Earlier {
+                    random: &random,
+                    secret: &known.secret,
+                };
+                earlier.seal(&known.id, FIRST_INFO, RESUME_FIRST)
+            })
+            .transpose()?;
+        let sigma1 = Value::structure([
+            (1, Some(Value::from(&random[..]))),
+            (2, Some(Value::from(session))),
+            (3, Some(Value::from(&destination[..]))),
+            (4, Some(Value::from(&key.public().as_bytes()[..]))),
+            (6, known.map(|known| Value::from(&known.id[..]))),
+            (7, sealed.map(Value::Bytes)),
+        ])
+        .to_bytes();
+        let initiator = Self {
+            node,
+            random,
+            key,
+            sigma1: sigma1.clone(),
+            known: known.cloned(),
         };
-        s.i2r_key.copy_from_slice(&okm[0..SESSION_KEY_BYTES]);
-        s.r2i_key
-            .copy_from_slice(&okm[SESSION_KEY_BYTES..2 * SESSION_KEY_BYTES]);
-        s.attestation_challenge
-            .copy_from_slice(&okm[2 * SESSION_KEY_BYTES..3 * SESSION_KEY_BYTES]);
-        Ok(s)
+        Ok((initiator, sigma1))
     }
 
-    #[must_use]
-    pub const fn keys(&self) -> Option<&CaseSessionKeys> {
-        self.keys.as_ref()
+    /// The other side has shown its certificates. Returns the session, and the
+    /// message that shows ours.
+    ///
+    /// # Errors
+    /// It is not the member that was called.
+    pub fn on_sigma2(self, us: &Membership, sigma2: &[u8]) -> Result<(Established, Vec<u8>)> {
+        let value = read(sigma2)?;
+        let random = exact(&value, 1)?;
+        let theirs = PublicKey::from_bytes(&exact::<65>(&value, 3)?)?;
+        let sealed = value
+            .get(4)
+            .and_then(Value::bytes)
+            .ok_or_else(|| incomplete(4))?;
+        let shared = self.key.agree(&theirs)?;
+        let own = self.key.public();
+        let key = second_key(us, &shared, &random, &theirs, &self.sigma1)?;
+        let (peer, inside) = check(us, own, &theirs, sealed, (&key, SECOND))?;
+        if peer.node != self.node {
+            return Err(MatterError::Fabric("another device has answered".into()));
+        }
+        let key = third_key(us, &shared, &[&self.sigma1, sigma2])?;
+        let sealed = show(us, own, &theirs, None, (&key, THIRD))?;
+        let sigma3 = Value::structure([(1, Some(Value::Bytes(sealed)))]).to_bytes();
+        let established = Established {
+            keys: session_keys(us, &shared, &[&self.sigma1, sigma2, &sigma3])?,
+            peer_session: session_id(&value, 2)?,
+            timing: value.get(5).map(Timing::from_value),
+            resumption: Resumption {
+                id: exact(&inside, 4)?,
+                secret: shared,
+                peer: peer.clone(),
+            },
+            peer,
+        };
+        Ok((established, sigma3))
+    }
+
+    /// The other side goes on from the last session.
+    ///
+    /// # Errors
+    /// Nobody has asked it to, or it does not know the last session.
+    pub fn on_sigma2_resume(self, sigma2: &[u8]) -> Result<Established> {
+        let known = self
+            .known
+            .ok_or_else(|| MatterError::Handshake("there was no session before".into()))?;
+        let value = read(sigma2)?;
+        let id = exact(&value, 1)?;
+        let earlier = Earlier {
+            random: &self.random,
+            secret: &known.secret,
+        };
+        earlier.check(&id, SECOND_INFO, RESUME_SECOND, &exact::<16>(&value, 2)?)?;
+        Ok(Established {
+            keys: earlier.keys(&known.id)?,
+            peer_session: session_id(&value, 3)?,
+            peer: known.peer.clone(),
+            timing: value.get(4).map(Timing::from_value),
+            resumption: Resumption { id, ..known },
+        })
     }
 }
 
-/// Sigma1 message (initiator).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Sigma1 {
-    pub initiator_random: [u8; 32],
-    pub initiator_fabric_id: FabricId,
-    pub initiator_node_id: NodeId,
-    pub initiator_pubkey: [u8; 32],
+/// Whoever is called, after its answer.
+pub struct Responder {
+    shared: [u8; 32],
+    key: KeyPair,
+    theirs: PublicKey,
+    sigma1: Vec<u8>,
+    sigma2: Vec<u8>,
+    peer_session: u16,
+    timing: Option<Timing>,
+    id: [u8; 16],
 }
 
-/// Sigma2 message (responder).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Sigma2 {
-    pub responder_random: [u8; 32],
-    pub responder_pubkey: [u8; 32],
-    pub responder_node_id: NodeId,
+/// How a call is answered.
+pub enum Answer {
+    /// With our certificates. Those of the caller are missing.
+    Full(Responder, Vec<u8>),
+    /// By going on from the last session.
+    Resumed(Established, Vec<u8>),
 }
 
-/// Sigma3 message (initiator confirmation).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Sigma3 {
-    pub initiator_signature: [u8; 32],
-}
+impl Responder {
+    /// Somebody calls. `session` is our number for the new session, and
+    /// `remembers` finds what is known of an earlier one by its name.
+    ///
+    /// # Errors
+    /// Somebody else is meant.
+    pub fn on_sigma1(
+        us: &Membership,
+        session: u16,
+        sigma1: &[u8],
+        remembers: impl FnOnce(&[u8; 16]) -> Option<Resumption>,
+    ) -> Result<Answer> {
+        let value = read(sigma1)?;
+        let random: [u8; 32] = exact(&value, 1)?;
+        let peer_session = session_id(&value, 2)?;
+        let timing = value.get(5).map(Timing::from_value);
+        let new_id = crate::crypto::random();
 
-fn random_32() -> [u8; 32] {
-    let mut out = [0u8; 32];
-    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut out);
-    out
-}
+        let resumed = exact::<16>(&value, 6).ok().zip(exact::<16>(&value, 7).ok());
+        let resumed = resumed.and_then(|(id, sealed)| {
+            let known = remembers(&id)?;
+            let earlier = Earlier {
+                random: &random,
+                secret: &known.secret,
+            };
+            earlier.check(&id, FIRST_INFO, RESUME_FIRST, &sealed).ok()?;
+            Some(known)
+        });
+        if let Some(known) = resumed {
+            let earlier = Earlier {
+                random: &random,
+                secret: &known.secret,
+            };
+            let sealed = earlier.seal(&new_id, SECOND_INFO, RESUME_SECOND)?;
+            let sigma2 = Value::structure([
+                (1, Some(Value::from(&new_id[..]))),
+                (2, Some(Value::Bytes(sealed))),
+                (3, Some(Value::from(session))),
+            ]);
+            let established = Established {
+                keys: earlier.keys(&known.id)?,
+                peer_session,
+                peer: known.peer.clone(),
+                timing,
+                resumption: Resumption {
+                    id: new_id,
+                    ..known
+                },
+            };
+            return Ok(Answer::Resumed(established, sigma2.to_bytes()));
+        }
 
-fn hmac_sign(domain: &[u8], key: &[u8; 32], a: &[u8; 32], b: &[u8; 32]) -> [u8; 32] {
-    let mut mac = hmac_sha256(key);
-    mac.update(domain);
-    mac.update(a);
-    mac.update(b);
-    let bytes = mac.finalize().into_bytes();
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&bytes);
-    out
+        let own = destination_id(&us.group, &random, us.root.key(), us.fabric(), us.node());
+        if exact::<32>(&value, 3)? != own {
+            return Err(MatterError::Fabric("somebody else is meant".into()));
+        }
+        let theirs = PublicKey::from_bytes(&exact::<65>(&value, 4)?)?;
+        let key = KeyPair::generate();
+        let shared = key.agree(&theirs)?;
+        let random = crate::crypto::random();
+        let sealing = second_key(us, &shared, &random, key.public(), sigma1)?;
+        let sealed = show(us, key.public(), &theirs, Some(&new_id), (&sealing, SECOND))?;
+        let sigma2 = Value::structure([
+            (1, Some(Value::from(&random[..]))),
+            (2, Some(Value::from(session))),
+            (3, Some(Value::from(&key.public().as_bytes()[..]))),
+            (4, Some(Value::Bytes(sealed))),
+        ])
+        .to_bytes();
+        let responder = Self {
+            shared,
+            key,
+            theirs,
+            sigma1: sigma1.to_vec(),
+            sigma2: sigma2.clone(),
+            peer_session,
+            timing,
+            id: new_id,
+        };
+        Ok(Answer::Full(responder, sigma2))
+    }
+
+    /// The caller has shown its certificates.
+    ///
+    /// # Errors
+    /// It is no member of the home.
+    pub fn on_sigma3(self, us: &Membership, sigma3: &[u8]) -> Result<Established> {
+        let value = read(sigma3)?;
+        let sealed = value
+            .get(1)
+            .and_then(Value::bytes)
+            .ok_or_else(|| incomplete(1))?;
+        let key = third_key(us, &self.shared, &[&self.sigma1, &self.sigma2])?;
+        let own = self.key.public();
+        let (peer, _) = check(us, own, &self.theirs, sealed, (&key, THIRD))?;
+        Ok(Established {
+            keys: session_keys(us, &self.shared, &[&self.sigma1, &self.sigma2, sigma3])?,
+            peer_session: self.peer_session,
+            timing: self.timing,
+            resumption: Resumption {
+                id: self.id,
+                secret: self.shared,
+                peer: peer.clone(),
+            },
+            peer,
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+    type TestResult = std::result::Result<(), Box<dyn std::error::Error + Send + Sync>>;
 
-    fn pair() -> (OperationalCredentials, OperationalCredentials) {
-        let root = [7u8; 32];
-        let mut i_pub = [0u8; 32];
-        i_pub[0] = 0xAA;
-        let mut r_pub = [0u8; 32];
-        r_pub[0] = 0xBB;
-        (
-            OperationalCredentials {
-                fabric_id: FabricId(1),
-                node_id: NodeId(0x1000_0000_0000_0001),
-                noc_public_key: i_pub,
-                root_ca_public_key: root,
-            },
-            OperationalCredentials {
-                fabric_id: FabricId(1),
-                node_id: NodeId(0x1000_0000_0000_0002),
-                noc_public_key: r_pub,
-                root_ca_public_key: root,
-            },
+    /// A member of a home of the owner of `home`.
+    fn member(home: &KeyPair, root: &Certificate, fabric: u64, node: u64) -> Result<Membership> {
+        let own = KeyPair::generate();
+        let certificate = Certificate::of_member(home, root, fabric, node, own.public())?;
+        Membership::new(
+            &root.to_bytes(),
+            certificate.to_bytes(),
+            None,
+            own,
+            &[4; 16],
         )
     }
 
-    /// # Upstream: `src/protocols/secure_channel/tests/TestCASESession.cpp::SecurePairingHandshakeTest`
+    /// Somebody can have two homes with one key.
     #[test]
-    fn case_handshake_derives_matching_keys() -> TestResult {
-        let (ic, rc) = pair();
-        let mut initiator = CaseSession::new_initiator(ic)?;
-        let mut responder = CaseSession::new_responder(rc)?;
-        // Force matching randoms for the deterministic equality assertion.
-        responder.responder_random = [9u8; 32];
-
-        let s1 = initiator.send_sigma1();
-        let s2 = responder.handle_sigma1(&s1)?;
-        let s3 = initiator.handle_sigma2(&s2)?;
-        let initiator_root = initiator.creds.root_ca_public_key;
-        let r_keys = responder.handle_sigma3(&s3, &initiator_root)?.clone();
-        let i_keys = initiator.finalize_initiator()?.clone();
-        assert_eq!(i_keys.i2r_key, r_keys.i2r_key);
-        assert_eq!(i_keys.r2i_key, r_keys.r2i_key);
-        assert_eq!(i_keys.attestation_challenge, r_keys.attestation_challenge);
-        Ok(())
-    }
-
-    #[test]
-    fn case_rejects_fabric_id_mismatch() -> TestResult {
-        let (ic, mut rc) = pair();
-        rc.fabric_id = FabricId(2);
-        let initiator = CaseSession::new_initiator(ic)?;
-        let mut responder = CaseSession::new_responder(rc)?;
-        responder.responder_random = [9u8; 32];
-        let s1 = initiator.send_sigma1();
-        let Err(err) = responder.handle_sigma1(&s1) else {
-            return Err("must reject".into());
-        };
-        let MatterError::Fabric(_) = err else {
-            return Err(format!("unexpected error {err:?}").into());
-        };
-        Ok(())
-    }
-
-    #[test]
-    fn case_rejects_root_ca_mismatch() -> TestResult {
-        let (ic, mut rc) = pair();
-        rc.root_ca_public_key = [3u8; 32];
-        let mut initiator = CaseSession::new_initiator(ic)?;
-        let mut responder = CaseSession::new_responder(rc)?;
-        responder.responder_random = [9u8; 32];
-
-        let s1 = initiator.send_sigma1();
-        let s2 = responder.handle_sigma1(&s1)?;
-        let s3 = initiator.handle_sigma2(&s2)?;
-        let initiator_root = initiator.creds.root_ca_public_key;
-        let Err(err) = responder.handle_sigma3(&s3, &initiator_root) else {
-            return Err("must reject".into());
-        };
-        let MatterError::Fabric(_) = err else {
-            return Err(format!("unexpected error {err:?}").into());
-        };
-        Ok(())
-    }
-
-    #[test]
-    fn credentials_validate_rejects_zero_fabric() {
-        let creds = OperationalCredentials {
-            fabric_id: FabricId(0),
-            node_id: NodeId(1),
-            noc_public_key: [1; 32],
-            root_ca_public_key: [2; 32],
-        };
-        assert!(creds.validate().is_err());
-    }
-
-    // --- Pinning tests: literal signature and key bytes, error texts ---------
-
-    /// Both ends of [`pair`] with fixed randoms, after Sigma1 and Sigma2.
-    fn fixed_handshake() -> TestResult<(CaseSession, CaseSession, Sigma3)> {
-        let (ic, rc) = pair();
-        let mut initiator = CaseSession::new_initiator(ic)?;
-        let mut responder = CaseSession::new_responder(rc)?;
-        initiator.initiator_random = [5; 32];
-        responder.responder_random = [9; 32];
-        let s1 = initiator.send_sigma1();
-        let s2 = responder.handle_sigma1(&s1)?;
-        let s3 = initiator.handle_sigma2(&s2)?;
-        Ok((initiator, responder, s3))
-    }
-
-    #[test]
-    fn pin_fixed_randoms_give_literal_signature_and_keys() -> TestResult {
-        let (mut initiator, mut responder, s3) = fixed_handshake()?;
-        assert_eq!(
-            hex::encode(s3.initiator_signature),
-            "fcbbb0e2f5b57f0fe74c44c1c9ea307ee2e0c9ede3d21a04029ec86b57c6561a"
+    fn a_member_of_another_home_with_the_same_root_is_refused() -> TestResult {
+        let (home, one, other) = (
+            KeyPair::generate(),
+            KeyPair::generate(),
+            KeyPair::generate(),
         );
-        assert_eq!(responder.keys(), None);
-        let responder_keys = responder.handle_sigma3(&s3, &[7; 32])?.clone();
-        assert_eq!(
-            hex::encode(responder_keys.i2r_key),
-            "97fd828082bb87d5d21255c4c6f1fcd1"
-        );
-        assert_eq!(
-            hex::encode(responder_keys.r2i_key),
-            "07d775b713fc2b9e2695f003af95e3a9"
-        );
-        assert_eq!(
-            hex::encode(responder_keys.attestation_challenge),
-            "ae1758ef9cb1229f131958057a3f64d1"
-        );
-        assert_eq!(responder.keys(), Some(&responder_keys));
-        assert_eq!(initiator.keys(), None);
-        let initiator_keys = initiator.finalize_initiator()?.clone();
-        assert_eq!(initiator_keys, responder_keys);
-        assert_eq!(initiator.keys(), Some(&initiator_keys));
-        Ok(())
-    }
-
-    #[test]
-    fn pin_hmac_sign_literal_bytes() {
-        let mut key = [0u8; 32];
-        for (slot, value) in key.iter_mut().zip(1u8..) {
-            *slot = value;
+        let root = Certificate::of_home(&home, 1)?;
+        let us = member(&home, &root, 1, 1)?;
+        let sealing = ([7; 16], SECOND);
+        for (fabric, is_one_of_us) in [(1, true), (2, false)] {
+            let they = member(&home, &root, fabric, 2)?;
+            let way = (&sealing.0, sealing.1);
+            let shown = show(&they, other.public(), one.public(), None, way)?;
+            let checked = check(&us, one.public(), other.public(), &shown, way);
+            assert_eq!(checked.is_ok(), is_one_of_us, "{fabric}");
         }
-        assert_eq!(
-            hex::encode(hmac_sign(b"domain", &key, &[0x11; 32], &[0x22; 32])),
-            "59d88f18574bc89022bcabf57676467e48517fd0599a7347655411009e16a45c"
-        );
+        Ok(())
     }
 
+    /// Everybody a device has talked to has its certificate. Only the device has
+    /// the key that belongs to it.
     #[test]
-    fn pin_sigma3_error_variants_and_texts() -> TestResult {
-        let (mut initiator, mut responder, s3) = fixed_handshake()?;
-        let mut tampered = s3.clone();
-        tampered.initiator_signature[31] ^= 1;
-        let Err(MatterError::Handshake(msg)) = responder.handle_sigma3(&tampered, &[7; 32]) else {
-            return Err("a tampered Sigma3 was accepted".into());
-        };
-        assert_eq!(msg, "Sigma3 signature mismatch");
-        let Err(MatterError::Fabric(msg)) = responder.handle_sigma3(&s3, &[8; 32]) else {
-            return Err("a foreign root CA was accepted".into());
-        };
-        assert_eq!(
-            msg,
-            "Sigma3 initiator's root CA does not match the household"
+    fn a_certificate_without_its_key_is_not_enough() -> TestResult {
+        let (home, one, other) = (
+            KeyPair::generate(),
+            KeyPair::generate(),
+            KeyPair::generate(),
         );
-        assert_eq!(responder.keys(), None);
-        let Err(MatterError::IncorrectState(msg)) = initiator.handle_sigma3(&s3, &[7; 32]) else {
-            return Err("an initiator handled Sigma3".into());
-        };
-        assert_eq!(msg, "handle_sigma3 needs responder");
-        let Err(MatterError::IncorrectState(msg)) = responder.finalize_initiator() else {
-            return Err("a responder finalised as initiator".into());
-        };
-        assert_eq!(msg, "finalize needs initiator");
+        let root = Certificate::of_home(&home, 1)?;
+        let us = member(&home, &root, 1, 1)?;
+        let mut they = member(&home, &root, 1, 2)?;
+        they.key = KeyPair::generate();
+        let sealing = ([7; 16], SECOND);
+        let way = (&sealing.0, sealing.1);
+        let shown = show(&they, other.public(), one.public(), None, way)?;
+        assert!(check(&us, one.public(), other.public(), &shown, way).is_err());
+        Ok(())
+    }
+
+    /// Another member knows the key of the group as well, and can answer a call
+    /// that is not for it. It cannot say that it is the one that was called.
+    #[test]
+    fn a_member_that_was_not_called_is_refused() -> TestResult {
+        let home = KeyPair::generate();
+        let root = Certificate::of_home(&home, 1)?;
+        let us = member(&home, &root, 1, 1)?;
+        for (node, was_called) in [(2, true), (3, false)] {
+            let they = member(&home, &root, 1, node)?;
+            let (call, sigma1) = Initiator::begin(&us, 2, 1, None)?;
+            let key = KeyPair::generate();
+            let caller = call.key.public();
+            let shared = key.agree(caller)?;
+            let random = [5; 32];
+            let sealing = second_key(&they, &shared, &random, key.public(), &sigma1)?;
+            let sealed = show(
+                &they,
+                key.public(),
+                caller,
+                Some(&[6; 16]),
+                (&sealing, SECOND),
+            )?;
+            let sigma2 = Value::structure([
+                (1, Some(Value::from(&random[..]))),
+                (2, Some(Value::from(2_u16))),
+                (3, Some(Value::from(&key.public().as_bytes()[..]))),
+                (4, Some(Value::Bytes(sealed))),
+            ]);
+            let answered = call.on_sigma2(&us, &sigma2.to_bytes());
+            assert_eq!(answered.is_ok(), was_called, "{node}");
+        }
         Ok(())
     }
 }
