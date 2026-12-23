@@ -121,6 +121,33 @@ fn the_next_sunset_can_be_months_away() -> TestResult {
     Ok(())
 }
 
+/// The next event is the first one behind a moment, on whatever date of UTC it
+/// belongs to: in Honolulu the sun sets on the next one, in Auckland it rises
+/// on the one before.
+#[test]
+fn the_next_event_is_the_first_one() -> TestResult {
+    let first = date!(2021 - 01 - 01);
+    for found in by_place(include_str!("year.txt")) {
+        let (name, place, _) = found?;
+        for event in EVENTS {
+            let days = (-3..400).map(|day| first + Duration::days(day));
+            let events: Vec<OffsetDateTime> = days
+                .filter_map(|date| sun::on(event, date, &place))
+                .collect();
+            for hours in (0..340 * 24).step_by(31) {
+                let moment = first.midnight().assume_utc() + Duration::hours(hours);
+                let expected = events.iter().filter(|event| **event > moment).min();
+                assert_eq!(
+                    sun::next(event, moment, &place).as_ref(),
+                    expected,
+                    "{name}, {event:?}, {moment}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Close to the pole the sun rises once a year. Exactly there the formulas may
 /// not find that day, and that is an answer as well.
 #[test]

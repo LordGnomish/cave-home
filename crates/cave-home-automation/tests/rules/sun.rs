@@ -255,7 +255,8 @@ fn answer(clock: &Clock, condition: &str) -> Result<bool, Box<dyn std::error::Er
     Ok(read(condition)?.evaluate(&home.states)?)
 }
 
-/// `sun_conditions.txt` has moments of 2021 in six places, each with the
+/// `sun_conditions.txt` has moments of 2021 in six places, two of them
+/// with clocks that go by UTC as well, each with the
 /// answers of Home Assistant to all [`BOUNDS`]. Those on which it ends in an
 /// error, because the sun does not rise or not set on that day, are left out.
 #[test]

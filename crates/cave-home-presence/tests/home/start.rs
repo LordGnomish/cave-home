@@ -114,6 +114,10 @@ async fn names_a_person_has_given() -> TestResult {
     );
     assert_eq!(state(&home, "person.ayse"), "home");
     presence.stop().await;
+    let presence = Presence::start(family(), home.clone())?;
+    let zone = home.states().get("zone.home").ok_or("a zone")?;
+    assert_eq!(zone.name(), "Villa", "after another start as well");
+    presence.stop().await;
     home.stop().await?;
     Ok(())
 }

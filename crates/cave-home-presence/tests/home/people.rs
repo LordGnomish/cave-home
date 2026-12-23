@@ -291,6 +291,55 @@ async fn a_device_of_another_adapter() -> TestResult {
     rig.stop().await
 }
 
+/// Two devices of other adapters that say where they are. The one that has said
+/// it last counts, also when it says the same again.
+#[tokio::test]
+async fn the_latest_position_of_other_adapters() -> TestResult {
+    let mut config = at_the_square()?;
+    let (car, bike) = ("device_tracker.car", "device_tracker.bike");
+    config.people[1].devices = vec![car.to_owned(), bike.to_owned()];
+    let rig = Rig::new(ISTANBUL, config, "")?;
+    for name in ["Car", "Bike"] {
+        let device = NewEntity {
+            platform: "test".to_owned(),
+            unique_id: name.to_owned(),
+            domain: "device_tracker".to_owned(),
+            name: name.to_owned(),
+            device: None,
+        };
+        rig.home.add_entity(device, None)?;
+    }
+    let gps = Attributes::from([("source_type".to_owned(), "gps".into())]);
+    for (device, state) in [(car, "Work"), (bike, "School"), (car, "Work")] {
+        rig.hands.pass(minutes(1));
+        rig.home.report(device, state, gps.clone())?;
+        assert_eq!(rig.state(DENIZ), state);
+        assert_eq!(rig.attribute(DENIZ, "source"), device);
+    }
+    rig.stop().await
+}
+
+/// The clock is looked at once a minute, but a phone that may sleep for ten
+/// seconds is gone after ten.
+#[tokio::test]
+async fn a_phone_that_may_not_sleep_long() -> TestResult {
+    let mut config = at_the_square()?;
+    config.phones[0].consider_home = std::time::Duration::from_secs(10);
+    let rig = Rig::new(ISTANBUL, config, "")?;
+    // The first look is over.
+    rig.hands.pass(minutes(2));
+    rig.until("sun.sun", "above_horizon").await?;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let seen = rig.home.clock().now();
+    rig.presence.report(PHONE, Seen::OnNetwork)?;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    rig.hands.pass(std::time::Duration::from_secs(10));
+    rig.until(AYSE, "not_home").await?;
+    let away = rig.home.states().get(AYSE).ok_or("a person")?.last_changed;
+    assert!(away - seen < time::Duration::seconds(40), "{}", away - seen);
+    rig.stop().await
+}
+
 /// Nobody is followed who has not agreed, and whoever changes their mind is
 /// forgotten.
 #[tokio::test]
@@ -323,6 +372,12 @@ async fn nobody_is_followed_without_being_asked() -> TestResult {
     assert_eq!(rig.state("zone.home"), "0");
     presence.follow(AYSE, true)?;
     assert_eq!(rig.state(AYSE), "unknown", "where they were is forgotten");
+    // The same for what was said about them without a device.
+    presence.report(AYSE, HERE)?;
+    assert_eq!(rig.state(AYSE), "home");
+    presence.follow(AYSE, false)?;
+    presence.follow(AYSE, true)?;
+    assert_eq!(rig.state(AYSE), "unknown");
     rig.stop().await
 }
 
