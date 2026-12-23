@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The settings of the household, in the file of the package.
 
-use cave_home_binary::config::ConfigLayer;
+use cave_home_binary::config::{ConfigLayer, Layer};
 use cave_home_binary::options::{Trouble, in_text};
 use std::path::Path;
 
@@ -21,7 +21,11 @@ fn with(line: &str) -> Result<Result<ConfigLayer, Trouble>, std::io::Error> {
 #[test]
 fn the_file_of_the_package_changes_nothing() -> TestResult {
     for text in [&*packed()?, "", "# nothing\n", "SOMETHING_ELSE=1\n"] {
-        assert_eq!(in_text(text), Ok(ConfigLayer::default()), "{text}");
+        assert_eq!(
+            in_text(text),
+            Ok(ConfigLayer::empty(Layer::Flags)),
+            "{text}"
+        );
     }
     Ok(())
 }

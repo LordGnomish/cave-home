@@ -5,7 +5,14 @@ set -e
 if [ "$1" = purge ]; then
     # The home, its settings and whether it starts with the computer. The user
     # stays: its number must not go to somebody else while a file has it.
-    rm -rf /var/lib/cave-home /etc/default/cave-home
+    # Another disk that is mounted in the folder keeps its files, and the
+    # folder it is in.
+    rm -rf --one-file-system /var/lib/cave-home /etc/default/cave-home \
+        /etc/default/cave-home.new 2>/dev/null || true
+    if [ -d /var/lib/cave-home ]; then
+        echo "Your home is deleted. The folder /var/lib/cave-home is still there, because"
+        echo "another disk is mounted in it."
+    fi
     deb-systemd-helper purge cave-home.service >/dev/null
 fi
 

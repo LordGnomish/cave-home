@@ -338,7 +338,7 @@ impl fmt::Display for ConfigError {
             Self::Missing(field) => write!(f, "configuration is missing a value for `{field}`"),
             Self::BadNodeName(n) => write!(
                 f,
-                "the home's name `{n}` is not allowed — use letters, numbers and dashes"
+                "the home's name `{n}` is not allowed — use the letters a to z, numbers and dashes"
             ),
             Self::BadDataDir(d) => {
                 write!(

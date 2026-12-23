@@ -19,6 +19,7 @@ use cave_home_binary::cli::{self, Command, ServeRole};
 use cave_home_binary::config::{Config, ConfigLayer, Layer};
 use cave_home_binary::log;
 use cave_home_binary::names;
+use cave_home_binary::options;
 use cave_home_binary::server::{self, RuntimeConfig};
 use cave_home_binary::version::BuildInfo;
 
@@ -44,14 +45,14 @@ fn dispatch(command: &Command) -> ExitCode {
             println!("{}", BuildInfo::current().line());
             ExitCode::SUCCESS
         }
-        Command::ConfigCheck => match resolve(None) {
+        Command::ConfigCheck => match of_the_household() {
             Ok(_) => {
                 println!("Your settings look good.");
                 ExitCode::SUCCESS
             }
             Err(code) => code,
         },
-        Command::ConfigShow => match resolve(None) {
+        Command::ConfigShow => match of_the_household() {
             Ok(cfg) => {
                 println!("{}", cfg.summary());
                 ExitCode::SUCCESS
@@ -111,6 +112,20 @@ fn dispatch(command: &Command) -> ExitCode {
 fn not_ready(sentence: &str) -> ExitCode {
     eprintln!("cave-home: {sentence}");
     ExitCode::FAILURE
+}
+
+/// The settings a home has as a service: those of the household in
+/// [`options::PATH`], if there is that file, and the built-in ones.
+fn of_the_household() -> Result<Config, ExitCode> {
+    let of_the_household = options::read(Path::new(options::PATH));
+    let failed = |trouble: &dyn std::fmt::Display| {
+        eprintln!("cave-home: in {}: {trouble}", options::PATH);
+        ExitCode::FAILURE
+    };
+    let Some(flags) = of_the_household.map_err(|trouble| failed(&trouble))? else {
+        return resolve(None);
+    };
+    Config::from_layers(&[ConfigLayer::defaults(), flags]).map_err(|error| failed(&error))
 }
 
 /// Resolve the layered config. File and environment layers are empty here (the

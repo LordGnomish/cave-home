@@ -401,8 +401,8 @@ fn take_port(it: &mut std::slice::Iter<'_, String>, flag: &str) -> Result<u16, P
 // What the pages of the commands that start something say about their options.
 // The text begins right after the quote, or the first line loses its indent.
 
-const NAME: &str = "    --name <name>        a name for this home (letters, numbers, dashes): the
-                         page of your home does not show it yet
+const NAME: &str = "    --name <name>        a name for this home (the letters a to z, numbers,
+                         dashes): the page of your home does not show it yet
 ";
 const KIND_AND_DATA: &str =
     "    --role <role>        hub, secondary, or ml (the kind of node this is)
@@ -584,8 +584,9 @@ cave-home config — work with your home's settings
   config check   make sure the settings are valid (changes nothing)
   config show    print the settings
 
-  Both are about the settings your home has when you start it without
-  options: there is no file for settings yet.
+  Both look at the settings your home has as a service. They are in the file
+  /etc/default/cave-home, which explains them. Without that file these are the
+  settings of a home that is started without options.
 "
         .to_string(),
         Some("node") => "\
@@ -1546,11 +1547,11 @@ mod tests {
         Ok(())
     }
 
-    /// `config` knows the settings a home has without options, and no others.
+    /// The service of the package has a file for them.
     #[test]
-    fn the_page_of_config_says_that_there_is_no_file_for_settings_yet() {
+    fn the_page_of_config_says_where_the_settings_are() {
         let page = help_text(Some("config"));
-        assert!(page.contains("no file for settings yet"), "{page}");
+        assert!(page.contains(crate::options::PATH), "{page}");
     }
 
     #[test]

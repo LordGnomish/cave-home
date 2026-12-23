@@ -209,10 +209,17 @@ impl Engine {
     // --- the networks --------------------------------------------------------
 
     fn look_at_networks(&mut self, now: Instant) {
-        let there = match links(&self.config.interfaces) {
+        self.take_networks(links(&self.config.interfaces), now);
+    }
+
+    /// `there` are the networks of this computer, if the system says so.
+    fn take_networks(&mut self, there: std::io::Result<Vec<Link>>, now: Instant) {
+        let there = match there {
             Ok(there) => there,
             Err(error) => {
-                tracing::debug!(%error, "the networks of this computer are not known");
+                let reason = error.to_string();
+                self.network_troubles = vec![Trouble::NetworksUnknown { reason }];
+                self.tell_troubles();
                 return;
             }
         };

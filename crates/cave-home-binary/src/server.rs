@@ -272,16 +272,25 @@ where
 /// port is chosen.
 pub(crate) async fn bind(address: &str, port: u16, option: &str) -> std::io::Result<TcpListener> {
     TcpListener::bind((address, port)).await.map_err(|error| {
-        let message = if error.kind() == std::io::ErrorKind::AddrInUse {
-            format!(
-                "network port {port} on {address} is already in use — stop the other program \
-                 that uses it, or choose another port with `{option}`"
-            )
-        } else {
-            format!("network port {port} on {address} cannot be opened: {error}")
-        };
-        std::io::Error::new(error.kind(), message)
+        std::io::Error::new(error.kind(), cannot_open(address, port, option, &error))
     })
+}
+
+/// Why `port` on `address` is not open, and what to do about it with `option`.
+fn cannot_open(address: &str, port: u16, option: &str, error: &std::io::Error) -> String {
+    match error.kind() {
+        std::io::ErrorKind::AddrInUse => format!(
+            "network port {port} on {address} is already in use — stop the other program \
+             that uses it, or choose another port with `{option}`"
+        ),
+        // Those are for programs with more rights than a home has or needs
+        // (ip(7), `ip_unprivileged_port_start`).
+        std::io::ErrorKind::PermissionDenied if port < 1024 => format!(
+            "network port {port} is not for your home — choose one from 1024 to 65535 with \
+             `{option}`"
+        ),
+        _ => format!("network port {port} on {address} cannot be opened: {error}"),
+    }
 }
 
 /// The ports of a node, as far as a caller has opened them already.

@@ -15,6 +15,8 @@ the rules you write. [What works today](../README.md#status) is in the README.
   [On a small PC](#on-a-small-pc).
 - A memory card of 32 GB or more, and a computer that can write to it.
 - A network cable to your router, or the name and the password of your Wi-Fi.
+- For the first hour: a power supply, a screen with a cable that fits the
+  Raspberry Pi, a keyboard and a mouse. Later it needs only its power supply.
 
 You need no account anywhere. Once cave-home is installed, it works without
 the internet. Its page is not encrypted yet: keep it inside your own network,
@@ -52,8 +54,10 @@ type.
 sudo apt install "$(ls -t ~/Downloads/cave-home_*.deb | head -n 1)"
 ```
 
-It takes the newest file of cave-home from the folder Downloads and installs
-it. At the end it says that your home is installed. If it also says that a
+If your folder for downloads has another name, because your system speaks
+another language, write that name instead of `Downloads`.
+
+The line takes the newest file of cave-home from that folder and installs it. At the end it says that your home is installed. If it also says that a
 download was done "unsandboxed", that is all right.
 
 ## See that it runs
@@ -111,13 +115,26 @@ Most routers have a setting that always gives a computer the same address.
   [how to write the first rule](../README.md#write-the-first-rule).
 - The settings are in the file `/etc/default/cave-home`, which explains them.
 
+These lines open them, the rules with the first one and the settings with the
+second one. Write what you want to change, press Ctrl and O and then Enter to
+save it, and Ctrl and X to leave.
+
+```sh
+sudo nano /var/lib/cave-home/automations.yaml
+```
+
+```sh
+sudo nano /etc/default/cave-home
+```
+
 The first of these lines shows what your devices are called in a rule. The
-second looks for mistakes in your rules. After a change in either file, the
-third starts your home again.
+second looks for mistakes in your rules, and the third for one in your
+settings. After a change in either file, the last one starts your home again.
 
 ```sh
 sudo cave-home devices
 sudo cave-home check-automations
+sudo cave-home config check
 sudo systemctl restart cave-home
 ```
 
@@ -129,7 +146,8 @@ Get the new file as you got the first one, and use the same command again:
 sudo apt install "$(ls -t ~/Downloads/cave-home_*.deb | head -n 1)"
 ```
 
-Your home is away for a few seconds. Your devices, your rules, your settings
+If your folder for downloads has another name, write that name here too. Your
+home is away for a few seconds. Your devices, your rules, your settings
 and the passwords stay as they are. The old file may stay in the
 folder Downloads.
 
@@ -211,12 +229,23 @@ PC". Everything on this page is the same, except that your file ends in
 you gave the administrator a password of their own while installing Debian:
 type `su -`, then that password, and then the commands without `sudo` and with
 the whole path of the folder, for example `/home/anna/Downloads` instead of
-`~/Downloads`.
+`~/Downloads`. The copy that saves your home then belongs to the administrator;
+this gives it to you, if you are called anna:
+`chown anna /home/anna/cave-home-backup.tar.gz`.
+
+The PC must not go to sleep: your home would sleep with it, and Debian with a
+desktop goes to sleep after a while when nobody uses it. This keeps it awake:
+
+```sh
+sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
+```
 
 ## When something is wrong
 
-- **`No such file or directory`**: the file is not in the folder
-  Downloads. Look for it in the browser, below its downloads.
+- **`No such file or directory`**: the file is not in the folder Downloads, and
+  nothing was installed. Look for it in the browser, below its downloads. Your
+  folder for downloads may have another name, `İndirilenler` for example: write
+  that one in the command.
 - **The file is for another system (`arm64` or `amd64`)**: the card has a
   system with 32 bits, or you have the file for the other kind of computer.
 - **The log says that a network port is already in use**: another program on
@@ -225,5 +254,5 @@ the whole path of the folder, for example `/home/anna/Downloads` instead of
   for the page, for example. Then start your home again with
   `sudo systemctl restart cave-home`.
 - **It does not say `active`, or the page does not open**: the last lines of
-  the log say why. After a
-  change of the settings, look for a slip in `/etc/default/cave-home` first.
+  the log say why. After a change of the settings, `sudo cave-home config
+  check` looks for a slip in them.

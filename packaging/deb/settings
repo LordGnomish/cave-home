@@ -7,17 +7,21 @@
 #
 # These are the ones you may want:
 #
-#   --name <name>        a name for your home: letters, numbers and dashes
+#   --name <name>        a name for your home: the letters a to z, numbers and
+#                        dashes
 #   --log-level info     write more into the log
 #   --portal-port <number>
-#                        another port for the page of your home (8123 otherwise)
+#                        another port for the page of your home, from 1024 to
+#                        65535 (8123 otherwise)
 #   --portal-bind 127.0.0.1
 #                        only this computer can open the page
 #   --device-bind 127.0.0.1
 #                        only programs on this computer can connect as devices
 #   --device-port <number>
-#                        another port for your devices (1883 otherwise)
+#                        another port for your devices, from 1024 to 65535 (1883
+#                        otherwise)
 #
+# This says whether there is a slip in them: cave-home config check
 # All of them: cave-home help run
 #
 # Leave --data-dir out: your home is always kept in /var/lib/cave-home. And
