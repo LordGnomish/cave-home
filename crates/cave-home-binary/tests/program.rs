@@ -871,9 +871,15 @@ fn a_field_that_changes_nothing_is_one_line() -> TestResult {
 fn expect_no_rules_until_corrected(said: &[String], path: &Path) -> TestResult {
     let last = said.last().ok_or("nothing about rules")?;
     assert!(last.contains("follows no rules until"), "{said:#?}");
-    assert!(last.contains(&*path.to_string_lossy()), "{said:#?}");
-    assert!(last.contains("start your home again"), "{said:#?}");
+    expect_what_to_do(last, path);
     Ok(())
+}
+
+/// `line` says what to do about the file at `path`.
+fn expect_what_to_do(line: &str, path: &Path) {
+    let command = format!("`cave-home check-automations {}`", path.display());
+    assert!(line.contains(&command), "{line}");
+    assert!(line.contains("start your home again"), "{line}");
 }
 
 #[test]
@@ -1031,11 +1037,9 @@ fn names_in(folder: &Path) -> std::io::Result<Vec<String>> {
 fn expect_the_rules_from_before(said: &[String], data_dir: &Path, count: &str) -> TestResult {
     let last = said.last().ok_or("nothing about rules")?;
     assert!(last.contains(&format!("follows the {count} ")), "{said:#?}");
-    assert!(last.contains("start your home again"), "{said:#?}");
-    for name in [RULES, COPY] {
-        let path = data_dir.join(name);
-        assert!(last.contains(&*path.to_string_lossy()), "{said:#?}");
-    }
+    let copy = data_dir.join(COPY);
+    assert!(last.contains(&*copy.to_string_lossy()), "{said:#?}");
+    expect_what_to_do(last, &data_dir.join(RULES));
     Ok(())
 }
 
@@ -1298,6 +1302,168 @@ fn a_long_list_of_what_the_home_does_not_have_is_cut() -> TestResult {
             assert!(rest.contains(&format!("{more} more")), "{rest}");
         }
     }
+    Ok(())
+}
+
+// ---- the rules without a home ------------------------------------------------------------
+
+/// `cave-home check-automations` with `arguments`: what it prints and its exit
+/// code.
+fn check(arguments: &[&str]) -> Result<(String, i32), TestError> {
+    let output = Command::new(env!("CARGO_BIN_EXE_cave-home"))
+        .arg("check-automations")
+        .args(arguments)
+        .output()?;
+    let code = output.status.code().ok_or("it was ended by a signal")?;
+    // What a person has to do something about is on the error output.
+    let (said, nothing) = if code == 0 {
+        (output.stdout, output.stderr)
+    } else {
+        (output.stderr, output.stdout)
+    };
+    assert_eq!(String::from_utf8(nothing)?, "");
+    let said = String::from_utf8(said)?;
+    for word in TECHNICAL.iter().chain(&UNDER_THE_HOOD) {
+        assert!(!said.to_ascii_lowercase().contains(word), "{said}");
+    }
+    Ok((said, code))
+}
+
+/// Everything in `folder`, with its content.
+fn everything_in(folder: &Path) -> std::io::Result<Vec<(String, Vec<u8>)>> {
+    let mut everything = Vec::new();
+    for name in names_in(folder)? {
+        let content = fs::read(folder.join(&name)).unwrap_or_default();
+        everything.push((name, content));
+    }
+    Ok(everything)
+}
+
+#[test]
+fn the_rules_can_be_checked_without_a_home() -> TestResult {
+    let turned_off = rule("In summer") + "  initial_state: false\n";
+    let all_right = [
+        (rule("Stairs"), "is all right: 1 rule."),
+        (rule("Stairs") + &rule("Attic"), "is all right: 2 rules."),
+        (
+            rule("Stairs") + &turned_off,
+            "is all right: 1 rule, and 1 more is turned off.",
+        ),
+        (
+            turned_off,
+            "is all right: no rules, and 1 more is turned off.",
+        ),
+        ("# Nothing yet.\n".to_owned(), "is all right: no rules."),
+    ];
+    let data_dir = Scratch::new()?;
+    let folder = data_dir.path().to_string_lossy();
+    let path = data_dir.path().join(RULES);
+    let other = data_dir.path().join("new rules.yaml");
+    for (text, expected) in all_right {
+        fs::write(&path, &text)?;
+        fs::write(&other, &text)?;
+        let before = everything_in(data_dir.path())?;
+        let (said, code) = check(&["--data-dir", &folder])?;
+        assert_eq!(code, 0, "{said}");
+        let expected = format!("{expected} Your home reads the file when it starts.\n");
+        assert_eq!(said, format!("{} {expected}", path.display()));
+        // Or any other file, wherever the data of the home is.
+        let named = other.to_string_lossy();
+        for arguments in [&[&*named][..], &["--data-dir", "/nowhere", &named]] {
+            let (said, code) = check(arguments)?;
+            assert_eq!(code, 0, "{said}");
+            assert_eq!(said, format!("{} {expected}", other.display()));
+        }
+        assert_eq!(everything_in(data_dir.path())?, before);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_check_says_what_the_log_of_the_home_says() -> TestResult {
+    let texts: [Vec<u8>; 5] = [
+        (rule("Stairs") + "  max: 4\n").into_bytes(),
+        (slip("Attic") + &slip("Hall").replace("target", "targets")).into_bytes(),
+        b"- alias: Ak\xfeam\n".to_vec(),
+        vec![b'#'; 1024 * 1024 + 1],
+        b"alias: Stairs\n".to_vec(),
+    ];
+    for text in texts {
+        let data_dir = home_with_stairs()?;
+        let path = data_dir.path().join(RULES);
+        fs::write(&path, text)?;
+        let folder = data_dir.path().to_string_lossy();
+        let before = everything_in(data_dir.path())?;
+        let (said, code) = check(&["--data-dir", &folder])?;
+        assert_eq!(everything_in(data_dir.path())?, before);
+        let mut said: Vec<&str> = said.lines().collect();
+        let mut log = about_rules(data_dir.path())?;
+        // The last line of each is about the rules as a whole.
+        let last = said.pop().ok_or("it said nothing")?;
+        let is_followed = log
+            .pop()
+            .is_some_and(|line| line.contains("follows 1 rule"));
+        assert_eq!(code, i32::from(!is_followed), "{last}");
+        assert!(last.contains(&*path.to_string_lossy()), "{last}");
+        assert!(!said.is_empty(), "{last}");
+        let said: Vec<String> = said
+            .iter()
+            .map(|line| format!("cave-home: {line}"))
+            .collect();
+        assert_eq!(said, log);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_check_without_a_file_to_check_fails() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let folder = data_dir.path().join("home");
+    let path = folder.join(RULES);
+    let named = data_dir.path().join("rules.yaml");
+    for (arguments, missing) in [
+        (["--data-dir", &folder.to_string_lossy()].as_slice(), &path),
+        (&[&*named.to_string_lossy()], &named),
+    ] {
+        let (said, code) = check(arguments)?;
+        assert_eq!(code, 1, "{said}");
+        let expected = format!("there is no file `{}`\n", missing.display());
+        assert_eq!(said, expected);
+    }
+    // It has not made one, nor a folder for it.
+    assert_eq!(names_in(data_dir.path())?, [""; 0]);
+
+    fs::create_dir(&folder)?;
+    fs::create_dir(&path)?;
+    let (said, code) = check(&["--data-dir", &folder.to_string_lossy()])?;
+    assert_eq!(code, 1, "{said}");
+    assert!(said.contains("is not a file"), "{said}");
+    // The data folder is looked at as `run` does.
+    let (said, code) = check(&["--data-dir", "home"])?;
+    assert_eq!(code, 1, "{said}");
+    assert!(said.contains("full path"), "{said}");
+    Ok(())
+}
+
+#[test]
+fn the_rules_can_be_checked_while_the_home_runs() -> TestResult {
+    let data_dir = home_with_stairs()?;
+    let path = data_dir.path().join(RULES);
+    let folder = data_dir.path().to_string_lossy();
+    fs::write(&path, rule("Stairs"))?;
+    let here = Ipv4Addr::LOCALHOST;
+    let mut home = Home::start_at("run", data_dir.path(), here, here)?;
+    home.wait_for("follows 1 rule from")?;
+    let copy = fs::read(data_dir.path().join(COPY))?;
+    for (text, expected) in [(slip("Stairs"), 1), (rule("Hall"), 0)] {
+        fs::write(&path, text)?;
+        let (said, code) = check(&["--data-dir", &folder])?;
+        assert_eq!(code, expected, "{said}");
+        home.expect_healthy()?;
+        // What the home goes back to is its own business.
+        assert_eq!(fs::read(data_dir.path().join(COPY))?, copy);
+    }
+    home.stop()?;
     Ok(())
 }
 

@@ -779,6 +779,26 @@ mod tests {
     }
 
     #[test]
+    fn a_check_of_the_rules_takes_one_file_and_no_other_option() {
+        let refused = |arguments: &[&str]| {
+            let line = [&["check-automations"], arguments].concat();
+            parse(&argv(&line)).err()
+        };
+        assert_eq!(
+            refused(&["a.yaml", "b.yaml"]),
+            Some(ParseError::UnexpectedArgument("b.yaml".to_string()))
+        );
+        assert_eq!(
+            refused(&["--port", "4001"]),
+            Some(ParseError::UnknownFlag("--port".to_string()))
+        );
+        assert_eq!(
+            refused(&["--data-dir"]),
+            Some(ParseError::MissingValue("--data-dir".to_string()))
+        );
+    }
+
+    #[test]
     fn node_list_and_join_parse() -> TestResult {
         assert_eq!(parse(&argv(&["node", "list"]))?, Command::NodeList);
         assert_eq!(
@@ -935,7 +955,13 @@ mod tests {
             assert!(!lists(ready, command), "{command}: {overview}");
             assert!(lists(not_ready, command), "{command}: {overview}");
         }
-        for command in ["run", "config check", "config show", "version"] {
+        for command in [
+            "run",
+            "check-automations",
+            "config check",
+            "config show",
+            "version",
+        ] {
             assert!(lists(ready, command), "{command}: {overview}");
             assert!(!lists(not_ready, command), "{command}: {overview}");
         }
@@ -948,7 +974,7 @@ mod tests {
             let page = help_text(Some(topic));
             assert!(page.contains("Not ready yet"), "{page}");
         }
-        for topic in ["run", "config", "version"] {
+        for topic in ["run", "check-automations", "config", "version"] {
             let page = help_text(Some(topic));
             assert!(!page.contains("Not ready yet"), "{page}");
         }
@@ -1094,7 +1120,7 @@ mod tests {
     /// An option four columns from the left, what it is about in the 26th.
     #[test]
     fn the_options_stand_in_columns() -> TestResult {
-        for topic in ["run", "server", "agent", "etcd"] {
+        for topic in ["run", "check-automations", "server", "agent", "etcd"] {
             let page = help_text(Some(topic));
             let (_, options) = page.split_once("Options:\n").ok_or("no options")?;
             for line in options.lines().take_while(|line| !line.is_empty()) {
@@ -1125,8 +1151,10 @@ mod tests {
 
     #[test]
     fn every_command_shows_a_page_of_its_own_when_it_is_asked_for_help() -> TestResult {
-        let commands: [(&[&str], &str); 15] = [
+        let commands: [(&[&str], &str); 17] = [
             (&["run"], "run"),
+            (&["check-automations"], "check-automations"),
+            (&["check-automations", "rules.yaml"], "check-automations"),
             (&["server"], "server"),
             (&["serve"], "server"),
             (&["agent"], "agent"),
@@ -1164,6 +1192,7 @@ mod tests {
         for topic in [
             None,
             Some("run"),
+            Some("check-automations"),
             Some("server"),
             Some("agent"),
             Some("etcd"),
@@ -1210,6 +1239,39 @@ mod tests {
             intro.contains("No device takes part in them yet"),
             "{intro}"
         );
+        assert!(
+            intro.contains("`cave-home help check-automations`"),
+            "{intro}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_page_about_the_rules_says_where_they_are_and_what_the_check_does() -> TestResult {
+        let page = help_text(Some("check-automations"));
+        let words = page.split_whitespace().collect::<Vec<_>>().join(" ");
+        for expected in [
+            crate::automations::FILE_NAME,
+            "in its data folder",
+            "Home Assistant",
+            "when it starts",
+            "changes nothing",
+            "failing exit code",
+        ] {
+            assert!(words.contains(expected), "{expected}: {page}");
+        }
+        assert_eq!(options_on(&page), ["--data-dir"]);
+        let folder = ConfigLayer::defaults().data_dir.ok_or("no default")?;
+        let text = about(&page, "--data-dir").ok_or("not explained")?;
+        assert!(text.contains(&folder), "{text}");
+        // The words of the home, but for the name of the file.
+        let lower = page.to_ascii_lowercase();
+        let lower = lower.replace(crate::automations::FILE_NAME, "");
+        for word in [
+            "yaml", "mqtt", "server", "node", "config", "parse", "syntax", "trigger", "entity",
+        ] {
+            assert!(!lower.contains(word), "`{word}` in: {page}");
+        }
         Ok(())
     }
 
