@@ -68,12 +68,16 @@ pub struct Service {
 }
 
 /// The service with a name, the fields it takes and what looks at them.
+/// One that takes nothing has only a name.
 macro_rules! service {
+    ($name:literal) => {
+        $crate::kinds::service!(@ $name, [], |_| Ok($crate::kinds::Data::new()), false)
+    };
+    ($name:literal, answers) => {
+        $crate::kinds::service!(@ $name, [], |_| Ok($crate::kinds::Data::new()), true)
+    };
     ($name:literal, [$($field:literal),*], $check:expr) => {
         $crate::kinds::service!(@ $name, [$($field),*], $check, false)
-    };
-    ($name:literal, [$($field:literal),*], $check:expr, answers) => {
-        $crate::kinds::service!(@ $name, [$($field),*], $check, true)
     };
     (@ $name:literal, [$($field:literal),*], $check:expr, $answers:literal) => {
         $crate::kinds::Service {
@@ -249,11 +253,6 @@ pub enum Due {
     After(OffsetDateTime),
     /// The clock shows it then, also when somebody has set it.
     At(OffsetDateTime),
-}
-
-/// For a service without data.
-pub fn nothing(_data: &Data) -> Result<Data, String> {
-    Ok(Data::new())
 }
 
 /// Whether there is nothing in `data` but `names`.

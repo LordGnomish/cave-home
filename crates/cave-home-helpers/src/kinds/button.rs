@@ -2,9 +2,7 @@
 //! `input_button`: a button on the screen. Its state is when it was pressed
 //! last, and a rule that watches it starts with every press.
 
-use super::{
-    Data, Done, Form, Helper, Kind, Saved, Settings, UNKNOWN, attributes, nothing, service,
-};
+use super::{Data, Done, Form, Helper, Kind, Saved, Settings, UNKNOWN, attributes, service};
 use crate::when::{Now, iso};
 
 pub const KIND: Kind = Kind {
@@ -14,7 +12,7 @@ pub const KIND: Kind = Kind {
         settings: &[],
         read: |_, _| Some(Settings::Button),
     },
-    services: &[service!("press", [], nothing)],
+    services: &[service!("press")],
 };
 
 #[derive(Default)]

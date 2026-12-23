@@ -312,21 +312,17 @@ impl Running {
     }
 
     async fn serve_scenes(self: &Arc<Self>, service: &str, call: &ServiceCall) -> HassResult<()> {
-        match service {
-            "apply" => {
-                let (wanted, transition) = scene::applied(&call.data).map_err(HassError::msg)?;
-                self.reach(&wanted, transition, &call.context).await
-            }
-            _ => {
-                let mut new = Some(scene::created(&call.data).map_err(HassError::msg)?);
-                self.in_turn(|| {
-                    if let Some(new) = new.take() {
-                        self.create(new);
-                    }
-                })
-                .map_err(HassError::msg)
-            }
+        if service == "apply" {
+            let (wanted, transition) = scene::applied(&call.data).map_err(HassError::msg)?;
+            return self.reach(&wanted, transition, &call.context).await;
         }
+        let mut new = Some(scene::created(&call.data).map_err(HassError::msg)?);
+        self.in_turn(|| {
+            if let Some(new) = new.take() {
+                self.create(new);
+            }
+        })
+        .map_err(HassError::msg)
     }
 
     fn create(self: &Arc<Self>, new: New) {

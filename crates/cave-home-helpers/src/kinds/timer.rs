@@ -2,9 +2,7 @@
 //! `timer`: a length of time that somebody starts, and that says when it is
 //! over.
 
-use super::{
-    Data, Done, Due, Form, Helper, Kind, Saved, attributes, data, given, nothing, service,
-};
+use super::{Data, Done, Due, Form, Helper, Kind, Saved, attributes, data, given, service};
 use crate::value;
 use crate::when::{Now, iso};
 use serde_json::json;
@@ -36,9 +34,9 @@ pub const KIND: Kind = Kind {
     services: &[
         service!("start", ["duration"], length),
         service!("change", ["duration"], length),
-        service!("pause", [], nothing),
-        service!("cancel", [], nothing),
-        service!("finish", [], nothing),
+        service!("pause"),
+        service!("cancel"),
+        service!("finish"),
     ],
 };
 

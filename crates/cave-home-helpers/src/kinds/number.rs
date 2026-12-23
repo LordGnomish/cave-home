@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `input_number`: a number between two limits, with a slider or a box.
 
-use super::{Data, Done, Form, Helper, Kind, Saved, attributes, data, needed, nothing, service};
+use super::{Data, Done, Form, Helper, Kind, Saved, attributes, data, needed, service};
 use crate::value::{self, python, real};
 use crate::when::Now;
 use serde_json::{Value, json};
@@ -59,8 +59,8 @@ pub const KIND: Kind = Kind {
             let value = needed(given, "value", "a number", value::number)?;
             Ok(data([("value", real(value))]))
         }),
-        service!("increment", [], nothing),
-        service!("decrement", [], nothing),
+        service!("increment"),
+        service!("decrement"),
     ],
 };
 

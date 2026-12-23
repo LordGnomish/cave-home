@@ -2,8 +2,7 @@
 //! `input_select`: one of several texts.
 
 use super::{
-    Data, Done, Form, Helper, Kind, Saved, UNKNOWN, attributes, data, given, needed, nothing,
-    service,
+    Data, Done, Form, Helper, Kind, Saved, UNKNOWN, attributes, data, given, needed, service,
 };
 use crate::value;
 use crate::when::Now;
@@ -43,8 +42,8 @@ pub const KIND: Kind = Kind {
             let option = needed(given, "option", "a text", value::text)?;
             Ok(data([("option", json!(option))]))
         }),
-        service!("select_first", [], nothing),
-        service!("select_last", [], nothing),
+        service!("select_first"),
+        service!("select_last"),
         service!("select_next", ["cycle"], cycle),
         service!("select_previous", ["cycle"], cycle),
         service!("set_options", ["options"], |given| {

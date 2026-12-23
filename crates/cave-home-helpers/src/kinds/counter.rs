@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `counter`: a whole number that goes up and down by steps.
 
-use super::{Data, Done, Form, Helper, Kind, Saved, attributes, data, needed, nothing, service};
+use super::{Data, Done, Form, Helper, Kind, Saved, attributes, data, needed, service};
 use crate::value;
 use crate::when::Now;
 use crate::yaml::Value;
@@ -36,9 +36,9 @@ pub const KIND: Kind = Kind {
         },
     },
     services: &[
-        service!("increment", [], nothing),
-        service!("decrement", [], nothing),
-        service!("reset", [], nothing),
+        service!("increment"),
+        service!("decrement"),
+        service!("reset"),
         service!("set_value", ["value"], |given| {
             let read = |value: &_| value::whole(value).filter(|number| *number >= 0);
             let value = needed(given, "value", "a whole number from 0 on", read)?;
