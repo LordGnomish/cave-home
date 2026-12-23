@@ -174,6 +174,8 @@ fn a_call_says_whom_it_does_not_reach() -> TestResult {
         assert_eq!(said, expected.into_iter().collect::<Vec<_>>(), "{data}");
     }
     drop(home);
+    // The home of the next test may say something now.
+    drop(lines);
     fs::remove_dir_all(&scratch)?;
     Ok(())
 }
