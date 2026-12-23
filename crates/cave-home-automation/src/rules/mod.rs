@@ -92,12 +92,15 @@ mod template;
 mod triggers;
 mod values;
 mod yaml;
+mod zones;
 
 use crate::automation::AutomationConfig;
 
 pub use problem::{
     Expected, Found, NotYet, Note, Part, Problem, ProblemKind, RuleName, Unreadable,
 };
+
+pub use zones::{DEFAULT_RADIUS, Zone, ZoneFile, zones_from_text};
 
 /// The longest text that is read. A home with hundreds of rules needs a
 /// fraction of it.
@@ -136,6 +139,15 @@ pub struct Rule {
 /// Everything that is wrong with the text, by line; never an empty list. Up
 /// to 1000 problems are told.
 pub fn from_text(text: &str) -> Result<RuleFile, Vec<Problem>> {
+    let mut found = findings::Findings::default();
+    let document = readable(text, &mut found)?;
+    let rules = reader::rules(&document, &mut found);
+    let notes = found.finish(&document.items)?;
+    Ok(RuleFile { rules, notes })
+}
+
+/// The tree of `text`, unless that is longer than anything that is read.
+fn readable(text: &str, found: &mut findings::Findings) -> Result<yaml::Document, Vec<Problem>> {
     if text.len() > MAX_BYTES {
         return Err(vec![Problem {
             line: 1,
@@ -143,11 +155,7 @@ pub fn from_text(text: &str) -> Result<RuleFile, Vec<Problem>> {
             kind: ProblemKind::TooLong,
         }]);
     }
-    let mut found = findings::Findings::default();
-    let document = yaml::read(text, &mut found);
-    let rules = reader::rules(&document, &mut found);
-    let notes = found.finish(&document.items)?;
-    Ok(RuleFile { rules, notes })
+    Ok(yaml::read(text, found))
 }
 
 /// A piece of the text for a message: in one line, and not longer than a
