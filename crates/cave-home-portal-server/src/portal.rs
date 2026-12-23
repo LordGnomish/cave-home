@@ -6,7 +6,7 @@ use crate::connection;
 use crate::error::PortalError;
 use crate::guests::{Guests, Room};
 use crate::kept::{Kept, KeptFile};
-use crate::limits::TIME_TO_FINISH;
+use crate::limits::{LONGEST_ABSENCE, TIME_TO_FINISH};
 use crate::sessions::Sessions;
 use crate::settings::{DeviceAccess, Log, PortalConfig};
 use crate::sign_in::SignIn;
@@ -24,7 +24,7 @@ use std::time::{Duration, SystemTime};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet, spawn_blocking};
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, interval_at, timeout};
 
 /// How often the Portal looks whether a session has come to its end, and
 /// whether its file is still near what is true.
@@ -115,7 +115,7 @@ impl PreparedPortal {
         Show {
             _listening: home.bus().async_listen_dyn(STATE_CHANGED, hear),
             site: Arc::new(Site {
-                sessions: Sessions::new(sign_in.password(), &kept, SystemTime::now()),
+                sessions: Sessions::new(sign_in.password(), &kept),
                 tries: Tries::new(log.clone()),
                 sign_in,
                 device_sign_in,
@@ -213,6 +213,7 @@ impl Show {
         let keeper = Keeper {
             site: self.site.clone(),
             file: Arc::new(Mutex::new(self.file)),
+            log: self.log.clone(),
         };
         let keeper = tokio::spawn(keeper.keep(finishing));
         let (close, closing) = Ending::new();
@@ -269,22 +270,35 @@ impl Show {
 struct Keeper {
     site: Arc<Site>,
     file: Arc<Mutex<KeptFile>>,
+    log: Log,
 }
 
 impl Keeper {
     /// Keep the file up to date until the Portal is `finishing`, and see to it
     /// once more then.
     async fn keep(self, mut finishing: Ending) {
+        let first = Instant::now() + EVERY_NOW_AND_THEN;
+        let mut now_and_then = interval_at(first, EVERY_NOW_AND_THEN);
         loop {
             self.save().await;
             tokio::select! {
                 biased;
                 () = finishing.begins() => break,
                 () = self.site.sessions.changed() => {}
-                () = sleep(EVERY_NOW_AND_THEN) => {}
+                _ = now_and_then.tick() => self.end_unused(),
             }
         }
         self.save().await;
+    }
+
+    /// End the sessions that nobody has used for long. When that is everybody,
+    /// it may be the date that is wrong, and somebody has to know.
+    fn end_unused(&self) {
+        let in_use = self.site.streams.sessions();
+        if self.site.sessions.end_unused(&in_use, SystemTime::now()) {
+            let days = LONGEST_ABSENCE.as_secs() / (24 * 60 * 60);
+            self.log.line(&words::nobody_came_for(days));
+        }
     }
 
     /// A session with an open page is used all the time.
@@ -299,8 +313,7 @@ impl Keeper {
 
 #[cfg(test)]
 mod tests {
-    use super::{EVERY_NOW_AND_THEN, Ending};
-    use crate::limits::LONGEST_ABSENCE;
+    use super::{EVERY_NOW_AND_THEN, Ending, LONGEST_ABSENCE};
     use crate::testing::{Hub, TestResult};
     use tokio::net::TcpListener;
     use tokio::time::sleep;

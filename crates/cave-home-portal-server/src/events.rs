@@ -112,13 +112,13 @@ mod tests {
     use cave_home_portal::live::{HOME_CHANGED, LONGEST_SILENCE, STILL_THERE};
     use std::future::poll_fn;
     use std::io;
-    use std::time::Duration;
+    use std::time::{Duration, SystemTime};
     use tokio::time::{Instant, advance};
 
     fn new_events(hub: &Hub) -> io::Result<Events> {
         let cookie = hub.signed_in()?;
         let site = &hub.show.site;
-        let signed_in = site.sessions.find(vec![cookie]);
+        let signed_in = site.sessions.find(vec![cookie], SystemTime::now());
         let id = signed_in.ok_or_else(|| io::Error::other("nobody is signed in"))?;
         let stream = site.streams.open(id.id);
         let (home, token) = (hub.home.clone(), id.cookie.form_token());

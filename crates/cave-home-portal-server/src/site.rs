@@ -7,7 +7,7 @@ use crate::events::Events;
 use crate::form::Form;
 use crate::language;
 use crate::origin;
-use crate::sessions::{Cookie, Sessions};
+use crate::sessions::{Cookie, Sessions, SignedIn};
 use crate::settings::DeviceAccess;
 use crate::sign_in::{self, People, SignIn};
 use crate::streams::Streams;
@@ -26,6 +26,7 @@ use hyper::header::HOST;
 use hyper::{Method, Request, StatusCode};
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 /// The page for signing in with the name that everybody has.
 const FIRST: Entry<'_> = Entry::First {
@@ -77,9 +78,15 @@ impl Site {
         }
     }
 
+    /// Who comes with these cookies, `None` if nobody is signed in with one of
+    /// them.
+    fn find(&self, cookies: Vec<Cookie>) -> Option<SignedIn> {
+        self.sessions.find(cookies, SystemTime::now())
+    }
+
     /// The page of the home.
     fn home(&self, reader: Reader) -> Answer {
-        let Some(signed_in) = self.sessions.find(reader.cookies) else {
+        let Some(signed_in) = self.find(reader.cookies) else {
             return answer::see_other(serving::SIGN_IN);
         };
         let view = View::of(&self.home);
@@ -110,7 +117,7 @@ impl Site {
 
     /// The stream of an open page, or only its headers.
     fn events(&self, reader: Reader, is_for_the_head: bool) -> Answer {
-        let Some(signed_in) = self.sessions.find(reader.cookies) else {
+        let Some(signed_in) = self.find(reader.cookies) else {
             return answer::see_other(serving::SIGN_IN);
         };
         if is_for_the_head {
@@ -119,7 +126,7 @@ impl Site {
         // From here on the page hears of everything, and only then it gets the
         // headers.
         let stream = self.streams.open(signed_in.id);
-        if !self.sessions.touch(signed_in.id) {
+        if !self.sessions.touch(signed_in.id, SystemTime::now()) {
             // The session has ended just now, and with it the streams it had
             // until then.
             return answer::see_other(serving::SIGN_IN);
@@ -131,7 +138,7 @@ impl Site {
 
     /// Somebody has pressed the button of a device.
     async fn action(&self, reader: Reader, host: &str, request: Request<Incoming>) -> Answer {
-        let Some(signed_in) = self.sessions.find(reader.cookies.clone()) else {
+        let Some(signed_in) = self.find(reader.cookies.clone()) else {
             return answer::see_other(serving::SIGN_IN);
         };
         if !origin::is_home(request.headers(), host) {
@@ -164,7 +171,7 @@ impl Site {
         }
         let Some(form) = form(request, &reader.cookies).await else {
             // Whoever is in already has only opened an old page.
-            return if self.sessions.find(reader.cookies.clone()).is_some() {
+            return if self.find(reader.cookies.clone()).is_some() {
                 answer::see_other(serving::HOME)
             } else {
                 reader.entrance(StatusCode::FORBIDDEN, FIRST)
@@ -179,7 +186,7 @@ impl Site {
         let Ok(cookie) = Cookie::new() else {
             return reader.problem(Problem::Hub);
         };
-        if let Some(before) = self.sessions.find(reader.cookies) {
+        if let Some(before) = self.find(reader.cookies) {
             self.sessions.end(before.id);
             self.streams.end_of(before.id);
         }

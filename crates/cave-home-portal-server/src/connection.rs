@@ -90,7 +90,7 @@ mod tests {
     use cave_home_hub::Attributes;
     use cave_home_portal::live::{HOME_CHANGED, STILL_THERE};
     use std::task::{Context, Poll, Waker};
-    use std::time::Duration;
+    use std::time::{Duration, SystemTime};
     use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
     use tokio::time::{Instant, sleep};
 
@@ -402,7 +402,9 @@ mod tests {
         let site = &hub.show.site;
         let mut pages = Vec::new();
         for _ in 0..SESSIONS {
-            let signed_in = site.sessions.find(vec![hub.signed_in()?]);
+            let signed_in = site
+                .sessions
+                .find(vec![hub.signed_in()?], SystemTime::now());
             let id = signed_in.ok_or("nobody is signed in")?.id;
             if pages.len() < STREAMS {
                 pages.push((id, site.streams.open(id)));
@@ -422,9 +424,9 @@ mod tests {
         let context = Context::from_waker(Waker::noop());
         for (id, page) in &pages {
             let is_over = page.poll_next(&context) == Poll::Ready(None);
-            assert_ne!(is_over, site.sessions.touch(*id));
+            assert_ne!(is_over, site.sessions.touch(*id, SystemTime::now()));
         }
-        let is_in = |(id, _): &&(Id, Stream)| site.sessions.touch(*id);
+        let is_in = |(id, _): &&(Id, Stream)| site.sessions.touch(*id, SystemTime::now());
         assert!(pages.iter().filter(is_in).count() < STREAMS);
         Ok(())
     }

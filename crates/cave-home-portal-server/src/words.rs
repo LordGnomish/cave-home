@@ -44,6 +44,15 @@ pub fn list_cannot_be_saved(path: &Path, reason: impl Display) -> String {
     )
 }
 
+/// Every browser has been signed out, because none has come for so many
+/// `days`, by the date of the hub.
+pub fn nobody_came_for(days: impl Display) -> String {
+    format!(
+        "nobody has opened the page of your home for {days} days, so everybody has to sign in once \
+         more; if somebody has, check the date on your hub"
+    )
+}
+
 /// The Portal has ended although nobody has stopped it.
 pub fn page_is_gone(reason: impl Display) -> String {
     format!("the page of your home can no longer be opened ({reason}) — restart your hub")
@@ -51,7 +60,10 @@ pub fn page_is_gone(reason: impl Display) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{NO_ROOM, could_not_sign_in, list_cannot_be_saved, list_is_damaged, page_is_gone};
+    use super::{
+        NO_ROOM, could_not_sign_in, list_cannot_be_saved, list_is_damaged, nobody_came_for,
+        page_is_gone,
+    };
     use crate::error::PortalError;
     use crate::sign_in::People;
     use crate::testing::TestResult;
@@ -98,6 +110,7 @@ mod tests {
             could_not_sign_in(VALUE, 1),
             could_not_sign_in(VALUE, 2).replace('2', VALUE),
             NO_ROOM.to_owned(),
+            nobody_came_for(VALUE),
             page_is_gone(VALUE),
         ];
         of_the_sign_in
