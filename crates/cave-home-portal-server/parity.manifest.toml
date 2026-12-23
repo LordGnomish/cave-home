@@ -53,7 +53,7 @@ spec = "Errors of accept(2): which ones pass, and which ones end the Portal"
 ours = "src/accept.rs::Arrivals"
 
 [[mapped]]
-spec = "An end for whatever a browser can take, each with its reason: connections altogether and of one address (IPv6: of one /64), size and time of a head and of a form, time without a request, time for an answer and for each event, time to hear a browser that is still sending"
+spec = "An end for whatever a browser can take, each with its reason: connections altogether and of one address (IPv6: of one /64), size and time of a head and of a form, time without a request, time for an answer and for each event, time to hear a browser that is still sending. With every place taken each connection ends with its next answer, and whoever waits has its place"
 ours = "src/limits.rs, src/{guests,connection,patience,form}.rs"
 
 [[mapped]]
@@ -138,7 +138,7 @@ note     = "docs/ui-language.md has the sentences in three languages; the whole 
 [[unmapped]]
 area     = "Tests with a browser in CI, and with other browsers than Chromium"
 priority = "phase-1b"
-note     = "CI has no browser. By hand, with Chromium at the size of a phone against examples/portal.rs: signing in with a wrong and the right password; what the cookie is; a button, and its change on a second open page; new, renamed and removed devices; a hub that loses its power and comes back; signing in again after a new password file; the same without a script, with a device that does not respond; the page of a home without a device; forms on a page from elsewhere, and the home in a frame of it; the stop with open pages; six open pages of one browser. Not tried: Safari, Firefox and a real phone."
+note     = "CI has no browser. By hand, with Chromium at the size of a phone against examples/portal.rs: signing in with a wrong and the right password; what the cookie is; a button, and its change on a second open page; new, renamed and removed devices; a hub that loses its power and comes back; signing in again after a new password file; the same without a script, with a device that does not respond; the page of a home without a device; forms on a page from elsewhere, and the home in a frame of it; the stop with open pages; six open pages of one browser. With Firefox 162: signing in, and that the page of a home where nothing happens stays connected. Not tried: Safari and a real phone."
 
 # ---- spec_test ---------------------------------------------------------------
 
