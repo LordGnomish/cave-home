@@ -232,13 +232,41 @@ mod tests {
     #[test]
     fn extracts_node_name_from_a_nodelist() {
         let body = r#"{"apiVersion":"v1","items":[{"kind":"Node","metadata":{"name":"cave-home","uid":"uid-1"},"status":{"addresses":[{"address":"10.0.0.5","type":"InternalIP"}],"conditions":[{"type":"Ready"}]}}],"kind":"NodeList"}"#;
-        assert_eq!(extract_names(body), vec!["cave-home".to_string()]);
+        assert_eq!(extract_names(body), Some(vec!["cave-home".to_string()]));
     }
 
     #[test]
     fn empty_list_yields_no_names() {
         let body = r#"{"apiVersion":"v1","items":[],"kind":"PodList"}"#;
-        assert_eq!(extract_names(body), Vec::<String>::new());
+        assert_eq!(extract_names(body), Some(Vec::<String>::new()));
+    }
+
+    /// Its containers, its volumes and its labels have names as well.
+    #[test]
+    fn a_pod_has_one_name() {
+        let body = r#"{"apiVersion":"v1","items":[
+            {"metadata":{"labels":{"name":"label"},"name":"web","namespace":"default"},
+             "spec":{"containers":[{"image":"x","name":"c"}],"volumes":[{"name":"v"}]},
+             "status":{"containerStatuses":[{"name":"c"}]}},
+            {"metadata":{"name":"a \"b\""}}
+        ],"kind":"PodList"}"#;
+        let names = ["web", "a \"b\""].map(str::to_owned);
+        assert_eq!(extract_names(body), Some(names.to_vec()));
+    }
+
+    /// Half of an answer is no empty list.
+    #[test]
+    fn what_is_no_list_has_no_names() {
+        for body in [
+            "",
+            "ok",
+            "{}",
+            r#"{"items":[{"metadata":{"name":"web"}}"#,
+            r#"{"items":[{"metadata":{}}]}"#,
+            r#"{"items":"web"}"#,
+        ] {
+            assert_eq!(extract_names(body), None, "{body}");
+        }
     }
 
     #[test]
