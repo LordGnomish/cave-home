@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use std::num::NonZeroU8;
 use tokio::sync::mpsc::error::TryRecvError;
 
-static OUT_OF_REACH: ControlError = ControlError::Unreachable(String::new());
+pub static OUT_OF_REACH: ControlError = ControlError::Unreachable(String::new());
 
 /// Set something on the page of `id` that was loaded just now.
 async fn set(
@@ -37,7 +37,7 @@ async fn set(
 }
 
 /// `answer` must be the page about a problem that says `words` in English.
-fn is_about(answer: &Answer, problem: Problem, words: Words) {
+pub fn is_about(answer: &Answer, problem: Problem, words: Words) {
     assert_eq!(answer.status, problem.status(), "{answer:?}");
     assert!(answer.body.contains(words.text(Lang::En)), "{answer:?}");
     has_headers(answer, PAGE_HEADERS);
@@ -296,7 +296,7 @@ async fn listen(hub: &Hub, browser: &Browser, id: &str) -> Result<Client, TestEr
 }
 
 /// The next event, which must be about a device: its id and what is new.
-async fn next_change(stream: &mut Client) -> Result<(String, String), TestError> {
+pub async fn next_change(stream: &mut Client) -> Result<(String, String), TestError> {
     let event = stream.part().await?.ok_or("the stream has ended")?;
     let data = event.strip_prefix("data: ").ok_or("another event")?;
     let data: Value = serde_json::from_str(data.trim_end())?;
@@ -308,7 +308,7 @@ async fn next_change(stream: &mut Client) -> Result<(String, String), TestError>
 }
 
 /// An entity that is a part of the device `device`.
-fn part_of(device: &str, domain: &str, name: &str) -> NewEntity {
+pub fn part_of(device: &str, domain: &str, name: &str) -> NewEntity {
     NewEntity {
         platform: "test".to_owned(),
         unique_id: format!("{device} {name}"),
