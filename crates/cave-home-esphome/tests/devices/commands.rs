@@ -635,6 +635,12 @@ async fn heating_and_cooling_have_two_temperatures() -> TestResult {
     hub.call("climate.turn_on", HEATING, json!({})).await?;
     let told = node.is_told::<ClimateCommandRequest>().await?;
     assert!(told.has_mode && told.mode == 1, "{told:?}");
+    // When it decides itself, nobody knows what it wants to reach.
+    node.says(&ClimateStateResponse { mode: 6, ..state });
+    hub.until_it_is(HEATING, "auto").await?;
+    let attributes = hub.attributes(HEATING);
+    assert_eq!(attributes["target_temp_low"], Value::Null);
+    assert_eq!(attributes["target_temp_high"], Value::Null);
     hub.stop().await
 }
 

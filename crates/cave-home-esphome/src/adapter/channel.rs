@@ -285,12 +285,13 @@ fn seal(
 
 #[cfg(test)]
 mod tests {
-    use super::{Channel, Greeting, LONGEST_MESSAGE, PATTERN, PROLOGUE};
+    use super::{Channel, Greeting, LONGEST_MESSAGE, PATIENCE, PATTERN, PROLOGUE};
     use crate::adapter::key::Key;
     use crate::adapter::trouble::Trouble;
     use crate::frame::ApiFrame;
     use snow::{Builder, TransportState};
     use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
+    use tokio::time::timeout;
 
     type TestError = Box<dyn std::error::Error + Send + Sync>;
     type TestResult = Result<(), TestError>;
@@ -454,8 +455,9 @@ mod tests {
         Ok(())
     }
 
-    /// It is not the one that belongs there, so it hears nothing more.
-    #[tokio::test]
+    /// It is not the one that belongs there, so it hears nothing more. Nobody
+    /// waits for its answer either.
+    #[tokio::test(start_paused = true)]
     async fn another_device_is_left_before_anything_is_said() -> TestResult {
         let (ours, mut theirs) = duplex(1024);
         theirs.write_all(&sealed(b"\x01other\0")?).await?;
@@ -464,7 +466,7 @@ mod tests {
             assert_eq!(greeting.name.as_deref(), Some("other"));
             Err(Trouble::OtherName)
         };
-        let opened = Channel::open(ours, Some(&key), check).await;
+        let opened = timeout(PATIENCE, Channel::open(ours, Some(&key), check)).await?;
         assert_eq!(opened.err(), Some(Trouble::OtherName));
         Ok(())
     }
