@@ -36,6 +36,9 @@ pub struct Kept {
     /// as seconds of the clock of the home.
     pub asked: i64,
     pub next: i64,
+    /// When it has answered last, with a forecast or that nothing has changed.
+    #[serde(default)]
+    pub answered: Option<i64>,
 }
 
 impl Shelf {
@@ -103,6 +106,7 @@ mod tests {
             modified: None,
             asked,
             next: 0,
+            answered: None,
         };
         let asked = |address| shelf.take(address).map(|kept| kept.asked);
         shelf.put(&kept(1))?;
