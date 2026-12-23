@@ -536,7 +536,7 @@ mod tests {
 
     #[test]
     fn template_number_filters_without_a_default_want_a_number() -> TestResult {
-        let sm = climate_machine()?;
+        let sm = machine_with("sensor.cellar", "71", Vec::new())?;
         for src in [
             "{{ 'abc' | float }}",
             "{{ none | float }}",
