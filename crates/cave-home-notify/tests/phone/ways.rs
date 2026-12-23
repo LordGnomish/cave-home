@@ -482,11 +482,17 @@ async fn each_message_has_a_connection_of_its_own() -> TestResult {
         "    type: webhook\n    address: http://{}/\n",
         listener.local_addr()?
     );
-    let hub = hub(Scratch::new()?, "keeper", &fields).await?;
+    let patience = Duration::from_secs(20);
+    let limits = Limits {
+        delivery_patience: patience,
+        ..soon()
+    };
+    let hub = Hub::with(&with_way("keeper", &fields), limits).await?;
     let mut open = Vec::new();
     for text in ["one", "two"] {
         tell(&hub, "ben", json!({ "message": text })).await?;
-        let (mut stream, _) = within(listener.accept()).await??;
+        // On an old one it would take the patience of the hub to find out.
+        let (mut stream, _) = timeout(patience / 2, listener.accept()).await??;
         let mut request = Vec::new();
         while !String::from_utf8_lossy(&request).contains(text) {
             assert!(within(stream.read_buf(&mut request)).await?? > 0);
