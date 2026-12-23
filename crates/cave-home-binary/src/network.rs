@@ -223,7 +223,7 @@ fn address_towards(from: IpAddr, far: IpAddr) -> Option<IpAddr> {
 }
 
 /// What the system calls this computer (proc(5), `/proc/sys/kernel/hostname`).
-fn name_of_this_computer() -> String {
+pub fn name_of_this_computer() -> String {
     let name = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
     match name.trim() {
         "" | "(none)" => NAMELESS.to_owned(),
