@@ -140,6 +140,11 @@ async fn a_shutter_without_positions() -> TestResult {
     command(&interface, "3/0/1", UP).await?;
     hub.until_it_is("cover.shutter", "open").await?;
 
+    // The slats and the shutter have one motor.
+    hub.call("cover.stop_cover_tilt", "cover.shutter", json!({}))
+        .await?;
+    command(&interface, "3/1/1", DOWN).await?;
+
     let mut changes = Changes::of(&hub.home, "cover.shutter");
     // Somebody at the wall.
     interface.says("3/0/1", DOWN)?;

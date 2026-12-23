@@ -351,6 +351,9 @@ light:
     max_kelvin: 3000
   - name: Text
     individual_colors: red
+  - {name: Rest, address: 1/1/9, brightness_address: 1/2/9, saturation_address: 1/1/10}
+  - {name: Empty, address: 1/1/11, color_address: }
+  - {name: Late, address: 1/1/12, min_kelvin: 6000}
 ";
     assert_eq!(
         problems(text),
@@ -369,6 +372,9 @@ light:
              `3000`",
             "line 24, light \"Text\": `individual_colors` needs fields, each with a colon, not \
              `red`",
+            "line 25, light \"Rest\": a light needs `hue_address`",
+            "line 26, light \"Empty\": there is nothing behind `color_address`",
+            "line 27, light \"Late\": `min_kelvin` needs a whole number from 1 to 5999, not `6000`",
         ]
     );
 }
