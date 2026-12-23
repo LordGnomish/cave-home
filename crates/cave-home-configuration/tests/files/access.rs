@@ -3,6 +3,7 @@
 //! them.
 
 use crate::support::{Folder, TestResult};
+use cave_home_configuration::HomeFile;
 use std::fs::{Permissions, set_permissions};
 use std::os::unix::fs::PermissionsExt;
 
@@ -70,5 +71,21 @@ fn others_can_read_or_change_what_file_and_folder_allow() -> TestResult {
         assert_eq!(found, (can_read, can_change), "{case}");
     }
     set_permissions(folder.path(), Permissions::from_mode(0o700))?;
+    Ok(())
+}
+
+/// A file that somebody else reads can be looked at in the same way.
+#[test]
+fn one_file_can_be_looked_at_alone() -> TestResult {
+    let folder = Folder::with(&[("automations.yaml", "[]")])?;
+    let path = folder.path().join("automations.yaml");
+    set_permissions(folder.path(), Permissions::from_mode(0o755))?;
+    for (mode, expected) in [(0o600, (false, false)), (0o646, (true, true))] {
+        set_permissions(&path, Permissions::from_mode(mode))?;
+        let found = HomeFile::look("automations.yaml", &path)?;
+        assert_eq!((found.others_can_read, found.others_can_change), expected);
+        assert_eq!((&*found.name, &found.path), ("automations.yaml", &path));
+    }
+    assert!(HomeFile::look("x", &folder.path().join("x")).is_err());
     Ok(())
 }

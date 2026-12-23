@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Settings from a section: what it can have, and what is said about the rest.
 
-use crate::support::{Folder, TestError, TestResult, content, told};
-use cave_home_configuration::{Expected, Findings, Node};
+use crate::support::{Folder, TestError, TestResult, content, shown, told};
+use cave_home_configuration::{Expected, Findings, Node, Secrets};
 use std::net::Ipv4Addr;
 
 /// A light strip, as an adapter would read one.
@@ -218,5 +218,65 @@ fn a_reader_can_tell_and_note_something_of_its_own() -> TestResult {
     let place = problems[0].place();
     assert_eq!((place.file(), place.line()), ("configuration.yaml", 2));
     assert_eq!(problems[0].what(), "`one` is not a field of a strip");
+    Ok(())
+}
+
+/// `zone:` and `zone abroad:` are one list for whoever reads zones.
+#[test]
+fn several_sections_are_one_list() -> TestResult {
+    let folder = Folder::with(&[(
+        "configuration.yaml",
+        "zone: [{name: a}, {name: b}]\nzone one: {name: c}\nzone none:\n",
+    )])?;
+    let home = folder.read()?;
+    let nodes: Vec<&Node> = home
+        .sections
+        .iter()
+        .filter_map(|section| section.content.as_ref().ok())
+        .collect();
+    assert_eq!(nodes.len(), 3);
+    let list = Node::list_of(&nodes).ok_or("nothing")?;
+    assert_eq!(shown(&list), "[{name: a}, {name: b}, {name: c}]");
+    assert_eq!(list.place.to_string(), "configuration.yaml, line 1");
+    assert_eq!(list.written(Secrets::Open).place(3).line(), 2);
+    assert!(Node::list_of(&[]).is_none());
+    Ok(())
+}
+
+/// Some of the fields are for the program, and the others for a reader that
+/// knows only those.
+#[test]
+fn a_block_can_be_given_away_without_some_of_its_fields() -> TestResult {
+    let folder = Folder::with(&[(
+        "configuration.yaml",
+        "knx: {tunneling: {host: a}, light: [], cover: []}\nsun: 1\n",
+    )])?;
+    let home = folder.read()?;
+    let knx = content(&home, "knx")?;
+    assert_eq!(
+        shown(&knx.without(&["tunneling", "routing", "cover"])),
+        "{light: []}"
+    );
+    assert_eq!(shown(knx).matches("cover").count(), 1);
+    assert_eq!(shown(&content(&home, "sun")?.without(&["a"])), "1");
+    Ok(())
+}
+
+/// Whoever tells of several files does it in the order in which they are read.
+#[test]
+fn places_have_an_order() -> TestResult {
+    let folder = Folder::with(&[
+        ("configuration.yaml", "a: !include x.yaml\nb: 1\n"),
+        ("x.yaml", "[1, 2]\n"),
+    ])?;
+    let home = folder.read()?;
+    let places = [
+        &home.sections[0].place,
+        &home.sections[1].place,
+        &content(&home, "a")?.items()[0].place,
+        &content(&home, "a")?.items()[1].place,
+    ];
+    assert!(places.is_sorted());
+    assert!(places[2] < places[3]);
     Ok(())
 }

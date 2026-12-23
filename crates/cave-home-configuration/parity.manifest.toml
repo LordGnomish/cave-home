@@ -28,11 +28,12 @@ ported_at        = "2026-12-23"
 linux_min_kernel = "7.1"
 
 [ratios]
-fill_ratio          = 0.80
-fill_ratio_basis    = "the files, their tags, blocks that are repeated or taken over, secrets, places and messages, and a section as fields or as a text of its own; not there: `!input` and packages"
+# Counted, not estimated: 9 entries under [[mapped]], 3 under [[unmapped]].
+fill_ratio          = 0.75
+fill_ratio_basis    = "9 [[mapped]] of 12 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # tests written for this crate, none transcribed
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.80 / (0.80 + (1-0.80)*(1-1.00))
+honest_ratio        = 1.00  # 0.75 / (0.75 + (1-0.75)*(1-1.00))
 
 [[mapped]]
 spec = "configuration.yaml: a section for each part of the home, with a label if there are several for one (`automation morning:`); a home without the file has none"

@@ -3,7 +3,7 @@
 //! with its lines.
 
 use crate::support::{Folder, TestResult, content, shown};
-use cave_home_configuration::Secrets;
+use cave_home_configuration::{Configuration, Secrets, text_of};
 use std::fmt::Write as _;
 
 #[test]
@@ -166,5 +166,43 @@ fn a_section_can_be_one_value_or_none() -> TestResult {
     ] {
         assert_eq!(content(&home, name)?.written(Secrets::Open).text, expected);
     }
+    Ok(())
+}
+
+/// A home keeps the sections that were all right in a file of the same form.
+#[test]
+fn sections_are_written_as_a_file_that_reads_the_same() -> TestResult {
+    let folder = Folder::with(&[
+        (
+            "configuration.yaml",
+            "homeassistant: {name: Our home, longitude: !secret place}\nsun:\n\
+             automation morning: !include tea.yaml\nzone: !secret zones\nwled: []\n",
+        ),
+        ("tea.yaml", "- alias: Tea\n"),
+        ("secrets.yaml", "place: 16.37\nzones: [{name: School}]\n"),
+    ])?;
+    let home = folder.read()?;
+    let mut sections = Vec::new();
+    for section in &home.sections {
+        let node = content(&home, &section.name)?;
+        sections.push((section.key(), node.clone()));
+    }
+    let text = text_of(&sections);
+    assert_eq!(
+        text,
+        "homeassistant:\n  name: Our home\n  longitude: !secret place\nsun:\n\
+         automation morning:\n  - alias: Tea\nzone: !secret zones\nwled: []\n"
+    );
+    folder.write("copy.yaml", &text)?;
+    let copy = Configuration::read_as(folder.path(), "copy.yaml");
+    let copy = copy.map_err(|_| "it is wrong")?.ok_or("no file")?;
+    assert_eq!(copy.sections.len(), home.sections.len());
+    for (one, other) in home.sections.iter().zip(&copy.sections) {
+        assert_eq!((&one.name, &one.label), (&other.name, &other.label));
+        let [before, after] =
+            [(&home, one), (&copy, other)].map(|(home, one)| content(home, &one.name).map(shown));
+        assert_eq!(before?, after?);
+    }
+    assert_eq!(copy.files[0].name, "copy.yaml");
     Ok(())
 }

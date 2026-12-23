@@ -1,0 +1,518 @@
+// SPDX-License-Identifier: Apache-2.0
+//! `configuration.yaml`: what a household writes there is what its home is, and
+//! a mistake takes nothing away that worked before.
+
+use crate::program::{Program, says};
+use crate::scratch::Scratch;
+use crate::support::{TestError, TestResult};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::Command;
+
+const FILE: &str = "configuration.yaml";
+const COPY: &str = "configuration.last-good.yaml";
+
+/// What a home says at every start and stop, whatever is in its files.
+const ALWAYS: [&str; 10] = [
+    "Starting your home",
+    "cave-home: a new sign-in for",
+    "cave-home: the sign-in for",
+    "cave-home: your devices can connect to",
+    "cave-home: what your home knows about",
+    "cave-home: the page of your home",
+    "cave-home: your home stops",
+    "cave-home: your devices are disconnected",
+    "cave-home: home stopped cleanly",
+    "cave-home: stopping",
+];
+
+/// Words of this program that no household has to know (Charter §6.3).
+const TECHNICAL: [&str; 7] = [
+    "adapter", "node", "schema", "parse", "yaml:", "mapping", "null",
+];
+
+/// A data folder with these files in it.
+fn home_with(files: &[(&str, &str)]) -> Result<Scratch, TestError> {
+    let folder = Scratch::new()?;
+    fs::set_permissions(folder.path(), fs::Permissions::from_mode(0o700))?;
+    for (name, text) in files {
+        let path = folder.path().join(name);
+        fs::create_dir_all(path.parent().ok_or("no folder")?)?;
+        fs::write(path, text)?;
+    }
+    Ok(folder)
+}
+
+/// What a home with its data in `folder` says about its files, from its start
+/// to its stop, without what it always says.
+async fn said(folder: &Path) -> Result<Vec<String>, TestError> {
+    let home = Program::run(folder, &[]).await?;
+    let printed = home.stop().await?;
+    let is_ours = |line: &String| !ALWAYS.iter().any(|always| line.starts_with(always));
+    let lines = printed.into_iter().filter(is_ours);
+    let lines = lines.map(|line| line.replacen("cave-home: ", "", 1));
+    let lines: Vec<String> = lines.collect();
+    for word in TECHNICAL {
+        let found = lines.iter().find(|line| line.contains(word));
+        assert_eq!(found, None, "{word}");
+    }
+    Ok(lines)
+}
+
+/// What `cave-home check-config` says about the home in `folder`, and its exit
+/// code. It changes nothing.
+fn check(folder: &Path) -> Result<(Vec<String>, i32), TestError> {
+    let everything = || -> std::io::Result<Vec<(std::path::PathBuf, Option<String>)>> {
+        let mut files = Vec::new();
+        for entry in fs::read_dir(folder)? {
+            let path = entry?.path();
+            let text = fs::read_to_string(&path).ok();
+            files.push((path, text));
+        }
+        files.sort();
+        Ok(files)
+    };
+    let before = everything()?;
+    let output = Command::new(env!("CARGO_BIN_EXE_cave-home"))
+        .args(["check-config", "--data-dir"])
+        .arg(folder)
+        .output()?;
+    assert_eq!(everything()?, before);
+    let code = output.status.code().ok_or("it was ended by a signal")?;
+    let (said, nothing) = if code == 0 {
+        (output.stdout, output.stderr)
+    } else {
+        (output.stderr, output.stdout)
+    };
+    assert_eq!(String::from_utf8(nothing)?, "");
+    let said = String::from_utf8(said)?;
+    Ok((said.lines().map(str::to_owned).collect(), code))
+}
+
+/// The lines, with the folder in the place of `{}`.
+fn lines(folder: &Path, expected: &[&str]) -> Vec<String> {
+    let folder = folder.display().to_string();
+    let lines = expected.iter().map(|line| line.replace("{}", &folder));
+    lines.collect()
+}
+
+/// A home as a family would write it: its place, two sets of rules, a zone, two
+/// people and a KNX installation, in several files, with a secret.
+const OURS: [(&str, &str); 6] = [
+    (
+        FILE,
+        "\
+homeassistant:
+  name: Our home
+  latitude: 48.21
+  longitude: !secret longitude
+  elevation: 171
+  time_zone: Europe/Vienna
+  unit_system: metric
+  currency: EUR
+
+default_config:
+
+automation: !include rules/sun.yaml
+automation morning:
+  - alias: Kitchen in the morning
+    triggers:
+      - trigger: time
+        at: \"06:50\"
+    actions:
+      - action: cover.open_cover
+        target:
+          entity_id: cover.kitchen
+
+zone: !include_dir_list places
+person:
+  - name: Ay\u{15f}e
+    id: 1f
+    followed: true
+  - name: Deniz
+    id: 2f
+
+knx:
+  tunneling:
+    host: !secret interface
+  cover:
+    - name: Kitchen
+      move_long_address: 2/0/1
+",
+    ),
+    (
+        "rules/sun.yaml",
+        "\
+- alias: Kitchen in the evening
+  triggers:
+    - trigger: sun
+      event: sunset
+      offset: \"-00:20\"
+  actions:
+    - action: cover.close_cover
+      target:
+        entity_id: cover.kitchen
+",
+    ),
+    (
+        "places/school.yaml",
+        "name: School\nlatitude: 48.2203\nlongitude: 16.3561\nradius: 120\n",
+    ),
+    ("places/notes.txt", "The gate is on the other side.\n"),
+    (
+        "secrets.yaml",
+        "interface: 127.13.0.9\nlongitude: 16.3702\n",
+    ),
+    (
+        "automations.yaml",
+        "- alias: An older one\n  triggers: []\n  actions: []\n",
+    ),
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_home_is_what_its_files_say() -> TestResult {
+    let folder = home_with(&OURS)?;
+    let folder = folder.path();
+    for name in ["secrets.yaml", FILE] {
+        fs::set_permissions(folder.join(name), fs::Permissions::from_mode(0o600))?;
+    }
+    let about = [
+        "configuration.yaml, line 2: `name` of your home is not used yet",
+        "configuration.yaml, line 8: `currency` of your home is not used yet",
+        "configuration.yaml, line 28: your home does not follow Deniz: whoever agrees to that has \
+         `followed: true` here",
+        "{}/automations.yaml is not read, because `automation` in configuration.yaml says which \
+         rules your home follows",
+    ];
+    let mut expected = lines(folder, &about);
+    expected.push(format!(
+        "{0}/{FILE} is all right, with 2 rules. Your home reads it when it starts.",
+        folder.display()
+    ));
+    assert_eq!(check(folder)?, (expected, 0));
+
+    let mut expected = lines(
+        folder,
+        &["your home has the settings in {}/configuration.yaml"],
+    );
+    expected.extend(lines(folder, &about));
+    expected.extend(lines(
+        folder,
+        &[
+            "your home connects to the KNX interface at the secret interface",
+            "your home follows 2 rules from {}/configuration.yaml",
+        ],
+    ));
+    // And once more with everything it has kept.
+    for _ in 0..2 {
+        let said = said(folder).await?;
+        // What the interface has to say comes when it comes.
+        let mut said = said.into_iter();
+        let ours: Vec<String> = said.by_ref().take(expected.len()).collect();
+        assert_eq!(ours, expected);
+        for line in said {
+            assert!(line.contains("KNX"), "{line}");
+            assert!(!line.contains("127.13.0.9"), "{line}");
+        }
+    }
+    let known = says(&["devices", "--data-dir", &folder.to_string_lossy()])?;
+    for id in [
+        "cover.kitchen",
+        "sun.sun",
+        "zone.home",
+        "zone.school",
+        "person.ayse",
+        "person.deniz",
+    ] {
+        assert!(known.contains(id), "{id}: {known}");
+    }
+    let copy = folder.join(COPY);
+    assert_eq!(fs::metadata(&copy)?.permissions().mode() & 0o777, 0o600);
+    let copy = fs::read_to_string(copy)?;
+    for secret in ["127.13.0.9", "16.3702"] {
+        assert!(!copy.contains(secret), "{copy}");
+    }
+    Ok(())
+}
+
+/// Nothing is there that was not there before this file existed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_home_without_the_file_is_as_it_was() -> TestResult {
+    let folder = home_with(&[])?;
+    let expected = lines(
+        folder.path(),
+        &["your home follows no rules yet: it looks for them in {}/automations.yaml"],
+    );
+    assert_eq!(said(folder.path()).await?, expected);
+    assert!(!folder.path().join(COPY).exists());
+    let expected = lines(
+        folder.path(),
+        &["there is no file `{}/configuration.yaml`: your home starts without one"],
+    );
+    assert_eq!(check(folder.path())?, (expected, 1));
+    Ok(())
+}
+
+/// Everything that is wrong is a line with its place, and everything else is as
+/// it would be without that. Whoever has moved from Home Assistant finds out
+/// what is still to come.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mistake_is_one_of_its_section_and_what_is_not_there_yet_is_said() -> TestResult {
+    let text = "\
+homeassistant:
+  latitude: 48,21
+  longitude: 16.37
+  time_zone: Europe/Wien
+  country: AT
+  colour: blue
+zones:
+  - name: School
+person: !include people.yaml
+frontend:
+  themes: !include_dir_merge_named themes
+automaton: []
+default_config:
+script: []
+scene:
+notify: []
+sun:
+";
+    let folder = home_with(&[(FILE, text), ("themes/dark.yaml", "dark: {}\n")])?;
+    let mistakes = [
+        "configuration.yaml, line 2: `latitude` needs a number from -90 to 90, with a point and \
+         not with a comma",
+        "configuration.yaml, line 4: `time_zone` needs the name of a time zone, such as \
+         `Europe/Istanbul`, not `Europe/Wien`",
+        "configuration.yaml, line 5: `country` of your home is not used yet",
+        "configuration.yaml, line 6: `colour` is not a field of your home",
+        "configuration.yaml, line 7: there is no section `zones`; did you mean `zone`?",
+        "configuration.yaml, line 9: there is no file `people.yaml`",
+        "configuration.yaml, line 10: your home does nothing with `frontend` yet",
+        "configuration.yaml, line 12: there is no section `automaton`; did you mean `automation`?",
+        "configuration.yaml, line 16: what your home writes to the phones stands in a file of its \
+         own, `notifications.yaml`, and not in `notify`",
+    ];
+    let mut expected = lines(folder.path(), &mistakes);
+    expected.extend(lines(
+        folder.path(),
+        &["your home would start without `person`, and without what is wrong in `homeassistant`"],
+    ));
+    assert_eq!(check(folder.path())?, (expected, 1));
+
+    let mut expected = lines(
+        folder.path(),
+        &["your home has the settings in {}/configuration.yaml"],
+    );
+    expected.extend(lines(folder.path(), &mistakes));
+    expected.extend(lines(
+        folder.path(),
+        &[
+            "your home starts without `person`, and without what is wrong in `homeassistant` — \
+             correct it, check it with `sudo cave-home check-config --data-dir {}`, and start \
+             your home again",
+            "your home follows no rules yet: it looks for them in {}/automations.yaml",
+        ],
+    ));
+    assert_eq!(said(folder.path()).await?, expected);
+    Ok(())
+}
+
+/// As with the rules: whoever makes a slip does not sit in the dark. The home
+/// goes on with what it had, until the slip is corrected.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_section_with_a_mistake_is_as_it_was_before() -> TestResult {
+    let good = "\
+homeassistant: {latitude: 48.21, longitude: 16.37}
+zone: [{name: School, latitude: 48.22, longitude: 16.36}]
+automation: [{alias: Tea, triggers: [{trigger: sun, event: sunrise}], actions: []}]
+";
+    let folder = home_with(&[(FILE, good)])?;
+    let path = folder.path();
+    let first = said(path).await?;
+    assert_eq!(
+        first.last().map(String::as_str),
+        Some(&*format!(
+            "your home follows 1 rule from {}/configuration.yaml",
+            path.display()
+        ))
+    );
+    let knows_the_school = || -> Result<bool, TestError> {
+        let known = says(&["devices", "--data-dir", &path.to_string_lossy()])?;
+        Ok(known.contains("zone.school"))
+    };
+    assert!(knows_the_school()?);
+
+    // A slip in each of them, and later one that hides where they begin.
+    let slips = good
+        .replace("latitude: 48.21", "latitude: north")
+        .replace("name: School", "nmae: School")
+        .replace("sunrise", "sunrize");
+    let and_what_to_do = "correct it, check it with `sudo cave-home check-config --data-dir {}`, \
+                          and start your home again";
+    fs::write(path.join(FILE), slips)?;
+    let told = said(path).await?;
+    let expected = lines(
+        path,
+        &[
+            "your home has the settings in {}/configuration.yaml",
+            "configuration.yaml, line 1: `latitude` needs a number from -90 to 90, with a point \
+             and not with a comma",
+            "configuration.yaml, line 2: `nmae` is not a field of a zone; did you mean `name`?",
+            &format!(
+                "your home goes on with `homeassistant` and `zone` as they were before — \
+                 {and_what_to_do}"
+            ),
+            "configuration.yaml, line 3, rule \"Tea\": `event` cannot be `sunrize`; did you mean \
+             `sunrise`?",
+            &format!(
+                "your home follows the 1 rule it had before, kept in \
+                 {{}}/configuration.last-good.yaml, until {{}}/configuration.yaml is all right — \
+                 {and_what_to_do}"
+            ),
+        ],
+    );
+    assert_eq!(told, expected);
+    assert!(knows_the_school()?);
+
+    fs::write(path.join(FILE), format!("{good}zone: \"\n"))?;
+    let told = said(path).await?;
+    let expected = lines(
+        path,
+        &[
+            "configuration.yaml, line 4: a quotation mark opens here and does not close",
+            &format!(
+                "your home goes on with the settings it had before, kept in \
+                 {{}}/configuration.last-good.yaml — {and_what_to_do}"
+            ),
+            "your home follows 1 rule from {}/configuration.last-good.yaml",
+        ],
+    );
+    assert_eq!(told, expected);
+    assert!(knows_the_school()?);
+
+    // Corrected, and a section is gone because somebody has taken it out.
+    fs::write(path.join(FILE), good.replace("zone:", "#"))?;
+    said(path).await?;
+    assert!(!knows_the_school()?);
+    assert!(!fs::read_to_string(path.join(COPY))?.contains("School"));
+    Ok(())
+}
+
+/// Without anything from before, a file that nobody can read is like none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_file_that_cannot_be_read_stops_no_home() -> TestResult {
+    let folder = home_with(&[
+        (FILE, "homeassistant:\n\tname: x\n"),
+        ("automations.yaml", "[]\n"),
+    ])?;
+    let expected = lines(
+        folder.path(),
+        &[
+            "configuration.yaml, line 2: a tab stands at the beginning of the line; indent with \
+             spaces",
+            "your home starts without {}/configuration.yaml — correct it, check it with `sudo \
+             cave-home check-config --data-dir {}`, and start your home again",
+            "your home follows no rules: there are none in {}/automations.yaml",
+        ],
+    );
+    assert_eq!(said(folder.path()).await?, expected);
+    let expected = lines(
+        folder.path(),
+        &[
+            "configuration.yaml, line 2: a tab stands at the beginning of the line; indent with \
+             spaces",
+            "your home would start without {}/configuration.yaml",
+        ],
+    );
+    assert_eq!(check(folder.path())?, (expected, 1));
+    Ok(())
+}
+
+/// Another reader has the secret in its text, and shows what it does not
+/// understand.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_secret_is_in_no_line_and_in_no_copy() -> TestResult {
+    let folder = home_with(&[
+        (
+            FILE,
+            "\
+knx:
+  tunneling: {host: !secret interface, port: !secret interface}
+automation:
+  - alias: !secret alias
+    triggers: [{trigger: state, entity_id: !secret alias}]
+    actions: [{action: !secret alias}]
+zone: [{name: A, latitude: !secret alias, longitude: 1}]
+",
+        ),
+        (
+            "secrets.yaml",
+            "interface: snow-3-kettle\nalias: \"rain 8 teapot\"\n",
+        ),
+    ])?;
+    let (checked, code) = check(folder.path())?;
+    let mut everything = checked.join("\n");
+    assert_eq!(code, 1, "{everything}");
+    assert!(everything.contains("line 2: `port` needs"), "{everything}");
+    assert!(everything.contains("the secret alias"), "{everything}");
+    everything += &said(folder.path()).await?.join("\n");
+    for file in fs::read_dir(folder.path())? {
+        let path = file?.path();
+        if path.file_name() != Some("secrets.yaml".as_ref()) {
+            everything += &fs::read_to_string(path).unwrap_or_default();
+        }
+    }
+    for secret in ["kettle", "teapot"] {
+        assert!(!everything.contains(secret), "{everything}");
+    }
+    Ok(())
+}
+
+/// Whoever can change a file has the home do something, and whoever can read
+/// the secrets knows them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_file_that_is_open_to_others_is_a_line() -> TestResult {
+    let folder = home_with(&[
+        (
+            FILE,
+            "automation: !include rules.yaml\nzone: !secret zones\n",
+        ),
+        ("rules.yaml", "[]\n"),
+        ("secrets.yaml", "zones: []\n"),
+    ])?;
+    let path = folder.path();
+    let set =
+        |name: &str, mode| fs::set_permissions(path.join(name), fs::Permissions::from_mode(mode));
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+    set(FILE, 0o644)?;
+    set("rules.yaml", 0o666)?;
+    set("secrets.yaml", 0o644)?;
+    let expected = lines(
+        path,
+        &[
+            "your home has the settings in {}/configuration.yaml",
+            "rules.yaml can be changed by other users of this computer, and your home does what \
+             stands in it — `sudo chmod go-w {} {}/rules.yaml` ends that",
+            "secrets.yaml can be read by other users of this computer — `sudo chmod go-rwx \
+             {}/secrets.yaml` ends that; somebody may know what is in it",
+            "your home follows no rules: there are none in {}/rules.yaml",
+        ],
+    );
+    assert_eq!(said(path).await?, expected);
+
+    // The rules without the other file as well.
+    let folder = home_with(&[("automations.yaml", "[]\n")])?;
+    let path = folder.path();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o775))?;
+    let expected = lines(
+        path,
+        &[
+            "automations.yaml can be changed by other users of this computer, and your home does \
+             what stands in it — `sudo chmod go-w {} {}/automations.yaml` ends that",
+            "your home follows no rules: there are none in {}/automations.yaml",
+        ],
+    );
+    assert_eq!(said(path).await?, expected);
+    Ok(())
+}
