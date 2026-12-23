@@ -318,11 +318,15 @@ mod tests {
 
     /// [`connect`] to a port that encrypts its connections with `tls`.
     fn connect_to(room: usize, tls: Option<TlsListener>) -> Result<Connection, TestError> {
-        Ok(connect_as(HERE, port_of(HERE, tls), room))
+        Ok(connect_as(HERE, port_of("127.0.0.1", tls)?, room))
     }
 
+    /// A port, and what closes it.
+    type OpenPort = (Arc<Port>, flag::Sender<bool>);
+
     /// The port at `address`, which nobody has connected to yet.
-    fn port_of(address: IpAddr, tls: Option<TlsListener>) -> (Arc<Port>, flag::Sender<bool>) {
+    fn port_of(address: &str, tls: Option<TlsListener>) -> Result<OpenPort, TestError> {
+        let address = address.parse()?;
         let registry = seeded_registry(&LocalNode::new("hub-01", "127.0.0.1"));
         let (close, closing) = flag::channel(false);
         let port = Arc::new(Port {
@@ -334,15 +338,11 @@ mod tests {
             answers: Guests::of(ANSWERS, address),
             closing,
         });
-        (port, close)
+        Ok((port, close))
     }
 
     /// Connect to the port as somebody at the address `from`.
-    fn connect_as(
-        from: IpAddr,
-        (port, close): (Arc<Port>, flag::Sender<bool>),
-        room: usize,
-    ) -> Connection {
+    fn connect_as(from: IpAddr, (port, close): OpenPort, room: usize) -> Connection {
         let (program, stream) = duplex(room);
         let talks_to = port.clone();
         let home = tokio::spawn(async move {
@@ -808,7 +808,7 @@ mod tests {
     /// others have the other half.
     #[tokio::test(start_paused = true)]
     async fn one_address_has_half_of_the_watches_when_others_reach_the_port() -> TestResult {
-        let (port, close) = port_of("0.0.0.0".parse()?, None);
+        let (port, close) = port_of("0.0.0.0", None)?;
         let request = head("GET /api/v1/pods?watch=true", "");
         let mut open = Vec::new();
         for (from, statuses) in [
@@ -826,6 +826,12 @@ mod tests {
                 open.push(connection);
             }
         }
+        // Their places are free when they are gone.
+        for Connection { program, home, .. } in open {
+            drop(program);
+            within(home).await??;
+        }
+        assert!(port.watches.take(HERE, WATCHES / 2).is_some());
         Ok(())
     }
 
