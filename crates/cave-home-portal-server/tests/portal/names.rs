@@ -76,15 +76,19 @@ async fn a_name_that_is_the_same_is_no_other_name() -> TestResult {
     let hub = Hub::start(folder.path()).await?;
     // Longer than somebody can write on the page.
     let own = "Lamp ".repeat(40);
-    let lamp = hub.add("light", own.trim(), Some(("on", json!({}))))?;
+    let own = own.trim();
+    let lamp = hub.add("light", own, Some(("on", json!({}))))?;
     let mut browser = hub.signed_in("en").await?;
     let page = format!("/device/{lamp}");
-    let fields = [("name", own.trim()), ("room", ""), ("new-room", "Attic")];
-    let answer = save(&mut browser, &page, &fields).await?;
-    assert_eq!(answer.leads_to(), Some(&*page), "{answer:?}");
-    assert_eq!(name_and_room(&hub, &lamp)?, there(own.trim(), "attic"));
-    let entry = hub.home.entities().get(&lamp).ok_or("it is gone")?;
-    assert_eq!(entry.name, None);
+    for (written, room) in [(own, "Attic"), (&*format!(" {own} "), "Hall")] {
+        let fields = [("name", written), ("room", ""), ("new-room", room)];
+        let answer = save(&mut browser, &page, &fields).await?;
+        assert_eq!(answer.leads_to(), Some(&*page), "{answer:?}");
+        let expected = there(own, &room.to_lowercase());
+        assert_eq!(name_and_room(&hub, &lamp)?, expected);
+        let entry = hub.home.entities().get(&lamp).ok_or("it is gone")?;
+        assert_eq!(entry.name, None, "{written:?}");
+    }
     hub.stop().await
 }
 
