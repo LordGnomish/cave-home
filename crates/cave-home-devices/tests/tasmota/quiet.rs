@@ -153,6 +153,33 @@ async fn a_lamp_that_comes_back_and_never_says_who_it_is_is_named_in_the_log() -
     home.stop().await
 }
 
+/// A device can need longer to listen than it is given. Then it does not hear
+/// the first question, and the one that was there before answers alone.
+#[tokio::test(start_paused = true)]
+async fn a_second_device_that_listens_late_is_named_in_the_log() -> TestResult {
+    let (log, _listening) = Log::new();
+    let mut home = Silence::new().await?;
+    let one = r#"{"StatusNET":{"Mac":"00:00:5E:00:53:01"}}"#;
+    let other = r#"{"StatusNET":{"Mac":"00:00:5E:00:53:0B"}}"#;
+    home.says("tele/lamp/LWT", "Online").await?;
+    home.says("stat/lamp/STATUS5", one).await?;
+    // Nobody has more to say. At the end everybody is asked who is there.
+    let questions = home.questions().await?;
+    assert_eq!(questions.len(), 4 * 6 + 1);
+    assert_eq!(log.lines(), Vec::<String>::new());
+    for address in [one, other] {
+        home.says("stat/lamp/STATUS5", address).await?;
+    }
+    home.questions().await?;
+    let lines = log.lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].starts_with("two devices have the topic `lamp`"),
+        "{lines:?}"
+    );
+    home.stop().await
+}
+
 /// There is more than one gap when the hub is too slow for a while.
 #[tokio::test(start_paused = true)]
 async fn after_several_gaps_in_a_row_every_device_is_asked_again_once() -> TestResult {

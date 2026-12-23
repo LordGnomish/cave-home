@@ -24,8 +24,9 @@ pub const MAX_DEVICES: usize = 254;
 ///
 /// It says that it is there before it listens (ADR-036, decision 5). A
 /// question that comes at once is lost, and is asked again after a second.
-/// And when another device has the same topic, only that one would hear it:
-/// nobody would notice that there are two.
+/// And when another device has the same topic, only that one would hear it.
+/// That there are two would be noticed after the last question, and until
+/// then the home would take them for one.
 const FIRST_MOMENT: Duration = Duration::from_millis(500);
 
 /// How long after a gap in the messages all devices are asked again. There may
