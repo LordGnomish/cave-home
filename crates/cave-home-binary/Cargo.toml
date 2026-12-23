@@ -44,6 +44,11 @@ cave-home-cni-flannel         = { path = "../cave-home-cni-flannel" }
 cave-home-traefik-rs          = { path = "../cave-home-traefik-rs" }
 cave-home-klipper-lb-rs       = { path = "../cave-home-klipper-lb-rs" }
 
+# Device messaging: the MQTT broker and its listeners, in this process. The
+# feature `runtime` brings the listeners (TCP, TLS and WebSocket together; the
+# hub opens the TCP one).
+cave-home-mqtt                = { path = "../cave-home-mqtt", features = ["runtime"] }
+
 # The household-facing Portal view-model, mounted alongside the control plane.
 cave-home-portal              = { path = "../cave-home-portal" }
 

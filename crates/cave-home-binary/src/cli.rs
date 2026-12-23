@@ -195,8 +195,9 @@ enum FlagParse {
     Flags(ConfigLayer),
 }
 
-/// Parse the shared `--name/--role/--data-dir/--bind/--port/--log-level` flags
-/// used by both `run` and the K3s-style `server/agent/etcd` commands.
+/// Parse the shared `--name/--role/--data-dir/--bind/--port/--device-port/
+/// --log-level` flags used by both `run` and the K3s-style
+/// `server/agent/etcd` commands.
 fn parse_flags(rest: &[String], help_topic: &str) -> Result<FlagParse, ParseError> {
     let mut flags = ConfigLayer::empty(Layer::Flags);
     let mut it = rest.iter();
@@ -216,14 +217,8 @@ fn parse_flags(rest: &[String], help_topic: &str) -> Result<FlagParse, ParseErro
             }
             "--data-dir" => flags.data_dir = Some(take(&mut it, arg)?),
             "--bind" => flags.bind_addr = Some(take(&mut it, arg)?),
-            "--port" => {
-                let v = take(&mut it, arg)?;
-                let port = v.parse::<u16>().map_err(|_| ParseError::BadValue {
-                    flag: arg.clone(),
-                    value: v.clone(),
-                })?;
-                flags.bind_port = Some(port);
-            }
+            "--port" => flags.bind_port = Some(take_port(&mut it, arg)?),
+            "--device-port" => flags.device_port = Some(take_port(&mut it, arg)?),
             "--log-level" => {
                 let v = take(&mut it, arg)?;
                 let lvl = LogLevel::from_str_ci(&v).ok_or_else(|| ParseError::BadValue {
@@ -314,6 +309,15 @@ fn take(it: &mut std::slice::Iter<'_, String>, flag: &str) -> Result<String, Par
         .ok_or_else(|| ParseError::MissingValue(flag.to_string()))
 }
 
+/// Consume the next iterator item as the port number for `flag`, or error.
+fn take_port(it: &mut std::slice::Iter<'_, String>, flag: &str) -> Result<u16, ParseError> {
+    let value = take(it, flag)?;
+    value.parse().map_err(|_| ParseError::BadValue {
+        flag: flag.to_string(),
+        value,
+    })
+}
+
 /// Grandma-friendly help text. `topic` selects a per-command page; `None` is
 /// the top-level overview. Pure: returns the string, never prints.
 #[must_use]
@@ -331,6 +335,9 @@ cave-home run — start your home
     --data-dir <path>    where to keep your home's data
     --bind <address>     the network address to listen on
     --port <number>      the network port to listen on
+    --device-port <number>
+                         the network port your devices connect to (1883 unless
+                         you say otherwise)
     --log-level <level>  how much detail to record (error, warn, info, debug, trace)
 "
         .to_string(),
