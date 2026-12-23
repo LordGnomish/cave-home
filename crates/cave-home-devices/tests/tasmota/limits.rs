@@ -29,11 +29,18 @@ async fn beyond_the_limit_no_device_is_taken_in_until_there_is_a_place() -> Test
     let lamp = lamp().plug_in(&hub).await?;
     lamp.reports()?;
     // The lamp has announced itself and said how it is by now, and was not
-    // asked. A device that has gone for good leaves its place to the next one.
+    // asked. A device that has gone for good leaves its place to the next one,
+    // also one the home could know.
+    let network = json!({ "StatusNET": { "Mac": address(1) } });
+    lamp.says("stat/plug1/STATUS5", &network.to_string())?;
     lamp.says("tele/plug1/LWT", "")?;
     lamp.says("tele/last/LWT", "Online")?;
     while !asked.contains("cmnd/last/Status") {
-        asked.insert(ear.next().await?.0);
+        let (topic, _) = ear.next().await?;
+        // The one that has said who it is, is asked for its name next.
+        if topic.ends_with("/Status") {
+            asked.insert(topic);
+        }
     }
     assert_eq!(asked.len(), MAX_DEVICES + 1);
     assert!(!asked.iter().any(|topic| topic.contains("more")));

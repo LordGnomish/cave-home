@@ -86,7 +86,11 @@ async fn a_state_that_was_kept_is_not_taken_for_the_state_of_now() -> TestResult
     let report = json!({ "Uptime": "0T00:05:00", "POWER": "ON" });
     hub.says_for_later("tele/lamp/STATE", &report.to_string())
         .await?;
+    let mut ear = hub.listener("stat/lamp/POWER").await?;
     let _lamp = lamp().plug_in(&hub).await?;
+    // It has said everything it says by itself. Only what was kept is left.
+    assert_eq!(ear.next().await?.1, "ON");
+    assert_eq!(ear.next().await?.1, "OFF");
     let mut changes = Changes::of(&hub.home);
     hub.listen().await?;
     hub.until_it_is(LAMP, "off").await?;
