@@ -12,6 +12,7 @@ use crate::configuration::{HomeSettings, Reading, Section};
 use crate::log::{log_line, one_line};
 use crate::orders::{Say, Taking};
 use cave_home_configuration::Expected;
+use cave_home_finder::{Kind, Known};
 use cave_home_hub::{Home, OwnEntity};
 use cave_home_zigbee::home::{PLATFORM, Zigbee, device_of, things_of};
 use cave_home_zigbee::mesh::{
@@ -21,6 +22,7 @@ use cave_home_zigbee::pairing::InstallCode;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::future::{Future, ready};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -68,6 +70,15 @@ impl Adapter for ZigbeeStick {
 
     fn start(port: &Port, with: &With) -> impl Future<Output = Result<Running, NotNow>> + Send {
         ready(connect(port, with))
+    }
+
+    /// A home can have one, so nobody has to add another.
+    fn known(_: &Port, _: &Path) -> Vec<Known> {
+        let sticks = [Kind::ZigbeeStick, Kind::ZigbeeOrThreadStick].map(|kind| Known {
+            kind: Some(kind),
+            ..Known::default()
+        });
+        sticks.into()
     }
 
     async fn stop(running: Running) {
