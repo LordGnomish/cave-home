@@ -1,8 +1,8 @@
 # Zigbee
 
-Lamps, plugs, buttons and sensors with Zigbee talk to your home through a small
-radio stick. It is in a USB port of your hub, or somewhere else in your network
-if it has a network cable.
+Lamps, plugs, blinds, radiators, locks, buttons and sensors with Zigbee talk to
+your home through a small radio stick. It is in a USB port of your hub, or
+somewhere else in your network if it has a network cable.
 
 **Nobody has tried this with a real stick yet.** So far it has worked with an
 imitated one. If yours does not work, the log of your home is what helps:
@@ -80,6 +80,13 @@ sudo cave-home zigbee devices
 sudo cave-home zigbee remove light.porch
 ```
 
+## Locks
+
+A lock that wants a code gets it from whoever opens it: a rule that opens such a
+door has `code` in it. Write that code into `secrets.yaml`. Your home itself
+knows no code, and cannot say whether one is right: only the lock can. Some locks refuse everything that does not have a second
+key of their own. Such a lock stays as it is, and your home shows that.
+
 ## When a device is silent
 
 1. **Does it have power?** A lamp that is switched off at the wall cannot be
@@ -111,8 +118,8 @@ has the first file can listen to your devices.
 
 ## What is not possible yet
 
-- blinds, locks, heating and fans: they join, and your home can do nothing with
-  them
+- fans, and how much power a plug uses
+- the week plan of a radiator, and the list of codes in a lock
 - groups, and scenes that are kept in the lamps
 - an update of the software in a device
 - to take over a network from Zigbee2MQTT or Home Assistant: the devices have to
