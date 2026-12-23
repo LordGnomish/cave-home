@@ -270,6 +270,9 @@ async fn it_makes_no_difference_how_a_phone_writes_it() -> TestResult {
     hub.stop().await
 }
 
+/// What the browser has sent says why it was not the form of its page. With
+/// the cookie it can be sent back to a page that says so. Without one nothing
+/// could be said there, so the answer says it.
 #[tokio::test]
 async fn a_form_without_the_token_of_its_page_is_not_looked_at() -> TestResult {
     let folder = Scratch::new()?;
@@ -279,21 +282,28 @@ async fn a_form_without_the_token_of_its_page_is_not_looked_at() -> TestResult {
     let fields = [("name", "family"), ("password", &*hub.password)];
     let with_token = |token| [fields[0], fields[1], ("token", token)];
 
-    let mut without_cookie = hub.browser("en");
     let mut browser = hub.browser("en");
     browser.get("/sign-in").await?;
-    for answer in [
-        browser.post("/sign-in", &fields).await?,
-        browser.post("/sign-in", &with_token("")).await?,
-        browser.post("/sign-in", &with_token(&token)).await?,
-        without_cookie.post("/sign-in", &with_token(&token)).await?,
-    ] {
-        assert_eq!(answer.status, 403);
-        is_the_page_for_signing_in(&answer, Lang::En);
-        let wrong = words::WRONG_ENTRY.text(Lang::En);
-        assert!(!answer.body.contains(wrong), "nobody has looked at it");
+    for form in [&fields[..], &with_token(""), &with_token(&token)] {
+        let answer = browser.post("/sign-in", form).await?;
+        assert_eq!(answer.leads_to(), Some("/sign-in"), "{answer:?}");
+        assert_eq!(message(&answer), Some("failed"));
+        let page = browser.get("/sign-in").await?;
+        is_the_page_for_signing_in(&page, Lang::En);
+        let says = words::FAILED.text(Lang::En);
+        assert!(page.body.contains(says), "{}", page.body);
     }
-    // The page that came instead has a form that works.
+    let mut without_cookie = hub.browser("en");
+    let answer = without_cookie.post("/sign-in", &with_token(&token)).await?;
+    assert_eq!(answer.status, 403);
+    is_the_page_for_signing_in(&answer, Lang::En);
+    let says = words::NO_COOKIE_ENTRY.text(Lang::En);
+    assert!(answer.body.contains(says), "{}", answer.body);
+
+    // Each of the pages that came instead has a form that works.
+    let right = [("password", &*hub.password), ("token", &answer.token()?)];
+    let answer = without_cookie.post("/sign-in", &right).await?;
+    assert_eq!(answer.leads_to(), Some("/"));
     let answer = browser.try_to_sign_in("family", &hub.password).await?;
     assert_eq!(answer.leads_to(), Some("/"));
     hub.stop().await
@@ -494,11 +504,16 @@ async fn after_five_wrong_tries_an_address_has_to_wait_and_no_other() -> TestRes
     let hub = Hub::start(folder.path()).await?;
     let mut child = hub.browser("en");
     let mut begun = Instant::now();
-    for _ in 0..5 {
+    for has_to_wait in [false, false, false, false, true] {
         // The pause begins later than this, with the answer to the fifth.
         begun = Instant::now();
         let answer = child.try_to_sign_in("family", "please").await?;
         assert_eq!(answer.leads_to(), Some("/sign-in"));
+        // Then the page says that the next one can take longer.
+        let page = child.get("/sign-in").await?.body;
+        assert!(page.contains(words::WRONG_ENTRY.text(Lang::En)), "{page}");
+        let slow = page.contains(words::SLOW_ENTRY.text(Lang::En));
+        assert_eq!(slow, has_to_wait, "{page}");
     }
     let answer = child.try_to_sign_in("family", &hub.password);
     let waiting = async {
