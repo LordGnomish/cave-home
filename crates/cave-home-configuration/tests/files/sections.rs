@@ -243,5 +243,12 @@ fn a_section_that_is_there_twice_does_not_count() -> TestResult {
         "configuration.yaml, line 3: `wled` stands here a second time; the first one is in line 1"
     );
     content(&home, "sun")?;
+    // So nobody goes by the file in the first one either.
+    folder.write("rules.yaml", "- alias: Tea\n")?;
+    let text = "automation: !include rules.yaml\nautomation: []\n";
+    folder.write("configuration.yaml", text)?;
+    let home = folder.read()?;
+    mistakes(&home, "automation")?;
+    assert_eq!(home.sections[0].file, None);
     Ok(())
 }

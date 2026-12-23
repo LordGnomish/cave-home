@@ -606,6 +606,14 @@ fn rules_can_come_from_many_files() -> TestResult {
                  starts.";
     assert_eq!(check(path)?, (lines(path, &[right]), 0));
     let none = "your home would follow none of these rules";
+    // Also when each of the two could count.
+    write(&folder, "none.yaml", "[]\n")?;
+    let both = "automation: !include none.yaml\nautomation: []\n";
+    write(&folder, FILE, both)?;
+    let twice = "configuration.yaml, line 2: `automation` stands here a second time; the first one \
+                 is in line 1";
+    assert_eq!(check(path)?, (lines(path, &[twice, none]), 1));
+    write(&folder, FILE, "automation: !include rules.yaml\n")?;
     for (change, expected) in [
         (("16:00", "26:00"), "rules/tea.yaml, line 4, rule \"Tea\": "),
         // The home that is asked knows no place.
