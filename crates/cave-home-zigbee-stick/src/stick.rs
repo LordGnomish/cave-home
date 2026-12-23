@@ -115,6 +115,8 @@ enum Callback {
     Update {
         device: u64,
         status: u8,
+        /// `sl_zigbee_join_decision_t`: 0 lets it in, 2 does not.
+        decision: u8,
     },
     Said {
         short: u16,
@@ -170,6 +172,7 @@ impl World {
         &mut self.devices[place.unwrap_or(0)]
     }
 
+    #[must_use]
     pub fn is_open(&self) -> bool {
         self.open_until.is_some_and(|until| Instant::now() < until)
     }
@@ -220,6 +223,7 @@ impl World {
             Callback::Update {
                 device: address,
                 status,
+                decision: 0,
             },
         );
         if self.announcements_are_lost {
@@ -261,6 +265,21 @@ impl World {
         true
     }
 
+    /// Tell that a device has tried to join and was not let in.
+    pub fn refuse(&mut self, device: Device) {
+        let address = device.address;
+        self.devices.push(device);
+        self.device(address).short = self.new_short();
+        self.at(
+            Duration::ZERO,
+            Callback::Update {
+                device: address,
+                status: 1,
+                decision: 2,
+            },
+        );
+    }
+
     fn link_key(&self) -> Vec<u8> {
         self.network
             .as_ref()
@@ -291,6 +310,8 @@ impl World {
             Callback::Update {
                 device: address,
                 status: 2,
+                // "No action": it only tells.
+                decision: 3,
             },
         );
     }
@@ -330,7 +351,11 @@ impl World {
                 out.extend(self.ok());
                 (0x001c, out)
             }
-            Callback::Update { device, status } => {
+            Callback::Update {
+                device,
+                status,
+                decision,
+            } => {
                 let short = self
                     .devices
                     .iter()
@@ -338,7 +363,7 @@ impl World {
                     .map_or(0, |known| known.short);
                 out.extend(short.to_le_bytes());
                 out.extend(device.to_le_bytes());
-                out.extend([status, 0, 0, 0]);
+                out.extend([status, decision, 0, 0]);
                 (0x0024, out)
             }
             Callback::Said {
@@ -706,6 +731,9 @@ impl World {
 
 impl Stick {
     /// A stick that speaks `protocol`, with no network yet.
+    ///
+    /// # Errors
+    /// This computer has no port left for it.
     pub async fn new(protocol: u8) -> std::io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let port = listener.local_addr()?;
