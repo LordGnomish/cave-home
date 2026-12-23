@@ -557,3 +557,32 @@ fn has_mark(file: &mut impl Read) -> io::Result<bool> {
         bytes.drain(..done);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Body, MARK, has_mark, put_record};
+    use std::io;
+
+    /// The bytes are looked at in pieces of 64 KiB, and a mark can lie on two of
+    /// them.
+    #[test]
+    fn a_mark_is_found_wherever_it_begins() -> io::Result<()> {
+        let mut mark = Vec::new();
+        let body = Body::Commit {
+            written: 7,
+            stopped: false,
+        };
+        assert_eq!(put_record(&body.encode(), &mut mark), MARK);
+        for piece in [1 << 16, 2 << 16] {
+            for place in piece - MARK - 1..piece + 2 {
+                let mut file = vec![0x5a; place];
+                file.extend_from_slice(&mark);
+                assert!(has_mark(&mut &file[..])?, "{place}");
+                // Not when it is not whole.
+                file.pop();
+                assert!(!has_mark(&mut &file[..])?, "{place}");
+            }
+        }
+        Ok(())
+    }
+}

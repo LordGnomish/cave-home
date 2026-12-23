@@ -369,3 +369,42 @@ fn a_disk_that_does_not_answer_once_costs_nothing() -> TestResult {
     }
     Ok(())
 }
+
+/// The end of the file is torn, and there is no room for a new one. Nothing is
+/// written behind what cannot be read.
+#[test]
+fn nothing_is_written_behind_a_torn_end() -> TestResult {
+    let mut torn = many(100)?.disk.file();
+    torn.extend_from_slice(b"half a rec");
+    let card = Card::with(torn.clone());
+    card.contents().capacity = Some(torn.len() + 1000);
+    let mut home = Home::on(card.clone())?;
+    assert!(matches!(home.found, Found::CutOff));
+    home.connect("hub", 0);
+    home.publish("hub", state("new", "1"));
+    for _ in 0..3 {
+        assert!(home.save().is_err());
+        assert_eq!(card.file(), torn);
+    }
+    card.contents().capacity = None;
+    assert!(home.save()?);
+    assert_eq!(kept_on(card)?.retained.len(), 101);
+    Ok(())
+}
+
+/// The new file is in its place, and the disk says that something has gone wrong.
+/// Only that there is no room says that the old one is still there.
+#[test]
+fn a_new_file_that_may_be_there_is_not_taken_for_the_old_one() -> TestResult {
+    let mut home = many(100)?;
+    home.clock.calendar += 3_600_000;
+    home.publish("hub", state("new", "1"));
+    home.disk.contents().misreports = 1;
+    assert!(home.save().is_err());
+    home.publish("hub", state("newer", "1"));
+    assert!(home.save()?);
+    let kept = kept_on(home.disk.clone())?;
+    assert_eq!(kept.retained, home.known().retained);
+    assert_eq!(kept.retained.len(), 102);
+    Ok(())
+}

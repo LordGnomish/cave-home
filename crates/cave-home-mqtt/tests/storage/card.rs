@@ -34,6 +34,11 @@ pub struct Contents {
     pub is_unreadable: bool,
     /// So many times reading the file ends with an error after some bytes.
     pub misread: usize,
+    /// So many times a new file takes its place, and the disk says that something
+    /// has gone wrong.
+    pub misreports: usize,
+    /// How often a new file was begun.
+    pub begun: usize,
     /// How often something was brought to the disk, and how many bytes.
     pub writes: usize,
     pub bytes: usize,
@@ -198,6 +203,7 @@ impl Disk for Card {
         let mut contents = self.contents();
         contents.step()?;
         contents.new = Some(Vec::new());
+        contents.begun += 1;
         drop(contents);
         Ok(())
     }
@@ -219,6 +225,10 @@ impl Disk for Card {
         contents.step()?;
         contents.file = contents.new.take();
         contents.writes += 1;
+        if contents.misreports > 0 {
+            contents.misreports -= 1;
+            return Err(io::Error::other("the card does not answer"));
+        }
         contents.step()
     }
 

@@ -7,6 +7,7 @@ use cave_home_mqtt::packet::QoS;
 use cave_home_mqtt::storage::{Disk, Folder};
 use std::fs;
 use std::io::{self, Read};
+use std::os::unix::fs::MetadataExt;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
@@ -309,6 +310,20 @@ async fn a_panic_while_something_is_written_costs_nothing() -> TestResult {
             })
             .await?;
         }
+        // From here on it is as before: one file, which grows.
+        let file = scratch.0.join("messages");
+        let id = || fs::metadata(&file).map(|file| (file.dev(), file.ino(), file.len()));
+        until("it is saved", || id().is_ok()).await?;
+        tokio::time::sleep(QUICK.later * 2).await;
+        let before = id()?;
+        commands
+            .publish_retained("a", "2", QoS::AtLeastOnce)
+            .await?;
+        until("the next one is saved", || {
+            id().is_ok_and(|now| now != before)
+        })
+        .await?;
+        assert_eq!((id()?.0, id()?.1), (before.0, before.1), "a new file");
         home.stop().await?;
         let home = Home::on(Folder::at(&scratch.0), QUICK).await?;
         let mut client = home.server.local_client("panel").await?;

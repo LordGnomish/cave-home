@@ -25,6 +25,7 @@ use cave_home_mqtt::v5::packet::{
 use cave_home_mqtt::v5::property::Property;
 use cave_home_mqtt::v5::reason::ReasonCode;
 use std::collections::{BTreeMap, VecDeque};
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
 type TestResult = Result<(), ReasonCode>;
@@ -483,16 +484,26 @@ fn a_message_that_expires_makes_room() -> TestResult {
     Ok(())
 }
 
-/// Filters that overlap bring a message once each (§3.8.4). At `QoS` 0 there are
-/// as many second copies as have room in the queue of a connection, and what is
-/// left out is counted. Every message is there once.
+/// Filters that overlap bring a message once each (§3.8.4). There are as many
+/// second copies as have room, and what is left out is counted. At `QoS` 0 every
+/// message is there once.
 #[test]
 fn second_copies_are_made_only_as_far_as_there_is_room_for_them() {
+    // 16 MiB is room for some 1500 of these messages.
+    second_copies(DEFAULT_MAX_RETAINED_MESSAGES, 1000..1700);
+    second_copies(100, 100..101);
+}
+
+fn second_copies(max_waiting_messages: usize, expected: Range<usize>) {
     const TOPICS: usize = 1000;
     let mut auth = Authenticator::default();
     auth.set_anonymous(true);
     auth.set_default_allow(true);
     let mut broker = Broker::new(BrokerConfig::default(), auth);
+    broker.set_session_limits(SessionLimits {
+        max_waiting_messages,
+        ..SessionLimits::DEFAULT
+    });
     broker.connect_local("hub");
     let picture = Bytes::from(vec![0x5a; 10_000]);
     for number in 0..TOPICS {
@@ -536,8 +547,7 @@ fn second_copies_are_made_only_as_far_as_there_is_room_for_them() {
     }
     assert_eq!(topics.len(), TOPICS);
     let copies = topics.values().sum::<usize>() - TOPICS;
-    // 16 MiB is room for some 1500 of them.
-    assert!((1000..1700).contains(&copies), "{copies}");
+    assert!(expected.contains(&copies), "{copies}");
     let left_out = broker.metrics().deliveries_dropped - before;
     assert_eq!(left_out, (63 * TOPICS - copies) as u64);
 }

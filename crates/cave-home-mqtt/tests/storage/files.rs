@@ -308,14 +308,15 @@ fn saving_comes_to_an_end_while_devices_go_on() -> TestResult {
     )?;
     assert!(times < 25, "{times}");
     assert!(home.disk.file().len() < 30_000_000);
-    let known = home.known();
-    assert_eq!(kept_on(home.disk.clone())?.retained, known.retained);
     // The next time it is little by little again.
     for number in 0..2500 {
         home.publish("hub", state(&format!("r/{number}"), "1"));
     }
     let changes = home.broker.take_changes(&home.clock, false);
     assert_eq!((changes.list.len(), changes.complete), (1000, false));
+    let mut known = home.known().retained;
+    known.retain(|topic, _| topic.starts_with("camera/"));
+    assert_eq!(kept_on(home.disk.clone())?.retained, known);
     Ok(())
 }
 
@@ -363,20 +364,20 @@ fn where_there_is_no_room_for_a_new_file_the_old_one_goes_on() -> TestResult {
             home.publish("hub", state(&topic, &format!("{number} {picture}")));
         };
         // Two times three megabytes and 4 MiB is what may be there.
-        for number in 0..10 {
+        for number in 0..11 {
             show(&mut home, number);
             home.save()?;
         }
         let before = home.disk.file();
-        assert!(before.len() > 10_000_000, "{}", before.len());
-        home.disk.contents().capacity = Some(before.len() + 2_500_000);
+        assert!(before.len() > 10_500_000, "{}", before.len());
+        home.disk.contents().capacity = Some(before.len() + 1_500_000);
         // This is told while the new file is written, or right before.
         home.connect("lamp", 0);
         home.publish("hub", state("camera/0", ""));
         home.connect("valve", 3600);
         home.broker.handle("valve", puback(1));
         home.broker.network_disconnect("valve");
-        show(&mut home, 10);
+        show(&mut home, 11);
         assert!(home.save()?);
         assert!(home.disk.file().starts_with(&before));
         let known = home.known();
@@ -387,15 +388,17 @@ fn where_there_is_no_room_for_a_new_file_the_old_one_goes_on() -> TestResult {
         // Little fits all the same, and it is not tried with a new file each time.
         let length = home.disk.file().len();
         let writes = home.disk.contents().bytes;
+        let begun = home.disk.contents().begun;
         for number in 0..5 {
             home.publish("hub", state("lamp", &number.to_string()));
             assert!(home.save()?);
         }
         let written = home.disk.contents().bytes - writes;
         assert_eq!(written, home.disk.file().len() - length);
+        assert_eq!(home.disk.contents().begun, begun, "{says_so}");
         // Once there is room again a new file is begun.
         home.disk.contents().capacity = None;
-        for number in 11..17 {
+        for number in 12..18 {
             show(&mut home, number);
             home.save()?;
         }
