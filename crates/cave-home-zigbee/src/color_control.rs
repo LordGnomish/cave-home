@@ -55,6 +55,8 @@ pub mod attribute_id {
     pub const COLOR_TEMPERATURE_MIREDS: u16 = 0x0007;
     /// `ColorMode` (0x0008, enum8).
     pub const COLOR_MODE: u16 = 0x0008;
+    /// `ColorLoopActive` (0x4002, uint8).
+    pub const COLOR_LOOP_ACTIVE: u16 = 0x4002;
     /// `ColorCapabilities` (0x400a, bitmap16).
     pub const COLOR_CAPABILITIES: u16 = 0x400a;
     /// `ColorTempPhysicalMinMireds` (0x400b, uint16).
