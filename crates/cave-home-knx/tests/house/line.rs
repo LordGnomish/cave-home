@@ -3,7 +3,7 @@
 
 use crate::interface::{HUB, Interface};
 use crate::support::{TestError, TestResult, group, within};
-use cave_home_knx::knxip::{Family, Status, Transport};
+use cave_home_knx::knxip::{Endpoint, Family, Frame, Status, Transport};
 use cave_home_knx::line::{
     Line, LineConfig, LineEvent, NotSent, Times, Trouble, Way, describe, search,
 };
@@ -419,6 +419,40 @@ async fn the_way_back_can_be_the_way_there() -> TestResult {
     assert!(matches!(up, LineEvent::Up { .. }), "{up:?}");
     line.send(1, switch(1, true)?);
     assert_eq!(next(&mut line).await?, LineEvent::Sent(1));
+    Ok(())
+}
+
+/// Only the interface has a say in its connection.
+#[tokio::test]
+async fn somebody_else_in_the_network_is_not_heard() -> TestResult {
+    let interface = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+    let other = tokio::net::UdpSocket::bind("127.0.0.2:0").await?;
+    let way = Way::Udp {
+        host: "127.0.0.1".to_owned(),
+        port: interface.local_addr()?.port(),
+        route_back: false,
+    };
+    let mut line = line(way, Times::default());
+    let answer = |status, data| Frame::ConnectResponse {
+        channel: 1,
+        status,
+        data,
+    };
+    let answers = async {
+        let mut buffer = [0; 512];
+        let (_, hub) = interface.recv_from(&mut buffer).await?;
+        let no = answer(Status::NoMoreConnections, None).encode()?;
+        other.send_to(&no, hub).await?;
+        let address = IndividualAddress::parse(HUB)?;
+        let data = Some((Endpoint::ROUTE_BACK, address));
+        let yes = answer(Status::Fine, data).encode()?;
+        interface.send_to(&yes, hub).await?;
+        Ok::<_, TestError>(())
+    };
+    let (event, answered) = tokio::join!(next(&mut line), answers);
+    answered?;
+    let event = event?;
+    assert!(matches!(event, LineEvent::Up { .. }), "{event:?}");
     Ok(())
 }
 

@@ -192,6 +192,8 @@ climate:
     hub.call("climate.set_temperature", "climate.office", warm)
         .await?;
     assert_eq!(interface.command().await?, ("6/0/4".to_owned(), byte(6)));
+    // Its temperature follows from that, so it is asked for it.
+    interface.question("6/0/3").await?;
     interface.says("6/0/3", degrees(23.0)?)?;
     hub.until_it_has("climate.office", "temperature", json!(23.0))
         .await?;

@@ -478,21 +478,17 @@ impl Line {
     /// End the connection, so that somebody else can have it. That takes no
     /// longer than [`Times::goodbye`].
     pub async fn close(&mut self) {
-        let end = Instant::now() + self.config.times.goodbye;
         if let State::Open { link, .. } = &mut self.state {
+            // The link knows itself how long it waits for the answer.
             link.close();
-            let over = async {
-                loop {
-                    while let Some(news) = link.news() {
-                        if matches!(news, News::Over | News::Closed(_)) {
-                            return;
-                        }
+            'open: loop {
+                while let Some(news) = link.news() {
+                    if matches!(news, News::Over | News::Closed(_)) {
+                        break 'open;
                     }
-                    link.step().await;
                 }
-            };
-            // The interface may not even take the goodbye.
-            let _ = tokio::time::timeout_at(end, over).await;
+                link.step().await;
+            }
         }
         self.state = State::Closed;
         self.events.clear();

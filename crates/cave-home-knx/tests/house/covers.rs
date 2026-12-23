@@ -193,6 +193,28 @@ async fn somebody_at_the_wall_comes_first() -> TestResult {
     hub.stop().await
 }
 
+/// Somebody presses a button while the command is still on its way. It comes
+/// after that, so the blind does what the hub wants, and is stopped.
+#[tokio::test]
+async fn a_button_before_the_command_is_through() -> TestResult {
+    let (interface, hub) = shutter(QUICK).await?;
+    interface.says("3/0/1", DOWN)?;
+    hub.until_it_is("cover.shutter", "closed").await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(200));
+    let half = json!({ "position": 50 });
+    let button = async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        interface.says("3/0/1", DOWN)
+    };
+    let command_to_go = hub.call("cover.set_cover_position", "cover.shutter", half);
+    let (gone, pressed) = tokio::join!(command_to_go, button);
+    gone?;
+    pressed?;
+    command(&interface, "3/0/1", UP).await?;
+    command(&interface, "3/1/1", UP).await?;
+    hub.stop().await
+}
+
 #[tokio::test]
 async fn toggle_stops_and_turns_round() -> TestResult {
     let long = "  travelling_time_down: 100\n  travelling_time_up: 100\n  invert_updown: true\n";
