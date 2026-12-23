@@ -13,8 +13,9 @@ pub trait Control: Send + Sync {
     ///
     /// It is done when the device has been asked, not when it has obeyed: the
     /// home believes only what the device then reports
-    /// ([`Home::report`](crate::Home::report)). The future is dropped where it
-    /// is when the home stops, or when whoever asked does not wait any longer.
+    /// ([`Home::report`](crate::Home::report)). The future may be dropped where
+    /// it is: when the home stops while an automation asks, or when somebody
+    /// else who asks does not wait any longer.
     ///
     /// # Errors
     /// The device was not asked. The error is that of the service call.

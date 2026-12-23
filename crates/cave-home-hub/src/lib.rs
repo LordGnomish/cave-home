@@ -19,6 +19,49 @@
 //! folder ([`FILE_NAME`]). States do not: after a start an entity is
 //! `unavailable` until its adapter adds it again.
 //!
+//! # An adapter
+//!
+//! ```no_run
+//! use cave_home_hub::{
+//!     Attributes, BoxFuture, Command, Control, ControlError, Home, HomeConfig, NewEntity,
+//! };
+//! use std::sync::Arc;
+//!
+//! /// The way to one lamp.
+//! struct Lamp;
+//!
+//! impl Control for Lamp {
+//!     fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
+//!         Box::pin(async move {
+//!             match command {
+//!                 // A lamp that cannot be dimmed takes no notice of the brightness.
+//!                 Command::TurnOn { brightness } => println!("on, {brightness:?} of 255"),
+//!                 Command::TurnOff => println!("off"),
+//!             }
+//!             Ok(())
+//!         })
+//!     }
+//! }
+//!
+//! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
+//! let home = Home::start(HomeConfig { data_dir: "/var/lib/cave-home".into() })?;
+//! let lamp = NewEntity {
+//!     platform: "example".to_owned(),
+//!     unique_id: "00005E005301".to_owned(),
+//!     domain: "light".to_owned(),
+//!     name: "Reading lamp".to_owned(),
+//!     device: None,
+//! };
+//! let id = home.add_entity(lamp, Some(Arc::new(Lamp)))?;
+//! // Whenever the lamp says something about itself:
+//! home.report(&id, "on", Attributes::from([("brightness".to_owned(), 128.into())]))?;
+//! // When it does not answer any more:
+//! home.set_available(&id, false)?;
+//! home.stop().await?;
+//! # Ok(())
+//! # }
+//! ```
+//!
 //! Where a person or an automation meets the home, it behaves as Home
 //! Assistant does, release 2026.5.2.
 

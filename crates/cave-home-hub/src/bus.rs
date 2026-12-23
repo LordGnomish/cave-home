@@ -5,15 +5,15 @@ use cave_home_automation::event_bus::{FilterFn, ListenerFn};
 use cave_home_automation::{Event, EventBus, InMemoryEventBus, ListenerHandle};
 use tokio::runtime::Handle;
 
-/// The bus of cave-home-automation, whose listeners run on the home's own
-/// runtime.
+/// The bus of cave-home-automation, for listeners that start tasks: those run
+/// on the home's own runtime.
 ///
-/// The automation engine starts the actions of a rule with `tokio::spawn` from
-/// within a listener and keeps no hold of them. Such a task belongs to the
-/// runtime of the thread that fires the event: without this it would be that
-/// of whoever reports a state, where nobody could end it, and a thread without
-/// a runtime could not report at all. Here every task goes to the runtime of
-/// the home and ends with it ([`Home::stop`](crate::Home::stop)).
+/// A listener runs on the thread that fires the event. The automation engine
+/// starts the actions of a rule from there with `tokio::spawn` and keeps no
+/// hold of them. Without this they would run on the runtime of whoever reports
+/// a state, where nobody could end them, and a thread without a runtime could
+/// not report at all. Here every task goes to the runtime of the home and ends
+/// with it ([`Home::stop`](crate::Home::stop)).
 #[derive(Debug)]
 pub struct HomeBus {
     events: InMemoryEventBus,

@@ -38,6 +38,9 @@ pub struct HomeConfig {
 
 /// The running home. There is one in the process (ADR-035); a clone is the
 /// same home.
+///
+/// It is to be stopped ([`stop`](Self::stop)). One that is only dropped ends
+/// as well, and does not save what has changed last.
 #[derive(Clone)]
 pub struct Home {
     pub(crate) inner: Arc<Inner>,
@@ -158,10 +161,10 @@ impl Home {
     /// The bus of the home: `state_changed` for every state, `call_service`
     /// for every call, and whatever the parts of the program tell each other.
     ///
-    /// A listener runs inside the call that fires the event, and everybody
-    /// who wants to change something waits for it. So it must not wait for
-    /// anything itself. What takes longer it starts with `tokio::spawn`: that
-    /// runs in the home and ends with it.
+    /// A listener runs on the thread and inside the call that fires the event,
+    /// and everybody else who wants to change something in the home waits for
+    /// it. So it must not wait for anything itself. What takes longer it starts
+    /// with `tokio::spawn`: that runs in the home and ends with it.
     #[must_use]
     pub fn bus(&self) -> &Arc<dyn EventBus> {
         &self.inner.bus
@@ -322,7 +325,7 @@ impl Inner {
     }
 }
 
-/// A home that was not stopped ends its tasks and saves nothing.
+/// A home that was not stopped: its tasks end all the same.
 impl Drop for Inner {
     fn drop(&mut self) {
         if let Some(runtime) = self.runtime.get_mut().take() {
