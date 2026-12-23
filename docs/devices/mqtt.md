@@ -34,6 +34,8 @@ your home.
   `configuration.yaml`.
 - **Devices with Tasmota and robot vacuums with Valetudo** need none of this.
   Your home knows them anyway, and shows a device that does both once.
+- **Locks of Nuki** are left to the part of your home that is made for them. They
+  are not shown from here.
 
 Nobody has tried this with a real device yet. The announcements that your home
 has been tested with are our own.
