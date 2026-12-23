@@ -337,7 +337,14 @@ impl Broker {
                 .or_insert_with(|| Session::new(client_id.clone(), session_expiry));
             sess.connected = true;
             sess.session_expiry_secs = session_expiry;
-            sess.username = username;
+            // What is kept in the session was for the user who had it before.
+            if sess.username != username {
+                sess.outgoing.keep_for(|topic| {
+                    let auth = &self.auth;
+                    auth.authorize(username.as_deref(), AclAction::Subscribe, topic)
+                });
+                sess.username = username;
+            }
             sess.outgoing.connect(intake);
         }
         self.away.remove(&client_id);
@@ -503,9 +510,10 @@ impl Broker {
     /// every `QoS`: `message` needs no packet identifier, and there is no
     /// acknowledgement among the actions.
     ///
-    /// Returns how many sessions have a matching subscription, and what is
-    /// to be done. With none the message has been taken all the same; a
-    /// PUBACK says No matching subscribers then (§3.4.2.1).
+    /// Returns how many sessions it is for, and what is to be done: those
+    /// with a matching subscription whose clients may hear it. With none the
+    /// message has been taken all the same; a PUBACK says No matching
+    /// subscribers then (§3.4.2.1).
     ///
     /// # Errors
     /// The Reason Code of a message that is not taken: Topic Name invalid,
@@ -725,6 +733,7 @@ impl Broker {
                 .retained
                 .matching(&filter)
                 .into_iter()
+                .filter(|(topic, _)| self.may(client_id, AclAction::Subscribe, topic))
                 .map(|(t, m)| (t.to_owned(), m.clone()))
                 .collect();
             for (topic, mut msg) in hits {
@@ -817,8 +826,8 @@ impl Broker {
     }
 
     /// Store the message `p` of the client `client_id` if it is to be
-    /// retained, and route it. Returns how many sessions have a matching
-    /// subscription, and the Send actions.
+    /// retained, and route it. Returns how many sessions it is for, and the
+    /// Send actions.
     fn take_publish(&mut self, client_id: &str, p: &PublishV5) -> (usize, Vec<Action>) {
         if p.retain && self.config.retain_available {
             let message = RetainedMessage {
@@ -879,8 +888,9 @@ impl Broker {
         actions
     }
 
-    /// Fan a message out to every session with a matching subscription.
-    /// Returns the delivery count (sent or queued) and the Send actions.
+    /// Fan a message out to every session with a matching subscription whose
+    /// client may hear it. Returns the delivery count (sent or queued) and the
+    /// Send actions.
     fn route_publish(
         &mut self,
         publisher: Option<&str>,
@@ -907,7 +917,9 @@ impl Broker {
                     best = Some(best.map_or(sub.qos, |q| qos_max(q, sub.qos)));
                     rap |= sub.retain_as_published;
                 }
-                best.map(|q| (id.clone(), qos_min(src_qos, q), rap))
+                let qos = qos_min(src_qos, best?);
+                let may_hear = self.may(id, AclAction::Subscribe, topic);
+                may_hear.then(|| (id.clone(), qos, rap))
             })
             .collect();
 

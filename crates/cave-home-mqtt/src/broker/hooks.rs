@@ -38,6 +38,8 @@ pub trait BrokerHook: Send + Sync {
     fn on_connect(&self, _client_id: &str) {}
     fn on_disconnect(&self, _client_id: &str) {}
     fn on_subscribe(&self, _client_id: &str, _topic_filter: &str) {}
+    /// A PUBLISH, from the network or from a client inside the process. A Will
+    /// is none, and is published without a call.
     fn on_publish(&self, _event: &PublishEvent<'_>) -> PublishDecision {
         PublishDecision::Accept
     }
