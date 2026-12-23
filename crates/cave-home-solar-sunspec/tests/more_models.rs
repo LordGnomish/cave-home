@@ -67,6 +67,19 @@ fn a_battery_bank_says_which_way_its_power_goes() -> TestResult {
     assert_eq!(bank(3, NOT_THERE)?, None);
     let registers = model(62, [(9, 455), (20, 99), (54, -1), (61, 0)]);
     let battery = decode_battery(802, &registers)?;
+    for (says, state) in (0..).zip([
+        None,
+        Some(ChargeState::Off),
+        Some(ChargeState::Empty),
+        Some(ChargeState::Discharging),
+        Some(ChargeState::Charging),
+        Some(ChargeState::Full),
+        Some(ChargeState::Holding),
+        Some(ChargeState::Testing),
+        None,
+    ]) {
+        assert_eq!(ChargeState::from_register(says), state);
+    }
     assert_eq!(battery.charge_percent, Some(45.5));
     assert_eq!(battery.has_fault, Some(true));
     assert_eq!(battery.state, None);

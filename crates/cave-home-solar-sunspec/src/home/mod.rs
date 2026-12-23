@@ -178,6 +178,8 @@ struct Unit {
     misses: u32,
     /// Whether the log says that something is wrong with it.
     is_said: bool,
+    /// Whether the log says that a device behind it is shown for another place.
+    is_twice: bool,
 }
 
 impl Unit {
@@ -188,6 +190,7 @@ impl Unit {
             is_new: true,
             misses: 0,
             is_said: false,
+            is_twice: false,
         }
     }
 }
@@ -282,8 +285,8 @@ impl Station {
             let owner = *self.owners.lock().entry(key.clone()).or_insert(this);
             if owner != this {
                 is_elsewhere = true;
-                if !unit.is_said {
-                    unit.is_said = true;
+                if !unit.is_twice {
+                    unit.is_twice = true;
                     tracing::warn!(
                         target: LOG,
                         "the inverter at {} is named twice — it is shown once",
@@ -320,7 +323,8 @@ impl Station {
         // One that is shown for another place may be gone from there one day.
         unit.is_new = is_elsewhere;
         unit.misses = 0;
-        unit.is_said &= is_elsewhere;
+        unit.is_twice = is_elsewhere;
+        unit.is_said = false;
         Ok(())
     }
 

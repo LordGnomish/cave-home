@@ -45,6 +45,107 @@ async fn a_device_that_answers_badly_is_gone_until_it_answers_well() -> TestResu
     home.stop().await
 }
 
+/// Where the values of the inverter and of its meter begin in [`roof`].
+const OF_INVERTER: u16 = BASE + 2 + 68 + 2;
+const OF_METER: u16 = OF_INVERTER + 50 + 68 + 2;
+
+/// A device that says that it cannot answers. What is behind it is asked all
+/// the same.
+#[tokio::test]
+async fn an_inverter_that_refuses_does_not_take_its_meter_along() -> TestResult {
+    let device = Device::plug_in().await?;
+    device.put(1, BASE, &roof(5000, 10_000, RUNNING, [0, 1000, 1000]));
+    let home = home()?;
+    let adapter = look_after(&home, vec![place(&device, &[1])?])?;
+    home.until_it_is(POWER, "5000").await?;
+    device.is(Mood::RefusesAt(OF_INVERTER, 4));
+    home.until_it_is(POWER, "unavailable").await?;
+    device.put(1, BASE, &roof(5000, 10_000, RUNNING, [77, 1000, 1000]));
+    home.until_it_is("sensor.meter_power", "77").await?;
+    adapter.stop().await;
+    home.stop().await
+}
+
+/// Each question without an answer takes its time, so nobody else behind the
+/// same address is asked then.
+#[tokio::test]
+async fn nobody_else_is_asked_where_nobody_answers() -> TestResult {
+    let device = Device::plug_in().await?;
+    device.put(1, BASE, &roof(5000, 10_000, RUNNING, [0, 1000, 1000]));
+    let home = home()?;
+    let adapter = at_pace(&home, vec![place(&device, &[1])?], impatient())?;
+    home.until_it_is("sensor.meter_power", "0").await?;
+    device.is(Mood::SilentAt(OF_INVERTER));
+    home.until_it_is("sensor.meter_power", "unavailable")
+        .await?;
+    let asked: Vec<u16> = device.asked().iter().map(|asked| asked.2).collect();
+    let last = asked.iter().rposition(|at| *at == OF_METER);
+    let silent = asked.iter().rposition(|at| *at == OF_INVERTER);
+    assert!(last < silent);
+    let after = last.map_or(0, |last| last + 1);
+    let silent = asked[after..].iter().filter(|at| **at == OF_INVERTER);
+    assert!(silent.count() >= 2);
+    adapter.stop().await;
+    home.stop().await
+}
+
+/// It gets a new program, tells more than before, and calls itself something
+/// else.
+#[tokio::test]
+async fn an_inverter_with_a_new_program_is_the_same_one() -> TestResult {
+    let mut device = Device::plug_in().await?;
+    device.put(1, BASE, &roof(5000, 10_000, RUNNING, [0, 1000, 1000]));
+    let home = home()?;
+    let adapter = look_after(&home, vec![place(&device, &[1])?])?;
+    home.until_they_are(&[(POWER, "5000"), ("sensor.meter_power", "0")])
+        .await?;
+    device.unplug().await;
+    device.clear(1);
+    let chain = Chain::new()
+        .who("Sunmaker", "Roof 8 plus", "R-1000")
+        .model(120, &[0; 26])
+        .model(103, &inverter(700, 11_000, RUNNING))
+        .end();
+    device.put(1, BASE, &chain);
+    device.plug_in_again().await?;
+    home.until_it_is(POWER, "700").await?;
+    let name = home.attribute(POWER, "friendly_name");
+    assert_eq!(name, "Roof 8 plus AC power");
+    home.until_it_is("sensor.meter_power", "unavailable")
+        .await?;
+    adapter.stop().await;
+    home.stop().await
+}
+
+/// What is wrong with an address changes, and the log says each of it when it
+/// begins.
+#[tokio::test]
+async fn the_log_says_what_is_wrong_now() -> TestResult {
+    let log = Log::listen();
+    let [well, odd] = [Device::plug_in().await?, Device::plug_in().await?];
+    let whole = roof(5000, 10_000, RUNNING, [0, 1000, 1000]);
+    well.put(1, BASE, &whole);
+    let home = home()?;
+    let first = look_after(&home, vec![place(&well, &[1])?, place(&odd, &[1])?])?;
+    home.until_it_is(POWER, "5000").await?;
+    line_in(&log, "switch on `SunSpec`").await?;
+    odd.put(1, BASE, &whole);
+    line_in(&log, "is named twice").await?;
+    let count = log.lines().len();
+    odd.clear(1);
+    within("another line in the log", async {
+        while log.lines().len() == count {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await?;
+    assert!(log.lines()[count].contains("switch on `SunSpec`"));
+    assert_eq!(count, 2, "{:?}", log.lines());
+    first.stop().await;
+    home.until_it_is(POWER, "unavailable").await?;
+    home.stop().await
+}
+
 /// One question without an answer is not worth a word.
 #[tokio::test]
 async fn a_device_may_miss_one_question() -> TestResult {

@@ -26,6 +26,10 @@ pub enum Mood {
     HangsUp,
     /// It says that it cannot, for this reason.
     Refuses(u8),
+    /// The same for what begins at this address only.
+    RefusesAt(u16, u8),
+    /// It says nothing to what begins at this address.
+    SilentAt(u16),
     /// It answers with these bytes behind the number of the question.
     Says(Vec<u8>),
 }
@@ -197,9 +201,13 @@ async fn serve(shared: Arc<Shared>, mut stream: TcpStream) -> Option<()> {
         };
         shared.asked_now.notify_waiters();
         let answer = match mood {
-            Mood::Well => shared.model.lock().answer(unit, &question),
             Mood::Slow(time) => {
                 tokio::time::sleep(time).await;
+                shared.model.lock().answer(unit, &question)
+            }
+            Mood::RefusesAt(at, why) if at == first => vec![question[0] | 0x80, why],
+            Mood::SilentAt(at) if at == first => continue,
+            Mood::Well | Mood::RefusesAt(..) | Mood::SilentAt(_) => {
                 shared.model.lock().answer(unit, &question)
             }
             Mood::Silent => continue,
