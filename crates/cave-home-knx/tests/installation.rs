@@ -326,7 +326,7 @@ climate:
 
 /// One way to say a color, and all that belongs to it.
 #[test]
-fn colors_that_do_not_fit_together() -> TestResult {
+fn colors_that_do_not_fit_together() {
     let text = "
 light:
   - name: Two
@@ -364,14 +364,13 @@ light:
             "line 13, light \"Parts\": `colour` is not a field of a light",
             "line 17, light \"White\": `color_temperature_mode` cannot be `warm`; it can be \
              `absolute`, `absolute_float` or `relative`",
-            "line 18, light \"White\": `min_kelvin` needs a whole number from 1 to 65535, not `0`",
+            "line 18, light \"White\": `min_kelvin` needs a whole number from 1 to 5999, not `0`",
             "line 22, light \"Turned\": `max_kelvin` needs a whole number from 5001 to 65535, not \
              `3000`",
             "line 24, light \"Text\": `individual_colors` needs fields, each with a colon, not \
              `red`",
         ]
     );
-    Ok(())
 }
 
 #[test]
@@ -455,11 +454,11 @@ knx:
             "line 10: `expose` is not possible yet; nothing of it is in the home",
             "line 17, thermostat \"Office\": `fan_speed_address` is not possible yet; the \
              thermostat works without it",
-            "line 17, sensor \"Meter\": `always_callback` is not possible yet; the sensor works \
+            "line 22, sensor \"Meter\": `always_callback` is not possible yet; the sensor works \
              without it",
             "line 26, binary sensor \"Button\": `ignore_internal_state` is not possible yet; the \
              binary sensor works without it",
-            "line 17, binary sensor \"Button\": `context_timeout` is not possible yet; the binary \
+            "line 27, binary sensor \"Button\": `context_timeout` is not possible yet; the binary \
              sensor works without it",
         ]
     );

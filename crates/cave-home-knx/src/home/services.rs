@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The services for blinds, thermostats and scenes, which the home itself has
-//! not: it knows `light` and `switch`.
+//! The services for thermostats and scenes, which the home itself has not yet.
 //!
 //! They have the names and take the values of Home Assistant
-//! (`components/{cover,climate,scene}/__init__.py`, release 2026.5.2), and for
+//! (`components/{climate,scene}/__init__.py`, release 2026.5.2), and for
 //! the rest they behave as those of the home: an entity that is not there or not
 //! available is left out and named in the log, something a service does not take
 //! is an error before anybody is asked, and all things are asked at the same
@@ -29,22 +28,7 @@ const ENTITY_ID: &str = "entity_id";
 const ALL: &str = "all";
 
 /// The domains and what each of their services is called.
-const SERVICES: [(&str, &[&str]); 3] = [
-    (
-        "cover",
-        &[
-            "open_cover",
-            "close_cover",
-            "stop_cover",
-            "toggle",
-            "set_cover_position",
-            "open_cover_tilt",
-            "close_cover_tilt",
-            "stop_cover_tilt",
-            "toggle_cover_tilt",
-            "set_cover_tilt_position",
-        ],
-    ),
+const SERVICES: [(&str, &[&str]); 2] = [
     (
         "climate",
         &[
@@ -296,8 +280,6 @@ fn wish(domain: &str, name: &str, data: &Value) -> Result<Wish, String> {
     let none = Map::new();
     let fields = data.as_object().unwrap_or(&none);
     let known: &[&str] = match name {
-        "set_cover_position" => &["position"],
-        "set_cover_tilt_position" => &["tilt_position"],
         "set_temperature" => &["temperature", "hvac_mode"],
         "set_hvac_mode" => &["hvac_mode"],
         "set_preset_mode" => &["preset_mode"],
@@ -313,27 +295,16 @@ fn wish(domain: &str, name: &str, data: &Value) -> Result<Wish, String> {
         let value = fields.get(field).filter(|value| !value.is_null());
         value.ok_or_else(|| format!("needs a `{field}`"))
     };
-    let part = |field: &str| {
-        let number = number(given(field)?);
-        let mut all = 0..=100_u8;
-        let part = all.find(|part| number == Some(f64::from(*part)));
-        part.ok_or_else(|| format!("takes 0 to 100 for `{field}`"))
-    };
     let word = |field: &str| match given(field)? {
         Value::String(word) => Ok(word.trim().to_lowercase()),
         _ => Err(format!("takes a word for `{field}`")),
     };
     Ok(match name {
-        "open_cover" => Wish::Open,
-        "close_cover" => Wish::Close,
-        "stop_cover" | "stop_cover_tilt" => Wish::Stop,
         "toggle" => Wish::Toggle,
-        "set_cover_position" => Wish::Position(part("position")?),
-        "open_cover_tilt" => Wish::OpenTilt,
-        "close_cover_tilt" => Wish::CloseTilt,
-        "toggle_cover_tilt" => Wish::ToggleTilt,
-        "set_cover_tilt_position" => Wish::TiltPosition(part("tilt_position")?),
-        "turn_on" => Wish::On { brightness: None },
+        "turn_on" => Wish::On {
+            brightness: None,
+            color: None,
+        },
         "turn_off" => Wish::Off,
         "set_temperature" => Wish::Temperature {
             degrees: number(given("temperature")?)

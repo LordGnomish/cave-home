@@ -267,8 +267,8 @@ async fn calls_that_are_none() -> TestResult {
         ),
         (
             "cover.set_cover_position",
-            json!({ "position": 1.5 }),
-            "takes 0 to 100 for `position`",
+            json!({ "position": "half" }),
+            "takes a whole number for `position`",
         ),
         (
             "cover.open_cover",

@@ -4,6 +4,7 @@
 use super::point::{Heard, Say};
 use crate::installation::{Kind, Sync};
 use crate::{GroupAddress, GroupTelegram};
+use cave_home_hub::command::Color;
 use cave_home_hub::{Attributes, Clock};
 use serde_json::Value;
 use std::num::NonZeroU8;
@@ -14,8 +15,10 @@ use tokio::time::Instant;
 pub enum Wish {
     On {
         brightness: Option<NonZeroU8>,
+        color: Option<Color>,
     },
     Off,
+    /// For a thermostat; the home toggles the others itself.
     Toggle,
     Open,
     Close,
@@ -25,7 +28,6 @@ pub enum Wish {
     OpenTilt,
     CloseTilt,
     TiltPosition(u8),
-    ToggleTilt,
     Temperature {
         degrees: f64,
         mode: Option<String>,
@@ -86,7 +88,7 @@ pub trait Thing: Send {
 /// The thing that `kind` describes, in a home that goes by `clock`.
 pub fn thing(kind: Kind, clock: &Clock) -> Box<dyn Thing> {
     match kind {
-        Kind::Light(light) => Box::new(super::light::Lamp::new(light)),
+        Kind::Light(light) => Box::new(super::light::Lamp::new(*light)),
         Kind::Switch {
             address,
             state,

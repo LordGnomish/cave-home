@@ -3,6 +3,7 @@
 
 use super::thing::{Refusal, Wish};
 use crate::line::NotSent;
+use cave_home_hub::command::{Cover, TurnOn};
 use cave_home_hub::{BoxFuture, Command, Control, ControlError};
 use std::fmt;
 use tokio::sync::{mpsc, oneshot};
@@ -54,7 +55,8 @@ impl Way {
     }
 }
 
-/// The way for the services of the home itself: lights and switches.
+/// The way for the services of the home itself: lights,
+/// switches and covers.
 pub struct Handle {
     pub way: Way,
     pub place: usize,
@@ -63,15 +65,7 @@ pub struct Handle {
 impl Control for Handle {
     fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
         Box::pin(async move {
-            // Not a `match` with all cases: the home learns more commands, and a
-            // lamp on the bus cannot do them before somebody has written how.
-            let wish = if let Command::TurnOn { brightness, .. } = command {
-                Wish::On { brightness }
-            } else if command == Command::TurnOff {
-                Wish::Off
-            } else {
-                return Err(ControlError::NotSupported);
-            };
+            let wish = wish(&command)?;
             let answer = self.way.ask(self.place, wish).await;
             answer.map_err(|failed| match failed {
                 Failed::Refused(Refusal::NotSupported) => ControlError::NotSupported,
@@ -79,4 +73,29 @@ impl Control for Handle {
             })
         })
     }
+}
+
+/// KNX has no effects and does not flash, and how long a dimmer takes is set in
+/// the dimmer. No light here says that it can do such things, so none is asked.
+fn wish(command: &Command) -> Result<Wish, ControlError> {
+    Ok(match command {
+        Command::TurnOn(TurnOn {
+            brightness, color, ..
+        }) => Wish::On {
+            brightness: *brightness,
+            color: *color,
+        },
+        Command::TurnOff(_) => Wish::Off,
+        Command::Cover(command) => match command {
+            Cover::Open => Wish::Open,
+            Cover::Close => Wish::Close,
+            // The slats and the blind have one motor.
+            Cover::Stop | Cover::StopTilt => Wish::Stop,
+            Cover::Position(position) => Wish::Position(position.get()),
+            Cover::OpenTilt => Wish::OpenTilt,
+            Cover::CloseTilt => Wish::CloseTilt,
+            Cover::TiltPosition(position) => Wish::TiltPosition(position.get()),
+        },
+        _ => return Err(ControlError::NotSupported),
+    })
 }

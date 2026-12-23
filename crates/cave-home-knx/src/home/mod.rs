@@ -52,6 +52,7 @@
 
 mod asking;
 mod climate;
+mod color;
 mod cover;
 mod house;
 mod light;
@@ -175,7 +176,7 @@ impl Knx {
                 device: None,
             };
             let control: Option<Arc<dyn Control>> = match part {
-                Part::Light | Part::Switch => {
+                Part::Light | Part::Switch | Part::Cover => {
                     let way = way.clone();
                     Some(Arc::new(Handle { way, place }))
                 }
@@ -183,7 +184,7 @@ impl Knx {
             };
             let id = home.add_entity(new, control)?;
             home.set_available(&id, false)?;
-            if matches!(part, Part::Cover | Part::Climate | Part::Scene) {
+            if matches!(part, Part::Climate | Part::Scene) {
                 places.insert(id.clone(), place);
             }
             entities.push(Entity {

@@ -12,6 +12,7 @@ use super::travel::{Direction, Travel};
 use crate::installation::{Cover, Sync};
 use crate::{GroupAddress, GroupService, GroupTelegram};
 use cave_home_hub::Attributes;
+use cave_home_hub::feature::cover as can;
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::time::Instant;
@@ -21,14 +22,6 @@ const STEP: Duration = Duration::from_secs(1);
 
 const OPEN: u8 = 0;
 const CLOSED: u8 = 100;
-
-/// `CoverEntityFeature` of Home Assistant.
-const CAN_OPEN_AND_CLOSE: u8 = 1 | 2;
-const CAN_SET_POSITION: u8 = 4;
-const CAN_STOP: u8 = 8;
-const CAN_STEP: u8 = 16 | 32 | 64;
-const CAN_SET_TILT: u8 = 128;
-const CAN_STOP_TILT: u8 = 64;
 
 pub struct Blind {
     config: Cover,
@@ -44,8 +37,6 @@ pub struct Blind {
     stop_at: Option<Instant>,
     /// When the home hears of it next.
     tell_at: Option<Instant>,
-    /// Whether it was opened last, and not closed.
-    was_opened: bool,
 }
 
 impl Blind {
@@ -66,7 +57,6 @@ impl Blind {
             wanted: None,
             stop_at: None,
             tell_at: None,
-            was_opened: true,
         }
     }
 
@@ -83,21 +73,21 @@ impl Blind {
         !(self.config.stop.is_empty() && self.config.short.is_empty())
     }
 
-    fn features(&self) -> u8 {
-        let mut features = CAN_OPEN_AND_CLOSE;
+    fn features(&self) -> u32 {
+        let mut features = can::OPEN | can::CLOSE;
         if self.can_stop() {
-            features |= CAN_STOP | CAN_SET_POSITION;
+            features |= can::STOP | can::SET_POSITION;
         }
         if self.target.is_there() {
-            features |= CAN_SET_POSITION;
+            features |= can::SET_POSITION;
         }
         if !self.config.short.is_empty() {
-            features |= CAN_STEP;
+            features |= can::OPEN_TILT | can::CLOSE_TILT | can::STOP_TILT;
         }
         if self.angle.is_there() {
-            features |= CAN_SET_TILT;
+            features |= can::SET_TILT_POSITION;
             if self.can_stop() {
-                features |= CAN_STOP_TILT;
+                features |= can::STOP_TILT;
             }
         }
         features
@@ -181,23 +171,6 @@ impl Blind {
         }
     }
 
-    /// `_get_toggle_function` of Home Assistant.
-    fn toggle(&mut self, now: Instant) -> Answer {
-        let moving = self.travel.moving(now);
-        if moving.is_some() && self.can_stop() {
-            return self.stop();
-        }
-        let position = self.travel.position(now);
-        let opens = if position == Some(CLOSED) || moving == Some(Direction::Down) {
-            true
-        } else if position == Some(OPEN) || moving == Some(Direction::Up) {
-            false
-        } else {
-            !self.was_opened
-        };
-        self.end(if opens { OPEN } else { CLOSED })
-    }
-
     /// Up or down was said.
     fn moves(&mut self, direction: Direction, is_own: bool, now: Instant) {
         // Somebody else may come between the wish and the telegram.
@@ -220,14 +193,7 @@ impl Blind {
 
     fn goes(&mut self, target: u8, now: Instant) {
         self.travel.go_to(target, now);
-        self.note_direction(now);
         self.tell_at = Some(now + STEP);
-    }
-
-    fn note_direction(&mut self, now: Instant) {
-        if let Some(direction) = self.travel.moving(now) {
-            self.was_opened = direction == Direction::Up;
-        }
     }
 }
 
@@ -303,7 +269,7 @@ impl Thing for Blind {
             (None, None) => None,
         };
         let features = self.features();
-        let can_tilt = features & (CAN_STEP | CAN_SET_TILT) != 0;
+        let can_tilt = features & (can::OPEN_TILT | can::SET_TILT_POSITION) != 0;
         let usual = if can_tilt { Some("blind") } else { None };
         let class = self.config.device_class.or(usual);
         let is_closed = position.map(|position| position == CLOSED);
@@ -329,20 +295,10 @@ impl Thing for Blind {
             Wish::Open => self.end(OPEN),
             Wish::Close => self.end(CLOSED),
             Wish::Stop => self.stop(),
-            Wish::Toggle => self.toggle(now),
             Wish::Position(position) => self.go_to(100 - (*position).min(100), now),
             Wish::OpenTilt => self.tilt(OPEN, Direction::Up),
             Wish::CloseTilt => self.tilt(CLOSED, Direction::Down),
             Wish::TiltPosition(position) => self.say_angle(100 - (*position).min(100)),
-            Wish::ToggleTilt => {
-                let angle = self.angle.value;
-                let angle = angle.map(|angle| Self::turned(angle, self.config.invert_angle));
-                if angle == Some(CLOSED) {
-                    self.tilt(OPEN, Direction::Up)
-                } else {
-                    self.tilt(CLOSED, Direction::Down)
-                }
-            }
             _ => Err(Refusal::NotSupported),
         }
     }

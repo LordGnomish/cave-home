@@ -229,8 +229,8 @@ async fn what_the_file_has_and_the_home_has_not_is_told() -> TestResult {
     let (log, _guard) = Log::new();
     let interface = Interface::start(Transport::Udp).await?;
     let text = "
-light:
-  - {name: Strip, address: 1/1/1, color_address: 1/1/2}
+binary_sensor:
+  - {name: Button, state_address: 1/1/1, context_timeout: 1}
 fan:
   - {name: Bath, address: 1/1/3}
 ";
@@ -239,8 +239,8 @@ fan:
     assert_eq!(
         lines[..2],
         [
-            "KNX file, line 3, light \"Strip\": `color_address` is not possible yet; the light \
-             works without it",
+            "KNX file, line 3, binary sensor \"Button\": `context_timeout` is not possible yet; the \
+             binary sensor works without it",
             "KNX file, line 4: `fan` is not possible yet; nothing of it is in the home",
         ]
     );

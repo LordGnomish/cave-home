@@ -55,7 +55,7 @@ pub struct Entity {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
-    Light(Light),
+    Light(Box<Light>),
     Switch {
         address: Groups,
         state: Groups,
@@ -88,6 +88,63 @@ pub enum Kind {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Light {
+    pub address: Groups,
+    pub state: Groups,
+    pub brightness: Groups,
+    pub brightness_state: Groups,
+    pub white: Option<White>,
+    pub colors: Option<Colors>,
+}
+
+/// Whites from warm to cold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct White {
+    pub address: Groups,
+    pub state: Groups,
+    pub form: WhiteForm,
+    /// In kelvin, the warmest and the coldest. The second is above the first.
+    pub least: u16,
+    pub most: u16,
+}
+
+/// How a white is written on the bus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WhiteForm {
+    /// In kelvin, as a whole number of two bytes.
+    Whole,
+    /// In kelvin, as a decimal number of two bytes.
+    Decimal,
+    /// From 0 for the warmest to 255 for the coldest.
+    Part,
+}
+
+/// The groups a lamp has for its color.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Colors {
+    Rgb {
+        address: Groups,
+        state: Groups,
+    },
+    Rgbw {
+        address: Groups,
+        state: Groups,
+    },
+    Xyy {
+        address: Groups,
+        state: Groups,
+    },
+    HueAndSaturation {
+        hue: Groups,
+        hue_state: Groups,
+        saturation: Groups,
+        saturation_state: Groups,
+    },
+    /// A dimmer for red, green and blue, and perhaps one for white.
+    Each(Vec<Dimmer>),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Dimmer {
     pub address: Groups,
     pub state: Groups,
     pub brightness: Groups,
@@ -170,7 +227,15 @@ impl Kind {
     /// `components/knx`), so that a home that moves here keeps its ids.
     pub fn unique_id(&self) -> String {
         match self {
-            Self::Light(Light { address, .. }) | Self::Switch { address, .. } => address.id(),
+            Self::Light(light) => match &light.colors {
+                Some(Colors::Each(dimmers)) if light.address.is_empty() => {
+                    let dimmers = dimmers.iter().take(3);
+                    let ids: Vec<String> = dimmers.map(|dimmer| dimmer.brightness.id()).collect();
+                    ids.join("_")
+                }
+                _ => light.address.id(),
+            },
+            Self::Switch { address, .. } => address.id(),
             Self::Sensor { state, .. } | Self::BinarySensor { state, .. } => state.id(),
             Self::Cover(cover) => format!("{}_{}", cover.long.id(), cover.position.id()),
             Self::Climate(climate) => format!(

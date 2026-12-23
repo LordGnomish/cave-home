@@ -82,6 +82,11 @@ pub enum ProblemKind {
         fields: &'static [&'static str],
         part: Part,
     },
+    /// More than one of `fields`, of which there can be one.
+    OnlyOne {
+        fields: &'static [&'static str],
+        part: Part,
+    },
     /// Nothing behind the colon.
     Nothing {
         field: String,
@@ -153,11 +158,6 @@ pub enum NoteKind {
     PartNotYet(&'static str),
     /// The thing works without this field.
     FieldNotYet {
-        field: &'static str,
-        part: Part,
-    },
-    /// The thing does not work without this field.
-    NotWithout {
         field: &'static str,
         part: Part,
     },
@@ -285,6 +285,10 @@ impl fmt::Display for ProblemKind {
                 write!(f, "a {part} needs ")?;
                 one_of(f, fields)
             }
+            Self::OnlyOne { fields, part } => {
+                write!(f, "a {part} has only one of ")?;
+                one_of(f, fields)
+            }
             Self::Nothing { field } => write!(f, "there is nothing behind `{field}`"),
             Self::Empty { field } => write!(f, "there is nothing in `{field}`"),
             Self::WrongValue {
@@ -369,10 +373,6 @@ impl fmt::Display for NoteKind {
             Self::FieldNotYet { field, part } => write!(
                 f,
                 "`{field}` is not possible yet; the {part} works without it"
-            ),
-            Self::NotWithout { field, part } => write!(
-                f,
-                "a {part} without `{field}` is not possible yet; it is not in the home"
             ),
             Self::NoEffect { field } => write!(f, "`{field}` changes nothing here"),
             Self::Connection { field } => write!(

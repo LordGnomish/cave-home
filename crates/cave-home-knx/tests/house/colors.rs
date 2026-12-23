@@ -250,7 +250,7 @@ async fn a_dimmer_for_each_color() -> TestResult {
 async fn whites_from_warm_to_cold() -> TestResult {
     for (mode, warm, cold) in [
         ("absolute", bytes(&[0x0b, 0xb8]), bytes(&[0x13, 0x88])),
-        ("absolute_float", bytes(&[0x46, 0x4a]), bytes(&[0x4e, 0x1b])),
+        ("absolute_float", bytes(&[0x44, 0x94]), bytes(&[0x47, 0xa1])),
         ("relative", bytes(&[0]), bytes(&[255])),
     ] {
         let (interface, hub) = lamp(&format!(

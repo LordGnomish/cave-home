@@ -6,7 +6,9 @@
 //! 2026.5.2 (Apache-2.0).
 
 use super::problem::{Expected, Note, NoteKind, Part, Problem, ProblemKind, ThingName};
-use super::thing::{Climate, Cover, Entity, Groups, Kind, Light, Sync};
+use super::thing::{
+    Climate, Colors, Cover, Dimmer, Entity, Groups, Kind, Light, Sync, White, WhiteForm,
+};
 use super::yaml::{Field, Node, Value};
 use super::{Installation, MAX_PROBLEMS, cut};
 use crate::GroupAddress;
@@ -110,22 +112,22 @@ const fn fields(part: Part) -> &'static [(&'static str, Use)] {
             ("state_address", Taken),
             ("brightness_address", Taken),
             ("brightness_state_address", Taken),
-            ("individual_colors", NotYet),
-            ("color_address", NotYet),
-            ("color_state_address", NotYet),
-            ("color_temperature_address", NotYet),
-            ("color_temperature_state_address", NotYet),
-            ("color_temperature_mode", NotYet),
-            ("hue_address", NotYet),
-            ("hue_state_address", NotYet),
-            ("saturation_address", NotYet),
-            ("saturation_state_address", NotYet),
-            ("rgbw_address", NotYet),
-            ("rgbw_state_address", NotYet),
-            ("xyy_address", NotYet),
-            ("xyy_state_address", NotYet),
-            ("min_kelvin", NotYet),
-            ("max_kelvin", NotYet),
+            ("individual_colors", Taken),
+            ("color_address", Taken),
+            ("color_state_address", Taken),
+            ("color_temperature_address", Taken),
+            ("color_temperature_state_address", Taken),
+            ("color_temperature_mode", Taken),
+            ("hue_address", Taken),
+            ("hue_state_address", Taken),
+            ("saturation_address", Taken),
+            ("saturation_state_address", Taken),
+            ("rgbw_address", Taken),
+            ("rgbw_state_address", Taken),
+            ("xyy_address", Taken),
+            ("xyy_state_address", Taken),
+            ("min_kelvin", Taken),
+            ("max_kelvin", Taken),
         ],
         Part::Switch => &[
             ("address", Taken),
@@ -280,6 +282,8 @@ const STATE_CLASSES: &[&str] = &[
     "total",
     "total_increasing",
 ];
+/// `ColorTempModes` in `components/knx/const.py`.
+const WHITE_FORMS: [&str; 3] = ["absolute", "absolute_float", "relative"];
 /// `HVACMode` in `components/climate/const.py`.
 const HVAC_MODES: &[&str] = &[
     "off",
@@ -453,13 +457,6 @@ impl Reader {
 
     fn thing(&mut self, given: Given<'_>) {
         let Given { part, line, .. } = given;
-        if part == Part::Light
-            && given.some("individual_colors").is_some()
-            && given.some("address").is_none()
-        {
-            let field = "address";
-            return self.note(line, NoteKind::NotWithout { field, part });
-        }
         let before = self.problems.len();
         self.check_fields(given);
         if name(given).is_none() {
@@ -509,15 +506,24 @@ impl Reader {
                 Some(_) => {}
                 None => {
                     let names = fields(part).iter().chain(&COMMON).map(|(name, _)| *name);
-                    let kind = ProblemKind::UnknownField {
-                        nearest: nearest(&field.name, names),
-                        field: cut(&field.name),
-                        part,
-                    };
-                    self.tell(field.line, kind);
+                    self.unknown(field, part, names);
                 }
             }
         }
+    }
+
+    fn unknown(
+        &mut self,
+        field: &Field,
+        part: Part,
+        names: impl IntoIterator<Item = &'static str>,
+    ) {
+        let kind = ProblemKind::UnknownField {
+            nearest: nearest(&field.name, names),
+            field: cut(&field.name),
+            part,
+        };
+        self.tell(field.line, kind);
     }
 
     fn missing(&mut self, given: Given<'_>, fields: &'static [&'static str]) {
@@ -693,13 +699,175 @@ impl Reader {
     }
 
     fn light(&mut self, given: Given<'_>) -> Kind {
-        self.needed(given, &["address"]);
-        Kind::Light(Light {
+        if given.some("individual_colors").is_none() {
+            self.needed(given, &["address"]);
+        }
+        Kind::Light(Box::new(Light {
             address: self.groups(given, "address"),
             state: self.groups(given, "state_address"),
             brightness: self.groups(given, "brightness_address"),
             brightness_state: self.groups(given, "brightness_state_address"),
+            white: self.white(given),
+            colors: self.colors(given),
+        }))
+    }
+
+    fn white(&mut self, given: Given<'_>) -> Option<White> {
+        /// What the numbers on the bus can say.
+        const MOST: u16 = u16::MAX;
+        const USUAL: (u16, u16) = (2700, 6000);
+        let form = self.word(given, "color_temperature_mode", &WHITE_FORMS);
+        let form = match form {
+            Some("absolute_float") => WhiteForm::Decimal,
+            Some("relative") => WhiteForm::Part,
+            _ => WhiteForm::Whole,
+        };
+        let mut kelvin = |name, least: u16, most: u16| {
+            let expected = Expected::WholeFrom(least.into(), most.into());
+            let number = self.number(given, name, expected)?;
+            Some(number as u16)
+        };
+        // Without the second one, the first is below what is usual for it.
+        let most_for_least = if given.some("max_kelvin").is_some() {
+            MOST
+        } else {
+            USUAL.1 - 1
+        };
+        let least = kelvin("min_kelvin", 1, most_for_least).unwrap_or(USUAL.0);
+        let most = kelvin("max_kelvin", least.saturating_add(1), MOST).unwrap_or(USUAL.1);
+        let white = White {
+            address: self.groups(given, "color_temperature_address"),
+            state: self.groups(given, "color_temperature_state_address"),
+            form,
+            least,
+            most,
+        };
+        (!(white.address.is_empty() && white.state.is_empty())).then_some(white)
+    }
+
+    fn colors(&mut self, given: Given<'_>) -> Option<Colors> {
+        const KINDS: [&str; 5] = [
+            "individual_colors",
+            "color_address",
+            "rgbw_address",
+            "xyy_address",
+            "hue_address",
+        ];
+        const STATES: [&str; 4] = [
+            "color_state_address",
+            "rgbw_state_address",
+            "xyy_state_address",
+            "hue_state_address",
+        ];
+        const HUE: [&str; 3] = [
+            "hue_state_address",
+            "saturation_address",
+            "saturation_state_address",
+        ];
+        // The first one in the file, and whatever comes after it.
+        let kind = |field: &Field| {
+            let name = field.name.as_str();
+            let is_there = !matches!(field.value.value, Value::Nothing);
+            let state = STATES.iter().position(|state| *state == name);
+            let hue = HUE.contains(&name).then_some(KINDS.len() - 1);
+            let of = KINDS.iter().position(|kind| *kind == name);
+            of.or_else(|| state.map(|state| state + 1))
+                .or(hue)
+                .filter(|_| is_there)
+        };
+        let kinds = given.fields.iter();
+        let mut kinds = kinds.filter_map(|field| Some((kind(field)?, field)));
+        let (first, field) = kinds.next()?;
+        if let Some((_, second)) = kinds.find(|(kind, _)| *kind != first) {
+            let part = given.part;
+            let fields = &KINDS;
+            self.tell(second.line, ProblemKind::OnlyOne { fields, part });
+            return None;
+        }
+        let mut two = |address, state| (self.groups(given, address), self.groups(given, state));
+        Some(match KINDS[first] {
+            "color_address" => {
+                let (address, state) = two("color_address", "color_state_address");
+                Colors::Rgb { address, state }
+            }
+            "rgbw_address" => {
+                let (address, state) = two("rgbw_address", "rgbw_state_address");
+                Colors::Rgbw { address, state }
+            }
+            "xyy_address" => {
+                let (address, state) = two("xyy_address", "xyy_state_address");
+                Colors::Xyy { address, state }
+            }
+            "hue_address" => {
+                let (hue, hue_state) = two("hue_address", "hue_state_address");
+                let (saturation, saturation_state) =
+                    two("saturation_address", "saturation_state_address");
+                self.needed(given, &["hue_address"]);
+                self.needed(given, &["saturation_address"]);
+                self.needed(given, &["brightness_address"]);
+                Colors::HueAndSaturation {
+                    hue,
+                    hue_state,
+                    saturation,
+                    saturation_state,
+                }
+            }
+            _ => Colors::Each(self.dimmers(&field.value)?),
         })
+    }
+
+    /// The fields of `individual_colors`.
+    fn dimmers(&mut self, node: &Node) -> Option<Vec<Dimmer>> {
+        const NAMES: [&str; 4] = ["red", "green", "blue", "white"];
+        const FIELDS: [&str; 4] = [
+            "address",
+            "state_address",
+            "brightness_address",
+            "brightness_state_address",
+        ];
+        let part = Part::Light;
+        let Value::Fields(fields) = &node.value else {
+            self.wrong("individual_colors", node, Expected::Fields);
+            return None;
+        };
+        let line = node.line;
+        let all = Given { part, line, fields };
+        for field in fields {
+            if !NAMES.contains(&field.name.as_str()) {
+                self.unknown(field, part, NAMES);
+            }
+        }
+        let mut dimmers = Vec::new();
+        for name in NAMES {
+            let Some(field) = all.some(name) else {
+                match name {
+                    "red" => self.missing(all, &["red"]),
+                    "green" => self.missing(all, &["green"]),
+                    "blue" => self.missing(all, &["blue"]),
+                    _ => {}
+                }
+                continue;
+            };
+            let Value::Fields(fields) = &field.value.value else {
+                self.wrong(name, &field.value, Expected::Fields);
+                continue;
+            };
+            let line = field.value.line;
+            let given = Given { part, line, fields };
+            self.needed(given, &["brightness_address"]);
+            for field in fields {
+                if !FIELDS.contains(&field.name.as_str()) {
+                    self.unknown(field, part, FIELDS);
+                }
+            }
+            dimmers.push(Dimmer {
+                address: self.groups(given, "address"),
+                state: self.groups(given, "state_address"),
+                brightness: self.groups(given, "brightness_address"),
+                brightness_state: self.groups(given, "brightness_state_address"),
+            });
+        }
+        Some(dimmers)
     }
 
     fn switch(&mut self, given: Given<'_>) -> Kind {

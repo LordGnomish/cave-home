@@ -62,7 +62,9 @@ mod thing;
 mod yaml;
 
 pub use problem::{Expected, Note, NoteKind, Part, Problem, ProblemKind, ThingName, Unreadable};
-pub(crate) use thing::{Climate, Cover, Entity, Groups, Kind, Light, Sync};
+pub(crate) use thing::{
+    Climate, Colors, Cover, Dimmer, Entity, Groups, Kind, Light, Sync, White, WhiteForm,
+};
 
 /// The longest text that is read.
 pub const MAX_BYTES: usize = 1024 * 1024;
