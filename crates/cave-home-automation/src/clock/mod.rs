@@ -127,13 +127,13 @@ impl Clock {
 
     /// Waits for `time` from now on. It is no matter for this whether somebody
     /// sets the clock.
-    pub fn sleep(&self, time: Duration) -> impl Future<Output = ()> + Send + 'static {
+    pub fn sleep(&self, time: Duration) -> impl Future<Output = ()> + Send + use<> {
         // From now on, not from the moment somebody begins to wait.
         self.sleep_until(self.running() + time)
     }
 
     /// Waits until the clock has been [running](Self::running) for `end`.
-    pub(crate) fn sleep_until(&self, end: Duration) -> impl Future<Output = ()> + Send + 'static {
+    pub(crate) fn sleep_until(&self, end: Duration) -> impl Future<Output = ()> + Send + use<> {
         let hands = self.0.face.hands.clone();
         async move { hands.sleep_until(end).await }
     }
