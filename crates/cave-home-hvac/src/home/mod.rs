@@ -1,5 +1,152 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The heat pump of the house in the home.
+//!
+//! It shows what the heat pump does and what it needs, sets how warm the rooms
+//! and the hot water are to be, and gives an automation a way to put more heat
+//! into the house while the sun shines. There are two ways to it:
+//!
+//! - **Without the maker**: a box at the heat pump reads it and says what it
+//!   finds to the broker inside the hub. [`Open3e`] is the ready table for a
+//!   Vitocal of Viessmann's E3 generation behind `Open3E`; any other box is
+//!   described by a [`Table`] in the settings.
+//! - **By way of the maker**: the API of Viessmann Climate Solutions
+//!   ([`MakerSettings`]). With that, data of the heat pump goes to the maker
+//!   over the internet: what it does, what somebody sets, and when the home
+//!   asks. So it does nothing until somebody has agreed.
+//!
+//! ```no_run
+//! use cave_home_hub::{Home, HomeConfig};
+//! use cave_home_hvac::home::{BridgeConfig, HeatPumpConfig, HeatPumps, Open3e};
+//! use cave_home_mqtt::broker::auth::Authenticator;
+//! use cave_home_mqtt::broker::{Broker, BrokerConfig};
+//! use cave_home_mqtt::runtime::Server;
+//!
+//! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
+//! let server = Server::new(Broker::new(BrokerConfig::default(), Authenticator::default()));
+//! let home = Home::start(HomeConfig { data_dir: "/var/lib/cave-home".into() })?;
+//! let config = HeatPumpConfig {
+//!     bridge: Some(BridgeConfig {
+//!         client: server.local_client("heat-pumps").await?,
+//!         heat_pumps: vec![Open3e::default().table()],
+//!     }),
+//!     ..HeatPumpConfig::new("/var/lib/cave-home")
+//! };
+//! let heat_pumps = HeatPumps::start(config, &home).await?;
+//! // … `climate.heat_pump_heating` is in `home.states()` when it has said
+//! // something.
+//! heat_pumps.stop().await;
+//! home.stop().await?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # What a person does, without the maker
+//!
+//! 1. Connect a small computer with a CAN adapter to the external CAN bus of the
+//!    heat pump, and install `Open3E` there, as its own instructions say
+//!    (<https://github.com/open3e/open3e>).
+//! 2. Give it a sign-in at the broker of the hub, and start it with a name and a
+//!    topic for commands:
+//!    `open3e -c can0 -m <hub>:1883:open3e -muser <name>:<password> -l open3e/cmnd`.
+//!    The home asks for each value by itself, so `-r` and `-t` are not needed.
+//! 3. If it was started with other names (`-m`, `-l`, `-mfstr`), or the heat pump
+//!    has another address on the bus, say so in [`Open3e`].
+//!
+//! # What a person does, with the maker
+//!
+//! 1. Make a client on the maker's page for developers, with the address for the
+//!    way back that is in [`MakerSettings::redirect`], and put its id into the
+//!    settings. A new client may take up to an hour until it works.
+//! 2. Agree: `data_goes_to_the_maker`.
+//! 3. Sign in once. [`SignIn::begin`] gives the address of a page to open in any
+//!    browser. After that the browser goes to the address for the way back:
+//!    [`SignIn::listen`] takes it there if that is an address of the hub, or the
+//!    person copies it for [`SignIn::finish`], also if no page is shown.
+//!
+//! ```no_run
+//! use cave_home_hvac::home::{MakerSettings, SignIn};
+//!
+//! # async fn run(copied: &str) -> Result<(), Box<dyn std::error::Error>> {
+//! let mut maker = MakerSettings::new("the id of the client");
+//! maker.data_goes_to_the_maker = true;
+//! let sign_in = SignIn::begin(&maker, "/var/lib/cave-home".as_ref())?;
+//! println!("open {}", sign_in.address());
+//! sign_in.finish(copied).await?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! The sign-in is kept in a file for the owner only and renewed by itself. The
+//! home never sees the password. When the maker ends it, the log says so, the
+//! heat pump is `unavailable`, and somebody signs in again; the adapter need not
+//! be started again for that.
+//!
+//! # What the home gets
+//!
+//! As in Home Assistant, release 2026.5.2 (`components/vicare`), with names in
+//! the words of a household. The platform is `heat_pump`.
+//!
+//! | | |
+//! |---|---|
+//! | `climate` for each heating circuit | current and wanted temperature, `off`, `auto`, `heat`, `cool` as the device has them, the presets `comfort`, `eco`, `home`, `sleep` where they can be chosen, `hvac_action` with `defrosting`, and the heating curve |
+//! | hot water | its temperature, a `number` for the target, buttons for "now" and its end, whether it is being heated |
+//! | `sensor` | outside, supply and return temperature, electricity and heat now, today and this year, heat from each unit of electricity, starts, hours and speed of the compressor, how much quieter it is |
+//! | `binary_sensor` | compressor, defrosting, and faults with the class `problem` and their codes in `errors` |
+//! | `switch` | quiet times where they can be set, and extra heat |
+//!
+//! A thing that the device does not have is not in the home. One that it says
+//! nothing about any more is `unavailable` until it does. Without a thermometer
+//! in the rooms a circuit shows the temperature of its water, as Home Assistant
+//! does.
+//!
+//! # Extra heat
+//!
+//! `switch.<name>_extra_heat` raises the hot water, and the rooms if the
+//! settings say so ([`ExtraHeat`]), for two hours, and then goes back to what
+//! was set before. The service says how much and how long:
+//!
+//! ```yaml
+//! - action: heat_pump.extra_heat
+//!   target:
+//!     entity_id: switch.heat_pump_extra_heat
+//!   data:
+//!     duration: "01:30"
+//!     hot_water: 55
+//!     rooms_by: 1
+//! ```
+//!
+//! - What was set before is in a file before anything is raised. After a restart
+//!   or a power cut it goes on, or goes back at once if the time is over.
+//! - What somebody has changed meanwhile stays as they have set it.
+//! - The way back is tried until the heat pump has taken it.
+//! - A device that takes the wish of the electricity supply (`smart_grid` in a
+//!   table: SG Ready) gets that instead, unless a call names degrees. The heat
+//!   pump itself takes that wish by its two contacts and, as far as `Open3E`
+//!   knows, not over the bus.
+//!
+//! # Commands
+//!
+//! The state changes when the device says so, and not before. A call is done
+//! when the device has taken the command: a bridge is asked for the value until
+//! it is the new one, and the maker says whether it has worked. If not, the call
+//! is an error with a sentence that says why. A number is sent when it has
+//! rested for two seconds, and nothing that is so already is sent at all. There
+//! are five seconds from one command to the next, because the heat pump keeps
+//! what it is told in a memory that wears out.
+//!
+//! # The calls of the API
+//!
+//! The maker answers 1450 calls a day, and as users report 120 in ten minutes.
+//! The home asks every 90 seconds, or less often with several heat pumps, and
+//! never with the last tenth of the calls: they are for what people want. When
+//! the maker says that there were too many, it is not asked again before the time
+//! it names; when it does not answer, the pauses grow from half a minute to half
+//! an hour. What was said last counts for a quarter of an hour.
+//!
+//! # What is not here
+//!
+//! `parity.manifest.toml` has the whole list. No real heat pump and no real
+//! account has been connected yet.
 
 mod bridge;
 mod entities;
