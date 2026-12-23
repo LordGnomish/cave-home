@@ -1027,6 +1027,11 @@ fn a_text_that_is_compared_with_a_number() {
         "{% set t = states('sensor.a') | float(0) %}{{ t > 20 }}",
         "{{ 5 in [states('sensor.a')] }}",
         "{% for t in [states('sensor.a')] %}{{ t > 20 }}{% endfor %}",
+        "{% set t = states('sensor.a') %}{% for t in [1, 2] %}{{ t > 1 }}{% endfor %}",
+        "{% set t = states('sensor.a') %}{% with t = 2 %}{{ t > 1 }}{% endwith %}",
+        "{% set t = states('sensor.a') %}{% macro f(t) %}{{ t > 1 }}{% endmacro %}{{ f(2) }}",
+        "{{ -5 | string < '07:15' }}",
+        "{{ 2 * 'ab' == 'abab' }}",
     ] {
         assert_eq!(tell(template), "1 rules", "{template}");
     }
