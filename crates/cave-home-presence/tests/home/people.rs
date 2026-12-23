@@ -1,0 +1,396 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Who is at home: phones that come and go, people with several of them, and
+//! rules about it.
+
+use crate::support::{
+    Rig, Scratch, TOWER, TestResult, add_rules, family, has_run, minutes, square, state, within,
+};
+use cave_home_hub::{Attributes, Command, NewEntity, TestClock};
+use cave_home_presence::{Phone, Presence, PresenceConfig, PresenceError, Seen, Zone};
+use serde_json::{Value, json};
+use time::OffsetDateTime;
+use time::macros::datetime;
+
+const ISTANBUL: (OffsetDateTime, &str) = (datetime!(2021-06-01 9:00 +3), "Europe/Istanbul");
+
+const AYSE: &str = "person.ayse";
+const DENIZ: &str = "person.deniz";
+const PHONE: &str = "device_tracker.ayse_phone";
+const WATCH: &str = "device_tracker.ayse_watch";
+const OTHER_PHONE: &str = "device_tracker.deniz_phone";
+
+const HERE: Seen = Seen::At {
+    latitude: 41.0101,
+    longitude: 28.9801,
+    accuracy: 5.0,
+};
+
+fn at_the_square() -> Result<PresenceConfig, crate::support::TestError> {
+    Ok(PresenceConfig {
+        place: Some(square()?),
+        zones: vec![Zone::new("Tower", 41.0256, 28.9741, 150.0)?],
+        ..family()
+    })
+}
+
+/// When the last one has left, the heating goes down; when the first one is
+/// back, it goes up. The lamp stands for the heating.
+const HEATING: &str = r"
+- id: down
+  triggers:
+    - trigger: numeric_state
+      entity_id: zone.home
+      below: 1
+  actions:
+    - action: light.turn_off
+      target: { entity_id: light.lamp }
+- id: up
+  triggers:
+    - trigger: numeric_state
+      entity_id: zone.home
+      above: 0
+  actions:
+    - action: light.turn_on
+      target: { entity_id: light.lamp }
+";
+
+/// Two people with three devices come and go for a day.
+#[tokio::test]
+async fn two_people_with_three_devices() -> TestResult {
+    let mut rig = Rig::new(ISTANBUL, at_the_square()?, HEATING)?;
+    let presence = rig.presence.clone();
+    for entity in [AYSE, DENIZ, PHONE, WATCH, OTHER_PHONE] {
+        assert_eq!(rig.state(entity), "unknown", "{entity}");
+    }
+    assert_eq!(rig.state("zone.home"), "0");
+
+    presence.report(PHONE, Seen::OnNetwork)?;
+    presence.report(WATCH, Seen::OnNetwork)?;
+    presence.report(OTHER_PHONE, Seen::OnNetwork)?;
+    let (command, _) = within(rig.asked.recv())
+        .await?
+        .ok_or("the home has ended")?;
+    assert!(matches!(command, Command::TurnOn { .. }));
+    has_run(&rig.home, "up", 1).await?;
+    assert_eq!(rig.state(AYSE), "home");
+    assert_eq!(rig.state("zone.home"), "2");
+    assert_eq!(rig.attribute("zone.home", "persons"), json!([AYSE, DENIZ]));
+
+    // Ayşe goes to the tower with the phone. The watch stays on the charger.
+    presence.report(PHONE, TOWER)?;
+    rig.hands.pass(minutes(2));
+    presence.report(WATCH, Seen::OnNetwork)?;
+    presence.report(OTHER_PHONE, Seen::OnNetwork)?;
+    assert_eq!(rig.state(PHONE), "home", "it was in the network just now");
+    rig.hands.pass(minutes(2));
+    presence.report(WATCH, Seen::OnNetwork)?;
+    presence.report(OTHER_PHONE, Seen::OnNetwork)?;
+    rig.until(PHONE, "Tower").await?;
+    assert_eq!(
+        rig.state(AYSE),
+        "home",
+        "the watch in the network counts more"
+    );
+
+    // The watch is switched off.
+    rig.hands.pass(minutes(2));
+    presence.report(OTHER_PHONE, Seen::OnNetwork)?;
+    rig.hands.pass(minutes(2));
+    presence.report(OTHER_PHONE, Seen::OnNetwork)?;
+    rig.until(WATCH, "not_home").await?;
+    rig.until(AYSE, "Tower").await?;
+    assert_eq!(rig.attribute(AYSE, "source"), PHONE);
+    assert_eq!(rig.state("zone.home"), "1");
+    assert_eq!(rig.state("zone.tower"), "1");
+    assert_eq!(rig.attribute("zone.tower", "persons"), json!([AYSE]));
+
+    // Deniz leaves as well, and everybody is gone.
+    rig.hands.pass(minutes(4));
+    rig.until(DENIZ, "not_home").await?;
+    let (command, _) = within(rig.asked.recv())
+        .await?
+        .ok_or("the home has ended")?;
+    assert_eq!(command, Command::TurnOff);
+    has_run(&rig.home, "down", 1).await?;
+    assert_eq!(rig.state("zone.home"), "0");
+
+    // Somebody is back.
+    presence.report(PHONE, HERE)?;
+    let (command, _) = within(rig.asked.recv())
+        .await?
+        .ok_or("the home has ended")?;
+    assert!(matches!(command, Command::TurnOn { .. }));
+    assert_eq!(rig.state(AYSE), "home");
+    assert_eq!(rig.state("zone.tower"), "0");
+    rig.stop().await
+}
+
+/// A phone sleeps and is not in the network for four minutes. One that may
+/// sleep for five has not been away, one that may for three has.
+#[tokio::test]
+async fn a_phone_that_is_away_for_four_minutes() -> TestResult {
+    let mut config = at_the_square()?;
+    config.phones[0].consider_home = minutes(5);
+    let rig = Rig::new(ISTANBUL, config, "")?;
+    let presence = &rig.presence;
+    presence.report(PHONE, Seen::OnNetwork)?;
+    presence.report(OTHER_PHONE, Seen::OnNetwork)?;
+    presence.report(PHONE, Seen::OffNetwork)?;
+    presence.report(OTHER_PHONE, Seen::OffNetwork)?;
+    assert_eq!(rig.state(PHONE), "home", "it may only sleep");
+    rig.hands.pass(minutes(4));
+    // Both are looked at in the same step.
+    rig.until(DENIZ, "not_home").await?;
+    assert_eq!(rig.state(PHONE), "home");
+    assert_eq!(rig.state(AYSE), "home");
+    presence.report(PHONE, Seen::OnNetwork)?;
+    presence.report(OTHER_PHONE, Seen::OnNetwork)?;
+    assert_eq!(rig.state(DENIZ), "home", "back at once");
+    rig.hands.pass(minutes(4));
+    rig.until(DENIZ, "not_home").await?;
+    assert_eq!(rig.state(AYSE), "home", "the five minutes begin anew");
+    rig.hands.pass(minutes(2));
+    rig.until(AYSE, "not_home").await?;
+    rig.stop().await
+}
+
+/// It is no matter for a phone that sleeps that somebody sets the clock.
+#[tokio::test]
+async fn a_clock_that_is_set_sends_nobody_away() -> TestResult {
+    let rig = Rig::new(ISTANBUL, at_the_square()?, "")?;
+    rig.presence.report(PHONE, Seen::OnNetwork)?;
+    rig.hands.set(datetime!(2021-06-01 21:30 +3));
+    rig.hands.pass(minutes(2));
+    // The sun has been looked at, and with it the phones.
+    rig.until("sun.sun", "below_horizon").await?;
+    assert_eq!(rig.state(AYSE), "home");
+    rig.hands.pass(minutes(2));
+    rig.until(AYSE, "not_home").await?;
+    rig.stop().await
+}
+
+/// After a start nobody knows who is there until a phone is seen, and one that
+/// is not seen has the whole time to wake up before it is away.
+#[tokio::test]
+async fn after_a_start() -> TestResult {
+    let rig = Rig::new(ISTANBUL, at_the_square()?, "")?;
+    rig.presence.report(PHONE, Seen::OffNetwork)?;
+    assert_eq!(rig.state(PHONE), "unknown");
+    assert_eq!(rig.state(AYSE), "unknown");
+    rig.hands.pass(minutes(4));
+    rig.until(AYSE, "not_home").await?;
+    assert_eq!(rig.state(DENIZ), "unknown", "nobody has said a word");
+    rig.stop().await
+}
+
+/// The order of the devices of a person, as Home Assistant 2026.5.2 has it
+/// (`Person._update_state`, `components/person/__init__.py`): one in the
+/// network, then the latest position, then whatever is away.
+#[tokio::test]
+async fn which_device_counts() -> TestResult {
+    let rig = Rig::new(ISTANBUL, at_the_square()?, "")?;
+    let presence = &rig.presence;
+    presence.report(PHONE, HERE)?;
+    assert_eq!(rig.attribute(PHONE, "source_type"), "gps");
+    assert_eq!(rig.attribute(AYSE, "source"), PHONE);
+    presence.report(WATCH, TOWER)?;
+    assert_eq!(rig.state(AYSE), "Tower", "the later position");
+    assert_eq!(rig.attribute(AYSE, "latitude"), 41.0256);
+    assert_eq!(rig.attribute(AYSE, "gps_accuracy"), 10.0);
+    assert_eq!(rig.attribute(AYSE, "in_zones"), json!(["zone.tower"]));
+    presence.report(PHONE, HERE)?;
+    assert_eq!(rig.state(AYSE), "home", "the same place again, but later");
+    presence.report(PHONE, TOWER)?;
+    presence.report(WATCH, Seen::OnNetwork)?;
+    assert_eq!(rig.state(AYSE), "home", "the watch is in the network");
+    assert_eq!(rig.attribute(AYSE, "source"), WATCH);
+    assert_eq!(rig.attribute(WATCH, "source_type"), "router");
+    // In the network is where the home is.
+    assert_eq!(rig.attribute(AYSE, "latitude"), 41.01);
+    assert_eq!(rig.attribute(AYSE, "id"), "ayse");
+    assert_eq!(
+        rig.attribute(AYSE, "device_trackers"),
+        json!([PHONE, WATCH])
+    );
+    assert_eq!(rig.attribute(AYSE, "friendly_name"), "Ayşe");
+    rig.stop().await
+}
+
+/// An app that knows its person and has no device of its own in the home.
+#[tokio::test]
+async fn a_report_about_a_person() -> TestResult {
+    let mut config = at_the_square()?;
+    config.people[1].devices.clear();
+    let rig = Rig::new(ISTANBUL, config, "")?;
+    rig.presence.report(DENIZ, TOWER)?;
+    assert_eq!(rig.state(DENIZ), "Tower");
+    assert_eq!(rig.attribute(DENIZ, "source"), Value::Null);
+    rig.presence.report(DENIZ, Seen::OnNetwork)?;
+    assert_eq!(rig.state(DENIZ), "home");
+    rig.hands.pass(minutes(4));
+    rig.until(DENIZ, "Tower").await?;
+    rig.stop().await
+}
+
+/// A device that another part of the program shows in the home, as the `UniFi`
+/// adapter does with the phones on the Wi-Fi.
+#[tokio::test]
+async fn a_device_of_another_adapter() -> TestResult {
+    let mut config = at_the_square()?;
+    config.people[1].devices = vec!["device_tracker.tablet".to_owned()];
+    let rig = Rig::new(ISTANBUL, config, "")?;
+    assert_eq!(rig.state(DENIZ), "unknown");
+    let tablet = rig.home.add_entity(
+        NewEntity {
+            platform: "unifi".to_owned(),
+            unique_id: "tablet".to_owned(),
+            domain: "device_tracker".to_owned(),
+            name: "Tablet".to_owned(),
+            device: None,
+        },
+        None,
+    )?;
+    let router = Attributes::from([("source_type".to_owned(), "router".into())]);
+    rig.home.report(&tablet, "home", router.clone())?;
+    assert_eq!(rig.state(DENIZ), "home");
+    assert_eq!(rig.state("zone.home"), "1");
+    rig.home.report(&tablet, "not_home", router)?;
+    assert_eq!(rig.state(DENIZ), "not_home");
+    rig.home.set_available(&tablet, false)?;
+    assert_eq!(rig.state(DENIZ), "unknown");
+    rig.stop().await
+}
+
+/// Nobody is followed who has not agreed, and whoever changes their mind is
+/// forgotten.
+#[tokio::test]
+async fn nobody_is_followed_without_being_asked() -> TestResult {
+    let mut config = at_the_square()?;
+    config.people[0].is_followed = false;
+    config.phones.push(Phone::new("lost", "Lost phone"));
+    let rig = Rig::new(ISTANBUL, config, "")?;
+    let presence = &rig.presence;
+    for who in [AYSE, PHONE, "device_tracker.lost"] {
+        let refused = presence.report(who, HERE);
+        assert!(
+            matches!(refused, Err(PresenceError::NotFollowed(_))),
+            "{who}: {refused:?}"
+        );
+    }
+    assert_eq!(rig.state(AYSE), "unknown");
+    assert_eq!(rig.state(PHONE), "none", "the home does not even show it");
+
+    presence.follow(AYSE, true)?;
+    assert_eq!(rig.state(PHONE), "unknown", "nothing was remembered");
+    presence.report(PHONE, HERE)?;
+    assert_eq!(rig.state(AYSE), "home");
+    presence.follow(AYSE, false)?;
+    assert_eq!(rig.state(AYSE), "unknown");
+    assert_eq!(rig.attribute(AYSE, "latitude"), Value::Null);
+    assert_eq!(rig.attribute(AYSE, "source"), Value::Null);
+    assert_eq!(rig.state(PHONE), "unavailable");
+    assert_eq!(rig.attribute(PHONE, "latitude"), Value::Null);
+    assert_eq!(rig.state("zone.home"), "0");
+    presence.follow(AYSE, true)?;
+    assert_eq!(rig.state(AYSE), "unknown", "where they were is forgotten");
+    rig.stop().await
+}
+
+/// A device that two people share is followed for the one who has agreed, and
+/// says nothing about the other.
+#[tokio::test]
+async fn a_device_that_two_people_share() -> TestResult {
+    let mut config = at_the_square()?;
+    config.people[0].is_followed = false;
+    config.people[1].devices.push(PHONE.to_owned());
+    let rig = Rig::new(ISTANBUL, config, "")?;
+    rig.presence.report(PHONE, HERE)?;
+    assert_eq!(rig.state(DENIZ), "home");
+    assert_eq!(rig.state(AYSE), "unknown");
+    rig.stop().await
+}
+
+/// Where somebody was is in no file, and not in the home after the next start.
+#[tokio::test]
+async fn where_somebody_was_is_not_kept() -> TestResult {
+    let scratch = Scratch::new()?;
+    let clock = || TestClock::at(ISTANBUL.0).clock().in_zone(ISTANBUL.1);
+    let home = scratch.home(clock()?)?;
+    let presence = Presence::start(at_the_square()?, home.clone())?;
+    presence.report(PHONE, HERE)?;
+    assert_eq!(state(&home, AYSE), "home");
+    presence.stop().await;
+    assert_eq!(state(&home, AYSE), "unavailable");
+    assert!(matches!(
+        presence.report(PHONE, HERE),
+        Err(PresenceError::Stopped)
+    ));
+    home.stop().await?;
+    let kept = std::fs::read_to_string(home.file_path())?;
+    assert!(kept.contains("person.ayse"));
+    assert!(
+        !kept.contains("41.01") && !kept.contains("latitude"),
+        "{kept}"
+    );
+    let home = scratch.home(clock()?)?;
+    let presence = Presence::start(at_the_square()?, home.clone())?;
+    assert_eq!(state(&home, AYSE), "unknown");
+    presence.stop().await;
+    home.stop().await?;
+    Ok(())
+}
+
+/// A home without a place knows who is in its network. A position it can only
+/// compare with zones that have one.
+#[tokio::test]
+async fn a_home_without_a_place() -> TestResult {
+    let mut config = at_the_square()?;
+    config.place = None;
+    let mut rig = Rig::new(ISTANBUL, config, HEATING)?;
+    assert_eq!(rig.state("sun.sun"), "none");
+    assert_eq!(rig.attribute("zone.home", "latitude"), Value::Null);
+    rig.presence.report(PHONE, Seen::OnNetwork)?;
+    let (command, _) = within(rig.asked.recv())
+        .await?
+        .ok_or("the home has ended")?;
+    assert!(matches!(command, Command::TurnOn { .. }));
+    has_run(&rig.home, "up", 1).await?;
+    assert_eq!(rig.state("zone.home"), "1");
+    rig.presence.report(OTHER_PHONE, TOWER)?;
+    assert_eq!(rig.state(DENIZ), "Tower");
+    rig.presence.report(OTHER_PHONE, HERE)?;
+    assert_eq!(rig.state(DENIZ), "unknown", "it may be at home or not");
+    let by_the_sun = "
+- id: evening
+  triggers: { trigger: sun, event: sunset }
+  actions: { action: light.turn_on, target: { entity_id: light.lamp } }
+";
+    let refused = add_rules(&rig.home, by_the_sun)
+        .err()
+        .ok_or("it was taken")?;
+    assert_eq!(
+        refused.to_string(),
+        "the automation cannot be used: this rule needs to know where your home is, and your \
+         home does not know that — give it its latitude and longitude"
+    );
+    rig.stop().await
+}
+
+#[tokio::test]
+async fn reports_that_make_no_sense() -> TestResult {
+    let rig = Rig::new(ISTANBUL, at_the_square()?, "")?;
+    let nobody = rig.presence.report("person.nobody", Seen::OnNetwork);
+    assert_eq!(
+        nobody.map_err(|error| error.to_string()),
+        Err("your home knows nobody and no phone called `person.nobody`".to_owned())
+    );
+    let nowhere = Seen::At {
+        latitude: 141.0,
+        longitude: 28.9,
+        accuracy: f64::NAN,
+    };
+    let refused = rig.presence.report(PHONE, nowhere).err().ok_or("taken")?;
+    assert!(!refused.to_string().contains("141"), "{refused}");
+    assert_eq!(rig.state(PHONE), "unknown");
+    rig.stop().await
+}

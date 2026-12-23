@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Zones, and rules about who comes into one and goes out of it.
+
+use crate::support::{Rig, TOWER, TestResult, family, square, within};
+use cave_home_hub::{Attributes, Command, NewEntity};
+use cave_home_presence::{PresenceConfig, Seen, Zone};
+use serde_json::json;
+use time::OffsetDateTime;
+use time::macros::datetime;
+
+const ISTANBUL: (OffsetDateTime, &str) = (datetime!(2021-06-01 9:00 +3), "Europe/Istanbul");
+const PHONE: &str = "device_tracker.ayse_phone";
+
+const ZONES: &str = "
+zone:
+  - name: Tower
+    latitude: 41.0256
+    longitude: 28.9741
+    radius: 150
+  - name: Old Town
+    latitude: 41.0110
+    longitude: 28.9700
+    radius: 3000
+    passive: true
+  - name: Near the tower
+    latitude: 41.0260
+    longitude: 28.9750
+    radius: 400
+";
+
+const fn at(latitude: f64, longitude: f64) -> Seen {
+    Seen::At {
+        latitude,
+        longitude,
+        accuracy: 0.0,
+    }
+}
+
+fn config() -> Result<PresenceConfig, crate::support::TestError> {
+    let zones = Zone::from_text(ZONES).map_err(|problems| format!("{problems:?}"))?;
+    Ok(PresenceConfig {
+        place: Some(square()?),
+        zones,
+        ..family()
+    })
+}
+
+#[tokio::test]
+async fn zones_are_in_the_home() -> TestResult {
+    let rig = Rig::new(ISTANBUL, config()?, "")?;
+    for (id, name, radius, passive) in [
+        ("zone.home", "Home", 100.0, false),
+        ("zone.tower", "Tower", 150.0, false),
+        ("zone.old_town", "Old Town", 3000.0, true),
+        ("zone.near_the_tower", "Near the tower", 400.0, false),
+    ] {
+        assert_eq!(rig.state(id), "0");
+        assert_eq!(rig.attribute(id, "friendly_name"), name);
+        assert_eq!(rig.attribute(id, "radius"), radius);
+        assert_eq!(rig.attribute(id, "passive"), passive);
+        assert_eq!(rig.attribute(id, "persons"), json!([]));
+        assert!(rig.attribute(id, "latitude").is_f64());
+    }
+    // Of two zones the nearer one counts, and a passive one never.
+    rig.presence.report(PHONE, TOWER)?;
+    assert_eq!(rig.state(PHONE), "Tower");
+    assert_eq!(
+        rig.attribute(PHONE, "in_zones"),
+        json!(["zone.tower", "zone.near_the_tower", "zone.old_town"])
+    );
+    rig.presence.report(PHONE, at(41.0262, 28.9752))?;
+    assert_eq!(rig.state(PHONE), "Near the tower");
+    rig.presence.report(PHONE, at(41.0110, 28.9700))?;
+    assert_eq!(rig.state(PHONE), "not_home");
+    assert_eq!(rig.attribute(PHONE, "in_zones"), json!(["zone.old_town"]));
+    assert_eq!(rig.state("zone.old_town"), "0");
+    rig.stop().await
+}
+
+/// A rule for the moment somebody comes into a zone, one for the moment they
+/// leave it, and a condition about where somebody is.
+#[tokio::test]
+async fn rules_about_zones() -> TestResult {
+    let text = r"
+- id: arrives
+  mode: single
+  triggers:
+    - trigger: zone
+      entity_id: person.ayse
+      zone: zone.old_town
+      event: enter
+  conditions:
+    - not:
+        - condition: zone
+          entity_id: person.ayse
+          zone: zone.tower
+  actions:
+    - action: light.turn_on
+      target: { entity_id: light.lamp }
+- id: leaves
+  triggers:
+    - trigger: zone
+      entity_id: person.ayse
+      zone: zone.old_town
+      event: leave
+  actions:
+    - action: light.turn_off
+      target: { entity_id: light.lamp }
+";
+    let far = at(40.0, 29.0);
+    let old_town = at(41.0110, 28.9700);
+    let mut rig = Rig::new(ISTANBUL, config()?, text)?;
+    let presence = rig.presence.clone();
+    // From nowhere: nobody has seen Ayşe come.
+    presence.report(PHONE, old_town)?;
+    presence.report(PHONE, far)?;
+    let (command, _) = within(rig.asked.recv())
+        .await?
+        .ok_or("the home has ended")?;
+    assert_eq!(command, Command::TurnOff);
+    presence.report(PHONE, old_town)?;
+    let (command, _) = within(rig.asked.recv())
+        .await?
+        .ok_or("the home has ended")?;
+    assert!(matches!(command, Command::TurnOn { .. }));
+    // Another place in the same zone is no news.
+    presence.report(PHONE, at(41.0120, 28.9710))?;
+    crate::support::has_run(&rig.home, "arrives", 1).await?;
+    crate::support::has_run(&rig.home, "leaves", 1).await?;
+    // Into the zone and to the tower at once: the condition is not met.
+    presence.report(PHONE, far)?;
+    let (command, _) = within(rig.asked.recv())
+        .await?
+        .ok_or("the home has ended")?;
+    assert_eq!(command, Command::TurnOff);
+    presence.report(PHONE, TOWER)?;
+    crate::support::has_run(&rig.home, "arrives", 1).await?;
+    rig.stop().await
+}
+
+/// A car of another adapter comes home: whatever has a position is watched.
+#[tokio::test]
+async fn a_car_comes_home() -> TestResult {
+    let text = r"
+- id: garage
+  triggers: { trigger: zone, entity_id: device_tracker.car, zone: zone.home }
+  actions: { action: light.turn_on, target: { entity_id: light.lamp } }
+";
+    let mut rig = Rig::new(ISTANBUL, config()?, text)?;
+    let car = NewEntity {
+        platform: "test".to_owned(),
+        unique_id: "car".to_owned(),
+        domain: "device_tracker".to_owned(),
+        name: "Car".to_owned(),
+        device: None,
+    };
+    let car = rig.home.add_entity(car, None)?;
+    let there = |latitude: f64| {
+        Attributes::from([
+            ("latitude".to_owned(), latitude.into()),
+            ("longitude".to_owned(), 28.98.into()),
+        ])
+    };
+    rig.home.report(&car, "not_home", there(41.2))?;
+    rig.home.report(&car, "home", there(41.0101))?;
+    assert!(within(rig.asked.recv()).await?.is_some());
+    rig.stop().await
+}
+
+/// A zone called Home in the file takes the place of the one the home makes.
+#[tokio::test]
+async fn a_zone_called_home() -> TestResult {
+    let mut config = config()?;
+    config.zones = vec![Zone::new("Home", 41.0256, 28.9741, 60.0)?];
+    let rig = Rig::new(ISTANBUL, config, "")?;
+    assert_eq!(rig.attribute("zone.home", "radius"), 60.0);
+    rig.presence.report(PHONE, TOWER)?;
+    assert_eq!(rig.state(PHONE), "home");
+    assert_eq!(rig.state("zone.home"), "1");
+    assert_eq!(rig.home.states().all(Some("zone")).len(), 1);
+    rig.stop().await
+}
