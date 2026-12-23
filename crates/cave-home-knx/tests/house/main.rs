@@ -6,6 +6,13 @@
 //! home shows something. That something does not happen is shown by what
 //! happens after it.
 
+mod covers;
+mod devices;
+mod hub;
 mod interface;
 mod line;
+mod log;
+mod rules;
 mod support;
+mod thermostats;
+mod trouble;
