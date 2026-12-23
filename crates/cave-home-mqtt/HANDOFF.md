@@ -681,10 +681,14 @@ with the constants in `limits.rs`.
 | the memory of the messages in them, together | 256 MiB | `Server::with_max_stored_bytes` | the one ends that takes the most |
 | subscriptions of a client | 4096 | `Server::with_max_subscriptions` | the one more is refused: SUBACK 0x97, Quota exceeded (5.0 §3.9.3), 0x80 for a 3.1.1 client; a filter it has already is not one more |
 | their memory | 1 MiB | `SessionLimits::max_subscription_bytes` | the same |
-| messages at QoS 2 a client leaves unreleased | 1000 on a connection, and twice that with those of earlier ones | `Server::with_receive_maximum` | its connection ends: DISCONNECT 0x93, Receive Maximum exceeded (5.0 §3.3.4), nothing for a 3.1.1 client; the message has reached nobody |
+| messages at QoS 2 a client leaves unreleased | 65 535, all the packet identifiers there are; a lower number holds for one connection, and twice that with those of earlier ones | `Server::with_receive_maximum` | its connection ends: DISCONNECT 0x93, Receive Maximum exceeded (5.0 §3.3.4), nothing for a 3.1.1 client; the message has reached nobody |
 
-5.0 clients are told the last number in the CONNACK (Receive Maximum, 5.0
-§3.2.2.3.3). A client that comes back releases what it had left before it sends
+The last limit is off by default, and the identifiers take 128 KiB at most. 5.0
+clients have to be told a lower number, which the CONNACK does (Receive Maximum,
+5.0 §3.2.2.3.3), and the tests of the hub program have the CONNACK of today byte
+by byte (`crates/cave-home-binary/tests/milestone_m1.rs`). Whoever changes these
+can lower the default; 1000 is well above what a client has under way in a round
+trip. A client that comes back releases what it had left before it sends
 anything new (§4.6), so it does not end like that again and again. The clients
 inside the process have none of the last three limits
 (`tests/sessions/quota.rs`).

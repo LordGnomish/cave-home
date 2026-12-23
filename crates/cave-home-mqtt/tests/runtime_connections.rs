@@ -1171,8 +1171,7 @@ async fn websocket_v311_a_packet_above_the_maximum_ends_the_connection_of_a_clie
 async fn connack_announces_the_maximum_packet_size_to_v5_clients() -> TestResult {
     // 5.0 §3.2.2.3.6: a server that will not process packets above a size
     // says so in the CONNACK property Maximum Packet Size (0x27), a Four
-    // Byte Integer: 0x0080_0000 is 8 MiB. Behind it is Receive Maximum (0x21,
-    // §3.2.2.3.3), 1000. 3.1.1 has no properties; its
+    // Byte Integer: 0x0080_0000 is 8 MiB. 3.1.1 has no properties; its
     // CONNACK stays flags and return code (3.1.1 §3.2).
     let broker = listeners(open_broker()).await?;
     for listener in LISTENERS {
@@ -1181,9 +1180,7 @@ async fn connack_announces_the_maximum_packet_size_to_v5_clients() -> TestResult
             .send(&Version::V5.connect(&Hello::new("modern"))?)
             .await?;
         modern
-            .expect(&[
-                0x20, 0x0b, 0x00, 0x00, 0x08, 0x27, 0x00, 0x80, 0x00, 0x00, 0x21, 0x03, 0xe8,
-            ])
+            .expect(&[0x20, 0x08, 0x00, 0x00, 0x05, 0x27, 0x00, 0x80, 0x00, 0x00])
             .await?;
         let mut legacy = broker.link(listener).await?;
         legacy
@@ -1250,10 +1247,8 @@ async fn a_set_maximum_packet_size_is_announced_and_enforced(
     let mut link = broker.link(listener).await?;
     link.send(&version.connect(&Hello::new("lamp"))?).await?;
     let connack: &[u8] = match version {
-        // Maximum Packet Size (0x27) 0x0000_0400, Receive Maximum (0x21) 1000.
-        Version::V5 => &[
-            0x20, 0x0b, 0x00, 0x00, 0x08, 0x27, 0x00, 0x00, 0x04, 0x00, 0x21, 0x03, 0xe8,
-        ],
+        // Maximum Packet Size (0x27) 0x0000_0400.
+        Version::V5 => &[0x20, 0x08, 0x00, 0x00, 0x05, 0x27, 0x00, 0x00, 0x04, 0x00],
         Version::V311 => &[0x20, 0x02, 0x00, 0x00],
     };
     link.expect(connack).await?;

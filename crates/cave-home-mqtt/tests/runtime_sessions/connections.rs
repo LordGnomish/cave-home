@@ -263,7 +263,8 @@ async fn subscriptions_and_unreleased_messages_are_limited() -> TestResult {
 #[tokio::test]
 async fn a_client_is_told_how_many_messages_it_may_leave_unreleased() -> TestResult {
     for (receive_maximum, told) in [
-        (None, &[0x21, 0x03, 0xe8][..]),
+        (None, &[][..]),
+        (Some(1000), &[0x21, 0x03, 0xe8]),
         (Some(7), &[0x21, 0x00, 0x07]),
         // 0 would be a Protocol Error.
         (Some(0), &[0x21, 0x00, 0x01]),

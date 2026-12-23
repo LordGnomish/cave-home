@@ -46,7 +46,8 @@ fn the_defaults() {
     );
     assert_eq!(limits.max_subscription_bytes, 1 << 20);
     assert_eq!(limits.receive_maximum, DEFAULT_RECEIVE_MAXIMUM);
-    assert_eq!(limits.receive_maximum, 1000);
+    // As many as there are packet identifiers (5.0 and 3.1.1 §2.2.1, §2.3.1).
+    assert_eq!(limits.receive_maximum, 65_535);
 }
 
 /// 5.0 §3.9.3: 0x97, Quota exceeded. The other subscriptions stay, and one of

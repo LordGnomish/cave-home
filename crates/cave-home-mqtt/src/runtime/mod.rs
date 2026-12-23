@@ -308,7 +308,8 @@ impl State {
     /// The CONNACK that accepts a connection announces the listener's
     /// maximum packet size in the property Maximum Packet Size (5.0
     /// §3.2.2.3.6), and how many messages at `QoS` 2 the client may leave
-    /// unreleased in Receive Maximum (§3.2.2.3.3); a 3.1.1 CONNACK has no properties, and the connection's
+    /// unreleased in Receive Maximum (§3.2.2.3.3) if that is less than it would
+    /// take for granted; a 3.1.1 CONNACK has no properties, and the connection's
     /// writer leaves it out.
     ///
     /// The Will of the connection that is taken over is published as the
@@ -2204,20 +2205,11 @@ mod tests {
         }
     }
 
-    /// What an accepted connection is told.
-    fn announced() -> Vec<Property> {
-        vec![
-            Property::MaximumPacketSize(LIMITS.max_packet_size),
-            Property::ReceiveMaximum(1000),
-        ]
-    }
-
     /// The CONNACK a writer is handed: an accepted connection is told the
-    /// maximum packet size and how much it may leave unreleased, a refused one
-    /// nothing.
+    /// maximum packet size, a refused one nothing.
     fn connack(reason_code: ReasonCode) -> Handed {
         let properties = if reason_code == ReasonCode::Success {
-            announced()
+            vec![Property::MaximumPacketSize(LIMITS.max_packet_size)]
         } else {
             vec![]
         };
@@ -2384,7 +2376,7 @@ mod tests {
         Handed::Packet(PacketV5::ConnAck(ConnAckV5 {
             session_present: true,
             reason_code: ReasonCode::Success,
-            properties: announced(),
+            properties: vec![Property::MaximumPacketSize(LIMITS.max_packet_size)],
         }))
     }
 

@@ -63,15 +63,12 @@ fn connect(client_id: &str) -> PacketV5 {
     })
 }
 
-/// The CONNACK of a server with the default limits: a connection it accepts is
-/// told the maximum packet size, 8 MiB (§3.2.2.3.6), and the Receive Maximum,
-/// 1000 (§3.2.2.3.3); a refusal has no properties.
+/// The CONNACK of a server with the default maximum packet size: a
+/// connection it accepts is told that maximum, 8 MiB (§3.2.2.3.6); a
+/// refusal has no properties.
 fn connack(reason_code: ReasonCode) -> PacketV5 {
     let properties = if reason_code == ReasonCode::Success {
-        vec![
-            Property::MaximumPacketSize(8 * 1024 * 1024),
-            Property::ReceiveMaximum(1000),
-        ]
+        vec![Property::MaximumPacketSize(8 * 1024 * 1024)]
     } else {
         vec![]
     };

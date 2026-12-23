@@ -163,15 +163,17 @@ pub const DEFAULT_MAX_SUBSCRIPTIONS: usize = 4096;
 pub const DEFAULT_MAX_SUBSCRIPTION_BYTES: usize = 1024 * 1024;
 
 /// How many messages at `QoS` 2 a client may leave unreleased unless set
-/// otherwise: 1000.
+/// otherwise: 65 535, as many as there are packet identifiers.
 ///
 /// Of each the broker keeps the packet identifier from the PUBLISH to the PUBREL,
-/// in memory and on disk. That is one round trip on the network, so a client can
-/// send as many in each of them. Those of version 5.0 are told the number. Those
-/// of version 3.1.1 cannot be told, and some send everything they have at once;
-/// it is therefore ten times what is under way the other way round
-/// ([`DEFAULT_MAX_IN_FLIGHT`]).
-pub const DEFAULT_RECEIVE_MAXIMUM: u16 = 1000;
+/// in memory and on disk. That is two bytes: 128 KiB for a client that leaves all
+/// of them, where the messages that wait for one may take 16 MiB. A lower number
+/// has to be told to the clients (5.0 §3.2.2.3.3), and those of version 3.1.1
+/// cannot be told; some of them send everything they have at once, and would lose
+/// their connection for it. A home gains little by that, so this is the number a
+/// client may count on when it is told nothing. Whoever wants a lower one leaves
+/// enough for a round trip on the network: 1000, for example.
+pub const DEFAULT_RECEIVE_MAXIMUM: u16 = u16::MAX;
 
 /// What the broker keeps in its sessions at most.
 ///
