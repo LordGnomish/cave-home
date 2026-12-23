@@ -8,6 +8,8 @@ pub struct Hub {
     full_topic: FullTopic,
     pub device: Device,
     now: Instant,
+    /// How often it has asked something at this moment.
+    questions: u32,
 }
 
 impl Hub {
@@ -22,6 +24,7 @@ impl Hub {
             device: Device::new(full_topic.clone(), DeviceTopic::new(topic)?),
             full_topic,
             now: Instant::now(),
+            questions: 0,
         })
     }
 
@@ -54,7 +57,10 @@ impl Hub {
 
     /// What the hub asks the device now.
     pub fn question(&mut self) -> Option<Outgoing> {
-        self.device.next_question(self.now)
+        let question = self.device.next_question(self.now)?;
+        self.questions += 1;
+        assert!(self.questions < 100, "it asks and asks: {question:?}");
+        Some(question)
     }
 
     /// The same as (topic, payload).
@@ -66,6 +72,7 @@ impl Hub {
     /// Time passes.
     pub fn waits(&mut self, duration: Duration) {
         self.now += duration;
+        self.questions = 0;
     }
 
     /// How long it is until the next question if the device says nothing.
