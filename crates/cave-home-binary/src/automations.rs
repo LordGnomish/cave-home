@@ -18,9 +18,18 @@
 //! in it: when somebody empties or removes the file, perhaps by mistake, the
 //! home follows no rules, leaves the copy as it is and says where it is. The
 //! home never changes the file itself.
+//!
+//! # What the home does not have
+//!
+//! That a rule names an entity the home does not know is no mistake in the
+//! file: a lamp can come later. The home follows the rule, and the log says
+//! once what is missing.
+
+mod missing;
 
 use cave_home_automation::rules::{self, MAX_BYTES, Note, Problem, ProblemKind, Rule};
 use cave_home_hub::{Home, Refused};
+use missing::Missing;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
@@ -37,6 +46,9 @@ pub const COPY_NAME: &str = "automations.last-good.yaml";
 /// What is read of a file at most: one byte more than the reader takes, which
 /// tells a file that is too long from the longest one.
 const MOST: u64 = MAX_BYTES as u64 + 1;
+
+/// How many lines there are at most about what the home does not have.
+const MOST_MISSING: usize = 50;
 
 /// Why the home follows none of the rules in a file. The text is for the
 /// person who wrote them, one sentence to a line.
@@ -111,6 +123,7 @@ fn name(path: &Path) -> std::path::Display<'_> {
 struct Followed {
     text: String,
     notes: Vec<Note>,
+    missing: Vec<Missing>,
     /// How many of them are turned on, and how many are not.
     on: usize,
     off: usize,
@@ -128,6 +141,15 @@ pub fn follow<L: FnMut(&str)>(home: &Home, data_dir: &Path, mut log: L) {
         Ok(followed) => {
             for note in &followed.notes {
                 log(&format!("{FILE_NAME}: {note}"));
+            }
+            for missing in followed.missing.iter().take(MOST_MISSING) {
+                log(&format!("{FILE_NAME}, {missing}"));
+            }
+            let more = followed.missing.len().saturating_sub(MOST_MISSING);
+            if more > 0 {
+                log(&format!(
+                    "{FILE_NAME}: {more} more of what these rules name is not in your home"
+                ));
             }
             let kept = if followed.on + followed.off > 0 {
                 keep(data_dir, &followed.text)
@@ -202,10 +224,12 @@ fn follow_file(home: &Home, path: &Path) -> Result<Followed, RulesError> {
     let off = file.rules.iter().filter(|rule| !rule.config.enabled);
     let off = off.count();
     let on = file.rules.len() - off;
+    let missing = missing::in_home(home, &file.rules);
     add(home, path, file.rules)?;
     Ok(Followed {
         text,
         notes: file.notes,
+        missing,
         on,
         off,
     })
@@ -453,6 +477,7 @@ mod tests {
             let followed = Followed {
                 text: String::new(),
                 notes: Vec::new(),
+                missing: Vec::new(),
                 on,
                 off,
             };
