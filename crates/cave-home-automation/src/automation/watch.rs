@@ -36,7 +36,7 @@ use super::plan::{
     Aim, At, Change, EntityWatch, Kind, Length, Limit, Named, PlannedTrigger, Side, Watched, Which,
 };
 use super::triggers::{Trigger, fits};
-use crate::clock::{Alarm, Clock, SunTime, Weekday};
+use crate::clock::{Alarm, Clock, Moments, SunTime, Weekday};
 use crate::context::Context;
 use crate::error::{HassError, HassResult};
 use crate::event_bus::{
@@ -785,29 +785,33 @@ impl Watch {
         let clock = self.around.sm.clock();
         let offset = time::Duration::milliseconds(*offset);
         let said = state.and_then(|state| said_by(state, &self.around.sm));
-        let alarm = said.and_then(|said| {
-            let (wall, day) = match said {
-                Said::Daily(time) => (time + offset, None),
-                Said::Once(moment) => {
-                    // The alarm rings every day at that time, and only on the
-                    // day itself it means something.
-                    let shown = clock.show(moment.checked_add(offset)?);
-                    (shown.time(), Some(shown.date()))
-                }
-            };
+        let every_day_at = |wall: time::Time| {
             let at = format!(
                 "{:02}:{:02}:{:02}",
                 wall.hour(),
                 wall.minute(),
                 wall.second()
             );
-            let times = Trigger::Time { at }.times().ok().flatten()?;
+            let times = Trigger::Time { at }.times().ok().flatten();
+            times.map(Moments::from)
+        };
+        let alarm = said.and_then(|said| {
+            let (moments, day) = match said {
+                Said::Daily(time) => (every_day_at(time + offset)?, None),
+                Said::Once(moment) => {
+                    // The alarm rings every day at that time, and only on the
+                    // day itself it means something.
+                    let shown = clock.show(moment.checked_add(offset)?);
+                    (every_day_at(shown.time())?, Some(shown.date()))
+                }
+                Said::At(moment) => (Moments::Once(moment.checked_add(offset)?), None),
+            };
             let watch = Arc::downgrade(self);
             let ring = move || {
                 let Some(watch) = watch.upgrade() else { return };
                 watch.around.bus.in_turn(&mut || watch.is_time(day));
             };
-            match clock.alarm(times, ring) {
+            match clock.alarm(moments, ring) {
                 Ok(alarm) => Some(alarm),
                 Err(error) => {
                     self.around.warn(&error);

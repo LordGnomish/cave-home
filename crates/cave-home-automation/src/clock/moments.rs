@@ -130,6 +130,8 @@ pub enum Moments {
     /// Whenever the clock shows one of these times.
     Shown(Times),
     BySun(SunTime),
+    /// Once, whatever the clock shows then.
+    Once(OffsetDateTime),
 }
 
 impl From<Times> for Moments {
@@ -145,6 +147,7 @@ impl Moments {
         match self {
             Self::Shown(times) => times.next(moment, face.zone()),
             Self::BySun(time) => time.next(moment, face),
+            Self::Once(at) => (at.unix_timestamp() >= moment.unix_timestamp()).then_some(*at),
         }
     }
 }
