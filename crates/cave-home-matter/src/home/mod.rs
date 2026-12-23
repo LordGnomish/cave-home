@@ -75,6 +75,7 @@ mod tell;
 mod things;
 mod words;
 
+pub use things::PLATFORM;
 pub use words::Language;
 
 use crate::attestation::{Findings, Maker, Trusted};
@@ -114,8 +115,9 @@ const WAITING_REPORTS: usize = 32;
 const TURNS: usize = 8;
 /// How long to wait until a new device has said how it is.
 const INTRODUCTION: Duration = Duration::from_secs(60);
-/// How long a stop waits for a device that is just being added or removed.
-const LAST_WORDS: Duration = Duration::from_secs(20);
+/// How long a stop waits for a device that is just being removed, and for one
+/// that is being added. A program has little time to end in order.
+const LAST_WORDS: Duration = Duration::from_secs(4);
 
 /// The settings of the adapter.
 #[derive(Debug, Clone)]
@@ -196,6 +198,8 @@ pub struct Device {
     pub name: String,
     /// The ids of its entities.
     pub entities: Vec<String>,
+    /// Whether it can be reached at the moment.
+    pub is_there: bool,
 }
 
 /// A device that has just come into the home.
@@ -398,14 +402,16 @@ impl Matter {
         self.inner.describe(self.inner.node_of(entity_id)?).await
     }
 
-    /// Stop listening, and wait until nothing of it runs any more. The devices
-    /// stay in the home and are `unavailable`.
+    /// Stop listening, and wait until nothing of it runs any more, for less
+    /// than ten seconds. The devices stay in the home and are `unavailable`.
     pub async fn stop(self) {
-        // One that is being removed is gone before that.
+        // One that is being removed can hear that before the end.
         let removed = timeout(LAST_WORDS, self.inner.removing.write()).await;
         drop(removed);
         // Nobody hears it if they have ended already.
         let _ = self.stop.send(true);
+        // Now it is gone without having heard it.
+        drop(self.inner.removing.write().await);
         // One that is being added is in the home or not, and nothing between. It
         // gives up by itself if this is too soon.
         let _turn = timeout(LAST_WORDS, self.inner.adding.lock()).await;
@@ -510,6 +516,7 @@ impl Inner {
             id: id(node),
             name: String::new(),
             entities: Vec::new(),
+            is_there: false,
         });
         let has_nothing = has_come && device.entities.is_empty();
         let warnings = [
@@ -548,7 +555,9 @@ impl Inner {
         let (answer, answered) = oneshot::channel();
         let request = way.requests.send(Request::Leave(answer)).await;
         request.map_err(|_| RemoveError::Stopped)?;
-        let has_heard = answered.await.map_err(|_| RemoveError::Stopped)?;
+        // If it ends before the device has said something, the device may have
+        // left the home, and somebody wants it gone.
+        let has_heard = answered.await.unwrap_or(false);
         let _ = way.running.await;
         self.forget(node).await;
         Ok(if has_heard {
@@ -578,6 +587,7 @@ impl Inner {
             orders: waiting,
             requests: asked,
             stop: self.stopped.clone(),
+            is_leaving: false,
             ready: Some(ready),
         };
         let way = Way {

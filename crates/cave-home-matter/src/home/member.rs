@@ -134,6 +134,8 @@ pub struct Member {
     pub orders: mpsc::Receiver<Order>,
     pub requests: mpsc::Receiver<Request>,
     pub stop: watch::Receiver<bool>,
+    /// Whether it is leaving the home.
+    pub is_leaving: bool,
     /// Told once, when the home has the device for the first time.
     pub ready: Option<oneshot::Sender<()>>,
 }
@@ -189,7 +191,11 @@ impl Member {
         if let Some(connection) = &work.connection {
             connection.session.close().await;
         }
-        let _ = self.things.hide();
+        let _ = if self.is_leaving {
+            self.things.remove()
+        } else {
+            self.things.hide()
+        };
     }
 
     async fn look_after(&mut self, work: &mut Work) -> Result<(), Refused> {
@@ -218,6 +224,7 @@ impl Member {
             };
             match next {
                 Next::Request(Request::Leave(told)) => {
+                    self.is_leaving = true;
                     let has_heard = self.leave(work).await;
                     self.things.remove()?;
                     let _ = told.send(has_heard);
@@ -228,6 +235,7 @@ impl Member {
                         id: super::id(self.known.node),
                         name: self.things.name(&work.picture),
                         entities: self.things.ids(),
+                        is_there: work.connection.is_some(),
                     });
                 }
                 Next::Order(order) => work.take(order),
