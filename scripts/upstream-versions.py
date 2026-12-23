@@ -793,16 +793,16 @@ def table(columns, rows):
     return "\n".join(lines)
 
 
-def about_projects(rows, known, names):
+def about_projects(rows, known, every_crate):
     """The first table, and below it the crates that say nothing."""
     yield "### Other projects"
     yield table(["crate", "program", "upstream", "ours", "newest", "behind since", "how far behind"], (
         [row.of.crate, "yes" if row.used else "no", row.of.upstream, ours(row.of, known), row.newest, row.since,
          row.far] for row in rows))
     if quiet := {row.of.crate for row in rows if row.used and row.state == SILENT and not row.of.oldest()}:
-        yield (count(len(quiet), "crate of the program does not say which release it follows",
-                     "crates of the program do not say which release they follow") + f": {short(quiet)}.")
-    if free := names - {row.of.crate for row in rows}:
+        who = count(len(quiet), "crate of the program names", "crates of the program name")
+        yield f"{who} a project without its release: {short(quiet)}."
+    if free := every_crate - {row.of.crate for row in rows}:
         yield f"These follow no other project: {', '.join(sorted(free))}."
 
 

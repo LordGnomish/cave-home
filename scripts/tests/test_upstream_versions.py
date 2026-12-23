@@ -1001,10 +1001,10 @@ class Report(Case):
         self.look()
         row = self.row("porch", "example/lamps")
         self.assertEqual((row["ours"], row["newest"]), ("names no release", "not asked"))
-        self.assertIn("2 crates of the program do not say which release they follow: attic, porch.", self.text)
+        self.assertIn("2 crates of the program name a project without its release: attic, porch.", self.text)
         self.home.crate("attic", 'upstream_repo = "none"')
         self.look()
-        self.assertIn("1 crate of the program does not say which release it follows: porch.", self.text)
+        self.assertIn("1 crate of the program names a project without its release: porch.", self.text)
 
     def test_words_from_elsewhere_stay_in_their_cell(self):
         self.home.crate("porch", 'upstream_repo = "example/lamps"\nupstream_release = "a | b\\n::warning::c <b>"')
