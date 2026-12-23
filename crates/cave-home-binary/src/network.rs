@@ -127,15 +127,20 @@ impl fmt::Display for Place {
 /// The computer can be there before its network: after a power cut the router
 /// often takes longer. And the router can give it another address.
 #[derive(Debug)]
-pub struct Known(Place);
+pub struct Known {
+    place: Place,
+    /// Whether that is surely in the network of the home
+    /// ([`Addresses::is_sure`]).
+    is_sure: bool,
+}
 
 impl Known {
-    pub const fn new(place: Place) -> Self {
-        Self(place)
+    pub const fn new(place: Place, is_sure: bool) -> Self {
+        Self { place, is_sure }
     }
 
     pub const fn place(&self) -> &Place {
-        &self.0
+        &self.place
     }
 
     /// Take in that it is at `now`. If that is news for somebody, return where
@@ -143,13 +148,15 @@ impl Known {
     ///
     /// A computer that has lost its address is no news: it is likely to get the
     /// same one again. An address for which `is_sure` is false may be that of a
-    /// tunnel that is left when the cable is out. It counts as long as there is
-    /// no other.
+    /// tunnel that is left when the cable is out. It counts as long as no sure
+    /// one was there.
     pub fn is_now(&mut self, now: Place, is_sure: bool) -> Option<Place> {
-        let has_none = matches!(self.0.host, Host::Name(_));
         let is_address = matches!(now.host, Host::Address(_));
-        let is_news = is_address && now != self.0 && (is_sure || has_none);
-        is_news.then(|| std::mem::replace(&mut self.0, now))
+        if !is_address || (self.is_sure && !is_sure) {
+            return None;
+        }
+        self.is_sure = is_sure;
+        (now != self.place).then(|| std::mem::replace(&mut self.place, now))
     }
 }
 

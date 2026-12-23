@@ -32,7 +32,7 @@ use cave_home_portal_server::{
 };
 use std::future::Future;
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::time::Duration;
@@ -325,14 +325,20 @@ struct Whereabouts {
 
 impl Whereabouts {
     fn of(devices: Option<&Devices>, page: Option<&Page>) -> io::Result<Self> {
+        // The log says the place, whatever has happened since it was found.
+        let known = |place: &Place, listens_at| {
+            let (now, is_sure) = Place::now(listens_at);
+            Known::new(place.clone(), is_sure && now == *place)
+        };
         let devices = devices.map(|devices| {
-            let known = Known::new(devices.place.clone());
+            let listens_at = devices.listener.local_addr()?;
+            let known = known(&devices.place, listens_at);
             let file = devices.sign_in.path().to_owned();
-            io::Result::Ok((devices.listener.local_addr()?, known, file))
+            io::Result::Ok((listens_at, known, file))
         });
         let page = page.map(|page| {
-            let known = Known::new(page.place.clone());
-            io::Result::Ok((page.listener.local_addr()?, known))
+            let listens_at = page.listener.local_addr()?;
+            io::Result::Ok((listens_at, known(&page.place, listens_at)))
         });
         Ok(Self {
             devices: devices.transpose()?,
@@ -345,7 +351,7 @@ impl Whereabouts {
     async fn follow(mut self, on_the_page: Option<HubAddress>) {
         loop {
             sleep(LOOK_AGAIN).await;
-            let moved = self.look(Place::now, Addresses::others_than, log_line);
+            let moved = self.look(Place::now, Addresses::others_than, is_still_here, log_line);
             if let (Some(on_the_page), Some(address)) = (&on_the_page, moved) {
                 on_the_page.is_now(address);
             }
@@ -353,12 +359,14 @@ impl Whereabouts {
     }
 
     /// Look once. `find` says where others reach what listens at an address, and
-    /// whether that is sure; `others` which more addresses it is open on.
+    /// whether that is sure; `others` which more addresses it is open on; and
+    /// `is_here` whether this computer has an address.
     /// Returns what the page has to say from now on, if that is news.
     fn look(
         &mut self,
         find: impl Fn(SocketAddr) -> (Place, bool),
         others: impl Fn(SocketAddr) -> Vec<Ipv4Addr>,
+        is_here: impl Fn(IpAddr) -> bool,
         mut say: impl FnMut(&str),
     ) -> Option<String> {
         let mut for_devices = None;
@@ -368,8 +376,10 @@ impl Whereabouts {
                 let place = known.place();
                 let password = format!("the password in {}", file.display());
                 match before.host {
-                    Host::Address(before) => say(&devices_have_to_know(place, before, &password)),
-                    Host::Name(_) => say(&where_devices_connect(place, &password)),
+                    Host::Address(before) if !is_here(before) => {
+                        say(&devices_have_to_know(place, before, &password));
+                    }
+                    _ => say(&where_devices_connect(place, &password)),
                 }
                 for_devices = Some(what_a_device_needs(place));
             }
@@ -381,11 +391,11 @@ impl Whereabouts {
                 let place = known.place();
                 let line = where_the_page_is(place, &others(*listens_at));
                 match before.host {
-                    Host::Address(_) => say(&format!(
+                    Host::Address(address) if !is_here(address) => say(&format!(
                         "{line}; it is no longer at http://{before}, and everybody signs in once \
                          more"
                     )),
-                    Host::Name(_) => say(&line),
+                    _ => say(&line),
                 }
                 for_the_page = Some(place.host.to_string());
             }
@@ -396,6 +406,13 @@ impl Whereabouts {
             for_the_page
         }
     }
+}
+
+/// Whether this computer has `address`. It can have several, one of a cable and
+/// one of Wi-Fi for example, and is found at each. Nobody hears of the question:
+/// only an address of its own can be that of a socket (bind(2)).
+fn is_still_here(address: IpAddr) -> bool {
+    UdpSocket::bind((address, 0)).is_ok()
 }
 
 /// Where the devices of the home connect. The words are those on the page of a

@@ -26,6 +26,8 @@ const NAME: &str = "CAVE_HOME_OPTIONS";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Trouble {
     Unreadable(ErrorKind),
+    /// This remark can take the options with it.
+    Remark(String),
     /// One of the options is not right.
     Option(ParseError),
     /// It is right, and does not start a home.
@@ -36,6 +38,11 @@ impl fmt::Display for Trouble {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unreadable(reason) => write!(f, "the file cannot be read ({reason})"),
+            Self::Remark(remark) => write!(
+                f,
+                "the remark `{remark}` ends with a `\\`, and with that the line below it may not \
+                 count: leave the `\\` out"
+            ),
             Self::Option(error) => error.fmt(f),
             Self::NotForAHome(option) => write!(f, "`{option}` starts no home: leave it out"),
         }
@@ -49,8 +56,10 @@ impl std::error::Error for Trouble {}
 /// # Errors
 /// The home would not start with it.
 pub fn read(path: &Path) -> Result<Option<ConfigLayer>, Trouble> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => in_text(&text).map(Some),
+    match std::fs::read(path) {
+        // A letter that is none makes no difference in a remark, and is a slip
+        // in an option.
+        Ok(text) => in_text(&String::from_utf8_lossy(&text)).map(Some),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(Trouble::Unreadable(error.kind())),
     }
@@ -61,6 +70,9 @@ pub fn read(path: &Path) -> Result<Option<ConfigLayer>, Trouble> {
 /// # Errors
 /// The home would not start with it.
 pub fn in_text(text: &str) -> Result<ConfigLayer, Trouble> {
+    if let Some(remark) = remark_that_goes_on(text) {
+        return Err(Trouble::Remark(remark.to_owned()));
+    }
     let words: Vec<String> = std::iter::once("run".to_owned())
         .chain(words_in(text))
         .collect();
@@ -75,20 +87,44 @@ pub fn in_text(text: &str) -> Result<ConfigLayer, Trouble> {
     }
 }
 
+/// A remark that ends with a backslash, right before the options. systemd took
+/// the next line for a part of it before version 254, and Debian 12 has 252.
+fn remark_that_goes_on(text: &str) -> Option<&str> {
+    let mut lines = text
+        .split('\n')
+        .map(|line| line.trim_start_matches(is_space));
+    let mut before = lines.next()?;
+    lines.find_map(|line| {
+        let remark = std::mem::replace(&mut before, line);
+        let goes_on = remark.starts_with(['#', ';']) && remark.ends_with('\\');
+        (goes_on && line.starts_with(NAME)).then_some(remark)
+    })
+}
+
+/// Whether there is space at `c` for systemd. One that a web page has put
+/// between two words is a letter like any other.
+const fn is_space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\r')
+}
+
+const fn ends_line(c: char) -> bool {
+    matches!(c, '\n' | '\r')
+}
+
 /// The options in `text` as the service gets them, a word for each.
 #[must_use]
 pub fn words_in(text: &str) -> Vec<String> {
     let mut left = text.chars().peekable();
     let mut options = String::new();
     while let Some(&first) = left.peek() {
-        if first.is_whitespace() {
+        if is_space(first) {
             left.next();
         } else if matches!(first, '#' | ';') {
             rest_of_line(&mut left);
         } else {
             let mut name = String::new();
             let ends = left.by_ref().find(|&c| {
-                let ends = matches!(c, '=' | '\n');
+                let ends = c == '=' || ends_line(c);
                 if !ends {
                     name.push(c);
                 }
@@ -97,7 +133,7 @@ pub fn words_in(text: &str) -> Vec<String> {
             if ends == Some('=') {
                 let value = value(&mut left);
                 // The last one counts.
-                if name.trim_end() == NAME {
+                if name.trim_end_matches(is_space) == NAME {
                     options = value;
                 }
             }
@@ -109,7 +145,7 @@ pub fn words_in(text: &str) -> Vec<String> {
 type Letters<'a> = Peekable<Chars<'a>>;
 
 fn rest_of_line(left: &mut Letters<'_>) {
-    left.by_ref().find(|&c| c == '\n');
+    left.by_ref().find(|&c| ends_line(c));
 }
 
 /// What stands behind the `=`: parts in quotes and without, one after the
@@ -119,21 +155,21 @@ fn value(left: &mut Letters<'_>) -> String {
     let mut value = String::new();
     while let Some(first) = left.next() {
         match first {
-            '\n' => break,
+            c if ends_line(c) => break,
             '\'' => value.extend(left.by_ref().take_while(|&c| c != '\'')),
             '"' => in_double_quotes(left, &mut value),
-            c if c.is_whitespace() => {}
+            c if is_space(c) => {}
             // Without quotes it goes to the end of the line.
             c => {
                 let mut bare = String::new();
                 let mut next = Some(c);
-                while let Some(c) = next.filter(|&c| c != '\n') {
+                while let Some(c) = next.filter(|&c| !ends_line(c)) {
                     // A line that goes on in the next one.
                     let c = if c == '\\' { left.next() } else { Some(c) };
-                    bare.extend(c.filter(|&c| c != '\n'));
+                    bare.extend(c.filter(|&c| !ends_line(c)));
                     next = left.next();
                 }
-                value.push_str(bare.trim_end());
+                value.push_str(bare.trim_end_matches(is_space));
                 break;
             }
         }
@@ -173,7 +209,7 @@ fn parted(options: &str) -> Vec<String> {
         } else if quote.is_none() && matches!(c, '"' | '\'') {
             quote = Some(c);
             word.get_or_insert_default();
-        } else if quote.is_none() && c.is_whitespace() {
+        } else if quote.is_none() && is_space(c) {
             words.extend(word.take());
         } else {
             word.get_or_insert_default().push(c);
