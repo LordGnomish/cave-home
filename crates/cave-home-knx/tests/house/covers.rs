@@ -455,3 +455,55 @@ async fn a_command_that_comes_through_late() -> TestResult {
     command(&interface, "3/1/1", UP).await?;
     hub.stop().await
 }
+
+/// A place somebody wanted it at before is nothing to a command for all blinds.
+#[tokio::test]
+async fn all_blinds_close_after_one_was_half_open() -> TestResult {
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "cover:\n  - {name: Shutter, move_long_address: [3/0/1, 3/0/0], move_short_address: \
+                3/1/1, travelling_time_down: 0.2, travelling_time_up: 0.2}\n  - {name: All, \
+                move_long_address: 3/0/0}";
+    let hub = Hub::start(&interface, text).await?;
+    interface.says("3/0/1", DOWN)?;
+    hub.until_it_is("cover.shutter", "closed").await?;
+    let half = json!({ "position": 50 });
+    hub.call("cover.set_cover_position", "cover.shutter", half)
+        .await?;
+    command(&interface, "3/0/1", UP).await?;
+    command(&interface, "3/1/1", UP).await?;
+    hub.until_it_is("cover.shutter", "open").await?;
+    hub.call("cover.close_cover", "cover.all", json!({}))
+        .await?;
+    command(&interface, "3/0/0", DOWN).await?;
+    hub.until_it_is("cover.shutter", "closed").await?;
+    assert_eq!(hub.attributes("cover.shutter")["current_position"], 0);
+    // The next thing the hub says is no stop.
+    hub.call("cover.open_cover", "cover.shutter", json!({}))
+        .await?;
+    command(&interface, "3/0/1", UP).await?;
+    hub.stop().await
+}
+
+/// A finger on a slider, while something else is on its way to the bus.
+#[tokio::test]
+async fn the_last_of_many_places_counts() -> TestResult {
+    let (interface, hub) = closed("light: {name: Lamp, address: 1/0/1}\n").await?;
+    let to = |position: u8| {
+        let data = json!({ "position": position });
+        hub.call("cover.set_cover_position", "cover.shutter", data)
+    };
+    to(40).await?;
+    command(&interface, "3/0/1", UP).await?;
+    command(&interface, "3/1/1", UP).await?;
+    hub.until_it_is("cover.shutter", "open").await?;
+    let at = hub.attributes("cover.shutter")["current_position"].as_u64();
+    let at = u8::try_from(at.ok_or("no position")?)?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(50));
+    let lamp = hub.call("light.turn_on", "light.lamp", json!({}));
+    let all = tokio::join!(lamp, to(60), to(70), to(99), to(at));
+    all.0.and(all.1).and(all.2).and(all.3).and(all.4)?;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let position = hub.attributes("cover.shutter")["current_position"].as_u64();
+    assert!(position.is_some_and(|at| at < 60), "{position:?}");
+    hub.stop().await
+}
