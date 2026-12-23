@@ -295,8 +295,16 @@ async fn a_light_can_show_what_its_strip_can() -> TestResult {
         let asked = strip.times("GET /json/cfg");
         assert_eq!(asked, usize::from(bits == 7), "{bits}");
     }
-    // A white from warm to cold is what it shows when all of its white is on, and
-    // nothing else. Less of it is a color.
+    hub.stop().await
+}
+
+/// It shows a white from warm to cold when all of its white is on and nothing
+/// else. Less of it is a color.
+#[tokio::test]
+async fn a_light_that_shows_all_of_its_white_says_how_warm_it_is() -> TestResult {
+    let strip = Strip::plug_in(television()).await?;
+    let hub = Hub::with(&[&strip])?;
+    let id = "light.television";
     for (bits, color, mode, rgb) in [
         (7, [0, 0, 0, 255], "color_temp", [255, 212, 178]),
         (7, [0, 0, 0, 128], "rgbw", [128, 128, 128]),
@@ -399,8 +407,8 @@ async fn a_strip_without_time_for_its_configuration_is_asked_again() -> TestResu
         ..quick()
     };
     let hub = Hub::at_pace(&[&strip], pace)?;
-    let modes = json!(["color_temp", "rgbww"]);
-    hub.until_it_has("light.television", "supported_color_modes", modes)
+    let both = json!(["color_temp", "rgbww"]);
+    hub.until_it_has("light.television", "supported_color_modes", both)
         .await?;
     assert_eq!(strip.times("GET /json/cfg"), 2);
     hub.stop().await
@@ -554,6 +562,29 @@ async fn a_strip_that_is_updated_is_asked_again_what_it_can_do() -> TestResult {
     hub.stop().await
 }
 
+/// Somebody has taken it out in the app. It is unavailable, and no light of the
+/// strip any more.
+#[tokio::test]
+async fn the_light_for_the_whole_strip_names_the_parts_that_there_are() -> TestResult {
+    let strip = Strip::plug_in(television()).await?;
+    strip.with(|model| {
+        model.state["seg"] = json!([part(0, 0, 20), part(2, 20, 40), part(4, 40, 60)]);
+    });
+    let hub = Hub::with(&[&strip])?;
+    let id = "light.television_main";
+    let parts = [
+        "light.television",
+        "light.television_segment_2",
+        "light.television_segment_4",
+    ];
+    hub.until_it_has(id, "group_entities", json!(parts)).await?;
+    strip.app(|model| model.state["seg"] = json!([part(0, 0, 40), part(4, 40, 60)]));
+    hub.until_it_is(parts[1], "unavailable").await?;
+    hub.until_it_has(id, "group_entities", json!([parts[0], parts[2]]))
+        .await?;
+    hub.stop().await
+}
+
 /// It was away for a moment, or somebody has put other files on it. The date of
 /// its presets is the same: it does not know the time.
 #[tokio::test]
@@ -619,7 +650,7 @@ async fn a_strip_that_does_not_tell_everything_is_in_the_home() -> TestResult {
     strip.says("/json/eff", Says::Text(503, r#"{"error":3}"#.to_owned()));
     strip.says("/json/pal", Says::Text(200, "x".repeat(70_000)));
     strip.says("/presets.json", Says::Text(200, "[1, 2".to_owned()));
-    let nightlight = strip.with(|model| model.state["nl"].take());
+    let before = strip.with(|model| model.state["nl"].take());
     let hub = Hub::with(&[&strip])?;
     hub.until_it_is(id, "on").await?;
     assert_eq!(hub.attribute(id, "effect_list"), json!([]));
@@ -630,7 +661,7 @@ async fn a_strip_that_does_not_tell_everything_is_in_the_home() -> TestResult {
     // It is asked again until it does.
     strip.with(|model| model.presets = json!({ "1": { "n": "Film" } }));
     strip.is_well();
-    strip.app(|model| model.state["nl"] = nightlight);
+    strip.app(|model| model.state["nl"] = before);
     hub.until_it_has(id, "effect", json!("Solid")).await?;
     hub.until_it_is(palette, "Default").await?;
     hub.until_it_is(night_light, "off").await?;
