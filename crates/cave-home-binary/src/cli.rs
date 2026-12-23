@@ -434,6 +434,65 @@ mod tests {
     }
 
     #[test]
+    fn the_plan_of_run_is_a_command_of_its_own_with_the_options_of_run() -> TestResult {
+        let mut flags = ConfigLayer::empty(Layer::Flags);
+        assert_eq!(
+            parse(&argv(&["run", "--plan"]))?,
+            Command::Plan {
+                flags: Box::new(flags.clone())
+            }
+        );
+        flags.bind_port = Some(4001);
+        flags.role = Some(NodeRole::Ml);
+        // Wherever it stands.
+        for line in [
+            ["run", "--plan", "--port", "4001", "--role", "ml"],
+            ["run", "--port", "4001", "--plan", "--role", "ml"],
+            ["run", "--port", "4001", "--role", "ml", "--plan"],
+        ] {
+            assert_eq!(
+                parse(&argv(&line))?,
+                Command::Plan {
+                    flags: Box::new(flags.clone())
+                },
+                "{line:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_plan_belongs_to_run_only() {
+        for command in ["server", "serve", "agent", "etcd"] {
+            assert_eq!(
+                parse(&argv(&[command, "--plan"])).err(),
+                Some(ParseError::UnknownFlag("--plan".to_string())),
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn run_takes_every_option_of_server() -> TestResult {
+        let options = [
+            ["--name", "home1"],
+            ["--role", "secondary"],
+            ["--data-dir", "/srv/ch"],
+            ["--bind", "127.0.0.2"],
+            ["--port", "4001"],
+            ["--device-bind", "127.0.0.3"],
+            ["--device-port", "4002"],
+            ["--log-level", "debug"],
+        ];
+        for [option, value] in options {
+            let flags = flags_of(&["run", option, value])?;
+            assert_ne!(flags, ConfigLayer::empty(Layer::Flags), "{option}");
+            assert_eq!(flags, flags_of(&["server", option, value])?, "{option}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn server_boots_the_control_plane_role() -> TestResult {
         assert!(matches!(
             parse(&argv(&["server"]))?,
