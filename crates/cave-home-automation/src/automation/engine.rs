@@ -15,7 +15,7 @@ use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 
 use crate::automation::conditions::Condition;
-use crate::automation::triggers::Trigger;
+use crate::automation::triggers::{Trigger, Watch};
 use crate::error::HassResult;
 use crate::event_bus::{Event, EventBus, ListenerFn, MATCH_ALL};
 use crate::scene::SceneRegistry;
@@ -132,6 +132,7 @@ impl AutomationEngine {
                 .subscribed_event_type()
                 .unwrap_or(MATCH_ALL)
                 .to_owned();
+            let watch = Watch::new(trigger, &self.sm);
             let id = config.id.clone();
             let automations = self.automations.clone();
             let sm = self.sm.clone();
@@ -142,11 +143,11 @@ impl AutomationEngine {
             let actions = config.actions.clone();
             let alias = config.alias.clone().unwrap_or_else(|| id.clone());
             let cb: ListenerFn = Arc::new(move |event: &Event| {
-                let enabled = automations.read().get(&id).is_some_and(|a| a.enabled);
-                if !enabled {
-                    return;
-                }
-                if !trigger.matches(event, Some(&sm)).unwrap_or(false) {
+                // A rule that is turned off watches as well: what changes in
+                // the meantime is no news when it is turned on again.
+                let reacts = watch.reacts(event, &sm).unwrap_or(false);
+                let enabled = || automations.read().get(&id).is_some_and(|a| a.enabled);
+                if !reacts || !enabled() {
                     return;
                 }
                 if !conditions.iter().all(|c| c.evaluate(&sm).unwrap_or(false)) {

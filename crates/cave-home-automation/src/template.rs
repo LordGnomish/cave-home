@@ -223,13 +223,17 @@ impl Template {
     }
 
     /// Render returning the result coerced to a boolean — used by the
-    /// `template` condition.
+    /// `template` trigger. True are `true`, `yes`, `on`, `enable` and every
+    /// number but 0. (The `template` condition takes `true` alone.)
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/condition.py::async_template`
+    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py::result_as_boolean`
     pub fn render_bool(&self, variables: &Value) -> HassResult<bool> {
         let rendered = self.render(variables)?;
         let lower = rendered.trim().to_ascii_lowercase();
-        Ok(matches!(lower.as_str(), "true" | "yes" | "on" | "1"))
+        let is_number_but_zero = lower
+            .parse::<f64>()
+            .is_ok_and(|n| n.is_finite() && n.abs() > 0.0);
+        Ok(is_number_but_zero || matches!(lower.as_str(), "true" | "yes" | "on" | "enable"))
     }
 }
 

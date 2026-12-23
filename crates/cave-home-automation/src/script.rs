@@ -15,7 +15,7 @@ use serde_json::Value;
 use tokio::time::sleep;
 
 use crate::automation::conditions::Condition;
-use crate::automation::triggers::Trigger;
+use crate::automation::triggers::{Trigger, Watch};
 use crate::context::Context;
 use crate::error::{HassError, HassResult};
 use crate::event_bus::{EVENT_STATE_CHANGED, Event, EventBus, ListenerFn};
@@ -238,7 +238,7 @@ async fn wait_for_trigger(
 ) -> HassResult<()> {
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     let tx = Arc::new(Mutex::new(Some(tx)));
-    let trigger_clone = trigger.clone();
+    let watch = Watch::new(trigger.clone(), &rctx.sm);
     let sm_for_listener = rctx.sm.clone();
     let event_type = trigger
         .subscribed_event_type()
@@ -246,10 +246,7 @@ async fn wait_for_trigger(
     let cb: ListenerFn = {
         let tx_for_cb = tx.clone();
         Arc::new(move |event: &Event| {
-            if trigger_clone
-                .matches(event, Some(&sm_for_listener))
-                .unwrap_or(false)
-            {
+            if watch.reacts(event, &sm_for_listener).unwrap_or(false) {
                 // Take the sender out first so the lock is released before
                 // the waiter is woken.
                 let sender = tx_for_cb.lock().take();
