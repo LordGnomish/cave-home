@@ -5,10 +5,14 @@
 //!
 //! # Upstream: `home-assistant/core@456202325ac4:homeassistant/components/automation/__init__.py`
 
+pub(crate) mod checks;
 pub mod conditions;
 pub mod engine;
+mod lists;
 pub mod places;
+pub mod plan;
 pub(crate) mod rule;
+mod services;
 pub mod triggers;
 pub(crate) mod watch;
 
@@ -16,6 +20,7 @@ pub use conditions::Condition;
 pub use engine::{
     Automation, AutomationConfig, AutomationEngine, AutomationHandle, EVENT_AUTOMATION_TRIGGERED,
 };
+pub use plan::Plan;
 pub use triggers::Trigger;
 
 // Re-export script Action so the prelude is complete.

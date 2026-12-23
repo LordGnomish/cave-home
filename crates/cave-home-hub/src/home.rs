@@ -30,7 +30,7 @@ const SOON: Duration = Duration::from_secs(1);
 
 /// How long the stop waits for a task that does not let go of its thread. It
 /// is as long as device messaging waits for a device that does not read.
-const PATIENCE: Duration = Duration::from_secs(5);
+pub const PATIENCE: Duration = Duration::from_secs(5);
 
 /// The settings of a home.
 ///
@@ -63,7 +63,7 @@ pub struct PreparedHome(Home);
 
 /// What the clones of a [`Home`] share.
 pub struct Inner {
-    bus: Arc<dyn EventBus>,
+    pub bus: Arc<dyn EventBus>,
     pub states: Arc<StateMachine>,
     pub services: Arc<ServiceRegistry>,
     pub engine: AutomationEngine,
@@ -160,7 +160,11 @@ impl Home {
     /// Everything the home has started ends, wherever it is, and what has
     /// changed last is written. From then on every change is
     /// [`Refused::Stopped`]; what the home knew can still be read. Another home
-    /// can start with the data folder. A second stop waits for the first and
+    /// can start with the data folder.
+    ///
+    /// Rules for this moment (`trigger: homeassistant`, `event: shutdown`) come
+    /// to their end first, for which the home waits five seconds at most. A
+    /// second stop waits for the first and
     /// does nothing.
     ///
     /// Not to be called from a task of the home itself, a
@@ -185,6 +189,8 @@ impl Home {
 
     /// The bus of the home: `state_changed` for every state, `call_service`
     /// for every call, `automation_triggered` for every automation that begins,
+    /// `homeassistant_start` and `homeassistant_started` a moment after the
+    /// start, `homeassistant_stop` before the stop,
     /// and whatever the parts of the program tell each other.
     ///
     /// A listener runs on the thread and inside the call that fires the event,
@@ -279,10 +285,8 @@ fn engine(
         .with_entity_ids(entity_of)
 }
 
-/// The entity that would stand for `automation` in Home Assistant, by which a
-/// rule from there may ask for it. This home has no such entities yet: two
-/// automations with one name get the same id, where Home Assistant numbers the
-/// second one.
+/// The entity that stands for `automation`, by the id it would have in Home
+/// Assistant. The engine numbers those that would get the same.
 fn entity_of(automation: &AutomationConfig) -> String {
     let id = &automation.id;
     let name = automation.alias.as_ref().unwrap_or(id);
@@ -332,6 +336,7 @@ impl PreparedHome {
         let (inner, changed) = (Arc::downgrade(&home.inner), home.inner.changed.clone());
         if let Some(runtime) = home.inner.runtime.lock().as_ref() {
             runtime.spawn(keep(inner, changed));
+            home.inner.serve_rules(runtime);
         }
         home
     }
@@ -396,6 +401,7 @@ impl Inner {
         let Some(runtime) = place.take() else {
             return Ok(());
         };
+        self.tell_the_stop(&runtime);
         // The change that is being made comes to its end first.
         self.running.lock().set(false);
         let rules = std::mem::take(&mut *self.rules.lock());
