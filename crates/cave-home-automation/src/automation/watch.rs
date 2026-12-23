@@ -37,7 +37,7 @@ pub trait Follower: Send + Sync {
     ///
     /// Until this returns the trigger can neither fire again nor be dropped,
     /// so it does not wait for anything and leaves the trigger alone.
-    fn start(&self, context: Context);
+    fn start(self: Arc<Self>, context: Context);
 }
 
 /// A trigger that is attached to a home. It ends when this is dropped: from
@@ -262,7 +262,7 @@ impl Watch {
             memory.waits.end();
         }
         if verdict.fires && self.lasting.is_zero() {
-            self.follower.start(event.context.clone());
+            self.follower.clone().start(event.context.clone());
         } else if verdict.fires && self.follower.is_on() {
             self.begin_wait(&mut memory, event.context.clone());
         }
@@ -273,7 +273,7 @@ impl Watch {
     fn is_time(&self) {
         let memory = self.memory.lock();
         if !memory.is_over {
-            self.follower.start(Context::new());
+            self.follower.clone().start(Context::new());
         }
         drop(memory);
     }
@@ -311,7 +311,7 @@ impl Watch {
                 memory.waits.next.push_front(wait);
                 return Some(until);
             }
-            self.follower.start(wait.context);
+            self.follower.clone().start(wait.context);
         }
         drop(memory);
         None

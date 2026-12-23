@@ -7,8 +7,10 @@
 //! # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/script.py`
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use futures::future::BoxFuture;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -143,96 +145,105 @@ impl Script {
     ///
     /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/script.py::Script.async_run`
     pub async fn run(&self, ctx: &ScriptContext, context: Option<Context>) -> HassResult<()> {
-        let cx = context.unwrap_or_default();
-        run_sequence(&self.sequence, ctx, &cx).await
+        let context = context.unwrap_or_default();
+        self.run_until(ctx, &context, Arc::default()).await
+    }
+
+    /// The same for a run that somebody can end. With `is_over` set there is
+    /// no further step, and this does not return any more: whoever sets it
+    /// drops the run.
+    pub(crate) async fn run_until(
+        &self,
+        home: &ScriptContext,
+        context: &Context,
+        is_over: Arc<AtomicBool>,
+    ) -> HassResult<()> {
+        let run = Run {
+            home,
+            context,
+            is_over,
+        };
+        run.steps(&self.sequence).await
     }
 }
 
-#[allow(clippy::too_many_lines)]
-async fn run_sequence(
-    sequence: &[Action],
-    rctx: &ScriptContext,
-    context: &Context,
-) -> HassResult<()> {
-    for action in sequence {
-        execute(action, rctx, context).await?;
-    }
-    Ok(())
-}
-
-fn execute<'a>(
-    action: &'a Action,
-    rctx: &'a ScriptContext,
+/// A script while it runs.
+struct Run<'a> {
+    home: &'a ScriptContext,
     context: &'a Context,
-) -> futures::future::BoxFuture<'a, HassResult<()>> {
-    Box::pin(async move {
-        match action {
-            Action::Service {
-                domain,
-                service,
-                data,
-            } => {
-                rctx.services
-                    .call(
-                        domain,
-                        service,
-                        Some(data.clone()),
-                        Some(context.clone()),
-                        false,
-                    )
-                    .await?;
-                Ok(())
+    is_over: Arc<AtomicBool>,
+}
+
+impl Run<'_> {
+    async fn steps(&self, steps: &[Action]) -> HassResult<()> {
+        for step in steps {
+            if self.is_over.load(Ordering::SeqCst) {
+                return std::future::pending().await;
             }
-            Action::Scene { scene_id } => {
-                let scene = rctx
-                    .scenes
-                    .get(scene_id)
-                    .ok_or_else(|| HassError::Other(format!("unknown scene: {scene_id}")))?;
-                scene.activate(&rctx.sm, Some(context.clone()))
-            }
-            Action::Delay { milliseconds } => {
-                let time = Duration::from_millis(*milliseconds);
-                rctx.sm.clock().sleep(time).await;
-                Ok(())
-            }
-            Action::WaitForTrigger {
-                trigger,
-                timeout_ms,
-            } => wait_for_trigger(trigger, *timeout_ms, rctx).await,
-            Action::Repeat { count, sequence } => {
-                for _ in 0..*count {
-                    run_sequence(sequence, rctx, context).await?;
-                }
-                Ok(())
-            }
-            Action::Choose { choose, default } => {
-                for branch in choose {
-                    if all_met(&branch.conditions, &rctx.sm) {
-                        return run_sequence(&branch.sequence, rctx, context).await;
-                    }
-                }
-                run_sequence(default, rctx, context).await
-            }
-            Action::If {
-                condition,
-                then,
-                otherwise,
-            } => {
-                if all_met(std::slice::from_ref(condition), &rctx.sm) {
-                    run_sequence(then, rctx, context).await
-                } else {
-                    run_sequence(otherwise, rctx, context).await
-                }
-            }
+            self.step(step).await?;
         }
-    })
+        Ok(())
+    }
+
+    fn step<'a>(&'a self, step: &'a Action) -> BoxFuture<'a, HassResult<()>> {
+        let home = self.home;
+        Box::pin(async move {
+            match step {
+                Action::Service {
+                    domain,
+                    service,
+                    data,
+                } => {
+                    let (data, context) = (Some(data.clone()), Some(self.context.clone()));
+                    let call = home.services.call(domain, service, data, context, false);
+                    call.await.map(|_| ())
+                }
+                Action::Scene { scene_id } => {
+                    let scene = home
+                        .scenes
+                        .get(scene_id)
+                        .ok_or_else(|| HassError::Other(format!("unknown scene: {scene_id}")))?;
+                    scene.activate(&home.sm, Some(self.context.clone()))
+                }
+                Action::Delay { milliseconds } => {
+                    let time = Duration::from_millis(*milliseconds);
+                    home.sm.clock().sleep(time).await;
+                    Ok(())
+                }
+                Action::WaitForTrigger {
+                    trigger,
+                    timeout_ms,
+                } => wait_for_trigger(trigger, *timeout_ms, home).await,
+                Action::Repeat { count, sequence } => {
+                    for _ in 0..*count {
+                        self.steps(sequence).await?;
+                    }
+                    Ok(())
+                }
+                Action::Choose { choose, default } => {
+                    let fits = |branch: &&ChooseBranch| all_met(&branch.conditions, &home.sm);
+                    let branch = choose.iter().find(fits);
+                    self.steps(branch.map_or(default, |branch| &branch.sequence))
+                        .await
+                }
+                Action::If {
+                    condition,
+                    then,
+                    otherwise,
+                } => {
+                    let is_met = all_met(std::slice::from_ref(condition), &home.sm);
+                    self.steps(if is_met { then } else { otherwise }).await
+                }
+            }
+        })
+    }
 }
 
 /// A step that waits for a trigger, and goes on when it fires.
 struct Waiting(Mutex<Option<oneshot::Sender<()>>>);
 
 impl Follower for Waiting {
-    fn start(&self, _context: Context) {
+    fn start(self: Arc<Self>, _context: Context) {
         // Take the sender out first so the lock is released before the waiter
         // is woken.
         let sender = self.0.lock().take();
