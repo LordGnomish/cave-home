@@ -7,7 +7,8 @@ use crate::stick::{Noise, Stick};
 use crate::support::{
     Scratch, TestResult, add, config, hear, is_set_up, is_so, running, start, value, waiting,
 };
-use cave_home_zigbee::mesh::{Eui64, Mesh, MeshError, MeshEvent, Stage};
+use cave_home_zigbee::ezsp::ncp::{Callback, Ncp};
+use cave_home_zigbee::mesh::{Eui64, Mesh, MeshError, MeshEvent, Port, Stage};
 use std::collections::HashMap;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -409,5 +410,102 @@ async fn a_device_that_is_removed_leaves() -> TestResult {
     let mesh = start(&stick, &scratch).await?;
     assert!(mesh.devices().is_empty());
     mesh.stop().await?;
+    Ok(())
+}
+
+/// It takes the question for its reports and says nothing. That is no reason
+/// not to give it its number, nor to ask it for ever.
+#[tokio::test]
+async fn a_device_that_ignores_a_question_is_set_up_all_the_same() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mut settings = config(&stick, &scratch);
+    settings.timing.answer = Duration::from_millis(100);
+    let mesh = Mesh::start(settings)?;
+    running(&mesh).await?;
+    let ignorant = |device: Device| Device {
+        ignores: vec![0x06],
+        ..device
+    };
+    let devices = vec![
+        ignorant(Device::zone(DOOR, 0x0015)),
+        ignorant(Device::plug(PLUG)),
+    ];
+    mesh.permit_join(Duration::from_secs(100)).await?;
+    for device in devices {
+        assert!(stick.with(|world| world.join(device)));
+    }
+    let start = Instant::now();
+    while !(is_set_up(&mesh, DOOR) && is_set_up(&mesh, PLUG)) {
+        assert!(start.elapsed() < crate::support::WAIT, "never set up");
+        // The sensor says something now and then, as they do.
+        stick.with(|world| world.act(DOOR, Device::ask_for_zone));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(stick.with(|world| world.device(DOOR).zone).is_some());
+    mesh.stop().await?;
+    Ok(())
+}
+
+/// Somebody presses the button for a reset once more, while the hub is still
+/// at it.
+#[tokio::test]
+async fn a_device_that_is_set_back_meanwhile_is_told_again() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mesh = start(&stick, &scratch).await?;
+    mesh.permit_join(Duration::from_secs(100)).await?;
+    let climate = Device {
+        delay: Duration::from_millis(20),
+        ..Device::climate(CLIMATE)
+    };
+    assert!(stick.with(|world| world.join(climate)));
+    is_so("the first reports are set up", || {
+        stick.with(|world| world.device(CLIMATE).reporting.len() == 2)
+    })
+    .await?;
+    let again = stick.with(|world| {
+        world.device(CLIMATE).reset();
+        let device = world.device(CLIMATE).clone();
+        world.join(device)
+    });
+    assert!(again);
+    is_so("all reports are set up", || {
+        stick.with(|world| world.device(CLIMATE).reporting.len() == 4)
+    })
+    .await?;
+    is_so("it is set up", || is_set_up(&mesh, CLIMATE)).await?;
+    mesh.stop().await?;
+    Ok(())
+}
+
+/// "DATA Frame Flow Control": what the hub cannot take yet stays in the stick,
+/// and commands are answered all the same.
+#[tokio::test]
+async fn a_hub_that_is_busy_holds_the_stick_back() -> TestResult {
+    let stick = Stick::new(14).await?;
+    let port = Port::Network {
+        address: stick.port.to_string(),
+    };
+    let (ncp, mut callbacks) = Ncp::connect(port.open().await?).await?;
+    let sent: Vec<i8> = (0..3).flat_map(|_| i8::MIN..=i8::MAX).collect();
+    stick.with(|world| {
+        for number in &sent {
+            world.chatter(*number);
+        }
+    });
+    is_so("the stick is held back", || {
+        stick.with(|world| world.held) > 1
+    })
+    .await?;
+    assert_eq!(ncp.eui64().await?, stick.with(|world| world.address));
+    let mut heard = Vec::new();
+    while heard.len() < sent.len() {
+        let callback = tokio::time::timeout(crate::support::WAIT, callbacks.recv()).await?;
+        if let Some(Callback::Energy { rssi, .. }) = callback {
+            heard.push(rssi);
+        }
+    }
+    assert_eq!(heard, sent);
     Ok(())
 }

@@ -63,6 +63,8 @@ pub struct World {
     pub plugged: bool,
     pub noise: Noise,
     pub connections: u32,
+    /// How often the hub has said that it is busy.
+    pub held: u32,
     /// Commands that are not in the documents that were read.
     pub unknown: Vec<u16>,
     /// Refuse this many messages because there is no room for them.
@@ -148,6 +150,11 @@ impl World {
 
     pub fn is_open(&self) -> bool {
         self.open_until.is_some_and(|until| Instant::now() < until)
+    }
+
+    /// Have the stick tell something of no meaning.
+    pub fn chatter(&mut self, number: i8) {
+        self.at(Duration::ZERO, Callback::Energy(11, number));
     }
 
     fn at(&mut self, delay: Duration, callback: Callback) {
@@ -604,6 +611,7 @@ impl World {
 
     /// Take what the hub has written.
     fn read(&mut self, ash: &mut Ash, bytes: &[u8], sequence: &mut u8) {
+        let before = ash.held_until;
         let heard = self.line(bytes.to_vec()).concat();
         for heard in ash.hear(&heard) {
             match heard {
@@ -622,6 +630,9 @@ impl World {
                     }
                 }
             }
+        }
+        if ash.held_until > before {
+            self.held += 1;
         }
     }
 
@@ -664,6 +675,7 @@ impl Stick {
             plugged: true,
             noise: Noise::default(),
             connections: 0,
+            held: 0,
             unknown: Vec::new(),
             no_room: 0,
             later: VecDeque::new(),

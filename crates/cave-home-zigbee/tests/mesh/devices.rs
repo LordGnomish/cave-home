@@ -35,6 +35,8 @@ pub struct Device {
     pub code_key: Option<[u8; 16]>,
     /// Whether it reports, or refuses to.
     pub reports: bool,
+    /// Commands of the foundation that it takes and never answers.
+    pub ignores: Vec<u8>,
     pub endpoints: Vec<Endpoint>,
     pub attributes: BTreeMap<(u8, u16, u16), Attribute>,
     pub bindings: BTreeSet<(u8, u16)>,
@@ -73,6 +75,7 @@ impl Device {
             delay: Duration::ZERO,
             code_key: None,
             reports: true,
+            ignores: Vec::new(),
             endpoints,
             attributes,
             bindings: BTreeSet::new(),
@@ -351,6 +354,7 @@ impl Device {
         payload: &[u8],
     ) -> Option<(u8, Vec<u8>)> {
         match command {
+            ignored if self.ignores.contains(&ignored) => None,
             0x00 => {
                 let records = payload.chunks_exact(2).flat_map(|id| {
                     let attribute = u16::from_le_bytes([id[0], id[1]]);
