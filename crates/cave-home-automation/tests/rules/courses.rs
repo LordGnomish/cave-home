@@ -252,3 +252,12 @@ async fn the_triggers_and_conditions_of_a_rule() -> TestResult {
     )
     .await
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_rules_of_a_household() -> TestResult {
+    compare(
+        include_str!("courses/home.txt"),
+        include_str!("courses/home.json"),
+    )
+    .await
+}
