@@ -97,21 +97,33 @@ fn reported(domain: Domain, state: &State) -> EntityState {
     let mut shown = EntityState::on_off(&state.state);
     let attribute = |name: &str| state.attributes.get(name);
     let number = |name: &str| attribute(name).and_then(Value::as_f64);
+    let text = |name: &str| {
+        let text = attribute(name).and_then(Value::as_str);
+        text.filter(|text| !text.is_empty())
+    };
+    if let Some(class) = text("device_class") {
+        shown = shown.with_string("device_class", class);
+    }
     let (name, value) = match domain {
         Domain::Cover => ("position", number("current_position")),
         Domain::Climate => ("current_temperature", number("current_temperature")),
-        // The state of a sensor is what it measures, as text. Rust reads `nan`
-        // and `inf` as numbers too.
+        // The state of a sensor is text. Home Assistant takes it for a number
+        // if it has a unit or a state class (frontend 20260429.4,
+        // src/common/number/format_number.ts, `isNumericFromAttributes`): the
+        // version "14.10" stays as it is. Rust reads `nan` and `inf` as
+        // numbers too.
         Domain::Sensor => {
+            let is_measured = text("unit_of_measurement").or_else(|| text("state_class"));
             let value = state.state.parse().ok();
-            ("value", value.filter(|value: &f64| value.is_finite()))
+            let value = value.filter(|value: &f64| value.is_finite());
+            ("value", is_measured.and(value))
         }
         _ => return shown,
     };
     if let Some(value) = value {
         shown = shown.with_number(name, value);
     }
-    match attribute("unit_of_measurement").and_then(Value::as_str) {
+    match text("unit_of_measurement") {
         Some(unit) if domain == Domain::Sensor => shown.with_string("unit", unit),
         _ => shown,
     }
