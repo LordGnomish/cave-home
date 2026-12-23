@@ -291,9 +291,21 @@ async fn what_was_kept_and_is_of_no_use() -> TestResult {
     rig.until("rainy").await?;
     let scratch = rig.stop().await?;
     std::fs::write(&file, "{\"address\": ")?;
-    let rig = again(scratch, &server, 0).await?;
+    let scratch = {
+        let rig = again(scratch, &server, 0).await?;
+        assert_eq!(rig.state(HOME), "unavailable");
+        rig.until("rainy").await?;
+        rig.stop().await?
+    };
+    // What the service had said about it does not count either.
+    let mut note: serde_json::Value = serde_json::from_slice(&std::fs::read(&file)?)?;
+    assert!(note["modified"].is_string(), "{note}");
+    note["forecast"] = "nothing".into();
+    std::fs::write(&file, note.to_string())?;
+    let rig = again(scratch, &server, 1).await?;
     assert_eq!(rig.state(HOME), "unavailable");
     rig.until("rainy").await?;
+    assert!(!server.last().contains("if-modified"), "{}", server.last());
     rig.stop().await?;
     Ok(())
 }
