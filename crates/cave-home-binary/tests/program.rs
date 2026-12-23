@@ -918,11 +918,12 @@ fn rule(alias: &str) -> String {
 }
 
 /// A data folder of a home that knows the lamp and the switch of [`rule`]
-/// from before.
+/// from before, and a room.
 fn home_with_stairs() -> Result<Scratch, TestError> {
     let data_dir = Scratch::new()?;
     let known = data_dir.path().join(cave_home_hub::FILE_NAME);
-    let content = r#"{ "version": 1, "rooms": [], "devices": [], "entities": [
+    let content = r#"{ "version": 1, "rooms": [{ "id": "hall", "name": "Hall" }],
+        "devices": [], "entities": [
         { "entity_id": "light.stairs", "platform": "test", "unique_id": "1", "name": "Stairs" },
         { "entity_id": "switch.stairs", "platform": "test", "unique_id": "2", "name": "Wall" }
     ] }"#;
@@ -1339,6 +1340,15 @@ fn a_copy_that_cannot_be_written_is_a_line_and_stops_no_home() -> TestResult {
 const UNKNOWN: &str = "yet — check the name, `cave-home devices` lists them; if the device is \
                        still to come, the rule works as soon as it is there";
 
+/// The same about a room.
+const UNKNOWN_ROOM: &str = "yet — check the name; if the room is still to come, the rule works as \
+                            soon as it is there";
+
+/// [`rule`] for the room or the rooms `rooms` instead of the lamp.
+fn for_a_room(alias: &str, rooms: &str) -> String {
+    rule(alias).replace("entity_id: light.stairs", &format!("area_id: {rooms}"))
+}
+
 /// A rule without a name that begins with a number and a template, neither of
 /// them of something the home of [`home_with_stairs`] has.
 const DUSK: &str = r#"- triggers:
@@ -1352,7 +1362,7 @@ const DUSK: &str = r#"- triggers:
       target:
         entity_id: light.stairs
       data:
-        transition: 2
+        profile: relax
 "#;
 
 #[test]
@@ -1362,10 +1372,11 @@ fn what_the_home_does_not_have_is_said_once_and_the_rules_are_followed() -> Test
     let text = [
         rule("Stairs"),
         rule("Hall").replace("light.stairs", "light.hal"),
-        rule("Attic").replace("light.toggle", "cover.open_cover"),
+        rule("Attic").replace("light.toggle", "lawn_mower.dock"),
         rule("Cellar").replace("light.stairs", "light.hal"),
         rule("Porch").replace("light.stairs", "light.hal"),
         DUSK.to_owned(),
+        for_a_room("Loft", "[loft, hall]"),
         turned_off + "  initial_state: false\n",
     ]
     .concat();
@@ -1374,20 +1385,25 @@ fn what_the_home_does_not_have_is_said_once_and_the_rules_are_followed() -> Test
         let said = about_rules(data_dir.path())?;
         let expected = [
             // Three rules have the same slip.
-            format!("line 10, rule \"Hall\" and 2 more rules: your home does not know `light.hal` {UNKNOWN}"),
-            "line 19, rule \"Attic\": your home has no action `cover.open_cover` yet, and the rule \
+            format!(
+                "line 10, rule \"Hall\" and 2 more rules: your home does not know `light.hal` {UNKNOWN}"
+            ),
+            "line 19, rule \"Attic\": your home has no action `lawn_mower.dock` yet, and the rule \
              stops at that step"
                 .to_owned(),
             format!("line 46, rule 6: your home does not know `sensor.daylight` {UNKNOWN}"),
             format!("line 46, rule 6: your home does not know `sun.sun` {UNKNOWN}"),
-            "line 46, rule 6: light.turn_on does not take `transition`, and the rule stops at that \
+            "line 46, rule 6: light.turn_on does not take `profile`, and the rule stops at that \
              step"
                 .to_owned(),
+            format!(
+                "line 58, rule \"Loft\": your home does not know the room `loft` {UNKNOWN_ROOM}"
+            ),
         ];
         let expected = expected.map(|line| format!("cave-home: automations.yaml, {line}"));
         assert_eq!(said[..said.len() - 1], expected);
         let last = said.last().ok_or("nothing about rules")?;
-        assert!(last.contains("follows 6 rules from"), "{said:#?}");
+        assert!(last.contains("follows 7 rules from"), "{said:#?}");
     }
     Ok(())
 }
@@ -1402,12 +1418,14 @@ fn what_the_home_has_is_not_worth_a_line() -> TestResult {
             .replace("light.toggle", "homeassistant.toggle")
             .replace("light.stairs", "[light.stairs, switch.stairs]"),
         rule("Dim") + "      data:\n        brightness_pct: 30\n",
+        for_a_room("Hall", "hall"),
+        for_a_room("Nowhere", "none"),
     ]
     .concat();
     fs::write(data_dir.path().join(RULES), text)?;
     let said = about_rules(data_dir.path())?;
     assert_eq!(said.len(), 1, "{said:#?}");
-    assert!(said[0].contains("follows 4 rules from"), "{said:#?}");
+    assert!(said[0].contains("follows 6 rules from"), "{said:#?}");
     Ok(())
 }
 
