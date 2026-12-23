@@ -8,6 +8,36 @@ use cave_home_portal::label::Lang;
 use cave_home_portal::words;
 use serde_json::{Value, json};
 
+/// It is above every page and in the title of its tab.
+#[tokio::test]
+async fn every_page_has_the_name_of_the_home() -> TestResult {
+    for (name, language, shown) in [
+        (Some("Villa Çınar & Co"), "de", "Villa Çınar &amp; Co"),
+        (Some("  Villa\n"), "en", "Villa"),
+        // Nothing that somebody could see is no name.
+        (Some(" \t "), "tr", "Evimiz"),
+        (Some(""), "en", "Our home"),
+        (None, "de", "Unser Zuhause"),
+    ] {
+        let folder = Scratch::new()?;
+        let hub = Hub::start_called(name, folder.path()).await?;
+        let mut browser = hub.signed_in(language).await?;
+        let home = browser.get("/").await?.body;
+        for part in ["<title>", "<h1 dir=\"auto\">"] {
+            assert!(home.contains(&format!("{part}{shown}</")), "{home}");
+        }
+        let entrance = hub.browser(language).get("/sign-in").await?.body;
+        let problem = browser.get("/attic").await?.body;
+        for page in [entrance, problem] {
+            for part in [" – ", "<bdi>"] {
+                assert!(page.contains(&format!("{part}{shown}</")), "{page}");
+            }
+        }
+        hub.stop().await?;
+    }
+    Ok(())
+}
+
 /// The tile of the device `id` in the first place it has on `page`.
 fn tile<'a>(page: &'a str, id: &str) -> Result<&'a str, TestError> {
     let start = format!("data-entity=\"{id}\">");
