@@ -61,6 +61,10 @@ No pods found.                                       # empty list
 # SIGTERM → reverse-order teardown → "home stopped cleanly", exit 0
 ```
 
+(2026-12-23: a `server` with the default features also runs device messaging
+now, on port 1883 or `--device-port`, and keeps the sign-in of the devices in
+its data folder. It needs a data folder it can write: `--data-dir`.)
+
 - **Single binary size (release):** ~2 MB — well under the 200 MB budget.
 - **Tests:** binary 108, cli 136+24, portal 66+ — all green.
 - **Gate:** `cargo clippy -p cave-home-binary --lib` clean on the new files.
