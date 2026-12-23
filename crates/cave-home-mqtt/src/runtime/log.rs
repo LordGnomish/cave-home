@@ -58,6 +58,14 @@ pub(super) fn too_many_from(address: IpAddr, limit: usize) {
     );
 }
 
+/// A device came without encryption that has to have it.
+pub(super) fn has_to_be_encrypted(address: IpAddr) {
+    tracing::warn!(
+        "a device at {address} came without encryption and was not let in: have it come to the \
+         encrypted port, or write its address after `unencrypted` in configuration.yaml"
+    );
+}
+
 /// What there was on disk when the server was started. Nothing is said when that
 /// is what one expects.
 pub(super) fn found(file: &str, found: &Found) {

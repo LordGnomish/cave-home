@@ -22,6 +22,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 /// over.
 const SPARE: usize = 32;
 
+/// For so many addresses it is said that they came without encryption. A home has
+/// fewer devices.
+const NAMED: usize = 256;
+
 /// The connections there are.
 #[derive(Default)]
 struct Taken {
@@ -34,6 +38,8 @@ struct Taken {
     is_full: bool,
     /// The same for the connections from one address.
     full: HashSet<IpAddr>,
+    /// The addresses of which it has been said that they came without encryption.
+    unencrypted: HashSet<IpAddr>,
 }
 
 /// Counts the connections of a server.
@@ -57,6 +63,13 @@ impl Seats {
 }
 
 impl Hub {
+    /// Whether it is worth a line in the log that somebody at `address` came
+    /// without encryption.
+    pub(super) fn is_first_time_unencrypted(&self, address: IpAddr) -> bool {
+        let mut taken = self.seats.taken();
+        taken.unencrypted.len() < NAMED && taken.unencrypted.insert(address)
+    }
+
     /// A place for a connection from `address`, `None` when it is to be closed at
     /// once.
     pub(super) fn seat(
