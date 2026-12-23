@@ -124,7 +124,7 @@ async fn a_thermostat_with_modes() -> TestResult {
 
 #[tokio::test]
 async fn what_a_thermostat_cannot_do_is_an_error() -> TestResult {
-    let (_interface, hub) = bath().await?;
+    let (interface, hub) = bath().await?;
     for (service, data, why) in [
         (
             "climate.set_temperature",
@@ -133,8 +133,14 @@ async fn what_a_thermostat_cannot_do_is_an_error() -> TestResult {
         ),
         (
             "climate.set_temperature",
-            json!({ "target_temp_high": 20 }),
-            "does not take `target_temp_high`",
+            json!({ "target_temp_low": 20, "target_temp_high": 21 }),
+            "cannot do that",
+        ),
+        // One it has not.
+        (
+            "climate.set_temperature",
+            json!({ "temperature": 20, "hvac_mode": "dry" }),
+            "cannot do that",
         ),
         (
             "climate.set_hvac_mode",
@@ -155,6 +161,13 @@ async fn what_a_thermostat_cannot_do_is_an_error() -> TestResult {
         let refusal = hub.refusal(service, "climate.bath", data).await?;
         assert!(refusal.contains(why), "{service}: {refusal}");
     }
+    // Both at once, the mode first.
+    let cool = json!({ "temperature": 20, "hvac_mode": "cool" });
+    hub.call("climate.set_temperature", "climate.bath", cool)
+        .await?;
+    assert_eq!(interface.command().await?, ("6/0/6".to_owned(), byte(3)));
+    let command = interface.command().await?;
+    assert_eq!(command, ("6/0/2".to_owned(), degrees(20.0)?));
     hub.stop().await
 }
 
@@ -182,7 +195,13 @@ climate:
     // As long as it has not said its shift, nobody knows from where to count.
     let warm = json!({ "temperature": 23 });
     let refusal = hub.refusal("climate.set_temperature", "climate.office", warm.clone());
-    assert!(refusal.await?.contains("has not said yet"));
+    let refusal = refusal.await?;
+    assert!(
+        refusal.ends_with(
+            "climate.office: the thermostat has not said yet from which temperature it starts"
+        ),
+        "{refusal}"
+    );
     // Three steps up: its own temperature is 20.
     interface.says("6/0/5", byte(3))?;
     hub.until_it_has("climate.office", "max_temp", json!(26.0))

@@ -94,7 +94,7 @@ impl Hub {
     pub fn start_with(config: KnxConfig) -> Result<Self, TestError> {
         let scratch = Scratch::new()?;
         let home = scratch.home()?;
-        let knx = Knx::start(config, home.clone())?;
+        let knx = Knx::start(config, &home)?;
         Ok(Self {
             home,
             knx: Some(knx),

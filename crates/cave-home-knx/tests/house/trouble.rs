@@ -4,6 +4,7 @@
 use crate::hub::{Changes, Hub, config};
 use crate::interface::Interface;
 use crate::support::{TestResult, within};
+use cave_home_hub::{Attributes, NewEntity};
 use cave_home_knx::Payload;
 use cave_home_knx::home::Knx;
 use cave_home_knx::knxip::{Status, Transport};
@@ -197,17 +198,11 @@ async fn the_end_comes_in_every_order() -> TestResult {
     drop(hub.knx.take());
     interface.is_free().await?;
     hub.until_it_is("light.lamp", "unavailable").await?;
-    assert!(!hub.home.services().has_service("climate", "turn_on"));
 
     // Started again in the same home, with the same ids.
-    hub.knx = Some(Knx::start(
-        config(interface.way(), LAMP)?,
-        hub.home.clone(),
-    )?);
+    hub.knx = Some(Knx::start(config(interface.way(), LAMP)?, &hub.home)?);
     hub.until_it_is("light.lamp", "on").await?;
     assert_eq!(hub.home.entities().list().len(), 1);
-    let refusal = hub.refusal("climate.turn_on", "climate.none", json!({}));
-    assert!(refusal.await?.contains("climate"));
     interface.behaves(|conduct| conduct.is_silent = true);
     // The goodbye is not answered, and the stop does not wait for ever.
     hub.stop().await?;
@@ -216,5 +211,36 @@ async fn the_end_comes_in_every_order() -> TestResult {
     let way = Way::tunnel("nobody.invalid");
     let hub = Hub::start_with(config(way, LAMP)?)?;
     assert_eq!(hub.state("light.lamp").as_deref(), Some("unavailable"));
+    hub.stop().await
+}
+
+/// A person does not want something in the home any more, and its name is given to
+/// something else. The bus does not speak for that.
+#[tokio::test]
+async fn what_a_person_has_removed_is_gone() -> TestResult {
+    let interface = lamp(Transport::Udp).await?;
+    interface.knows("1/1/1", ON)?;
+    let text = format!("{LAMP}\nswitch: {{name: Pump, address: 1/2/1}}");
+    let hub = Hub::start(&interface, &text).await?;
+    hub.until_it_is("light.lamp", "on").await?;
+    hub.home.remove_entity("light.lamp")?;
+    let other = NewEntity {
+        platform: "example".to_owned(),
+        unique_id: "1".to_owned(),
+        domain: "light".to_owned(),
+        name: "Lamp".to_owned(),
+        device: None,
+    };
+    let other = hub.home.add(other, None)?;
+    assert_eq!(other.id().as_deref(), Some("light.lamp"));
+    other.report("on", Attributes::new())?;
+    interface.says("1/1/1", OFF)?;
+    // The rest of the house goes on.
+    interface.says("1/2/1", ON)?;
+    hub.until_it_is("switch.pump", "on").await?;
+    assert_eq!(hub.state("light.lamp").as_deref(), Some("on"));
+    interface.hangs_up();
+    hub.until_it_is("switch.pump", "unavailable").await?;
+    assert_eq!(hub.state("light.lamp").as_deref(), Some("on"));
     hub.stop().await
 }

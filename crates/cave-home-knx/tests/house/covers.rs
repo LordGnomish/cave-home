@@ -133,7 +133,13 @@ async fn a_shutter_without_positions() -> TestResult {
     // Nobody knows where it is: only an end can be reached.
     let half = json!({ "position": 50 });
     let refusal = hub.refusal("cover.set_cover_position", "cover.shutter", half.clone());
-    assert!(refusal.await?.contains("open or close it once"));
+    let refusal = refusal.await?;
+    assert!(
+        refusal.ends_with(
+            "cover.shutter: nobody knows yet where it is; open or close it once to its end"
+        ),
+        "{refusal}"
+    );
     let up = json!({ "position": 100 });
     hub.call("cover.set_cover_position", "cover.shutter", up)
         .await?;
