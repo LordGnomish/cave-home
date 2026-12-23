@@ -31,6 +31,9 @@ pub async fn carry_out(home: &Home, id: &str, word: &str) -> Result<(), Problem>
         return Err(Problem::SilentDevice);
     }
     let wanted = ActionKind::from_word(word).ok_or(Problem::OldPage)?;
+    if is_under_way(wanted, &state.state) {
+        return Ok(());
+    }
     let has = |kind| tile.actions.iter().any(|action| action.kind == kind);
     if !has(wanted) {
         // With the button for the opposite the device is as wanted already:
@@ -72,6 +75,20 @@ const fn opposite(kind: ActionKind) -> Option<ActionKind> {
         ActionKind::Unlock => Some(ActionKind::Lock),
         ActionKind::Run => None,
     }
+}
+
+/// Whether a device in `state` is doing what `kind` asks for. The words are
+/// those of Home Assistant for a lock and a cover.
+fn is_under_way(kind: ActionKind, state: &str) -> bool {
+    let states: &[&str] = match kind {
+        ActionKind::Open => &["opening"],
+        ActionKind::Close => &["closing"],
+        ActionKind::Lock => &["locking"],
+        // A lock that opens the door as well is unlocked by that.
+        ActionKind::Unlock => &["unlocking", "opening"],
+        ActionKind::TurnOn | ActionKind::TurnOff | ActionKind::Run => &[],
+    };
+    states.contains(&state)
 }
 
 /// Whether `error` says that there is no way to the device `id`. A service of
