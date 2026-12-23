@@ -12,11 +12,11 @@ use tokio::runtime::Handle;
 /// on the home's own runtime.
 ///
 /// A listener runs on the thread that fires the event. The automation engine
-/// starts the actions of a rule from there with `tokio::spawn` and keeps no
-/// hold of them. Without this they would run on the runtime of whoever reports
-/// a state, where nobody could end them, and a thread without a runtime could
-/// not report at all. Here every task goes to the runtime of the home and ends
-/// with it ([`Home::stop`](crate::Home::stop)).
+/// starts the actions of a rule from there with `tokio::spawn`. Without this
+/// they would run on the runtime of whoever reports a state, and end with that
+/// or not at all, and a thread without a runtime could not report. Here every
+/// task goes to the runtime of the home and ends with it
+/// ([`Home::stop`](crate::Home::stop)).
 #[derive(Debug)]
 pub struct HomeBus {
     events: InMemoryEventBus,

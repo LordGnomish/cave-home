@@ -528,6 +528,35 @@ fn conditions_that_are_wrong() {
                 "line 6, rule \"A\": `is_state('light.a', 'on')` stands where a condition is \
                  expected; it needs fields with a name and a colon",
             ),
+            (
+                // Both are read, so that a slip in the second is told as well.
+                "or:\n  - \"{{ is_state('light.a', 'on') }}\"\nnot:\n  - condition: state\n    \
+                 entity_id: light\n    state: on",
+                "line 8, rule \"A\": `not` starts a second condition next to `or`; put a dash in \
+                 front of it\n\
+                 line 10, rule \"A\": `light` is not the id of an entity; an id looks like \
+                 `light.stairs`",
+            ),
+            (
+                "not: \"{{ is_state('light.a', 'on') }}\"\nand: \"{{ is_state('light.b', 'on') \
+                 }}\"\nor: \"{{ is_state('light.c', 'on') }}\"",
+                "line 7, rule \"A\": `and` starts a second condition next to `not`; put a dash in \
+                 front of it\n\
+                 line 8, rule \"A\": `or` starts a second condition next to `not`; put a dash in \
+                 front of it",
+            ),
+            (
+                "condition: \"{{ is_state('light.a', 'on') }}\"\nor: \"{{ is_state('light.b', \
+                 'on') }}\"",
+                "line 7, rule \"A\": `or` starts a second condition next to `condition`; put a \
+                 dash in front of it",
+            ),
+            (
+                "condition: [\"{{ is_state('light.a', 'on') }}\"]\nnot: \"{{ is_state('light.b', \
+                 'on') }}\"",
+                "line 7, rule \"A\": `not` starts a second condition next to `condition`; put a \
+                 dash in front of it",
+            ),
         ],
         told_of_condition,
     );
@@ -626,6 +655,11 @@ fn steps_that_are_wrong() {
                 "wait_for_trigger: []",
                 "line 6, rule \"A\": there is nothing in `wait_for_trigger`",
             ),
+            (
+                "or: \"{{ is_state('light.a', 'on') }}\"\nnot: \"{{ is_state('light.b', 'on') }}\"",
+                "line 7, rule \"A\": `not` starts a second condition next to `or`; put a dash in \
+                 front of it",
+            ),
         ],
         told_of_step,
     );
@@ -718,6 +752,55 @@ fn triggers_that_are_not_possible_yet() {
     ];
     let cases: Vec<(&str, &str)> = cases.iter().map(|(a, b)| (a.as_str(), *b)).collect();
     check(&cases, told_of_trigger);
+}
+
+/// Of the events that Home Assistant describes
+/// (<https://www.home-assistant.io/docs/configuration/events/>) a home here
+/// sends a few. A rule that waits for one of the others would wait for ever.
+#[test]
+fn events_that_nothing_sends() {
+    for sent in [
+        "state_changed",
+        "call_service",
+        "service_registered",
+        "service_removed",
+        "automation_triggered",
+        "gate_opened",
+    ] {
+        let text = format!("trigger: event\nevent_type: {sent}");
+        assert_eq!(told_of_trigger(&text), "1 rules");
+    }
+    for silent in [
+        "area_registry_updated",
+        "automation_reloaded",
+        "category_registry_updated",
+        "component_loaded",
+        "core_config_updated",
+        "data_entry_flow_progressed",
+        "device_registry_updated",
+        "entity_registry_updated",
+        "floor_registry_updated",
+        "homeassistant_close",
+        "homeassistant_final_write",
+        "homeassistant_start",
+        "homeassistant_started",
+        "homeassistant_stop",
+        "label_registry_updated",
+        "logbook_entry",
+        "repairs_issue_registry_updated",
+        "scene_reloaded",
+        "script_started",
+        "state_reported",
+        "themes_updated",
+        "user_added",
+        "user_removed",
+        "user_updated",
+    ] {
+        assert_eq!(
+            told_of_trigger(&format!("trigger: event\nevent_type: {silent}")),
+            format!("line 5, rule \"A\": reacting to the event `{silent}` is not possible yet")
+        );
+    }
 }
 
 #[test]
@@ -845,16 +928,27 @@ fn templates_that_cannot_be_used() {
         "{{ states('sensor.a') in ['a | b', 'c'] and not states('light.a') is none }}",
         "{# now() #}{{ 'now() | nope' == states('sensor.a') }}",
         "{% for i in range(3) %}{{ i }}{% endfor %}",
+        "{{ has_value('sensor.a') and is_number(states('sensor.a')) }}",
+        "{{ states('sensor.a') | float > 20 and states('sensor.a') | int(0) < 30 }}",
+        "{{ states('sensor.a') | float(default=0) | round(1, 'floor') > 20 }}",
+        "{{ states('sensor.a') | round(default=none) is none }}",
+        "{{ states('sensor.a') > '05:50' or state_attr('sensor.a', 'b') > 20 }}",
+        "{{ is_state('light.a', ['on', 'off']) }}",
+        "{{ ['light.a'] | select('is_state', 'on') | list | count > 0 }}",
+        "{{ ['sensor.a'] | map('states') | map('float', 0) | sum > 5 }}",
+        "{{ [{'a': 1}] | selectattr('a', 'eq', 1) | map(attribute='a') | list }}",
+        // What is set in a branch is there behind it, and in a loop inside it.
+        "{% if is_state('light.a', 'on') %}{% set most = 18 %}{% else %}{% set most = 21 %}{% endif \
+         %}{{ states('sensor.a') | float(0) < most }}",
+        "{% for i in [1, 2] %}{% if i > 1 %}{% set last = i %}{% endif %}{{ last }}{% endfor %}",
     ] {
         assert_eq!(tell(good), "1 rules", "{good}");
     }
     for (template, name) in [
-        ("{{ has_value('sensor.a') }}", "has_value"),
         ("{{ trigger.from_state.state == 'idle' }}", "trigger"),
         ("{{ now().hour < 9 }}", "now"),
         ("{{ states('sensor.a') > today_at('05:50') }}", "today_at"),
         ("{{ states('light.a') | bool }}", "bool"),
-        ("{{ states('sensor.a') | is_number }}", "is_number"),
         ("{{ states('sensor.a') is match('x') }}", "match"),
         (
             "{{ states.cover.skylight.state == 'open' }}",
@@ -863,16 +957,33 @@ fn templates_that_cannot_be_used() {
         ("{{ states | list }}", "states"),
         ("{{ states('sensor.a', with_unit=True) }}", "with_unit"),
         ("{{ states('sensor.a').split(',') }}", "split"),
-        ("{{ states('sensor.a') | int(0) }}", "int(…)"),
-        ("{{ states('sensor.a') | float(default=0) }}", "default"),
+        ("{{ states('sensor.a') | int(0, 16) }}", "int(…)"),
+        ("{{ states('sensor.a') | float(otherwise=0) }}", "otherwise"),
         ("{{ states('sensor.a') | float(0, 1) }}", "float(…)"),
         (
-            "{{ states('sensor.a') | float(0) | round(1, 'floor') }}",
+            "{{ states('sensor.a') | round(1, 'floor', 0, 1) }}",
             "round(…)",
         ),
+        ("{{ [1] | sort(attribute='a') | list }}", "attribute"),
+        // What a list is asked with stands in quotes.
+        ("{{ ['a.b'] | map('upside_down') | list }}", "upside_down"),
         (
-            "{{ states('sensor.a') | float(0) | round(1, default=0) }}",
-            "default",
+            "{{ ['a.b'] | map('states') | map('int', 0, 16) | list }}",
+            "int(…)",
+        ),
+        ("{{ ['a.b'] | select('burns') | list }}", "burns"),
+        (
+            "{{ [{'a': 1}] | rejectattr('a', 'burns') | list }}",
+            "burns",
+        ),
+        ("{{ ['a.b'] | map(5) | list }}", "map(…)"),
+        // Only the engine has these.
+        ("{{ 'a,b' | split(',') | list }}", "split"),
+        ("{{ 5 is int }}", "int"),
+        // Behind a loop nothing of it is left.
+        (
+            "{% for i in [1] %}{% set last = i %}{% endfor %}{{ last }}",
+            "last",
         ),
         ("{% include 'x' %}", "include"),
         ("{%- import 'x' as y -%}", "import"),
@@ -886,13 +997,8 @@ fn templates_that_cannot_be_used() {
         format!("{}; did you mean `is_state`?", unknown("is_stat"))
     );
     assert_eq!(
-        tell("{{ is_state('light.a', ['on', 'off']) }}"),
-        "line 7, rule \"A\": a list in `is_state` is not possible yet"
-    );
-    assert_eq!(
-        tell("{{ states('sensor.a') | float > 20 }}"),
-        "line 7, rule \"A\": `float` needs the number to use when there is none, as in \
-         `float(0)`"
+        tell("{{ ['light.a'] | select('is_stat', 'on') | list }}"),
+        format!("{}; did you mean `is_state`?", unknown("is_stat"))
     );
     for broken in ["{{ states('light.a' }}", "{{ }}", "{% if %}", "{{ 'a }}"] {
         assert_eq!(
@@ -901,6 +1007,70 @@ fn templates_that_cannot_be_used() {
              and commas",
             "{broken}"
         );
+    }
+}
+
+/// A state is a text, and a text is never above, below or equal to a number.
+/// It is the slip that is made most, so it has words of its own.
+#[test]
+fn a_text_that_is_compared_with_a_number() {
+    let tell = |template: &str| {
+        told_of_condition(&format!(
+            "condition: template\nvalue_template: \"{template}\""
+        ))
+    };
+    for (template, text) in [
+        ("{{ states('sensor.a') > 65 }}", "states('sensor.a')"),
+        ("{{ 65 <= states('sensor.a') }}", "states('sensor.a')"),
+        ("{{ states('sensor.a') == 65 }}", "states('sensor.a')"),
+        (
+            "{% if not states('sensor.a') < -2.5 %}true{% endif %}",
+            "states('sensor.a')",
+        ),
+        (
+            "{{ 1 < states('sensor.a')|float(0) and (states('sensor.b') > 1) }}",
+            "states('sensor.b')",
+        ),
+        (
+            "{{ states('sensor.a') > states('sensor.b') | float(0) }}",
+            "states('sensor.a')",
+        ),
+        (
+            "{{ states('sensor.a') | default(0) > 5 }}",
+            "states('sensor.a') | default(0)",
+        ),
+        ("{% set t = states('sensor.a') %}{{ t > 20 }}", "t"),
+        (
+            "{% set t = states('sensor.a') -%}{% set u = 5 %}{{ u + 1 != t }}",
+            "t",
+        ),
+        ("{{ '5' > 3 }}", "'5'"),
+    ] {
+        assert_eq!(
+            tell(template),
+            format!(
+                "line 7, rule \"A\": `{text}` is a text, also when it looks like a number; put \
+                 `| float(0)` behind it to compare it with a number"
+            ),
+            "{template}"
+        );
+    }
+    // Nobody knows before the template runs, or it is right.
+    for template in [
+        "{{ state_attr('climate.a', 'b') > 20 }}",
+        "{{ states('sensor.a') > '20' }}",
+        "{{ states('sensor.a') | float(none) == 5 }}",
+        "{% set t = 5 %}{% if 1 > 0 %}{% set t = states('sensor.a') %}{% endif %}{{ t > 20 }}",
+        "{% set t = states('sensor.a') | float(0) %}{{ t > 20 }}",
+        "{{ 5 in [states('sensor.a')] }}",
+        "{% for t in [states('sensor.a')] %}{{ t > 20 }}{% endfor %}",
+        "{% set t = states('sensor.a') %}{% for t in [1, 2] %}{{ t > 1 }}{% endfor %}",
+        "{% set t = states('sensor.a') %}{% with t = 2 %}{{ t > 1 }}{% endwith %}",
+        "{% set t = states('sensor.a') %}{% macro f(t) %}{{ t > 1 }}{% endmacro %}{{ f(2) }}",
+        "{{ -5 | string < '07:15' }}",
+        "{{ 2 * 'ab' == 'abab' }}",
+    ] {
+        assert_eq!(tell(template), "1 rules", "{template}");
     }
 }
 
@@ -942,6 +1112,15 @@ fn a_template_that_is_too_long() {
     for n in [17, 100, 10_000] {
         assert_eq!(tell(&calls(n)), too_long, "{n}");
     }
+    // Every operator is a level for the engine as well.
+    let nested = |n: usize| {
+        let inside = (0..n).fold("1".to_owned(), |inside, _| {
+            format!("(1 < 1 + 1 * 1 ** -{inside})")
+        });
+        format!("{{{{ {inside} }}}}")
+    };
+    assert_eq!(tell(&nested(10)), "1 rules");
+    assert_eq!(tell(&nested(11)), too_long);
 }
 
 /// Fields that Home Assistant has and that change nothing here are taken, and
