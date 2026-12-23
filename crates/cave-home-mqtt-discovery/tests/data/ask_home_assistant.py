@@ -17,7 +17,7 @@ with RELEASE for the release:
         infrared-protocols==10.9.0 PyTurboJPEG==1.8.3 numpy==2.3.2 \\
         pytest pytest-asyncio pytest-aiohttp \\
         pytest-cov pytest-freezer pytest-socket pytest-timeout \\
-        pytest-unordered respx requests-mock syrupy
+        pytest-unordered pytest-xdist respx requests-mock syrupy
     uv pip install -p venv/bin/python --no-deps \\
         pytest-homeassistant-custom-component==0.13.375
     python3 make_table.py
