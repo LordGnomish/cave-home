@@ -6,10 +6,10 @@
 //! (`xknx/devices/light.py`, MIT).
 
 use super::point::{Heard, Point, Say, bit, byte, percent, say_bit, say_byte, say_percent};
+use crate::GroupAddress;
 use crate::dpt::{dpt5, dpt9, dpt232, dpt242, dpt251};
 use crate::installation::{Colors, Dimmer, White, WhiteForm};
 use crate::telegram::{GroupTelegram, Payload};
-use crate::{GroupAddress, GroupService};
 use cave_home_hub::color as convert;
 use cave_home_hub::command::Color;
 use std::time::Duration;
@@ -640,8 +640,9 @@ impl Paint {
 
 fn say_xyy(point: &Point<dpt242::Xyy>, color: dpt242::Xyy) -> Option<Vec<Say>> {
     let bytes = dpt242::encode(color).ok()?;
-    let to = point.target()?;
-    let service = GroupService::Write;
-    let value = Payload::Bytes(bytes.into());
-    Some(vec![Say { to, service, value }])
+    let is_whole = color.point.is_some() && color.brightness.is_some();
+    let say = Say::write(point.target()?, Payload::Bytes(bytes.into()));
+    // The point and the brightness can come one after the other.
+    let counts = !is_whole;
+    Some(vec![Say { counts, ..say }])
 }

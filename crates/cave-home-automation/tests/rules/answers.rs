@@ -121,7 +121,7 @@ async fn a_part_without_an_answer_counts_only_if_no_other_decides() -> TestResul
     let or = |conditions| Condition::Or { conditions };
     let and = |conditions| Condition::And { conditions };
     let not = |conditions| Condition::Not { conditions };
-    let first = "entity sensor.wind state 'defect' is not numeric";
+    let first = "the state of sensor.wind is not numeric";
     for (condition, expected) in [
         (or(vec![wind(), yes()]), Ok(true)),
         (or(vec![no(), wind(), yes()]), Ok(true)),

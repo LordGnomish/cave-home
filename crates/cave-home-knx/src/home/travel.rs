@@ -14,6 +14,16 @@ pub enum Direction {
     Down,
 }
 
+impl Direction {
+    /// Where it leads.
+    pub const fn end(self) -> u8 {
+        match self {
+            Self::Up => 0,
+            Self::Down => 100,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Travel {
     /// From one end to the other.
@@ -42,8 +52,13 @@ impl Travel {
     pub fn is_at(&mut self, position: u8, now: Instant) {
         let position = position.min(100);
         // One that stood is there; one that moved goes on, unless this is where
-        // it wanted to go.
-        if self.moving(now).is_none() || self.target == Some(position) {
+        // it wanted to go or behind it.
+        let goes_on = match (self.moving(now), self.target) {
+            (Some(Direction::Up), Some(target)) => position > target,
+            (Some(Direction::Down), Some(target)) => position < target,
+            _ => false,
+        };
+        if !goes_on {
             self.target = None;
         }
         self.known = Some((position, now));
