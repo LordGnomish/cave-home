@@ -15,6 +15,7 @@ mod message_expiry;
 mod packet_size;
 mod repeated;
 mod resume;
+mod together;
 mod waiting;
 mod will_delay;
 
