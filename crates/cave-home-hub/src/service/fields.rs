@@ -319,6 +319,7 @@ mod tests {
     fn numbers_and_words() {
         let least_to_most = |x: Field<'_>| x.number_in(-0.5..=1.0);
         assert_eq!(field(&json!("-0.5"), least_to_most), Ok(-0.5));
+        assert_eq!(field(&json!(" 7.5 "), Field::number), Ok(7.5));
         let wrong = "takes -0.5 to 1 for `x`".to_owned();
         assert_eq!(field(&json!(1.01), least_to_most), Err(wrong));
         for value in [json!("inf"), json!("nan"), json!([1]), json!(false)] {
@@ -349,6 +350,7 @@ mod tests {
             (json!(90), 90_000),
             (json!("1.5"), 1_500),
             (json!("01:30"), 5_400_000),
+            (json!(" 1 : 30 "), 5_400_000),
             (json!("0:0:2.5"), 2_500),
             (json!("00:90:00"), 5_400_000),
             (json!({ "minutes": 1, "seconds": "30" }), 90_000),

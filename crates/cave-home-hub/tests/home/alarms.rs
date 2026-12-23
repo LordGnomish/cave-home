@@ -53,11 +53,13 @@ async fn a_siren_sounds_as_somebody_wants_and_as_it_can() -> TestResult {
     }
     let command = siren.asks("turn_off", &json!({})).await?;
     assert_eq!(command, Command::Siren(Siren::Off));
-    for can in [TURN_ON, TURN_OFF] {
+    for (can, cannot) in [(TURN_ON, "turn_off"), (TURN_OFF, "turn_on")] {
         siren.says("on", &json!({ "supported_features": can }))?;
-        siren.refuses("toggle", &json!({})).await?;
+        for service in ["toggle", cannot] {
+            let said = siren.refuses(service, &json!({})).await?;
+            assert!(said.contains("the device cannot do that"), "{said}");
+        }
     }
-    siren.refuses("turn_on", &json!({})).await?;
     Ok(())
 }
 

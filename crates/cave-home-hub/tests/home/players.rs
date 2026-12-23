@@ -86,6 +86,18 @@ fn with_a_value() -> Vec<(&'static str, Value, u32, MediaPlayer)> {
             MediaPlayer::Repeat(Repeat::One),
         ),
         (
+            "repeat_set",
+            json!({ "repeat": "all" }),
+            REPEAT_SET,
+            MediaPlayer::Repeat(Repeat::All),
+        ),
+        (
+            "repeat_set",
+            json!({ "repeat": "off" }),
+            REPEAT_SET,
+            MediaPlayer::Repeat(Repeat::Off),
+        ),
+        (
             "join",
             json!({ "group_members": ["media_player.bath", "Media_Player.Hall"] }),
             GROUPING,
@@ -156,10 +168,25 @@ async fn louder_and_quieter_go_by_a_tenth() -> TestResult {
             assert!((volume - expected).abs() < 1e-9, "{level}: {volume}");
         }
     }
-    player.says("off", &json!({ "supported_features": VOLUME_SET }))?;
+    // How loud one is does not mean that it can be made louder.
+    let looks = json!({ "supported_features": PLAY, "volume_level": 0.5 });
+    player.says("playing", &looks)?;
     for service in ["volume_up", "volume_down"] {
         let said = player.refuses(service, &json!({})).await?;
         assert!(said.contains("the device cannot do that"), "{said}");
+    }
+    player.says("off", &json!({ "supported_features": VOLUME_SET }))?;
+    let den = player.home.areas().create("Den")?;
+    player.home.entities().set_area(&player.id, Some(&den.id))?;
+    for service in ["volume_up", "volume_down"] {
+        let said = player.refuses(service, &json!({})).await?;
+        assert!(said.contains("the device cannot do that"), "{said}");
+        // Whoever makes a room louder does not mean what is off there.
+        let services = player.home.services();
+        let room = Some(json!({ "area_id": den.id }));
+        let made = services.call("media_player", service, room, None, false);
+        made.await?;
+        assert!(player.asked.is_empty());
     }
     Ok(())
 }
@@ -229,6 +256,10 @@ async fn something_is_played_now_next_or_in_between() -> TestResult {
             "needs a `media_content_type`",
         ),
         (json!({ "media": {} }), "needs a `media_content_id`"),
+        (
+            json!({ "media": {}, "media_content_type": "track" }),
+            "either `media` or `media_content_type`",
+        ),
         (json!({ "media": "7" }), "for `media`"),
         (
             song(json!({ "media": {} })),
