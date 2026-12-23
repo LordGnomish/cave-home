@@ -13,12 +13,14 @@
 #![cfg(feature = "runtime")]
 
 use cave_home_mqtt::broker::auth::Authenticator;
+use cave_home_mqtt::broker::hooks::{BrokerHook, PublishDecision, PublishEvent};
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
 use cave_home_mqtt::packet::QoS;
 use cave_home_mqtt::runtime::{Accepted, LocalClientError, Server};
 use futures_util::{FutureExt, SinkExt, StreamExt};
 use std::future::Future;
 use std::pin::pin;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::coop::consume_budget;
@@ -40,11 +42,15 @@ async fn within<F: Future>(what: &str, step: F) -> Result<F::Output, TestError> 
 }
 
 /// A broker that anyone may use.
-fn server() -> Server {
+fn broker() -> Broker {
     let mut auth = Authenticator::default();
     auth.set_anonymous(true);
     auth.set_default_allow(true);
-    Server::new(Broker::new(BrokerConfig::default(), auth))
+    Broker::new(BrokerConfig::default(), auth)
+}
+
+fn server() -> Server {
+    Server::new(broker())
 }
 
 /// A task may do so much in one turn before Tokio has it wait for the next one.
@@ -121,6 +127,52 @@ async fn a_stop_that_is_begun_has_stopped_the_server() -> TestResult {
     let another = server.local_client("other").await;
     assert_eq!(another.err(), Some(LocalClientError::Closed));
     assert_eq!(within("the end of the client", hub.next()).await?, None);
+    Ok(())
+}
+
+// ---- a hook with a mistake ------------------------------------------------------------------
+
+/// It takes every message for one that has a payload.
+struct Careless;
+
+impl BrokerHook for Careless {
+    fn on_publish(&self, event: &PublishEvent<'_>) -> PublishDecision {
+        match event.payload[0] {
+            b'!' => PublishDecision::Reject,
+            _ => PublishDecision::Accept,
+        }
+    }
+}
+
+/// A hook is called while the broker is at work. When it panics, what it was
+/// asked about is not done, and that is all.
+#[tokio::test]
+async fn a_hook_that_panics_holds_up_nobody() -> TestResult {
+    let server = Server::new(broker().with_hook(Arc::new(Careless)));
+    let hub = server.local_client("hub").await?;
+    let publisher = hub.publisher();
+    let sending = tokio::spawn({
+        let publisher = publisher.clone();
+        async move { publisher.publish("t", "", QoS::AtMostOnce).await }
+    });
+    let sent = within("a message without a payload", sending).await?;
+    assert!(sent.is_err_and(|error| error.is_panic()));
+
+    let mut other = within("another client", server.local_client("other")).await??;
+    within("a subscription", other.subscribe("t")).await??;
+    for (payload, answer) in [
+        ("x", Ok(Accepted::ForSubscribers)),
+        ("!", Err(LocalClientError::Rejected)),
+    ] {
+        let sending = publisher.publish("t", payload, QoS::AtMostOnce);
+        assert_eq!(within("a message", sending).await?, answer);
+    }
+    let message = within("the message", other.next()).await?;
+    assert_eq!(message.ok_or("no message")?.payload, "x");
+    // It leaves, and its name is free.
+    drop(other);
+    within("the client again", server.local_client("other")).await??;
+    within("the stop", server.stop()).await?;
     Ok(())
 }
 
