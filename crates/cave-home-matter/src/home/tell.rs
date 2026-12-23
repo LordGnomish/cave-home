@@ -3,34 +3,12 @@
 //! Assistant does it (`components/matter/{light,switch,cover,lock,climate}.py`,
 //! release 2026.5.2).
 
-use super::picture::{BASIC, COMMANDS, FEATURES, Picture};
+use super::picture::{BASIC, FEATURES, Picture};
 use crate::im::{Attribute, Command, nothing};
 use crate::tlv::Value;
-use cave_home_hub::command::{Color, Cover, TurnOn};
+use cave_home_hub::command::{Climate, Color, Cover, HvacMode, Lock, Temperature, TurnOn};
 use cave_home_hub::{Command as Asked, ControlError};
 use std::time::Duration;
-
-/// What a device can be asked for: what the home knows to ask, and the rest of
-/// it until the home knows that as well.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Wish {
-    /// Of a lamp, a plug or a blind.
-    Home(Asked),
-    Lock,
-    Unlock,
-    /// Unlock a door and pull its latch.
-    OpenDoor,
-    /// In degrees Celsius.
-    Temperature(f64),
-    /// `off`, `heat`, `cool` or `heat_cool`.
-    Mode(String),
-}
-
-impl From<Asked> for Wish {
-    fn from(asked: Asked) -> Self {
-        Self::Home(asked)
-    }
-}
 
 /// What an entity can be asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,7 +37,7 @@ const COVERING: u32 = 0x102;
 const THERMOSTAT: u32 = 0x201;
 
 /// The feature of a lock that can pull the latch as well.
-const CAN_UNBOLT: u32 = 0x1000;
+pub const CAN_UNBOLT: u32 = 0x1000;
 
 /// The highest number for a white there is (3.2.7.8 of the application
 /// clusters).
@@ -132,7 +110,9 @@ fn numbers(numbers: impl IntoIterator<Item = Value>) -> Value {
     Value::structure((0..).zip(numbers.into_iter().map(Some)))
 }
 
-/// What to tell the device for `wish`, for the entity `way` of `endpoint`.
+/// What to tell the device for `asked`, for the entity `way` of `endpoint`.
+///
+/// The home asks only for what the entity has said that it can do.
 ///
 /// # Errors
 /// It has no such function.
@@ -140,7 +120,7 @@ pub fn tell(
     picture: &Picture,
     endpoint: u16,
     way: Way,
-    wish: &Wish,
+    asked: &Asked,
 ) -> Result<Vec<Tell>, ControlError> {
     let command = |cluster, command| Command {
         endpoint,
@@ -148,45 +128,42 @@ pub fn tell(
         command,
     };
     let switch = |is_on: bool| Tell::Do(command(ON_OFF, u32::from(is_on)), nothing());
-    let cannot = || ControlError::NotSupported;
-    Ok(match (way, wish) {
-        (Way::Switch, Wish::Home(Asked::TurnOn(_))) => vec![switch(true)],
-        (Way::Switch | Way::Light, Wish::Home(Asked::TurnOff(_))) => vec![switch(false)],
-        (Way::Light, Wish::Home(Asked::TurnOn(on))) => light(picture, endpoint, on)?,
-        (Way::Cover, Wish::Home(Asked::Cover(cover))) => {
-            let accepted = picture.get(endpoint, COVERING, COMMANDS);
-            let accepted = accepted.and_then(Value::items).unwrap_or_default();
-            let can = |number: u32| accepted.contains(&Value::from(number));
+    Ok(match (way, asked) {
+        (Way::Switch, Asked::TurnOn(_)) => vec![switch(true)],
+        (Way::Switch | Way::Light, Asked::TurnOff(_)) => vec![switch(false)],
+        (Way::Light, Asked::TurnOn(on)) => light(picture, endpoint, on)?,
+        (Way::Cover, Asked::Cover(cover)) => {
             // The home says how far it is open, the device how far it is closed.
             let closed = |open: u8| numbers([Value::from(u16::from(100 - open) * 100)]);
             let (number, fields) = match cover {
                 Cover::Open => (0, nothing()),
                 Cover::Close => (1, nothing()),
                 Cover::Stop => (2, nothing()),
-                Cover::Position(open) if can(5) => (5, closed(open.get())),
-                Cover::TiltPosition(open) if can(8) => (8, closed(open.get())),
-                Cover::Position(_)
-                | Cover::TiltPosition(_)
-                | Cover::OpenTilt
-                | Cover::CloseTilt
-                | Cover::StopTilt => return Err(cannot()),
+                Cover::Position(open) => (5, closed(open.get())),
+                Cover::TiltPosition(open) => (8, closed(open.get())),
+                Cover::OpenTilt | Cover::CloseTilt | Cover::StopTilt => {
+                    return Err(ControlError::NotSupported);
+                }
             };
             vec![Tell::Do(command(COVERING, number), fields)]
         }
-        (Way::Lock, wish) => {
+        (Way::Lock, Asked::Lock(lock, code)) => {
             let features = picture.number(endpoint, DOOR_LOCK, FEATURES).unwrap_or(0);
             let has_latch = features & CAN_UNBOLT != 0;
-            let number = match wish {
-                Wish::Lock => 0,
-                Wish::Unlock if has_latch => 0x27,
-                Wish::Unlock => 1,
-                Wish::OpenDoor if has_latch => 1,
-                _ => return Err(cannot()),
+            let number = match lock {
+                Lock::Lock => 0,
+                Lock::Unlock if has_latch => 0x27,
+                // It opens the door as well if there is a latch.
+                Lock::Unlock | Lock::Open => 1,
             };
-            vec![Tell::DoAtOnce(command(DOOR_LOCK, number), nothing())]
+            let code = code
+                .as_ref()
+                .map(|code| Value::from(code.as_str().as_bytes()));
+            let fields = Value::structure([(0, code)]);
+            vec![Tell::DoAtOnce(command(DOOR_LOCK, number), fields)]
         }
-        (Way::Climate, wish) => vec![warm(picture, endpoint, wish)?],
-        _ => return Err(cannot()),
+        (Way::Climate, Asked::Climate(climate)) => warm(picture, endpoint, climate)?,
+        _ => return Err(ControlError::NotSupported),
     })
 }
 
@@ -201,7 +178,7 @@ fn light(picture: &Picture, endpoint: u16, on: &TurnOn) -> Result<Vec<Tell>, Con
     let mut all = Vec::new();
     // First what it looks like, so that it does not go on as it was.
     if let Some(color) = on.color {
-        all.push(paint(picture, endpoint, color, time.clone())?);
+        all.push(paint(endpoint, color, time.clone())?);
     }
     let can_dim = picture.get(endpoint, LEVEL, 0).is_some()
         && picture.kinds(endpoint) != [super::kinds::ON_OFF_LIGHT];
@@ -217,14 +194,8 @@ fn light(picture: &Picture, endpoint: u16, on: &TurnOn) -> Result<Vec<Tell>, Con
     Ok(all)
 }
 
-/// Give a lamp a colour, if it can have it in this way.
-fn paint(
-    picture: &Picture,
-    endpoint: u16,
-    color: Color,
-    time: Value,
-) -> Result<Tell, ControlError> {
-    let can: u16 = picture.number(endpoint, COLOR, 0x400A).unwrap_or(0);
+/// Give a lamp a colour.
+fn paint(endpoint: u16, color: Color, time: Value) -> Result<Tell, ControlError> {
     // Also while the lamp is off.
     let rest = [time, 1_u8.into(), 1_u8.into()];
     let point = |part: f64| {
@@ -232,26 +203,23 @@ fn paint(
             (part * 65_536.0).trunc().clamp(0.0, 65_279.0),
         ))
     };
-    let (bit, number, fields) = match color {
+    let (number, fields) = match color {
         Color::Hs(hue, saturation) => {
             let hue = rounded::<u8>((hue / 360.0 * 254.0).trunc().clamp(0.0, 254.0));
             let saturation = (saturation / 100.0 * 254.0).trunc().clamp(0.0, 254.0);
             let fields = vec![Value::from(hue), rounded::<u8>(saturation).into()];
-            (0x01, 6, fields)
+            (6, fields)
         }
-        Color::Xy(x, y) => (0x08, 7, vec![point(x), point(y)]),
+        Color::Xy(x, y) => (7, vec![point(x), point(y)]),
         Color::Kelvin(kelvin) => {
             let mireds = (1_000_000 / kelvin.max(1)).min(MOST_MIREDS);
-            (0x10, 10, vec![Value::from(mireds)])
+            (10, vec![Value::from(mireds)])
         }
-        // The home asks only for what the lamp has said it can.
+        // No Matter lamp says that it knows these.
         Color::Rgb(..) | Color::Rgbw(..) | Color::Rgbww(..) | Color::White => {
             return Err(ControlError::NotSupported);
         }
     };
-    if can & bit == 0 {
-        return Err(ControlError::NotSupported);
-    }
     let command = Command {
         endpoint,
         cluster: COLOR,
@@ -262,41 +230,60 @@ fn paint(
 }
 
 /// The modes of a thermostat, by their numbers (4.3.7.10 of the application
-/// clusters) and names, and the features they need.
-pub const MODES: [(u8, &str, u32); 4] = [
-    (0, "off", 0),
-    (4, "heat", 0x01),
-    (3, "cool", 0x02),
-    (1, "heat_cool", 0x20),
+/// clusters), and the features they need.
+pub const MODES: [(u8, HvacMode, u32); 4] = [
+    (0, HvacMode::Off, 0),
+    (4, HvacMode::Heat, 0x01),
+    (3, HvacMode::Cool, 0x02),
+    (1, HvacMode::HeatCool, 0x20),
 ];
 
-fn warm(picture: &Picture, endpoint: u16, wish: &Wish) -> Result<Tell, ControlError> {
-    let at = |attribute| Attribute {
-        endpoint,
-        cluster: THERMOSTAT,
-        attribute,
+/// Where a thermostat has the temperature it heats to, and the one it cools to.
+const HEATS_TO: u32 = 0x12;
+const COOLS_TO: u32 = 0x11;
+
+fn warm(picture: &Picture, endpoint: u16, asked: &Climate) -> Result<Vec<Tell>, ControlError> {
+    let set = |attribute, value| {
+        let at = Attribute {
+            endpoint,
+            cluster: THERMOSTAT,
+            attribute,
+        };
+        Tell::Set(at, value)
     };
-    match wish {
-        Wish::Temperature(degrees) if (-50.0..=100.0).contains(degrees) => {
-            let is_cooling = picture.number(endpoint, THERMOSTAT, 0x1C) == Some(3_u8);
-            let setpoint = at(if is_cooling { 0x11 } else { 0x12 });
-            if picture
-                .get(endpoint, THERMOSTAT, setpoint.attribute)
-                .is_none()
-            {
-                return Err(ControlError::NotSupported);
+    let degrees = |attribute, degrees: f64| set(attribute, Value::Signed(rounded(degrees * 100.0)));
+    let features: u32 = picture
+        .number(endpoint, THERMOSTAT, FEATURES)
+        .unwrap_or_default();
+    let take_up = |wanted: HvacMode| {
+        let mut modes = MODES.iter();
+        let mode = modes.find(|(_, mode, needs)| *mode == wanted && features & needs == *needs);
+        let (number, ..) = mode.ok_or(ControlError::NotSupported)?;
+        Ok(set(0x1C, Value::from(*number)))
+    };
+    Ok(match asked {
+        Climate::On(Some(mode)) | Climate::Mode(mode) => vec![take_up(*mode)?],
+        Climate::Off => vec![take_up(HvacMode::Off)?],
+        Climate::Temperature { to, mode } => {
+            let mut all: Vec<_> = mode.map(take_up).transpose()?.into_iter().collect();
+            let is_cooling = mode.map_or_else(
+                || picture.number(endpoint, THERMOSTAT, 0x1C) == Some(3_u8),
+                |mode| mode == HvacMode::Cool,
+            );
+            match to {
+                Temperature::To(to) if is_cooling => all.push(degrees(COOLS_TO, *to)),
+                Temperature::To(to) => all.push(degrees(HEATS_TO, *to)),
+                Temperature::Between(low, high) => {
+                    all.extend([degrees(HEATS_TO, *low), degrees(COOLS_TO, *high)]);
+                }
             }
-            Ok(Tell::Set(setpoint, Value::Signed(rounded(degrees * 100.0))))
+            all
         }
-        Wish::Mode(name) => {
-            let features: u32 = picture
-                .number(endpoint, THERMOSTAT, FEATURES)
-                .unwrap_or_default();
-            let mode = MODES.iter().find(|(_, known, _)| known == name);
-            let mode = mode.filter(|(_, _, needs)| features & needs == *needs);
-            let (number, ..) = mode.ok_or(ControlError::NotSupported)?;
-            Ok(Tell::Set(at(0x1C), Value::from(*number)))
-        }
-        _ => Err(ControlError::NotSupported),
-    }
+        Climate::On(None)
+        | Climate::Humidity(_)
+        | Climate::Preset(_)
+        | Climate::FanMode(_)
+        | Climate::SwingMode(_)
+        | Climate::SwingHorizontalMode(_) => return Err(ControlError::NotSupported),
+    })
 }

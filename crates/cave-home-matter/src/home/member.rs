@@ -9,8 +9,8 @@
 //! and as soon as it says in the network that it is there.
 
 use super::picture::Picture;
+use super::tell::{Tell, Way, tell};
 use super::things::{LOCKS, SWITCHES, Things};
-use super::wish::{Tell, Way, Wish, tell};
 use super::{LOG, Shared};
 use crate::case::Resumption;
 use crate::cert::Member as Who;
@@ -22,8 +22,7 @@ use crate::link::{Exchange, Session};
 use crate::session::Timing;
 use crate::store::{Known, Remembered};
 use crate::tlv::Value;
-use cave_home_hub::{ControlError, Refused};
-use futures::future::BoxFuture;
+use cave_home_hub::{BoxFuture, Command as Asked, ControlError, Refused};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -50,7 +49,7 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(300);
 pub struct Order {
     pub endpoint: u16,
     pub way: Way,
-    pub wish: Wish,
+    pub asked: Asked,
     pub answer: oneshot::Sender<Result<(), ControlError>>,
 }
 
@@ -58,14 +57,9 @@ pub struct Order {
 pub enum Request {
     /// Leave the home, and say whether the device has heard that.
     Leave(oneshot::Sender<bool>),
-    /// Which entity is told something how.
-    Way(String, oneshot::Sender<Option<Found>>),
     /// What the device is called, and its entities.
     Names(oneshot::Sender<(String, Vec<String>)>),
 }
-
-/// An entity: its endpoint, and how it is told something.
-pub type Found = (u16, Option<Way>);
 
 /// What the task has to do with the session it has.
 struct Connection {
@@ -164,9 +158,6 @@ impl Member {
                     self.things.remove()?;
                     let _ = told.send(has_heard);
                     return Ok(());
-                }
-                Next::Request(Request::Way(id, answer)) => {
-                    let _ = answer.send(self.things.way(&id));
                 }
                 Next::Request(Request::Names(answer)) => {
                     let _ = answer.send((self.things.name(picture), self.things.ids()));
@@ -484,7 +475,7 @@ fn carry_out(
     order: Order,
     picture: &Picture,
 ) -> BoxFuture<'static, (Order, Result<(), Failed>)> {
-    let tells = tell(picture, order.endpoint, order.way, &order.wish);
+    let tells = tell(picture, order.endpoint, order.way, &order.asked);
     Box::pin(async move {
         let done = match tells {
             Ok(tells) => say(&session, tells).await,

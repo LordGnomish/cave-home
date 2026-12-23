@@ -192,14 +192,14 @@ schemas  = [
 
 [[mapped]]
 upstream = "home-assistant/core/homeassistant/components/matter/climate.py"
-ours     = "src/home/wish.rs::tell"
+ours     = "src/home/tell.rs::tell"
 schemas  = [
     "MatterThermostat",
 ]
 
 [[mapped]]
 upstream = "home-assistant/core/homeassistant/components/matter/cover.py"
-ours     = "src/home/wish.rs::tell"
+ours     = "src/home/tell.rs::tell"
 schemas  = [
     "MatterCover",
     "MatterCoverPositionAwareLift",
@@ -216,7 +216,7 @@ schemas  = [
 
 [[mapped]]
 upstream = "home-assistant/core/homeassistant/components/matter/light.py"
-ours     = "src/home/wish.rs::tell"
+ours     = "src/home/tell.rs::tell"
 schemas  = [
     "MatterLight",
     "MatterHSColorLightFallback",
@@ -226,7 +226,7 @@ schemas  = [
 
 [[mapped]]
 upstream = "home-assistant/core/homeassistant/components/matter/lock.py"
-ours     = "src/home/wish.rs::tell"
+ours     = "src/home/tell.rs::tell"
 schemas  = [
     "MatterLock",
 ]
@@ -257,7 +257,7 @@ schemas  = [
 
 [[mapped]]
 upstream = "home-assistant/core/homeassistant/components/matter/switch.py"
-ours     = "src/home/wish.rs::tell"
+ours     = "src/home/tell.rs::tell"
 schemas  = [
     "MatterPlug",
     "MatterPowerToggle",

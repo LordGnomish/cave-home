@@ -6,11 +6,11 @@ use super::kinds::{Kind, Shows, entities};
 use super::member::Order;
 use super::picture::{BASIC, BRIDGED, Picture, one_line};
 use super::states::{Shown, locked_by, press, presses, shown};
-use super::wish::{Way, Wish};
+use super::tell::Way;
 use super::words::Language;
 use crate::im::EventReport;
 use cave_home_hub::{
-    BoxFuture, Command, Control, ControlError, DeviceInfo, Home, NewEntity, Refused,
+    BoxFuture, Command, Control, ControlError, DeviceInfo, Home, NewEntity, OwnEntity, Refused,
 };
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,7 +34,7 @@ type Key = (u16, &'static str);
 
 /// An entity as the home has it.
 struct Entity {
-    id: String,
+    own: OwnEntity,
     new: NewEntity,
     kind: Kind,
     /// What was reported last, `None` while the device cannot be reached.
@@ -64,32 +64,20 @@ struct Outlet {
 }
 
 impl Control for Outlet {
-    fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
-        Box::pin(ask(&self.orders, self.endpoint, self.way, command.into()))
+    fn command(&self, asked: Command) -> BoxFuture<'_, Result<(), ControlError>> {
+        Box::pin(async move {
+            let ended = || ControlError::Unreachable("your home does not listen to it".to_owned());
+            let (answer, answered) = oneshot::channel();
+            let order = Order {
+                endpoint: self.endpoint,
+                way: self.way,
+                asked,
+                answer,
+            };
+            self.orders.send(order).await.map_err(|_| ended())?;
+            answered.await.unwrap_or_else(|_| Err(ended()))
+        })
     }
-}
-
-/// The error for a device that nobody listens to any more.
-pub fn ended() -> ControlError {
-    ControlError::Unreachable("your home does not listen to it".to_owned())
-}
-
-/// Have the device do something, and wait until it has answered.
-pub async fn ask(
-    orders: &mpsc::Sender<Order>,
-    endpoint: u16,
-    way: Way,
-    wish: Wish,
-) -> Result<(), ControlError> {
-    let (answer, answered) = oneshot::channel();
-    let order = Order {
-        endpoint,
-        way,
-        wish,
-        answer,
-    };
-    orders.send(order).await.map_err(|_| ended())?;
-    answered.await.unwrap_or_else(|_| Err(ended()))
 }
 
 impl Things {
@@ -111,16 +99,13 @@ impl Things {
     }
 
     pub fn ids(&self) -> Vec<String> {
-        let mut ids: Vec<_> = self.entities.values().map(|one| one.id.clone()).collect();
+        let mut ids: Vec<_> = self
+            .entities
+            .values()
+            .filter_map(|one| one.own.id())
+            .collect();
         ids.sort_unstable();
         ids
-    }
-
-    /// The entity `id`: its endpoint, and how it is told something.
-    pub fn way(&self, id: &str) -> Option<(u16, Option<Way>)> {
-        let mut entities = self.entities.iter();
-        let ((endpoint, _), entity) = entities.find(|(_, entity)| entity.id == id)?;
-        Some((*endpoint, entity.kind.way()))
     }
 
     /// What the device is called.
@@ -228,7 +213,7 @@ impl Things {
         let gone: Vec<Key> = self.entities.keys().copied().collect();
         for key in gone.into_iter().filter(|key| !there.contains(key)) {
             if let Some(entity) = self.entities.remove(&key) {
-                unless_stopped(&self.home.remove_entity(&entity.id))?;
+                unless_stopped(&entity.own.remove())?;
             }
         }
         if !self.is_tidy {
@@ -254,8 +239,8 @@ impl Things {
                     });
                     outlet
                 });
-                let id = match self.home.add_entity(new.clone(), control) {
-                    Ok(id) => id,
+                let own = match self.home.add(new.clone(), control) {
+                    Ok(own) => own,
                     Err(Refused::Stopped) => return Err(Refused::Stopped),
                     Err(error) => {
                         tracing::error!(target: LOG, "{error}");
@@ -263,7 +248,7 @@ impl Things {
                     }
                 };
                 Entity {
-                    id,
+                    own,
                     new,
                     kind: *kind,
                     reported: before.and_then(|entity| entity.reported),
@@ -272,10 +257,10 @@ impl Things {
         };
         let told = if Self::is_reachable(picture, endpoint) {
             let shown = self.shown(picture, endpoint, kind, entity.reported.as_ref());
-            report(&self.home, &mut entity, shown)
+            report(&mut entity, shown)
         } else {
             entity.reported = None;
-            self.home.set_available(&entity.id, false)
+            entity.own.set_available(false)
         };
         // One that somebody has removed there is added again when the device has
         // something new to say.
@@ -339,7 +324,7 @@ impl Things {
                 let (_, mut attributes) = shown(picture, endpoint, &entity.kind);
                 attributes.extend(details);
                 attributes.insert("event_type".to_owned(), json!(kind));
-                unless_stopped(&report(&self.home, entity, (Some(now()), attributes)))
+                unless_stopped(&report(entity, (Some(now()), attributes)))
             }
             _ => Ok(()),
         }
@@ -352,24 +337,25 @@ impl Things {
     pub fn hide(&mut self) -> Result<(), Refused> {
         for entity in self.entities.values_mut() {
             entity.reported = None;
-            unless_stopped(&self.home.set_available(&entity.id, false))?;
+            unless_stopped(&entity.own.set_available(false))?;
         }
         Ok(())
     }
 
-    /// Whether `unique_id` is that of an entity of this device.
-    fn is_ours(&self, platform: &str, unique_id: &str) -> bool {
-        platform == PLATFORM && unique_id.starts_with(&self.instance)
+    /// What the home remembers of the device, also from before its last start.
+    fn known(&self) -> impl Iterator<Item = OwnEntity> {
+        let all = self.home.own_entities(PLATFORM);
+        all.into_iter()
+            .filter(|one| one.unique_id().starts_with(&self.instance))
     }
 
     /// Remove what the home remembers of the device from before its last start,
     /// and the device has not got any more.
     fn remove_others(&self) -> Result<(), Refused> {
-        let ids: BTreeSet<_> = self.entities.values().map(|one| &one.id).collect();
-        for known in self.home.entities().list() {
-            if self.is_ours(&known.platform, &known.unique_id) && !ids.contains(&known.entity_id) {
-                unless_stopped(&self.home.remove_entity(&known.entity_id))?;
-            }
+        let name = |one: &OwnEntity| (one.domain().to_owned(), one.unique_id().to_owned());
+        let own: BTreeSet<_> = self.entities.values().map(|one| name(&one.own)).collect();
+        for known in self.known().filter(|one| !own.contains(&name(one))) {
+            unless_stopped(&known.remove())?;
         }
         Ok(())
     }
@@ -380,20 +366,18 @@ impl Things {
     /// [`Refused::Stopped`]
     pub fn remove(&mut self) -> Result<(), Refused> {
         self.entities.clear();
-        for known in self.home.entities().list() {
-            if self.is_ours(&known.platform, &known.unique_id) {
-                unless_stopped(&self.home.remove_entity(&known.entity_id))?;
-            }
+        for known in self.known() {
+            unless_stopped(&known.remove())?;
         }
         Ok(())
     }
 }
 
 /// Tell the home what an entity shows, if that is something else than before.
-fn report(home: &Home, entity: &mut Entity, shown: Shown) -> Result<(), Refused> {
+fn report(entity: &mut Entity, shown: Shown) -> Result<(), Refused> {
     if entity.reported.as_ref() != Some(&shown) {
         let state = shown.0.as_deref().unwrap_or("unknown");
-        home.report(&entity.id, state, shown.1.clone())?;
+        entity.own.report(state, shown.1.clone())?;
         entity.reported = Some(shown);
     }
     Ok(())

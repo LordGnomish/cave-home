@@ -5,11 +5,15 @@
 
 use super::kinds::{Kind, Measure, ON_OFF_LIGHT, Shows, When};
 use super::picture::{COMMANDS, FEATURES, Picture};
-use super::wish::{MODES, has_time, levels, rounded};
+use super::tell::{CAN_UNBOLT, MODES, has_time, levels, rounded};
 use crate::tlv::Value as Said;
 use cave_home_hub::Attributes;
+use cave_home_hub::feature::climate::{
+    TARGET_TEMPERATURE, TARGET_TEMPERATURE_RANGE, TURN_OFF, TURN_ON,
+};
 use cave_home_hub::feature::cover::{CLOSE, OPEN, SET_POSITION, SET_TILT_POSITION, STOP};
 use cave_home_hub::feature::light::TRANSITION;
+use cave_home_hub::feature::lock;
 use serde_json::{Value, json};
 
 const LEVEL: u32 = 0x08;
@@ -52,8 +56,20 @@ pub fn shown(picture: &Picture, endpoint: u16, kind: &Kind) -> Shown {
                 _ => None,
             });
             let features: u32 = picture.number(endpoint, DOOR_LOCK, FEATURES).unwrap_or(0);
-            let can_open = u8::from(features & 0x1000 != 0);
-            let attributes = named([("supported_features", json!(can_open))]);
+            let can = if features & CAN_UNBOLT != 0 {
+                lock::OPEN
+            } else {
+                0
+            };
+            // How long the code is that somebody has to type who is not there.
+            let wants_code = picture.get(endpoint, DOOR_LOCK, 0x33) == Some(&Said::Bool(true));
+            let length = |attribute| picture.number::<u8>(endpoint, DOOR_LOCK, attribute);
+            let lengths = length(0x18).zip(length(0x17)).filter(|_| wants_code);
+            let code = lengths.map(|(least, most)| format!("^\\d{{{least},{most}}}$"));
+            let attributes = named([
+                ("supported_features", json!(can)),
+                ("code_format", json!(code)),
+            ]);
             (state.map(str::to_owned), attributes)
         }
         Shows::Climate => climate(picture, endpoint),
@@ -298,13 +314,18 @@ fn climate(picture: &Picture, endpoint: u16) -> Shown {
     let modes = MODES
         .iter()
         .filter(|(_, _, needs)| features & needs == *needs);
-    let modes: Vec<&str> = modes.map(|(_, name, _)| *name).collect();
+    let modes: Vec<&str> = modes.map(|(_, mode, _)| mode.word()).collect();
     let single = degrees(if is_cool { 0x11 } else { 0x12 }).filter(|_| !is_both);
     let least = degrees(if is_cool { 5 } else { 3 }).unwrap_or(7.0);
     let most = degrees(if is_cool || is_both { 6 } else { 4 }).unwrap_or(35.0);
     let has_range = features & 0x20 != 0;
-    // One temperature, a range, and to be switched off and on.
-    let can = 1 + u16::from(has_range) * 2 + 128 + u16::from(modes.len() > 1) * 256;
+    let range = if has_range {
+        TARGET_TEMPERATURE_RANGE
+    } else {
+        0
+    };
+    let on = if modes.len() > 1 { TURN_ON } else { 0 };
+    let can = TARGET_TEMPERATURE | range | TURN_OFF | on;
     let humidity = picture.number::<i32>(endpoint, 0x405, 0);
     let mut attributes = named([
         ("hvac_modes", json!(modes)),

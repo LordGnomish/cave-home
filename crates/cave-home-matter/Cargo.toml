@@ -24,14 +24,11 @@ subpath = "src/"
 [features]
 default = ["hub"]
 # The devices in the running home. Without it this crate is the protocol alone.
-hub = ["dep:cave-home-automation", "dep:cave-home-hub", "dep:futures", "dep:time"]
+hub = ["dep:cave-home-hub", "dep:time"]
 
 [dependencies]
-# The services of the home, to add those for colours, blinds and locks.
-cave-home-automation = { path = "../cave-home-automation", optional = true }
 # The running home: its entities, their states and the way to ask a device.
-cave-home-hub        = { path = "../cave-home-hub", optional = true }
-futures     = { version = "0.3", optional = true }
+cave-home-hub = { path = "../cave-home-hub", optional = true }
 # The cryptography of Matter is not written here: P-256, AES-CCM, SHA-256 and
 # what is built on it come from RustCrypto. 0.13, 0.5 and 0.8 are the last ones
 # that fit the `sha2` of the workspace and Rust 1.85.

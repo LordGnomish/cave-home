@@ -45,14 +45,9 @@
 //!
 //! The rest of what there is in Matter is in `parity.manifest.toml`.
 //!
-//! # Locks and thermostats
-//!
-//! Lamps, plugs and blinds go by the services of the home, `light.turn_on` and
-//! `cover.set_cover_position` say. It has none for locks and thermostats yet.
-//! For them there is [`Matter::ask`], and for rules the services `matter.lock`,
-//! `matter.unlock`, `matter.open`, `matter.set_temperature` and
-//! `matter.set_hvac_mode`, with the data that Home Assistant gives to the
-//! services of the same names.
+//! What somebody wants of a device goes by the services of the home:
+//! `light.turn_on`, `cover.set_cover_position`, `lock.unlock`,
+//! `climate.set_temperature`.
 //!
 //! # The key of the home
 //!
@@ -74,13 +69,11 @@
 mod kinds;
 mod member;
 mod picture;
-mod services;
 mod states;
+mod tell;
 mod things;
-mod wish;
 mod words;
 
-pub use wish::Wish;
 pub use words::Language;
 
 use crate::attestation::{Findings, Maker, Trusted};
@@ -90,10 +83,9 @@ use crate::discovery::Network;
 use crate::error::MatterError;
 use crate::link::Link;
 use crate::store::{Known, Remembered, Store, StoreError};
-use cave_home_hub::{ControlError, Home};
-use member::{Found, Member, Order, Request};
+use cave_home_hub::Home;
+use member::{Member, Request};
 use parking_lot::Mutex;
-use services::Services;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
@@ -219,7 +211,6 @@ struct Shared {
 
 /// The way to the task of a device.
 struct Way {
-    orders: mpsc::Sender<Order>,
     requests: mpsc::Sender<Request>,
     running: JoinHandle<()>,
 }
@@ -234,7 +225,6 @@ type Ways = Mutex<BTreeMap<u64, Way>>;
 pub struct Matter {
     inner: Arc<Inner>,
     stop: watch::Sender<bool>,
-    _services: Services,
 }
 
 struct Inner {
@@ -303,12 +293,7 @@ impl Matter {
         for device in known {
             inner.look_after(device, None);
         }
-        let services = Services::register(&inner);
-        Ok(Self {
-            inner,
-            stop,
-            _services: services,
-        })
+        Ok(Self { inner, stop })
     }
 
     /// Add the device whose `code` somebody has typed: the digits from its box,
@@ -396,19 +381,6 @@ impl Matter {
         })
     }
 
-    /// Have the device behind the entity `entity_id` do something. The state of
-    /// the entity changes when the device says that it has.
-    ///
-    /// # Errors
-    /// There is no such entity, it cannot do that, or it does not answer.
-    pub async fn ask(
-        &self,
-        entity_id: &str,
-        wish: impl Into<Wish> + Send,
-    ) -> Result<(), ControlError> {
-        self.inner.ask(entity_id, wish.into()).await
-    }
-
     /// Stop listening, and wait until nothing of it runs any more. The devices
     /// stay in the home and are `unavailable`.
     pub async fn stop(self) {
@@ -459,12 +431,7 @@ impl Inner {
         let (ready, is_ready) = oneshot::channel();
         let node = known.node;
         let instance = self.shared.hub.authority.instance(node).unwrap_or_default();
-        let things = Things::new(
-            self.home.clone(),
-            self.language,
-            instance.clone(),
-            orders.clone(),
-        );
+        let things = Things::new(self.home.clone(), self.language, instance.clone(), orders);
         let member = Member {
             shared: self.shared.clone(),
             known,
@@ -476,7 +443,6 @@ impl Inner {
             ready: Some(ready),
         };
         let way = Way {
-            orders,
             requests,
             running: tokio::spawn(member.run(first)),
         };
@@ -498,25 +464,5 @@ impl Inner {
 
     async fn names(&self, node: u64) -> Option<(String, Vec<String>)> {
         self.request(node, Request::Names).await
-    }
-
-    /// The device the entity `id` belongs to, and how it is told something.
-    async fn way(&self, id: &str) -> Option<(u64, Found)> {
-        let nodes: Vec<u64> = self.ways.lock().keys().copied().collect();
-        for node in nodes {
-            let request = |answer| Request::Way(id.to_owned(), answer);
-            if let Some(Some(found)) = self.request(node, request).await {
-                return Some((node, found));
-            }
-        }
-        None
-    }
-
-    async fn ask(&self, id: &str, wish: Wish) -> Result<(), ControlError> {
-        let unknown = || ControlError::Unreachable("it is not in your home".to_owned());
-        let (node, (endpoint, way)) = self.way(id).await.ok_or_else(unknown)?;
-        let way = way.ok_or(ControlError::NotSupported)?;
-        let orders = self.ways.lock().get(&node).map(|way| way.orders.clone());
-        things::ask(&orders.ok_or_else(unknown)?, endpoint, way, wish).await
     }
 }

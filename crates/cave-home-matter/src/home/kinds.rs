@@ -9,7 +9,7 @@
 //! application clusters.
 
 use super::picture::{FEATURES, Picture};
-use super::wish::Way;
+use super::tell::Way;
 use super::words::{self, Part};
 use crate::tlv::Value;
 
