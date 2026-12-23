@@ -33,9 +33,9 @@ fn place(line: &str) -> Result<Place, Box<dyn std::error::Error>> {
 }
 
 /// What each line of a file says about the place whose name stands above it.
-fn by_place<'t>(
-    text: &'t str,
-) -> impl Iterator<Item = Result<(&'t str, Place, Vec<&'t str>), Box<dyn std::error::Error>>> {
+fn by_place(
+    text: &str,
+) -> impl Iterator<Item = Result<(&str, Place, Vec<&str>), Box<dyn std::error::Error>>> {
     let starts = text
         .lines()
         .enumerate()

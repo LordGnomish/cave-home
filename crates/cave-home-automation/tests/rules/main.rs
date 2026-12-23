@@ -14,6 +14,7 @@ mod moments;
 mod once;
 mod problems;
 mod runs;
+mod sun;
 mod support;
 mod templates;
 mod texts;
