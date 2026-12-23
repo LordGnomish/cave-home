@@ -223,10 +223,11 @@ impl HeatPumpConfig {
     }
 }
 
-/// How often a heat pump is set at most, by people and rules together. It keeps
-/// what it is told in a memory that wears out, and a rule that goes back and
-/// forth would do that in a short time. The way back from extra heat is always
-/// written, and counts.
+/// How often a heat pump is set at most, by people and rules together.
+///
+/// It keeps what it is told in a memory that wears out, and a rule that goes back
+/// and forth would do that in a short time. The way back from extra heat is
+/// always written, and counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MostWrites {
     pub in_an_hour: u32,
@@ -430,7 +431,7 @@ impl HeatPumps {
     pub async fn ended(&self) {
         let mut ended = self.ended.clone();
         if ended.wait_for(|ended| *ended).await.is_err() {
-            std::future::pending().await
+            std::future::pending::<()>().await;
         }
     }
 

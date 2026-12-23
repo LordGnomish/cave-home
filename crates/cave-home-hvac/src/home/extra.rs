@@ -68,7 +68,7 @@ pub struct Record {
 
 impl ExtraHeat {
     /// Whether it makes sense: for a day at most, and warmer rather than colder.
-    pub fn is_sensible(&self) -> bool {
+    pub(super) fn is_sensible(&self) -> bool {
         let is_so = |degrees: f64| (0.0..=50.0).contains(&degrees);
         i64::from(self.minutes) * 60 <= A_DAY && is_so(self.hot_water_by) && is_so(self.rooms_by)
     }
