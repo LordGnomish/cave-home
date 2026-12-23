@@ -240,6 +240,16 @@ async fn a_trigger_starts_when_the_number_is_reached() -> TestResult {
     Ok(())
 }
 
+/// The deepest template that is taken from a file is calculated as well, on
+/// the stack of an ordinary thread.
+#[test]
+fn a_template_with_many_brackets_has_an_answer() -> TestResult {
+    let inside = (0..10).fold("1".to_owned(), |inside, _| {
+        format!("(2 if 0 else not 1 < 1 + 1 * 1 ** -{inside}|abs is number or 1)")
+    });
+    check(&[(&format!("{inside} == 1"), Met)])
+}
+
 /// For a trigger a number is one that is written the plain way.
 #[tokio::test]
 async fn a_text_that_looks_like_a_number_starts_nothing() -> TestResult {
