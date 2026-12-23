@@ -705,6 +705,10 @@ fn only_an_answer_that_says_something_else_asks_for_another_look() {
     let address = text.clone().address("192.0.2.10");
     let mut host = address.clone();
     host.host = "other.local".to_owned();
+    // Another device is there already, so that nothing but the name is new.
+    let mut second = host.clone();
+    second.name = "Second".to_owned();
+    assert!(says_more(&second, 90));
     for (at, other) in [port, text, address, host].iter().enumerate() {
         let second = 100 + 10 * u32::try_from(at).unwrap_or_default();
         assert!(says_more(other, second), "{other:?}");

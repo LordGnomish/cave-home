@@ -730,8 +730,9 @@ mod tests {
         engine.hear(&first);
         assert_eq!(engine.update_at, None);
         // One that says something else is enough, whatever comes after it.
-        engine.to_us.try_send(heard(bridge.clone()))?;
-        engine.hear(&heard(bridge.txt(&["a=b"])));
+        let other = bridge.txt(&["a=b"]);
+        engine.to_us.try_send(heard(other.clone()))?;
+        engine.hear(&heard(other));
         assert!(engine.update_at.take().is_some());
         Ok(())
     }
