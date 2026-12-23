@@ -9,26 +9,29 @@
 //! - action sequence executed via [`crate::script::Script`], after the home has
 //!   been told that the rule begins ([`EVENT_AUTOMATION_TRIGGERED`]).
 //!
-//! A rule runs once at a time (`mode: single`, the default of Home Assistant
-//! and the only mode there is here): a trigger that reacts while the rule is
-//! still running, in a delay for instance, does not start it again. The run
-//! ends before its last step when the rule is turned off, or when its handle is
-//! dropped because it is taken away or another one takes its place.
+//! A rule runs once at a time unless its [`Mode`](super::plan::Mode) says
+//! something else: a trigger that reacts while the rule is still running, in a
+//! delay for instance, does not start it again. A run ends before its last
+//! step when the rule is turned off, or when its handle is dropped because it
+//! is taken away or another one takes its place.
 //!
 //! # Upstream: `home-assistant/core@456202325ac4:homeassistant/components/automation/__init__.py`
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
-use parking_lot::RwLock;
+use minijinja::value::Value;
+use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
 use tokio::sync::oneshot;
 
 use crate::automation::conditions::Condition;
 use crate::automation::places;
+use crate::automation::plan::Plan;
 use crate::automation::rule::{No, Rule};
+use crate::automation::services;
 use crate::automation::triggers::Trigger;
+use crate::automation::watch::Follower;
 use crate::context::Context;
 use crate::error::{HassError, HassResult};
 use crate::event_bus::EventBus;
@@ -36,6 +39,7 @@ use crate::scene::SceneRegistry;
 use crate::script::{Action, ScriptContext};
 use crate::service::ServiceRegistry;
 use crate::state::StateMachine;
+use crate::template::Variables;
 
 /// YAML-equivalent declaration of a single automation rule.
 ///
@@ -59,6 +63,13 @@ pub struct AutomationConfig {
     /// Initially enabled?
     #[serde(default = "yes_default")]
     pub enabled: bool,
+    /// Everything the rule says, if it says more than the lists can, or comes
+    /// from a file. The engine goes by this alone then, and the lists name
+    /// the simple parts of it for those who look through a rule. The lists next
+    /// to a plan are not to be run: a condition may be missing in them. Whoever
+    /// runs the steps asks the plan ([`Plan::whole_steps`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<Box<Plan>>,
 }
 
 const fn yes_default() -> bool {
@@ -85,24 +96,35 @@ pub struct Automation {
 pub const EVENT_AUTOMATION_TRIGGERED: &str = "automation_triggered";
 
 /// Handle returned from [`AutomationEngine::register`]. Once it is dropped the
-/// automation is over: its triggers do not start it any more, and what it was
-/// doing ends.
-pub struct AutomationHandle(Arc<Rule>);
+/// automation is over: its triggers do not start it any more, what it was
+/// doing ends, and the entity that stood for it is gone.
+pub struct AutomationHandle {
+    rule: Arc<Rule>,
+    shared: Weak<Shared>,
+}
 
 impl Drop for AutomationHandle {
     fn drop(&mut self) {
-        self.0.retire();
+        self.rule.retire();
+        if let Some(shared) = self.shared.upgrade() {
+            shared.forget(&self.rule);
+        }
     }
 }
 
 /// The automation runtime.
 ///
 /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/components/automation/__init__.py::AutomationManager`
-pub struct AutomationEngine {
+pub struct AutomationEngine(Arc<Shared>);
+
+/// What the engine shares with its handles and services.
+pub(super) struct Shared {
     automations: RwLock<HashMap<String, Arc<Rule>>>,
+    /// The rule each entity stands for.
+    pub(super) entities: Mutex<HashMap<String, Arc<Rule>>>,
     sm: Arc<StateMachine>,
-    services: Arc<ServiceRegistry>,
-    bus: Arc<dyn EventBus>,
+    pub(super) services: Arc<ServiceRegistry>,
+    pub(super) bus: Arc<dyn EventBus>,
     scenes: Arc<SceneRegistry>,
     entity_id: Option<Box<EntityId>>,
 }
@@ -115,9 +137,103 @@ impl std::fmt::Debug for AutomationEngine {
         f.debug_struct("AutomationEngine")
             .field(
                 "automations",
-                &self.automations.read().keys().cloned().collect::<Vec<_>>(),
+                &self
+                    .0
+                    .automations
+                    .read()
+                    .keys()
+                    .cloned()
+                    .collect::<Vec<_>>(),
             )
             .finish_non_exhaustive()
+    }
+}
+
+impl Shared {
+    fn rule(&self, id: &str) -> Option<Arc<Rule>> {
+        self.automations.read().get(id).cloned()
+    }
+
+    /// The entity for the automation of `config`. If another one has the id
+    /// already, this one gets a number behind it.
+    fn entity_for(&self, config: &AutomationConfig) -> Option<String> {
+        let wanted = self.entity_id.as_ref()?(config);
+        // Asked for one id at a time: there can be thousands of rules.
+        let is_free = |id: &String| {
+            let holder = self.entities.lock().get(id).cloned();
+            holder.is_none_or(|holder| holder.id() == config.id)
+        };
+        // One that takes the place of another keeps its entity.
+        let before = self.rule(&config.id);
+        let own = before.and_then(|rule| rule.entity_id().map(str::to_owned));
+        let own = own.filter(|id| id.starts_with(&wanted) && is_free(id));
+        own.or_else(|| {
+            let numbered = (2..).map(|number| format!("{wanted}_{number}"));
+            std::iter::once(wanted.clone())
+                .chain(numbered)
+                .find(is_free)
+        })
+    }
+
+    /// Takes away the entity of `rule`, unless another one has its place.
+    fn forget(&self, rule: &Arc<Rule>) {
+        let Some(id) = rule.entity_id() else { return };
+        let mut entities = self.entities.lock();
+        let is_its = entities
+            .get(id)
+            .is_some_and(|holder| Arc::ptr_eq(holder, rule));
+        if is_its {
+            entities.remove(id);
+        }
+        drop(entities);
+        if is_its {
+            self.bus.in_turn(&mut || {
+                self.sm.async_remove(id, None);
+            });
+        }
+    }
+
+    /// Runs `rule` once with these variables besides its own. See
+    /// [`AutomationEngine::run_manual`].
+    pub(super) async fn run_by_hand(
+        &self,
+        rule: &Arc<Rule>,
+        context: Option<Context>,
+        given: Variables,
+        skip_condition: bool,
+    ) -> HassResult<bool> {
+        let id = rule.automation().config.id;
+        let error = |why: &str| HassError::Other(format!("{why}: {id}"));
+        let (tell, done) = oneshot::channel();
+        let (context, mut tell) = (context.unwrap_or_default(), Some(tell));
+        let mut begun = Err(HassError::msg("nothing starts any more in this home"));
+        self.bus.in_turn(&mut || {
+            let mut started = given.clone();
+            let nobody = [("platform".to_owned(), Value::from(()))];
+            let nobody: Value = nobody.into_iter().collect();
+            started.entry("trigger".to_owned()).or_insert(nobody);
+            let Some(variables) = rule.variables(started) else {
+                begun = Err(error("a variable has no answer"));
+                return;
+            };
+            begun = if skip_condition || rule.is_met(&variables) {
+                let context = Context::with_links(None, Some(context.id.clone()));
+                let begun = rule.begin(context, variables, tell.take());
+                begun.map(|()| true).map_err(|no| match no {
+                    No::Off => error("unknown automation"),
+                    No::Running | No::Beginning | No::Full => {
+                        error("the automation is still running")
+                    }
+                })
+            } else {
+                Ok(false)
+            };
+        });
+        if !begun? {
+            return Ok(false);
+        }
+        let ended = |_| error("the automation was ended before its last step");
+        done.await.map_err(ended)?.map(|()| true)
     }
 }
 
@@ -131,37 +247,42 @@ impl AutomationEngine {
         bus: Arc<dyn EventBus>,
         scenes: Arc<SceneRegistry>,
     ) -> Self {
-        Self {
+        Self(Arc::new(Shared {
             automations: RwLock::default(),
+            entities: Mutex::default(),
             sm,
             services,
             bus,
             scenes,
             entity_id: None,
-        }
+        }))
     }
 
-    /// Have `entity_id` say which entity stands for an automation in the event
-    /// [`EVENT_AUTOMATION_TRIGGERED`]. The engine does not know how a home
-    /// makes its ids, and names none without this.
+    /// Have an entity stand for each automation, as in Home Assistant: its
+    /// state says whether the automation is turned on, and its attributes when
+    /// it began last (`last_triggered`), its `mode` and how many runs it has
+    /// (`current`). `entity_id` says which one; if two get the same, the
+    /// second has a number behind it. The entity is in the event
+    /// [`EVENT_AUTOMATION_TRIGGERED`] as well, and in `this` for the templates
+    /// of the rule. The engine does not know how a home makes its ids, and
+    /// names none without this.
     #[must_use]
     pub fn with_entity_ids(
         mut self,
         entity_id: impl Fn(&AutomationConfig) -> String + Send + Sync + 'static,
     ) -> Self {
-        self.entity_id = Some(Box::new(entity_id));
+        // Nobody else has the engine before it is given away.
+        if let Some(shared) = Arc::get_mut(&mut self.0) {
+            shared.entity_id = Some(Box::new(entity_id));
+        }
         self
     }
 
-    /// What the event about the start of an automation says of it.
-    fn introduction(&self, config: &AutomationConfig) -> Value {
-        let mut data = Map::new();
-        let name = config.alias.as_ref().unwrap_or(&config.id);
-        data.insert("name".to_owned(), json!(name));
-        if let Some(entity_id) = &self.entity_id {
-            data.insert("entity_id".to_owned(), json!(entity_id(config)));
-        }
-        Value::Object(data)
+    /// Offer the services `automation.turn_on`, `turn_off`, `toggle` and
+    /// `trigger` for the entities of the automations
+    /// ([`with_entity_ids`](Self::with_entity_ids)).
+    pub fn offer_services(&self) {
+        services::register(&self.0);
     }
 
     /// Register an automation; returns an [`AutomationHandle`] whose
@@ -169,32 +290,59 @@ impl AutomationEngine {
     ///
     /// # Errors
     /// One of the triggers can never fire as it stands there, the rule needs to
-    /// know where the home is and the home does not, or there is no Tokio runtime for one that goes by the clock. The automation that had
+    /// know where the home is and the home does not, or there is no Tokio
+    /// runtime for one that goes by the clock. The automation that had
     /// this id stays the one it was then.
     ///
     /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/components/automation/__init__.py::async_setup_entry`
     pub fn register(&self, config: AutomationConfig) -> HassResult<AutomationHandle> {
-        places::can_be_followed(&config, &self.sm)?;
-        let id = config.id.clone();
-        let triggers = config.triggers.clone();
-        let introduction = self.introduction(&config);
-        let rule = Rule::new(config, introduction, self.home());
-        let handle = AutomationHandle(rule.clone());
-        for trigger in &triggers {
-            rule.follow(trigger)?;
+        let shared = &self.0;
+        if config.plan.is_none() {
+            config.triggers.iter().try_for_each(Trigger::check)?;
         }
-        let before = self.automations.write().insert(id, rule);
+        places::can_be_followed(&config, &shared.sm)?;
+        let id = config.id.clone();
+        let entity_id = shared.entity_for(&config);
+        let rule = Rule::new(config, entity_id.clone(), self.home());
+        let mut handle = AutomationHandle {
+            rule: rule.clone(),
+            shared: Weak::new(),
+        };
+        // Its state is there before its triggers look at the home, and not if
+        // one of them cannot be.
+        let before = entity_id
+            .as_ref()
+            .and_then(|id| shared.entities.lock().insert(id.clone(), rule.clone()));
+        rule.show();
+        if let Err(error) = rule.follow() {
+            if let Some(entity_id) = &entity_id {
+                match before {
+                    Some(before) => {
+                        shared
+                            .entities
+                            .lock()
+                            .insert(entity_id.clone(), before.clone());
+                        before.show();
+                    }
+                    None => shared.forget(&rule),
+                }
+            }
+            return Err(error);
+        }
+        handle.shared = Arc::downgrade(shared);
+        let before = shared.automations.write().insert(id, rule);
         drop(before);
         Ok(handle)
     }
 
     /// What the actions of an automation need.
     fn home(&self) -> ScriptContext {
+        let shared = &self.0;
         ScriptContext::new(
-            self.sm.clone(),
-            self.services.clone(),
-            self.bus.clone(),
-            self.scenes.clone(),
+            shared.sm.clone(),
+            shared.services.clone(),
+            shared.bus.clone(),
+            shared.scenes.clone(),
         )
     }
 
@@ -206,9 +354,9 @@ impl AutomationEngine {
     /// # Upstream: `homeassistant/components/automation/__init__.py::async_turn_off`
     #[must_use]
     pub fn disable(&self, id: &str) -> bool {
-        let rule = self.rule(id);
+        let rule = self.0.rule(id);
         rule.is_some_and(|rule| {
-            rule.turn_off();
+            rule.turn_off(false);
             true
         })
     }
@@ -216,28 +364,42 @@ impl AutomationEngine {
     /// Enable an automation by id. Returns true if found.
     #[must_use]
     pub fn enable(&self, id: &str) -> bool {
-        let rule = self.rule(id);
+        let rule = self.0.rule(id);
         rule.is_some_and(|rule| {
             rule.turn_on();
             true
         })
     }
 
-    fn rule(&self, id: &str) -> Option<Arc<Rule>> {
-        self.automations.read().get(id).cloned()
-    }
-
     /// Snapshot of registered automations.
     #[must_use]
     pub fn list(&self) -> Vec<Automation> {
-        let rules: Vec<Arc<Rule>> = self.automations.read().values().cloned().collect();
+        let rules: Vec<Arc<Rule>> = self.0.automations.read().values().cloned().collect();
         rules.iter().map(|rule| rule.automation()).collect()
     }
 
     /// Lookup a single automation.
     #[must_use]
     pub fn get(&self, id: &str) -> Option<Automation> {
-        self.rule(id).map(|rule| rule.automation())
+        self.0.rule(id).map(|rule| rule.automation())
+    }
+
+    /// Whether one of the automations is at work.
+    #[must_use]
+    pub fn is_at_work(&self) -> bool {
+        self.0
+            .automations
+            .read()
+            .values()
+            .any(|rule| rule.is_at_work())
+    }
+
+    /// Ends what all automations are doing. They can begin again.
+    pub fn end_runs(&self) {
+        let rules: Vec<Arc<Rule>> = self.0.automations.read().values().cloned().collect();
+        for rule in rules {
+            rule.end_runs();
+        }
     }
 
     /// Runs the automation `id` once, whatever its triggers say and also if it
@@ -250,8 +412,8 @@ impl AutomationEngine {
     /// ends when the automation is turned off.
     ///
     /// # Errors
-    /// There is no such automation, it is at work already, a step has failed,
-    /// somebody has ended it, or the home has stopped.
+    /// There is no such automation, it is at work already and cannot begin once
+    /// more, a step has failed, somebody has ended it, or the home has stopped.
     ///
     /// # Upstream: `homeassistant/components/automation/__init__.py::async_trigger`
     pub async fn run_manual(
@@ -260,27 +422,12 @@ impl AutomationEngine {
         context: Option<Context>,
         skip_condition: bool,
     ) -> HassResult<bool> {
-        let error = |why: &str| HassError::Other(format!("{why}: {id}"));
-        let rule = self.rule(id).ok_or_else(|| error("unknown automation"))?;
-        let (tell, done) = oneshot::channel();
-        let (context, mut tell) = (context.unwrap_or_default(), Some(tell));
-        let mut begun = Err(HassError::msg("nothing starts any more in this home"));
-        self.bus.in_turn(&mut || {
-            begun = if skip_condition || rule.is_met() {
-                let begun = rule.begin(context.clone(), tell.take());
-                begun.map(|()| true).map_err(|no| match no {
-                    No::Off => error("unknown automation"),
-                    No::Running | No::Beginning => error("the automation is still running"),
-                })
-            } else {
-                Ok(false)
-            };
-        });
-        if !begun? {
-            return Ok(false);
-        }
-        let ended = |_| error("the automation was ended before its last step");
-        done.await.map_err(ended)?.map(|()| true)
+        let unknown = || HassError::Other(format!("unknown automation: {id}"));
+        let rule = self.0.rule(id).ok_or_else(unknown)?;
+        let given = Variables::new();
+        self.0
+            .run_by_hand(&rule, context, given, skip_condition)
+            .await
     }
 }
 
@@ -345,6 +492,7 @@ mod tests {
                 data: serde_json::Value::Null,
             }],
             enabled: true,
+            plan: None,
         };
         let _handle = engine.register(cfg)?;
 
@@ -401,6 +549,7 @@ mod tests {
                 data: serde_json::Value::Null,
             }],
             enabled: true,
+            plan: None,
         };
         let _handle = engine.register(cfg)?;
 
@@ -448,6 +597,7 @@ mod tests {
                 data: serde_json::Value::Null,
             }],
             enabled: true,
+            plan: None,
         };
         let _handle = engine.register(cfg)?;
         assert!(engine.disable("toggle"));
@@ -469,6 +619,7 @@ mod tests {
             conditions: vec![],
             actions: vec![],
             enabled: true,
+            plan: None,
         };
         let _handle = engine.register(cfg)?;
         assert!(engine.disable("toggle"));
@@ -502,6 +653,7 @@ mod tests {
                 data: serde_json::Value::Null,
             }],
             enabled: true,
+            plan: None,
         };
         let _handle = engine.register(cfg)?;
         assert!(engine.run_manual("manual", None, false).await?);

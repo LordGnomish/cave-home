@@ -7,6 +7,7 @@ use super::robot::TestRobot;
 use super::support::{House, TestError, TestResult, pace, robot_at, with_robot, within};
 use crate::valetudo::VacuumConfig;
 use crate::valetudo::link::Pace;
+use cave_home_hub::{DeviceInfo, NewEntity};
 use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
 use cave_home_mqtt::packet::QoS;
@@ -572,5 +573,249 @@ async fn a_robot_gives_up_its_name_on_the_broker() -> TestResult {
     robot.switch_off().await;
     house.until_it_is("sensor.robbie_battery", "44").await?;
     assert_eq!(count(&house), (29, 1));
+    house.stop().await
+}
+
+/// Two robots with an address, one after the other with the same name on the
+/// broker. `upstairs` is now that of the second one.
+async fn two_with_one_name(server: &Server) -> Result<(House, TestRobot, TestRobot), TestError> {
+    let named = |id: &str, name: &str| {
+        let mut answers = robbie_with_broker("upstairs");
+        answers.insert("valetudo".to_owned(), json!({"systemId": id}));
+        let customizations = "valetudo/config/customizations".to_owned();
+        answers.insert(customizations, json!({"friendlyName": name}));
+        answers
+    };
+    let alfa = TestRobot::start(named(ROBBIE, "Alfa")).await?;
+    let mut house = House::empty()?;
+    house.listen(with_robot(&alfa)?, server, pace()).await?;
+    house.until_it_is("vacuum.alfa", "docked").await?;
+    let zeta = TestRobot::start(named("PlainBlueFox", "Zeta")).await?;
+    house.vacuums()?.found(robot_at(&zeta)?.address).await;
+    house.until_it_is("vacuum.zeta", "docked").await?;
+    Ok((house, alfa, zeta))
+}
+
+/// An order goes to the robot it is for, also after the home has started again.
+#[tokio::test]
+async fn two_robots_that_had_one_name_stay_two() -> TestResult {
+    let server = server();
+    let (house, mut alfa, mut zeta) = two_with_one_name(&server).await?;
+    assert_eq!(house.home.devices().list().len(), 2);
+    let mut house = house.restart().await?;
+    for _ in 0..2 {
+        let config = VacuumConfig {
+            robots: vec![robot_at(&zeta)?, robot_at(&alfa)?],
+            ..VacuumConfig::default()
+        };
+        house.listen(config, &server, pace()).await?;
+        for (id, robot) in [("vacuum.alfa", &mut alfa), ("vacuum.zeta", &mut zeta)] {
+            house.until_it_is(id, "docked").await?;
+            house.call("vacuum.start", id, json!({})).await?;
+            robot.order().await?;
+        }
+        assert_eq!(
+            (alfa.orders_so_far(), zeta.orders_so_far()),
+            (vec![], vec![])
+        );
+        assert_eq!(house.home.devices().list().len(), 2);
+        house = house.restart().await?;
+    }
+    house.stop().await
+}
+
+/// The home cannot tell which of the two is on the broker as long as neither
+/// answers at its address, and does not guess.
+#[tokio::test]
+async fn a_name_that_two_robots_had_is_nobodys_until_one_says_so() -> TestResult {
+    let server = server();
+    let (house, _alfa, zeta) = two_with_one_name(&server).await?;
+    let mut house = house.restart().await?;
+    let speaker = Speaker::start(&server, "valetudo/upstairs").await?;
+    speaker.says_everything().await?;
+    let other = Speaker::start(&server, "valetudo/other").await?;
+    other.says_everything().await?;
+    other.says("$name", "Other").await?;
+    house
+        .listen(VacuumConfig::default(), &server, pace())
+        .await?;
+    house.until_it_is("vacuum.other", "docked").await?;
+    for id in ["vacuum.alfa", "vacuum.zeta"] {
+        assert_eq!(house.state(id).as_deref(), Some("unavailable"));
+    }
+    assert_eq!(house.home.devices().list().len(), 3);
+    house.vacuums()?.found(robot_at(&zeta)?.address).await;
+    house.until_it_is("vacuum.zeta", "docked").await?;
+    speaker.says("BatteryStateAttribute/level", "44").await?;
+    zeta.switch_off().await;
+    house.until_it_is("sensor.zeta_battery", "44").await?;
+    assert_eq!(house.state("vacuum.alfa").as_deref(), Some("unavailable"));
+    house.stop().await
+}
+
+/// Valetudo stays signed in at the broker while it is away, and gets later what
+/// the broker has kept for it. An order is for now.
+#[tokio::test]
+async fn an_order_does_not_wait_for_a_robot_that_is_away() -> TestResult {
+    let server = server();
+    let mut robot = Speaker::start(&server, &robbies_topic()).await?;
+    robot.says_everything().await?;
+    let mut house = House::empty()?;
+    house
+        .listen(VacuumConfig::default(), &server, pace())
+        .await?;
+    house.until_it_is("vacuum.robbie", "docked").await?;
+    house
+        .call("vacuum.start", "vacuum.robbie", json!({}))
+        .await?;
+    let message = within("an order", robot.client.next()).await?;
+    let message = message.ok_or("the broker has ended")?;
+    assert_eq!(message.qos, QoS::AtMostOnce);
+    house.stop().await
+}
+
+/// Without a setting the name ends with the id of the robot, whatever it is
+/// called on the broker (`ValetudoHelper.js`).
+#[tokio::test]
+async fn a_name_that_nobody_has_chosen() -> TestResult {
+    for (said, id) in [
+        ("Valetudo X1 QuietRedOtter", "vacuum.x1"),
+        ("Valetudo X1 vac", "vacuum.x1"),
+        // A person has written these.
+        ("Valetudo Upstairs", "vacuum.valetudo_upstairs"),
+        ("Valetudo Upper Floor", "vacuum.valetudo_upper_floor"),
+        ("Robbie QuietRedOtter", "vacuum.robbie_quietredotter"),
+    ] {
+        let server = server();
+        let robot = Speaker::start(&server, "valetudo/vac").await?;
+        robot.says_everything().await?;
+        robot.says("$name", said).await?;
+        let mut house = House::empty()?;
+        house
+            .listen(VacuumConfig::default(), &server, pace())
+            .await?;
+        house.until_it_is(id, "docked").await?;
+        house.stop().await?;
+    }
+    Ok(())
+}
+
+/// It is connected at its address when somebody has it talk to the broker by a
+/// name of its own. It says there where it is, and is asked whether it is the
+/// same.
+#[tokio::test]
+async fn a_connected_robot_that_appears_on_the_broker_too() -> TestResult {
+    let server = server();
+    let robot = TestRobot::start(robbie()).await?;
+    let port = robot.address.port();
+    let mut house = House::empty()?;
+    let pace = Pace { port, ..pace() };
+    house.listen(with_robot(&robot)?, &server, pace).await?;
+    house.until_it_is("switch.robbie_quiet_time", "on").await?;
+    let stream = "robot/state/attributes/sse";
+    let opened = robot.times(stream);
+    let interface = "valetudo/config/interfaces/mqtt";
+    robot.answers(interface, robbie_with_broker("upstairs")[interface].clone());
+    let speaker = Speaker::start(&server, "valetudo/upstairs").await?;
+    speaker
+        .says("WifiConfigurationCapability/ips", "127.0.0.1")
+        .await?;
+    speaker.says_everything().await?;
+    let asked = robot.times(interface);
+    house
+        .until("it is asked again", |_| robot.times(interface) > asked)
+        .await?;
+    house
+        .until("it is one", |house| count(house) == (29, 1))
+        .await?;
+    assert_eq!(robot.times(stream), opened);
+    robot.switch_off().await;
+    house
+        .until_it_is("switch.robbie_quiet_time", "unavailable")
+        .await?;
+    house.until_it_is("vacuum.robbie", "docked").await?;
+    assert_eq!(count(&house), (29, 1));
+    house.stop().await
+}
+
+/// A robot that talks a lot has room for so much, and the next one its own.
+#[tokio::test]
+async fn what_a_robot_says_has_a_limit_together() -> TestResult {
+    let server = server();
+    let talker = Speaker::start(&server, "valetudo/talker").await?;
+    talker.says_everything().await?;
+    talker.says("$name", "Talker").await?;
+    let mut house = House::empty()?;
+    house
+        .listen(VacuumConfig::default(), &server, pace())
+        .await?;
+    house.until_it_is("vacuum.talker", "docked").await?;
+    for number in 0..20 {
+        let below = format!("StatusStateAttribute/more{number}");
+        talker.says(&below, "x".repeat(60_000)).await?;
+    }
+    // There is no room for something this long, and what is short still changes.
+    let long = format!("9{}", " ".repeat(60_000));
+    talker.says("BatteryStateAttribute/level", long).await?;
+    talker
+        .says("CurrentStatisticsCapability/time", "60")
+        .await?;
+    talker
+        .says("StatusStateAttribute/status", "cleaning")
+        .await?;
+    house.until_it_is("vacuum.talker", "cleaning").await?;
+    house
+        .until_it_is("sensor.talker_cleaning_time", "1")
+        .await?;
+    let robot = Speaker::start(&server, &robbies_topic()).await?;
+    robot.says_everything().await?;
+    house.until_it_is("vacuum.robbie", "docked").await?;
+    house.stop().await
+}
+
+/// In a home from before, two robots that had one name are one device. One of
+/// them was on the broker first and is called after its name there.
+#[tokio::test]
+async fn two_robots_that_are_one_device_already() -> TestResult {
+    let server = server();
+    let house = House::empty()?;
+    let identifiers = [
+        ("mqtt", "upstairs"),
+        ("valetudo", "PlainBlueFox"),
+        ("valetudo", ROBBIE),
+    ];
+    let identifiers = identifiers.map(|(kind, id)| (kind.to_owned(), id.to_owned()));
+    for (id, name) in [("upstairs", "Alfa"), ("PlainBlueFox", "Zeta")] {
+        let robot = NewEntity {
+            platform: "valetudo".to_owned(),
+            unique_id: id.to_owned(),
+            domain: "vacuum".to_owned(),
+            name: name.to_owned(),
+            device: Some(DeviceInfo {
+                identifiers: identifiers.to_vec(),
+                ..DeviceInfo::default()
+            }),
+        };
+        house.home.add(robot, None)?;
+    }
+    let mut house = house.restart().await?;
+    let mut alfa = TestRobot::start(robbie()).await?;
+    let mut answers = robbie();
+    answers.insert("valetudo".to_owned(), json!({"systemId": "PlainBlueFox"}));
+    let mut zeta = TestRobot::start(answers).await?;
+    let config = VacuumConfig {
+        robots: vec![robot_at(&alfa)?, robot_at(&zeta)?],
+        ..VacuumConfig::default()
+    };
+    house.listen(config, &server, pace()).await?;
+    for (id, robot) in [("vacuum.alfa", &mut alfa), ("vacuum.zeta", &mut zeta)] {
+        house.until_it_is(id, "docked").await?;
+        house.call("vacuum.start", id, json!({})).await?;
+        robot.order().await?;
+    }
+    assert_eq!(
+        (alfa.orders_so_far(), zeta.orders_so_far()),
+        (vec![], vec![])
+    );
     house.stop().await
 }

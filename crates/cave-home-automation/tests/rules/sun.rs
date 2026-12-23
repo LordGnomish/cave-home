@@ -234,6 +234,34 @@ async fn a_home_that_does_not_know_where_it_is() -> TestResult {
             + "      default: { condition: sun, after: sunset }\n",
         rule_with("{ trigger: event, event_type: bell }")
             + "    - repeat: { count: 2, sequence: { condition: sun, after: sunset } }\n",
+        rule_with("{ trigger: event, event_type: bell }")
+            + "    - parallel:\n"
+            + "        - { action: test.go }\n"
+            + "        - sequence: [{ condition: sun, after: sunset }, { action: test.go }]\n",
+        rule_with("{ trigger: event, event_type: bell }")
+            + "    - sequence: [{ delay: 1 }, { condition: sun, before: sunrise }]\n",
+        rule_with("{ trigger: event, event_type: bell }")
+            + "    - repeat:\n"
+            + "        while: { condition: sun, after: sunset }\n"
+            + "        sequence: { action: test.go }\n",
+        rule_with("{ trigger: event, event_type: bell }")
+            + "    - repeat:\n"
+            + "        until: [{ or: [{ condition: zone, zone: zone.home, entity_id: person.a }] }]\n"
+            + "        sequence: { action: test.go }\n",
+        rule_with("{ trigger: event, event_type: bell }")
+            + "    - repeat:\n"
+            + "        for_each: [1, 2]\n"
+            + "        sequence: { condition: sun, after: sunset }\n",
+        rule_with("{ trigger: event, event_type: bell }")
+            + "    - wait_for_trigger:\n"
+            + "        - { trigger: event, event_type: bell }\n"
+            + "        - { trigger: zone, zone: zone.home, entity_id: person.a }\n",
+        // Something else in the rule that only a plan has a word for.
+        rule_with("{ trigger: sun, event: sunset, variables: { a: 1 } }"),
+        rule_with("{ trigger: zone, zone: zone.home, entity_id: person.a, id: a }"),
+        rule_with("{ trigger: event, event_type: bell }")
+            + "  conditions:\n"
+            + "    - { condition: sun, after: sunset, enabled: \"{{ 1 == 1 }}\" }\n",
     ];
     for text in texts {
         let clock = TestClock::at(datetime!(2021-06-01 12:00 +3)).clock();

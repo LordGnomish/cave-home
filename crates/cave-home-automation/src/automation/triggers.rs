@@ -11,6 +11,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::checks::is_same;
 use crate::clock::{LAST_HOUR, LAST_MINUTE, Numbers, Times, Weekday, time_of_day};
 use crate::error::{HassError, HassResult};
 use crate::event_bus::Event;
@@ -200,6 +201,20 @@ impl Trigger {
         }
     }
 
+    /// # Errors
+    /// The trigger can never fire as it stands there.
+    pub(crate) fn check(&self) -> HassResult<()> {
+        match self {
+            Self::Lasting { trigger, .. } => match &**trigger {
+                Self::State { .. } | Self::NumericState { .. } | Self::Template { .. } => Ok(()),
+                _ => Err(HassError::ConfigInvalid(
+                    "only a state, a number or a template can last".into(),
+                )),
+            },
+            other => other.moments().map(|_| ()),
+        }
+    }
+
     /// Whether the trigger fires in the second in which a clock shows `tick`.
     /// Never for one that does not go by the clock, or that goes by the sun.
     #[must_use]
@@ -260,7 +275,7 @@ fn pattern(hours: Option<&str>, minutes: Option<&str>, seconds: Option<&str>) ->
 }
 
 /// `true` when `event` is a `state_changed` event about `entity_id`.
-pub(super) fn is_state_change_of(event: &Event, entity_id: &str) -> bool {
+fn is_state_change_of(event: &Event, entity_id: &str) -> bool {
     event.event_type == crate::event_bus::EVENT_STATE_CHANGED
         && event
             .data
@@ -272,7 +287,7 @@ pub(super) fn is_state_change_of(event: &Event, entity_id: &str) -> bool {
 
 /// The `state` string of the `old_state` / `new_state` object (`key`) in
 /// a `state_changed` payload, if there is one.
-pub(super) fn payload_state<'a>(event: &'a Event, key: &str) -> Option<&'a str> {
+fn payload_state<'a>(event: &'a Event, key: &str) -> Option<&'a str> {
     event
         .data
         .get(key)
@@ -366,6 +381,36 @@ fn json_subset(expected: &Value, actual: &Value) -> bool {
             .all(|(i, ev)| a.get(i).is_some_and(|av| json_subset(ev, av))),
         _ => expected == actual,
     }
+}
+
+/// Whether an event brings along what is `wanted` of its data. A list is
+/// compared as a whole, but next to a block of names it says what can stand in
+/// a list of the event.
+///
+/// # Upstream: `homeassistant/components/homeassistant/triggers/event.py`
+///   (`event_data_items` and `event_data_schema`)
+pub(super) fn fits(wanted: &Value, data: &Value) -> bool {
+    fn may_be(wanted: &Value, data: &Value) -> bool {
+        match (wanted, data) {
+            (Value::Object(wanted), Value::Object(data)) => wanted
+                .iter()
+                .all(|(name, wanted)| data.get(name).is_some_and(|data| may_be(wanted, data))),
+            (Value::Array(wanted), Value::Array(data)) => {
+                let is_one = |item| wanted.iter().any(|wanted| may_be(wanted, item));
+                data.iter().all(is_one)
+            }
+            _ => is_same(wanted, data),
+        }
+    }
+    let Some(fields) = wanted.as_object() else {
+        return true;
+    };
+    if fields.values().any(Value::is_object) {
+        return may_be(wanted, data);
+    }
+    fields
+        .iter()
+        .all(|(name, wanted)| data.get(name).is_some_and(|data| is_same(wanted, data)))
 }
 
 /// Tiny helper used by the trigger engine to surface the entity state

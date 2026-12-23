@@ -6,40 +6,53 @@
 //! has an answer again, because a template is asked at every change of anything
 //! in the home.
 
+use std::cell::RefCell;
 use std::fmt::{Debug, Write};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::OnceLock;
+use std::thread::LocalKey;
 
 use cave_home_automation::automation::{Action, AutomationConfig, Trigger};
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
-use tracing::subscriber::{DefaultGuard, set_default};
+use tracing::subscriber::set_global_default;
 use tracing::{Event, Metadata, Subscriber};
 
+use crate::forms::read;
 use crate::support::{Home, NOTHING, TestResult, becomes_on, call, rule};
 
-/// The log of this thread, for as long as it is there.
-struct Log {
-    lines: Arc<Mutex<Vec<String>>>,
-    _held: DefaultGuard,
+thread_local! {
+    static LINES: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
 }
+
+/// The log of this thread, for as long as it is there.
+///
+/// One writer serves all threads from the first test to the last: `tracing`
+/// remembers for each place in the program whether anybody listens to it, and
+/// a writer that comes or goes on another thread at that moment can make it
+/// forget.
+struct Log(&'static LocalKey<RefCell<Option<Vec<String>>>>);
 
 impl Log {
     fn new() -> Self {
-        let lines = Arc::default();
-        Self {
-            lines: Arc::clone(&lines),
-            _held: set_default(Writer(lines)),
-        }
+        static WRITER: OnceLock<bool> = OnceLock::new();
+        WRITER.get_or_init(|| set_global_default(Writer).is_ok());
+        LINES.set(Some(Vec::new()));
+        Self(&LINES)
     }
 
     /// The lines since the last time.
     fn lines(&self) -> Vec<String> {
-        let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
-        std::mem::take(&mut *lines)
+        self.0.replace(Some(Vec::new())).unwrap_or_default()
     }
 }
 
-struct Writer(Arc<Mutex<Vec<String>>>);
+impl Drop for Log {
+    fn drop(&mut self) {
+        self.0.set(None);
+    }
+}
+
+struct Writer;
 
 /// `WARN message field=value`
 struct Line(String);
@@ -61,8 +74,7 @@ impl Subscriber for Writer {
     fn event(&self, event: &Event<'_>) {
         let mut line = Line(event.metadata().level().to_string());
         event.record(&mut line);
-        let mut lines = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        lines.push(line.0);
+        LINES.with_borrow_mut(|lines| lines.as_mut().map(|lines| lines.push(line.0)));
     }
 
     fn new_span(&self, _span: &Attributes<'_>) -> Id {
@@ -162,6 +174,101 @@ async fn a_line_does_not_repeat_a_state() -> TestResult {
     Ok(())
 }
 
+/// Where somebody is does not stand in the log, whatever a rule does with it.
+#[tokio::test]
+async fn a_line_does_not_say_where_somebody_is() -> TestResult {
+    const STREET: &str = "Garden Street 41.0256";
+    let states = "states('person.ayse')";
+    let mut steps: Vec<String> = [
+        "- { delay: \"{{ WHERE }}\" }",
+        "- { delay: { minutes: \"{{ WHERE }}\" } }",
+        "- wait_template: \"{{ false }}\"\n  timeout: \"{{ WHERE }}\"",
+        "- repeat: { count: \"{{ WHERE }}\", sequence: { action: test.go } }",
+        "- repeat: { for_each: \"{{ WHERE }}\", sequence: { action: test.go } }",
+        "- { action: \"{{ WHERE }}\" }",
+        "- { action: test.go, target: { entity_id: \"{{ WHERE }}\" } }",
+        "- { action: test.go, target: { entity_id: \"{{ [WHERE, 1] }}\" } }",
+        "- { action: test.go, data: \"{{ WHERE }}\" }",
+        "- { event: bell, event_data: \"{{ WHERE }}\" }",
+        "- { condition: numeric_state, entity_id: person.ayse, above: 1 }",
+        "- { condition: numeric_state, entity_id: sensor.a, above: person.ayse }",
+        "- { condition: numeric_state, entity_id: sensor.a, above: 1, value_template: \"{{ WHERE }}\" }",
+        "- { condition: state, entity_id: person.ayse, state: WORD, for: \"{{ WHERE }}\" }",
+        "- { condition: time, after: person.ayse }",
+    ]
+    .iter()
+    .map(|step| step.replace("WHERE", states).replace("WORD", STREET))
+    .collect();
+    for asked in [
+        "WHERE | float",
+        "WHERE | int",
+        "WHERE | abs",
+        "-WHERE",
+        "WHERE | round",
+        "WHERE - 1",
+        "WHERE * 1.5",
+        "WHERE < 1",
+        "clamp(WHERE, 0, 1)",
+        "wrap(WHERE, 0, 1)",
+        "remap(WHERE, 0, 1, 0, 1)",
+        "[WHERE] | average",
+        "[WHERE] | sum",
+        "WHERE | sqrt",
+        "WHERE | log",
+        "WHERE | ordinal",
+        "WHERE | from_json",
+        "WHERE | as_timestamp",
+        "WHERE | timestamp_local",
+        "WHERE | base64_decode",
+        "'a' | regex_search('[' ~ WHERE)",
+        "'a' | regex_replace('a', '\\\\7' ~ WHERE)",
+        "strptime(WHERE, '%Y')",
+        "strptime('2021', WHERE)",
+        "timedelta(hours=WHERE)",
+        "now().replace(hour=WHERE)",
+        "state_attr('person.ayse', 'latitude') ~ 'N' | float",
+        "{'a': 1}[WHERE].b",
+        "states[WHERE].b.c",
+        "is_state(WHERE, 'on')",
+        "device_attr(WHERE, 'name')",
+        "'%d' % WHERE",
+        "'{:d}'.format(WHERE)",
+    ] {
+        let asked = asked.replace("WHERE", states);
+        let step = format!("- {{ action: test.go, data: {{ a: \"{{{{ {asked} }}}}\" }} }}");
+        steps.push(step);
+    }
+    let log = Log::new();
+    let mut told = 0;
+    for step in steps {
+        let step = step.replace('\n', "\n    ");
+        let text = format!(
+            "- id: a\n  triggers: {{ trigger: event, event_type: go }}\n  actions:\n    {step}\n"
+        );
+        // What the reader refuses never gets this far.
+        let Ok(file) = cave_home_automation::rules::from_text(&text) else {
+            continue;
+        };
+        let mut home = Home::with(&["test.go"])?;
+        home.set_with("person.ayse", STREET, &[("latitude", 41.0256.into())])?;
+        home.set("sensor.a", "5")?;
+        for rule in file.rules {
+            home.add(rule.config)?;
+        }
+        home.send("go", serde_json::json!({}));
+        home.called().await;
+        let lines = log.lines();
+        for line in &lines {
+            let line = line.to_lowercase();
+            let says = line.contains("garden") || line.contains("41.02");
+            assert!(!says, "{step}\n{line}");
+        }
+        told += usize::from(!lines.is_empty());
+    }
+    assert!(told > 25, "{told}");
+    Ok(())
+}
+
 /// The template is asked whenever anything changes in the home.
 #[tokio::test]
 async fn a_template_that_ends_in_an_error() -> TestResult {
@@ -252,5 +359,72 @@ async fn a_rule_that_hears_of_itself_says_nothing() -> TestResult {
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].contains("still running"), "{lines:?}");
     assert!(lines[0].contains("automation=diary"), "{lines:?}");
+    Ok(())
+}
+
+/// A rule says itself how loud it is when it cannot start once more.
+#[tokio::test(start_paused = true)]
+async fn how_loud_a_rule_is_that_is_full() -> TestResult {
+    let cases = [
+        ("mode: single", Some("WARN")),
+        ("max_exceeded: silent", None),
+        ("max_exceeded: info", Some("INFO")),
+        ("max_exceeded: debug", Some("DEBUG")),
+        (
+            "{ mode: queued, max: 2, max_exceeded: error }",
+            Some("ERROR"),
+        ),
+        ("{ mode: parallel, max: 2 }", Some("WARN")),
+    ];
+    for (fields, level) in cases {
+        let log = Log::new();
+        let mut home = Home::with(&[])?;
+        let more = fields.trim_matches(['{', '}']).trim().replace(", ", "\n  ");
+        let text = format!(
+            "- id: a\n  {more}\n  triggers: {{ trigger: event, event_type: go }}\n  actions:\n    \
+             - delay: 60\n"
+        );
+        for rule in read(&text)?.rules {
+            home.add(rule.config)?;
+        }
+        for _ in 0..if fields.contains("max: 2") { 3 } else { 2 } {
+            assert_eq!(log.lines(), NOTHING, "{fields}");
+            home.send("go", serde_json::json!({}));
+        }
+        let lines = log.lines();
+        assert_eq!(lines.len(), usize::from(level.is_some()), "{lines:?}");
+        assert!(
+            lines
+                .iter()
+                .all(|line| line.starts_with(level.unwrap_or_default()))
+        );
+    }
+    Ok(())
+}
+
+/// A rule that goes around for ever is told of, long before it is ended.
+#[tokio::test(start_paused = true)]
+async fn a_rule_that_goes_around_for_ever_is_told_of() -> TestResult {
+    let log = Log::new();
+    let mut home = Home::with(&["test.end"])?;
+    let text = r#"
+- id: around
+  triggers: { trigger: event, event_type: go }
+  actions:
+    - repeat:
+        while: "{{ true }}"
+        sequence: []
+    - action: test.end
+"#;
+    for rule in read(text)?.rules {
+        home.add(rule.config)?;
+    }
+    home.send("go", serde_json::json!({}));
+    home.wait(1).await;
+    let lines = log.lines();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].contains("5000th time"), "{lines:?}");
+    assert!(lines[1].contains("10000 times"), "{lines:?}");
+    assert_eq!(home.called().await, NOTHING);
     Ok(())
 }

@@ -33,6 +33,15 @@ pub const EVENT_ZONE_ENTERED: &str = "zone_entered";
 /// Somebody has gone out of a zone.
 pub const EVENT_ZONE_LEFT: &str = "zone_left";
 
+/// The event for somebody who comes into a zone, or has left it.
+pub(crate) const fn zone_event(is_left: bool) -> &'static str {
+    if is_left {
+        EVENT_ZONE_LEFT
+    } else {
+        EVENT_ZONE_ENTERED
+    }
+}
+
 /// The zone around the home.
 pub const ZONE_HOME: &str = "zone.home";
 
