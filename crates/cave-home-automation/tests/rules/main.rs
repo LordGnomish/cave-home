@@ -19,3 +19,4 @@ mod support;
 mod templates;
 mod texts;
 mod waits;
+mod zones;

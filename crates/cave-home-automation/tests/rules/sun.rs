@@ -6,6 +6,7 @@
 //! of `homeassistant.components.sun.condition.sun` of release 2026.5.2.
 
 use crate::support::{Home, NOTHING, TestResult};
+use cave_home_automation::automation::Condition;
 use cave_home_automation::clock::{Clock, TestClock};
 use cave_home_automation::place::Place;
 use cave_home_automation::rules::from_text;
@@ -241,14 +242,17 @@ fn sun_condition((after, before): (&str, &str), offsets: (&str, &str)) -> String
     text + " }"
 }
 
-/// What a home by `clock` says to `condition` at this moment.
-fn answer(clock: &Clock, condition: &str) -> Result<bool, Box<dyn std::error::Error>> {
+fn read(condition: &str) -> Result<Condition, Box<dyn std::error::Error>> {
     let text = rule_with("{ trigger: event, event_type: bell }")
         + &format!("  conditions:\n    - {condition}\n");
     let file = from_text(&text).map_err(|found| format!("{condition}: {found:?}"))?;
+    Ok(file.rules[0].config.conditions[0].clone())
+}
+
+/// What a home by `clock` says to `condition` at this moment.
+fn answer(clock: &Clock, condition: &str) -> Result<bool, Box<dyn std::error::Error>> {
     let home = Home::by(clock.clone(), &[])?;
-    let conditions = &file.rules[0].config.conditions;
-    Ok(conditions[0].evaluate(&home.states)?)
+    Ok(read(condition)?.evaluate(&home.states)?)
 }
 
 /// `sun_conditions.txt` has moments of 2021 in six places, each with the
@@ -256,26 +260,34 @@ fn answer(clock: &Clock, condition: &str) -> Result<bool, Box<dyn std::error::Er
 /// error, because the sun does not rise or not set on that day, are left out.
 #[test]
 fn conditions_have_the_answers_of_home_assistant() -> TestResult {
+    let mut conditions = Vec::new();
+    for bounds in BOUNDS {
+        for offsets in [("", ""), ("00:45", "-01:30"), ("-01:30", "00:45")] {
+            let text = sun_condition(bounds, offsets);
+            conditions.push((read(&text)?, text));
+        }
+    }
     let hands = TestClock::at(datetime!(2021-01-01 0:00 UTC));
-    let mut clock = hands.clock();
+    let mut home = Home::by(hands.clock(), &[])?;
     let mut asked = 0;
     for line in include_str!("sun_conditions.txt").lines() {
         let parts: Vec<&str> = line.split(' ').collect();
         if let ["#", _, latitude, longitude, height, zone] = parts.as_slice() {
-            clock = hands.clock().in_zone(zone)?;
+            let clock = hands.clock().in_zone(zone)?;
             let place = Place::new(latitude.parse()?, longitude.parse()?, height.parse()?)?;
             clock.set_place(Some(place));
+            home = Home::by(clock, &[])?;
             continue;
         }
         hands.set(OffsetDateTime::from_unix_timestamp(parts[0].parse()?)?);
-        let mut answers = parts[1].chars();
-        for bounds in BOUNDS {
-            for offsets in [("", ""), ("00:45", "-01:30"), ("-01:30", "00:45")] {
-                let condition = sun_condition(bounds, offsets);
-                let expected = answers.next().ok_or("an answer")? == '1';
-                assert_eq!(answer(&clock, &condition)?, expected, "{line}: {condition}");
-                asked += 1;
-            }
+        assert_eq!(parts[1].len(), conditions.len());
+        for ((condition, text), expected) in conditions.iter().zip(parts[1].chars()) {
+            assert_eq!(
+                condition.evaluate(&home.states)?,
+                expected == '1',
+                "{line}: {text}"
+            );
+            asked += 1;
         }
     }
     assert!(asked > 10_000, "{asked}");
