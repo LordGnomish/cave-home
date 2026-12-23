@@ -166,6 +166,15 @@ fn log(who: &str, result: &str) -> Value {
     }})
 }
 
+/// The same in the other kind of message.
+fn insight(who: &str, result: &str) -> Value {
+    json!({"result": result, "metadata": {
+        "actor": {"display_name": who}, "authentication": {"display_name": "PIN"},
+        "opened_direction": [{"display_name": "entry"}],
+        "door": {"id": "door-1", "type": "door"},
+    }})
+}
+
 /// Wait until the home has heard everything that was said until now, and some
 /// time has passed: what happens later has another time.
 async fn comes_after(home: &Home, mind: &Mind, position: &str) -> TestResult {
@@ -197,13 +206,6 @@ async fn the_home_knows_who_came_in_and_who_did_not() -> TestResult {
             "result": "ACCESS", "direction": "entry"})
     );
     // The same passage, told in the other way.
-    let insight = |who: &str, result: &str| {
-        json!({"result": result, "metadata": {
-            "actor": {"display_name": who}, "authentication": {"display_name": "PIN"},
-            "opened_direction": [{"display_name": "entry"}],
-            "door": {"id": "door-1", "type": "door"},
-        }})
-    };
     comes_after(home, mind, "open").await?;
     mind.access("access.logs.insights.add", &insight("Mira", "ACCESS"));
     comes_after(home, mind, "close").await?;
@@ -215,6 +217,41 @@ async fn the_home_knows_who_came_in_and_who_did_not() -> TestResult {
     .await?;
     assert_eq!(shown(home, ACCESSED)["authentication"], "PIN");
     assert_eq!(shown(home, LOCK)["changed_by"], "Mira");
+    assert_eq!(changes.so_far(ACCESSED).len(), 1);
+    house.stop().await
+}
+
+/// Jonas comes right behind Mira, and the second message about her comes after
+/// the first one about him. The console says when each of them came.
+#[tokio::test]
+async fn a_passage_is_told_once_also_when_two_come_one_after_the_other() -> TestResult {
+    let house = doors().await?;
+    let (home, mind) = (&house.home, &house.console.mind);
+    let mut changes = Changes::of(home);
+    let (miras, jonass) = (1_701_087_091_000_u64, 1_701_087_092_000_u64);
+    let first = |who: &str, time: u64| {
+        let mut message = insight(who, "ACCESS");
+        message["published"] = json!(time);
+        mind.access("access.logs.insights.add", &message);
+    };
+    let second = |who: &str, time: u64| {
+        let mut message = log(who, "ACCESS");
+        message["_source"]["event"]["published"] = json!(time);
+        mind.access("access.logs.add", &message);
+    };
+    first("Mira", miras);
+    comes_after(home, mind, "open").await?;
+    first("Jonas", jonass);
+    comes_after(home, mind, "close").await?;
+    second("Mira", miras);
+    comes_after(home, mind, "open").await?;
+    second("Jonas", jonass);
+    comes_after(home, mind, "close").await?;
+    assert_eq!(changes.so_far(ACCESSED).len(), 2);
+    assert_eq!(shown(home, LOCK)["changed_by"], "Jonas");
+    // He goes back for his bag. That is another passage.
+    second("Jonas", jonass + 1500);
+    comes_after(home, mind, "open").await?;
     assert_eq!(changes.so_far(ACCESSED).len(), 1);
     house.stop().await
 }
