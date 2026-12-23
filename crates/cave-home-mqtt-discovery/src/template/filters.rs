@@ -8,6 +8,7 @@ use super::{MAX_PRODUCT, TO_JSON_SPACED, option};
 use crate::text;
 use minijinja::value::{Kwargs, Rest, ValueKind};
 use minijinja::{Environment, Error, ErrorKind, State, Value, filters, tests};
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
@@ -17,22 +18,161 @@ pub const GROWTH: &str = "_growth";
 /// The name of how many they have added.
 const GROWN: &str = "_grown";
 
+/// The name of how many items they have looked at.
+const SEEN: &str = "_seen";
+
+/// The most items the filters of a template look at, all of them together, each
+/// time it is used.
+const MAX_SEEN: usize = 20_000;
+/// How many items that are only passed on count as one, and how many bytes of a
+/// text.
+const PASSED_ON: usize = 16;
+const BYTES: usize = 64;
+
+/// What goes to each item of a list: texts with so many bytes, and lists with
+/// so many of them.
+const MAX_GIVEN: usize = 255;
+const MAX_GIVEN_ITEMS: usize = 32;
+
+/// By how many names a list is sorted at most.
+const MAX_ORDERS: usize = 4;
+
+fn count_of(value: Option<Value>) -> usize {
+    let count = value.and_then(|value| usize::try_from(value).ok());
+    count.unwrap_or(0)
+}
+
+/// How many bytes the filters may still add.
+fn room(state: &State) -> usize {
+    count_of(state.lookup(GROWTH)).saturating_sub(count_of(state.get_temp(GROWN)))
+}
+
 /// Note that a filter adds so many `bytes`. An error if all of them together add
 /// too much.
 fn grow(state: &State, bytes: usize) -> Result<(), Error> {
-    let number = |value: Option<Value>| value.and_then(|value| usize::try_from(value).ok());
-    let grown = number(state.get_temp(GROWN)).unwrap_or(0);
-    let grown = grown.saturating_add(bytes);
-    if grown > number(state.lookup(GROWTH)).unwrap_or(0) {
+    if bytes > room(state) {
         return Err(failed("this is too long"));
     }
+    let grown = count_of(state.get_temp(GROWN)).saturating_add(bytes);
     state.set_temp(GROWN, grown.into());
     Ok(())
+}
+
+/// Note that a filter looks at so many `items`, at least at one. An error if all
+/// of them together look at too many.
+fn see(state: &State, items: usize) -> Result<(), Error> {
+    let seen = count_of(state.get_temp(SEEN)).saturating_add(items.max(1));
+    if seen > MAX_SEEN {
+        return Err(failed("there is too much to look at"));
+    }
+    state.set_temp(SEEN, seen.into());
+    Ok(())
+}
+
+/// The same for a text.
+fn see_text(state: &State, text: &str) -> Result<(), Error> {
+    see(state, text.len() / BYTES)
+}
+
+/// The same for what is in `value`, where so many of its items count as one.
+fn see_items(state: &State, value: &Value, as_one: usize) -> Result<(), Error> {
+    let count = value.as_str().map(str::len).or_else(|| value.len());
+    let count = count.unwrap_or_else(|| value.try_iter().map_or(0, Iterator::count));
+    see(state, count / as_one)
+}
+
+/// The bytes of all texts in `value`, and at least one for each value in it. It
+/// ends as soon as that is more than `most`.
+fn weight(value: &Value, most: usize) -> usize {
+    if let Some(text) = value.as_str() {
+        return text.len().max(1);
+    }
+    let mut weight = 1;
+    let mut add = |part: &Value| {
+        weight += self::weight(part, most.saturating_sub(weight));
+        weight <= most
+    };
+    let is_map = value.kind() == ValueKind::Map;
+    if is_map || matches!(value.kind(), ValueKind::Seq | ValueKind::Iterable) {
+        for item in value.try_iter().into_iter().flatten() {
+            let entry = is_map.then(|| value.get_item(&item).unwrap_or_default());
+            if !add(&item) || !entry.is_none_or(|entry| add(&entry)) {
+                break;
+            }
+        }
+    }
+    weight
+}
+
+/// Whether `value` is short enough to go to every item of a list.
+fn is_short(value: &Value) -> bool {
+    let is_one = |value: &Value| {
+        value.as_str().map_or_else(
+            || {
+                !matches!(
+                    value.kind(),
+                    ValueKind::Seq | ValueKind::Map | ValueKind::Iterable
+                )
+            },
+            |text| text.len() <= MAX_GIVEN,
+        )
+    };
+    if !matches!(value.kind(), ValueKind::Seq | ValueKind::Iterable) {
+        return is_one(value);
+    }
+    let mut items = value.try_iter().into_iter().flatten();
+    let are_short = items
+        .by_ref()
+        .take(MAX_GIVEN_ITEMS)
+        .all(|item| is_one(&item));
+    are_short && items.next().is_none()
+}
+
+/// Have `filter` of the engine make something of every item in `value`, with
+/// what is `given` for all of them. What it puts in their place counts as added.
+fn for_each(
+    state: &State,
+    value: &Value,
+    given: Rest<Value>,
+    filter: impl FnOnce(Value, Rest<Value>) -> Result<Vec<Value>, Error>,
+) -> Result<Vec<Value>, Error> {
+    let are_short = given.iter().all(|value| {
+        if !value.is_kwargs() {
+            return is_short(value);
+        }
+        let mut names = value.try_iter().into_iter().flatten();
+        names.all(|name| value.get_item(&name).is_ok_and(|value| is_short(&value)))
+    });
+    if !are_short {
+        return Err(failed("this is too long to go to every item"));
+    }
+    if value.is_undefined() {
+        return filter(value.clone(), given);
+    }
+    let items: Vec<Value> = value.try_iter()?.collect();
+    see(state, items.len())?;
+    let sum = |items: &[Value], most: usize| {
+        let mut sum = 0_usize;
+        for item in items {
+            sum = sum.saturating_add(weight(item, most.saturating_sub(sum)));
+            if sum > most {
+                break;
+            }
+        }
+        sum
+    };
+    let before = sum(&items, usize::MAX);
+    see(state, before / BYTES)?;
+    let made = filter(Value::from(items), given)?;
+    let most = before.saturating_add(room(state));
+    grow(state, sum(&made, most).saturating_sub(before))?;
+    Ok(made)
 }
 
 /// `value` as a text. One that was none is something new.
 fn written(state: &State, value: &Value) -> Result<String, Error> {
     let text = text::value(value);
+    see_text(state, &text)?;
     if matches!(
         value.kind(),
         ValueKind::Seq | ValueKind::Map | ValueKind::Iterable | ValueKind::Plain
@@ -42,10 +182,21 @@ fn written(state: &State, value: &Value) -> Result<String, Error> {
     Ok(text)
 }
 
+/// The name of a test, and what it is given.
+fn test(given: Rest<Value>) -> Result<(Option<Cow<'static, str>>, Rest<Value>), Error> {
+    let mut given = given.0.into_iter();
+    let name = given.next().map(|name| {
+        let name = name.as_str().map(|name| Cow::Owned(name.to_owned()));
+        name.ok_or_else(|| failed("this is not the name of a test"))
+    });
+    Ok((name.transpose()?, Rest(given.collect())))
+}
+
 /// Have `engine` know everything a template can use.
 pub fn add_to(engine: &mut Environment<'static>) {
     add_filters(engine);
     add_more_filters(engine);
+    add_text_filters(engine);
     add_functions(engine);
     add_tests(engine);
     engine.set_unknown_method_callback(method);
@@ -59,7 +210,10 @@ fn add_filters(engine: &mut Environment<'static>) {
             calculated(value, more, default, |a, b| a + b)
         },
     );
-    engine.add_filter("average", average);
+    engine.add_filter("average", |state: &State, value: &Value| {
+        see_items(state, value, PASSED_ON)?;
+        average(value)
+    });
     engine.add_filter("bool", |value: &Value, more: Rest<Value>, named: Kwargs| {
         truth(value, &more, &named)
     });
@@ -75,7 +229,10 @@ fn add_filters(engine: &mut Environment<'static>) {
             default(value, &more, &named)
         });
     }
-    engine.add_filter("dictsort", filters::dictsort);
+    engine.add_filter("dictsort", |state: &State, value: &Value, named: Kwargs| {
+        see_items(state, value, 1)?;
+        filters::dictsort(value, named)
+    });
     engine.add_filter("first", filters::first);
     engine.add_filter(
         "float",
@@ -85,7 +242,8 @@ fn add_filters(engine: &mut Environment<'static>) {
         "format",
         |state: &State, pattern: &Value, values: Rest<Value>| format(state, pattern, &values),
     );
-    engine.add_filter("from_json", |text: &str| {
+    engine.add_filter("from_json", |state: &State, text: &str| {
+        see_text(state, text)?;
         serde_json::from_str::<serde_json::Value>(text)
             .map(|json| Value::from_serialize(&json))
             .map_err(|_| failed("this is not JSON"))
@@ -107,28 +265,24 @@ fn add_filters(engine: &mut Environment<'static>) {
 }
 
 fn add_more_filters(engine: &mut Environment<'static>) {
-    engine.add_filter(
-        "join",
-        |state: &State, value: &Value, more: Rest<Value>, named: Kwargs| {
-            let between = option(&more, 0, &named, "d")?;
-            let part = option(&more, 1, &named, "attribute")?;
-            named.assert_all_used()?;
-            join(state, value, between.as_ref(), part.as_ref())
-        },
-    );
     engine.add_filter("last", filters::last);
     engine.add_filter("length", length);
     engine.add_filter("count", length);
-    engine.add_filter("list", filters::list);
-    engine.add_filter("lower", |state: &State, value: &Value| {
-        Ok::<_, Error>(written(state, value)?.to_lowercase())
+    engine.add_filter("list", |state: &State, value: Value| {
+        see_items(state, &value, PASSED_ON)?;
+        filters::list(state, value)
     });
-    engine.add_filter("map", filters::map);
+    engine.add_filter("map", |state: &State, value: &Value, given: Rest<Value>| {
+        for_each(state, value, given, |value, given| {
+            filters::map(state, value, given)
+        })
+    });
     engine.add_filter(
         "max",
         |state: &State, value: Value, more: Rest<Value>, named: Kwargs| {
             let part = option(&more, 1, &named, "attribute")?;
             named.assert_all_used()?;
+            see_items(state, &value, PASSED_ON)?;
             match part {
                 Some(part) => outermost(&value, &part, Ordering::Greater),
                 None => filters::max(state, value),
@@ -140,6 +294,7 @@ fn add_more_filters(engine: &mut Environment<'static>) {
         |state: &State, value: Value, more: Rest<Value>, named: Kwargs| {
             let part = option(&more, 1, &named, "attribute")?;
             named.assert_all_used()?;
+            see_items(state, &value, PASSED_ON)?;
             match part {
                 Some(part) => outermost(&value, &part, Ordering::Less),
                 None => filters::min(state, value),
@@ -152,7 +307,66 @@ fn add_more_filters(engine: &mut Environment<'static>) {
             calculated(value, more, default, |a, b| a * b)
         },
     );
-    engine.add_filter("reject", filters::reject);
+    engine.add_filter(
+        "reject",
+        |state: &State, value: &Value, given: Rest<Value>| {
+            for_each(state, value, given, |value, given| {
+                let (test, given) = test(given)?;
+                filters::reject(state, value, test, given)
+            })
+        },
+    );
+    engine.add_filter("reverse", |state: &State, value: &Value| {
+        see_items(state, value, PASSED_ON)?;
+        filters::reverse(value)
+    });
+    engine.add_filter(
+        "round",
+        |value: &Value, more: Rest<Value>, named: Kwargs| round(value, &more, &named),
+    );
+    engine.add_filter(
+        "select",
+        |state: &State, value: &Value, given: Rest<Value>| {
+            for_each(state, value, given, |value, given| {
+                let (test, given) = test(given)?;
+                filters::select(state, value, test, given)
+            })
+        },
+    );
+    engine.add_filter("sort", |state: &State, value: Value, named: Kwargs| {
+        let by = named.peek::<Option<&str>>("attribute")?.unwrap_or_default();
+        if by.len() > MAX_GIVEN || by.split(',').count() > MAX_ORDERS {
+            return Err(failed("so many names to sort by are not possible"));
+        }
+        see_items(state, &value, 1)?;
+        filters::sort(state, value, named)
+    });
+    engine.add_filter(
+        "sum",
+        |state: &State, value: &Value, more: Rest<Value>, named: Kwargs| {
+            let part = option(&more, 0, &named, "attribute")?;
+            let start = option(&more, 1, &named, "start")?;
+            named.assert_all_used()?;
+            see_items(state, value, PASSED_ON)?;
+            sum(value, part.as_ref(), start)
+        },
+    );
+}
+
+/// Those that make a text.
+fn add_text_filters(engine: &mut Environment<'static>) {
+    engine.add_filter(
+        "join",
+        |state: &State, value: &Value, more: Rest<Value>, named: Kwargs| {
+            let between = option(&more, 0, &named, "d")?;
+            let part = option(&more, 1, &named, "attribute")?;
+            named.assert_all_used()?;
+            join(state, value, between.as_ref(), part.as_ref())
+        },
+    );
+    engine.add_filter("lower", |state: &State, value: &Value| {
+        Ok::<_, Error>(written(state, value)?.to_lowercase())
+    });
     engine.add_filter(
         "replace",
         |state: &State, value: &Value, from: &Value, to: &Value, count: Option<usize>| {
@@ -165,20 +379,7 @@ fn add_more_filters(engine: &mut Environment<'static>) {
             )
         },
     );
-    engine.add_filter("reverse", filters::reverse);
-    engine.add_filter(
-        "round",
-        |value: &Value, more: Rest<Value>, named: Kwargs| round(value, &more, &named),
-    );
-    engine.add_filter("select", filters::select);
-    engine.add_filter("sort", filters::sort);
     engine.add_filter("string", written);
-    engine.add_filter("sum", |value: &Value, more: Rest<Value>, named: Kwargs| {
-        let part = option(&more, 0, &named, "attribute")?;
-        let start = option(&more, 1, &named, "start")?;
-        named.assert_all_used()?;
-        sum(value, part.as_ref(), start)
-    });
     engine.add_filter("title", |state: &State, value: &Value| {
         Ok::<_, Error>(filters::title(written(state, value)?.into()))
     });
@@ -221,10 +422,14 @@ fn add_functions(engine: &mut Environment<'static>) {
     });
     engine.add_function("is_number", |value: &Value| is_number(value));
     engine.add_function("max", |state: &State, values: Rest<Value>| {
-        filters::max(state, all(&values))
+        let values = all(&values);
+        see_items(state, &values, PASSED_ON)?;
+        filters::max(state, values)
     });
     engine.add_function("min", |state: &State, values: Rest<Value>| {
-        filters::min(state, all(&values))
+        let values = all(&values);
+        see_items(state, &values, PASSED_ON)?;
+        filters::min(state, values)
     });
     // What `*`, `<` and its relatives have become (`super::check`).
     engine.add_function("_times", times);
@@ -351,7 +556,7 @@ fn truth(value: &Value, arguments: &[Value], named: &Kwargs) -> Result<Value, Er
     let is = match value.kind() {
         ValueKind::Bool => Some(value.is_true()),
         ValueKind::Number => number(value).map(|number| number != 0.0),
-        ValueKind::String => match value.as_str().map(|text| text.trim().to_lowercase()) {
+        ValueKind::String => match value.as_str().map(short_word) {
             Some(text) if ["1", "true", "yes", "on", "enable"].contains(&&*text) => Some(true),
             Some(text) if ["0", "false", "no", "off", "disable"].contains(&&*text) => Some(false),
             _ => None,
@@ -359,6 +564,15 @@ fn truth(value: &Value, arguments: &[Value], named: &Kwargs) -> Result<Value, Er
         _ => None,
     };
     or_default(value, is.map(Value::from), default)
+}
+
+/// `text` in small letters, or nothing of one that is no word for yes or no.
+fn short_word(text: &str) -> String {
+    let text = text.trim();
+    if text.len() > 16 {
+        return String::new();
+    }
+    text.to_lowercase()
 }
 
 /// `value | default(default_value, boolean)`.
@@ -510,6 +724,9 @@ fn part(item: &Value, path: &Value) -> Result<Value, Error> {
     let Some(path) = path.as_str() else {
         return item.get_item(path);
     };
+    if path.len() > MAX_GIVEN {
+        return Err(failed("so many names are not possible"));
+    }
     path.split('.').try_fold(item.clone(), |item, name| {
         name.parse::<usize>().map_or_else(
             |_| item.get_attr(name),
@@ -574,6 +791,7 @@ fn join(
     if value.is_undefined() {
         return Ok(joined);
     }
+    see_items(state, value, 1)?;
     for (index, item) in value.try_iter()?.enumerate() {
         if index > 0 {
             grow(state, between.len())?;
@@ -583,7 +801,11 @@ fn join(
             Some(path) => part(&item, path)?,
             None => item,
         };
-        joined.push_str(&written(state, &item)?);
+        let text = written(state, &item)?;
+        if item.kind() == ValueKind::Number {
+            grow(state, text.len())?;
+        }
+        joined.push_str(&text);
     }
     Ok(joined)
 }
@@ -637,6 +859,7 @@ fn as_json(state: &State, value: &Value, is_spaced: bool) -> Result<String, Erro
     }
     let json = serde_json::to_value(value).map_err(|_| failed("this cannot be JSON"))?;
     let compact = json.to_string();
+    see_text(state, &compact)?;
     let before = value.as_str().map_or(0, str::len);
     grow(state, compact.len().saturating_sub(before))?;
     if !is_spaced {
@@ -666,6 +889,7 @@ fn method(state: &State, value: &Value, name: &str, given: &[Value]) -> Result<V
         given.unwrap_or_else(|| Ok(String::new()))
     };
     if let Some(text) = value.as_str() {
+        see_text(state, text)?;
         let same = |text: String| Ok(Value::from(text));
         return match (name, given.len()) {
             ("lower", 0) => same(text.to_lowercase()),

@@ -562,6 +562,7 @@ impl<'t> Sizes<'t> {
         // The places at which something is joined to a text, by their depth: one
         // that is inside another one is written out again there.
         let mut joined = BTreeSet::new();
+        let mut brackets = Vec::new();
         for (index, token) in tokens.iter().enumerate() {
             let before = index.checked_sub(1).and_then(|place| tokens.get(place));
             let next = tokens.get(index + 1);
@@ -607,8 +608,18 @@ impl<'t> Sizes<'t> {
                 Kind::Sign('~') => {
                     joined.insert(token.depth);
                 }
-                // And not a part of something: `value[0]`.
-                Kind::Sign('[' | '{') => has_list |= before.is_none_or(|token| !ends(token)),
+                Kind::Sign(':') if brackets.last() == Some(&'[') => {
+                    // `value[1:]` is a part of it, and one more of them.
+                    size.copies = size.copies.saturating_add(1);
+                }
+                Kind::Sign(sign @ ('[' | '{' | '(')) => {
+                    brackets.push(sign);
+                    // And not a part of something: `value[0]`.
+                    has_list |= sign != '(' && before.is_none_or(|token| !ends(token));
+                }
+                Kind::Sign(']' | '}' | ')') => {
+                    brackets.pop();
+                }
                 Kind::Sign(_) => {}
             }
         }
