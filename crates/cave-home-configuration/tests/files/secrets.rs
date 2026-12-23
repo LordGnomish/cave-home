@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: Apache-2.0
+//! `!secret`: where it is looked for, and that it is shown to nobody.
+
+use crate::support::{Folder, TestResult, content, mistakes, shown};
+use cave_home_configuration::{Configuration, Findings, Secrets};
+
+/// In the folder of the file that asks first, and then further up to the
+/// folder of the home.
+#[test]
+fn a_secret_is_the_nearest_one_with_its_name() -> TestResult {
+    let folder = Folder::with(&[
+        (
+            "configuration.yaml",
+            "x: [!secret wifi, !include rooms/bath/bath.yaml]\n",
+        ),
+        (
+            "secrets.yaml",
+            "wifi: \"rain-8-teapot\"\ndoor: 4711\nother:\n",
+        ),
+        ("rooms/bath/bath.yaml", "[!secret wifi, !secret door]"),
+        ("rooms/secrets.yaml", "wifi: \"snow-3-kettle\"\n"),
+    ])?;
+    let home = folder.read()?;
+    assert_eq!(
+        shown(content(&home, "x")?),
+        "[\"rain-8-teapot\", [\"snow-3-kettle\", 4711]]"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_secret_that_is_not_there_is_told_with_its_name() -> TestResult {
+    let folder = Folder::with(&[("configuration.yaml", "x: !secret wfi\ny: 1\n")])?;
+    assert_eq!(
+        mistakes(&folder.read()?, "x")?,
+        "configuration.yaml, line 1: there is no secret `wfi`; it belongs into the file \
+         `secrets.yaml` next to this one, as `wfi: \"…\"`"
+    );
+    folder.write("secrets.yaml", "wifi: rain-8-teapot\nempty:\n")?;
+    assert_eq!(
+        mistakes(&folder.read()?, "x")?,
+        "configuration.yaml, line 1: there is no secret `wfi` in `secrets.yaml`; did you mean \
+         `wifi`?"
+    );
+    folder.write("configuration.yaml", "x: !secret empty\ny: !secret\n")?;
+    let home = folder.read()?;
+    assert_eq!(
+        mistakes(&home, "x")?,
+        "configuration.yaml, line 1: there is nothing behind the secret `empty` in `secrets.yaml`"
+    );
+    assert_eq!(
+        mistakes(&home, "y")?,
+        "configuration.yaml, line 2: `!secret` needs a name behind it, as in `!secret wifi`"
+    );
+    Ok(())
+}
+
+/// Whatever is wrong in the file with the secrets, the message has nothing of
+/// them. Every section that needs one is told.
+#[test]
+fn a_mistake_among_the_secrets_is_told_without_them() -> TestResult {
+    let folder = Folder::with(&[(
+        "configuration.yaml",
+        "x: !secret wifi\ny: !secret door\nz: 1\n",
+    )])?;
+    let quotes = "secrets.yaml, line 2: this line cannot be read; put what is behind the colon in \
+                  quotes, as in `name: \"…\"`";
+    for (secrets, expected) in [
+        ("door: 1\nwifi: @rain8teapot\n", quotes),
+        ("door: 1\nwifi: *rain8teapot\n", quotes),
+        ("door: 1\nwifi: !rain8teapot\n", quotes),
+        ("door: 1\nwifi: rain: 8: teapot\n", quotes),
+        (
+            "door: 1\nwifi: \"rain8teapot\n",
+            "secrets.yaml, line 2: a quotation mark opens here and does not close",
+        ),
+        (
+            "- rain8teapot\n",
+            "secrets.yaml, line 1: this file has to have a line for each secret, with its name, a \
+             colon and what it is, as in `wifi: \"…\"`",
+        ),
+    ] {
+        folder.write("secrets.yaml", secrets)?;
+        let home = folder.read()?;
+        for section in ["x", "y"] {
+            assert_eq!(mistakes(&home, section)?, expected, "{secrets}");
+        }
+        content(&home, "z")?;
+    }
+    Ok(())
+}
+
+/// A person writes down that a secret is wrong, and not what it is.
+#[test]
+fn a_secret_is_in_no_message_and_in_no_debug_output() -> TestResult {
+    let folder = Folder::with(&[
+        (
+            "configuration.yaml",
+            "x:\n  port: !secret port\n  list: !secret list\n  spare: !env_var CARGO_PKG_NAME\n",
+        ),
+        (
+            "secrets.yaml",
+            "port: rain-8-teapot\nlist: [snow-3-kettle]\n",
+        ),
+    ])?;
+    let home = folder.read()?;
+    let node = content(&home, "x")?;
+    let found = Findings::default();
+    let block = node.block("a thing", &found).ok_or("no block")?;
+    let port = block.take("port", |node| node.to_whole(1..=65_535));
+    assert_eq!(port, None);
+    assert_eq!(block.take("list", |node| node.to_whole(1..=65_535)), None);
+    let (problems, _) = found.finish();
+    assert_eq!(
+        crate::support::told(&problems),
+        "configuration.yaml, line 2: `port` needs a whole number from 1 to 65535, not what is in \
+         the secret `port`\n\
+         configuration.yaml, line 3: `list` needs a whole number from 1 to 65535, not what is in \
+         the secret `list`"
+    );
+    let everything = format!(
+        "{home:?} {node:?} {problems:?} {folder:?}",
+        folder = folder.path()
+    );
+    for secret in ["teapot", "kettle"] {
+        assert!(!everything.contains(secret), "{everything}");
+    }
+    // In a text for another reader only if it asks for them.
+    let named = node.written(Secrets::Named).text;
+    assert!(named.contains("port: !secret port"), "{named}");
+    assert!(named.contains("list: !secret list"), "{named}");
+    assert!(named.contains("spare: !env_var CARGO_PKG_NAME"), "{named}");
+    assert!(
+        !named.contains("teapot") && !named.contains("kettle"),
+        "{named}"
+    );
+    let open = node.written(Secrets::Open).text;
+    assert!(open.contains("port: rain-8-teapot"), "{open}");
+    assert!(open.contains("- snow-3-kettle"), "{open}");
+    Ok(())
+}
+
+/// For what somebody else says about a section: a reader of its own, or a
+/// device in the log.
+#[test]
+fn secrets_are_taken_out_of_the_words_of_others() -> TestResult {
+    let long = "teapot".repeat(20);
+    let secrets = format!("wifi: rain-8-teapot\ncode: 471\nlong: {long}\nlines: \"a b\\nc d\"\n");
+    let folder = Folder::with(&[
+        (
+            "configuration.yaml",
+            "x: [!secret wifi, !secret code, !secret long, !secret lines]\n",
+        ),
+        ("secrets.yaml", &secrets),
+    ])?;
+    let home: Configuration = folder.read()?;
+    let cut: String = long.chars().take(60).collect();
+    for (words, expected) in [
+        ("no host `rain-8-teapot`", "no host `the secret wifi`"),
+        (
+            "rain-8-teapotrain-8-teapot",
+            "the secret wifithe secret wifi",
+        ),
+        // Other numbers that begin like it stay as they are.
+        ("code 471, line 4710", "code the secret code, line 4710"),
+        ("a b c d", "the secret lines"),
+        ("nothing of them", "nothing of them"),
+        ("", ""),
+    ] {
+        assert_eq!(home.without_secrets(words), expected, "{words}");
+    }
+    // Somebody who shows a part of a long text has shown enough.
+    assert_eq!(
+        home.without_secrets(&format!("`{cut}…` is no host")),
+        "`the secret long…` is no host"
+    );
+    Ok(())
+}

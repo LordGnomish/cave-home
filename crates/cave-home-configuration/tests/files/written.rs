@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: Apache-2.0
+//! A section as a text of its own, for a reader that takes a text and answers
+//! with its lines.
+
+use crate::support::{Folder, TestResult, content, shown};
+use cave_home_configuration::Secrets;
+
+#[test]
+fn a_section_is_written_out_and_every_line_leads_back() -> TestResult {
+    let folder = Folder::with(&[
+        (
+            "configuration.yaml",
+            "\nautomation:\n  - !include tea.yaml\n  - alias: Bath\n    triggers: []\n    \
+             data: {a: on, b: \"on\"}\n    actions:\n      - - deep\n        - deeper\n      -\n",
+        ),
+        (
+            "tea.yaml",
+            "# Every day.\nalias: Tea\n\nmessage: |\n  Hello\n  there\n",
+        ),
+    ])?;
+    let home = folder.read()?;
+    let written = content(&home, "automation")?.written(Secrets::Open);
+    let expected = "\
+- alias: Tea
+  message: \"Hello\\nthere\\n\"
+- alias: Bath
+  triggers: []
+  data:
+    a: on
+    b: \"on\"
+  actions:
+    -
+      - deep
+      - deeper
+    -
+";
+    assert_eq!(written.text, expected);
+    let places: Vec<String> = (1..=written.text.lines().count())
+        .map(|line| written.place(line).to_string())
+        .collect();
+    let expected = [
+        "tea.yaml, line 2",
+        "tea.yaml, line 4",
+        "configuration.yaml, line 4",
+        "configuration.yaml, line 5",
+        "configuration.yaml, line 6",
+        "configuration.yaml, line 6",
+        "configuration.yaml, line 6",
+        "configuration.yaml, line 7",
+        "configuration.yaml, line 8",
+        "configuration.yaml, line 8",
+        "configuration.yaml, line 9",
+        "configuration.yaml, line 10",
+    ];
+    assert_eq!(places, expected);
+    // A line that is not there leads to the last one, or to the first.
+    assert_eq!(written.place(0).to_string(), expected[0]);
+    assert_eq!(written.place(100).to_string(), expected[11]);
+    Ok(())
+}
+
+/// Whatever stands in a file comes back as it was, also what is hard to write.
+#[test]
+fn what_is_written_reads_the_same() -> TestResult {
+    let hard = [
+        "~",
+        "null",
+        "Null",
+        "",
+        " ",
+        " a",
+        "a ",
+        "- a",
+        "-",
+        "a: b",
+        "a:",
+        ":a",
+        "a #b",
+        "#a",
+        "'a'",
+        "\"a\"",
+        "it's",
+        "{a}",
+        "[a]",
+        "a, b",
+        "&a",
+        "*a",
+        "!a",
+        "|",
+        ">",
+        "%a",
+        "@a",
+        "`a`",
+        "? a",
+        "\\",
+        "\\n",
+        "a\nb",
+        "\na\n",
+        "a\tb",
+        "\u{1}\u{7f}\u{85}\u{a0}",
+        "\u{feff}",
+        "\u{2028}",
+        "İğne",
+        "💡",
+        "on",
+        "0123",
+        "1e3",
+        "---",
+        "...",
+        "--- a",
+        "<<",
+        "=",
+        "a\\\"b",
+        "{{ states('sensor.a') }}",
+        "{% if a %}",
+        "a:b",
+        "a#b",
+        "x\r\ny",
+    ];
+    let quoted = |text: &str| {
+        let mut out = String::from("\"");
+        for c in text.chars() {
+            out.push_str(&format!("\\U{:08X}", u32::from(c)));
+        }
+        out + "\""
+    };
+    let mut text = String::from("x:\n");
+    for (number, one) in hard.iter().enumerate() {
+        let one = quoted(one);
+        text.push_str(&format!(
+            "  - {one}\n  - {one}: {one}\n    n{number}: [{one}, [{one}]]\n"
+        ));
+    }
+    // Without quotes, as far as that is possible.
+    for one in [
+        "on", "0123", "a:b", "a#b", "-a", "?a", ":a", "it's", "a 'b'", "~a", "<", "a\\b",
+    ] {
+        text.push_str(&format!("  - {one}\n  - k: {one}\n  - {{k: {one}}}\n"));
+    }
+    text.push_str("  - {}\n  - []\n  - {a: {}, b: [], c: [[]], d: [{}]}\n  - [[[1]], [{a: 1}]]\n");
+    let folder = Folder::with(&[("configuration.yaml", &text)])?;
+    let home = folder.read()?;
+    let before = content(&home, "x")?;
+    let written = before.written(Secrets::Open).text;
+    folder.write("configuration.yaml", "x: !include x.yaml\n")?;
+    folder.write("x.yaml", &written)?;
+    let home = folder.read()?;
+    assert_eq!(shown(content(&home, "x")?), shown(before), "{written}");
+    Ok(())
+}
+
+/// A value, and nothing at all.
+#[test]
+fn a_section_can_be_one_value_or_none() -> TestResult {
+    let folder = Folder::with(&[(
+        "configuration.yaml",
+        "a: word\nb: \"on\"\nc:\nd: {}\ne: []\n",
+    )])?;
+    let home = folder.read()?;
+    for (name, expected) in [
+        ("a", "word\n"),
+        ("b", "\"on\"\n"),
+        ("c", "\n"),
+        ("d", "{}\n"),
+        ("e", "[]\n"),
+    ] {
+        assert_eq!(content(&home, name)?.written(Secrets::Open).text, expected);
+    }
+    Ok(())
+}
