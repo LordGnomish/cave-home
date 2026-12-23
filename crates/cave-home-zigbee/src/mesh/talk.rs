@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Messages to devices, their answers, and the wait for those that sleep.
 
+use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::hash::Hash;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use parking_lot::Mutex;
 use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
@@ -39,6 +42,36 @@ pub struct Letter<'a> {
     pub message: &'a (dyn Fn(u8, u16) -> Vec<u8> + Send + Sync),
 }
 
+/// Somebody who waits for an answer that is told by `key`. However the wait
+/// ends, also if whoever asked is gone, the key is free again afterwards.
+struct Waiting<'a, K: Eq + Hash + Copy, T> {
+    all: &'a Mutex<HashMap<K, oneshot::Sender<T>>>,
+    key: K,
+    answer: oneshot::Receiver<T>,
+}
+
+impl<'a, K: Eq + Hash + Copy, T> Waiting<'a, K, T> {
+    /// `None` if somebody waits with this key already.
+    fn new(all: &'a Mutex<HashMap<K, oneshot::Sender<T>>>, key: K) -> Option<Self> {
+        let (sender, answer) = oneshot::channel();
+        match all.lock().entry(key) {
+            Entry::Occupied(_) => return None,
+            Entry::Vacant(place) => place.insert(sender),
+        };
+        Some(Self { all, key, answer })
+    }
+}
+
+impl<K: Eq + Hash + Copy, T> Drop for Waiting<'_, K, T> {
+    fn drop(&mut self) {
+        // After the answer somebody else may have the key.
+        self.answer.close();
+        self.all
+            .lock()
+            .retain(|key, sender| *key != self.key || !sender.is_closed());
+    }
+}
+
 impl Inner {
     pub fn next_sequence(&self) -> u8 {
         self.sequence.fetch_add(1, Ordering::Relaxed)
@@ -50,17 +83,28 @@ impl Inner {
     async fn free_sequence(
         &self,
         question: impl Fn(u8) -> Option<Question>,
-    ) -> (u8, Option<(Question, oneshot::Receiver<Vec<u8>>)>) {
+    ) -> (u8, Option<Waiting<'_, Question, Vec<u8>>>) {
         loop {
             for _ in 0..=u8::MAX {
                 let sequence = self.next_sequence();
                 let Some(question) = question(sequence) else {
                     return (sequence, None);
                 };
-                if let Entry::Vacant(place) = self.questions.lock().entry(question) {
-                    let (sender, answered) = oneshot::channel();
-                    place.insert(sender);
-                    return (sequence, Some((question, answered)));
+                if let Some(waiting) = Waiting::new(&self.questions, question) {
+                    return (sequence, Some(waiting));
+                }
+            }
+            sleep(NO_ROOM).await;
+        }
+    }
+
+    /// A tag that no message on its way has, below `tags`.
+    async fn free_tag(&self, tags: u16) -> Waiting<'_, u16, bool> {
+        loop {
+            for _ in 0..=u8::MAX {
+                let tag = self.tag.fetch_add(1, Ordering::Relaxed) & tags;
+                if let Some(waiting) = Waiting::new(&self.sent, tag) {
+                    return waiting;
                 }
             }
             sleep(NO_ROOM).await;
@@ -90,22 +134,13 @@ impl Inner {
             return false;
         };
         for _ in 0..NO_ROOM_TRIES {
-            let (outcome, arrived) = oneshot::channel();
-            // There are always fewer on their way than there are tags.
-            let tag = loop {
-                let tag = self.tag.fetch_add(1, Ordering::Relaxed) & ncp.tags();
-                if !self.sent.lock().contains_key(&tag) {
-                    break tag;
-                }
-            };
-            self.sent.lock().insert(tag, outcome);
-            let taken = ncp.send_unicast(short, aps, tag, message).await;
+            let mut arrived = self.free_tag(ncp.tags()).await;
+            let taken = ncp.send_unicast(short, aps, arrived.key, message).await;
             if matches!(taken, Ok(Status::Ok)) {
-                let arrived = timeout(DELIVERY, arrived).await;
-                self.sent.lock().remove(&tag);
+                let arrived = timeout(DELIVERY, &mut arrived.answer).await;
                 return matches!(arrived, Ok(Ok(true)));
             }
-            self.sent.lock().remove(&tag);
+            drop(arrived);
             if !matches!(taken, Ok(Status::Busy)) {
                 return false;
             }
@@ -151,20 +186,19 @@ impl Inner {
                 let (sequence, asked) = self
                     .free_sequence(|sequence| question(short, sequence))
                     .await;
-                let (question, answered) = asked.unzip();
                 let message = (letter.message)(sequence, short);
                 let arrived = self.deliver(&ncp, short, letter, &message).await;
-                let outcome = match answered {
+                let outcome = match asked {
                     None => arrived.then(Vec::new),
-                    Some(answered) if arrived => {
+                    Some(mut asked) if arrived => {
                         let time = self.config.timing.answer;
-                        timeout(time, answered).await.ok().and_then(Result::ok)
+                        timeout(time, &mut asked.answer)
+                            .await
+                            .ok()
+                            .and_then(Result::ok)
                     }
                     Some(_) => None,
                 };
-                if let Some(question) = question {
-                    self.questions.lock().remove(&question);
-                }
                 if let Some(outcome) = outcome {
                     // What it has said is its answer, also if that is no.
                     return answer(outcome).ok_or(MeshError::Refused);
@@ -346,7 +380,7 @@ impl Inner {
         }
         let zdo = |sequence| Some(Question::Zdo { short, sequence });
         let (sequence, asked) = self.free_sequence(zdo).await;
-        let (question, answered) = asked?;
+        let mut asked = asked?;
         let letter = Letter {
             endpoint: 0,
             profile: 0,
@@ -356,11 +390,11 @@ impl Inner {
         let message = zdo::ieee_addr(sequence, short);
         let arrived = self.deliver(&ncp, short, &letter, &message).await;
         let answer = if arrived {
-            timeout(self.config.timing.answer, answered).await.ok()
+            let time = self.config.timing.answer;
+            timeout(time, &mut asked.answer).await.ok()
         } else {
             None
         };
-        self.questions.lock().remove(&question);
         zdo::address_in(&answer?.ok()?)
     }
 

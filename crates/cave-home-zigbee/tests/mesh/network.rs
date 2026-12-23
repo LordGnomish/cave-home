@@ -92,6 +92,12 @@ async fn the_key_is_its_owners_alone_and_nowhere_else() -> TestResult {
         .ok_or("it starts")?;
     assert!(matches!(error, MeshError::Damaged { .. }));
     assert!(!format!("{error} {error:?}").contains(&key));
+    // Written by a program that knows more: it is left as it is.
+    let newer = text.replace("\"version\": 1", "\"version\": 2");
+    std::fs::write(&path, &newer)?;
+    let refused = Mesh::start(config(&stick, &scratch));
+    assert!(matches!(refused, Err(MeshError::Damaged { .. })));
+    assert_eq!(std::fs::read_to_string(&path)?, newer);
     Ok(())
 }
 
