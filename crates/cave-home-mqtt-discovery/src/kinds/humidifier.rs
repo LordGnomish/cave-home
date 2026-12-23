@@ -3,7 +3,7 @@
 //! (`components/mqtt/humidifier.py`, `components/humidifier/__init__.py`).
 
 use super::part::{self, OnOff, Part};
-use super::{Around, Kind, Look, NOTHING, Told, named_with};
+use super::{Around, Kind, Look, Told, named_with};
 use crate::fields::{Fields, Problem, needed};
 use crate::template::Said;
 use crate::wish::{AskError, Wish};
@@ -124,7 +124,6 @@ impl Kind for Humidifier {
         let text = self.parts.get(part)?.heard(said, around)?;
         match part {
             STATE => self.words.hear(&text, &mut self.is_on)?,
-            ACTION if text == NOTHING => return None,
             ACTION => {
                 self.action = Some(ACTIONS.into_iter().find(|known| *known == text)?);
             }

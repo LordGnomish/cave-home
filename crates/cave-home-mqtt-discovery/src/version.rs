@@ -115,9 +115,7 @@ struct Version<'a> {
 impl<'a> Version<'a> {
     /// `None` if it is written in no way there is.
     fn read(text: &'a str) -> Option<Self> {
-        let text = text.trim();
-        let text = text.strip_suffix('.').unwrap_or(text);
-        let text = text.strip_prefix(['v', 'V']).unwrap_or(text);
+        let text = bare(text);
         let is_hex = |digits: &str| {
             !digits.is_empty() && digits.bytes().all(|digit| digit.is_ascii_hexdigit())
         };
@@ -152,31 +150,23 @@ impl<'a> Version<'a> {
     }
 
     fn sections(&self) -> usize {
-        match self.form {
-            Form::Semantic => 3,
-            Form::Hex | Form::Channel | Form::Build => 1,
-            _ => {
-                let sections = self.text.split('.');
-                let is_number =
-                    |section: &&str| !section.is_empty() && Some(*section) != self.addition;
-                sections.filter(is_number).count()
-            }
+        if self.form == Form::Semantic {
+            return 3;
         }
+        let sections = self.text.split('.');
+        let is_number = |section: &&str| !section.is_empty() && Some(*section) != self.addition;
+        sections.filter(is_number).count()
     }
 
     fn section(&self, place: usize) -> u128 {
-        match self.form {
-            Form::Hex if place == 0 => {
-                u128::from_str_radix(self.text.trim_start_matches("0x"), 16).unwrap_or(u128::MAX)
-            }
-            Form::Build if place == 0 => number(self.text),
-            Form::Hex | Form::Build => 0,
-            _ if place >= self.sections() => 0,
-            _ => {
-                let section = self.text.split('.').nth(place).unwrap_or_default();
-                parts_of(&SECTION, section).map_or(0, |parts| number(group(&parts, 1)))
-            }
+        if place >= self.sections() {
+            return 0;
         }
+        if let (Form::Hex, Some(digits)) = (self.form, self.text.strip_prefix("0x")) {
+            return u128::from_str_radix(digits, 16).unwrap_or(u128::MAX);
+        }
+        let section = self.text.split('.').nth(place).unwrap_or_default();
+        parts_of(&SECTION, section).map_or(0, |parts| number(group(&parts, 1)))
     }
 
     /// The word in its addition.
@@ -196,6 +186,13 @@ impl<'a> Version<'a> {
     }
 }
 
+/// `text` without what does not count: a `v` in front and a point behind.
+fn bare(text: &str) -> &str {
+    let text = text.trim();
+    let text = text.strip_suffix('.').unwrap_or(text);
+    text.strip_prefix(['v', 'V']).unwrap_or(text)
+}
+
 fn last_section(text: &str) -> &str {
     text.rsplit('.').next().unwrap_or(text)
 }
@@ -209,12 +206,7 @@ fn behind_the_hyphen(text: &str) -> Option<&str> {
 /// Whether `new` is newer than `old`. `None` if nobody can tell, because one of
 /// them is written in no way there is.
 pub fn is_newer(new: &str, old: &str) -> Option<bool> {
-    let without_v = |text: &str| {
-        let text = text.trim();
-        let text = text.strip_suffix('.').unwrap_or(text);
-        text.strip_prefix(['v', 'V']).unwrap_or(text).to_owned()
-    };
-    if without_v(new) == without_v(old) {
+    if bare(new) == bare(old) {
         return Some(false);
     }
     let (new, old) = (Version::read(new)?, Version::read(old)?);

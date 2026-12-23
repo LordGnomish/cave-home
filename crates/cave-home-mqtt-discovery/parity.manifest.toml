@@ -245,7 +245,7 @@ note     = "What cannot be shown is in the log."
 # ---- spec_test ----------------------------------------------------------------
 
 [[spec_test]]
-designed_for = "423 announcements of every kind, with messages and commands; states, attributes, devices and what a device is told are those of Home Assistant, but for twenty-three steps that are listed with the reason in src/devices/tests.rs"
+designed_for = "424 announcements of every kind, with messages and commands; states, attributes, devices and what a device is told are those of Home Assistant, but for twenty-one steps that are listed with the reason in src/devices/tests.rs"
 ours         = "tests/data/{announcements,home_assistant}.json, src/devices/tests.rs"
 
 [[spec_test]]
@@ -253,7 +253,7 @@ designed_for = "467 templates with a message and 500 colors with the results of 
 ours         = "tests/data/{templates,colors}.json, src/template/tests.rs, src/colors.rs"
 
 [[spec_test]]
-designed_for = "89 versions next to each other, and 25 triggers with messages, with the answers of Home Assistant"
+designed_for = "98 versions next to each other, and 25 triggers with messages, with the answers of Home Assistant"
 ours         = "tests/data/{versions,triggers}.json, src/version.rs, src/devices/tests.rs"
 
 [[spec_test]]
