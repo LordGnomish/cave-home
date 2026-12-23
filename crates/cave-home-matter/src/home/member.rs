@@ -3,31 +3,36 @@
 //! the home what it says, and passes on what the home wants of it.
 //!
 //! The device says how long it is silent at most. If it is silent for longer,
-//! or does not answer, a new session is made at once. Only when that does not
-//! work is the device not available: a state that goes and comes back would
-//! start automations. Then it is called again after a while, later each time,
-//! and as soon as it says in the network that it is there.
+//! or does not answer, a new session is made. Only when that does not work is
+//! the device not available: a state that goes and comes back would start
+//! automations. Then it is called again after a while, later each time, and
+//! when something is announced about it in the network.
+//!
+//! Everybody can announce something. So a session that is there stays until
+//! the device has shown in a new one that it is the device, and the task waits
+//! for nothing: while a new session is made, everything else goes on.
 
-use super::picture::Picture;
+use super::picture::{Changes, Picture, is_incomplete};
 use super::tell::{Tell, Way, tell};
 use super::things::{LOCKS, SWITCHES, Things};
-use super::{LOG, Shared};
+use super::{Device, LOG, Shared};
 use crate::case::Resumption;
 use crate::cert::Member as Who;
 use crate::client::{Subscription, answer, receive_report, refuse};
+use crate::commissioner::leave;
 use crate::error::MatterError;
 use crate::handshake::with_member;
-use crate::im::{AttributePath, Command, EventPath, Report, SUCCESS, SubscribeRequest};
+use crate::im::{AttributePath, EventPath, Report, SUCCESS, SubscribeRequest};
 use crate::link::{Exchange, Session};
 use crate::session::Timing;
 use crate::store::{Known, Remembered};
-use crate::tlv::Value;
 use cave_home_hub::{BoxFuture, Command as Asked, ControlError, Refused};
+use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, watch};
-use tokio::time::{Instant, sleep_until};
+use tokio::time::{Instant, sleep_until, timeout};
 
 /// How many seconds a device may be silent, and one that sleeps to save its
 /// battery. Home Assistant has the same numbers for its Matter server.
@@ -40,10 +45,20 @@ const SLEEPS: u32 = 2000;
 /// sends that a few times itself.
 const GRACE: Duration = Duration::from_secs(6);
 
-/// How long to wait before a device that does not answer is called again: the
-/// first time, and at most.
+/// How long to wait before a device is called again: the first time, and at
+/// most.
 const FIRST_PAUSE: Duration = Duration::from_secs(1);
 const LONGEST_PAUSE: Duration = Duration::from_secs(300);
+/// A session that has lasted for as long as this was a good one.
+const LASTS: Duration = Duration::from_secs(60);
+
+/// How long a device that says how it is keeps others from doing that. A large
+/// bridge has more to say, and goes on beside them.
+const TURN: Duration = Duration::from_secs(60);
+/// In how many places a device is looked for. Everybody can announce more.
+const MOST_PLACES: usize = 8;
+/// How long a device that is removed is waited for.
+const FAREWELL: Duration = Duration::from_secs(10);
 
 /// What the home wants of one entity of a device.
 pub struct Order {
@@ -58,16 +73,28 @@ pub enum Request {
     /// Leave the home, and say whether the device has heard that.
     Leave(oneshot::Sender<bool>),
     /// What the device is called, and its entities.
-    Names(oneshot::Sender<(String, Vec<String>)>),
+    Describe(oneshot::Sender<Device>),
+}
+
+/// A session with the device, and what it has said at its beginning.
+struct Met {
+    session: Session,
+    /// Where the device was then.
+    address: SocketAddr,
+    /// `None` if it is known already.
+    remembered: Option<Remembered>,
+    subscription: Subscription,
+    report: Report,
+    calls: mpsc::Receiver<Exchange>,
 }
 
 /// What the task has to do with the session it has.
 struct Connection {
     session: Session,
-    /// Where the device was when the session began.
-    address: Option<SocketAddr>,
+    address: SocketAddr,
     subscription: Subscription,
     calls: mpsc::Receiver<Exchange>,
+    since: Instant,
     /// When the device has to have said something.
     due: Instant,
 }
@@ -77,11 +104,15 @@ enum Next {
     Order(Order),
     Request(Request),
     Done(Order, Result<(), Failed>),
+    /// The device begins to say something.
     Call(Exchange),
+    /// It has said it, or stopped in the middle.
+    Heard(Exchange, Option<Report>),
+    Met(Result<Met, MatterError>),
     Silent,
     /// Something in the network has changed.
     Network,
-    /// It is time to try again.
+    /// It is time for a new session.
     Again,
 }
 
@@ -91,6 +122,8 @@ enum Failed {
     Refused(ControlError),
     /// It does not answer in this session. It may in a new one.
     Lost(u16),
+    /// Nobody waits for it any more.
+    GivenUp,
 }
 
 pub struct Member {
@@ -105,328 +138,364 @@ pub struct Member {
     pub ready: Option<oneshot::Sender<()>>,
 }
 
+/// What the task is at. At most one of each is going on.
+#[derive(Default)]
+struct Work {
+    picture: Picture,
+    connection: Option<Connection>,
+    /// A new session that is being made.
+    meeting: Option<BoxFuture<'static, Result<Met, MatterError>>>,
+    /// Where else the device can be, if it is not where it is called now.
+    places: VecDeque<(SocketAddr, Timing)>,
+    /// When to make a new session, `None` if there is no need to.
+    again: Option<Instant>,
+    /// When that was done last, and how long to wait after that.
+    tried: Option<Instant>,
+    pause: Duration,
+    /// One order at a time, so that they reach the device as they were given.
+    order: Option<BoxFuture<'static, (Order, Result<(), Failed>)>>,
+    /// One that waits for a new session.
+    waiting: Option<Order>,
+    /// What the device is saying.
+    hearing: Option<BoxFuture<'static, (Exchange, Option<Report>)>>,
+}
+
 impl Member {
     /// Look after the device until somebody stops it, or it leaves the home.
     /// `first` is a session with a device that has just been added.
     pub async fn run(mut self, first: Option<(Session, mpsc::Receiver<Exchange>)>) {
-        let mut picture = Picture::default();
-        let mut connection = match first {
-            Some((session, calls)) => self.watch(session, calls, &mut picture).await.ok(),
-            None => None,
+        let mut work = Work {
+            pause: FIRST_PAUSE,
+            ..Work::default()
         };
+        match first {
+            Some((session, calls)) => {
+                work.tried = Some(Instant::now());
+                let address = session.address().or(self.known.address);
+                let first = address.map(|address| self.introduce(session, address, calls));
+                work.meeting = first;
+            }
+            None => work.again = Some(Instant::now()),
+        }
         // Whatever it waits for, it does not go on with that when it has to
         // stop. The home has stopped if it ends by itself with an error.
         let mut stop = self.stop.clone();
         tokio::select! {
             _ = stop.wait_for(|stop| *stop) => {}
-            _ = self.look_after(&mut picture, &mut connection) => {}
+            _ = self.look_after(&mut work) => {}
         }
-        if let Some(connection) = &connection {
+        // A session that is being made ends with this.
+        work.meeting = None;
+        if let Some(connection) = &work.connection {
             connection.session.close().await;
         }
         let _ = self.things.hide();
     }
 
-    async fn look_after(
-        &mut self,
-        picture: &mut Picture,
-        connection: &mut Option<Connection>,
-    ) -> Result<(), Refused> {
+    async fn look_after(&mut self, work: &mut Work) -> Result<(), Refused> {
         let mut changes = self.shared.hub.network.changes();
-        let mut pause = FIRST_PAUSE;
-        // When to call a device that is not there.
-        let mut again = Instant::now();
-        // One order at a time, so that they reach the device as they were given.
-        let mut current: Option<BoxFuture<'static, (Order, Result<(), Failed>)>> = None;
-        let mut address = self.shared.hub.network.member(&self.instance);
+        let mut announced = self.shared.hub.network.member(&self.instance);
         loop {
-            let due = connection.as_ref().map(|connection| connection.due);
+            let due = work.connection.as_ref().map(|connection| connection.due);
+            // Without a session an order waits for the one that is being made.
+            let is_calling = work.connection.is_none() && work.meeting.is_some();
+            let takes_orders = work.order.is_none() && work.waiting.is_none() && !is_calling;
+            let is_listening = work.hearing.is_none();
+            let is_free = work.meeting.is_none();
             let next = tokio::select! {
                 biased;
                 Some(request) = self.requests.recv() => Next::Request(request),
-                (order, done) = whenever(&mut current) => Next::Done(order, done),
-                call = calls(connection) => call.map_or(Next::Silent, Next::Call),
-                Some(order) = self.orders.recv(), if current.is_none() => Next::Order(order),
-                () = silence(due) => Next::Silent,
+                (order, done) = whenever(&mut work.order) => Next::Done(order, done),
+                (call, report) = whenever(&mut work.hearing) => Next::Heard(call, report),
+                call = calls(&mut work.connection), if is_listening => {
+                    call.map_or(Next::Silent, Next::Call)
+                }
+                met = whenever(&mut work.meeting) => Next::Met(met),
+                Some(order) = self.orders.recv(), if takes_orders => Next::Order(order),
+                () = until(due) => Next::Silent,
                 Ok(()) = changes.changed() => Next::Network,
-                () = sleep_until(again), if connection.is_none() => Next::Again,
+                () = until(work.again), if is_free => Next::Again,
             };
-            let mut is_lost = false;
             match next {
                 Next::Request(Request::Leave(told)) => {
-                    let has_heard = self.leave(connection).await;
+                    let has_heard = self.leave(work).await;
                     self.things.remove()?;
                     let _ = told.send(has_heard);
                     return Ok(());
                 }
-                Next::Request(Request::Names(answer)) => {
-                    let _ = answer.send((self.things.name(picture), self.things.ids()));
+                Next::Request(Request::Describe(answer)) => {
+                    let _ = answer.send(Device {
+                        id: super::id(self.known.node),
+                        name: self.things.name(&work.picture),
+                        entities: self.things.ids(),
+                    });
                 }
-                // A lamp that goes on after somebody has given up would do so
-                // for no reason that can be seen.
-                Next::Order(order) if order.answer.is_closed() => {}
-                Next::Order(order) => {
-                    if let Some(connection) = connection {
-                        let session = connection.session.clone();
-                        current = Some(carry_out(session, order, picture));
-                    } else {
-                        let _ = order.answer.send(Err(away()));
-                    }
-                }
+                Next::Order(order) => work.take(order),
                 Next::Done(order, Ok(())) => {
                     let _ = order.answer.send(Ok(()));
                 }
                 Next::Done(order, Err(Failed::Refused(error))) => {
                     let _ = order.answer.send(Err(error));
                 }
+                Next::Done(_, Err(Failed::GivenUp)) => {}
                 Next::Done(order, Err(Failed::Lost(session))) => {
-                    self.once_more(order, session, picture, connection).await?;
+                    // The device may have started again and know nothing of the
+                    // session, and whoever wants something of it does not have
+                    // to care about that. There can be a new one already.
+                    work.waiting = Some(order);
+                    if work.is_with(session) {
+                        self.lose(work).await?;
+                    }
+                    work.go_on();
                 }
-                Next::Call(call) => {
-                    is_lost = !self.hear(call, picture, connection).await?;
+                Next::Call(mut call) => {
+                    work.hearing = Some(Box::pin(async move {
+                        let report = receive_report(&mut call).await.ok();
+                        (call, report)
+                    }));
                 }
-                Next::Silent | Next::Again => is_lost = true,
+                Next::Heard(call, report) => self.hear(work, call, report).await?,
+                Next::Met(met) => self.met(work, met).await?,
+                Next::Silent => self.lose(work).await?,
+                Next::Again => self.begin(work)?,
                 Next::Network => {
                     let now = self.shared.hub.network.member(&self.instance);
-                    let before = std::mem::replace(&mut address, now);
-                    let Some(now) = &address else { continue };
+                    let before = std::mem::replace(&mut announced, now);
+                    let Some(now) = &announced else { continue };
                     if before.as_ref() == Some(now) {
                         continue;
                     }
-                    pause = FIRST_PAUSE;
-                    again = Instant::now();
-                    if let Some(connection) = connection {
-                        // One that had said goodbye has forgotten the session,
-                        // and at an address it has left nobody answers.
-                        let old = connection.address;
-                        let has_stayed =
-                            before.is_some() && old.is_some_and(|old| now.addresses.contains(&old));
-                        is_lost = !has_stayed || !is_alive(&connection.session).await;
+                    match &work.connection {
+                        // What is said last counts, also while it is called.
+                        None if work.meeting.is_some() => work.places = self.places(),
+                        // It is where it was, and has not been away.
+                        Some(connection)
+                            if before.is_some() && now.addresses.contains(&connection.address) => {}
+                        Some(_) => work.again = Some(work.next_time()),
+                        // A power cut can have been a long one.
+                        None => {
+                            let soon = work.tried.map(|tried| tried + FIRST_PAUSE);
+                            let soon = soon.map_or_else(Instant::now, |at| at.max(Instant::now()));
+                            work.again = Some(work.again.map_or(soon, |again| again.min(soon)));
+                        }
                     }
-                }
-            }
-            if is_lost {
-                self.connect_again(picture, connection).await?;
-                if connection.is_some() {
-                    pause = FIRST_PAUSE;
-                } else {
-                    again = Instant::now() + pause;
-                    pause = (pause * 2).min(LONGEST_PAUSE);
                 }
             }
         }
     }
 
-    /// Carry out an order in a new session. The device may have started again
-    /// and know nothing of the old one, and whoever wants something of it does
-    /// not have to care about that.
-    async fn once_more(
-        &mut self,
-        order: Order,
-        old: u16,
-        picture: &mut Picture,
-        connection: &mut Option<Connection>,
-    ) -> Result<(), Refused> {
-        // There can be a new one already.
-        if connection
-            .as_ref()
-            .is_none_or(|one| one.session.id() == old)
-        {
-            self.connect_again(picture, connection).await?;
-        }
-        if order.answer.is_closed() {
-            return Ok(());
-        }
-        let Some(connection) = connection else {
-            let _ = order.answer.send(Err(away()));
+    /// The session has ended, or the device does not answer in it.
+    async fn lose(&mut self, work: &mut Work) -> Result<(), Refused> {
+        let Some(connection) = work.connection.take() else {
             return Ok(());
         };
-        let session = connection.session.clone();
-        let (order, done) = carry_out(session, order, picture).await;
-        let done = done.map_err(|failed| match failed {
-            Failed::Refused(error) => error,
-            Failed::Lost(_) => away(),
-        });
-        let _ = order.answer.send(done);
+        connection.session.close().await;
+        work.hearing = None;
+        if connection.since.elapsed() >= LASTS {
+            work.pause = FIRST_PAUSE;
+        }
+        // Nobody who wants something of it waits for a pause.
+        let is_wanted = work.order.is_some() || work.waiting.is_some();
+        let again = if is_wanted {
+            Instant::now()
+        } else {
+            work.next_time()
+        };
+        work.again = Some(again);
+        // One that is called again at once is not shown as gone.
+        if again > Instant::now() + FIRST_PAUSE {
+            self.things.hide()?;
+        }
         Ok(())
     }
 
-    /// Make a new session in the place of the one there was, and hide the
-    /// device if that is not possible.
-    async fn connect_again(
-        &mut self,
-        picture: &mut Picture,
-        connection: &mut Option<Connection>,
-    ) -> Result<(), Refused> {
-        if let Some(old) = connection.take() {
-            old.session.close().await;
+    /// Look for the device in all places where it can be.
+    fn begin(&mut self, work: &mut Work) -> Result<(), Refused> {
+        work.again = None;
+        work.tried = Some(Instant::now());
+        work.pause = (work.pause * 2).min(LONGEST_PAUSE);
+        work.places = self.places();
+        self.next_place(work)
+    }
+
+    /// Call the device in the next place.
+    fn next_place(&mut self, work: &mut Work) -> Result<(), Refused> {
+        if let Some(place) = work.places.pop_front() {
+            work.meeting = Some(self.meet(place));
+            return Ok(());
         }
-        match self.connect(picture).await {
-            Ok(new) => {
-                *connection = Some(new);
-                Ok(())
+        if work.connection.is_none() {
+            work.again = Some(Instant::now() + work.pause);
+            if let Some(order) = work.waiting.take() {
+                let _ = order.answer.send(Err(away()));
             }
+            self.things.hide()?;
+        }
+        Ok(())
+    }
+
+    /// The device has answered in a new session, or it has not.
+    async fn met(&mut self, work: &mut Work, met: Result<Met, MatterError>) -> Result<(), Refused> {
+        let met = match met {
+            Ok(met) => met,
             Err(error) => {
                 tracing::debug!(target: LOG, instance = self.instance, "{error}");
-                self.things.hide()
-            }
-        }
-    }
-
-    /// Where the device can be, those places first that it has said itself.
-    fn places(&self) -> Vec<(SocketAddr, Timing)> {
-        let said = self.shared.hub.network.member(&self.instance);
-        let mut places: Vec<_> = said
-            .iter()
-            .flat_map(|device| {
-                let timing = device.timing();
-                device
-                    .in_order()
-                    .into_iter()
-                    .map(move |address| (address, timing))
-            })
-            .collect();
-        if let Some(last) = self.known.address {
-            if !places.iter().any(|(address, _)| *address == last) {
-                places.push((last, Timing::default()));
-            }
-        }
-        places
-    }
-
-    async fn connect(&mut self, picture: &mut Picture) -> Result<Connection, MatterError> {
-        // After a power cut all devices come back at once, and a small hub
-        // computes for a while for each of them.
-        let shared = self.shared.clone();
-        let _turn = shared.turns.acquire().await;
-        let mut error = MatterError::Timeout;
-        for (address, timing) in self.places() {
-            let (calls, called) = mpsc::channel(super::WAITING_REPORTS);
-            let known = self.known.last_session.map(|last| Resumption {
-                id: last.id,
-                secret: last.secret,
-                peer: Who {
-                    node: self.known.node,
-                    fabric: self.shared.hub.us.fabric(),
-                    tags: Vec::new(),
-                },
-            });
-            let hub = &self.shared.hub;
-            let way = (address, timing);
-            let node = self.known.node;
-            let met = with_member(&hub.link, way, &hub.us, node, known.as_ref(), calls).await;
-            match met {
-                Ok((session, resumption)) => {
-                    self.known.address = Some(address);
-                    self.known.last_session = Some(Remembered {
-                        id: resumption.id,
-                        secret: resumption.secret,
-                    });
-                    self.remember();
-                    match self.watch(session, called, picture).await {
-                        Ok(connection) => return Ok(connection),
-                        Err(other) => error = other,
-                    }
+                if work.connection.is_none() {
+                    self.things.hide()?;
                 }
-                Err(other) => error = other,
+                return self.next_place(work);
             }
+        };
+        work.places.clear();
+        work.again = None;
+        work.hearing = None;
+        if let Some(old) = work.connection.take() {
+            if old.since.elapsed() >= LASTS {
+                work.pause = FIRST_PAUSE;
+            }
+            old.session.close().await;
         }
-        Err(error)
+        // All of it is new. What the device had before and does not say any
+        // more it has not got any more.
+        work.picture = Picture::default();
+        work.picture.take(met.report.attributes);
+        // What has happened while nobody was listening is over: a press from an
+        // hour ago is not to switch a lamp now.
+        let last = met.report.events.iter().map(|event| event.number).max();
+        self.known.last_event = last.max(self.known.last_event);
+        self.known.address = Some(met.address);
+        self.known.last_session = met.remembered.or(self.known.last_session);
+        self.remember();
+        let latest = met.subscription.latest;
+        let now = Instant::now();
+        work.connection = Some(Connection {
+            session: met.session,
+            address: met.address,
+            subscription: met.subscription,
+            calls: met.calls,
+            since: now,
+            due: now + latest + GRACE.min(latest),
+        });
+        self.things.show(&work.picture, &Changes::All)?;
+        if let Some(ready) = self.ready.take() {
+            let _ = ready.send(());
+        }
+        work.go_on();
+        Ok(())
     }
 
-    /// Keep what is known of the device for the next start.
-    fn remember(&self) {
-        let kept = self.shared.store.lock().put(self.known.clone());
-        if let Err(error) = kept {
-            tracing::error!(target: LOG, "{error}");
-        }
+    /// Where the device can be.
+    fn places(&self) -> VecDeque<(SocketAddr, Timing)> {
+        let said = self.shared.hub.network.member(&self.instance);
+        let said = said.map(|device| (device.in_order(), device.timing()));
+        let (addresses, timing) = said.unwrap_or_default();
+        in_turn(addresses, timing, self.known.address)
     }
 
-    /// Have the device say how it is, and from then on what changes.
-    async fn watch(
-        &mut self,
+    /// Make a session with the device at `place`, and have it say how it is.
+    fn meet(
+        &self,
+        (address, timing): (SocketAddr, Timing),
+    ) -> BoxFuture<'static, Result<Met, MatterError>> {
+        let shared = self.shared.clone();
+        let node = self.known.node;
+        let known = self.known.last_session.map(|last| Resumption {
+            id: last.id,
+            secret: last.secret,
+            peer: Who {
+                node,
+                fabric: shared.hub.us.fabric(),
+                tags: Vec::new(),
+            },
+        });
+        let request = self.request();
+        Box::pin(async move {
+            let (calls, called) = mpsc::channel(super::WAITING_REPORTS);
+            let hub = &shared.hub;
+            let way = (address, timing);
+            let met = with_member(&hub.link, way, &hub.us, node, known.as_ref(), calls);
+            let (session, resumption) = met.await?;
+            let remembered = Remembered {
+                id: resumption.id,
+                secret: resumption.secret,
+            };
+            introduce(
+                &shared,
+                session,
+                address,
+                Some(remembered),
+                called,
+                &request,
+            )
+            .await
+        })
+    }
+
+    /// Have the device in `session` say how it is.
+    fn introduce(
+        &self,
         session: Session,
+        address: SocketAddr,
         calls: mpsc::Receiver<Exchange>,
-        picture: &mut Picture,
-    ) -> Result<Connection, MatterError> {
-        let timing = self.shared.hub.network.member(&self.instance);
-        let is_asleep = timing.is_some_and(|device| device.timing().idle_ms > SLEEPS);
+    ) -> BoxFuture<'static, Result<Met, MatterError>> {
+        let (shared, request) = (self.shared.clone(), self.request());
+        Box::pin(async move { introduce(&shared, session, address, None, calls, &request).await })
+    }
+
+    /// What the device is to say, and from then on what changes.
+    fn request(&self) -> SubscribeRequest {
+        let device = self.shared.hub.network.member(&self.instance);
+        let is_asleep = device.is_some_and(|device| device.timing().idle_ms > SLEEPS);
         let every = |cluster| EventPath {
             endpoint: None,
             cluster: Some(cluster),
         };
-        let request = SubscribeRequest {
+        SubscribeRequest {
             soonest: 0,
             latest: if is_asleep { LATEST_ASLEEP } else { LATEST },
             attributes: vec![AttributePath::ALL],
             events: vec![every(SWITCHES), every(LOCKS)],
             first_event: self.known.last_event.map(|last| last.saturating_add(1)),
-        };
-        let subscribed = session.subscribe(&request).await;
-        let (subscription, report) = match subscribed {
-            Ok(subscribed) => subscribed,
-            Err(error) => {
-                session.close().await;
-                return Err(error);
-            }
-        };
-        // All of it is new. What the device had before and does not say any
-        // more it has not got any more.
-        *picture = Picture::default();
-        picture.take(report.attributes);
-        // What has happened while nobody was listening is over: a press from an
-        // hour ago is not to switch a lamp now.
-        let last = report.events.iter().map(|event| event.number).max();
-        self.known.last_event = last.max(self.known.last_event);
-        self.remember();
-        let shown = self.things.show(picture);
-        shown.map_err(|error| MatterError::IncorrectState(error.to_string()))?;
-        if let Some(ready) = self.ready.take() {
-            let _ = ready.send(());
         }
-        Ok(Connection {
-            address: self.known.address,
-            due: Instant::now() + subscription.latest + GRACE.min(subscription.latest),
-            session,
-            subscription,
-            calls,
-        })
     }
 
-    /// The device begins to say something. Returns whether the connection is as
-    /// it was.
+    /// Keep what is known of the device for the next start.
+    fn remember(&self) {
+        self.shared.keeper.note(self.known.clone());
+    }
+
+    /// The device has said something.
     async fn hear(
         &mut self,
-        mut call: Exchange,
-        picture: &mut Picture,
-        connection: &mut Option<Connection>,
-    ) -> Result<bool, Refused> {
-        let Some(connection) = connection else {
-            return Ok(true);
-        };
-        let Ok(report) = receive_report(&mut call).await else {
+        work: &mut Work,
+        call: Exchange,
+        report: Option<Report>,
+    ) -> Result<(), Refused> {
+        let Some(report) = report else {
             // The rest of it is missing, and with it nobody knows what.
-            return Ok(false);
+            return self.lose(work).await;
+        };
+        let Some(connection) = &mut work.connection else {
+            return Ok(());
         };
         if report.subscription != Some(connection.subscription.id) {
             let _ = refuse(&call).await;
-            return Ok(true);
+            return Ok(());
         }
         let latest = connection.subscription.latest;
         connection.due = Instant::now() + latest + GRACE.min(latest);
-        self.show(report, picture)?;
+        self.show(report, &mut work.picture)?;
         // It has been shown before the device hears that: what it says next
         // comes after it.
         tokio::spawn(async move {
             let _ = answer(&call, SUCCESS).await;
         });
-        Ok(true)
+        Ok(())
     }
 
     fn show(&mut self, report: Report, picture: &mut Picture) -> Result<(), Refused> {
-        if picture.take(report.attributes) {
-            self.things.show(picture)?;
-        }
+        let changes = picture.take(report.attributes);
+        self.things.show(picture, &changes)?;
         for event in report.events {
             if self.known.last_event.is_none_or(|last| event.number > last) {
                 self.known.last_event = Some(event.number);
@@ -436,49 +505,172 @@ impl Member {
         Ok(())
     }
 
-    /// Have the device forget the home.
-    async fn leave(&self, connection: &mut Option<Connection>) -> bool {
-        let Some(Connection { session, .. }) = connection else {
-            return false;
+    /// Have the device forget the home. Returns whether it has.
+    async fn leave(&self, work: &mut Work) -> bool {
+        let mut places = self.places().into_iter();
+        // It is being called at this moment, or it is called now.
+        let mut meeting = work.meeting.take();
+        if meeting.is_none() && work.connection.is_none() {
+            meeting = places.next().map(|place| self.meet(place));
+        }
+        let farewell = async {
+            if let Some(Connection { session, .. }) = &work.connection {
+                return leave(session).await;
+            }
+            while let Some(calling) = meeting.take() {
+                if let Ok(met) = calling.await {
+                    let has_left = leave(&met.session).await;
+                    met.session.close().await;
+                    return has_left;
+                }
+                meeting = places.next().map(|place| self.meet(place));
+            }
+            false
         };
-        let own = |cluster, attribute| crate::im::Attribute {
-            endpoint: 0,
-            cluster,
-            attribute,
-        };
-        // Which of the homes of the device we are.
-        let index = session.read_one(own(0x3E, 5)).await.ok();
-        let index = index.and_then(|index| index.number::<u8>()).unwrap_or(1);
-        let forget = Command {
-            endpoint: 0,
-            cluster: 0x3E,
-            command: 0x0A,
-        };
-        let fields = Value::structure([(0, Some(Value::from(index)))]);
-        session.invoke(forget, fields).await.is_ok()
+        timeout(FAREWELL, farewell).await.unwrap_or(false)
     }
 }
 
-/// Whether the device still knows the session.
-async fn is_alive(session: &Session) -> bool {
-    let node = crate::im::Attribute {
-        endpoint: 0,
-        cluster: super::picture::BASIC,
-        attribute: 2,
+impl Work {
+    fn is_with(&self, session: u16) -> bool {
+        let connection = self.connection.as_ref();
+        connection.is_some_and(|connection| connection.session.id() == session)
+    }
+
+    /// When a new session can be made without calling the device all the time.
+    fn next_time(&self) -> Instant {
+        let now = Instant::now();
+        let lasts = |connection: &Connection| connection.since.elapsed() >= LASTS;
+        if self.connection.as_ref().is_some_and(lasts) {
+            return now;
+        }
+        self.tried
+            .map_or(now, |tried| (tried + self.pause).max(now))
+    }
+
+    fn take(&mut self, order: Order) {
+        match &self.connection {
+            Some(connection) => {
+                let session = connection.session.clone();
+                self.order = Some(carry_out(session, order, &self.picture));
+            }
+            None => {
+                let _ = order.answer.send(Err(away()));
+            }
+        }
+    }
+
+    /// Go on with an order that has waited for a new session, if there is one.
+    /// It is tried only once more.
+    fn go_on(&mut self) {
+        let Some(connection) = &self.connection else {
+            // It is called at once, if it is not being called.
+            if self.waiting.is_some() && self.meeting.is_none() {
+                self.again = Some(Instant::now());
+            }
+            return;
+        };
+        let Some(order) = self.waiting.take() else {
+            return;
+        };
+        let session = connection.session.clone();
+        let again = carry_out(session, order, &self.picture);
+        self.order = Some(Box::pin(async move {
+            let (order, done) = again.await;
+            let done = done.map_err(|failed| match failed {
+                Failed::Lost(_) => Failed::Refused(away()),
+                failed => failed,
+            });
+            (order, done)
+        }));
+    }
+}
+
+/// The places in which to look for a device that has announced `addresses` and
+/// was at `known` the last time, the most likely ones first.
+fn in_turn(
+    addresses: Vec<SocketAddr>,
+    timing: Timing,
+    known: Option<SocketAddr>,
+) -> VecDeque<(SocketAddr, Timing)> {
+    // It has said this one, and it has worked before.
+    let sure = known.filter(|known| addresses.contains(known));
+    let others = addresses
+        .into_iter()
+        .filter(|address| Some(*address) != sure);
+    let all = sure.into_iter().chain(others);
+    let mut places: VecDeque<_> = all.map(|address| (address, timing)).collect();
+    // It may not have said where it is, or somebody else has.
+    if let Some(last) = known.filter(|_| sure.is_none()) {
+        places.insert(places.len().min(1), (last, Timing::default()));
+    }
+    places.truncate(MOST_PLACES);
+    places
+}
+
+/// Have the device in `session` say how it is, and from then on what changes.
+async fn introduce(
+    shared: &Shared,
+    session: Session,
+    address: SocketAddr,
+    remembered: Option<Remembered>,
+    calls: mpsc::Receiver<Exchange>,
+    request: &SubscribeRequest,
+) -> Result<Met, MatterError> {
+    let unfinished = session.clone().unless_kept();
+    // After a power cut all devices come back at once, and a small hub computes
+    // for a while for each of them. Only those that have answered take a turn.
+    let turn = shared.turns.acquire().await;
+    let asking = session.clone();
+    let mut subscribing = std::pin::pin!(asking.subscribe(request));
+    let soon = timeout(TURN, &mut subscribing).await;
+    drop(turn);
+    let subscribed = match soon {
+        Ok(subscribed) => subscribed,
+        // It has an end: the device may not be silent in between.
+        Err(_) => subscribing.await,
     };
-    session.read_one(node).await.is_ok()
+    match subscribed {
+        Ok((_, report)) if is_incomplete(&report.attributes) => {
+            session.close().await;
+            Err(MatterError::IncorrectState(
+                "it is too busy to say what it is".into(),
+            ))
+        }
+        Ok((subscription, report)) => {
+            unfinished.keep();
+            Ok(Met {
+                session,
+                address,
+                remembered,
+                subscription,
+                report,
+                calls,
+            })
+        }
+        Err(error) => {
+            session.close().await;
+            Err(error)
+        }
+    }
 }
 
 /// Tell the device what it has to do for `order`, one thing after the other.
 fn carry_out(
     session: Session,
-    order: Order,
+    mut order: Order,
     picture: &Picture,
 ) -> BoxFuture<'static, (Order, Result<(), Failed>)> {
     let tells = tell(picture, order.endpoint, order.way, &order.asked);
     Box::pin(async move {
         let done = match tells {
-            Ok(tells) => say(&session, tells).await,
+            // A lamp that goes on after somebody has given up would do so for
+            // no reason that can be seen.
+            Ok(tells) => tokio::select! {
+                biased;
+                () = order.answer.closed() => Err(Failed::GivenUp),
+                done = say(&session, tells) => done,
+            },
             Err(error) => Err(Failed::Refused(error)),
         };
         (order, done)
@@ -532,9 +724,31 @@ async fn calls(connection: &mut Option<Connection>) -> Option<Exchange> {
     }
 }
 
-async fn silence(due: Option<Instant>) {
-    match due {
-        Some(due) => sleep_until(due).await,
+async fn until(time: Option<Instant>) {
+    match time {
+        Some(time) => sleep_until(time).await,
         None => std::future::pending().await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_place_that_has_worked_comes_soon() {
+        let at = |port| SocketAddr::from(([192, 0, 2, 1], port));
+        let ports = |said: &[u16], known: Option<u16>| -> Vec<u16> {
+            let said = said.iter().copied().map(at).collect();
+            let places = in_turn(said, Timing::default(), known.map(at));
+            places.iter().map(|(address, _)| address.port()).collect()
+        };
+        assert_eq!(ports(&[1, 2, 3], Some(3)), [3, 1, 2]);
+        assert_eq!(ports(&[1, 2, 3], Some(4)), [1, 4, 2, 3]);
+        assert_eq!(ports(&[], Some(4)), [4]);
+        assert_eq!(ports(&[1], None), [1]);
+        // Nobody looks in a hundred places.
+        let many: Vec<u16> = (1..=100).collect();
+        assert_eq!(ports(&many, Some(200)), [1, 200, 2, 3, 4, 5, 6, 7]);
     }
 }

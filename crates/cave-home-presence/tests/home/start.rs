@@ -39,6 +39,10 @@ async fn settings_that_make_no_sense() -> TestResult {
             "two phones or two people have the id `ayse`",
         ),
         (
+            with(&|config| config.phones[0].consider_home = std::time::Duration::ZERO),
+            "`ayse_phone` needs some time in which it may sleep, or it is never at home",
+        ),
+        (
             with(&|config| config.people[1].devices = vec!["light.lamp".to_owned()]),
             "`light.lamp` is no device that can say where somebody is — its id looks like \
              `device_tracker.phone`",
@@ -118,6 +122,28 @@ async fn names_a_person_has_given() -> TestResult {
     let zone = home.states().get("zone.home").ok_or("a zone")?;
     assert_eq!(zone.name(), "Villa", "after another start as well");
     presence.stop().await;
+    home.stop().await?;
+    Ok(())
+}
+
+/// Two at once would say everything twice.
+#[tokio::test]
+async fn a_start_without_a_stop() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home(clock())?;
+    let presence = Presence::start(family(), home.clone())?;
+    presence.report("person.ayse", Seen::OnNetwork)?;
+    let second = Presence::start(PresenceConfig::default(), home.clone());
+    assert_eq!(
+        second.err().map(|error| error.to_string()).as_deref(),
+        Some("your home looks after who is there already")
+    );
+    assert_eq!(state(&home, "person.ayse"), "home", "nothing has changed");
+    presence.stop().await;
+    let presence = Presence::start(family(), home.clone())?;
+    // One that is only dropped has ended as well.
+    drop(presence);
+    Presence::start(family(), home.clone())?.stop().await;
     home.stop().await?;
     Ok(())
 }

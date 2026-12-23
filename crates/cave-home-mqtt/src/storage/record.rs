@@ -114,6 +114,22 @@ pub(super) fn put_record(body: &[u8], out: &mut Vec<u8>) -> usize {
     FRONT + body.len()
 }
 
+/// The length of the record of a [`Body::Commit`].
+pub(super) const MARK: usize = FRONT + 1 + 8 + 1;
+
+/// Whether `bytes`, as many as [`MARK`], are such a record.
+pub(super) fn is_mark(bytes: &[u8]) -> bool {
+    let Some((length, rest)) = bytes.split_first_chunk::<4>() else {
+        return false;
+    };
+    let Some((crc, body)) = rest.split_first_chunk::<4>() else {
+        return false;
+    };
+    body.first() == Some(&COMMIT)
+        && usize::try_from(u32::from_be_bytes(*length)) == Ok(body.len())
+        && crc32(&[length, body]).to_be_bytes() == *crc
+}
+
 /// What a record says, before its value has been looked into.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Body<'a> {
@@ -241,6 +257,13 @@ pub(super) fn key_and_value(change: &Change) -> Result<(Vec<u8>, Option<BytesMut
 /// How the keys of the session of `client_id` begin.
 pub(super) fn session_keys(client_id: &str) -> [Vec<u8>; 3] {
     [SESSION, PROGRESS, MESSAGE].map(|kind| client_key(kind, client_id))
+}
+
+/// The client whose session `key` stands for, if it is the key of one.
+pub(super) fn session_of(key: &[u8]) -> Option<String> {
+    let (&kind, mut key) = key.split_first()?;
+    let client_id = (kind == SESSION).then(|| get_string(&mut key));
+    client_id?.ok()
 }
 
 fn client_key(kind: u8, client_id: &str) -> Vec<u8> {

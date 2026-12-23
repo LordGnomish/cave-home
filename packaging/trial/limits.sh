@@ -20,7 +20,7 @@ declare -A limits=(
     [ProtectSystem]=write-outside-its-folder
     [ProtectHome]=read-home-folders
     [PrivateTmp]=see-files-in-tmp
-    [PrivateDevices]=open-devices
+    [DeviceAllow]=open-devices
     [PrivateUsers]=see-other-users
     [PrivateIPC]=share-memory-with-others
     [ProtectProc]=see-other-programs
@@ -28,7 +28,7 @@ declare -A limits=(
     [ProtectControlGroups]=change-control-groups
     [ProtectKernelTunables]=change-kernel-settings
     [ProtectKernelModules]=read-kernel-modules
-    [RestrictAddressFamilies]=talk-to-the-kernel-network
+    [RestrictAddressFamilies]=ask-for-the-cable
     [RestrictNamespaces]=make-namespaces
     [RestrictRealtime]=take-the-processor
     [RestrictSUIDSGID]=make-suid-files
@@ -37,7 +37,7 @@ declare -A limits=(
     [SystemCallFilter]=watch-other-programs
 )
 # Lines that are there for the program, or say how and not what.
-others=" Type EnvironmentFile Environment ExecStartPre ExecStart Restart RestartSec TimeoutStopSec StateDirectory StateDirectoryMode SystemCallErrorNumber SystemCallArchitectures "
+others=" Type EnvironmentFile Environment ExecStartPre ExecStart Restart RestartSec TimeoutStopSec StateDirectory StateDirectoryMode SystemCallErrorNumber SystemCallArchitectures SupplementaryGroups "
 
 fail() { echo "FAILED: $*" >&2; exit 1; }
 
@@ -60,7 +60,14 @@ chmod 1777 /srv/open
 mkdir -p /usr/lib/modules/trial
 chmod 755 /home/anna
 echo here > /tmp/of-somebody-else
-[ -e /dev/trial ] || mknod -m 666 /dev/trial c 1 3
+# A device that nobody has (60 is for trials), and a stick that is not plugged in:
+# whoever may open them reads that they are not there.
+[ -e /dev/trial ] || mknod -m 666 /dev/trial c 60 0
+for stick in "ttyUSB9 188" "ttyACM9 166"; do
+    read -r name number <<<"$stick"
+    [ -e "/dev/$name" ] || mknod -m 660 "/dev/$name" c "$number" 9
+    chgrp dialout "/dev/$name"
+done
 readlink /proc/self/ns/uts > /trial/uts
 readlink /proc/self/ns/ipc > /trial/ipc
 
@@ -81,7 +88,7 @@ for line in "${!limits[@]}"; do
     if [ "$got" = "the probe is done" ] && [[ $line == NoNewPrivileges || $line == RestrictRealtime ]]; then
         # Two lines do not show everywhere what they do. What would the
         # program reach in a unit without any limits?
-        grep -E '^(\[|User=|StateDirectory=|Type=|ExecStart=)' "$unit" > /tmp/bare
+        grep -E '^(\[|User=|SupplementaryGroups=|StateDirectory=|Type=|ExecStart=)' "$unit" > /tmp/bare
         if grep --quiet --line-regexp "${limits[$line]}" <<<"$(reached /tmp/bare)"; then
             # Debian 12: its systemd sets NoNewPrivileges for the other lines.
             echo "    $line: cannot ${limits[$line]}, and other lines see to that as well"

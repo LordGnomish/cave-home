@@ -3,6 +3,7 @@
 
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use tokio::sync::OwnedMutexGuard;
@@ -10,7 +11,7 @@ use tokio::sync::mpsc::Receiver;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep, timeout};
 
 use super::device::NOWHERE;
-use super::file::{Key, StoredNetwork};
+use super::file::{Devices, Key, StoredNetwork};
 use super::interview::{BASIC, ZCL_VERSION, is_asked_by_buttons};
 use super::talk::Urgency;
 use super::{
@@ -147,7 +148,17 @@ impl Inner {
             if worked {
                 pause = self.config.timing.retry;
             }
-            sleep(pause).await;
+            let is_in_the_way = matches!(
+                error,
+                MeshError::OtherNetwork
+                    | MeshError::OtherStick
+                    | MeshError::NetworkFileMissing { .. }
+            );
+            self.is_in_the_way.store(is_in_the_way, Ordering::Release);
+            tokio::select! {
+                () = sleep(pause) => {}
+                () = self.hurry.notified() => {}
+            }
             pause = (pause * 2).min(self.config.timing.retry_most);
         }
     }
@@ -166,12 +177,16 @@ impl Inner {
     pub async fn save_devices(&self) -> Result<(), MeshError> {
         // Before the list is taken: one who writes later writes a newer one.
         let turn = self.disk.clone().lock_owned().await;
-        let mut devices: Vec<Device> = self.with(|state| {
-            let devices = state.devices.values();
-            devices.map(|known| known.device.clone()).collect()
+        let mut kept = self.with(|state| Devices {
+            devices: state
+                .devices
+                .values()
+                .map(|known| known.device.clone())
+                .collect(),
+            gone: state.gone.clone(),
         });
-        devices.sort_by_key(|device| device.address);
-        self.on_disk_in(turn, move |folder| folder.save_devices(devices))
+        kept.devices.sort_by_key(|device| device.address);
+        self.on_disk_in(turn, move |folder| folder.save_devices(&kept))
             .await
     }
 
@@ -242,14 +257,15 @@ impl Inner {
         let address = Eui64(ncp.eui64().await?);
         let stored = self.on_disk(|folder| folder.network()).await?;
         let other_stick = |stored: &StoredNetwork| stored.stick != address;
-        if stored.as_ref().is_some_and(other_stick) {
+        // Only once, and only for this.
+        let is_agreed = self.is_agreed.load(Ordering::Acquire);
+        let is_other = stored.as_ref().is_some_and(other_stick);
+        if is_other && !is_agreed {
             return Err(MeshError::OtherStick);
         }
-        let is_new = stored.is_none();
-        if is_new
-            && !self.config.replace_other_network
-            && self.with(|state| !state.devices.is_empty())
-        {
+        // The network of another stick stays with that one.
+        let stored = stored.filter(|_| !is_other);
+        if stored.is_none() && !is_agreed && self.with(|state| !state.devices.is_empty()) {
             let path = self.folder.network_file();
             return Err(MeshError::NetworkFileMissing { path });
         }
@@ -260,7 +276,7 @@ impl Inner {
             let is_ours =
                 |stored: &StoredNetwork| stored.extended_pan_id.0 == there.extended_pan_id;
             if !stored.as_ref().is_some_and(is_ours) {
-                if !self.config.replace_other_network {
+                if !is_agreed {
                     return Err(MeshError::OtherNetwork);
                 }
                 ncp.leave_network().await?;
@@ -270,12 +286,8 @@ impl Inner {
         } else {
             stored = Some(self.form(&ncp, &mut callbacks, address, stored).await?);
         }
-        if is_new {
-            // None of them is in this network.
-            self.with(State::forget_all);
-            self.changed.notify_one();
-        }
         let channel = stored.map_or(0, |stored| stored.channel);
+        self.is_in_the_way.store(false, Ordering::Release);
         self.with(|state| state.hub = Some(address));
         self.status.send_replace(MeshStatus::Running {
             protocol: ncp.protocol(),
@@ -293,6 +305,7 @@ impl Inner {
         address: Eui64,
         stored: Option<StoredNetwork>,
     ) -> Result<StoredNetwork, MeshError> {
+        let is_new = stored.is_none();
         let (network, options) = if let Some(mut network) = stored {
             network.frame_counter = network.frame_counter.saturating_add(COUNTER_AHEAD);
             ncp.set_value(FRAME_COUNTER, &network.frame_counter.to_le_bytes())
@@ -309,6 +322,12 @@ impl Inner {
             };
             (network, security::FORM)
         };
+        if is_new {
+            // First of all: whoever finds the new network in the folder cannot
+            // tell whose the devices there are.
+            self.with(State::begin_anew);
+            self.save_devices().await?;
+        }
         // Before the stick has it: a network nobody knows the key of can only
         // be thrown away.
         let keep = network.clone();
@@ -346,7 +365,13 @@ impl Inner {
                     }
                     Some(callback) => self.take(callback),
                 },
-                _ = look.tick() => self.look_around(),
+                _ = look.tick() => {
+                    self.look_around();
+                    // A line can be cut without a word. A question to the stick
+                    // finds out, and ends this if there is no answer.
+                    let ncp = ncp.clone();
+                    self.spawn(async move { let _ = ncp.eui64().await; });
+                }
                 _ = counter.tick() => {
                     let (inner, ncp) = (self.clone(), ncp.clone());
                     self.spawn(async move { inner.keep_counter(&ncp).await });
@@ -371,12 +396,13 @@ impl Inner {
                 }
             }
             (
-                addresses(state, |known| known.device.stage != Stage::Configured),
+                addresses(state, |known| known.device.stage == Stage::New),
                 addresses(state, ready),
             )
         });
         for address in unfinished {
-            self.interview(address);
+            let inner = self.clone();
+            self.spawn(async move { inner.knock(address).await });
         }
         for address in known {
             let inner = self.clone();
@@ -415,6 +441,7 @@ impl Inner {
                 .map_or(Duration::MAX, |heard| now.saturating_duration_since(heard))
         };
         let silent = self.with(|state| {
+            state.forget_silent(now);
             let is_gone = |known: &Known| {
                 known.device.is_sleepy()
                     && known.available
@@ -425,12 +452,11 @@ impl Inner {
             }
             let silent = addresses(state, |known| {
                 let device = &known.device;
-                known.is_ready()
-                    && !device.is_sleepy()
+                let is_asked = known.looks.open || known.refreshed || known.interviewed;
+                !device.is_sleepy()
                     && !device.left
                     && since(known) >= timing.silence
-                    && !known.looks.open
-                    && !known.refreshed
+                    && !is_asked
                     && known.looks.next.is_none_or(|next| next <= now)
             });
             for address in &silent {
@@ -451,7 +477,9 @@ impl Inner {
                     let endpoint = device.serving(BASIC).or_else(|| device.endpoints.first());
                     endpoint.map(|endpoint| endpoint.id)
                 });
-                if let Some(endpoint) = endpoint.flatten() {
+                if inner.with_known(address, |known| known.is_ready()) == Some(false) {
+                    inner.knock(address).await;
+                } else if let Some(endpoint) = endpoint.flatten() {
                     // An answer of whatever kind is heard, and none is noted
                     // where the question is asked.
                     let _ = inner
@@ -498,6 +526,10 @@ impl Inner {
             self.with(|state| state.removed.remove(&address));
         }
         self.at(address, short);
+        if update == DeviceUpdate::SecuredRejoin {
+            // It has the key of the network, so this is a word of its own.
+            self.heard(address);
+        }
         if update == DeviceUpdate::Join {
             // It has been set back, and knows nothing of what it was told.
             self.with_known(address, |known| {
@@ -507,6 +539,12 @@ impl Inner {
                 }
             });
             self.changed.notify_one();
+            // It says so to everybody in a moment. That can be lost.
+            let inner = self.clone();
+            self.spawn(async move {
+                sleep(inner.config.timing.settle).await;
+                inner.interview(address);
+            });
         }
     }
 
@@ -531,6 +569,7 @@ impl Inner {
             if shorts.get(&device.short) == Some(&address) {
                 shorts.remove(&device.short);
             }
+            state.gone.remove(&address);
             let earlier = shorts.insert(short, address);
             let before = std::mem::replace(&mut device.short, short);
             // An address belongs to one device. Who had it before is
@@ -540,6 +579,9 @@ impl Inner {
                     known.device.short = NOWHERE;
                 }
                 state.set_available(earlier, false);
+            }
+            if is_new {
+                state.forget_silent(now);
             }
             Some(is_new || before != short)
         });
@@ -557,6 +599,7 @@ impl Inner {
             };
             known.heard = Some(Instant::now());
             known.looks.count = 0;
+            known.looks.next = None;
             let had_left = std::mem::replace(&mut known.device.left, false);
             known.awake.notify_waiters();
             let back = known.is_ready() && !known.available;
@@ -596,10 +639,11 @@ impl Inner {
                         let _ = waiting.send(incoming.message);
                     }
                 }
-                let known = self.with(|state| state.shorts.get(&incoming.sender).copied());
-                if let Some(address) = known {
-                    self.heard(address);
-                }
+            }
+            // A question is a sign of life as well. The stick answers it.
+            let known = self.with(|state| state.shorts.get(&incoming.sender).copied());
+            if let Some(address) = known {
+                self.heard(address);
             }
             return;
         }
@@ -830,7 +874,7 @@ impl Inner {
         let message = zdo::permit_joining(self.next_sequence(), seconds);
         // Nobody waits for its tag. It is not that of another message, because
         // it is taken from the same numbers.
-        let tag = self.tag.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tag = self.tag.fetch_add(1, Ordering::Relaxed);
         ncp.send_broadcast(ALL_ROUTERS, aps, tag, &message).await?;
         Ok(())
     }
@@ -852,6 +896,9 @@ impl Inner {
                 let short = known.device.short;
                 state.shorts.remove(&short);
                 state.removed.insert(address, Instant::now());
+                if known.is_ready() {
+                    state.gone.insert(address, None);
+                }
                 state.tell(&MeshEvent::Removed(address));
             }
         });

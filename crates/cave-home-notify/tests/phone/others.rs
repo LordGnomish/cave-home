@@ -10,10 +10,12 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::net::SocketAddr;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinSet;
+use tokio::time::sleep;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::crypto::{
     CryptoProvider, GetRandomFailed, KeyProvider, SecureRandom, WebPkiSupportedAlgorithms, ring,
@@ -24,6 +26,20 @@ use tokio_rustls::rustls::{self, ServerConfig};
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Metadata, Subscriber};
+
+/// For a server that takes a message and closes the connection without an
+/// answer.
+pub const HANGS_UP: &str = "nothing";
+/// For one that takes it and says nothing.
+pub const SILENCE: &str = "silence";
+
+/// For one that takes [`WORK`] before it says that it has the message.
+pub const WORKS: &str = "works";
+pub const WORK: Duration = Duration::from_millis(1400);
+/// For a mail server that takes the letter and does not say goodbye.
+pub const NO_GOODBYE: &str = "250 no goodbye";
+/// For a mail server without a sign-in.
+pub const NO_SIGN_IN: &str = "250 no sign-in";
 
 /// A request, as it came.
 #[derive(Debug)]
@@ -62,10 +78,35 @@ impl Web {
         Self::serve(TcpListener::bind(("127.0.0.1", 0)).await?, status)
     }
 
+    /// One that [`WORKS`], for several at the same time.
+    pub async fn slow() -> Result<Self, TestError> {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        let address = listener.local_addr()?;
+        let (sender, requests) = unbounded_channel();
+        let mut tasks = JoinSet::new();
+        tasks.spawn(async move {
+            let mut open = JoinSet::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                let sender = sender.clone();
+                open.spawn(async move {
+                    let _ = answer(stream, &mut |_| WORKS.to_owned(), &sender).await;
+                });
+            }
+        });
+        Ok(Self {
+            address,
+            requests,
+            _tasks: tasks,
+        })
+    }
+
     /// One with a certificate of its own, which is in no list.
     pub async fn with_tls(scratch: &Scratch) -> Result<Self, TestError> {
+        Self::with_tls_at(TcpListener::bind(("127.0.0.1", 0)).await?, scratch)
+    }
+
+    pub fn with_tls_at(listener: TcpListener, scratch: &Scratch) -> Result<Self, TestError> {
         let tls = acceptor(scratch)?;
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
         let address = listener.local_addr()?;
         let (sender, requests) = unbounded_channel();
         let mut tasks = JoinSet::new();
@@ -139,11 +180,20 @@ async fn answer<S: AsyncRead + AsyncWrite + Unpin>(
     request.body = String::from_utf8_lossy(&body).into_owned();
     let status = status(&request);
     let _ = requests.send(request);
-    if status == "silence" {
+    if status == HANGS_UP {
+        return Ok(());
+    }
+    if status == SILENCE {
         // Until the other side has had enough.
         let _ = stream.read(&mut [0]).await?;
         return Ok(());
     }
+    let status = if status == WORKS {
+        sleep(WORK).await;
+        "200 OK".to_owned()
+    } else {
+        status
+    };
     let answer = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     stream.write_all(answer.as_bytes()).await?;
     stream.shutdown().await
@@ -151,7 +201,7 @@ async fn answer<S: AsyncRead + AsyncWrite + Unpin>(
 
 /// Encryption with a new certificate, which is in the file `certificate.pem`
 /// from now on.
-fn acceptor(scratch: &Scratch) -> Result<TlsAcceptor, TestError> {
+pub fn acceptor(scratch: &Scratch) -> Result<TlsAcceptor, TestError> {
     let made = rcgen::generate_simple_self_signed(["127.0.0.1".to_owned()])?;
     scratch.write("certificate.pem", &made.cert.pem())?;
     let key = PrivateKeyDer::try_from(made.key_pair.serialize_der())?;
@@ -222,8 +272,16 @@ impl Mail {
         starttls: bool,
         answers: &[&str],
     ) -> Result<Self, TestError> {
-        let tls = acceptor(scratch)?;
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        Self::at(listener, acceptor(scratch)?, starttls, answers)
+    }
+
+    pub fn at(
+        listener: TcpListener,
+        tls: TlsAcceptor,
+        starttls: bool,
+        answers: &[&str],
+    ) -> Result<Self, TestError> {
         let address = listener.local_addr()?;
         let mut answers: VecDeque<String> = answers.iter().map(|&it| it.to_owned()).collect();
         let (sender, letters) = unbounded_channel();
@@ -315,7 +373,13 @@ async fn talk<S: AsyncRead + AsyncWrite + Unpin>(
             return Ok(());
         }
         let line = line.trim_end();
-        let said = if line.starts_with("EHLO") {
+        if line == "QUIT" && answer == Some(NO_GOODBYE) {
+            let _ = stream.read(&mut [0]).await?;
+            return Ok(());
+        }
+        let said = if line.starts_with("EHLO") && answer == Some(NO_SIGN_IN) {
+            "250 a"
+        } else if line.starts_with("EHLO") {
             "250-a\r\n250 AUTH PLAIN"
         } else if let Some(given) = line.strip_prefix("AUTH PLAIN ") {
             let given = STANDARD.decode(given).unwrap_or_default();
@@ -336,7 +400,7 @@ async fn talk<S: AsyncRead + AsyncWrite + Unpin>(
                     return Ok(());
                 }
             }
-            if answer.is_none_or(|answer| answer.starts_with('2')) {
+            if answer.is_none_or(|answer| answer.starts_with('2') || answer == WORKS) {
                 let _ = letters.send(std::mem::replace(
                     &mut letter,
                     Letter {
@@ -347,7 +411,20 @@ async fn talk<S: AsyncRead + AsyncWrite + Unpin>(
                     },
                 ));
             }
-            answer.unwrap_or("250 a")
+            if answer == Some(HANGS_UP) {
+                return Ok(());
+            }
+            if answer == Some(SILENCE) {
+                // Until the other side has had enough.
+                let _ = stream.read(&mut [0]).await?;
+                return Ok(());
+            }
+            if answer == Some(WORKS) {
+                sleep(WORK).await;
+                "250 a"
+            } else {
+                answer.unwrap_or("250 a")
+            }
         } else {
             "250 a"
         };

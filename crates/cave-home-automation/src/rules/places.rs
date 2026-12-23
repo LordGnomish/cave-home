@@ -3,38 +3,50 @@
 //! (<https://www.home-assistant.io/docs/automation/trigger/#sun-trigger> and
 //! `#zone-trigger`, <https://www.home-assistant.io/docs/scripts/conditions/>).
 
-use serde_json::json;
-
+use crate::automation::Condition;
 use crate::automation::conditions::ConditionStateValue;
-use crate::automation::places::{EVENT_ZONE_ENTERED, EVENT_ZONE_LEFT};
-use crate::automation::{Condition, Trigger};
+use crate::automation::plan::{At, Check, Watched};
 use crate::clock::{Horizon, SunTime};
 
-use super::conditions::all_of;
 use super::cut;
 use super::findings::Read;
 use super::nearest::nearest;
-use super::problem::{Expected, NotYet, Part, ProblemKind};
+use super::problem::{Expected, Part, ProblemKind};
 use super::reader::{Given, Reader, Shape, Spot, only_once};
 use super::values::{is_hours_or_minutes, milliseconds, seconds};
 use super::yaml::{Node, Value};
 
 const OLDER: &[(&str, &str)] = &[("platform", "trigger")];
 
-const SUN_TRIGGER: Shape = Shape {
+pub(super) const SUN_TRIGGER: Shape = Shape {
     part: Part::Trigger(Some("sun")),
-    fields: &["trigger", "event", "offset", "enabled"],
+    fields: &[
+        "trigger",
+        "id",
+        "alias",
+        "variables",
+        "enabled",
+        "event",
+        "offset",
+    ],
     older: OLDER,
-    no_effect: &["alias", "id"],
-    not_yet: &[("variables", NotYet::Variables)],
+    no_effect: &[],
+    not_yet: &[],
 };
 
-const ZONE_TRIGGER: Shape = Shape {
+pub(super) const ZONE_TRIGGER: Shape = Shape {
     part: Part::Trigger(Some("zone")),
-    fields: &["trigger", "entity_id", "zone", "event", "enabled"],
-    older: OLDER,
-    no_effect: &["alias", "id"],
-    not_yet: &[("variables", NotYet::Variables)],
+    fields: &[
+        "trigger",
+        "id",
+        "alias",
+        "variables",
+        "enabled",
+        "entity_id",
+        "zone",
+        "event",
+    ],
+    ..SUN_TRIGGER
 };
 
 const SUN_CONDITION: Shape = Shape {
@@ -61,25 +73,23 @@ const ZONE_CONDITION: Shape = Shape {
 };
 
 impl Reader<'_> {
-    pub(super) fn sun_trigger(&mut self, node: &Node, triggers: &mut Vec<Trigger>) -> Read<()> {
-        let given = self.given(node, &SUN_TRIGGER);
+    pub(super) fn sun_trigger(&mut self, given: &Given<'_>) -> Read<Watched> {
         let time = self
-            .need(&given, "event")
-            .and_then(|_| self.sun_time(&given, "event", "offset"));
+            .need(given, "event")
+            .and_then(|_| self.sun_time(given, "event", "offset"));
         self.spend(given.at, 1)?;
-        if let Some(at) = time? {
-            triggers.push(Trigger::Time { at });
-        }
-        Ok(())
+        Ok(Watched::Time {
+            at: time?.into_iter().map(At::Text).collect(),
+            weekday: Vec::new(),
+        })
     }
 
     /// Each of the entities that comes into the zone, or goes out of it.
-    pub(super) fn zone_trigger(&mut self, node: &Node, triggers: &mut Vec<Trigger>) -> Read<()> {
+    pub(super) fn zone_trigger(&mut self, given: &Given<'_>) -> Read<Watched> {
         const EVENTS: [&str; 2] = ["enter", "leave"];
-        let given = self.given(node, &ZONE_TRIGGER);
-        let entity_ids = self.need(&given, "entity_id");
+        let entity_ids = self.need(given, "entity_id");
         let entity_ids = entity_ids.and_then(|field| self.entity_ids(field.into()));
-        let zone = self.need(&given, "zone").and_then(|field| {
+        let zone = self.need(given, "zone").and_then(|field| {
             // Several zones are a condition, and not a trigger.
             let spot = Spot::from(field);
             match self.zones(spot)?.as_slice() {
@@ -88,18 +98,18 @@ impl Reader<'_> {
             }
         });
         let event = given.get("event").map(Spot::from);
-        let event = event.map_or(Ok(EVENT_ZONE_ENTERED), |spot| match self.word(spot)? {
-            "enter" => Ok(EVENT_ZONE_ENTERED),
-            "leave" => Ok(EVENT_ZONE_LEFT),
+        let event = event.map_or(Ok(false), |spot| match self.word(spot)? {
+            "enter" => Ok(false),
+            "leave" => Ok(true),
             word => Err(self.wrong_word(spot, "event", word, &EVENTS)),
         });
-        let (entity_ids, zone, event_type) = (entity_ids?, zone?, event?);
+        let (entity_ids, zone, is_left) = (entity_ids?, zone?, event?);
         self.spend(given.at, entity_ids.len())?;
-        triggers.extend(entity_ids.iter().map(|entity_id| Trigger::Event {
-            event_type: event_type.to_owned(),
-            event_data: Some(json!({ "entity_id": entity_id, "zone": zone })),
-        }));
-        Ok(())
+        Ok(Watched::Zone {
+            entity_ids,
+            zone,
+            is_left,
+        })
     }
 
     pub(super) fn sun_condition(&mut self, node: &Node) -> Read<Condition> {
@@ -115,7 +125,7 @@ impl Reader<'_> {
 
     /// All of the entities have to be in one of the zones, each perhaps in
     /// another.
-    pub(super) fn zone_condition(&mut self, node: &Node) -> Read<Condition> {
+    pub(super) fn zone_condition(&mut self, node: &Node) -> Read<Vec<Check>> {
         let given = self.given(node, &ZONE_CONDITION);
         let entity_ids = self.need(&given, "entity_id");
         let entity_ids = entity_ids.and_then(|field| self.entity_ids(field.into()));
@@ -123,13 +133,15 @@ impl Reader<'_> {
         let zones = zones.and_then(|field| self.zones(field.into()));
         let (entity_ids, zones) = (entity_ids?, zones?);
         self.spend(given.at, entity_ids.len().saturating_mul(zones.len()))?;
-        let conditions = entity_ids.into_iter().map(|entity_id| Condition::State {
-            entity_id,
-            state: ConditionStateValue::Inside {
-                inside: zones.clone(),
-            },
+        let conditions = entity_ids.into_iter().map(|entity_id| {
+            Check::Simple(Condition::State {
+                entity_id,
+                state: ConditionStateValue::Inside {
+                    inside: zones.clone(),
+                },
+            })
         });
-        Ok(all_of(conditions.collect()))
+        Ok(conditions.collect())
     }
 
     /// `sunrise` or `sunset` in the field `name`, with what the field `offset`
@@ -157,7 +169,7 @@ impl Reader<'_> {
     }
 
     /// A duration that can have a minus in front.
-    fn offset(&mut self, spot: Spot<'_>) -> Read<time::Duration> {
+    pub(super) fn offset(&mut self, spot: Spot<'_>) -> Read<time::Duration> {
         let found = match &spot.node.value {
             Value::Text { text, plain } => {
                 let text = text.trim();
@@ -204,7 +216,7 @@ impl Reader<'_> {
         Ok(only_once(ids.concat()))
     }
 
-    fn wrong_word(
+    pub(super) fn wrong_word(
         &mut self,
         spot: Spot<'_>,
         field: &'static str,

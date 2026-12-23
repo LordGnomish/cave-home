@@ -27,8 +27,10 @@ mod way;
 mod words;
 
 use crate::auth::Credentials;
+use crate::config::without_sign_in;
 use crate::tls::Fingerprint;
 use cave_home_free_home::Lang;
+use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 use words::in_language;
@@ -40,7 +42,7 @@ pub use stored::FILE_NAME;
 const LOG: &str = "cave_home_freeathome";
 
 /// The settings of the connection.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct FreeAtHomeConfig {
     /// Where the access point is in the home network: an address or a name,
     /// with a port behind a colon if it is another one than that of HTTPS.
@@ -58,6 +60,19 @@ pub struct FreeAtHomeConfig {
     pub language: Lang,
     /// How often and how soon something is done.
     pub pace: Pace,
+}
+
+impl fmt::Debug for FreeAtHomeConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FreeAtHomeConfig")
+            .field("address", &without_sign_in(&self.address))
+            .field("credentials", &self.credentials)
+            .field("certificate", &self.certificate)
+            .field("data_dir", &self.data_dir)
+            .field("language", &self.language)
+            .field("pace", &self.pace)
+            .finish()
+    }
 }
 
 impl FreeAtHomeConfig {
@@ -110,7 +125,9 @@ impl Default for Pace {
             look_soon: Duration::from_millis(500),
             look_gap: Duration::from_secs(10),
             look_again: Duration::from_secs(15 * 60),
-            patience: Duration::from_secs(60),
+            // Its name and its room are lost with it, and until then it is
+            // unavailable.
+            patience: Duration::from_secs(60 * 60),
             // As long as `local-abbfreeathome` waits (`WS_PRIMING_SECONDS`,
             // `api.py`).
             repeats: Duration::from_secs(60),

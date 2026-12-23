@@ -7,6 +7,7 @@ use cave_home_mqtt::packet::QoS;
 use cave_home_mqtt::storage::{Disk, Folder};
 use std::fs;
 use std::io::{self, Read};
+use std::os::unix::fs::MetadataExt;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
@@ -20,6 +21,8 @@ struct Held {
     /// How many wait or have waited.
     waiting: AtomicUsize,
     is_full: AtomicBool,
+    /// The next one who writes panics.
+    panics: AtomicBool,
     /// How often it was written to.
     writes: AtomicUsize,
 }
@@ -43,6 +46,10 @@ impl Held {
                 .unwrap_or_else(PoisonError::into_inner);
         }
         drop(is_stuck);
+        assert!(
+            !self.panics.swap(false, Ordering::SeqCst),
+            "as the test wants it"
+        );
         if self.is_full.load(Ordering::SeqCst) {
             return Err(io::Error::from(io::ErrorKind::StorageFull));
         }
@@ -209,9 +216,10 @@ async fn a_full_disk_is_said_once_and_the_home_goes_on() -> TestResult {
 /// missing.
 #[tokio::test]
 async fn a_damaged_file_is_said_once() -> TestResult {
-    for (is_cut, text) in [
-        (true, "the end of what was saved is damaged"),
-        (false, "the old file has been kept"),
+    for (damage, text) in [
+        ("the end", "the end of what was saved is damaged"),
+        ("the middle", "a part of what was saved is damaged"),
+        ("the beginning", "the old file has been kept"),
     ] {
         let scratch = Scratch::new();
         let home = Home::on(Folder::at(&scratch.0), QUICK).await?;
@@ -222,17 +230,21 @@ async fn a_damaged_file_is_said_once() -> TestResult {
         home.stop().await?;
         let file = scratch.0.join("messages");
         let mut bytes = fs::read(&file)?;
-        if is_cut {
-            bytes.extend_from_slice(b"half a rec");
-        } else {
-            bytes[0] = b'C';
+        match damage {
+            "the end" => bytes.extend_from_slice(b"half a rec"),
+            "the middle" => bytes.extend([&bytes[22..], &bytes[22..]].concat()),
+            _ => bytes[0] = b'C',
+        }
+        if damage == "the middle" {
+            let second = bytes.len() / 2;
+            bytes[second] ^= 1;
         }
         fs::write(&file, bytes)?;
         let home = Home::on(Folder::at(&scratch.0), QUICK).await?;
         let mut client = home.server.local_client("panel").await?;
         client.subscribe("t").await?;
         let kept = tokio::time::timeout(Duration::from_millis(50), client.next()).await;
-        assert_eq!(kept.is_ok(), is_cut);
+        assert_eq!(kept.is_ok(), damage != "the beginning", "{damage}");
         let lines = log::installed().lines(&file.display().to_string());
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(
@@ -271,4 +283,63 @@ async fn the_disk_rests_when_nothing_changes() -> TestResult {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(held.writes.load(Ordering::SeqCst), before);
     home.stop().await
+}
+
+/// Something goes wrong in the program while it writes. What it was about is
+/// written all the same, whether or not something else happens in the home.
+#[tokio::test]
+async fn a_panic_while_something_is_written_costs_nothing() -> TestResult {
+    for happens in [true, false] {
+        let scratch = Scratch::new();
+        let held = Arc::new(Held::default());
+        let home = Home::on(Card(Folder::at(&scratch.0), held.clone()), QUICK).await?;
+        let commands = home.hub.publisher();
+        held.panics.store(true, Ordering::SeqCst);
+        commands
+            .publish_retained("a", "1", QoS::AtLeastOnce)
+            .await?;
+        until("the panic", || !held.panics.load(Ordering::SeqCst)).await?;
+        let writes = held.writes.load(Ordering::SeqCst);
+        if happens {
+            commands
+                .publish_retained("b", "1", QoS::AtLeastOnce)
+                .await?;
+        } else {
+            until("it is tried again", || {
+                held.writes.load(Ordering::SeqCst) > writes
+            })
+            .await?;
+        }
+        // Then it is as before: one file, which grows. How often a new one is
+        // begun until then depends on how busy the computer is.
+        let file = scratch.0.join("messages");
+        let id = || fs::metadata(&file).map(|file| (file.dev(), file.ino(), file.len()));
+        until("it is saved", || id().is_ok()).await?;
+        let mut is_one_file = false;
+        for round in 2..12 {
+            let before = id()?;
+            commands
+                .publish_retained("a", round.to_string(), QoS::AtLeastOnce)
+                .await?;
+            until("the next one is saved", || {
+                id().is_ok_and(|now| now != before)
+            })
+            .await?;
+            let now = id()?;
+            is_one_file = (now.0, now.1) == (before.0, before.1) && now.2 > before.2;
+            if is_one_file {
+                break;
+            }
+        }
+        assert!(is_one_file, "each one is saved in a new file");
+        home.stop().await?;
+        let home = Home::on(Folder::at(&scratch.0), QUICK).await?;
+        let mut client = home.server.local_client("panel").await?;
+        client.subscribe("#").await?;
+        for _ in 0..=usize::from(happens) {
+            within("a retained message", client.next()).await?;
+        }
+        home.stop().await?;
+    }
+    Ok(())
 }

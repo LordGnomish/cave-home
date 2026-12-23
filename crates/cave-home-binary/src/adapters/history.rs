@@ -5,21 +5,22 @@
 //!
 //! It begins when one of the two sections is there, and never by itself: nobody
 //! is to find out later that it was all written down. Where people are is never
-//! kept, whatever stands in the section.
+//! kept, whatever stands in the section, and neither is a password.
 
 use super::{Adapter, NotNow, With};
 use crate::Component;
 use crate::configuration::{HomeSettings, Reading, Section};
 use crate::log::log_line;
 use cave_home_configuration::{Block, Expected, Node};
-use cave_home_history::recorder::{LeaveOut, Recorder, RecorderSettings};
+use cave_home_history::recorder::{Choice, Recorder, RecorderSettings};
 use cave_home_history::store::FOLDER_NAME;
 use std::time::Duration;
 
 pub struct History;
 
-/// The kinds of entities that say where somebody is.
-const PEOPLE: [&str; 2] = ["person", "device_tracker"];
+/// The kinds of entities that say where somebody is. The state of a zone is how
+/// many people are in it, and with one person that is the same.
+const PEOPLE: [&str; 3] = ["person", "device_tracker", "zone"];
 
 /// What the recorder of Home Assistant has for its database.
 const UNUSED: [&str; 9] = [
@@ -44,7 +45,9 @@ impl Adapter for History {
         let sections = ["recorder", "history"].map(|name| reading.section(name, settings));
         let mut settings = sections.into_iter().flatten().reduce(both)?;
         let people = PEOPLE.map(str::to_owned);
-        settings.leave_out.kinds.extend(people);
+        settings.exclude.kinds.extend(people);
+        let passwords = super::helpers::passwords(reading);
+        settings.exclude.entity_ids.extend(passwords);
         Some(settings)
     }
 
@@ -92,7 +95,7 @@ fn settings(section: &Section<'_>) -> Option<RecorderSettings> {
         let what = "what your home does not remember";
         field.value.block(what, section.found)
     }) {
-        settings.leave_out = leave_out(&exclude, section);
+        settings.exclude = leave_out(&exclude, section);
         exclude.unused(&["entity_globs", "event_types"]);
         exclude.finish();
     }
@@ -101,7 +104,7 @@ fn settings(section: &Section<'_>) -> Option<RecorderSettings> {
     Some(settings)
 }
 
-fn leave_out(exclude: &Block<'_>, section: &Section<'_>) -> LeaveOut {
+fn leave_out(exclude: &Block<'_>, section: &Section<'_>) -> Choice {
     let words = |name: &'static str, needs: &'static str, is_right: fn(&str) -> bool| {
         let field = exclude.field(name);
         let items = field.into_iter().flat_map(|field| field.value.items());
@@ -113,23 +116,22 @@ fn leave_out(exclude: &Block<'_>, section: &Section<'_>) -> LeaveOut {
             .filter_map(|node| section.found.value(name, node, word))
             .collect()
     };
-    LeaveOut {
+    Choice {
         entity_ids: words("entities", "names such as `sensor.garden`", |word| {
             word.contains('.')
         }),
         kinds: words("domains", "kinds of devices such as `camera`", |word| {
             !word.is_empty() && !word.contains('.')
         }),
+        globs: Vec::new(),
     }
 }
 
 /// What two sections say together. `history` of Home Assistant only leaves
 /// something out.
 fn both(mut one: RecorderSettings, mut other: RecorderSettings) -> RecorderSettings {
-    one.leave_out
-        .entity_ids
-        .append(&mut other.leave_out.entity_ids);
-    one.leave_out.kinds.append(&mut other.leave_out.kinds);
+    one.exclude.entity_ids.append(&mut other.exclude.entity_ids);
+    one.exclude.kinds.append(&mut other.exclude.kinds);
     one
 }
 
@@ -162,8 +164,8 @@ mod tests {
             assert_eq!(settings.save_every, usual.save_every);
             // Whatever else it is.
             assert_eq!(
-                settings.leave_out.kinds,
-                words(&["device_tracker", "person"])
+                settings.exclude.kinds,
+                words(&["device_tracker", "person", "zone"])
             );
             assert_eq!(told, [""; 0]);
         }
@@ -191,16 +193,29 @@ history: {exclude: {entities: sensor.cellar}}
         );
         assert_eq!(settings.save_every, Duration::from_secs(30));
         assert_eq!(
-            settings.leave_out.entity_ids,
+            settings.exclude.entity_ids,
             words(&["sensor.attic", "sensor.cellar", "sensor.garden"])
         );
         assert_eq!(
-            settings.leave_out.kinds,
-            words(&["camera", "device_tracker", "person"])
+            settings.exclude.kinds,
+            words(&["camera", "device_tracker", "person", "zone"])
         );
         assert_eq!(
             told,
             ["line 7: `entity_globs` of what your home does not remember is not used yet"]
+        );
+        Ok(())
+    }
+
+    /// The state of such a text is the password itself.
+    #[test]
+    fn a_password_is_not_written_down() -> TestResult {
+        let text = "recorder: {exclude: {entities: [sensor.attic]}}\n\
+                    input_text: {code: {mode: password}, note: {}}\n";
+        let settings = History::read(&mut home_with(text)?, &HomeSettings::default());
+        assert_eq!(
+            settings.ok_or("it does not remember")?.exclude.entity_ids,
+            words(&["input_text.code", "sensor.attic"])
         );
         Ok(())
     }

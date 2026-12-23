@@ -6,7 +6,7 @@
 # here comes from the public documents below.
 #
 # NOTHING HERE HAS EVER SPOKEN TO A REAL STICK. What runs has been tried with a
-# stick that is written for the tests (tests/mesh/stick.rs), from the same
+# stick that is written for the tests (crates/cave-home-zigbee-stick), from the same
 # documents and without code of this crate. Where the documents are wrong or
 # were misread, both can be wrong together. `tried` says what each part has met:
 #   examples     the bytes that the documents print
@@ -167,12 +167,12 @@ note = "the first model of this crate. `Coordinator::initialise` says Ready with
 [[unmapped]]
 area     = "Anything at all with a real stick and real devices"
 priority = "phase-1b"
-note     = "No stick was there. First: the version handshake, forming, joining and install codes on a Sonoff ZBDongle-E (protocols 8, 13 and 14) and an SMLIGHT SLZB over TCP."
+note     = "No stick was there. First: the version handshake, forming, joining and install codes on a Sonoff ZBDongle-E (protocols 8, 13 and 14) and an SMLIGHT SLZB over TCP. If no device gets in without a code, look first at the key it joins with: the hub sets the well-known one as the link key of the network, and the component Network Creator Security of Silicon Labs also adds it as a transient key when it opens the network."
 
 [[unmapped]]
-area     = "Starting it in `cave-home run`"
+area     = "Letting a device join on the page of the home"
 priority = "phase-1b"
-note     = "Needs a setting for the port, `Mesh::start` with the data folder of the hub, `Zigbee::start` with its `Home`, both stopped before the home; a button in the Portal for `permit_join` that shows `MeshStatus`, and new words in docs/ui-language.md for that."
+note     = "It is a command so far, `cave-home zigbee join` (cave-home-binary). Needs a button in the Portal for `permit_join` that shows `MeshStatus`, and new words in docs/ui-language.md for that."
 
 [[unmapped]]
 area     = "Install codes for sticks with protocol 8 to 12"

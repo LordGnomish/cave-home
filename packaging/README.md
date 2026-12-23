@@ -18,6 +18,7 @@ packaging/trial/run.sh target/packages/cave-home_0.0.0-older_amd64.deb \
 | `build-tools.txt` | the tools it installs for that, with their checksums |
 | `version.sh` | the version of the package, and whether a tag fits it |
 | `notices.py` | the licences of everything that is in the program |
+| `licences/` | the texts of the crates that come without one: that of bech32 is at the head of its `src/lib.rs`, that of cookie-factory in [its repository](https://github.com/rust-bakery/cookie-factory/blob/d36b805dbd7dd65f2df947235c5bcc573afe2c76/LICENSES/MIT.txt) |
 | `deb/` | the systemd unit, the user, the settings and the scripts of the package |
 | `trial/run.sh` | tries the package in a clean Debian 12 and 13 (needs docker), with a phone and two imitated devices with Tasmota |
 
@@ -34,9 +35,14 @@ packaging/trial/run.sh target/packages/cave-home_0.0.0-older_amd64.deb \
   soon as both sides have changed the file.
 - **The start waits for the network,** because the log says which address the
   computer has. Without a network the home starts a little later.
-- **The limits** in the unit are proved one by one in `trial/limits.sh`. A part
-  of the home that needs more than the network, a Zigbee stick for example,
-  has to open the unit for it (`PrivateDevices=`, `DeviceAllow=`).
+- **The limits** in the unit are proved one by one in `trial/limits.sh`. Of
+  the devices of the computer the home can open those that Zigbee sticks show
+  up as (`DeviceAllow=`, `SupplementaryGroups=`) and no other. A part that needs
+  another one has to open the unit for it.
+
+Every change on main is built and tried as well. Its version has the time and the
+commit in it, `0.0.0+20261223133634.a8adfbd`, so `apt install` takes it as an
+update; `trial/versions.sh` proves the order.
 
 A release: set the version in the workspace `Cargo.toml`, then push the tag
 `v<version>`. The workflow `release.yml` builds and tries both packages and

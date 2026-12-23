@@ -7,7 +7,8 @@ use crate::modern::{Model, Modern};
 use crate::support::{Hub, TestResult, impatient, settings, within};
 use cave_home_shelly::{Pace, ShellyConfig};
 use futures::SinkExt;
-use serde_json::json;
+use serde_json::{Value, json};
+use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -226,6 +227,7 @@ async fn nobody_else_gets_in_by_calling() -> TestResult {
 async fn the_last_words_of_a_sensor_survive_a_restart() -> TestResult {
     let mut model = bath();
     model.config["wifi"] = json!({"sta": {"ssid": "the net of the house"}});
+    model.config["sys"]["location"] = json!({"tz": "Etc/UTC", "lat": 1.5, "lon": 2.5});
     let bath = Modern::plug_in(model).await?;
     let mut hub = Hub::empty()?;
     let memory = hub.scratch.path().join("shelly.json");
@@ -243,6 +245,10 @@ async fn the_last_words_of_a_sensor_survive_a_restart() -> TestResult {
     let kept = std::fs::read_to_string(&memory)?;
     assert!(kept.contains("humidity:0"), "{kept}");
     assert!(!kept.contains("wifi"), "{kept}");
+    assert!(!kept.contains("location"), "{kept}");
+    // And it is for the home only.
+    let mode = std::fs::metadata(&memory)?.permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
     assert_eq!(
         hub.state("sensor.bath_humidity").as_deref(),
         Some("unavailable")
@@ -376,7 +382,7 @@ async fn a_sensor_that_sleeps_is_left_alone() -> TestResult {
     tokio::time::sleep(impatient().answer * 4).await;
     assert_eq!(sensor.lines(), 2);
     // It has a hub, and is not told another one.
-    assert!(sensor.asked_for("Ws.SetConfig").is_empty());
+    assert_eq!(sensor.asked_for("Ws.SetConfig"), [] as [Value; 0]);
     assert_eq!(hub.state("sensor.bath_humidity").as_deref(), Some("55.0"));
     hub.stop().await
 }
@@ -434,5 +440,279 @@ async fn a_sensor_may_begin_with_what_has_happened() -> TestResult {
     };
     bath.wakes_up_saying(hub.visitors()?, "NotifyEvent", press, is_heard)
         .await?;
+    hub.stop().await
+}
+
+/// How long the only thread of a test has worked within a while.
+async fn work_of(pause: Duration) -> Duration {
+    let work = || {
+        tokio::runtime::Handle::current()
+            .metrics()
+            .worker_total_busy_duration(0)
+    };
+    let before = work();
+    tokio::time::sleep(pause).await;
+    work().saturating_sub(before)
+}
+
+#[tokio::test]
+async fn a_sensor_with_an_empty_battery_costs_nothing() -> TestResult {
+    let mut model = bath();
+    model.status["sys"]["wakeup_period"] = json!(1);
+    let mut bath = Modern::plug_in(model).await?;
+    let hub = Hub::set_up(ShellyConfig {
+        pace: Pace {
+            longest_pause: Duration::from_secs(600),
+            ..impatient()
+        },
+        ..settings(vec![bath.told()?])?
+    })?;
+    hub.until_it_is("sensor.bath_humidity", "55.0").await?;
+    bath.unplug().await;
+    hub.until_it_is("sensor.bath_humidity", "unavailable")
+        .await?;
+    let work = work_of(Duration::from_secs(1)).await;
+    assert!(work < Duration::from_millis(500), "{work:?}");
+    assert_eq!(hub.trouble(), Some(cave_home_shelly::Trouble::Silent));
+    // Somebody puts a new one in.
+    let is_back = async { hub.until_it_is("sensor.bath_humidity", "55.0").await };
+    bath.wakes_up(hub.visitors()?, is_back).await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn those_who_do_not_get_in_make_room_for_others() -> TestResult {
+    let hub = Hub::with(Vec::new())?;
+    let door = hub.visitors()?;
+    for number in 0..70 {
+        let mac = format!("00005E0054{number:02}");
+        let mut model = Model::new("shellyhtg3", "S3SN-0U12A", &mac);
+        model.info["ver"] = json!("0.14.1");
+        let old = Modern::plug_in(model).await?;
+        let is_asked = async {
+            old.is_asked("Shelly.GetDeviceInfo", 1).await?;
+            // The answer is on its way.
+            std::future::pending::<TestResult>().await
+        };
+        // The hub hangs up.
+        let answer = old.wakes_up(door, is_asked).await;
+        assert!(answer.is_err());
+    }
+    let bath = Modern::plug_in(bath()).await?;
+    let is_there = async { hub.until_it_is("sensor.bath_humidity", "55.0").await };
+    bath.wakes_up(door, is_there).await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_relay_that_calls_before_the_hub_has_found_it_is_found() -> TestResult {
+    let mut boiler = Modern::plug_in(crate::relays::boiler()).await?;
+    let told = boiler.told()?;
+    boiler.unplug().await;
+    let hub = Hub::set_up(ShellyConfig {
+        pace: impatient(),
+        ..settings(vec![told])?
+    })?;
+    hub.until_there_is_trouble().await?;
+    // It has power again, and calls first.
+    let is_read = async {
+        boiler.is_asked("Shelly.GetComponents", 1).await?;
+        std::future::pending::<TestResult>().await
+    };
+    let answer = boiler.wakes_up(hub.visitors()?, is_read).await;
+    assert!(answer.is_err());
+    boiler.plug_in_again().await?;
+    hub.until_it_is("switch.boiler", "off").await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_line_that_a_device_has_opened_needs_no_password() -> TestResult {
+    let mut model = bath().locked("open sesame");
+    model.status["sys"]["wakeup_period"] = json!(7200);
+    let bath = Modern::plug_in(model).await?;
+    let hub = Hub::set_up(ShellyConfig {
+        pace: Pace {
+            first_pause: Duration::from_secs(600),
+            longest_pause: Duration::from_secs(600),
+            ..impatient()
+        },
+        ..settings(vec![bath.told()?])?
+    })?;
+    hub.until_it_is("sensor.bath_humidity", "55.0").await?;
+    bath.is_asked("Shelly.Reboot", 1).await?;
+    let asked = bath.asked_for("Shelly.GetConfig").len();
+    // Something has changed, so the hub reads everything again.
+    bath.with(|model| {
+        model.status["sys"]["cfg_rev"] = json!(12);
+        model.forgets();
+    });
+    let is_asked = async {
+        bath.is_asked("Shelly.GetDeviceInfo", 2).await?;
+        std::future::pending::<TestResult>().await
+    };
+    let answer = bath.wakes_up(hub.visitors()?, is_asked).await;
+    // It asks for one all the same, and hears none.
+    assert!(answer.is_err());
+    assert_eq!(bath.asked_for("Shelly.GetConfig").len(), asked);
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_sensor_that_wakes_up_in_a_million_years_is_one() -> TestResult {
+    let mut model = bath();
+    model.status["sys"]["wakeup_period"] = json!(9_000_000_000_000_000_000_u64);
+    let bath = Modern::plug_in(model).await?;
+    let mut hub = Hub::with(Vec::new())?;
+    for humidity in ["55.0", "60.0"] {
+        let value: f64 = humidity.parse()?;
+        bath.with(|model| model.status["humidity:0"]["rh"] = json!(value));
+        let is_there = async { hub.until_it_is("sensor.bath_humidity", humidity).await };
+        bath.wakes_up(hub.visitors()?, is_there).await?;
+    }
+    hub.stop_adapter().await?;
+    let state = hub.state("sensor.bath_humidity");
+    assert_eq!(state.as_deref(), Some("unavailable"));
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn what_nobody_wants_any_more_leaves_the_file() -> TestResult {
+    let bath = Modern::plug_in(bath()).await?;
+    let mut hub = Hub::empty()?;
+    let memory = hub.scratch.path().join("shelly.json");
+    let config = |devices| -> Result<ShellyConfig, crate::support::TestError> {
+        Ok(ShellyConfig {
+            memory: Some(memory.clone()),
+            ..settings(devices)?
+        })
+    };
+    hub.look_after(config(vec![bath.told()?])?)?;
+    hub.until_it_is("sensor.bath_humidity", "55.0").await?;
+    let adapter = hub.adapter.as_ref().ok_or("no adapter")?;
+    assert_eq!(adapter.devices()[0].mac.as_deref(), Some("00005E005371"));
+    let mut hub = hub.restart().await?;
+    let kept = || std::fs::read_to_string(&memory);
+    assert!(kept()?.contains("00005E005371"));
+    // The household has taken it out of the settings.
+    hub.look_after(config(Vec::new())?)?;
+    let mut hub = hub.restart().await?;
+    assert!(!kept()?.contains("00005E005371"));
+
+    // One that finds the hub by itself, and has been silent for too long.
+    hub.look_after(config(Vec::new())?)?;
+    let is_there = async { hub.until_it_is("sensor.bath_humidity", "55.0").await };
+    bath.wakes_up(hub.visitors()?, is_there).await?;
+    let mut hub = hub.restart().await?;
+    let mut old: serde_json::Value = serde_json::from_str(&kept()?)?;
+    old["devices"]["00005E005371"]["heard"] = json!(1);
+    std::fs::write(&memory, old.to_string())?;
+    hub.look_after(config(Vec::new())?)?;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let hub = hub.restart().await?;
+    assert!(!kept()?.contains("00005E005371"));
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_new_battery_ends_the_trouble() -> TestResult {
+    let mut model = bath();
+    model.status["sys"]["wakeup_period"] = json!(1);
+    let mut bath = Modern::plug_in(model).await?;
+    let hub = Hub::set_up(ShellyConfig {
+        pace: impatient(),
+        ..settings(vec![bath.told()?])?
+    })?;
+    hub.until_it_is("sensor.bath_humidity", "55.0").await?;
+    bath.unplug().await;
+    hub.until_it_is("sensor.bath_humidity", "unavailable")
+        .await?;
+    hub.until_it_has_trouble(cave_home_shelly::Trouble::Silent)
+        .await?;
+    bath.with(|model| model.status["sys"]["wakeup_period"] = json!(7200));
+    let is_back = async { hub.until_it_is("sensor.bath_humidity", "55.0").await };
+    bath.wakes_up(hub.visitors()?, is_back).await?;
+    hub.until_there_is_no_trouble().await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(hub.trouble(), None);
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_sensor_that_has_found_the_hub_is_no_trouble() -> TestResult {
+    // The hub knows which one it is, or finds out once.
+    for is_named in [true, false] {
+        let mut bath = Modern::plug_in(bath()).await?;
+        let mut told = bath.told()?;
+        told.mac = is_named.then(|| "00005E005371".to_owned());
+        bath.unplug().await;
+        let hub = Hub::set_up(ShellyConfig {
+            pace: impatient(),
+            ..settings(vec![told])?
+        })?;
+        hub.until_there_is_trouble().await?;
+        let is_there = async { hub.until_it_is("sensor.bath_humidity", "55.0").await };
+        bath.wakes_up(hub.visitors()?, is_there).await?;
+        if !is_named {
+            let asked = bath.asked_for("Shelly.GetDeviceInfo").len();
+            bath.plug_in_again().await?;
+            bath.is_asked("Shelly.GetDeviceInfo", asked + 1).await?;
+        }
+        hub.until_there_is_no_trouble().await?;
+        bath.unplug().await;
+        // It sleeps, and nobody answers at its address.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(hub.trouble(), None);
+        let state = hub.state("sensor.bath_humidity");
+        assert_eq!(state.as_deref(), Some("55.0"));
+        hub.stop().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_older_sensor_that_is_back_and_asleep_again_is_no_trouble() -> TestResult {
+    let attic = Classic::plug_in(crate::older::humidity()).await?;
+    attic.with(|model| {
+        model.settings["name"] = json!("Attic");
+        model.settings["sleep_mode"] = json!({"period": 1, "unit": "m"});
+    });
+    let mut hub = Hub::empty()?;
+    let memory = hub.scratch.path().join("shelly.json");
+    let config = || -> Result<ShellyConfig, crate::support::TestError> {
+        Ok(ShellyConfig {
+            memory: Some(memory.clone()),
+            pace: impatient(),
+            ..settings(vec![attic.told()?])?
+        })
+    };
+    hub.look_after(config()?)?;
+    attic.is_asked("/cit/d", 1).await?;
+    attic.tells(hub.changes()?).await?;
+    hub.until_it_is("sensor.attic_humidity", "51.5").await?;
+    let mut hub = hub.restart().await?;
+    // Its time is over in a moment.
+    let mut kept: Value = serde_json::from_str(&std::fs::read_to_string(&memory)?)?;
+    for device in kept["devices"].as_object_mut().into_iter().flatten() {
+        let heard = device.1["heard"].as_u64().ok_or("no time")?;
+        device.1["heard"] = json!(heard - 129);
+    }
+    std::fs::write(&memory, kept.to_string())?;
+    attic.with(|model| model.fault = Some(Fault::Never));
+    hub.look_after(config()?)?;
+    hub.until_it_is("sensor.attic_humidity", "51.5").await?;
+    hub.until_it_is("sensor.attic_humidity", "unavailable")
+        .await?;
+    hub.until_there_is_trouble().await?;
+    // It wakes up, and is asleep before everything is read.
+    attic.with(|model| model.fault = Some(Fault::NeverFor("/settings")));
+    let asked = attic.asked_for("/settings").len();
+    attic.tells(hub.changes()?).await?;
+    attic.is_asked("/settings", asked + 1).await?;
+    tokio::time::sleep(impatient().answer * 2).await;
+    attic.with(|model| model.fault = Some(Fault::Never));
+    attic.tells(hub.changes()?).await?;
+    hub.until_it_is("sensor.attic_humidity", "51.5").await?;
+    hub.until_there_is_no_trouble().await?;
     hub.stop().await
 }

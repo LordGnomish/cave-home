@@ -17,12 +17,12 @@ mod run;
 mod talk;
 mod zdo;
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, AtomicU16};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use parking_lot::Mutex;
 use thiserror::Error;
@@ -80,11 +80,6 @@ pub struct MeshConfig {
     pub port: Port,
     /// The data folder.
     pub data_dir: PathBuf,
-    /// Whether a new network is formed also if one is lost with that: the one
-    /// the stick has, of which there is nothing in the data folder, or the one
-    /// of the devices that are in the data folder without the file with its
-    /// key. The devices of that network are lost then, and are forgotten.
-    pub replace_other_network: bool,
     pub timing: Timing,
 }
 
@@ -95,7 +90,6 @@ impl MeshConfig {
         Self {
             port,
             data_dir: data_dir.into(),
-            replace_other_network: false,
             timing: Timing::default(),
         }
     }
@@ -157,13 +151,14 @@ pub enum MeshError {
     )]
     StickSoftware,
     #[error(
-        "the Zigbee stick already belongs to another Zigbee network — use another stick, or have \
-         this one start anew: the devices of the other network then have to be added again"
+        "the Zigbee stick already belongs to another Zigbee network — use another stick, or start a \
+         new network with `cave-home zigbee new-network`: the devices of the other one then have \
+         to be added again"
     )]
     OtherNetwork,
     #[error(
         "this is not the Zigbee stick your devices know — plug the earlier one in, or start a new \
-         Zigbee network and add your devices again"
+         network with `cave-home zigbee new-network` and add your devices again"
     )]
     OtherStick,
     #[error(
@@ -183,10 +178,14 @@ pub enum MeshError {
     NoKey(String),
     #[error(
         "`{}` is missing, and without it your Zigbee devices cannot be reached — put a saved copy \
-         of it back",
+         of it back, or start a new network with `cave-home zigbee new-network` and add your \
+         devices again",
         path.display()
     )]
     NetworkFileMissing { path: PathBuf },
+    /// See [`Mesh::begin_anew`].
+    #[error("your Zigbee network needs no new beginning — nothing has been changed")]
+    NothingToReplace,
     #[error("the Zigbee stick is not ready — wait a minute and try again")]
     NotReady,
     #[error("adding devices is possible for 1 to 254 seconds at a time")]
@@ -245,6 +244,9 @@ pub enum MeshEvent {
     /// A device is not in the network any more, because somebody has
     /// [removed](Mesh::remove) it.
     Removed(Eui64),
+    /// A new network is being formed. No device is in it; those of the one
+    /// before can be added again.
+    NewNetwork,
     /// A device has told a value of one of its attributes.
     Value {
         address: Eui64,
@@ -284,6 +286,12 @@ struct Inner {
     sent: Mutex<HashMap<u16, oneshot::Sender<bool>>>,
     sequence: AtomicU8,
     tag: AtomicU16,
+    /// Whether the network does not start because that would lose another one,
+    /// and whether somebody has agreed to it. Neither is remembered.
+    is_in_the_way: AtomicBool,
+    is_agreed: AtomicBool,
+    /// Told when the stick is to be tried again at once.
+    hurry: Notify,
     lanes: Lanes,
     /// Held by whoever writes to the data folder.
     disk: Arc<tokio::sync::Mutex<()>>,
@@ -310,6 +318,9 @@ struct State {
     /// The address of the stick, once it has told it.
     hub: Option<Eui64>,
     devices: HashMap<Eui64, Known>,
+    /// The devices that are known not to be in the network any more. See
+    /// [`file::Devices::gone`].
+    gone: BTreeMap<Eui64, Option<u64>>,
     /// Which device has which short address at the moment.
     shorts: HashMap<u16, Eui64>,
     /// When devices were removed. For a while they are not listened to.
@@ -325,8 +336,11 @@ struct State {
 struct Known {
     device: Device,
     available: bool,
-    /// When it was heard last, since the start.
+    /// When it was heard last, since the start. `None` as well while a message
+    /// to it is under way or was lost: then it is to be looked for.
     heard: Option<Instant>,
+    /// Since when it is known, in this run of the hub.
+    since: Instant,
     /// Told when it says something: a sleeping device can be reached then.
     awake: Arc<Notify>,
     /// Whether somebody is asking it what it is.
@@ -340,6 +354,8 @@ struct Known {
     /// Held by whoever has a command for one of its endpoints: one at a time,
     /// so that none overtakes another.
     turns: HashMap<u8, Arc<tokio::sync::Mutex<()>>>,
+    /// How many commands each of its endpoints was given.
+    commands: HashMap<u8, u64>,
     /// The command it has sent last: a repeat has the same number.
     last_command: Option<(u16, u8, Instant)>,
 }
@@ -372,12 +388,14 @@ impl Known {
             device,
             available: false,
             heard: None,
+            since: Instant::now(),
             awake: Arc::default(),
             interviewed: false,
             joins: 0,
             refreshed: false,
             looks: Looks::default(),
             turns: HashMap::new(),
+            commands: HashMap::new(),
             last_command: None,
         }
     }
@@ -387,12 +405,45 @@ impl Known {
     }
 }
 
+/// The beginning of 2026, in seconds since 1970. A clock that says less has not
+/// been set.
+const SET: u64 = 1_767_225_600;
+
+/// The time, in seconds since 1970.
+fn seconds() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |since| since.as_secs())
+}
+
 impl State {
-    fn forget_all(&mut self) {
+    /// A new network begins, and none of the devices is in it.
+    fn begin_anew(&mut self) {
         self.shorts.clear();
+        let now = seconds();
         for (address, known) in std::mem::take(&mut self.devices) {
             if known.is_ready() {
-                self.tell(&MeshEvent::Removed(address));
+                self.gone.insert(address, Some(now));
+            }
+        }
+        self.tell(&MeshEvent::NewNetwork);
+    }
+
+    /// Forget those that have joined and never said what they are: after a day,
+    /// and the oldest if there are too many. Nobody has seen them, and one that
+    /// says something later is a new one.
+    fn forget_silent(&mut self, now: Instant) {
+        const DAY: Duration = Duration::from_secs(24 * 3600);
+        const MOST: usize = 100;
+        let new = self.devices.iter().filter(|(_, known)| !known.is_ready());
+        let mut new: Vec<_> = new
+            .map(|(address, known)| (known.since, *address))
+            .collect();
+        new.sort_unstable();
+        let too_many = new.len().saturating_sub(MOST);
+        for (place, (since, address)) in new.into_iter().enumerate() {
+            if place < too_many || now.saturating_duration_since(since) >= DAY {
+                self.devices.remove(&address);
+                self.shorts.retain(|_, known| *known != address);
             }
         }
     }
@@ -429,7 +480,15 @@ impl Mesh {
         // that will not work.
         folder.network()?;
         let mut state = State::default();
-        for device in folder.devices()? {
+        let kept = folder.devices()?;
+        state.gone = kept.gone;
+        for since in state.gone.values_mut().flatten() {
+            // By a clock that had not been set yet. It counts from now on.
+            if *since < SET {
+                *since = seconds();
+            }
+        }
+        for device in kept.devices {
             state.shorts.insert(device.short, device.address);
             state.devices.insert(device.address, Known::new(device));
         }
@@ -444,6 +503,9 @@ impl Mesh {
             sent: Mutex::default(),
             sequence: AtomicU8::new(0),
             tag: AtomicU16::new(0),
+            is_in_the_way: AtomicBool::new(false),
+            is_agreed: AtomicBool::new(false),
+            hurry: Notify::new(),
             lanes: Lanes::default(),
             disk: Arc::default(),
             changed: Notify::new(),
@@ -495,6 +557,39 @@ impl Mesh {
             state.ready()
         });
         (devices, events)
+    }
+
+    /// Form a new network although another one is lost with that: the one the
+    /// stick has, or the one of the devices that are known, whose key or whose
+    /// stick is not there any more. Those devices have to be added again.
+    ///
+    /// This is for once. It holds until the new network is there or could not be
+    /// formed, and never for the next time.
+    ///
+    /// # Errors
+    /// [`MeshError::NothingToReplace`]: nothing is in the way of the network.
+    /// [`MeshError::NotReady`]: it has not come about within a minute.
+    pub async fn begin_anew(&self) -> Result<(), MeshError> {
+        /// However this ends, also if nobody waits any more.
+        struct Agreed<'a>(&'a AtomicBool);
+        impl Drop for Agreed<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::Release);
+            }
+        }
+        const PATIENCE: Duration = Duration::from_secs(60);
+        if !self.inner.is_in_the_way.load(Ordering::Acquire) {
+            return Err(MeshError::NothingToReplace);
+        }
+        self.inner.is_agreed.store(true, Ordering::Release);
+        let _agreed = Agreed(&self.inner.is_agreed);
+        self.inner.hurry.notify_one();
+        let mut status = self.status();
+        let is_there = status.wait_for(|status| matches!(status, MeshStatus::Running { .. }));
+        match tokio::time::timeout(PATIENCE, is_there).await {
+            Ok(Ok(_)) => Ok(()),
+            _ => Err(MeshError::NotReady),
+        }
     }
 
     /// Let new devices join for `time`, up to 254 seconds. It ends by itself.
@@ -560,8 +655,24 @@ impl Mesh {
         self.inner
             .command(address, endpoint, cluster, command, payload)
             .await?;
+        self.inner.with_known(address, |known| {
+            *known.commands.entry(endpoint).or_default() += 1;
+        });
         self.inner.look_later(address, endpoint, Duration::ZERO);
         Ok(())
+    }
+
+    /// Whether nobody expects the device `address` back: somebody has removed
+    /// it, or it was lost with its network a month ago. That it is not in the
+    /// list does not say so, because the list can be an older copy.
+    #[cfg(feature = "home")]
+    pub(crate) fn is_gone(&self, address: Eui64) -> bool {
+        const MONTH: u64 = 30 * 24 * 3600;
+        self.inner.with(|state| match state.gone.get(&address) {
+            None => false,
+            Some(None) => true,
+            Some(Some(since)) => seconds().saturating_sub(*since) >= MONTH,
+        })
     }
 
     /// Ask a device how it is once a command that takes it `lasts` is carried

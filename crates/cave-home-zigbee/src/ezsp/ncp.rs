@@ -51,6 +51,9 @@ const WRITE: Duration = Duration::from_secs(5);
 /// before the stick is told to hold the next ones back.
 const CALLBACKS: usize = 64;
 const BACKLOG: usize = 32;
+/// And how many until the stick is given up. It has been told to wait long
+/// before.
+const MOST: usize = 1000;
 
 /// The frame ids in use ("Numeric List of Frames").
 mod id {
@@ -716,12 +719,15 @@ impl Dialect {
         behind: usize,
     ) -> Option<ApsFrame> {
         if self.is_wide() {
-            // The count tells which of the two forms it is.
+            // The count tells which of the two forms it is. Many sticks send a
+            // byte more behind the message. The form that is known stays as
+            // long as it fits: the other one can fit by chance.
             let fits = |aps: usize| {
                 let place = before + aps + behind;
-                frame
+                let end = frame
                     .get(place)
-                    .is_some_and(|count| place + 1 + usize::from(*count) == frame.len())
+                    .map(|count| place + 1 + usize::from(*count));
+                end.is_some_and(|end| end == frame.len() || end + 1 == frame.len())
             };
             let known = self.has_radius.load(Ordering::Acquire);
             let (this, other) = if known { (12, 11) } else { (11, 12) };
@@ -792,17 +798,27 @@ impl Dialect {
                     delivered: status == Status::Ok,
                 }
             }
-            id::TRUST_CENTER_JOIN => Callback::Device {
-                short: reader.u16()?,
-                eui64: reader.u64()?,
-                update: match reader.u8()? {
+            id::TRUST_CENTER_JOIN => {
+                // SL_ZIGBEE_DENY_JOIN (`sl_zigbee_join_decision_t`)
+                const DENIED: u8 = 0x02;
+                let (short, eui64) = (reader.u16()?, reader.u64()?);
+                let update = match reader.u8()? {
                     0 => DeviceUpdate::SecuredRejoin,
                     1 => DeviceUpdate::Join,
                     2 => DeviceUpdate::Left,
                     3 => DeviceUpdate::UnsecuredRejoin,
                     _ => return None,
-                },
-            },
+                };
+                if reader.u8()? == DENIED {
+                    // It has tried and is not in the network.
+                    return None;
+                }
+                Callback::Device {
+                    short,
+                    eui64,
+                    update,
+                }
+            }
             id::ENERGY_SCAN_RESULT => Callback::Energy {
                 channel: reader.u8()?,
                 rssi: reader.i8()?,
@@ -844,12 +860,20 @@ impl Driver {
         if let Some(current) = self.current.take() {
             let _ = current.ask.answer.send(Err(error.clone()));
         }
-        for callback in self.backlog.drain(..) {
-            if self.callbacks.send(callback).await.is_err() {
+        let Self {
+            line,
+            backlog,
+            callbacks,
+            ..
+        } = self;
+        // The stick is free, also if nobody listens to the rest for a while.
+        drop(line);
+        for callback in backlog {
+            if callbacks.send(callback).await.is_err() {
                 return;
             }
         }
-        let _ = self.callbacks.send(Callback::Gone(error)).await;
+        let _ = callbacks.send(Callback::Gone(error)).await;
     }
 
     async fn drive(&mut self, mut asks: mpsc::Receiver<Ask>) -> NcpError {
@@ -882,6 +906,11 @@ impl Driver {
                 if let Some(callback) = self.backlog.pop_front() {
                     room.send(callback);
                 }
+            }
+            if self.backlog.len() > MOST {
+                return NcpError::Gone(
+                    "it says more, and faster, than this hub can take".to_owned(),
+                );
             }
             let now = Instant::now();
             self.link

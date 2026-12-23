@@ -53,31 +53,54 @@ cave-home-mqtt                = { path = "../cave-home-mqtt", features = ["runti
 # and the automations (ADR-035).
 cave-home-hub                 = { path = "../cave-home-hub" }
 
+# The copies of the home, for `cave-home backup` and `cave-home restore`.
+cave-home-backup              = { path = "../cave-home-backup" }
+
 # Whose the files in the data folder are.
 cave-home-files               = { path = "../cave-home-files" }
 
-# The devices of the household in the running home: those with Tasmota, and what
-# belongs to a Hue bridge.
+# The devices of the household in the running home: those with Tasmota, what
+# belongs to a Hue bridge, and those with ESPHome.
 cave-home-devices             = { path = "../cave-home-devices" }
 cave-home-hue                 = { path = "../cave-home-hue" }
+cave-home-esphome             = { path = "../cave-home-esphome" }
 
 # What the household writes about its home: `configuration.yaml`, with the files
 # it includes.
 cave-home-configuration       = { path = "../cave-home-configuration" }
 
 # What else the household can write there: a KNX installation, its place and its
-# people, and that the home remembers what happens; and in a file of its own, who
+# people, what the roof gives and the house takes, timers, scenes and scripts,
+# and that the home remembers what happens; and in a file of its own, who
+# What else the household can write there: a free@home system, a KNX installation,
+# its place and its people, what the roof gives and the house takes, and that the
+# home remembers what happens; and in a file of its own, who
 # gets messages. Ids are made of names as everywhere else.
+cave-home-energy              = { path = "../cave-home-energy" }
+cave-home-solar-evcc          = { path = "../cave-home-solar-evcc" }
+cave-home-solar-forecast      = { path = "../cave-home-solar-forecast" }
+cave-home-solar-hoymiles      = { path = "../cave-home-solar-hoymiles" }
+cave-home-solar-sunspec       = { path = "../cave-home-solar-sunspec" }
 cave-home-core                = { path = "../cave-home-core" }
+cave-home-helpers             = { path = "../cave-home-helpers" }
+cave-home-freeathome          = { path = "../cave-home-freeathome" }
 cave-home-history             = { path = "../cave-home-history" }
 cave-home-knx                 = { path = "../cave-home-knx" }
 cave-home-notify              = { path = "../cave-home-notify" }
 cave-home-presence            = { path = "../cave-home-presence" }
+cave-home-zigbee              = { path = "../cave-home-zigbee" }
+cave-home-water               = { path = "../cave-home-water" }
+
+# The robot vacuums of the household.
+cave-home-vacuum              = { path = "../cave-home-vacuum" }
 
 # The reader for the rules in the file of the household (`rules`), and what
 # they are made of. The data of their actions are JSON values.
 cave-home-automation          = { path = "../cave-home-automation" }
 serde_json                    = "1"
+
+# The calendars of the household, from files and from the internet.
+cave-home-calendar            = { path = "../cave-home-calendar" }
 
 # What the parts of the home say about themselves, for the log.
 tracing                       = "0.1"
@@ -110,7 +133,16 @@ rustls-pemfile = { version = "2", optional = true }
 tls = ["dep:tokio-rustls", "dep:rustls", "dep:rustls-pemfile"]
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "macros", "time", "test-util"] }
+# The Zigbee stick of the family in the tests.
+cave-home-zigbee-stick = { path = "../cave-home-zigbee-stick" }
+# A device that answers over HTTP, for the tests with a wallbox.
+cave-home-energy = { path = "../cave-home-energy", features = ["testing"] }
+parking_lot      = "0.12"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "macros", "time", "test-util", "process"] }
+# The simulated free@home system: HTTPS, and the other end of a WebSocket.
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
+futures-util = "0.3"
 # Self-signed certs generated in-test so the TLS serving path is exercised for
 # real without checked-in key material.
 rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }

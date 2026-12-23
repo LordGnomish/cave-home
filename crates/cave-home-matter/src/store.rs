@@ -64,7 +64,7 @@ pub enum StoreError {
 }
 
 /// The home itself: whoever has this can make members.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Authority {
     key: KeyPair,
     root: Certificate,
@@ -73,6 +73,13 @@ pub struct Authority {
     hub: u64,
     /// The key all members are given.
     epoch: Key,
+}
+
+/// It does not show its keys.
+impl fmt::Debug for Authority {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Authority").finish_non_exhaustive()
+    }
 }
 
 /// A number for a member that nobody else has: of so many that no two are the
@@ -274,6 +281,45 @@ pub struct Store {
     folder: PathBuf,
     authority: Authority,
     devices: Vec<Known>,
+    is_new: bool,
+}
+
+/// What is to be written, which can take a while on a slow disk.
+pub(crate) struct Unwritten {
+    folder: PathBuf,
+    stored: Stored,
+}
+
+impl Unwritten {
+    /// Write everything: to a new file that takes the place of the old one when
+    /// it is complete, so that a power cut leaves one of the two.
+    pub(crate) fn write(&self) -> std::result::Result<(), StoreError> {
+        let path = self.folder.join(FILE_NAME);
+        let unfinished = self.folder.join(format!(".{FILE_NAME}.unfinished"));
+        let write = || -> io::Result<()> {
+            match fs::remove_file(&unfinished) {
+                Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+            let mut content = serde_json::to_vec_pretty(&self.stored)?;
+            content.push(b'\n');
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&unfinished)?;
+            file.write_all(&content)?;
+            file.sync_all()?;
+            fs::rename(&unfinished, &path)?;
+            // The new name is on the disk as well.
+            File::open(&self.folder)?.sync_all()
+        };
+        write().map_err(|reason| {
+            // What is left of it holds the key as well.
+            let _ = fs::remove_file(&unfinished);
+            StoreError::NotSaved { path, reason }
+        })
+    }
 }
 
 impl Store {
@@ -290,13 +336,15 @@ impl Store {
         };
         let damaged = || StoreError::Damaged { path: path.clone() };
         match fs::metadata(&path) {
-            Err(error) if error.kind() == ErrorKind::NotFound => {
+            // A link that leads nowhere is there: its disk may be missing.
+            Err(error) if error.kind() == ErrorKind::NotFound && !path.is_symlink() => {
                 let store = Self {
                     folder: folder.to_owned(),
                     authority: Authority::generate().map_err(StoreError::NoKey)?,
                     devices: Vec::new(),
+                    is_new: true,
                 };
-                store.save()?;
+                store.file().write()?;
                 return Ok(store);
             }
             Err(error) => return Err(unreadable(error)),
@@ -325,7 +373,14 @@ impl Store {
             folder: folder.to_owned(),
             authority,
             devices,
+            is_new: false,
         })
+    }
+
+    /// Whether the home was made just now, and its key with it.
+    #[must_use]
+    pub const fn is_new(&self) -> bool {
+        self.is_new
     }
 
     #[must_use]
@@ -344,12 +399,21 @@ impl Store {
     /// # Errors
     /// [`StoreError::NotSaved`]: it is known until the hub stops.
     pub fn put(&mut self, device: Known) -> std::result::Result<(), StoreError> {
+        if self.note(device) {
+            self.file().write()?;
+        }
+        Ok(())
+    }
+
+    /// The same, but nothing is written. Returns whether there is something to
+    /// write now.
+    pub(crate) fn note(&mut self, device: Known) -> bool {
         match self.devices.iter_mut().find(|one| one.node == device.node) {
-            Some(same) if *same == device => return Ok(()),
+            Some(same) if *same == device => return false,
             Some(before) => *before = device,
             None => self.devices.push(device),
         }
-        self.save()
+        true
     }
 
     /// Forget a device.
@@ -357,38 +421,21 @@ impl Store {
     /// # Errors
     /// [`StoreError::NotSaved`]: it is forgotten until the hub stops.
     pub fn forget(&mut self, node: u64) -> std::result::Result<(), StoreError> {
-        self.devices.retain(|one| one.node != node);
-        self.save()
+        self.strike(node);
+        self.file().write()
     }
 
-    /// Write everything: to a new file that takes the place of the old one when
-    /// it is complete, so that a power cut leaves one of the two.
-    fn save(&self) -> std::result::Result<(), StoreError> {
-        let path = self.folder.join(FILE_NAME);
-        let unfinished = self.folder.join(format!(".{FILE_NAME}.unfinished"));
-        let write = || -> io::Result<()> {
-            match fs::remove_file(&unfinished) {
-                Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
-                _ => {}
-            }
-            let mut content = serde_json::to_vec_pretty(&self.to_stored())?;
-            content.push(b'\n');
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&unfinished)?;
-            file.write_all(&content)?;
-            file.sync_all()?;
-            fs::rename(&unfinished, &path)?;
-            // The new name is on the disk as well.
-            File::open(&self.folder)?.sync_all()
-        };
-        write().map_err(|reason| {
-            // What is left of it holds the key as well.
-            let _ = fs::remove_file(&unfinished);
-            StoreError::NotSaved { path, reason }
-        })
+    /// The same, but nothing is written.
+    pub(crate) fn strike(&mut self, node: u64) {
+        self.devices.retain(|one| one.node != node);
+    }
+
+    /// Everything as it is now, to be written.
+    pub(crate) fn file(&self) -> Unwritten {
+        Unwritten {
+            folder: self.folder.clone(),
+            stored: self.to_stored(),
+        }
     }
 
     fn to_stored(&self) -> Stored {

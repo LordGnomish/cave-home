@@ -114,6 +114,43 @@ pub fn notes() -> (Option<Arc<dyn Control>>, UnboundedReceiver<Command>) {
     (Some(Arc::new(Notes(sender))), asked)
 }
 
+/// A home with one room, whose id is `room`.
+pub fn room(room: &str) -> Result<(Scratch, Home), TestError> {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    assert_eq!(home.areas().create(room)?.id, room);
+    Ok((scratch, home))
+}
+
+/// Add the entity `id` to the only room of `home`. It says that it is `state`,
+/// and what is in `looks`. Returns its id and what it is asked for.
+pub fn add(
+    home: &Home,
+    id: &str,
+    state: &str,
+    looks: &Value,
+) -> Result<(String, UnboundedReceiver<Command>), TestError> {
+    let (domain, name) = id.split_once('.').ok_or("no id")?;
+    let (control, asked) = notes();
+    assert_eq!(home.add_entity(entity(domain, name, name), control)?, id);
+    let looks = looks.as_object().into_iter().flatten();
+    let looks = looks.map(|(name, value)| (name.clone(), value.clone()));
+    home.report(id, state, looks.collect())?;
+    let rooms = home.areas().list();
+    let room = rooms.first().map(|room| room.id.as_str());
+    home.entities().set_area(id, room)?;
+    Ok((id.to_owned(), asked))
+}
+
+/// Call `service`, `light.turn_on` say, with `data`.
+pub async fn call(home: &Home, service: &str, data: Value) -> Result<Option<Value>, HassError> {
+    let (domain, service) = service.split_once('.').unwrap_or_default();
+    let services = home.services();
+    services
+        .call(domain, service, Some(data), None, false)
+        .await
+}
+
 /// A home with one device in it.
 pub struct OneDevice {
     pub home: Home,

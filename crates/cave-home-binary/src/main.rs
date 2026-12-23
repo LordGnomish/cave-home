@@ -10,6 +10,7 @@
 //! other K3s-style roles. `run --plan` prints the bring-up plan and boots
 //! nothing.
 
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -18,8 +19,11 @@ use cave_home_binary::bootstrap::Plan;
 use cave_home_binary::cli::{self, Command, ServeRole};
 use cave_home_binary::config::{Config, ConfigLayer, Layer};
 use cave_home_binary::configuration::{self, HomeSettings, Reading};
+use cave_home_binary::copies;
 use cave_home_binary::log;
 use cave_home_binary::names;
+use cave_home_binary::options;
+use cave_home_binary::orders;
 use cave_home_binary::pairing;
 use cave_home_binary::server::{self, RuntimeConfig};
 use cave_home_binary::version::BuildInfo;
@@ -46,7 +50,7 @@ fn dispatch(command: &Command) -> ExitCode {
             println!("{}", BuildInfo::current().line());
             ExitCode::SUCCESS
         }
-        Command::ConfigShow => match resolve(None) {
+        Command::ConfigShow => match of_the_household() {
             Ok(cfg) => {
                 println!("{}", cfg.summary());
                 ExitCode::SUCCESS
@@ -83,12 +87,16 @@ fn dispatch(command: &Command) -> ExitCode {
             }
             Err(code) => code,
         },
-        Command::CheckConfig { flags } => match resolve(Some(flags)) {
-            Ok(cfg) => say(configuration::check(Path::new(&cfg.data_dir))),
-            Err(code) => code,
-        },
+        Command::CheckConfig { flags } => check_config(flags),
         Command::PairHue { address, flags } => match resolve(Some(flags)) {
             Ok(cfg) => pair_hue(Path::new(&cfg.data_dir), address),
+            Err(code) => code,
+        },
+        Command::Order { to, words, flags } => match resolve(Some(flags)) {
+            Ok(cfg) => {
+                let folder = Path::new(&cfg.data_dir);
+                say(orders::give(folder, to, words, |line| println!("{line}")))
+            }
             Err(code) => code,
         },
         // The following surfaces are modelled in the pure-logic core but not
@@ -106,12 +114,30 @@ fn dispatch(command: &Command) -> ExitCode {
             "`node join` is not ready yet: this part was not added to another home, and nothing \
              was changed",
         ),
-        Command::Backup { .. } => not_ready(
-            "`backup` is not ready yet: no copy was made of your home's settings and history",
-        ),
-        Command::Restore { .. } => not_ready(
-            "`restore` is not ready yet: nothing was put back, and your home is as it was",
-        ),
+        Command::Backup { flags, .. }
+        | Command::BackupCheck { flags, .. }
+        | Command::BackupNewKey { flags }
+        | Command::BackupStatus { flags }
+        | Command::Restore { flags, .. } => match resolve(Some(flags)) {
+            Ok(cfg) => say(about_copies(command, &cfg)),
+            Err(code) => code,
+        },
+    }
+}
+
+/// Do what `command` says about the copies of the home.
+fn about_copies(command: &Command, cfg: &Config) -> Result<String, String> {
+    let (data_dir, home) = (Path::new(&cfg.data_dir), &cfg.node_name);
+    match command {
+        Command::BackupCheck { file, .. } => copies::check(file, &mut io::stdin().lock()),
+        Command::BackupNewKey { .. } => copies::new_key(data_dir, home),
+        Command::Restore { src, replace, .. } => {
+            copies::restore(data_dir, src, *replace, &mut io::stdin().lock())
+        }
+        Command::Backup { dest, .. } => {
+            copies::make(data_dir, home, dest.as_deref(), &mut io::stdout())
+        }
+        _ => copies::status(data_dir, home),
     }
 }
 
@@ -120,6 +146,39 @@ fn dispatch(command: &Command) -> ExitCode {
 fn not_ready(sentence: &str) -> ExitCode {
     eprintln!("cave-home: {sentence}");
     ExitCode::FAILURE
+}
+
+/// Look for mistakes in how the home is started as a service, and in what is
+/// in it. Whoever names another data folder asks about that home alone.
+fn check_config(flags: &ConfigLayer) -> ExitCode {
+    let is_the_service = flags.data_dir.is_none();
+    let started = if is_the_service {
+        of_the_household()
+    } else {
+        resolve(Some(flags))
+    };
+    let folder = started
+        .as_ref()
+        .map_or_else(|_| resolve(Some(flags)), |cfg| Ok(cfg.clone()));
+    let in_it = match folder {
+        Ok(cfg) => say(configuration::check(Path::new(&cfg.data_dir))),
+        Err(code) => code,
+    };
+    started.map_or_else(|code| code, |_| in_it)
+}
+
+/// The settings a home has as a service: those of the household in
+/// [`options::PATH`], if there is that file, and the built-in ones.
+fn of_the_household() -> Result<Config, ExitCode> {
+    let of_the_household = options::read(Path::new(options::PATH));
+    let failed = |trouble: &dyn std::fmt::Display| {
+        eprintln!("cave-home: in {}: {trouble}", options::PATH);
+        ExitCode::FAILURE
+    };
+    let Some(flags) = of_the_household.map_err(|trouble| failed(&trouble))? else {
+        return resolve(None);
+    };
+    Config::from_layers(&[ConfigLayer::defaults(), flags]).map_err(|error| failed(&error))
 }
 
 /// Resolve the layered config. File and environment layers are empty here (the

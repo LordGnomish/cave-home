@@ -5,6 +5,7 @@
 //! network can listen to it. Nothing here writes the key anywhere else, and it
 //! has no text form in a log.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -126,9 +127,15 @@ struct Versioned<T> {
     content: T,
 }
 
-#[derive(Serialize, Deserialize)]
-struct Devices {
-    devices: Vec<Device>,
+#[derive(Default, Serialize, Deserialize)]
+pub struct Devices {
+    pub devices: Vec<Device>,
+    /// Those that are not in the network any more, for whatever is still known
+    /// of them elsewhere. With the time, in seconds since 1970, for one that was
+    /// lost with its network and may be added again; without for one that
+    /// somebody has removed.
+    #[serde(default)]
+    pub gone: BTreeMap<Eui64, Option<u64>>,
 }
 
 /// The data folder of a network.
@@ -153,13 +160,13 @@ impl Folder {
         self.write(NETWORK_FILE, network)
     }
 
-    pub fn devices(&self) -> Result<Vec<Device>, MeshError> {
+    pub fn devices(&self) -> Result<Devices, MeshError> {
         let devices: Option<Devices> = read(&self.0.join(DEVICES_FILE))?;
-        Ok(devices.map(|kept| kept.devices).unwrap_or_default())
+        Ok(devices.unwrap_or_default())
     }
 
-    pub fn save_devices(&self, devices: Vec<Device>) -> Result<(), MeshError> {
-        self.write(DEVICES_FILE, &Devices { devices })
+    pub fn save_devices(&self, devices: &Devices) -> Result<(), MeshError> {
+        self.write(DEVICES_FILE, devices)
     }
 
     fn write<T: Serialize>(&self, name: &str, content: &T) -> Result<(), MeshError> {
