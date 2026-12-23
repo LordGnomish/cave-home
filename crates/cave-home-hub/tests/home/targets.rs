@@ -147,8 +147,6 @@ async fn a_call_is_for_entities_rooms_and_devices_and_all_of_them_together() -> 
     Ok(())
 }
 
-/// A room or a device that is not there is a line in the log, like an entity,
-/// and the call goes on for the others.
 /// However somebody has written it, whoever listens reads it in one form: lists
 /// of what is there.
 #[tokio::test]
@@ -192,6 +190,8 @@ async fn the_event_of_a_call_says_whom_it_is_for() -> TestResult {
     Ok(())
 }
 
+/// A room or a device that is not there is a line in the log, like an entity,
+/// and the call goes on for the others.
 #[tokio::test]
 async fn what_is_not_there_is_left_out() -> TestResult {
     let mut house = House::new()?;
