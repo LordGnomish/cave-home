@@ -47,7 +47,6 @@ mod view;
 mod words;
 
 pub use devices::{HueConfig, HueDevices, HueStatus};
-pub use light::{LightChange, LightColor};
 pub use pairing::{PairedBridge, PairingError, StoredError};
 pub use words::Language;
 

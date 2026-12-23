@@ -121,7 +121,7 @@ mod tests {
         place.send(Order {
             address: "00:00:5E:00:53:01".parse()?,
             output: Output::new(1).ok_or("no output")?,
-            command: Command::TurnOff,
+            command: Command::OFF,
             answer,
         });
         // Nobody has taken the order, so its sender is told that it is gone.
