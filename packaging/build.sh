@@ -53,11 +53,12 @@ case $arch in
 esac
 
 # In a Debian version, what comes before the final one follows a `~`.
-if [ -z "$version" ]; then
+if [ -n "$version" ]; then
+    :
+elif [ -n "$program" ]; then
+    version=$("$here/version.sh" --by-hand)
+else
     version=$("$here/version.sh")
-    # apt installs nothing if the version is the one that is there, and a
-    # program somebody has just built is another one each time.
-    [ -z "$program" ] || version=$version+local.$(date -u +%Y%m%d%H%M%S)
 fi
 [[ $version =~ ^[0-9][0-9A-Za-z.+~]*$ ]] || fail "$version is no version of a package"
 
