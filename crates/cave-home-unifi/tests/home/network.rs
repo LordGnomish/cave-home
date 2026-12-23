@@ -303,6 +303,25 @@ async fn a_phone_that_the_console_does_not_know_is_not_at_home() -> TestResult {
     house.stop().await
 }
 
+/// The tablet was never on the Wi-Fi, and somebody enters it at the console and
+/// pauses it at once.
+#[tokio::test]
+async fn a_device_that_is_entered_at_the_console_is_known() -> TestResult {
+    let mut things = things();
+    for list in [&mut things.active, &mut things.known] {
+        list.retain(|client| client["mac"] != EDDA);
+    }
+    let house = House::with(things, quick(300)).await?;
+    let (home, mind) = (&house.home, &house.console.mind);
+    let access = "switch.edda_s_tablet_network_access";
+    until_it_is(home, access, "on").await?;
+    let mut new = phone(EDDA, "Edda's tablet");
+    new["blocked"] = json!(true);
+    mind.network("user:add", &new);
+    until_it_is(home, access, "off").await?;
+    house.stop().await
+}
+
 #[tokio::test]
 async fn only_the_phones_that_the_household_has_named() -> TestResult {
     let miras = MIRA.to_uppercase().replace(':', "-");
