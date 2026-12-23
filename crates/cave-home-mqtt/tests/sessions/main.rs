@@ -8,6 +8,7 @@
 //! differs for it is said where it matters. The same over real sockets, for
 //! both versions, is in `runtime_sessions`.
 
+mod ending;
 mod identifiers;
 mod in_flight;
 mod packet_size;
@@ -20,8 +21,8 @@ use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Action, Broker, BrokerConfig};
 use cave_home_mqtt::packet::QoS;
 use cave_home_mqtt::v5::packet::{
-    ConnAckV5, ConnectV5, PacketV5, PubAckV5, PubCompV5, PubRecV5, PublishV5, RetainHandling,
-    SubscribeV5, SubscriptionV5,
+    ConnAckV5, ConnectV5, DisconnectV5, PacketV5, PubAckV5, PubCompV5, PubRecV5, PublishV5,
+    RetainHandling, SubscribeV5, SubscriptionV5,
 };
 use cave_home_mqtt::v5::property::Property;
 use cave_home_mqtt::v5::reason::ReasonCode;
@@ -104,6 +105,17 @@ const fn pubcomp(packet_id: u16) -> PacketV5 {
         packet_id,
         reason_code: ReasonCode::Success,
         properties: vec![],
+    })
+}
+
+/// A DISCONNECT, with a Session Expiry Interval if there is to be one.
+fn disconnect(reason_code: ReasonCode, session_expiry: Option<u32>) -> PacketV5 {
+    PacketV5::Disconnect(DisconnectV5 {
+        reason_code,
+        properties: session_expiry
+            .map(Property::SessionExpiryInterval)
+            .into_iter()
+            .collect(),
     })
 }
 

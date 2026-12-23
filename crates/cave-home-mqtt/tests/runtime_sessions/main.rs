@@ -9,6 +9,7 @@
 //! packet layouts. What the broker decides, without sockets, is in `sessions`.
 #![cfg(feature = "runtime")]
 
+mod ending;
 mod under_way;
 mod waiting;
 
