@@ -53,6 +53,9 @@ cave-home-mqtt                = { path = "../cave-home-mqtt", features = ["runti
 # and the automations (ADR-035).
 cave-home-hub                 = { path = "../cave-home-hub" }
 
+# The reader for the rules in the file of the household (`rules`).
+cave-home-automation          = { path = "../cave-home-automation" }
+
 # The household-facing Portal view-model, mounted alongside the control plane.
 cave-home-portal              = { path = "../cave-home-portal" }
 

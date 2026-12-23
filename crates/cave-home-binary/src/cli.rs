@@ -438,8 +438,11 @@ cave-home run — start your home
 
   Your devices can connect to your home and reach one another through it.
   They need the name and the password in the file device-sign-in.txt: the
-  first start puts it in the data folder. Automations, cameras, voice
-  control and the dashboard are not ready yet.
+  first start puts it in the data folder.
+
+  Your home follows the rules you write for it, and says at every start in
+  which file it looks for them. No device takes part in them yet. Cameras,
+  voice control and the dashboard are not ready yet.
 
   Options:
 {NAME}{KIND_AND_DATA}{OWN_PORT}{DEVICES_AND_DETAIL}    --plan               show which parts would start, in which order, and
