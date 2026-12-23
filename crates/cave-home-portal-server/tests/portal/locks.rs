@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: Apache-2.0
+//! A lock that wants a code: what somebody writes on its page goes to the lock,
+//! and to nothing else.
+
+use crate::client::{Answer, Browser};
+use crate::support::{Does, Hub, Scratch, TestError, TestResult};
+use cave_home_hub::command::{Code, Lock};
+use cave_home_hub::{Command, ControlError};
+use serde_json::{Value, json};
+use std::sync::LazyLock;
+use tokio::sync::mpsc::error::TryRecvError;
+
+/// A code that is nowhere else in an answer or in the log.
+const CODE: &str = "258013";
+
+/// What a lock says that knows its code.
+static NOT_IT: LazyLock<ControlError> =
+    LazyLock::new(|| ControlError::Unsuitable(format!("{CODE} is not the code")));
+
+/// What a lock says that wants six digits.
+fn wants_a_code() -> Value {
+    json!({ "code_format": r"^\d{6}$" })
+}
+
+/// The fields of the form that asks the lock `id` for `word`.
+fn fields<'a>(
+    id: &'a str,
+    word: &'a str,
+    code: &'a str,
+    token: &'a str,
+) -> [(&'a str, &'a str); 4] {
+    [
+        ("entity", id),
+        ("action", word),
+        ("code", code),
+        ("token", token),
+    ]
+}
+
+/// The code is in no part of `answer`.
+fn has_no_code(answer: &Answer) {
+    assert!(!format!("{answer:?}").contains(CODE), "{answer:?}");
+}
+
+#[tokio::test]
+async fn the_code_of_the_page_arrives_at_the_lock() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let (door, mut asked) = hub.add_switched("lock", "Door", "locked", Does::AsAsked)?;
+    let page = format!("/device/{door}");
+    let mut browser = hub.signed_in("en").await?;
+    let token = browser.get("/").await?.token()?;
+    for (state, word, lock) in [
+        ("locked", "unlock", Lock::Unlock),
+        ("unlocked", "lock", Lock::Lock),
+    ] {
+        hub.report(&door, state, wants_a_code())?;
+        // The page of the home has no button for it, and that of the lock has
+        // the field.
+        let home = browser.get("/").await?;
+        assert!(
+            !home.body.contains(&format!("value=\"{word}\"")),
+            "{home:?}"
+        );
+        let form = browser.get(&page).await?;
+        assert!(form.body.contains("name=\"code\""), "{form:?}");
+        assert!(form.body.contains(&format!("value=\"{word}\"")), "{form:?}");
+
+        let fields = fields(&door, word, CODE, &token);
+        let answer = browser.submit(&page, &fields).await?;
+        assert_eq!(answer.leads_to(), Some(&*page), "{answer:?}");
+        assert_eq!(answer.header("set-cookie"), None);
+        let code = Some(Code::new(CODE.to_owned()));
+        assert_eq!(asked.try_recv(), Ok(Command::Lock(lock, code)));
+    }
+    assert_eq!(asked.try_recv(), Err(TryRecvError::Empty));
+    hub.stop().await
+}
+
+/// Ask the lock `id` with the script and without it, and expect that the page
+/// says what is wrong with the code. Neither answer has it.
+async fn is_not_right(browser: &mut Browser, id: &str, code: &str) -> Result<(), TestError> {
+    let page = format!("/device/{id}");
+    let token = browser.get("/").await?.token()?;
+    let fields = fields(id, "unlock", code, &token);
+    let answer = browser.post(&page, &fields).await?;
+    assert_eq!(answer.status, 422, "{answer:?}");
+    for says in ["The code is not right<", "Check it and try again.<"] {
+        assert!(answer.body.contains(says), "{answer:?}");
+    }
+    has_no_code(&answer);
+    let answer = browser.submit(&page, &fields).await?;
+    assert_eq!(answer.leads_to(), Some(&*page), "{answer:?}");
+    has_no_code(&answer);
+    let after = browser.get(&page).await?;
+    let says = "role=\"alert\">The code is not right. Check it and try again.<";
+    assert!(after.body.contains(says), "{after:?}");
+    has_no_code(&after);
+    Ok(())
+}
+
+#[tokio::test]
+async fn whoever_types_another_code_is_told_so() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let (door, mut asked) = hub.add_switched("lock", "Door", "locked", Does::AsAsked)?;
+    let (gate, mut gate_asked) =
+        hub.add_switched("lock", "Gate", "locked", Does::Nothing(&NOT_IT))?;
+    for id in [&door, &gate] {
+        hub.report(id, "locked", wants_a_code())?;
+    }
+    let mut browser = hub.signed_in("en").await?;
+    let before = hub.lines.all().len();
+    for code in ["", "25801", "abcdef"] {
+        is_not_right(&mut browser, &door, code).await?;
+    }
+    // Nobody has turned it.
+    assert_eq!(asked.try_recv(), Err(TryRecvError::Empty));
+    // This one has looked at the code itself.
+    is_not_right(&mut browser, &gate, CODE).await?;
+    assert!(gate_asked.try_recv().is_ok());
+    // The log says why, once for each lock, and has no code in it.
+    let lines = hub.lines.all().split_off(before);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].contains("lock.door: "), "{lines:?}");
+    assert!(
+        lines[1].ends_with("lock.gate: … is not the code"),
+        "{lines:?}"
+    );
+    hub.stop().await
+}
+
+/// Without a field for the code there is nothing to press.
+#[tokio::test]
+async fn a_lock_that_wants_a_code_is_turned_on_its_own_page_alone() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let (door, mut asked) = hub.add_switched("lock", "Door", "locked", Does::AsAsked)?;
+    hub.report(&door, "locked", wants_a_code())?;
+    let room = hub.home.areas().create("Hall")?.id;
+    hub.home.entities().set_area(&door, Some(&room))?;
+    let mut browser = hub.signed_in("en").await?;
+    let token = browser.get("/").await?.token()?;
+    let fields = fields(&door, "unlock", CODE, &token);
+    for path in ["/action", &format!("/room/{room}")] {
+        let answer = browser.post(path, &fields).await?;
+        assert_eq!(answer.status, 403, "{path}: {answer:?}");
+        has_no_code(&answer);
+    }
+    assert_eq!(asked.try_recv(), Err(TryRecvError::Empty));
+    hub.stop().await
+}

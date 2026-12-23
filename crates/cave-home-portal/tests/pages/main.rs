@@ -11,6 +11,7 @@ mod device;
 mod home;
 mod html;
 mod live;
+mod locks;
 mod names;
 mod other_names;
 mod other_pages;
