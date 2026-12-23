@@ -3,12 +3,12 @@
 
 use crate::automations::Automations;
 use crate::bus::HomeBus;
-use crate::known::Known;
+use crate::known::{Known, object_id};
 use crate::saving::until_saved;
 use crate::storage::HomeFile;
 use crate::views::{Areas, Devices, Entities, States};
 use crate::{Control, DataFolder, HomeError, Refused, services};
-use cave_home_automation::automation::{AutomationEngine, AutomationHandle};
+use cave_home_automation::automation::{AutomationConfig, AutomationEngine, AutomationHandle};
 use cave_home_automation::clock::Clock;
 use cave_home_automation::scene::SceneRegistry;
 use cave_home_automation::{EventBus, ServiceRegistry, StateMachine};
@@ -184,7 +184,8 @@ impl Home {
     }
 
     /// The bus of the home: `state_changed` for every state, `call_service`
-    /// for every call, and whatever the parts of the program tell each other.
+    /// for every call, `automation_triggered` for every automation that begins,
+    /// and whatever the parts of the program tell each other.
     ///
     /// A listener runs on the thread and inside the call that fires the event,
     /// and everybody else who wants to change something in the home waits for
@@ -273,6 +274,17 @@ fn engine(
 ) -> AutomationEngine {
     let scenes = Arc::new(SceneRegistry::new());
     AutomationEngine::new(states.clone(), services.clone(), bus.clone(), scenes)
+        .with_entity_ids(entity_of)
+}
+
+/// The entity that would stand for `automation` in Home Assistant, by which a
+/// rule from there may ask for it. This home has no such entities yet: two
+/// automations with one name get the same id, where Home Assistant numbers the
+/// second one.
+fn entity_of(automation: &AutomationConfig) -> String {
+    let id = &automation.id;
+    let name = automation.alias.as_ref().unwrap_or(id);
+    format!("automation.{}", object_id(name, "automation", id))
 }
 
 impl PreparedHome {

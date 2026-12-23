@@ -20,12 +20,15 @@ fn every_page() -> Result<Pages, Box<dyn std::error::Error>> {
     let (home, states) = furnished();
     let theme = Theme::cave_home_default();
     let pages = pages(&theme, Lang::En);
+    let first = Entry::First { name: "x" };
     let wrong = Entry::Wrong { name: "x" };
+    let later = Entry::Later { name: "x" };
     Ok(vec![
         ("home", page_of(&home, &states, Lang::En)?),
         ("start", page_of(&Home::new(), &States::new(), Lang::En)?),
-        ("sign-in", html::document(&pages.sign_in(Entry::First))?),
+        ("sign-in", html::document(&pages.sign_in(first))?),
         ("wrong entry", html::document(&pages.sign_in(wrong))?),
+        ("later entry", html::document(&pages.sign_in(later))?),
         ("problem", html::document(&pages.problem(Problem::Hub))?),
     ])
 }
@@ -170,7 +173,8 @@ fn the_colours_of_a_home_are_a_file_of_their_own() -> TestResult {
     let mut addresses = BTreeSet::new();
     for accent in ["#FFB000", "#ffb000", "#336699"] {
         let theme = Theme::new("Home", Mode::Light, accent).map_err(|e| format!("{e:?}"))?;
-        let page = html::document(&pages(&theme, Lang::En).sign_in(Entry::First))?;
+        let first = Entry::First { name: "x" };
+        let page = html::document(&pages(&theme, Lang::En).sign_in(first))?;
         let address = files_of(&page)
             .into_iter()
             .map(|(address, _)| address)
