@@ -13,6 +13,7 @@ use crate::error::{Result, UnifiError};
 use flate2::read::ZlibDecoder;
 use serde::Deserialize;
 use serde_json::Value;
+use std::fmt;
 use std::io::Read;
 
 /// How long one part may be when it is not compressed any more.
@@ -38,7 +39,7 @@ pub enum Action {
 }
 
 /// One message.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Update {
     pub action: Action,
     /// What kind of thing it is about: `camera`, `event`, `nvr`.
@@ -47,6 +48,17 @@ pub struct Update {
     pub id: String,
     /// All of it if it is new, and only what has changed otherwise.
     pub data: Value,
+}
+
+/// Without what is new about it.
+impl fmt::Debug for Update {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Update")
+            .field("action", &self.action)
+            .field("model", &self.model)
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The first part.
@@ -68,7 +80,7 @@ impl Update {
         let (head, rest) = part(message, ACTION)?;
         let (data, _) = part(rest, DATA)?;
         let head: Head = serde_json::from_value(head)
-            .map_err(|error| UnifiError::Decode(format!("an update without its head: {error}")))?;
+            .map_err(|error| UnifiError::unreadable("the head of an update", &error))?;
         Ok(Self {
             action: head.action,
             model: head.model_key,
@@ -110,7 +122,7 @@ fn part(bytes: &[u8], kind: u8) -> Result<(Value, &[u8])> {
     } else {
         serde_json::from_slice(payload)
     };
-    let value = read.map_err(|error| broken(&format!("that is no JSON: {error}")))?;
+    let value = read.map_err(|error| UnifiError::unreadable("an update", &error))?;
     Ok((value, rest))
 }
 

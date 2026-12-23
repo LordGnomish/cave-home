@@ -212,7 +212,6 @@ impl<T: HttpTransport> AccessClient<T> {
         Err(UnifiError::from_status(
             resp.status,
             format!("Access HTTP {}", resp.status),
-            resp.body_text_capped(512),
         ))
     }
 

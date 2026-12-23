@@ -139,7 +139,7 @@ impl HttpRequest {
 
 /// A transport response: status, headers (we keep them all — `set-cookie`
 /// matters), and the raw body bytes.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct HttpResponse {
     /// The HTTP status code.
     pub status: u16,
@@ -148,6 +148,18 @@ pub struct HttpResponse {
     pub headers: Vec<(String, String)>,
     /// The raw response body.
     pub body: Vec<u8>,
+}
+
+/// Without what is in the headers and the body.
+impl fmt::Debug for HttpResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names: Vec<&str> = self.headers.iter().map(|(name, _)| name.as_str()).collect();
+        f.debug_struct("HttpResponse")
+            .field("status", &self.status)
+            .field("headers", &names)
+            .field("body_len", &self.body.len())
+            .finish()
+    }
 }
 
 impl HttpResponse {
@@ -192,21 +204,14 @@ impl HttpResponse {
         self.header_all(name).into_iter().next()
     }
 
-    /// The body decoded as UTF-8 (lossy), capped to `max` bytes for diagnostics.
-    #[must_use]
-    pub fn body_text_capped(&self, max: usize) -> String {
-        let end = self.body.len().min(max);
-        String::from_utf8_lossy(&self.body[..end]).into_owned()
-    }
-
     /// Deserialize the JSON body into `T`.
     ///
     /// # Errors
     /// Fails with [`UnifiError::Decode`] if the body is not valid JSON for `T`.
+    /// It says where, and not what is there.
     pub fn json_body<T: serde::de::DeserializeOwned>(&self) -> Result<T> {
-        serde_json::from_slice(&self.body).map_err(|e| {
-            UnifiError::Decode(format!("{e}; body was: {}", self.body_text_capped(256)))
-        })
+        serde_json::from_slice(&self.body)
+            .map_err(|error| UnifiError::unreadable("an answer", &error))
     }
 }
 
@@ -510,11 +515,11 @@ mod tests {
     }
 
     #[test]
-    fn response_json_body_bad_json_is_decode_error_with_snippet() {
+    fn response_json_body_bad_json_is_decode_error_without_it() {
         let resp = HttpResponse::json(200, b"not json".to_vec());
         let err = resp.json_body::<serde_json::Value>().unwrap_err();
         assert!(matches!(err, UnifiError::Decode(_)));
-        assert!(err.to_string().contains("not json"));
+        assert!(!err.to_string().contains("not json"));
     }
 
     #[tokio::test]

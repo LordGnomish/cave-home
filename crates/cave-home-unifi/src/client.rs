@@ -30,7 +30,7 @@ use parking_lot::Mutex;
 
 use crate::auth::{Credentials, Session};
 use crate::console::Console;
-use crate::error::{Result, UnifiError};
+use crate::error::{Result, UnifiError, reason};
 use crate::metrics::Metrics;
 use crate::transport::{HttpMethod, HttpRequest, HttpResponse, HttpTransport};
 
@@ -285,7 +285,7 @@ impl<T: HttpTransport> ConsoleClient<T> {
             };
         }
         let message = extract_message(resp).unwrap_or_else(|| format!("HTTP {}", resp.status));
-        UnifiError::from_status(resp.status, message, resp.body_text_capped(512))
+        UnifiError::from_status(resp.status, message)
     }
 
     /// GET `url` and decode the JSON body into `R`.
@@ -342,8 +342,7 @@ fn retry_after(resp: &HttpResponse) -> Option<u64> {
     resp.header_value("retry-after")?.trim().parse().ok()
 }
 
-/// Best-effort human message from a UniFi error body: `meta.msg`, then `error`,
-/// then `message`.
+/// The reason in a UniFi error body: `meta.msg`, then `error`, then `message`.
 fn extract_message(resp: &HttpResponse) -> Option<String> {
     let value: serde_json::Value = serde_json::from_slice(&resp.body).ok()?;
     value
@@ -352,7 +351,7 @@ fn extract_message(resp: &HttpResponse) -> Option<String> {
         .and_then(serde_json::Value::as_str)
         .or_else(|| value.get("error").and_then(serde_json::Value::as_str))
         .or_else(|| value.get("message").and_then(serde_json::Value::as_str))
-        .map(ToString::to_string)
+        .map(reason)
 }
 
 #[cfg(test)]

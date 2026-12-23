@@ -22,7 +22,7 @@ use cave_home_unifi_access::{
     AccessEvent, AccessOutcome, DenyReason, Direction, DoorId, DoorPosition, LockState,
 };
 
-use crate::error::UnifiError;
+use crate::error::{UnifiError, reason};
 
 /// The `{ code, msg, data }` envelope every Access response carries.
 #[derive(Debug, Clone, Deserialize)]
@@ -53,14 +53,15 @@ impl<T> AccessEnvelope<T> {
             self.data
                 .ok_or_else(|| UnifiError::Decode("Access response had no data".into()))
         } else if is_signed_out {
-            Err(UnifiError::Unauthorized(self.msg.unwrap_or(self.code)))
+            let message = self.msg.unwrap_or(self.code);
+            Err(UnifiError::Unauthorized(reason(&message)))
         } else {
+            let message = self
+                .msg
+                .unwrap_or_else(|| format!("Access code {}", self.code));
             Err(UnifiError::Http {
                 status: 0,
-                message: self
-                    .msg
-                    .unwrap_or_else(|| format!("Access code {}", self.code)),
-                body: String::new(),
+                message: reason(&message),
             })
         }
     }
@@ -390,7 +391,7 @@ impl AccessNotification {
     /// [`UnifiError::Decode`] if the frame is not the expected JSON object.
     pub fn parse(frame: &str) -> crate::Result<Self> {
         let v: serde_json::Value = serde_json::from_str(frame)
-            .map_err(|e| UnifiError::Decode(format!("access notification: {e}")))?;
+            .map_err(|error| UnifiError::unreadable("a message of Access", &error))?;
         let event = v
             .get("event")
             .and_then(serde_json::Value::as_str)

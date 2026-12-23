@@ -37,7 +37,7 @@ use crate::error::{Result, UnifiError};
 use crate::metrics::Metrics;
 
 /// A WebSocket frame in either direction.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum WsMessage {
     /// A UTF-8 text frame (Network / Access JSON).
     Text(String),
@@ -49,6 +49,20 @@ pub enum WsMessage {
     Pong(Vec<u8>),
     /// The peer closed the stream.
     Close,
+}
+
+/// How long it is, and not what is in it.
+impl fmt::Debug for WsMessage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (kind, length) = match self {
+            Self::Text(text) => ("Text", text.len()),
+            Self::Binary(bytes) => ("Binary", bytes.len()),
+            Self::Ping(bytes) => ("Ping", bytes.len()),
+            Self::Pong(bytes) => ("Pong", bytes.len()),
+            Self::Close => return f.write_str("Close"),
+        };
+        write!(f, "{kind}({length} bytes)")
+    }
 }
 
 impl WsMessage {
@@ -411,7 +425,7 @@ mod real {
         match error {
             Error::Http(response) => {
                 let status = response.status().as_u16();
-                UnifiError::from_status(status, format!("HTTP {status}"), "")
+                UnifiError::from_status(status, format!("HTTP {status}"))
             }
             other => UnifiError::WebSocket(other.to_string()),
         }
