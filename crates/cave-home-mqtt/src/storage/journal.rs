@@ -17,7 +17,7 @@
 use super::record::{
     self, Body, FRONT, HEAD, VERSION, key_and_value, put_record, session_keys, version_in,
 };
-use super::{Disk, Found, StorageError};
+use super::{Disk, Found, InUse, StorageError};
 use crate::broker::kept::{Change, Kept};
 use std::collections::BTreeMap;
 use std::hash::{BuildHasher, RandomState};
@@ -121,6 +121,10 @@ impl Journal {
     /// [`StorageError::Newer`]. The file is left alone then. A file that cannot
     /// be read is no error: it is put aside, and the journal begins a new one.
     pub(super) fn open(mut disk: Box<dyn Disk>) -> Result<(Self, Kept, Found), StorageError> {
+        if let Err(InUse { by }) = disk.claim() {
+            let folder = disk.folder();
+            return Err(StorageError::InUse { folder, by });
+        }
         let read = match disk.read() {
             Ok(None) => Ok((Reader::default(), Found::Nothing)),
             Ok(Some(file)) => Reader::read(file),
@@ -154,6 +158,17 @@ impl Journal {
             stopped: reader.kept.stopped,
         };
         Ok((journal, reader.kept, found))
+    }
+
+    /// Have the file for oneself, if that is not so already.
+    pub(super) fn claim(&mut self) -> io::Result<()> {
+        let claimed = self.disk.claim();
+        claimed.map_err(|_| io::Error::other("another program uses the file"))
+    }
+
+    /// Let others have the file.
+    pub(super) fn release(&mut self) {
+        self.disk.release();
     }
 
     /// How the file is called.

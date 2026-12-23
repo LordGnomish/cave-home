@@ -59,8 +59,26 @@ use thiserror::Error;
 /// When a call returns, what it was given is on disk and outlasts a power cut,
 /// except for [`Self::add`].
 pub trait Disk: Send {
+    /// Have the file for oneself, until [`Self::release`] or the end of the
+    /// program. This comes before anything else. It is no error if the disk
+    /// cannot tell: a home whose disk is broken goes on.
+    ///
+    /// # Errors
+    /// [`InUse`] when another program has it.
+    fn claim(&mut self) -> Result<(), InUse> {
+        Ok(())
+    }
+
+    /// Let others have the file.
+    fn release(&mut self) {}
+
     /// What to call the file in a message to a person.
     fn name(&self) -> String;
+
+    /// What to call the place the file is in.
+    fn folder(&self) -> String {
+        self.name()
+    }
 
     /// The file from its beginning, `None` when there is none.
     ///
@@ -102,6 +120,13 @@ pub trait Disk: Send {
     fn set_aside(&mut self) -> io::Result<String>;
 }
 
+/// Another program has the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InUse {
+    /// The number of its process, if that is known.
+    pub by: Option<u32>,
+}
+
 /// What there was when a [`Storage`] was opened.
 #[derive(Debug)]
 pub enum Found {
@@ -132,6 +157,22 @@ pub enum StorageError {
          another folder to start without what your devices have said before."
     )]
     Newer { file: String, version: u16 },
+    /// Another program keeps its messages there. Two of them would each undo
+    /// what the other one writes.
+    #[error(
+        "{folder} is in use by another cave-home that is running{} — stop that one first, or \
+         give this one another folder",
+        process(*.by)
+    )]
+    InUse {
+        folder: String,
+        /// The number of its process, if that is known.
+        by: Option<u32>,
+    },
+}
+
+fn process(number: Option<u32>) -> String {
+    number.map_or_else(String::new, |number| format!(" (process {number})"))
 }
 
 /// So far the calendar and the clock that only goes forward may drift apart
@@ -144,7 +185,7 @@ pub struct Storage {
     journal: Journal,
     /// A moment on both clocks: the last one at which something was saved.
     last: Option<Clock>,
-    /// The broker has been stopped, and what it knew is written.
+    /// The broker has been stopped: only another stop writes anything.
     is_closed: bool,
 }
 
@@ -153,8 +194,9 @@ impl Storage {
     /// [`Broker::restore`](crate::broker::Broker::restore).
     ///
     /// # Errors
-    /// [`StorageError::Newer`] when the file is from a later version. There is no
-    /// other one: with a file that cannot be read, nothing has been kept.
+    /// [`StorageError::Newer`] when the file is from a later version, and
+    /// [`StorageError::InUse`] when another program has it. There is no other
+    /// one: with a file that cannot be read, nothing has been kept.
     pub fn open(disk: impl Disk + 'static) -> Result<(Self, Kept, Found), StorageError> {
         let (journal, kept, found) = Journal::open(Box::new(disk))?;
         let storage = Self {
@@ -195,11 +237,16 @@ impl Storage {
         if self.is_closed && !stopped {
             return Ok(false);
         }
-        let result = self.try_to_save(stopped, clock, take);
+        // After a stop somebody else may have the file already.
+        let claimed = self.journal.claim();
+        let result = claimed.and_then(|()| self.try_to_save(stopped, clock, take));
         if result.is_err() {
             self.journal.is_lost();
         }
-        self.is_closed = stopped && result.is_ok();
+        if stopped {
+            self.journal.release();
+        }
+        self.is_closed = stopped;
         result
     }
 

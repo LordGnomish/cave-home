@@ -1,20 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A [`Disk`] with real files.
 
-use super::Disk;
+use super::{Disk, InUse};
+use rustix::fs::{FlockOperation, flock};
+use rustix::io::Errno;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-/// The file, and what the two others are called that there can be next to it.
+/// The file, and what the others are called that there can be next to it.
 const FILE: &str = "messages";
 const NEW: &str = "messages.new";
 const ASIDE: &str = "messages.unreadable";
+const LOCK: &str = "messages.lock";
 
-/// A folder with the file in it. It is made when something is written for the
-/// first time.
+/// A folder with the file in it. It is made if it is not there.
 ///
-/// One program at a time can use it; nothing keeps a second one from trying.
+/// One program at a time can use it. It has a lock (flock(2)) on a file that is
+/// there for nothing else, `messages.lock`, with the number of its process in it.
+/// The system takes the lock away when the program ends, however it ends, and the
+/// file stays.
+///
 /// What devices say is nobody else's business, so only the user the program runs
 /// as may read the files.
 #[derive(Debug)]
@@ -24,6 +30,8 @@ pub struct Folder {
     file: Option<File>,
     /// The new one, while there is one.
     new: Option<File>,
+    /// The file with the lock, for as long as that is held.
+    lock: Option<File>,
 }
 
 impl Folder {
@@ -34,7 +42,16 @@ impl Folder {
             path: path.into(),
             file: None,
             new: None,
+            lock: None,
         }
+    }
+
+    /// The file for the lock, open.
+    fn lock_file(&self) -> io::Result<File> {
+        fs::create_dir_all(&self.path)?;
+        let mut options = options();
+        let options = options.read(true).write(true).create(true).truncate(false);
+        options.open(self.path.join(LOCK))
     }
 
     /// Have the names in the folder on disk as they are now. A name is not
@@ -73,6 +90,44 @@ fn written(path: &Path) -> String {
 }
 
 impl Disk for Folder {
+    fn claim(&mut self) -> Result<(), InUse> {
+        if self.lock.is_some() {
+            return Ok(());
+        }
+        let Ok(mut file) = self.lock_file() else {
+            return Ok(());
+        };
+        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => {
+                // It is only told to a person who starts a second one, and need
+                // not outlast a power cut.
+                let number = std::process::id().to_string();
+                let _ = file
+                    .set_len(0)
+                    .and_then(|()| file.write_all(number.as_bytes()));
+                self.lock = Some(file);
+                Ok(())
+            }
+            Err(Errno::WOULDBLOCK) => {
+                let mut number = String::new();
+                let _ = file.take(20).read_to_string(&mut number);
+                Err(InUse {
+                    by: number.parse().ok(),
+                })
+            }
+            // There are file systems that have no locks.
+            Err(_) => Ok(()),
+        }
+    }
+
+    fn release(&mut self) {
+        self.lock = None;
+    }
+
+    fn folder(&self) -> String {
+        written(&self.path)
+    }
+
     fn name(&self) -> String {
         written(&self.path.join(FILE))
     }

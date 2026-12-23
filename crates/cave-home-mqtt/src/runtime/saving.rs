@@ -175,7 +175,9 @@ impl Server {
     ///
     /// # Errors
     /// [`StorageError::Newer`] when a later version of this program has written
-    /// the file. It is not touched.
+    /// the file. It is not touched. [`StorageError::InUse`] when another program
+    /// has the folder; a server lets go of it when it has been stopped, or when
+    /// its program has ended.
     pub fn with_storage(self, disk: impl Disk + 'static) -> Result<Self, StorageError> {
         if self.hub.saving.get().is_some() {
             return Ok(self);

@@ -55,7 +55,7 @@ and everything that takes time unit-testable without sockets.
 - ✅ `cargo test -p cave-home-mqtt` — **516** unit/integration tests pass, 113
   of them on sessions, Wills and topic rules (`tests/sessions/`) and 37 on what
   is there after a restart (`tests/storage/`).
-- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+333** runtime
+- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+334** runtime
   tests (framing, and e2e over sockets: TCP, TLS handshake, WebSocket,
   QoS 1 round-trip, persistent session over the wire; 31 of them drive
   the listeners with MQTT 3.1.1 bytes; 30 cover refused CONNECT, session
@@ -75,10 +75,10 @@ and everything that takes time unit-testable without sockets.
   the memory it holds; 40 the sessions and the retained messages: 32 over TCP
   for devices of both versions, 3 the timer, 1 a line of the log, 4 the memory
   of what is kept; 7 a call that is begun and left, a hook that panics, and turns
-  for everybody; 26 what is there after a restart of the server, 14 of them
+  for everybody; 27 what is there after a restart of the server, 15 of them
   with real files, slow and broken disks and a program that is killed, and the
   limits on connections, subscriptions and unreleased messages, a hook that
-  panics on a packet). 849 total; the
+  panics on a packet). 850 total; the
   tests of the wait for
   CONNECT take about 17 seconds, those of `tests/runtime_backlog.rs` about 20,
   those of Keep Alive about 9, those of the client inside the process about 3,
@@ -885,7 +885,7 @@ let server = Server::new(broker).with_storage(folder)?;   // after the limits, b
 it out (`broker/kept.rs`, `Broker::{restore,take_changes,take_pressing}`): keys
 without their history, so a topic with sixty messages since the last time is one
 change. `storage/journal.rs` writes that down and `storage/record.rs` says in what
-form. A `Disk` is where: seven calls, `Folder` has real files, and the tests have
+form. A `Disk` is where: ten calls, three of them optional, `Folder` has real files, and the tests have
 one that fails, is slow or stops in the middle. `runtime/saving.rs` does it at the
 right moment, in a thread of its own.
 
@@ -986,7 +986,13 @@ let folder = Folder::at(data_dir.join("messaging"));
 let server = Server::new(broker).with_storage(folder).map_err(io::Error::other)?;
 ```
 
-Not done: nothing keeps two programs from using one folder. There is no way to
+**One program, one folder.** The server has a lock (flock) on `messages.lock` in
+the folder. A second one does not start and says which process has it
+(`StorageError::InUse`). The system takes the lock away when the program ends,
+also when it is killed. A disk or a file system that has no locks does not keep a
+home from starting.
+
+Not done: there is no way to
 have an acknowledgement wait for the disk. The file is not encrypted.
 
 ## Topic rules
