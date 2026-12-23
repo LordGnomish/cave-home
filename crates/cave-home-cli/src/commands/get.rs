@@ -54,7 +54,7 @@ pub fn run(matches: &ArgMatches, verbose: bool) -> i32 {
     };
     match fetch(server, path) {
         Ok(response) if !is_success(&response) => {
-            let why = extract_message(extract_body(&response));
+            let why = extract_reason(&response);
             let why = why.as_deref().unwrap_or("it gave no reason");
             eprintln!("cavehomectl: your home at {server} did not answer that: {why}");
             1
@@ -106,9 +106,15 @@ fn is_success(response: &str) -> bool {
     code.is_some_and(|code| code.len() == 3 && code.starts_with('2'))
 }
 
-/// The sentence of a failure (`"message":"…"`), if there is one.
+/// The sentence of a failure, if there is one: all of the body when it is plain
+/// text, and `"message":"…"` when it is an object.
 #[must_use]
-fn extract_message(body: &str) -> Option<String> {
+fn extract_reason(response: &str) -> Option<String> {
+    let (head, body) = response.split_once("\r\n\r\n")?;
+    let head = head.to_ascii_lowercase();
+    if head.contains("\r\ncontent-type: text/plain") {
+        return Some(body.trim().to_owned()).filter(|sentence| !sentence.is_empty());
+    }
     let (_, rest) = body.split_once("\"message\":\"")?;
     let mut message = String::new();
     let mut letters = rest.chars();
@@ -189,7 +195,7 @@ mod tests {
     fn a_refusal_is_told_from_a_list() {
         assert!(is_success("HTTP/1.1 200 OK\r\n\r\n{}"));
         for refusal in [
-            "HTTP/1.1 421 Misdirected Request\r\n\r\n{}",
+            "HTTP/1.1 403 Forbidden\r\n\r\n{}",
             "HTTP/1.1 500 Internal Server Error\r\n\r\n",
             "",
             "nothing 2",
@@ -200,13 +206,26 @@ mod tests {
 
     #[test]
     fn the_sentence_of_a_refusal_is_found() {
-        let body = r#"{"code":421,"kind":"Status","message":"use \"this\" instead","reason":""}"#;
-        assert_eq!(
-            extract_message(body).as_deref(),
-            Some("use \"this\" instead")
+        let object = r#"{"code":429,"kind":"Status","message":"use \"this\" instead","reason":""}"#;
+        let (object_head, text_head) = (
+            "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\n\r\n",
+            "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n",
         );
-        for without in ["", "{}", r#"{"message":"no end"#] {
-            assert_eq!(extract_message(without), None, "{without}");
+        for refusal in [
+            format!("{object_head}{object}"),
+            format!("{text_head}use \"this\" instead\n"),
+        ] {
+            let reason = extract_reason(&refusal);
+            assert_eq!(reason.as_deref(), Some("use \"this\" instead"), "{refusal}");
+        }
+        for without in [
+            String::new(),
+            object_head.to_owned(),
+            text_head.to_owned(),
+            format!("{object_head}{{}}"),
+            format!("{object_head}{{\"message\":\"no end"),
+        ] {
+            assert_eq!(extract_reason(&without), None, "{without}");
         }
     }
 

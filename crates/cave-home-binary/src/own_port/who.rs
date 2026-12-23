@@ -8,7 +8,7 @@
 //!
 //! | a request | because | or else |
 //! |---|---|---|
-//! | names this computer and the port in `Host` | the name of a page can lead to this computer, too; for the browser the port is then a part of that page | 421 |
+//! | names this computer and the port in `Host` | the name of a page can lead to this computer, too; for the browser the port is then a part of that page | 403 |
 //! | does not come from a page: no `Origin` and no `Sec-Fetch-Site`, or those of the port itself | with them a browser says which page has sent it (Fetch, "`Origin` header"; Fetch Metadata Request Headers, section 2.4) | 403 |
 //! | has an object in it that says that it is one: JSON, YAML or a patch | a browser asks the port first before it sends one for a page (Fetch, "CORS-safelisted request-header"), and is not allowed to | 415 |
 //!
@@ -90,7 +90,7 @@ impl Here<'_> {
         if !self.is_asked(&asked, &head.uri) {
             let own = SocketAddr::new(self.address.ip().to_canonical(), self.address.port());
             let why = format!("your home does not know this address: use {scheme}://{own} instead");
-            return Err(Refusal::new(StatusCode::MISDIRECTED_REQUEST, why));
+            return Err(Refusal::new(StatusCode::FORBIDDEN, why));
         }
         if !is_of_a_program(&head.headers, &format!("{scheme}://{}", asked.authority)) {
             let why = "a web page gets no answer here: this is for programs, and nothing was done";

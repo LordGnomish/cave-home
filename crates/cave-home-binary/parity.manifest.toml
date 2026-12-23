@@ -140,7 +140,7 @@ spec = "The home's own port is for programs on this computer: 127.0.0.1:6443 by 
 ours = "src/config.rs::ConfigLayer::defaults, src/server.rs::{RuntimeConfig::server,announce,open_to_others}"
 
 [[mapped]]
-spec = "The home's own port answers programs and no web page. Before anything is done and before the body of a request is there: `Host`, or the whole address in the first line, names this computer with the port (a loopback address, localhost, the address that was reached, what stands after --bind, and the name of the computer, also with .local, when others can reach the port), or it is 421 with the address to use; `Origin` and `Sec-Fetch-Site` are those of the port itself if they are there, or it is 403, and no answer has a CORS header; POST, PUT, PATCH, and DELETE with a body, say that they have JSON, YAML or a patch, or it is 415"
+spec = "The home's own port answers programs and no web page. Before anything is done and before the body of a request is there: `Host`, or the whole address in the first line, names this computer with the port (a loopback address, localhost, the address that was reached, what stands after --bind, and the name of the computer, also with .local, when others can reach the port), or it is 403 with the address to use, alone, as `kubectl` shows it in each of its steps; `Origin` and `Sec-Fetch-Site` are those of the port itself if they are there, or it is 403, and no answer has a CORS header; POST, PUT, PATCH, and DELETE with a body, say that they have JSON, YAML or a patch, or it is 415"
 ours = "src/own_port/who.rs"
 
 [[mapped]]

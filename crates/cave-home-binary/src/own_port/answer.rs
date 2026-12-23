@@ -79,8 +79,19 @@ pub fn answer(response: HttpResponse) -> Answer {
 
 impl From<Refusal> for Answer {
     fn from(refusal: Refusal) -> Self {
-        let mut answer = answer(apirest::refusal(refusal.status.as_u16(), &refusal.why));
-        if refusal.status == StatusCode::TOO_MANY_REQUESTS {
+        let Refusal { status, why } = refusal;
+        // Before anything else `kubectl` asks which kinds of objects there are.
+        // What it hears then it shows only if it is this code and nothing but
+        // the sentence (`NewGenericServerResponse`,
+        // `staging/src/k8s.io/apimachinery/pkg/api/errors/errors.go`, release
+        // 1.36). The other refusals are about objects, and there it reads them
+        // from a `Status`.
+        let mut answer = answer(if status == StatusCode::FORBIDDEN {
+            HttpResponse::text(status.as_u16(), why)
+        } else {
+            apirest::refusal(status.as_u16(), &why)
+        });
+        if status == StatusCode::TOO_MANY_REQUESTS {
             let seconds = HeaderValue::from(TIME_TO_COME_AGAIN.as_secs());
             answer.headers_mut().insert(RETRY_AFTER, seconds);
         }
