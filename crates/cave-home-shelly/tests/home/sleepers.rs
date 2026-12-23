@@ -10,6 +10,7 @@ use futures::SinkExt;
 use serde_json::json;
 use std::time::Duration;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 pub fn bath() -> Model {
     let mut model = Model::new("shellyhtg3", "S3SN-0U12A", "00005E005371")
@@ -374,5 +375,28 @@ async fn a_sensor_that_sleeps_is_left_alone() -> TestResult {
     tokio::time::sleep(impatient().answer * 4).await;
     assert_eq!(sensor.lines(), 2);
     assert_eq!(hub.state("sensor.bath_humidity").as_deref(), Some("55.0"));
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_sensor_that_names_how_it_speaks_hears_it_again() -> TestResult {
+    let hub = Hub::with(Vec::new())?;
+    let door = hub.visitors()?;
+    for (offered, is_heard) in [("json-rpc", true), ("chat,json-rpc", true), ("chat", false)] {
+        let mut call = format!("ws://{door}/api/shelly/ws").into_client_request()?;
+        let headers = call.headers_mut();
+        headers.insert("Sec-WebSocket-Protocol", offered.parse()?);
+        let stream = tokio::net::TcpStream::connect(door).await?;
+        let line = tokio_tungstenite::client_async(call, stream).await;
+        let named = line.ok().and_then(|(_, answer)| {
+            let name = answer.headers().get("Sec-WebSocket-Protocol")?;
+            name.to_str().map(str::to_owned).ok()
+        });
+        assert_eq!(
+            named.as_deref(),
+            is_heard.then_some("json-rpc"),
+            "{offered}"
+        );
+    }
     hub.stop().await
 }

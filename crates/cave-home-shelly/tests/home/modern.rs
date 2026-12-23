@@ -549,6 +549,7 @@ async fn receive(mut stream: TcpStream, inner: Arc<Inner>) {
 /// Answer what the other side asks and tell it what happens.
 async fn talk(mut line: WebSocketStream<TcpStream>, inner: Arc<Inner>) {
     let mut tells = inner.tells.subscribe();
+    let mut last = 0;
     loop {
         tokio::select! {
             biased;
@@ -570,9 +571,13 @@ async fn talk(mut line: WebSocketStream<TcpStream>, inner: Arc<Inner>) {
                     inner.model.lock().answers.get(&method),
                     Some(Fault::HangUp)
                 );
-                if hangs_up {
+                // Each question has another number, or nobody could tell what is
+                // the answer to what.
+                let number = frame["id"].as_u64().unwrap_or_default();
+                if hangs_up || number <= last {
                     return;
                 }
+                last = number;
                 if let Some(answer) = inner.answer(&frame).await {
                     if line.send(Message::Text(answer)).await.is_err() {
                         return;

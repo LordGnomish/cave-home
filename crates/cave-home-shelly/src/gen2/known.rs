@@ -258,4 +258,77 @@ mod tests {
             assert_eq!(mac_in(id), None, "{id}");
         }
     }
+
+    #[test]
+    fn a_device_has_only_so_many_parts() -> Result<(), &'static str> {
+        let info = Info::read(&info()).ok_or("no device")?;
+        let mut known = Known::new(info, Fields::new(), Fields::new());
+        let many = |count: usize, value: u64| -> Fields {
+            let parts = (0..count).map(|id| (format!("switch:{id}"), json!({"apower": value})));
+            parts.collect()
+        };
+        let count = |known: &Known| known.parts("switch").count();
+        known.is_now(many(PARTS, 1));
+        assert_eq!(count(&known), PARTS);
+        // Those it has go on changing, and one more is not taken.
+        known.is_now(many(PARTS, 2));
+        assert_eq!(known.status["switch:0"]["apower"], json!(2));
+        known.is_now(many(PARTS + 1, 3));
+        assert_eq!(known.status["switch:0"]["apower"], json!(2));
+        assert_eq!(count(&known), PARTS);
+        Ok(())
+    }
+
+    #[test]
+    fn a_component_is_learned_once() -> Result<(), &'static str> {
+        let info = Info::read(&info()).ok_or("no device")?;
+        let mut known = Known::new(info, Fields::new(), Fields::new());
+        let one = |id: usize, value: u64| {
+            json!({
+                "key": format!("number:{id}"), "config": {"name": "x"}, "attrs": {"role": "y"},
+                "status": {"value": value},
+            })
+        };
+        known.learn(&[one(200, 1), json!({"status": {}}), one(201, 1)]);
+        known.learn(&[one(200, 2)]);
+        assert_eq!(known.extra, ["number:200", "number:201"]);
+        assert_eq!(
+            known.settings("number:200"),
+            &json!({"name": "x", "role": "y"})
+        );
+        assert_eq!(known.status["number:200"], json!({"value": 2}));
+        let many: Vec<Value> = (0..PARTS + 5).map(|id| one(id, 1)).collect();
+        known.learn(&many);
+        assert_eq!(known.extra.len(), PARTS);
+        Ok(())
+    }
+
+    #[test]
+    fn it_sleeps_if_it_wakes_up() -> Result<(), &'static str> {
+        let info = Info::read(&info()).ok_or("no device")?;
+        let mut known = Known::new(info, Fields::new(), Fields::new());
+        for (period, seconds) in [(json!(null), None), (json!(0), None), (json!(60), Some(60))] {
+            known.status = json!({"sys": {"wakeup_period": period}});
+            assert_eq!(known.sleeps().map(|period| period.as_secs()), seconds);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_sensor_has_a_hub_if_it_calls_somebody() -> Result<(), &'static str> {
+        let info = Info::read(&info()).ok_or("no device")?;
+        let mut known = Known::new(info, Fields::new(), Fields::new());
+        let server = "ws://192.0.2.10:8126/";
+        for (ws, has_none) in [
+            (json!(null), false),
+            (json!({"enable": false, "server": null}), true),
+            (json!({"enable": true, "server": null}), true),
+            (json!({"enable": false, "server": server}), true),
+            (json!({"enable": true, "server": server}), false),
+        ] {
+            known.config = json!({"ws": ws});
+            assert_eq!(known.has_no_hub(), has_none, "{ws}");
+        }
+        Ok(())
+    }
 }
