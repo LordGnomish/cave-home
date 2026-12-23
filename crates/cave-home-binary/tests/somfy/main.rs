@@ -26,7 +26,7 @@ type TestResult = Result<(), TestError>;
 /// Upper bound for any single step.
 const WAIT: Duration = Duration::from_secs(60);
 
-const RULE: &str = r#"
+const RULE: &str = "
 - id: awning_in
   alias: Bring the awning in when the wind rises
   triggers:
@@ -37,7 +37,7 @@ const RULE: &str = r#"
     - action: cover.close_cover
       target:
         entity_id: cover.terrace_awning
-"#;
+";
 
 async fn within<F: Future>(what: &str, step: F) -> Result<F::Output, TestError> {
     tokio::time::timeout(WAIT, step)

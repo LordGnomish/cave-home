@@ -214,10 +214,9 @@ const SENSORS: [Sensor; 18] = [
 
 /// The units a box measures in (`OVERKIZ_UNIT_TO_HA`, `const.py`), for the
 /// classes above.
-const UNITS: [(&str, &str, &str); 3] = [
+const UNITS: [(&str, &str, &str); 2] = [
     ("core:TemperatureInKelvin", "temperature", "K"),
     ("core:ElectricalPowerInKW", "power", "kW"),
-    ("core:PowerPerSquareMeter", "irradiance", "W/m²"),
 ];
 
 /// Everything that `device` is in the home. `control` is the way to it.

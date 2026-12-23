@@ -46,7 +46,7 @@ const FIRST_WORD: Duration = Duration::from_secs(3);
 
 /// Waits until a device `has_spoken`, or was tried in vain, and not longer than
 /// [`FIRST_WORD`].
-pub async fn first_word(has_spoken: impl Fn() -> bool + Send) {
+pub async fn first_word(has_spoken: impl Fn() -> bool + Send + Sync) {
     let waiting = async {
         while !has_spoken() {
             sleep(Duration::from_millis(20)).await;
