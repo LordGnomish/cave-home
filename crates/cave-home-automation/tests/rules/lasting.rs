@@ -475,7 +475,10 @@ async fn a_condition_asks_how_long_a_state_has_lasted() -> TestResult {
         milliseconds: 60 * MINUTE * 1000,
     };
     let cold = off(&["off"]);
-    assert!(!cold.evaluate(&home.states)?, "there is no such entity");
+    assert!(
+        cold.evaluate(&home.states).is_err(),
+        "there is no such entity"
+    );
     home.set("climate.attic", "off")?;
     home.wait(60 * MINUTE - 1).await;
     assert!(!cold.evaluate(&home.states)?);
