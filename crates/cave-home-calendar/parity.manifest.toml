@@ -7,13 +7,19 @@
 # RFC 4791 (CalDAV, for the deferred server scope). The Radicale source has NOT
 # been read or ported.
 #
-# Honest scoping: the full calendar pillar is the *pure-logic engine* (iCalendar
-# parsing + the recurrence expansion brain + agenda queries + grandma-friendly
-# EN/DE/TR phrasing) PLUS the CalDAV HTTP server (REPORT/PROPFIND/PUT), sync
-# tokens / etags, a storage backend, the time-zone database (TZID/VTIMEZONE),
-# and VTODO/VJOURNAL handling. The engine is implemented & tested here in full;
-# everything network/storage/TZ-data-bound is deferred to Phase 1b (ROADMAP M10)
-# and enumerated in [[unmapped]] below. Phase 1 treats times as floating/local.
+# Two things are in this crate:
+#
+# - src/feed and src/home, the calendars of a running home. They read what
+#   others keep (files, addresses on the internet) and show it as Home Assistant
+#   2026.5.2 does (Apache-2.0, read in its source: a behavioural
+#   reimplementation, nothing transcribed line by line).
+# - the first engine (src/date.rs, ical/, event.rs, rrule.rs, agenda.rs,
+#   label.rs), std only. It treats times as floating and knows the common rules
+#   only; its tests hold it to that. A running home uses it for nothing. What it
+#   alone has are the words for an appointment in EN/DE/TR (src/label.rs).
+#
+# The CalDAV HTTP server, its sync tokens and its storage are deferred to
+# Phase 1b (ROADMAP M10) and enumerated in [[unmapped]] below.
 
 [crate]
 name             = "cave-home-calendar"
@@ -35,18 +41,39 @@ ported_at        = "2026-05-29"
 linux_min_kernel = "7.1"
 
 [ratios]
-# fill_ratio is against the FULL crate scope (pure-logic engine + CalDAV HTTP
-# server + sync/etag + storage + TZ database + VTODO/VJOURNAL). The engine — the
-# std-only civil-date model, iCalendar unfolding/parsing, the full recurrence
-# expansion (DAILY/WEEKLY/MONTHLY/YEARLY with INTERVAL/COUNT/UNTIL/BYDAY/
-# BYMONTHDAY/BYMONTH/WKST + EXDATE), agenda + next-occurrence queries, and the
-# grandma-friendly EN/DE/TR phrasing — is implemented and tested in full. The
-# server/storage/TZ halves are all ADR-027 / ROADMAP-M10 Phase-1b deferrals.
-fill_ratio              = 0.30
-fill_ratio_basis        = "civil date/time model + iCalendar (RFC 5545) unfolding/VEVENT parse + recurrence (RRULE) expansion with EXDATE + agenda/next-occurrence + EN/DE/TR phrasing, fully implemented & tested; CalDAV server + sync/etag + storage + TZID/VTIMEZONE + VTODO/VJOURNAL deferred"
+# Counted, not estimated: 22 entries under [[mapped]] and [[spec_section]], 12
+# under [[unmapped]].
+fill_ratio              = 0.65
+fill_ratio_basis        = "22 [[mapped]] and [[spec_section]] of 34 entries with [[unmapped]] in this file"
 test_port_ratio         = 0.0   # clean-room: tests designed from the RFC worked examples, not ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries a phase disposition + note
-honest_ratio            = 1.00  # 0.30 / (0.30 + (1-0.30)*(1-1.00)) = 1.00
+honest_ratio            = 1.00  # 0.65 / (0.65 + (1-0.65)*(1-1.00))
+
+# ---- mapped (Home Assistant 2026.5.2, behaviour) -----------------------------
+
+[[mapped]]
+upstream = "homeassistant/components/calendar/__init__.py::CalendarEntity (state, state_attributes)"
+ours     = "src/home/calendars.rs::View — `on` while an event goes on, else `off` with the next one of the coming five years (365 days for a remote calendar there)"
+
+[[mapped]]
+upstream = "homeassistant/components/calendar/__init__.py::async_get_events_service"
+ours     = "src/home/service.rs — at most 5000 events in an answer"
+
+[[mapped]]
+upstream = "homeassistant/components/calendar/trigger.py"
+ours     = "cave-home-automation, src/automation/watch/calendars.rs and src/rules/calendars.rs — it looks once a minute instead of every fifteen, and an event that is new and begins before the next look counts"
+
+[[mapped]]
+upstream = "homeassistant/components/local_calendar/calendar.py (reading)"
+ours     = "src/home/calendars.rs::FileReader — a file in the folder of the home, read again when somebody has changed it"
+
+[[mapped]]
+upstream = "homeassistant/components/remote_calendar/{client,coordinator}.py"
+ours     = "src/home/{address,fetch,kept,calendars}.rs — with ETag, limits, pauses that grow and the last good content on disk, which are not there; it stays available when a server does not answer"
+
+[[mapped]]
+upstream = "ical 13.2.2: calendar_stream.py, event.py, recur_adapter.py, iter.py, compat/ (what Home Assistant reads calendars with)"
+ours     = "src/feed/ — 15,000 random calendars give the same events. Not the same: a cancelled event is not there; the change of an event whose time is that of Greenwich takes its place, and is not shown beside it; `UNTIL` with a day includes that day; BYWEEKNO, BYYEARDAY, BYHOUR and rules more often than daily count; one wrong event does not take the calendar out"
 
 # ---- spec_section (clean-room reimpl present in this crate) -----------------
 
@@ -98,6 +125,22 @@ ours = "src/agenda.rs::{agenda,next_occurrence,Occurrence}"
 spec = "Grandma-friendly EN/DE/TR phrasing — occurrence line, recurrence phrase, event headline (Charter §6.3, ADR-007, ADR-027)"
 ours = "src/label.rs::{occurrence_phrase,recurrence_phrase,event_headline,weekday_name}"
 
+[[spec_section]]
+spec = "RFC 5545 §3.1, §3.3 lines of bytes, folded in the middle of a letter as well, texts, dates, lengths and offsets, with the line of what is wrong"
+ours = "src/feed/{lines,when,problem}.rs"
+
+[[spec_section]]
+spec = "RFC 5545 §3.3.10 RECUR, all of it; 19,897 random rules give the answers of python-dateutil"
+ours = "src/feed/repeat.rs"
+
+[[spec_section]]
+spec = "RFC 5545 §3.6.5 VTIMEZONE, names of the tz database, and the names that Windows gives to zones (CLDR)"
+ours = "src/feed/zone.rs"
+
+[[spec_section]]
+spec = "RFC 5545 §3.8.4.4, §3.8.5 RECURRENCE-ID with RANGE, EXDATE, RDATE with PERIOD, SEQUENCE, STATUS"
+ours = "src/feed/{read,series}.rs"
+
 # ---- unmapped (NOT in this crate; ADR-027 / ROADMAP M10 disposition) --------
 
 [[unmapped]]
@@ -116,19 +159,29 @@ priority = "phase-1b"
 note     = "ADR-027 / ROADMAP M10: durable storage of calendars/resources on disk. Storage/IO-bound; the engine here is storage-agnostic (it parses and reasons over in-memory text). No new calendar logic."
 
 [[unmapped]]
-area     = "Time-zone database — TZID / VTIMEZONE resolution"
+area     = "homeassistant/components/calendar: create_event, delete_event, update_event; local_calendar as a calendar that the home writes"
 priority = "phase-1b"
-note     = "ADR-027: Phase 1 deliberately treats all times as floating/local (documented in src/date.rs and lib.rs). Full TZID resolution against a VTIMEZONE / IANA tz database is TZ-data-bound and a Phase-1b refinement; the date model already separates civil date from any offset."
+note     = "The home reads calendars and writes none. What it writes belongs to the calendar server of ADR-027."
+
+[[unmapped]]
+area     = "homeassistant/components/calendar: the pages and the websocket commands (calendars, events of a time, subscribe)"
+priority = "phase-1b"
+note     = "The Portal has no page for them yet. home::Calendars has no function to ask for events beside the service calendar.get_events, which answers the same."
+
+[[unmapped]]
+area     = "homeassistant/components/caldav, google, office365 and other accounts"
+priority = "phase-1b"
+note     = "Most of them give an address of the calendar as a file, which works here."
+
+[[unmapped]]
+area     = "Storage of the settings in the program"
+priority = "phase-1b"
+note     = "Which calendars a home has comes from whoever starts it: home::CalendarsConfig."
 
 [[unmapped]]
 area     = "VTODO / VJOURNAL component handling"
 priority = "phase-1b"
 note     = "ADR-027: Phase 1 ships the VEVENT (appointment) path — the household headline value. VTODO (to-dos) and VJOURNAL (notes) reuse the same content-line + recurrence plumbing with additional component properties; deferred to Phase 1b."
-
-[[unmapped]]
-area     = "Recurrence parts beyond Phase 1 (BYSETPOS / BYYEARDAY / BYWEEKNO / BYHOUR / BYMINUTE / BYSECOND / RDATE)"
-priority = "phase-2"
-note     = "ADR-027: the common household rules (daily/weekly/monthly/yearly with INTERVAL/COUNT/UNTIL/BYDAY/BYMONTHDAY/BYMONTH/WKST) are implemented. The rarer RECUR parts are parsed-but-ignored today and become a Phase-2 completion of the expansion engine; same RRULE plumbing, additional filters."
 
 [[unmapped]]
 area     = "CardDAV / vCard (RFC 6352 / RFC 6350) contacts"
@@ -149,6 +202,20 @@ note     = "Charter §8 no-backcompat + §7 always-latest: cave-home targets cur
 area     = "32-bit ARM / pre-Linux 7.1 kernels"
 priority = "permanent"
 note     = "Charter §6.2 / ADR-003 — Linux 7.1+ only."
+
+# ---- tests of the running home ----------------------------------------------
+
+[[spec_test]]
+designed_for = "700 random rules against python-dateutil, 200 random calendars against ical; broken files by line; changes of single events; zones with VTIMEZONE; the nights in which clocks are turned; any text"
+ours         = "tests/feed/ (made with tests/tools/)"
+
+[[spec_test]]
+designed_for = "A running home with a clock of the test and rules from a text: a day of states, a clock that is set, a restart in the middle of an event, the evening before the bins; a web server on 127.0.0.1: ETag, pauses, limits, redirects, a start without internet"
+ours         = "tests/home/"
+
+[[spec_test]]
+designed_for = "No line of the log, also none of a library, and no `{:?}` says an address, a password or what an event is about"
+ours         = "tests/log.rs"
 
 # ---- spec_test (clean-room: tests designed from the RFC worked examples) ----
 

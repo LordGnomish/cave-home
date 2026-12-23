@@ -1,14 +1,22 @@
 //! `cave-home-calendar` — the household calendar engine (ADR-027, ROADMAP M10).
 //!
-//! This crate is the **pure-logic core** of cave-home's family calendar: it
-//! reads iCalendar appointments, understands how they repeat, and answers
-//! "what's coming up?" — all in plain household language (EN / DE / TR), never
-//! protocol jargon.
+//! | | |
+//! |---|---|
+//! | [`feed`] | reads a calendar as others keep it (RFC 5545, RFC 7986): every rule by which something repeats, days that are left out or moved, time zones; and says by line what is wrong in it |
+//! | [`home`] | the calendars of a running home: files, and addresses on the internet; the entity `calendar.…`, the service `calendar.get_events`, and rules with `trigger: calendar` |
+//! | the other modules | the first engine of this crate, which puts appointments into words for a tile or a voice ([`label`]) |
 //!
-//! # Scope (Phase 1 MVP)
+//! # The first engine
 //!
-//! Implemented, real and tested here — std-only, no external crates, no clock
-//! and no network:
+//! It is `std` only and has no clock. It says "Trash day — every Tuesday" in
+//! English, German and Turkish, which nothing else here does. **A running home
+//! does not go by it**, because it leaves out what a real calendar has: a time in
+//! Greenwich counts as one of the home, `TZID` is not looked at, `BYSETPOS`,
+//! `BYWEEKNO`, `BYYEARDAY`, `RDATE` and `RECURRENCE-ID` are not there, and
+//! something on the 31st of each month is on the 28th in February, where the RFC
+//! has nothing on such a month. [`feed`] does all of that.
+//!
+//! What it has:
 //! - [`date`] — a small civil date / date-time model (leap years, month
 //!   lengths, weekday-of-date, calendar arithmetic) so the recurrence engine
 //!   has correct calendar math without pulling in a date library.
@@ -34,10 +42,9 @@
 //! # Deferred (Phase 1b)
 //!
 //! The `CalDAV` *server* surface (RFC 4791 HTTP `REPORT` / `PROPFIND` / `PUT`,
-//! sync-tokens / etags, storage), the full time-zone database (`TZID` /
-//! `VTIMEZONE`), and `VTODO` / `VJOURNAL` handling are network/storage/
-//! TZ-data-bound and are enumerated in `parity.manifest.toml` `[[unmapped]]`
-//! with an ADR-027 disposition. Phase 1 treats times as floating/local.
+//! sync-tokens, storage), events that the home writes itself, and `VTODO` /
+//! `VJOURNAL` are deferred to Phase 1b — recorded, with their disposition, in the
+//! crate's `parity.manifest.toml`.
 //!
 //! # Example
 //!
