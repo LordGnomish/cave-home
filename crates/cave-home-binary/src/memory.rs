@@ -325,4 +325,44 @@ mod tests {
         assert_eq!(states("light.stairs")?, 0);
         Ok(())
     }
+
+    /// Something else has the names of the next files, all but that of the
+    /// first one if it `spares` that.
+    fn block(place: &Place, spares: bool) -> Result<Vec<PathBuf>, Box<dyn std::error::Error>> {
+        let folder = place.0.join(FOLDER_NAME);
+        let mut last = 0;
+        for file in std::fs::read_dir(&folder)? {
+            let name = file?.file_name().into_string().unwrap_or_default();
+            let number = name.rsplit('-').next().and_then(|n| n.parse().ok());
+            last = last.max(number.unwrap_or(0));
+        }
+        let first = last + if spares { 2 } else { 1 };
+        let paths = (first..first + 200).map(|n: u64| folder.join(format!("unfinished-{n}")));
+        let paths: Vec<PathBuf> = paths.collect();
+        for path in &paths {
+            std::fs::create_dir(path)?;
+        }
+        Ok(paths)
+    }
+
+    #[test]
+    fn whoever_has_no_room_hears_whether_it_goes_on() -> TestResult {
+        for (is_told, expected) in [(false, "nothing was changed"), (true, "goes on by itself")] {
+            let place = Place::new()?;
+            drop(place.history()?);
+            let blocked = block(&place, is_told)?;
+            let said = remove(&place.0, "light.hall");
+            assert!(
+                said.as_ref().is_err_and(|why| why.contains(expected)),
+                "{said:?}"
+            );
+            for path in blocked {
+                std::fs::remove_dir(path)?;
+            }
+            let history = History::open(&place.0, &Settings::default())?;
+            let states = history.states(&["light.hall"], 0, i64::MAX).remove(0);
+            assert_eq!(states.changes.is_empty(), is_told, "{expected}");
+        }
+        Ok(())
+    }
 }

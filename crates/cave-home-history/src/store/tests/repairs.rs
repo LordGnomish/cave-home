@@ -762,6 +762,48 @@ fn a_meter_that_begins_again_very_often_is_no_more_work() {
 }
 
 #[test]
+fn a_device_that_is_often_away_is_no_more_work() -> TestResult {
+    let history = home(&TestDisk::default(), "UTC")?;
+    let (away, reset) = ("sensor.energy", "sensor.energy#last_reset");
+    let noon = START + DAY / 2;
+    history.record(&[
+        of_class("total", change(away, START, "100")),
+        change(reset, START, "monday"),
+        change("light.hall", START, "off"),
+        change(away, noon - 2, "105"),
+        change(reset, noon - 1, "tuesday"),
+    ]);
+    // It goes on over midnight, until it says a number again.
+    let states = (0..16_000).map(|n: i64| {
+        let state = if n % 2 == 0 { "unavailable" } else { "unknown" };
+        [away, "light.hall"].map(|id| change(id, noon + n * 4_000, state))
+    });
+    for some in states.flatten().collect::<Vec<_>>().chunks(4_000) {
+        history.record(some);
+    }
+    let end = noon + 16_000 * 4_000;
+    history.record(&[change(away, end, "3"), change("light.hall", end, "on")]);
+    history.know_until(START + 2 * DAY);
+    for _ in 0..2 {
+        let begun = Instant::now();
+        let found = growth(&history, away, START + 2 * DAY);
+        assert!(is(found.iter().sum(), 8.0), "{found:?}");
+        let events = history.events(&["light.hall"], end - HOUR, START + 2 * DAY, 9);
+        assert_eq!(events.len(), 1);
+        for id in [away, "light.hall"] {
+            assert!(history.page(id, Span::Day, START + 2 * DAY).is_some());
+        }
+        history.tidy(START + 2 * DAY + HOUR, true)?;
+        assert!(
+            begun.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            begun.elapsed()
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn only_a_total_says_when_it_began_again() -> TestResult {
     for (class, expected) in [
         ("total", 12_347.0),
