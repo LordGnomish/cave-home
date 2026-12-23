@@ -1,6 +1,205 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a page can ask the history of the home, and what a person at the hub can
 //! have done with it.
+//!
+//! The history is written by an adapter ([`crate::adapters`]), which may start
+//! later than the page, or never. So whoever shows something has a [`Memory`],
+//! which is there from the beginning and says when there is nothing to ask.
+//!
+//! `cave-home history remove` and `cave-home history rename` ([`remove`],
+//! [`rename`]) open the files themselves, while the home does not run: one
+//! program at a time has them.
+
+use cave_home_history::recorder::is_private;
+use cave_home_history::store::{FOLDER_NAME, History, HistoryError, Settings, Span, split};
+use std::fmt;
+use std::io::ErrorKind;
+use std::path::Path;
+use std::sync::{Arc, PoisonError, RwLock};
+use std::time::Duration;
+use tokio::sync::Semaphore;
+use tokio::time::timeout;
+
+/// How many questions are answered at once. Each reads files and keeps a
+/// processor busy, and a small computer has four of those for the whole home.
+const AT_ONCE: usize = 2;
+
+/// How long another question waits for its turn.
+const PATIENCE: Duration = Duration::from_secs(5);
+
+/// A way to ask what the home remembers. Every clone asks the same home, and all
+/// of them together ask no more than two things at once.
+#[derive(Clone, Default)]
+pub struct Memory(Arc<Shared>);
+
+struct Shared {
+    /// `None` as long as the home does not remember anything.
+    history: RwLock<Option<Arc<History>>>,
+    asking: Arc<Semaphore>,
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        Self {
+            history: RwLock::default(),
+            asking: Arc::new(Semaphore::new(AT_ONCE)),
+        }
+    }
+}
+
+/// Why there is nothing to show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoPage {
+    /// The home does not remember anything, or nothing of this entity.
+    NotRemembered,
+    /// Too many ask at the moment: somebody can try it again.
+    Busy,
+}
+
+impl fmt::Display for NoPage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NotRemembered => "your home does not remember anything about this",
+            Self::Busy => "your home is busy — try it again in a moment",
+        })
+    }
+}
+
+impl std::error::Error for NoPage {}
+
+impl Memory {
+    /// What a page shows of the entity `id` in the time `span` up to `now`, in
+    /// milliseconds since 1970, as JSON. The documentation of
+    /// [`Page`](cave_home_history::store::Page) says what is in it.
+    ///
+    /// Whoever asks has to be signed in: that is for the caller to see to.
+    ///
+    /// # Errors
+    /// There is nothing to show, for one of two reasons.
+    pub async fn page(&self, id: &str, span: Span, now: i64) -> Result<String, NoPage> {
+        let turn = timeout(PATIENCE, self.0.asking.clone().acquire_owned()).await;
+        // Nobody closes it.
+        let turn = turn.map_err(|_| NoPage::Busy)?.map_err(|_| NoPage::Busy)?;
+        let history = self.0.history.read();
+        let history = history.unwrap_or_else(PoisonError::into_inner).clone();
+        let (history, id) = (history.ok_or(NoPage::NotRemembered)?, id.to_owned());
+        let answer = tokio::task::spawn_blocking(move || {
+            let page = history.page(&id, span, now).map(|page| page.to_json());
+            // Also if nobody waits for it any more, it is over only now.
+            drop((history, turn));
+            page
+        });
+        let page = answer.await.map_err(|_| NoPage::Busy)?;
+        page.ok_or(NoPage::NotRemembered)
+    }
+
+    /// The home remembers with this from now on, or no longer.
+    pub(crate) fn is_now(&self, history: Option<Arc<History>>) {
+        *self
+            .0
+            .history
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = history;
+    }
+}
+
+/// Take what the home in `folder` remembers about the entity `id` out of all
+/// files. Returns what to say about it.
+///
+/// # Errors
+/// Why that is not possible, and what to do about it.
+pub fn remove(folder: &Path, id: &str) -> Result<String, String> {
+    let history = open(folder, id)?;
+    history
+        .remove(id)
+        .map_err(|reason| not_all(folder, reason))?;
+    Ok(format!(
+        "Your home does not remember anything about `{id}` any more. If the device is still \
+         there, it begins anew with the next start: leave it out in `configuration.yaml` if you \
+         do not want that."
+    ))
+}
+
+/// Have what the home in `folder` remembers about the entity `from` go on under
+/// the name `to`. Returns what to say about it.
+///
+/// # Errors
+/// As for [`remove`].
+pub fn rename(folder: &Path, from: &str, to: &str) -> Result<String, String> {
+    let is_name = to
+        .split_once('.')
+        .is_some_and(|(kind, name)| !kind.is_empty() && !name.is_empty());
+    if !is_name || split(to).1.is_some() {
+        return Err(format!(
+            "`{to}` is not what a device can be called in your rules, such as `light.hall`: \
+             `cave-home devices` shows what yours are called"
+        ));
+    }
+    if is_private(to) {
+        return Err(format!("nothing about `{to}` is ever written down"));
+    }
+    let history = open(folder, from)?;
+    let moved = history.rename(from, to);
+    moved.map_err(|reason| not_all(folder, reason))?;
+    Ok(format!(
+        "What your home remembers about `{from}` belongs to `{to}` now."
+    ))
+}
+
+/// The history in `folder`, in which there is something about `id`.
+fn open(folder: &Path, id: &str) -> Result<History, String> {
+    match std::fs::metadata(folder.join(FOLDER_NAME)) {
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+            return Err(for_its_user(folder));
+        }
+        Err(_) => {
+            return Err(format!(
+                "your home in `{}` does not remember anything yet",
+                folder.display()
+            ));
+        }
+        Ok(_) => {}
+    }
+    // A full disk is a reason to take something out.
+    let settings = Settings {
+        keep_free: 0,
+        ..Settings::default()
+    };
+    let history = History::open(folder, &settings).map_err(|error| match error {
+        HistoryError::InUse { .. } => "your home is running, and has its history for itself: stop \
+                                       it with `sudo systemctl stop cave-home`, and start it \
+                                       again afterwards"
+            .to_owned(),
+        HistoryError::Folder { reason, .. } if reason.kind() == ErrorKind::PermissionDenied => {
+            for_its_user(folder)
+        }
+        error => error.to_string(),
+    })?;
+    if history
+        .entities()
+        .iter()
+        .all(|known| &*known.entity_id != id)
+    {
+        return Err(format!(
+            "your home does not remember anything about `{id}`: `cave-home devices` shows what \
+             your devices are called"
+        ));
+    }
+    Ok(history)
+}
+
+fn for_its_user(folder: &Path) -> String {
+    format!(
+        "what your home remembers in `{}` is for the user it runs as: put `sudo` in front of this \
+         command",
+        folder.display()
+    )
+}
+
+fn not_all(folder: &Path, reason: std::io::Error) -> String {
+    let folder = folder.join(FOLDER_NAME);
+    HistoryError::NotMoved { folder, reason }.to_string()
+}
 
 #[cfg(test)]
 mod tests {
@@ -8,6 +207,7 @@ mod tests {
     use cave_home_history::store::{Change, Settings, Value};
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
+    use tokio::time::Instant;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 

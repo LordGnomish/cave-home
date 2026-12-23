@@ -35,6 +35,7 @@ mod vacuums;
 use crate::Component;
 use crate::configuration::{HomeSettings, Reading};
 use crate::log::log_line;
+use crate::memory::Memory;
 use crate::messaging::Clients;
 use cave_home_configuration::Configuration;
 use cave_home_hub::{BoxFuture, Home};
@@ -129,6 +130,8 @@ pub struct With {
     pub address: String,
     /// It takes the secrets out of what is told.
     pub hiding: Arc<Configuration>,
+    /// Where the page asks what the home remembers.
+    pub memory: Memory,
 }
 
 /// An adapter in the list of all of them.
@@ -403,6 +406,7 @@ mod tests {
                 devices: None,
                 address: String::new(),
                 hiding: Arc::default(),
+                memory: Memory::default(),
             }))
         }
 
@@ -413,6 +417,7 @@ mod tests {
                 devices: None,
                 address: String::new(),
                 hiding: Arc::default(),
+                memory: Memory::default(),
             }
         }
     }

@@ -5,32 +5,34 @@
 //!
 //! It begins when one of the two sections is there, and never by itself: nobody
 //! is to find out later that it was all written down. Where people are is never
-//! kept, whatever stands in the section.
+//! kept, whatever stands in the section: the recorder sees to that.
 
 use super::{Adapter, NotNow, With};
 use crate::Component;
 use crate::configuration::{HomeSettings, Reading, Section};
 use crate::log::log_line;
+use crate::memory::Memory;
 use cave_home_configuration::{Block, Expected, Node};
-use cave_home_history::recorder::{Choice, Recorder, RecorderSettings};
-use cave_home_history::store::FOLDER_NAME;
+use cave_home_history::recorder::{Choice, Recorder, RecorderSettings, is_private};
+use cave_home_history::store::{FOLDER_NAME, Zone};
 use std::time::Duration;
 
 pub struct History;
 
-/// The kinds of entities that say where somebody is. The state of a zone is how
-/// many people are in it, and with one person that is the same.
-const PEOPLE: [&str; 3] = ["person", "device_tracker", "zone"];
+/// The recorder, and where the page asks it.
+pub struct Remembers {
+    recorder: Recorder,
+    memory: Memory,
+}
 
 /// What the recorder of Home Assistant has for its database.
-const UNUSED: [&str; 9] = [
+const UNUSED: [&str; 8] = [
     "auto_purge",
     "auto_repack",
     "db_integrity_check",
     "db_max_retries",
     "db_retry_wait",
     "db_url",
-    "include",
     "purge_interval",
     "use_include_order",
 ];
@@ -39,17 +41,16 @@ impl Adapter for History {
     const NAME: &'static str = "the history of your home";
     const COMPONENT: Component = Component::Core;
     type Settings = RecorderSettings;
-    type Running = Recorder;
+    type Running = Remembers;
 
-    fn read(reading: &mut Reading, _: &HomeSettings) -> Option<RecorderSettings> {
+    fn read(reading: &mut Reading, home: &HomeSettings) -> Option<RecorderSettings> {
         let sections = ["recorder", "history"].map(|name| reading.section(name, settings));
         let mut settings = sections.into_iter().flatten().reduce(both)?;
-        let people = PEOPLE.map(str::to_owned);
-        settings.exclude.kinds.extend(people);
+        settings.history.zone = zone_of(home);
         Some(settings)
     }
 
-    async fn start(settings: &RecorderSettings, with: &With) -> Result<Recorder, NotNow> {
+    async fn start(settings: &RecorderSettings, with: &With) -> Result<Remembers, NotNow> {
         let (home, folder, settings) = (with.home.clone(), with.folder.clone(), settings.clone());
         // It reads and writes files before it returns.
         let started =
@@ -62,14 +63,26 @@ impl Adapter for History {
             "your home remembers what happens, in {}",
             with.folder.join(FOLDER_NAME).display()
         ));
-        Ok(recorder)
+        with.memory.is_now(Some(recorder.history()));
+        Ok(Remembers {
+            recorder,
+            memory: with.memory.clone(),
+        })
     }
 
-    async fn stop(recorder: Recorder) {
+    async fn stop(Remembers { recorder, memory }: Remembers) {
+        memory.is_now(None);
         if let Err(error) = recorder.stop().await {
             log_line(&error.to_string());
         }
     }
+}
+
+/// The time zone the home goes by, that of the computer unless somebody has
+/// written another one.
+fn zone_of(home: &HomeSettings) -> Zone {
+    let zone = home.clock().zone().and_then(Zone::named);
+    zone.unwrap_or_else(Zone::utc)
 }
 
 fn settings(section: &Section<'_>) -> Option<RecorderSettings> {
@@ -88,48 +101,76 @@ fn settings(section: &Section<'_>) -> Option<RecorderSettings> {
     if let Some(seconds) = seconds.and_then(|seconds| u64::try_from(seconds).ok()) {
         settings.save_every = Duration::from_secs(seconds);
     }
-    let exclude = block.field("exclude");
-    if let Some(exclude) = exclude.and_then(|field| {
-        let what = "what your home does not remember";
-        field.value.block(what, section.found)
-    }) {
-        settings.exclude = leave_out(&exclude, section);
-        exclude.unused(&["entity_globs", "event_types"]);
-        exclude.finish();
-    }
+    let list = |name, what| {
+        let list = block.field(name)?.value.block(what, section.found)?;
+        let chosen = choice(&list, section);
+        if name == "include" {
+            say_what_is_private(&list, section);
+        } else {
+            list.unused(&["event_types"]);
+        }
+        list.finish();
+        Some(chosen)
+    };
+    settings.include = list("include", "what your home remembers").unwrap_or_default();
+    settings.exclude = list("exclude", "what your home does not remember").unwrap_or_default();
     block.unused(&UNUSED);
     block.finish();
     Some(settings)
 }
 
-fn leave_out(exclude: &Block<'_>, section: &Section<'_>) -> Choice {
+fn choice(list: &Block<'_>, section: &Section<'_>) -> Choice {
     let words = |name: &'static str, needs: &'static str, is_right: fn(&str) -> bool| {
-        let field = exclude.field(name);
+        let field = list.field(name);
         let items = field.into_iter().flat_map(|field| field.value.items());
         let word = |node: &Node| {
             let word = node.to_text().unwrap_or_default().trim().to_owned();
             is_right(&word).then_some(word).ok_or(Expected::Said(needs))
         };
-        items
-            .filter_map(|node| section.found.value(name, node, word))
-            .collect()
+        let words = items.filter_map(|node| section.found.value(name, node, word));
+        words.collect::<Vec<_>>()
     };
+    let kinds = words("domains", "kinds of devices such as `camera`", |word| {
+        !word.is_empty() && !word.contains('.')
+    });
+    let entity_ids = words("entities", "names such as `sensor.garden`", |word| {
+        word.contains('.')
+    });
+    let patterns = "patterns such as `sensor.*_battery`";
     Choice {
-        entity_ids: words("entities", "names such as `sensor.garden`", |word| {
-            word.contains('.')
-        }),
-        kinds: words("domains", "kinds of devices such as `camera`", |word| {
-            !word.is_empty() && !word.contains('.')
-        }),
-        globs: Vec::new(),
+        entity_ids: entity_ids.into_iter().collect(),
+        kinds: kinds.into_iter().collect(),
+        globs: words("entity_globs", patterns, |word| !word.is_empty()),
     }
 }
 
-/// What two sections say together. `history` of Home Assistant only leaves
-/// something out.
+/// Nobody is to wait for something that never comes.
+fn say_what_is_private(include: &Block<'_>, section: &Section<'_>) {
+    for name in ["domains", "entities"] {
+        let items = include
+            .field(name)
+            .into_iter()
+            .flat_map(|field| field.value.items());
+        for node in items {
+            let word = node.to_text().unwrap_or_default().trim();
+            if is_private(word) {
+                let what = format!("`{word}` is never written down, whatever stands here");
+                section.found.note(&node.place, what);
+            }
+        }
+    }
+}
+
+/// What two sections say together.
 fn both(mut one: RecorderSettings, mut other: RecorderSettings) -> RecorderSettings {
-    one.exclude.entity_ids.append(&mut other.exclude.entity_ids);
-    one.exclude.kinds.append(&mut other.exclude.kinds);
+    for (one, other) in [
+        (&mut one.include, &mut other.include),
+        (&mut one.exclude, &mut other.exclude),
+    ] {
+        one.entity_ids.append(&mut other.entity_ids);
+        one.kinds.append(&mut other.kinds);
+        one.globs.append(&mut other.globs);
+    }
     one
 }
 

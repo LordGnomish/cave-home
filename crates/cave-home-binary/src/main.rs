@@ -19,6 +19,7 @@ use cave_home_binary::cli::{self, Command, ServeRole};
 use cave_home_binary::config::{Config, ConfigLayer, Layer};
 use cave_home_binary::configuration::{self, HomeSettings, Reading};
 use cave_home_binary::log;
+use cave_home_binary::memory;
 use cave_home_binary::names;
 use cave_home_binary::options;
 use cave_home_binary::pairing;
@@ -87,6 +88,14 @@ fn dispatch(command: &Command) -> ExitCode {
         Command::CheckConfig { flags } => check_config(flags),
         Command::PairHue { address, flags } => match resolve(Some(flags)) {
             Ok(cfg) => pair_hue(Path::new(&cfg.data_dir), address),
+            Err(code) => code,
+        },
+        Command::HistoryRemove { id, flags } => match resolve(Some(flags)) {
+            Ok(cfg) => say(memory::remove(Path::new(&cfg.data_dir), id)),
+            Err(code) => code,
+        },
+        Command::HistoryRename { from, to, flags } => match resolve(Some(flags)) {
+            Ok(cfg) => say(memory::rename(Path::new(&cfg.data_dir), from, to)),
             Err(code) => code,
         },
         // The following surfaces are modelled in the pure-logic core but not

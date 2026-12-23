@@ -50,6 +50,14 @@ pub enum Command {
         address: String,
         flags: Box<ConfigLayer>,
     },
+    /// Take what the home remembers about `id` out of its files.
+    HistoryRemove { id: String, flags: Box<ConfigLayer> },
+    /// Have what the home remembers about `from` go on under the name `to`.
+    HistoryRename {
+        from: String,
+        to: String,
+        flags: Box<ConfigLayer>,
+    },
     /// Print the resolved configuration.
     ConfigShow,
     /// Join this node to an existing home (carries the invite the wizard
@@ -162,6 +170,7 @@ pub fn parse(argv: &[String]) -> Result<Command, ParseError> {
         "check-automations" => parse_look(rest, Look::Rules),
         "check-config" => parse_look(rest, Look::Settings),
         "hue" => parse_hue(rest),
+        "history" => parse_history(rest),
         "status" => no_args(rest, Command::Status),
         "version" => no_args(rest, Command::Version),
         "help" => Ok(Command::Help {
@@ -346,6 +355,48 @@ fn parse_hue(rest: &[String]) -> Result<Command, ParseError> {
         }),
         other => Err(ParseError::UnknownCommand(format!("hue {other}"))),
     }
+}
+
+fn parse_history(rest: &[String]) -> Result<Command, ParseError> {
+    let help = || Command::Help {
+        topic: Some("history".to_string()),
+    };
+    let Some((sub, tail)) = rest.split_first() else {
+        return Err(ParseError::MissingArgument(
+            "history action (remove or rename)",
+        ));
+    };
+    let most = match sub.as_str() {
+        "remove" => 1,
+        "rename" => 2,
+        other if is_help_flag(other) => return Ok(help()),
+        other => return Err(ParseError::UnknownCommand(format!("history {other}"))),
+    };
+    let mut flags = ConfigLayer::empty(Layer::Flags);
+    let mut names = Vec::new();
+    let mut it = tail.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "-h" | "--help" => return Ok(help()),
+            "--data-dir" => flags.data_dir = Some(take(&mut it, arg)?),
+            other if other.starts_with('-') => {
+                return Err(ParseError::UnknownFlag(other.to_string()));
+            }
+            other if names.len() < most => names.push(other.to_string()),
+            other => return Err(ParseError::UnexpectedArgument(other.to_string())),
+        }
+    }
+    let (flags, mut names) = (Box::new(flags), names.into_iter());
+    let from = names
+        .next()
+        .ok_or(ParseError::MissingArgument("device, such as light.hall"))?;
+    if most == 1 {
+        return Ok(Command::HistoryRemove { id: from, flags });
+    }
+    let to = names
+        .next()
+        .ok_or(ParseError::MissingArgument("new name, such as light.hall"))?;
+    Ok(Command::HistoryRename { from, to, flags })
 }
 
 fn parse_config(rest: &[String]) -> Result<Command, ParseError> {
@@ -644,6 +695,28 @@ cave-home hue pair <address> — make your Hue bridge a part of your home
                          you say otherwise)
 ";
 
+/// The page about what the home remembers.
+const HISTORY_PAGE: &str = "\
+cave-home history — change what your home remembers
+
+  If `recorder:` stands in its settings, your home remembers what happens.
+
+  history remove <name>        take everything about a device out of it
+  history rename <old> <new>   have it go on under another name: a new lamp
+                               is there in the place of an old one
+
+  The names are those in your rules, light.hall for example: `cave-home
+  devices` shows them. What is taken out does not come back.
+
+  Stop your home before, and start it again afterwards: `sudo systemctl stop
+  cave-home`, `sudo systemctl start cave-home`. Its files are for the user it
+  runs as: if the system starts your home, put `sudo` in front.
+
+  Options:
+    --data-dir <path>    where your home's data is (/var/lib/cave-home unless
+                         you say otherwise)
+";
+
 /// Grandma-friendly help text. `topic` selects a per-command page; `None` is
 /// the top-level overview. Pure: returns the string, never prints.
 #[must_use]
@@ -654,6 +727,7 @@ pub fn help_text(topic: Option<&str>) -> String {
         Some("check-automations") => rules_page(),
         Some("check-config") => settings_page(),
         Some("hue") => HUE_PAGE.to_string(),
+        Some("history") => HISTORY_PAGE.to_string(),
         Some("server" | "serve") => role_page(ServeRole::Server),
         Some("agent") => role_page(ServeRole::Agent),
         Some("etcd") => role_page(ServeRole::Etcd),
@@ -713,6 +787,8 @@ cave-home — your home, in one place
     check-automations  look for mistakes in your rules
     check-config       look for mistakes in the settings of your home
     hue pair           make your Hue bridge a part of your home
+    history remove     take a device out of what your home remembers
+    history rename     have that go on under another name
     config show        show how your home is started
     version            show which build you are running
     help <topic>       explain one of these commands

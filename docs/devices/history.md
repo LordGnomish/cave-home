@@ -1,0 +1,122 @@
+# What your home remembers
+
+When was the front door opened, how warm was it last night, how much water did
+the washing machine take this month: your home can write down what happens, on
+the computer it runs on and nowhere else. It does so only if you want it to:
+
+```yaml
+recorder:
+```
+
+`history:` does the same. Without one of the two nothing is written down.
+
+The page of your home does not show it yet. What is written down from today on
+will be there when it does.
+
+## For how long
+
+| What | How long |
+| ---- | -------- |
+| every change of every device | 10 days |
+| the average of each five minutes, with the smallest and the largest number | 60 days |
+| the average of each hour, and when something was on or off, open or closed | 10 years |
+
+```yaml
+recorder:
+  purge_keep_days: 30
+  commit_interval: 10
+```
+
+| Field | What it is |
+| ----- | ---------- |
+| `purge_keep_days` | for how many days every change is kept, 10 unless you say otherwise |
+| `commit_interval` | how many seconds may be missing after a power cut, 1 unless you say otherwise; with more your home writes less often, and an SD card lives longer |
+| `include`, `exclude` | what is written down and what is not, below |
+
+The days are those of the time zone of your home, `time_zone` in `homeassistant:`.
+
+## What is written down
+
+What your devices say: on and off, temperatures, meters. Of some it is more than
+that: how bright a lamp is, how far a blind is open, what a thermostat is set to
+and what it measures, how full a battery is.
+
+Leave something out:
+
+```yaml
+recorder:
+  exclude:
+    domains: camera
+    entities:
+      - binary_sensor.bedroom_motion
+    entity_globs:
+      - sensor.*_signal
+```
+
+Or choose what you want:
+
+```yaml
+recorder:
+  include:
+    domains: [light, cover, climate]
+    entity_globs: sensor.*_temperature
+  exclude:
+    entities: light.bedroom
+```
+
+`domains` is the part of a name before the point, `entities` are whole names, and
+in `entity_globs` a `*` stands for anything. With both lists they decide together
+as in Home Assistant: a whole name counts more than a pattern, and a pattern more
+than a `domains`. `sudo cave-home devices` shows the names.
+
+## What is never written down
+
+Whatever stands in the lists:
+
+- where people are: `person`, `device_tracker` and `zone`
+- when somebody got a message: `notify`
+- a text that is a password. If a text becomes one later, what was written down
+  about it before goes as well.
+
+A sensor for motion or a door says something about people, too. Leave it out if
+nobody should read that later.
+
+## How much room it takes
+
+A home with 200 sensors that each say something new every minute takes about 1.3
+million bytes a day for every change, and 0.4 million for the averages. Most homes
+have less. After ten years that is about 300 million bytes.
+
+It never takes more than two billion bytes: before that the oldest goes. And 100
+million bytes of the disk stay free for the rest of your home. If there is no room
+left, your home goes on without writing anything down, and the log says so.
+
+It is all in the folder `history` in `/var/lib/cave-home`, for the user your home
+runs as only.
+
+## Take something out
+
+Stop your home, take everything about a device out, and start your home again.
+This cannot be undone.
+
+```sh
+sudo systemctl stop cave-home
+sudo cave-home history remove binary_sensor.bedroom_motion
+sudo systemctl start cave-home
+```
+
+If the device is still there, it begins anew, unless you leave it out as above. A
+device that you remove from your home keeps its history until you do this, or
+until it is too old.
+
+If a new lamp comes in the place of an old one, its history can go on:
+
+```sh
+sudo cave-home history rename light.old_lamp light.new_lamp
+```
+
+Another name on the page of your home changes nothing here: what a device is
+called in your rules stays the same.
+
+If you want nothing of it any more, take `recorder:` out of the settings and remove
+the folder `history`.
