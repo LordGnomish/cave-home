@@ -37,7 +37,7 @@ pub enum Kind {
 impl Kind {
     const ALL: [Self; 2] = [Self::Waiting, Self::Member];
 
-    const fn service(self) -> &'static str {
+    pub(crate) const fn service(self) -> &'static str {
         match self {
             Self::Waiting => "_matterc._udp.local.",
             Self::Member => "_matter._tcp.local.",
