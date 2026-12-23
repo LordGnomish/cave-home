@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! BLE commissioning transport.
+//! A queue in memory in the place of Bluetooth.
 //!
 //! # Upstream: project-chip/connectedhomeip@5bb5c9e2:src/transport/raw/BLE.cpp
 //! + src/ble/BleLayer.cpp

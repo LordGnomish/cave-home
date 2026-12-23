@@ -63,6 +63,11 @@ pub enum MatterError {
     #[error("setup payload parse error: {0}")]
     SetupPayloadParse(String),
 
+    /// The device has said why it does not do something (8.10). `own` is a
+    /// reason that only this kind of thing has.
+    #[error("the device does not do it (reason {status:#04x})")]
+    Status { status: u8, own: Option<u8> },
+
     /// Transport / I/O failure.
     #[error("transport error: {0}")]
     Transport(String),
