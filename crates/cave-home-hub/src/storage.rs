@@ -38,9 +38,29 @@
 //! gives to devices are not in the file, because it gives new ones at each
 //! start.
 //!
+//! Version 2 can also have `removed`: what adapters have taken out of the home,
+//! for when it comes back ([`Removed`]).
+//!
+//! ```json
+//! "removed": {
+//!   "devices": [
+//!     { "identifiers": [["tasmota", "00005E005301"]], "room": "kitchen" }
+//!   ],
+//!   "entities": [
+//!     {
+//!       "entity_id": "light.tasmota",
+//!       "platform": "tasmota",
+//!       "unique_id": "00005E005301-1",
+//!       "given_name": "Ceiling"
+//!     }
+//!   ]
+//! }
+//! ```
+//!
 //! A field this version does not know is damage: to go on without it would
 //! lose it with the next write. So a version that adds one has to count the
-//! version number up.
+//! version number up. A file has the lowest number that is enough for what is
+//! in it: one without `removed` can be read by a program from before.
 //!
 //! # Writing
 //!
@@ -49,9 +69,9 @@
 //! its real name in the place of the one before. So it is there in full at
 //! every moment, also when the power fails in between.
 
+use crate::removed::Removed;
 use crate::{DataFolder, HomeError};
 use serde::{Deserialize, Serialize};
-use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
@@ -61,8 +81,9 @@ use std::path::{Path, PathBuf};
 /// The name of the file in the data folder.
 pub const FILE_NAME: &str = "names-and-rooms.json";
 
-/// The version of the file this program writes, and the only one so far.
-const VERSION: u64 = 1;
+/// The latest version of the file, which this program can read like those from
+/// before.
+pub const FILE_VERSION: u64 = 2;
 
 /// What tells a device from all others: an identifier or a connection of a
 /// `DeviceInfo`.
@@ -78,19 +99,24 @@ pub struct Stored {
     pub devices: Vec<StoredDevice>,
     /// The entities that belong to no device.
     pub entities: Vec<StoredEntity>,
+    /// From version 2 on.
+    #[serde(default, skip_serializing_if = "Removed::is_empty")]
+    pub removed: Removed,
 }
 
 impl Stored {
-    pub const fn new(
+    pub fn new(
         rooms: Vec<StoredRoom>,
         devices: Vec<StoredDevice>,
         entities: Vec<StoredEntity>,
+        removed: Removed,
     ) -> Self {
         Self {
-            version: VERSION,
+            version: if removed.is_empty() { 1 } else { 2 },
             rooms,
             devices,
             entities,
+            removed,
         }
     }
 }
@@ -164,7 +190,7 @@ impl HomeFile {
     /// file has not been changed then.
     pub fn open(folder: DataFolder) -> Result<(Self, Stored), HomeError> {
         let path = folder.path().join(FILE_NAME);
-        let nothing = Stored::new(Vec::new(), Vec::new(), Vec::new());
+        let nothing = Stored::new(Vec::new(), Vec::new(), Vec::new(), Removed::default());
         let (stored, is_open) = read(&path)?.unwrap_or((nothing, false));
         let file = Self {
             folder,
@@ -289,17 +315,17 @@ fn parse(path: &Path, content: &[u8]) -> Result<Stored, HomeError> {
     let path = || path.to_owned();
     let damaged = |_| HomeError::Damaged { path: path() };
     let header: Header = serde_json::from_slice(content).map_err(damaged)?;
-    match header.version.cmp(&VERSION) {
-        Ordering::Greater => Err(HomeError::Newer { path: path() }),
-        Ordering::Equal => serde_json::from_slice(content).map_err(damaged),
+    match header.version {
         // There has been none before the first.
-        Ordering::Less => Err(HomeError::Damaged { path: path() }),
+        0 => Err(HomeError::Damaged { path: path() }),
+        1..=FILE_VERSION => serde_json::from_slice(content).map_err(damaged),
+        _ => Err(HomeError::Newer { path: path() }),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{FILE_NAME, HomeFile, Stored, StoredRoom};
+    use super::{FILE_NAME, HomeFile, Removed, Stored, StoredRoom};
     use crate::DataFolder;
     use std::error::Error;
     use std::fs;
@@ -309,7 +335,7 @@ mod tests {
             id: "hall".to_owned(),
             name: name.to_owned(),
         };
-        Stored::new(vec![room], Vec::new(), Vec::new())
+        Stored::new(vec![room], Vec::new(), Vec::new(), Removed::default())
     }
 
     /// The new file has its name, and the disk does not say that it has kept

@@ -101,6 +101,7 @@ pub mod feature;
 mod folder;
 mod home;
 mod known;
+mod removed;
 mod saving;
 pub mod service;
 mod services;
@@ -116,7 +117,7 @@ pub use entity::{NewEntity, OwnEntity};
 pub use error::{HomeError, Refused};
 pub use folder::DataFolder;
 pub use home::{Home, HomeConfig, PreparedHome};
-pub use storage::FILE_NAME;
+pub use storage::{FILE_NAME, FILE_VERSION};
 pub use views::{Areas, Devices, Entities, States};
 
 // What the interface is made of, so that an adapter needs no other crate.
