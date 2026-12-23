@@ -15,6 +15,7 @@
 
 mod browser;
 mod criterion;
+mod log;
 mod program;
 #[path = "../scratch/mod.rs"]
 mod scratch;

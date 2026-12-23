@@ -74,6 +74,7 @@ async fn a_lamp_pairs_the_page_shows_it_and_a_rule_toggles_it() -> TestResult {
 
     // Ctrl-C ends everything.
     let mut said = home.stop().await?;
+    let start_and_stop = said.len();
     page.wait_for_the_end().await?;
     let lamp = lamp.wait_for_the_end().await?;
     let wall = wall.wait_for_the_end().await?;
@@ -133,7 +134,11 @@ async fn a_lamp_pairs_the_page_shows_it_and_a_rule_toggles_it() -> TestResult {
     assert_eq!(lamp.commands_so_far(), []);
 
     let own = home.own;
-    said.extend(home.stop().await?);
+    let said_later = home.stop().await?;
+    // Nothing of all this is worth a line: there are as many as in the first
+    // run, and those are the start and the stop.
+    assert_eq!(said_later.len(), start_and_stop, "{said_later:#?}");
+    said.extend(said_later);
     page.wait_for_the_end().await?;
     lamp.wait_for_the_end().await?;
     wall.wait_for_the_end().await?;
@@ -146,5 +151,33 @@ async fn a_lamp_pairs_the_page_shows_it_and_a_rule_toggles_it() -> TestResult {
     for secret in [&people.password, &access.sign_in.password] {
         assert!(!said.iter().any(|line| line.contains(secret)), "{said:#?}");
     }
+    Ok(())
+}
+
+/// Somebody has written the rule before there is a home: then it works in the
+/// first evening, without another start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rule_that_was_there_first_works_as_soon_as_its_devices_come() -> TestResult {
+    let folder = Scratch::new()?;
+    fs::write(folder.path().join(RULES), RULE)?;
+    let home = Program::run(folder.path(), &[]).await?;
+    // The home follows it, and says what is still to come.
+    for id in ["switch.wall_switch", LAMP] {
+        home.said(&format!("your home does not know `{id}` yet"))?;
+    }
+    home.said("your home follows 1 rule from")?;
+
+    let access = home.for_devices()?;
+    let mut lamp = reading_lamp().plug_in(&access).await?;
+    let wall = wall_switch().plug_in(&access).await?;
+    let mut phone = Phone::new(home.page()?);
+    phone.sign_in(&home.for_people()?).await?;
+    let mut page = phone.leave_open().await?;
+    phone.sees(&mut page, "Reading lamp", "Off").await?;
+    phone.sees(&mut page, "Wall switch", "Off").await?;
+    wall.press()?;
+    assert_eq!(lamp.command().await?, power("1"));
+    page.hears_that_it_is(LAMP, "On").await?;
+    home.stop().await?;
     Ok(())
 }

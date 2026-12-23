@@ -109,7 +109,7 @@ impl Program {
     }
 
     /// The line with `text` that it has printed already.
-    fn said(&self, text: &str) -> Result<&str, TestError> {
+    pub fn said(&self, text: &str) -> Result<&str, TestError> {
         let line = self.printed.iter().find(|line| line.contains(text));
         line.map(String::as_str)
             .ok_or_else(|| format!("no `{text}` in {:#?}", self.printed).into())
