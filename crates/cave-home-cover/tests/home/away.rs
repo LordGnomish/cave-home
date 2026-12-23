@@ -34,6 +34,8 @@ async fn a_box_that_forgets_who_listens_is_told_again() -> TestResult {
     house.tahoma.says(AWNING, "core:OpenClosedState", "closed");
     house.until_state(ID, "closed").await?;
     assert!(house.tahoma.asked("events/register") > before);
+    // Nobody has begun again from the very beginning.
+    assert_eq!(house.tahoma.asked("apiVersion"), 1);
     // It did not become unavailable for that, and the news go on.
     house.tahoma.says(AWNING, "core:OpenClosedState", "open");
     house.until_state(ID, "open").await?;
@@ -166,5 +168,27 @@ async fn a_stop_does_not_wait_for_a_motor() -> TestResult {
         .await?;
     house.stop().await?;
     let _ = within(waits).await?;
+    Ok(())
+}
+
+/// It stops when the order has gone out and the answer is still on its way.
+#[tokio::test]
+async fn a_stop_between_an_order_and_its_answer_leaves_nobody_waiting() -> TestResult {
+    let house = House::set_up(vec![awning()], |config| {
+        config.pace.first_word = Duration::from_secs(3600);
+    })
+    .await?;
+    house
+        .tahoma
+        .behave(|manners| manners.slow = Some(("exec/apply", Duration::from_millis(600))));
+    let home = house.home.clone();
+    let waits = tokio::spawn(async move {
+        crate::support::call(&home, "cover.close_cover", ID, Value::Null).await
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let House { somfy, home, .. } = house;
+    within(somfy.stop()).await?;
+    let _ = within(waits).await?;
+    within(home.stop()).await??;
     Ok(())
 }

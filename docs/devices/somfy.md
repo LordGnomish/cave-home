@@ -102,6 +102,19 @@ automation:
         entity_id: sensor.roof_wind_speed
         to: [unavailable, unknown]
         for: "00:05:00"
+      - trigger: state
+        entity_id: cover.terrace_awning
+        to: [open, opening]
+    conditions:
+      - condition: or
+        conditions:
+          - condition: numeric_state
+            entity_id: sensor.roof_wind_speed
+            above: 10
+          - condition: state
+            entity_id: sensor.roof_wind_speed
+            state: [unavailable, unknown]
+            for: "00:05:00"
     actions:
       - action: cover.close_cover
         target:
@@ -111,9 +124,14 @@ automation:
 The wind is in metres per second: 10 are 36 kilometres per hour. Which wind your
 awning can stand is in its papers.
 
-The second half is for a sensor that is silent for five minutes, because its
-battery is empty say. Nobody knows then how the wind blows, and the awning comes
-in as well. If the box itself does not answer, your home cannot move the awning
+The awning comes in for three reasons:
+
+- The wind rises above that.
+- The sensor is silent for five minutes, because its battery is empty say. Nobody
+  knows then how the wind blows.
+- Somebody opens the awning while one of the two is so.
+
+If the box itself does not answer, your home cannot move the awning
 at all. It looks at the wind again as soon as the box is back.
 
 ## If something does not work

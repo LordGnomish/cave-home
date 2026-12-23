@@ -57,6 +57,32 @@ async fn the_awning_comes_in_when_the_wind_rises() -> TestResult {
     house.stop().await
 }
 
+/// Somebody wants to sit outside in a storm, or the home starts in one.
+#[tokio::test]
+async fn an_awning_that_opens_in_the_wind_comes_in_again() -> TestResult {
+    let house = House::with(vec![awning(), wind()]).await?;
+    house.tahoma.says(WIND, "core:WindSpeedState", 15);
+    house.until_state("sensor.roof_wind_speed", "15").await?;
+    follow(&house, "\"00:05:00\"")?;
+    house.call("cover.close_cover", ID, json!({})).await?;
+    house.until_state(ID, "closed").await?;
+    house.call("cover.open_cover", ID, json!({})).await?;
+    house
+        .until("it comes in again", || {
+            house.tahoma.commands() == ["undeploy", "deploy", "undeploy"]
+        })
+        .await?;
+    // On a calm day it stays out.
+    house.until_state(ID, "closed").await?;
+    house.tahoma.says(WIND, "core:WindSpeedState", 3);
+    house.until_state("sensor.roof_wind_speed", "3").await?;
+    house.call("cover.open_cover", ID, json!({})).await?;
+    house.until_state(ID, "open").await?;
+    house.until_heard().await?;
+    assert_eq!(house.state(ID), "open");
+    house.stop().await
+}
+
 /// Nobody knows how the wind blows, and it may be a storm.
 #[tokio::test]
 async fn the_awning_comes_in_when_the_sensor_is_silent() -> TestResult {

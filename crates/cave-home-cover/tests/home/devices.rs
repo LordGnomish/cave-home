@@ -414,6 +414,11 @@ async fn a_device_that_cannot_be_reached_is_not_available() -> TestResult {
     }
     let house = House::with(vec![awning(), wrong]).await?;
     assert_eq!(house.state("cover.bedroom"), "closed");
+    // What the state says is from before, and this is news.
+    let url = "io://1234-1234-1234/5";
+    let gone = json!({ "name": "DeviceUnavailableEvent", "deviceURL": url });
+    house.tahoma.happens(&gone);
+    house.until_state("cover.bedroom", "unavailable").await?;
     let event = |name: &str| json!({ "name": name, "deviceURL": AWNING });
     house.tahoma.happens(&event("DeviceUnavailableEvent"));
     let id = "cover.terrace_awning";

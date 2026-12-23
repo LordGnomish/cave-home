@@ -141,20 +141,66 @@ async fn an_order_that_fails_half_way_is_a_problem() -> TestResult {
 async fn whoever_comes_last_is_obeyed() -> TestResult {
     let house = House::with(vec![awning()]).await?;
     house.tahoma.behave(|manners| manners.obeys = Obeys::Starts);
-    house.call("cover.open_cover", ID, Value::Null).await?;
+    for _ in 0..8 {
+        house.call("cover.open_cover", ID, Value::Null).await?;
+    }
     house.until_state(ID, "opening").await?;
     house.call("cover.close_cover", ID, Value::Null).await?;
-    let overtaken = json!({
-        "name": "ExecutionStateChangedEvent", "execId": "exec-1", "newState": "FAILED",
-        "failureTypeCode": 106, "failureType": "CMDCANCELLED",
-    });
-    house.tahoma.happens(&overtaken);
     house.until_state(ID, "closing").await?;
+    for number in 1..=8 {
+        house.tahoma.happens(&overtaken(number));
+    }
     house.until_heard().await?;
     assert_eq!(house.state(ID), "closing");
     assert_eq!(house.state(PROBLEM), "off");
     house.tahoma.arrives();
     house.until_state(ID, "closed").await?;
+    house.stop().await
+}
+
+/// The box has ended the order `number` for something else.
+fn overtaken(number: u32) -> Value {
+    json!({
+        "name": "ExecutionStateChangedEvent", "execId": format!("exec-{number}"),
+        "newState": "FAILED", "failureTypeCode": 106, "failureType": "CMDCANCELLED",
+    })
+}
+
+/// Somebody presses the switch at the wall while the awning closes.
+#[tokio::test]
+async fn an_order_that_somebody_overtakes_at_the_wall_is_no_problem() -> TestResult {
+    let house = House::with(vec![awning()]).await?;
+    house.tahoma.behave(|manners| manners.obeys = Obeys::Starts);
+    house.call("cover.close_cover", ID, Value::Null).await?;
+    house.until_state(ID, "closing").await?;
+    house.tahoma.happens(&overtaken(1));
+    house.until_state(ID, "open").await?;
+    assert_eq!(house.state(PROBLEM), "off");
+    house.stop().await
+}
+
+/// The box is busy, and meanwhile the motor has lost its power.
+#[tokio::test]
+async fn a_motor_that_goes_away_meanwhile_gets_no_order() -> TestResult {
+    let house = House::set_up(vec![awning()], |config| {
+        config.pace.busy_pause = Duration::from_millis(500);
+    })
+    .await?;
+    house.tahoma.behave(|manners| manners.busy_orders = 1);
+    let asks = house.refused("cover.open_cover", ID);
+    let goes = async {
+        house
+            .until("the box was busy", || house.tahoma.asked("exec/apply") == 1)
+            .await?;
+        let gone = json!({ "name": "DeviceUnavailableEvent", "deviceURL": AWNING });
+        house.tahoma.happens(&gone);
+        house.until_state(ID, "unavailable").await
+    };
+    let (said, gone) = tokio::join!(asks, goes);
+    gone?;
+    let said = said?;
+    assert!(said.contains("does not answer your Somfy box"), "{said}");
+    assert_eq!(house.tahoma.orders(), []);
     house.stop().await
 }
 
