@@ -3,9 +3,9 @@
 
 use crate::log::{Log, own};
 use crate::portal::{Mood, Portal, winter};
-use crate::support::{Hub, TestError, TestResult, quick, within};
+use crate::support::{Changes, Hub, TestError, TestResult, quick, within};
 use cave_home_hvac::home::{
-    HeatPumpConfig, HeatPumps, MakerPace, NoMaker, NotStarted, Pace, SignIn, SignInError,
+    HeatPumpConfig, HeatPumps, MakerPace, NoMaker, NotStarted, Pace, SignIn, SignInError, sign_out,
 };
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt as _;
@@ -601,7 +601,12 @@ async fn somebody_signs_in_with_the_address_from_the_browser() -> TestResult {
         Err(SignInError::TooLate)
     ));
     let shown = format!("{sign_in:?}");
-    assert!(shown.contains("Secret(..)"), "{shown}");
+    for part in ["state", "challenge"] {
+        let after = shown
+            .split_once(&format!("{part}="))
+            .map(|(_, after)| after);
+        assert_eq!(after, None, "{shown}");
+    }
     hub.stop().await
 }
 
@@ -812,5 +817,92 @@ async fn off_and_on_again_does_not_wait_for_the_maker() -> TestResult {
         .map(|(_, body)| body["mode"].clone())
         .collect();
     assert_eq!(told, [json!("standby"), json!("dhwAndHeating")]);
+    hub.stop().await
+}
+
+/// Two looks may be further apart than an answer counts otherwise.
+#[tokio::test]
+async fn between_two_looks_the_heat_pump_is_there() -> TestResult {
+    let mut hub = Hub::empty().await?;
+    let portal = Portal::open(winter()).await?;
+    sign_in(&hub, &portal).await?;
+    let mut config = config(&hub, &portal);
+    config.pace.maker.every = Some(Duration::from_millis(400));
+    config.pace.maker.stale = Duration::from_millis(50);
+    hub.start(config).await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    let mut changes = Changes::of(&hub.home);
+    portal.with(|model| model.questions.clear());
+    let looks = |model: &crate::portal::Model| {
+        let is_look = |one: &&String| one.starts_with("/features");
+        model.questions.iter().filter(is_look).count() >= 2
+    };
+    portal.until("two looks", looks).await?;
+    assert_eq!(changes.so_far(HOT_WATER), Vec::<String>::new());
+    hub.stop().await
+}
+
+/// The home has used its share of the questions. What is left is of no use to
+/// anybody if the heat pump is not there.
+#[tokio::test]
+async fn with_the_last_questions_people_reach_the_heat_pump() -> TestResult {
+    let (log, _guard) = Log::new();
+    let mut hub = Hub::empty().await?;
+    let portal = Portal::open(winter()).await?;
+    sign_in(&hub, &portal).await?;
+    let mut config = config(&hub, &portal);
+    config.pace.maker.stale = Duration::from_millis(100);
+    if let Some(maker) = &mut config.maker {
+        maker.calls_in_ten_minutes = 20;
+    }
+    hub.start(config).await?;
+    portal
+        .until("eighteen questions", |model| model.questions.len() == 18)
+        .await?;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(hub.state(HOT_WATER).as_deref(), Some("50"));
+    hub.call("number.set_value", HOT_WATER, json!({ "value": 52 }))
+        .await?;
+    assert_eq!(portal.commands().len(), 1);
+    let lines = own(&log);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("for what you want"), "{lines:?}");
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn somebody_can_sign_out() -> TestResult {
+    let (hub, portal) = signed_in().await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    sign_out(hub.scratch.path())?;
+    hub.until_it_is(HOT_WATER, "unavailable").await?;
+    assert!(!hub.scratch.path().join(TOKENS).exists());
+    let asked = || portal.with(|model| (model.questions.len(), model.token_requests));
+    let before = asked();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(asked(), before);
+    // Nobody is signed in: that is all right as well.
+    sign_out(hub.scratch.path())?;
+    sign_in(&hub, &portal).await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    hub.stop().await
+}
+
+/// Files can be changed by hand.
+#[tokio::test]
+async fn odd_numbers_in_the_files_do_no_harm() -> TestResult {
+    let (mut hub, portal) = signed_in().await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    hub.stop_adapter().await?;
+    let path = hub.scratch.path().join(TOKENS);
+    let mut tokens: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+    tokens["until"] = json!(i64::MIN);
+    std::fs::write(&path, tokens.to_string())?;
+    let window = json!({ "opened": i64::MAX, "calls": 5 });
+    let calls = json!({ "short": window, "day": window, "closed_until": 0 });
+    let path = hub.scratch.path().join("heat-pump-calls.json");
+    std::fs::write(path, calls.to_string())?;
+    hub.start(config(&hub, &portal)).await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
     hub.stop().await
 }

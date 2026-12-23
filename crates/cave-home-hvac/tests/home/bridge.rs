@@ -463,3 +463,32 @@ async fn a_circuit_that_was_never_on_begins_with_heating() -> TestResult {
     assert_eq!(pump.written(), [json!([["1415.Mode", "Heating"]])]);
     hub.stop().await
 }
+
+/// Somebody removes the target from the home, and a wish of their own gets its
+/// name.
+#[tokio::test]
+async fn an_id_that_belongs_to_something_else_is_left_alone() -> TestResult {
+    let hub = Hub::with_open3e().await?;
+    let pump = Vitocal::connect(hub.address, winter()).await?;
+    hub.until_it_is(HOT_WATER, "47").await?;
+    hub.home.remove_entity(HOT_WATER)?;
+    let mine = cave_home_hub::NewEntity {
+        platform: "test".to_owned(),
+        unique_id: "mine".to_owned(),
+        domain: "number".to_owned(),
+        name: "Heat pump Hot water target temperature".to_owned(),
+        device: None,
+    };
+    let mine = hub.home.add(mine, None)?;
+    assert_eq!(mine.id().as_deref(), Some(HOT_WATER));
+    mine.report("7", cave_home_hub::Attributes::new())?;
+    pump.changes(396, "", json!(48.0));
+    pump.changes(396, "", json!(49.0));
+    let second = format!("{HOT_WATER}_2");
+    hub.until_it_is(&second, "49").await?;
+    assert_eq!(hub.state(HOT_WATER).as_deref(), Some("7"));
+    pump.goes().await?;
+    hub.until_it_is(&second, "unavailable").await?;
+    assert_eq!(hub.state(HOT_WATER).as_deref(), Some("7"));
+    hub.stop().await
+}
