@@ -32,26 +32,34 @@ pub(super) const POWER: &str = "__power";
 /// `__minus(2, a)` for `--a`: how many signs there are, and the value.
 pub(super) const MINUS: &str = "__minus";
 
-/// How many brackets can stand inside one another. The engine stops at 150.
-const MAX_BRACKETS: usize = 100;
+/// How many brackets can stand inside one another, those of the calls among
+/// them. The engine reads them level by level and stops at 150 itself.
+const MAX_BRACKETS: usize = 64;
+
+/// One side of a comparison, in pieces and as it is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Side<'t> {
+    pub tokens: Vec<Token<'t>>,
+    pub text: &'t str,
+}
 
 /// Two values that a template compares.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Comparison<'t> {
-    pub left: Vec<Token<'t>>,
+pub struct Comparison<'t> {
+    pub left: Side<'t>,
     pub operator: &'static str,
-    pub right: Vec<Token<'t>>,
+    pub right: Side<'t>,
 }
 
 /// A template with calls in the place of its operators.
-pub(crate) struct Written<'t> {
+pub struct Written<'t> {
     pub template: String,
     pub comparisons: Vec<Comparison<'t>>,
 }
 
 /// Writes calls in the place of the operators of `template`. `None` if too
 /// many brackets stand inside one another.
-pub(crate) fn write(template: &str) -> Option<Written<'_>> {
+pub fn write(template: &str) -> Option<Written<'_>> {
     let mut written = String::with_capacity(template.len());
     let mut comparisons = Vec::new();
     let mut copied = 0;
@@ -72,7 +80,8 @@ pub(crate) fn write(template: &str) -> Option<Written<'_>> {
         }
     }
     written.push_str(&template[copied..]);
-    Some(Written {
+    let is_flat = |block: &Block<'_>| block.brackets() <= MAX_BRACKETS;
+    blocks(&written).iter().all(is_flat).then_some(Written {
         template: written,
         comparisons,
     })
@@ -125,17 +134,15 @@ impl<'t> Writer<'_, 't> {
     /// open there.
     fn behind(&self, index: usize, to: usize) -> usize {
         let mut open = 0_usize;
-        for at in index..to {
-            match self.block.tokens[at] {
+        let end = self.block.tokens[index..to].iter().position(|token| {
+            match token {
                 Token::Sign('(' | '[' | '{') => open += 1,
                 Token::Sign(')' | ']' | '}') => open = open.saturating_sub(1),
                 _ => {}
             }
-            if open == 0 {
-                return at + 1;
-            }
-        }
-        to
+            open == 0
+        });
+        end.map_or(to, |end| index + end + 1)
     }
 
     /// Whether the tokens at `index` and behind it are the signs `first` and
@@ -347,12 +354,14 @@ impl<'t> Writer<'_, 't> {
         }
         if function == COMPARE {
             for (pair, operator) in operands.windows(2).zip(&operators) {
-                let tokens =
-                    |(first, last): (usize, usize)| self.block.tokens[first..last].to_vec();
+                let side = |(first, last): (usize, usize)| Side {
+                    tokens: self.block.tokens[first..last].to_vec(),
+                    text: &self.template[self.start(first)..self.end(last - 1)],
+                };
                 let comparison = Comparison {
-                    left: tokens(pair[0]),
+                    left: side(pair[0]),
                     operator,
-                    right: tokens(pair[1]),
+                    right: side(pair[1]),
                 };
                 self.comparisons.push(comparison);
             }
@@ -494,7 +503,9 @@ mod tests {
     #[test]
     fn brackets_have_an_end() {
         let deep = |n: usize| format!("{{{{ {}1 < 2{} }}}}", "(".repeat(n), ")".repeat(n));
-        assert!(write(&deep(MAX_BRACKETS)).is_some());
-        assert!(write(&deep(MAX_BRACKETS + 1)).is_none());
+        // The comparison becomes a call with brackets of its own.
+        assert!(write(&deep(MAX_BRACKETS - 1)).is_some());
+        assert!(write(&deep(MAX_BRACKETS)).is_none());
+        assert!(write(&deep(100_000)).is_none());
     }
 }

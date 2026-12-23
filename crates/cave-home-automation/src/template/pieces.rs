@@ -3,7 +3,7 @@
 
 /// A piece of a template between `{{` and `}}` or `{%` and `%}`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Token<'t> {
+pub enum Token<'t> {
     Name(&'t str),
     /// A text, with its quotes.
     Text(&'t str),
@@ -21,7 +21,7 @@ impl<'t> Token<'t> {
     }
 
     /// What stands in the quotes, if this is a text.
-    pub(crate) fn quoted(self) -> Option<&'t str> {
+    pub fn quoted(self) -> Option<&'t str> {
         match self {
             Self::Text(text) => text.get(1..text.len().checked_sub(1)?),
             _ => None,
@@ -31,7 +31,7 @@ impl<'t> Token<'t> {
 
 /// What stands between `{{` and `}}`, or between `{%` and `%}`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Block<'t> {
+pub struct Block<'t> {
     /// `{% … %}`: the first token says what it does.
     pub is_tag: bool,
     pub tokens: Vec<Token<'t>>,
@@ -41,7 +41,7 @@ pub(crate) struct Block<'t> {
 
 impl Block<'_> {
     /// How many brackets stand inside one another.
-    pub(crate) fn brackets(&self) -> usize {
+    pub fn brackets(&self) -> usize {
         let mut open = 0_usize;
         let mut most = 0;
         for token in &self.tokens {
@@ -61,7 +61,7 @@ impl Block<'_> {
 ///
 /// It follows the engine closely enough that the tokens are never fewer than
 /// the engine looks at, also where the template has a mistake in it.
-pub(crate) fn blocks(template: &str) -> Vec<Block<'_>> {
+pub fn blocks(template: &str) -> Vec<Block<'_>> {
     let mut blocks = Vec::new();
     let mut rest = template;
     while let Some(start) = rest.find('{') {

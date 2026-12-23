@@ -7,7 +7,7 @@
 //!
 //! # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py`
 
-mod operators;
+pub(crate) mod operators;
 pub(crate) mod pieces;
 mod python;
 
@@ -93,7 +93,7 @@ impl Template {
     /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py::Template.__init__`
     pub fn new(src: impl Into<String>, state_machine: Arc<StateMachine>) -> Self {
         let mut env = Environment::new();
-        Self::register_extensions(&mut env, state_machine.clone());
+        Self::register_extensions(&mut env, &state_machine);
         Self {
             src: src.into(),
             env: Arc::new(RwLock::new(env)),
@@ -105,7 +105,7 @@ impl Template {
     ///
     /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py`
     ///   (`TemplateEnvironment.__init__` — `globals` / `filters` registration)
-    fn register_extensions(env: &mut Environment<'static>, sm: Arc<StateMachine>) {
+    fn register_extensions(env: &mut Environment<'static>, sm: &Arc<StateMachine>) {
         // states(entity_id) — fetch the bare state value, or all states if no arg.
         let sm_states = sm.clone();
         env.add_function(
@@ -178,7 +178,7 @@ impl Template {
             },
         );
 
-        python::register(env, &sm);
+        python::register(env, sm);
     }
 
     /// Render the template and return the result string.
@@ -203,13 +203,14 @@ impl Template {
     ///
     /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py::result_as_boolean`
     pub fn render_bool(&self, variables: &Value) -> HassResult<bool> {
-        let rendered = self.render(variables)?;
-        let lower = rendered.trim().to_ascii_lowercase();
-        Ok(
-            is_number_but_zero(&lower)
-                || matches!(lower.as_str(), "true" | "yes" | "on" | "enable"),
-        )
+        self.render(variables).map(|rendered| is_yes(&rendered))
     }
+}
+
+/// Whether what a template rendered is a yes ([`Template::render_bool`]).
+pub(crate) fn is_yes(rendered: &str) -> bool {
+    let lower = rendered.trim().to_ascii_lowercase();
+    is_number_but_zero(&lower) || matches!(lower.as_str(), "true" | "yes" | "on" | "enable")
 }
 
 /// Whether `text` is a number other than 0 that is written the plain way:
@@ -218,9 +219,9 @@ impl Template {
 /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py::_IS_NUMERIC`
 fn is_number_but_zero(text: &str) -> bool {
     let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
-    let is_digit = |b: u8| b.is_ascii_digit();
-    let is_plain = digits.bytes().all(|b| is_digit(b) || b == b'.')
-        && !(digits.starts_with('0') && digits.bytes().nth(1).is_some_and(is_digit));
+    let has_zero_in_front =
+        digits.starts_with('0') && digits.as_bytes().get(1).is_some_and(u8::is_ascii_digit);
+    let is_plain = digits.bytes().all(|b| b.is_ascii_digit() || b == b'.') && !has_zero_in_front;
     is_plain && text.parse::<f64>().is_ok_and(|n| n.abs() > 0.0)
 }
 
@@ -233,7 +234,7 @@ impl Names {
     pub(crate) fn new() -> Self {
         let bus = Arc::new(crate::event_bus::InMemoryEventBus::new());
         let mut env = Environment::new();
-        Template::register_extensions(&mut env, Arc::new(StateMachine::new(bus)));
+        Template::register_extensions(&mut env, &Arc::new(StateMachine::new(bus)));
         Self(env)
     }
 

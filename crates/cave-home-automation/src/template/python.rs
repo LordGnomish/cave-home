@@ -104,6 +104,8 @@ fn register_lists(env: &mut Environment<'static>) {
         ("join", Value::from_function(filters::join), false),
         ("reverse", Value::from_function(filters::reverse), false),
         ("unique", Value::from_function(filters::unique), false),
+        ("batch", Value::from_function(filters::batch), false),
+        ("slice", Value::from_function(filters::slice), false),
         ("map", Value::from_function(filters::map), true),
         ("select", Value::from_function(filters::select), true),
         ("reject", Value::from_function(filters::reject), true),
@@ -386,16 +388,14 @@ fn half_to_even(real: f64, places: i32) -> f64 {
     if !real.is_finite() {
         return real;
     }
-    match usize::try_from(places) {
-        Ok(places) => format!("{real:.places$}").parse().unwrap_or(real),
-        Err(_) => {
-            let shift = 10_f64.powi(places.saturating_neg());
-            if shift.is_finite() {
-                (real / shift).round_ties_even() * shift
-            } else {
-                0.0
-            }
-        }
+    if let Ok(places) = usize::try_from(places) {
+        return format!("{real:.places$}").parse().unwrap_or(real);
+    }
+    let shift = 10_f64.powi(places.saturating_neg());
+    if shift.is_finite() {
+        (real / shift).round_ties_even() * shift
+    } else {
+        0.0
     }
 }
 
@@ -566,7 +566,7 @@ fn added(left: &Value, operator: &str, right: &Value) -> Answer {
     Ok(left.try_iter()?.chain(right.try_iter()?).collect())
 }
 
-/// Numbers are multiplied and divided, and a text can be repeated.
+/// Numbers are multiplied and divided, and a text or a list can be repeated.
 fn multiplied(left: &Value, operator: &str, right: &Value) -> Answer {
     let (Some(a), Some(b)) = (Number::of(left), Number::of(right)) else {
         let repeated = repeated(left, right).or_else(|| repeated(right, left));
@@ -615,22 +615,32 @@ fn raised(left: &Value, operator: &str, right: &Value) -> Answer {
             return Ok(Number::Whole(raised).into());
         }
     }
-    let raised = a.real().powf(b.real());
-    raised
-        .is_finite()
-        .then(|| Value::from(raised))
-        .ok_or_else(too_large)
+    let (a, b) = (a.real(), b.real());
+    let raised = a.powf(b);
+    if a.is_finite() && b.is_finite() && !raised.is_finite() {
+        return Err(too_large());
+    }
+    Ok(Value::from(raised))
 }
 
-/// `text` as often as `times` says, up to a length nobody writes out.
-fn repeated(text: &Value, times: &Value) -> Option<Value> {
+/// A text or a list as often as `times` says, up to a length nobody writes
+/// out.
+fn repeated(value: &Value, times: &Value) -> Option<Value> {
     const LONGEST: usize = 10_000;
-    let (Some(text), Some(Number::Whole(times))) = (text.as_str(), Number::of(times)) else {
+    let Some(Number::Whole(times)) = Number::of(times) else {
         return None;
     };
     let times = usize::try_from(times.max(0)).ok()?;
-    let length = text.len().checked_mul(times)?;
-    (length <= LONGEST).then(|| Value::from(text.repeat(times)))
+    let is_short = |length: usize| length.checked_mul(times).is_some_and(|n| n <= LONGEST);
+    if let Some(text) = value.as_str() {
+        return is_short(text.len()).then(|| Value::from(text.repeat(times)));
+    }
+    if value.kind() != ValueKind::Seq {
+        return None;
+    }
+    let list: Vec<Value> = value.try_iter().ok()?.collect();
+    let whole = is_short(list.len()).then(|| vec![list; times].concat())?;
+    Some(Value::from(whole))
 }
 
 /// The things in `value`, or an error if it has none.
