@@ -485,6 +485,154 @@ mod tests {
         );
     }
 
+    /// What a device in a state says, whether it looks active, and what it
+    /// offers.
+    fn says(domain: Domain, state: &EntityState) -> (String, bool, Vec<ActionKind>) {
+        let tile = tile(&ent(domain), state, Lang::En);
+        let actions = tile.actions.iter().map(|action| action.kind).collect();
+        (tile.status, tile.active, actions)
+    }
+
+    /// Home Assistant, frontend 20260429.4: everything but `closed` is active
+    /// (src/common/entity/state_active.ts), and what moves can be sent back
+    /// (src/data/cover.ts, `canOpen` and `canClose`).
+    #[test]
+    fn a_cover_that_moves_is_not_closed() {
+        for position in [None, Some(0.0), Some(40.0), Some(100.0)] {
+            for (state, expected, back) in [
+                ("opening", "Opening", ActionKind::Close),
+                ("closing", "Closing", ActionKind::Open),
+            ] {
+                let mut cover = EntityState::on_off(state);
+                if let Some(position) = position {
+                    cover = cover.with_number("position", position);
+                }
+                let expected = (expected.to_owned(), true, vec![back]);
+                assert_eq!(says(Domain::Cover, &cover), expected, "{cover:?}");
+            }
+        }
+        // It stopped somewhere on its way.
+        let stopped = says(Domain::Cover, &EntityState::on_off("stopped"));
+        assert_eq!(stopped, ("Open".to_owned(), true, vec![ActionKind::Close]));
+    }
+
+    /// Home Assistant, frontend 20260429.4, src/data/lock.ts: nothing while it
+    /// waits, and otherwise what it is not already (`canLock`, `canUnlock`).
+    #[test]
+    fn a_lock_says_what_it_is_doing_and_that_it_is_jammed() {
+        use ActionKind::{Lock, Unlock};
+        for (state, expected, offers) in [
+            ("locked", "Locked", vec![Unlock]),
+            ("unlocked", "Unlocked", vec![Lock]),
+            ("locking", "Locking", vec![]),
+            ("unlocking", "Unlocking", vec![]),
+            ("opening", "Opening", vec![]),
+            ("open", "Open", vec![Lock, Unlock]),
+            ("jammed", "Jammed", vec![Lock, Unlock]),
+            ("Jammed", "Jammed", vec![Lock, Unlock]),
+        ] {
+            let expected = (expected.to_owned(), state != "locked", offers);
+            let lock = EntityState::on_off(state);
+            assert_eq!(says(Domain::Lock, &lock), expected, "{state}");
+        }
+    }
+
+    /// Home Assistant, frontend 20260429.4, state_active.ts: a player that is
+    /// paused is on.
+    #[test]
+    fn a_player_is_off_when_it_says_so() {
+        for (state, on) in [
+            ("playing", true),
+            ("paused", true),
+            ("idle", true),
+            ("buffering", true),
+            ("on", true),
+            ("off", false),
+            ("standby", false),
+        ] {
+            let (status, active, offers) = says(Domain::MediaPlayer, &EntityState::on_off(state));
+            let (word, action) = if on {
+                ("On", ActionKind::TurnOff)
+            } else {
+                ("Off", ActionKind::TurnOn)
+            };
+            assert_eq!(
+                (&*status, active, offers),
+                (word, on, vec![action]),
+                "{state}"
+            );
+        }
+    }
+
+    /// Every class of Home Assistant 2026.5.2
+    /// (homeassistant/components/binary_sensor/__init__.py), and what `on` and
+    /// `off` mean there (strings.json next to it).
+    #[test]
+    fn a_sensor_that_is_on_or_off_says_what_that_means() {
+        for (classes, on, off) in [
+            ("door garage_door opening window", "Open", "Closed"),
+            ("lock", "Unlocked", "Locked"),
+            (
+                "carbon_monoxide cold gas heat light moisture motion moving occupancy problem \
+                 smoke sound tamper vibration",
+                "Detected",
+                "Nothing detected",
+            ),
+            ("battery", "Nearly empty", "Good"),
+            ("safety", "Not safe", "Safe"),
+            ("presence", "At home", "Away"),
+            (
+                "battery_charging connectivity plug power running update something_new",
+                "On",
+                "Off",
+            ),
+        ] {
+            for class in classes.split_whitespace() {
+                for (state, expected) in [("on", on), ("off", off)] {
+                    let sensor = EntityState::on_off(state).with_string("device_class", class);
+                    let expected = (expected.to_owned(), state == "on", vec![]);
+                    assert_eq!(says(Domain::BinarySensor, &sensor), expected, "{class}");
+                }
+            }
+        }
+        // Without a class nobody knows what it is.
+        for (state, expected) in [("on", "On"), ("off", "Off")] {
+            let expected = (expected.to_owned(), state == "on", vec![]);
+            let sensor = EntityState::on_off(state);
+            assert_eq!(says(Domain::BinarySensor, &sensor), expected);
+        }
+    }
+
+    #[test]
+    fn a_state_has_its_word_in_every_language() {
+        let smoke = EntityState::on_off("on").with_string("device_class", "smoke");
+        for (domain, state, expected) in [
+            (
+                Domain::Cover,
+                EntityState::on_off("opening"),
+                ["Opening", "Öffnet sich", "Açılıyor"],
+            ),
+            (
+                Domain::Cover,
+                EntityState::on_off("closing"),
+                ["Closing", "Schließt sich", "Kapanıyor"],
+            ),
+            (
+                Domain::Lock,
+                EntityState::on_off("jammed"),
+                ["Jammed", "Klemmt", "Sıkıştı"],
+            ),
+            (
+                Domain::BinarySensor,
+                smoke,
+                ["Detected", "Erkannt", "Algılandı"],
+            ),
+        ] {
+            let shown = Lang::ALL.map(|lang| tile(&ent(domain), &state, lang).status);
+            assert_eq!(shown, expected);
+        }
+    }
+
     #[test]
     fn sensor_shows_value_with_unit() {
         let e = ent(Domain::Sensor);
