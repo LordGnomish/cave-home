@@ -393,6 +393,15 @@ mod tests {
         assert_eq!((says.status, says.attachments.len()), (None, 0));
     }
 
+    #[test]
+    fn a_long_list_has_an_end() {
+        let many = (0..1000).map(|number| {
+            json!({"__class": "AttachmentStateAttribute", "type": format!("a{number}"), "attached": true})
+        });
+        let says = Says::from_attributes(many.collect());
+        assert_eq!(says.attachments.len(), MOST);
+    }
+
     /// An error without a word about it is one all the same, and what was said
     /// with another status is not the matter any more.
     #[test]

@@ -121,6 +121,32 @@ async fn a_home_that_starts_again_knows_its_robots() -> TestResult {
     house.stop().await
 }
 
+/// A robot that has just started does not know its dock yet. What a person has
+/// called it is not lost for that.
+#[tokio::test]
+async fn a_dock_that_is_not_known_yet_is_not_gone() -> TestResult {
+    let robot = TestRobot::start(robbie()).await?;
+    let config = with_robot(&robot)?;
+    let house = House::start(config.clone())?;
+    house.until_it_is("sensor.robbie_dock", "idle").await?;
+    let mut house = house.restart().await?;
+    let without: Vec<Value> = attributes()
+        .into_iter()
+        .filter(|one| one["__class"] != "DockStatusStateAttribute")
+        .collect();
+    robot.answers("robot/state/attributes", Value::Array(without));
+    house.start_robots(config, pace())?;
+    house.until_it_is("select.robbie_water", "low").await?;
+    house.until_it_is("switch.robbie_quiet_time", "on").await?;
+    assert_eq!(
+        house.state("sensor.robbie_dock").as_deref(),
+        Some("unavailable")
+    );
+    robot.becomes(attributes()).await?;
+    house.until_it_is("sensor.robbie_dock", "idle").await?;
+    house.stop().await
+}
+
 /// Somebody has taken a thing of the robot out of the home.
 #[tokio::test]
 async fn what_a_person_removes_stays_away() -> TestResult {

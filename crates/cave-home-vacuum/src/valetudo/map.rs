@@ -205,6 +205,7 @@ mod tests {
                  "compressedPixels": [10, 2, 3, 10, 3, 3]},
                 {"type": "segment", "metaData": {"segmentId": 17, "name": "17"},
                  "compressedPixels": [20, 2, 1]},
+                {"type": "segment", "metaData": {"segmentId": "16"}, "compressedPixels": [40, 2, 1]},
                 {"type": "segment", "metaData": {}, "compressedPixels": [30, 2, 1]},
                 {"type": "wall", "compressedPixels": [8190, 1, 2, 8190, 1, 3, 1, 8192, 1, 4_294_967_295_u32, 1, 9]},
                 {"type": "lawn"},
@@ -238,6 +239,8 @@ mod tests {
                 layer(Kind::Floor, &[row(1, 2, 3)]),
                 layer(Kind::Room(0), &[row(10, 2, 3), row(10, 3, 3)]),
                 layer(Kind::Room(1), &[row(20, 2, 1)]),
+                // The rest of the kitchen, behind a wall.
+                layer(Kind::Room(0), &[row(40, 2, 1)]),
                 layer(Kind::Wall, &[row(8190, 1, 2)]),
             ],
             ways: vec![

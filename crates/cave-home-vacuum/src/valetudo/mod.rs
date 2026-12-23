@@ -470,3 +470,23 @@ const fn is_near(address: IpAddr) -> bool {
         IpAddr::V6(address) => address.is_unique_local() || address.is_loopback(),
     }
 }
+
+#[cfg(test)]
+mod unit {
+    use super::is_near;
+
+    #[test]
+    fn a_robot_is_in_the_home_network() -> Result<(), std::net::AddrParseError> {
+        for (address, expected) in [
+            ("192.168.1.30", true),
+            ("10.0.0.7", true),
+            ("fd00::7", true),
+            ("192.0.2.30", false),
+            ("2001:db8::7", false),
+            ("0.0.0.0", false),
+        ] {
+            assert_eq!(is_near(address.parse()?), expected, "{address}");
+        }
+        Ok(())
+    }
+}

@@ -273,6 +273,15 @@ pub struct Changes {
 
 impl Changes {
     pub fn of(home: &Home) -> Self {
+        Self::told_by(home, "state_changed")
+    }
+
+    /// The states that are reported once more and are the same as before.
+    pub fn repeated(home: &Home) -> Self {
+        Self::told_by(home, "state_reported")
+    }
+
+    fn told_by(home: &Home, event_type: &str) -> Self {
         let (sender, changes) = unbounded_channel();
         let note = move |event: &Event| {
             let text = |value: &Value| value.as_str().unwrap_or("gone").to_owned();
@@ -281,7 +290,7 @@ impl Changes {
         };
         Self {
             changes,
-            _listening: home.bus().async_listen_dyn("state_changed", Arc::new(note)),
+            _listening: home.bus().async_listen_dyn(event_type, Arc::new(note)),
         }
     }
 

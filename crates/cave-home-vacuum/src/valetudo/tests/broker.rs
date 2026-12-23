@@ -476,3 +476,68 @@ async fn a_name_on_the_broker_goes_to_another_robot() -> TestResult {
     assert_eq!(house.state("vacuum.robbie").as_deref(), Some("unavailable"));
     house.stop().await
 }
+
+/// It does not say at its address by which name it is on the broker. Without a
+/// setting that is its id.
+#[tokio::test]
+async fn a_robot_whose_name_on_the_broker_is_its_id() -> TestResult {
+    for is_broker_first in [true, false] {
+        let server = server();
+        let speaker = Speaker::start(&server, &robbies_topic()).await?;
+        let robot = TestRobot::start(robbie()).await?;
+        let mut house = House::empty()?;
+        if is_broker_first {
+            speaker.says_everything().await?;
+            house
+                .listen(VacuumConfig::default(), &server, pace())
+                .await?;
+            house.until_it_is("vacuum.robbie", "docked").await?;
+            house.vacuums()?.found(robot_at(&robot)?.address).await;
+        } else {
+            house.listen(with_robot(&robot)?, &server, pace()).await?;
+        }
+        house.until_it_is("switch.robbie_quiet_time", "on").await?;
+        speaker.says_everything().await?;
+        robot.switch_off().await;
+        house
+            .until_it_is("switch.robbie_quiet_time", "unavailable")
+            .await?;
+        house.until_it_is("vacuum.robbie", "docked").await?;
+        assert_eq!(count(&house), (29, 1), "{is_broker_first}");
+        house.stop().await?;
+    }
+    Ok(())
+}
+
+/// Somebody has it talk to the broker, by a name of its own, while the home is
+/// connected to it. For a moment they are two, until it says at its address
+/// that it is the one.
+#[tokio::test]
+async fn two_that_turn_out_to_be_one() -> TestResult {
+    let server = server();
+    let mut speaker = Speaker::start(&server, "valetudo/upstairs").await?;
+    let robot = TestRobot::start(robbie()).await?;
+    let mut house = House::empty()?;
+    house.listen(with_robot(&robot)?, &server, pace()).await?;
+    house.until_it_is("vacuum.robbie", "docked").await?;
+    speaker.says_everything().await?;
+    house
+        .until("there are two", |house| count(house).1 == 2)
+        .await?;
+    let interface = "valetudo/config/interfaces/mqtt";
+    robot.answers(interface, robbie_with_broker("upstairs")[interface].clone());
+    robot.hangs_up();
+    house
+        .until("there is one", |house| count(house) == (29, 1))
+        .await?;
+    robot.switch_off().await;
+    house
+        .until_it_is("switch.robbie_quiet_time", "unavailable")
+        .await?;
+    house.until_it_is("vacuum.robbie", "docked").await?;
+    house
+        .call("vacuum.start", "vacuum.robbie", json!({}))
+        .await?;
+    assert_eq!(speaker.order().await?.1, "START");
+    house.stop().await
+}

@@ -141,6 +141,7 @@ async fn changes_arrive_by_themselves() -> TestResult {
     house.until_it_is("vacuum.robbie", "docked").await?;
     let looks = robot.times("robot/state/attributes");
     let mut changes = Changes::of(&house.home);
+    let mut repeated = Changes::repeated(&house.home);
     for (word, state) in [
         ("cleaning", "cleaning"),
         ("paused", "paused"),
@@ -179,6 +180,10 @@ async fn changes_arrive_by_themselves() -> TestResult {
         .await?;
 
     // Nobody has asked for the state again, and each came once.
+    assert_eq!(
+        repeated.so_far("select.robbie_water"),
+        <[&str; 0]>::default()
+    );
     assert_eq!(robot.times("robot/state/attributes"), looks);
     assert_eq!(
         changes.so_far("vacuum.robbie"),

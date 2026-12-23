@@ -199,3 +199,38 @@ async fn settings_that_cannot_be_used() -> TestResult {
     assert!(matches!(started, Err(VacuumError::TooMany)));
     house.stop().await
 }
+
+/// The robot with the password has gone, and another one is at its address.
+#[tokio::test]
+async fn a_password_is_not_for_whoever_comes_next() -> TestResult {
+    let robot = TestRobot::start(robbie()).await?;
+    robot.wants(RIGHT);
+    let house = House::start(with_password(&robot, "opensesame")?)?;
+    house.until_it_is("vacuum.robbie", "docked").await?;
+    let address = robot.switch_off().await;
+    let next = TestRobot::start_at(address, someone("PlainBlueFox", "X9")).await?;
+    house.until_it_is("vacuum.example_x9", "docked").await?;
+    house.stop().await?;
+    assert_eq!(next.passwords(), 0);
+    Ok(())
+}
+
+/// Somebody has seen it again. Nobody waits for the end of the pause then.
+#[tokio::test]
+async fn a_robot_that_is_found_again_is_tried_at_once() -> TestResult {
+    let robot = TestRobot::start(robbie()).await?;
+    robot.goes_wrong("valetudo", Wrong::Refuses(500, "starting"));
+    let hour = Duration::from_secs(3600);
+    let patient = crate::valetudo::link::Pace {
+        first_pause: hour,
+        longest_pause: hour,
+        ..super::support::pace()
+    };
+    let house = House::start_at(with_robot(&robot)?, patient)?;
+    house.until_status(Status::Away).await?;
+    robot.works_again("valetudo");
+    let address = Address::parse(&robot.address.to_string())?;
+    house.vacuums()?.found(address).await;
+    house.until_it_is("vacuum.robbie", "docked").await?;
+    house.stop().await
+}

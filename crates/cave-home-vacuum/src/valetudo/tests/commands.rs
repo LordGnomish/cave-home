@@ -222,6 +222,24 @@ async fn what_a_robot_cannot_do_is_refused_before_it_is_asked() -> TestResult {
     house.stop().await
 }
 
+/// A call for a room of the home is for those in it that can do it.
+#[tokio::test]
+async fn a_robot_that_knows_no_rooms_is_left_out_of_a_call_for_all() -> TestResult {
+    let mut robot = TestRobot::start(someone("PlainBlueFox", "X9")).await?;
+    let house = House::start(with_robot(&robot)?)?;
+    house.until_it_is("vacuum.example_x9", "docked").await?;
+    let hall = house.home.areas().create("Hall")?;
+    let areas = house.home.entities();
+    areas.set_area("vacuum.example_x9", Some(&hall.id))?;
+    let data = json!({"area_id": hall.id, "cleaning_area_id": hall.id});
+    let services = house.home.services();
+    services
+        .call("vacuum", "clean_area", Some(data), None, false)
+        .await?;
+    assert_eq!(robot.orders_so_far(), []);
+    house.stop().await
+}
+
 #[tokio::test]
 async fn a_word_the_robot_does_not_know_is_refused() -> TestResult {
     let mut robot = TestRobot::start(robbie()).await?;

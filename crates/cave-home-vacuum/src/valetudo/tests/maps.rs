@@ -93,18 +93,25 @@ fn a_name_stays_a_name() -> TestResult {
     Ok(())
 }
 
-/// Walls everywhere, in a pattern that has nothing to put together.
+/// Walls everywhere, in a pattern that has nothing to put together, and a way
+/// through all of it.
 #[test]
 fn no_map_makes_a_large_picture() -> TestResult {
-    let rows = (0..700_u32).flat_map(|y| (0..180_u32).map(move |x| [x * 4 + y % 4, y, 1]));
-    let rows: Vec<u32> = rows.flatten().collect();
-    let noise = json!({"type": "wall", "compressedPixels": rows});
-    let way: Vec<i32> = (0..200_000).map(|step| (step * 7919) % 3500).collect();
+    let pixels = (0..160_u32).flat_map(|y| (0..80_u32).map(move |x| [x * 2 + y % 2, y, 1]));
+    let pixels: Vec<u32> = pixels.flatten().collect();
+    let noise = json!({"type": "wall", "compressedPixels": pixels});
+    let way: Vec<i32> = (0..200_000).map(|step| (step * 7919) % 800).collect();
     let mut map = map_of(&[noise]);
     map["entities"] = json!([{"type": "path", "points": way}]);
     let picture = picture_of(&map)?;
     assert!(picture.len() <= LARGEST_PICTURE, "{}", picture.len());
-    assert!(picture.len() > 1000);
+    // Twice as large cells are enough.
+    assert!(
+        picture.contains("viewBox=\"0 0 800 800\""),
+        "{}",
+        &picture[..80]
+    );
+    assert!(picture.contains("stroke=\"#ffffff\""));
     Ok(())
 }
 
