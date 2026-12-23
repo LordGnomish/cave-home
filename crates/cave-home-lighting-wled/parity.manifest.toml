@@ -152,9 +152,9 @@ ours = "src/home/services.rs, `wled.effect`. Names only and no numbers, and not 
 # ---- unmapped (NOT in this crate; ADR-014 / ROADMAP M8 disposition) ---------
 
 [[unmapped]]
-area     = "Finding strips by themselves (mDNS, `_wled._tcp`)"
+area     = "Taking in a strip that was found, and following it to another address (homeassistant/components/wled/config_flow.py)"
 priority = "next"
-note     = "The household writes the addresses into configuration.yaml (`wled`, crates/cave-home-binary/src/adapters/wled.rs). cave-home-finder finds the strips, and nobody tells the adapter yet."
+note     = "cave-home-finder finds the strips (mDNS, `_wled._tcp`), and `cave-home found` says which line to write into configuration.yaml (`wled`, crates/cave-home-binary/src/adapters/wled.rs). Without that line a strip is not in the home."
 
 [[unmapped]]
 area     = "Settings that a call for a room or a device leaves out (`EntityCategory.CONFIG`, homeassistant/helpers/target.py): palette, speed, intensity and night light"

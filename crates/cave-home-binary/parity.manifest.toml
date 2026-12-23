@@ -458,7 +458,7 @@ designed_for = "`configuration.yaml` in the program as a process: a home with ev
 ours         = "tests/milestone_m1/configuration.rs, tests/readme.rs::the_settings_of_the_readme_are_all_right"
 
 [[spec_test]]
-designed_for = "The adapters: the order of start and stop, one that is slow, never or later, pauses, a stop that takes too long, with a clock that the test turns; messages whose port is free later; a history that has no people in it; a KNX file with mistakes; a light strip that a rule switches, one without power, and addresses that are none; a bridge that is not there"
+designed_for = "The adapters: the order of start and stop, one that is slow, never or later, pauses, a stop that takes too long, with a clock that the test turns; messages whose port is free later; a history that has no people in it; a KNX file with mistakes; a light strip that a rule switches, one without power, one that was found, and addresses that are none; a bridge that is not there"
 ours         = "src/adapters/{mod,wled}.rs::tests::*, tests/milestone_m1/{configuration,light_strip}.rs"
 
 [[spec_test]]

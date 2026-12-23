@@ -128,6 +128,7 @@ fn step(found: &Found, options: &str) -> Step {
         }
         (Kind::KnxGateway, Some(ip)) => Step::Line(format!("knx: {{tunneling: {{host: {ip}}}}}")),
         (Kind::EspHome, Some(ip)) => Step::Line(esphome(found, ip)),
+        (Kind::Wled, Some(ip)) => Step::Line(wled(found, ip)),
         (Kind::Tasmota, Some(ip)) => Step::AtDevice(format!("http://{ip}")),
         (Kind::FreeAtHome, _) => Step::Page(FREE_AT_HOME.to_owned()),
         (Kind::ZigbeeStick | Kind::ZigbeeOrThreadStick, _) => Step::Page(ZIGBEE.to_owned()),
@@ -138,22 +139,37 @@ fn step(found: &Found, options: &str) -> Step {
 /// The section for one device. Its name is behind that of the section, so that
 /// there can be one for each device.
 fn esphome(found: &Found, ip: IpAddr) -> String {
-    let port = match &found.place {
-        Place::Network(addresses) => addresses.iter().map(SocketAddr::port).next(),
-        Place::Stick(_) => None,
-    };
-    // The usual one need not be there.
-    let port = port.filter(|port| ![0, 6053].contains(port));
-    let port = port.map_or_else(String::new, |port| format!(", port: {port}"));
+    let port = other_port(found, 6053).map_or_else(String::new, |port| format!(", port: {port}"));
     let key = if found.details.contains_key("needs_key") {
         format!(", encryption: {{key: {KEY}}}")
     } else {
         String::new()
     };
-    // One without a hardware address goes by its name, which can be anything.
-    let plain = |c: char| if c.is_alphanumeric() { c } else { '_' };
-    let name: String = found.unique_id.chars().map(plain).collect();
+    let name = section_name(found);
     format!("esphome {name}: {{host: {ip}{port}{key}}}")
+}
+
+/// The same for a light strip, of which the address is all there is to write.
+fn wled(found: &Found, ip: IpAddr) -> String {
+    let port = other_port(found, 80).map_or_else(String::new, |port| format!(":{port}"));
+    let name = section_name(found);
+    format!("wled {name}: {ip}{port}")
+}
+
+/// The port of a device, if it is not the `usual` one, which need not be there.
+fn other_port(found: &Found, usual: u16) -> Option<u16> {
+    let Place::Network(addresses) = &found.place else {
+        return None;
+    };
+    let port = addresses.first()?.port();
+    (![0, usual].contains(&port)).then_some(port)
+}
+
+/// What stands behind the name of a section for this device alone. One without a
+/// hardware address goes by its name, which can be anything.
+fn section_name(found: &Found) -> String {
+    let plain = |c: char| if c.is_alphanumeric() { c } else { '_' };
+    found.unique_id.chars().map(plain).collect()
 }
 
 /// Stands for the key of a device, which only its owner knows.

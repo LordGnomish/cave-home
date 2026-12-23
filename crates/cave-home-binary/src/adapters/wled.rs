@@ -10,6 +10,7 @@ use super::{Adapter, NotNow, With};
 use crate::configuration::{HomeSettings, Reading, Section};
 use crate::log::log_line;
 use cave_home_configuration::Value;
+use cave_home_finder::{Kind, Known};
 use cave_home_lighting_wled::Lang;
 use cave_home_lighting_wled::home::{Address, Wled, WledConfig};
 use std::future::{Future, ready};
@@ -40,6 +41,19 @@ impl Adapter for LightStrips {
         log_line("your home connects to your light strips");
         let started = Wled::start(settings.clone(), &with.home);
         ready(started.map_err(|error| NotNow::Never(error.to_string())))
+    }
+
+    /// The ones in the settings, also while one of them is away.
+    fn known(settings: &WledConfig, _: &Path) -> Vec<Known> {
+        // One behind a name is known as soon as it has answered.
+        let addresses = settings.devices.iter();
+        let addresses = addresses.filter_map(|strip| strip.host().parse().ok());
+        let known = addresses.map(|address| Known {
+            kind: Some(Kind::Wled),
+            addresses: vec![address],
+            ..Known::default()
+        });
+        known.collect()
     }
 
     async fn stop(running: Wled) {
@@ -77,7 +91,7 @@ fn language_of(home: &HomeSettings) -> Lang {
 mod tests {
     use super::*;
     use crate::configuration::testing::{home_with, told};
-    use cave_home_finder::{Found, Kind, Known, Language, Notice, Place, Standing, Step};
+    use cave_home_finder::{Found, Language, Notice, Place, Standing, Step};
     use std::collections::BTreeMap;
     use std::net::IpAddr;
 
@@ -162,8 +176,6 @@ mod tests {
         Ok(())
     }
 
-    /// Also while it is away. One behind a name is known as soon as it has
-    /// answered.
     #[test]
     fn a_strip_in_the_settings_is_nothing_new() -> std::io::Result<()> {
         let text = "wled: [192.0.2.30, shelf.example.net, \"http://192.0.2.31/\"]\n";

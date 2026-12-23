@@ -10,9 +10,12 @@ wled:
   - 192.0.2.31
 ```
 
-Your router knows the address of a strip. Most routers have a setting that keeps
-it the same, and it has to stay the same: your home does not look for a strip
-that has moved.
+`sudo cave-home found` shows the strips that are not in your home yet, each with
+the line to write. In that line a name stands behind `wled`, so that there can be
+one for each strip.
+
+Most routers have a setting that keeps the address of a device the same. It has
+to stay the same: your home does not follow a strip that has moved.
 
 ## What you get
 
@@ -67,8 +70,8 @@ names that they have in the app.
 
 ## What is not possible yet
 
-- Your home does not find strips by itself, and does not follow one to another
-  address.
+- A strip that your home has found is not in it before somebody has written it
+  down, and your home does not follow it to another address.
 - Parts, presets and playlists are made in the app of the strip, and so are the
   settings of the night light.
 - Several strips that show the same, a strip that turns around, and new software
