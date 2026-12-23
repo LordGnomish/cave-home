@@ -528,6 +528,35 @@ fn conditions_that_are_wrong() {
                 "line 6, rule \"A\": `is_state('light.a', 'on')` stands where a condition is \
                  expected; it needs fields with a name and a colon",
             ),
+            (
+                // Both are read, so that a slip in the second is told as well.
+                "or:\n  - \"{{ is_state('light.a', 'on') }}\"\nnot:\n  - condition: state\n    \
+                 entity_id: light\n    state: on",
+                "line 8, rule \"A\": `not` starts a second condition next to `or`; put a dash in \
+                 front of it\n\
+                 line 10, rule \"A\": `light` is not the id of an entity; an id looks like \
+                 `light.stairs`",
+            ),
+            (
+                "not: \"{{ is_state('light.a', 'on') }}\"\nand: \"{{ is_state('light.b', 'on') \
+                 }}\"\nor: \"{{ is_state('light.c', 'on') }}\"",
+                "line 7, rule \"A\": `and` starts a second condition next to `not`; put a dash in \
+                 front of it\n\
+                 line 8, rule \"A\": `or` starts a second condition next to `not`; put a dash in \
+                 front of it",
+            ),
+            (
+                "condition: \"{{ is_state('light.a', 'on') }}\"\nor: \"{{ is_state('light.b', \
+                 'on') }}\"",
+                "line 7, rule \"A\": `or` starts a second condition next to `condition`; put a \
+                 dash in front of it",
+            ),
+            (
+                "condition: [\"{{ is_state('light.a', 'on') }}\"]\nnot: \"{{ is_state('light.b', \
+                 'on') }}\"",
+                "line 7, rule \"A\": `not` starts a second condition next to `condition`; put a \
+                 dash in front of it",
+            ),
         ],
         told_of_condition,
     );
@@ -625,6 +654,11 @@ fn steps_that_are_wrong() {
             (
                 "wait_for_trigger: []",
                 "line 6, rule \"A\": there is nothing in `wait_for_trigger`",
+            ),
+            (
+                "or: \"{{ is_state('light.a', 'on') }}\"\nnot: \"{{ is_state('light.b', 'on') }}\"",
+                "line 7, rule \"A\": `not` starts a second condition next to `or`; put a dash in \
+                 front of it",
             ),
         ],
         told_of_step,
