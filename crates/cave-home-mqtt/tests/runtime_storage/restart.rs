@@ -180,14 +180,51 @@ async fn a_file_from_a_newer_version_ends_the_start_with_a_sentence() -> TestRes
     let Err(error) = open_server().with_storage(Folder::at(&scratch.0)) else {
         return Err("the server has started".into());
     };
-    let StorageError::Newer { version, .. } = &error;
-    assert_eq!(*version, 2);
+    assert!(matches!(error, StorageError::Newer { version: 2, .. }));
     let text = error.to_string();
     let name = file.display().to_string();
     assert!(text.starts_with(&name), "{text}");
     assert!(text.contains("a newer version of cave-home"), "{text}");
     assert_eq!(fs::read(&file)?, head);
     Ok(())
+}
+
+/// Two programs that write into one file would each undo what the other one
+/// does.
+#[tokio::test]
+async fn a_folder_belongs_to_one_server_at_a_time() -> TestResult {
+    let scratch = Scratch::new();
+    let home = Home::on(Folder::at(&scratch.0), QUICK).await?;
+    let commands = home.hub.publisher();
+    commands
+        .publish_retained("t", "1", QoS::AtLeastOnce)
+        .await?;
+    for _ in 0..2 {
+        let Err(error) = open_server().with_storage(Folder::at(&scratch.0)) else {
+            return Err("a second server has started".into());
+        };
+        let folder = scratch.0.display().to_string();
+        let by = Some(std::process::id());
+        assert_eq!(error, StorageError::InUse { folder, by });
+        let text = error.to_string();
+        let start = format!(
+            "{} is in use by another cave-home that is running (process {})",
+            scratch.0.display(),
+            std::process::id()
+        );
+        assert!(text.starts_with(&start), "{text}");
+    }
+    // The first one is not disturbed, and what it knows is there for the next
+    // one once it has stopped, also while something of it is still around.
+    let server = home.server.clone();
+    home.stop().await?;
+    let home = Home::on(Folder::at(&scratch.0), QUICK).await?;
+    assert_eq!(home.server.max_connections(), server.max_connections());
+    let mut client = home.server.local_client("panel").await?;
+    client.subscribe("t").await?;
+    let message = within("the retained message", client.next()).await?;
+    assert_eq!(message.ok_or("no message")?.payload, "1");
+    home.stop().await
 }
 
 #[tokio::test]

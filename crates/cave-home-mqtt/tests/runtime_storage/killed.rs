@@ -6,7 +6,7 @@
 
 use super::device::{Device, QOS_1, Version};
 use super::{Home, QUICK, Scratch, TestError, TestResult, within};
-use cave_home_mqtt::storage::Folder;
+use cave_home_mqtt::storage::{Folder, StorageError};
 use std::io::{BufRead, BufReader};
 use std::net::SocketAddr;
 use std::process::{Child, Command, Stdio};
@@ -127,6 +127,12 @@ async fn a_program_that_is_killed_has_what_it_saved() -> TestResult {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         let long_ago = values();
+        // It has the folder for itself, and nobody has it when it is gone.
+        let second = super::open_server().with_storage(Folder::at(&scratch.0));
+        let Err(StorageError::InUse { by, .. }) = second else {
+            return Err("two programs have one folder".into());
+        };
+        assert_eq!(by, Some(program.0.id()));
         // Ten times as long as anything is collected.
         tokio::time::sleep(QUICK.later * 10 + Duration::from_millis(7 * round)).await;
         drop(program);
