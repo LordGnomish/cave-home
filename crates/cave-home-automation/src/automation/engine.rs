@@ -300,7 +300,9 @@ impl AutomationEngine {
         if config.plan.is_none() {
             config.triggers.iter().try_for_each(Trigger::check)?;
         }
-        places::can_be_followed(&config, &shared.sm)?;
+        let of_lists = || Plan::of_lists(&config.triggers, &config.conditions, &config.actions);
+        let plan = config.plan.as_deref().cloned().unwrap_or_else(of_lists);
+        places::can_be_followed(&plan, &shared.sm)?;
         let id = config.id.clone();
         let entity_id = shared.entity_for(&config);
         let rule = Rule::new(config, entity_id.clone(), self.home());

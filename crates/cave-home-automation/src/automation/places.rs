@@ -18,13 +18,12 @@
 use serde_json::Value;
 use time::{Date, Duration, OffsetDateTime};
 
-use crate::automation::AutomationConfig;
 use crate::automation::conditions::{Condition, ConditionStateValue};
+use crate::automation::plan::{At, Check, Plan, PlannedTrigger, Rounds, Step, StepKind, Watched};
 use crate::automation::triggers::Trigger;
 use crate::clock::{Clock, Horizon, Moments, SunTime};
 use crate::error::{HassError, HassResult};
 use crate::place::{Circle, Place};
-use crate::script::Action;
 use crate::state::{STATE_UNAVAILABLE, STATE_UNKNOWN, State, StateMachine};
 use crate::sun::{self, SunEvent};
 
@@ -68,78 +67,128 @@ impl Trigger {
     }
 }
 
-/// Whether the home of `sm` knows what `rule` has to know about places,
-/// wherever in the rule that is.
+/// Whether the home of `sm` knows what `plan` has to know about places,
+/// wherever in the plan that is.
+///
+/// What a template says is not known before it is asked, and neither is whether a
+/// part counts that has a template for that: it is looked at as if it did.
 ///
 /// # Errors
 /// It does not know where it is.
-pub(super) fn can_be_followed(rule: &AutomationConfig, sm: &StateMachine) -> HassResult<()> {
-    for trigger in &rule.triggers {
-        can_fire(trigger, sm)?;
-    }
-    can_be_answered(&rule.conditions, sm)?;
-    can_be_done(&rule.actions, sm)
+pub(super) fn can_be_followed(plan: &Plan, sm: &StateMachine) -> HassResult<()> {
+    can_fire(&plan.triggers, sm)?;
+    can_be_answered(&plan.conditions, sm)?;
+    can_be_done(&plan.steps, sm)
 }
 
-fn can_fire(trigger: &Trigger, sm: &StateMachine) -> HassResult<()> {
-    match trigger {
-        Trigger::Time { at } => needs_the_sun(Some(at), sm),
-        Trigger::Event {
-            event_type,
-            event_data: Some(data),
-        } if [EVENT_ZONE_ENTERED, EVENT_ZONE_LEFT].contains(&event_type.as_str()) => {
-            needs_the_zone(data.get("zone").and_then(Value::as_str), sm)
-        }
-        _ => Ok(()),
-    }
-}
-
-fn can_be_answered(conditions: &[Condition], sm: &StateMachine) -> HassResult<()> {
-    for condition in conditions {
-        match condition {
-            Condition::Time { after, before } => {
-                needs_the_sun(after.as_deref(), sm)?;
-                needs_the_sun(before.as_deref(), sm)?;
-            }
-            Condition::State {
-                state: ConditionStateValue::Inside { inside },
-                ..
-            } => {
-                for zone in inside {
-                    needs_the_zone(Some(zone), sm)?;
+fn can_fire(triggers: &[PlannedTrigger], sm: &StateMachine) -> HassResult<()> {
+    for trigger in triggers {
+        match &trigger.watched {
+            Watched::Time { at, .. } => {
+                for at in at {
+                    if let At::Text(text) = at {
+                        needs_the_sun(Some(text), sm)?;
+                    }
                 }
             }
-            Condition::And { conditions }
-            | Condition::Or { conditions }
-            | Condition::Not { conditions } => can_be_answered(conditions, sm)?,
+            Watched::Zone { zone, .. } => needs_the_zone(zone, sm)?,
+            Watched::Event {
+                event_types,
+                event_data: Some(data),
+                ..
+            } if event_types.iter().any(|one| is_of_a_zone(one)) => {
+                if let Some(zone) = data.get("zone").and_then(Value::as_str) {
+                    needs_the_zone(zone, sm)?;
+                }
+            }
             _ => {}
         }
     }
     Ok(())
 }
 
-fn can_be_done(steps: &[Action], sm: &StateMachine) -> HassResult<()> {
+fn is_of_a_zone(event_type: &str) -> bool {
+    [EVENT_ZONE_ENTERED, EVENT_ZONE_LEFT].contains(&event_type)
+}
+
+fn can_be_answered(checks: &[Check], sm: &StateMachine) -> HassResult<()> {
+    for check in checks {
+        match check {
+            Check::Simple(condition) => is_known(condition, sm)?,
+            Check::And(checks) | Check::Or(checks) | Check::Not(checks) => {
+                can_be_answered(checks, sm)?;
+            }
+            Check::Enabled { check, .. } => can_be_answered(std::slice::from_ref(check), sm)?,
+            Check::State { .. }
+            | Check::NumericState { .. }
+            | Check::Time { .. }
+            | Check::Trigger(_)
+            | Check::Entities { .. } => {}
+        }
+    }
+    Ok(())
+}
+
+fn is_known(condition: &Condition, sm: &StateMachine) -> HassResult<()> {
+    match condition {
+        Condition::Time { after, before } => {
+            needs_the_sun(after.as_deref(), sm)?;
+            needs_the_sun(before.as_deref(), sm)
+        }
+        Condition::State {
+            state: ConditionStateValue::Inside { inside },
+            ..
+        } => inside.iter().try_for_each(|zone| needs_the_zone(zone, sm)),
+        Condition::And { conditions }
+        | Condition::Or { conditions }
+        | Condition::Not { conditions } => {
+            let mut conditions = conditions.iter();
+            conditions.try_for_each(|condition| is_known(condition, sm))
+        }
+        _ => Ok(()),
+    }
+}
+
+fn can_be_done(steps: &[Step], sm: &StateMachine) -> HassResult<()> {
     for step in steps {
-        match step {
-            Action::WaitForTrigger { trigger, .. } => can_fire(trigger, sm)?,
-            Action::Repeat { sequence, .. } => can_be_done(sequence, sm)?,
-            Action::Choose { choose, default } => {
-                for option in choose {
+        match &step.kind {
+            StepKind::Check(check) => can_be_answered(std::slice::from_ref(check), sm)?,
+            StepKind::WaitForTrigger { triggers, .. } => can_fire(triggers, sm)?,
+            StepKind::Repeat { rounds, steps } => {
+                if let Rounds::While(checks) | Rounds::Until(checks) = rounds {
+                    can_be_answered(checks, sm)?;
+                }
+                can_be_done(steps, sm)?;
+            }
+            StepKind::Choose { options, default } => {
+                for option in options {
                     can_be_answered(&option.conditions, sm)?;
-                    can_be_done(&option.sequence, sm)?;
+                    can_be_done(&option.steps, sm)?;
                 }
                 can_be_done(default, sm)?;
             }
-            Action::If {
-                condition,
+            StepKind::If {
+                conditions,
                 then,
                 otherwise,
             } => {
-                can_be_answered(std::slice::from_ref(condition), sm)?;
+                can_be_answered(conditions, sm)?;
                 can_be_done(then, sm)?;
                 can_be_done(otherwise, sm)?;
             }
-            Action::Service { .. } | Action::Scene { .. } | Action::Delay { .. } => {}
+            StepKind::Parallel(branches) => {
+                for steps in branches {
+                    can_be_done(steps, sm)?;
+                }
+            }
+            StepKind::Sequence(steps) => can_be_done(steps, sm)?,
+            StepKind::Call { .. }
+            | StepKind::Scene(_)
+            | StepKind::Delay(_)
+            | StepKind::WaitTemplate { .. }
+            | StepKind::Variables(_)
+            | StepKind::Event { .. }
+            | StepKind::Stop { .. } => {}
         }
     }
     Ok(())
@@ -154,8 +203,7 @@ fn needs_the_sun(time: Option<&str>, sm: &StateMachine) -> HassResult<()> {
 
 /// The zone around the home needs the place of the home. Any other zone has
 /// one of its own, and can come later.
-fn needs_the_zone(zone: Option<&str>, sm: &StateMachine) -> HassResult<()> {
-    let Some(zone) = zone else { return Ok(()) };
+fn needs_the_zone(zone: &str, sm: &StateMachine) -> HassResult<()> {
     let state = sm.get(zone);
     if state.as_ref().and_then(circle).is_some() {
         return Ok(());
