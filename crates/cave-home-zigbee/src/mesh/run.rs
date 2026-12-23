@@ -11,8 +11,8 @@ use tokio::time::{Instant, MissedTickBehavior, interval, sleep, timeout};
 use super::file::{Key, StoredNetwork};
 use super::interview::{BASIC, ZCL_VERSION, is_asked_by_buttons};
 use super::{
-    Device, Eui64, HOME_AUTOMATION, HUB_ENDPOINT, Inner, Kind, Known, MeshError, MeshEvent,
-    MeshStatus, Question, Stage, State, addresses, zdo,
+    Device, Eui64, HOME_AUTOMATION, HUB_ENDPOINT, Inner, Known, MeshError, MeshEvent, MeshStatus,
+    Question, Stage, State, addresses, zdo,
 };
 use crate::attribute_reporting::ReportAttributes;
 use crate::ezsp::ncp::{
@@ -511,12 +511,6 @@ impl Inner {
             if aps.cluster == zdo::cluster::DEVICE_ANNCE {
                 if let Some(news) = zdo::Announcement::read(&incoming.message) {
                     self.at(news.address, news.short);
-                    self.with_known(news.address, |known| {
-                        // A router does not say here that it is one.
-                        if known.device.kind != Kind::Router {
-                            known.device.kind = news.kind;
-                        }
-                    });
                     self.heard(news.address);
                 }
                 return;

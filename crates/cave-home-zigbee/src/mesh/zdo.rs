@@ -74,7 +74,6 @@ pub fn permit_joining(sequence: u8, seconds: u8) -> Vec<u8> {
 pub struct Announcement {
     pub short: u16,
     pub address: Eui64,
-    pub kind: Kind,
 }
 
 impl Announcement {
@@ -83,7 +82,6 @@ impl Announcement {
         Some(Self {
             short: reader.u16()?,
             address: Eui64(reader.u64()?),
-            kind: kind(false, reader.u8()?),
         })
     }
 }
@@ -112,19 +110,16 @@ pub fn node_kind(answer: &[u8]) -> Option<Kind> {
     reader.u16()?;
     let logical_type = reader.u8()? & 0x07;
     reader.u8()?;
-    // 0 is a coordinator and 1 a router.
-    Some(kind(logical_type <= 1, reader.u8()?))
-}
-
-/// 2.3.2.3.7: bit 3 of the capabilities is "receiver on when idle".
-const fn kind(router: bool, capabilities: u8) -> Kind {
-    if router {
+    let capabilities = reader.u8()?;
+    Some(if logical_type <= 1 {
+        // 0 is a coordinator and 1 a router.
         Kind::Router
     } else if capabilities & 0x08 == 0 {
+        // Bit 3 is "receiver on when idle" (2.3.2.3.7).
         Kind::Sleepy
     } else {
         Kind::Awake
-    }
+    })
 }
 
 /// The endpoints in the answer of 2.4.4.2.6.
