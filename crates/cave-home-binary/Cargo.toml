@@ -66,8 +66,14 @@ cave-home-hue                 = { path = "../cave-home-hue" }
 cave-home-configuration       = { path = "../cave-home-configuration" }
 
 # What else the household can write there: a KNX installation, its place and its
-# people, and that the home remembers what happens; and in a file of its own, who
+# people, what the roof gives and the house takes, and that the home remembers what
+# happens; and in a file of its own, who
 # gets messages. Ids are made of names as everywhere else.
+cave-home-energy              = { path = "../cave-home-energy" }
+cave-home-solar-evcc          = { path = "../cave-home-solar-evcc" }
+cave-home-solar-forecast      = { path = "../cave-home-solar-forecast" }
+cave-home-solar-hoymiles      = { path = "../cave-home-solar-hoymiles" }
+cave-home-solar-sunspec       = { path = "../cave-home-solar-sunspec" }
 cave-home-core                = { path = "../cave-home-core" }
 cave-home-history             = { path = "../cave-home-history" }
 cave-home-knx                 = { path = "../cave-home-knx" }
@@ -110,6 +116,9 @@ rustls-pemfile = { version = "2", optional = true }
 tls = ["dep:tokio-rustls", "dep:rustls", "dep:rustls-pemfile"]
 
 [dev-dependencies]
+# A device that answers over HTTP, for the tests with a wallbox.
+cave-home-energy = { path = "../cave-home-energy", features = ["testing"] }
+parking_lot      = "0.12"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "macros", "time", "test-util"] }
 # Self-signed certs generated in-test so the TLS serving path is exercised for
 # real without checked-in key material.
