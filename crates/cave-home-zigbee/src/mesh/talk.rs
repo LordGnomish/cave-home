@@ -257,6 +257,11 @@ impl Inner {
                 return Err(MeshError::NotReady);
             }
             tries += 1;
+            if !sleepy {
+                // Whether it is there has to be found out. It is asked at the
+                // next look, also if nobody waits here any more by then.
+                self.with_known(address, |known| known.heard = None);
+            }
             if sleepy && patient {
                 let spoken = timeout_at(deadline, speaks).await;
                 spoken.map_err(|_| MeshError::NoAnswer)?;
