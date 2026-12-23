@@ -148,9 +148,13 @@ async fn what_is_announced_last_is_tried_next() -> TestResult {
         sockets.push(silent().await?);
     }
     let addresses = sockets.iter().map(|(_, address)| *address).collect();
-    house
-        .network
-        .announce(Kind::Member, Announcement { addresses, ..there });
+    house.network.announce(
+        Kind::Member,
+        Announcement {
+            addresses,
+            ..elsewhere(there, sockets[0].1)
+        },
+    );
     house.is(LAMP, "unavailable").await?;
     let lamp = Device::start(memory, &house.network).await?;
     let begin = Instant::now();

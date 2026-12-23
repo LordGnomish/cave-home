@@ -405,6 +405,14 @@ impl Device {
         state.subscriptions.clear();
     }
 
+    /// End all sessions, and say so.
+    pub async fn end_sessions(&self) {
+        let all = std::mem::take(&mut self.shared.state.lock().sessions);
+        for session in all.into_values() {
+            session.close().await;
+        }
+    }
+
     /// Whether somebody is kept up to date.
     pub fn is_watched(&self) -> bool {
         let state = self.shared.state.lock();

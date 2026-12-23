@@ -465,6 +465,26 @@ async fn a_command_does_not_wait_for_a_pause() -> TestResult {
         until(|| lamp.sessions() == (1, count)).await?;
     }
     house.is(LAMP, "off").await?;
+
+    // It ends the session in the middle, and is called again at once. Nobody
+    // sees that.
+    lamp.refuse(6, 1, NO_ANSWER);
+    let on = house.call("light.turn_on", json!({"entity_id": LAMP}));
+    let end = async {
+        until(|| lamp.heard().len() == 1).await?;
+        lamp.end_sessions().await;
+        lamp.refuse(6, 1, 0);
+        while lamp.sessions() == (1, 4) {
+            assert_eq!(house.state(LAMP).as_deref(), Some("off"));
+            tokio::task::yield_now().await;
+        }
+        TestResult::Ok(())
+    };
+    let (on, end) = tokio::join!(on, end);
+    end?;
+    on?;
+    house.is(LAMP, "on").await?;
+
     relay.cut(true);
     let begin = std::time::Instant::now();
     let on = house.call("light.turn_on", json!({"entity_id": LAMP}));
