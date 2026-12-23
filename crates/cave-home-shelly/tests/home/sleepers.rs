@@ -540,6 +540,7 @@ async fn a_line_that_a_device_has_opened_needs_no_password() -> TestResult {
         ..settings(vec![bath.told()?])?
     })?;
     hub.until_it_is("sensor.bath_humidity", "55.0").await?;
+    bath.is_asked("Shelly.Reboot", 1).await?;
     let asked = bath.asked_for("Shelly.GetConfig").len();
     // Something has changed, so the hub reads everything again.
     bath.with(|model| {

@@ -70,7 +70,12 @@ impl FromStr for Address {
             let host = bare.unwrap_or(host).to_ascii_lowercase();
             (!host.is_empty()).then_some(Self { host, port })
         };
-        read().ok_or_else(|| NoAddress(text.chars().take(100).collect()))
+        // What is before it may be a password.
+        let named = || {
+            text.rsplit_once('@')
+                .map_or_else(|| text.to_owned(), |(_, place)| format!("…@{place}"))
+        };
+        read().ok_or_else(|| NoAddress(named().chars().take(100).collect()))
     }
 }
 
@@ -112,13 +117,7 @@ mod tests {
 
     #[test]
     fn what_is_no_address_is_named() {
-        for written in [
-            "",
-            "http://",
-            "192.0.2.10:0",
-            "192.0.2.10:x",
-            "me@192.0.2.10",
-        ] {
+        for written in ["", "http://", "192.0.2.10:0", "192.0.2.10:x"] {
             let error = written
                 .parse::<Address>()
                 .map_err(|error| error.to_string());
@@ -134,7 +133,7 @@ mod tests {
         for text in ["http://admin:open@192.0.2.10", "admin:o@pen@192.0.2.10"] {
             let error = text.parse::<Address>().err().map(|error| error.to_string());
             let error = error.unwrap_or_default();
-            assert!(error.contains("192.0.2.10"), "{error}");
+            assert!(error.starts_with("`…@192.0.2.10` is not"), "{error}");
             assert!(!error.contains("pen"), "{error}");
         }
     }

@@ -4,11 +4,9 @@
 use crate::doors::{self, Ear};
 use crate::keeper::Keeper;
 use crate::memory::Memory;
-use crate::orders::{Setting, Wish};
 use crate::places::Places;
-use crate::shown::Ways;
 use crate::{Address, LOG, Language, Pace, ShellyConfig, ShellyDevice, Trouble};
-use cave_home_hub::{ControlError, Home};
+use cave_home_hub::Home;
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashSet};
 use std::net::SocketAddr;
@@ -47,7 +45,6 @@ pub struct Shared {
     /// At which door of the hub battery sensors call.
     pub visitors: Option<u16>,
     pub memory: Option<Memory>,
-    pub ways: Ways,
     pub statuses: Mutex<BTreeMap<usize, DeviceStatus>>,
 }
 
@@ -109,7 +106,6 @@ impl Shelly {
             ear,
             visitors: visitors.map(|address| address.port()),
             memory: config.memory.map(Memory::open),
-            ways: Ways::default(),
             statuses: Mutex::default(),
         });
         let mut running = Vec::new();
@@ -137,6 +133,13 @@ impl Shelly {
             }
             running.push(runtime.spawn(keeper.run(stopped.clone())));
         }
+        // The others are not in the settings any more, or have moved: those
+        // are known again when they say something.
+        for kept in told {
+            if let Some(memory) = &shared.memory {
+                memory.forget(kept.known.mac());
+            }
+        }
         // Without a door they cannot come back.
         for kept in found.into_iter().filter(|_| visitors.is_some()) {
             let keeper = Keeper::of_known(shared.clone(), kept);
@@ -156,19 +159,6 @@ impl Shelly {
             shared,
             visitors,
         })
-    }
-
-    /// Set the text `entity_id` that a household has made in the app.
-    ///
-    /// The home has no service for a text yet, so this is the way to it until
-    /// it has. It is answered when the device has taken it.
-    ///
-    /// # Errors
-    /// The device has not taken it, or this is no text of a Shelly device.
-    pub async fn set_text(&self, entity_id: &str, text: &str) -> Result<(), ControlError> {
-        let way = self.shared.ways.lock().get(entity_id).cloned();
-        let way = way.ok_or(ControlError::NotSupported)?;
-        way.ask(Wish::Set(Setting::Text(text.to_owned()))).await
     }
 
     /// How things are with the devices the hub was told about, in the order in

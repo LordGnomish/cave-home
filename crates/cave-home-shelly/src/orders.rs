@@ -307,6 +307,7 @@ impl Wish {
             },
             Command::Press => Self::Press,
             Command::Number(number) => Self::Set(Setting::Number(number)),
+            Command::Text(text) => Self::Set(Setting::Text(text)),
             Command::Select(option) => Self::Set(Setting::Option(option)),
             _ => return Err(ControlError::NotSupported),
         }])
