@@ -24,6 +24,10 @@
 //!    and winds the components down in reverse dependency order, one at a time,
 //!    without losing the store.
 //!
+//! In between it keeps running: an error of `accept` that passes, a single
+//! connection's or that there is no room for another one at the moment, stops
+//! neither port.
+//!
 //! Honesty boundary: the per-core *live-state* reconcile wiring of every
 //! decision core is still being filled in incrementally. What runs here is real:
 //! a real socket (plain or TLS-terminated), the real registry, the real planner,
@@ -43,6 +47,7 @@ use cave_home_orchestration::bringup::BringUpPlan;
 use cave_home_orchestration::component::Component;
 use cave_home_orchestration::role::NodeIntent;
 
+use crate::accept::Arrivals;
 use crate::cli::ServeRole;
 use crate::config::Config;
 use crate::messaging::{Messaging, MessagingConfig};
@@ -202,8 +207,8 @@ pub fn planned_order(
 /// signal in [`run`], a oneshot in tests).
 ///
 /// # Errors
-/// I/O errors from binding or accepting on the listen sockets — a port that
-/// is taken is named — and what [`run_until_on_listeners`] returns.
+/// I/O errors from binding the listen sockets — a port that is taken is named
+/// — and what [`run_until_on_listeners`] returns.
 pub async fn run_until<S>(cfg: RuntimeConfig, shutdown: S) -> std::io::Result<()>
 where
     S: std::future::Future<Output = ()> + Send + 'static,
@@ -257,14 +262,18 @@ where
 /// Device messaging needs its port and the sign-in before anything of the home
 /// starts, so that a home does not run in part. It then starts after the
 /// control plane's components and is stopped before them: the devices are
-/// disconnected first, while the apiserver still answers. Should its listener
-/// fail while the home runs, the home stops in the same order and returns the
-/// error.
+/// disconnected first, while the apiserver still answers. Should its listening
+/// socket turn out to be unusable while the home runs, the home stops in the
+/// same order and returns the error. If that is the socket of the apiserver,
+/// the devices are disconnected and the error is returned.
+///
+/// Other errors of `accept` stop nothing: neither one of a single connection
+/// nor that there is no room for another one at the moment.
 ///
 /// # Errors
 /// The port for the devices is taken, or their sign-in cannot be used
-/// ([`crate::sign_in::SignInError`]); I/O errors from accepting on either
-/// listen socket.
+/// ([`crate::sign_in::SignInError`]); the error of `accept` that says that one
+/// of the two listening sockets cannot be used.
 pub async fn run_until_on_listeners<S>(
     cfg: RuntimeConfig,
     listener: TcpListener,
@@ -416,7 +425,7 @@ fn start_messaging(devices: Devices) -> Messaging {
 }
 
 /// Run device messaging, if the node has it, until `end` resolves or its
-/// listener fails, and have it stopped when this returns.
+/// listening socket cannot be used, and have it stopped when this returns.
 async fn messaging_until<E>(messaging: Option<Messaging>, end: E) -> std::io::Result<()>
 where
     E: std::future::Future<Output = ()>,
@@ -480,7 +489,10 @@ async fn wait_for_shutdown_signal() {
 }
 
 /// The apiserver accept loop. Serves each connection then closes it
-/// (`Connection: close`); exits when the shutdown flag flips.
+/// (`Connection: close`); exits when the shutdown flag flips, or with an
+/// error when the listening socket cannot be used. It goes on after every
+/// other error of `accept` ([`crate::accept`]), and the log says once when
+/// there is no room for another connection and once when there is again.
 ///
 /// When `tls` is `Some`, each accepted TCP connection is completed through the
 /// rustls handshake (terminating TLS, and enforcing the client certificate when
@@ -498,27 +510,24 @@ async fn serve(
     mut shutdown: watch::Receiver<bool>,
     tls: Option<TlsListener>,
 ) -> std::io::Result<()> {
+    let mut arrivals = Arrivals::new(log_line);
     loop {
-        tokio::select! {
-            accepted = listener.accept() => {
-                let (stream, _peer) = accepted?;
-                let reg = registry.clone();
-                let conn_shutdown = shutdown.clone();
-                let tls = tls.clone();
-                tokio::spawn(async move {
-                    if let Err(e) = serve_conn(stream, reg, conn_shutdown, tls).await {
-                        log_line(&format!("connection error: {e}"));
-                    }
-                });
+        // The flag flips, or nobody is left who could flip it.
+        let stop = async {
+            let _ = shutdown.wait_for(|stop| *stop).await;
+        };
+        let Some((stream, _peer)) = arrivals.next(|| listener.accept(), stop).await? else {
+            return Ok(());
+        };
+        let reg = registry.clone();
+        let conn_shutdown = shutdown.clone();
+        let tls = tls.clone();
+        tokio::spawn(async move {
+            if let Err(e) = serve_conn(stream, reg, conn_shutdown, tls).await {
+                log_line(&format!("connection error: {e}"));
             }
-            res = shutdown.changed() => {
-                if res.is_err() || *shutdown.borrow() {
-                    break;
-                }
-            }
-        }
+        });
     }
-    Ok(())
 }
 
 /// The TLS terminator for the listener: a cloneable `tokio-rustls` acceptor.

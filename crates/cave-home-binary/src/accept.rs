@@ -1,5 +1,206 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The connections that arrive at the home's own port.
+//! The connections that arrive at the home's own port ([`Arrivals`]).
+//!
+//! Most errors of `accept` pass by themselves, and a home has to keep running
+//! through them. accept(2) says what each of them is about, and that decides
+//! what the home does ([`after`]):
+//!
+//! | the error is about | errors | the home |
+//! |---|---|---|
+//! | one connection, and is gone together with it | ECONNABORTED; EINTR; the network errors of a new connection: ENETDOWN, EPROTO, ENOPROTOOPT, EHOSTDOWN, ENONET, EHOSTUNREACH, ENETUNREACH, ECONNRESET, ETIMEDOUT | accepts again at once |
+//! | the listening socket | EBADF, EFAULT, EINVAL, ENOTSOCK, EOPNOTSUPP | stops with the error |
+//! | something else: there is no file descriptor (EMFILE, ENFILE), no buffer or no memory (ENOBUFS, ENOMEM) at the moment, a firewall rule (EPERM), whatever is not known | accepts again after a pause, and says so in its log |
+//!
+//! What stops a home is a list, and what is not on it passes; it is that way
+//! round because accept(2) leaves the list of what passes open. The listeners
+//! for the household's devices do the same ([`cave_home_mqtt::runtime::Server`],
+//! "What ends a listener"); they have no log.
+
+use std::future::{Future, pending};
+use std::io;
+use std::time::Duration;
+use tokio::time::{Instant, sleep, sleep_until};
+
+/// The numbers of the errors on Linux (errno(3)), the system a hub runs on
+/// (Charter §6.2); x86-64 and 64-bit ARM have the same. The standard library
+/// has an [`io::ErrorKind`] for some of them, and none for EBADF or ENOTSOCK.
+mod errno {
+    pub(super) const EINTR: i32 = 4;
+    pub(super) const EBADF: i32 = 9;
+    pub(super) const EFAULT: i32 = 14;
+    pub(super) const EINVAL: i32 = 22;
+    pub(super) const ENONET: i32 = 64;
+    pub(super) const EPROTO: i32 = 71;
+    pub(super) const ENOTSOCK: i32 = 88;
+    pub(super) const ENOPROTOOPT: i32 = 92;
+    pub(super) const EOPNOTSUPP: i32 = 95;
+    pub(super) const ENETDOWN: i32 = 100;
+    pub(super) const ENETUNREACH: i32 = 101;
+    pub(super) const ECONNABORTED: i32 = 103;
+    pub(super) const ECONNRESET: i32 = 104;
+    pub(super) const ETIMEDOUT: i32 = 110;
+    pub(super) const EHOSTDOWN: i32 = 112;
+    pub(super) const EHOSTUNREACH: i32 = 113;
+}
+
+/// The pause after the first error that is waited out. Each further one is
+/// twice as long as the one before, up to [`LONGEST_PAUSE`].
+const FIRST_PAUSE: Duration = Duration::from_millis(10);
+
+/// The longest pause between two attempts.
+const LONGEST_PAUSE: Duration = Duration::from_secs(1);
+
+/// How long no attempt may have failed before the log says that a shortage is
+/// over.
+///
+/// At its limit a home has room for a connection in one moment and none in
+/// the next. The log is told of that as of one shortage and not of every
+/// connection.
+const QUIET: Duration = Duration::from_secs(10);
+
+/// What the log says when a shortage begins (Charter §6.3,
+/// docs/ui-language.md).
+const CANNOT: &str = "your home cannot take new connections at the moment and keeps trying; \
+                      if this does not pass, restart your hub";
+
+/// What the log says when it is over.
+const CAN_AGAIN: &str = "your home can take new connections again";
+
+/// What the home does after an error of `accept`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Next {
+    /// It accepts again at once.
+    AtOnce,
+    /// It accepts again after a pause.
+    AfterAPause,
+    /// It stops with the error.
+    End,
+}
+
+/// What the home does after `error`: the table at the top of this module.
+///
+/// An error without a number does not come from the system. Tokio returns
+/// one when the runtime the listener belongs to is gone, and that does not
+/// pass.
+fn after(error: &io::Error) -> Next {
+    use errno::{
+        EBADF, ECONNABORTED, ECONNRESET, EFAULT, EHOSTDOWN, EHOSTUNREACH, EINTR, EINVAL, ENETDOWN,
+        ENETUNREACH, ENONET, ENOPROTOOPT, ENOTSOCK, EOPNOTSUPP, EPROTO, ETIMEDOUT,
+    };
+    match error.raw_os_error() {
+        None | Some(EBADF | EFAULT | EINVAL | ENOTSOCK | EOPNOTSUPP) => Next::End,
+        Some(
+            ECONNABORTED | EINTR | ENETDOWN | EPROTO | ENOPROTOOPT | EHOSTDOWN | ENONET
+            | EHOSTUNREACH | ENETUNREACH | ECONNRESET | ETIMEDOUT,
+        ) => Next::AtOnce,
+        Some(_) => Next::AfterAPause,
+    }
+}
+
+/// A shortage the log has been told of.
+struct Shortage {
+    /// When an attempt failed last.
+    last: Instant,
+    /// Whether a connection has been taken since.
+    taken: bool,
+}
+
+/// The connections that arrive at a port, one after the other
+/// ([`Self::next`]), and what the log is told when one cannot be taken.
+pub struct Arrivals<L> {
+    log: L,
+    /// Set from the line that says that there is a shortage to the line that
+    /// says that it is over.
+    shortage: Option<Shortage>,
+}
+
+impl<L: FnMut(&str)> Arrivals<L> {
+    /// Nothing has arrived yet. `log` takes the lines for the log.
+    pub const fn new(log: L) -> Self {
+        Self {
+            log,
+            shortage: None,
+        }
+    }
+
+    /// The next connection, or `None` as soon as `stop` resolves, in the
+    /// middle of a pause as well. `accept` is the `accept` of the listener;
+    /// it is called again after every error that passes.
+    ///
+    /// The pauses begin short with every call, that is, after every
+    /// connection. Connections that arrive during a pause wait at the system,
+    /// in the queue of the listening socket (listen(2)).
+    ///
+    /// # Errors
+    /// The error that says that the listening socket cannot be used
+    /// ([`Next::End`]).
+    pub async fn next<C, A, F, S>(&mut self, accept: A, stop: S) -> io::Result<Option<C>>
+    where
+        A: FnMut() -> F,
+        F: Future<Output = io::Result<C>>,
+        S: Future<Output = ()>,
+    {
+        tokio::select! {
+            biased;
+            () = stop => Ok(None),
+            connection = self.accept_until_one(accept) => connection.map(Some),
+        }
+    }
+
+    /// Call `accept` until there is a connection or an error that does not
+    /// pass.
+    async fn accept_until_one<C, A, F>(&mut self, mut accept: A) -> io::Result<C>
+    where
+        A: FnMut() -> F,
+        F: Future<Output = io::Result<C>>,
+    {
+        let mut pause = FIRST_PAUSE;
+        loop {
+            let accepted = tokio::select! {
+                biased;
+                () = end_of(self.shortage.as_ref()) => {
+                    self.shortage = None;
+                    (self.log)(CAN_AGAIN);
+                    continue;
+                }
+                accepted = accept() => accepted,
+            };
+            let error = match accepted {
+                Ok(connection) => {
+                    if let Some(shortage) = &mut self.shortage {
+                        shortage.taken = true;
+                    }
+                    return Ok(connection);
+                }
+                Err(error) => error,
+            };
+            match after(&error) {
+                Next::AtOnce => {}
+                Next::AfterAPause => {
+                    if self.shortage.is_none() {
+                        (self.log)(CANNOT);
+                    }
+                    self.shortage = Some(Shortage {
+                        last: Instant::now(),
+                        taken: false,
+                    });
+                    sleep(pause).await;
+                    pause = LONGEST_PAUSE.min(pause * 2);
+                }
+                Next::End => return Err(error),
+            }
+        }
+    }
+}
+
+/// Wait until `shortage` is over: a connection has been taken, and for
+/// [`QUIET`] no attempt has failed. Without a shortage nothing ends.
+async fn end_of(shortage: Option<&Shortage>) {
+    match shortage {
+        Some(Shortage { last, taken: true }) => sleep_until(*last + QUIET).await,
+        _ => pending().await,
+    }
+}
 
 #[cfg(test)]
 mod tests {

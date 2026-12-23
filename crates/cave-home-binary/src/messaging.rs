@@ -10,6 +10,11 @@
 //! This is [`Component::Broker`](crate::Component::Broker) of the bring-up
 //! plan ([`crate::bootstrap`]). [`crate::server`] starts it after the
 //! control plane and stops it before.
+//!
+//! When there is no room for another device at the moment, it waits and goes
+//! on by itself ([`Server`], "What ends a listener"). The log does not mention
+//! that, because the [`Server`] does not report it; it does for the home's own
+//! port.
 
 use crate::sign_in::{SignIn, USER_NAME};
 use cave_home_mqtt::broker::auth::Authenticator;
@@ -51,12 +56,13 @@ impl Messaging {
         Self { server, serving }
     }
 
-    /// Run until `end` resolves or no device can connect any more, then
-    /// disconnect every device ([`Server::stop`]). When this returns the
-    /// port is free and nothing of device messaging runs any more.
+    /// Run until `end` resolves or the listening socket cannot be used any
+    /// more, then disconnect every device ([`Server::stop`]). When this
+    /// returns the port is free and nothing of device messaging runs any more.
     ///
     /// # Errors
-    /// The listener failed.
+    /// The error that says that the listening socket cannot be used
+    /// ([`Server::serve_tcp`]).
     pub(crate) async fn run_until<E: Future<Output = ()>>(self, end: E) -> io::Result<()> {
         let Self {
             server,
