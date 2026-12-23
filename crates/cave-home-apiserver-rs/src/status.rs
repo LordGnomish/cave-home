@@ -20,6 +20,11 @@ pub enum StatusReason {
     /// 409 — an update lost the optimistic-concurrency race (stale
     /// resourceVersion) or otherwise conflicts with server state.
     Conflict,
+    /// 410 — the `resourceVersion` that was asked for is too old, or not known.
+    /// Whoever asked lists the objects again.
+    Expired,
+    /// 413 — the object is larger than one can be.
+    RequestEntityTooLarge,
     /// 422 — the object failed validation / admission.
     Invalid,
     /// 400 — the request itself was malformed.
@@ -32,6 +37,9 @@ pub enum StatusReason {
     MethodNotAllowed,
     /// 500 — an unexpected internal error.
     InternalError,
+    /// 507 — there is no room for another object (RFC 4918, section 11.5).
+    /// Kubernetes has no reason of its own for that.
+    InsufficientStorage,
 }
 
 impl StatusReason {
@@ -45,8 +53,11 @@ impl StatusReason {
             Self::NotFound => 404,
             Self::MethodNotAllowed => 405,
             Self::AlreadyExists | Self::Conflict => 409,
+            Self::Expired => 410,
+            Self::RequestEntityTooLarge => 413,
             Self::Invalid => 422,
             Self::InternalError => 500,
+            Self::InsufficientStorage => 507,
         }
     }
 
@@ -62,7 +73,10 @@ impl StatusReason {
             Self::Unauthorized => "Unauthorized",
             Self::Forbidden => "Forbidden",
             Self::MethodNotAllowed => "MethodNotAllowed",
+            Self::Expired => "Expired",
+            Self::RequestEntityTooLarge => "RequestEntityTooLarge",
             Self::InternalError => "InternalError",
+            Self::InsufficientStorage => "InsufficientStorage",
         }
     }
 }
@@ -166,6 +180,10 @@ mod tests {
         assert_eq!(StatusReason::BadRequest.code(), 400);
         assert_eq!(StatusReason::MethodNotAllowed.code(), 405);
         assert_eq!(StatusReason::InternalError.code(), 500);
+        assert_eq!(StatusReason::Expired.code(), 410);
+        assert_eq!(StatusReason::Expired.as_str(), "Expired");
+        assert_eq!(StatusReason::RequestEntityTooLarge.code(), 413);
+        assert_eq!(StatusReason::InsufficientStorage.code(), 507);
     }
 
     #[test]

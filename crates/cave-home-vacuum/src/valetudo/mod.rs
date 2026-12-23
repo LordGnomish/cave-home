@@ -151,6 +151,7 @@ use std::sync::Arc;
 use thiserror::Error;
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::{JoinHandle, JoinSet};
+use tokio::time::{Instant, sleep_until};
 
 /// How many robots a home can have, and how many addresses it tries.
 pub const MOST_ROBOTS: usize = 32;
@@ -370,9 +371,14 @@ struct Hub {
 impl Hub {
     async fn run(mut self, mut waiting: mpsc::Receiver<News>, mut stopped: oneshot::Receiver<()>) {
         loop {
+            let next_word = self.robots.next_word(self.pace.patience);
             let news = tokio::select! {
                 biased;
                 _ = &mut stopped => break,
+                () = until(next_word) => {
+                    self.robots.say(self.pace.patience);
+                    continue;
+                }
                 Some(ended) = self.tasks.join_next() => {
                     if let Ok(Some(address)) = ended {
                         self.links.remove(&address);
@@ -452,7 +458,9 @@ impl Hub {
             return;
         };
         let before = self.heard_at.insert(topic.clone(), facts.addresses.clone());
-        if before.as_ref() == Some(&facts.addresses) || self.robots.has_address(topic) {
+        if before.as_ref() == Some(&facts.addresses)
+            || self.robots.has_address(topic, &facts.addresses)
+        {
             return;
         }
         let near = facts.addresses.iter().filter(|address| is_near(**address));
@@ -462,6 +470,14 @@ impl Hub {
         for address in near {
             self.found(address, Some(topic.clone()));
         }
+    }
+}
+
+/// Wait until `moment`, for ever if there is none.
+async fn until(moment: Option<Instant>) {
+    match moment {
+        Some(moment) => sleep_until(moment).await,
+        None => std::future::pending().await,
     }
 }
 
