@@ -148,6 +148,44 @@ async fn a_lamp_is_switched_and_dimmed() -> TestResult {
     Ok(())
 }
 
+/// A lamp from the time before Zigbee 3.0 names another profile, and answers to
+/// this one.
+#[tokio::test]
+async fn an_older_lamp_is_a_lamp_as_well() -> TestResult {
+    let scratch = Scratch::new()?;
+    let mut lamp = Device::plug(LAMP);
+    lamp.endpoints[0].profile = 0xc05e;
+    // On/Off light of Light Link; a plug would be 0x0010.
+    lamp.endpoints[0].kind = 0x0000;
+    let house = House::new(&scratch, vec![lamp]).await?;
+    house.until_it_is("light.plug", "off").await?;
+    house
+        .call("light", "turn_on", json!({ "entity_id": "light.plug" }))
+        .await?;
+    house.until_it_is("light.plug", "on").await?;
+    house.stop().await?;
+    Ok(())
+}
+
+/// Each number belongs to one sensor.
+#[tokio::test]
+async fn sensors_have_numbers_of_their_own() -> TestResult {
+    let scratch = Scratch::new()?;
+    let house = House::new(&scratch, vec![Device::zone(SENSOR, 0x0015)]).await?;
+    add(
+        &house.stick,
+        &house.mesh,
+        vec![Device::zone(SENSOR + 1, 0x002a)],
+    )
+    .await?;
+    let numbers = house
+        .stick
+        .with(|world| (world.device(SENSOR).zone, world.device(SENSOR + 1).zone));
+    assert_eq!(numbers, (Some(0), Some(1)));
+    house.stop().await?;
+    Ok(())
+}
+
 /// The home has no command for colours yet, so there is a service for them.
 #[tokio::test]
 async fn a_lamp_gets_a_colour() -> TestResult {

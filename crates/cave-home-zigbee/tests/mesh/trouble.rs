@@ -5,7 +5,7 @@
 use crate::devices::Device;
 use crate::stick::{Noise, Stick};
 use crate::support::{
-    Scratch, TestResult, add, config, hear, is_set_up, is_so, running, start, value, waiting,
+    Scratch, TestResult, add, config, hear, is_set_up, is_so, running, start, until, value, waiting,
 };
 use cave_home_zigbee::ezsp::ncp::{Callback, Ncp};
 use cave_home_zigbee::mesh::{Eui64, Mesh, MeshError, MeshEvent, Port, Stage};
@@ -639,5 +639,74 @@ async fn a_hub_that_is_busy_holds_the_stick_back() -> TestResult {
         }
     }
     assert_eq!(heard, sent);
+    Ok(())
+}
+
+/// Frame control of an answer to the client of a cluster and to its server,
+/// which want no answer themselves.
+const TO_CLIENT: u8 = 0x18;
+const TO_SERVER: u8 = 0x10;
+
+/// ZCL revision 8, 2.5.12.2: what a device says to the hub alone is confirmed
+/// if it wants that, or if the hub cannot do it.
+#[tokio::test]
+async fn what_a_device_says_is_confirmed() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mesh = start(&stick, &scratch).await?;
+    add(&stick, &mesh, vec![Device::button(BUTTON)]).await?;
+    for (cluster, message, expected) in [
+        // On, and wants to be confirmed.
+        (6, vec![0x01, 77, 1], (TO_CLIENT, 0x0b, vec![1, 0])),
+        // A report that wants to be confirmed.
+        (
+            1,
+            vec![0x08, 78, 0x0a, 0x21, 0, 0x20, 100],
+            (TO_SERVER, 0x0b, vec![0x0a, 0]),
+        ),
+        // What time is it? The hub has no such attribute.
+        (
+            0x0a,
+            vec![0x00, 79, 0x00, 0, 0],
+            (TO_CLIENT, 0x01, vec![0, 0, 0x86]),
+        ),
+        // Something of its maker, which is told so in any case.
+        (
+            6,
+            vec![0x15, 0xff, 0xff, 80, 0x44],
+            (TO_CLIENT | 4, 0x0b, vec![0x44, 0x81]),
+        ),
+        // A cluster the hub does not have.
+        (0x0502, vec![0x11, 81, 0], (TO_CLIENT, 0x0b, vec![0, 0x81])),
+    ] {
+        let place = message.clone();
+        stick.with(|world| {
+            world.act(BUTTON, |device| {
+                device.answers.clear();
+                vec![(0x0104, cluster, 1, message)]
+            })
+        });
+        let answer = until("an answer", || {
+            stick.with(|world| world.device(BUTTON).answers.first().cloned())
+        })
+        .await?;
+        assert_eq!(answer, expected, "{place:x?}");
+    }
+    // On, and needs no confirmation: the next one is that of Off.
+    stick.with(|world| {
+        world.act(BUTTON, |device| {
+            device.answers.clear();
+            vec![
+                (0x0104, 6, 1, vec![0x11, 90, 1]),
+                (0x0104, 6, 1, vec![0x01, 91, 0]),
+            ]
+        })
+    });
+    let answer = until("an answer", || {
+        stick.with(|world| world.device(BUTTON).answers.first().cloned())
+    })
+    .await?;
+    assert_eq!(answer, (TO_CLIENT, 0x0b, vec![0, 0]));
+    mesh.stop().await?;
     Ok(())
 }

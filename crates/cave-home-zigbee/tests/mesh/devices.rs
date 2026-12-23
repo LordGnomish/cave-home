@@ -6,6 +6,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
+/// The address of the stick.
+pub const HUB: u64 = 0x0200_0000_0000_0001;
+
 /// The short address of a device that is in no network.
 pub const NOWHERE: u16 = 0xfffe;
 
@@ -15,6 +18,8 @@ type Attribute = (u8, Vec<u8>);
 #[derive(Clone, Debug)]
 pub struct Endpoint {
     pub id: u8,
+    /// The profile it names. It listens to Home Automation in any case.
+    pub profile: u16,
     pub kind: u16,
     pub inputs: Vec<u16>,
     pub outputs: Vec<u16>,
@@ -41,12 +46,18 @@ pub struct Device {
     pub attributes: BTreeMap<(u8, u16, u16), Attribute>,
     pub bindings: BTreeSet<(u8, u16)>,
     pub reporting: BTreeSet<(u8, u16, u16)>,
+    /// The address its sensor tells its alarms to. It takes a number from there
+    /// alone (ZCL revision 8, 8.2.2.2.3).
+    pub hub: Option<u64>,
     /// The number the hub has given its sensor.
     pub zone: Option<u8>,
     /// How many questions it has been asked.
     pub asked: u32,
     /// The commands it has got: cluster, command, payload.
     pub commands: Vec<(u16, u8, Vec<u8>)>,
+    /// What the hub has answered to what it said: frame control, command,
+    /// payload.
+    pub answers: Vec<(u8, u8, Vec<u8>)>,
     pub sequence: u8,
 }
 
@@ -80,9 +91,11 @@ impl Device {
             attributes,
             bindings: BTreeSet::new(),
             reporting: BTreeSet::new(),
+            hub: None,
             zone: None,
             asked: 0,
             commands: Vec::new(),
+            answers: Vec::new(),
             sequence: 0,
         }
     }
@@ -102,6 +115,7 @@ impl Device {
     pub fn lamp(address: u64) -> Self {
         let endpoint = Endpoint {
             id: 11,
+            profile: 0x0104,
             kind: 0x010d,
             inputs: vec![0, 3, 4, 5, 6, 8, 0x300],
             outputs: vec![0x19],
@@ -121,6 +135,7 @@ impl Device {
     pub fn plug(address: u64) -> Self {
         let endpoint = Endpoint {
             id: 1,
+            profile: 0x0104,
             kind: 0x010a,
             inputs: vec![0, 3, 4, 5, 6],
             outputs: vec![],
@@ -131,6 +146,7 @@ impl Device {
     pub fn button(address: u64) -> Self {
         let endpoint = Endpoint {
             id: 1,
+            profile: 0x0104,
             kind: 0x0001,
             inputs: vec![0, 1, 3],
             outputs: vec![3, 6, 8],
@@ -142,6 +158,7 @@ impl Device {
     pub fn climate(address: u64) -> Self {
         let endpoint = Endpoint {
             id: 1,
+            profile: 0x0104,
             kind: 0x0302,
             inputs: vec![0, 1, 3, 0x400, 0x402, 0x405],
             outputs: vec![],
@@ -157,6 +174,7 @@ impl Device {
     pub fn zone(address: u64, kind: u16) -> Self {
         let endpoint = Endpoint {
             id: 1,
+            profile: 0x0104,
             kind: 0x0402,
             inputs: vec![0, 1, 3, 0x500],
             outputs: vec![],
@@ -170,6 +188,7 @@ impl Device {
     pub fn occupancy(address: u64) -> Self {
         let endpoint = Endpoint {
             id: 2,
+            profile: 0x0104,
             kind: 0x0107,
             inputs: vec![0, 1, 3, 0x406],
             outputs: vec![],
@@ -258,6 +277,7 @@ impl Device {
     pub fn reset(&mut self) {
         self.bindings.clear();
         self.reporting.clear();
+        self.hub = None;
         self.zone = None;
         self.short = NOWHERE;
     }
@@ -268,12 +288,25 @@ impl Device {
         if profile == 0 {
             return self.about_itself(cluster, message);
         }
-        if !self.endpoints.iter().any(|known| known.id == endpoint) {
+        if profile != 0x0104 || !self.endpoints.iter().any(|known| known.id == endpoint) {
             return Vec::new();
         }
-        let [control, sequence, command, payload @ ..] = message else {
+        let (control, rest) = match message {
+            // The code of a maker stands behind the frame control.
+            [control, _, _, rest @ ..] if control & 4 != 0 => (control, rest),
+            [control, rest @ ..] => (control, rest),
+            [] => return Vec::new(),
+        };
+        let [sequence, command, payload @ ..] = rest else {
             return Vec::new();
         };
+        // An answer of the foundation: Read Attributes Response, Default
+        // Response.
+        if control.trailing_zeros() >= 2 && matches!(command, 0x01 | 0x0b) {
+            let answer = (*control, *command, payload.to_vec());
+            self.answers.push(answer);
+            return Vec::new();
+        }
         let mut said = Vec::new();
         let answer = if control.trailing_zeros() >= 2 {
             // Frame type 0, a command of the foundation.
@@ -317,7 +350,8 @@ impl Device {
                 let Some(endpoint) = self.endpoints.iter().find(|known| known.id == id) else {
                     return Vec::new();
                 };
-                let mut simple = vec![id, 0x04, 0x01];
+                let mut simple = vec![id];
+                simple.extend(endpoint.profile.to_le_bytes());
                 simple.extend(endpoint.kind.to_le_bytes());
                 simple.push(1);
                 for clusters in [&endpoint.inputs, &endpoint.outputs] {
@@ -374,6 +408,9 @@ impl Device {
                 // Only the address of the hub is ever written.
                 let hub = [0x10, 0x00, 0xf0];
                 let is_hub = cluster == 0x500 && payload.starts_with(&hub) && payload.len() == 11;
+                if let Some(address) = payload.get(3..11).filter(|_| is_hub) {
+                    self.hub = address.try_into().ok().map(u64::from_le_bytes);
+                }
                 Some((0x04, vec![if is_hub { 0 } else { 0x86 }]))
             }
             0x06 if !self.reports => Some((0x0b, vec![0x06, 0x82])),
@@ -425,7 +462,7 @@ impl Device {
                 said.extend(self.set(endpoint, 0x300, 8, &[2]));
                 said
             }
-            (0x500, 0, [0, zone]) => {
+            (0x500, 0, [0, zone]) if self.hub == Some(HUB) => {
                 self.zone = Some(*zone);
                 Vec::new()
             }

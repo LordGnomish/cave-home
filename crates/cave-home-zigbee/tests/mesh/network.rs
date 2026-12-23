@@ -34,6 +34,19 @@ async fn a_new_network_is_formed_once_and_kept() -> TestResult {
     assert_eq!(network.link_key, WELL_KNOWN);
     // The network key is there, a link key too, and it is never sent openly.
     assert_eq!(network.options, 0x0b04);
+    stick.with(|world| {
+        // Nobody joins, and who has been here may come back; each device gets
+        // a key of its own, and none for talking to others.
+        assert_eq!(world.policy[&0x00], 0x02);
+        assert_eq!(world.policy[&0x05], 0x52);
+        assert_eq!(world.policy[&0x06], 0x60);
+        // Coming back with the key that everybody knows is not possible.
+        assert_eq!(world.configuration[&0x38], 0);
+        // The stick passes announcements on.
+        assert_eq!(world.configuration[&0x2a], 1);
+        // Endpoint 1, Home Automation.
+        assert_eq!(world.endpoints[..3], [1, 0x04, 0x01]);
+    });
     mesh.stop().await?;
     assert_eq!(*mesh.status().borrow(), MeshStatus::Stopped);
 

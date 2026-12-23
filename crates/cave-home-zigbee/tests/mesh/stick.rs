@@ -8,7 +8,7 @@
 //! them. A real stick has not been asked.
 
 use crate::ash::{Ash, Heard};
-use crate::devices::{Device, NOWHERE, Said};
+use crate::devices::{Device, HUB, NOWHERE, Said};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -659,7 +659,7 @@ impl Stick {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let port = listener.local_addr()?;
         let world = Arc::new(Mutex::new(World {
-            address: 0x0200_0000_0000_0001,
+            address: HUB,
             protocol,
             has_radius: false,
             network: None,
