@@ -284,7 +284,10 @@ impl ProtectSide {
     /// Have the home show the camera `id` as it is.
     fn show_camera(&mut self, id: &str) -> std::result::Result<(), Refused> {
         let Some(view) = self.camera(id).and_then(|camera| self.view(&camera)) else {
-            return Ok(());
+            // The console has let it go, if it ever was one of its own.
+            return self
+                .address(id)
+                .map_or(Ok(()), |address| self.hide_camera(&address));
         };
         let language = self.language;
         let picture = format!("{}_0", view.address);
@@ -514,6 +517,12 @@ impl ProtectSide {
         ids.iter().try_for_each(|id| self.show_camera(id))
     }
 
+    /// Nobody knows how anything about the camera with this address is.
+    fn hide_camera(&mut self, address: &str) -> std::result::Result<(), Refused> {
+        let mut entities = entities(address).into_iter();
+        entities.try_for_each(|(domain, unique_id)| self.shown.hide(domain, &unique_id))
+    }
+
     fn remove_camera(&mut self, address: &str) -> std::result::Result<(), Refused> {
         let mut entities = entities(address).into_iter();
         entities.try_for_each(|(domain, unique_id)| self.shown.remove(domain, &unique_id))
@@ -637,9 +646,7 @@ impl Side for ProtectSide {
         for camera in gone {
             // It may come back: only what the console says is gone is removed.
             if let Some(address) = camera["mac"].as_str().and_then(one_line) {
-                for (domain, unique_id) in entities(&address) {
-                    self.shown.hide(domain, &unique_id)?;
-                }
+                self.hide_camera(&address)?;
             }
         }
         self.show_cameras()?;
