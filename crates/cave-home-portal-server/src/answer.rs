@@ -82,6 +82,16 @@ pub fn file(file: File) -> Answer {
     with(StatusCode::OK, &headers, content)
 }
 
+/// A file that is no text, and may be another one tomorrow.
+pub fn bytes(kind: &'static str, content: Vec<u8>) -> Answer {
+    let headers = [
+        ("Content-Type", kind),
+        ("X-Content-Type-Options", "nosniff"),
+        ("Cache-Control", "no-store"),
+    ];
+    with(StatusCode::OK, &headers, Content::Whole(content.into()))
+}
+
 /// The stream of an open page, `None` for its headers alone.
 pub fn events(events: Option<Events>) -> Answer {
     let content = events.map_or_else(nothing_in_it, |events| Content::Events(Box::new(events)));

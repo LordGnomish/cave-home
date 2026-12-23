@@ -88,7 +88,7 @@ impl Site {
         }
     }
 
-    fn theme(&self, lang: Lang) -> Theme {
+    pub fn theme(&self, lang: Lang) -> Theme {
         let mut theme = Theme::default_in(lang);
         if let Some(name) = &self.name {
             theme.brand.clone_from(name);

@@ -3,6 +3,7 @@
 //! its pages and without a port. The tests of a whole Portal are in tests/.
 
 use crate::connection;
+use crate::door::Peer;
 use crate::guests::Room;
 use crate::portal::{Ending, PreparedPortal, Show};
 use crate::sessions::Cookie;
@@ -145,11 +146,14 @@ impl Hub {
     pub fn connect(&self, room: usize) -> Connection {
         let (browser, stream) = duplex(room);
         let (close, closing) = Ending::new();
-        let address = IpAddr::V4(Ipv4Addr::LOCALHOST);
-        let (site, room) = (self.show.site.clone(), Arc::new(Room::new()));
+        let peer = Peer {
+            address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            is_encrypted: false,
+        };
+        let (door, room) = (self.show.door(), Arc::new(Room::new()));
         Connection {
             browser,
-            serving: tokio::spawn(connection::serve(stream, address, site, room, closing)),
+            serving: tokio::spawn(connection::serve(stream, peer, door, room, closing)),
             close,
         }
     }
