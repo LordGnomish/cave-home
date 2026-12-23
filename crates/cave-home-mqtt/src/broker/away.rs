@@ -47,10 +47,16 @@ impl Away {
     /// `client_id` has left. Its session ends at `end`, and the messages in it
     /// take `bytes` of memory.
     pub fn insert(&mut self, client_id: &str, end: Option<Instant>, bytes: usize) {
+        self.insert_as(self.last + 1, client_id, end, bytes);
+    }
+
+    /// [`Self::insert`], for a client that is known to have left as `number`.
+    /// Nobody who is away has that number.
+    pub fn insert_as(&mut self, number: u64, client_id: &str, end: Option<Instant>, bytes: usize) {
         self.remove(client_id);
-        self.last += 1;
+        self.last = self.last.max(number);
         let leave = Leave {
-            number: self.last,
+            number,
             end,
             will: None,
             bytes,
@@ -94,6 +100,18 @@ impl Away {
         self.change(client_id, |leave| {
             leave.will.get_or_insert(moment);
         })
+    }
+
+    /// Which one `client_id` was to leave and when its session ends, `None` when
+    /// it is not away.
+    pub fn leave(&self, client_id: &str) -> Option<(u64, Option<Instant>)> {
+        let leave = self.clients.get(client_id)?;
+        Some((leave.number, leave.end))
+    }
+
+    /// Until when the Will of `client_id` is held back, if it is.
+    pub fn will_moment(&self, client_id: &str) -> Option<Instant> {
+        self.clients.get(client_id)?.will
     }
 
     /// The Will of `client_id` is not held back any more.

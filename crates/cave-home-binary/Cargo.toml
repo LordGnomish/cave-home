@@ -61,6 +61,19 @@ cave-home-files               = { path = "../cave-home-files" }
 cave-home-devices             = { path = "../cave-home-devices" }
 cave-home-hue                 = { path = "../cave-home-hue" }
 
+# What the household writes about its home: `configuration.yaml`, with the files
+# it includes.
+cave-home-configuration       = { path = "../cave-home-configuration" }
+
+# What else the household can write there: a KNX installation, its place and its
+# people, and that the home remembers what happens; and in a file of its own, who
+# gets messages. Ids are made of names as everywhere else.
+cave-home-core                = { path = "../cave-home-core" }
+cave-home-history             = { path = "../cave-home-history" }
+cave-home-knx                 = { path = "../cave-home-knx" }
+cave-home-notify              = { path = "../cave-home-notify" }
+cave-home-presence            = { path = "../cave-home-presence" }
+
 # The reader for the rules in the file of the household (`rules`), and what
 # they are made of. The data of their actions are JSON values.
 cave-home-automation          = { path = "../cave-home-automation" }

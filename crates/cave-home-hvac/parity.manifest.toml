@@ -1,31 +1,31 @@
 # cave-home-hvac — parity manifest.
 #
-# Phase 1 ships the climate *decision engine*: the Home Assistant `climate`
-# entity-domain model (HVAC modes, the current activity / hvac_action, fan and
-# preset modes), a canonical-Celsius temperature value object with C↔F
-# conversion, single-target and low/high band setpoints with the
-# low<high invariant, device capability gating (range / step / fan / preset),
-# the generic-thermostat hysteresis control decision, and the six EN/DE/TR
-# grandma-friendly labels every automation, Portal tile and voice reply
-# consumes. The vendor I/O adapters (Viessmann Open3EClient, Daikin, LG ThinQ,
-# Bosch, Mitsubishi, Samsung; generic Zigbee/Z-Wave/Matter/Modbus thermostats)
-# plus scheduling/PID and core-state integration are network/hardware-bound and
-# deferred to Phase 1b — each is enumerated below with an ADR-012 disposition.
+# Two parts. The climate engine: modes, setpoints, hysteresis and words for
+# people, free of network. And the module `home`: a Viessmann heat pump in the
+# running home, over MQTT (Open3E or any bridge with a table) or by way of the
+# API of its maker, with extra heat for a while.
 #
-# Port method: the modes, hysteresis semantics and capability gating are
-# implemented from the *public Home Assistant climate-domain documentation*
-# (generic_thermostat hysteresis, HVACMode / HVACAction vocabulary), all
-# Apache-2.0. No GPL source was read; the engine is first-party logic.
+# The engine was written from the public documentation of the climate domain of
+# Home Assistant. The heat pump behaves as `components/vicare` of Home Assistant
+# 2026.5.2 where it can be seen, and was written anew; the names of the features
+# of the API are those of PyViCare 2.70.0, and the data points, topics and
+# messages those of Open3E (commit 98b9da6). All three are Apache-2.0; no GPL
+# source was read. No real heat pump and no real account has been connected.
 
 [crate]
 name             = "cave-home-hvac"
-upstream_repo    = "home-assistant/core (climate domain, generic_thermostat) + Open3EClient (Viessmann ViCare)"
-port_method      = "line-by-line (vendor adapters) + spec-based (climate engine)"
+upstream_repo    = "home-assistant/core (climate domain, generic_thermostat, vicare) + openviess/PyViCare + open3e/open3e"
+port_method      = "spec-based (climate engine) + behavioural-reimplementation (heat pump)"
 upstream_license = "Apache-2.0"
 spec_sources     = [
     "Home Assistant climate entity domain — HVACMode / HVACAction / fan_mode / preset_mode vocabulary (Apache-2.0 docs)",
     "Home Assistant generic_thermostat — cold_tolerance / hot_tolerance hysteresis semantics (Apache-2.0 docs)",
     "Home Assistant climate target_temp_low < target_temp_high band invariant",
+    "Home Assistant 2026.5.2, components/vicare (Apache-2.0): entities, modes, presets, classes, units",
+    "PyViCare 2.70.0 (Apache-2.0): addresses, features and commands of the API, form of its errors",
+    "Open3E, commit 98b9da6 (Apache-2.0): README.md, Open3Eclient.py, Open3Edatapoints.py, Open3Eenums.py",
+    "https://developer.viessmann-climatesolutions.com/start/faq.html: 1450 calls in 24 hours, windows",
+    "RFC 6749 and RFC 7636: authorization code with PKCE",
     "Charter §6.3 / ADR-007 — grandma-friendly EN/DE/TR UX (no protocol/vendor terms)",
 ]
 ported_at        = "2026-05-29"
@@ -33,12 +33,12 @@ linux_min_kernel = "7.1"
 
 [ratios]
 # fill_ratio is against the FULL crate scope (engine + the vendor I/O adapter
-# fleet + scheduling/PID + core-state integration). The engine is implemented
-# and tested in full; the I/O adapters + scheduling + core glue remain and are
-# all ADR-justified Phase 1b. no-backcompat (Charter §8) is the permanent stance
+# fleet + scheduling/PID). The engine and the Viessmann heat pump are
+# implemented and tested; the other makers + scheduling remain and are all
+# ADR-justified Phase 1b. no-backcompat (Charter §8) is the permanent stance
 # recorded below.
 fill_ratio              = 0.30
-fill_ratio_basis        = "Climate mode model + temperature value object + setpoint/capability gating + generic-thermostat hysteresis engine + EN/DE/TR UX, fully implemented & tested; vendor I/O adapters + scheduling/PID + core glue deferred"
+fill_ratio_basis        = "Climate mode model + temperature value object + setpoint/capability gating + generic-thermostat hysteresis engine + EN/DE/TR UX, implemented & tested; the Viessmann heat pump in the home over MQTT and over the API of its maker; other makers + scheduling/PID deferred. The number is from before the heat pump came and has not been counted again"
 test_port_ratio         = 0.0   # tests designed from spec, not ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-012 phase disposition
 honest_ratio            = 1.00  # 0.30 / (0.30 + unjustified_gap=0)
@@ -77,12 +77,74 @@ ours = "src/control.rs::decide"
 spec = "Grandma-friendly EN/DE/TR labels + action sentence for every mode/action/fan/preset (Charter §6.3, ADR-007)"
 ours = "src/label.rs"
 
+[[mapped]]
+spec = "HA vicare climate: circuits, modes, presets, target temperature of the active programme"
+ours = "src/home/entities.rs"
+
+[[mapped]]
+spec = "HA vicare sensors, binary sensors, number and buttons of a heat pump, with classes and units"
+ours = "src/home/looks.rs, src/home/entities.rs"
+
+[[mapped]]
+spec = "Open3E over MQTT: data points of a Vitocal as single values and as JSON, commands, LWT, ERR"
+ours = "src/home/open3e.rs, src/home/bridge.rs"
+
+[[mapped]]
+spec = "Any bridge with named topics, by a table in the settings"
+ours = "src/home/table.rs"
+
+[[mapped]]
+spec = "Viessmann API: sign-in with PKCE, tokens and their renewal"
+ours = "src/home/maker/sign_in.rs, src/home/maker/tokens.rs, src/home/maker/api.rs"
+
+[[mapped]]
+spec = "Viessmann API: installations, gateways, heating devices, features, commands"
+ours = "src/home/maker/mod.rs, src/home/maker/features.rs"
+
+[[mapped]]
+spec = "Viessmann API: limits of the calls, 429 with its reset, pauses that grow"
+ours = "src/home/maker/budget.rs, src/home/maker/api.rs"
+
+[[mapped]]
+spec = "Extra heat for a while with its way back, also after a restart (ADR-012: load-shifting; first-party)"
+ours = "src/home/extra.rs, src/home/pump.rs, src/home/services.rs"
+
 # ---- unmapped (NOT in this crate; ADR-012 Phase 1b disposition) ------------
 
 [[unmapped]]
-area     = "Viessmann Open3EClient (ViCare) heat-pump adapter"
+area     = "Trial with a real heat pump and a real account"
 priority = "phase-1b"
-note     = "ADR-012: Open3EClient talks to the Viessmann heat pump over the network. Account/network-bound; maps the device onto HvacMode/Setpoint/Temperature then reuses this engine. I/O adapter only, no new decision logic."
+note     = "ADR-012, ROADMAP M8: everything was tested against a bridge and a server written for the tests. Writing over Open3E (396, 424, 1006, 1415, 2540) is what its data points say, and is unproven here."
+
+[[unmapped]]
+area     = "Start in `cave-home run`, and pages for the settings and the sign-in"
+priority = "phase-1b"
+note     = "ADR-012: HeatPumps::start and SignIn are the interface; the program and the Portal do not call them yet."
+
+[[unmapped]]
+area     = "HA vicare water_heater"
+priority = "phase-1b"
+note     = "ADR-012: the hub has no such domain; hot water is sensors, a number and buttons until then."
+
+[[unmapped]]
+area     = "HA vicare: heating curve, hysteresis and second temperature of the hot water as numbers, dhw_operating_mode, schedules, holiday programmes, set_vicare_mode"
+priority = "phase-1b"
+note     = "ADR-012: the heating curve is shown and cannot be set. The rest is not read."
+
+[[unmapped]]
+area     = "HA vicare: boilers, burners, gas, fuel cells, ventilation, photovoltaics, batteries, room controls, radiator valves; heating rod, buffer, pressures, inverter, condenser and evaporator of a heat pump"
+priority = "phase-2"
+note     = "ADR-012: other devices, or readings for a technician. A boiler of the account is shown as far as it has the same features."
+
+[[unmapped]]
+area     = "Quiet times over the API of the maker"
+priority = "phase-1b"
+note     = "ADR-012: the API says how quiet the heat pump is, and PyViCare knows no command for it. Over Open3E there is a switch."
+
+[[unmapped]]
+area     = "SG Ready over the bus or the API"
+priority = "permanent"
+note     = "ADR-012: the heat pump takes that wish by two contacts, and Open3E says that writing it is refused. A bridge that switches the contacts is described with `smart_grid` in a table."
 
 [[unmapped]]
 area     = "Daikin / LG ThinQ / Bosch / Mitsubishi / Samsung climate adapters"
@@ -98,16 +160,6 @@ note     = "ADR-012: transitively covered via the existing radio pillars; a ther
 area     = "Scheduling + PID auto-tuning of the control loop"
 priority = "phase-1b"
 note     = "ADR-012: time-of-day schedules and PID tuning sit on top of the hysteresis primitive shipped here. Stateful over time; layered atop decide() once the core scheduler API lands."
-
-[[unmapped]]
-area     = "cave-home-core entity/state integration"
-priority = "phase-1b"
-note     = "ADR-012: surfacing the climate state as core State entities + automation triggers lands once cave-home-core's entity API stabilises. The engine is already core-agnostic."
-
-[[unmapped]]
-area     = "Solar-surplus heat-pump load-shifting (cave-home-solar-evcc tie-in)"
-priority = "phase-2"
-note     = "ADR-012: running the heat pump when solar surplus is high is a cross-crate automation built on this engine + the Energy Dashboard; a Phase 2 refinement, not a climate primitive."
 
 [[unmapped]]
 area     = "Pre-current HA climate-attribute compatibility shims"
@@ -135,3 +187,11 @@ ours         = "src/setpoint.rs::tests"
 [[spec_test]]
 designed_for = "Grandma-friendly UX carries no implementation jargon (Charter §6.3)"
 ours         = "src/label.rs::tests::ui_strings_carry_no_implementation_jargon"
+
+[[spec_test]]
+designed_for = "A Vitocal behind Open3E: entities, commands and when they are done, a bridge that goes, extra heat, rules"
+ours         = "tests/home/{bridge,bridge_trouble,extra_heat,other_bridges,rules,log}.rs"
+
+[[spec_test]]
+designed_for = "A heat pump by way of its maker: sign-in, tokens, limits, broken answers, commands"
+ours         = "tests/home/maker.rs"

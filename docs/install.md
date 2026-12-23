@@ -109,15 +109,19 @@ Most routers have a setting that always gives a computer the same address.
 - What your home does by itself stands in the file
   `/var/lib/cave-home/automations.yaml`. The README shows
   [how to write the first rule](../README.md#write-the-first-rule).
-- The settings are in the file `/etc/default/cave-home`, which explains them.
+- Where your home is, who lives there and what else is in it stands next to
+  that, in `configuration.yaml`. The README has
+  [an example](../README.md#say-what-is-in-your-home).
+- How your home is started, with another port for example, stands in
+  `/etc/default/cave-home`, which explains itself.
 
 The first of these lines shows what your devices are called in a rule. The
-second looks for mistakes in your rules. After a change in either file, the
-third starts your home again.
+second looks for mistakes in the first two files. After a change in one of the
+three, the third line starts your home again.
 
 ```sh
 sudo cave-home devices
-sudo cave-home check-automations
+sudo cave-home check-config
 sudo systemctl restart cave-home
 ```
 
