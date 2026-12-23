@@ -351,6 +351,7 @@ options() {
 purge() {
     apt-get purge --yes cave-home </dev/null >/tmp/said 2>&1 || { cat /tmp/said; fail "the purge"; }
     same "$(dpkg-query --show --showformat '${Status}' cave-home 2>/dev/null || true)" "" "the package"
+    same "$(find /etc -name '*cave-home*')" "" "what is left in /etc"
 }
 
 older_unit() { grep --quiet --null-data OLDER_UNIT=yes "/proc/$(main_process)/environ"; }
@@ -500,6 +501,8 @@ after_the_restart() {
     purge
     same "$(cat "$data/disk/copy")" kept "the file on the other disk"
     same "$(ls -A "$data")" disk "what is left of the home"
+    said "Something is still in $data"
+    said "$data/disk"
     umount "$data/disk"
     rmdir "$data/disk"
     # The home itself is on another disk.
@@ -533,6 +536,16 @@ after_the_restart() {
     tr -d '\r' < /tmp/said | sed -n 's/^ *sudo //p' > /tmp/advice
     bash -e /tmp/advice >/dev/null 2>&1 || fail "the advice of the package"
     soon answers
+    purge
+
+    step "The start with the computer cannot be set up"
+    mount --bind /etc/systemd/system /etc/systemd/system
+    mount -o remount,bind,ro /etc/systemd/system
+    if apt-get install --yes ./newer.deb </dev/null >/dev/null 2>&1; then fail "nobody hears of it"; fi
+    umount /etc/systemd/system
+    dpkg --configure --pending >/dev/null 2>&1 || fail "it does not go on when that is possible"
+    soon answers
+    systemctl is-enabled --quiet cave-home || fail "the home does not start with the computer"
     purge
 
     follow "On a small PC"

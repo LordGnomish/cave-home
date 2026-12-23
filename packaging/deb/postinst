@@ -24,8 +24,11 @@ if [ "$1" = configure ] && [ ! -s /etc/default/cave-home ]; then
 fi
 
 # Start with the computer. An update changes nothing here: this does not bring
-# back what somebody has switched off. A unit that is masked refuses.
-deb-systemd-helper enable cave-home.service >/dev/null 2>&1 || true
+# back what somebody has switched off. A unit that is masked cannot be enabled.
+is_enabled=$(systemctl is-enabled cave-home.service 2>/dev/null || true)
+if [ "$is_enabled" != masked ]; then
+    deb-systemd-helper enable cave-home.service >/dev/null
+fi
 
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
@@ -34,7 +37,7 @@ if [ -d /run/systemd/system ]; then
     deb-systemd-invoke restart cave-home.service >/dev/null || true
 fi
 
-if [ "$(systemctl is-enabled cave-home.service 2>/dev/null || true)" = masked ]; then
+if [ "$is_enabled" = masked ]; then
     echo "Your home is installed and does not start, because somebody has locked it on"
     echo "this computer before. These lines unlock and start it:"
     echo "  sudo systemctl unmask cave-home"

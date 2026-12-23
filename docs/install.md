@@ -212,7 +212,7 @@ GitHub can try, also before there is a release. It has been tried by a program
 and not by a person.
 
 1. Sign in at GitHub in the browser of the Raspberry Pi and open
-   [the list of the packages](https://github.com/LordGnomish/cave-home/actions/workflows/release.yml?query=branch%3Amain+is%3Asuccess).
+   [the list of the packages](https://github.com/LordGnomish/cave-home/actions/workflows/release.yml?query=event%3Apush+branch%3Amain+is%3Asuccess).
 2. Click on the first line of the list. At the bottom of the page that opens,
    click on `package-arm64`, or on `package-amd64` for a small PC.
 3. Open the file from the folder Downloads and unpack it into the same folder.
