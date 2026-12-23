@@ -8,7 +8,7 @@ use serde_json::{Map, json};
 use time::macros::datetime;
 
 use crate::forms::read;
-use crate::support::{Home, TestResult};
+use crate::support::{Home, NOTHING, TestResult};
 
 /// A home with a kitchen, in which there are the entities of this list, and
 /// a device `oven` with the lamp `light.oven`.
@@ -107,7 +107,7 @@ async fn a_room_is_what_is_in_it_at_the_moment() -> TestResult {
     kitchen.has(&[]);
     turn(&home, "light.table")?;
     home.wait(1).await;
-    assert!(started(&mut home).await.is_empty());
+    assert_eq!(started(&mut home).await, NOTHING);
     Ok(())
 }
 
@@ -141,7 +141,7 @@ async fn what_is_in_a_room_lasts_by_itself() -> TestResult {
     assert!(ids.iter().all(|id| home.engine.disable(id)));
     assert!(ids.iter().all(|id| home.engine.enable(id)));
     home.wait(20).await;
-    assert!(started(&mut home).await.is_empty());
+    assert_eq!(started(&mut home).await, NOTHING);
     Ok(())
 }
 

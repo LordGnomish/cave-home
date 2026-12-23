@@ -319,7 +319,7 @@ async fn rules_are_read_again() -> TestResult {
 
     write("[]".to_owned());
     call(&home, "automation.reload", json!({})).await?;
-    assert!(ids().is_empty());
+    assert_eq!(ids(), Vec::<String>::new());
     home.stop().await?;
     Ok(())
 }
