@@ -4,13 +4,19 @@
 # Lovelace-class household dashboard sits on. That is the navigation tree
 # (Home → rooms → devices), the typed card model, the zero-config auto-dashboard
 # generator, the raw-state → grandma-friendly tile mapping (EN/DE/TR), the
-# Developer-view gate (Charter §6.3), and the theme / responsive model. It is
-# std-only and depends on no other cave-home crate, so the whole brain is
-# unit-tested in isolation. The HTTP/WebSocket server, the REST API, the web
-# frontend assets (HTML/JS/WASM), live state streaming, auth/session, the
-# editor's persistence, and the cave-home-core state subscription are network-
-# or frontend-bound and deferred to Phase 1b — each is enumerated below with an
-# ADR-019 disposition.
+# Developer-view gate (Charter §6.3), and the theme / responsive model.
+#
+# Since 2026-12-23 it also makes the pages of the household from that model, as
+# text: the home, the sign-in and the pages for when something went wrong, with
+# their style sheet, script and icon, the events that keep an open page up to
+# date, and what a server has to know to send all this. It is std-only and
+# depends on no other cave-home crate, so all of it is tested in isolation.
+#
+# No program sends the pages yet. The server, the check of a sign-in, the
+# editor's persistence and the subscription to the states of the home are
+# network- or storage-bound and deferred to Phase 1b, and so are the pages of
+# the models that have none yet — each is enumerated below with an ADR-019
+# disposition.
 #
 # Port method: FIRST-PARTY. We treated the *concept* of a card-based,
 # area-organised household dashboard (the "Lovelace-class" target named in
@@ -30,19 +36,24 @@ spec_sources     = [
     "cave-home Charter §3 (Portal = Lovelace-class dashboard, mobile-friendly)",
     "cave-home Charter §6.3 + ADR-007 (grandma-friendly UX; Developer-view toggle off by default, hidden on mobile)",
     "cave-home Charter §2 (personas: headline non-technical resident; power-user escape hatch)",
-    "docs/ui-language.md (normative home-world UI vocabulary + 'never show in UI' jargon list)",
+    "docs/ui-language.md (normative home-world UI vocabulary + 'never show in UI' jargon list, error-message style)",
+    "WCAG 2.2, level AA (contrast 1.4.3 and 1.4.11, state not by colour alone 1.4.1, reflow at 320 px 1.4.10, visible focus 2.4.7 and 2.4.11, target size 2.5.8)",
+    "WHATWG HTML (forms, server-sent events) and Fetch; Content Security Policy Level 3; RFC 3986, RFC 8259",
+    "MDN browser-compat-data 8.1.14 (CC0-1.0): since when browsers have what the script and the style sheet use",
+    "Web engines of televisions: webostv.developer.lge.com 'Web API and Web Engine', developer.samsung.com 'Web Engine Specifications'",
 ]
 ported_at        = "2026-05-29"
 linux_min_kernel = "7.1"
 
 [ratios]
-# fill_ratio is against the FULL Portal scope: the view-model/layout engine
-# (this crate) PLUS the HTTP/WS server, REST API, web frontend assets, live
-# state streaming, auth/session, editor persistence, and core-state
-# subscription. The UI-model brain is implemented and tested in full; the
-# network + frontend half remains and is entirely ADR-justified Phase 1b.
+# fill_ratio is against the FULL Portal scope: the view-model/layout engine and
+# the pages (this crate) PLUS the server, REST API, auth/session, editor
+# persistence, the pages that are missing, and core-state subscription.
+# The number is an estimate from before the pages existed. It has not been made
+# anew with them: 0.25 is the model alone.
 fill_ratio              = 0.25
-fill_ratio_basis        = "area/hierarchy model + typed card model + auto-dashboard generator + entity→tile view-model (light/switch/lock/cover/climate/sensor/scene/camera) + EN/DE/TR labels + Developer-view gate + theme/responsive model, all implemented & tested (50 unit tests + 1 doctest); HTTP/WS server, REST API, web frontend, live streaming, auth, editor persistence, core subscription deferred"
+fill_ratio_basis        = "area/hierarchy model + typed card model + auto-dashboard generator + entity→tile view-model (light/switch/lock/cover/climate/sensor/scene/camera) + EN/DE/TR labels + Developer-view gate + theme/responsive model, all implemented & tested; the pages of 2026-12-23 (home, sign-in, problems, events, files, headers) are implemented & tested and not counted yet; server, REST API, auth, editor persistence, core subscription, other pages deferred"
+test_count              = 179   # 99 unit + 78 integration + 2 doc tests; what the script does is not among them, see [[unmapped]]
 test_port_ratio         = 0.0   # tests designed first-party, none ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-019 phase disposition
 honest_ratio            = 1.00  # 0.25 / (0.25 + (1-0.25)*(1-1.00)) = 1.00
@@ -81,22 +92,51 @@ ours = "src/label.rs::{Lang,Phrase}"
 spec = "Theme/branding model + responsive breakpoint → card-column hints (mobile/tablet/desktop)"
 ours = "src/theme.rs::{Theme,Breakpoint,Mode}"
 
+[[mapped]]
+spec = "Colours of the pages from the household's accent colour, light and dark, with the contrast of WCAG 2.2 AA for any accent"
+ours = "src/palette.rs::{Colour,Palette}"
+
+[[mapped]]
+spec = "Sentences of the pages in EN/DE/TR (docs/ui-language.md, 'Words on the pages of the Portal' and 'Error-message style')"
+ours = "src/words.rs"
+
+[[mapped]]
+spec = "The page of the home as HTML: favourites, scenes, rooms, a tile and a form for every device, a home without a device; the page for signing in; the pages for five problems. Works without a script"
+ours = "src/page.rs::{Pages,HomeView,DeviceSignIn,Entry,Problem} + src/html.rs + src/icon.rs + assets/portal.css"
+
+[[mapped]]
+spec = "An open page follows the home: events for a changed device, a changed home and a sign of life (WHATWG HTML, server-sent events), and the script that takes them"
+ours = "src/live.rs::{device_changed,HOME_CHANGED,STILL_THERE,LONGEST_SILENCE} + assets/portal.js"
+
+[[mapped]]
+spec = "The browsers a household has. Chrome 66, Firefox 58, Safari 12.1 (iOS 12.2) and later run the script: iPads since 2013, Android with a Chrome of 2018 or later, televisions of LG and Samsung since 2020. An older browser cannot read it or stops at its first line, and has the page without a script: every button is a form, and the page says that it stands still"
+ours = "assets/portal.js + assets/portal.css"
+
+[[mapped]]
+spec = "What the server needs: addresses, form fields, headers with a Content-Security-Policy without anything inline, files with a version in their address"
+ours = "src/serving.rs::{file,File,PAGE_HEADERS,EVENT_HEADERS,field}"
+
 # ---- unmapped (NOT in this crate; ADR-019 Phase 1b disposition) ------------
 
 [[unmapped]]
-area     = "HTTP / WebSocket server + REST API"
+area     = "HTTP server + REST API"
 priority = "phase-1b"
-note     = "ADR-019: the Portal backend serves the view-model over HTTP and pushes state over WebSocket. Network-bound; it serialises the types in this crate and dispatches the typed ActionKind set. No new UI logic, just transport."
+note     = "ADR-019: a server that sends the pages, takes their forms and dispatches the typed ActionKind set. Network-bound; src/serving.rs says what it answers to each request. No new UI logic, just transport."
 
 [[unmapped]]
-area     = "Web frontend assets (HTML / JS / WASM)"
+area     = "HTML for the models that have none yet"
 priority = "phase-1b"
-note     = "ADR-019: the actual rendered dashboard (cards, theme CSS variables, responsive grid) is a frontend artifact built on this crate's view-model + theme + Breakpoint::columns hints. Frontend-bound, separate toolchain."
+note     = "ADR-019: energy, Hue, UniFi and the voice assistant have a page model and no page; the cards of the Developer view, the summary of a room and the picture of a camera are left out of the home's page; a light has no control for brightness or colour, a thermostat none for the temperature, a sensor no history graph."
 
 [[unmapped]]
 area     = "Live entity-state streaming"
 priority = "phase-1b"
-note     = "ADR-019: continuous tile refresh feeds EntityState into viewmodel::tile on each update. Stream/transport-bound; the mapping function is already total and side-effect-free."
+note     = "ADR-019: the events and the script that takes them are here (src/live.rs, assets/portal.js). What is missing is the server that writes the events to a stream for every open page when a state changes."
+
+[[unmapped]]
+area     = "Automated tests of the script in a browser"
+priority = "phase-1b"
+note     = "ADR-019: the tests here look at the script as a text: it finds on the page what it looks for, has nothing its policy forbids, and uses only what its oldest browsers know. What it does was tried in Chromium against a small local server, by hand and not in CI, which has no browser: changes, buttons, double taps, the focus, a connection that is lost or silent, a load that fails, signing in again, an update of the home, and the buttons without a script. Older browsers were imitated there: Safari of iOS 12.2 and iPadOS 15, Chrome 66, 68 and 95 and Firefox 58, each without everything MDN's data does not list for it, in the script and in the style sheet. No old tablet, no phone, no television and no screen reader has been tried yet."
 
 [[unmapped]]
 area     = "cave-home-core entity/state subscription"
@@ -106,7 +146,7 @@ note     = "ADR-019: sourcing the Home registry and live states from cave-home-c
 [[unmapped]]
 area     = "Authentication / session / family-role gating"
 priority = "phase-1b"
-note     = "ADR-019: who-can-see-what (Charter family roles: Yönetici/Üye/Misafir/Çocuk) is an auth concern layered above the view-model. Auth-bound; the ViewMode gate is independent of it."
+note     = "ADR-019: the page for signing in is here, the check of the name and the password is not. Who-can-see-what (Charter family roles: Yönetici/Üye/Misafir/Çocuk) is an auth concern layered above the view-model. Auth-bound; the ViewMode gate is independent of it."
 
 [[unmapped]]
 area     = "Drag-and-drop dashboard editor persistence"
@@ -141,5 +181,21 @@ designed_for = "Responsive breakpoints → card columns (mobile 1 / tablet 2 / d
 ours         = "src/theme.rs::tests"
 
 [[spec_test]]
+designed_for = "The pages: well-formed (a strict reader of HTML in tests/pages/html.rs), one h1, a label for every control, every button a form, escaping of names and values in texts, attributes and addresses, no text from outside the vocabulary of the language, no developer content for residents, page + style sheet + script + policy fit together"
+ours         = "tests/pages/"
+
+[[spec_test]]
+designed_for = "The browsers of a household: the script asks for nothing that Chrome 66, Firefox 58 and Safari 12.1 do not know, stops before anything has begun where something is missing, takes a form only when there is a request for it, and brings the sign-in along; the style sheet has an older value in front of each newer one"
+ours         = "tests/pages/browsers.rs"
+
+[[spec_test]]
+designed_for = "WCAG 2.2 contrast for accent colours from all over the colour cube, light and dark"
+ours         = "tests/look.rs"
+
+[[spec_test]]
+designed_for = "The sentences of the pages are complete in EN/DE/TR and the same as in docs/ui-language.md"
+ours         = "tests/words.rs"
+
+[[spec_test]]
 designed_for = "Grandma-friendly UX carries no implementation jargon (Charter §6.3) — across every phrase, every domain tile, every language"
-ours         = "src/label.rs::tests::ui_strings_carry_no_implementation_jargon + src/viewmodel.rs::tests::no_tile_status_or_icon_leaks_jargon"
+ours         = "src/label.rs::tests::ui_strings_carry_no_implementation_jargon + src/viewmodel.rs::tests::no_tile_status_or_icon_leaks_jargon + src/words.rs::tests + tests/pages/vocabulary.rs"

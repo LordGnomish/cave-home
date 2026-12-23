@@ -9,6 +9,7 @@
 use crate::util::{ensure_unique_string, slugify};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 use thiserror::Error;
@@ -38,13 +39,28 @@ pub struct AreaEntry {
     pub picture: Option<String>,
 }
 
-/// Normalise a name for duplicate detection. HA's area registry compares
-/// names after folding case, whitespace and punctuation — the same fold the
-/// slug id uses — so `"Living Room"`, `"living-room"` and `"Living  Room!"`
-/// are all the same area name.
+/// What the names of one area have in common: the size of the letters and the
+/// spaces make no other name of it, and everything else does. `"Büro"` and
+/// `"BÜRO"` are one name, `"Büro"` and `"Buro"` are two, and so are `"1. Kat"`
+/// and `"-1. Kat"`, whose ids differ only in a number.
+///
+/// Port of `homeassistant.helpers.normalized_name_base_registry.normalize_name`
+/// (release 2026.5.2), which is `name.casefold().replace(" ", "")`. A letter
+/// that is made small, large and small again is what `casefold` makes of it,
+/// `ß` is `ss` for instance, but for the `ı` of Turkish: it is small, and its
+/// large letter is also that of `i`.
 #[must_use]
 fn normalize_name(name: &str) -> String {
-    slugify(name)
+    let mut normalized = String::with_capacity(name.len());
+    for c in name.chars().filter(|c| *c != ' ') {
+        if c == 'ı' {
+            normalized.push(c);
+        } else {
+            let large = c.to_lowercase().flat_map(char::to_uppercase);
+            normalized.extend(large.flat_map(char::to_lowercase));
+        }
+    }
+    normalized
 }
 
 #[derive(Default)]
@@ -73,10 +89,11 @@ impl AreaRegistry {
     /// [`AreaError::DuplicateName`] if it normalises to an existing area.
     pub fn create(&self, name: impl Into<String>) -> Result<AreaEntry, AreaError> {
         let name = name.into();
-        let normalized = normalize_name(&name);
-        if normalized.is_empty() {
+        let slug = slugify(&name);
+        if slug.is_empty() {
             return Err(AreaError::EmptyName);
         }
+        let normalized = normalize_name(&name);
         let mut guard = self.inner.write();
         if guard
             .areas
@@ -86,7 +103,7 @@ impl AreaRegistry {
             return Err(AreaError::DuplicateName(name));
         }
         let existing: HashSet<String> = guard.areas.keys().cloned().collect();
-        let id = ensure_unique_string(&slugify(&name), &existing);
+        let id = ensure_unique_string(&slug, &existing);
         let entry = AreaEntry {
             id: id.clone(),
             name,
@@ -95,6 +112,27 @@ impl AreaRegistry {
         guard.areas.insert(id, entry.clone());
         drop(guard);
         Ok(entry)
+    }
+
+    /// Put `entry` back under the id it has, as Home Assistant does with what
+    /// it has stored (`async_load`): its name is not asked for again, neither
+    /// what the id would be today nor whether another area has it.
+    ///
+    /// Returns whether it is there now. It is not if its id is taken or is
+    /// none that this registry gives, or if its name slugs to nothing.
+    #[must_use]
+    pub fn restore(&self, entry: AreaEntry) -> bool {
+        let is_id = !entry.id.is_empty() && slugify(&entry.id) == entry.id;
+        if !is_id || slugify(&entry.name).is_empty() {
+            return false;
+        }
+        match self.inner.write().areas.entry(entry.id.clone()) {
+            Entry::Vacant(place) => {
+                place.insert(entry);
+                true
+            }
+            Entry::Occupied(_) => false,
+        }
     }
 
     /// `async_get_area`.
@@ -116,27 +154,26 @@ impl AreaRegistry {
     }
 
     /// `async_update` — replace the mutable fields of an existing area.
-    /// Renaming to a name that collides with a *different* area is rejected.
+    /// Renaming to a name that collides with a *different* area is rejected;
+    /// writing the name it has in another way is not.
     ///
     /// # Errors
     /// [`AreaError::UnknownId`] if `id` is not registered;
     /// [`AreaError::EmptyName`] / [`AreaError::DuplicateName`] on a bad rename.
     pub fn update(&self, id: &str, changes: AreaUpdate) -> Result<AreaEntry, AreaError> {
         let mut guard = self.inner.write();
-        if !guard.areas.contains_key(id) {
+        let Some(before) = guard.areas.get(id) else {
             return Err(AreaError::UnknownId(id.to_owned()));
-        }
+        };
         // A rename must not collide with a *different* area's normalised name.
         if let Some(new_name) = &changes.name {
-            let normalized = normalize_name(new_name);
-            if normalized.is_empty() {
+            if slugify(new_name).is_empty() {
                 return Err(AreaError::EmptyName);
             }
-            if guard
-                .areas
-                .iter()
-                .any(|(other_id, a)| other_id != id && normalize_name(&a.name) == normalized)
-            {
+            let normalized = normalize_name(new_name);
+            let is_new = normalize_name(&before.name) != normalized;
+            let is_taken = |area: &AreaEntry| normalize_name(&area.name) == normalized;
+            if is_new && guard.areas.values().any(is_taken) {
                 return Err(AreaError::DuplicateName(new_name.clone()));
             }
         }
@@ -199,13 +236,127 @@ mod tests {
         let a = reg.create("Living Room")?;
         assert_eq!(a.id, "living_room");
         assert_eq!(a.name, "Living Room");
-        // a different name that slugs to the same id gets a _2 suffix
-        let b = reg.create("Living  Room!").map(|e| e.id);
-        // "Living  Room!" normalises to "living room" — a duplicate name
-        assert_eq!(b, Err(AreaError::DuplicateName("Living  Room!".into())));
-        // genuinely different name, colliding slug
-        let c = reg.create("Living Room 2")?;
-        assert_eq!(c.id, "living_room_2");
+        // the same name, in other letters and with other spaces
+        let b = reg.create("LIVINGroom ").map(|e| e.id);
+        assert_eq!(b, Err(AreaError::DuplicateName("LIVINGroom ".into())));
+        // different names that slug to the same id get a _2 suffix
+        assert_eq!(reg.create("Living Room!")?.id, "living_room_2");
+        assert_eq!(reg.create("Living Room 2")?.id, "living_room_2_2");
+        Ok(())
+    }
+
+    /// The first floor and the one below the ground.
+    #[test]
+    fn names_that_differ_in_a_sign_are_two_areas() -> TestResult {
+        let reg = AreaRegistry::new();
+        for (name, id) in [
+            ("1. Kat", "1_kat"),
+            ("-1. Kat", "1_kat_2"),
+            ("Etage 1", "etage_1"),
+            ("Etage -1", "etage_1_2"),
+        ] {
+            assert_eq!(reg.create(name)?.id, id);
+        }
+        for (name, id) in [("1. kat", "1_kat"), ("-1.Kat", "1_kat_2")] {
+            assert_eq!(reg.get_by_name(name).map(|area| area.id), Some(id.into()));
+        }
+        let rename = AreaUpdate {
+            name: Some("-1. Kat".into()),
+            ..AreaUpdate::default()
+        };
+        assert_eq!(
+            reg.update("1_kat", rename),
+            Err(AreaError::DuplicateName("-1. Kat".into()))
+        );
+        Ok(())
+    }
+
+    /// `name.casefold().replace(" ", "")`, asked in Python 3.13 on 2026-12-23.
+    #[test]
+    fn large_and_small_letters_and_spaces_make_no_other_name() -> TestResult {
+        for (name, same) in [
+            ("Büro", "BÜRO"),
+            ("Großes Bad", "GROSSES BAD"),
+            ("Großes Bad", "großesbad"),
+            ("Διάδρομος", "ΔΙΆΔΡΟΜΟΣ"),
+            ("Кухня", "КУХНЯ"),
+            ("İkinci oda", "i\u{307}kinci oda"),
+        ] {
+            let reg = AreaRegistry::new();
+            reg.create(name)?;
+            let again = reg.create(same).map(|area| area.id);
+            assert_eq!(again, Err(AreaError::DuplicateName(same.into())), "{name}");
+        }
+        for (name, other) in [
+            ("Büro", "Buro"),
+            ("Çocuk odası", "Çocuk odasi"),
+            ("Çocuk odası", "ÇOCUK ODASI"),
+            ("Bad/WC", "Bad WC"),
+            ("Bad\u{a0}2", "Bad 2"),
+        ] {
+            let reg = AreaRegistry::new();
+            let first = reg.create(name)?;
+            let second = reg
+                .create(other)
+                .map_err(|error| format!("{other}: {error}"))?;
+            assert_eq!(second.id, format!("{}_2", first.id));
+        }
+        Ok(())
+    }
+
+    fn entry(id: &str, name: &str) -> AreaEntry {
+        AreaEntry {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            ..AreaEntry::default()
+        }
+    }
+
+    #[test]
+    fn an_area_is_put_back_under_its_id() -> TestResult {
+        let reg = AreaRegistry::new();
+        // It was called something else when it was made.
+        let kitchen = AreaEntry {
+            floor_id: Some("ground".into()),
+            ..entry("kitchen", "Pantry")
+        };
+        assert!(reg.restore(kitchen.clone()));
+        assert_eq!(reg.get("kitchen"), Some(kitchen.clone()));
+        // The id is taken, or is none that this registry gives.
+        for id in ["kitchen", "", "The hall", "_hall", "küche"] {
+            assert!(!reg.restore(entry(id, "Hall")), "{id}");
+        }
+        // The name is none.
+        for name in ["", " ", "-!"] {
+            assert!(!reg.restore(entry("hall", name)), "{name}");
+        }
+        assert_eq!(reg.list(), [kitchen]);
+        // A new one knows of it.
+        assert_eq!(reg.create("Kitchen")?.id, "kitchen_2");
+        Ok(())
+    }
+
+    /// Whoever has written the entries down may have told names apart in
+    /// another way.
+    #[test]
+    fn areas_with_one_name_are_put_back_as_they_are() -> TestResult {
+        let reg = AreaRegistry::new();
+        assert!(reg.restore(entry("kat_1", "Kat 1")));
+        assert!(reg.restore(entry("kat1", "Kat1")));
+        assert_eq!(reg.list().len(), 2);
+        // There is no third one, and no other area takes the name.
+        let taken = || Err(AreaError::DuplicateName("KAT 1".into()));
+        assert_eq!(reg.create("KAT 1"), taken());
+        let hall = reg.create("Hall")?;
+        let called = |name: &str| AreaUpdate {
+            name: Some(name.to_owned()),
+            ..AreaUpdate::default()
+        };
+        assert_eq!(reg.update(&hall.id, called("KAT 1")), taken());
+        // The two that have it can write it in another way, or give it up.
+        assert_eq!(reg.update("kat1", called("KAT 1"))?.name, "KAT 1");
+        assert_eq!(reg.update("kat1", called("Attic"))?.name, "Attic");
+        assert_eq!(reg.update("kat1", called("KAT 1")), taken());
         Ok(())
     }
 

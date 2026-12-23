@@ -117,15 +117,15 @@ const MESSAGES: [&str; 16] = [
     r#"{"StatusNET":{"Mac":"00:00:5E:00:53:02"}}"#,
     r#"{"Status":{"Module":0,"FriendlyName":"Lamp"}}"#,
     r#"{"Status":{"Module":1,"FriendlyName":["Table","Sofa"]}}"#,
-    r#"{"StatusFWR":{"Version":"9.0.0.2(sonoff)"}}"#,
+    r#"{"StatusFWR":{"Version":"12.4.0(plugs)"}}"#,
     r#"{"StatusSTS":{"POWER1":"ON","POWER2":"AN","Dimmer":5}}"#,
     r#"{"StatusSTS":{"Uptime":"0T00:00:05"}}"#,
     r#"{"Uptime":68,"POWER":"ON"}"#,
     r#"{"Uptime":68,"POWER":"OFF","Dimmer":40,"Color":"FF00000000"}"#,
-    r#"{"Module":"Sonoff Basic","Version":"9.0.0.2(sonoff)"}"#,
+    r#"{"Module":"Wall plug","Version":"12.4.0(plugs)"}"#,
     r#"{"DeviceName":"Lamp"}"#,
     r#"{"FriendlyName2":"Sofa"}"#,
-    r#"{"NAME":"Merged","GPIO":[416,0],"FLAG":0,"BASE":45}"#,
+    r#"{"NAME":"Kitchen board","GPIO":[32,0],"FLAG":0,"BASE":18}"#,
     r#"{"StateText1":"AUS"}"#,
     r#"{"StateText2":"AN"}"#,
     r#"{"POWER2":"AUS","CT":200}"#,
@@ -239,9 +239,12 @@ proptest! {
             now += message.after;
             receive(&mut device, message)?;
             check(&device)?;
+            let mut questions = 0;
             while let Some(question) = device.next_question(now) {
                 prop_assert_eq!(device.is_online(), Some(true));
                 prop_assert!(question.topic.starts_with("cmnd/lamp/"));
+                questions += 1;
+                prop_assert!(questions < 100, "it asks and asks: {:?}", question);
             }
         }
     }

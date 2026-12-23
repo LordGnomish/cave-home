@@ -28,8 +28,8 @@ fn a_hub_hears_devices_with_the_other_order() {
 }
 
 #[test]
-fn the_layouts_the_documentation_shows_can_be_used() -> TestResult {
-    // MQTT, "FullTopic" and "Configure MQTT using WebUI".
+fn a_home_can_order_its_topics_as_it_likes() -> TestResult {
+    // MQTT: the two tokens, and levels of the household around them.
     for (text, filters, example) in [
         ("%prefix%/%topic%/", "tele/+/+", "tele/lamp/LWT"),
         (
@@ -38,29 +38,29 @@ fn the_layouts_the_documentation_shows_can_be_used() -> TestResult {
             "tasmota/lamp/tele/LWT",
         ),
         (
-            "tasmota/bedroom/%topic%/%prefix%/",
-            "tasmota/bedroom/+/tele/+",
-            "tasmota/bedroom/lamp/tele/LWT",
+            "house/nursery/%topic%/%prefix%/",
+            "house/nursery/+/tele/+",
+            "house/nursery/lamp/tele/LWT",
         ),
         (
-            "penthouse/bedroom1/bathroom2/%topic%/%prefix%/",
-            "penthouse/bedroom1/bathroom2/+/tele/+",
-            "penthouse/bedroom1/bathroom2/lamp/tele/LWT",
+            "house/upstairs/hallway/%topic%/%prefix%/",
+            "house/upstairs/hallway/+/tele/+",
+            "house/upstairs/hallway/lamp/tele/LWT",
         ),
         (
-            "%prefix%/home/cellar/%topic%/",
-            "tele/home/cellar/+/+",
-            "tele/home/cellar/lamp/LWT",
+            "%prefix%/house/garage/%topic%/",
+            "tele/house/garage/+/+",
+            "tele/house/garage/lamp/LWT",
         ),
         (
-            "lights/%prefix%/%topic%/",
-            "lights/tele/+/+",
-            "lights/tele/lamp/LWT",
+            "plugs/%prefix%/%topic%/",
+            "plugs/tele/+/+",
+            "plugs/tele/lamp/LWT",
         ),
         (
-            "%prefix%/top_floor/bathroom/%topic%/",
-            "tele/top_floor/bathroom/+/+",
-            "tele/top_floor/bathroom/lamp/LWT",
+            "%prefix%/garden/shed/%topic%/",
+            "tele/garden/shed/+/+",
+            "tele/garden/shed/lamp/LWT",
         ),
     ] {
         let full_topic: FullTopic = text.parse()?;
@@ -143,11 +143,11 @@ fn a_layout_has_at_most_a_hundred_characters() -> TestResult {
 fn a_topic_names_its_device() -> TestResult {
     let full_topic = FullTopic::default();
     for (topic, expected) in [
-        ("stat/tasmota_switch/RESULT", "tasmota_switch"), // MQTT
-        ("stat/tasmota_switch/POWER", "tasmota_switch"),  // MQTT
-        ("tele/tasmota/SENSOR", "tasmota"),               // MQTT
-        ("tele/demo-sensor/LWT", "demo-sensor"),          // DeepSleep
-        ("stat/tasmota/STATUS6", "tasmota"),              // MQTT
+        ("stat/hall_lamp/RESULT", "hall_lamp"),
+        ("stat/hall_lamp/POWER", "hall_lamp"),
+        ("tele/tasmota/SENSOR", "tasmota"),
+        ("tele/garden-sensor/LWT", "garden-sensor"),
+        ("stat/tasmota/STATUS6", "tasmota"),
     ] {
         assert_eq!(device(&full_topic, topic)?, expected);
     }
@@ -158,10 +158,10 @@ fn a_topic_names_its_device() -> TestResult {
 #[test]
 fn a_device_can_have_an_unusual_name() -> TestResult {
     for name in [
-        "XP-TS_10",      // MQTT: "as long as the user knows what it is"
-        "hallswitch",    // MQTT
-        "kitchen-light", // MQTT
-        "GD-30W",        // TuyaMCU
+        "QX-7_b", // MQTT: any name that says something to the household
+        "hallway",
+        "reading-lamp",
+        "FL-12K",
         "Lampe über dem Eßtisch",
         "çalışma odası",
         "💡",
@@ -221,8 +221,8 @@ fn a_device_named_like_a_prefix_cannot_be_told_from_one() {
 
 #[test]
 fn a_name_that_every_device_listens_to_is_no_name_of_one() {
-    // MQTT: "Default GroupTopic is `tasmotas`"; JSON-Status-Responses and
-    // AWS-IoT show `sonoffs` for older versions. A command to it would switch
+    // MQTT: `tasmotas` is the default; JSON-Status-Responses and AWS-IoT
+    // show `sonoffs` for older versions. A command to it would switch
     // the whole home.
     for name in ["tasmotas", "sonoffs"] {
         assert_eq!(DeviceTopic::new(name), Err(TopicError::ForEveryDevice));
@@ -246,11 +246,11 @@ fn a_topic_of_something_else_is_not_a_message_of_a_device() {
         "lamp/stat/RESULT",
         "STAT/lamp/RESULT",
         "cmnd/lamp/POWER",         // what a device is told, not what it says
-        "tele/Zigbee/5ADF/SENSOR", // Commands: a device behind a gateway
+        "tele/Zigbee/1C4E/SENSOR", // Commands: a device behind a gateway
         "domoticz/in",             // Domoticz
         "homeassistant/light/lamp/config",
         "tasmota/discovery/00005E005301/config",
-        "tool/tablesaw/power", // Rules
+        "workshop/saw/power", // Rules
     ] {
         assert_eq!(
             device(&FullTopic::default(), topic),
@@ -291,13 +291,13 @@ fn a_device_introduces_itself_with_its_last_will_or_its_regular_report() -> Test
             .incoming(topic, payload.as_bytes(), true)?
             .introduces_a_device())
     };
-    assert!(introduces("tele/tasmota_XXXXXX/LWT", "Online")?); // MQTT
-    assert!(introduces("tele/tasmota_XXXXXX/LWT", "Offline")?); // MQTT
+    assert!(introduces("tele/tasmota_005301/LWT", "Online")?); // MQTT
+    assert!(introduces("tele/tasmota_005301/LWT", "Offline")?); // MQTT
     // With SetOption104 nothing is retained: a hub that starts later hears
-    // the regular report first. Dynamic-Sleep, shortened.
+    // the regular report first.
     assert!(introduces(
-        "tele/sound1/STATE",
-        r#"{"Uptime":"0T05:05:17","POWER":"OFF"}"#
+        "tele/radio/STATE",
+        r#"{"Uptime":"0T07:20:40","POWER":"OFF"}"#
     )?);
 
     // SetOption10: the message of a device that has taken another topic.
@@ -305,12 +305,12 @@ fn a_device_introduces_itself_with_its_last_will_or_its_regular_report() -> Test
     assert!(!introduces("tele/lamp/STATE", "")?);
     assert!(!introduces("tele/lamp/STATE", "warm")?);
     // Messages that a household can make up in its own rules.
-    assert!(!introduces("stat/custom-topic/BUTTON", "2")?); // Buttons-and-Switches
-    assert!(!introduces("stat/GarageDoor/STATE", "open")?); // Rules
-    assert!(!introduces("stat/GarageDoor/STATE", r#"{"POWER":"ON"}"#)?);
+    assert!(!introduces("stat/doorbell/BUTTON", "2")?); // Buttons-and-Switches
+    assert!(!introduces("stat/window/STATE", "open")?); // Rules
+    assert!(!introduces("stat/window/STATE", r#"{"POWER":"ON"}"#)?);
     assert!(!introduces(
-        "stat/topic/BLACKOUT",
-        r#"{"From":"1","To":"2"}"#
+        "stat/shutters/EVENING",
+        r#"{"From":"3","To":"7"}"#
     )?); // Rules
     Ok(())
 }

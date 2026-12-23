@@ -1,0 +1,47 @@
+[package]
+name              = "cave-home-hub"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+repository.workspace   = true
+description = "cave-home-hub — the running home: one event bus, one state machine, one service registry and one automation engine (those of cave-home-automation), with the registries of devices, entities and rooms of cave-home-core, kept in one file (ADR-035)"
+
+[package.metadata.cave-home]
+upstream    = "home-assistant/core"
+# The behaviour of the entity services and of the registries as Home Assistant
+# has it, written anew: nothing is transcribed line by line.
+port-method = "behavioural-reimplementation"
+adr         = "ADR-035"
+
+# The release whose documentation and source (Apache-2.0) the behaviour was
+# read from.
+[package.metadata.upstream]
+repo    = "home-assistant/core"
+release = "2026.5.2"
+subpath = "homeassistant"
+
+[dependencies]
+# The one bus, the states, the services and the automations of the home.
+cave-home-automation = { path = "../cave-home-automation" }
+# The registries of devices, entities and areas.
+cave-home-core       = { path = "../cave-home-core" }
+futures     = "0.3"
+# The lock on the data folder (flock(2)). The standard library has one from Rust
+# 1.89 on.
+nix         = { version = "0.29", features = ["fs"] }
+parking_lot = "0.12"
+serde       = { version = "1", features = ["derive"] }
+serde_json  = "1"
+thiserror   = "2"
+# `net` for the home's own runtime: what an automation asks of a device may
+# open a connection there.
+tokio       = { version = "1", features = ["rt-multi-thread", "net", "sync", "time"] }
+tracing     = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "test-util"] }
+
+[lints]
+workspace = true

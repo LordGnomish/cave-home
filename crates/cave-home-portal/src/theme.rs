@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Theme / branding model + responsive breakpoint hints.
 //!
-//! Pure layout maths and a small palette — no rendering. The (deferred)
-//! frontend turns a [`Theme`] into CSS variables and uses [`Breakpoint`] to
-//! pick a column count for the current viewport width.
+//! Pure layout maths — no rendering. The colours of the pages come from the
+//! accent colour of a [`Theme`] ([`crate::palette`]); [`Breakpoint`] says how
+//! many columns of tiles there are at a width, and assets/portal.css follows it.
+
+use crate::label::Lang;
+use crate::palette::{Colour, Palette};
+use crate::words;
 
 /// A named viewport class. Boundaries are first-party defaults chosen for a
 /// touch-first home dashboard.
@@ -105,20 +109,39 @@ impl Theme {
         &self.accent
     }
 
+    /// The colours of the pages in the light or in the dark look.
+    ///
+    /// The device decides which of the two is shown, not [`Theme::mode`].
+    #[must_use]
+    pub fn palette(&self, mode: Mode) -> Palette {
+        // `accent` is checked wherever a theme is made, so it is a colour.
+        let accent = Colour::from_hex(&self.accent).unwrap_or(DEFAULT_ACCENT);
+        Palette::new(accent, mode)
+    }
+
     /// The default cave-home theme: a friendly dark base with a warm accent.
     #[must_use]
     pub fn cave_home_default() -> Self {
+        Self::default_in(Lang::En)
+    }
+
+    /// The default theme, with the name of a home that nobody has named in
+    /// the language of the reader.
+    #[must_use]
+    pub fn default_in(lang: Lang) -> Self {
         Self {
-            brand: "Our home".to_string(),
+            brand: words::OUR_HOME.text(lang).to_string(),
             mode: Mode::Dark,
-            accent: "#ffb000".to_string(),
+            accent: DEFAULT_ACCENT.to_string(),
         }
     }
 }
 
+/// The accent colour of a home that has not chosen one: a lamp in the evening.
+const DEFAULT_ACCENT: Colour = Colour::new(0xff, 0xb0, 0x00);
+
 fn is_hex_color(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    bytes.len() == 7 && bytes[0] == b'#' && bytes[1..].iter().all(u8::is_ascii_hexdigit)
+    Colour::from_hex(s).is_some()
 }
 
 #[cfg(test)]

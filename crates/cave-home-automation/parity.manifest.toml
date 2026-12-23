@@ -33,6 +33,10 @@ port_method      = "line-by-line"
 # Caveat: against the *whole* HA core (~500 kLOC) the ratio is
 # closer to 0.005; we deliberately report against the MVP slice per
 # Charter golden-rule 7 ("honest measured fill_ratio").
+# The reader for `automations.yaml` (src/rules/, about 4 kLOC) and its
+# upstream (the schemas in helpers/config_validation.py and
+# components/automation/config.py) are in neither of these numbers; they have
+# not been measured again.
 fill_ratio       = 0.42
 adr_justified_ratio = 1.00  # measured: every [[unmapped]]/[[scope_cut]] entry carries both priority and note
 honest_ratio        = 1.00  # computed: fill / (fill + (1-fill)*(1-adr_justified))
@@ -278,6 +282,118 @@ upstream = "homeassistant/helpers/script.py::_async_step_scene"
 ours     = "src/script.rs::Action::Scene"
 
 [[mapped]]
+upstream = "homeassistant/components/homeassistant/triggers/numeric_state.py::armed_entities"
+ours     = "src/automation/triggers.rs::Watch"
+
+[[mapped]]
+upstream = "homeassistant/components/template/trigger.py::armed"
+ours     = "src/automation/triggers.rs::Watch"
+
+[[mapped]]
+upstream = "homeassistant/helpers/script.py::SCRIPT_MODE_SINGLE"
+ours     = "src/automation/engine.rs::Run"
+
+[[mapped]]
+upstream = "homeassistant/helpers/script.py::_ScriptRun._test_conditions"
+ours     = "src/automation/conditions.rs::all_met"
+
+[[mapped]]
+upstream = "homeassistant/components/automation/config.py::_backward_compat_schema"
+ours     = "src/rules/reader.rs::RULE"
+
+[[mapped]]
+upstream = "homeassistant/components/automation/config.py::PLATFORM_SCHEMA (without blueprints, variables and modes other than single)"
+ours     = "src/rules/reader.rs::Reader::rule"
+
+[[mapped]]
+upstream = "homeassistant/helpers/config_validation.py::_trigger_pre_validator"
+ours     = "src/rules/triggers.rs::Reader::trigger"
+
+[[mapped]]
+upstream = "homeassistant/helpers/config_validation.py::_base_trigger_list_flatten"
+ours     = "src/rules/triggers.rs::Reader::triggers"
+
+[[mapped]]
+upstream = "homeassistant/components/homeassistant/triggers/state.py::TRIGGER_STATE_SCHEMA (entity_id, from, to)"
+ours     = "src/rules/triggers.rs::STATE"
+
+[[mapped]]
+upstream = "homeassistant/components/homeassistant/triggers/numeric_state.py::_TRIGGER_SCHEMA (entity_id, above and below as numbers)"
+ours     = "src/rules/triggers.rs::NUMERIC_STATE"
+
+[[mapped]]
+upstream = "homeassistant/components/homeassistant/triggers/event.py::TRIGGER_SCHEMA (event_type, event_data without lists)"
+ours     = "src/rules/triggers.rs::EVENT"
+
+[[mapped]]
+upstream = "homeassistant/components/template/trigger.py::TRIGGER_SCHEMA (without for)"
+ours     = "src/rules/triggers.rs::TEMPLATE"
+
+[[mapped]]
+upstream = "homeassistant/helpers/config_validation.py::STATE_CONDITION_STATE_SCHEMA (without for)"
+ours     = "src/rules/conditions.rs::STATE"
+
+[[mapped]]
+upstream = "homeassistant/helpers/config_validation.py::NUMERIC_STATE_CONDITION_SCHEMA (above and below as numbers)"
+ours     = "src/rules/conditions.rs::NUMERIC_STATE"
+
+[[mapped]]
+upstream = "homeassistant/helpers/config_validation.py::TEMPLATE_CONDITION_SCHEMA"
+ours     = "src/rules/conditions.rs::TEMPLATE"
+
+[[mapped]]
+upstream = "homeassistant/helpers/config_validation.py::{AND,OR,NOT}_CONDITION_SCHEMA"
+ours     = "src/rules/conditions.rs::LONG"
+
+[[mapped]]
+upstream = "homeassistant/helpers/config_validation.py::expand_condition_shorthand"
+ours     = "src/rules/conditions.rs::Reader::block"
+
+[[mapped]]
+upstream = "homeassistant/helpers/config_validation.py::ACTIONS_MAP, determine_script_action"
+ours     = "src/rules/steps.rs::{KINDS,Reader::step}"
+
+[[mapped]]
+upstream = "homeassistant/helpers/config_validation.py::_backward_compat_service_schema, SERVICE_SCHEMA (entities as the target, no templates)"
+ours     = "src/rules/steps.rs::Reader::call"
+
+[[mapped]]
+upstream = "homeassistant/helpers/config_validation.py::_SCRIPT_DELAY_SCHEMA"
+ours     = "src/rules/steps.rs::DELAY"
+
+[[mapped]]
+upstream = "homeassistant/helpers/config_validation.py::_SCRIPT_CHOOSE_SCHEMA"
+ours     = "src/rules/steps.rs::{CHOOSE,CHOICE}"
+
+[[mapped]]
+upstream = "homeassistant/helpers/config_validation.py::_SCRIPT_IF_SCHEMA"
+ours     = "src/rules/steps.rs::IF"
+
+[[mapped]]
+upstream = "homeassistant/helpers/config_validation.py::_SCRIPT_REPEAT_SCHEMA (count)"
+ours     = "src/rules/steps.rs::REPEAT"
+
+[[mapped]]
+upstream = "homeassistant/helpers/config_validation.py::_SCRIPT_WAIT_FOR_TRIGGER_SCHEMA (one trigger, with a timeout that ends the rule)"
+ours     = "src/rules/steps.rs::Reader::wait"
+
+[[mapped]]
+upstream = "homeassistant/helpers/config_validation.py::_SCRIPT_SEQUENCE_SCHEMA, CONDITION_ACTION_SCHEMA"
+ours     = "src/rules/steps.rs::Reader::sequence"
+
+[[mapped]]
+upstream = "homeassistant/helpers/config_validation.py::{boolean,entity_ids,service}"
+ours     = "src/rules/values.rs::yes_or_no, src/rules/reader.rs::Reader::entity_ids, src/rules/steps.rs::Reader::action_name"
+
+[[mapped]]
+upstream = "homeassistant/helpers/config_validation.py::{time_period_str,time_period_seconds,time_period_dict,positive_timedelta}"
+ours     = "src/rules/values.rs::seconds, src/rules/steps.rs::Reader::seconds"
+
+[[mapped]]
+upstream = "homeassistant/util/yaml/loader.py (texts, lists, fields and anchors with their lines; no tags)"
+ours     = "src/rules/yaml.rs"
+
+[[mapped]]
 upstream = "homeassistant/components/scene/__init__.py::Scene"
 ours     = "src/scene.rs::Scene"
 
@@ -375,6 +491,79 @@ note     = "HTTP API lives in cave-home-portal; we expose typed Rust APIs instea
 area     = "homeassistant/auth (Auth provider framework)"
 priority = "phase-1b"
 note     = "Auth/RBAC will reuse cave-home-portal's session layer; HA's home-assistant.local.OWNER user model is folded into Portal."
+
+# The parts of `automations.yaml` that `src/rules/` refuses, each with its line
+# and its rule, because the engine cannot do them yet.
+
+[[unmapped]]
+area     = "homeassistant/components/homeassistant/triggers/{time,time_pattern,homeassistant}.py in a home that runs"
+priority = "phase-1b"
+note     = "The engine knows when they are due (`Trigger::matches_tick`, `Trigger::HassStart`), but nothing in a home asks it every second or fires `homeassistant_start`. The reader refuses them until the hub does both."
+
+[[unmapped]]
+area     = "homeassistant/helpers/condition.py::time and the functions `now`, `today_at` in the time of the home"
+priority = "phase-1b"
+note     = "The engine compares in UTC. The reader refuses `condition: time` and the two functions until a home knows its time zone."
+
+[[unmapped]]
+area     = "`for` of state, numeric_state and template triggers and of state conditions"
+priority = "phase-1b"
+note     = "Needs a timer for each trigger that is stopped when the state changes back, and for conditions the time since when a state holds. Of all that is refused, this and the trigger `time` stand most often in the documentation's examples."
+
+[[unmapped]]
+area     = "homeassistant/components/homeassistant/triggers/state.py::{not_from,not_to,attribute} and an empty `from` or `to`"
+priority = "phase-1b"
+note     = "`Trigger::State` holds one state for each side. It needs a list, its opposite and the name of an attribute."
+
+[[unmapped]]
+area     = "numeric_state with value_template, attribute or an entity as the limit; a state condition with the id of a helper as its state"
+priority = "phase-1b"
+note     = "`Trigger::NumericState` and `Condition::NumericState` compare the state of one entity with two fixed numbers."
+
+[[unmapped]]
+area     = "variables, trigger_variables, the variables `trigger`, `this` and `wait`, and templates in actions, targets and delays"
+priority = "phase-1b"
+note     = "`Action::Service` holds its data as they are written. A run needs variables, and templates that are asked when a step begins."
+
+[[unmapped]]
+area     = "homeassistant/helpers/script.py::{SCRIPT_MODE_RESTART,SCRIPT_MODE_QUEUED,SCRIPT_MODE_PARALLEL} and max"
+priority = "phase-1b"
+note     = "Every rule runs as `single`. `restart` needs a run that can be stopped, the other two a count of the runs."
+
+[[unmapped]]
+area     = "homeassistant/helpers/script.py steps wait_template, event, stop, parallel, variables, set_conversation_response, repeat with while, until or for_each"
+priority = "phase-1b"
+note     = "The runner has no such steps. The step `scene` is refused as well: `Action::Scene` only writes states and nobody registers scenes."
+
+[[unmapped]]
+area     = "homeassistant/helpers/script.py waiting for several triggers, going on after a timeout, continue_on_error, response_variable"
+priority = "phase-1b"
+note     = "A wait is for one trigger, and a rule ends when its time is up; Home Assistant goes on by default, so the reader wants `continue_on_timeout: false` with every `timeout`."
+
+[[unmapped]]
+area     = "homeassistant/helpers/target.py (device_id, area_id, floor_id, label_id, exclude)"
+priority = "phase-1b"
+note     = "An action is aimed at entities. The rest needs the registries of devices and rooms."
+
+[[unmapped]]
+area     = "homeassistant/helpers/template/__init__.py functions has_value, is_number, `int` with a default, `bool`, `states.light`, a list in is_state"
+priority = "phase-1b"
+note     = "The reader looks up every name in a template with the engine and refuses those it does not have, or has with another meaning."
+
+[[unmapped]]
+area     = "triggers mqtt, webhook, tag, calendar, conversation, geo_location, persistent_notification, and the triggers and conditions of integrations (`light.turned_on`, `light.is_on`)"
+priority = "phase-1b"
+note     = "They need parts of a home that rules do not reach yet; sun, zone and device are listed below."
+
+[[unmapped]]
+area     = "homeassistant/util/yaml/loader.py tags (!include, !secret, !input) and merge keys (<<)"
+priority = "phase-2"
+note     = "`rules::from_text` gets one text and opens no file."
+
+[[unmapped]]
+area     = "homeassistant/components/config/automation.py (rules written back into a file)"
+priority = "phase-2"
+note     = "The reader goes one way: from the text to the rules."
 
 [[unmapped]]
 area     = "homeassistant/components/blueprint"
@@ -548,3 +737,45 @@ ours = "src/template.rs::tests::template_now_returns_utc"
 [[upstream_test]]
 file = "tests/test_config_entries.py::test_call_async_migrate_entry"
 ours = "src/config_entry.rs::tests::config_entry_lifecycle"
+
+# ---- spec_test (forms described at home-assistant.io, examples of our own) --
+
+[[spec_test]]
+designed_for = "docs/automation/yaml and the pages of the triggers, conditions, building blocks and actions: the documented forms of a rule"
+ours         = "tests/rules/forms.rs"
+
+[[spec_test]]
+designed_for = "docs/automation/yaml: `trigger`, `condition` and `action` of a rule, `platform` and `service` mean what the names of today mean"
+ours         = "tests/rules/forms.rs::the_older_names_mean_the_same"
+
+[[spec_test]]
+designed_for = "docs/automation/durations: every way to write a duration"
+ours         = "tests/rules/forms.rs::every_way_to_write_a_duration"
+
+[[spec_test]]
+designed_for = "docs/configuration/yaml: `on` and `off` without quotes as states"
+ours         = "tests/rules/forms.rs::on_and_off_without_quotes_are_states"
+
+[[spec_test]]
+designed_for = "triggers/state: with `from` or `to` a change of attributes alone starts nothing"
+ours         = "tests/rules/changes.rs"
+
+[[spec_test]]
+designed_for = "triggers/numeric_state and triggers/template: a rule starts when the number crosses the limit and when the template becomes true"
+ours         = "tests/rules/limits.rs"
+
+[[spec_test]]
+designed_for = "docs/automation/modes: `single` does not start a rule that is still running"
+ours         = "tests/rules/once.rs"
+
+[[spec_test]]
+designed_for = "ROADMAP M1: from the text of a rule to the lamp that is toggled by a change of a state"
+ours         = "tests/rules/runs.rs::a_button_toggles_the_lamp"
+
+[[spec_test]]
+designed_for = "Every kind of problem with its line, its rule and the words a person reads"
+ours         = "tests/rules/problems.rs"
+
+[[spec_test]]
+designed_for = "Any text has an answer, and nothing a person wrote is left out without a word"
+ours         = "tests/rules/any_text.rs"

@@ -76,6 +76,50 @@ These conventions apply across all locales:
 - **Status over state.** "Hub çevrimdışı" (Hub offline) for the
   end-user; "kubelet NotReady" only in Developer view.
 
+## Words on the pages of the Portal
+
+Proposed 2026-12-23, together with the first page of the Portal. The
+same texts are in `crates/cave-home-portal/src/words.rs`; a test compares
+the two. The short words of a tile ("On", "Turn off", "Not responding", …)
+are in `crates/cave-home-portal/src/label.rs`.
+
+`{}` is the place for a value.
+
+| Where | Turkish | English | German |
+| ----- | ------- | ------- | ------ |
+| Name of a home nobody has named | Evimiz | Our home | Unser Zuhause |
+| Links to the rooms | Odalar | Rooms | Räume |
+| Device whose name is empty | Adsız cihaz | Device without a name | Gerät ohne Namen |
+| Room whose name is empty | Adsız oda | Room without a name | Raum ohne Namen |
+| Device on mains power does not answer | Elektriği var mı, kontrol et. | Check that it has power. | Prüfe, ob es Strom hat. |
+| Device with a battery does not answer | Pili bitmiş olabilir. Yenisini dene. | Its battery may be empty. Try a new one. | Vielleicht ist die Batterie leer. Versuche es mit einer neuen. |
+| Home without a device | İlk cihazını böyle eklersin | How to add your first device | So fügst du dein erstes Gerät hinzu |
+| First device, step 1 | Cihazı, örneğin bir lambayı, Wi-Fi ağına bağla. Nasıl yapılacağı kılavuzunda yazar. | Connect the device, a lamp for example, to your Wi-Fi. Its instructions say how. | Verbinde das Gerät, zum Beispiel eine Lampe, mit deinem WLAN. Wie das geht, steht in seiner Anleitung. |
+| First device, step 2 | Cihazın ayarlarını aç ve şunları gir: | Open the settings of the device and enter this: | Öffne die Einstellungen des Geräts und trage das hier ein: |
+| First device, step 3 | Cihaz bundan sonra bu sayfada görünür. | The device then appears on this page. | Danach erscheint das Gerät auf dieser Seite. |
+| First device: where the home is | Adres | Address | Adresse |
+| First device: its sign-in name | Ad | Name | Name |
+| First device, sign-in | Şifre | Password | Passwort |
+| First device: `{}` is a file name | Hub'ındaki {} dosyasında yazıyor. | It is in the file {} on your hub. | Es steht in der Datei {} auf deinem Hub. |
+| Page does not hear from the hub | Evinle bağlantı koptu. Gördüklerin güncel olmayabilir. Wi-Fi bağlantını kontrol et. | The connection to your home is lost. What you see may be out of date. Check your Wi-Fi. | Die Verbindung zu deinem Zuhause ist unterbrochen. Was du siehst, ist vielleicht nicht mehr aktuell. Prüfe dein WLAN. |
+| Page hears from the hub again | Evinle yeniden bağlantı kuruldu. | Connected to your home again. | Wieder mit deinem Zuhause verbunden. |
+| Button did nothing | Olmadı. Biraz bekle ve yeniden dene. | That did not work. Wait a moment and try again. | Das hat nicht geklappt. Warte einen Moment und versuche es noch einmal. |
+| Page does not update by itself | Bu sayfa, açıldığı andaki durumu gösterir. Değişiklikleri görmek için sayfayı yenile. | This page shows how things were when it was opened. Load it again to see what has changed. | Diese Seite zeigt, wie es beim Öffnen war. Lade sie neu, um Änderungen zu sehen. |
+| Sign-in: heading, button | Giriş yap | Sign in | Anmelden |
+| Sign-in | Adın | Your name | Dein Name |
+| Sign-in: wrong name or password | Ad ya da şifre doğru değil. İkisini de kontrol et ve yeniden dene. | The name or the password is not right. Check both and try again. | Der Name oder das Passwort stimmt nicht. Prüfe beides und versuche es noch einmal. |
+| Link on every page about a problem | Ana sayfaya dön | Back to your home | Zurück zu deinem Zuhause |
+| No page at this address | Böyle bir sayfa yok | This page does not exist | Diese Seite gibt es nicht |
+| … what to do | Ana sayfaya dön ve oradan devam et. | Go back to your home and start from there. | Geh zurück zu deinem Zuhause und fang dort an. |
+| Form no longer valid | Bu sayfa çok uzun süre açık kaldı | This page was open for too long | Diese Seite war zu lange offen |
+| … what to do | Hiçbir şey değişmedi. Ana sayfaya dön ve düğmeye yeniden bas. | Nothing was changed. Go back to your home and press the button again. | Es wurde nichts geändert. Geh zurück zu deinem Zuhause und drücke den Knopf noch einmal. |
+| Device was removed | Bu cihaz artık evinde değil | This device is no longer in your home | Dieses Gerät ist nicht mehr in deinem Zuhause |
+| … what to do | Ana sayfaya dön. Cihazı hâlâ kullanıyorsan onu yeniden ekle. | Go back to your home. If you still use the device, add it again. | Geh zurück zu deinem Zuhause. Wenn du das Gerät noch benutzt, füge es neu hinzu. |
+| Device did not take the command | Cihaz yanıt vermiyor | The device is not responding | Das Gerät antwortet nicht |
+| … what to do | Elektriği var mı, kontrol et ve yeniden dene. | Check that it has power and try again. | Prüfe, ob es Strom hat, und versuche es noch einmal. |
+| Anything else that went wrong | Hub'ında bir sorun oldu | Your hub had a problem | Dein Hub hatte ein Problem |
+| … what to do | Biraz bekle ve yeniden dene. Yine olursa hub'ını yeniden başlat. | Wait a moment and try again. If it happens again, restart your hub. | Warte einen Moment und versuche es noch einmal. Wenn es wieder passiert, starte deinen Hub neu. |
+
 ## Error-message style
 
 Every user-visible error must:

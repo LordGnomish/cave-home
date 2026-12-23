@@ -186,11 +186,15 @@ impl Home {
             .collect()
     }
 
-    /// Entities not assigned to any room. The Portal groups these under an
-    /// "Other" view so nothing is ever silently hidden.
+    /// Entities not assigned to any room, or to one that does not exist. The
+    /// Portal groups these under an "Other" view so nothing is ever silently
+    /// hidden.
     #[must_use]
     pub fn unassigned(&self) -> Vec<&Entity> {
-        self.entities.iter().filter(|e| e.area.is_none()).collect()
+        self.entities
+            .iter()
+            .filter(|e| e.area.as_deref().is_none_or(|id| self.area(id).is_none()))
+            .collect()
     }
 
     /// `true` when the home has no rooms and no devices (drives the empty state).
@@ -261,6 +265,18 @@ mod tests {
         let orphans = h.unassigned();
         assert_eq!(orphans.len(), 1);
         assert_eq!(orphans[0].name, "Garage plug");
+    }
+
+    #[test]
+    fn a_device_whose_room_does_not_exist_has_no_room() {
+        let mut h = sample();
+        h.add_entity(Entity::new("fan", "Fan", Domain::Switch, Some("attic")));
+        let names: Vec<_> = h.unassigned().iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["Garage plug", "Fan"]);
+        // The room arrives later: the device is in it and no longer without.
+        h.add_area(Area::new("attic", "Attic", "door"));
+        assert_eq!(h.unassigned().len(), 1);
+        assert_eq!(h.entities_in("attic").len(), 1);
     }
 
     #[test]

@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Rules at work in a small home: what makes them start, what they do, and
+//! what a person is told about a text that holds none.
+
+mod answers;
+mod any_text;
+mod changes;
+mod forms;
+mod limits;
+mod once;
+mod problems;
+mod runs;
+mod support;
+mod waits;

@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Every word a page shows is from the vocabulary of its language.
+
+use crate::html::{self, Element};
+use crate::{DEVICE_SIGN_IN, States, TestResult, furnished, page_of, pages};
+use cave_home_portal::area::Home;
+use cave_home_portal::label::{Lang, Phrase};
+use cave_home_portal::page::{Entry, Problem};
+use cave_home_portal::theme::Theme;
+use cave_home_portal::words;
+
+/// The attributes a person gets to read or to hear.
+const READ_BY_PEOPLE: [&str; 8] = [
+    "alt",
+    "aria-label",
+    "aria-description",
+    "data-back",
+    "data-failed",
+    "data-lost",
+    "placeholder",
+    "title",
+];
+
+const PHRASES: [Phrase; 17] = [
+    Phrase::On,
+    Phrase::Off,
+    Phrase::Open,
+    Phrase::Closed,
+    Phrase::Locked,
+    Phrase::Unlocked,
+    Phrase::Unavailable,
+    Phrase::ActionTurnOn,
+    Phrase::ActionTurnOff,
+    Phrase::ActionOpen,
+    Phrase::ActionClose,
+    Phrase::ActionLock,
+    Phrase::ActionUnlock,
+    Phrase::ActionRun,
+    Phrase::EmptyHome,
+    Phrase::Favorites,
+    Phrase::Scenes,
+];
+
+/// Every page there is, in one language.
+fn every_page(lang: Lang) -> Result<Vec<Element>, Box<dyn std::error::Error>> {
+    let (home, states) = furnished();
+    let theme = Theme::default_in(lang);
+    let pages = pages(&theme, lang);
+    let mut all = vec![
+        page_of(&home, &states, lang)?,
+        page_of(&Home::new(), &States::new(), lang)?,
+        html::document(&pages.sign_in(Entry::First))?,
+        html::document(&pages.sign_in(Entry::Wrong { name: "Ding" }))?,
+    ];
+    for problem in Problem::ALL {
+        all.push(html::document(&pages.problem(problem))?);
+    }
+    Ok(all)
+}
+
+/// Every text a person gets to read or to hear.
+fn read_by_people(page: &Element) -> Vec<&str> {
+    let mut texts = page.texts();
+    for element in page.everything() {
+        texts.extend(READ_BY_PEOPLE.iter().filter_map(|name| element.get(name)));
+    }
+    texts
+}
+
+/// The words of one language, longest first: "Turn on" goes before "On".
+fn vocabulary(lang: Lang) -> Vec<&'static str> {
+    let mut known: Vec<&str> = PHRASES
+        .iter()
+        .map(|phrase| phrase.text(lang))
+        .chain(
+            words::ALL
+                .iter()
+                // A text with a place for a value is there in two halves.
+                .flat_map(|words| words.text(lang).split("{}")),
+        )
+        // The view for what has no room (autogen.rs).
+        .chain(match lang {
+            Lang::En => ["Other"],
+            Lang::De => ["Sonstiges"],
+            Lang::Tr => ["Diğer"],
+        })
+        .filter(|text| !text.trim().is_empty())
+        .collect();
+    known.sort_by_key(|text| std::cmp::Reverse(text.len()));
+    known
+}
+
+/// `text` without what the home itself is called and measures.
+fn without_names(text: &str) -> String {
+    let mut text = text.to_owned();
+    for name in ["Ding-", "Zimmer-A", "Zimmer-B", "21°", "4.2 kW", "4,2 kW"] {
+        text = text.replace(name, "");
+    }
+    for fact in [
+        DEVICE_SIGN_IN.address,
+        DEVICE_SIGN_IN.name,
+        DEVICE_SIGN_IN.password_file,
+    ] {
+        if text == fact {
+            return String::new();
+        }
+    }
+    text.replace("·", "")
+        .replace(|c: char| c.is_ascii_digit(), "")
+}
+
+#[test]
+fn no_page_has_a_word_from_elsewhere() -> TestResult {
+    for lang in Lang::ALL {
+        let known = vocabulary(lang);
+        for page in every_page(lang)? {
+            for text in read_by_people(&page) {
+                let mut rest = without_names(text);
+                for word in &known {
+                    rest = rest.replace(word, "");
+                }
+                let letters: String = rest.chars().filter(|c| c.is_alphabetic()).collect();
+                assert_eq!(letters, "", "{lang:?}: {text:?}");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whoever hears the page instead of seeing it gets to know what each control
+/// is for: a link and a button by their words, a field by its label.
+#[test]
+fn every_control_says_what_it_is_for() -> TestResult {
+    for lang in Lang::ALL {
+        for page in every_page(lang)? {
+            let labels = page.all("label");
+            for control in page.everything() {
+                let named = match control.name.as_str() {
+                    "a" | "button" => !control.words().trim().is_empty(),
+                    "input" if control.get("type") != Some("hidden") => labels
+                        .iter()
+                        .any(|label| label.get("for") == control.get("id")),
+                    _ => continue,
+                };
+                assert!(named, "{lang:?}: {control:?}");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Charter 6.3, ADR-007 and docs/ui-language.md name what a household never
+/// reads. Some more words of the trade are here as well.
+#[test]
+fn no_page_has_a_word_of_the_technology() -> TestResult {
+    let never = [
+        "api",
+        "browser",
+        "certificate",
+        "cluster",
+        "container",
+        "cookie",
+        "csrf",
+        "deployment",
+        "entity",
+        "error",
+        "etcd",
+        "fehler",
+        "helm",
+        "http",
+        "javascript",
+        "json",
+        "k3s",
+        "kubelet",
+        "kubernetes",
+        "login",
+        "manifest",
+        "mqtt",
+        "namespace",
+        "node",
+        "payload",
+        "pod",
+        "port",
+        "qos",
+        "rbac",
+        "script",
+        "server",
+        "session",
+        "sitzung",
+        "sunucu",
+        "tasmota",
+        "timeout",
+        "token",
+        "topic",
+        "url",
+        "username",
+        "yaml",
+        "zigbee",
+        "çerez",
+    ];
+    for lang in Lang::ALL {
+        for page in every_page(lang)? {
+            for text in read_by_people(&page) {
+                let words = text.to_lowercase();
+                let mut words = words.split(|c: char| !c.is_alphanumeric());
+                if let Some(word) = words.find(|word| never.contains(word)) {
+                    return Err(format!("{lang:?}: {word:?} in {text:?}").into());
+                }
+            }
+        }
+    }
+    Ok(())
+}

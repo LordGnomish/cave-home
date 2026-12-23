@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Rules from the text of a file.
+//!
+//! A family writes its rules the way users of Home Assistant know them:
+//! as the list in an `automations.yaml`, described at
+//! <https://www.home-assistant.io/docs/automation/yaml/>. [`from_text`] turns
+//! that text into rules for the
+//! [`AutomationEngine`](crate::automation::AutomationEngine), or into the
+//! list of everything a person has to change in it. It opens no file and
+//! asks no home: the same text always gives the same answer.
+//!
+//! ```
+//! use cave_home_automation::rules;
+//!
+//! let text = r#"
+//! - alias: "Hot water for the bath"
+//!   triggers:
+//!     - trigger: numeric_state
+//!       entity_id: sensor.boiler
+//!       below: 45
+//!   actions:
+//!     - action: water_heater.turn_on
+//!       target:
+//!         entity_id: water_heater.boiler
+//! "#;
+//! let ids = rules::from_text(text).map(|file| {
+//!     let ids = file.rules.into_iter().map(|rule| rule.config.id);
+//!     ids.collect::<Vec<_>>()
+//! });
+//! assert_eq!(ids, Ok(vec!["Hot water for the bath".to_owned()]));
+//!
+//! let problems = rules::from_text(&text.replace("triggers", "trigers"));
+//! assert_eq!(
+//!     problems.err().map(|problems| problems[0].to_string()).as_deref(),
+//!     Some("line 3, rule \"Hot water for the bath\": `trigers` is not a field of a rule; did you \
+//!           mean `triggers`?")
+//! );
+//! ```
+//!
+//! # What is taken
+//!
+//! What the engine can do, with the meaning the documentation gives it:
+//!
+//! | | |
+//! |---|---|
+//! | rule | `id`, `alias`, `description`, `mode: single`, `initial_state`, `triggers`, `conditions`, `actions` |
+//! | trigger | `state` (`from`, `to`), `numeric_state` (`above`, `below`), `event` (`event_type`, `event_data`), `template` |
+//! | condition | `state` (`match`), `numeric_state`, `template`, `and`, `or`, `not`, the short forms of the last four |
+//! | step | `action` (`target`, `data`), `delay`, `choose`, `if`, `repeat` with `count`, `wait_for_trigger` for one trigger, `sequence`, a condition |
+//! | any part | `enabled: false`, which leaves it out |
+//!
+//! The older names `trigger`, `condition` and `action` of a rule, `platform`
+//! and `service` are taken as well, one thing where a list is expected, and
+//! `entity_id` next to `service` or among its data.
+//!
+//! # What is not taken
+//!
+//! Everything else is a [`Problem`]: a slip, or something that Home Assistant
+//! can do and a home here cannot do yet ([`NotYet`]). With one problem there
+//! are no rules, because a home that runs half of what a person wrote does
+//! something nobody has written.
+//!
+//! Fields that change nothing here are taken, and a [`Note`] says so: `max`,
+//! `max_exceeded`, `trace` and `hide_entity` of a rule, `alias` and `id` of a
+//! trigger, `alias` of a condition, a step and an option, `metadata` of a
+//! step, and `continue_on_timeout` without a `timeout`.
+//!
+//! # Texts without quotes
+//!
+//! `on` and `off` as a state are the states `on` and `off`, although YAML 1.1
+//! reads them as yes and no. Where such a text can really mean two things
+//! (`on` among the data of an action, `delay: 5:00`, `code: 0123`), the
+//! person is asked.
+
+mod conditions;
+mod findings;
+mod nearest;
+mod problem;
+mod reader;
+mod steps;
+mod template;
+mod triggers;
+mod values;
+mod yaml;
+
+use crate::automation::AutomationConfig;
+
+pub use problem::{
+    Expected, Found, NotYet, Note, Part, Problem, ProblemKind, RuleName, Unreadable,
+};
+
+/// The longest text that is read. A home with hundreds of rules needs a
+/// fraction of it.
+pub const MAX_BYTES: usize = 1024 * 1024;
+
+/// How many blocks can stand inside one another, in the text and in the
+/// steps of a rule. A `choose` in a `choose` takes four.
+pub const MAX_DEPTH: usize = 64;
+
+/// The rules of a text, and what there is to say about it.
+#[derive(Debug, Clone)]
+pub struct RuleFile {
+    /// In the order of the text. Their ids are all different.
+    pub rules: Vec<Rule>,
+    pub notes: Vec<Note>,
+}
+
+/// A rule as it stands in a text.
+#[derive(Debug, Clone)]
+pub struct Rule {
+    /// For [`AutomationEngine::register`](crate::automation::AutomationEngine::register).
+    ///
+    /// A rule without an `id` gets its alias as its id, and one without an
+    /// alias its place in the list (`rule 3`). Such an id is another one
+    /// after the alias or the order has changed.
+    pub config: AutomationConfig,
+    /// What a person wrote about the rule.
+    pub description: Option<String>,
+    /// The line the rule starts in, counted from 1.
+    pub line: usize,
+}
+
+/// Reads `text` as a list of rules. An empty text is an empty list.
+///
+/// # Errors
+/// Everything that is wrong with the text, by line; never an empty list. Up
+/// to 1000 problems are told.
+pub fn from_text(text: &str) -> Result<RuleFile, Vec<Problem>> {
+    if text.len() > MAX_BYTES {
+        return Err(vec![Problem {
+            line: 1,
+            rule: None,
+            kind: ProblemKind::TooLong,
+        }]);
+    }
+    let mut found = findings::Findings::default();
+    let document = yaml::read(text, &mut found);
+    let rules = reader::rules(&document, &mut found);
+    let notes = found.finish(&document.items)?;
+    Ok(RuleFile { rules, notes })
+}
+
+/// A piece of the text for a message: in one line, and not longer than a
+/// person reads.
+fn cut(text: &str) -> String {
+    const LONGEST: usize = 60;
+    let mut piece: String = text
+        .chars()
+        .take(LONGEST)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    if text.chars().nth(LONGEST).is_some() {
+        piece.push('…');
+    }
+    piece
+}
