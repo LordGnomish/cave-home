@@ -355,19 +355,36 @@ impl Rule {
         let Some(entity_id) = &self.entity_id else {
             return;
         };
+        // In its turn, so that nothing changes between the look at the rule and
+        // the moment in which that is written down.
+        self.home.bus.in_turn(&mut || {
+            let Some((state, attributes)) = self.looks() else {
+                return;
+            };
+            let sm = &self.home.sm;
+            let shown = sm.async_set_internal(entity_id, state.to_owned(), attributes, false, None);
+            if let Err(error) = shown {
+                tracing::error!(target: "cave_home_automation::engine", %error);
+            }
+        });
+    }
+
+    /// The state and the attributes of its entity, `None` once it is taken
+    /// away.
+    fn looks(&self) -> Option<(&'static str, BTreeMap<String, Value>)> {
         let (is_gone, current) = {
             let place = self.place.lock();
             (place.is_gone, place.runs.len())
         };
         if is_gone {
-            return;
+            return None;
         }
-        let sm = &self.home.sm;
+        let clock = self.home.sm.clock();
         let (is_on, last_triggered) = {
             let automation = self.automation.read();
             (automation.enabled, automation.last_triggered)
         };
-        let last_triggered = last_triggered.map(|at| Stamp::utc(at, sm.clock()).iso("T"));
+        let last_triggered = last_triggered.map(|at| Stamp::utc(at, clock).iso("T"));
         let mut attributes = BTreeMap::from([
             ("id".to_owned(), json!(self.id)),
             ("friendly_name".to_owned(), json!(self.name)),
@@ -378,14 +395,7 @@ impl Rule {
         if matches!(self.plan.mode, Mode::Queued | Mode::Parallel) {
             attributes.insert("max".to_owned(), json!(self.plan.most()));
         }
-        let state = if is_on { "on" } else { "off" };
-        self.home.bus.in_turn(&mut || {
-            let shown =
-                sm.async_set_internal(entity_id, state.to_owned(), attributes.clone(), false, None);
-            if let Err(error) = shown {
-                tracing::error!(target: "cave_home_automation::engine", %error);
-            }
-        });
+        Some((if is_on { "on" } else { "off" }, attributes))
     }
 
     pub fn turn_on(&self) {

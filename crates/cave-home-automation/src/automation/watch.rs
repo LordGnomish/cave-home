@@ -15,6 +15,7 @@
 //! them does ends no wait for another.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -428,11 +429,11 @@ impl Watching {
             rings: Mutex::default(),
             members: Mutex::default(),
         });
-        watch.look();
+        watch.safely(|| watch.look());
         if let Some(times) = times {
             let clock = around.sm.clock().clone();
             let ring = watch.clone();
-            let ring = move || ring.around.bus.in_turn(&mut || ring.is_time(None));
+            let ring = move || ring.safely(|| ring.around.bus.in_turn(&mut || ring.is_time(None)));
             return Ok(Self {
                 watch,
                 _listener: None,
@@ -440,7 +441,7 @@ impl Watching {
             });
         }
         let see = watch.clone();
-        let listener: ListenerFn = Arc::new(move |event: &Event| see.see(event));
+        let listener: ListenerFn = Arc::new(move |event: &Event| see.safely(|| see.see(event)));
         let listener = around.bus.async_listen_dyn(&event_type, listener);
         Ok(Self {
             watch,
@@ -592,6 +593,18 @@ fn state_in(state: &Json) -> Option<State> {
 }
 
 impl Watch {
+    /// Does `step`, and goes on also if that ends in the middle: whoever
+    /// reports a state or rings for others has nothing to do with this rule.
+    fn safely(&self, step: impl FnOnce()) {
+        if catch_unwind(AssertUnwindSafe(step)).is_err() {
+            tracing::error!(
+                target: "cave_home_automation::triggers",
+                automation = %self.around.follower.id(),
+                "something has gone wrong in this automation, and it does nothing this time"
+            );
+        }
+    }
+
     fn end(&self) {
         let mut memory = self.memory.lock();
         memory.is_over = true;
@@ -737,7 +750,7 @@ impl Watch {
         let ring = move || {
             if let Some(watch) = watch.upgrade() {
                 let ask = || watch.judged(None, |memory| watch.judge_template(memory));
-                watch.around.bus.in_turn(&mut { ask });
+                watch.safely(|| watch.around.bus.in_turn(&mut { ask }));
             }
         };
         let alarm = minute.times().and_then(|times| {
@@ -782,7 +795,7 @@ impl Watch {
             let watch = Arc::downgrade(self);
             let ring = move || {
                 let Some(watch) = watch.upgrade() else { return };
-                watch.around.bus.in_turn(&mut || watch.is_time(day));
+                watch.safely(|| watch.around.bus.in_turn(&mut || watch.is_time(day)));
             };
             match clock.alarm(times, ring) {
                 Ok(alarm) => Some(alarm),
@@ -1128,7 +1141,7 @@ impl Watch {
     }
 
     fn begin_wait(self: &Arc<Self>, memory: &mut Memory, length: Duration, firing: Firing) {
-        let until = self.around.sm.clock().running() + length;
+        let until = self.around.sm.clock().running().saturating_add(length);
         let waits = &mut memory.waits.next;
         // The lengths can differ, so the next one is not always the last.
         let place = waits.partition_point(|wait| wait.until <= until);
@@ -1176,7 +1189,7 @@ impl Watch {
             let wait = memory.waits.next.pop_front();
             drop(memory);
             if let Some(Wait { firing, cause, .. }) = wait {
-                cause.of(|| self.fire(firing.context, firing.variables));
+                self.safely(|| cause.of(|| self.fire(firing.context, firing.variables)));
             }
         }
     }
@@ -1260,9 +1273,9 @@ impl Watch {
     }
 }
 
-/// Whether `event` only says that a rule has begun or ended a run. A rule for
-/// every change at home means those of its devices, and would hear of its own
-/// runs and those of all others. One that names the entity in `wanted`, the
+/// Whether `event` only says that a rule has begun or ended a run, or that it is
+/// there or gone. A rule for every change at home means those of its devices,
+/// and would hear of its own runs and of all other rules at every start. One that names the entity in `wanted`, the
 /// data it asks for, hears of them.
 fn is_about_a_run(event: &Event, wanted: Option<&Json>) -> bool {
     let id = event.data.get("entity_id").and_then(Json::as_str);
@@ -1270,8 +1283,7 @@ fn is_about_a_run(event: &Event, wanted: Option<&Json>) -> bool {
     let (old, new) = (state("old_state"), state("new_state"));
     event.event_type == EVENT_STATE_CHANGED
         && id.is_some_and(|id| id.starts_with("automation."))
-        && old.is_some()
-        && old == new
+        && (old == new || old.is_none() || new.is_none())
         && wanted.is_none_or(|wanted| wanted.get("entity_id").is_none())
 }
 

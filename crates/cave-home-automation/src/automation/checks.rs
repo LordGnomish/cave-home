@@ -15,6 +15,7 @@ use super::plan::{Aim, Check, Kind, Length, Limit};
 use crate::clock::time_of_day;
 use crate::error::{HassError, HassResult};
 use crate::num::{is_above, is_below};
+use crate::rules::LONGEST_WAIT;
 use crate::state::{STATE_UNAVAILABLE, STATE_UNKNOWN, State, StateMachine, valid_entity_id};
 use crate::template::{self, Template, Variables, states, value};
 
@@ -387,7 +388,8 @@ fn number_in(value: &Json) -> Option<f64> {
 /// How long `length` is.
 ///
 /// # Errors
-/// A template in it has no answer, or it is no time.
+/// A template in it has no answer, it is no time, or longer than a rule can
+/// wait.
 pub fn duration(
     length: &Length,
     home: &Arc<StateMachine>,
@@ -399,9 +401,12 @@ pub fn duration(
             let given = template::filled_in(asked, home, variables)?;
             seconds_in(&given)
                 .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+                .filter(|length| *length <= Duration::from_millis(LONGEST_WAIT))
                 .ok_or_else(|| {
                     let shown = value::printed(&Value::from_serialize(&given));
-                    HassError::TemplateError(format!("`{shown}` is not a time that passes"))
+                    HassError::TemplateError(format!(
+                        "`{shown}` is not a time that a rule can wait"
+                    ))
                 })
         }
     }

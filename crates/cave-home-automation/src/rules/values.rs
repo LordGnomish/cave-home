@@ -13,7 +13,7 @@ use serde_json::Number;
 
 /// The longest wait: Tokio's timers go "to 68719476734 milliseconds
 /// (approximately 2.2 years)" (`tokio::time::sleep`).
-const LONGEST_WAIT: u64 = 68_719_476_734;
+pub(crate) const LONGEST_WAIT: u64 = 68_719_476_734;
 
 /// A text without quotes.
 #[derive(Debug, Clone, PartialEq, Eq)]

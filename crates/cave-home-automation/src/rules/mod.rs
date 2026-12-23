@@ -122,6 +122,8 @@ mod zones;
 
 use crate::automation::AutomationConfig;
 
+pub(crate) use values::LONGEST_WAIT;
+
 pub use problem::{
     Expected, Found, NotYet, Note, Part, Problem, ProblemKind, RuleName, Unreadable,
 };
