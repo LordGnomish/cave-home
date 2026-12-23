@@ -188,6 +188,11 @@ mod tests {
         assert!(!is_a_watch("DELETE", "/api/v1/pods?watch=true")?);
         assert!(!is_a_watch("GET", "/healthz?watch=true")?);
         assert!(!is_a_watch("GET", "/api/v1/unknown?watch=true")?);
+        // A log is no object, and nothing else belongs to one.
+        for part in ["log", "status", "anything"] {
+            let target = format!("/api/v1/namespaces/default/pods/web/{part}?watch=true");
+            assert!(!is_a_watch("GET", &target)?, "{part}");
+        }
         Ok(())
     }
 

@@ -1258,6 +1258,25 @@ mod tests {
     }
 
     #[test]
+    fn update_without_a_namespace_does_not_reach_an_object_in_one() -> TestResult {
+        let mut s = ApiServer::new();
+        let created = s.handle(&req(
+            "POST",
+            "/api/v1/namespaces/default/pods",
+            "application/json",
+            &pod_json("default", "nginx"),
+        )?);
+        let resp = s.handle(&req(
+            "PUT",
+            "/api/v1/pods/nginx",
+            "application/json",
+            &body_str(&created)?,
+        )?);
+        assert_eq!(resp.status, 400);
+        Ok(())
+    }
+
+    #[test]
     fn update_rejects_kind_mismatch_400() -> TestResult {
         let mut s = ApiServer::new();
         s.handle(&req(

@@ -657,7 +657,8 @@ mod tests {
     use crate::node::LocalNode;
     use cave_home_apiserver_rs::gvk::GroupVersionResource;
 
-    type TestResult = Result<(), Box<dyn std::error::Error>>;
+    type TestError = Box<dyn std::error::Error>;
+    type TestResult = Result<(), TestError>;
 
     fn get(path: &str) -> Result<HttpRequest, Box<dyn std::error::Error>> {
         request("GET", path)
@@ -1038,6 +1039,146 @@ mod tests {
         let body = String::from_utf8(resp.body)?;
         assert!(body.contains("cave_home_apiserver_objects"), "{body}");
         assert!(body.contains("resource=\"nodes\""), "{body}");
+        Ok(())
+    }
+
+    // ---- a path means what it says ----------------------------------------------------
+
+    const PODS: &str = "/api/v1/namespaces/default/pods";
+
+    /// The pods `one` and `two`, and what `request` is answered with. If it is
+    /// refused, both are as they were.
+    fn asked_about_two_pods(request: &HttpRequest) -> Result<HttpResponse, TestError> {
+        let mut reg = Registry::new();
+        for name in ["one", "two"] {
+            let pod = POD_JSON.replacen("nginx", name, 1);
+            let made = req_body("POST", PODS, "application/json", &pod)?;
+            assert_eq!(handle(&mut reg, &made).status, 201);
+        }
+        let there = |reg: &mut Registry| Ok::<_, TestError>(handle(reg, &get(PODS)?).body);
+        let before = there(&mut reg)?;
+        let response = handle(&mut reg, request);
+        if response.status >= 400 {
+            assert_eq!(there(&mut reg)?, before, "{request:?}");
+        }
+        Ok(response)
+    }
+
+    #[test]
+    fn what_a_pod_does_not_have_is_not_the_pod() -> TestResult {
+        for method in ["GET", "HEAD", "PUT", "PATCH", "DELETE"] {
+            for part in ["status", "anything", "exec", "Log"] {
+                let request = req_body(
+                    method,
+                    &format!("{PODS}/one/{part}"),
+                    "application/merge-patch+json",
+                    r#"{"metadata":{"labels":{"a":"b"}}}"#,
+                )?;
+                let response = asked_about_two_pods(&request)?;
+                assert_eq!(response.status, 404, "{method} {part}");
+            }
+        }
+        // Only pods have a log.
+        let mut reg = Registry::new();
+        seed_node(&mut reg, "hub-01")?;
+        let log = handle(&mut reg, &get("/api/v1/nodes/hub-01/log")?);
+        assert_eq!(log.status, 404);
+        Ok(())
+    }
+
+    #[test]
+    fn the_log_of_a_pod_can_only_be_read() -> TestResult {
+        let path = format!("{PODS}/one/log");
+        for method in ["PUT", "PATCH", "DELETE", "POST"] {
+            let request = req_body(method, &path, "application/json", "{}")?;
+            let response = asked_about_two_pods(&request)?;
+            assert_eq!(response.status, 405, "{method}");
+            let allowed = ("Allow".to_owned(), "GET, HEAD".to_owned());
+            assert!(response.headers.contains(&allowed), "{method}");
+        }
+        for method in ["GET", "HEAD"] {
+            let response = asked_about_two_pods(&request(method, &path)?)?;
+            assert_eq!(response.status, 200, "{method}");
+        }
+        Ok(())
+    }
+
+    /// The object `name` as it can be sent back, with `from` changed to `to`.
+    fn changed(path: &str, from: &str, to: &str) -> Result<HttpRequest, TestError> {
+        // The first pod has the version 1, and the second one 2.
+        let pod = r#"{"apiVersion":"v1","kind":"Pod","metadata":{"name":"one","namespace":"default","resourceVersion":"1"},"spec":{"x":1}}"#;
+        assert!(pod.contains(from), "{from}");
+        req_body("PUT", path, "application/json", &pod.replacen(from, to, 1))
+    }
+
+    #[test]
+    fn an_object_is_put_where_it_belongs_or_nowhere() -> TestResult {
+        let one = format!("{PODS}/one");
+        let of_two = r#""name":"two","namespace":"default","resourceVersion":"2""#;
+        let of_one = r#""name":"one","namespace":"default","resourceVersion":"1""#;
+        for (path, from, to, status) in [
+            (&*one, "x", "x", 200),
+            // It is in the namespace of the path if it does not say so.
+            (&*one, r#""namespace":"default","#, "", 200),
+            (&*one, of_one, of_two, 400),
+            (
+                &*one,
+                r#""namespace":"default""#,
+                r#""namespace":"other""#,
+                400,
+            ),
+            (&*one, r#""kind":"Pod""#, r#""kind":"Service""#, 400),
+            (
+                &*one,
+                r#""apiVersion":"v1""#,
+                r#""apiVersion":"apps/v1""#,
+                400,
+            ),
+            // A path without a namespace does not lead to an object in one.
+            ("/api/v1/pods/one", "x", "x", 400),
+        ] {
+            let response = asked_about_two_pods(&changed(path, from, to)?)?;
+            let body = String::from_utf8_lossy(&response.body);
+            assert_eq!(response.status, status, "{path} {to}: {body}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_patch_does_not_make_another_object_of_one() -> TestResult {
+        for (patch, status) in [
+            (r#"{"metadata":{"name":"one","namespace":"default"}}"#, 200),
+            (r#"{"kind":"Pod","apiVersion":"v1","spec":{"x":2}}"#, 200),
+            (r#"{"metadata":{"name":"two"}}"#, 400),
+            (r#"{"metadata":{"name":null}}"#, 400),
+            (r#"{"metadata":{"namespace":"other"}}"#, 400),
+            (r#"{"metadata":{"namespace":null}}"#, 400),
+            (r#"{"metadata":null}"#, 400),
+            (r#"{"metadata":"one"}"#, 400),
+            (r#"{"kind":"Service"}"#, 400),
+        ] {
+            let kind = "application/merge-patch+json";
+            let request = req_body("PATCH", &format!("{PODS}/one"), kind, patch)?;
+            let response = asked_about_two_pods(&request)?;
+            assert_eq!(response.status, status, "{patch}");
+        }
+        Ok(())
+    }
+
+    /// A few bytes can stand for many.
+    #[test]
+    fn an_object_that_takes_too_much_memory_is_refused() -> TestResult {
+        let many = |count: usize| {
+            let items = vec![r#"{"a":0}"#; count].join(",");
+            POD_JSON.replacen("\"spec\":", &format!(r#""many":[{items}],"spec":"#), 1)
+        };
+        let most = Registry::new().limits().object;
+        for (count, status) in [(most / 1024, 201), (most / 512, 413)] {
+            let mut reg = Registry::new();
+            let request = req_body("POST", PODS, "application/json", &many(count))?;
+            let response = handle(&mut reg, &request);
+            assert_eq!(response.status, status, "{count}");
+        }
         Ok(())
     }
 }
