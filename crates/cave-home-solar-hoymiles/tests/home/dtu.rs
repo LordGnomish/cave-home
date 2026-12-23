@@ -171,13 +171,14 @@ impl Model {
                 list(inverters)
             }
             "POST /api/limit/config" => self.order(&asked.body),
-            what => match what.strip_prefix("GET /api/livedata/status?inv=") {
-                Some(serial) => {
-                    inverters.retain(|inverter| inverter["serial"] == serial);
-                    list(inverters)
-                }
-                None => Reply::With(404, String::new()),
-            },
+            what => {
+                let serial = what.strip_prefix("GET /api/livedata/status?inv=");
+                let Some(serial) = serial else {
+                    return Reply::With(404, String::new());
+                };
+                inverters.retain(|inverter| inverter["serial"] == serial);
+                list(inverters)
+            }
         }
     }
 
