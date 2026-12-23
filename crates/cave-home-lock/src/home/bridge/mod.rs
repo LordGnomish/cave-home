@@ -45,6 +45,9 @@ use tokio::time::{Instant, sleep, sleep_until, timeout};
 /// The pause before a bridge that is busy is asked once more.
 const BUSY: Duration = Duration::from_millis(500);
 
+/// A bridge that is busy says so within this time.
+const AT_ONCE: Duration = Duration::from_secs(1);
+
 /// How often a bridge that is busy is asked whether it reaches a lock.
 const TRIES: usize = 3;
 
@@ -139,6 +142,8 @@ pub struct Bridge {
     /// The way to the locks, for the home.
     orders: mpsc::Sender<Order>,
     seen: BTreeMap<NukiId, Seen>,
+    /// Those that have been told something and not been asked since.
+    moved: BTreeSet<NukiId>,
     /// The address of this computer that the bridge sees.
     from: Option<IpAddr>,
     /// Since when it is asked.
@@ -156,6 +161,8 @@ pub struct Bridge {
     pause: Duration,
     /// When to look whether it calls this home.
     calls_checked: Option<Instant>,
+    /// Whether it may call this home, so that it has to be told goodbye.
+    may_call: bool,
     /// Whether the log says that it does not.
     is_said_full: bool,
 }
@@ -181,6 +188,7 @@ impl Bridge {
             calls,
             orders,
             seen: BTreeMap::new(),
+            moved: BTreeSet::new(),
             from: None,
             begun: Instant::now(),
             answered: None,
@@ -189,6 +197,7 @@ impl Bridge {
             next: Instant::now(),
             pause: pace.first_pause,
             calls_checked: None,
+            may_call: false,
             is_said_full: false,
         };
         (bridge, waiting)
@@ -227,7 +236,7 @@ impl Bridge {
         }
         // An error is a home that has stopped before.
         let _ = self.board.lock().hide(self.source, None);
-        if self.calls_checked.is_some() && !self.is_lost {
+        if self.may_call && !self.is_lost {
             let _ = timeout(GOODBYE, self.forget_calls(None)).await;
         }
     }
@@ -237,14 +246,42 @@ impl Bridge {
         orders: &mut mpsc::Receiver<Order>,
         bell: &Notify,
     ) -> Result<(), Refused> {
-        // In this order: what somebody wants does not wait for what the bridge
-        // is asked by the way.
+        // Somebody who wants something does not wait for a question that nobody
+        // has asked. It is given up, and asked again behind the command.
+        let next = self.next;
+        let is_due = tokio::select! {
+            biased;
+            Some(order) = orders.recv() => return self.carry_out(order).await,
+            () = std::future::ready(()), if !self.moved.is_empty() => {
+                return tokio::select! {
+                    biased;
+                    Some(order) = orders.recv() => self.carry_out(order).await,
+                    done = self.look_at_the_moved() => done,
+                };
+            }
+            () = bell.notified() => false,
+            () = sleep_until(next) => true,
+        };
         tokio::select! {
             biased;
-            Some(order) = orders.recv() => self.carry_out(order).await,
-            () = bell.notified() => self.look(false).await,
-            () = sleep_until(self.next) => self.look(true).await,
+            Some(order) = orders.recv() => {
+                self.next = Instant::now();
+                self.carry_out(order).await
+            }
+            done = self.look(is_due) => done,
         }
+    }
+
+    /// Ask the locks that have done something how they are now.
+    async fn look_at_the_moved(&mut self) -> Result<(), Refused> {
+        while let Some(id) = self.moved.first().copied() {
+            let lock = self.seen.get(&id).and_then(|seen| seen.lock.clone());
+            if let Some(lock) = lock {
+                self.look_at(&lock).await?;
+            }
+            self.moved.remove(&id);
+        }
+        Ok(())
     }
 
     /// Ask the bridge `what`, with everything after the first `?`.
@@ -407,8 +444,12 @@ impl Bridge {
             seen.heard = None;
             let is_time = seen.asked.is_none_or(|asked| asked + silence <= now);
             if is_time || is_in_range {
-                seen.asked = Some(now);
-                if let Some(heard) = self.ask_itself(lock.id, lock.device_type).await {
+                let heard = self.ask_itself(lock.id, lock.device_type).await;
+                // Only now: the question can be given up in the middle.
+                if let Some(seen) = self.seen.get_mut(&lock.id) {
+                    seen.asked = Some(now);
+                }
+                if let Some(heard) = heard {
                     words = heard;
                     self.is_heard(lock.id);
                 }
@@ -466,9 +507,16 @@ impl Bridge {
     async fn ask_itself(&mut self, id: NukiId, device_type: u8) -> Option<Words> {
         let with = format!("nukiId={}&deviceType={device_type}&", id.0);
         for attempt in 1..=TRIES {
+            let asked = Instant::now();
             match self.ask("lockState", &with, self.pace.action).await {
                 Ok(body) => return messages::lock_state(&body),
-                Err(AskError::Refused(Trouble::Busy)) if attempt < TRIES => sleep(BUSY).await,
+                // It says so at once if it is busy. If that takes long, it has
+                // looked for the lock in vain.
+                Err(AskError::Refused(Trouble::Busy))
+                    if attempt < TRIES && asked.elapsed() < AT_ONCE =>
+                {
+                    sleep(BUSY).await;
+                }
                 Err(_) => return None,
             }
         }
@@ -525,7 +573,8 @@ impl Bridge {
         }
         if answer != Err(NotDone::Failed) {
             order.answer(answer);
-            return self.look_at(&lock).await.map(drop);
+            self.moved.insert(id);
+            return Ok(());
         }
         // The bridge does not say why. The lock may.
         let state = self.look_at(&lock).await?;
@@ -597,15 +646,17 @@ impl Bridge {
         let (Some(Calls { port }), Some(from), true) = (self.calls, self.from, is_time) else {
             return;
         };
-        self.calls_checked = Some(now);
+        self.may_call = true;
         let place = listener::place_of(from, port);
         if self.forget_calls(Some(&place)).await == Some(true) {
+            self.calls_checked = Some(now);
             return;
         }
         let url = encoded(&listener::url(&self.key, from, port));
         let with = format!("url={url}&");
         let added = self.ask("callback/add", &with, self.pace.answer).await;
         let is_added = added.is_ok_and(|body| messages::success(&body) == Some(true));
+        self.calls_checked = Some(now);
         if !is_added && !self.is_said_full {
             tracing::warn!(
                 target: LOG,

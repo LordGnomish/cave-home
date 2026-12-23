@@ -12,7 +12,7 @@
 //! is back. Whether the lock has it, the lock says itself, in its answer.
 
 use super::bell::Bell;
-use super::board::{Board, Source};
+use super::board::{Board, Remembered, Source};
 use super::codes::{self, Action, Fault, Kind, NukiId};
 use super::orders::{Order, WAITING};
 use super::story::Deed;
@@ -95,6 +95,7 @@ struct Said {
 /// A command that a lock has and has not answered.
 struct UnderWay {
     order: Order,
+    action: Action,
     until: Instant,
 }
 
@@ -106,6 +107,9 @@ struct Device {
     /// Whether it has been there for as long as the broker has kept its words.
     was_there: bool,
     said: BTreeMap<&'static str, Said>,
+    /// What the home knew of it before it said anything. A lock that connects
+    /// again does not say everything once more.
+    remembered: Option<Remembered>,
     /// When it is shown for the first time.
     shown_from: Option<Instant>,
     bell: Bell,
@@ -113,6 +117,9 @@ struct Device {
     /// What it was told last, and when.
     told: Option<(Action, Instant)>,
     waiting: VecDeque<Order>,
+    /// Whether it still owes an answer, which can come at any time and be for
+    /// any command then.
+    owes: bool,
 }
 
 impl Device {
@@ -123,11 +130,13 @@ impl Device {
             is_there: false,
             was_there: false,
             said: BTreeMap::new(),
+            remembered: None,
             shown_from: Some(shown_from),
             bell: Bell::default(),
             under_way: None,
             told: None,
             waiting: VecDeque::new(),
+            owes: false,
         }
     }
 
@@ -143,7 +152,11 @@ impl Device {
     }
 
     fn kind(&self) -> Option<(Kind, &'static str)> {
-        self.ever("deviceType", number).and_then(codes::kind)
+        if self.said.contains_key("deviceType") {
+            return self.ever("deviceType", number).and_then(codes::kind);
+        }
+        let before = self.remembered.as_ref()?;
+        Some((before.kind, before.model))
     }
 
     fn mode(&self) -> Option<u8> {
@@ -153,13 +166,17 @@ impl Device {
     /// Everything that holds now. `None` while nobody knows what it is.
     fn report(&self) -> Option<Report> {
         let (kind, model) = self.kind()?;
-        let name = self.ever("name", one_line);
+        let before = self.remembered.as_ref();
+        let name = self.ever("name", one_line).or_else(|| before?.name.clone());
+        let firmware = self
+            .ever("firmware", one_line)
+            .or_else(|| before?.firmware.clone());
         Some(Report {
             id: self.id,
             kind,
             model,
             name: name.unwrap_or_else(|| format!("Nuki {}", self.id)),
-            firmware: self.ever("firmware", one_line),
+            firmware,
             is_there: self.is_there,
             state: self.now("state", number),
             mode: self.mode(),
@@ -196,6 +213,7 @@ impl Device {
         self.is_there = false;
         self.bell.is_lost();
         self.told = None;
+        self.owes = false;
         for said in self.said.values_mut() {
             said.is_old = true;
         }
@@ -217,6 +235,7 @@ impl Device {
     /// Answer those whose time is over at `now`.
     fn gives_up(&mut self, now: Instant, pace: &Pace) {
         if let Some(late) = self.under_way.take_if(|under_way| under_way.until <= now) {
+            self.owes = true;
             late.order.answer(Err(NotDone::NoAnswer));
         }
         let is_old = |order: &Order| !order.is_fresh(now, pace.fresh);
@@ -280,7 +299,8 @@ impl Devices {
                 self.board.lock().has_room(id, written);
                 return Ok(());
             }
-            let device = Device::new(id, written.to_owned(), now + SETTLING);
+            let mut device = Device::new(id, written.to_owned(), now + SETTLING);
+            device.remembered = self.board.lock().remembers(id);
             self.places.insert(id, device);
         }
         let Some(device) = self.places.get_mut(&id) else {
@@ -296,7 +316,7 @@ impl Devices {
             "commandResponse" => {
                 device.answers(text);
                 self.go_on(id, now).await;
-                return Ok(());
+                return self.show(id);
             }
             "connected" => {
                 written.clone_into(&mut device.written);
@@ -376,7 +396,11 @@ impl Devices {
                 Ok(Accepted::ForSubscribers) => {
                     device.told = Some((action, now));
                     let until = now + self.pace.action;
-                    device.under_way = Some(UnderWay { order, until });
+                    device.under_way = Some(UnderWay {
+                        order,
+                        action,
+                        until,
+                    });
                 }
                 Ok(Accepted::NoSubscribers) => {
                     order.answer(Err(NotDone::NotAllowedInTheApp));
@@ -431,9 +455,21 @@ impl Device {
         let Some(code) = number(text) else {
             return;
         };
-        if let Some(UnderWay { order, .. }) = self.under_way.take() {
+        if let Some(UnderWay { order, action, .. }) = self.under_way.take() {
             let kind = self.kind().map_or(Kind::Lock, |(kind, _)| kind);
             let fault = Fault::from_code(kind, code).map(NotDone::Fault);
+            // A lock that was so already tells of no state. That it is done is
+            // its own word for how it is, unless it can be for another command.
+            let is_done = fault.is_none() && !self.owes;
+            let state = match action {
+                Action::Lock => Some("1"),
+                Action::Unlock => Some("3"),
+                _ => None,
+            };
+            let is_unknown = self.now("state", number).is_none();
+            if let Some(state) = state.filter(|_| is_done && is_unknown) {
+                self.says("state", state, false);
+            }
             order.answer(fault.map_or(Ok(()), Err));
         }
     }

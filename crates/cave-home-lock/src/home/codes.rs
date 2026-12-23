@@ -50,6 +50,13 @@ pub const fn kind(device_type: u8) -> Option<(Kind, &'static str)> {
     }
 }
 
+/// The kind of device that a person calls `model`: the way back from [`kind`].
+pub fn known_model(model: &str) -> Option<(Kind, &'static str)> {
+    (0..=u8::MAX)
+        .filter_map(kind)
+        .find(|(_, known)| *known == model)
+}
+
 /// The mode of an Opener that opens whenever somebody rings.
 pub const CONTINUOUS: u8 = 3;
 

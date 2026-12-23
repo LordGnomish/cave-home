@@ -142,6 +142,15 @@ impl Which {
         }
     }
 
+    /// Whether a device of this kind can have it.
+    pub fn fits(self, kind: Kind) -> bool {
+        match self {
+            Self::Lock | Self::BatteryCritical => true,
+            Self::Ring => kind == Kind::Opener,
+            _ => kind == Kind::Lock,
+        }
+    }
+
     /// Whether something can be said about it now. A sensor that somebody has
     /// taken off the door has nothing to say.
     pub fn is_there(self, report: &Report) -> bool {

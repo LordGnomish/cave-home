@@ -5,7 +5,7 @@
 //! in the home once: by its own connection, which says more and says it at once,
 //! and otherwise by the first bridge that reaches it.
 
-use super::codes::NukiId;
+use super::codes::{self, Kind, NukiId};
 use super::orders::{Guard, Handle, Order};
 use super::story::{Deed, Story};
 use super::things::{Looks, PLATFORM, Report, Which};
@@ -36,6 +36,15 @@ pub enum Source {
     Itself,
     /// The bridge with this number.
     Bridge(usize),
+}
+
+/// What the home knows of a lock that has been in it before. It says what the lock
+/// is, and not how it is.
+pub struct Remembered {
+    pub kind: Kind,
+    pub model: &'static str,
+    pub name: Option<String>,
+    pub firmware: Option<String>,
 }
 
 /// Every lock in the home.
@@ -179,6 +188,21 @@ impl Board {
         Ok(())
     }
 
+    /// What the home knows of the lock `id` from before.
+    pub fn remembers(&self, id: NukiId) -> Option<Remembered> {
+        let identifier = (PLATFORM.to_owned(), id.to_string());
+        let devices = self.home.devices().list().into_iter();
+        let mut devices = devices.filter(|device| device.identifiers.contains(&identifier));
+        let device = devices.next()?;
+        let (kind, model) = codes::known_model(device.model.as_deref()?)?;
+        Some(Remembered {
+            kind,
+            model,
+            name: device.name,
+            firmware: device.sw_version,
+        })
+    }
+
     /// The way to the lock whose entity has this unique id.
     ///
     /// # Errors
@@ -249,11 +273,11 @@ impl Place {
         self.things.retain(|_, thing| thing.own.id().is_some());
         let known = home.own_entities(PLATFORM);
         for which in Which::ALL {
-            // What a lock had once it still has, until somebody removes it:
-            // a battery that is fine again is there all the same.
+            // What a lock had once it still has, until somebody removes it. A
+            // lock that connects again does not talk about all of it.
             let unique_id = which.unique_id(self.report.id);
             let is_known = known.iter().any(|own| own.unique_id() == unique_id);
-            let is_kept = is_known && which == Which::KeypadBattery;
+            let is_kept = is_known && which.fits(self.report.kind);
             if !is_kept && !which.is_of(&self.report) {
                 continue;
             }
