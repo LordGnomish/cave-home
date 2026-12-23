@@ -442,6 +442,7 @@ impl Inner {
         if update == DeviceUpdate::Join {
             // It has been set back, and knows nothing of what it was told.
             self.with_known(address, |known| {
+                known.joins += 1;
                 if known.device.stage == Stage::Configured {
                     known.device.stage = Stage::Described;
                 }

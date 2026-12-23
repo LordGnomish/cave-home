@@ -131,37 +131,51 @@ impl Inner {
         self.spawn(async move {
             let done = inner.introduce(address).await;
             inner.with_known(address, |known| known.interviewed = false);
-            if let Err(error) = done {
+            match done {
+                // If it was set back meanwhile, once more.
+                Ok(()) => inner.interview(address),
                 // It goes on when the device is heard again.
-                tracing::debug!(target: "cave_home_zigbee", "{address}: {error}");
+                Err(error) => {
+                    tracing::debug!(target: "cave_home_zigbee", "{address}: {error}");
+                }
             }
         });
     }
 
     async fn introduce(self: &Arc<Self>, address: Eui64) -> Result<(), MeshError> {
-        let device = || {
-            self.with_known(address, |known| known.device.clone())
+        let known = || {
+            self.with_known(address, |known| (known.device.clone(), known.joins))
                 .ok_or(MeshError::NoDevice)
         };
-        if !device()?.is_described() {
-            let described = self.describe(device()?).await?;
-            self.set_device(&described);
+        let (device, joins) = known()?;
+        if !device.is_described() {
+            let described = self.describe(device).await?;
+            self.set_device(&described, joins);
         }
-        let configured = self.set_up(device()?).await?;
-        self.set_device(&configured);
+        let (device, joins) = known()?;
+        let configured = self.set_up(device).await?;
+        self.set_device(&configured, joins);
         self.refresh(address).await;
         Ok(())
     }
 
-    /// Keep what has been found out, except for what may have changed since.
-    fn set_device(&self, found: &Device) {
+    /// Keep what has been found out since the device had joined so often, except
+    /// for what may have changed meanwhile.
+    fn set_device(&self, found: &Device, joins: u32) {
         self.with(|state| {
             let Some(known) = state.devices.get_mut(&found.address) else {
                 return;
             };
             let (short, left) = (known.device.short, known.device.left);
+            let stage = if known.joins == joins {
+                found.stage
+            } else {
+                // It has forgotten what it was told.
+                Stage::Described
+            };
             known.device = Device {
                 short,
+                stage,
                 left,
                 ..found.clone()
             };
@@ -285,11 +299,16 @@ impl Inner {
             let (_, value) = values.iter().find(|(id, _)| *id == attribute)?;
             u16::try_from(value.as_u64()?).ok()
         };
+        // Without them, or if they contradict each other, the whole range of
+        // the attribute.
+        let (coldest, warmest) = value(COLDEST)
+            .zip(value(WARMEST))
+            .filter(|(coldest, warmest)| coldest < warmest)
+            .unwrap_or((0, 0xfeff));
         Ok(value(CAPABILITIES).map(|capabilities| Colour {
             capabilities,
-            // Without them, the whole range of the attribute.
-            coldest: value(COLDEST).unwrap_or(0),
-            warmest: value(WARMEST).unwrap_or(0xfeff),
+            coldest,
+            warmest,
         }))
     }
 
@@ -430,11 +449,12 @@ impl Inner {
     }
 }
 
-/// Take a refusal for an answer: the device is there and cannot do this.
+/// Take a refusal for an answer, and silence too: the device is there and
+/// cannot do this, or does not say so.
 fn answered<T>(result: Result<T, MeshError>) -> Result<Option<T>, MeshError> {
     match result {
         Ok(value) => Ok(Some(value)),
-        Err(MeshError::Refused) => Ok(None),
+        Err(MeshError::Refused | MeshError::NoReply) => Ok(None),
         Err(error) => Err(error),
     }
 }

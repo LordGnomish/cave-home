@@ -246,8 +246,11 @@ impl Adapter {
             // It may be otherwise when it is back.
             told.values.retain(|place, _| entities::is_battery(*place));
         }
-        for Added { entity_id, .. } in &told.entities {
-            ended(self.home.set_available(entity_id, available))?;
+        for added in &told.entities {
+            ended(self.home.set_available(&added.entity_id, available))?;
+            if available {
+                show(&self.home, told, added)?;
+            }
         }
         Ok(())
     }

@@ -13,8 +13,11 @@ use crate::zcl::data_type::AttributeValue;
 use crate::zcl::foundation::{ReadAttributes, ReadAttributesResponse};
 use crate::zcl::frame::ZclFrame;
 
-/// How often a device that is awake is tried.
+/// How often a device that is awake is asked, and how often it is told to do
+/// something: somebody is waiting for that. The stick itself sends each message
+/// up to three times.
 const TRIES: u32 = 3;
+const COMMAND_TRIES: u32 = 2;
 const BETWEEN_TRIES: Duration = Duration::from_millis(500);
 
 /// How long the stick may take to say what has become of a message. It repeats
@@ -103,7 +106,10 @@ impl Inner {
         F: Fn(Vec<u8>) -> Option<T> + Send + Sync,
     {
         let deadline = Instant::now() + self.config.timing.sleeper_patience;
+        let most = if patient { TRIES } else { COMMAND_TRIES };
         let mut tries = 0;
+        // How often the message has arrived and nothing came back.
+        let mut silences = 0;
         loop {
             let (short, sleepy, awake) = self
                 .with_known(address, |known| {
@@ -142,6 +148,15 @@ impl Inner {
                     // What it has said is its answer, also if that is no.
                     return answer(outcome).ok_or(MeshError::Refused);
                 }
+                if arrived {
+                    silences += 1;
+                    if silences == TRIES {
+                        return Err(MeshError::NoReply);
+                    }
+                    // It was awake just now.
+                    sleep(BETWEEN_TRIES).await;
+                    continue;
+                }
             } else if !(sleepy && patient) {
                 return Err(MeshError::NotReady);
             }
@@ -149,7 +164,7 @@ impl Inner {
             if sleepy && patient {
                 let spoken = timeout_at(deadline, speaks).await;
                 spoken.map_err(|_| MeshError::NoAnswer)?;
-            } else if tries < TRIES {
+            } else if tries < most {
                 sleep(BETWEEN_TRIES).await;
             } else {
                 self.with(|state| state.set_available(address, false));

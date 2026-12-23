@@ -171,6 +171,9 @@ pub enum MeshError {
     NoDevice,
     #[error("the device does not answer — check that it has power, and try again")]
     NoAnswer,
+    /// The device has the question and says nothing to it.
+    #[error("the device has not told what it was asked — try again later")]
+    NoReply,
     #[error("the device cannot do that")]
     Refused,
 }
@@ -294,6 +297,9 @@ struct Known {
     awake: Arc<Notify>,
     /// Whether somebody is asking it what it is.
     interviewed: bool,
+    /// How often it has joined as if for the first time. What it was told
+    /// before that, it does not know any more.
+    joins: u32,
     /// Whether somebody is asking it for its values.
     refreshed: bool,
     /// The command it has sent last: a repeat has the same number.
@@ -308,6 +314,7 @@ impl Known {
             heard: None,
             awake: Arc::default(),
             interviewed: false,
+            joins: 0,
             refreshed: false,
             last_command: None,
         }
