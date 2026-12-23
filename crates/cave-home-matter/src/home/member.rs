@@ -96,7 +96,7 @@ enum Failed {
     /// The device does not want to.
     Refused(ControlError),
     /// It does not answer in this session. It may in a new one.
-    Lost,
+    Lost(u16),
 }
 
 pub struct Member {
@@ -188,8 +188,8 @@ impl Member {
                 Next::Done(order, Err(Failed::Refused(error))) => {
                     let _ = order.answer.send(Err(error));
                 }
-                Next::Done(order, Err(Failed::Lost)) => {
-                    self.once_more(order, picture, connection).await?;
+                Next::Done(order, Err(Failed::Lost(session))) => {
+                    self.once_more(order, session, picture, connection).await?;
                 }
                 Next::Call(call) => {
                     is_lost = !self.hear(call, picture, connection).await?;
@@ -232,10 +232,20 @@ impl Member {
     async fn once_more(
         &mut self,
         order: Order,
+        old: u16,
         picture: &mut Picture,
         connection: &mut Option<Connection>,
     ) -> Result<(), Refused> {
-        self.connect_again(picture, connection).await?;
+        // There can be a new one already.
+        if connection
+            .as_ref()
+            .is_none_or(|one| one.session.id() == old)
+        {
+            self.connect_again(picture, connection).await?;
+        }
+        if order.answer.is_closed() {
+            return Ok(());
+        }
         let Some(connection) = connection else {
             let _ = order.answer.send(Err(away()));
             return Ok(());
@@ -244,7 +254,7 @@ impl Member {
         let (order, done) = carry_out(session, order, picture).await;
         let done = done.map_err(|failed| match failed {
             Failed::Refused(error) => error,
-            Failed::Lost => away(),
+            Failed::Lost(_) => away(),
         });
         let _ = order.answer.send(done);
         Ok(())
@@ -500,7 +510,7 @@ async fn say(session: &Session, tells: Vec<Tell>) -> Result<(), Failed> {
                     "it is there and does not want to".to_owned(),
                 ))
             }
-            _ => Failed::Lost,
+            _ => Failed::Lost(session.id()),
         })?;
     }
     Ok(())

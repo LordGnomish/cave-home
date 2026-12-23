@@ -193,11 +193,15 @@ async fn a_button_says_what_was_done_with_it() -> TestResult {
     // It is pressed, which is no news for a button that counts.
     let down = Value::structure([(0, Some(Value::from(1_u8)))]);
     device.happens(1, 0x3B, 1, down).await;
+    assert_eq!(house.state(id).as_deref(), Some("unknown"));
     device.happens(1, 0x3B, 6, presses(2)).await;
     house
         .until(|house| house.attribute(id, "event_type") == json!("multi_press_2"))
         .await?;
     let first = house.state(id).ok_or("no state")?;
+    // It has not heard that we know, and that is not a second press.
+    device.says_it_again().await;
+    assert_eq!(house.state(id), Some(first.clone()));
     // The state is the time, as Home Assistant writes it.
     assert_eq!(first.len(), "2026-12-23T12:00:00.000+00:00".len());
     assert_eq!(house.attribute(id, "totalNumberOfPressesCounted"), json!(2));

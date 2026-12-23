@@ -283,6 +283,13 @@ impl Device {
         self.shared.happens(endpoint, cluster, event, data).await;
     }
 
+    /// Tell once more what has happened last.
+    pub async fn says_it_again(&self) {
+        let last = self.shared.state.lock().memory.events.last().cloned();
+        let report = last.map(|event| named([(1, event)]));
+        self.shared.tell(vec![], report.into_iter().collect()).await;
+    }
+
     /// The commands it was given, without those of whoever adds it to a home.
     pub fn heard(&self) -> Vec<(Command, Value)> {
         let state = self.shared.state.lock();
