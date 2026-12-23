@@ -351,6 +351,17 @@ impl AccessSide {
         self.devices.get(device.as_str()?).cloned()
     }
 
+    /// The door that a message calls `id`. A hub with only one door (UAH-DOOR)
+    /// gives its own address for it.
+    fn door_meant(&self, id: &Value) -> Option<String> {
+        let id = id.as_str().filter(|id| !id.is_empty())?;
+        let door = self
+            .devices
+            .get(id)
+            .filter(|_| !self.doors.contains_key(id));
+        Some(door.map_or(id, String::as_str).to_owned())
+    }
+
     /// The devices in `list` belong to the door `id`.
     fn belong(&mut self, list: &Value, id: &str) {
         for device in list.as_array().into_iter().flatten().take(MAX_DOORS) {
@@ -420,12 +431,16 @@ impl AccessSide {
                     &data["result"],
                     &first(&entry["opened_direction"])["display_name"],
                 );
-                let doors: Vec<String> = match &entry["door"] {
-                    Value::Array(doors) => doors.iter().map(|door| word(&door["id"])).collect(),
-                    door => vec![word(&door["id"])],
+                let doors = match &entry["door"] {
+                    Value::Array(doors) => doors.as_slice(),
+                    door => std::slice::from_ref(door),
                 };
+                let doors = doors.iter().take(MAX_DOORS);
+                let doors: Vec<String> = doors
+                    .filter_map(|door| self.door_meant(&door["id"]))
+                    .collect();
                 let mut next = Next::Listen;
-                for door in doors.iter().filter(|door| !door.is_empty()).take(MAX_DOORS) {
+                for door in &doors {
                     let passage = Passage::told("insight", &data["published"], details.clone());
                     if self.hear_passage(door, passage)? == Next::LookAgain {
                         next = Next::LookAgain;
@@ -437,13 +452,15 @@ impl AccessSide {
                 let log = &data["_source"];
                 let targets = || log["target"].as_array().into_iter().flatten();
                 let named = targets().find(|target| target["type"] == "door");
-                let door = named.map(|door| word(&door["id"])).or_else(|| {
-                    let devices = targets().map(|target| &target["id"]);
-                    devices
-                        .chain([&message["event_object_id"]])
-                        .find_map(|device| self.door_of(device))
-                });
-                let Some(door) = door.filter(|door| !door.is_empty()) else {
+                let door = named
+                    .and_then(|door| self.door_meant(&door["id"]))
+                    .or_else(|| {
+                        let devices = targets().map(|target| &target["id"]);
+                        devices
+                            .chain([&message["event_object_id"]])
+                            .find_map(|device| self.door_of(device))
+                    });
+                let Some(door) = door else {
                     return Ok(Next::Listen);
                 };
                 let way = targets().find(|target| target["id"] == "door_entry_method");
