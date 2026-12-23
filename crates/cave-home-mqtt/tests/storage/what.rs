@@ -388,6 +388,11 @@ fn who_has_been_away_longest_is_known() -> TestResult {
         let clients: String = home.known().clients.into_keys().collect();
         assert_eq!(clients, left);
     }
+    // "a" has a place in that order as well, and is the next one to go.
+    home.connect("d", 3600);
+    home.broker.network_disconnect("d");
+    let clients: String = home.known().clients.into_keys().collect();
+    assert_eq!(clients, "d");
     Ok(())
 }
 

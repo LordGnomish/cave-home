@@ -1487,8 +1487,14 @@ impl Server {
     ///
     /// A packet for which nothing has to wait is taken whatever its size,
     /// so a packet of the maximum packet size is delivered under any
-    /// limit. What is sent to a client at once has to fit as a whole, such as
-    /// the retained messages at `QoS` 0 that a subscription matches.
+    /// limit.
+    ///
+    /// The retained messages at `QoS` 0 that a subscription matches come all at
+    /// once. They are counted by themselves, up to the same limit, and what does
+    /// not fit of them is left out: the connection stays, and nothing else has
+    /// less room. As many as are retained by default fit once. With filters that
+    /// overlap a message comes once for each (5.0 §3.8.4), and the second copies
+    /// are the ones to be left out.
     ///
     /// Messages at `QoS` 1 and 2 come as the client acknowledges them
     /// ([`Self::with_max_in_flight`]), and those that are under way take no
