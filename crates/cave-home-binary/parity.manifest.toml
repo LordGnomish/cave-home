@@ -36,12 +36,12 @@ linux_min_kernel = "7.1"
 
 [ratios]
 # First-party crate: there is no upstream to count against. Counted, not
-# estimated: 47 entries under [[mapped]], 14 under [[unmapped]].
-fill_ratio              = 0.77
-fill_ratio_basis        = "47 [[mapped]] of 61 [[mapped]] + [[unmapped]] entries in this file"
+# estimated: 50 entries under [[mapped]], 14 under [[unmapped]].
+fill_ratio              = 0.78
+fill_ratio_basis        = "50 [[mapped]] of 64 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio         = 0.0   # tests designed from Charter/ADR, not ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries a phase disposition
-honest_ratio            = 1.00  # 0.77 / (0.77 + (1-0.77)*(1-1.0)) = 1.00
+honest_ratio            = 1.00  # 0.78 / (0.78 + (1-0.78)*(1-1.0)) = 1.00
 
 # ---- mapped (real implementation present in this crate) --------------------
 

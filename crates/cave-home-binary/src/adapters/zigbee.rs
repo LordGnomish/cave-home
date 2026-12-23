@@ -21,10 +21,12 @@ use cave_home_zigbee::pairing::InstallCode;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::future::{Future, ready};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::{Mutex, OwnedMutexGuard};
 use tokio::task::JoinHandle;
-use tokio::time::{Instant, sleep, timeout_at};
+use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 /// The section, and to whom the orders go.
 const NAME: &str = "zigbee";
@@ -37,6 +39,9 @@ const OPEN: Duration = Duration::from_secs(240);
 
 /// How long the home may take to make something of a device, or to forget it.
 const SOON: Duration = Duration::from_secs(5);
+
+/// How long the stick may take for its last order.
+const LAST: Duration = Duration::from_secs(2);
 
 /// How often somebody looks whether it has.
 const LOOK: Duration = Duration::from_millis(50);
@@ -67,6 +72,9 @@ impl Adapter for ZigbeeStick {
 
     async fn stop(running: Running) {
         drop(running.orders);
+        // The stick would let devices join for minutes without the home. If it is
+        // not there, that is known at once.
+        let _ = timeout(LAST, running.mesh.stop_joining()).await;
         running.watching.abort();
         // It says that it was aborted, which is no news.
         let _ = running.watching.await;
@@ -89,6 +97,7 @@ fn connect(port: &Port, with: &With) -> Result<Running, NotNow> {
     let network = Network {
         home: with.home.clone(),
         mesh: mesh.clone(),
+        joining: Arc::default(),
     };
     let orders = with.orders.take_for(NAME, move |words, say| {
         let network = network.clone();
@@ -150,17 +159,24 @@ async fn watch(mesh: Mesh) {
 struct Network {
     home: Home,
     mesh: Mesh,
+    /// Held by whoever lets devices join: one person at a time.
+    joining: Arc<Mutex<()>>,
 }
 
 /// Lets nobody join any more when it is dropped, whatever the reason is.
-struct Open(Mesh);
+struct Open {
+    mesh: Mesh,
+    turn: Option<OwnedMutexGuard<()>>,
+}
 
 impl Drop for Open {
     fn drop(&mut self) {
-        let mesh = self.0.clone();
+        let (mesh, turn) = (self.mesh.clone(), self.turn.take());
         tokio::spawn(async move {
             // Without a stick nobody can join either.
             let _ = mesh.stop_joining().await;
+            // Only now the next one: what they open stays open.
+            drop(turn);
         });
     }
 }
@@ -216,6 +232,11 @@ impl Network {
         if let Some(why) = self.trouble() {
             return Err(why);
         }
+        let turn = timeout(SOON, self.joining.clone().lock_owned()).await;
+        let turn = turn.map_err(|_| {
+            "Somebody is letting devices join at the moment. Wait until that is over, and try \
+             again."
+        })?;
         let (_, mut events) = self.mesh.subscribe();
         let end = Instant::now() + OPEN;
         let opened = match &only {
@@ -225,7 +246,10 @@ impl Network {
                 self.mesh.permit_join_with_code(address, code, OPEN).await
             }
         };
-        let _open = Open(self.mesh.clone());
+        let _open = Open {
+            mesh: self.mesh.clone(),
+            turn: Some(turn),
+        };
         opened.map_err(|error| sentence(&error))?;
         let minutes = OPEN.as_secs() / 60;
         say.say(if only.is_some() {

@@ -141,7 +141,15 @@ automation:
     assert_eq!(line.split_whitespace().next(), Some("light.colour_lamp"));
     assert!(stick.with(|world| world.join(Device::plug(PLUG))));
     joining.wait_for("switch.plug")?;
-    // Ctrl-C: nobody else can join.
+    // One at a time.
+    let why = refuses(folder, &["zigbee", "join"])?;
+    assert!(why.contains("Somebody is letting devices join"), "{why}");
+    // Ctrl-C: nobody else can join, unless somebody asks for that again.
+    drop(joining);
+    let mut joining = Asked::new(folder, &["zigbee", "join"])?;
+    joining.wait_for("New devices can join for 4 minutes")?;
+    sleep(Duration::from_millis(200)).await;
+    assert!(stick.with(|world| world.is_open()));
     drop(joining);
     is_so("the network is closed", || {
         Ok(!stick.with(|world| world.is_open()))
@@ -178,7 +186,11 @@ automation:
     assert!(!known.contains("switch.plug"), "{known}");
     let why = refuses(folder, &["zigbee", "remove", "switch.plug"])?;
     assert!(why.contains("is no Zigbee device of your home"), "{why}");
+    // The home stops while somebody lets devices join.
+    let mut joining = Asked::new(folder, &["zigbee", "join"])?;
+    joining.wait_for("New devices can join for 4 minutes")?;
     let printed = home.stop().await?;
+    assert!(!stick.with(|world| world.is_open()));
     for line in &printed {
         assert!(!line.contains("Zigbee stick did not end"), "{line}");
     }

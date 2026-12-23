@@ -33,10 +33,11 @@
 //! and `etcd` are the other K3s-style roles. On a hub `household` starts what
 //! the household has, in the same process: the message broker for its devices
 //! ([`messaging`]), which sign in with the one [`sign_in`] of the home; the home
-//! core, `Home` of cave-home-hub; the devices with Tasmota and of a Hue bridge;
+//! core, `Home` of cave-home-hub; its devices, whichever family they are of;
 //! the rules in a file of the household ([`automations`]); and the page of the
 //! home, the Portal. The start says where all that is (`network`), and
-//! [`names`] what the devices are called in a rule. The other parts of the plan
+//! [`names`] what the devices are called in a rule. A command reaches the home
+//! that runs through [`orders`]. The other parts of the plan
 //! (cameras, voice) are not started at all ([`server::starts`]). That, install /
 //! upgrade / rollback mechanics and the config file/env loaders are enumerated
 //! in `parity.manifest.toml` `[[unmapped]]`. The planning modules above perform
