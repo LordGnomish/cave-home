@@ -84,6 +84,8 @@ struct State {
     challenge: [u8; 16],
     asked: usize,
     given_up: usize,
+    /// How long it may be silent, for whoever has subscribed last.
+    wanted: u16,
     full: usize,
     resumed: usize,
 }
@@ -234,6 +236,7 @@ impl Device {
             new_member: None,
             challenge: [0; 16],
             asked: 0,
+            wanted: 0,
             given_up: 0,
             full: 0,
             resumed: 0,
@@ -308,6 +311,20 @@ impl Device {
     pub fn tries(&self) -> (usize, usize) {
         let state = self.shared.state.lock();
         (state.asked, state.given_up)
+    }
+
+    /// How many seconds it may be silent.
+    pub fn may_be_silent(&self) -> u16 {
+        self.shared.state.lock().wanted
+    }
+
+    /// Say something for a subscription that nobody has asked for.
+    pub async fn say_unasked(&self, at: Attribute, value: Value) -> TestResult {
+        let all = self.shared.state.lock().subscriptions.clone();
+        let (id, session) = all.into_iter().next().ok_or("nobody listens")?;
+        let mut call = session.exchange()?;
+        let report = attribute_report(at, value);
+        send_report(&mut call, Some(id + 1), vec![report], vec![]).await
     }
 
     /// How many sessions were made with certificates, and how many went on from
@@ -582,6 +599,7 @@ impl Shared {
             .get(5)
             .and_then(Value::items)
             .and_then(|filters| filters.first()?.get(1)?.number::<u64>());
+        self.state.lock().wanted = value.get(2).and_then(Value::number).unwrap_or(0);
         // The paths are at another place than in a question.
         let paths = value.get(3).cloned();
         let request = named([(0, paths.unwrap_or(Value::Array(vec![])))]);

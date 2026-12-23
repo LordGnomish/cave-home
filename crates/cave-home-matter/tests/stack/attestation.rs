@@ -34,6 +34,11 @@ fn the_published_chain_holds() -> TestResult {
     );
     assert!(root.is_authority() && middle.is_authority() && !device.is_authority());
     let mut bytes = vector(PUBLISHED, "DAC-FFF1-8000-0000")?;
+    bytes.push(0);
+    assert!(
+        X509::from_der(&bytes).is_err(),
+        "there is something behind it"
+    );
     bytes.truncate(100);
     assert!(X509::from_der(&bytes).is_err());
     Ok(())

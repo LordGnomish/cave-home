@@ -148,3 +148,18 @@ async fn a_device_is_found_over_the_network() -> TestResult {
     device.shutdown()?;
     Ok(())
 }
+
+/// Everybody can announce something, so there is an end to it.
+#[test]
+fn there_is_room_for_so_many_devices() {
+    let network = Network::by_hand();
+    let text = [("D", "3840"), ("CM", "1")];
+    for number in 0..1100 {
+        network.announce(Kind::Waiting, waiting(&format!("{number:04}"), &text));
+    }
+    assert_eq!(network.changes().borrow().len(), 1024);
+    // One that is known can still say something new.
+    network.announce(Kind::Waiting, waiting("0007", &[("D", "9"), ("CM", "1")]));
+    let found = network.waiting(&code(Discriminator::Long(9), None));
+    assert_eq!(found.len(), 1);
+}

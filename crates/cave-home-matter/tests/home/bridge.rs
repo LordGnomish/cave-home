@@ -142,3 +142,19 @@ async fn a_device_of_several_parts_is_one_device() -> TestResult {
     );
     Ok(())
 }
+
+/// The hub was not there when the lamp was taken away from the bridge.
+#[tokio::test]
+async fn a_lamp_that_has_left_meanwhile_leaves_the_home() -> TestResult {
+    let (house, device) = House::with(bridge(2)?).await?;
+    assert_eq!(house.entities().len(), 2);
+    let (folder, network) = house.stop().await?;
+    let parts = [1_u16, 10].map(Value::from).to_vec();
+    device.set(at(0, 0x1D, 3), Value::Array(parts)).await;
+    let house = House::again(folder, network).await?;
+    house
+        .until(|house| house.entities() == ["light.lamp_0"])
+        .await?;
+    assert_eq!(house.home.entities().list().len(), 1);
+    Ok(())
+}

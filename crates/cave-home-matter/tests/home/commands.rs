@@ -214,3 +214,47 @@ async fn a_command_for_a_lamp_without_power_ends() -> TestResult {
     assert!(begin.elapsed().as_secs() < 15);
     Ok(())
 }
+
+/// A white lamp is asked for a colour, and a heater to cool.
+#[tokio::test]
+async fn nothing_is_sent_that_a_device_does_not_have() -> TestResult {
+    let mut white = Memory::lamp()?;
+    white
+        .attributes
+        .insert(at(1, 0x300, 0x400A), Value::from(0x10_u16));
+    let (house, lamp) = House::with(white).await?;
+    for color in [Color::Hs(1.0, 2.0), Color::Xy(0.1, 0.2)] {
+        let wish = Wish::On {
+            brightness: None,
+            color: Some(color),
+        };
+        let asked = house.matter.ask("light.example_lamp", wish).await;
+        assert_eq!(asked, Err(cave_home_hub::ControlError::NotSupported));
+    }
+    assert_eq!(lamp.heard().len(), 0);
+
+    let heater = Memory::new(0xFFF1, 0x8000)?.with(
+        1,
+        &[0x0301],
+        [
+            (0x201, 0, Value::Signed(2050)),
+            (0x201, 0x12, Value::Signed(2100)),
+            (0x201, 0x1C, Value::from(4_u8)),
+            (0x201, 0xFFFC, Value::from(1_u32)),
+        ],
+    );
+    let (house, device) = House::with(heater).await?;
+    let cool = Wish::Mode("cool".into());
+    assert!(
+        house
+            .matter
+            .ask("climate.example_lamp", cool)
+            .await
+            .is_err()
+    );
+    // So warm or cold is no room.
+    let hot = Wish::Temperature(101.0);
+    assert!(house.matter.ask("climate.example_lamp", hot).await.is_err());
+    assert_eq!(device.written().len(), 0);
+    Ok(())
+}

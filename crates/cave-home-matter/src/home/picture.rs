@@ -146,3 +146,48 @@ pub fn one_line(text: &str) -> Option<String> {
     let line = line.trim_end();
     (!line.is_empty()).then(|| line.to_owned())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A device can add to a list for ever, and it is not kept for ever.
+    #[test]
+    fn a_list_has_an_end() {
+        let at = Attribute {
+            endpoint: 1,
+            cluster: 2,
+            attribute: 3,
+        };
+        let report = |value, is_added| AttributeReport {
+            at,
+            value: Ok(value),
+            is_added,
+        };
+        let mut picture = Picture::default();
+        assert!(picture.take(vec![report(Value::Array(vec![]), false)]));
+        let more = || report(Value::from(1_u8), true);
+        assert!(picture.take((0..LONGEST_LIST).map(|_| more()).collect()));
+        assert!(!picture.take(vec![more()]));
+        let items = picture.get(1, 2, 3).and_then(Value::items);
+        assert_eq!(items.map(<[Value]>::len), Some(LONGEST_LIST));
+    }
+
+    #[test]
+    fn a_device_has_only_so_many_attributes() {
+        let report = |attribute| AttributeReport {
+            at: Attribute {
+                endpoint: 1,
+                cluster: 2,
+                attribute,
+            },
+            value: Ok(Value::from(attribute)),
+            is_added: false,
+        };
+        let mut picture = Picture::default();
+        let most = u32::try_from(MOST_ATTRIBUTES).unwrap_or(u32::MAX);
+        assert!(picture.take((0..most).map(report).collect()));
+        assert!(!picture.take(vec![report(most)]));
+        assert!(picture.get(1, 2, most).is_none());
+    }
+}

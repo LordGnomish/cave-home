@@ -151,3 +151,14 @@ async fn the_services_go_with_the_adapter() -> TestResult {
     home.stop().await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn on_without_any_light_is_off() -> TestResult {
+    let (house, lamp) = House::with(Memory::lamp()?).await?;
+    let id = "light.example_lamp";
+    lamp.set(at(1, 6, 0), Value::Bool(true)).await;
+    house.is(id, "on").await?;
+    let data = json!({"entity_id": id, "brightness": 0});
+    house.call("matter.turn_on", data).await?;
+    house.is(id, "off").await
+}

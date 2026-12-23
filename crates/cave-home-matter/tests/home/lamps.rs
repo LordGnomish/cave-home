@@ -155,3 +155,16 @@ async fn a_lamp_that_blinks_ends_as_it_is() -> TestResult {
     assert_eq!(house.state(LAMP).as_deref(), Some("on"));
     Ok(())
 }
+
+/// The numbers of devices for tests are all the same, so they say nothing.
+#[tokio::test]
+async fn the_number_of_a_test_device_is_no_name() -> TestResult {
+    let mut memory = Memory::lamp()?;
+    let number = Value::from("TEST-SN");
+    memory.attributes.insert(at(0, 0x28, 15), number);
+    let (house, _lamp) = House::with(memory).await?;
+    let devices = house.home.devices().list();
+    let names: Vec<_> = devices.iter().map(|one| one.identifiers.len()).collect();
+    assert_eq!(names, [1]);
+    Ok(())
+}

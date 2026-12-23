@@ -4,6 +4,8 @@
 use crate::TestResult;
 use crate::device::{Device, Memory, at};
 use crate::support::{House, until};
+use cave_home_hub::NewEntity;
+use cave_home_matter::home::{RemoveError, Wish};
 use cave_home_matter::store::{FILE_NAME, Store};
 use cave_home_matter::tlv::Value;
 use serde_json::json;
@@ -208,5 +210,94 @@ async fn a_device_that_is_lost_can_be_removed_as_well() -> TestResult {
     let (folder, _) = house.stop().await?;
     let file = std::fs::read_to_string(folder.path().join(FILE_NAME))?;
     assert!(file.contains("\"devices\": []"), "{file}");
+    Ok(())
+}
+
+/// Somebody wants the lamp on, and does not wait for it: it does not go on
+/// later, when it is there again and nobody expects that.
+#[tokio::test]
+async fn what_nobody_waits_for_any_more_is_not_done() -> TestResult {
+    let (house, lamp) = House::with(Memory::lamp()?).await?;
+    let memory = lamp.stop().await?;
+    let on = || Wish::On {
+        brightness: None,
+        color: None,
+    };
+    let briefly = Duration::from_millis(100);
+    // The first one is on its way, and the second one waits behind it.
+    let (one, other) = tokio::join!(
+        tokio::time::timeout(briefly, house.matter.ask(LAMP, on())),
+        tokio::time::timeout(briefly, house.matter.ask(LAMP, on())),
+    );
+    assert!(one.is_err() && other.is_err(), "{one:?} {other:?}");
+    let lamp = Device::start(memory, &house.network).await?;
+    until(|| lamp.is_watched()).await?;
+    house.matter.ask(LAMP, Wish::Off).await?;
+    let heard: Vec<_> = lamp.heard().iter().map(|(one, _)| one.command).collect();
+    assert_eq!(heard, [0]);
+    // One new session is enough for all of it.
+    assert_eq!(lamp.sessions(), (0, 1));
+    Ok(())
+}
+
+/// A device that says goodbye has started again when it is back, also at the
+/// same address.
+#[tokio::test]
+async fn a_lamp_that_was_gone_gets_a_new_session() -> TestResult {
+    let (house, lamp) = House::with(Memory::lamp()?).await?;
+    let all = house.network.changes().borrow().clone();
+    let ((kind, instance), there) = all.into_iter().next().ok_or("nobody is there")?;
+    house.network.is_gone(kind, &instance);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    house.network.announce(kind, there);
+    until(|| lamp.sessions() == (1, 1)).await?;
+    Ok(())
+}
+
+/// One with a battery that sleeps has to wake up for everything it says.
+#[tokio::test]
+async fn a_device_that_sleeps_may_be_silent_for_longer() -> TestResult {
+    let (_house, lamp) = House::with(Memory::lamp()?).await?;
+    assert_eq!(lamp.may_be_silent(), 60);
+    let (_house, asleep) = House::with(Memory::lamp()?.patient()).await?;
+    assert_eq!(asleep.may_be_silent(), 600);
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_nobody_has_asked_for_changes_nothing() -> TestResult {
+    let (house, lamp) = House::with(Memory::lamp()?).await?;
+    let said = lamp.say_unasked(at(1, 6, 0), Value::Bool(true)).await;
+    assert!(said.is_err(), "it is told that nobody listens");
+    assert_eq!(house.state(LAMP).as_deref(), Some("off"));
+    // The rest goes on.
+    lamp.set(at(1, 8, 0), Value::from(9_u8)).await;
+    lamp.set(at(1, 6, 0), Value::Bool(true)).await;
+    house.is(LAMP, "on").await?;
+    assert_eq!(lamp.sessions(), (1, 0));
+    Ok(())
+}
+
+/// The number of the home is in the ids of what others have as well.
+#[tokio::test]
+async fn only_what_is_from_matter_can_be_removed() -> TestResult {
+    let (house, lamp) = House::with(Memory::lamp()?).await?;
+    let own = house.home.entities().get(LAMP).ok_or("no lamp")?;
+    let other = house.home.add_entity(
+        NewEntity {
+            platform: "example".to_owned(),
+            unique_id: own.unique_id,
+            domain: "light".to_owned(),
+            name: "Other".to_owned(),
+            device: None,
+        },
+        None,
+    )?;
+    let removed = house.matter.remove(&other).await;
+    assert!(
+        matches!(removed, Err(RemoveError::NotThere(_))),
+        "{removed:?}"
+    );
+    assert!(lamp.is_member());
     Ok(())
 }
