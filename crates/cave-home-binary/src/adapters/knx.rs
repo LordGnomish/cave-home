@@ -250,20 +250,18 @@ mod tests {
         Ok(())
     }
 
-    /// An interface behind a name can be any of those in the house.
+    /// There is one way to the bus, so nobody has to add another interface.
     #[test]
     fn the_interface_in_the_settings_is_nothing_new() -> TestResult {
-        for (fields, address) in [
-            ("tunneling: {host: 192.0.2.30}", Some("192.0.2.30")),
-            ("tunneling_tcp: {host: 192.0.2.30}", Some("192.0.2.30")),
-            ("tunneling: {host: interface.example.org}", None),
-            ("routing: {}", None),
+        for fields in [
+            "tunneling: {host: 192.0.2.30}",
+            "tunneling_tcp: {host: interface.example.org}",
+            "routing: {}",
         ] {
             let settings = read(fields)?.0.ok_or("no way")?;
             let known = Knx::known(&settings, Path::new("/"));
             let expected = Known {
                 kind: Some(Kind::KnxGateway),
-                addresses: address.map(str::parse).transpose()?.into_iter().collect(),
                 ..Known::default()
             };
             assert_eq!(known, [expected], "{fields}");

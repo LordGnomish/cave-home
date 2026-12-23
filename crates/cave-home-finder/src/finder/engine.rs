@@ -569,6 +569,45 @@ mod tests {
     use crate::testing::{Folder, TestResult};
     use std::io;
 
+    const SECOND: Duration = Duration::from_secs(1);
+
+    #[test]
+    fn a_device_that_comes_and_goes_all_day_is_written_twice_a_minute_at_most() {
+        let begin = Instant::now();
+        let mut writes = Writes::new(begin);
+        let mut count = 0;
+        let mut next: Option<Instant> = None;
+        for second in 0..600 {
+            let now = begin + Duration::from_secs(second);
+            if next.is_some_and(|at| at <= now) {
+                writes.is_done(now);
+                next = None;
+                count += 1;
+            }
+            if second % 6 == 0 {
+                let at = writes.after(false, now);
+                next = Some(next.map_or(at, |before| before.min(at)));
+            }
+        }
+        assert!((15..=20).contains(&count), "{count}");
+    }
+
+    #[test]
+    fn what_is_new_is_written_at_once_unless_there_is_something_new_all_the_time() {
+        let begin = Instant::now();
+        let mut writes = Writes::new(begin);
+        let quick = |writes: &mut Writes, now: Instant| {
+            let is_quick = writes.after(true, now) <= now + SAVE_SOON;
+            writes.is_done(now);
+            is_quick
+        };
+        let count = (0..60).filter(|second| quick(&mut writes, begin + SECOND * *second));
+        assert_eq!(count.count(), 10);
+        let later = begin + Duration::from_secs(3600);
+        assert!(quick(&mut writes, later));
+        assert!(quick(&mut writes, later + SECOND));
+    }
+
     /// The system does not say which networks there are, as in a service that
     /// may not ask. Nobody would know why nothing is found.
     #[test]

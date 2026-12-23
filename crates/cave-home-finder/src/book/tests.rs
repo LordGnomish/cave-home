@@ -550,3 +550,30 @@ fn an_ignored_device_can_be_said_from_outside() {
     scene.see(6, &shelf);
     assert_eq!(scene.book.list()[0].standing, Standing::Ignored);
 }
+
+// --- the word for a device ---------------------------------------------------
+
+#[test]
+fn a_device_has_one_word_for_a_name_in_the_list() {
+    let mut scene = Scene::new();
+    let named = |id: &str, address: &str| one(Kind::Tasmota, id, address);
+    let found = scene.settled(&[
+        named("my plug `1`\u{1b}\n#", "192.0.2.9"),
+        named("my-plug  1", "192.0.2.10"),
+        named("my/plug--1", "192.0.2.11"),
+        named("b\u{fc}ro_1.a@b:c", "192.0.2.12"),
+    ]);
+    let ids: Vec<_> = found.iter().map(|one| one.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "tasmota:my-plug--1----",
+            "tasmota:my-plug--1",
+            // Another device with the same word has a number behind it.
+            "tasmota:my-plug--1-2",
+            "tasmota:b\u{fc}ro_1.a@b:c"
+        ]
+    );
+    let last = ids[2].to_owned();
+    assert!(scene.book.ignore(&last));
+}

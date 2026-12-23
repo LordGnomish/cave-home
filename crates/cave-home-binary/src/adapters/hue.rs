@@ -150,11 +150,10 @@ mod tests {
         std::fs::write(folder.join("hue-bridge.json"), content)?;
         let known = Hue::known(&Language::English, &folder);
         std::fs::remove_dir_all(&folder)?;
+        // A second one would take the place of the first.
         let expected = Known {
             kind: Some(Kind::HueBridge),
-            id: Some("02005eaa0001".to_owned()),
-            addresses: vec!["192.0.2.21".parse()?],
-            path: None,
+            ..Known::default()
         };
         assert_eq!(known, [expected]);
         Ok(())

@@ -313,6 +313,16 @@ mod tests {
     }
 
     #[test]
+    fn a_name_has_no_marks_that_our_sentences_have() {
+        let named = Found {
+            name: Some("Hall\" at `x`".to_owned()),
+            ..found(Kind::HueBridge, &["192.0.2.21:443"])
+        };
+        let short = Notice::of(&named, Language::English, "").in_short();
+        assert_eq!(short, "Hue bridge \"Hall' at 'x'\" at 192.0.2.21");
+    }
+
+    #[test]
     fn a_program_can_read_it() -> TestResult {
         let found = found(Kind::HueBridge, &["192.0.2.21:443"]);
         let value = serde_json::to_value(Notice::of(&found, Language::German, ""))?;

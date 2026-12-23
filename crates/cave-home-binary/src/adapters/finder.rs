@@ -260,11 +260,29 @@ mod tests {
     }
 
     #[test]
+    fn there_are_twenty_lines_an_hour_and_one_that_says_so() {
+        let begin = Instant::now();
+        let mut lines = Lines::new(begin);
+        let said = |lines: &mut Lines, second: u64| {
+            let now = begin + Duration::from_secs(second);
+            (0..50).map(|_| lines.next(now)).collect::<Vec<_>>()
+        };
+        for hour in 0..2 {
+            let said = said(&mut lines, hour * 3600);
+            assert_eq!(said[..20], [May::Say; 20]);
+            assert_eq!(said[20], May::SayThatThereIsMore);
+            assert!(said[21..].iter().all(|may| *may == May::BeQuiet));
+        }
+        assert_eq!(said(&mut lines, 7199)[0], May::BeQuiet);
+    }
+
+    #[test]
     fn a_home_for_this_computer_alone_is_one_whose_page_is() {
         for (address, expected) in [
             ("127.0.0.1", true),
             ("127.1.2.3", true),
             ("::1", true),
+            ("localhost", true),
             ("0.0.0.0", false),
             ("192.0.2.1", false),
             ("hub.example.org", false),

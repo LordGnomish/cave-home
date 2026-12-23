@@ -36,3 +36,20 @@ pub fn hex_of(bytes: &[u8]) -> String {
         text
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn characters_that_nobody_sees_are_left_out() {
+        for hidden in [
+            '\u{0}', '\n', '\u{1b}', '\u{9b}', '\u{200b}', '\u{200f}', '\u{2028}', '\u{202e}',
+            '\u{2060}', '\u{2069}', '\u{feff}',
+        ] {
+            assert_eq!(clean(&format!("a{hidden}b")).as_deref(), Some("ab"), "{hidden:?}");
+        }
+        assert_eq!(clean("B\u{fc}ro \u{2014} 1").as_deref(), Some("B\u{fc}ro \u{2014} 1"));
+        assert_eq!(clean(" \u{200b} "), None);
+    }
+}
