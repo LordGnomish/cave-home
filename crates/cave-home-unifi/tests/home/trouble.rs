@@ -236,6 +236,38 @@ async fn too_many_attempts_are_no_wrong_password() -> TestResult {
     Ok(())
 }
 
+/// Nobody is to look for another password because of the name of a site.
+#[tokio::test]
+async fn a_site_that_is_not_there_is_no_wrong_password() -> TestResult {
+    let house = House::with(things(), |config| {
+        config.access = None;
+        if let Some(network) = &mut config.network {
+            network.site = "garden".to_owned();
+        }
+    })
+    .await?;
+    is_away(&house.unifi, Trouble::NoSuchSite).await?;
+    until_it_is(&house.home, CAMERA, "recording").await?;
+    // It goes on trying, and does not sign in again each time.
+    let mind = &house.console.mind;
+    mind.is_asked("/proxy/network/api/self/sites", 3).await?;
+    assert_eq!(mind.asked("/api/auth/login").len(), 2);
+    house.stop().await?;
+
+    // With a key it is the same.
+    let house = House::with(things(), |config| {
+        with_key(config);
+        config.access = None;
+        config.protect = false;
+        if let Some(network) = &mut config.network {
+            network.site = "garden".to_owned();
+        }
+    })
+    .await?;
+    is_away(&house.unifi, Trouble::NoSuchSite).await?;
+    house.stop().await
+}
+
 #[tokio::test]
 async fn a_key_that_was_taken_back_is_said() -> TestResult {
     let house = House::with(things(), |config| {

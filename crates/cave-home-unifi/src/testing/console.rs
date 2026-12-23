@@ -417,7 +417,7 @@ async fn talk(
     request: &Request,
 ) -> Result<(), TestError> {
     let path = request.path.split('?').next().unwrap_or_default();
-    if !mind.is_known(request) {
+    if !mind.is_known(request) || is_elsewhere(path) {
         let refusal = "HTTP/1.1 401 X\r\ncontent-length: 0\r\n\r\n";
         stream.write_all(refusal.as_bytes()).await?;
         return Ok(());
@@ -450,6 +450,13 @@ async fn talk(
             },
         }
     }
+}
+
+/// Whether `path` is about a site that this console does not have. It answers
+/// as if nobody were signed in.
+fn is_elsewhere(path: &str) -> bool {
+    let mut parts = path.split('/').skip_while(|part| *part != "s").skip(1);
+    path.starts_with("/proxy/network/") && parts.next().is_some_and(|site| site != "default")
 }
 
 type Answer = (u16, String, Vec<u8>);
@@ -509,8 +516,12 @@ impl Mind {
         if path == "/api/auth/login" {
             return self.sign_in(body);
         }
-        if !self.is_known(request) {
+        if !self.is_known(request) || is_elsewhere(path) {
             return (401, String::new(), b"{}".to_vec());
+        }
+        if path == "/proxy/network/api/self/sites" {
+            let site = json!({"_id": "site-1", "name": "default", "desc": "Home", "role": "admin"});
+            return envelope(&json!([site]));
         }
         // Whoever changes something has to have the token of the session.
         if let (true, Some(cookie)) = (request.method != "GET", Self::cookie(request)) {

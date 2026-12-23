@@ -36,6 +36,8 @@ pub enum Trouble {
     NotAllowed,
     /// The console does not have this application.
     NotThere,
+    /// The console does not have the site that the settings name.
+    NoSuchSite,
 }
 
 /// Which application of the console it is about.
@@ -194,6 +196,11 @@ impl Report {
                 "the name or the key that your home has for your UniFi console at `{address}` may \
                  not use {name}, so your home does not know {missing}; allow it in the settings of \
                  the console"
+            ),
+            Trouble::NoSuchSite => format!(
+                "your UniFi console at `{address}` does not have the site that the settings of your \
+                 home name, so your home does not know {missing}; leave `site` out if you have \
+                 only one"
             ),
             Trouble::NotThere => format!(
                 "your UniFi console at `{address}` does not have {name}, or {name} is starting; \

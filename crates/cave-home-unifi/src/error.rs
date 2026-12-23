@@ -70,6 +70,11 @@ pub enum UnifiError {
     #[error("login failed: {0}")]
     Login(String),
 
+    /// The console has no site with this name. It says so with a 401, as if
+    /// nobody were signed in.
+    #[error("the console has no site `{0}`")]
+    NoSuchSite(String),
+
     /// The account asks for a second factor, and there is nobody to give it.
     #[error("the account asks for a second factor")]
     SecondFactor,
