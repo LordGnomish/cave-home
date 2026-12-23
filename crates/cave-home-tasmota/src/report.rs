@@ -24,6 +24,8 @@ type Values = Map<String, Value>;
 #[derive(Debug, Default)]
 pub struct Report {
     pub online: Option<bool>,
+    /// The device says until when it will sleep. Nothing comes after that.
+    pub is_going_to_sleep: bool,
     pub address: Option<MacAddress>,
     pub device_name: Option<String>,
     pub output_names: BTreeMap<Output, String>,
@@ -91,6 +93,7 @@ impl Report {
         }
         for (name, value) in values {
             match (name.as_str(), value) {
+                ("DeepSleep", Value::Object(_)) => self.is_going_to_sleep = true,
                 ("StatusSTS", Value::Object(state)) => self.read_state(state, true),
                 ("Status", Value::Object(status)) => self.read_status(status),
                 ("StatusFWR", Value::Object(firmware)) => {

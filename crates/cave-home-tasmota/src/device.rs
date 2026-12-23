@@ -196,11 +196,16 @@ impl Device {
     /// The Will of a connection that broke can come when the device is
     /// already back, and would make it look gone until it connects again. A
     /// message that was retained is no sign of life, and the last will itself
-    /// is published by the broker.
+    /// is published by the broker. The last words before a sleep are none
+    /// either.
     fn note_connection(&mut self, message: &Incoming<'_>, report: &Report) {
-        let is_alive =
-            !message.retained && !message.is_last_will() && self.known.online != Some(true);
-        let online = if is_alive { Some(true) } else { report.online };
+        let is_sign_of_life =
+            !message.retained && !message.is_last_will() && !report.is_going_to_sleep;
+        let online = if is_sign_of_life && self.known.online != Some(true) {
+            Some(true)
+        } else {
+            report.online
+        };
         if online == Some(true) {
             self.interview = Interview::default();
         }
