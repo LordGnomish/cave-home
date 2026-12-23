@@ -613,3 +613,106 @@ async fn what_nobody_wants_any_more_leaves_the_file() -> TestResult {
     assert!(!kept()?.contains("00005E005371"));
     hub.stop().await
 }
+
+#[tokio::test]
+async fn a_new_battery_ends_the_trouble() -> TestResult {
+    let mut model = bath();
+    model.status["sys"]["wakeup_period"] = json!(1);
+    let mut bath = Modern::plug_in(model).await?;
+    let hub = Hub::set_up(ShellyConfig {
+        pace: impatient(),
+        ..settings(vec![bath.told()?])?
+    })?;
+    hub.until_it_is("sensor.bath_humidity", "55.0").await?;
+    bath.unplug().await;
+    hub.until_it_is("sensor.bath_humidity", "unavailable")
+        .await?;
+    hub.until_it_has_trouble(cave_home_shelly::Trouble::Silent)
+        .await?;
+    bath.with(|model| model.status["sys"]["wakeup_period"] = json!(7200));
+    let is_back = async { hub.until_it_is("sensor.bath_humidity", "55.0").await };
+    bath.wakes_up(hub.visitors()?, is_back).await?;
+    hub.until_there_is_no_trouble().await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(hub.trouble(), None);
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_sensor_that_has_found_the_hub_is_no_trouble() -> TestResult {
+    // The hub knows which one it is, or finds out once.
+    for is_named in [true, false] {
+        let mut bath = Modern::plug_in(bath()).await?;
+        let mut told = bath.told()?;
+        told.mac = is_named.then(|| "00005E005371".to_owned());
+        bath.unplug().await;
+        let hub = Hub::set_up(ShellyConfig {
+            pace: impatient(),
+            ..settings(vec![told])?
+        })?;
+        hub.until_there_is_trouble().await?;
+        let is_there = async { hub.until_it_is("sensor.bath_humidity", "55.0").await };
+        bath.wakes_up(hub.visitors()?, is_there).await?;
+        if !is_named {
+            let asked = bath.asked_for("Shelly.GetDeviceInfo").len();
+            bath.plug_in_again().await?;
+            bath.is_asked("Shelly.GetDeviceInfo", asked + 1).await?;
+        }
+        hub.until_there_is_no_trouble().await?;
+        bath.unplug().await;
+        // It sleeps, and nobody answers at its address.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(hub.trouble(), None);
+        let state = hub.state("sensor.bath_humidity");
+        assert_eq!(state.as_deref(), Some("55.0"));
+        hub.stop().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_older_sensor_that_is_back_and_asleep_again_is_no_trouble() -> TestResult {
+    let attic = Classic::plug_in(crate::older::humidity()).await?;
+    attic.with(|model| {
+        model.settings["name"] = json!("Attic");
+        model.settings["sleep_mode"] = json!({"period": 1, "unit": "m"});
+    });
+    let mut hub = Hub::empty()?;
+    let memory = hub.scratch.path().join("shelly.json");
+    let config = || -> Result<ShellyConfig, crate::support::TestError> {
+        Ok(ShellyConfig {
+            memory: Some(memory.clone()),
+            pace: impatient(),
+            ..settings(vec![attic.told()?])?
+        })
+    };
+    hub.look_after(config()?)?;
+    attic.is_asked("/cit/d", 1).await?;
+    attic.tells(hub.changes()?).await?;
+    hub.until_it_is("sensor.attic_humidity", "51.5").await?;
+    let mut hub = hub.restart().await?;
+    // Its time is over in a moment.
+    let mut kept: Value = serde_json::from_str(&std::fs::read_to_string(&memory)?)?;
+    for device in kept["devices"].as_object_mut().into_iter().flatten() {
+        let heard = device.1["heard"].as_u64().ok_or("no time")?;
+        device.1["heard"] = json!(heard - 129);
+    }
+    std::fs::write(&memory, kept.to_string())?;
+    attic.with(|model| model.fault = Some(Fault::Never));
+    hub.look_after(config()?)?;
+    hub.until_it_is("sensor.attic_humidity", "51.5").await?;
+    hub.until_it_is("sensor.attic_humidity", "unavailable")
+        .await?;
+    hub.until_there_is_trouble().await?;
+    // It wakes up, and is asleep before everything is read.
+    attic.with(|model| model.fault = Some(Fault::NeverFor("/settings")));
+    let asked = attic.asked_for("/settings").len();
+    attic.tells(hub.changes()?).await?;
+    attic.is_asked("/settings", asked + 1).await?;
+    tokio::time::sleep(impatient().answer * 2).await;
+    attic.with(|model| model.fault = Some(Fault::Never));
+    attic.tells(hub.changes()?).await?;
+    hub.until_it_is("sensor.attic_humidity", "51.5").await?;
+    hub.until_there_is_no_trouble().await?;
+    hub.stop().await
+}

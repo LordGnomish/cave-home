@@ -61,6 +61,7 @@ async fn a_home_that_somebody_runs_as_root_leaves_no_file_of_root_behind() -> Te
         "names-and-rooms.json",
         "portal-sessions.json",
         "portal-sign-in.txt",
+        "what-devices-can-do.json",
     ];
     assert_eq!(names, all);
     Ok(())

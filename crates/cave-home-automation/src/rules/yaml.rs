@@ -163,6 +163,26 @@ impl Node {
         }
     }
 
+    /// This block with the fields of its field `options` in the place of that,
+    /// if there is one and all the others are among `base`.
+    pub(super) fn without_options(&self, base: &[&str]) -> Option<Self> {
+        let (Value::Fields(fields), Value::Fields(options)) =
+            (&self.value, &self.field("options")?.value.value)
+        else {
+            return None;
+        };
+        let others = fields.iter().filter(|field| field.name != "options");
+        if !others
+            .clone()
+            .all(|field| base.contains(&field.name.as_str()))
+        {
+            return None;
+        }
+        let mut node = self.clone();
+        node.value = Value::Fields(others.chain(options).cloned().collect());
+        Some(node)
+    }
+
     /// The value of the field `name`, if this is a block that has it.
     pub(super) fn field(&self, name: &str) -> Option<&Field> {
         match &self.value {
