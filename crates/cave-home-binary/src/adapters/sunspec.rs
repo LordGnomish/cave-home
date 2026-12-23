@@ -164,7 +164,9 @@ mod tests {
             assert_eq!(shown(&settings), expected);
             assert!(settings.iter().all(|config| config.site.is_some()));
         }
-        assert!(read("")?.0.is_none());
+        let (settings, told) = read("[]")?;
+        assert!(settings.is_none());
+        assert_eq!(told, [""; 0]);
         Ok(())
     }
 
@@ -172,6 +174,7 @@ mod tests {
     #[test]
     fn what_is_wrong_is_told_with_its_line() -> TestResult {
         for (section, expected) in [
+            ("", "line 1: `host` is missing: the address of the device"),
             (
                 "{port: 502}",
                 "line 1: `host` is missing: the address of the device",

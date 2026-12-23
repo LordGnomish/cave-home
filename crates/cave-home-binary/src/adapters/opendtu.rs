@@ -138,6 +138,16 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn a_section_that_says_nothing_misses_the_address() -> TestResult {
+        let (settings, told) = read("")?;
+        assert!(settings.is_none());
+        let expected = "line 1: `host` is missing: the address of the device";
+        assert_eq!(told, [expected]);
+        assert_eq!(read("[]")?.1, [""; 0]);
+        Ok(())
+    }
+
     /// Whatever is wrong, nobody reads the password.
     #[test]
     fn a_password_is_in_no_message() -> TestResult {

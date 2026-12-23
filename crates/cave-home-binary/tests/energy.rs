@@ -394,6 +394,11 @@ energy:
     .await?;
     let said = program.stop().await?;
     assert!(!said.contains(PASSWORD), "{said}");
+    // The rules have found the sensors of the balance at the first start.
+    for id in ["sensor.solar_power_to_spare", "sensor.solar_energy_today"] {
+        let unknown = format!("does not know `{id}`");
+        assert!(!said.contains(&unknown), "{said}");
+    }
     // The forecast keeps what was really made as well.
     let made = std::fs::read_to_string(folder.join("solar-forecast.json"))?;
     assert!(made.contains("sensor.roof_total_energy"), "{made}");

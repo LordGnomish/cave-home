@@ -280,3 +280,25 @@ fn places_have_an_order() -> TestResult {
     assert!(places[2] < places[3]);
     Ok(())
 }
+
+/// As it is copied from a browser, say.
+#[test]
+fn what_is_more_than_an_address_is_told_as_a_text() -> TestResult {
+    let folder = Folder::with(&[(
+        "configuration.yaml",
+        "one: {host: \"http://me@192.0.2.30\"}\n",
+    )])?;
+    let home = folder.read()?;
+    let found = Findings::default();
+    let block = content(&home, "one")?.block("a robot", &found);
+    let block = block.ok_or("no block")?;
+    let host = block.take("host", |node| {
+        node.to_parsed::<Ipv4Addr>("an address such as `192.0.2.1`")
+    });
+    assert_eq!(host, None);
+    assert_eq!(
+        told(&found.finish().0),
+        "configuration.yaml, line 1: `host` needs an address such as `192.0.2.1`, not a text"
+    );
+    Ok(())
+}
