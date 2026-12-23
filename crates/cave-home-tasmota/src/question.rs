@@ -121,11 +121,11 @@ impl Interview {
     }
 
     pub fn is_given_up(&self, question: Question) -> bool {
-        self.given_up.contains(&question) && !self.is_answered(question)
+        self.given_up.contains(&question)
     }
 
     /// Whether nothing more is to be done about it.
     pub fn is_closed(&self, question: Question) -> bool {
-        self.answered.contains(&question) || self.given_up.contains(&question)
+        self.is_answered(question) || self.is_given_up(question)
     }
 }

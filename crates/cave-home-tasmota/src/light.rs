@@ -134,7 +134,7 @@ impl Color {
             } else {
                 60 * (red - green) + 240 * range
             };
-            rounded(degrees.rem_euclid(360 * range), range) % 360
+            rounded(degrees.rem_euclid(360 * range), range)
         };
         Some(Self {
             hue: u16::try_from(hue).ok()?,
@@ -254,7 +254,7 @@ fn shown(channels: Option<&[u8]>, color: Option<Color>) -> Option<Shown> {
 
 /// `HSBColor`: hue, saturation and brightness.
 fn hue_saturation_brightness(text: &str) -> Option<(Color, u8)> {
-    let mut numbers = text.split(',').map(|number| number.trim().parse().ok());
+    let mut numbers = text.split(',').map(|number| number.parse().ok());
     let mut next = |range: RangeInclusive<u16>| {
         let number = numbers.next()??;
         range.contains(&number).then_some(number)
@@ -283,9 +283,7 @@ fn channels(text: &str) -> Option<Vec<u8>> {
             .map(|pair| u8::try_from(pair.iter().fold(0, |sum, digit| 16 * sum + digit)).ok())
             .collect()
     } else {
-        text.split(',')
-            .map(|number| number.trim().parse().ok())
-            .collect()
+        text.split(',').map(|number| number.parse().ok()).collect()
     };
     channels.filter(|channels| (1..=5).contains(&channels.len()))
 }

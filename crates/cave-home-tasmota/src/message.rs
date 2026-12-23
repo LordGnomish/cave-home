@@ -12,9 +12,9 @@ const LARGEST_PAYLOAD: usize = 16 * 1024;
 /// A message for a device.
 ///
 /// It is to be published **without the retain flag**. A command that the
-/// broker keeps is carried out again whenever the device connects; the
-/// documentation calls lamps that switch by themselves for that reason a
-/// common mistake (MQTT, "Retained MQTT Messages").
+/// broker keeps is carried out again whenever the device connects. The
+/// documentation names that as the usual reason for lamps that switch by
+/// themselves (MQTT, "Retained MQTT Messages").
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Outgoing {
     /// Where to publish it.

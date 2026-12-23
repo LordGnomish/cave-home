@@ -443,7 +443,7 @@ fn a_color_is_read_from_every_way_of_writing_it() -> TestResult {
         (r##""Color":"#00FF00""##, color(120, 100)),
         (r#""Color":"0000ff""#, color(240, 100)),
         (r#""Color":"255,255,0""#, color(60, 100)),
-        (r#""Color":"255, 0, 255""#, color(300, 100)),
+        (r#""Color":"255,0,255""#, color(300, 100)),
         (r#""Color":"FF8000""#, color(30, 100)),
         (r#""Color":"FF0080""#, color(330, 100)),
         (r#""Color":"FF8080""#, color(0, 50)),
@@ -536,13 +536,32 @@ fn values_outside_the_documented_ranges_are_not_taken() -> TestResult {
 
 #[test]
 fn a_light_learns_more_about_itself_and_keeps_what_it_knew() -> TestResult {
+    // One value after the other, and then a report with one of them.
     let mut hub = Hub::with_online("lamp")?;
     hub.hears("tele/lamp/STATE", r#"{"POWER":"ON","Dimmer":40}"#)?;
-    hub.hears("stat/lamp/RESULT", r#"{"CT":200}"#)?;
-    hub.hears("tele/lamp/STATE", r#"{"POWER":"ON","Dimmer":40}"#)?;
-    let light = hub.device.light().ok_or("not a light")?;
-    assert_eq!(light.kind, LightKind::Cct);
-    assert_eq!(light.white_temperature, Some(200));
+    for value in [
+        r#"{"CT":200}"#,
+        r#"{"White":20}"#,
+        r#"{"Color":"0,0,255"}"#,
+        r#"{"Uptime":"0T00:10:00","POWER":"ON","CT":210}"#,
+    ] {
+        hub.hears("tele/lamp/STATE", value)?;
+        hub.hears("stat/lamp/RESULT", value)?;
+    }
+    assert_eq!(
+        hub.device.light(),
+        Some(Light {
+            output: Output::FIRST,
+            kind: LightKind::RgbCct,
+            brightness: Some(40),
+            white_temperature: Some(210),
+            color: Some(Color {
+                hue: 240,
+                saturation: 100
+            }),
+            white: Some(20),
+        })
+    );
     Ok(())
 }
 

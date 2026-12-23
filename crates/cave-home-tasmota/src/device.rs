@@ -161,9 +161,7 @@ impl Device {
             Question::Status,
             Question::State,
         ];
-        if self.interview.is_closed(Question::Status) {
-            questions.extend(known.nameless_outputs().map(Question::OutputName));
-        }
+        questions.extend(known.nameless_outputs().map(Question::OutputName));
         if known.has_a_word_nobody_knows() {
             questions.extend([Question::OffWord, Question::OnWord]);
         }

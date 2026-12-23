@@ -74,9 +74,8 @@ impl Report {
         match serde_json::from_str(text).unwrap_or_else(|_| Value::from(text)) {
             Value::Object(values) => report.read_values(message.about, &values),
             value => {
-                let output = Output::in_name(message.about, "POWER");
-                if let (Some(output), Some(word)) = (output, word(&value)) {
-                    report.outputs.insert(output, Some(word));
+                if let Some(output) = Output::in_name(message.about, "POWER") {
+                    report.outputs.insert(output, word(&value));
                 }
             }
         }

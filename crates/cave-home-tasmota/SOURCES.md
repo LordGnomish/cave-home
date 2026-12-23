@@ -25,7 +25,7 @@ Addresses are relative to `https://tasmota.github.io/docs/`.
 | `Rules/` | The answer to a command is an object with the name of the command and its value. A value can be an array when there are several. `INFO1` comes once after a start. A household can have its devices publish anything on any topic. |
 | `openHAB/` | The regular report, `RESULT` and `POWER` of a plug in a row. `Info1` as an object around the content of `INFO1`. |
 | `AWS-IoT/` | What `INFO1` contains. A device that connects announces itself, and asks itself for its power state. |
-| `DeepSleep/` | The same with `SetOption4`: JSON and the word on one topic. A device says `Offline` itself before it goes to sleep. The page has a section for authors of drivers that quotes a few lines of the firmware; nothing was taken from it. |
+| `DeepSleep/` | The same with `SetOption4`: JSON and the word on one topic. A device says `Offline` itself before it goes to sleep, and until when it sleeps. The page has a section for authors of drivers that quotes a few lines of the firmware; nothing was taken from it. |
 | `FAQ/` | Two devices with one topic are a common mistake. A device can be out of reach for 30 seconds at a time while it looks for the time of day. |
 | `Buttons-and-Switches/` | What a device says when somebody presses a button at the wall. The contents of `SENSOR` for a switch, and that the household can choose the name of a switch there. |
 | `Templates/` | The answer to `Template`, with the name of the template in `NAME`. |
