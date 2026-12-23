@@ -595,7 +595,8 @@ async fn a_device_that_is_removed_leaves() -> TestResult {
     let (_, mut events) = mesh.subscribe();
     let file = scratch.path().join("zigbee-devices.json");
     let is_kept = |address: u64| -> std::io::Result<bool> {
-        Ok(std::fs::read_to_string(&file)?.contains(&Eui64(address).to_string()))
+        Ok(std::fs::read_to_string(&file)?
+            .contains(&format!("\"address\": \"{}\"", Eui64(address))))
     };
     is_so("both are kept", || {
         is_kept(PLUG).is_ok_and(|kept| kept) && is_kept(LAMP).is_ok_and(|kept| kept)
@@ -943,7 +944,8 @@ async fn devices_removed_at_the_same_time_are_all_gone() -> TestResult {
         assert!(one? && other?);
         let kept = std::fs::read_to_string(&file)?;
         for address in [first, second] {
-            assert!(!kept.contains(&address.to_string()), "{address} is kept");
+            let one = format!("\"address\": \"{address}\"");
+            assert!(!kept.contains(&one), "{address} is kept");
         }
     }
     mesh.stop().await?;
@@ -1274,5 +1276,105 @@ async fn a_stick_that_never_waits_is_left() -> TestResult {
     };
     assert!((1000..1200).contains(&heard), "{heard}");
     assert!(end.contains("faster"), "{end}");
+    Ok(())
+}
+
+/// Whoever wanted it has given up while the stick was still trying for the
+/// first time.
+#[tokio::test]
+async fn a_device_is_looked_for_also_if_nobody_waits() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mesh = Mesh::start(attentive(&stick, &scratch))?;
+    running(&mesh).await?;
+    add(&stick, &mesh, vec![Device::plug(PLUG)]).await?;
+    // One that gets its messages is not asked for that.
+    mesh.command(Eui64(PLUG), 1, 6, 1, &[]).await?;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let asked = stick.with(|world| world.device(PLUG).asked);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(stick.with(|world| world.device(PLUG).asked), asked);
+
+    stick.with(|world| {
+        world.device(PLUG).listens = false;
+        world.patience = Duration::from_millis(900);
+    });
+    let command = mesh.command(Eui64(PLUG), 1, 6, 1, &[]);
+    let told = tokio::time::timeout(Duration::from_millis(300), command).await;
+    assert!(told.is_err());
+    is_so("it is missed", || !is_available(&mesh, PLUG)).await?;
+    mesh.stop().await?;
+    Ok(())
+}
+
+/// The stick has seen it come back, and what it said itself is lost.
+#[tokio::test]
+async fn a_device_that_is_back_is_there() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mesh = start(&stick, &scratch).await?;
+    add(&stick, &mesh, vec![Device::plug(PLUG)]).await?;
+    stick.with(|world| world.device(PLUG).listens = false);
+    let told = mesh.command(Eui64(PLUG), 1, 6, 1, &[]).await;
+    assert!(told.is_err() && !is_available(&mesh, PLUG));
+    stick.with(|world| {
+        world.announcements_are_lost = true;
+        world.rejoin(PLUG);
+    });
+    is_so("it is there", || is_available(&mesh, PLUG)).await?;
+    mesh.stop().await?;
+    Ok(())
+}
+
+/// How many devices are in the file, whatever is known of them.
+fn kept(scratch: &Scratch) -> usize {
+    let text = std::fs::read_to_string(scratch.path().join("zigbee-devices.json"));
+    text.unwrap_or_default().matches("\"stage\"").count()
+}
+
+#[tokio::test]
+async fn one_that_was_not_let_in_is_not_kept() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mesh = start(&stick, &scratch).await?;
+    stick.with(|world| world.refuse(Device::plug(PLUG)));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(stick.with(|world| world.device(PLUG).asked), 0);
+    mesh.stop().await?;
+    assert_eq!(kept(&scratch), 0);
+    Ok(())
+}
+
+/// Those that join and never say what they are take the place of nobody, and
+/// their number has an end.
+#[tokio::test]
+async fn silent_newcomers_hold_up_nobody() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mut settings = config(&stick, &scratch);
+    settings.timing.look = Duration::from_millis(50);
+    let mesh = Mesh::start(settings)?;
+    running(&mesh).await?;
+    add(&stick, &mesh, vec![Device::plug(PLUG)]).await?;
+    mesh.permit_join(Duration::from_secs(200)).await?;
+    stick.with(|world| {
+        world.patience = Duration::from_millis(700);
+        for number in 0..150 {
+            assert!(world.join(Device {
+                listens: false,
+                ..Device::plug(0x0500 + number)
+            }));
+        }
+        world.lost = 0;
+    });
+    // They are asked again and again by now.
+    is_so("all were asked", || stick.with(|world| world.lost) > 40).await?;
+    let (_, mut events) = mesh.subscribe();
+    let begin = Instant::now();
+    mesh.command(Eui64(PLUG), 1, 6, 1, &[]).await?;
+    value(&mut events, PLUG, (6, 0)).await?;
+    assert!(begin.elapsed() < Duration::from_millis(600));
+    mesh.stop().await?;
+    assert_eq!(kept(&scratch), 1 + 100);
     Ok(())
 }

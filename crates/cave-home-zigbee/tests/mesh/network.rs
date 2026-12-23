@@ -408,12 +408,7 @@ async fn a_lost_network_file_is_said_to_be_missing() -> TestResult {
     assert_eq!(known.len(), 1);
     crate::support::running(&mesh).await?;
     assert_eq!(mesh.devices(), []);
-    assert_eq!(events.recv().await, Some(MeshEvent::Removed(Eui64(PLUG))));
-    is_so("they are not kept", || {
-        std::fs::read_to_string(scratch.path().join(DEVICES_FILE))
-            .is_ok_and(|text| !text.contains(&Eui64(PLUG).to_string()))
-    })
-    .await?;
+    assert_eq!(events.recv().await, Some(MeshEvent::NewNetwork));
     mesh.stop().await?;
     let mesh = start(&stick, &scratch).await?;
     assert_eq!(mesh.devices(), []);
