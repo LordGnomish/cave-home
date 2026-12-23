@@ -3012,5 +3012,54 @@
   "plain": {
    "text": ""
   }
+ },
+ {
+  "template": "{{ value_json.t | round(1, 'ceil') }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "21.5"
+  }
+ },
+ {
+  "template": "{{ 21.41 | round(1, 'ceil') }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "21.5"
+  }
+ },
+ {
+  "template": "{{ '0o17' | int(base=8) }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "15"
+  }
+ },
+ {
+  "template": "{{ '0b11' | int(base=2) }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "3"
+  }
+ },
+ {
+  "template": "{{ [value_json.n - 1, -value_json.n] }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "[4, -5]"
+  }
+ },
+ {
+  "template": "{{ -(value_json.n) }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "-5"
+  }
+ },
+ {
+  "template": "{{ value_json.n - -value_json.o.a.b[1] }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "7"
+  }
  }
 ]

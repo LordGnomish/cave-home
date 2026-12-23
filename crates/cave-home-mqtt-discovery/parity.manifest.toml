@@ -75,7 +75,7 @@ ours     = "src/entity.rs, src/devices/mod.rs"
 
 [[mapped]]
 upstream = "models.py::{MqttValueTemplate,MqttCommandTemplate}, helpers/template — templates for messages and commands: numbers, texts, lists, JSON, tests"
-ours     = "src/template/. 419 templates give what they give in Home Assistant; fifteen that do not are listed with the reason in src/template/tests.rs"
+ours     = "src/template/. 426 templates with a message give what they give in Home Assistant; fifteen that do not are listed with the reason in src/template/tests.rs"
 
 [[mapped]]
 upstream = "client.py, `birth_message` and `will_message` — `online` and `offline` at homeassistant/status"
@@ -223,7 +223,7 @@ designed_for = "303 announcements of every kind, with messages and commands; sta
 ours         = "tests/data/{announcements,home_assistant}.json, src/devices/tests.rs"
 
 [[spec_test]]
-designed_for = "419 templates and 500 colors with the results of Home Assistant; templates that are too long or take too many steps"
+designed_for = "426 templates with a message and 500 colors with the results of Home Assistant; templates that are too long or take too many steps"
 ours         = "tests/data/{templates,colors}.json, src/template/tests.rs, src/colors.rs"
 
 [[spec_test]]
