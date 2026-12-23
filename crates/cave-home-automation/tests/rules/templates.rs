@@ -28,7 +28,7 @@ fn home() -> Result<Home, Box<dyn std::error::Error>> {
         ("sensor.words", "idle"),
         ("sensor.time", "06:40"),
         ("sensor.spaces", " 7 "),
-        ("binary_sensor.door", "on"),
+        ("binary_sensor.cellar_door", "on"),
         ("light.stairs", "on"),
     ] {
         home.set(id, state)?;
@@ -81,7 +81,7 @@ fn a_text_and_a_number_have_no_order() -> TestResult {
         ("states('sensor.cellar') | float(0) < 65", Met),
         ("40 in states('sensor.cellar')", Error),
         ("'4' in states('sensor.cellar')", Met),
-        ("is_state('binary_sensor.door', 'on') > 0", Met),
+        ("is_state('binary_sensor.cellar_door', 'on') > 0", Met),
     ])
 }
 
@@ -164,10 +164,10 @@ fn what_is_divided_by_0_is_nothing() -> TestResult {
 fn yes_counts_as_1() -> TestResult {
     check(&[
         (
-            "is_state('binary_sensor.door', 'on') + is_state('light.stairs', 'on') > 1",
+            "is_state('binary_sensor.cellar_door', 'on') + is_state('light.stairs', 'on') > 1",
             Met,
         ),
-        ("-is_state('binary_sensor.door', 'on') == -1", Met),
+        ("-is_state('binary_sensor.cellar_door', 'on') == -1", Met),
         ("true == 1", Met),
         ("[true, 2] | sum == 3", Met),
     ])
@@ -188,7 +188,7 @@ fn a_sign_belongs_to_what_stands_behind_it() -> TestResult {
 fn a_list_of_entities_can_be_asked() -> TestResult {
     check(&[
         (
-            "['binary_sensor.door', 'light.stairs'] | select('is_state', 'on') | list | count == 2",
+            "['binary_sensor.cellar_door', 'light.stairs'] | select('is_state', 'on') | list | count == 2",
             Met,
         ),
         (
