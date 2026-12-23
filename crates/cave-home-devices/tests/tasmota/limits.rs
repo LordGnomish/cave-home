@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: Apache-2.0
+//! How many devices there can be.
+
+use crate::device::lamp;
+use crate::log::Log;
+use crate::support::{Hub, Scratch, TestResult};
+use cave_home_devices::tasmota::MAX_DEVICES;
+use std::collections::BTreeSet;
+
+#[tokio::test]
+async fn beyond_the_limit_no_device_is_taken_in_until_there_is_a_place() -> TestResult {
+    let (log, _listening) = Log::new();
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let mut ear = hub.listener("cmnd/#").await?;
+    for number in 1..=MAX_DEVICES {
+        hub.says(&format!("tele/plug{number}/LWT"), "Online")
+            .await?;
+    }
+    let mut asked = BTreeSet::new();
+    while asked.len() < MAX_DEVICES {
+        asked.insert(ear.next().await?.0);
+    }
+    for number in 1..=3 {
+        hub.says(&format!("tele/more{number}/LWT"), "Online")
+            .await?;
+    }
+    let lamp = lamp().plug_in(&hub).await?;
+    lamp.reports()?;
+    // The lamp has announced itself and said how it is by now, and was not
+    // asked. A device that has gone for good leaves its place to the next one.
+    lamp.says("tele/plug1/LWT", "")?;
+    lamp.says("tele/last/LWT", "Online")?;
+    while !asked.contains("cmnd/last/Status") {
+        asked.insert(ear.next().await?.0);
+    }
+    assert_eq!(asked.len(), MAX_DEVICES + 1);
+    assert!(!asked.iter().any(|topic| topic.contains("more")));
+    assert!(!asked.iter().any(|topic| topic.contains("lamp")));
+    assert_eq!(hub.ids(), [""; 0]);
+
+    // It gets one with its next report.
+    lamp.says("tele/plug2/LWT", "")?;
+    lamp.reports()?;
+    hub.until_it_is("switch.reading_lamp", "off").await?;
+
+    let lines = log.lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("more1"), "{lines:?}");
+    hub.stop().await
+}
+
+/// A device that is not there and has never said who it is takes no place.
+#[tokio::test]
+async fn a_device_that_is_not_there_takes_no_place() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    for number in 0..MAX_DEVICES {
+        let topic = format!("tele/plug{number}/LWT");
+        if number % 2 == 0 {
+            hub.says(&topic, "Online").await?;
+        }
+        hub.says(&topic, "Offline").await?;
+    }
+    let _lamp = lamp().plug_in(&hub).await?;
+    hub.until_it_is("switch.reading_lamp", "off").await?;
+    hub.stop().await
+}
