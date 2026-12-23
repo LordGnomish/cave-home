@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What only the log can say: one sentence each time it begins.
+
+use crate::strip::{Says, Strip, television};
+use crate::support::{Hub, TestError, TestResult, within};
+use parking_lot::Mutex;
+use std::fmt;
+use std::sync::Arc;
+use tokio::sync::Notify;
+use tracing::field::{Field, Visit};
+use tracing::span::{Attributes, Id, Record};
+use tracing::subscriber::{DefaultGuard, set_default};
+use tracing::{Event, Metadata, Subscriber};
+
+/// What the adapter writes into the log.
+#[derive(Clone, Default)]
+struct Log {
+    lines: Arc<Mutex<Vec<String>>>,
+    news: Arc<Notify>,
+}
+
+impl Log {
+    /// The log of this thread, for as long as the guard lives. A test has one
+    /// thread, and the adapter runs on it.
+    fn new() -> (Self, DefaultGuard) {
+        let log = Self::default();
+        let guard = set_default(log.clone());
+        (log, guard)
+    }
+
+    /// Wait until there are `count` lines, and return the last one.
+    async fn line(&self, count: usize) -> Result<String, TestError> {
+        within("a line in the log", async {
+            while self.lines.lock().len() < count {
+                self.news.notified().await;
+            }
+        })
+        .await?;
+        let lines = self.lines.lock().clone();
+        assert_eq!(lines.len(), count, "{lines:?}");
+        lines.last().cloned().ok_or_else(|| "no line".into())
+    }
+}
+
+impl Subscriber for Log {
+    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+        metadata.target() == "cave_home_lighting_wled"
+    }
+
+    fn new_span(&self, _span: &Attributes<'_>) -> Id {
+        Id::from_u64(1)
+    }
+
+    fn record(&self, _span: &Id, _values: &Record<'_>) {}
+
+    fn record_follows_from(&self, _span: &Id, _follows: &Id) {}
+
+    fn event(&self, event: &Event<'_>) {
+        let mut sentence = Sentence::default();
+        event.record(&mut sentence);
+        self.lines.lock().push(sentence.0);
+        self.news.notify_one();
+    }
+
+    fn enter(&self, _span: &Id) {}
+
+    fn exit(&self, _span: &Id) {}
+}
+
+/// The text of a line.
+#[derive(Default)]
+struct Sentence(String);
+
+impl Visit for Sentence {
+    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+        if field.name() == "message" {
+            self.0 = format!("{value:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_strip_without_power_is_named_each_time_it_begins() -> TestResult {
+    let (log, _listening) = Log::new();
+    let mut strip = Strip::plug_in(television()).await?;
+    let place = strip.address.to_string();
+    let hub = Hub::with(&[&strip])?;
+    hub.until_it_is("light.television", "on").await?;
+    for time in 0..2 {
+        strip.unplug().await;
+        let line = log.line(2 * time + 1).await?;
+        assert_eq!(
+            line,
+            format!(
+                "the light strip at {place} does not answer — check that it has power, and that \
+                 this is still its address"
+            )
+        );
+        // It is asked again and again, and nothing more is said.
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        strip.plug_in_again().await?;
+        let line = log.line(2 * time + 2).await?;
+        assert_eq!(line, format!("the light strip at {place} is there now"));
+        hub.until_it_is("light.television", "on").await?;
+    }
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn an_address_with_something_else_is_named() -> TestResult {
+    let (log, _listening) = Log::new();
+    let strip = Strip::plug_in(television()).await?;
+    strip.says(
+        "/json/si",
+        Says::Text(200, "<html>printer</html>".to_owned()),
+    );
+    let hub = Hub::with(&[&strip])?;
+    let line = log.line(1).await?;
+    assert!(line.starts_with("what answers at 127.0.0.1:"), "{line}");
+    assert!(line.ends_with("check the address"), "{line}");
+    // What it has said is not for the log.
+    assert!(!line.contains("printer"), "{line}");
+    let asked = strip.times("GET /json/si");
+    strip.is_asked("GET /json/si", asked + 3).await?;
+    log.line(1).await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_strip_with_two_addresses_is_named_once() -> TestResult {
+    let (log, _listening) = Log::new();
+    let one = Strip::plug_in(television()).await?;
+    let other = Strip::plug_in(television()).await?;
+    let hub = Hub::with(&[&one, &other])?;
+    let line = log.line(1).await?;
+    assert!(
+        line.contains("is in your home by another address already"),
+        "{line}"
+    );
+    one.is_asked("GET /json/si", 1).await?;
+    other.is_asked("GET /json/si", 1).await?;
+    let second = if line.contains(&one.address.to_string()) {
+        &one
+    } else {
+        &other
+    };
+    let asked = second.times("GET /json/si");
+    second.is_asked("GET /json/si", asked + 3).await?;
+    log.line(1).await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_call_for_something_that_is_not_there_is_named() -> TestResult {
+    let (log, _listening) = Log::new();
+    let hub = Hub::with(&[])?;
+    hub.call("wled.turn_on", "light.attic", serde_json::json!({}))
+        .await?;
+    let line = log.line(1).await?;
+    assert_eq!(line, "wled.turn_on: light.attic missing or not available");
+    hub.stop().await
+}

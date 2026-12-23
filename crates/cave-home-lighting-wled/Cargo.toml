@@ -14,9 +14,50 @@ port-method = "clean-room"
 spec-source = "WLED JSON API and WebSocket public docs (kno.wled.ge)"
 adr         = "ADR-014, ADR-035"
 
+[features]
+# The adapter that puts strips into the running home. Without it the crate is
+# what a strip says and understands, and has no network.
+default = ["home"]
+home = [
+    "dep:cave-home-automation",
+    "dep:cave-home-hub",
+    "dep:futures",
+    "dep:http-body-util",
+    "dep:hyper",
+    "dep:hyper-util",
+    "dep:parking_lot",
+    "dep:thiserror",
+    "dep:tokio",
+    "dep:tokio-tungstenite",
+    "dep:tracing",
+]
+
 [dependencies]
 serde      = "1"
 serde_json = "1"
+
+# The running home, and what a service of it is made of.
+cave-home-automation = { path = "../cave-home-automation", optional = true }
+cave-home-hub        = { path = "../cave-home-hub", optional = true }
+futures     = { version = "0.3", optional = true }
+parking_lot = { version = "0.12", optional = true }
+thiserror   = { version = "2", optional = true }
+tokio       = { version = "1", features = ["macros", "net", "rt", "sync", "time"], optional = true }
+tracing     = { version = "0.1", optional = true }
+# HTTP to one address in the house: no TLS, no proxy of the system and no
+# redirects, which a larger client brings along.
+http-body-util = { version = "0.1", optional = true }
+hyper          = { version = "1", default-features = false, features = ["client", "http1"], optional = true }
+hyper-util     = { version = "0.1", default-features = false, features = ["tokio"], optional = true }
+# The version cave-home-mqtt has.
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake"], optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+
+[[test]]
+name              = "home"
+required-features = ["home"]
 
 [lints]
 workspace = true
