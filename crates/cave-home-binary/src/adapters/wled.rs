@@ -106,6 +106,9 @@ mod tests {
             assert_eq!(devices, expected, "{text}");
             assert_eq!(told, [""; 0], "{text}");
         }
+        // Where there is none, nothing is started.
+        let mut reading = home_with("wled: []\n")?;
+        assert!(LightStrips::read(&mut reading, &HomeSettings::default()).is_none());
         Ok(())
     }
 
