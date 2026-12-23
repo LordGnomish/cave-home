@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What is kept from one start to the next: the certificates of the console,
+//! which devices are on the Wi-Fi, and how a camera was set before somebody
+//! turned its privacy on.
+//!
+//! There is no password and no key in it.
+
+use super::StartError;
+use crate::tls::Fingerprint;
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// The name of the file in the data folder of the home.
+pub const FILE_NAME: &str = "unifi.json";
+
+/// How many devices are remembered as being on the Wi-Fi.
+const MOST_WIRELESS: usize = 1024;
+
+/// How a camera was set before its privacy was turned on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Before {
+    pub microphone: u64,
+    pub recording: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Kept {
+    /// By address and port.
+    #[serde(default)]
+    certificates: BTreeMap<String, String>,
+    /// By MAC address. A phone that has left may be listed as if it were
+    /// plugged in, so it has to be known that it never is.
+    #[serde(default)]
+    wireless: BTreeSet<String>,
+    /// By the MAC address of the camera.
+    #[serde(default)]
+    before_privacy: BTreeMap<String, Before>,
+}
+
+/// The file, and what is in it.
+pub struct Memory {
+    path: PathBuf,
+    kept: Mutex<Kept>,
+    /// What the file holds. Held while it is written.
+    written: Mutex<Kept>,
+}
+
+impl Memory {
+    /// Read the file in `folder`. If there is none, nothing is known yet.
+    ///
+    /// # Errors
+    /// [`StartError::Memory`]: it is there and cannot be used. Without it the
+    /// certificate of any console would be taken for the right one.
+    pub fn open(folder: &Path) -> Result<Self, StartError> {
+        let path = folder.join(FILE_NAME);
+        let unusable = |reason: io::Error| StartError::Memory {
+            path: path.clone(),
+            reason,
+        };
+        let kept: Kept = match std::fs::read(&path) {
+            Ok(text) => serde_json::from_slice(&text).map_err(|error| unusable(error.into()))?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Kept::default(),
+            Err(error) => return Err(unusable(error)),
+        };
+        Ok(Self {
+            path,
+            written: Mutex::new(kept.clone()),
+            kept: Mutex::new(kept),
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The certificate of the console at `address`.
+    ///
+    /// # Errors
+    /// [`StartError::Memory`]: what is there is none.
+    pub fn certificate(&self, address: &str) -> Result<Option<Fingerprint>, StartError> {
+        let text = self.kept.lock().certificates.get(address).cloned();
+        let found = text.map(|text| text.parse::<Fingerprint>()).transpose();
+        found.map_err(|error| StartError::Memory {
+            path: self.path.clone(),
+            reason: io::Error::other(error),
+        })
+    }
+
+    pub fn remember_certificate(&self, address: &str, certificate: Fingerprint) {
+        let text = certificate.to_string();
+        let mut kept = self.kept.lock();
+        kept.certificates.insert(address.to_owned(), text);
+    }
+
+    pub fn is_wireless(&self, address: &str) -> bool {
+        self.kept.lock().wireless.contains(address)
+    }
+
+    pub fn remember_wireless(&self, address: &str) {
+        let mut kept = self.kept.lock();
+        if kept.wireless.len() < MOST_WIRELESS && !kept.wireless.contains(address) {
+            kept.wireless.insert(address.to_owned());
+        }
+    }
+
+    pub fn before_privacy(&self, camera: &str) -> Option<Before> {
+        self.kept.lock().before_privacy.get(camera).cloned()
+    }
+
+    pub fn remember_before_privacy(&self, camera: &str, before: Before) {
+        let mut kept = self.kept.lock();
+        kept.before_privacy.insert(camera.to_owned(), before);
+    }
+
+    /// Write what is new, if there is something. It waits for the disk.
+    pub fn save(&self) {
+        let mut written = self.written.lock();
+        let kept = self.kept.lock().clone();
+        if *written == kept {
+            return;
+        }
+        match self.write(&kept) {
+            Ok(()) => *written = kept,
+            Err(error) => tracing::warn!(
+                target: "cave_home_unifi",
+                "what your home has to remember of your UniFi console cannot be saved in `{}` \
+                 ({error})",
+                self.path.display()
+            ),
+        }
+    }
+
+    /// Next to the file first, so that there is always a whole one.
+    fn write(&self, kept: &Kept) -> io::Result<()> {
+        let text = serde_json::to_vec_pretty(kept)?;
+        let new = self.path.with_extension("json.new");
+        std::fs::write(&new, text)?;
+        std::fs::rename(&new, &self.path)
+    }
+}

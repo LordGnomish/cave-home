@@ -17,6 +17,10 @@ adr         = "ADR-009"
 cave-home-unifi-network = { path = "../cave-home-unifi-network" }
 cave-home-unifi-access  = { path = "../cave-home-unifi-access" }
 cave-home-unifi-protect = { path = "../cave-home-unifi-protect" }
+# The running home: its entities, their states and the way to ask a device.
+cave-home-hub           = { path = "../cave-home-hub" }
+# The types of a service: the home has none for `lock` and `select` yet.
+cave-home-automation    = { path = "../cave-home-automation" }
 async-trait = "0.1"
 base64      = "0.22"
 # The messages of Protect may be compressed (zlib). In pure Rust.
@@ -36,11 +40,17 @@ serde_json  = "1"
 thiserror   = "2"
 tokio       = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "net"] }
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["rustls-tls-native-roots", "connect"] }
+# The time of an event, as Home Assistant writes it.
+time        = { version = "0.3", features = ["formatting", "macros"] }
 tracing     = "0.1"
 url         = "2"
 
 [dev-dependencies]
-tokio    = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "test-util"] }
+# The console of the tests: a certificate made for each run, HTTPS and
+# WebSocket on 127.0.0.1.
+rcgen       = { version = "0.13", default-features = false, features = ["ring"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tokio    = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "net", "io-util", "test-util"] }
 wiremock = "0.6"
 
 [lints]

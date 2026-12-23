@@ -52,6 +52,10 @@
 //!   [`cave_home_unifi_protect`] types.
 //! - [`ws`] — the real-time [`tokio_tungstenite`] WebSocket subscription engine
 //!   shared by all three pillars.
+//! - [`tls`] — the certificate of the console, remembered at the first
+//!   connection or given.
+//! - [`home`] — the adapter: the console in the running home, as devices,
+//!   states, events and commands.
 //! - [`metrics`] — the Prometheus exposition for the console client.
 //! - [`render`] — the grandma-friendly EN/DE/TR rendering used by the CLI track.
 //!
@@ -63,6 +67,7 @@ pub mod auth;
 pub mod client;
 pub mod console;
 pub mod error;
+pub mod home;
 pub mod metrics;
 pub mod network;
 pub mod protect;

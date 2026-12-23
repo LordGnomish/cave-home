@@ -23,7 +23,8 @@ use serde_json::json;
 use cave_home_unifi_access::AccessEvent;
 
 use super::types::{
-    AccessEnvelope, DoorStatus, Visitor, WireDoor, WireLogs, WireVisitor, acknowledged,
+    AccessEnvelope, DoorStatus, Visitor, WireAccessDevice, WireDoor, WireLogs, WireVisitor,
+    acknowledged,
 };
 use crate::error::{Result, UnifiError};
 use crate::metrics::Metrics;
@@ -236,6 +237,33 @@ impl<T: HttpTransport> AccessClient<T> {
             .get_data(self.config.developer_url("doors"), "access/doors")
             .await?;
         Ok(wires.into_iter().map(WireDoor::into_status).collect())
+    }
+
+    /// List the doors as the console describes them (`GET /doors`).
+    ///
+    /// # Errors
+    /// Transport / HTTP / decode errors, or a non-`SUCCESS` envelope.
+    pub async fn wire_doors(&self) -> Result<Vec<WireDoor>> {
+        self.get_data(self.config.developer_url("doors"), "access/doors")
+            .await
+    }
+
+    /// Which door each reader and hub belongs to (`GET /devices`, API
+    /// reference 8.1). The console lists them in groups, one for each door.
+    ///
+    /// # Errors
+    /// Transport / HTTP / decode errors, or a non-`SUCCESS` envelope.
+    pub async fn devices(&self) -> Result<Vec<WireAccessDevice>> {
+        let groups: Vec<serde_json::Value> = self
+            .get_data(self.config.developer_url("devices"), "access/devices")
+            .await?;
+        let devices = groups.into_iter().flat_map(|group| match group {
+            serde_json::Value::Array(devices) => devices,
+            device => vec![device],
+        });
+        Ok(devices
+            .filter_map(|device| serde_json::from_value(device).ok())
+            .collect())
     }
 
     /// List the issued visitors (`GET /visitors`).

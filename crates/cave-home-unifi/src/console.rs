@@ -210,6 +210,27 @@ impl Console {
         self.url(&format!("{}/api/{sub}", self.kind.protect_prefix()))
     }
 
+    /// A URL of the interface of Protect that Ubiquiti documents
+    /// (<https://developer.ui.com/protect>) and that takes an API key, e.g.
+    /// `cameras`.
+    #[must_use]
+    pub fn protect_integration_url(&self, sub: &str) -> String {
+        self.url(&format!(
+            "{}/integration/v1/{sub}",
+            self.kind.protect_prefix()
+        ))
+    }
+
+    /// The URL of a stream of that interface: `events` or `devices`.
+    #[must_use]
+    pub fn protect_subscribe_ws_url(&self, what: &str) -> String {
+        format!(
+            "{}{}/integration/v1/subscribe/{what}",
+            self.ws_base(),
+            self.kind.protect_prefix()
+        )
+    }
+
     /// The Protect binary-update WebSocket URL.
     #[must_use]
     pub fn protect_updates_ws_url(&self) -> String {

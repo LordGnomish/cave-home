@@ -44,9 +44,16 @@ impl<T> AccessEnvelope<T> {
     /// [`UnifiError::Http`] (status 0 — application-level) on a non-`SUCCESS`
     /// code or a missing `data`.
     pub fn into_data(self) -> crate::Result<T> {
+        // The token is refused with a code of its own (API reference, 2.4).
+        let is_signed_out = matches!(
+            self.code.as_str(),
+            "CODE_AUTH_FAILED" | "CODE_ACCESS_TOKEN_INVALID" | "CODE_UNAUTHORIZED"
+        );
         if self.code == "SUCCESS" {
             self.data
                 .ok_or_else(|| UnifiError::Decode("Access response had no data".into()))
+        } else if is_signed_out {
+            Err(UnifiError::Unauthorized(self.msg.unwrap_or(self.code)))
         } else {
             Err(UnifiError::Http {
                 status: 0,
@@ -80,6 +87,16 @@ pub struct WireDoor {
     /// Whether the door is bound to (served by) a reachable hub.
     #[serde(default)]
     pub is_bind_hub: Option<bool>,
+}
+
+/// A reader or a hub, and the door it belongs to (`GET /devices`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct WireAccessDevice {
+    /// The id that the messages of the console name it by.
+    pub id: String,
+    /// The id of the door.
+    #[serde(default)]
+    pub location_id: String,
 }
 
 /// The cave-home-shaped live door status (the authoritative lock reading).
