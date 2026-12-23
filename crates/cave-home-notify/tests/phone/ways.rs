@@ -437,9 +437,10 @@ async fn a_server_says_when_to_come_again() -> TestResult {
     let date = OffsetDateTime::now_utc() + Duration::from_secs(4);
     let date = date.format(&Rfc2822)?.replace("+0000", "GMT");
     let answers = [
+        // Before the time in it has come.
+        ("503 Later", date),
         ("429 Slowly", "2".to_owned()),
         ("503 Later", "2".to_owned()),
-        ("503 Later", date),
     ];
     for (status, wait) in answers {
         let answer = format!("{status}\r\nRetry-After: {wait}");

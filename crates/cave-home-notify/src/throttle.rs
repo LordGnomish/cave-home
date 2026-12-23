@@ -18,6 +18,7 @@
 use std::collections::HashMap;
 
 use crate::notification::{DedupKey, Notification, Tick};
+use crate::topic::Topic;
 
 /// A small de-duplication cache keyed by notification content.
 ///
@@ -47,18 +48,28 @@ impl DedupCache {
     /// if it is a duplicate within the window — in which case nothing is
     /// recorded and the original window is preserved.
     pub fn admit(&mut self, n: &Notification) -> bool {
-        let now = n.created_at();
-        let key = n.dedup_key();
-        if let Some(&prev) = self.last_seen.get(&key) {
-            // Saturating: a clock that went backwards never under-flows; such a
-            // notification is treated as within-window (suppressed).
-            let elapsed = now.saturating_sub(prev);
-            if elapsed < self.window {
-                return false;
-            }
+        if self.is_repeat(n) {
+            return false;
         }
-        self.last_seen.insert(key, now);
+        self.last_seen.insert(n.dedup_key(), n.created_at());
         true
+    }
+
+    /// Whether [`admit`](Self::admit) would hold this notification back.
+    /// Nothing is recorded.
+    #[must_use]
+    pub fn is_repeat(&self, n: &Notification) -> bool {
+        // Saturating: a clock that went backwards never under-flows; such a
+        // notification is treated as within-window (suppressed).
+        let is_near = |&prev: &Tick| n.created_at().saturating_sub(prev) < self.window;
+        self.last_seen.get(&n.dedup_key()).is_some_and(is_near)
+    }
+
+    /// Forget everything about `topic`: what it had is not there any more, and
+    /// can be said again.
+    pub fn forget(&mut self, topic: &Topic) {
+        self.last_seen
+            .retain(|key, _| key.topic() != topic.as_str());
     }
 
     /// Drop entries last seen more than `window` ticks before `now`, freeing
@@ -204,7 +215,6 @@ impl RateLimiter {
 mod tests {
     use super::*;
     use crate::priority::Priority;
-    use crate::topic::Topic;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 

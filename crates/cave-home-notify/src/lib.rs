@@ -28,6 +28,7 @@
 //! people:
 //!   - name: Anna
 //!   - name: Ben
+//!     room: Upstairs               # has the messages for this room
 //!     also:
 //!       - bens_mail                # everything, and
 //!       - way: cabin               # this only if it is urgent
@@ -68,7 +69,7 @@
 //! |---|---|
 //! | `notify.<person>` | one person, by their name in small letters |
 //! | `notify.family`, `notify.notify` | everybody, or the people in `target` |
-//! | `notify.send_message` | the entities in `entity_id`: `notify.<person>`, `notify.family`; and those in the rooms in `area_id` |
+//! | `notify.send_message` | the entities in `entity_id`: `notify.<person>`, `notify.family`; and those in the rooms in `area_id`, as `room` in `notifications.yaml` says |
 //!
 //! They take what those of Home Assistant 2026.5.2 take. In `data` a person can
 //! have: `priority` (1 to 5, or `min`, `low`, `default`, `high`, `max`),

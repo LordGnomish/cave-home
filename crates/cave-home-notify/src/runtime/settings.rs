@@ -126,6 +126,8 @@ pub struct Person {
     /// The name of the topic, the account and the service.
     pub id: String,
     pub name: String,
+    /// The room whose messages they have, by its name or its id.
+    pub room: Option<String>,
     /// The other ways their messages take, each from a priority on. A message to
     /// several people goes once to a way that they share, as that of the first.
     pub also: Vec<(String, Priority)>,
@@ -447,7 +449,10 @@ impl Reader {
         if url.path() != "/" || url.query().is_some() || url.fragment().is_some() {
             self.tell(
                 line,
-                format!("behind the name in `{text}` stands nothing more than a number"),
+                format!(
+                    "behind the name in `{}` stands nothing more than a number",
+                    shown(text)
+                ),
             );
             return None;
         }
@@ -461,7 +466,10 @@ impl Reader {
         if url.is_none() {
             self.tell(
                 line,
-                format!("`{text}` is no address; `http://hub.example.org:2586` is one"),
+                format!(
+                    "`{}` is no address; `http://hub.example.org:2586` is one",
+                    shown(text)
+                ),
             );
         }
         let url = url?;
@@ -508,7 +516,7 @@ impl Reader {
     ) -> Vec<Person> {
         let mut people = Vec::new();
         for node in self.items(fields, "people") {
-            let Some(fields) = self.fields(node, &["name", "id", "also"]) else {
+            let Some(fields) = self.fields(node, &["name", "id", "room", "also"]) else {
                 continue;
             };
             let Some(name) = self.need(&fields, "name") else {
@@ -538,9 +546,15 @@ impl Reader {
                 }
                 id
             };
+            let room = self.maybe(&fields, "room");
             let also = self.also(&fields, ways);
             if self.is_new(node.line, &id, names) {
-                people.push(Person { id, name, also });
+                people.push(Person {
+                    id,
+                    name,
+                    room,
+                    also,
+                });
             }
         }
         people
@@ -735,8 +749,9 @@ impl Reader {
             self.tell(
                 line,
                 format!(
-                    "`{text}` is the address of a server without a topic, or with more than that; \
-                     `https://ntfy.example.org/cellar` is one with a topic"
+                    "`{}` is the address of a server without a topic, or with more than that; \
+                     `https://ntfy.example.org/cellar` is one with a topic",
+                    shown(&text)
                 ),
             );
             return None;
@@ -793,6 +808,20 @@ impl Reader {
         }
         Some(text)
     }
+}
+
+/// The address `text` up to the name of its server. That is enough to find it in
+/// the file.
+fn shown(text: &str) -> String {
+    if text.contains('@') {
+        return "…".to_owned();
+    }
+    let start = text.find("://").map_or(0, |at| at + 3);
+    let end = text[start..].find(['/', '?', '#']);
+    end.map_or_else(
+        || text.to_owned(),
+        |end| format!("{}/…", &text[..start + end]),
+    )
 }
 
 /// The names in one line.
