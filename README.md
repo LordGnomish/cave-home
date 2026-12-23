@@ -101,6 +101,12 @@ log, with the first command of step 3:
 - It signs in and does not appear all the same: *Full Topic*, below *Topic*,
   has to be `%prefix%/%topic%/`, as it is in a new lamp.
 
+**5. Give it a name and a room.** A tap on the lamp opens a page of its own.
+Under *Name and room* it gets both, and a new room is made there as well. If the
+lamp can be dimmed or has colours, that is on this page too. The name of a room
+leads to everything in it, with one button for all lights. *Sign out*, for this
+phone or for all of them, is at the end of the page of your home.
+
 The page and the connection of the devices are **not encrypted yet**: keep the
 ports 8123 and 1883 inside the network of your home. Everything your home
 knows is in `/var/lib/cave-home`: the two sign-ins, the names of your devices
@@ -145,7 +151,7 @@ power cut. A lamp that cannot be dimmed is a `switch` for your home, and
 
 A rule can be for a whole room: with `light.toggle` and `area_id: kitchen` in
 the place of `entity_id: light.porch` it is for every light in the kitchen. The
-rooms stand in `names-and-rooms.json` in the data folder, each with its `id`.
+address of the page of a room ends in its id: `/room/kitchen`.
 
 The home reads the file when it starts. Look for mistakes first, the home can
 keep running meanwhile:
@@ -202,12 +208,16 @@ knx:
   cover:
     - name: Kitchen
       move_long_address: 2/0/1
+      device_class: shutter
 
 recorder:
   purge_keep_days: 10
 ```
 
 Nobody is followed who has not agreed to it, so `followed` is for Ada to say.
+`device_class` says what the kitchen has: `shutter` and `blind` go down with *All
+blinds down*. Before anything else closes, a `garage` or something that does not
+say what it is, the page asks.
 `recorder` has the home remember what happens, and never where somebody was.
 `!include`, its four relatives for a whole folder and `!secret` work as in Home
 Assistant.
