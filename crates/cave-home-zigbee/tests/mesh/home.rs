@@ -9,7 +9,7 @@ use cave_home_automation::rules;
 use cave_home_hub::feature::light::{EFFECT, FLASH, TRANSITION};
 use cave_home_hub::{Home, HomeConfig, State, color};
 use cave_home_zigbee::home::Zigbee;
-use cave_home_zigbee::mesh::{Eui64, Mesh};
+use cave_home_zigbee::mesh::{Eui64, Mesh, MeshEvent};
 use serde_json::{Value, json};
 
 const LAMP: u64 = 0x0200_0000_0000_00a1;
@@ -293,14 +293,14 @@ async fn an_older_lamp_has_hue_and_saturation() -> TestResult {
     assert!(!state.attributes.contains_key("effect_list"));
     assert!(!state.attributes.contains_key("min_color_temp_kelvin"));
     told(&house);
-    let green = json!({ "entity_id": lamp, "hs_color": [120, 50] });
-    house.call("light", "turn_on", green).await?;
+    let pink = json!({ "entity_id": lamp, "hs_color": [350, 50] });
+    house.call("light", "turn_on", pink).await?;
     // 254 is the whole circle, and all of the saturation (5.2.2.2.1.1).
     let last = told(&house).pop().ok_or("nothing was said")?;
-    assert_eq!(last, (0x300, 6, vec![85, 127, 4, 0]));
+    assert_eq!(last, (0x300, 6, vec![247, 127, 4, 0]));
     house.until_it_has(lamp, "color_mode", &json!("hs")).await?;
     house
-        .until_it_has(lamp, "hs_color", &json!([120.472, 50.0]))
+        .until_it_has(lamp, "hs_color", &json!([350.079, 50.0]))
         .await?;
     house.stop().await?;
     Ok(())
@@ -353,18 +353,51 @@ async fn a_lamp_takes_its_time() -> TestResult {
     // While it is on its way, how dark it is by then says nothing, neither to
     // one who wants it off nor to one who wants it on again.
     house.call("light", "turn_off", off.clone()).await?;
-    house.stick.with(|world| {
-        let half = world.device(LAMP).set(11, 8, 0, &[60]);
-        let on = world.device(LAMP).set(11, 6, 0, &[1]);
-        world.act(LAMP, |_| half.into_iter().chain(on).collect());
-    });
-    house.call("light", "turn_off", off).await?;
+    let half_way = || {
+        house.act(LAMP, |device| {
+            let mut said = device.set(11, 8, 0, &[60]);
+            said.extend(device.set(11, 6, 0, &[1]));
+            said
+        });
+    };
+    half_way();
+    house.call("light", "turn_off", off.clone()).await?;
+    half_way();
     told(&house);
     house.call("light", "turn_on", on.clone()).await?;
     assert_eq!(told(&house), [(8, 4, vec![127, 4, 0])]);
 
-    // Somebody has made it brighter with a button since. That counts.
+    // Another brightness is asked for, and that is the one it has from then on.
+    house.call("light", "turn_off", off).await?;
+    let darker = json!({ "entity_id": lamp, "brightness": 50 });
+    house.call("light", "turn_on", darker).await?;
+    told(&house);
+    house.call("light", "turn_on", on.clone()).await?;
+    assert_eq!(told(&house), [(6, 1, vec![])]);
+
+    // It joins once more, and is the same lamp.
     let off = json!({ "entity_id": lamp, "transition": 0.1 });
+    house.call("light", "turn_off", off.clone()).await?;
+    house.until_it_is(lamp, "off").await?;
+    let mut events = house.mesh.subscribe().1;
+    let time = std::time::Duration::from_secs(100);
+    house.mesh.permit_join(time).await?;
+    house.stick.with(|world| {
+        world.device(LAMP).reset();
+        let device = world.device(LAMP).clone();
+        assert!(world.join(device));
+    });
+    until("it is set up", || {
+        let event = events.try_recv().ok()?;
+        matches!(event, MeshEvent::Device(_)).then_some(())
+    })
+    .await?;
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    told(&house);
+    house.call("light", "turn_on", on.clone()).await?;
+    assert_eq!(told(&house), [(8, 4, vec![50, 4, 0])]);
+
+    // Somebody has made it brighter with a button since. That counts.
     house.call("light", "turn_off", off).await?;
     house.until_it_is(lamp, "off").await?;
     tokio::time::sleep(std::time::Duration::from_millis(150)).await;
@@ -372,6 +405,28 @@ async fn a_lamp_takes_its_time() -> TestResult {
     told(&house);
     house.call("light", "turn_on", on).await?;
     assert_eq!(told(&house), [(6, 1, vec![])]);
+    house.stop().await?;
+    Ok(())
+}
+
+/// It has colours and cannot be dimmed, so it is not asked how bright it is.
+#[tokio::test]
+async fn a_lamp_that_cannot_be_dimmed_goes_off_at_once() -> TestResult {
+    let scratch = Scratch::new()?;
+    let mut lamp = Device::lamp(LAMP);
+    lamp.endpoints[0].inputs.retain(|cluster| *cluster != 8);
+    let house = House::new(&scratch, vec![lamp]).await?;
+    let lamp = "light.colour_lamp";
+    house.until_it_is(lamp, "off").await?;
+    house.stick.with(|world| {
+        let device = world.device(LAMP);
+        device.commands.clear();
+        // Read Attributes
+        device.ignores.push(0);
+    });
+    let off = json!({ "entity_id": lamp, "transition": 2 });
+    house.call("light", "turn_off", off).await?;
+    assert_eq!(told(&house), [(6, 0, vec![])]);
     house.stop().await?;
     Ok(())
 }
