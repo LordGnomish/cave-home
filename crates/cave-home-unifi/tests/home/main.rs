@@ -17,6 +17,7 @@ mod log;
 mod network;
 mod protect;
 mod protect_key;
+mod removed;
 mod rules;
 mod support;
 mod trouble;
