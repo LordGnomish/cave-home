@@ -2,9 +2,9 @@
 //! `wled.effect`: an effect, its palette, its speed and its intensity in one
 //! message, so that nobody sees the new effect with the old palette.
 //!
-//! Home Assistant had it until 2024 (`components/wled/services.yaml`, release
-//! 2023.12.0), when the palette, the speed and the intensity had become entities
-//! of their own. Whom a call is for, the home finds out, as for every service.
+//! Home Assistant had it (`components/wled/services.yaml`) until the palette, the
+//! speed and the intensity had become entities of their own. Whom a call is for,
+//! the home finds out, as for every service.
 
 use super::Places;
 use super::entities::PLATFORM;

@@ -37,7 +37,7 @@ impl Change {
     ///
     /// A part that `is_alone` is the strip: its switch and its brightness are
     /// those of the whole, as in Home Assistant (`WLEDSegmentLight`,
-    /// `components/wled/light.py`, release 2026.5.2).
+    /// `components/wled/light.py`).
     #[must_use]
     pub fn body(&self, target: Target, is_alone: bool) -> Value {
         let mut whole = Map::new();

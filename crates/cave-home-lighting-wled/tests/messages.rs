@@ -175,8 +175,8 @@ fn a_part_that_says_little_is_counted_and_on() -> TestResult {
     Ok(())
 }
 
-/// The documentation has them with six digits or eight, and white behind them.
-/// Some write them with a `#`, and saved looks have them in other forms, too.
+/// The documentation has them as numbers or with six digits. Some write a `#` before
+/// them or the white behind them, and saved looks have other forms.
 #[test]
 fn a_color_has_many_forms() -> TestResult {
     for (color, expected) in [

@@ -425,7 +425,7 @@ impl Known<'_> {
 }
 
 /// What the eye sees of a light, in the three ways a state has it
-/// (`_light_internal_convert_color`, `components/light/__init__.py`).
+/// (`_light_internal_convert_color`, `components/light/entity.py`).
 #[derive(Clone, Copy)]
 struct Seen {
     hs: (f64, f64),

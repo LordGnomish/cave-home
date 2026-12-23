@@ -3,8 +3,8 @@
 //! else to write: a strip says itself what it is called, which parts it has and
 //! what it can show.
 //!
-//! Home Assistant 2026.5.2 has no such section. It asks for the address in a
-//! dialogue (<https://www.home-assistant.io/integrations/wled/>).
+//! Home Assistant has no such section. It asks for the address in a dialogue
+//! (<https://www.home-assistant.io/integrations/wled/>).
 
 use super::{Adapter, NotNow, With};
 use crate::configuration::{HomeSettings, Reading, Section};

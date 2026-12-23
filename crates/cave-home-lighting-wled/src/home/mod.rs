@@ -21,8 +21,8 @@
 //!
 //! # What the home gets
 //!
-//! What Home Assistant has, release 2026.5.2, with the same unique ids: the MAC
-//! address of the strip, `00005e005301` say, and what stands in the table.
+//! What Home Assistant has, with the same unique ids: the MAC address of the
+//! strip, `00005e005301` say, and what stands in the table.
 //!
 //! | entity | behind the MAC address | when |
 //! |---|---|---|
@@ -37,10 +37,17 @@
 //!
 //! They are called like the strip, with the name of the part behind it. A strip
 //! with one part is one light, and its brightness is that of the part and the
-//! strip together. A part, a preset or a playlist that is gone is not available
+//! strip together. The light for the whole strip has the ids of the others in its
+//! `group_entities`. A part, a preset or a playlist that is gone is not available
 //! and keeps its name and its room: many households have looks that divide the
 //! strip in another way. What somebody removes from the home stays away until
 //! the adapter starts again.
+//!
+//! A light says what it can show: colors, white, a white from warm to cold, or
+//! several of them. With several it shows a white from warm to cold while all of
+//! its white is on and nothing else; whatever else it shows is a color. Where its
+//! lamps have a warm and a cold white of their own, the color has both of them
+//! (`rgbww_color`).
 //!
 //! The night light belongs to no device, and so it is in no room until somebody
 //! places it: whoever switches on everything in a room does not want its light to
@@ -69,6 +76,11 @@
 //! the strip has no time, goes out again twice; a saved look does not if the
 //! strip may have heard it. One that a strip did not take is an error of the
 //! service call.
+//!
+//! The effects, the palettes and what is saved on a strip are asked for once, and
+//! again when it says that they have changed or when it has started again. One that
+//! has colors, white, and a white from warm to cold is asked as well how its lamps
+//! are connected.
 //!
 //! A strip that does not answer twice is not available, and is asked again
 //! after pauses that grow.
