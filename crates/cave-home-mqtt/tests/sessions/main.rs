@@ -81,7 +81,7 @@ fn message(topic: &str, qos: QoS, packet_id: Option<u16>, payload: &str) -> Publ
     }
 }
 
-fn puback(packet_id: u16) -> PacketV5 {
+const fn puback(packet_id: u16) -> PacketV5 {
     PacketV5::PubAck(PubAckV5 {
         packet_id,
         reason_code: ReasonCode::Success,
@@ -89,7 +89,7 @@ fn puback(packet_id: u16) -> PacketV5 {
     })
 }
 
-fn pubrec(packet_id: u16, reason_code: ReasonCode) -> PacketV5 {
+const fn pubrec(packet_id: u16, reason_code: ReasonCode) -> PacketV5 {
     PacketV5::PubRec(PubRecV5 {
         packet_id,
         reason_code,
@@ -97,7 +97,7 @@ fn pubrec(packet_id: u16, reason_code: ReasonCode) -> PacketV5 {
     })
 }
 
-fn pubcomp(packet_id: u16) -> PacketV5 {
+const fn pubcomp(packet_id: u16) -> PacketV5 {
     PacketV5::PubComp(PubCompV5 {
         packet_id,
         reason_code: ReasonCode::Success,
@@ -126,9 +126,9 @@ fn connack(client_id: &str, session_present: bool, properties: Vec<Property>) ->
 }
 
 /// What `client_id` is sent, in short. "#3 on" is a PUBLISH with packet
-/// identifier 3 and the payload "on", and "#3 on again" the same one with DUP
-/// 1. A PUBLISH at `QoS` 0 is its payload, "release #3" a PUBREL. Any other
-/// packet is written out.
+/// identifier 3 and the payload "on"; with the DUP flag it is "#3 on again". A
+/// PUBLISH at `QoS` 0 is its payload, "release #3" a PUBREL. Any other packet is
+/// written out.
 fn sent(actions: &[Action], client_id: &str) -> Vec<String> {
     let mut sent = Vec::new();
     for action in actions {

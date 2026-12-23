@@ -39,13 +39,20 @@
 //! ([`SessionLimits::max_in_flight_bytes`](crate::limits::SessionLimits)): it
 //! has to fit into the queue of the new connection. A single message is under
 //! way whatever its size.
+//!
+//! # Too large for the client
+//!
+//! A message whose packet is larger than the client takes on its present
+//! connection (Maximum Packet Size, 5.0 §3.1.2.11.4) is discarded when it would
+//! be sent, "as if it had completed sending" it (`[MQTT-3.1.2-25]`).
 
 use crate::memory;
+use crate::v5::codec::publish_len;
 use crate::v5::packet::PublishV5;
 use crate::v5::property::Property;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::mem::size_of;
-use std::num::NonZeroU16;
+use std::num::{NonZeroU16, NonZeroU32};
 
 /// What is outstanding for a packet identifier that is in use, and the number
 /// of its message in the order in which this began.
@@ -87,14 +94,34 @@ impl Kept {
     }
 }
 
+/// What a client takes on its present network connection. It names these
+/// numbers in its CONNECT, and they last as long as the connection.
+#[derive(Clone, Copy, Debug)]
+pub struct Intake {
+    /// How many messages may be under way to it.
+    pub places: NonZeroU16,
+    /// How much memory they may take together, in bytes.
+    pub bytes: usize,
+    /// How long the packet of a message may be, in bytes; `None` when the
+    /// client has not set a limit.
+    pub max_packet_size: Option<NonZeroU32>,
+}
+
+impl Intake {
+    /// Whether the packet of `message` is no longer than the client takes one.
+    #[must_use]
+    pub fn takes(&self, message: &PublishV5) -> bool {
+        self.max_packet_size.is_none_or(|max| {
+            u32::try_from(publish_len(message)).is_ok_and(|length| length <= max.get())
+        })
+    }
+}
+
 /// The places on the present network connection, and which of them are taken.
 /// They begin anew with every connection (5.0 §4.9).
 #[derive(Debug)]
 struct Quota {
-    /// How many messages may be under way.
-    places: usize,
-    /// How much memory they may take together.
-    bytes: usize,
+    intake: Intake,
     /// The PUBLISH packets that have been sent on this connection and are not
     /// acknowledged, and their memory.
     sent: usize,
@@ -108,7 +135,7 @@ impl Quota {
     /// Whether there is room for a message of `bytes` next to the ones that
     /// have been sent. There is for a single one.
     const fn admits(&self, bytes: usize) -> bool {
-        self.sent == 0 || self.sent_bytes.saturating_add(bytes) <= self.bytes
+        self.sent == 0 || self.sent_bytes.saturating_add(bytes) <= self.intake.bytes
     }
 
     /// The message with this number is sent.
@@ -164,12 +191,11 @@ impl Outgoing {
         self.under_way.len()
     }
 
-    /// The client has a network connection on which it takes this many messages
-    /// at a time. They are to take no more than `bytes` of memory together.
-    pub fn connect(&mut self, places: NonZeroU16, bytes: usize) {
+    /// The client has a network connection, on which it takes what `intake`
+    /// says.
+    pub const fn connect(&mut self, intake: Intake) {
         self.quota = Some(Quota {
-            places: usize::from(places.get()),
-            bytes,
+            intake,
             sent: 0,
             sent_bytes: 0,
             next: 0,
@@ -177,8 +203,16 @@ impl Outgoing {
     }
 
     /// The network connection has ended. Nothing is sent until the next one.
-    pub fn disconnect(&mut self) {
+    pub const fn disconnect(&mut self) {
         self.quota = None;
+    }
+
+    /// Whether the packet of `message` is no longer than the client takes one on
+    /// its present connection.
+    #[must_use]
+    pub fn takes(&self, message: &PublishV5) -> bool {
+        let quota = self.quota.as_ref();
+        quota.is_none_or(|quota| quota.intake.takes(message))
     }
 
     /// The packet identifiers whose PUBREL is outstanding, in the order in
@@ -200,11 +234,13 @@ impl Outgoing {
     ///
     /// Whoever asks sends what is returned: it is under way from here on.
     pub fn next_message(&mut self) -> Option<PublishV5> {
-        let quota = self.quota.as_mut()?;
-        if quota.sent + self.released.len() >= quota.places {
+        let quota = self.quota.as_ref()?;
+        if quota.sent + self.released.len() >= usize::from(quota.intake.places.get()) {
             return None;
         }
+        self.discard_what_is_too_large();
         // What was sent on an earlier connection comes first.
+        let quota = self.quota.as_mut()?;
         if let Some((&number, kept)) = self.sent.range(quota.next..).next() {
             if !quota.admits(kept.bytes) {
                 return None;
@@ -218,7 +254,7 @@ impl Outgoing {
         if !quota.admits(self.waiting.front()?.bytes) {
             return None;
         }
-        // There is one: fewer than `places` are in use, 65 535 at most.
+        // There is one: fewer than all places are in use, 65 535 at most.
         let packet_id = self.next_id()?;
         let number = self.next_number();
         let mut kept = self.waiting.pop_front()?;
@@ -231,6 +267,29 @@ impl Outgoing {
             .insert(packet_id, Step::Acknowledgement(number));
         self.sent.insert(number, kept);
         Some(message)
+    }
+
+    /// Discard the messages the client does not take, as far as they are the
+    /// next ones to be sent.
+    fn discard_what_is_too_large(&mut self) {
+        let Some(Quota { intake, next, .. }) = self.quota else {
+            return;
+        };
+        while let Some((&number, kept)) = self.sent.range(next..).next() {
+            if intake.takes(&kept.message) {
+                return;
+            }
+            if let Some(packet_id) = kept.message.packet_id {
+                self.under_way.remove(&packet_id);
+            }
+            self.sent.remove(&number);
+        }
+        while let Some(kept) = self.waiting.front() {
+            if intake.takes(&kept.message) {
+                return;
+            }
+            self.waiting.pop_front();
+        }
     }
 
     /// The client has sent PUBACK: the message is done with.
@@ -304,7 +363,7 @@ impl Outgoing {
 mod tests {
     //! The packet identifiers. What is sent when is in `tests/sessions`.
 
-    use super::Outgoing;
+    use super::{Intake, Outgoing};
     use crate::packet::QoS;
     use crate::v5::packet::PublishV5;
     use bytes::Bytes;
@@ -313,7 +372,11 @@ mod tests {
     /// Everything a packet identifier can be is under way.
     fn full() -> Outgoing {
         let mut outgoing = Outgoing::default();
-        outgoing.connect(NonZeroU16::MAX, usize::MAX);
+        outgoing.connect(Intake {
+            places: NonZeroU16::MAX,
+            bytes: usize::MAX,
+            max_packet_size: None,
+        });
         for _ in 0..70_000 {
             outgoing.push(PublishV5 {
                 topic: "t".to_owned(),

@@ -21,22 +21,22 @@ use std::mem::size_of;
 /// An allocator keeps a header for each block and rounds its size up. With
 /// the allocator of the GNU C library on a 64-bit target that is at most 23
 /// bytes, and no block is smaller than 32.
-pub(crate) const PER_ALLOCATION: usize = 32;
+pub const PER_ALLOCATION: usize = 32;
 
 /// An allocation of `size` bytes with what the allocator adds to it.
 /// Nothing is allocated for no bytes.
-pub(crate) const fn allocation(size: usize) -> usize {
+pub const fn allocation(size: usize) -> usize {
     if size == 0 { 0 } else { size + PER_ALLOCATION }
 }
 
 /// The buffer of a string, counted with its capacity.
-pub(crate) fn text(string: &String) -> usize {
+pub fn text(string: &String) -> usize {
     allocation(string.capacity())
 }
 
 /// The buffer of a payload or of other binary data, and the reference
 /// count it gets when it is shared: two allocations.
-pub(crate) const fn binary(bytes: &Bytes) -> usize {
+pub const fn binary(bytes: &Bytes) -> usize {
     if bytes.is_empty() {
         0
     } else {
@@ -45,13 +45,13 @@ pub(crate) const fn binary(bytes: &Bytes) -> usize {
 }
 
 /// The buffers of a message.
-pub(crate) fn publish(message: &PublishV5) -> usize {
+pub fn publish(message: &PublishV5) -> usize {
     text(&message.topic) + properties(&message.properties) + binary(&message.payload)
 }
 
 /// A list of properties, counted with its capacity, and what the properties
 /// hold.
-pub(crate) fn properties(list: &Vec<Property>) -> usize {
+pub fn properties(list: &Vec<Property>) -> usize {
     allocation(list.capacity() * size_of::<Property>()) + list.iter().map(property).sum::<usize>()
 }
 

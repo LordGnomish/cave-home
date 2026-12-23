@@ -14,7 +14,7 @@ pub mod topic;
 
 use crate::broker::auth::{AclAction, Authenticator};
 use crate::broker::hooks::{BrokerHook, PublishDecision, PublishEvent};
-use crate::broker::outgoing::Outgoing;
+use crate::broker::outgoing::{Intake, Outgoing};
 use crate::broker::retain::{RetainedMessage, RetainedStore};
 use crate::broker::session::Session;
 use crate::broker::topic::{topic_matches, valid_topic_filter, valid_topic_name};
@@ -30,7 +30,7 @@ use crate::v5::property::Property;
 use crate::v5::reason::ReasonCode;
 use bytes::Bytes;
 use std::collections::HashMap;
-use std::num::NonZeroU16;
+use std::num::{NonZeroU16, NonZeroU32};
 use std::sync::Arc;
 
 /// Broker-wide capabilities advertised in CONNACK and applied to `QoS` /
@@ -185,9 +185,9 @@ impl Broker {
             return refuse_connect(c.client_id, ReasonCode::ClientIdentifierNotValid);
         }
 
-        // §3.1.2.11.3 — a Protocol Error, which a CONNACK may report before
-        // the connection is closed (§4.13.1 [MQTT-4.13.1-1]).
-        let Some(receive_maximum) = receive_maximum_from(&c.properties) else {
+        // §3.1.2.11.3, §3.1.2.11.4 — a Protocol Error, which a CONNACK may
+        // report before the connection is closed (§4.13.1 [MQTT-4.13.1-1]).
+        let Some(intake) = intake_from(&c.properties, &self.limits) else {
             return refuse_connect(c.client_id, ReasonCode::ProtocolError);
         };
 
@@ -218,10 +218,7 @@ impl Broker {
             sess.connected = true;
             sess.session_expiry_secs = session_expiry;
             sess.username = username;
-            let own_limit = NonZeroU16::new(self.limits.max_in_flight).unwrap_or(NonZeroU16::MIN);
-            let places = receive_maximum.min(own_limit);
-            sess.outgoing
-                .connect(places, self.limits.max_in_flight_bytes);
+            sess.outgoing.connect(intake);
         }
         if let Some(w) = will {
             self.wills.insert(client_id.clone(), w);
@@ -443,7 +440,7 @@ impl Broker {
             return;
         };
         if message.qos == QoS::AtMostOnce || sess.local {
-            if sess.connected {
+            if sess.connected && sess.outgoing.takes(&message) {
                 actions.push(publish_to(client_id, message));
             }
             return;
@@ -774,10 +771,8 @@ impl Broker {
     /// it waits there like any other message.
     pub fn network_disconnect(&mut self, client_id: &str) -> Vec<Action> {
         self.detach(client_id);
-        match self.wills.remove(client_id) {
-            Some(will) => self.publish_will(client_id, &will),
-            None => vec![],
-        }
+        let will = self.wills.remove(client_id);
+        will.map_or_else(Vec::new, |will| self.publish_will(client_id, &will))
     }
 
     /// §3.1.2.5 — publish `will`, the Will Message of `client_id`: stored if
@@ -838,15 +833,26 @@ fn session_expiry_from(props: &[Property]) -> u32 {
         .unwrap_or(0)
 }
 
-/// §3.1.2.11.3 — read the Receive Maximum property: how many messages at
-/// `QoS` 1 and 2 the client takes at a time (default 65 535). `None` for the
-/// value 0, which it must not have.
-fn receive_maximum_from(props: &[Property]) -> Option<NonZeroU16> {
-    let named = props.iter().find_map(|p| match p {
-        Property::ReceiveMaximum(v) => Some(*v),
-        _ => None,
-    });
-    NonZeroU16::new(named.unwrap_or(u16::MAX))
+/// What the client takes on this connection: the Receive Maximum of its
+/// CONNECT (§3.1.2.11.3, 65 535 when it is absent) as far as `limits` allow, and
+/// its Maximum Packet Size (§3.1.2.11.4). `None` when one of the two is 0, which
+/// is a Protocol Error.
+fn intake_from(props: &[Property], limits: &SessionLimits) -> Option<Intake> {
+    let mut receive_maximum = NonZeroU16::MAX;
+    let mut max_packet_size = None;
+    for property in props {
+        match property {
+            Property::ReceiveMaximum(v) => receive_maximum = NonZeroU16::new(*v)?,
+            Property::MaximumPacketSize(v) => max_packet_size = Some(NonZeroU32::new(*v)?),
+            _ => {}
+        }
+    }
+    let own_limit = NonZeroU16::new(limits.max_in_flight).unwrap_or(NonZeroU16::MIN);
+    Some(Intake {
+        places: receive_maximum.min(own_limit),
+        bytes: limits.max_in_flight_bytes,
+        max_packet_size,
+    })
 }
 
 /// §3.1.3.2.2 — read the Will Delay Interval of the Will Properties

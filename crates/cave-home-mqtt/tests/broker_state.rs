@@ -4,7 +4,7 @@
 //! Prometheus text exposition.
 
 use bytes::Bytes;
-use cave_home_mqtt::broker::outgoing::Outgoing;
+use cave_home_mqtt::broker::outgoing::{Intake, Outgoing};
 use cave_home_mqtt::broker::retain::{RetainedMessage, RetainedStore};
 use cave_home_mqtt::broker::session::Session;
 use cave_home_mqtt::metrics::BrokerMetrics;
@@ -161,7 +161,11 @@ fn packet_identifiers_count_up_from_one_and_skip_zero_when_wrapping() {
 #[test]
 fn packet_identifiers_skip_those_still_in_flight() {
     let mut session = Session::new("c".to_owned(), 0);
-    session.outgoing.connect(NonZeroU16::MAX, usize::MAX);
+    session.outgoing.connect(Intake {
+        places: NonZeroU16::MAX,
+        bytes: usize::MAX,
+        max_packet_size: None,
+    });
     assert_eq!(sent(&mut session, QoS::AtLeastOnce), Some(1));
     assert_eq!(sent(&mut session, QoS::AtLeastOnce), Some(2));
     // 3 has reached PUBREC and waits for the PUBCOMP.
