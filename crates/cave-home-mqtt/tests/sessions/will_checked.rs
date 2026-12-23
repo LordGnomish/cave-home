@@ -11,7 +11,7 @@
 //! 0x87, Not authorized (§3.2.2.2). A 3.1.1 client whose Will Topic is no Topic
 //! Name has no answer (3.1.1 `[MQTT-3.1.4-1]`); that is tested with `v311`.
 
-use super::{HUB, broker, connack, hello, message, open_auth, send, sent, subscribe};
+use super::{HUB, broker, connack, hello, message, open_auth, send, sent, signed_in, subscribe};
 use bytes::Bytes;
 use cave_home_mqtt::broker::auth::{AclAction, Authenticator};
 use cave_home_mqtt::broker::{Action, Broker, BrokerConfig};
@@ -110,11 +110,7 @@ fn broker_with_rules() -> Broker {
 }
 
 fn anna(connect: ConnectV5) -> ConnectV5 {
-    ConnectV5 {
-        username: Some("anna".to_owned()),
-        password: Some(Bytes::from_static(b"pw")),
-        ..connect
-    }
+    signed_in("anna", connect)
 }
 
 #[test]

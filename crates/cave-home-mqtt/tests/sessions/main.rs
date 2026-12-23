@@ -16,6 +16,7 @@ mod packet_size;
 mod repeated;
 mod resume;
 mod together;
+mod topic_rules;
 mod waiting;
 mod will_checked;
 mod will_delay;
@@ -57,6 +58,15 @@ fn hello(client_id: &str, session_expiry: u32) -> ConnectV5 {
         will: None,
         username: None,
         password: None,
+    }
+}
+
+/// `connect` with the user name `user_name` and the password "pw".
+fn signed_in(user_name: &str, connect: ConnectV5) -> ConnectV5 {
+    ConnectV5 {
+        username: Some(user_name.to_owned()),
+        password: Some(Bytes::from_static(b"pw")),
+        ..connect
     }
 }
 
