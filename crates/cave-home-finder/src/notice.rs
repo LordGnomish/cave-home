@@ -388,6 +388,9 @@ mod tests {
         ];
         let troubles = [
             Trouble::NoNetwork,
+            Trouble::NoSuchNetwork {
+                network: VALUE.to_owned(),
+            },
             Trouble::NetworksUnknown {
                 reason: reason.clone(),
             },

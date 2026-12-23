@@ -233,6 +233,58 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn a_home_that_is_not_to_look_says_which_line_says_so() -> TestResult {
+        let home = Home::new("")?;
+        let settings = |text: &str| std::fs::write(home.0.join("configuration.yaml"), text);
+        settings("knx:\nfinder: false\n")?;
+        let said = answer(&home.0, &Wanted::List)?;
+        assert_eq!(
+            said,
+            "Your home does not look for new devices, because of configuration.yaml, line 2: \
+             `finder` is switched off there. Without that line it looks for them, once you have \
+             started it again."
+        );
+        for text in ["finder: true\n", "finder:\n", "finder: maybe\n", "", "a: ["] {
+            settings(text)?;
+            let said = answer(&home.0, &Wanted::List)?;
+            assert!(
+                said.starts_with("Your home has not looked around yet"),
+                "{said}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn what_a_home_found_before_it_stopped_looking_is_still_shown() -> TestResult {
+        let home = Home::new(&device("hue_bridge", 21, "Hall", "new"))?;
+        std::fs::write(home.0.join("configuration.yaml"), "finder: false\n")?;
+        let said = answer(&home.0, &Wanted::List)?;
+        assert!(said.starts_with("Your home does not look"), "{said}");
+        assert!(
+            said.contains("\n\nWhat it had found before that:\n\n"),
+            "{said}"
+        );
+        assert!(
+            said.contains("New at home:") && said.contains("Hall"),
+            "{said}"
+        );
+        let json = answer(&home.0, &Wanted::Json)?;
+        assert!(json.starts_with('['), "programs read this: {json}");
+        Ok(())
+    }
+
+    /// Its page only opens on this computer, and nobody has named a network.
+    #[test]
+    fn a_home_without_a_list_says_when_there_will_be_none() -> TestResult {
+        let home = Home::new("")?;
+        let said = answer(&home.0, &Wanted::List)?;
+        assert!(said.contains("--portal-bind"), "{said}");
+        assert!(said.contains("docs/devices/finding.md"), "{said}");
+        Ok(())
+    }
+
     /// Whoever writes the line as it is has a file without a mistake.
     #[test]
     fn the_line_for_the_settings_is_all_right() -> TestResult {

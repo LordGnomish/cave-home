@@ -105,7 +105,7 @@ pub fn links(interfaces: &Interfaces) -> io::Result<Vec<Link>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::TestResult;
+    use crate::testing::{Folder, TestResult};
     use std::net::Ipv4Addr;
 
     fn interface(name: &str, address: [u8; 4]) -> Interface {
@@ -155,6 +155,22 @@ mod tests {
         let only = Interfaces::Only(vec!["docker0".to_owned()]);
         assert!(only.has(&interface("docker0", [192, 0, 2, 1])));
         assert!(!only.has(&interface("eth0", [192, 0, 2, 1])));
+    }
+
+    #[test]
+    fn a_network_has_its_name_with_a_cable_and_without() -> TestResult {
+        let folder = Folder::new()?;
+        std::fs::create_dir(folder.path().join("eth7"))?;
+        let names = names_in(folder.path());
+        assert!(names.contains("eth7"), "the system has it");
+        assert!(
+            names.contains("lo") || names.contains("lo0"),
+            "it has an address"
+        );
+        assert!(!names.contains("etho"));
+        // Not every system has such a folder.
+        assert!(!names_in(&folder.path().join("x")).is_empty());
+        Ok(())
     }
 
     #[test]

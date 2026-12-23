@@ -78,4 +78,20 @@ mod tests {
         );
         assert_eq!(clean(" \u{200b} "), None);
     }
+
+    #[test]
+    fn letters_that_show_nothing_are_left_out() {
+        for empty in ['\u{3164}', '\u{115f}', '\u{1160}', '\u{ffa0}'] {
+            let text = format!("{empty}a{empty}b{empty}");
+            assert_eq!(clean(&text).as_deref(), Some("ab"), "{empty:?}");
+            assert_eq!(word(&text), "ab", "{empty:?}");
+            assert_eq!(clean(&empty.to_string()), None);
+        }
+        // These are letters like any other.
+        assert_eq!(
+            clean("\u{ac70}\u{c2e4}").as_deref(),
+            Some("\u{ac70}\u{c2e4}")
+        );
+        assert_eq!(word("\u{1100}\u{1161}"), "\u{1100}\u{1161}");
+    }
 }

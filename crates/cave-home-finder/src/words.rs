@@ -221,6 +221,9 @@ mod tests {
         ];
         let troubles = [
             Trouble::NoNetwork,
+            Trouble::NoSuchNetwork {
+                network: "etho".to_owned(),
+            },
             Trouble::NetworksUnknown {
                 reason: "no".to_owned(),
             },

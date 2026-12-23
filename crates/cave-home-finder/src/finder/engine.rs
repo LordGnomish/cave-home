@@ -754,6 +754,37 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn a_name_that_no_network_has_is_told_with_that_name() -> TestResult {
+        let folder = Folder::new()?;
+        let only = |names: &[&str]| {
+            let names = names.iter().map(|name| (*name).to_owned());
+            Interfaces::Only(names.collect())
+        };
+        let nobody = |network: &str| Trouble::NoSuchNetwork {
+            network: network.to_owned(),
+        };
+        let there = ["eth0".to_owned(), "lo".to_owned()].into();
+        for (interfaces, expected) in [
+            (only(&["etho"]), vec![nobody("etho")]),
+            (
+                only(&["etho", "wlno"]),
+                vec![nobody("etho"), nobody("wlno")],
+            ),
+            // Its cable is out.
+            (only(&["eth0"]), vec![Trouble::NoNetwork]),
+            (
+                only(&["etho", "eth0"]),
+                vec![nobody("etho"), Trouble::NoNetwork],
+            ),
+            (Interfaces::Home, vec![Trouble::NoNetwork]),
+        ] {
+            let engine = engine(&folder, interfaces);
+            assert_eq!(engine.why_there_is_none(&there), expected);
+        }
+        Ok(())
+    }
+
     /// The system does not say which networks there are, as in a service that
     /// may not ask. Nobody would know why nothing is found.
     #[test]
