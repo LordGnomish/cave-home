@@ -216,7 +216,7 @@ impl Pages<'_> {
         let mut facts = Vec::new();
         for control in controls {
             match control {
-                Control::Brightness(Some(now))
+                Control::Brightness(Some(now @ 1..))
                 | Control::Position(Part::Cover, Some(now @ 1..=99)) => facts.push(percent(*now)),
                 Control::White(Some(_)) => {
                     let kelvin = state.number("color_temp_kelvin").map(control::white);
@@ -260,10 +260,16 @@ impl Pages<'_> {
                     label: words::BRIGHTNESS,
                     least: 1,
                     now: *now,
-                    says: Some(now.map_or_else(|| off.to_owned(), percent)),
+                    says: now.map(|now| match now {
+                        0 => off.to_owned(),
+                        now => percent(now),
+                    }),
                     buttons: [words::DARKER, words::BRIGHTER],
                     // A light that is off can still become brighter.
-                    steps: now.map_or([None, Some(10)], |_| near(*now, 1)),
+                    steps: match now {
+                        Some(0) => [None, Some(10)],
+                        now => near(*now, 1),
+                    },
                     ends: None,
                     follows: true,
                 };
@@ -363,8 +369,8 @@ impl Pages<'_> {
             control.element("div", &[("class", "slider")], |row| {
                 self.step(row, forms, slider, 0);
                 forms.form(row, &[("class", "slide")], slider.word, |form| {
-                    let (least, now) = (slider.least, slider.now.unwrap_or(slider.least));
-                    let (least, now) = (least.to_string(), now.to_string());
+                    let now = slider.now.unwrap_or_default().max(slider.least);
+                    let (least, now) = (slider.least.to_string(), now.to_string());
                     let mut input = vec![
                         ("type", "range"),
                         ("id", slider.word),
@@ -406,7 +412,8 @@ impl Pages<'_> {
     /// The button at one end of a slider: 0 is the left one.
     fn step(&self, row: &mut Markup, forms: &Forms<'_>, slider: &Slider, end: usize) {
         let to = slider.steps[end];
-        let value = to.or(slider.now).unwrap_or(slider.least).to_string();
+        let value = to.or(slider.now).unwrap_or_default().max(slider.least);
+        let value = value.to_string();
         let by = ["-10", "10"][end];
         let attributes = [("class", "step"), ("data-step", by)];
         forms.form(row, &attributes, slider.word, |form| {

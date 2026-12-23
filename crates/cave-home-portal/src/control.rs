@@ -18,11 +18,11 @@ use crate::words::{self, Words};
 
 /// Something that can be set, and how it is now.
 ///
-/// `None` is what the device does not say: a light that is off has no
-/// brightness, and one that shows a colour has no white.
+/// `None` is what the device does not say: a light that shows a colour has no
+/// white, and one may be on without saying how bright.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Control {
-    /// How bright a light is, from 1 to 100.
+    /// How bright a light is, from 1 to 100, or 0 when it is off.
     Brightness(Option<u8>),
     /// Which white it shows: 0 is the warmest one it has, 100 the coldest.
     White(Option<u8>),
@@ -177,8 +177,14 @@ fn of_a_light(state: &EntityState) -> Vec<Control> {
 
     let mut controls = Vec::new();
     if has_colours || ["brightness", "color_temp", "white"].into_iter().any(has) {
-        let level = state.number("brightness").filter(|_| is_on);
-        let level = level.map(|of_255| nearest(of_255 / 255.0 * 100.0).max(1));
+        let level = match &*state.token() {
+            "off" => Some(0),
+            "on" => {
+                let level = state.number("brightness");
+                level.map(|of_255| nearest(of_255 / 255.0 * 100.0).max(1))
+            }
+            _ => None,
+        };
         controls.push(Control::Brightness(level));
     }
     if has("color_temp") {

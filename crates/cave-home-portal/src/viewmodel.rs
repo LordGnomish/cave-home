@@ -279,9 +279,11 @@ pub fn tile(entity: &Entity, state: &EntityState, lang: Lang) -> Tile {
     }
 }
 
-/// What a device of `domain` in this `state` could be asked for next: whatever
-/// it is not already, and both ways as long as it has not said how it is. This
-/// goes by the state alone. [`tile`] has only those the device can do.
+/// What a device of `domain` in this `state` could be asked for next.
+///
+/// That is whatever it is not already, and both ways as long as it has not said
+/// how it is. This goes by the state alone. [`tile`] has only those the device
+/// can do.
 #[must_use]
 pub fn next_actions(domain: Domain, state: &EntityState) -> Vec<ActionKind> {
     if !state.answers(domain) {
