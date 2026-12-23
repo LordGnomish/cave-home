@@ -167,7 +167,8 @@ fn matter_to_add(announced: &Announced) -> Option<Sighting> {
     // Its own name is a number of chance.
     one.name = txt.text("dn");
     Some(
-        one.detail("discriminator", txt.text("d"))
+        one.id("host", &announced.host)
+            .detail("discriminator", txt.text("d"))
             .detail("maker_and_product", txt.text("vp"))
             .detail("device_type", txt.text("dt")),
     )
@@ -176,7 +177,8 @@ fn matter_to_add(announced: &Announced) -> Option<Sighting> {
 fn matter(announced: &Announced) -> Option<Sighting> {
     let mut one = sighting(announced, Kind::Matter, announced.name.to_lowercase());
     one.name = None;
-    Some(one)
+    // It is announced once for each home it belongs to.
+    Some(one.id("host", &announced.host))
 }
 
 fn homekit(announced: &Announced) -> Option<Sighting> {
