@@ -676,8 +676,8 @@ fn a_second_home_on_the_same_data_folder_does_not_start() -> TestResult {
     // in the way of the next one.
     first.program.kill()?;
     first.program.wait()?;
-    Home::start_at("run", data_dir.path(), localhost, localhost)?.stop()?;
-    Ok(())
+    let next = Home::start_at("run", data_dir.path(), localhost, localhost)?;
+    next.expect_healthy()
 }
 
 /// What a person calls the parts of a hub, in the order they start.
