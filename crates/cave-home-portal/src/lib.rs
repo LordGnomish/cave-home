@@ -120,6 +120,7 @@ pub mod page;
 pub mod palette;
 pub mod serving;
 pub mod theme;
+pub mod trust;
 pub mod unifi;
 pub mod view_mode;
 pub mod viewmodel;

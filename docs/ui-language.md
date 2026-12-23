@@ -137,6 +137,46 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | Anything else that went wrong | Hub'ında bir sorun oldu | Your hub had a problem | Dein Hub hatte ein Problem |
 | … what to do | Biraz bekle ve yeniden dene. Yine olursa hub'ını yeniden başlat. | Wait a moment and try again. If it happens again, restart your hub. | Warte einen Moment und versuche es noch einmal. Wenn es wieder passiert, starte deinen Hub neu. |
 
+## Words about the protected connection
+
+Proposed 2026-12-23, together with ADR-037. They are on the page `/certificate`
+and in the command `cave-home certificate`
+(`crates/cave-home-portal/src/trust.rs`); a test compares the two. The menus of
+phones and computers say "certificate", so it stands there, in quotes, and nowhere
+else. Nobody who grew up with German or Turkish has read them yet, and the names of
+the menus have not been compared with every phone.
+
+`{}` is what the file is called.
+
+| Where | Turkish | English | German |
+| ----- | ------- | ------- | ------ |
+| Heading | Evinle bağlantını koru | Protect the connection to your home | Die Verbindung zu deinem Zuhause schützen |
+| Why somebody does it | Böylece ağındaki başka kimse, örneğin şifreni, okuyamaz. Bunu her telefonda, tablette ve bilgisayarda bir kez yap. | Then nobody else in your network can read along, your password for example. Do this once on each phone, tablet and computer. | Dann kann niemand sonst in deinem Netzwerk mitlesen, zum Beispiel dein Passwort. Mach das einmal auf jedem Handy, Tablet und Computer. |
+| Button for the file | Dosyayı indir | Load the file | Datei laden |
+| How to know that it is the right file | Telefonun ya da bilgisayarın dosya için bu harfleri ve rakamları gösteriyorsa doğru dosyadır. Hub'ın da onları şununla gösterir: sudo cave-home certificate | It is the right file if your phone or computer shows these letters and digits for it. Your hub shows them too, with: sudo cave-home certificate | Es ist die richtige Datei, wenn dein Handy oder Computer diese Buchstaben und Ziffern dafür zeigt. Auch dein Hub zeigt sie, mit: sudo cave-home certificate |
+| … where the hub is | Sayfa ve telefonun aynı harfleri ve rakamları göstermeli: | The page and your phone have to show the same letters and digits: | Die Seite und dein Handy müssen dieselben Buchstaben und Ziffern zeigen: |
+| In front of the address of the protected page | Sonra evini buradan aç ve bir kez daha giriş yap: | Then open your home here, and sign in once more: | Öffne dein Zuhause danach hier und melde dich noch einmal an: |
+| For whom: Apple | iPhone'da ya da iPad'de | On an iPhone or iPad | Auf einem iPhone oder iPad |
+| … Android | Android telefonda ya da tablette | On an Android phone or tablet | Auf einem Handy oder Tablet mit Android |
+| … Windows | Windows bilgisayarda | On a computer with Windows | Auf einem Computer mit Windows |
+| … Mac | Mac'te | On a Mac | Auf einem Mac |
+| … Firefox | Bilgisayardaki Firefox'ta | In Firefox on a computer | In Firefox auf einem Computer |
+| Somebody has come under a name the home does not know | Evin bu adı tanımıyor | Your home does not know this name | Dein Zuhause kennt diesen Namen nicht |
+| … where it is | Onu bu adresten aç: | Open it at this address: | Öffne es unter dieser Adresse: |
+| … what to do | Bu ad evine aitse onu evinin ayarlarında external_url'den sonra yaz. | If the name belongs to your home, write it into its settings, after external_url. | Wenn der Name zu deinem Zuhause gehört, trage ihn in seinen Einstellungen hinter external_url ein. |
+| Ios, step 1 | Bu sayfayı Safari'de aç, dosyayı indir ve izin ver. | Open this page in Safari, load the file and allow it. | Öffne diese Seite in Safari, lade die Datei und erlaube es. |
+| Ios, step 2 | “Ayarlar”ı aç, “Profil İndirildi”ye ve sonra “Yükle”ye dokun. | Open “Settings”, tap “Profile Downloaded” and then “Install”. | Öffne „Einstellungen“, tippe auf „Profil geladen“ und dann auf „Installieren“. |
+| Ios, step 3 | Sonra orada “Genel”, “Hakkında”, “Sertifika Güven Ayarları”nı aç ve “{}” seçeneğini etkinleştir. Bu adım olmadan hiçbir şey değişmez. | Then open “General”, “About”, “Certificate Trust Settings” there, and switch on “{}”. Without this step nothing changes. | Öffne dort dann „Allgemein“, „Info“, „Zertifikatsvertrauenseinstellungen“ und schalte „{}“ ein. Ohne diesen Schritt ändert sich nichts. |
+| Android, step 1 | Dosyayı indir. Sonraki adım için telefonunda ekran kilidi olmalı. | Load the file. Your phone needs a screen lock for the next step. | Lade die Datei. Für den nächsten Schritt braucht dein Handy eine Displaysperre. |
+| Android, step 2 | Ayarları aç ve “CA sertifikası”nı ara. Birçok telefonda “Güvenlik ve gizlilik”, “Şifreleme ve kimlik bilgileri”, “Sertifika yükle” altındadır. | Open the settings and look for “CA certificate”. On many phones it is below “Security & privacy”, “Encryption & credentials”, “Install a certificate”. | Öffne die Einstellungen und suche nach „CA-Zertifikat“. Auf vielen Handys steht es unter „Sicherheit & Datenschutz“, „Verschlüsselung & Anmeldedaten“, „Ein Zertifikat installieren“. |
+| Android, step 3 | Telefonun seni uyarır. Bu doğru: yalnızca kendi evinin dosyasını yükle. Devam et ve dosyayı seç. | Your phone warns you. That is right: only ever install the file of your own home. Go on and choose it. | Dein Handy warnt dich. Das ist richtig: Installiere immer nur die Datei deines eigenen Zuhauses. Mach weiter und wähle sie aus. |
+| Windows, step 1 | Dosyayı indir, aç ve “Sertifika Yükle”yi seç. | Load the file, open it and choose “Install Certificate”. | Lade die Datei, öffne sie und wähle „Zertifikat installieren“. |
+| Windows, step 2 | “Geçerli Kullanıcı”yı, depo olarak da “Güvenilen Kök Sertifika Yetkilileri”ni seç. | Choose “Current User”, and as the store “Trusted Root Certification Authorities”. | Wähle „Aktueller Benutzer“ und als Speicher „Vertrauenswürdige Stammzertifizierungsstellen“. |
+| Mac, step 1 | Dosyayı indir ve aç: artık “Anahtar Zinciri Erişimi”ndedir. | Load the file and open it: it is then in “Keychain Access”. | Lade die Datei und öffne sie: Sie ist dann in der „Schlüsselbundverwaltung“. |
+| Mac, step 2 | Orada “{}” öğesine çift tıkla, “Güven”i aç ve “Her Zaman Güven”i seç. | Double-click “{}” there, open “Trust” and choose “Always Trust”. | Klicke dort doppelt auf „{}“, öffne „Vertrauen“ und wähle „Immer vertrauen“. |
+| Firefox, step 1 | Dosyayı indir. Firefox'un ayarlarını aç ve “Sertifikaları göster”i ara. | Load the file. Open the settings of Firefox and look for “View Certificates”. | Lade die Datei. Öffne die Einstellungen von Firefox und suche nach „Zertifikate anzeigen“. |
+| Firefox, step 2 | Dosyayı “Makamlar” altında içe aktar ve web siteleri için izin ver. | Import the file below “Authorities”, and allow it for websites. | Importiere die Datei unter „Zertifizierungsstellen“ und erlaube sie für Websites. |
+
 ## What the Portal says at the hub
 
 Proposed 2026-12-23, together with the server of the Portal

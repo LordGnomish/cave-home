@@ -309,7 +309,7 @@ impl Pages<'_> {
     }
 
     /// A page with one card in the middle and the name of the home above it.
-    fn card(&self, title: &str, content: impl FnOnce(&mut Markup)) -> String {
+    pub(crate) fn card(&self, title: &str, content: impl FnOnce(&mut Markup)) -> String {
         self.document(title, false, |body| {
             body.element("header", &[("class", "brand")], |header| {
                 name_in(header, &self.theme.brand);
