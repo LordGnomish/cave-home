@@ -415,6 +415,27 @@ fn nothing_is_due_while_there_is_nothing_to_do() -> TestResult {
 }
 
 #[test]
+fn the_home_is_told_twenty_times_at_once_and_then_five_times_a_second() -> TestResult {
+    let folder = Folder::new("often")?;
+    let mut room = Room::new(folder.home()?);
+    let sensor = r#"{"state_topic": "state", "name": "Loud"}"#;
+    room.say("homeassistant/sensor/loud/config", sensor, false)?;
+    room.wait(Duration::from_secs(60))?;
+    for number in 1..=30 {
+        room.say("state", &number.to_string(), false)?;
+    }
+    let shown = |room: &Room| Some(room.home.states().get("sensor.loud")?.state);
+    assert_eq!(shown(&room).as_deref(), Some("20"));
+    room.wait(EACH)?;
+    assert_eq!(shown(&room).as_deref(), Some("30"));
+    room.say("state", "31", false)?;
+    assert_eq!(shown(&room).as_deref(), Some("30"));
+    room.wait(EACH)?;
+    assert_eq!(shown(&room).as_deref(), Some("31"));
+    Ok(())
+}
+
+#[test]
 fn a_device_has_its_limits_for_attributes_and_names() -> TestResult {
     let folder = Folder::new("attributes")?;
     let mut room = Room::new(folder.home()?);
@@ -578,4 +599,12 @@ fn a_topic_has_so_many_listeners() -> TestResult {
     }
     assert_eq!(room.home.entities().list().len(), 256 + 64);
     Ok(())
+}
+
+#[test]
+fn a_part_is_named_in_the_log_only_by_a_plain_name() {
+    assert_eq!(named("t", "a-1_b.c"), "t a-1_b.c");
+    assert_eq!(named("t", "a b"), "t");
+    assert_eq!(named("t", "a\nb"), "t");
+    assert_eq!(named("t", &"x".repeat(65)), "t");
 }
