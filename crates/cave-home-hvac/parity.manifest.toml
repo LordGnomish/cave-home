@@ -117,9 +117,9 @@ priority = "phase-1b"
 note     = "ADR-012, ROADMAP M8: everything was tested against a bridge and a server written for the tests. Writing over Open3E (396, 424, 1006, 1415, 2540) is what its data points say, and is unproven here."
 
 [[unmapped]]
-area     = "Start in `cave-home run`, and pages for the settings and the sign-in"
+area     = "Open3E and tables of other bridges in `cave-home run`, and pages of the Portal for the settings and the sign-in"
 priority = "phase-1b"
-note     = "ADR-012: HeatPumps::start and SignIn are the interface; the program and the Portal do not call them yet."
+note     = "ADR-012: `cave-home run` starts the way by the maker (`vicare:`, `cave-home vicare sign-in`). The way over MQTT has no section in configuration.yaml yet."
 
 [[unmapped]]
 area     = "HA vicare water_heater"
@@ -127,12 +127,12 @@ priority = "phase-1b"
 note     = "ADR-012: the hub has the domain since #91, and the adapter does not use it yet: hot water is sensors, a number and buttons."
 
 [[unmapped]]
-area     = "HA vicare: heating curve, hysteresis and second temperature of the hot water as numbers, dhw_operating_mode, schedules, holiday programmes, set_vicare_mode"
+area     = "HA vicare: heating curve, hysteresis and second temperature of the hot water as numbers, dhw_operating_mode and operating_mode as a select, schedules and circulation schedule, holiday programmes and their sensors, set_vicare_mode"
 priority = "phase-1b"
 note     = "ADR-012: the heating curve is shown and cannot be set. The rest is not read."
 
 [[unmapped]]
-area     = "HA vicare: boilers, burners, gas, fuel cells, ventilation, photovoltaics, batteries, room controls, radiator valves; heating rod, buffer, pressures, inverter, condenser and evaporator of a heat pump"
+area     = "HA vicare: boilers, burners, gas, fuel cells, ventilation, photovoltaics, batteries, rooms with windows and condensation, room controls, radiator valves, water softeners; heating rod and its hours, buffer, pressures, inverter, condenser and evaporator of a heat pump"
 priority = "phase-2"
 note     = "ADR-012: other devices, or readings for a technician. A boiler of the account is shown as far as it has the same features."
 
