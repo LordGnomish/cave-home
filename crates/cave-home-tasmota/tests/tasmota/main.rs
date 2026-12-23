@@ -9,6 +9,8 @@
 mod commands;
 mod getting_known;
 mod messages;
+mod simulated;
+mod stories;
 mod support;
 mod topics;
 

@@ -52,9 +52,14 @@ impl Hub {
         Ok(self.device.receive(&message))
     }
 
-    /// What the hub asks the device now: the topic and the payload.
+    /// What the hub asks the device now.
+    pub fn question(&mut self) -> Option<Outgoing> {
+        self.device.next_question(self.now)
+    }
+
+    /// The same as (topic, payload).
     pub fn asks(&mut self) -> Option<(String, String)> {
-        let Outgoing { topic, payload } = self.device.next_question(self.now)?;
+        let Outgoing { topic, payload } = self.question()?;
         Some((topic, payload))
     }
 
