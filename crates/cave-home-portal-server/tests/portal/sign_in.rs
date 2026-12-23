@@ -595,6 +595,26 @@ async fn one_more_than_four_of_one_address_is_told_to_try_again_later() -> TestR
     hub.stop().await
 }
 
+/// A connection that brings one password behind the other would have a place
+/// among those who wait for as long as they last. A browser brings one, and
+/// opens another connection in a few milliseconds.
+#[tokio::test]
+async fn a_connection_ends_with_a_try_that_did_not_succeed() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let mut browser = hub.browser("en");
+    let token = browser.get("/sign-in").await?.token()?;
+    let origin = format!("http://{}", hub.address);
+    let fields = [("token", &*token), ("password", "please")];
+    let mut client = hub.client().await?;
+    let form = browser.form("/sign-in", &origin, &fields);
+    client.send(form.repeat(10)).await?;
+    let answer = client.answer().await?;
+    assert_eq!(message(&answer), Some("wrong"), "{answer:?}");
+    assert_eq!(client.rest().await?, "", "another one was looked at");
+    hub.stop().await
+}
+
 /// Two addresses try as often at once as there are connections, and once more:
 /// those are in the queue, in front of somebody who only wants to see the home.
 #[tokio::test]
