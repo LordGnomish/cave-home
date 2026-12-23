@@ -717,6 +717,11 @@ async fn a_fan_is_set() -> TestResult {
         ("fan.set_percentage", json!({ "percentage": 100 }), speed(3)),
         ("fan.set_percentage", json!({ "percentage": 0 }), off()),
         ("fan.increase_speed", json!({}), speed(3)),
+        (
+            "fan.increase_speed",
+            json!({ "percentage_step": 90 }),
+            speed(3),
+        ),
         ("fan.decrease_speed", json!({}), speed(1)),
         (
             "fan.decrease_speed",

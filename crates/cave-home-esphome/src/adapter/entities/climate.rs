@@ -460,3 +460,95 @@ fn to_temperature(
     }
     Ok(command)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{CAN_HAVE_TWO_TARGETS, Listed, message};
+    use crate::adapter::line::Refusal;
+    use crate::adapter::session::Version;
+    use crate::adapter::wish::{ClimateWish, Wish};
+    use crate::messages::{ClimateCommandRequest, ClimateStateResponse, Numbered};
+
+    const VERSION: Version = Version(1, 14);
+
+    #[test]
+    fn on_is_the_only_mode_besides_off_or_the_best_one() {
+        for (supported_modes, expected) in [
+            // It dries, and nothing else.
+            (vec![0, 5], Ok(5)),
+            (vec![4, 0], Ok(4)),
+            (vec![0, 2, 3, 5], Ok(3)),
+            (vec![0, 1, 2, 3], Ok(1)),
+            (vec![0, 4, 5], Err(Refusal::NotSupported)),
+            // It cannot be switched off, so it is on.
+            (vec![3], Err(Refusal::NotSupported)),
+            (vec![2, 3], Err(Refusal::NotSupported)),
+        ] {
+            let listed = Listed {
+                supported_modes,
+                ..Listed::default()
+            };
+            let told = message(&listed, VERSION, None, &Wish::TurnOn { brightness: None });
+            let expected = expected.map(|mode| {
+                let command = ClimateCommandRequest {
+                    has_mode: true,
+                    mode,
+                    ..ClimateCommandRequest::default()
+                };
+                command.body()
+            });
+            assert_eq!(told, expected, "{:?}", listed.supported_modes);
+        }
+    }
+
+    /// It heats below the lower temperature and cools above the higher one, so
+    /// the mode says which of them a single one is.
+    #[test]
+    fn one_temperature_for_a_device_with_two() {
+        let listed = Listed {
+            supported_modes: vec![0, 1, 2, 3],
+            visual_max_temperature: 30.0,
+            feature_flags: CAN_HAVE_TWO_TARGETS,
+            ..Listed::default()
+        };
+        let low = ClimateCommandRequest {
+            has_target_temperature_low: true,
+            target_temperature_low: 20.0,
+            ..ClimateCommandRequest::default()
+        };
+        let high = ClimateCommandRequest {
+            has_target_temperature_high: true,
+            target_temperature_high: 20.0,
+            ..ClimateCommandRequest::default()
+        };
+        let and_cools = ClimateCommandRequest {
+            has_mode: true,
+            mode: 2,
+            ..high.clone()
+        };
+        let which = "one temperature is only possible when it heats or when it cools";
+        for (current, wanted, expected) in [
+            (3, None, Ok(low)),
+            (2, None, Ok(high)),
+            (3, Some("cool"), Ok(and_cools)),
+            (1, None, Err(Refusal::Invalid(which.to_owned()))),
+        ] {
+            let state = ClimateStateResponse {
+                mode: current,
+                ..ClimateStateResponse::default()
+            };
+            let wish = Wish::Climate(ClimateWish::Temperature {
+                mode: wanted.map(str::to_owned),
+                target: Some(20.0),
+                low: None,
+                high: None,
+            });
+            let told = message(&listed, VERSION, Some(&state), &wish);
+            assert_eq!(
+                told,
+                expected.map(|command| command.body()),
+                "{current} {wanted:?}"
+            );
+        }
+    }
+}

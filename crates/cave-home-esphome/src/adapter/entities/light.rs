@@ -263,7 +263,10 @@ pub fn message(
 
 #[cfg(test)]
 mod tests {
-    use super::{COLOR_TEMPERATURE, DIMMABLE, ON_OFF, RGB, WHITE, hue_and_saturation, mode_name};
+    use super::{
+        COLOR_TEMPERATURE, DIMMABLE, ON_OFF, RGB, WHITE, hue_and_saturation, mode_name, whites,
+    };
+    use crate::messages::{LightStateResponse, ListEntitiesLightResponse};
     use serde_json::json;
 
     /// The numbers are those of `colorsys` in Python, rounded as Home
@@ -283,6 +286,38 @@ mod tests {
         ] {
             assert_eq!(json!(hue_and_saturation(rgb)), expected, "{rgb:?}");
         }
+    }
+
+    /// The white of a light with one white and a temperature, also of one that
+    /// says a temperature it does not have.
+    #[test]
+    fn one_white_is_taken_for_two() {
+        let mut listed = ListEntitiesLightResponse {
+            min_mireds: 100.0,
+            max_mireds: 500.0,
+            ..ListEntitiesLightResponse::default()
+        };
+        let white = |color_temperature| LightStateResponse {
+            white: 1.0,
+            color_temperature,
+            ..LightStateResponse::default()
+        };
+        for (temperature, expected) in [
+            (100.0, [255, 0]),
+            (200.0, [255, 85]),
+            (300.0, [255, 255]),
+            (500.0, [0, 255]),
+            (50.0, [255, 0]),
+            (900.0, [0, 255]),
+        ] {
+            assert_eq!(
+                whites(&listed, &white(temperature)),
+                expected,
+                "{temperature}"
+            );
+        }
+        listed.min_mireds = 500.0;
+        assert_eq!(whites(&listed, &white(500.0)), [255, 255]);
     }
 
     /// A mode that nobody knows yet is the known one with the most of its
