@@ -780,7 +780,7 @@ class Libraries(Case):
         self.assertEqual(self.library("ax", "0.0.3")["newest"], "0.0.4")
 
     def test_each_form_of_a_dependency(self):
-        self.home.write("Cargo.toml", '[workspace.dependencies]\nsprocket = "0.12"\ncog = { version = "1" }\n')
+        self.home.write("Cargo.toml", '[workspace.dependencies]\nsprocket = { version = "0.12" }\n')
         self.asks('[dependencies]\nsprocket = { workspace = true, features = ["teeth"] }\n', "attic")
         self.asks('[target."cfg(unix)".dependencies]\nsprocket = "=0.12.3"\n', "cellar")
         self.asks('[dev-dependencies]\nwheel = { package = "sprocket", version = "^0.12.1", optional = true }\n', "garden")

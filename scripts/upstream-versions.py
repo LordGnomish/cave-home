@@ -7,14 +7,16 @@
 
 Every project that cave-home follows stays at its current stable release (Charter
 §7). What a crate follows is read from its parity.manifest.toml. Where the newest
-release of a project is asked for stands in docs/upstream/newest.toml.
+release of a project is asked for stands in docs/upstream/newest.toml. A second
+table is about the Rust libraries that the Cargo.toml files ask for.
 
 The exit code is 1 when a crate that `cave-home run` uses follows a release that
 is older in its first two numbers than the newest stable one, and newer ones have
-been out for more than 21 days. It is 1 as well for what would be overlooked
-otherwise: a manifest that cannot be read, a project that newest.toml does not
-know, a specification that nobody has looked at for more than 90 days, and more
-than a quarter of the projects that could not be asked for.
+been out for more than 21 days. For a library that is a version which cargo does
+not take by itself. It is 1 as well for what would be overlooked otherwise: a
+manifest that cannot be read, a project that newest.toml does not know, a
+specification that nobody has looked at for more than 90 days, and more than a
+quarter of the projects, or of the libraries, that could not be asked for.
 
 `--before` is for a pull request and names a checkout of main without it. What
 was old there is told and no more. The exit code is 1 for what the pull request
@@ -99,6 +101,13 @@ def line(release):
     return release[:3] if release[:2] == (0, 0) else release[:2]
 
 
+def step(version):
+    """What cargo takes by itself for a version of a library: all with the same
+    first number, before 1.0 with the same second, before 0.1 with the same third."""
+    first = next((at for at, number in enumerate(version[:3]) if number), 2)
+    return version[:first + 1] + (0,) * (2 - first)
+
+
 def stable(releases):
     """The stable ones of (name, day), the newest one last."""
     return sorted((Release(numbers(name, STABLE), name, day) for name, day in releases if numbers(name, STABLE)),
@@ -165,22 +174,23 @@ class Known:
                     raise Unclear(f"{LIST}: {word} stands for two projects")
 
         self.exceptions = [
-            told(table, "an exception", {"upstream": str, "reason": str, "until": datetime.date}, {"crate": str})
+            told(table, "an exception", {"reason": str, "until": datetime.date},
+                 {"upstream": str, "crate": str} if "library" not in table else {"library": str})
             for table in says.get("exception", [])]
         for table in self.exceptions:
-            if table["upstream"] not in self.releases:
-                raise Unclear(f"{LIST}: an exception is for {table['upstream']}, which is not in the list")
+            if "library" not in table and table.get("upstream") not in self.releases:
+                raise Unclear(f"{LIST}: an exception is for {table.get('upstream')}, which is not in the list")
 
         words = "|".join(re.escape(word) for word in sorted(self.names, key=len, reverse=True)) or "(?!)"
         self.name = re.compile(rf"(?<![\w@./-])({words})(?![\w@/-])", re.IGNORECASE)
         self.pair = re.compile(self.name.pattern + r"[`'\"]?(?:\s*\([^()]*\))?(?:,?\s+(?:release|version|tag))?"
                                rf"\s+({WRITTEN})", re.IGNORECASE)
 
-    def exception(self, claim):
-        """The exception for a project in a crate, also one that has ended."""
-        return max((table for table in self.exceptions if table["upstream"] == claim.upstream
-                    and table.get("crate", claim.crate) == claim.crate),
-                   key=lambda table: table["until"], default=None)
+    def exception(self, crate=None, **what):
+        """The exception for `upstream=` in a crate, or for `library=`, also one
+        that has ended."""
+        return max((table for table in self.exceptions if table.items() >= what.items()
+                    and table.get("crate", crate) == crate), key=lambda table: table["until"], default=None)
 
     def pairs(self, text):
         """The projects in a text that have a release directly behind them."""
@@ -268,7 +278,7 @@ def follows(crate, manifest, known):
     def about(project, unknown=False):
         return claims.setdefault(project, Claim(crate, project, unknown))
 
-    named_in = list(tables(manifest))
+    named_in = [(repository, release) for repository, release in tables(manifest) if written(repository).strip()]
     if not named_in:
         return [Claim(crate, "-", unread=True, trouble="does not say what it follows")]
     for repository, release in named_in:
@@ -324,42 +334,94 @@ def claims(root, known):
     return found
 
 
-# ---- what the program uses --------------------------------------------------
+# ---- what the crates are made with ------------------------------------------
+
+# The kinds of dependencies, and how a table marks them.
+KINDS = {"dependencies": "", "build-dependencies": " (build)", "dev-dependencies": " (tests)"}
+# What a Cargo.toml asks for: a version, and one sign in front of it at most.
+ASKED = re.compile(r"[\^=~]?\s*(\d+(?:\.\d+){0,2})")
 
 
-def cargo(path):
+def cargo(folder):
     try:
-        return tomllib.loads(path.read_text(encoding="utf-8"))
+        return tomllib.loads((folder / "Cargo.toml").read_text(encoding="utf-8"))
     except (OSError, ValueError) as wrong:
-        raise Unclear(f"{path}: {wrong}") from wrong
+        raise Unclear(f"{folder / 'Cargo.toml'}: {wrong}") from wrong
 
 
-def dependencies(says):
-    """What a Cargo.toml depends on: the kind, the name and what is said of it."""
-    for place in (says, *says.get("target", {}).values()):
-        for kind in ("dependencies", "build-dependencies", "dev-dependencies"):
-            for name, said in place.get(kind, {}).items():
-                yield kind, name, said if isinstance(said, dict) else {"version": said}
+def dependencies(root):
+    """What each crate depends on, and what the workspace names for them. This is
+    (crate, kind, name, version, folder), with a folder for a crate of our own."""
+    def entries(place, kind):
+        for name, said in place.get(kind, {}).items():
+            yield name, said if isinstance(said, dict) else {"version": said}
+
+    def one(crate, kind, name, said, beside):
+        return (crate, kind, said.get("package", name), said.get("version", "no version"),
+                (beside / said["path"]).resolve() if "path" in said else None)
+
+    shared = dict(entries(cargo(root).get("workspace", {}), "dependencies"))
+    for name, said in shared.items():
+        yield one(None, "dependencies", name, said, root)
+    for folder in crates(root):
+        says = cargo(folder)
+        for place in (says, *says.get("target", {}).values()):
+            for kind in KINDS:
+                for name, said in entries(place, kind):
+                    if said.get("workspace"):
+                        yield one(folder.name, kind, name, shared.get(name, {}), root)
+                    else:
+                        yield one(folder.name, kind, name, said, folder)
 
 
-def program(root):
+def program(depends):
     """The crates that the program is made of: those that cave-home-binary
     depends on, and those that these depend on. An optional one counts. Whether it
     is in the program is for cargo to say, and one row too many does no harm."""
-    shared = cargo(root / "Cargo.toml").get("workspace", {}).get("dependencies", {})
-    used, open_ = set(), [root / "crates" / PROGRAM]
+    used, open_ = set(), [PROGRAM]
     while open_:
-        folder = open_.pop()
-        if folder.name in used:
-            continue
-        used.add(folder.name)
-        for kind, name, said in dependencies(cargo(folder / "Cargo.toml")):
-            beside = folder
-            if said.get("workspace") and isinstance(shared.get(name), dict):
-                beside, said = root, shared[name]
-            if "path" in said and kind != "dev-dependencies":
-                open_.append((beside / said["path"]).resolve())
+        crate = open_.pop()
+        if crate not in used:
+            used.add(crate)
+            open_ += [folder.name for one, kind, _, _, folder in depends
+                      if one == crate and folder and kind != "dev-dependencies"]
     return used
+
+
+@dataclasses.dataclass
+class Wish:
+    """A version of a Rust library that some crates ask for. Those between which
+    cargo chooses by itself are one."""
+
+    library: str
+    numbers: tuple | None
+    asked: set = dataclasses.field(default_factory=set)
+    crates: dict = dataclasses.field(default_factory=dict)  # and the kind of dependency
+
+    def ours(self):
+        return ", ".join(sorted(self.asked))
+
+    def by(self):
+        names = [short([name]) + KINDS[kind] for name, kind in sorted(self.crates.items())]
+        if len(names) > 6:
+            names = [", ".join(names[:5]) + f" and {len(names) - 5} more"]
+        return ", ".join(names) or "the workspace"
+
+
+def wishes(depends):
+    """The Rust libraries that the Cargo.toml files ask for."""
+    found = {}
+    for crate, kind, library, version, folder in depends:
+        if folder:
+            continue
+        asks = ASKED.fullmatch(version)
+        asks = numbers(asks[1]) if asks else None
+        wish = found.setdefault((library, step(asks) if asks else version), Wish(library, asks))
+        wish.asked.add(version)
+        wish.numbers = asks and min(asks, wish.numbers)
+        if crate:
+            wish.crates[crate] = min(kind, wish.crates.get(crate, kind), key=list(KINDS).index)
+    return list(found.values())
 
 
 # ---- the sources ------------------------------------------------------------
@@ -537,7 +599,7 @@ LATE, LOOK, HOLE, SILENT, UNASKED, EXCUSED, SOON, FINE = range(8)
 
 @dataclasses.dataclass
 class Row:
-    claim: Claim
+    of: typing.Any  # a Claim or a Wish
     used: bool
     state: int = FINE
     newest: str = "-"
@@ -548,58 +610,79 @@ class Row:
     def red(self):
         return self.used and self.state <= HOLE
 
-    def group(self):
-        return self.used, self.state, self.claim.upstream
+
+def count(number, one, more=None):
+    return f"{number} {one if number == 1 else more or one + 's'}"
 
 
-def count(number, what):
-    return f"{number} {what}" if number == 1 else f"{number} {what}s"
+def short(names):
+    return ", ".join(sorted(name.removeprefix("cave-home-") for name in names))
 
 
-def far(found, ours, known, exception, line_of=line):
-    """How far behind a release is: what a row is about, since when, for how
-    many days, and that in words."""
+def compare(row, found, ours, exception, today, line_of):
+    """Fills a row in: how far a release is behind the newest one."""
+    if isinstance(found, Unasked):
+        row.state, row.newest, row.far = UNASKED if ours else SILENT, "not asked", str(found)
+        return
+    row.newest = found[-1].name
+    if not ours:
+        row.state, row.far = SILENT, "not known"
+        return
     newer = [release for release in found if line_of(release.numbers) > line_of(ours)]
     if not newer:
-        newest = found[-1].numbers
-        if ours > newest:
-            return SILENT, "-", 0, "newer than the newest stable release"
-        return FINE, "-", 0, "corrections only" if ours < newest else "-"
+        if ours > found[-1].numbers:
+            row.state, row.far = SILENT, "newer than the newest stable release"
+        elif ours < found[-1].numbers:
+            row.far = "corrections only"
+        return
+    # The days begin with the first newer release. With the newest one, a project
+    # that has a new one each week would never be late.
     since = min((release.day for release in newer if release.day), default=None)
-    days = (known.today - since).days if since else 0
-    words = count(len({line_of(release.numbers) for release in newer}), "release")
-    words += f", {count(days, 'day')}" if since else ""
+    row.since, row.far = str(since or "not known"), count(len({line_of(release.numbers) for release in newer}), "release")
+    if since:
+        row.days = (today - since).days
+        row.far += f", {count(row.days, 'day')}"
     # A day that nobody knows is no reason to wait.
-    if since and days <= DAYS:
-        return SOON, str(since), days, f"{words}: late from {since + datetime.timedelta(days=DAYS + 1)}"
-    if exception and exception["until"] >= known.today:
-        return EXCUSED, str(since or "not known"), days, (
-            f"{words}; allowed until {exception['until']}: {exception['reason']}")
-    if exception:
-        words += f"; its exception ended on {exception['until']}"
-    return LATE, str(since or "not known"), days, words
+    row.state = LATE
+    if since and row.days <= DAYS:
+        row.state = SOON
+        row.far += f": late from {since + datetime.timedelta(days=DAYS + 1)}"
+    elif exception and exception["until"] >= today:
+        row.state = EXCUSED
+        row.far += f"; allowed until {exception['until']}: {exception['reason']}"
+    elif exception:
+        row.far += f"; its exception ended on {exception['until']}"
 
 
 def judge(claim, used, known, answers):
     row = Row(claim, used)
     if claim.unread:
         row.state, row.far = HOLE, claim.trouble
+    elif claim.unknown:
+        row.state, row.newest, row.far = HOLE, "not asked", f"not in {LIST}"
     elif edition := known.editions.get(claim.upstream):
         row.days, row.newest = (known.today - edition["looked"]).days, f"see {edition['look']}"
         row.far = "somebody looked today" if row.days < 1 else f"somebody looked {count(row.days, 'day')} ago"
         if row.days > LOOK_AGAIN:
             row.state, row.far = LOOK, f"nobody has looked for {row.days} days"
-    elif claim.unknown:
-        row.state, row.newest, row.far = HOLE, "not asked", f"not in {LIST}"
+    elif claim.upstream in known.releases:
+        compare(row, answers[claim.upstream], claim.oldest(),
+                known.exception(claim.crate, upstream=claim.upstream), known.today, line)
     else:
-        found, oldest = answers.get(claim.upstream, Unasked("not known")), claim.oldest()
-        if isinstance(found, Unasked):
-            row.state, row.newest, row.far = UNASKED if oldest else SILENT, "not asked", str(found)
-        elif oldest:
-            row.newest = found[-1].name
-            row.state, row.since, row.days, row.far = far(found, oldest, known, known.exception(claim))
-        else:
-            row.state, row.newest, row.far = SILENT, found[-1].name, "not known"
+        row.state, row.far = SILENT, "not known"
+    return row
+
+
+def judge_library(wish, used, known, found, others):
+    row = Row(wish, used)
+    compare(row, found, wish.numbers, known.exception(library=wish.library), known.today, step)
+    if not wish.numbers:
+        row.far = "cannot be read"
+    elif row.state == FINE:
+        row.far = "-"  # cargo takes corrections by itself
+    if others:
+        others = f"others ask for {', '.join(sorted(other.ours() for other in others))}"
+        row.far = others if row.far == "-" else f"{row.far}; {others}"
     return row
 
 
@@ -608,19 +691,17 @@ def in_order(rows):
     and what has been late for longest."""
     groups = {}
     for row in rows:
-        groups.setdefault(row.group(), []).append(row.days)
-    return sorted(rows, key=lambda row: (
-        not row.used, row.state, -len(groups[row.group()]), -max(groups[row.group()]), row.claim.upstream,
-        -row.days, row.claim.crate))
+        groups.setdefault((row.used, row.state, row.of.upstream), []).append(row.days)
+
+    def order(row):
+        group = groups[row.used, row.state, row.of.upstream]
+        return not row.used, row.state, -len(group), -max(group), row.of.upstream, -row.days, row.of.crate
+    return sorted(rows, key=order)
 
 
 def ours(claim, known):
     edition = known.editions.get(claim.upstream)
     return edition["edition"] if edition else "-" if claim.unread else claim.ours()
-
-
-def short(names):
-    return ", ".join(sorted(name.removeprefix("cave-home-") for name in names))
 
 
 def hole(claim):
@@ -630,11 +711,12 @@ def hole(claim):
     return claim.trouble
 
 
-def late(rows, known):
-    """Why the daily run is red: each project once, with the crates."""
+def late(rows, libraries, known):
+    """Why the daily run is red: each project once, with the crates, and all
+    libraries together."""
     reasons = {}
     for row in filter(Row.red, rows):
-        claim = row.claim
+        claim = row.of
         if row.state == LATE:
             since = "nobody knows since when" if row.since == "not known" else f"the first newer one is from {row.since}"
             words = f"{claim.upstream} {ours(claim, known)}: the newest release is {row.newest}, {since}"
@@ -643,7 +725,9 @@ def late(rows, known):
         else:
             words = hole(claim)
         reasons.setdefault(words, []).append(claim.crate)
-    return [f"{words} ({short(names)})" for words, names in reasons.items()]
+    yield from (f"{words} ({short(names)})" for words, names in reasons.items())
+    if old := [f"{row.of.library} {row.of.ours()} ({row.newest})" for row in filter(Row.red, libraries)]:
+        yield f"{count(len(old), 'Rust library', 'Rust libraries')} with a newer version (in brackets): {', '.join(old)}"
 
 
 def older(rows, before):
@@ -651,7 +735,7 @@ def older(rows, before):
     it starts with an old release."""
     was = {(claim.crate, claim.upstream): claim for claim in before}
     for row in rows:
-        claim = row.claim
+        claim = row.of
         old = was.get((claim.crate, claim.upstream)) or was.get((claim.crate, "-"))
         if old is None and row.state == LATE:
             yield f"{claim.crate} starts with an old release: {claim.upstream} {claim.ours()}, and the newest is {row.newest}"
@@ -661,6 +745,22 @@ def older(rows, before):
             yield f"{claim.crate} no longer says which release of {claim.upstream} it follows. It was {old.ours()}"
         elif old and old.oldest() and claim.oldest() < old.oldest():
             yield f"{claim.crate} goes back to an older release: {claim.upstream} {claim.ours()}. It was {old.ours()}"
+
+
+def older_libraries(rows, before):
+    """The same for libraries. A crate can begin with the version that others ask
+    for already: two versions of one library in the program are no better."""
+    for row in rows:
+        wish = row.of
+        there = [other for other in before if other.library == wish.library and other.numbers and wish.numbers]
+        newer = [other for other in there if step(other.numbers) > step(wish.numbers)]
+        shared = any(step(other.numbers) == step(wish.numbers) for other in there)
+        for crate in sorted(wish.crates):
+            own = [other for other in there if crate in other.crates]
+            if own and all(other in newer for other in own):
+                yield f"{crate} goes back to an older version: {wish.library} {wish.ours()}. It was {own[0].ours()}"
+            elif not own and not shared and (newer or row.state == LATE):
+                yield f"{crate} starts with an old version: {wish.library} {wish.ours()}, and the newest is {row.newest}"
 
 
 # ---- the text ---------------------------------------------------------------
@@ -679,29 +779,40 @@ def table(columns, rows):
     return [lines[0], "|" + "|".join("-" * (width + 2) for width in wide) + "| --- |", *lines[1:]]
 
 
+def unasked(answers, what):
+    """How many did not answer, in words, and whether that is too many."""
+    failed = sum(isinstance(answer, Unasked) for answer in answers)
+    words = f"{failed} of {len(answers)} {what} could not be asked for their newest release" if failed else ""
+    return words, 4 * failed > len(answers)
+
+
 def check(root, before=None, today=None, token=None):
     """The text about a checkout, and the reasons why the run is red."""
-    known = Known(root / LIST, today)
-    said, used = claims(root, known), program(root)
-    questions = {}
+    known, depends = Known(root / LIST, today), list(dependencies(root))
+    said, wanted, used = claims(root, known), wishes(depends), program(depends)
+    followed = {claim.upstream: [] for claim in said if claim.upstream in known.releases}
     for claim in said:
-        if claim.upstream in known.releases:
-            source, package = known.releases[claim.upstream]
-            oldest = questions.get(claim.upstream, (None,) * 3)[2]
-            questions[claim.upstream] = source, package, min(filter(None, (oldest, claim.oldest())), default=None)
+        if claim.releases and claim.upstream in followed:
+            followed[claim.upstream].append(claim.oldest())
+    questions = {project: (*known.releases[project], min(ours, default=None)) for project, ours in followed.items()}
+    questions |= {("library", wish.library): (crates_io, wish.library, None) for wish in wanted}
     answers = ask_all(questions, token)
-    rows = in_order([judge(claim, claim.crate in used, known, answers) for claim in said])
 
-    unasked = sum(isinstance(answer, Unasked) for answer in answers.values())
-    unasked = f"{unasked} of {len(answers)} projects could not be asked for their newest release" if unasked else ""
+    rows = in_order([judge(claim, claim.crate in used, known, answers) for claim in said])
+    libraries = [judge_library(wish, bool(wish.crates.keys() & used), known, answers["library", wish.library],
+                               [other for other in wanted if other.library == wish.library and other is not wish])
+                 for wish in wanted]
+    libraries.sort(key=lambda row: (not row.used, row.state, -len(row.of.crates.keys() & used), -row.days,
+                                    row.of.library, row.of.ours()))
+    silent = [unasked([answers[project] for project in followed], "projects"),
+              unasked([answers[question] for question in questions if question not in followed], "libraries")]
     if before:
-        red = list(older(rows, claims(before, known)))
         verdict = "This pull request makes nothing older. What was old before stands below."
+        red = [*older(rows, claims(before, known)), *older_libraries(libraries, wishes(list(dependencies(before))))]
     else:
-        red = late(rows, known)
         verdict = "The program follows no release that is late."
-        if 4 * sum(isinstance(answer, Unasked) for answer in answers.values()) > len(answers):
-            red.append(unasked)
+        red = [*late(rows, libraries, known), *(words for words, many in silent if many)]
+
     lines = [f"## What cave-home follows, {today}", ""]
     if red:
         lines += ["**This is red.** What to do about it stands in CONTRIBUTING.md, \"Always-latest mandate\".", "",
@@ -710,14 +821,26 @@ def check(root, before=None, today=None, token=None):
         lines += [verdict]
     lines += ["", "### Other projects", "", *table(
         ["crate", "program", "upstream", "ours", "newest", "behind since", "how far behind"],
-        ([row.claim.crate, "yes" if row.used else "no", row.claim.upstream, ours(row.claim, known), row.newest,
-          row.since, row.far] for row in rows))]
-    silent = {row.claim.crate for row in rows if row.used and row.state == SILENT and not row.claim.oldest()}
+        ([row.of.crate, "yes" if row.used else "no", row.of.upstream, ours(row.of, known), row.newest, row.since,
+          row.far] for row in rows))]
+    mute = {row.of.crate for row in rows if row.used and row.state == SILENT and not row.of.oldest()}
     free = {folder.name for folder in crates(root)} - {claim.crate for claim in said}
-    lines += ["", f"{count(len(silent), 'crate')} of the program do not say which release they follow: {short(silent)}."] if silent else []
-    lines += ["", f"{unasked}."] if unasked else []
+    lines += ["", f"{count(len(mute), 'crate')} of the program do not say which release they follow: {short(mute)}."] if mute else []
+    lines += ["", f"{silent[0][0]}."] if silent[0][0] else []
     lines += ["", f"These follow no other project: {', '.join(sorted(free))}."] if free else []
-    return "\n".join(lines) + "\n", red
+
+    shown = [row for row in libraries if row.state != FINE or row.far != "-"]
+    fine = {wish.library for wish in wanted} - {row.of.library for row in shown}
+    if wanted:
+        lines += ["", "### Rust libraries", ""]
+    if shown:
+        lines += [*table(["library", "program", "asked for", "newest", "behind since", "how far behind", "by"],
+                         ([row.of.library, "yes" if row.used else "no", row.of.ours(), row.newest, row.since, row.far,
+                           row.of.by()] for row in shown)), ""]
+    if fine:
+        lines += [f"{count(len(fine), 'library is', 'libraries are')} asked for in {'its' if len(fine) == 1 else 'their'} newest version."]
+    lines += ["", f"{silent[1][0]}."] if silent[1][0] else []
+    return "\n".join(lines).rstrip("\n") + "\n", red
 
 
 def main(arguments=None):
