@@ -343,11 +343,14 @@ impl Engine {
         if let Some(network) = self.networks.get_mut(&number).filter(fits) {
             if network.sockets.link().nets != link.nets {
                 self.listener.link_has(number, &link.nets);
+                // Another address of a device may be the best one now.
+                self.update_at = Some(now);
                 network.sockets.set_link(link);
             }
             return network.sockets.open();
         }
         self.listener.link_came(number, &link.nets, now);
+        self.update_at = Some(now);
         let mut sockets = Sockets::new(link, self.config.ports, self.to_us.clone());
         let result = sockets.open();
         let (first, longest) = SEARCH;
@@ -395,21 +398,23 @@ impl Engine {
 
     fn hear(&mut self, first: &Heard) {
         let now = Instant::now();
-        self.hear_one(first, now);
+        let mut has_changed = self.hear_one(first, now);
         for _ in 0..AT_ONCE {
             let Ok(next) = self.heard.try_recv() else {
                 break;
             };
-            self.hear_one(&next, now);
+            has_changed |= self.hear_one(&next, now);
         }
-        self.has_news();
+        if has_changed {
+            self.has_news();
+        }
     }
 
-    fn hear_one(&mut self, heard: &Heard, now: Instant) {
+    /// Says whether what is known is another than before.
+    fn hear_one(&mut self, heard: &Heard, now: Instant) -> bool {
         let (from, bytes) = (heard.from, heard.bytes.as_slice());
         if heard.way == Way::Mdns {
-            self.listener.hear(heard.link, from, bytes, now);
-            return;
+            return self.listener.hear(heard.link, from, bytes, now);
         }
         // The others answer to this computer alone; one from another network
         // has nothing to say here.
@@ -418,30 +423,33 @@ impl Engine {
             .get(&heard.link)
             .is_some_and(|network| network.sockets.link().nets.iter().any(|net| net.has(from)));
         if !is_near {
-            return;
+            return false;
         }
         if heard.way == Way::Announcement {
-            self.neighbours.hear(heard.link, from, bytes, now);
+            self.neighbours.hear(heard.link, from, bytes, now)
         } else if let Some(gateway) = knx::read(bytes, from) {
-            self.answered(heard.link, from, table::by_knx(&gateway, now));
+            self.answered(heard.link, from, table::by_knx(&gateway, now))
         } else if let Some(reply) = unifi::read(bytes) {
-            if let Some(sighting) = table::by_unifi(&reply, from, now) {
-                self.answered(heard.link, from, sighting);
-            }
+            table::by_unifi(&reply, from, now)
+                .is_some_and(|sighting| self.answered(heard.link, from, sighting))
         } else {
-            self.neighbours.hear(heard.link, from, bytes, now);
+            self.neighbours.hear(heard.link, from, bytes, now)
         }
     }
 
-    fn answered(&mut self, link: u32, from: IpAddr, sighting: Sighting) {
+    /// Something has answered to a search. Says whether that is another answer
+    /// than before.
+    fn answered(&mut self, link: u32, from: IpAddr, sighting: Sighting) -> bool {
         let key = (sighting.kind, sighting.unique_id.clone());
         let (all, of_one) = MOST_ANSWERS;
-        let is_there = self.answers.contains_key(&key);
+        let before = self.answers.get(&key);
+        let is_there = before.is_some();
+        let is_as_before = before.is_some_and(|before| before.sighting.is_as(&sighting));
         let from_there = |answer: &&Answer| answer.sighting.ips().any(|ip| ip == from);
-        if is_there
+        let has_room = is_there
             || (self.answers.len() < all
-                && self.answers.values().filter(from_there).count() < of_one)
-        {
+                && self.answers.values().filter(from_there).count() < of_one);
+        if has_room {
             let ends = sighting.heard + ANSWER;
             let answer = Answer {
                 sighting,
@@ -450,6 +458,7 @@ impl Engine {
             };
             self.answers.insert(key, answer);
         }
+        has_room && !is_as_before
     }
 
     // --- telling -------------------------------------------------------------
