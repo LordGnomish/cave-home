@@ -81,12 +81,15 @@ async fn a_message_that_is_none_does_no_harm() -> TestResult {
 #[tokio::test]
 async fn a_message_that_is_too_long_ends_the_connection() -> TestResult {
     let house = House::start().await?;
+    let requests = house.point.signed().len();
     house.point.send(&"x".repeat(3 << 20));
     house
         .until("the connection is made again", || house.point.looks() == 2)
         .await?;
     house.until_heard().await?;
     assert_eq!(house.state("light.kitchen_ceiling"), "on");
+    // The WebSocket was opened again, and everything asked for.
+    assert_eq!(house.point.signed().len(), requests + 2);
     house.stop().await
 }
 
