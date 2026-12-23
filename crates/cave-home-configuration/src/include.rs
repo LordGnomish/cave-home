@@ -201,8 +201,12 @@ impl Builder<'_, '_> {
                 }
                 (_, Value::Nothing) => {}
                 (Together::List, value) => items.push(Node { value, ..node }),
-                (Together::MergedList, Value::List(more)) => items.extend(more),
-                (Together::MergedNamed, Value::Fields(more)) => {
+                // A part of a secret has no name by which the home could ask for
+                // it again.
+                (Together::MergedList, Value::List(more)) if node.origin.is_none() => {
+                    items.extend(more);
+                }
+                (Together::MergedNamed, Value::Fields(more)) if node.origin.is_none() => {
                     for field in more {
                         put(&mut fields, field);
                     }

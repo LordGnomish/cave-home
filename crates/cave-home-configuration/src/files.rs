@@ -413,7 +413,7 @@ fn without_detours(path: &Path) -> PathBuf {
     clean
 }
 
-/// Every text in `node`.
+/// Every text in `node` that is not to be shown.
 fn texts_in(node: &Node, found: &mut impl FnMut(&str)) {
     match &node.value {
         Value::Nothing => {}
@@ -425,6 +425,10 @@ fn texts_in(node: &Node, found: &mut impl FnMut(&str)) {
         }
         Value::Fields(fields) => {
             for field in fields {
+                if matches!(field.value.value, Value::Nothing) {
+                    // `{word}`, a text without its quotes.
+                    found(&field.name);
+                }
                 texts_in(&field.value, found);
             }
         }

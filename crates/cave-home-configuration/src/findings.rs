@@ -3,7 +3,7 @@
 //! them.
 
 use crate::nearest::nearest;
-use crate::node::{Expected, Field, Node, Value};
+use crate::node::{Expected, Field, Node, Origin, Value};
 use crate::problem::{MOST, Place, Problem, did_you_mean, one_of, shown};
 use std::cell::RefCell;
 use std::fmt::{self, Display, Formatter};
@@ -132,6 +132,8 @@ impl Display for Expected {
 pub struct Block<'n> {
     what: &'static str,
     place: &'n Place,
+    /// Where all of it comes from, if nobody is to see it.
+    origin: Option<&'n Origin>,
     fields: &'n [Field],
     found: &'n Findings,
     known: RefCell<Vec<&'static str>>,
@@ -158,6 +160,7 @@ impl Node {
         Some(Block {
             what,
             place: &self.place,
+            origin: self.origin.as_deref(),
             fields,
             found,
             known: RefCell::default(),
@@ -219,13 +222,19 @@ impl<'n> Block<'n> {
             if known.contains(&field.name.as_str()) {
                 continue;
             }
-            let near = nearest(&field.name, known.iter().copied());
-            let what = format!(
-                "`{}` is not a field of {}{}",
-                shown(&field.name),
-                self.what,
-                did_you_mean(near)
-            );
+            let near = did_you_mean(nearest(&field.name, known.iter().copied()));
+            let what = match self.origin {
+                None => format!(
+                    "`{}` is not a field of {}{near}",
+                    shown(&field.name),
+                    self.what
+                ),
+                Some(origin) => format!(
+                    "{} has a field that {} does not have{near}",
+                    origin.shown(),
+                    self.what
+                ),
+            };
             self.found.problem(&field.place, what);
         }
     }

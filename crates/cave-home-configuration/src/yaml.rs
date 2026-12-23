@@ -577,25 +577,25 @@ impl Builder<'_, '_> {
     /// The fields of the block or the blocks behind `<<`. What is there already
     /// counts more, and an earlier block more than a later one.
     fn take_over(&mut self, place: &Place, node: Option<Node>) {
-        let blocks = match node.map(|node| node.value) {
-            None => Vec::new(),
-            Some(Value::Fields(fields)) => vec![fields],
-            Some(Value::List(items)) => {
-                let blocks = items.into_iter().map(|item| match item.value {
-                    Value::Fields(fields) => Some(fields),
-                    _ => None,
-                });
-                let blocks: Option<Vec<_>> = blocks.collect();
-                blocks.unwrap_or_else(|| {
-                    self.wrong(place, &Wrong::NothingToTakeOver);
-                    Vec::new()
-                })
-            }
-            Some(_) => {
-                self.wrong(place, &Wrong::NothingToTakeOver);
-                Vec::new()
-            }
+        let fields = |node: Node| match node.value {
+            // A part of a secret has no name by which the home could ask for it
+            // again.
+            Value::Fields(fields) if node.origin.is_none() => Some(fields),
+            _ => None,
         };
+        let blocks: Option<Vec<_>> = match node {
+            None => Some(Vec::new()),
+            Some(Node {
+                value: Value::List(items),
+                origin: None,
+                ..
+            }) => items.into_iter().map(fields).collect(),
+            Some(node) => fields(node).map(|fields| vec![fields]),
+        };
+        let blocks = blocks.unwrap_or_else(|| {
+            self.wrong(place, &Wrong::NothingToTakeOver);
+            Vec::new()
+        });
         if self.is_a_section() && !self.problems.is_empty() {
             let problems = std::mem::take(&mut self.problems);
             let section = Section::new("<<", place.clone(), Err(each_once(problems)));
