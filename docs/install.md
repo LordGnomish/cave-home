@@ -203,6 +203,11 @@ the whole path of the folder, for example `/home/anna/Downloads` instead of
   Downloads. Look for it in the browser, below its downloads.
 - **The file is for another system (`arm64` or `amd64`)**: the card has a
   system with 32 bits, or you have the file for the other kind of computer.
+- **The log says that a network port is already in use**: another program on
+  this computer has it. Stop that program, or choose another port for your home
+  in the file `/etc/default/cave-home`: `CAVE_HOME_OPTIONS="--portal-port 8124"`
+  for the page, for example. Then start your home again with
+  `sudo systemctl restart cave-home`.
 - **It does not say `active`, or the page does not open**: the last lines of
   the log say why. After a
   change of the settings, look for a slip in `/etc/default/cave-home` first.

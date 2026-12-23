@@ -37,7 +37,7 @@ declare -A limits=(
     [SystemCallFilter]=watch-other-programs
 )
 # Lines that are there for the program, or say how and not what.
-others=" Type EnvironmentFile Environment ExecStart Restart RestartSec TimeoutStopSec StateDirectory StateDirectoryMode SystemCallErrorNumber SystemCallArchitectures "
+others=" Type EnvironmentFile Environment ExecStartPre ExecStart Restart RestartSec TimeoutStopSec StateDirectory StateDirectoryMode SystemCallErrorNumber SystemCallArchitectures "
 
 fail() { echo "FAILED: $*" >&2; exit 1; }
 

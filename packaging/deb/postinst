@@ -8,6 +8,12 @@ case "$1" in
     *) exit 0 ;;
 esac
 
+# A unit from before the package may have a user of the same name that systemd
+# has made up and that is there as long as it runs (DynamicUser). With that one
+# in the way no user is created.
+if [ -d /run/systemd/system ] && ! grep -q '^cave-home:' /etc/passwd; then
+    systemctl stop cave-home.service 2>/dev/null || true
+fi
 systemd-sysusers cave-home.conf
 
 # The settings belong to the household. They are no "conffile": an update
@@ -29,4 +35,18 @@ fi
 
 if [ "$1" = configure ] && [ -z "$2" ]; then
     echo "Your home is installed. It starts now, and whenever this computer starts."
+fi
+
+# A unit in /etc comes before that of a package. It belongs to whoever has put
+# it there, so this only says what to do.
+if [ "$1" = configure ] && [ -f /etc/systemd/system/cave-home.service ]; then
+    echo "Your home still starts the way you have set it up by hand before. To start"
+    echo "it the way of this package, which keeps your home as it is:"
+    echo "  sudo mv /etc/systemd/system/cave-home.service /root/"
+    if [ -f /usr/local/bin/cave-home ]; then
+        echo "  sudo mv /usr/local/bin/cave-home /root/"
+    fi
+    echo "  sudo systemctl daemon-reload"
+    echo "  sudo systemctl reenable cave-home"
+    echo "  sudo systemctl restart cave-home"
 fi

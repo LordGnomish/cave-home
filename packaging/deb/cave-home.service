@@ -11,7 +11,8 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=exec
-# Your settings are in this file.
+# Your settings are in this file: other ports, for example. Not in this unit,
+# which an update replaces.
 Environment=CAVE_HOME_OPTIONS=
 EnvironmentFile=-/etc/default/cave-home
 ExecStart=/usr/bin/cave-home run $CAVE_HOME_OPTIONS
@@ -27,6 +28,10 @@ User=cave-home
 StateDirectory=cave-home
 StateDirectoryMode=0700
 UMask=0077
+# Files of somebody else in it, after a start by hand with sudo or from a copy
+# made with cp, become its own again. The `+` is for this command alone: only
+# root can do that.
+ExecStartPre=+/bin/chown --recursive --no-dereference cave-home:cave-home /var/lib/cave-home
 
 # What the program does not need is closed. packaging/trial/limits.sh proves
 # each of these lines.

@@ -382,9 +382,9 @@ after_the_restart() {
     step "Copied to a USB stick with cp, and back"
     systemctl stop cave-home
     mkdir /media/usb
-    cp -r "$data" /media/usb/
+    cp -R "$data" /media/usb/
     mv "$data" /root/before
-    cp -r /media/usb/cave-home /var/lib/
+    cp -R /media/usb/cave-home /var/lib/
     systemctl start cave-home
     the_home_works
     nothing_is_lost
@@ -411,7 +411,7 @@ after_the_restart() {
 
     follow "Remove everything"
     local left
-    left=$(find / -xdev \( -path /trial -o -path /proc -o -path /home -o -path '/var/log' \) -prune \
+    left=$(find / -xdev \( -path /trial -o -path /proc -o -path /home -o -path /media -o -path /root -o -path '/var/log' \) -prune \
         -o -name '*cave-home*' -print)
     # The user stays, as with other packages: a file somewhere may be its own.
     same "$left" "" "what is left"
@@ -424,6 +424,8 @@ after_the_restart() {
     done
 
     step "From a unit that was copied by hand, with a user of systemd's own"
+    # On that computer there was no package before, and no user of it.
+    userdel cave-home
     dpkg-deb --extract newer.deb by-hand
     install -m 755 by-hand/usr/bin/cave-home /usr/local/bin/
     install -m 644 by-hand.service /etc/systemd/system/cave-home.service
@@ -431,11 +433,13 @@ after_the_restart() {
     systemctl enable --quiet --now cave-home
     soon answers
     [ -L "$data" ] || fail "the trial did not get the folder of such a unit"
+    grep --quiet '^cave-home:' /etc/passwd && fail "the user is not one of systemd's own"
     password > /trial/password
     apt-get install --yes ./newer.deb </dev/null >/tmp/said 2>&1 || { cat /tmp/said; fail "the installation"; }
     # The old unit comes before that of the package, and the package says so.
     said "sudo mv /etc/systemd/system/cave-home.service"
-    sed -n 's/^ *sudo //p' /tmp/said > /tmp/advice
+    # apt ends its lines for a terminal.
+    tr -d '\r' < /tmp/said | sed -n 's/^ *sudo //p' > /tmp/advice
     bash -e /tmp/advice || fail "the advice of the package"
     the_home_works
     same "$(password)" "$(cat /trial/password)" "the password"
