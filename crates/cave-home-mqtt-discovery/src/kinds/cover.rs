@@ -48,6 +48,126 @@ enum Movement {
     Closing,
 }
 
+/// The fields that say where the slats let the most light in and where none,
+/// in percent, and at which angles they are at both ends.
+const PLACES: [&str; 4] = [
+    "tilt_start_angle",
+    "tilt_end_angle",
+    "open_tilt_position",
+    "closed_tilt_positions",
+];
+/// The same in the numbers of the device, as it was before.
+const VALUES: [&str; 2] = ["tilt_opened_value", "tilt_closed_value"];
+
+/// Where the slats are open and where they are closed, in percent. Those that
+/// are flat halfway are closed at both ends.
+#[derive(Clone)]
+struct Slats {
+    open: u8,
+    closed: Vec<u8>,
+    /// The angles at 0 and at 100 percent; flat is 0 degrees.
+    angles: Option<(i32, i32)>,
+}
+
+impl Slats {
+    /// `None` if the device does not say it in these words.
+    fn read(fields: Fields<'_>) -> Result<Option<Self>, Problem> {
+        let Some(place) = PLACES.into_iter().find(|name| fields.has(name)) else {
+            return Ok(None);
+        };
+        if let Some(value) = VALUES.into_iter().find(|name| fields.has(name)) {
+            return Err(Problem::NotTogether(place, value));
+        }
+        let start = fields.whole_in("tilt_start_angle", -90..=90)?;
+        let end = fields.whole_in("tilt_end_angle", -90..=90)?;
+        if start == end && start.is_some() || start.is_some() != end.is_some() {
+            return Err(Problem::NotTogether("tilt_start_angle", "tilt_end_angle"));
+        }
+        let angles = start.zip(end);
+        let open = fields.whole_in("open_tilt_position", 0..=100)?;
+        let open = open.and_then(|open| u8::try_from(open).ok());
+        let open = open.unwrap_or_else(|| angles.map_or(100, |angles| flat(angles).unwrap_or(100)));
+        let closed = match fields.list("closed_tilt_positions") {
+            Some(given) => closed(&given).ok_or(Problem::Value("closed_tilt_positions"))?,
+            None => match angles {
+                Some((start, end)) if start.abs() == end.abs() => vec![0, 100],
+                Some((start, end)) if start.abs() > end.abs() => vec![0],
+                Some(_) => vec![100],
+                None => other_end(open),
+            },
+        };
+        if closed.contains(&open) {
+            return Err(Problem::NotTogether(
+                "open_tilt_position",
+                "closed_tilt_positions",
+            ));
+        }
+        Ok(Some(Self {
+            open,
+            closed,
+            angles,
+        }))
+    }
+
+    /// The same from the numbers `open` and `closed` of the device, in percent.
+    fn from_values(open: Option<i32>, closed: Option<i32>) -> Self {
+        let percent = |value: Option<i32>| u8::try_from(value?.clamp(0, 100)).ok();
+        let open = percent(open).unwrap_or(100);
+        let closed = percent(closed).unwrap_or(0);
+        let ends = if [0, 100].contains(&closed) {
+            vec![closed]
+        } else {
+            other_end(open)
+        };
+        let (open, closed) = if ends.contains(&open) {
+            (100, vec![0])
+        } else {
+            (open, ends)
+        };
+        Self {
+            open,
+            closed,
+            angles: None,
+        }
+    }
+
+    /// Where they are closed next when they are at `tilt`.
+    fn nearest_closed(&self, tilt: Option<i32>) -> u8 {
+        match (&*self.closed, self.angles) {
+            (&[one], _) => one,
+            (_, Some((start, end))) if start.abs() > end.abs() => 0,
+            (_, Some((start, end))) if start.abs() < end.abs() => 100,
+            _ if tilt.is_some_and(|tilt| tilt > 50) => 100,
+            _ => 0,
+        }
+    }
+}
+
+/// Where slats with these angles at the ends are flat, or as flat as they get.
+fn flat((start, end): (i32, i32)) -> Option<u8> {
+    let place = f64::from(-start) * 100.0 / f64::from(end - start);
+    u8::try_from(text::whole(place.round_ties_even().clamp(0.0, 100.0))?).ok()
+}
+
+/// The ends in `given`, each once.
+fn closed(given: &[&Json]) -> Option<Vec<u8>> {
+    let ends = given.iter().map(|end| match end.as_i64() {
+        Some(0) => Some(0),
+        Some(100) => Some(100),
+        _ => None,
+    });
+    let mut ends: Vec<u8> = ends.collect::<Option<_>>()?;
+    let count = ends.len();
+    ends.sort_unstable();
+    ends.dedup();
+    (count > 0 && count == ends.len()).then_some(ends)
+}
+
+/// Where slats are closed that are open at `open` and do not say more.
+fn other_end(open: u8) -> Vec<u8> {
+    vec![if open == 0 { 100 } else { 0 }]
+}
+
 #[derive(Clone)]
 pub struct Cover {
     class: Option<&'static str>,
@@ -76,9 +196,10 @@ pub struct Cover {
     tilt_command_topic: Option<String>,
     tilt_command_template: Option<Template>,
     tilt_scale: Scale,
-    /// The numbers of the device for a tilt that is open and closed.
-    tilt_open: i32,
-    tilt_closed: i32,
+    slats: Slats,
+    /// The numbers of the device for a tilt that is open and closed, `None` if
+    /// it says that in percent.
+    tilt_values: Option<(i32, i32)>,
     is_assumed: bool,
     is_tilt_assumed: bool,
     /// Whether the home is to assume the tilt whatever the device says.
@@ -90,7 +211,14 @@ pub struct Cover {
 }
 
 impl Kind for Cover {
-    const OWN_ATTRIBUTES: &'static [&'static str] = &["current_position", "current_tilt_position"];
+    const OWN_ATTRIBUTES: &'static [&'static str] = &[
+        "closed_tilt_positions",
+        "current_position",
+        "current_tilt_position",
+        "open_tilt_position",
+        "tilt_end_angle",
+        "tilt_start_angle",
+    ];
 
     fn read(fields: Fields<'_>) -> Result<Self, Problem> {
         for (field, topic) in [
@@ -134,6 +262,15 @@ impl Kind for Cover {
         if tilt_scale.length().is_none() {
             return Err(Problem::NotTogether("tilt_min", "tilt_max"));
         }
+        let [open_value, closed_value] = VALUES;
+        let open_value = fields.whole(open_value, 100)?;
+        let closed_value = fields.whole(closed_value, 0)?;
+        let given = Slats::read(fields)?;
+        let tilt_values = given.is_none().then_some((open_value, closed_value));
+        let slats = given.unwrap_or_else(|| {
+            let percent = |value| tilt_percent(tilt_scale, value);
+            Slats::from_values(percent(open_value), percent(closed_value))
+        });
         // Nothing it could say anything on.
         let is_mute = position_topic.is_none() && state_topic.is_none() && tilt_topic.is_none();
         let is_tilt_always_assumed = fields.is("tilt_optimistic", false)?;
@@ -160,8 +297,8 @@ impl Kind for Cover {
             tilt_template: fields.template_with("tilt_status_template", &LIMITS)?,
             tilt_command_template: fields.template_with("tilt_command_template", &TILT_NAMES)?,
             tilt_scale,
-            tilt_open: fields.whole("tilt_opened_value", 100)?,
-            tilt_closed: fields.whole("tilt_closed_value", 0)?,
+            slats,
+            tilt_values,
             is_assumed: fields.is("optimistic", false)? || is_mute,
             is_tilt_assumed: is_tilt_always_assumed || tilt_topic.is_none(),
             is_tilt_always_assumed,
@@ -214,27 +351,48 @@ impl Kind for Cover {
             (None, Some(false)) => Some("open"),
             (None, None) => None,
         };
-        Look::new(state)
+        let look = Look::new(state)
             .with("is_closed", self.is_closed)
             .with("supported_features", self.features)
             .with_some("device_class", self.class)
             .with_some("current_position", self.position)
             .with_some("current_tilt_position", self.tilt)
-            .assumed(self.is_assumed)
+            .assumed(self.is_assumed);
+        if self.features & TILT == 0 {
+            return look;
+        }
+        let Slats {
+            open,
+            closed,
+            angles,
+        } = &self.slats;
+        look.with("open_tilt_position", *open)
+            .with("closed_tilt_positions", closed.clone())
+            .with_some("tilt_start_angle", angles.map(|(start, _)| start))
+            .with_some("tilt_end_angle", angles.map(|(_, end)| end))
     }
 
     fn ask(&mut self, wish: &Wish, around: &Around<'_>) -> Result<Vec<Told>, AskError> {
+        let place = match wish {
+            Wish::OpenTilt => Some(self.slats.open),
+            Wish::CloseTilt => Some(self.slats.nearest_closed(self.tilt)),
+            _ => None,
+        };
+        let place = place.filter(|_| self.tilt_values.is_none());
+        let place = place.map(Wish::TiltPosition);
+        let wish = place.as_ref().unwrap_or(wish);
+        let (tilt_open, tilt_closed) = self.tilt_values.unwrap_or((100, 0));
         let told = match wish {
             Wish::Open => self.tell(self.open.as_ref(), OPEN)?,
             Wish::Close => self.tell(self.close.as_ref(), CLOSE)?,
             Wish::Stop => self.tell(self.stop.as_ref(), STOP)?,
             Wish::Position(percent) => self.tell_position(*percent, around)?,
-            Wish::OpenTilt => self.tell_tilt(self.tilt_open, self.tilt_open, around)?,
-            Wish::CloseTilt => self.tell_tilt(self.tilt_closed, self.tilt_closed, around)?,
+            Wish::OpenTilt => self.tell_tilt(tilt_open, tilt_open, around)?,
+            Wish::CloseTilt => self.tell_tilt(tilt_closed, tilt_closed, around)?,
             Wish::TiltPosition(percent) => {
                 let value = text::whole(self.tilt_scale.value(*percent).round_ties_even());
                 let value = value.and_then(|value| i32::try_from(value).ok());
-                let value = value.unwrap_or(self.tilt_closed);
+                let value = value.unwrap_or(tilt_closed);
                 self.tell_tilt((*percent).into(), value, around)?
             }
             Wish::StopTilt => {
@@ -344,11 +502,6 @@ impl Cover {
         Some(())
     }
 
-    fn tilt_percent(&self, value: i32) -> Option<i32> {
-        let percent = self.tilt_scale.percent(value.into())?;
-        i32::try_from(text::whole(percent)?).ok()
-    }
-
     fn tell(&self, word: Option<&String>, feature: u32) -> Result<Told, AskError> {
         let is_there = self.features & feature != 0;
         let told = self.command_topic.clone().zip(word.cloned());
@@ -386,9 +539,12 @@ impl Cover {
     /// Be as `wish` says, where the device does not say how it is.
     fn assume(&mut self, wish: &Wish) {
         if self.is_tilt_assumed {
+            let percent = |value: fn((i32, i32)) -> i32| {
+                tilt_percent(self.tilt_scale, value(self.tilt_values?))
+            };
             match wish {
-                Wish::OpenTilt => self.tilt = self.tilt_percent(self.tilt_open),
-                Wish::CloseTilt => self.tilt = self.tilt_percent(self.tilt_closed),
+                Wish::OpenTilt => self.tilt = percent(|(open, _)| open),
+                Wish::CloseTilt => self.tilt = percent(|(_, closed)| closed),
                 Wish::TiltPosition(percent) => self.tilt = Some((*percent).into()),
                 _ => {}
             }
@@ -409,4 +565,9 @@ impl Cover {
         self.movement = None;
         self.position = position.or(self.position);
     }
+}
+
+/// The number `value` of the device for a tilt in percent.
+fn tilt_percent(scale: Scale, value: i32) -> Option<i32> {
+    i32::try_from(text::whole(scale.percent(value.into())?)?).ok()
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The fields of an announcement, read as Home Assistant reads them
-//! (`helpers/config_validation.py` and `components/mqtt/util.py`, release
-//! 2026.5.2): a text can be a number, a number a text, and `yes` is true.
+//! (`helpers/config_validation.py` and `components/mqtt/util.py`): a text can
+//! be a number, a number a text, and `yes` is true.
 //!
 //! What cannot be read that way is a [`Problem`], and the announcement is left
 //! out as a whole. A field nobody knows does no harm.
@@ -11,6 +11,7 @@ use crate::text;
 use cave_home_mqtt::broker::topic::{valid_topic_filter, valid_topic_name};
 use serde_json::{Map, Value};
 use std::fmt;
+use std::ops::RangeInclusive;
 
 /// Why an announcement is left out: the rest of a sentence that begins with
 /// what cannot be shown. It names what is ours, a field, and never what the
@@ -196,6 +197,18 @@ impl<'a> Fields<'a> {
     pub fn whole(self, name: &'static str, default: i32) -> Result<i32, Problem> {
         let read = |value: &Value| i32::try_from(value.as_i64()?).ok();
         Ok(self.read(name, read)?.unwrap_or(default))
+    }
+
+    /// A whole number in `range` that is written as one, if it is there.
+    pub fn whole_in(
+        self,
+        name: &'static str,
+        range: RangeInclusive<i32>,
+    ) -> Result<Option<i32>, Problem> {
+        self.read(name, |value| {
+            let value = i32::try_from(value.as_i64()?).ok();
+            value.filter(|value| range.contains(value))
+        })
     }
 
     /// One of `known`, in small letters or not.
