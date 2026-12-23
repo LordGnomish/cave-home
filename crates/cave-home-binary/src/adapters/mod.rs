@@ -25,6 +25,7 @@ mod opengarage;
 mod presence;
 mod somfy;
 mod tasmota;
+mod vacuums;
 
 use crate::Component;
 use crate::configuration::{HomeSettings, Reading};
@@ -49,6 +50,7 @@ const ALL: &[Entry] = &[
     entry::<knx::Knx>(),
     entry::<somfy::Somfy>(),
     entry::<opengarage::OpenGarage>(),
+    entry::<vacuums::Robots>(),
     entry::<messages::Messages>(),
 ];
 

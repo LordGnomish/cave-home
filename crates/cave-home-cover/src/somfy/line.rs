@@ -14,6 +14,7 @@ use cave_home_freeathome::tls::{Fingerprint, provider};
 use reqwest::header::{AUTHORIZATION, HeaderValue};
 use reqwest::{Client, RequestBuilder};
 use rustls::ClientConfig;
+use rustls::client::Resumption;
 use serde_json::{Value, json};
 use std::fmt;
 use std::sync::Arc;
@@ -109,12 +110,14 @@ impl Line {
         known: Option<Fingerprint>,
     ) -> Result<Self, String> {
         let certificate = AccessPointCertificate::new(known);
-        let settings = ClientConfig::builder_with_provider(provider())
+        let mut settings = ClientConfig::builder_with_provider(provider())
             .with_safe_default_protocol_versions()
             .map_err(|error| error.to_string())?
             .dangerous()
             .with_custom_certificate_verifier(certificate.clone())
             .with_no_client_auth();
+        // Every connection shows its certificate.
+        settings.resumption = Resumption::disabled();
         let http = http::client()
             .use_preconfigured_tls(settings)
             .build()

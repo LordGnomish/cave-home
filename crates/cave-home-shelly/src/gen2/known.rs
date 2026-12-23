@@ -3,7 +3,7 @@
 //! itself.
 
 use crate::thing::{mac, version};
-use crate::value::{Fields, at, is_yes, overlay, text};
+use crate::value::{Fields, LONGEST_SLEEP, at, is_yes, overlay, text};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::Duration;
@@ -22,7 +22,8 @@ pub struct Info {
     pub generation: u64,
     /// `1.4.4`
     pub version: String,
-    /// What it wants a password for, `None` if it has none.
+    /// What it wants a password for, which is what it calls itself. `None` if
+    /// it has none.
     pub realm: Option<String>,
     /// The name on the box, of a device that carries it with it.
     pub product: Option<String>,
@@ -31,14 +32,13 @@ pub struct Info {
 impl Info {
     pub fn read(said: &Value) -> Option<Self> {
         let id = text(said, &["id"])?;
-        let realm = text(said, &["auth_domain"]).unwrap_or(id);
         Some(Self {
             id: id.to_owned(),
             mac: mac(text(said, &["mac"])?)?,
             model: text(said, &["model"]).unwrap_or_default().to_owned(),
             generation: at(said, &["gen"])?.as_u64()?,
             version: text(said, &["ver"]).unwrap_or_default().to_owned(),
-            realm: is_yes(said, &["auth_en"]).then(|| realm.to_owned()),
+            realm: is_yes(said, &["auth_en"]).then(|| id.to_owned()),
             product: text(said, &["jwt", "n"]).map(str::to_owned),
         })
     }
@@ -80,15 +80,30 @@ impl Known {
 
     /// The same with nothing in it that the home does not show.
     pub fn for_file(&self) -> Self {
-        let shown = |all: &Value| {
-            let all = all.as_object().into_iter().flatten();
-            let shown = all.filter(|(key, _)| *key == "sys" || key.contains(':'));
-            let shown = shown.map(|(key, value)| (key.clone(), value.clone()));
-            Value::Object(shown.collect())
+        let shown = |all: &Value, of_all: &[&str]| {
+            let named = all.as_object().into_iter().flatten();
+            let named = named.filter(|(key, _)| key.contains(':'));
+            let mut shown: Fields = named
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
+            let sys = of_all.iter().filter_map(|name| {
+                let value = at(all, &["sys", name])?;
+                Some(((*name).to_owned(), value.clone()))
+            });
+            shown.insert("sys".to_owned(), Value::Object(sys.collect()));
+            Value::Object(shown)
         };
+        // Where the house is, is not in there.
+        let settings = ["device", "ui_data", "cfg_rev"];
+        let status = [
+            "wakeup_period",
+            "cfg_rev",
+            "available_updates",
+            "relay_in_thermostat",
+        ];
         Self {
-            config: shown(&self.config),
-            status: shown(&self.status),
+            config: shown(&self.config, &settings),
+            status: shown(&self.status, &status),
             ..self.clone()
         }
     }
@@ -101,7 +116,7 @@ impl Known {
     /// How often it wakes up, `None` if it does not sleep.
     pub fn sleeps(&self) -> Option<Duration> {
         let seconds = at(&self.status, &["sys", "wakeup_period"])?.as_u64()?;
-        (seconds > 0).then(|| Duration::from_secs(seconds))
+        (seconds > 0).then(|| Duration::from_secs(seconds).min(LONGEST_SLEEP))
     }
 
     /// The number of its settings, which is another one after each change: of
@@ -123,6 +138,37 @@ impl Known {
         }
     }
 
+    /// Take the whole status of some parts: what one of them does not name any
+    /// more is over. An error is named only while there is one.
+    pub fn is_wholly(&mut self, news: Fields) {
+        if let Value::Object(status) = &mut self.status {
+            for (name, _) in news.iter().filter(|(_, part)| part.is_object()) {
+                if let Some(known) = status.get_mut(name) {
+                    *known = Value::Object(Fields::new());
+                }
+            }
+        }
+        self.is_now(news);
+    }
+
+    /// Know the components that `before` had, where the device has not said
+    /// anything else about them.
+    pub fn keep_extra(&mut self, before: &Self) {
+        for key in before.extra.iter().filter(|key| !self.extra.contains(*key)) {
+            for (all, known) in [
+                (&mut self.config, &before.config),
+                (&mut self.status, &before.status),
+            ] {
+                all[key.as_str()] = known[key.as_str()].clone();
+            }
+        }
+        for key in &before.extra {
+            if !self.extra.contains(key) {
+                self.extra.push(key.clone());
+            }
+        }
+    }
+
     /// Take a page of the components a household has made or paired
     /// (`Shelly.GetComponents`).
     pub fn learn(&mut self, components: &[Value]) {
@@ -139,12 +185,13 @@ impl Known {
                 }
                 self.extra.push(key.to_owned());
             }
-            let status = part("status").unwrap_or_default();
-            for (all, news) in [(&mut self.config, config), (&mut self.status, status)] {
-                if let Value::Object(all) = all {
-                    let news = Fields::from_iter([(key.to_owned(), Value::Object(news))]);
-                    overlay(all, news);
-                }
+            if let Value::Object(all) = &mut self.config {
+                let news = Fields::from_iter([(key.to_owned(), Value::Object(config))]);
+                overlay(all, news);
+            }
+            if let Value::Object(all) = &mut self.status {
+                let status = part("status").unwrap_or_default();
+                all.insert(key.to_owned(), Value::Object(status));
             }
         }
     }

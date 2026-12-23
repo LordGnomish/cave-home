@@ -4,7 +4,8 @@
 use crate::broker::kept::Pressing;
 use std::time::{Duration, Instant};
 
-/// How long changes are collected before they are written together.
+/// How long changes are collected before they are written together. A time so
+/// long that no clock gets there, [`Duration::MAX`] for example, is never.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SaveTimes {
     /// How long after the first change that is [`Pressing::Soon`] it is written:
@@ -54,9 +55,9 @@ pub struct Schedule {
     later: Option<Instant>,
     /// When something was written last because it was [`Pressing::Soon`].
     last: Option<Instant>,
-    /// The disk has failed: when to try again, and the pause after the next
-    /// failure.
-    failed: Option<(Instant, Duration)>,
+    /// The disk has failed: when to try again, `None` for never, and the pause
+    /// after the next failure.
+    failed: Option<(Option<Instant>, Duration)>,
 }
 
 impl Schedule {
@@ -83,14 +84,21 @@ impl Schedule {
     /// When to save, `None` when there is nothing to be saved.
     #[must_use]
     pub fn due(&self) -> Option<Instant> {
-        let soon = self.soon.map(|since| {
-            let earliest = since + self.times.soon;
-            self.last
-                .map_or(earliest, |last| earliest.max(last + self.times.apart))
+        let soon = self.soon.and_then(|since| {
+            let earliest = since.checked_add(self.times.soon)?;
+            match self.last {
+                Some(last) => Some(earliest.max(last.checked_add(self.times.apart)?)),
+                None => Some(earliest),
+            }
         });
-        let later = self.later.map(|since| since + self.times.later);
+        let later = self
+            .later
+            .and_then(|since| since.checked_add(self.times.later));
         let due = soon.into_iter().chain(later).min()?;
-        Some(self.failed.map_or(due, |(again, _)| due.max(again)))
+        match self.failed {
+            Some((again, _)) => Some(due.max(again?)),
+            None => Some(due),
+        }
     }
 
     /// Saving begins at `now`. What changes from here on is for the next time.
@@ -108,7 +116,9 @@ impl Schedule {
         if has_failed {
             let first = self.times.apart;
             let pause = before.map_or(first, |(_, pause)| pause);
-            self.failed = Some((now + pause, (first * LONGEST_PAUSE).min(pause * 2)));
+            let longest = first.saturating_mul(LONGEST_PAUSE);
+            let next = pause.saturating_mul(2).min(longest);
+            self.failed = Some((now.checked_add(pause), next));
             self.soon.get_or_insert(now);
         }
         before.is_some() != has_failed

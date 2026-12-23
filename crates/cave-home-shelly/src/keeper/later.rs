@@ -141,7 +141,7 @@ impl Keeper {
             let news = Value::Object(status.clone());
             let revision = at(&news, &["sys", "cfg_rev"]).and_then(Value::as_u64);
             if revision.is_some() && revision == known.revisions().0 {
-                known.is_now(status.clone());
+                known.is_wholly(status.clone());
                 talk.id = Some(known.info.id.clone());
                 talk.revision = revision;
                 let mac = known.info.mac.clone();
@@ -167,14 +167,12 @@ impl Keeper {
             return Err(End::Trouble(Trouble::TooOld));
         }
         talk.id = Some(info.id.clone());
-        if talk.digest.is_none() {
+        // On a line it has opened itself it wants none.
+        if talk.digest.is_none() && !talk.is_call {
             talk.digest = match (&info.realm, &self.password) {
                 (Some(realm), Some(password)) => Some(Digest::new(realm, password)),
-                // On a line it has opened itself it wants none.
-                (Some(_), None) if !talk.is_call => {
-                    return Err(End::Trouble(Trouble::NoPassword));
-                }
-                _ => None,
+                (Some(_), None) => return Err(End::Trouble(Trouble::NoPassword)),
+                (None, _) => None,
             };
         }
         let config = self.need(talk, "Shelly.GetConfig", None).await?;
@@ -190,10 +188,8 @@ impl Keeper {
         let sleeps = known.sleeps().is_some();
         talk.coming = Some(known);
         // One that sleeps has no time for more, and has none.
-        if !sleeps {
-            self.read_components(talk).await?;
-        }
-        let Some(known) = talk.coming.take() else {
+        let has_all = sleeps || self.read_components(talk).await?;
+        let Some(mut known) = talk.coming.take() else {
             return Ok(());
         };
         if talk.is_call && !sleeps && self.address.is_none() {
@@ -203,9 +199,17 @@ impl Keeper {
         }
         talk.revision = known.revisions().1;
         let mac = known.info.mac.clone();
+        if let (Some(Known::Later(before)), false) = (&self.known, has_all) {
+            known.keep_extra(before);
+        }
         self.known = Some(Known::Later(known));
         self.show_later(talk)?;
-        self.shown.forget(&mac, |_, _| true)?;
+        if has_all {
+            self.shown.forget(&mac, |_, _| true)?;
+        } else {
+            // It has not said what else it has, so nothing of it is gone.
+            talk.read_at = Some(Instant::now() + self.pace().look);
+        }
         self.is_here();
         if sleeps {
             self.introduce(talk).await?;
@@ -215,8 +219,10 @@ impl Keeper {
     }
 
     /// Read the components a household has made or paired, page by page.
-    async fn read_components(&mut self, talk: &mut Talk) -> Result<(), End> {
+    /// Returns whether the device has said all of them.
+    async fn read_components(&mut self, talk: &mut Talk) -> Result<bool, End> {
         let mut count = 0;
+        let mut has_all = true;
         for _ in 0..PAGES {
             let params = json!({
                 "dynamic_only": true, "include": ["status", "config"], "offset": count,
@@ -224,9 +230,13 @@ impl Keeper {
             let answer = self
                 .call(talk, "Shelly.GetComponents", Some(fields(params)))
                 .await?;
-            // Not every device has some.
-            let Ok(page) = answer else {
-                break;
+            let page = match answer {
+                Ok(page) => page,
+                // Not every device has some. Another one is busy.
+                Err(failure) => {
+                    has_all = failure.is_unknown_method();
+                    break;
+                }
             };
             let components = page["components"].as_array().cloned().unwrap_or_default();
             let known = match (&mut talk.coming, &mut self.known) {
@@ -241,7 +251,8 @@ impl Keeper {
                 break;
             }
         }
-        self.read_valves(talk).await
+        self.read_valves(talk).await?;
+        Ok(has_all)
     }
 
     /// Whether the valves of radiators behind a gateway follow it, which only
@@ -296,7 +307,7 @@ impl Keeper {
     async fn look(&mut self, talk: &mut Talk) -> Result<(), End> {
         let status = self.need(talk, "Shelly.GetStatus", None).await?;
         if let Some(Known::Later(known)) = &mut self.known {
-            known.is_now(fields(status));
+            known.is_wholly(fields(status));
             if !known.extra.is_empty() {
                 self.read_components(talk).await?;
             }
@@ -317,7 +328,7 @@ impl Keeper {
             let params = Some(fields(json!({"id": id})));
             let status = self.call(talk, "Cover.GetStatus", params).await?;
             if let (Ok(status), Some(Known::Later(known))) = (status, &mut self.known) {
-                known.is_now(Fields::from_iter([(format!("cover:{id}"), status)]));
+                known.is_wholly(Fields::from_iter([(format!("cover:{id}"), status)]));
             }
         }
         self.has_news(talk)
@@ -361,11 +372,16 @@ impl Keeper {
     fn apply(&mut self, talk: &mut Talk, method: &str, params: Fields) -> Result<(), End> {
         match method {
             "NotifyStatus" | "NotifyFullStatus" => {
+                let take = if method == "NotifyFullStatus" {
+                    known::Known::is_wholly
+                } else {
+                    known::Known::is_now
+                };
                 if let Some(coming) = &mut talk.coming {
-                    coming.is_now(params.clone());
+                    take(coming, params.clone());
                 }
                 if let Some(Known::Later(known)) = &mut self.known {
-                    known.is_now(params);
+                    take(known, params);
                     self.has_news(talk)?;
                 }
                 Ok(())

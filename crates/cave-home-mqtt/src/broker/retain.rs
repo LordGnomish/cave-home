@@ -46,7 +46,7 @@ pub struct RetainedMessage {
 
 /// The memory `message` counts as on `topic`, in bytes. Both have the topic
 /// name, the store and the index of the messages whose time is limited.
-fn memory_of(topic: &str, message: &RetainedMessage) -> usize {
+pub(super) fn memory_of(topic: &str, message: &RetainedMessage) -> usize {
     outgoing::PLACE_WAITING
         + 2 * memory::allocation(topic.len())
         + memory::binary(&message.payload)
