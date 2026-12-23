@@ -845,6 +845,21 @@ mod tests {
     }
 
     #[test]
+    fn a_port_that_cannot_be_opened_comes_with_what_to_do() {
+        use std::io::{Error, ErrorKind};
+        let why = |port, kind| cannot_open("0.0.0.0", port, "--portal-port", &Error::from(kind));
+        let low = why(80, ErrorKind::PermissionDenied);
+        assert!(low.contains("from 1024 to 65535"), "{low}");
+        assert!(low.contains("`--portal-port`"), "{low}");
+        // This is no question of the number.
+        let other = why(8123, ErrorKind::PermissionDenied);
+        assert!(other.contains("cannot be opened"), "{other}");
+        assert!(!other.contains("1024"), "{other}");
+        let taken = why(80, ErrorKind::AddrInUse);
+        assert!(taken.contains("already in use"), "{taken}");
+    }
+
+    #[test]
     fn a_server_without_settings_listens_where_one_with_the_defaults_does() -> TestResult {
         let server = RuntimeConfig::server(node());
         assert_eq!(server.bind_addr, "127.0.0.1");

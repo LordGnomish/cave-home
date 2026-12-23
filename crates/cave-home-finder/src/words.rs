@@ -183,6 +183,9 @@ mod tests {
         ];
         let troubles = [
             Trouble::NoNetwork,
+            Trouble::NetworksUnknown {
+                reason: "no".to_owned(),
+            },
             Trouble::CannotListen {
                 network: "eth0".to_owned(),
                 reason: "no".to_owned(),

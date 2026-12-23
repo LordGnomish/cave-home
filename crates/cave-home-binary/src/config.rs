@@ -576,6 +576,15 @@ mod tests {
     }
 
     #[test]
+    fn a_name_that_is_not_allowed_comes_with_the_letters_that_are() {
+        let mut flags = flags_layer();
+        flags.node_name = Some("Zuhause-Müller".to_owned());
+        let refused = Config::from_layers(&[ConfigLayer::defaults(), flags]);
+        let said = refused.map_or_else(|error| error.to_string(), |_| String::new());
+        assert!(said.contains("the letters a to z"), "{said}");
+    }
+
+    #[test]
     fn defaults_alone_resolve_to_a_valid_hub() -> TestResult {
         let cfg = Config::from_layers(&[ConfigLayer::defaults()])?;
         assert_eq!(cfg.node_name, "cave-home");

@@ -465,3 +465,36 @@ impl Engine {
         self.tell_troubles();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{Folder, TestResult};
+    use std::io;
+
+    /// The system does not say which networks there are, as in a service that
+    /// may not ask. Nobody would know why nothing is found.
+    #[test]
+    fn a_person_hears_that_the_networks_are_not_known() -> TestResult {
+        let folder = Folder::new()?;
+        let mut config = Config::new(folder.path().to_owned());
+        config.sticks = None;
+        let now = Instant::now();
+        let book = Book::new(Kept::default(), config.settle, now);
+        let shared = Arc::new(Mutex::new(Shared {
+            list: Vec::new(),
+            troubles: Vec::new(),
+            changes: None,
+        }));
+        let store = Store::new(folder.path().to_owned());
+        let mut engine = Engine::new(config, book, store, Arc::clone(&shared));
+        engine.take_networks(Err(io::Error::other("not allowed")), now);
+        let trouble = Trouble::NetworksUnknown {
+            reason: "not allowed".to_owned(),
+        };
+        assert_eq!(shared.lock().troubles, [trouble]);
+        engine.take_networks(Ok(Vec::new()), now);
+        assert_eq!(shared.lock().troubles, [Trouble::NoNetwork]);
+        Ok(())
+    }
+}
