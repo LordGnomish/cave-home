@@ -125,3 +125,21 @@ impl fmt::Debug for Clock {
             .finish()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use time::macros::datetime;
+    use tokio::time::Instant;
+
+    /// Somebody can say how long to wait and wait later.
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_counts_from_the_moment_it_is_made() {
+        let hands = TestClock::at(datetime!(2026-12-24 9:00 UTC));
+        let began = Instant::now();
+        let wait = hands.clock().sleep(Duration::from_secs(30));
+        hands.pass(Duration::from_secs(20));
+        wait.await;
+        assert_eq!(began.elapsed().as_secs(), 10);
+    }
+}

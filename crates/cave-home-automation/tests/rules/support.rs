@@ -165,11 +165,20 @@ impl Home {
     /// as long as the handle is held.
     pub fn contexts(&self) -> (ListenerHandle, UnboundedReceiver<String>) {
         let (write, contexts) = unbounded_channel();
-        let note = move |event: &Event| {
+        let listening = self.listen("call_service", move |event| {
             let _ = write.send(event.context.id.clone());
-        };
-        let listening = self.bus.async_listen_dyn("call_service", Arc::new(note));
+        });
         (listening, contexts)
+    }
+
+    /// Calls `note` for every event of this kind, for as long as the handle is
+    /// held.
+    pub fn listen(
+        &self,
+        event_type: &str,
+        note: impl Fn(&Event) + Send + Sync + 'static,
+    ) -> ListenerHandle {
+        self.bus.async_listen_dyn(event_type, Arc::new(note))
     }
 
     /// Takes the rule that was added first out of the home.

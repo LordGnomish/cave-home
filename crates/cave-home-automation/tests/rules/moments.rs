@@ -295,6 +295,14 @@ async fn a_small_step_over_the_time_does_not_lose_it() -> TestResult {
     let ran = home.moments(MINUTE).await;
     assert_eq!(ran.len(), 1, "{ran:?}");
     assert_eq!(home.moments(DAY - 2 * MINUTE).await, NOTHING);
+
+    // Also if the timer has looked at the clock a moment before.
+    let hands = TestClock::at(datetime!(2026-12-24 6:59:50 +3));
+    let mut home = hens_by(&hands, vec![at("07:00")])?;
+    assert_eq!(home.moments(5).await, NOTHING);
+    hands.set(datetime!(2026-12-24 7:00:08 +3));
+    let ran = home.moments(MINUTE).await;
+    assert_eq!(ran.len(), 1, "{ran:?}");
     Ok(())
 }
 
@@ -458,6 +466,38 @@ async fn a_thousand_rules_share_one_timer() -> TestResult {
     Ok(())
 }
 
+/// The timer sleeps for the others when a rule is made that comes before them.
+#[tokio::test(start_paused = true)]
+async fn a_new_rule_can_be_the_next() -> TestResult {
+    let start = datetime!(2026-12-24 6:59:00 +3);
+    let mut home = hens(start, "Europe/Istanbul", vec![at("08:30")])?;
+    home.wait(10).await;
+    let open = vec![call("cover", "open")];
+    home.add(rule("early", vec![at("06:59:25")], vec![], open))?;
+    assert_eq!(
+        home.moments(MINUTE).await,
+        ["2026-12-24 06:59:25 +03:00"],
+        "at its time, not when the timer looks at the clock again"
+    );
+    Ok(())
+}
+
+/// Several times are over when the timer has its turn: what was due first
+/// begins first, whichever rule was made first.
+#[tokio::test(start_paused = true)]
+async fn rules_that_were_due_in_the_meantime_come_in_their_order() -> TestResult {
+    let hands = TestClock::at(datetime!(2026-12-24 3:30:00 UTC));
+    let mut home = Home::by(hands.clock(), &["test.late", "test.early"])?;
+    for (name, time) in [("late", "05:20"), ("early", "04:10")] {
+        let step = vec![call("test", name)];
+        home.add(rule(name, vec![at(time)], vec![], step))?;
+    }
+    hands.pass(Duration::from_secs(2 * HOUR));
+    home.wait(1).await;
+    assert_eq!(home.called().await, ["test.early", "test.late"]);
+    Ok(())
+}
+
 /// Rules for the same time begin in the order in which they were made.
 #[tokio::test(start_paused = true)]
 async fn rules_for_the_same_time_keep_their_order() -> TestResult {
@@ -547,6 +587,9 @@ async fn a_time_that_is_none_is_refused() -> TestResult {
         assert_eq!(error, format!("config invalid: {reason}"));
     }
     assert_eq!(home.moments(DAY).await, ["2026-12-24 07:00:00 +03:00"]);
+    let hens = home.engine.get("hens").ok_or("the rule is there")?;
+    assert_eq!(hens.config.actions.len(), 1, "it is the one from before");
+    assert_eq!(hens.run_count, 1);
     Ok(())
 }
 
