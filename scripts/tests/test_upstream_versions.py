@@ -95,7 +95,7 @@ class Sources(http.server.ThreadingHTTPServer):
         self.address = f"http://127.0.0.1:{self.server_port}"
 
     def __enter__(self):
-        threading.Thread(target=self.serve_forever, daemon=True).start()
+        threading.Thread(target=self.serve_forever, args=(0.01,), daemon=True).start()
         return self
 
     def __exit__(self, *_):
@@ -108,7 +108,7 @@ def pypi(**releases):
     """PyPI's answer. Each release has a day, a day and "yanked", or no file."""
     answer = {}
     for name, said in releases.items():
-        day, *yanked = (said or "").split()
+        day, _, yanked = (said or "").partition(" ")
         files = [{"upload_time_iso_8601": f"{day}T18:05:22.123456Z", "yanked": bool(yanked)}]
         answer[name.replace("_", ".").removeprefix("v")] = files if day else []
     return Reply({"info": {"version": "9.9.9"}, "releases": answer})
@@ -148,7 +148,7 @@ class Repository:
             self.write(f"{folder}/parity.manifest.toml",
                        f'[crate]\nname = "cave-home-{name}"\n{says}\n{more}')
         self.write(f"{folder}/Cargo.toml", f'[package]\nname = "cave-home-{name}"\n{cargo}')
-        if program:
+        if program and name not in self.uses:
             self.uses.append(name)
         lines = "\n".join(f'cave-home-{use} = {{ path = "../cave-home-{use}" }}' for use in self.uses)
         self.write("crates/cave-home-binary/Cargo.toml",
@@ -250,6 +250,12 @@ class Manifests(Case):
         self.assertEqual(self.follows("", more='[[upstream]]\nrepo = "example/lamps"\nrelease = "1.0.0"\n'
                                                '[[upstream]]\nrepo = "example/heating"\nsha = "9769b5dc"\n'),
                          [("example/heating", "names no release"), ("example/lamps", "1.0.0")])
+
+    def test_a_second_crate_in_the_same_manifest(self):
+        """One crate has taken in another one, with a table of its own."""
+        self.assertEqual(self.follows('upstream_repo = "example/lamps"\nupstream_release = "1.0.0"', more=(
+                             '[cellar_crate]\nupstream_repo = "example/heating"\nupstream_tag = "v4.0.0"\n')),
+                         [("example/heating", "v4.0.0"), ("example/lamps", "1.0.0")])
 
     def test_a_release_that_only_the_sources_name(self):
         """Some manifests have the release where they say what was read."""
@@ -537,6 +543,14 @@ class Days(Case):
         self.assertEqual(self.row("porch", "example/lamps")["how far behind"], "corrections only")
         self.assertEqual(self.red, [])
 
+    def test_of_a_project_before_0_1_the_third_number_counts(self):
+        """Its first two numbers are zero for ever, and it would never be late."""
+        self.home.crate("porch", 'upstream_repo = "example/lamps"\nupstream_release = "v0.0.36"')
+        self.sources.replies["/pypi/lamps/json"] = pypi(v0_0_36="2026-05-01", v0_0_37="2026-08-01", v0_0_39="2026-12-13")
+        self.look()
+        self.assertEqual(self.row("porch", "example/lamps")["how far behind"], "2 releases, 145 days")
+        self.assertEqual(len(self.red), 1)
+
     def test_the_newest_release(self):
         self.home.crate("porch", 'upstream_repo = "example/lamps"\nupstream_release = "1.2.0"')
         self.look()
@@ -593,6 +607,9 @@ class Editions(Case):
         self.assertEqual((row["ours"], row["newest"], row["how far behind"]),
                          ("2.1", "see https://example.org/door-phones", "somebody looked 90 days ago"))
         self.assertEqual(self.red, [])
+
+    def test_somebody_has_looked_today(self):
+        self.assertEqual(self.doors(0)["how far behind"], "somebody looked today")
 
     def test_nobody_has_looked_for_more_than_90_days(self):
         self.assertEqual(self.doors(91)["how far behind"], "nobody has looked for 91 days")
@@ -718,6 +735,26 @@ class Report(Case):
                          ["shed", "porch", "cellar", "attic", "garden"],
                          "late for longest, late, without a release, up to date, not in the program")
 
+    def test_what_most_crates_follow_comes_first(self):
+        old = 'upstream_repo = "example/heating"\nupstream_release = "4.0.0"'
+        self.home.crate("attic", old)
+        self.home.crate("porch", 'upstream_repo = "example/lamps"\nupstream_release = "1.1.0"')
+        self.home.crate("shed", old)
+        self.look()
+        self.assertEqual([row["crate"].removeprefix("cave-home-") for row in self.rows], ["attic", "shed", "porch"])
+        self.assertEqual([("heating" in reason, "(attic, shed)" in reason) for reason in self.red],
+                         [(True, True), (False, False)])
+
+    def test_who_names_no_release_is_told_whatever_the_source_says(self):
+        self.home.crate("attic", 'upstream_repo = "example/heating"')
+        self.home.crate("porch", 'upstream_repo = "example/lamps"')
+        self.home.crate("shed", 'upstream_repo = "example/lamps"', program=False)
+        self.sources.replies["/pypi/lamps/json"] = Reply("busy", 503)
+        self.look()
+        row = self.row("porch", "example/lamps")
+        self.assertEqual((row["ours"], row["newest"]), ("names no release", "not asked"))
+        self.assertIn("2 crates of the program do not say which release they follow: attic, porch.", self.text)
+
     def test_words_from_elsewhere_stay_in_their_cell(self):
         self.home.crate("porch", 'upstream_repo = "example/lamps"\nupstream_release = "a | b\\n::warning::c <b>"')
         self.look()
@@ -737,6 +774,10 @@ class Report(Case):
         self.assertEqual((done.returncode, done.stderr), (0, ""), done.stdout)
         self.assertIn("follow no other project", done.stdout)
         self.assertEqual(page.read_text(encoding="utf-8"), "What was there before.\n" + done.stdout)
+
+    def test_a_folder_that_is_no_checkout(self):
+        with self.assertRaises(self.versions.Unclear):
+            self.versions.check(self.home.root, before=self.home.root / "docs", today=TODAY)
 
     def test_the_exit_code(self):
         self.home.crate("porch", 'upstream_repo = "example/doors 1.0.0"')
