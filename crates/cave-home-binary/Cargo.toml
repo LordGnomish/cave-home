@@ -53,6 +53,9 @@ cave-home-mqtt                = { path = "../cave-home-mqtt", features = ["runti
 # and the automations (ADR-035).
 cave-home-hub                 = { path = "../cave-home-hub" }
 
+# The sign-in for the household's devices: made at the first start, in a file.
+cave-home-sign-in             = { path = "../cave-home-sign-in" }
+
 # The reader for the rules in the file of the household (`rules`), and what
 # they are made of. The data of their actions are JSON values.
 cave-home-automation          = { path = "../cave-home-automation" }
