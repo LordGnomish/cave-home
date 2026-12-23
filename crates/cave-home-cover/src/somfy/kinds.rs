@@ -2,10 +2,11 @@
 //! What the devices behind a Somfy box are and what moves them.
 //!
 //! The table is the one of the integration `overkiz` of Home Assistant
-//! (Apache-2.0, release 2026.5.2, `COVER_DESCRIPTIONS` in `cover.py`). Two
-//! things are different: a device that can stop can stop whatever it is, and a
-//! motor of which the box does not know what it moves counts as a gate until
-//! the household says what it is.
+//! (Apache-2.0, release 2026.5.2, `COVER_DESCRIPTIONS` in `cover.py`), with
+//! `RTSGeneric` and the two `…Uno` as release 2026.12.3 has them. Two things
+//! are different: a device that can stop can stop whatever it is, and a motor of
+//! which the box does not know what it moves counts as a gate until the
+//! household says what it is.
 
 use super::said::Device;
 use crate::DeviceClass;
@@ -100,7 +101,7 @@ const fn stepwise(key: &'static str, step: &'static [i64], closed: Option<&'stat
 }
 
 /// Those that are told by their `widget`.
-const WIDGETS: [Kind; 10] = [
+const WIDGETS: [Kind; 12] = [
     awning("PergolaHorizontalAwning"),
     awning("PergolaHorizontalAwningUno"),
     // Its lower edge moves by itself, and is shown like slats.
@@ -145,9 +146,20 @@ const WIDGETS: [Kind; 10] = [
         ..kind("DiscreteGateWithPedestrianPosition", DeviceClass::Gate)
     },
     Kind {
+        open: "up",
+        close: "down",
         place: None,
         closed: None,
         ..kind(GENERIC, DeviceClass::Gate)
+    },
+    // These two say "open" when they are closed. Their position is right.
+    Kind {
+        closed: None,
+        ..awning("PositionableHorizontalAwningUno")
+    },
+    Kind {
+        closed: None,
+        ..kind("PositionableRollerShutterUno", DeviceClass::Shutter)
     },
 ];
 

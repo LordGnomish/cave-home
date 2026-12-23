@@ -27,7 +27,8 @@ pub struct Device {
     /// What it is, roughly and exactly: `Awning`, `PositionableHorizontalAwning`.
     pub class: String,
     pub widget: String,
-    pub commands: BTreeSet<String>,
+    /// What it can be asked for, and how many parameters that takes.
+    pub commands: BTreeMap<String, u64>,
     /// What it can say about itself, whether it has or not.
     pub known: BTreeSet<String>,
     pub states: BTreeMap<String, Value>,
@@ -68,7 +69,15 @@ impl Device {
             label: text(&said["label"]).unwrap_or_else(|| url.clone()),
             class: either("uiClass", "uiClass").unwrap_or_default(),
             widget: either("widget", "widgetName").unwrap_or_default(),
-            commands: names(&about["commands"], ["commandName", "name"]),
+            commands: about["commands"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|one| {
+                    let name = text(&one["commandName"]).or_else(|| text(&one["name"]))?;
+                    Some((name, one["nparams"].as_u64().unwrap_or_default()))
+                })
+                .collect(),
             known: names(&about["states"], ["qualifiedName", "name"]),
             states: named_values(&said["states"]),
             attributes: named_values(&said["attributes"]),
@@ -98,7 +107,7 @@ impl Device {
     }
 
     pub fn can(&self, command: &str) -> bool {
-        self.commands.contains(command)
+        self.commands.contains_key(command)
     }
 
     /// Whether it can say `state`, or has.

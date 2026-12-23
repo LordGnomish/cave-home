@@ -512,10 +512,6 @@ fn saved(device: &Device) -> Option<(&'static str, Vec<Value>)> {
         .find(|(command, _)| device.can(command))
 }
 
-/// Commands to which no duration is added (`COMMANDS_WITHOUT_DELAY`,
-/// `executor.py`), of those that are used here.
-const WITHOUT_DURATION: [&str; 2] = ["tiltPositive", "tiltNegative"];
-
 /// `command` in the words of the box.
 ///
 /// # Errors
@@ -579,9 +575,12 @@ pub fn order(
     };
     let order = order.filter(|order| device.can(order.command));
     let mut order = order.ok_or(ControlError::NotSupported)?;
-    if device.protocol() == "rts" && !WITHOUT_DURATION.contains(&order.command) {
-        // It is done at once. Without that the box waits for half a minute and
-        // takes no other order for the same motor.
+    let takes = device.commands.get(order.command).copied();
+    let is_open = takes == u64::try_from(order.parameters.len() + 1).ok();
+    if device.protocol() == "rts" && is_open {
+        // The last one is how long the box waits, and it is done at once.
+        // Without that it is half a minute, in which the motor gets no other
+        // order.
         order.parameters.push(json!(0));
     }
     Ok(order)
