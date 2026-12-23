@@ -26,6 +26,7 @@ use cave_home_binary::names;
 use cave_home_binary::options;
 use cave_home_binary::orders;
 use cave_home_binary::pairing;
+use cave_home_binary::phones;
 use cave_home_binary::server::{self, RuntimeConfig};
 use cave_home_binary::version::BuildInfo;
 
@@ -95,6 +96,10 @@ fn dispatch(command: &Command) -> ExitCode {
         },
         Command::PairHue { address, flags } => match resolve(Some(flags)) {
             Ok(cfg) => pair_hue(Path::new(&cfg.data_dir), address),
+            Err(code) => code,
+        },
+        Command::UnifiPhones { flags } => match resolve(Some(flags)) {
+            Ok(cfg) => unifi_phones(Path::new(&cfg.data_dir)),
             Err(code) => code,
         },
         Command::Order { to, words, flags } => match resolve(Some(flags)) {
@@ -246,6 +251,14 @@ fn pair_hue(folder: &Path, address: &str) -> ExitCode {
     };
     let ask = |what: &str| println!("{what}");
     say(runtime.block_on(pairing::pair_hue(folder, address, ask)))
+}
+
+/// Ask the UniFi console of the home which phones there are.
+fn unifi_phones(folder: &Path) -> ExitCode {
+    match tokio::runtime::Runtime::new() {
+        Ok(runtime) => say(runtime.block_on(phones::list(folder))),
+        Err(error) => say(Err(format!("cave-home cannot ask the console: {error}"))),
+    }
 }
 
 /// Print what a command has found out. What a person has to do something about

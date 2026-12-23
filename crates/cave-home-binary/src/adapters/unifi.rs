@@ -123,6 +123,21 @@ fn settings(section: &Section<'_>, language: Language) -> Result<UnifiConfig, To
     Err(Told)
 }
 
+/// The console in the file as it is now, for a person who asks it something. What the
+/// home is to have of it does not matter then.
+///
+/// # Errors
+/// What is wrong with the section.
+pub fn to_ask(reading: &Reading) -> Result<Option<UnifiConfig>, String> {
+    reading.section_now("unifi", |section| {
+        let (config, has_sign_in) = console(section, Language::default()).ok()?;
+        if !has_sign_in {
+            section.found.problem(&section.one()?.place, NO_SIGN_IN);
+        }
+        Some(config)
+    })
+}
+
 /// What stands in the section, and whether the home can sign in with it.
 fn console(section: &Section<'_>, language: Language) -> Result<(UnifiConfig, bool), Told> {
     let found = section.found;

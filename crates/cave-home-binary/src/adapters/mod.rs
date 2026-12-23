@@ -39,6 +39,8 @@ mod unifi;
 mod vacuums;
 mod zigbee;
 
+pub use unifi::to_ask as unifi_console;
+
 use crate::Component;
 use crate::configuration::{HomeSettings, Reading};
 use crate::log::log_line;

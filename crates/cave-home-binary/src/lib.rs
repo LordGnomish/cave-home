@@ -74,6 +74,7 @@ pub mod options;
 pub mod orders;
 mod own_port;
 pub mod pairing;
+pub mod phones;
 pub mod server;
 pub mod shutdown;
 pub mod sign_in;
