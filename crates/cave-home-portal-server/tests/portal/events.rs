@@ -4,7 +4,7 @@
 use crate::client::{Browser, Client};
 use crate::serving::has_headers;
 use crate::support::{Does, Hub, Scratch, TestError, TestResult};
-use cave_home_portal::live::HOME_CHANGED;
+use cave_home_portal::live::{HOME_CHANGED, STILL_THERE};
 use cave_home_portal::serving::EVENT_HEADERS;
 use serde_json::{Value, json};
 
@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 const OF_A_SESSION: usize = 5;
 const OF_ALL: usize = 48;
 
-/// Open the stream of a page, up to its headers.
+/// Open the stream of a page, up to the sign of life at its beginning.
 async fn listen(hub: &Hub, browser: &Browser) -> Result<Client, TestError> {
     let mut client = hub.client().await?;
     let request = browser.head("GET /events") + "Accept: text/event-stream\r\n\r\n";
@@ -20,6 +20,7 @@ async fn listen(hub: &Hub, browser: &Browser) -> Result<Client, TestError> {
     let head = client.head().await?;
     assert_eq!(head.status, 200, "{head:?}");
     has_headers(&head, EVENT_HEADERS);
+    assert_eq!(client.part().await?.as_deref(), Some(STILL_THERE));
     Ok(client)
 }
 

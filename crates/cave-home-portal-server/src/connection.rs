@@ -88,7 +88,7 @@ mod tests {
     use crate::streams::Stream;
     use crate::testing::{Hub, TestError, TestResult};
     use cave_home_hub::Attributes;
-    use cave_home_portal::live::HOME_CHANGED;
+    use cave_home_portal::live::{HOME_CHANGED, STILL_THERE};
     use std::task::{Context, Poll, Waker};
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
@@ -331,6 +331,7 @@ mod tests {
         browser.write_all(request.as_bytes()).await?;
         let head = until(browser, "\r\n\r\n").await?;
         assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+        assert_eq!(part(browser).await?, STILL_THERE);
         Ok(())
     }
 

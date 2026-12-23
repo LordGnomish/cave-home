@@ -23,6 +23,8 @@ const LOOK_AGAIN: Duration = LONGEST_SILENCE;
 
 /// The events for one open page.
 pub struct Events {
+    /// Whether nothing has been sent yet.
+    is_new: bool,
     stream: Stream,
     home: Home,
     lang: Lang,
@@ -39,6 +41,7 @@ impl Events {
     /// `form_token`.
     pub fn new(stream: Stream, home: Home, lang: Lang, form_token: String) -> Self {
         Self {
+            is_new: true,
             places: view::places(&home),
             stream,
             home,
@@ -52,6 +55,9 @@ impl Events {
     /// The next event, `None` if the stream is at its end.
     pub fn poll_next(&mut self, context: &mut Context<'_>) -> Poll<Option<String>> {
         let event = loop {
+            if std::mem::take(&mut self.is_new) {
+                break STILL_THERE.to_owned();
+            }
             match self.stream.poll_next(context) {
                 Poll::Ready(Some(Next::Device(id))) => {
                     // One that is gone by now is the next news.
