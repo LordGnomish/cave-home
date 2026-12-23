@@ -283,12 +283,12 @@ impl Reading {
     fn rules(&mut self) -> Rules {
         self.known.push(RULES);
         let before = self.earlier().and_then(|before| {
-            let (text, nodes) = match rules_in_a_file(&before, &self.folder) {
-                Some(Source::File { nodes, .. }) => (None, nodes),
-                _ => {
-                    let made = made_of(&before, RULES, as_text)?;
-                    (Some(made.value?), made.nodes)
-                }
+            let of_a_file = rules_in_a_file(&before, &self.folder);
+            let (text, nodes) = if let Some(Source::File { nodes, .. }) = of_a_file {
+                (None, nodes)
+            } else {
+                let made = made_of(&before, RULES, as_text)?;
+                (Some(made.value?), made.nodes)
             };
             let copy = self.folder.join(COPY_NAME);
             Some(Before { copy, text, nodes })
@@ -789,6 +789,9 @@ pub mod testing {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     /// A home whose `configuration.yaml` has this text.
+    ///
+    /// # Errors
+    /// There is no room for it on the disk.
     pub fn home_with(text: &str) -> std::io::Result<Reading> {
         /// Tells the folders of one test process apart.
         static NUMBER: AtomicU32 = AtomicU32::new(0);

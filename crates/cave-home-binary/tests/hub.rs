@@ -688,7 +688,7 @@ async fn a_home_without_connected_devices_has_the_sun_alone() -> TestResult {
         };
         let hub = Home::boot_as(config, data_dir.path()).await?;
         let states = hub.core.states().all(None);
-        let mut known: Vec<String> = states.iter().map(|one| one.entity_id.to_string()).collect();
+        let mut known: Vec<String> = states.iter().map(|one| one.entity_id.clone()).collect();
         known.sort();
         assert_eq!(known, expected);
         hub.stop().await?;
