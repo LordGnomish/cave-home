@@ -233,7 +233,15 @@ fn measured() -> Vec<Row> {
             Some("Not responding"),
             None,
         ),
-        ("climate", "heat", nothing(), Some("Not responding"), None),
+        (
+            "climate",
+            "unknown",
+            nothing(),
+            Some("Not responding"),
+            None,
+        ),
+        // One without a thermometer.
+        ("climate", "heat", nothing(), Some("On"), None),
     ]
 }
 

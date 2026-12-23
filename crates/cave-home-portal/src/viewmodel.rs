@@ -123,7 +123,7 @@ impl EntityState {
                 | Domain::Cover
                 | Domain::MediaPlayer
                 | Domain::Scene => true,
-                Domain::Climate => self.number("current_temperature").is_some(),
+                Domain::Climate => self.has_state() || self.number("current_temperature").is_some(),
                 Domain::Sensor => self.has_state() || self.number("value").is_some(),
                 Domain::BinarySensor | Domain::Camera => self.has_state(),
             }
@@ -326,13 +326,13 @@ fn can(domain: Domain, state: &EntityState, kind: ActionKind) -> bool {
     }
 }
 
-/// Whether a light, a switch or a player is on.
+/// Whether a light, a switch, a player or a thermostat is on.
 fn is_on(domain: Domain, state: &EntityState) -> bool {
-    if domain == Domain::MediaPlayer {
+    match domain {
         // One that is paused is on (Home Assistant, state_active.ts).
-        state.has_state() && !["off", "standby"].contains(&&*state.token())
-    } else {
-        state.is_truthy()
+        Domain::MediaPlayer => state.has_state() && !["off", "standby"].contains(&&*state.token()),
+        Domain::Climate => state.has_state() && state.token() != "off",
+        _ => state.is_truthy(),
     }
 }
 
@@ -359,12 +359,10 @@ fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bo
         }
         Domain::Climate => {
             // Show the current room temperature, not the mode token.
-            let status = state.number("current_temperature").map_or_else(
-                || Phrase::Unavailable.text(lang).to_string(),
-                format_temperature,
-            );
-            let heating = state.has_state() && !state.state.eq_ignore_ascii_case("off");
-            (status, heating)
+            let warm = state.number("current_temperature");
+            let warm = warm.map(format_temperature);
+            let status = warm.unwrap_or_else(|| does(state, lang).to_owned());
+            (status, is_on(domain, state))
         }
         Domain::Sensor => {
             // A sensor shows its value + unit, e.g. "62 %", "415 W".
@@ -412,6 +410,20 @@ fn lock(token: &str, lang: Lang) -> (&'static str, &'static [ActionKind]) {
         "" | "unknown" => (words::UNKNOWN.text(lang), &[Lock, Unlock]),
         // A state without a word is never "Locked".
         _ => (Phrase::Unlocked.text(lang), &[Lock]),
+    }
+}
+
+/// What a thermostat does at this moment, if it says so, and otherwise whether it
+/// is on (`HVACAction`, `homeassistant/components/climate/const.py`, release
+/// 2026.5.2).
+pub(crate) fn does(state: &EntityState, lang: Lang) -> &'static str {
+    let on = is_on(Domain::Climate, state);
+    match state.text("hvac_action").filter(|_| on) {
+        Some("heating" | "preheating") => words::HEATS.text(lang),
+        Some("cooling") => words::COOLS.text(lang),
+        Some("drying") => words::DRIES.text(lang),
+        _ if on => Phrase::On.text(lang),
+        _ => Phrase::Off.text(lang),
     }
 }
 
@@ -501,7 +513,7 @@ fn decimals(v: f64, unit: Option<&str>) -> usize {
 ///
 /// It is rounded first and shortened then: 61.97 is 62 and not 62.0, and what
 /// is just below zero is 0 and not -0.
-fn rounded(v: f64, decimals: usize) -> String {
+pub(crate) fn rounded(v: f64, decimals: usize) -> String {
     let number = format!("{v:.decimals$}");
     let short = if number.contains('.') {
         number.trim_end_matches('0').trim_end_matches('.')

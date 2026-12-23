@@ -174,6 +174,32 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … button at its right end | Biraz aç | Open a little | Etwas öffnen |
 | Blind or door: button | Durdur | Stop | Stopp |
 | Blind: its slats | Lameller | Slats | Lamellen |
+| Thermostat: how warm it is | Şimdi | Now | Jetzt |
+| … how warm it is to be | İstenen | Wanted | Gewünscht |
+| … the lower one of two temperatures | En az | Not colder than | Nicht kälter als |
+| … the upper one | En çok | Not warmer than | Nicht wärmer als |
+| … what it does at this moment | Şu an ısıtıyor | Heating now | Heizt gerade |
+| … | Şu an soğutuyor | Cooling now | Kühlt gerade |
+| … | Şu an nem alıyor | Drying now | Entfeuchtet gerade |
+| … above the list of what it can do | Çalışma şekli | Mode | Betriebsart |
+| … in that list, and in the one of its fan | Otomatik | Automatic | Automatisch |
+| … | Isıtma ve soğutma | Heating and cooling | Heizen und kühlen |
+| … | Isıtma | Heating | Heizen |
+| … | Soğutma | Cooling | Kühlen |
+| … | Nem alma | Drying | Entfeuchten |
+| … | Yalnızca fan | Fan only | Nur Lüfter |
+| … above the list of its programmes | Program | Programme | Programm |
+| … in that list | Yok | None | Keines |
+| … | Enerji tasarrufu | Saving energy | Energie sparen |
+| … | Tam güç | Full power | Volle Leistung |
+| … | Konfor | Comfort | Komfort |
+| … | Uyku | Sleep | Schlafen |
+| … | Harekete göre | By movement | Nach Bewegung |
+| … above the list for its fan | Fan hızı | Fan speed | Lüfterstufe |
+| … in that list | Düşük | Low | Niedrig |
+| … | Orta | Medium | Mittel |
+| … | Yüksek | High | Hoch |
+| Any list: the device has not said which one it is | Lütfen seç | Please choose | Bitte wählen |
 | Lock: the field for the code that it wants | Kod | Code | Code |
 | Slider, colour or list on a page that does not update by itself: button | Uygula | Set | Übernehmen |
 | Device: above what else belongs to it | Aynı cihazdan | Also from this device | Vom selben Gerät |

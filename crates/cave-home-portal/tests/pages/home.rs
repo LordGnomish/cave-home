@@ -312,13 +312,9 @@ fn a_tile_says_no_more_than_the_device() -> TestResult {
             "19° · On",
             true,
         ),
-        // and one that has not said how warm it is.
-        (
-            Domain::Climate,
-            EntityState::on_off("heat"),
-            "Not responding",
-            false,
-        ),
+        // and one without a thermometer, or that has not said how warm it is.
+        (Domain::Climate, EntityState::on_off("heat"), "On", true),
+        (Domain::Climate, unknown(), "Not responding", false),
     ];
     let theme = Theme::cave_home_default();
     for (domain, state, words, on) in cases {

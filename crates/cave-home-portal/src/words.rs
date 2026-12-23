@@ -635,6 +635,188 @@ pub const SLATS: Words = Words {
     tr: "Lameller",
 };
 
+/// How warm it is, above the number.
+pub const NOW: Words = Words {
+    en: "Now",
+    de: "Jetzt",
+    tr: "Şimdi",
+};
+
+/// How warm it is to be, above the number.
+pub const WANTED: Words = Words {
+    en: "Wanted",
+    de: "Gewünscht",
+    tr: "İstenen",
+};
+
+/// The lower one of two temperatures.
+pub const NOT_COLDER: Words = Words {
+    en: "Not colder than",
+    de: "Nicht kälter als",
+    tr: "En az",
+};
+
+/// The other one.
+pub const NOT_WARMER: Words = Words {
+    en: "Not warmer than",
+    de: "Nicht wärmer als",
+    tr: "En çok",
+};
+
+/// What a thermostat does at this moment.
+pub const HEATS: Words = Words {
+    en: "Heating now",
+    de: "Heizt gerade",
+    tr: "Şu an ısıtıyor",
+};
+
+/// The same.
+pub const COOLS: Words = Words {
+    en: "Cooling now",
+    de: "Kühlt gerade",
+    tr: "Şu an soğutuyor",
+};
+
+/// The same.
+pub const DRIES: Words = Words {
+    en: "Drying now",
+    de: "Entfeuchtet gerade",
+    tr: "Şu an nem alıyor",
+};
+
+/// The list of what a thermostat can do.
+pub const MODE: Words = Words {
+    en: "Mode",
+    de: "Betriebsart",
+    tr: "Çalışma şekli",
+};
+
+/// It decides itself.
+pub const AUTOMATIC: Words = Words {
+    en: "Automatic",
+    de: "Automatisch",
+    tr: "Otomatik",
+};
+
+/// Whatever is needed.
+pub const HEATING_AND_COOLING: Words = Words {
+    en: "Heating and cooling",
+    de: "Heizen und kühlen",
+    tr: "Isıtma ve soğutma",
+};
+
+/// One of them.
+pub const HEATING: Words = Words {
+    en: "Heating",
+    de: "Heizen",
+    tr: "Isıtma",
+};
+
+/// One of them.
+pub const COOLING: Words = Words {
+    en: "Cooling",
+    de: "Kühlen",
+    tr: "Soğutma",
+};
+
+/// It takes water out of the air.
+pub const DRYING: Words = Words {
+    en: "Drying",
+    de: "Entfeuchten",
+    tr: "Nem alma",
+};
+
+/// It moves the air and does nothing else.
+pub const FAN_ONLY: Words = Words {
+    en: "Fan only",
+    de: "Nur Lüfter",
+    tr: "Yalnızca fan",
+};
+
+/// The list of the settings that a device has for a time or an occasion.
+pub const PROGRAMME: Words = Words {
+    en: "Programme",
+    de: "Programm",
+    tr: "Program",
+};
+
+/// None of them.
+pub const NO_PROGRAMME: Words = Words {
+    en: "None",
+    de: "Keines",
+    tr: "Yok",
+};
+
+/// One of them.
+pub const SAVING_ENERGY: Words = Words {
+    en: "Saving energy",
+    de: "Energie sparen",
+    tr: "Enerji tasarrufu",
+};
+
+/// As fast as it can, for a while.
+pub const FULL_POWER: Words = Words {
+    en: "Full power",
+    de: "Volle Leistung",
+    tr: "Tam güç",
+};
+
+/// One of them.
+pub const COMFORT: Words = Words {
+    en: "Comfort",
+    de: "Komfort",
+    tr: "Konfor",
+};
+
+/// For the night.
+pub const SLEEP: Words = Words {
+    en: "Sleep",
+    de: "Schlafen",
+    tr: "Uyku",
+};
+
+/// It goes by whether somebody moves.
+pub const BY_MOVEMENT: Words = Words {
+    en: "By movement",
+    de: "Nach Bewegung",
+    tr: "Harekete göre",
+};
+
+/// The list of how fast a fan can run.
+pub const FAN_SPEED: Words = Words {
+    en: "Fan speed",
+    de: "Lüfterstufe",
+    tr: "Fan hızı",
+};
+
+/// Slowly.
+pub const LOW: Words = Words {
+    en: "Low",
+    de: "Niedrig",
+    tr: "Düşük",
+};
+
+/// In between.
+pub const MEDIUM: Words = Words {
+    en: "Medium",
+    de: "Mittel",
+    tr: "Orta",
+};
+
+/// Fast.
+pub const HIGH: Words = Words {
+    en: "High",
+    de: "Hoch",
+    tr: "Yüksek",
+};
+
+/// In a list, as long as the device has not said which one it is.
+pub const CHOOSE: Words = Words {
+    en: "Please choose",
+    de: "Bitte wählen",
+    tr: "Lütfen seç",
+};
+
 /// The field for the code that a lock wants.
 pub const CODE: Words = Words {
     en: "Code",
@@ -1038,6 +1220,32 @@ pub const ALL: &[Words] = &[
     OPEN_A_LITTLE,
     STOP,
     SLATS,
+    NOW,
+    WANTED,
+    NOT_COLDER,
+    NOT_WARMER,
+    HEATS,
+    COOLS,
+    DRIES,
+    MODE,
+    AUTOMATIC,
+    HEATING_AND_COOLING,
+    HEATING,
+    COOLING,
+    DRYING,
+    FAN_ONLY,
+    PROGRAMME,
+    NO_PROGRAMME,
+    SAVING_ENERGY,
+    FULL_POWER,
+    COMFORT,
+    SLEEP,
+    BY_MOVEMENT,
+    FAN_SPEED,
+    LOW,
+    MEDIUM,
+    HIGH,
+    CHOOSE,
     CODE,
     SET,
     SAME_DEVICE,

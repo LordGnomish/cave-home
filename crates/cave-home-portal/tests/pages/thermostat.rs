@@ -277,151 +277,92 @@ fn a_thermostat_offers_what_it_has_said_it_can_do() -> TestResult {
     Ok(())
 }
 
-/// The value and the words of each choice in the list `id`, and the one that is
-/// chosen.
-fn list(panel: &Element, id: &str) -> Result<(Vec<(String, String)>, Option<String>), String> {
+/// What the list `id` has: its label, and of each choice the value and the words,
+/// with a `*` in front of the one that is chosen.
+fn list(panel: &Element, id: &str) -> Result<Vec<String>, String> {
     let list = panel.by_id(id).ok_or_else(|| format!("no {id}"))?;
-    let of = |one: &Element| {
-        let value = one.get("value").unwrap_or_default().to_owned();
-        (value, one.words())
-    };
-    let options = list.all("option");
-    let chosen = options.iter().find(|one| one.get("selected").is_some());
-    let chosen = chosen.map(|one| of(one).0);
-    Ok((options.iter().map(|one| of(one)).collect(), chosen))
+    let labels = panel.all("label").into_iter();
+    let label = labels.filter(|one| one.get("for") == Some(id));
+    let options = list.all("option").into_iter().map(|one| {
+        let chosen = one.get("selected").map_or("", |_| "*");
+        let value = one.get("value").unwrap_or_default();
+        format!("{chosen}{value}: {}", one.words())
+    });
+    Ok(label.map(Element::words).chain(options).collect())
+}
+
+/// One that has everything Home Assistant has a word for, and a name of its own
+/// in each list. "eco" is no mode there.
+fn everything() -> EntityState {
+    let mut state = heater();
+    state
+        .numbers
+        .retain(|(name, _)| name != "supported_features");
+    let modes = "off heat cool heat_cool auto dry fan_only eco";
+    let presets = "none eco away boost comfort home sleep activity Ding-1";
+    let speeds = "on off auto low medium high Ding-2";
+    state
+        .with_number("supported_features", ONE_TEMPERATURE + PRESET + FAN)
+        .with_list("hvac_modes", modes.split(' '))
+        .with_list("preset_modes", presets.split(' '))
+        .with_list("fan_modes", speeds.split(' '))
+        .with_string("preset_mode", "eco")
+        .with_string("fan_mode", "Ding-2")
 }
 
 /// The words of Home Assistant are for programs. What a device calls by another
 /// name keeps that.
 #[test]
 fn a_list_of_a_thermostat_is_in_the_words_of_the_home() -> TestResult {
-    let state = heater()
-        .with_number("target_temp_step", 0.5)
-        .with_list(
-            "hvac_modes",
-            [
-                "off",
-                "heat",
-                "cool",
-                "heat_cool",
-                "auto",
-                "dry",
-                "fan_only",
-                "eco",
-            ],
-        )
-        .with_list(
-            "preset_modes",
-            [
-                "none", "eco", "away", "boost", "comfort", "home", "sleep", "activity", "Ding-1",
-            ],
-        )
-        .with_list(
-            "fan_modes",
-            ["on", "off", "auto", "low", "medium", "high", "Ding-2"],
-        )
-        .with_string("preset_mode", "eco")
-        .with_string("fan_mode", "Ding-2");
-    let mut state = state;
-    state
-        .numbers
-        .retain(|(name, _)| name != "supported_features");
-    let state = state.with_number("supported_features", ONE_TEMPERATURE + PRESET + FAN);
-    for (lang, id, label, chosen, words) in [
-        // Nobody has another one than these seven. "Off" is the last.
+    let expected = [
         (
             Lang::En,
             "mode",
-            "Mode",
-            "heat",
-            &[
-                "Automatic",
-                "Heating and cooling",
-                "Heating",
-                "Cooling",
-                "Drying",
-                "Fan only",
-                "Off",
-            ][..],
+            "Mode; auto: Automatic; heat_cool: Heating and cooling; *heat: Heating; \
+             cool: Cooling; dry: Drying; fan_only: Fan only; off: Off",
         ),
         (
             Lang::De,
             "mode",
-            "Betriebsart",
-            "heat",
-            &[
-                "Automatisch",
-                "Heizen und kühlen",
-                "Heizen",
-                "Kühlen",
-                "Entfeuchten",
-                "Nur Lüfter",
-                "Aus",
-            ],
+            "Betriebsart; auto: Automatisch; heat_cool: Heizen und kühlen; *heat: Heizen; \
+             cool: Kühlen; dry: Entfeuchten; fan_only: Nur Lüfter; off: Aus",
         ),
         (
             Lang::Tr,
             "mode",
-            "Çalışma şekli",
-            "heat",
-            &[
-                "Otomatik",
-                "Isıtma ve soğutma",
-                "Isıtma",
-                "Soğutma",
-                "Nem alma",
-                "Yalnızca fan",
-                "Kapalı",
-            ],
+            "Çalışma şekli; auto: Otomatik; heat_cool: Isıtma ve soğutma; *heat: Isıtma; \
+             cool: Soğutma; dry: Nem alma; fan_only: Yalnızca fan; off: Kapalı",
         ),
         (
             Lang::En,
             "programme",
-            "Programme",
-            "eco",
-            &[
-                "None",
-                "Saving energy",
-                "Away",
-                "Full power",
-                "Comfort",
-                "At home",
-                "Sleep",
-                "By movement",
-                "Ding-1",
-            ],
+            "Programme; none: None; *eco: Saving energy; away: Away; boost: Full power; \
+             comfort: Comfort; home: At home; sleep: Sleep; activity: By movement; Ding-1: Ding-1",
         ),
         (
             Lang::De,
             "fan_speed",
-            "Lüfterstufe",
-            "Ding-2",
-            &[
-                "An",
-                "Aus",
-                "Automatisch",
-                "Niedrig",
-                "Mittel",
-                "Hoch",
-                "Ding-2",
-            ],
+            "Lüfterstufe; on: An; off: Aus; auto: Automatisch; low: Niedrig; medium: Mittel; \
+             high: Hoch; *Ding-2: Ding-2",
         ),
-    ] {
-        let panel = panel(&state, lang)?;
-        let labels = panel.all("label").into_iter();
-        let mut labels = labels.filter(|one| one.get("for") == Some(id));
-        assert_eq!(labels.next().map(Element::words).as_deref(), Some(label));
-        let (options, now) = list(&panel, id)?;
-        let says: Vec<&str> = options.iter().map(|(_, says)| &**says).collect();
-        assert_eq!(says, words, "{lang:?}");
-        assert_eq!(now.as_deref(), Some(chosen));
+    ];
+    for (lang, id, expected) in expected {
+        let panel = panel(&everything(), lang)?;
+        assert_eq!(list(&panel, id)?.join("; "), expected);
     }
-    // One that has not said what it does.
-    let mut state = state;
+    Ok(())
+}
+
+#[test]
+fn a_list_says_when_nobody_knows_what_is_chosen() -> TestResult {
+    let mut state = everything();
     state.state = "unknown".to_owned();
-    let (options, now) = list(&panel(&state, Lang::En)?, "mode")?;
-    assert_eq!((options.len(), now.as_deref()), (8, Some("")));
-    assert_eq!(options[0], (String::new(), "Please choose".to_owned()));
+    state.strings.clear();
+    for (id, count) in [("mode", 7), ("programme", 9), ("fan_speed", 7)] {
+        let list = list(&panel(&state, Lang::En)?, id)?;
+        assert_eq!(list.len(), 2 + count, "{list:?}");
+        assert_eq!(list[1], "*: Please choose");
+    }
     Ok(())
 }
 

@@ -26,6 +26,7 @@ mod device;
 mod names;
 mod room;
 mod sign_out;
+mod warmth;
 
 use crate::area::{Area, Domain, Entity, Home};
 use crate::card::Card;
@@ -635,10 +636,10 @@ impl Pages<'_> {
     fn status(&self, about: &mut Markup, entity: &Entity, state: &EntityState, tile: &Tile) {
         let silent = !state.answers(entity.domain);
         let mut status = tile.status.clone();
-        if entity.domain == Domain::Climate && !silent && state.has_state() {
+        let is_warm = || state.number("current_temperature").is_some();
+        if entity.domain == Domain::Climate && !silent && state.has_state() && is_warm() {
             // The temperature alone does not say whether it is on.
-            let phrase = if tile.active { Phrase::On } else { Phrase::Off };
-            status = format!("{status} · {}", phrase.text(self.lang));
+            status = format!("{status} · {}", viewmodel::does(state, self.lang));
         }
         if !status.is_empty() {
             about.text_in("p", &[("class", "status"), ANY_DIRECTION], &status);

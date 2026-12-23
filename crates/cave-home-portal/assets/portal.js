@@ -572,7 +572,9 @@
     field.removeAttribute("data-unknown");
     const level = control.querySelector(".level");
     if (level) {
-      const says = control.dataset.says.replace("{}", field.value);
+      // Half a degree has a comma in German and in Turkish.
+      const number = Number(field.value).toLocaleString(document.documentElement.lang);
+      const says = control.dataset.says.replace("{}", number);
       level.textContent = says;
       field.setAttribute("aria-valuetext", says);
     } else {
@@ -584,13 +586,15 @@
     askNext();
   };
 
-  // A button with a value: the next ten of a slider, or a colour.
+  // A button with a value: the next ten of a slider, the next half degree, or a
+  // colour. It counts in hundredths: those of a step add up without a rest.
   const pick = (form) => {
     const field = fieldOf(form.closest(".control"));
-    const step = Number(form.dataset.step);
+    const step = Math.round(form.dataset.step * 100);
     if (step) {
-      const tens = field.value / 10;
-      field.value = 10 * (step < 0 ? Math.ceil(tens) - 1 : Math.floor(tens) + 1);
+      const by = Math.abs(step);
+      const at = Math.round(field.value * 100) / by;
+      field.value = ((step < 0 ? Math.ceil(at) - 1 : Math.floor(at) + 1) * by) / 100;
     } else {
       field.value = new FormData(form).get("value");
     }

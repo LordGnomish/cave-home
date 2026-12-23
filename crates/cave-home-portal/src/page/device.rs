@@ -9,7 +9,7 @@
 
 use super::{ANY_DIRECTION, Pages, Section, hidden, looks, shown};
 use crate::area::{Area, Domain, Entity};
-use crate::control::{self, Control, Moves, Part};
+use crate::control::{self, Choice, Control, Moves, Part};
 use crate::html::{Attribute, Markup};
 use crate::icon;
 use crate::label::{Lang, Phrase};
@@ -51,7 +51,7 @@ const FOLLOWS: Attribute<'static> = ("data-follows", "yes");
 const NO_COLOUR: Colour = control::PLAIN_WHITE;
 
 /// Where the forms of a device go, and what each of them sends.
-struct Forms<'a> {
+pub(super) struct Forms<'a> {
     address: String,
     device: &'a str,
     token: &'a str,
@@ -59,7 +59,7 @@ struct Forms<'a> {
 
 impl Forms<'_> {
     /// A form that asks for `word`. What it sends besides is in `content`.
-    fn form(
+    pub(super) fn form(
         &self,
         markup: &mut Markup,
         attributes: &[Attribute<'_>],
@@ -325,7 +325,15 @@ impl Pages<'_> {
                 let has_whites = all.iter().any(|one| matches!(one, Control::White(_)));
                 self.colours(panel, forms, *now, !has_whites);
             }
-            Control::Effect { now, all } => self.effects(panel, forms, now.as_deref(), all),
+            Control::Effect { now, all } => {
+                let texts = [words::EFFECT, words::CHOOSE_EFFECT];
+                let all = all.iter().map(|effect| (&**effect, &**effect)).collect();
+                self.list(panel, forms, control::EFFECT, texts, now.as_deref(), all);
+            }
+            Control::Choice { of, now, all } => {
+                self.choice(panel, forms, *of, now.as_deref(), all);
+            }
+            Control::Warmth(warmth) => self.warmth(panel, forms, warmth),
             Control::Code {
                 is_of_digits,
                 actions,
@@ -434,7 +442,7 @@ impl Pages<'_> {
     }
 
     /// The button that sends what a slider, a field or a list is at.
-    fn set(&self, form: &mut Markup, what: Words) {
+    pub(super) fn set(&self, form: &mut Markup, what: Words) {
         let button = [("type", "submit"), ("class", "set")];
         form.element("button", &button, |button| {
             button.text(self.says(words::SET));
@@ -513,30 +521,55 @@ impl Pages<'_> {
         });
     }
 
-    /// The effects of a light, by the names it has for them.
-    fn effects(&self, panel: &mut Markup, forms: &Forms<'_>, now: Option<&str>, all: &[String]) {
-        forms.form(panel, &[("class", "control")], control::EFFECT, |form| {
-            let label = [("class", "label"), ("for", control::EFFECT)];
-            form.text_in("label", &label, self.says(words::EFFECT));
-            let select = [
-                ("id", control::EFFECT),
-                ("name", field::VALUE),
-                ("required", ""),
-            ];
+    /// A list with the words of the home for what a device can do.
+    fn choice(
+        &self,
+        panel: &mut Markup,
+        forms: &Forms<'_>,
+        of: Choice,
+        now: Option<&str>,
+        all: &[String],
+    ) {
+        let label = match of {
+            Choice::Mode => words::MODE,
+            Choice::Programme => words::PROGRAMME,
+            Choice::FanSpeed => words::FAN_SPEED,
+        };
+        let says = |name| of.says(name, self.lang).unwrap_or(name);
+        let all = all.iter().map(|name| (&**name, says(name))).collect();
+        self.list(panel, forms, of.word(), [label, words::CHOOSE], now, all);
+    }
+
+    /// A list to choose from, with its label and what it says as long as nothing
+    /// is chosen. Of each choice there is the name for the device and that for a
+    /// person.
+    fn list(
+        &self,
+        panel: &mut Markup,
+        forms: &Forms<'_>,
+        word: &str,
+        [label, choose]: [Words; 2],
+        now: Option<&str>,
+        all: Vec<(&str, &str)>,
+    ) {
+        forms.form(panel, &[("class", "control")], word, |form| {
+            let attributes = [("class", "label"), ("for", word)];
+            form.text_in("label", &attributes, self.says(label));
+            let select = [("id", word), ("name", field::VALUE), ("required", "")];
             form.element("select", &select, |select| {
                 if now.is_none() {
                     let none = [("value", ""), ("selected", ""), ("disabled", "")];
-                    select.text_in("option", &none, self.says(words::CHOOSE_EFFECT));
+                    select.text_in("option", &none, self.says(choose));
                 }
-                for effect in all {
-                    let mut option = vec![("value", &**effect), ANY_DIRECTION];
-                    if now == Some(effect) {
+                for (name, says) in all {
+                    let mut option = vec![("value", name), ANY_DIRECTION];
+                    if now == Some(name) {
                         option.push(("selected", ""));
                     }
-                    select.text_in("option", &option, effect);
+                    select.text_in("option", &option, says);
                 }
             });
-            self.set(form, words::EFFECT);
+            self.set(form, label);
         });
     }
 
