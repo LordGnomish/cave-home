@@ -96,6 +96,8 @@ pub struct Memory {
     /// Whether it is in the home of somebody else as well. That is number 1 of
     /// its homes, and ours number 2.
     pub has_other_home: bool,
+    /// The number it is told by while it waits ([`DISCRIMINATOR`]).
+    pub discriminator: u16,
 }
 
 struct State {
@@ -179,6 +181,7 @@ impl Memory {
             seen_at: None,
             hides: Vec::new(),
             has_other_home: true,
+            discriminator: DISCRIMINATOR,
         })
     }
 
@@ -564,8 +567,9 @@ impl Shared {
             self.announce_member(&member)?;
         }
         if let Some(product) = waiting {
+            let number = self.state.lock().memory.discriminator;
             let text = BTreeMap::from([
-                ("D".to_owned(), DISCRIMINATOR.to_string()),
+                ("D".to_owned(), number.to_string()),
                 ("CM".to_owned(), "1".to_owned()),
                 (
                     "VP".to_owned(),

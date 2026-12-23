@@ -29,6 +29,11 @@ const DOOR: &str = "binary_sensor.example_lamp_door";
 /// The code of a device that is not in this network.
 const ELSEWHERE: &str = "02491107530";
 
+/// The code of the lock, whose number is another one than that of the lamp: the
+/// homes of all tests hear every device.
+const OF_THE_LOCK: &str = "03331712331";
+const NUMBER_OF_THE_LOCK: u16 = 0x200;
+
 const SETTINGS: &str = "\
 automation:
   - alias: Light when somebody comes
@@ -117,7 +122,13 @@ async fn a_lamp_comes_with_its_code_and_goes_when_somebody_says_so() -> TestResu
     assert!(why.contains("code"), "{why}");
     assert!(!folder.join(FILE_NAME).exists());
 
-    let added = does(folder, &["matter", "add", DIGITS])?;
+    // The code is typed, so it is in no list of programs.
+    let output = asked(folder, &["matter", "add"], &format!("{DIGITS}\n"))?;
+    let added = String::from_utf8(output.stdout)?;
+    assert!(
+        added.starts_with("Type the code of the device: "),
+        "{added}"
+    );
     assert!(added.contains(LAMP) && added.contains(DOOR), "{added}");
     assert!(lamp.is_member());
     let known = does(folder, &["matter", "devices"])?;
@@ -205,6 +216,90 @@ async fn a_lamp_comes_with_its_code_and_goes_when_somebody_says_so() -> TestResu
     home.stop().await?;
     let why = refuses(folder, &["matter", "devices"], "")?;
     assert!(why.contains("does not run at the moment"), "{why}");
+    Ok(())
+}
+
+/// The code for a door is in the rules of the family and at the lock, and
+/// nowhere else, whatever the home writes down.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_code_is_in_no_line_and_in_no_file() -> TestResult {
+    const CODE: &str = "73519482";
+    let folder = Scratch::new()?;
+    let folder = folder.path();
+    let settings = format!(
+        "\
+recorder:
+  commit_interval: 1
+automation:
+  - triggers:
+      - trigger: state
+        entity_id: binary_sensor.example_lamp_door
+        to: \"on\"
+    actions:
+      - action: lock.unlock
+        target:
+          entity_id: lock.example_lamp
+        data:
+          code: \"{CODE}\"
+"
+    );
+    fs::write(folder.join("configuration.yaml"), settings)?;
+    let network = Network::by_hand();
+    let _air = OnAir::new(&network)?;
+    let mut lock = Memory::new(0xFFF1, 0x8000)?
+        .with(
+            1,
+            &[0x000A],
+            [
+                (0x101, 0, Value::from(1_u8)),
+                (0x101, 0x17, Value::from(8_u8)),
+                (0x101, 0x18, Value::from(4_u8)),
+                (0x101, 0x33, Value::Bool(true)),
+                (0x101, 0xFFFC, Value::from(0x81_u32)),
+            ],
+        )
+        .with(2, &[0x0015], [(0x45, 0, Value::Bool(true))]);
+    lock.discriminator = NUMBER_OF_THE_LOCK;
+    let lock = Device::start(lock, &network).await?;
+    let home = Program::run(folder, &["--log-level", "trace"]).await?;
+    asked(folder, &["matter", "add"], &format!("{OF_THE_LOCK}\n"))?;
+    assert!(lock.is_member());
+    // It refuses first, and that is told.
+    lock.refuse(0x101, 1, 0x01);
+    door_is_open(&lock, true).await;
+    let is_heard = |lock: &Device, count| {
+        let heard = lock.heard();
+        let typed = heard
+            .iter()
+            .filter(|(_, fields)| fields.get(0).and_then(Value::bytes) == Some(CODE.as_bytes()));
+        typed.count() == count
+    };
+    is_so("the lock has heard the code", || Ok(is_heard(&lock, 1))).await?;
+    lock.refuse(0x101, 1, 0);
+    door_is_open(&lock, false).await;
+    sleep(Duration::from_millis(200)).await;
+    door_is_open(&lock, true).await;
+    is_so("the lock has heard it again", || Ok(is_heard(&lock, 2))).await?;
+    sleep(Duration::from_millis(1500)).await;
+    let printed = home.stop().await?.join("\n");
+    for secret in [CODE, OF_THE_LOCK, "20202021"] {
+        assert!(!printed.contains(secret), "{secret}: {printed}");
+        let mut folders = vec![folder.to_owned()];
+        while let Some(next) = folders.pop() {
+            for file in fs::read_dir(next)? {
+                let path = file?.path();
+                let is_settings = path.extension().is_some_and(|end| end == "yaml");
+                if path.is_dir() {
+                    folders.push(path);
+                } else if !is_settings {
+                    let bytes = fs::read(&path)?;
+                    let mut parts = bytes.windows(secret.len());
+                    let has = parts.any(|part| part == secret.as_bytes());
+                    assert!(!has, "{secret} is in {}", path.display());
+                }
+            }
+        }
+    }
     Ok(())
 }
 

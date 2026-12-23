@@ -1978,7 +1978,7 @@ mod tests {
             words: argv(words),
             flags: flags(data_dir),
         };
-        let cases: [(&[&str], Command); 6] = [
+        let cases: [(&[&str], Command); 7] = [
             // The digits as they stand on the box, in one piece or in several.
             (
                 &["add", "3497-011-2332"],
@@ -1989,6 +1989,17 @@ mod tests {
                 order(&["add", "3497 011 2332"], Some("/srv/ch")),
             ),
             (&["add", "MT:Y.K9"], order(&["add", "MT:Y.K9"], None)),
+            // Without it somebody is asked: what stands in a command is in the
+            // list of programs, and in what the shell remembers.
+            (
+                &["add", "--data-dir", "/srv/ch"],
+                Command::OrderAfterTyping {
+                    to: "matter",
+                    words: argv(&["add"]),
+                    what: "the code of the device",
+                    flags: flags(Some("/srv/ch")),
+                },
+            ),
             (&["devices"], order(&["devices"], None)),
             (
                 &["remove", "light.porch"],
@@ -2028,7 +2039,7 @@ mod tests {
     #[test]
     fn an_order_for_matter_is_complete_and_has_nothing_else() {
         let refused = |arguments: &[&str]| parse(&argv(&[&["matter"], arguments].concat())).err();
-        for arguments in [&[][..], &["add"], &["remove"], &["remove", "--yes"]] {
+        for arguments in [&[][..], &["remove"], &["remove", "--yes"]] {
             let error = refused(arguments);
             assert!(
                 matches!(error, Some(ParseError::MissingArgument(_))),
