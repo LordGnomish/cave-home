@@ -37,6 +37,10 @@ LIST = """
 """
 
 
+# Nothing is left beside the script.
+sys.dont_write_bytecode = True
+
+
 def load():
     """The script as a module of its own for each test."""
     found = importlib.util.spec_from_file_location("upstream_versions", SCRIPT)
