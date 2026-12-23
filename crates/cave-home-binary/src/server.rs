@@ -11,9 +11,9 @@
 //! 2. computes the dependency-ordered bring-up plan with the real
 //!    [`orchestration`](cave_home_orchestration) planner;
 //! 3. binds a real TCP listener, the home's own port (127.0.0.1:6443 unless the
-//!    settings say otherwise), and serves the apiserver read path
-//!    ([`crate::apirest`]) over [`crate::http`]; the log says so when other
-//!    computers can reach that port, because it asks nobody for a sign-in;
+//!    settings say otherwise), where programs reach the apiserver
+//!    ([`crate::apirest`], `own_port`); the log says so when other computers
+//!    can reach that port, because it asks nobody for a sign-in;
 //! 4. spawns one concurrent supervised task per control-plane component, each
 //!    driving its real decision core on an interval, restarting it on failure
 //!    (with backoff + a crash-loop budget) via [`crate::supervisor`];
@@ -42,8 +42,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 use tokio::sync::{Mutex, oneshot, watch};
 
 use cave_home_apiserver_rs::gvk::GroupVersionResource;
@@ -53,7 +52,6 @@ use cave_home_orchestration::bringup::BringUpPlan;
 use cave_home_orchestration::component::Component;
 use cave_home_orchestration::role::NodeIntent;
 
-use crate::accept::Arrivals;
 use crate::cli::ServeRole;
 use crate::config::Config;
 pub use crate::household::PageConfig;
@@ -61,7 +59,7 @@ use crate::household::{PreparedHousehold, take_folder};
 use crate::log::{detail, log_line};
 use crate::messaging::MessagingConfig;
 use crate::node::LocalNode;
-use crate::{apirest, http};
+use crate::own_port::serve;
 
 /// The shared, in-process apiserver store every component reconciles against.
 pub type SharedRegistry = Arc<Mutex<Registry>>;
@@ -459,7 +457,14 @@ where
 
     // Serve until the top-level shutdown flag flips — the listener drains first,
     // so no new requests are accepted while components wind down.
-    let served = serve(listener, registry.clone(), rx.clone(), tls_listener).await;
+    let served = serve(
+        listener,
+        registry.clone(),
+        rx.clone(),
+        tls_listener,
+        &cfg.bind_addr,
+    )
+    .await;
     drop(serving);
     let household_ended = shutdown_task.await.map_err(std::io::Error::other);
     served?;
@@ -552,56 +557,14 @@ pub async fn run(cfg: RuntimeConfig) -> std::io::Result<()> {
     run_until(cfg, shutdown).await
 }
 
-/// The apiserver accept loop. Serves each connection then closes it
-/// (`Connection: close`); exits when the shutdown flag flips, or with an
-/// error when the listening socket cannot be used. It goes on after every
-/// other error of `accept` ([`crate::accept`]), and the log says once when
-/// there is no room for another connection and once when there is again.
-///
-/// When `tls` is `Some`, each accepted TCP connection is completed through the
-/// rustls handshake (terminating TLS, and enforcing the client certificate when
-/// the acceptor was built for mutual TLS) before the HTTP handler sees any
-/// bytes; when `None`, the connection is served as plain HTTP. The handshake
-/// runs on the per-connection task so a slow or hostile client never blocks the
-/// accept loop.
-// The per-connection `tls.clone()` is a real clone of a `TlsAcceptor` under the
-// `tls` feature; with the feature off the placeholder type is `Copy`, which
-// would otherwise trip `clone_on_copy`.
-#[cfg_attr(not(feature = "tls"), allow(clippy::clone_on_copy))]
-async fn serve(
-    listener: TcpListener,
-    registry: SharedRegistry,
-    mut shutdown: watch::Receiver<bool>,
-    tls: Option<TlsListener>,
-) -> std::io::Result<()> {
-    let mut arrivals = Arrivals::new(log_line);
-    loop {
-        // The flag flips, or nobody is left who could flip it.
-        let stop = async {
-            let _ = shutdown.wait_for(|stop| *stop).await;
-        };
-        let Some((stream, _peer)) = arrivals.next(|| listener.accept(), stop).await? else {
-            return Ok(());
-        };
-        let reg = registry.clone();
-        let conn_shutdown = shutdown.clone();
-        let tls = tls.clone();
-        tokio::spawn(async move {
-            if let Err(e) = serve_conn(stream, reg, conn_shutdown, tls).await {
-                log_line(&format!("connection error: {e}"));
-            }
-        });
-    }
-}
-
-/// The TLS terminator for the listener: a cloneable `tokio-rustls` acceptor.
+/// The TLS terminator for the listener: a `tokio-rustls` acceptor.
 /// Only present (and only compiled) under the `tls` feature.
 #[cfg(feature = "tls")]
-type TlsListener = tokio_rustls::TlsAcceptor;
+pub(crate) type TlsListener = tokio_rustls::TlsAcceptor;
 /// With the `tls` feature off there is no TLS path; the type is an uninhabited
 /// placeholder so the plain-HTTP code compiles unchanged.
 #[cfg(not(feature = "tls"))]
-type TlsListener = std::convert::Infallible;
+pub(crate) type TlsListener = std::convert::Infallible;
 
 /// Build the listener's TLS terminator from the runtime config: `Some` when a
 /// [`crate::tls::TlsConfig`] is present (and valid), `None` for plain HTTP.
@@ -622,207 +585,6 @@ fn build_tls_listener(cfg: &RuntimeConfig) -> std::io::Result<Option<TlsListener
 #[allow(clippy::unnecessary_wraps)] // mirrors the tls-feature signature
 const fn build_tls_listener(_cfg: &RuntimeConfig) -> std::io::Result<Option<TlsListener>> {
     Ok(None)
-}
-
-/// Serve one accepted TCP connection, terminating TLS first when configured.
-async fn serve_conn(
-    stream: TcpStream,
-    registry: SharedRegistry,
-    shutdown: watch::Receiver<bool>,
-    tls: Option<TlsListener>,
-) -> std::io::Result<()> {
-    match tls {
-        #[cfg(feature = "tls")]
-        Some(acceptor) => {
-            // Complete the TLS handshake (and client-cert check under mTLS); a
-            // failed handshake is a connection-level error, not a fatal one.
-            let tls_stream = acceptor.accept(stream).await?;
-            handle_conn(tls_stream, registry, shutdown).await
-        }
-        // No TLS configured: serve the raw TCP stream as plain HTTP.
-        _ => handle_conn(stream, registry, shutdown).await,
-    }
-}
-
-/// Read one HTTP request, serve it against the registry, write the response.
-///
-/// A `?watch=true` GET is upgraded to a streaming watch ([`serve_watch`]) that
-/// holds the connection open and emits change events until the client leaves or
-/// the server shuts down; every other request is a one-shot response.
-async fn handle_conn<S>(
-    mut stream: S,
-    registry: SharedRegistry,
-    shutdown: watch::Receiver<bool>,
-) -> std::io::Result<()>
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    let mut buf = Vec::new();
-    let mut tmp = [0u8; 4096];
-    loop {
-        if let Some(end) = http::head_end(&buf) {
-            // Parse just the head to learn the declared body length.
-            let need = http::HttpRequest::parse(&buf[..end])
-                .ok()
-                .and_then(|r| r.content_length().ok().flatten())
-                .unwrap_or(0);
-            if buf.len() >= end + need {
-                break;
-            }
-        }
-        let n = stream.read(&mut tmp).await?;
-        if n == 0 {
-            break; // peer closed before a full request arrived
-        }
-        buf.extend_from_slice(&tmp[..n]);
-    }
-
-    let Ok(req) = http::HttpRequest::parse(&buf) else {
-        stream
-            .write_all(&http::HttpResponse::text(400, "bad request").to_bytes())
-            .await?;
-        return stream.flush().await;
-    };
-
-    if is_watch_request(&req) {
-        return serve_watch(stream, &registry, &req, shutdown).await;
-    }
-
-    let response = {
-        let mut reg = registry.lock().await;
-        apirest::handle(&mut reg, &req)
-    };
-    stream.write_all(&response.to_bytes()).await?;
-    stream.flush().await
-}
-
-/// True for a `GET ...?watch=true` (or `watch=1`) request.
-fn is_watch_request(req: &http::HttpRequest) -> bool {
-    req.method == "GET" && matches!(query_param(&req.query, "watch"), Some("true" | "1"))
-}
-
-/// First value for `key` in a `&`-joined query string.
-fn query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
-    query.split('&').find_map(|kv| {
-        let (k, v) = kv.split_once('=')?;
-        (k == key).then_some(v)
-    })
-}
-
-/// Stream a chunked watch response: an HTTP/1.1 `200` with `Transfer-Encoding:
-/// chunked`, then one newline-terminated `{"type":..,"object":..}` JSON frame
-/// per registry change, until the peer disconnects or the server shuts down.
-///
-/// Behavioural reference: the apiserver watch protocol (`?watch=true`, the
-/// `watch.Event` envelope). Events are sourced from the registry's own
-/// per-resource history via `watch_since`, starting at the client's
-/// `resourceVersion`, and filtered to the path's namespace/name scope.
-async fn serve_watch<S>(
-    mut stream: S,
-    registry: &SharedRegistry,
-    req: &http::HttpRequest,
-    mut shutdown: watch::Receiver<bool>,
-) -> std::io::Result<()>
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    use cave_home_apiserver_rs::path;
-
-    let rp = match path::parse(&req.path) {
-        Ok(rp) => rp,
-        Err(s) => {
-            let body = format!("watch rejected: {}", s.message);
-            stream
-                .write_all(&http::HttpResponse::text(s.code, body).to_bytes())
-                .await?;
-            return stream.flush().await;
-        }
-    };
-    let gvr = rp.gvr();
-    let mut last_rv = query_param(&req.query, "resourceVersion")
-        .and_then(|s| s.parse::<u64>().ok())
-        .unwrap_or(0);
-    let ns_filter = rp.is_namespaced().then(|| rp.namespace.clone());
-    let name_filter = rp.is_named().then(|| rp.name.clone());
-
-    // Streaming response head — no Content-Length; frames are chunk-encoded.
-    stream
-        .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-cache\r\nTransfer-Encoding: chunked\r\n\r\n")
-        .await?;
-    stream.flush().await?;
-
-    loop {
-        let events = {
-            let reg = registry.lock().await;
-            reg.watch_since(&gvr, last_rv).unwrap_or_default()
-        };
-        for ev in events {
-            last_rv = last_rv.max(ev.resource_version);
-            if let Some(ns) = &ns_filter {
-                if ev
-                    .object
-                    .pointer("metadata.namespace")
-                    .and_then(cave_home_apiserver_rs::json::Value::as_str)
-                    != Some(ns.as_str())
-                {
-                    continue;
-                }
-            }
-            if let Some(name) = &name_filter {
-                if ev
-                    .object
-                    .pointer("metadata.name")
-                    .and_then(cave_home_apiserver_rs::json::Value::as_str)
-                    != Some(name.as_str())
-                {
-                    continue;
-                }
-            }
-            let frame = watch_event_frame(&ev);
-            // A write error means the client hung up — end the watch quietly.
-            if write_chunk(&mut stream, frame.as_bytes()).await.is_err() {
-                return Ok(());
-            }
-        }
-        tokio::select! {
-            () = tokio::time::sleep(Duration::from_millis(250)) => {}
-            res = shutdown.changed() => {
-                if res.is_err() || *shutdown.borrow() {
-                    break;
-                }
-            }
-        }
-    }
-
-    // Terminating zero-length chunk (best-effort; the peer may already be gone).
-    let _ = stream.write_all(b"0\r\n\r\n").await;
-    let _ = stream.flush().await;
-    Ok(())
-}
-
-/// Render one watch event as a newline-terminated `{"type":..,"object":..}` line.
-fn watch_event_frame(ev: &cave_home_apiserver_rs::registry::WatchEvent) -> String {
-    use cave_home_apiserver_rs::json::{Value, obj};
-    use cave_home_apiserver_rs::registry::WatchEventKind;
-    let kind = match ev.kind {
-        WatchEventKind::Added => "ADDED",
-        WatchEventKind::Modified => "MODIFIED",
-        WatchEventKind::Deleted => "DELETED",
-    };
-    let mut frame =
-        obj([("type", Value::from(kind)), ("object", ev.object.clone())]).to_json_string();
-    frame.push('\n');
-    frame
-}
-
-/// Write one HTTP chunk (`<hex-len>\r\n<bytes>\r\n`) and flush it.
-async fn write_chunk<S: AsyncWrite + Unpin>(stream: &mut S, bytes: &[u8]) -> std::io::Result<()> {
-    stream
-        .write_all(format!("{:x}\r\n", bytes.len()).as_bytes())
-        .await?;
-    stream.write_all(bytes).await?;
-    stream.write_all(b"\r\n").await?;
-    stream.flush().await
 }
 
 /// Spawn the concurrent **supervised** task for one component.
@@ -1073,6 +835,8 @@ mod tests {
     use super::*;
     use crate::config::{ConfigLayer, Layer};
     use cave_home_apiserver_rs::registry::ListOptions;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpStream;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -1294,7 +1058,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
         let (_tx, rx) = watch::channel(false);
-        let server = tokio::spawn(serve(listener, registry, rx, None));
+        let server = tokio::spawn(serve(listener, registry, rx, None, "127.0.0.1"));
 
         let nodes_body = http_get(addr, "/api/v1/nodes").await?;
         assert!(nodes_body.contains("\"kind\":\"NodeList\""), "{nodes_body}");
@@ -1509,33 +1273,23 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn query_param_parses_and_detects_watch() -> TestResult {
-        assert_eq!(
-            query_param("watch=true&resourceVersion=8", "resourceVersion"),
-            Some("8")
-        );
-        assert_eq!(query_param("watch=true", "watch"), Some("true"));
-        assert_eq!(query_param("a=1&b=2", "c"), None);
-        let watch_req = http::HttpRequest::parse(b"GET /api/v1/pods?watch=true HTTP/1.1\r\n\r\n")?;
-        assert!(is_watch_request(&watch_req));
-        let plain = http::HttpRequest::parse(b"GET /api/v1/pods HTTP/1.1\r\n\r\n")?;
-        assert!(!is_watch_request(&plain));
-        Ok(())
-    }
-
     #[tokio::test]
     async fn watch_streams_a_created_pod_as_an_added_event() -> TestResult {
         let registry = seeded_registry(&node());
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
         let (tx, rx) = watch::channel(false);
-        let server = tokio::spawn(serve(listener, registry.clone(), rx, None));
+        let server = tokio::spawn(serve(listener, registry.clone(), rx, None, "127.0.0.1"));
 
         // Open a watch on pods starting from the current (empty) history.
         let mut stream = TcpStream::connect(addr).await?;
         stream
-            .write_all(b"GET /api/v1/pods?watch=true&resourceVersion=0 HTTP/1.1\r\nHost: t\r\n\r\n")
+            .write_all(
+                format!(
+                    "GET /api/v1/pods?watch=true&resourceVersion=0 HTTP/1.1\r\nHost: {addr}\r\n\r\n"
+                )
+                .as_bytes(),
+            )
             .await?;
 
         // After the watch is open, create a pod through the same registry.
@@ -1600,12 +1354,17 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
         let (tx, rx) = watch::channel(false);
-        let server = tokio::spawn(serve(listener, registry.clone(), rx, None));
+        let server = tokio::spawn(serve(listener, registry.clone(), rx, None, "127.0.0.1"));
         let pods = GroupVersionResource::new("", "v1", "pods");
 
         let mut stream = TcpStream::connect(addr).await?;
         stream
-            .write_all(b"GET /api/v1/pods?watch=true&resourceVersion=0 HTTP/1.1\r\nHost: t\r\n\r\n")
+            .write_all(
+                format!(
+                    "GET /api/v1/pods?watch=true&resourceVersion=0 HTTP/1.1\r\nHost: {addr}\r\n\r\n"
+                )
+                .as_bytes(),
+            )
             .await?;
 
         // Create, then mutate the pod twice — exactly the create→bind→run shape.
@@ -1686,7 +1445,7 @@ mod tests {
         path: &str,
     ) -> Result<String, Box<dyn std::error::Error>> {
         let mut stream = TcpStream::connect(addr).await?;
-        let req = format!("GET {path} HTTP/1.1\r\nHost: test\r\n\r\n");
+        let req = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\n\r\n");
         stream.write_all(req.as_bytes()).await?;
         let mut buf = Vec::new();
         stream.read_to_end(&mut buf).await?;
