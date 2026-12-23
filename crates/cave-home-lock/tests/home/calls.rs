@@ -59,6 +59,7 @@ async fn what_a_call_says_is_not_believed() -> TestResult {
     }
     hub.until_it_is(FRONT_DOOR, "unlocked").await?;
     // Each of them is a reason to look, and none is a reason for more.
+    assert_eq!(bridge.asked("info").len(), 1);
     bridge.happens(FRONT, "batteryChargeState", 12);
     bridge
         .calls(&json!({ "nukiId": FRONT, "state": 1 }))
@@ -123,6 +124,20 @@ async fn an_old_address_of_this_home_is_replaced() -> TestResult {
         hub.stop().await?;
     }
     Ok(())
+}
+
+#[tokio::test]
+async fn whether_the_bridge_calls_is_not_asked_all_the_time() -> TestResult {
+    let scratch = Scratch::new()?;
+    let bridge = Bridge::start(&[(FRONT, front_door())]).await?;
+    let config = NukiConfig {
+        listen: Some("127.0.0.1:0".parse()?),
+        ..bridge.config()
+    };
+    let hub = Hub::with(&scratch, config).await?;
+    bridge.is_asked("list", 5).await?;
+    assert_eq!(bridge.asked("callback/list").len(), 1);
+    hub.stop().await
 }
 
 /// The adapter looks now and then, and does not add what is there.

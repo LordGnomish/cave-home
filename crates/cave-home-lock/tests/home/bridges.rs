@@ -110,6 +110,7 @@ async fn a_busy_bridge_is_asked_again_for_as_long_as_somebody_expects_it() -> Te
         "{said}"
     );
     let commands = bridge.asked("lockAction").len();
+    assert!(commands <= 2 + 3, "none is made when it would be too late");
     bridge.state().is_busy = 0;
     bridge.is_asked("list", 3).await?;
     assert_eq!(
@@ -117,6 +118,31 @@ async fn a_busy_bridge_is_asked_again_for_as_long_as_somebody_expects_it() -> Te
         commands,
         "it is not tried later"
     );
+    hub.stop().await
+}
+
+/// Somebody removes the lock from the bridge, and the home has not looked since.
+#[tokio::test]
+async fn a_command_for_a_lock_that_the_bridge_does_not_know_is_not_repeated() -> TestResult {
+    let poll = Duration::from_secs(60 * 60);
+    let (_scratch, bridge, hub) = house(Pace { poll, ..pace() }).await?;
+    bridge.state().locks.clear();
+    let said = error(hub.call("lock.lock", FRONT_DOOR, json!({})).await);
+    assert!(said.contains("does not reach the lock"), "{said}");
+    assert_eq!(bridge.asked("lockAction").len(), 1);
+    hub.until_it_is(FRONT_DOOR, "unavailable").await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_bridge_is_not_asked_all_the_time() -> TestResult {
+    let poll = Duration::from_millis(200);
+    let (_scratch, bridge, hub) = house(Pace { poll, ..pace() }).await?;
+    bridge.is_asked("list", 1).await?;
+    let started = tokio::time::Instant::now();
+    bridge.is_asked("list", 3).await?;
+    let time = started.elapsed();
+    assert!(time >= 2 * poll, "{time:?}");
     hub.stop().await
 }
 
@@ -175,6 +201,9 @@ async fn what_a_bridge_remembers_is_not_how_it_is() -> TestResult {
     hub.until_it_is(FRONT_DOOR, "unavailable").await?;
     bridge.is_asked("list", 3).await?;
     assert_eq!(hub.state(FRONT_DOOR).as_deref(), Some("unavailable"));
+    // Three times, because the bridge could have been busy, and then not again
+    // for a while: that takes something from the batteries.
+    assert_eq!(bridge.asked("lockState").len(), 3);
     hub.stop().await
 }
 

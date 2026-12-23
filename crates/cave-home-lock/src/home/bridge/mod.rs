@@ -316,7 +316,7 @@ impl Bridge {
             } else {
                 self.pause
             };
-        self.pause = (self.pause * 2).min(self.pace.longest_pause);
+        self.pause = self.pace.after(self.pause);
         // A bridge that starts again is silent for a moment, and its locks are
         // where they were.
         let since = match trouble {

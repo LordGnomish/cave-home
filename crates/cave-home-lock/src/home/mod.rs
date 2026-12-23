@@ -268,6 +268,13 @@ impl Default for Pace {
     }
 }
 
+impl Pace {
+    /// The pause that comes after `pause`.
+    fn after(&self, pause: Duration) -> Duration {
+        (pause * 2).min(self.longest_pause)
+    }
+}
+
 /// The locks of a home, from the start to the stop.
 ///
 /// It is to be [stopped](Self::stop). One that is only dropped ends as well,
@@ -375,5 +382,22 @@ async fn listen_at(address: SocketAddr) -> Option<(TcpListener, SocketAddr)> {
             );
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Pace;
+
+    #[test]
+    fn a_pause_is_twice_as_long_as_the_one_before_and_never_too_long() {
+        let pace = Pace::default();
+        let mut pause = pace.first_pause;
+        let mut pauses = Vec::new();
+        for _ in 0..6 {
+            pauses.push(pause.as_secs());
+            pause = pace.after(pause);
+        }
+        assert_eq!(pauses, [5, 10, 20, 40, 60, 60]);
     }
 }

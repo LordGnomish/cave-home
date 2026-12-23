@@ -364,3 +364,21 @@ async fn a_lock_that_was_removed_comes_back_when_it_moves() -> TestResult {
     hub.until_it_is(FRONT_DOOR, "unlocked").await?;
     hub.stop().await
 }
+
+/// Its battery was low once, so there is a keypad. The household has changed the
+/// battery while the hub was off.
+#[tokio::test]
+async fn a_keypad_that_was_there_once_is_still_there() -> TestResult {
+    const KEYPAD: &str = "binary_sensor.front_door_keypad_battery";
+    let scratch = Scratch::new()?;
+    let mut hub = Hub::start(&scratch).await?;
+    let mut lock = Lock::at(&hub).await?;
+    assert_eq!(hub.state(KEYPAD), None);
+    lock.says("keypadBatteryCritical", "true").await?;
+    hub.until_it_is(KEYPAD, "on").await?;
+    hub.stop_listening().await?;
+    lock.says("keypadBatteryCritical", "false").await?;
+    hub.listen(NukiConfig::default()).await?;
+    hub.until_it_is(KEYPAD, "off").await?;
+    hub.stop().await
+}

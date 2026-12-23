@@ -152,6 +152,23 @@ async fn an_opener_that_is_connected_itself_rings_as_well() -> TestResult {
     hub.until_it_is(STREET, "unlocked").await?;
     let expected = [json!({ "entity_id": STREET, "type": "ring" })];
     assert_eq!(rings.so_far(), expected);
+    // It opens for everybody, and somebody ends that.
+    opener.says("state", "1").await?;
+    hub.until_it_is(STREET, "locked").await?;
+    opener.says("mode", "3").await?;
+    hub.until_it_is(STREET, "unlocked").await?;
+    let home = hub.home.clone();
+    let asked = tokio::spawn(async move {
+        let data = json!({ "entity_id": STREET });
+        let services = home.services();
+        let call = services.call("lock", "lock", Some(data), None, false);
+        call.await.map(drop)
+    });
+    assert_eq!(opener.is_told().await?, "5");
+    opener.tells("commandResponse", "0").await?;
+    asked.await??;
+    opener.says("mode", "2").await?;
+    hub.until_it_is(STREET, "locked").await?;
     // It is away for a while. Whoever has rung meanwhile is gone.
     opener.loses_connection();
     hub.until_it_is(STREET, "unavailable").await?;
