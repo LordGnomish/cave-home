@@ -26,11 +26,13 @@ use async_trait::async_trait;
 use cave_home_hub::{
     Attributes, BoxFuture, Command, Control, ControlError, DeviceInfo, Home, Refused,
 };
-use cave_home_unifi_protect::{Sight, SmartDetectType, Watch};
+use cave_home_unifi_protect::{Change, Sight, SmartDetectType, Watch};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
+use std::time::Duration;
+use tokio::time::Instant;
 
 /// The name of this family in the home, as in Home Assistant.
 const PLATFORM: &str = "unifiprotect";
@@ -196,6 +198,8 @@ pub struct ProtectSide {
     pictures: Pictures,
     shown: Shown,
     watch: Watch,
+    /// The clock of `watch` begins here.
+    start: Instant,
     /// The settings for all cameras.
     console: Value,
     /// The last rings, the oldest first.
@@ -266,9 +270,14 @@ impl ProtectSide {
             pictures,
             shown: Shown::new(home, PLATFORM),
             watch: Watch::default(),
+            start: Instant::now(),
             console: Value::Null,
             rings: VecDeque::new(),
         }
+    }
+
+    fn now(&self) -> Duration {
+        self.start.elapsed()
     }
 
     /// The camera `id` as the console has described it last.
@@ -483,6 +492,11 @@ impl ProtectSide {
     fn hear_update(&mut self, update: Update) -> std::result::Result<Next, Refused> {
         match (update.model.as_str(), update.action) {
             ("event", Action::Add | Action::Update) => self.hear_event(&update),
+            ("event", Action::Remove) => {
+                let over = self.watch.ends(&update.id);
+                self.tell(over, None)?;
+                Ok(Next::Listen)
+            }
             ("camera", Action::Remove) => {
                 let camera = self.wire.cameras.lock().remove(&update.id);
                 if let Some(address) = camera.as_ref().and_then(|camera| camera["mac"].as_str()) {
@@ -553,6 +567,7 @@ impl ProtectSide {
         };
         let known = event["smartDetectTypes"].as_array().into_iter().flatten();
         let known = known.filter_map(|name| SmartDetectType::parse(name.as_str()?));
+        let now = self.now();
         let changes = match (event["type"].as_str(), update.action) {
             // Something short may be told in one message when it is over
             // (`_synthesize_born_closed_event` of `uiprotect`).
@@ -563,18 +578,19 @@ impl ProtectSide {
                 return Ok(Next::Listen);
             }
             (Some("motion"), Action::Add) => {
-                self.watch.begins(&update.id, &camera, &[Sight::Motion])
+                self.watch
+                    .begins(&update.id, &camera, &[Sight::Motion], now)
             }
             (
                 Some("smartDetectZone" | "smartDetectLine" | "smartDetectLoiterZone"),
                 Action::Add,
             ) => {
                 let sights: Vec<Sight> = known.map(Sight::Known).collect();
-                self.watch.begins(&update.id, &camera, &sights)
+                self.watch.begins(&update.id, &camera, &sights, now)
             }
             _ => {
                 let sights: Vec<Sight> = known.map(Sight::Known).collect();
-                self.watch.more_about(&update.id, &sights)
+                self.watch.more_about(&update.id, &sights, now)
             }
         };
         let over = if event["end"].is_null() {
@@ -583,7 +599,18 @@ impl ProtectSide {
             self.watch.ends(&update.id)
         };
         // One that is over already when it is heard of was seen all the same.
-        for change in changes.into_iter().chain(over) {
+        self.tell(changes.into_iter().chain(over), Some(update))?;
+        Ok(Next::Listen)
+    }
+
+    /// Have the home show what has begun or ended, because of `event` if there
+    /// is one.
+    fn tell(
+        &mut self,
+        changes: impl IntoIterator<Item = Change>,
+        event: Option<&Update>,
+    ) -> std::result::Result<(), Refused> {
+        for change in changes {
             let Some((key, _)) = sensor(change.sight) else {
                 continue;
             };
@@ -596,16 +623,16 @@ impl ProtectSide {
                 continue;
             }
             let mut more = sight_attributes(change.sight);
-            if change.is_seen {
-                more.insert("event_id".to_owned(), json!(update.id));
-                if let Some(score) = event["score"].as_u64() {
+            if let Some(event) = event.filter(|_| change.is_seen) {
+                more.insert("event_id".to_owned(), json!(event.id));
+                if let Some(score) = event.data["score"].as_u64() {
                     more.insert("event_score".to_owned(), json!(score));
                 }
             }
             let state = if change.is_seen { "on" } else { "off" };
             self.shown.report(SENSOR, &unique_id, state, more)?;
         }
-        Ok(Next::Listen)
+        Ok(())
     }
 
     /// Somebody has pressed the button of the camera `view`.
@@ -685,6 +712,15 @@ impl Side for ProtectSide {
 
     fn away(&mut self) -> std::result::Result<(), Refused> {
         self.shown.hide_all()
+    }
+
+    fn next_moment(&self) -> Option<Instant> {
+        Some(self.start + self.watch.next_end()?)
+    }
+
+    fn moment(&mut self) -> std::result::Result<(), Refused> {
+        let over = self.watch.ends_by(self.now());
+        self.tell(over, None)
     }
 }
 

@@ -108,5 +108,5 @@ pub use event::{EventGrouper, RingEvent};
 pub use label::{Lang, detection_line, ring_line};
 pub use privacy::{PrivacySchedule, PrivacyState, TimeOfDay};
 pub use recording::{RecordMode, Schedule, should_record};
-pub use watch::{Sight, Watch};
+pub use watch::{Change, Sight, Watch};
 pub use zone::{LineCrossing, Zone};
