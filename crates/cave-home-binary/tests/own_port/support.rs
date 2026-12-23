@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A home for the tests, and requests to it.
 
+use crate::address::own_address;
 use crate::client::{Answer, Client};
 use cave_home_binary::node::LocalNode;
 use cave_home_binary::server::{RuntimeConfig, run_until_on_listener};
@@ -44,7 +45,7 @@ pub struct Home {
 
 impl Home {
     pub async fn start() -> Result<Self, TestError> {
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let listener = TcpListener::bind((own_address(), 0)).await?;
         let address = listener.local_addr()?;
         let config = RuntimeConfig::server(LocalNode::new("hub-01", "127.0.0.1"));
         let (stop, stopped) = oneshot::channel();
