@@ -264,7 +264,9 @@ async fn others_do_not_take_the_place_of_a_robot() -> TestResult {
     let publisher = others.publisher();
     for number in 0..100 {
         let topic = format!("valetudo/other{number}/$implementation");
-        publisher.publish(&topic, "Other", QoS::AtMostOnce).await?;
+        publisher
+            .publish_retained(&topic, "Other", QoS::AtMostOnce)
+            .await?;
     }
     let robot = Speaker::start(&server, &robbies_topic()).await?;
     robot.says_everything().await?;
@@ -539,5 +541,29 @@ async fn two_that_turn_out_to_be_one() -> TestResult {
         .call("vacuum.start", "vacuum.robbie", json!({}))
         .await?;
     assert_eq!(speaker.order().await?.1, "START");
+    house.stop().await
+}
+
+/// It had a name of its own on the broker, and now has the usual one again.
+#[tokio::test]
+async fn a_robot_gives_up_its_name_on_the_broker() -> TestResult {
+    let server = server();
+    let named = Speaker::start(&server, "valetudo/upstairs").await?;
+    named.says_everything().await?;
+    let mut house = House::empty()?;
+    house
+        .listen(VacuumConfig::default(), &server, pace())
+        .await?;
+    house.until_it_is("vacuum.robbie", "docked").await?;
+    let robot = TestRobot::start(robbie_with_broker("upstairs")).await?;
+    house.vacuums()?.found(robot_at(&robot)?.address).await;
+    house.until_it_is("switch.robbie_quiet_time", "on").await?;
+    named.says("$state", "disconnected").await?;
+    let speaker = Speaker::start(&server, &robbies_topic()).await?;
+    speaker.says_everything().await?;
+    speaker.says("BatteryStateAttribute/level", "44").await?;
+    robot.switch_off().await;
+    house.until_it_is("sensor.robbie_battery", "44").await?;
+    assert_eq!(count(&house), (29, 1));
     house.stop().await
 }
