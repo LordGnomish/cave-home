@@ -25,7 +25,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinHandle;
-use tokio::time::{MissedTickBehavior, interval};
+use tokio::time::{Instant, MissedTickBehavior, interval};
 
 pub struct LooksAround;
 
@@ -138,8 +138,11 @@ fn wanted(section: &Section<'_>) -> Option<Wanted> {
 
 /// Whether `address`, that of the page, is one that only this computer reaches.
 fn is_for_this_computer(address: &str) -> bool {
-    let address = address.parse();
-    address.is_ok_and(|address: IpAddr| address.is_loopback())
+    let address = address.trim();
+    address == "localhost"
+        || address
+            .parse()
+            .is_ok_and(|address: IpAddr| address.is_loopback())
 }
 
 /// Knows what the home has.
@@ -176,15 +179,59 @@ impl Look {
     }
 }
 
+/// How many lines about new devices there are in an hour. One device whose name
+/// changes all the time is no reason for more.
+const LINES: u32 = 20;
+const HOUR: Duration = Duration::from_secs(3600);
+
+/// Whether there may be a line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum May {
+    Say,
+    SayThatThereIsMore,
+    BeQuiet,
+}
+
+/// Counts the lines of an hour.
+struct Lines {
+    begin: Instant,
+    count: u32,
+}
+
+impl Lines {
+    const fn new(begin: Instant) -> Self {
+        Self { begin, count: 0 }
+    }
+
+    fn next(&mut self, now: Instant) -> May {
+        if now.duration_since(self.begin) >= HOUR {
+            *self = Self::new(now);
+        }
+        self.count = self.count.saturating_add(1);
+        match self.count {
+            ..=LINES => May::Say,
+            count if count == LINES + 1 => May::SayThatThereIsMore,
+            _ => May::BeQuiet,
+        }
+    }
+}
+
 /// Says in the log what is new, and says to the finder what the home has.
 async fn tell(finder: Arc<Finder>, mut changes: Changes, look: Look, mut known: Vec<Known>) {
     let mut again = interval(LOOK);
     again.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let options = options_for(&look.folder);
+    let mut lines = Lines::new(Instant::now());
     loop {
         tokio::select! {
             change = changes.next() => match change {
-                Some(Change::New(found)) => log_line(&line(&found, &options)),
+                Some(Change::New(found)) => match lines.next(Instant::now()) {
+                    May::Say => log_line(&line(&found, &options)),
+                    May::SayThatThereIsMore => log_line(&format!(
+                        "there is more that is new at home: `cave-home found{options}` shows it"
+                    )),
+                    May::BeQuiet => {}
+                },
                 Some(_) => {}
                 None => return,
             },

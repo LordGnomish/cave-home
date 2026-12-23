@@ -28,9 +28,10 @@ pub fn answer(folder: &Path, wanted: &Wanted) -> Result<String, String> {
         Wanted::Ignore(id) => {
             saved::ignore(folder, id).map_err(told)?;
             Ok(format!(
-                "Your home does not speak of it any more. `cave-home found --notice {}` takes \
+                "Your home does not speak of it any more. `cave-home found --notice {}{}` takes \
                  that back.",
-                typed(id)
+                typed(id),
+                options_for(folder)
             ))
         }
         Wanted::Notice(id) => {

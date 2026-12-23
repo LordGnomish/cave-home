@@ -49,16 +49,15 @@ impl Adapter for Hue {
         ready(connect(*language, with))
     }
 
-    /// The bridge that somebody has paired, also while the home runs.
+    /// A bridge that somebody has paired, also while the home runs. A home can
+    /// have one, and another would take its place: so none is new any more.
     fn known(_: &Language, folder: &Path) -> Vec<Known> {
-        let bridge = PairedBridge::load(folder).ok();
-        let known = bridge.map(|bridge| Known {
+        let is_paired = PairedBridge::load(folder).is_ok();
+        let every_bridge = is_paired.then(|| Known {
             kind: Some(Kind::HueBridge),
-            id: Some(bridge.bridge_id().to_owned()),
-            addresses: bridge.host().parse().into_iter().collect(),
-            path: None,
+            ..Known::default()
         });
-        known.into_iter().collect()
+        every_bridge.into_iter().collect()
     }
 
     async fn stop(running: Running) {

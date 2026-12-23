@@ -78,7 +78,9 @@ impl Notice {
     /// as the log and the commands are.
     #[must_use]
     pub fn in_short(&self) -> String {
-        let name = self.name.as_ref().map(|name| format!(" \"{name}\""));
+        // A name with these marks could read like a sentence of ours.
+        let name = self.name.as_ref().map(|name| name.replace(['"', '`'], "'"));
+        let name = name.map(|name| format!(" \"{name}\""));
         let place = self.place.as_ref().map(|place| format!(" at {place}"));
         let [name, place] = [name, place].map(Option::unwrap_or_default);
         format!("{}{name}{place}", self.what)

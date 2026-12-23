@@ -255,7 +255,7 @@ priority = "later"
 note     = "src/bootstrap.rs plans them; src/server.rs::starts says which parts a home starts, and `run --plan` marks the others as not ready yet."
 
 [[unmapped]]
-area     = "Connected devices: other families, devices that find the home by themselves, what cave-home-finder has found"
+area     = "Connected devices: other families, devices that find the home by themselves"
 priority = "next"
 note     = "The table of the adapters takes others as their crates arrive. In a device with Tasmota a person enters the address of the home. Whatever else speaks MQTT reaches other devices through the home, and the home does not know it. No real device has been connected so far, only simulated ones."
 

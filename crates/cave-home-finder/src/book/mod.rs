@@ -8,6 +8,7 @@ use crate::found::{Change, Found, Known, Place, Standing};
 use crate::kind::Kind;
 use crate::sighting::Sighting;
 use crate::store::{Kept, KeptDevice, KeptIgnored};
+use crate::text::word;
 use group::groups;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, SocketAddr};
@@ -188,7 +189,15 @@ impl Book {
                 self.entries.push(entry);
             }
         }
-        self.entries.extend(new);
+        for mut entry in new {
+            let is_taken = |id: &str| self.entries.iter().any(|one| one.found.id == id);
+            if is_taken(&entry.found.id) {
+                let numbered = (2..).map(|number| format!("{}-{number}", entry.found.id));
+                let free = numbered.into_iter().find(|id| !is_taken(id));
+                entry.found.id = free.unwrap_or_default();
+            }
+            self.entries.push(entry);
+        }
         self.judge();
         self.changes(&before, now)
     }
@@ -234,7 +243,7 @@ impl Book {
             || {
                 let kind = serde_json::to_value(kind).ok();
                 let kind = kind.as_ref().and_then(|kind| kind.as_str());
-                format!("{}:{unique_id}", kind.unwrap_or_default())
+                word(&format!("{}:{unique_id}", kind.unwrap_or_default()))
             },
             |entry| entry.found.id.clone(),
         );

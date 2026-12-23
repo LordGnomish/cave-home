@@ -79,6 +79,7 @@ pub(super) struct Engine {
     save_trouble: Option<Trouble>,
     /// The troubles that are in the log.
     logged: Vec<Trouble>,
+    writes: Writes,
 }
 
 /// What has answered to a search.
@@ -86,6 +87,54 @@ struct Answer {
     sighting: Sighting,
     link: u32,
     ends: Instant,
+}
+
+/// Says when the file is to be written. The hub may have it on a memory card,
+/// which does not last for ever, and some devices come and go all day.
+struct Writes {
+    last: Option<Instant>,
+    /// How many can be written at once because of something new, and since when
+    /// that is counted.
+    quick: u32,
+    since: Instant,
+}
+
+/// So many times something new is in the file at once; one more every five
+/// minutes.
+const QUICK: u32 = 10;
+const ONE_MORE: Duration = Duration::from_secs(300);
+
+impl Writes {
+    const fn new(now: Instant) -> Self {
+        Self {
+            last: None,
+            quick: QUICK,
+            since: now,
+        }
+    }
+
+    const fn is_done(&mut self, now: Instant) {
+        self.last = Some(now);
+    }
+
+    /// When to write what has changed `now`: after a quiet while soon, and
+    /// otherwise 30 seconds after the last time. News is for somebody who may be
+    /// looking at the list.
+    fn after(&mut self, is_news: bool, now: Instant) -> Instant {
+        while self.quick < QUICK && self.since + ONE_MORE <= now {
+            self.quick += 1;
+            self.since += ONE_MORE;
+        }
+        if self.quick == QUICK {
+            self.since = now;
+        }
+        let soon = now + SAVE_SOON;
+        if is_news && self.quick > 0 {
+            self.quick -= 1;
+            return soon;
+        }
+        self.last.map_or(soon, |last| soon.max(last + SAVE))
+    }
 }
 
 struct Network {
@@ -127,6 +176,7 @@ impl Engine {
             network_troubles: Vec::new(),
             save_trouble: None,
             logged: Vec::new(),
+            writes: Writes::new(now),
         }
     }
 
@@ -417,11 +467,12 @@ impl Engine {
         if changes.is_empty() {
             return;
         }
-        let is_urgent = |change: &Change| !matches!(change, Change::Changed(_));
-        let pause = if changes.iter().any(is_urgent) {
-            SAVE_SOON
+        let comes_or_goes = |change: &Change| !matches!(change, Change::Changed(_));
+        let save_at = if changes.iter().any(comes_or_goes) {
+            let is_news = changes.iter().any(|one| matches!(one, Change::New(_)));
+            self.writes.after(is_news, now)
         } else {
-            SAVE
+            now + SAVE
         };
         {
             let mut shared = self.shared.lock();
@@ -433,7 +484,6 @@ impl Engine {
                 }
             }
         }
-        let save_at = now + pause;
         self.save_at = Some(self.save_at.map_or(save_at, |at| at.min(save_at)));
     }
 
@@ -548,6 +598,7 @@ impl Engine {
         match result {
             Ok(()) => {
                 self.saved = Some(kept);
+                self.writes.is_done(Instant::now());
                 self.save_trouble = None;
             }
             Err(error) => {

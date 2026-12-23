@@ -4,16 +4,35 @@
 /// More of a name or a model is not shown.
 const LONGEST: usize = 100;
 
-/// `text` without control characters and without space around it, cut at 100
-/// characters; nothing if nothing is left.
+/// `text` without characters that nobody sees or that change how the others are
+/// shown, and without space around it, cut at 100 characters; nothing if nothing is left.
 pub fn clean(text: &str) -> Option<String> {
     let kept: String = text
         .chars()
-        .filter(|character| !character.is_control())
+        .filter(|character| !is_hidden(*character))
         .collect();
     let short: String = kept.trim().chars().take(LONGEST).collect();
     let short = short.trim_end();
     (!short.is_empty()).then(|| short.to_owned())
+}
+
+const fn is_hidden(character: char) -> bool {
+    character.is_control()
+        || matches!(character,
+            '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+}
+
+/// `text` as one word that a person can type: letters, digits and `-_.:@`, and
+/// `-` for everything else.
+pub fn word(text: &str) -> String {
+    let plain = |c: char| {
+        if c.is_alphanumeric() || "-_.:@".contains(c) {
+            c
+        } else {
+            '-'
+        }
+    };
+    text.chars().take(LONGEST).map(plain).collect()
 }
 
 /// The hexadecimal digits of `text` in small letters, if there are `count` of
@@ -47,9 +66,16 @@ mod tests {
             '\u{0}', '\n', '\u{1b}', '\u{9b}', '\u{200b}', '\u{200f}', '\u{2028}', '\u{202e}',
             '\u{2060}', '\u{2069}', '\u{feff}',
         ] {
-            assert_eq!(clean(&format!("a{hidden}b")).as_deref(), Some("ab"), "{hidden:?}");
+            assert_eq!(
+                clean(&format!("a{hidden}b")).as_deref(),
+                Some("ab"),
+                "{hidden:?}"
+            );
         }
-        assert_eq!(clean("B\u{fc}ro \u{2014} 1").as_deref(), Some("B\u{fc}ro \u{2014} 1"));
+        assert_eq!(
+            clean("B\u{fc}ro \u{2014} 1").as_deref(),
+            Some("B\u{fc}ro \u{2014} 1")
+        );
         assert_eq!(clean(" \u{200b} "), None);
     }
 }

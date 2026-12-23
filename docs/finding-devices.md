@@ -22,8 +22,8 @@ The first word of a line is the name of the device in this list. With it you can
 say that you do not want the device, and take that back:
 
 ```sh
-sudo cave-home found --ignore printer:laser
-sudo cave-home found --notice printer:laser
+sudo cave-home found --ignore shelly:02005eaa0004
+sudo cave-home found --notice shelly:02005eaa0004
 ```
 
 Your home need not be started again for that. `sudo cave-home found --json` has

@@ -48,16 +48,10 @@ impl Adapter for Knx {
         ready(started.map_err(|error| NotNow::Never(error.to_string())))
     }
 
-    /// The interface at the address in the settings. Behind a name, or for all
-    /// that listen to the bus, it can be any: this home has its way to the bus.
-    fn known(settings: &KnxConfig, _: &Path) -> Vec<Known> {
-        let host = match &settings.line.way {
-            Way::Udp { host, .. } | Way::Tcp { host, .. } => host.parse().ok(),
-            Way::Routing { .. } => None,
-        };
+    /// A home has one way to the bus, so every interface is known.
+    fn known(_: &KnxConfig, _: &Path) -> Vec<Known> {
         vec![Known {
             kind: Some(Kind::KnxGateway),
-            addresses: host.into_iter().collect(),
             ..Known::default()
         }]
     }
