@@ -16,6 +16,9 @@ const WATCHES: usize = 32;
 const LARGEST_HEAD: usize = 16 * 1024;
 const LARGEST_BODY: usize = 3 * 1024 * 1024;
 
+/// How long an answer has that is on its way when the home stops.
+const TIME_TO_FINISH: Duration = Duration::from_secs(1);
+
 /// Long enough for an answer on a computer that is not busy. A test only says
 /// with it that there is none.
 const A_WHILE: Duration = Duration::from_millis(300);
@@ -179,24 +182,29 @@ async fn the_largest_object_is_taken_and_one_byte_more_is_not() -> TestResult {
 }
 
 /// What somebody does not read, half of a request, silence, a watch: the others
-/// have the home meanwhile, and nobody is waited for when it stops.
+/// have the home meanwhile. When it stops, an answer that is on its way has a
+/// second, and nobody else is waited for.
 #[tokio::test]
 async fn a_slow_program_holds_up_nobody_and_no_stop() -> TestResult {
     let home = Home::start().await?;
-    // More than there is room for on the way to somebody who does not read.
+    // More than there is room for on the way to somebody who does not go on
+    // reading.
     for number in 0..5 {
         let name = format!("large-{number}");
         let object = large_pod(&name, LARGEST_BODY - 1000);
         let request = home.with_body(&format!("POST {PODS}"), "", &object);
         assert_eq!(home.ask(request).await?.status, 201);
     }
+    let mut reads_no_more = Client::connect_with_little_room(home.address).await?;
+    let request = home.head(&format!("GET {PODS}"), "");
+    reads_no_more.send(request).await?;
+    let answer = reads_no_more.head().await?;
     let half = home.create("half");
     let mut slow = Vec::new();
     for request in [
         "",
         &home.head("GET /healthz", "")[..20],
         &half[..half.len() - 1],
-        &home.head(&format!("GET {PODS}"), ""),
         &home.head(&format!("GET {PODS}?watch=true"), ""),
         &home.head("GET /healthz", ""),
     ] {
@@ -210,7 +218,15 @@ async fn a_slow_program_holds_up_nobody_and_no_stop() -> TestResult {
     let begun = Instant::now();
     home.stop().await?;
     let took = begun.elapsed();
-    assert!(took < Duration::from_secs(10), "{took:?}");
+    assert!(took >= TIME_TO_FINISH, "{took:?}");
+    assert!(took < 10 * TIME_TO_FINISH, "{took:?}");
     drop(slow);
+    // It is over then: the rest of the answer does not come any more.
+    let length: usize = answer
+        .header("content-length")
+        .ok_or("no length")?
+        .parse()?;
+    let came = reads_no_more.rest().await?.len();
+    assert!(came < length, "{came} of {length}");
     Ok(())
 }
