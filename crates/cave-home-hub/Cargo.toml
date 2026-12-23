@@ -41,6 +41,8 @@ tokio       = { version = "1", features = ["rt-multi-thread", "net", "sync", "ti
 tracing     = "0.1"
 
 [dev-dependencies]
+# Moments for the clock of a home, in the types that clock has.
+time  = { version = "0.3", features = ["macros"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "test-util"] }
 
 [lints]

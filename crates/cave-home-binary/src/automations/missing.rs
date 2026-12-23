@@ -116,7 +116,11 @@ impl Look<'_> {
             Trigger::Event { event_data, .. } => {
                 self.entities_in(event_data.as_ref().unwrap_or(&Value::Null));
             }
-            Trigger::Time { .. } | Trigger::TimePattern { .. } | Trigger::Homeassistant { .. } => {}
+            Trigger::Lasting { trigger, .. } => self.trigger(trigger),
+            Trigger::Time { .. }
+            | Trigger::Weekly { .. }
+            | Trigger::TimePattern { .. }
+            | Trigger::Homeassistant { .. } => {}
         }
     }
 
@@ -128,14 +132,14 @@ impl Look<'_> {
 
     fn condition(&mut self, condition: &Condition) {
         match condition {
-            Condition::State { entity_id, .. } | Condition::NumericState { entity_id, .. } => {
-                self.entity(entity_id);
-            }
+            Condition::State { entity_id, .. }
+            | Condition::NumericState { entity_id, .. }
+            | Condition::Lasting { entity_id, .. } => self.entity(entity_id),
             Condition::Template { value_template } => self.template(value_template),
             Condition::And { conditions }
             | Condition::Or { conditions }
             | Condition::Not { conditions } => self.conditions(conditions),
-            Condition::Time { .. } => {}
+            Condition::Time { .. } | Condition::Weekday { .. } => {}
         }
     }
 

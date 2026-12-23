@@ -5,6 +5,7 @@
 mod automations;
 mod data_folder;
 mod entities;
+mod hours;
 mod restart;
 mod rooms;
 mod services;

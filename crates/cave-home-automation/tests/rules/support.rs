@@ -3,18 +3,21 @@
 //! they were called.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use cave_home_automation::automation::{
     Action, AutomationConfig, AutomationEngine, AutomationHandle, Condition, Trigger,
 };
+use cave_home_automation::clock::{Clock, TestClock};
 use cave_home_automation::scene::SceneRegistry;
 use cave_home_automation::service::service_handler;
 use cave_home_automation::{
-    Context, EventBus, EventOrigin, InMemoryEventBus, ServiceRegistry, StateMachine,
-    SupportsResponse,
+    Context, Event, EventBus, EventOrigin, InMemoryEventBus, ListenerHandle, ServiceRegistry,
+    StateMachine, SupportsResponse,
 };
 use serde_json::Value;
+use time::OffsetDateTime;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 pub type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -36,14 +39,39 @@ pub struct Home {
     bus: Arc<dyn EventBus>,
     write: UnboundedSender<Option<Call>>,
     calls: UnboundedReceiver<Option<Call>>,
+    /// When each of them was made, by the clock of the home.
+    moments: Arc<Mutex<Vec<OffsetDateTime>>>,
     rules: Vec<AutomationHandle>,
 }
 
 impl Home {
     /// A home whose `actions` (`light.turn_on`) write down their calls.
     pub fn with(actions: &[&str]) -> Result<Self, Box<dyn std::error::Error>> {
-        let bus: Arc<dyn EventBus> = Arc::new(InMemoryEventBus::new());
-        let states = Arc::new(StateMachine::new(bus.clone()));
+        Self::by(Clock::system(), actions)
+    }
+
+    /// The same home in `zone`, where it is `start`. Its clock goes on when
+    /// the test [waits](Self::wait).
+    pub fn at(
+        start: OffsetDateTime,
+        zone: &str,
+        actions: &[&str],
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::by(TestClock::at(start).clock().in_zone(zone)?, actions)
+    }
+
+    /// The same home by the clock `clock`.
+    pub fn by(clock: Clock, actions: &[&str]) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::on(Arc::new(InMemoryEventBus::new()), clock, actions)
+    }
+
+    /// The same home on the bus `bus`.
+    pub fn on(
+        bus: Arc<dyn EventBus>,
+        clock: Clock,
+        actions: &[&str],
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let states = Arc::new(StateMachine::with_clock(bus.clone(), clock));
         let services = Arc::new(ServiceRegistry::new(bus.clone()));
         let engine = AutomationEngine::new(
             states.clone(),
@@ -59,13 +87,19 @@ impl Home {
             bus,
             write,
             calls,
+            moments: Arc::default(),
             rules: Vec::new(),
         };
         for action in actions {
             let (domain, service) = action.split_once('.').ok_or("an action has a dot")?;
             let write = home.write.clone();
+            let (moments, clock) = (home.moments.clone(), home.states.clock().clone());
             let handler = service_handler(move |call| {
                 let write = write.clone();
+                moments
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(clock.now());
                 async move {
                     let call = Call {
                         action: format!("{}.{}", call.domain, call.service),
@@ -110,6 +144,48 @@ impl Home {
             .fire_parts(event_type, data, EventOrigin::Local, Context::new());
     }
 
+    /// Waits for `seconds`, in a test whose time stands still: they pass at
+    /// once, with everything that happens in them.
+    pub async fn wait(&self, seconds: u64) {
+        tokio::time::sleep(Duration::from_secs(seconds)).await;
+    }
+
+    /// The same, and when actions were called in this time, the end of it
+    /// included: `2027-03-28 03:00:00 +02:00`.
+    pub async fn moments(&mut self, seconds: u64) -> Vec<String> {
+        self.wait(seconds).await;
+        // What happens at the last moment of all has its turn as well.
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        while self.calls.try_recv().is_ok() {}
+        let mut moments = self.moments.lock().unwrap_or_else(PoisonError::into_inner);
+        moments.drain(..).map(shown).collect()
+    }
+
+    /// The ids of the contexts of the actions that are called from now on, for
+    /// as long as the handle is held.
+    pub fn contexts(&self) -> (ListenerHandle, UnboundedReceiver<String>) {
+        let (write, contexts) = unbounded_channel();
+        let listening = self.listen("call_service", move |event| {
+            let _ = write.send(event.context.id.clone());
+        });
+        (listening, contexts)
+    }
+
+    /// Calls `note` for every event of this kind, for as long as the handle is
+    /// held.
+    pub fn listen(
+        &self,
+        event_type: &str,
+        note: impl Fn(&Event) + Send + Sync + 'static,
+    ) -> ListenerHandle {
+        self.bus.async_listen_dyn(event_type, Arc::new(note))
+    }
+
+    /// Takes the rule that was added first out of the home.
+    pub fn remove_first(&mut self) {
+        drop(self.rules.remove(0));
+    }
+
     /// The calls since the last time, without those that still wait for
     /// something. The tasks of the runtime of a test take turns, so a task
     /// that starts now is reached after the rules that have started before.
@@ -137,6 +213,19 @@ impl Home {
     pub async fn next_call(&mut self) -> Option<Call> {
         self.calls.recv().await.flatten()
     }
+}
+
+/// `moment` as a clock shows it, to the second.
+fn shown(moment: OffsetDateTime) -> String {
+    let (hours, minutes, _) = moment.offset().as_hms();
+    format!(
+        "{} {:02}:{:02}:{:02} {hours:+03}:{:02}",
+        moment.date(),
+        moment.hour(),
+        moment.minute(),
+        moment.second(),
+        minutes.abs()
+    )
 }
 
 /// A trigger for the moment `entity_id` goes on.
