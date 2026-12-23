@@ -263,6 +263,10 @@ fn a_text_is_not_printed_with_its_command() {
             "TurnOff(TurnOff { transition: None, flash: None })",
         ),
         (Command::Cover(Cover::Close), "Cover(Close)"),
+        (
+            Command::CoverAtSpeed(Cover::Open, "slow".to_owned()),
+            "CoverAtSpeed(Open, \"slow\")",
+        ),
         (Command::Climate(Climate::Off), "Climate(Off)"),
         (Command::Lock(Lock::Open, None), "Lock(Open, None)"),
         (Command::Fan(Fan::Off), "Fan(Off)"),

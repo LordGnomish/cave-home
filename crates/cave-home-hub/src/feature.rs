@@ -47,6 +47,10 @@ pub mod cover {
     pub const CLOSE_TILT: u32 = 32;
     pub const STOP_TILT: u32 = 64;
     pub const SET_TILT_POSITION: u32 = 128;
+    /// Move at one of the speeds in `supported_speeds`, a list of words: those of
+    /// Home Assistant are `fast`, `medium` and `slow`. It has them since release
+    /// 2026.12.
+    pub const SPEED: u32 = 256;
 }
 
 /// A heater, a thermostat or an air conditioner (`ClimateEntityFeature`,

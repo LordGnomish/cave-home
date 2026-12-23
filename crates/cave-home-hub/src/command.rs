@@ -62,6 +62,10 @@ pub enum Command {
     TurnOff(TurnOff),
     /// Move a cover, or stop it.
     Cover(Cover),
+    /// Open or close a cover or move it to a position, at one of the
+    /// `supported_speeds` it has reported. One that has none is never asked for
+    /// this.
+    CoverAtSpeed(Cover, String),
     /// Set a heater, a thermostat or an air conditioner.
     Climate(Climate),
     /// Lock or unlock, with the code somebody has typed.
@@ -109,6 +113,13 @@ impl fmt::Debug for Command {
         let (name, says): (&str, &dyn fmt::Debug) = match self {
             Self::Press => return f.write_str("Press"),
             Self::Text(_) => return f.write_str("Text(..)"),
+            Self::CoverAtSpeed(cover, speed) => {
+                return f
+                    .debug_tuple("CoverAtSpeed")
+                    .field(cover)
+                    .field(speed)
+                    .finish();
+            }
             Self::Lock(lock, code) => return with_code(f, "Lock", lock, code.as_ref()),
             Self::Alarm(alarm, code) => return with_code(f, "Alarm", alarm, code.as_ref()),
             Self::TurnOn(on) => ("TurnOn", on),

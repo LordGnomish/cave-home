@@ -114,7 +114,7 @@ ours     = "src/color.rs, src/color/names.rs"
 
 [[mapped]]
 upstream = "homeassistant/components/cover/__init__.py::{async_setup,CoverEntity.supported_features,CoverEntity._get_toggle_function,CoverEntity.async_toggle_tilt} — open, close, stop, a position, toggle, and the same for the slats; a toggle stops what moves and then turns it back"
-ours     = "src/services/cover.rs, src/entity.rs::Adapter.was_closing"
+ours     = "src/services/cover.rs, src/entity.rs::Adapter.was_closing. The `speed` of a cover, with `supported_speeds`, is that of release 2026.12.3"
 
 [[mapped]]
 upstream = "homeassistant/components/climate/__init__.py::{async_setup,async_service_temperature_set,async_service_humidity_set,ClimateEntity._valid_mode_or_raise,ClimateEntity.async_turn_on,ClimateEntity.async_toggle} — a temperature or two, a humidity, and the modes, each within what the device has reported"

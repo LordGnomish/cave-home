@@ -74,7 +74,10 @@ fn in_a_room() -> Vec<Thing> {
         (
             "cover",
             "open",
-            json!({ "supported_features": 15, "device_class": "blind" }),
+            json!({
+                "supported_features": 15 | cover::SPEED, "device_class": "blind",
+                "supported_speeds": ["slow"],
+            }),
             json!({ "current_position": 40, "current_tilt_position": 10 }),
         ),
         (

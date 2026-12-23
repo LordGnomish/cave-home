@@ -73,6 +73,7 @@ fn of_domain(domain: &str) -> &'static [&'static str] {
             "target_humidity_step",
             "target_temp_step",
         ],
+        "cover" => &["supported_speeds"],
         "event" => &["event_types"],
         "fan" => &["percentage_step", "preset_modes"],
         "humidifier" => &[
