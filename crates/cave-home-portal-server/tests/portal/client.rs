@@ -62,7 +62,22 @@ impl Client {
 
     /// Connect as the computer with the address `from`, one of 127.0.0.0/8.
     pub async fn connect_from(from: IpAddr, address: SocketAddr) -> Result<Self, TestError> {
+        Self::connect_with(TcpSocket::new_v4()?, from, address).await
+    }
+
+    /// Connect as a computer that takes a few KB and no more while nobody
+    /// reads them.
+    pub async fn connect_with_little_room(address: SocketAddr) -> Result<Self, TestError> {
         let socket = TcpSocket::new_v4()?;
+        socket.set_recv_buffer_size(4096)?;
+        Self::connect_with(socket, THIS_COMPUTER, address).await
+    }
+
+    async fn connect_with(
+        socket: TcpSocket,
+        from: IpAddr,
+        address: SocketAddr,
+    ) -> Result<Self, TestError> {
         socket.bind(SocketAddr::new(from, 0))?;
         Ok(Self {
             stream: within(socket.connect(address)).await??,
@@ -73,6 +88,16 @@ impl Client {
     pub async fn send(&mut self, bytes: impl AsRef<[u8]>) -> TestResult {
         within(self.stream.write_all(bytes.as_ref())).await??;
         Ok(())
+    }
+
+    /// Send `bytes` and close the connection, before anybody else on this
+    /// thread can do anything.
+    pub fn send_and_leave(self, bytes: impl AsRef<[u8]>) -> TestResult {
+        let bytes = bytes.as_ref();
+        let sent = self.stream.try_write(bytes)?;
+        (sent == bytes.len())
+            .then_some(())
+            .ok_or_else(|| "there was no room for all of it".into())
     }
 
     /// Wait for more bytes. `false`: there are none any more.
@@ -255,13 +280,17 @@ impl Browser {
     }
 
     /// Open the page for signing in, and send its form with this name and this
-    /// password.
+    /// password. Whoever is in already is led home, and does it from there.
     pub async fn try_to_sign_in(
         &mut self,
         name: &str,
         password: &str,
     ) -> Result<Answer, TestError> {
-        let token = self.get("/sign-in").await?.token()?;
+        let mut page = self.get("/sign-in").await?;
+        if page.leads_to() == Some("/") {
+            page = self.get("/").await?;
+        }
+        let token = page.token()?;
         let fields = [("token", &*token), ("name", name), ("password", password)];
         self.post("/sign-in", &fields).await
     }

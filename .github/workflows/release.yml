@@ -1,0 +1,107 @@
+# SPDX-License-Identifier: Apache-2.0
+name: release
+
+# Builds the packages for Debian and Raspberry Pi OS and tries them. For a tag
+# `v*` it also puts them on a draft release, which a person looks at and
+# publishes.
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+    paths:
+      - "packaging/**"
+      - "docs/install.md"
+      - ".github/workflows/release.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build the package (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        arch: [arm64, amd64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: the tag names the version of the program
+        if: github.ref_type == 'tag'
+        run: packaging/version.sh "$GITHUB_REF_NAME"
+      - name: install rust stable
+        run: rustup update stable && rustup default stable
+      - name: build the package
+        run: packaging/build.sh --arch ${{ matrix.arch }}
+      # The same program as an older version, to update from.
+      - name: pack an older version for the trial
+        run: >
+          packaging/build.sh --arch ${{ matrix.arch }} --version 0.0.0~older
+          --program target/packaging/*/release/cave-home --out target/older
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.arch }}
+          path: target/packages/*.deb
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: older-${{ matrix.arch }}
+          path: target/older/*.deb
+          if-no-files-found: error
+
+  trial:
+    name: try the package (${{ matrix.arch }}, ${{ matrix.debian }})
+    needs: build
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, amd64]
+        debian: ["debian:bookworm-slim", "debian:trixie-slim"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: package-${{ matrix.arch }}
+          path: package
+      - uses: actions/download-artifact@v4
+        with:
+          name: older-${{ matrix.arch }}
+          path: older
+      - name: install, update, restart, save, remove, purge
+        run: packaging/trial/run.sh older/*.deb package/*.deb ${{ matrix.debian }}
+
+  release:
+    name: draft release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: trial
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # For the attestation: who built the files, from what, and where.
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          merge-multiple: true
+      - name: SHA-256 sums
+        run: sha256sum -- *.deb | tee SHA256SUMS
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: "*.deb"
+      - name: put the packages on a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag
+          --title "cave-home ${GITHUB_REF_NAME#v}"
+          --notes "How to install it: https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/install.md"
+          ./*.deb SHA256SUMS

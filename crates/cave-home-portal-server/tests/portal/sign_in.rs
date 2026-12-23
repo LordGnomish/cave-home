@@ -2,7 +2,7 @@
 //! Signing in: who gets in, what they get for it, and what everybody else
 //! sees.
 
-use crate::client::{Answer, Browser};
+use crate::client::{Answer, Browser, Client};
 use crate::serving::has_headers;
 use crate::support::{Hub, Scratch, TestError, TestResult, within};
 use cave_home_portal::label::Lang;
@@ -14,6 +14,9 @@ use std::net::{IpAddr, Ipv4Addr};
 use tokio::time::Instant;
 
 const COOKIE: &str = "cave-home-session";
+
+/// The most connections of one address. The home has twice as many.
+const OF_ONE_ADDRESS: usize = 64;
 
 /// The value of the one cookie `browser` has.
 fn cookie(browser: &Browser) -> Result<String, TestError> {
@@ -128,7 +131,7 @@ async fn the_cookie_from_before_the_sign_in_never_opens_the_home() -> TestResult
 }
 
 #[tokio::test]
-async fn a_wrong_name_and_a_wrong_password_are_answered_alike() -> TestResult {
+async fn every_wrong_password_is_answered_alike() -> TestResult {
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
     let nearly = {
@@ -142,7 +145,7 @@ async fn a_wrong_name_and_a_wrong_password_are_answered_alike() -> TestResult {
         ("family", &*nearly),
         ("family", "acde-fhjk-mnp"),
         ("family", ""),
-        ("home", &*hub.password),
+        ("Ayşe", &*nearly),
     ] {
         let mut browser = hub.browser("en");
         let answer = browser.try_to_sign_in(name, password).await?;
@@ -174,6 +177,23 @@ async fn the_name_is_there_again_after_a_wrong_password() -> TestResult {
 
 /// A phone writes the first letter large, puts a blank behind a word it knows,
 /// and has the dash on another page of its keyboard.
+/// There is one sign-in for everybody, and the page has its name already.
+/// Whoever types their own, or the one that is there with the capital letters
+/// of another alphabet, is as right.
+#[tokio::test]
+async fn it_makes_no_difference_which_name_somebody_types() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let page = hub.browser("tr").get("/sign-in").await?.body;
+    assert!(page.contains("value=\"family\""), "{page}");
+    for name in ["family", "Ayşe", "FAMİLY", "famıly", "home", ""] {
+        let mut browser = hub.browser("tr");
+        let answer = browser.try_to_sign_in(name, &hub.password).await?;
+        assert_eq!(answer.leads_to(), Some("/"), "{name:?}");
+    }
+    hub.stop().await
+}
+
 #[tokio::test]
 async fn it_makes_no_difference_how_a_phone_writes_it() -> TestResult {
     let folder = Scratch::new()?;
@@ -277,10 +297,45 @@ async fn a_form_of_another_page_is_not_looked_at_and_changes_nothing() -> TestRe
     hub.stop().await
 }
 
+/// A proxy that puts another name into `Host` makes every page of the home one
+/// from elsewhere. The page cannot say more than that nobody is signed in, so
+/// the log says why.
+#[tokio::test]
+async fn the_log_says_when_the_home_has_two_names() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let mut browser = hub.browser("en");
+    let token = browser.get("/sign-in").await?.token()?;
+    let fields = [("name", "family"), ("password", "?"), ("token", &*token)];
+    // The home itself, and what no proxy makes of it.
+    let home = format!("http://{}", hub.address);
+    for origin in [&*home, "null", "ftp://example.org"] {
+        let form = browser.form("/sign-in", origin, &fields);
+        browser.ask(&form).await?;
+    }
+    let before = hub.lines.all().len();
+
+    let long = format!("https://{}.example.org", "x".repeat(4000));
+    for origin in [
+        "https://home.example.org",
+        "https://home.example.org",
+        &long,
+    ] {
+        let form = browser.form("/sign-in", origin, &fields);
+        assert_eq!(browser.ask(&form).await?.leads_to(), Some("/"));
+    }
+    let lines = hub.lines.all().split_off(before);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("https://home.example.org"), "{lines:?}");
+    assert!(lines[0].contains(&hub.address.to_string()), "{lines:?}");
+    hub.stop().await
+}
+
 #[tokio::test]
 async fn signing_in_again_ends_what_was_before() -> TestResult {
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
+    hub.add("switch", "Fan", Some(("on", json!({}))))?;
     let mut browser = hub.signed_in("en").await?;
     let mut before = browser.clone();
     let answer = browser.try_to_sign_in("family", &hub.password).await?;
@@ -312,6 +367,27 @@ async fn the_browser_that_was_away_longest_makes_room_for_another() -> TestResul
 
 /// Somebody has two pages for signing in open, and uses one and then the
 /// other. They are in already.
+/// This address is what somebody keeps, or sends to the others.
+#[tokio::test]
+async fn the_page_for_signing_in_leads_home_for_whoever_is_in() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let mut browser = hub.browser("en");
+    // The cookie of a visitor is no reason to be led home.
+    for _ in 0..2 {
+        assert_eq!(browser.get("/sign-in").await?.status, 200);
+    }
+    let mut browser = hub.signed_in("en").await?;
+    let cookie = cookie(&browser)?;
+    let answer = browser.get("/sign-in").await?;
+    assert_eq!(answer.leads_to(), Some("/"), "{answer:?}");
+    assert_eq!(answer.header("cache-control"), Some("no-store"));
+    assert_eq!(answer.header("set-cookie"), None);
+    assert_eq!(browser.cookies.get(COOKIE), Some(&cookie));
+    assert_eq!(browser.get("/").await?.status, 200);
+    hub.stop().await
+}
+
 #[tokio::test]
 async fn an_old_page_for_signing_in_leads_home_for_whoever_is_in() -> TestResult {
     let folder = Scratch::new()?;
@@ -360,11 +436,13 @@ async fn after_five_wrong_tries_an_address_has_to_wait_and_no_other() -> TestRes
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
     let mut child = hub.browser("en");
+    let mut begun = Instant::now();
     for _ in 0..5 {
+        // The pause begins later than this, with the answer to the fifth.
+        begun = Instant::now();
         let answer = child.try_to_sign_in("family", "please").await?;
         assert_eq!(answer.status, 403);
     }
-    let begun = Instant::now();
     let answer = child.try_to_sign_in("family", &hub.password);
     let waiting = async {
         let answer = answer.await?;
@@ -380,8 +458,86 @@ async fn after_five_wrong_tries_an_address_has_to_wait_and_no_other() -> TestRes
     let ((status, waited), (other_status, other)) = (waited?, next_door?);
     // The right password is right all the same.
     assert_eq!((status, other_status), (303, 303));
-    assert!(waited >= 900, "{waited} ms");
+    assert!(waited >= 1000, "{waited} ms");
     assert!(other < waited, "{other} ms, and {waited} ms");
+    hub.stop().await
+}
+
+/// The form for signing in on the page with this `token`, sent on a connection
+/// of its own. Nobody has waited for the answer.
+async fn sent(
+    hub: &Hub,
+    browser: &Browser,
+    token: &str,
+    password: &str,
+) -> Result<Client, TestError> {
+    let origin = format!("http://{}", hub.address);
+    let fields = [("token", token), ("name", "Ayşe"), ("password", password)];
+    let form = browser.form("/sign-in", &origin, &fields);
+    let mut client = Client::connect_from(browser.from, hub.address).await?;
+    client.send(form).await?;
+    Ok(client)
+}
+
+/// They wait for ten seconds each, one after the other, and each has a
+/// connection. So four wait, and one more is told at once.
+#[tokio::test]
+async fn one_more_than_four_of_one_address_is_told_to_try_again_later() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let mut child = hub.browser("en");
+    for _ in 0..7 {
+        let answer = child.try_to_sign_in("family", "please").await?;
+        assert_eq!(answer.status, 403);
+    }
+    let token = child.get("/sign-in").await?.token()?;
+    let mut waiting = Vec::new();
+    for _ in 0..4 {
+        waiting.push(sent(&hub, &child, &token, "please").await?);
+    }
+    // Not even the right password is looked at now.
+    let mut one_more = sent(&hub, &child, &token, &hub.password).await?;
+    let answer = one_more.answer().await?;
+    assert_eq!(answer.status, 429);
+    is_the_page_for_signing_in(&answer, Lang::En);
+    assert!(answer.body.contains(words::LATER_ENTRY.text(Lang::En)));
+    assert!(answer.body.contains("value=\"Ayşe\""));
+    assert_eq!(answer.header("retry-after"), Some("10"));
+    assert_eq!(answer.header("set-cookie"), None);
+    assert!(!waiting[3].has_heard()?, "it did not wait");
+    // Another address has nothing to do with it.
+    let mut parent = hub.browser("en");
+    parent.from = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2));
+    let answer = parent.try_to_sign_in("family", &hub.password).await?;
+    assert_eq!(answer.leads_to(), Some("/"));
+    hub.stop().await
+}
+
+/// Two addresses try as often at once as there are connections, and once more:
+/// those are in the queue, in front of somebody who only wants to see the home.
+#[tokio::test]
+async fn many_tries_at_once_take_the_page_from_nobody() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let mut parent = hub.signed_in("en").await?;
+    let mut senders = Vec::new();
+    for number in [2, 3] {
+        let mut sender = hub.browser("en");
+        sender.from = IpAddr::V4(Ipv4Addr::new(127, 0, 0, number));
+        let token = sender.get("/sign-in").await?.token()?;
+        senders.push((sender, token));
+    }
+    let mut tries = Vec::new();
+    for _ in 0..2 * OF_ONE_ADDRESS {
+        for (sender, token) in &senders {
+            tries.push(sent(&hub, sender, token, "please").await?);
+        }
+    }
+    assert_eq!(parent.get("/").await?.status, 200);
+    // The first one was looked at, and the last one was not.
+    assert_eq!(tries[0].answer().await?.status, 403);
+    let last = tries.last_mut().ok_or("nobody has tried")?;
+    assert_eq!(last.answer().await?.status, 429);
     hub.stop().await
 }
 
