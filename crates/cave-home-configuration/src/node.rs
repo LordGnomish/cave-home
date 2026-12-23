@@ -127,6 +127,32 @@ impl Node {
         }
     }
 
+    /// One list of what is in all of `nodes`, each of which can be a list or one
+    /// thing. It stands where the first one does; of none there is none.
+    #[must_use]
+    pub fn list_of(nodes: &[&Self]) -> Option<Self> {
+        let items = nodes.iter().flat_map(|node| node.items()).cloned();
+        let items: Vec<Self> = items.collect();
+        let depth = items.iter().map(|item| item.depth).max();
+        Some(Self {
+            place: nodes.first()?.place.clone(),
+            origin: None,
+            size: VALUE + items.iter().map(|item| item.size).sum::<usize>(),
+            depth: depth.unwrap_or_default() + 1,
+            value: Value::List(items),
+        })
+    }
+
+    /// This block without the fields with these `names`.
+    #[must_use]
+    pub fn without(&self, names: &[&str]) -> Self {
+        let mut node = self.clone();
+        if let Value::Fields(fields) = &mut node.value {
+            fields.retain(|field| !names.contains(&field.name.as_str()));
+        }
+        node
+    }
+
     /// What is in a list. One thing where a list could be is a list of one,
     /// and nothing is an empty list.
     #[must_use]

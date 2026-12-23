@@ -37,6 +37,21 @@ impl Written {
     }
 }
 
+/// `sections`, by their names, as the text of a file that reads the same. It has
+/// `!secret` in it and not the secrets.
+#[must_use]
+pub fn text_of(sections: &[(String, Node)]) -> String {
+    let mut writer = Writer {
+        secrets: Secrets::Named,
+        text: String::new(),
+        lines: Vec::new(),
+    };
+    for (name, node) in sections {
+        writer.field(name, &node.place, node, ("", 0), 0);
+    }
+    writer.text
+}
+
 impl Node {
     /// This value and everything in it as a text, which reads the same.
     #[must_use]
@@ -128,19 +143,32 @@ impl Writer {
         };
         let inner = indent + first.len();
         for (index, field) in fields.iter().enumerate() {
-            let (at, before) = if index == 0 {
-                (indent, first)
+            let begins = if index == 0 {
+                (first, indent)
             } else {
-                (inner, "")
+                ("", inner)
             };
-            let name = name_of(&field.name);
-            if let Some(text) = self.in_line(&field.value) {
-                let line = format!("{before}{name}: {text}");
-                self.line(&field.place, at, line.trim_end());
-            } else {
-                self.line(&field.place, at, &format!("{before}{name}:"));
-                self.block(&field.value, inner + 2);
-            }
+            self.field(&field.name, &field.place, &field.value, begins, inner);
+        }
+    }
+
+    /// A field whose line begins with a text, and where. What does not fit into
+    /// that line stands below it, further in than `inner`.
+    fn field(
+        &mut self,
+        name: &str,
+        place: &Place,
+        value: &Node,
+        (begins, at): (&str, usize),
+        inner: usize,
+    ) {
+        let name = name_of(name);
+        if let Some(text) = self.in_line(value) {
+            let line = format!("{begins}{name}: {text}");
+            self.line(place, at, line.trim_end());
+        } else {
+            self.line(place, at, &format!("{begins}{name}:"));
+            self.block(value, inner + 2);
         }
     }
 }

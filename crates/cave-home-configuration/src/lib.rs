@@ -62,7 +62,7 @@ pub use files::HomeFile;
 pub use findings::{Block, Findings};
 pub use node::{Expected, Field, Node, Value};
 pub use problem::{Place, Problem};
-pub use written::{Secrets, Written};
+pub use written::{Secrets, Written, text_of};
 
 use files::{Failure, Files};
 use hiding::Hiding;
@@ -74,8 +74,9 @@ use std::sync::Arc;
 /// The name of the file, the one it has in Home Assistant.
 pub const FILE_NAME: &str = "configuration.yaml";
 
-/// What a household has written in [`FILE_NAME`] and the files it includes.
-#[derive(Clone)]
+/// What a household has written in [`FILE_NAME`] and the files it includes. The
+/// default is one without a section.
+#[derive(Clone, Default)]
 pub struct Configuration {
     /// In the order of the file.
     pub sections: Vec<Section>,
@@ -120,13 +121,21 @@ impl Configuration {
     /// The file cannot be read, or nobody can tell where its sections begin and
     /// end: everything that a person has to change, and never an empty list.
     pub fn read(folder: &Path) -> Result<Option<Self>, Vec<Problem>> {
+        Self::read_as(folder, FILE_NAME)
+    }
+
+    /// The same for the file with this `name`, which has the same form.
+    ///
+    /// # Errors
+    /// Those of [`read`](Self::read).
+    pub fn read_as(folder: &Path, name: &str) -> Result<Option<Self>, Vec<Problem>> {
         let mut files = Files::new(folder);
-        let read = match files.home(&folder.join(FILE_NAME)) {
+        let read = match files.home(&folder.join(name)) {
             Ok(read) => read,
             Err(Failure::Missing) => return Ok(None),
             Err(why) => {
                 let file = Arc::new(FileName {
-                    name: FILE_NAME.to_owned(),
+                    name: name.to_owned(),
                     number: 0,
                 });
                 let place = Place {
@@ -170,6 +179,14 @@ impl Section {
             content,
             file: None,
         }
+    }
+
+    /// Its name as it stands in the file, with the label behind it if it has one.
+    #[must_use]
+    pub fn key(&self) -> String {
+        let label = self.label.iter().map(String::as_str);
+        let words: Vec<&str> = [self.name.as_str()].into_iter().chain(label).collect();
+        words.join(" ")
     }
 
     fn is_called(&self, key: &str) -> bool {

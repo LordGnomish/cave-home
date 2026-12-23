@@ -37,6 +37,29 @@ pub struct HomeFile {
     pub others_can_change: bool,
 }
 
+impl HomeFile {
+    /// Looks at the file at `path`, which has the name `name`, without reading
+    /// it.
+    ///
+    /// # Errors
+    /// There is no such file, or the system does not say anything about it.
+    pub fn look(name: &str, path: &Path) -> io::Result<Self> {
+        let found = fs::metadata(path)?;
+        Ok(Self::of(name.to_owned(), path, &found))
+    }
+
+    fn of(name: String, path: &Path, found: &Metadata) -> Self {
+        let folder = path.parent().and_then(|folder| fs::metadata(folder).ok());
+        let (others_can_read, others_can_change) = others(found, folder.as_ref());
+        Self {
+            name,
+            path: path.to_owned(),
+            others_can_read,
+            others_can_change,
+        }
+    }
+}
+
 /// What is in a file that is included.
 pub struct Content {
     pub text: String,
@@ -142,14 +165,8 @@ impl Files {
             name: self.name_of(path),
             number: self.opened.len(),
         });
-        let folder = path.parent().and_then(|folder| fs::metadata(folder).ok());
-        let (others_can_read, others_can_change) = others(&found, folder.as_ref());
-        self.opened.push(HomeFile {
-            name: name.name.clone(),
-            path: path.to_owned(),
-            others_can_read,
-            others_can_change,
-        });
+        let opened = HomeFile::of(name.name.clone(), path, &found);
+        self.opened.push(opened);
         self.size += content.len();
         let text = text_of(content).map_err(|(line, what)| {
             let file = name.clone();

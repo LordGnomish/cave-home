@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a person has to change, and where.
 
+use std::cmp::Ordering;
 use std::fmt::{self, Display, Formatter};
 use std::sync::Arc;
 
@@ -21,6 +22,9 @@ pub struct FileName {
 }
 
 /// Where something stands: a file and a line in it.
+///
+/// Places have the order in which the files are read, and in one file that of
+/// the lines.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
     pub(crate) file: Arc<FileName>,
@@ -42,9 +46,20 @@ impl Place {
         self.line
     }
 
-    /// The order of the files, and of what stands in one.
-    pub(crate) fn order(&self) -> (usize, usize, usize) {
-        (self.file.number, self.line, self.column)
+    fn order(&self) -> (usize, usize, usize, &str) {
+        (self.file.number, self.line, self.column, &self.file.name)
+    }
+}
+
+impl Ord for Place {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.order().cmp(&other.order())
+    }
+}
+
+impl PartialOrd for Place {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
     }
 }
 

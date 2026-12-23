@@ -101,7 +101,10 @@ fn tell(list: &RefCell<Vec<Told>>, place: &Place, what: String, is_about_nothing
 }
 
 fn in_order(mut list: Vec<Told>) -> Vec<Problem> {
-    list.sort_by_key(|told| (told.problem.place().order(), told.is_about_nothing));
+    list.sort_by(|one, other| {
+        let of = |told: &Told| (told.problem.place().clone(), told.is_about_nothing);
+        of(one).cmp(&of(other))
+    });
     crate::problem::each_once(list.into_iter().map(|told| told.problem).collect())
 }
 
