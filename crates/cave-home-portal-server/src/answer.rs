@@ -2,10 +2,11 @@
 //! What the Portal answers with.
 
 use crate::events::Events;
+use crate::limits::TRIES_OF_ONE_ADDRESS;
 use cave_home_portal::page::Problem;
 use cave_home_portal::serving::{EVENT_HEADERS, File, Header, PAGE_HEADERS};
 use hyper::body::{Body, Bytes, Frame, SizeHint};
-use hyper::header::{CACHE_CONTROL, HeaderValue, LOCATION, SET_COOKIE};
+use hyper::header::{CACHE_CONTROL, CONNECTION, HeaderValue, LOCATION, RETRY_AFTER, SET_COOKIE};
 use hyper::{Response, StatusCode};
 use std::convert::Infallible;
 use std::pin::Pin;
@@ -102,6 +103,22 @@ pub fn see_other(address: &'static str) -> Answer {
     let headers = answer.headers_mut();
     headers.insert(LOCATION, HeaderValue::from_static(address));
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    answer
+}
+
+/// `answer`, and the connection ends with it.
+pub fn last(mut answer: Answer) -> Answer {
+    let close = HeaderValue::from_static("close");
+    answer.headers_mut().insert(CONNECTION, close);
+    answer
+}
+
+/// `page` for somebody who signs in while too many others do (RFC 6585, section
+/// 4). It is the last answer on its connection, because others need the place.
+pub fn not_now(page: Answer) -> Answer {
+    let seconds = TRIES_OF_ONE_ADDRESS.longest_pause.as_secs();
+    let mut answer = last(page);
+    answer.headers_mut().insert(RETRY_AFTER, seconds.into());
     answer
 }
 

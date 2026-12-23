@@ -1,0 +1,652 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The services of the home that write to phones: `notify.<person>`,
+//! `notify.family` for everybody, and `notify.send_message`.
+//!
+//! They are those of Home Assistant 2026.5.2 (`components/notify`), with what
+//! its app understands in `data`
+//! (<https://companion.home-assistant.io/docs/notifications/notifications-basic/>,
+//! <https://companion.home-assistant.io/docs/notifications/actionable-notifications/>),
+//! so far as the ntfy app can show it. What it cannot show is left out, and
+//! the log says so: a message is never held back because of its colour.
+
+use super::board::Answer;
+use super::message::{Action, Attachment, Event, Message};
+use super::post::Post;
+use super::settings::{self, FAMILY, Person};
+use super::{KEPT_FOR, LONGEST_MESSAGE, LONGEST_TITLE, accounts, actions, now, secrets, server};
+use crate::{DedupCache, Notification, Priority, RateLimiter, Topic};
+use cave_home_automation::service::service_handler;
+use cave_home_automation::{HassError, HassResult, SupportsResponse};
+use cave_home_hub::{Attributes, Home, NewEntity, Refused};
+use futures_util::future::join_all;
+use parking_lot::Mutex;
+use reqwest::Url;
+use serde_json::{Map, Value, json};
+use std::collections::BTreeSet;
+use std::sync::{Arc, Weak};
+use std::time::Instant;
+use time::OffsetDateTime;
+use time::format_description::well_known::Iso8601;
+use time::format_description::well_known::iso8601::{self, FormattedComponents};
+
+/// The domain of the services and of their entities.
+const NOTIFY: &str = "notify";
+const SEND_MESSAGE: &str = "send_message";
+/// The platform of the entities.
+const PLATFORM: &str = "cave_home_notify";
+
+/// What Home Assistant's app does with this text in the place of a message:
+/// it takes the one with the same tag away.
+const CLEAR: &str = "clear_notification";
+
+/// How many messages the home sends somebody one after the other. After that
+/// there is one every five seconds.
+const AT_ONCE: u32 = 60;
+const EVERY: u64 = 5;
+
+/// About how many things a phone cannot show there is a line in the log.
+const MOST_LEFT_OUT: usize = 200;
+
+/// A state is the time of the last message, as Python writes it.
+const TIME: iso8601::EncodedConfig = iso8601::Config::DEFAULT
+    .set_formatted_components(FormattedComponents::DateTime)
+    .encode();
+
+/// What a phone cannot do and nobody misses in the log: words about how a
+/// message gets to a phone of Google or Apple.
+const NO_MATTER: [&str; 6] = [
+    "ttl",
+    "channel",
+    "group",
+    "push",
+    "importance",
+    "action_data",
+];
+
+/// The way from the home to the phones.
+pub struct Speaker {
+    home: Home,
+    post: Arc<Post>,
+    /// Where the phones find the hub.
+    address: String,
+    people: Vec<Listed>,
+    /// The entity that stands for all of them.
+    family: String,
+    /// The time for the two below: nobody can set this clock.
+    began: Instant,
+    pace: Mutex<RateLimiter>,
+    /// What was said lately, if the home is not to say it again.
+    said: Option<Mutex<DedupCache>>,
+    /// What the log has said about things a phone cannot show.
+    left_out: Mutex<BTreeSet<String>>,
+}
+
+struct Listed {
+    person: Person,
+    entity: String,
+}
+
+/// What a call asks for.
+#[derive(Debug, Clone)]
+struct Wish {
+    title: Option<String>,
+    text: String,
+    data: Map<String, Value>,
+}
+
+impl Speaker {
+    /// Add the services and the entities of `people` to `home`. They work for
+    /// as long as the speaker is there.
+    pub fn begin(
+        home: &Home,
+        post: Arc<Post>,
+        address: String,
+        people: Vec<Person>,
+        no_repeats_within: u64,
+    ) -> Result<Arc<Self>, Refused> {
+        let mut listed = Vec::new();
+        for person in people {
+            let entity = add(home, &person.id, &person.name)?;
+            listed.push(Listed { person, entity });
+        }
+        let family = add(home, FAMILY, "Family")?;
+        let speaker = Arc::new(Self {
+            home: home.clone(),
+            post,
+            address,
+            people: listed,
+            family,
+            began: Instant::now(),
+            pace: Mutex::new(RateLimiter::new(AT_ONCE, EVERY)),
+            said: (no_repeats_within > 0).then(|| Mutex::new(DedupCache::new(no_repeats_within))),
+            left_out: Mutex::default(),
+        });
+        for listed in &speaker.people {
+            speaker.register(&listed.person.id, Some(listed.person.id.clone()));
+        }
+        for name in [FAMILY, NOTIFY] {
+            speaker.register(name, None);
+        }
+        speaker.register_send_message();
+        Ok(speaker)
+    }
+
+    /// `notify.<name>`, for the person `to` or for everybody.
+    fn register(self: &Arc<Self>, name: &str, to: Option<String>) {
+        let (speaker, service) = (Arc::downgrade(self), name.to_owned());
+        let handler = service_handler(move |call| {
+            let (speaker, to, service) = (speaker.clone(), to.clone(), service.clone());
+            async move {
+                let done = async {
+                    let speaker = there(&speaker)?;
+                    let wish = Wish::of(&call.data)?;
+                    let to = match to {
+                        Some(to) => vec![to],
+                        None => speaker.targets(call.data.get("target"))?,
+                    };
+                    speaker.tell(&to, &wish).await
+                };
+                done.await.map_err(|why: String| invalid(&service, &why))?;
+                Ok(None)
+            }
+        });
+        let service = name.to_owned();
+        let schema = move |data: &Value| -> HassResult<Value> {
+            let known = ["message", "title", "target", "data"];
+            checked(data, &known).map_err(|why| invalid(&service, &why))
+        };
+        let services = self.home.services();
+        let schema = Some(Arc::new(schema) as _);
+        services.register(NOTIFY, name, handler, schema, SupportsResponse::None);
+    }
+
+    /// `notify.send_message`, whose targets are entities.
+    fn register_send_message(self: &Arc<Self>) {
+        let speaker = Arc::downgrade(self);
+        let handler = service_handler(move |call| {
+            let speaker = speaker.clone();
+            async move {
+                let done = async {
+                    let speaker = there(&speaker)?;
+                    let wish = Wish::of(&call.data)?;
+                    let to = speaker.entities(call.data.get("entity_id"))?;
+                    speaker.tell(&to, &wish).await
+                };
+                done.await.map_err(|why| invalid(SEND_MESSAGE, &why))?;
+                Ok(None)
+            }
+        });
+        let schema = |data: &Value| -> HassResult<Value> {
+            let known = ["message", "title", "entity_id"];
+            let checked = checked(data, &known).and_then(|data| {
+                if data.get("entity_id").is_some() {
+                    Ok(data)
+                } else {
+                    Err("needs an `entity_id`".to_owned())
+                }
+            });
+            checked.map_err(|why| invalid(SEND_MESSAGE, &why))
+        };
+        let services = self.home.services();
+        let schema = Some(Arc::new(schema) as _);
+        services.register(
+            NOTIFY,
+            SEND_MESSAGE,
+            handler,
+            schema,
+            SupportsResponse::None,
+        );
+    }
+
+    /// Take the services away again.
+    pub fn end(&self) {
+        let ids = self.people.iter().map(|listed| listed.person.id.as_str());
+        for service in ids.chain([FAMILY, NOTIFY, SEND_MESSAGE]) {
+            self.home.services().remove(NOTIFY, service);
+        }
+
+        let entities = self.people.iter().map(|listed| listed.entity.as_str());
+        for entity in entities.chain([self.family.as_str()]) {
+            // A home that has stopped has said so already.
+            let _ = self.home.set_available(entity, false);
+        }
+    }
+
+    /// The people that `target` names, or everybody.
+    fn targets(&self, target: Option<&Value>) -> Result<Vec<String>, String> {
+        let Some(target) = target.filter(|target| !target.is_null()) else {
+            return Ok(self.everybody());
+        };
+        let names = texts(target).ok_or("takes names for `target`")?;
+        for name in &names {
+            if self.people.iter().all(|listed| listed.person.id != *name) {
+                return Err(format!("has nobody `{name}`"));
+            }
+        }
+        Ok(names)
+    }
+
+    fn everybody(&self) -> Vec<String> {
+        let ids = self.people.iter().map(|listed| listed.person.id.clone());
+        ids.collect()
+    }
+
+    /// The people whose entities `given` names. One that is not there is left
+    /// out, and the log names it, as with every service for entities.
+    fn entities(&self, given: Option<&Value>) -> Result<Vec<String>, String> {
+        let ids = given
+            .and_then(texts)
+            .ok_or("takes entities for `entity_id`")?;
+        let mut people: Vec<String> = Vec::new();
+        for id in ids {
+            let id = id.to_lowercase();
+            let person = self.people.iter().find(|listed| listed.entity == id);
+            let more = match (id.as_str(), person) {
+                ("all", _) => self.everybody(),
+                ("none", _) => Vec::new(),
+                (id, _) if id == self.family => self.everybody(),
+                (_, Some(listed)) => vec![listed.person.id.clone()],
+                (id, None) => {
+                    tracing::warn!(
+                        target: "cave_home_notify",
+                        "a message was for `{id}`, and there is nobody with this name"
+                    );
+                    Vec::new()
+                }
+            };
+            for person in more {
+                if !people.contains(&person) {
+                    people.push(person);
+                }
+            }
+        }
+        Ok(people)
+    }
+
+    /// Give everybody in `to` the message, each their own. If one of them
+    /// cannot have it, the others have it all the same.
+    async fn tell(&self, to: &[String], wish: &Wish) -> Result<(), String> {
+        let told = to.iter().map(|person| self.tell_one(person, wish));
+        let told: Result<Vec<()>, String> = join_all(told).await.into_iter().collect();
+        told?;
+        if to.len() == self.people.len() {
+            self.note(&self.family);
+        }
+        Ok(())
+    }
+
+    async fn tell_one(&self, person: &str, wish: &Wish) -> Result<(), String> {
+        let tick = self.began.elapsed().as_secs();
+        if !self.pace.lock().take(person, tick) {
+            return Err(format!(
+                "has too many messages for `{person}` at once; a rule may be running in circles"
+            ));
+        }
+        if self.was_said(person, wish, tick) {
+            tracing::info!(
+                target: "cave_home_notify",
+                "`{person}` was told the same a moment ago and is not told again"
+            );
+            return Ok(());
+        }
+        let (message, answers) = self.written(person, wish, now())?;
+        let published = self.post.publish(message, answers).await;
+        published.map_err(|_| "has no room for one more message".to_owned())?;
+        if let Some(listed) = self.people.iter().find(|it| it.person.id == person) {
+            self.note(&listed.entity);
+        }
+        Ok(())
+    }
+
+    fn was_said(&self, person: &str, wish: &Wish, tick: u64) -> bool {
+        let (Some(said), Ok(topic)) = (&self.said, Topic::new(person)) else {
+            return false;
+        };
+        let title = wish.title.clone().unwrap_or_default();
+        let notification = Notification::new(topic, title, wish.text.clone(), tick);
+        let mut said = said.lock();
+        said.prune(tick);
+        !said.admit(&notification)
+    }
+
+    /// The state of a notify entity is the time of its last message.
+    fn note(&self, entity: &str) {
+        if let Ok(time) = OffsetDateTime::now_utc().format(&Iso8601::<TIME>) {
+            // As Python writes the zone.
+            let _ = self
+                .home
+                .report(entity, &(time + "+00:00"), Attributes::new());
+        }
+    }
+
+    /// The message for `person`, and what its buttons say.
+    fn written(
+        &self,
+        person: &str,
+        wish: &Wish,
+        now: u64,
+    ) -> Result<(Message, Vec<Answer>), String> {
+        let id = || secrets::id().map_err(|error| format!("could not make up an id ({error})"));
+        let data = Data {
+            fields: &wish.data,
+            person,
+            left_out: &self.left_out,
+        };
+        let tag = data.text("tag");
+        let mut message = Message::new(id()?, Event::Message, person, now);
+        message.expires = Some(now + KEPT_FOR);
+        message.sequence_id = tag.as_deref().map(sequence);
+        if wish.text == CLEAR && tag.is_some() {
+            message.event = Event::MessageClear;
+            return Ok((message, Vec::new()));
+        }
+        message.title = wish.title.as_deref().map(|title| cut(title, LONGEST_TITLE));
+        message.text = Some(cut(&wish.text, LONGEST_MESSAGE));
+        message.priority = data.priority().map(Priority::level);
+        message.tags = data.tags();
+        message.click = data.link(&["url", "clickAction", "click"]);
+        message.icon = data.link(&["icon_url"]);
+        message.attachment = data.link(&["image"]).map(|url| Attachment {
+            name: "image".to_owned(),
+            url,
+        });
+        let mut answers = Vec::new();
+        for (name, label, uri) in data.buttons() {
+            let mut button = Action {
+                id: id()?,
+                label: cut(&label, 100),
+                ..Action::default()
+            };
+            if let Some(uri) = uri {
+                "view".clone_into(&mut button.kind);
+                button.url = uri;
+            } else {
+                let secret = secrets::answer().map_err(|error| error.to_string())?;
+                "http".clone_into(&mut button.kind);
+                button.url = format!("{}{}", self.address, server::ANSWER_PATH);
+                "POST".clone_into(&mut button.method);
+                button.body.clone_from(&secret);
+                button.clear = true;
+                let mut says = Map::new();
+                says.insert("action".to_owned(), json!(name));
+                says.insert("person".to_owned(), json!(person));
+                for field in ["tag", "action_data"] {
+                    if let Some(value) = wish.data.get(field) {
+                        says.insert(field.to_owned(), value.clone());
+                    }
+                }
+                let says = Value::Object(says);
+                answers.push(Answer { secret, says });
+            }
+            message.actions.push(button);
+        }
+        data.tell_what_is_left_out();
+        Ok((message, answers))
+    }
+}
+
+/// Add the entity `id` with the name `name`. Returns its entity id.
+fn add(home: &Home, id: &str, name: &str) -> Result<String, Refused> {
+    let entity = |name: &str| NewEntity {
+        platform: PLATFORM.to_owned(),
+        unique_id: id.to_owned(),
+        domain: NOTIFY.to_owned(),
+        name: name.to_owned(),
+        device: None,
+    };
+    // The entity id is made of the first name it has, and is to be that of the
+    // service.
+    home.add_entity(entity(id), None)?;
+    home.add_entity(entity(name), None)
+}
+
+fn there(speaker: &Weak<Speaker>) -> Result<Arc<Speaker>, String> {
+    speaker
+        .upgrade()
+        .ok_or_else(|| "has ended: the messages of the home have stopped".to_owned())
+}
+
+/// The error for a call of `notify.<service>` that is none.
+fn invalid(service: &str, why: &str) -> HassError {
+    HassError::ServiceValidationError(format!("{NOTIFY}.{service} {why}"))
+}
+
+/// The data of a call, if it has a message and nothing that is not among
+/// `known`.
+fn checked(data: &Value, known: &[&str]) -> Result<Value, String> {
+    let fields = data.as_object().ok_or("takes names with values")?;
+    if let Some(name) = fields.keys().find(|name| !known.contains(&name.as_str())) {
+        return Err(format!("does not take `{name}`"));
+    }
+    Wish::of(data)?;
+    Ok(data.clone())
+}
+
+impl Wish {
+    fn of(data: &Value) -> Result<Self, String> {
+        let given = |name: &str| data.get(name).filter(|value| !value.is_null());
+        let words = |name: &str| {
+            let text = given(name)
+                .map(|value| text(value).ok_or_else(|| format!("takes one text for `{name}`")));
+            text.transpose()
+        };
+        Ok(Self {
+            title: words("title")?.filter(|title| !title.is_empty()),
+            text: words("message")?.ok_or("needs a `message`")?,
+            data: match given("data") {
+                None => Map::new(),
+                Some(Value::Object(fields)) => fields.clone(),
+                Some(_) => return Err("takes names with values for `data`".to_owned()),
+            },
+        })
+    }
+}
+
+/// `value` as a text, the way Home Assistant makes one (`cv.string`).
+fn text(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) => Some(text.clone()),
+        Value::Number(number) => Some(number.to_string()),
+        Value::Bool(true) => Some("True".to_owned()),
+        Value::Bool(false) => Some("False".to_owned()),
+        Value::Null | Value::Array(_) | Value::Object(_) => None,
+    }
+}
+
+/// The texts in a list, or in one with commas between them.
+fn texts(value: &Value) -> Option<Vec<String>> {
+    match value {
+        Value::Array(items) => items.iter().map(text).collect(),
+        value => {
+            let text = text(value)?;
+            let parts = text.split(',').map(str::trim);
+            let parts = parts.filter(|part| !part.is_empty());
+            Some(parts.map(str::to_owned).collect())
+        }
+    }
+}
+
+/// `text`, or as much of it as `most` bytes hold.
+fn cut(text: &str, most: usize) -> String {
+    const DOTS: &str = "…";
+    if text.len() <= most {
+        return text.to_owned();
+    }
+    let end = most - DOTS.len();
+    let end = (0..=end)
+        .rfind(|end| text.is_char_boundary(*end))
+        .unwrap_or(0);
+    format!("{}{DOTS}", &text[..end])
+}
+
+/// The name of the message with `tag`, which an address has to hold.
+fn sequence(tag: &str) -> String {
+    if Topic::new(tag).is_ok() {
+        tag.to_owned()
+    } else {
+        let mut name = accounts::sha256(tag.as_bytes());
+        name.truncate(32);
+        name
+    }
+}
+
+/// What a call has in `data`.
+struct Data<'w> {
+    fields: &'w Map<String, Value>,
+    /// Whose message it is.
+    person: &'w str,
+    left_out: &'w Mutex<BTreeSet<String>>,
+}
+
+impl Data<'_> {
+    /// Say that a message has gone without its `name`, once for each reason:
+    /// a rule sends the same every day.
+    fn leave_out(&self, name: &str, why: &str) {
+        let mut left_out = self.left_out.lock();
+        if left_out.len() >= MOST_LEFT_OUT || !left_out.insert(format!("{name}: {why}")) {
+            return;
+        }
+        drop(left_out);
+        tracing::warn!(
+            target: "cave_home_notify",
+            "a message for `{}` went out without its `{name}`: {why} (this is said once)",
+            self.person
+        );
+    }
+
+    fn text(&self, name: &str) -> Option<String> {
+        let text = text(self.fields.get(name)?)?;
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// The first word there is for how urgent it is: that of ntfy or of an
+    /// Android phone, and that of an iPhone.
+    fn priority(&self) -> Option<Priority> {
+        let level = self
+            .fields
+            .get("push")
+            .and_then(|push| push.get("interruption-level"));
+        let words = [
+            ("priority", self.text("priority")),
+            ("importance", self.text("importance")),
+            ("push", level.and_then(text)),
+        ];
+        let (name, word) = words
+            .into_iter()
+            .find_map(|(name, word)| Some((name, word?)))?;
+        let priority = match word.to_lowercase().as_str() {
+            "normal" | "active" => Some(Priority::Default),
+            "passive" => Some(Priority::Low),
+            "time-sensitive" => Some(Priority::High),
+            "critical" => Some(Priority::Max),
+            word => settings::priority(word),
+        };
+        if priority.is_none() {
+            let why = format!("`{}` is no priority", cut(&word, 40));
+            self.leave_out(name, &why);
+        }
+        priority
+    }
+
+    fn tags(&self) -> Vec<String> {
+        let Some(given) = self.fields.get("tags") else {
+            return Vec::new();
+        };
+        let tags = given.as_number().map_or_else(|| texts(given), |_| None);
+        let tags = tags.filter(|tags| tags.iter().map(String::len).sum::<usize>() <= 512);
+        tags.unwrap_or_else(|| {
+            self.leave_out("tags", "it takes a few short words");
+            Vec::new()
+        })
+    }
+
+    /// The first address there is under one of `names`.
+    fn link(&self, names: &[&str]) -> Option<String> {
+        let (name, link) = names
+            .iter()
+            .find_map(|name| Some((*name, self.text(name)?)))?;
+        if link.len() <= 2048 && Url::parse(&link).is_ok() {
+            return Some(link);
+        }
+        self.leave_out(name, "it takes a whole address, with `https://`");
+        None
+    }
+
+    /// The buttons: what each is called in a rule, what stands on it, and the
+    /// address it opens if it does not answer.
+    fn buttons(&self) -> Vec<(String, String, Option<String>)> {
+        let Some(given) = self.fields.get("actions") else {
+            return Vec::new();
+        };
+        let Some(given) = given.as_array() else {
+            self.leave_out("actions", "it takes a list of buttons");
+            return Vec::new();
+        };
+        let mut buttons = Vec::new();
+        for button in given {
+            let part = |name: &str| button.get(name).and_then(text).filter(|it| !it.is_empty());
+            let Some(name) = part("action") else {
+                self.leave_out("actions", "a button needs an `action`");
+                continue;
+            };
+            if name == "REPLY" || part("behavior").is_some_and(|it| it == "textInput") {
+                self.leave_out("actions", "nobody can type an answer; it is a button only");
+            }
+            let label = part("title").unwrap_or_else(|| name.clone());
+            let uri = part("uri").or_else(|| part("url"));
+            let uri = uri.filter(|uri| uri.len() <= 2048 && Url::parse(uri).is_ok());
+            if name == "URI" && uri.is_none() {
+                self.leave_out(
+                    "actions",
+                    "a button `URI` needs a whole address as its `uri`",
+                );
+                continue;
+            }
+            buttons.push((name, label, uri));
+        }
+        if buttons.len() > actions::MOST {
+            self.leave_out("actions", "a message has at most three buttons");
+            buttons.truncate(actions::MOST);
+        }
+        buttons
+    }
+
+    /// Say what nobody has looked at.
+    fn tell_what_is_left_out(&self) {
+        const KNOWN: [&str; 9] = [
+            "tag",
+            "tags",
+            "priority",
+            "url",
+            "clickAction",
+            "click",
+            "icon_url",
+            "image",
+            "actions",
+        ];
+        for name in self.fields.keys() {
+            if !KNOWN.contains(&name.as_str()) && !NO_MATTER.contains(&name.as_str()) {
+                self.leave_out(&cut(name, 40), "the app on the phone cannot show it");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_is_cut_between_letters() {
+        assert_eq!(cut("short", 5), "short");
+        assert_eq!(cut("äöüä", 7), "äö…");
+        assert_eq!(cut("äöüä", 6), "ä…");
+    }
+
+    #[test]
+    fn a_tag_becomes_a_name() {
+        assert_eq!(sequence("laundry-1"), "laundry-1");
+        assert_eq!(sequence("the laundry").len(), 32);
+        assert_ne!(sequence("a b"), sequence("a c"));
+    }
+}

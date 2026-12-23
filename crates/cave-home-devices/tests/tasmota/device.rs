@@ -192,6 +192,11 @@ impl Device {
     }
 }
 
+/// Whether `name` tells a device to do something, and does not ask it anything.
+fn is_command(name: &str) -> bool {
+    name.starts_with("POWER") || ["Dimmer", "HSBColor", "CT", "White"].contains(&name)
+}
+
 /// The index in `name`: `POWER2` has 1.
 fn index(name: &str, what: &str) -> Option<usize> {
     let number: usize = name.strip_prefix(what)?.parse().ok()?;
@@ -355,7 +360,7 @@ impl Plugged {
     pub async fn command(&mut self) -> Result<Heard, TestError> {
         loop {
             let heard = self.hears().await?;
-            if heard.topic.contains("/POWER") || heard.topic.ends_with("/Dimmer") {
+            if is_command(heard.topic.rsplit('/').next().unwrap_or_default()) {
                 return Ok(heard);
             }
         }
@@ -378,7 +383,7 @@ impl Plugged {
         let mut commands = Vec::new();
         while let Ok(heard) = self.heard.try_recv() {
             let name = heard.topic.rsplit('/').next().unwrap_or_default();
-            if name.starts_with("POWER") || name == "Dimmer" {
+            if is_command(name) {
                 commands.push((name.to_owned(), heard.payload));
             }
         }

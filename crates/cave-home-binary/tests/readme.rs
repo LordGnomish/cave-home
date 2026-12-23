@@ -75,7 +75,7 @@ fn the_first_rule_of_the_readme_switches_a_lamp() -> TestResult {
     // Somebody is.
     report(&switch, "off")?;
     report(&switch, "on")?;
-    assert_eq!(asked.recv_timeout(WAIT)?, Command::TurnOff);
+    assert_eq!(asked.recv_timeout(WAIT)?, Command::OFF);
     assert!(asked.try_recv().is_err());
 
     // The README names the files as they are called.
@@ -139,14 +139,24 @@ fn the_commands_of_the_readme_are_commands_of_the_program() -> TestResult {
 /// on where the program and the data of the home are.
 #[test]
 fn the_service_is_the_program_with_its_default_settings() -> TestResult {
-    let unit = file("packaging/systemd/cave-home.service")?;
+    let unit = file("packaging/deb/cave-home.service")?;
     let value = |key: &str| {
         let mut values = unit.lines().filter_map(|line| line.strip_prefix(key));
         let value = values.next().ok_or_else(|| format!("no {key}"));
         assert_eq!(values.next(), None, "{key} is there twice");
         value
     };
+    // The settings of the household come last, and at first there are none.
     let command = value("ExecStart=")?;
+    let command = command
+        .strip_suffix(" $CAVE_HOME_OPTIONS")
+        .ok_or("no settings")?;
+    let settings = file("packaging/deb/settings")?;
+    assert!(
+        settings
+            .lines()
+            .any(|line| line == "CAVE_HOME_OPTIONS=\"\"")
+    );
     let (program, arguments) = command.split_once(' ').ok_or("no command")?;
     let words: Vec<String> = arguments.split_whitespace().map(str::to_owned).collect();
     let Typed::Run { flags } = parse(&words)? else {
@@ -158,11 +168,15 @@ fn the_service_is_the_program_with_its_default_settings() -> TestResult {
     let folder = format!("/var/lib/{}", value("StateDirectory=")?);
     assert_eq!(ConfigLayer::defaults().data_dir.as_ref(), Some(&folder));
 
+    // The package puts the program where the unit looks for it.
+    let package = file("packaging/build.sh")?;
+    let put = format!("put 755 \"$program\" {}", program.trim_start_matches('/'));
+    assert!(package.lines().any(|line| line == put), "no `{put}`");
+
     let readme = file("README.md")?;
-    let (to, name) = program.rsplit_once('/').ok_or("no path")?;
+    let (_, name) = program.rsplit_once('/').ok_or("no path")?;
     for step in [
-        format!("sudo install -m 755 target/release/{name} {to}/"),
-        "sudo install -m 644 packaging/systemd/cave-home.service /etc/systemd/system/".to_owned(),
+        format!("packaging/build.sh --program target/release/{name}"),
         format!("sudo cat {folder}/portal-sign-in.txt"),
         format!("sudo cat {folder}/device-sign-in.txt"),
         format!("{folder}/{FILE_NAME}"),
