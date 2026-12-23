@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the home has of a bridge, and how it becomes what the bridge says.
 
+use super::light::Now;
 use super::link::{Link, Target, Way};
 use super::view::{PLATFORM, Press, Thing, View};
 use cave_home_core::AreaRegistry;
 use cave_home_hub::{
     AreaEntry, Attributes, Context, Control, DeviceInfo, Event, EventOrigin, Home, NewEntity,
-    Refused,
+    Refused, RegistryEntry,
 };
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -41,10 +43,14 @@ pub struct Shown {
 
 struct Entity {
     id: String,
+    /// The id of its resource, by which the home knows whose it is.
+    unique_id: String,
     /// What the home was told when it was added last.
     name: String,
     device: DeviceInfo,
     target: Option<Target>,
+    /// How it was when the bridge spoke of it last. Commands go by it.
+    now: Arc<Mutex<Now>>,
     /// What was reported last, `None` while it is not available.
     reported: Option<(String, Attributes)>,
     /// When a button was pressed last, and how.
@@ -111,7 +117,7 @@ impl Shown {
         let Some(entity) = self.entities.get_mut(&key) else {
             return Ok(());
         };
-        let known = self.home.entities().get(&entity.id);
+        let known = entity.known(&self.home);
         let mut data = press.data.clone();
         data["device_id"] = json!(known.and_then(|entity| entity.device_id));
         let (origin, context) = (EventOrigin::Local, Context::new());
@@ -204,7 +210,7 @@ impl Shown {
                 .is_some_and(|room| to_place.contains(room));
         if has_moved {
             let name = thing.room.as_ref().and_then(|room| rooms.get(room));
-            self.place(&entity.id, name)?;
+            self.place(entity, name)?;
         }
 
         let mut attributes = thing.attributes.clone();
@@ -212,11 +218,15 @@ impl Shown {
             let ids: BTreeSet<&str> = lamps
                 .iter()
                 .filter_map(|lamp| self.entities.get(&("light".to_owned(), lamp.clone())))
+                .filter(|entity| entity.known(&self.home).is_some())
                 .map(|entity| entity.id.as_str())
                 .collect();
             attributes.insert("entity_id".to_owned(), json!(ids));
         }
         if let Some(entity) = self.entities.get_mut(&key) {
+            if let Some(look) = &thing.look {
+                entity.now.lock().see(look);
+            }
             has_changed |= if thing.is_available {
                 let (state, attributes) = entity.state(thing.state.as_deref(), &attributes);
                 entity.report(&self.home, state, attributes)?
@@ -229,9 +239,11 @@ impl Shown {
 
     /// Add `thing` to the home, or tell the home what is new about it.
     fn add(&mut self, key: &Key, thing: &Thing) -> Result<(), Refused> {
+        let before = self.entities.get(key);
+        let now = before.map_or_else(Arc::default, |entity| entity.now.clone());
         let control = thing.target.clone().map(|target| {
-            let link = self.link.clone();
-            Arc::new(Way { link, target }) as Arc<dyn Control>
+            let (link, now) = (self.link.clone(), now.clone());
+            Arc::new(Way { link, target, now }) as Arc<dyn Control>
         });
         let new = NewEntity {
             platform: PLATFORM.to_owned(),
@@ -247,6 +259,8 @@ impl Shown {
             .unwrap_or_default();
         let entity = Entity {
             id,
+            unique_id: thing.id.clone(),
+            now,
             name: thing.name.clone(),
             device: thing.device.clone(),
             target: thing.target.clone(),
@@ -257,11 +271,11 @@ impl Shown {
         Ok(())
     }
 
-    /// Have the device of `entity_id` in the area `name`, which is made if it
+    /// Have the device of `entity` in the area `name`, which is made if it
     /// is not there, or in none.
-    fn place(&self, entity_id: &str, name: Option<&String>) -> Result<(), Refused> {
-        let entity = self.home.entities().get(entity_id);
-        let Some(device) = entity.and_then(|entity| entity.device_id) else {
+    fn place(&self, entity: &Entity, name: Option<&String>) -> Result<(), Refused> {
+        let known = entity.known(&self.home);
+        let Some(device) = known.and_then(|entity| entity.device_id) else {
             return Ok(());
         };
         let area = match name {
@@ -320,6 +334,13 @@ impl Shown {
 }
 
 impl Entity {
+    /// What the home knows of it, `None` if somebody has removed it. Its id may
+    /// be that of something else then.
+    fn known(&self, home: &Home) -> Option<RegistryEntry> {
+        let known = home.entities().get(&self.id)?;
+        (known.platform == PLATFORM && known.unique_id == self.unique_id).then_some(known)
+    }
+
     /// The state and the attributes to report: those of the bridge, or for a
     /// button those of its last press.
     fn state(&self, state: Option<&str>, attributes: &Attributes) -> (String, Attributes) {
@@ -344,7 +365,7 @@ impl Entity {
         attributes: Attributes,
     ) -> Result<bool, Refused> {
         let new = Some((state, attributes));
-        if self.reported == new {
+        if self.reported == new || self.known(home).is_none() {
             return Ok(false);
         }
         if let Some((state, attributes)) = &new {
@@ -356,7 +377,9 @@ impl Entity {
 
     /// Returns whether that is something new.
     fn unavailable(&mut self, home: &Home) -> Result<bool, Refused> {
-        unless_stopped(home.set_available(&self.id, false))?;
+        if self.known(home).is_some() {
+            unless_stopped(home.set_available(&self.id, false))?;
+        }
         Ok(self.reported.take().is_some())
     }
 }

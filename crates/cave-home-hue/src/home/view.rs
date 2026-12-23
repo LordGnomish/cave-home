@@ -39,6 +39,8 @@ pub struct Thing {
     pub room: Option<String>,
     /// Where commands for it go.
     pub target: Option<Target>,
+    /// How it is, for a lamp or several together.
+    pub look: Option<Look>,
     pub is_available: bool,
     /// `None` for a button: its state is when it was pressed last, and the
     /// bridge does not know that.
@@ -209,6 +211,7 @@ impl<'a> Index<'a> {
             },
             room: room.map(|(id, _)| (*id).to_owned()),
             target: None,
+            look: None,
             is_available: radio.is_none_or(|radio| radio["status"] == json!("connected")),
             state: None,
             attributes: Attributes::new(),
@@ -222,16 +225,19 @@ impl<'a> Index<'a> {
         attributes.insert("mode".to_owned(), lamp["mode"].clone());
         let dynamics = lamp["dynamics"]["status"].clone();
         attributes.insert("dynamics".to_owned(), dynamics);
+        let part = self.part(id, lamp)?;
         Some(Thing {
             domain: "light",
             target: Some(Target {
                 is_group: false,
                 id: id.to_owned(),
-                can: look.can,
+                can: look.can.clone(),
+                devices: vec![part.owner.clone()],
             }),
+            look: Some(look.clone()),
             state: Some(on_off(look.is_on)),
             attributes,
-            ..self.part(id, lamp)?
+            ..part
         })
     }
 
@@ -257,10 +263,11 @@ impl<'a> Index<'a> {
             .collect();
         let looks: Vec<Look> = inside.iter().map(|(_, look)| (*look).clone()).collect();
         let look = Look::together(group["on"]["on"].as_bool()?, &looks);
-        let names: BTreeSet<&str> = inside
+        let devices: BTreeMap<&str, &Value> = inside
             .iter()
-            .filter_map(|(id, _)| Some(name(self.device(id, self.known.get(id)?)?.1)))
+            .filter_map(|(id, _)| self.device(id, self.known.get(id)?))
             .collect();
+        let names: BTreeSet<&str> = devices.values().map(|device| name(device)).collect();
         let scenes: BTreeSet<&str> = self
             .known
             .of_type("scene")
@@ -292,10 +299,12 @@ impl<'a> Index<'a> {
             target: Some(Target {
                 is_group: true,
                 id: id.to_owned(),
-                can: look.can,
+                can: look.can.clone(),
+                devices: devices.keys().map(|id| (*id).to_owned()).collect(),
             }),
             is_available: true,
             state: Some(on_off(look.is_on)),
+            look: Some(look),
             attributes: shown,
             lamps: Some(inside.iter().map(|(id, _)| (*id).to_owned()).collect()),
         })

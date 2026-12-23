@@ -11,20 +11,83 @@ use crate::v2::color::{
     hs_to_xy, hsv_to_rgb, kelvin_to_hs, kelvin_to_mired, mirek_to_kelvin, rgb_to_hs, xy_to_full_rgb,
 };
 use cave_home_hub::command::{Color, TurnOn};
+use cave_home_hub::feature::light::{EFFECT, FLASH, TRANSITION};
 use cave_home_hub::{Attributes, ControlError};
 use serde_json::{Value, json};
+use std::time::Duration;
 
 /// The mirek of most lamps, for one that does not say what it can.
 const COLDEST: u16 = 153;
 const WARMEST: u16 = 500;
 
+/// What the bridge calls no effect, and what the home calls it
+/// (`EFFECT_OFF`). Rules from before Home Assistant 2025.4 have the other word
+/// for it, which it still understands (`DEPRECATED_EFFECT_NONE`).
+const NO_EFFECT: &str = "no_effect";
+const OFF: &str = "off";
+const OFF_BEFORE: &str = "None";
+
+/// How long an effect with an end takes if nobody says, a sunrise for example,
+/// and the longest the bridge takes for one and for a transition.
+const TIMED: u64 = 600_000;
+const LONGEST_TIMED: u64 = 21_600_000;
+const LONGEST_TRANSITION: u64 = 6_000_000;
+
 /// What a lamp, or several together, can do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Abilities {
     pub is_dimmable: bool,
     /// The coldest and the warmest white, in mirek.
     pub whites: Option<(u16, u16)>,
     pub has_colors: bool,
+    /// Whether it can take its time, and whether it can flash.
+    pub has_transitions: bool,
+    pub can_flash: bool,
+    /// The names of its effects: those that go on until somebody ends them,
+    /// and those that end by themselves, a sunrise for example.
+    pub effects: Vec<String>,
+    pub timed_effects: Vec<String>,
+}
+
+/// How a lamp was last, as far as a command goes by it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Now {
+    is_on: bool,
+    brightness: Option<f64>,
+    effect: Option<String>,
+    /// How bright it was before it went off slowly.
+    before: Option<f64>,
+}
+
+impl Now {
+    /// The bridge has said how the lamp is.
+    pub fn see(&mut self, look: &Look) {
+        if look.is_on && !self.is_on {
+            self.before = None;
+        }
+        self.is_on = look.is_on;
+        self.brightness = look.brightness;
+        self.effect.clone_from(&look.effect);
+    }
+
+    /// The brightness to come back to after it has gone off slowly. The bridge
+    /// only knows how bright it was at the last moment, which is hardly at all.
+    pub fn to_come_back_to(&self) -> Option<f64> {
+        self.brightness.filter(|_| self.is_on)
+    }
+
+    /// It is going off slowly, and was as bright as `before`.
+    pub fn goes_off_slowly(&mut self, before: Option<f64>) {
+        self.before = before.or(self.before);
+    }
+}
+
+/// What a lamp is asked to do with its effects.
+enum Effect<'a> {
+    Leave,
+    End { is_timed: bool },
+    Begin(&'a str),
+    BeginTimed(&'a str),
 }
 
 impl Abilities {
@@ -36,13 +99,74 @@ impl Abilities {
     ///
     /// # Errors
     /// The lamp has nothing of the kind.
-    pub fn turn_on(self, wanted: &TurnOn) -> Result<Value, ControlError> {
+    pub fn turn_on(&self, wanted: &TurnOn, now: &Now) -> Result<Value, ControlError> {
         let mut body = json!({"on": {"on": true}});
-        if let Some(brightness) = wanted.brightness.filter(|_| self.is_dimmable) {
-            let percent = f64::from(brightness.get()) / 255.0 * 100.0;
+        let percent = wanted
+            .brightness
+            .map(|brightness| f64::from(brightness.get()) / 255.0 * 100.0)
+            .or(now.before);
+        if let Some(percent) = percent.filter(|_| self.is_dimmable) {
             body["dimming"] = json!({ "brightness": percent });
         }
-        match (wanted.color, self.whites) {
+        let transition = wanted.transition.map(milliseconds);
+        let is_timed = match self.effect(wanted, now)? {
+            Effect::Begin(effect) => {
+                // It has its own colours, and begins at once.
+                body["effects"] = json!({ "effect": effect });
+                return Ok(body);
+            }
+            Effect::BeginTimed(effect) => {
+                let duration = transition.unwrap_or(TIMED).min(LONGEST_TIMED);
+                body["timed_effects"] = json!({"effect": effect, "duration": duration});
+                return Ok(body);
+            }
+            Effect::End { is_timed } => Some(is_timed),
+            Effect::Leave => None,
+        };
+        self.put_color(&mut body, wanted.color)?;
+        if let Some(transition) = transition {
+            body["dynamics"] = json!({"duration": transition.min(LONGEST_TRANSITION)});
+        }
+        match is_timed {
+            None => {}
+            Some(true) => body["timed_effects"] = json!({ "effect": NO_EFFECT }),
+            Some(false) => {
+                let color = ["color", "color_temperature"]
+                    .into_iter()
+                    .find_map(|name| Some((name, body.get(name)?.clone())));
+                if let Some((name, color)) = color {
+                    // It would not count besides the effect, if the end of the
+                    // effect does not say it as well.
+                    let mut end = json!({"effect": NO_EFFECT, "parameters": {}});
+                    end["parameters"][name] = color;
+                    body["effects_v2"] = json!({ "action": end });
+                } else {
+                    body["effects"] = json!({ "effect": NO_EFFECT });
+                }
+            }
+        }
+        Ok(body)
+    }
+
+    /// What `wanted` means for the effects of the lamp.
+    fn effect<'a>(&self, wanted: &'a TurnOn, now: &Now) -> Result<Effect<'a>, ControlError> {
+        let has = |effects: &[String], name: &str| effects.iter().any(|effect| effect == name);
+        Ok(match wanted.effect.as_deref() {
+            None => Effect::Leave,
+            // To end what is not there can do harm
+            // (https://github.com/home-assistant/core/issues/122165).
+            Some(OFF | OFF_BEFORE) => now.effect.as_ref().map_or(Effect::Leave, |effect| {
+                let is_timed = has(&self.timed_effects, effect);
+                Effect::End { is_timed }
+            }),
+            Some(name) if has(&self.effects, name) => Effect::Begin(name),
+            Some(name) if has(&self.timed_effects, name) => Effect::BeginTimed(name),
+            Some(_) => return Err(ControlError::NotSupported),
+        })
+    }
+
+    fn put_color(&self, body: &mut Value, color: Option<Color>) -> Result<(), ControlError> {
+        match (color, self.whites) {
             (None, _) => {}
             (Some(Color::Kelvin(kelvin)), Some((coldest, warmest))) => {
                 // Below that there is no mirek that fits.
@@ -54,8 +178,43 @@ impl Abilities {
             }
             _ => return Err(ControlError::NotSupported),
         }
-        Ok(body)
+        Ok(())
     }
+
+    /// `supported_features`.
+    const fn features(&self) -> u32 {
+        let mut features = 0;
+        if self.has_effects() {
+            features |= EFFECT;
+        }
+        if self.can_flash {
+            features |= FLASH;
+        }
+        if self.has_transitions {
+            features |= TRANSITION;
+        }
+        features
+    }
+
+    const fn has_effects(&self) -> bool {
+        !(self.effects.is_empty() && self.timed_effects.is_empty())
+    }
+}
+
+/// What the bridge is asked for so that a lamp goes off.
+pub fn turn_off(transition: Option<Duration>) -> Value {
+    let mut body = json!({"on": {"on": false}});
+    if let Some(transition) = transition {
+        let duration = milliseconds(transition).min(LONGEST_TRANSITION);
+        body["dynamics"] = json!({ "duration": duration });
+    }
+    body
+}
+
+/// `time` in milliseconds, in the steps of 100 that the bridge knows.
+fn milliseconds(time: Duration) -> u64 {
+    let steps = whole(time.as_secs_f64() * 10.0);
+    u64::try_from(steps).unwrap_or_default().saturating_mul(100)
 }
 
 /// How a lamp is, or several together.
@@ -70,6 +229,8 @@ pub struct Look {
     /// Whether it is white by its Kelvin at the moment, and not by a colour.
     pub is_white: bool,
     pub is_dynamic: bool,
+    /// The effect that goes on at the moment.
+    pub effect: Option<String>,
 }
 
 impl Look {
@@ -90,22 +251,39 @@ impl Look {
                 is_dimmable: light["dimming"].is_object(),
                 whites,
                 has_colors: light["color"].is_object(),
+                has_transitions: light["dimming"].is_object(),
+                can_flash: light["alert"]["action_values"]
+                    .as_array()
+                    .is_some_and(|ways| !ways.is_empty()),
+                effects: effects(&light["effects"]),
+                timed_effects: effects(&light["timed_effects"]),
             },
             brightness: light["dimming"]["brightness"].as_f64(),
             kelvin: mirek(&white["mirek"]).map(mirek_to_kelvin),
             xy: xy["x"].as_f64().zip(xy["y"].as_f64()),
             is_white: white["mirek_valid"] == json!(true),
             is_dynamic: light["dynamics"]["status"] == json!("dynamic_palette"),
+            effect: ["effects", "timed_effects"]
+                .into_iter()
+                .filter_map(|kind| light[kind]["status"].as_str())
+                .find(|status| *status != NO_EFFECT)
+                .map(str::to_owned),
         })
     }
 
     /// `lamps` as one: what one of them can do, all of them can, and the rest
     /// is the average of those that are on. What Home Assistant shows of a
-    /// group is made of its lamps as well, but for whether it is on.
+    /// group is made of its lamps as well, but for whether it is on. A group
+    /// has no effects of its own; it can always take its time and flash.
     pub fn together(is_on: bool, lamps: &[Self]) -> Self {
         let mut all = Self {
             is_on,
             is_dynamic: lamps.iter().any(|lamp| lamp.is_dynamic),
+            can: Abilities {
+                has_transitions: true,
+                can_flash: true,
+                ..Abilities::default()
+            },
             ..Self::default()
         };
         let (mut brightness, mut kelvin) = (Vec::new(), Vec::new());
@@ -178,8 +356,15 @@ impl Look {
             modes.push(mode);
         }
         has("supported_color_modes", json!(modes));
-        // It takes neither an effect nor a transition nor a flash.
-        has("supported_features", json!(0));
+        has("supported_features", json!(self.can.features()));
+        if self.can.has_effects() {
+            let names = [OFF].into_iter();
+            let names = names.chain(self.can.effects.iter().map(String::as_str));
+            let names = names.chain(self.can.timed_effects.iter().map(String::as_str));
+            has("effect_list", json!(names.collect::<Vec<_>>()));
+            let effect = self.effect.as_deref().unwrap_or(OFF);
+            has("effect", json!(self.is_on.then_some(effect)));
+        }
         has("color_mode", json!(self.is_on.then_some(mode)));
         if mode != "onoff" {
             let brightness = self.brightness.filter(|_| self.is_on);
@@ -208,6 +393,16 @@ impl Look {
         }
         shown
     }
+}
+
+/// The names of the effects in `feature` of a lamp.
+fn effects(feature: &Value) -> Vec<String> {
+    let names = feature["status_values"].as_array().into_iter().flatten();
+    names
+        .filter_map(Value::as_str)
+        .filter(|name| *name != NO_EFFECT)
+        .map(str::to_owned)
+        .collect()
 }
 
 fn average(values: &[f64]) -> Option<f64> {
@@ -258,7 +453,7 @@ mod tests {
     fn a_lamp_shows_its_colour_or_its_white() {
         let common = json!({
             "min_color_temp_kelvin": 2202, "max_color_temp_kelvin": 6535,
-            "supported_color_modes": ["color_temp", "xy"], "supported_features": 0,
+            "supported_color_modes": ["color_temp", "xy"], "supported_features": 32,
         });
         let with = |more: Value| {
             let mut all = common.clone();
@@ -297,7 +492,7 @@ mod tests {
         assert_eq!(
             shown(&json!({"on": {"on": true}, "dimming": {"brightness": 20.0}})),
             json!({
-                "supported_color_modes": ["brightness"], "supported_features": 0,
+                "supported_color_modes": ["brightness"], "supported_features": 32,
                 "color_mode": "brightness", "brightness": 51,
             })
         );
@@ -343,37 +538,38 @@ mod tests {
             ..TurnOn::default()
         };
         let (white, colored) = (Color::Kelvin(4000), Color::Xy(0.522, 0.387));
+        let now = Now::default();
         let plain = Abilities::default();
         let whites = Abilities {
             whites: Some((153, 454)),
-            ..plain
+            ..plain.clone()
         };
         let colors = Abilities {
             has_colors: true,
-            ..plain
+            ..plain.clone()
         };
         assert_eq!(
-            plain.turn_on(&wanted(None)),
+            plain.turn_on(&wanted(None), &now),
             Ok(json!({"on": {"on": true}}))
         );
         for (lamp, color) in [
-            (plain, white),
-            (plain, colored),
-            (colors, white),
-            (whites, colored),
+            (&plain, white),
+            (&plain, colored),
+            (&colors, white),
+            (&whites, colored),
             // The home asks for a colour in no other way.
-            (colors, Color::Rgb(1, 2, 3)),
+            (&colors, Color::Rgb(1, 2, 3)),
         ] {
-            let refused = lamp.turn_on(&wanted(Some(color)));
+            let refused = lamp.turn_on(&wanted(Some(color)), &now);
             assert_eq!(refused, Err(ControlError::NotSupported), "{color:?}");
         }
         assert_eq!(
-            colors.turn_on(&wanted(Some(colored))),
+            colors.turn_on(&wanted(Some(colored)), &now),
             Ok(json!({"on": {"on": true}, "color": {"xy": {"x": 0.522, "y": 0.387}}}))
         );
         for (kelvin, mirek) in [(0, 454), (2000, 454), (4000, 250), (u32::MAX, 153)] {
             assert_eq!(
-                whites.turn_on(&wanted(Some(Color::Kelvin(kelvin)))),
+                whites.turn_on(&wanted(Some(Color::Kelvin(kelvin))), &now),
                 Ok(json!({"on": {"on": true}, "color_temperature": {"mirek": mirek}}))
             );
         }
