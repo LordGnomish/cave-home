@@ -70,6 +70,34 @@ fn a_device_that_says_something_is_online() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn a_device_that_goes_to_sleep_is_not_online() -> TestResult {
+    // DeepSleep: it says `Offline` itself, and until when it sleeps. The
+    // answer to `DeepSleepTime` and the report of such a device are signs of
+    // life like all others.
+    let mut hub = Hub::with_online("demo-sensor")?;
+    let going_to_sleep = r#"{"DeepSleep":{"Time":"2021-06-27T15:04:00","Epoch":1624799040}}"#;
+    assert_eq!(hub.hears("stat/demo-sensor/DEEPSLEEP", going_to_sleep)?, []);
+    assert_eq!(hub.device.is_online(), Some(true), "not yet");
+    hub.hears("tele/demo-sensor/LWT", "Offline")?;
+    for topic in ["stat/demo-sensor/DEEPSLEEP", "stat/demo-sensor/RESULT"] {
+        assert_eq!(hub.hears(topic, going_to_sleep)?, []);
+        assert_eq!(hub.device.is_online(), Some(false));
+    }
+    for (topic, payload) in [
+        ("stat/demo-sensor/RESULT", r#"{"DeepSleepTime":300}"#),
+        (
+            "tele/demo-sensor/STATE",
+            r#"{"Uptime":"0T00:00:14","Wifi":{"DeepSleep":300}}"#,
+        ),
+    ] {
+        hub.hears("tele/demo-sensor/LWT", "Offline")?;
+        hub.hears(topic, payload)?;
+        assert_eq!(hub.device.is_online(), Some(true), "{payload}");
+    }
+    Ok(())
+}
+
 // ---- outputs ------------------------------------------------------------------------
 
 #[test]
