@@ -17,21 +17,21 @@ use std::collections::BTreeSet;
 /// Whoever uses something new looks up since when browsers have it, and
 /// enters it here.
 const KNOWN: [&str; 3] = [
-    "( ) [ ] { } ; , : . ... ? = => === !== ! && || - * < >",
-    "async await catch const else false finally for if in let new of return \
-     true try undefined",
+    "( ) [ ] { } ; , : . ... ? = => === !== ! && || - * < > >=",
+    "async await catch const delete else false finally for if in let new of \
+     return true try undefined",
     "abort AbortController activeElement add addEventListener appendChild \
      assign body clear clearTimeout cloneNode close closest content \
      createElement credentials data dataset Date document DOMParser entries \
-     EventSource every fetch filter firstElementChild focus FormData \
-     getAttribute getElementById has id includes indexOf innerHTML join \
-     JSON length location Map map Math method min now Number ok onerror \
-     onmessage onopen OPEN parse parseFromString pathname persisted \
-     preventDefault prototype querySelector querySelectorAll readyState \
-     redirected reload removeAttribute replaceWith Request scrollTo scrollX \
-     scrollY Set set setAttribute setInterval setTimeout signal size \
-     tabIndex target text textContent URL url URLSearchParams values \
-     visibilityState window",
+     EventSource every fetch filter firstElementChild focus forEach \
+     FormData get getAttribute getElementById has id includes indexOf \
+     innerHTML join JSON length location Map map Math method min now Number \
+     ok onerror onmessage onopen OPEN parse parseFromString pathname \
+     performance persisted preventDefault prototype querySelector \
+     querySelectorAll readyState redirected reload removeAttribute \
+     replaceWith Request scrollTo scrollX scrollY Set set setAttribute \
+     setInterval setTimeout signal size tabIndex target text textContent \
+     URL url URLSearchParams values visibilityState WeakMap window",
 ];
 
 /// Names in the script that no browser has to know.

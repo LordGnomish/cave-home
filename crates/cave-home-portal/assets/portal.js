@@ -60,9 +60,16 @@
   // on the same button of the new one, or on the tile if that has none.
   const put = (place, tile) => {
     const buttons = () => [...place.querySelectorAll("button")];
+    const captions = () => buttons().map((button) => button.textContent).join();
+    const before = captions();
     const focused = buttons().indexOf(document.activeElement);
     place.textContent = "";
     place.appendChild(tile);
+    if (captions() !== before) {
+      // The device has done what it was asked for, or somebody was faster.
+      settle(place);
+      touch(place);
+    }
     if (focused < 0) return;
     const button = buttons()[focused];
     if (!button) place.tabIndex = -1;
@@ -160,6 +167,7 @@
       for (const place of places(copy)) {
         place.textContent = "";
         place.removeAttribute("tabindex");
+        place.removeAttribute("aria-busy");
       }
       return copy.innerHTML;
     };
@@ -174,6 +182,8 @@
     const { activeElement } = document;
     const place = activeElement && activeElement.closest("[data-entity]");
     main.replaceWith(fresh);
+    // Every button may be somewhere else now.
+    places(fresh).forEach(touch);
     const same = place && document.getElementById(place.id);
     const button = same && same.querySelector("button");
     if (button) focus(button);
@@ -204,10 +214,29 @@
 
   // ---- buttons ----
 
+  // The request of a press that is on its way, by place.
+  const asked = new WeakMap();
+  const settle = (place) => {
+    asked.delete(place);
+    place.removeAttribute("aria-busy");
+  };
+
+  // When the button of a place was pressed or became another one. A press
+  // counts after half a second of rest: nobody has read a button that is
+  // younger. The second tap of a double tap comes sooner, and so does a key
+  // that is held down. By then the lamp may be on, and the button in the same
+  // place would turn it off again.
+  const touched = new WeakMap();
+  const touch = (place) => touched.set(place, performance.now());
+  const rests = (place) => !touched.has(place) || performance.now() - touched.get(place) >= 500;
+
   document.addEventListener("submit", async (event) => {
     const form = event.target;
-    if (!form.closest("[data-entity]")) return;
-    if (form.getAttribute("aria-busy")) {
+    const place = form.closest("[data-entity]");
+    if (!place) return;
+    const counts = rests(place) && !asked.has(place);
+    touch(place);
+    if (!counts) {
       event.preventDefault();
       return;
     }
@@ -218,7 +247,8 @@
     });
     // Not before the request: a browser that cannot make it sends the form.
     event.preventDefault();
-    form.setAttribute("aria-busy", "true");
+    asked.set(place, request);
+    place.setAttribute("aria-busy", "true");
     tell("");
     try {
       const answer = await request;
@@ -238,7 +268,8 @@
       tell(body.dataset.failed);
       lose();
     } finally {
-      form.removeAttribute("aria-busy");
+      // After the device has answered, this may be a newer one.
+      if (asked.get(place) === request) settle(place);
     }
   });
 

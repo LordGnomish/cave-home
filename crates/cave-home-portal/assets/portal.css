@@ -167,7 +167,7 @@ button,
 }
 
 /* On its way to the device. */
-form[aria-busy="true"] button {
+[aria-busy="true"] button {
   opacity: 0.6;
 }
 
