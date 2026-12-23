@@ -69,8 +69,10 @@ async fn a_lock_that_wants_a_code_gets_one_of_the_right_kind() -> TestResult {
             for typed in &bad {
                 let said = door.refuses(service, &json!({ "code": typed })).await?;
                 assert!(said.contains("needs a `code`"), "{format} {typed}: {said}");
-                // Whoever reads the log is not told what was typed.
+                // Whoever reads the log is told neither what was typed nor what
+                // the lock takes.
                 assert!(typed.is_empty() || !said.contains(typed), "{said}");
+                assert!(!said.contains(format), "{said}");
             }
         }
     }
@@ -79,7 +81,7 @@ async fn a_lock_that_wants_a_code_gets_one_of_the_right_kind() -> TestResult {
     // Nobody can read this one, so nobody can say that the code fits.
     door.says("locked", &wants(json!("([0-9]")))?;
     let said = door.refuses("unlock", &json!({ "code": "1234" })).await?;
-    assert!(said.contains("`code_format`"), "{said}");
+    assert!(said.contains(Code::UNREADABLE_FORMAT), "{said}");
     door.says("locked", &wants(json!(null)))?;
     door.asks("unlock", &json!({})).await?;
     let said = door.refuses("unlock", &json!({ "code": ["1"] })).await?;

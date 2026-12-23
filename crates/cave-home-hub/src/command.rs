@@ -320,6 +320,11 @@ pub enum Lock {
 pub struct Code(String);
 
 impl Code {
+    /// What a service says about a lock whose `code_format` nobody can read. No
+    /// code opens it then.
+    pub const UNREADABLE_FORMAT: &'static str = "the `code_format` of the device cannot be read, \
+        so nobody can tell whether the code fits";
+
     #[must_use]
     pub const fn new(code: String) -> Self {
         Self(code)

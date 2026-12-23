@@ -56,9 +56,7 @@ fn fits(device: &Entity, code: &str) -> Result<(), ControlError> {
     let why = match is_like(format, code) {
         Some(true) => return Ok(()),
         Some(false) => format!("the device needs a `code` of the form `{format}`"),
-        None => "the `code_format` of the device cannot be read, so nobody can tell whether the \
-                 code fits"
-            .to_owned(),
+        None => Code::UNREADABLE_FORMAT.to_owned(),
     };
     Err(ControlError::Unsuitable(why))
 }

@@ -119,14 +119,40 @@ async fn whoever_types_another_code_is_told_so() -> TestResult {
     // This one has looked at the code itself.
     is_not_right(&mut browser, &gate, CODE).await?;
     assert!(gate_asked.try_recv().is_ok());
-    // The log says why, once for each lock, and has no code in it.
+    // The log says why, once for each lock, and in its own words.
     let lines = hub.lines.all().split_off(before);
     assert_eq!(lines.len(), 2, "{lines:?}");
-    assert!(lines[0].contains("lock.door: "), "{lines:?}");
+    for (line, id) in lines.iter().zip(["lock.door", "lock.gate"]) {
+        let why = format!("{id}: the code does not suit the lock");
+        assert!(line.ends_with(&why), "{line}");
+    }
+    hub.stop().await
+}
+
+/// Whoever has typed the right code need not look for another one.
+#[tokio::test]
+async fn a_lock_whose_codes_nobody_can_read_cannot_do_that() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let (door, mut asked) = hub.add_switched("lock", "Door", "locked", Does::AsAsked)?;
+    hub.report(&door, "locked", json!({ "code_format": r"^(\d{6}$" }))?;
+    let mut browser = hub.signed_in("en").await?;
+    let token = browser.get("/sign-out").await?.token()?;
+    let before = hub.lines.all().len();
+    let page = format!("/device/{door}");
+    let fields = fields(&door, "unlock", CODE, &token);
+    let answer = browser.post(&page, &fields).await?;
+    assert_eq!(answer.status, 422, "{answer:?}");
     assert!(
-        lines[1].ends_with("lock.gate: … is not the code"),
-        "{lines:?}"
+        answer.body.contains("The device cannot do that<"),
+        "{answer:?}"
     );
+    assert_eq!(asked.try_recv(), Err(TryRecvError::Empty));
+    let lines = hub.lines.all().split_off(before);
+    let why = lines
+        .iter()
+        .filter(|line| line.contains(Code::UNREADABLE_FORMAT));
+    assert_eq!(why.count(), 1, "{lines:?}");
     hub.stop().await
 }
 

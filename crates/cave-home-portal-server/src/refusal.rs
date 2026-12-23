@@ -139,6 +139,7 @@ fn in_a_line(reason: &str) -> String {
 mod tests {
     use super::{BETWEEN_LINES, LONGEST_REASON, MOST_LINES, Refusal, Refusals};
     use crate::testing::Lines;
+    use cave_home_hub::command::Code;
     use cave_home_hub::{ControlError, HassError, Refused};
     use cave_home_portal::page::Problem;
     use std::time::Duration;
@@ -190,24 +191,25 @@ mod tests {
     }
 
     /// Whether it is the right code, only the lock knows. What it says about
-    /// that has perhaps the code in it, and nobody else is to read it.
+    /// that is for nobody else to read.
     #[test]
     fn a_lock_that_was_asked_with_a_code() {
         let of_the_lock = |error: ControlError| HassError::msg(format!("lock.a: {error}"));
         let not_it = || ControlError::Unsuitable("2580 is not it, 25 80 neither".to_owned());
+        let unreadable = || ControlError::Unsuitable(Code::UNREADABLE_FORMAT.to_owned());
         for (error, code, problem, reason) in [
             (
                 of_the_lock(not_it()),
                 "2580",
                 Problem::WrongCode,
-                "lock.a: … is not it, 25 80 neither",
+                "lock.a: the code does not suit the lock",
             ),
             // Somebody has typed nothing at all.
             (
                 of_the_lock(ControlError::Unsuitable("no code".to_owned())),
                 "",
                 Problem::WrongCode,
-                "lock.a: no code",
+                "lock.a: the code does not suit the lock",
             ),
             (
                 of_the_lock(ControlError::Unreachable("asleep 2580".to_owned())),
@@ -221,6 +223,12 @@ mod tests {
                 "2580",
                 Problem::NotPossible,
                 "lock.a: the device cannot do that",
+            ),
+            (
+                of_the_lock(unreadable()),
+                "2580",
+                Problem::NotPossible,
+                &*format!("lock.a: {}", Code::UNREADABLE_FORMAT),
             ),
             (
                 HassError::msg(Refused::Stopped),

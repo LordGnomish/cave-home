@@ -305,6 +305,33 @@ mod tests {
         Ok(())
     }
 
+    /// What somebody types for a lock is for the lock. Its handler gets it with
+    /// the call.
+    #[tokio::test]
+    async fn the_event_of_a_call_leaves_out_the_code() -> TestResult {
+        let bus = Arc::new(InMemoryEventBus::new());
+        let (sender, heard) = std::sync::mpsc::channel();
+        let _listening = bus.async_listen_dyn(
+            EVENT_CALL_SERVICE,
+            Arc::new(move |event: &crate::event_bus::Event| {
+                let _ = sender.send(event.data.clone());
+            }),
+        );
+        let registry = ServiceRegistry::new(bus);
+        let handler = service_handler(|call| async move { Ok(Some(call.data)) });
+        registry.register("lock", "unlock", handler, None, SupportsResponse::Optional);
+        let data = serde_json::json!({ "entity_id": "lock.door", "code": "2580" });
+        let call = registry.call("lock", "unlock", Some(data.clone()), None, true);
+        assert_eq!(call.await?, Some(data));
+        let expected = serde_json::json!({
+            "domain": "lock",
+            "service": "unlock",
+            "service_data": { "entity_id": "lock.door" },
+        });
+        assert_eq!(heard.try_recv(), Ok(expected));
+        Ok(())
+    }
+
     /// Something a handler owns, which asks for a service when it goes.
     struct Owned(Arc<ServiceRegistry>, std::sync::mpsc::Sender<bool>);
 
