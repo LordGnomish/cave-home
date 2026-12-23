@@ -6,6 +6,10 @@ use std::time::Duration;
 
 use tokio::time::sleep;
 
+use super::abilities::{
+    CLIMATE, COOL_TO, COVER, HEAT_TO, LIFT, LOCAL_TEMPERATURE, LOCK, LOCK_STATE, RUNNING_STATE,
+    SYSTEM_MODE, TILT,
+};
 use super::device::{Colour, Device, Endpoint, Stage, Zone};
 use super::talk::Urgency;
 use super::{Eui64, HUB_ENDPOINT, Inner, Known, MeshError, MeshEvent, zdo};
@@ -112,6 +116,20 @@ fn wanted(cluster: u16) -> Vec<Wanted> {
         TEMPERATURE => vec![of(FIRST, T::Int16, 10, HOUR, Some(Int16(20)))],
         HUMIDITY => vec![of(FIRST, T::Uint16, 10, HOUR, Some(Uint16(100)))],
         OCCUPANCY => vec![of(FIRST, T::Bitmap8, 0, HOUR, None)],
+        COVER => vec![
+            of(LIFT, T::Uint8, 1, HOUR, Some(Uint8(1))),
+            of(TILT, T::Uint8, 1, HOUR, Some(Uint8(1))),
+        ],
+        // The document says it of the first one only. A device that cannot report
+        // the others refuses just those.
+        CLIMATE => vec![
+            of(LOCAL_TEMPERATURE, T::Int16, 10, HOUR, Some(Int16(10))),
+            of(COOL_TO, T::Int16, 1, HOUR, Some(Int16(10))),
+            of(HEAT_TO, T::Int16, 1, HOUR, Some(Int16(10))),
+            of(SYSTEM_MODE, T::Enum8, 1, HOUR, None),
+            of(RUNNING_STATE, T::Bitmap16, 1, HOUR, None),
+        ],
+        LOCK => vec![of(LOCK_STATE, T::Enum8, 0, HOUR, None)],
         _ => Vec::new(),
     }
 }
@@ -320,6 +338,7 @@ impl Inner {
             if endpoint.serves(COLOUR) {
                 endpoint.colour = self.colour(address, endpoint.id).await?;
             }
+            self.learn(address, endpoint).await?;
             if endpoint.serves(IAS_ZONE) {
                 endpoint.zone = self.enrol(address, endpoint, hub).await?;
             }
@@ -525,7 +544,7 @@ impl Inner {
                 endpoint.map(|endpoint| endpoint.inputs.clone())
             });
             let served = served.flatten().unwrap_or_default();
-            for cluster in [ON_OFF, LEVEL, COLOUR] {
+            for cluster in [ON_OFF, LEVEL, COLOUR, COVER, CLIMATE, LOCK] {
                 let attributes = state_of(cluster);
                 if served.contains(&cluster) {
                     let read = inner
@@ -542,7 +561,7 @@ impl Inner {
 
 /// Take a refusal for an answer, and silence too: the device is there and
 /// cannot do this, or does not say so.
-fn answered<T>(result: Result<T, MeshError>) -> Result<Option<T>, MeshError> {
+pub fn answered<T>(result: Result<T, MeshError>) -> Result<Option<T>, MeshError> {
     match result {
         Ok(value) => Ok(Some(value)),
         Err(MeshError::Refused | MeshError::NoReply) => Ok(None),

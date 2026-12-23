@@ -10,6 +10,9 @@
 //! |---|---|
 //! | On/Off, and it is a lamp | `light`, with `brightness`, whites and colours as far as it has them |
 //! | On/Off, and it is none | `switch` |
+//! | Window Covering | `cover`, with a position and slats as far as it has them |
+//! | Thermostat | `climate`: `heat`, `cool`, `heat_cool`, as far as it can |
+//! | Door Lock | `lock`, which asks for a code if the lock wants one |
 //! | IAS Zone | `binary_sensor`: `opening`, `motion`, `smoke`, `moisture`, `carbon_monoxide`, `vibration` |
 //! | Occupancy Sensing | `binary_sensor`: `occupancy` |
 //! | Temperature, Relative Humidity, Illuminance | `sensor` in °C, % and lx |
@@ -46,8 +49,11 @@
 //! is switched on through the home. When it is switched on by hand, or after a
 //! restart of the hub, it comes back as dark as it was last.
 
+mod climate;
+mod covers;
 mod entities;
 mod lights;
+mod locks;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -256,8 +262,7 @@ impl Adapter {
         let things = entities::things(&device, has_battery);
         let mut added = Vec::new();
         for thing in things {
-            let lamp = lights::Lamp::new(self.mesh.clone(), &device, &thing, &mut told.before);
-            let control = lamp.map(|lamp| Arc::new(lamp) as Arc<dyn Control>);
+            let control = control(&self.mesh, &device, &thing, &mut told.before);
             let entity = entities::entity(&device, &thing);
             let own = match self.home.add(entity, control) {
                 Ok(own) => own,
@@ -380,6 +385,36 @@ impl Adapter {
     }
 }
 
+/// The way to `thing`, if it can be asked for something.
+fn control(
+    mesh: &Mesh,
+    device: &Device,
+    thing: &Thing,
+    before: &mut lights::Before,
+) -> Option<Arc<dyn Control>> {
+    let (mesh, address, endpoint) = (mesh.clone(), device.address, thing.endpoint);
+    Some(match thing.what {
+        What::Cover(cover) => Arc::new(covers::Blind {
+            mesh,
+            address,
+            endpoint,
+            cover,
+        }),
+        What::Climate(kind) => Arc::new(climate::Heater {
+            mesh,
+            address,
+            endpoint,
+            kind,
+        }),
+        What::Lock(_) => Arc::new(locks::Door {
+            mesh,
+            address,
+            endpoint,
+        }),
+        _ => Arc::new(lights::Lamp::new(mesh, device, thing, before)?),
+    })
+}
+
 /// Report how an entity is, as far as the device has told.
 fn show(home: &Home, told: &Told, added: &Added) -> Result<(), Refused> {
     let is_unknown = || {
@@ -455,6 +490,9 @@ mod tests {
             outputs: Vec::new(),
             zone: None,
             colour: None,
+            cover: None,
+            climate: None,
+            lock: None,
         }];
         adapter.device(lamp)?;
         for cluster in [0, 1, 6, 8, 0x300, 0x402, 0x500] {

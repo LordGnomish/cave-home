@@ -60,6 +60,79 @@ pub struct Endpoint {
     pub zone: Option<Zone>,
     /// What its Color Control cluster can do.
     pub colour: Option<Colour>,
+    /// What its Window Covering, Thermostat and Door Lock clusters can do.
+    #[serde(default)]
+    pub cover: Option<Covering>,
+    #[serde(default)]
+    pub climate: Option<Thermostat>,
+    #[serde(default)]
+    pub lock: Option<DoorLock>,
+}
+
+/// A blind, a curtain or an awning (ZCL revision 8, 7.4.2.1.2).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Covering {
+    /// `WindowCoveringType`.
+    pub kind: u8,
+    /// `ConfigStatus`.
+    pub status: u8,
+}
+
+impl Covering {
+    /// Whether it goes up and down, or to the side.
+    #[must_use]
+    pub const fn lifts(self) -> bool {
+        !matches!(self.kind, 0x06 | 0x07)
+    }
+
+    /// Whether it turns its slats.
+    #[must_use]
+    pub const fn tilts(self) -> bool {
+        matches!(self.kind, 0x06..=0x08)
+    }
+
+    /// Whether it knows how far down it is ("Closed Loop").
+    #[must_use]
+    pub const fn knows_lift(self) -> bool {
+        self.lifts() && self.status & 0x08 != 0
+    }
+
+    /// Whether it knows how far its slats are turned.
+    #[must_use]
+    pub const fn knows_tilt(self) -> bool {
+        self.tilts() && self.status & 0x10 != 0
+    }
+}
+
+/// Something that heats or cools (ZCL revision 8, 6.3.2.2).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Thermostat {
+    /// `ControlSequenceOfOperation`.
+    pub sequence: u8,
+    /// The lowest and the highest temperature it can be set to when it heats, in
+    /// hundredths of a degree.
+    pub heat: (i16, i16),
+    /// The same when it cools.
+    pub cool: (i16, i16),
+}
+
+impl Thermostat {
+    #[must_use]
+    pub const fn heats(self) -> bool {
+        !matches!(self.sequence, 0x00 | 0x01)
+    }
+
+    #[must_use]
+    pub const fn cools(self) -> bool {
+        !matches!(self.sequence, 0x02 | 0x03)
+    }
+}
+
+/// The lock of a door (ZCL revision 8, 7.3).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct DoorLock {
+    /// Whether it obeys only with a code.
+    pub needs_code: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

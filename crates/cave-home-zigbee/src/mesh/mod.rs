@@ -10,6 +10,7 @@
 //! The hub is the coordinator and trust centre of a centralised network
 //! (Zigbee R23, 4.6; Base Device Behavior 3.0.1, chapter 6).
 
+mod abilities;
 mod device;
 mod file;
 mod interview;
@@ -31,7 +32,12 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 
 pub use crate::ezsp::port::Port;
-pub use device::{Colour, Device, Endpoint, Kind, Stage, Zone};
+#[cfg(feature = "home")]
+pub(crate) use abilities::{
+    CLIMATE, COOL_TO, COVER, HEAT_TO, LIFT, LOCAL_TEMPERATURE, LOCK, LOCK_STATE, RUNNING_STATE,
+    SYSTEM_MODE, TILT,
+};
+pub use device::{Colour, Covering, Device, DoorLock, Endpoint, Kind, Stage, Thermostat, Zone};
 pub use file::{DEVICES_FILE, Eui64, NETWORK_FILE, NoAddress};
 
 use crate::ezsp::ncp::{Incoming, Ncp, NcpError};
@@ -496,7 +502,13 @@ impl Mesh {
         let kept = folder.devices()?;
         state.gone = kept.gone;
         state.count_from_now();
-        for device in kept.devices {
+        for mut device in kept.devices {
+            if device.stage == Stage::Configured
+                && device.endpoints.iter().any(Endpoint::is_to_be_asked)
+            {
+                // It has been set up before anybody asked for that.
+                device.stage = Stage::Described;
+            }
             state.shorts.insert(device.short, device.address);
             state.devices.insert(device.address, Known::new(device));
         }
@@ -683,6 +695,27 @@ impl Mesh {
         });
         self.inner.look_later(address, endpoint, Duration::ZERO);
         Ok(())
+    }
+
+    /// Give attributes of a device other values, all of them or an error. A little
+    /// later the device is asked how it is, as after a [command](Self::command).
+    ///
+    /// # Errors
+    /// The device cannot be reached, or refuses one of them.
+    pub async fn write(
+        &self,
+        address: Eui64,
+        endpoint: u8,
+        cluster: u16,
+        writes: Vec<(u16, AttributeValue)>,
+    ) -> Result<(), MeshError> {
+        let written = self.inner.write(address, endpoint, cluster, writes).await;
+        // One of them may have been taken all the same.
+        self.inner.with_known(address, |known| {
+            *known.commands.entry(endpoint).or_default() += 1;
+        });
+        self.inner.look_later(address, endpoint, Duration::ZERO);
+        written
     }
 
     /// Whether nobody expects the device `address` back: somebody has removed

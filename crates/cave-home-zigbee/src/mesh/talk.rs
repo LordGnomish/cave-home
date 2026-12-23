@@ -15,7 +15,7 @@ use super::device::NOWHERE;
 use super::{Eui64, HOME_AUTOMATION, HUB_ENDPOINT, Inner, MeshError, MeshEvent, Question, zdo};
 use crate::ezsp::ncp::{ApsFrame, Ncp, Status, aps_option};
 use crate::zcl::data_type::AttributeValue;
-use crate::zcl::foundation::{ReadAttributes, ReadAttributesResponse};
+use crate::zcl::foundation::{ReadAttributes, ReadAttributesResponse, WriteAttributes};
 use crate::zcl::frame::ZclFrame;
 
 /// How often a device that is awake is asked, and how often it is told to do
@@ -383,6 +383,31 @@ impl Inner {
                 });
             }
         });
+    }
+
+    pub async fn write(
+        &self,
+        address: Eui64,
+        endpoint: u8,
+        cluster: u16,
+        writes: Vec<(u16, AttributeValue)>,
+    ) -> Result<(), MeshError> {
+        let turn = self.with_known(address, |known| {
+            let turn = known.turns.entry(endpoint).or_default();
+            turn.clone()
+        });
+        // As for a command.
+        let turn = turn.ok_or(MeshError::NoDevice)?;
+        let _turn = turn.lock().await;
+        self.ask_zcl(
+            (address, endpoint, cluster),
+            Urgency::Order,
+            0x02,
+            &WriteAttributes { writes }.encode(),
+            // A single success stands for all of them (ZCL revision 8, 2.5.5).
+            |frame| (frame.command_id == 0x04 && frame.payload == [0]).then_some(()),
+        )
+        .await
     }
 
     pub async fn command(

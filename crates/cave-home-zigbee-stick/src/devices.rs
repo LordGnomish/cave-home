@@ -530,7 +530,7 @@ impl Device {
                             });
                             (least..=most).contains(&i16::from_le_bytes([*low, *high]))
                         }
-                        (0x1c, [mode]) => *mode <= 9,
+                        (0x1c, [system]) => *system <= 9,
                         _ => false,
                     };
                     match self.attributes.get_mut(&(endpoint, cluster, attribute)) {
