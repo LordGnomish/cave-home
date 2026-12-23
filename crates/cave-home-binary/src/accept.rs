@@ -18,7 +18,9 @@
 
 use std::future::{Future, pending};
 use std::io;
+use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::{Instant, sleep, sleep_until};
 
 /// The numbers of the errors on Linux (errno(3)), the system a hub runs on
@@ -123,6 +125,43 @@ impl<L: FnMut(&str)> Arrivals<L> {
         }
     }
 
+    /// One of `places` for the next connection, or `None` as soon as `stop`
+    /// resolves. It is free again when it is dropped. If all are taken, that is
+    /// a shortage like any other.
+    pub async fn place<S>(
+        &mut self,
+        places: &Arc<Semaphore>,
+        stop: S,
+    ) -> Option<OwnedSemaphorePermit>
+    where
+        S: Future<Output = ()>,
+    {
+        if let Ok(place) = places.clone().try_acquire_owned() {
+            return Some(place);
+        }
+        self.there_is_no_room();
+        let place = tokio::select! {
+            biased;
+            () = stop => return None,
+            place = places.clone().acquire_owned() => place,
+        };
+        // It has lasted up to now.
+        self.there_is_no_room();
+        place.ok()
+    }
+
+    /// Nobody else can be taken at the moment. The log is told, unless it
+    /// knows.
+    fn there_is_no_room(&mut self) {
+        if self.shortage.is_none() {
+            (self.log)(CANNOT);
+        }
+        self.shortage = Some(Shortage {
+            last: Instant::now(),
+            taken: false,
+        });
+    }
+
     /// The next connection, or `None` as soon as `stop` resolves, in the
     /// middle of a pause as well. `accept` is the `accept` of the listener;
     /// it is called again after every error that passes.
@@ -177,13 +216,7 @@ impl<L: FnMut(&str)> Arrivals<L> {
             match after(&error) {
                 Next::AtOnce => {}
                 Next::AfterAPause => {
-                    if self.shortage.is_none() {
-                        (self.log)(CANNOT);
-                    }
-                    self.shortage = Some(Shortage {
-                        last: Instant::now(),
-                        taken: false,
-                    });
+                    self.there_is_no_room();
                     sleep(pause).await;
                     pause = LONGEST_PAUSE.min(pause * 2);
                 }
@@ -216,8 +249,10 @@ mod tests {
     use std::io;
     use std::net::{TcpListener, TcpStream, UdpSocket};
     use std::os::fd::OwnedFd;
+    use std::sync::Arc;
     use std::time::Duration;
     use tokio::runtime::Runtime;
+    use tokio::sync::Semaphore;
     use tokio::time::{Instant, sleep, sleep_until};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -516,6 +551,59 @@ mod tests {
         assert_eq!(connection, None);
         assert_eq!(*said.borrow(), [CANNOT, CAN_AGAIN]);
         Ok(())
+    }
+
+    /// It ends when somebody has left and somebody else has come, ten seconds
+    /// after there was no place last.
+    #[tokio::test(start_paused = true)]
+    async fn when_all_places_are_taken_that_is_a_shortage() -> TestResult {
+        let begun = Instant::now();
+        let said = RefCell::new(Vec::new());
+        let mut arrivals = Arrivals::new(|line: &str| {
+            let moment = begun.elapsed().as_secs();
+            said.borrow_mut().push((moment, line.to_owned()));
+        });
+        let places = Arc::new(Semaphore::new(2));
+        let script = Script::default();
+        script.accepts(1).accepts(2);
+        let first = arrivals.place(&places, pending()).await;
+        let second = arrivals.place(&places, pending()).await.ok_or("no place")?;
+        assert_eq!(*said.borrow(), []);
+
+        // Nobody leaves for a minute.
+        let leaves = async {
+            sleep(Duration::from_secs(60)).await;
+            drop(second);
+        };
+        let (third, ()) = tokio::join!(arrivals.place(&places, pending()), leaves);
+        third.as_ref().ok_or("no place")?;
+        assert_eq!(begun.elapsed(), Duration::from_secs(60));
+        let connection = arrivals.next(|| script.accept(), pending()).await?;
+        assert_eq!(connection, Some(1));
+        assert_eq!(*said.borrow(), [(0, CANNOT.to_owned())]);
+
+        drop(first);
+        let fourth = arrivals.place(&places, pending()).await;
+        fourth.as_ref().ok_or("no place")?;
+        let ten_minutes = || sleep(Duration::from_secs(600));
+        while arrivals
+            .next(|| script.accept(), ten_minutes())
+            .await?
+            .is_some()
+        {}
+        let expected = [(0, CANNOT.to_owned()), (70, CAN_AGAIN.to_owned())];
+        assert_eq!(*said.borrow(), expected);
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_is_noticed_at_once_while_all_places_are_taken() {
+        let mut arrivals = Arrivals::new(|_: &str| {});
+        let places = Arc::new(Semaphore::new(0));
+        let begun = Instant::now();
+        let stop = sleep(Duration::from_secs(7));
+        assert!(arrivals.place(&places, stop).await.is_none());
+        assert_eq!(begun.elapsed(), Duration::from_secs(7));
     }
 
     /// Charter §6.3, docs/ui-language.md: what is wrong and what a person can

@@ -7,9 +7,11 @@ use crate::support::{Scratch, TestError, TestResult, device, entity, has_run, no
 use cave_home_automation::rules;
 use cave_home_hub::command::{Command, Cover};
 use cave_home_hub::feature::cover;
-use cave_home_hub::{Attributes, HassError, Home};
+use cave_home_hub::{Attributes, Event, HassError, Home};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::mpsc::channel;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 /// A home in which something happens, and who has been asked for what.
@@ -141,6 +143,49 @@ async fn a_call_is_for_entities_rooms_and_devices_and_all_of_them_together() -> 
 
 /// A room or a device that is not there is a line in the log, like an entity,
 /// and the call goes on for the others.
+/// However somebody has written it, whoever listens reads it in one form: lists
+/// of what is there.
+#[tokio::test]
+async fn the_event_of_a_call_says_whom_it_is_for() -> TestResult {
+    let mut house = House::new()?;
+    let (sender, heard) = channel();
+    let _listening = house.home.bus().async_listen_dyn(
+        "call_service",
+        Arc::new(move |event: &Event| {
+            let _ = sender.send(event.data["service_data"].clone());
+        }),
+    );
+    for (given, expected) in [
+        (
+            json!({ "entity_id": "Light.Stove, light.stove" }),
+            json!({ "entity_id": ["light.stove"] }),
+        ),
+        (json!({ "entity_id": "ALL" }), json!({ "entity_id": "all" })),
+        (json!({ "entity_id": "none" }), json!({ "entity_id": [] })),
+        (json!({ "area_id": "none" }), json!({ "entity_id": [] })),
+        (json!({ "area_id": "hall" }), json!({ "area_id": ["hall"] })),
+        (json!({ "device_id": "x" }), json!({ "device_id": ["x"] })),
+        (
+            json!({ "entity_id": [], "area_id": "hall", "device_id": ["x"] }),
+            json!({ "area_id": ["hall"], "device_id": ["x"] }),
+        ),
+        (
+            json!({ "entity_id": "light.stove", "area_id": "hall" }),
+            json!({ "entity_id": ["light.stove"], "area_id": ["hall"] }),
+        ),
+    ] {
+        house.call("light.turn_off", given.clone()).await?;
+        assert_eq!(heard.try_iter().collect::<Vec<_>>(), [expected], "{given}");
+    }
+    // A general service, and the one it has passed the call on to.
+    let given = json!({ "entity_id": "Light.Stove, light.stove" });
+    let expected = json!({ "entity_id": ["light.stove"] });
+    house.call("homeassistant.turn_off", given).await?;
+    let heard: Vec<Value> = heard.try_iter().collect();
+    assert_eq!(heard, [expected.clone(), expected]);
+    Ok(())
+}
+
 #[tokio::test]
 async fn what_is_not_there_is_left_out() -> TestResult {
     let mut house = House::new()?;
