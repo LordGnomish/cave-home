@@ -33,6 +33,24 @@ fn the_hours_of_a_day_are_the_day() -> TestResult {
     Ok(())
 }
 
+/// The sun moves on within a step, and what it gives in the middle counts.
+#[test]
+fn a_step_is_worth_what_its_middle_gives() -> TestResult {
+    let site = berlin()?;
+    let roof = [PvArray::new(6.0, 30.0, 180.0, 0.85)?];
+    let start = unix(datetime!(2021-06-21 09:00 +2));
+    let near = |one: f64, other: f64| (one - other).abs() < 1e-12;
+    let whole = energy_between(site, &roof, start, start + 300, 0.0);
+    let middle = power_at(site, &roof, start + 150, 0.0);
+    assert!(near(whole, middle / 12.0));
+    // Six minutes are a step of five and one of one.
+    let longer = energy_between(site, &roof, start, start + 360, 0.0);
+    let middle = power_at(site, &roof, start + 330, 0.0);
+    assert!(near(longer, whole + middle / 60.0));
+    assert!(near(energy_between(site, &roof, start, start, 0.0), 0.0));
+    Ok(())
+}
+
 #[test]
 fn a_roof_to_the_east_has_its_peak_before_one_to_the_west() -> TestResult {
     let site = berlin()?;

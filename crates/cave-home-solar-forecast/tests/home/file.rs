@@ -50,6 +50,24 @@ fn a_house_with_two_roofs() -> TestResult {
     Ok(())
 }
 
+/// A household may write a lot about its roofs.
+#[test]
+fn a_long_file_is_read() -> TestResult {
+    let mut text = house();
+    text.push_str(&"# more\n".repeat(9000));
+    text.truncate(60_000);
+    assert_eq!(Roofs::from_text(&text)?, Roofs::from_text(&house())?);
+    text.push_str(&"#".repeat(MAX_BYTES - text.len()));
+    assert!(Roofs::from_text(&text).is_ok());
+    text.push('#');
+    assert!(Roofs::from_text(&text).is_err());
+    // As many blocks as there can be.
+    let deep = format!("{}1{}", "[".repeat(8), "]".repeat(8));
+    let told = Roofs::from_text(&deep).err().map(|problem| problem.what);
+    assert!(told.is_some_and(|told| told.contains("are expected here")));
+    Ok(())
+}
+
 /// Every one of these names the line, and what to do there.
 #[test]
 fn what_is_wrong_is_told_with_its_line() {
