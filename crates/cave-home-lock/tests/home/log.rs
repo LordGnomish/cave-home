@@ -261,3 +261,20 @@ async fn a_home_that_is_full_says_so_once() -> TestResult {
     assert_eq!(log.lines().len(), 1);
     hub.stop().await
 }
+
+/// Two hubs, or one that has started again at once, can sign a question with the
+/// same number in the same second. A bridge takes it for one it has heard.
+#[tokio::test]
+async fn a_question_that_sounds_like_an_earlier_one_is_asked_once_more() -> TestResult {
+    let (log, _listening) = Log::new();
+    let scratch = Scratch::new()?;
+    let bridge = Bridge::start(&[(FRONT, front_door())]).await?;
+    bridge.state().repeats = 1;
+    let hub = Hub::with(&scratch, bridge.config()).await?;
+    hub.until_it_is(FRONT_DOOR, "locked").await?;
+    bridge.state().repeats = 1;
+    hub.call("lock.lock", FRONT_DOOR, serde_json::json!({}))
+        .await?;
+    assert!(log.lines().is_empty(), "{:?}", log.lines());
+    hub.stop().await
+}

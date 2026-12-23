@@ -54,6 +54,8 @@ pub struct State {
     /// What the bridge remembers of each lock.
     remembers: BTreeMap<u64, Value>,
     pub token: &'static str,
+    /// How many questions it takes for ones that it has heard already.
+    pub repeats: usize,
     /// The status of every answer, if it is not the right one.
     pub status: Option<u16>,
     /// How many questions about one lock it is too busy for.
@@ -121,6 +123,7 @@ impl Bridge {
             remembers: BTreeMap::new(),
             locks: locks.iter().cloned().collect(),
             token: TOKEN,
+            repeats: 0,
             status: None,
             is_busy: 0,
             does: Does::Its(1),
@@ -310,7 +313,9 @@ impl State {
         self.now += 1;
         self.at_once = self.at_once.max(self.now);
         let mut with = with;
-        let is_signed = self.is_signed(&mut with);
+        let is_repeated = self.repeats > 0;
+        self.repeats = self.repeats.saturating_sub(1);
+        let is_signed = self.is_signed(&mut with) && !is_repeated;
         let (status, body) = match self.status {
             Some(status) => (status, Value::Null),
             None if !is_signed => (401, Value::Null),
