@@ -41,6 +41,16 @@ pub fn list_cannot_be_saved(path: &Path, reason: impl Display) -> String {
     )
 }
 
+/// A form came from a page that is at `origin`, and was sent to the home as
+/// `host`.
+pub fn has_two_names(origin: &str, host: &str) -> String {
+    format!(
+        "a sign-in or a button on the page {origin} did nothing, because it asked for your home as \
+         {host}; if both are your home, the proxy in front of it has to pass on the name (`Host`) \
+         as it is"
+    )
+}
+
 /// Every browser has been signed out, because none has come for so many
 /// `days`, by the date of the hub.
 pub fn nobody_came_for(days: impl Display) -> String {
@@ -58,8 +68,8 @@ pub fn page_is_gone(reason: impl Display) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        NO_ROOM, could_not_sign_in, list_cannot_be_saved, list_is_damaged, nobody_came_for,
-        page_is_gone,
+        NO_ROOM, could_not_sign_in, has_two_names, list_cannot_be_saved, list_is_damaged,
+        nobody_came_for, page_is_gone,
     };
     use crate::error::PortalError;
     use crate::sign_in::People;
@@ -107,6 +117,7 @@ mod tests {
             could_not_sign_in(VALUE, 1),
             could_not_sign_in(VALUE, 2).replace('2', VALUE),
             NO_ROOM.to_owned(),
+            has_two_names(VALUE, VALUE),
             nobody_came_for(VALUE),
             page_is_gone(VALUE),
         ];

@@ -6,7 +6,7 @@ use crate::answer::{self, Answer};
 use crate::events::Events;
 use crate::form::Form;
 use crate::language;
-use crate::origin;
+use crate::origin::Origins;
 use crate::sessions::{Cookie, Sessions, SignedIn};
 use crate::settings::DeviceAccess;
 use crate::sign_in::{self, People, SignIn};
@@ -41,6 +41,7 @@ pub struct Site {
     pub sessions: Sessions,
     pub streams: Arc<Streams>,
     pub tries: Tries,
+    pub origins: Origins,
 }
 
 /// Whoever has sent a request, as far as it says.
@@ -150,7 +151,7 @@ impl Site {
         let Some(signed_in) = self.find(reader.cookies.clone()) else {
             return answer::see_other(serving::SIGN_IN);
         };
-        if !origin::is_home(request.headers(), host) {
+        if !self.origins.is_home(request.headers(), host) {
             return reader.problem(Problem::OldPage);
         }
         let Some(form) = form(request, &[signed_in.cookie]).await else {
@@ -172,7 +173,7 @@ impl Site {
         host: &str,
         request: Request<Incoming>,
     ) -> Answer {
-        if !origin::is_home(request.headers(), host) {
+        if !self.origins.is_home(request.headers(), host) {
             // The browser has not sent the cookie along, because the form comes
             // from another page. The answer must not bring a new one: it would
             // take the place of that one, and its reader would be signed out.
