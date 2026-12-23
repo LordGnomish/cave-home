@@ -14,7 +14,7 @@
 //! No real device has been connected yet.
 //!
 //! What came after the milestone and needs the same people is here as well:
-//! [`by_hand`] and [`configuration`].
+//! [`by_hand`], [`configuration`] and [`zigbee`].
 
 #[path = "../address/mod.rs"]
 mod address;
@@ -30,3 +30,4 @@ mod stop;
 mod support;
 mod tasmota;
 mod wire;
+mod zigbee;
