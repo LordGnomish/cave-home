@@ -259,7 +259,7 @@ fn a_tile_says_no_more_than_the_device() -> TestResult {
         (
             Domain::Light,
             nothing().with_number("brightness", 200.0),
-            "Not responding",
+            "Unknown",
             false,
         ),
         (

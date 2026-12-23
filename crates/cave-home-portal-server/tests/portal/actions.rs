@@ -7,6 +7,7 @@ use crate::serving::has_headers;
 use crate::support::{Does, Hub, Scratch, TestError, TestResult, within};
 use cave_home_automation::SupportsResponse;
 use cave_home_automation::service::service_handler;
+use cave_home_hub::command::{Cover, Lock};
 use cave_home_hub::{Command, ControlError};
 use cave_home_portal::label::Lang;
 use cave_home_portal::page::Problem;
@@ -169,17 +170,50 @@ async fn a_device_that_does_not_answer_has_a_page_that_says_so() -> TestResult {
     let hub = Hub::start(folder.path()).await?;
     let (gone, _) = hub.add_switched("light", "Gone", "off", Does::Nothing(&OUT_OF_REACH))?;
     let (away, mut asked) = hub.add_switched("light", "Away", "off", Does::AsAsked)?;
-    let (new, mut new_asked) = hub.add_switched("switch", "New", "unknown", Does::AsAsked)?;
     let mut browser = hub.signed_in("en").await?;
     let token = browser.get("/").await?.token()?;
     // It was there when the page was loaded.
     hub.home.set_available(&away, false)?;
-    for id in [&gone, &away, &new] {
+    for id in [&gone, &away] {
         let answer = press_with(&mut browser, id, "turn_on", &token).await?;
         is_about(&answer, Problem::SilentDevice);
     }
-    for asked in [&mut asked, &mut new_asked] {
-        assert_eq!(asked.try_recv(), Err(TryRecvError::Empty));
+    assert_eq!(asked.try_recv(), Err(TryRecvError::Empty));
+    hub.stop().await
+}
+
+/// Many a thing on KNX has said nothing when the home starts. Whoever wants the
+/// light can have it, and whoever wants the gate closed.
+#[tokio::test]
+async fn a_device_that_has_not_said_how_it_is_is_asked() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let mut browser = hub.signed_in("en").await?;
+    let (lock, unlock) = (
+        Command::Lock(Lock::Lock, None),
+        Command::Lock(Lock::Unlock, None),
+    );
+    let cover = Command::Cover;
+    for (domain, action, command) in [
+        ("light", "turn_on", ON),
+        ("light", "turn_off", Command::OFF),
+        ("switch", "turn_on", ON),
+        ("switch", "turn_off", Command::OFF),
+        ("cover", "open", cover(Cover::Open)),
+        ("cover", "close", cover(Cover::Close)),
+        ("lock", "lock", lock),
+        ("lock", "unlock", unlock),
+    ] {
+        let (id, mut asked) =
+            hub.add_switched(domain, &format!("New {action}"), "unknown", Does::AsAsked)?;
+        for page in ["/action", &format!("/device/{id}")] {
+            hub.report(&id, "unknown", json!({}))?;
+            let token = browser.get("/").await?.token()?;
+            let fields = [("entity", &*id), ("action", action), ("token", &*token)];
+            let answer = browser.post(page, &fields).await?;
+            assert_eq!(answer.status, 303, "{page} {id} {action}: {answer:?}");
+            assert_eq!(asked.try_recv().as_ref(), Ok(&command), "{page} {id}");
+        }
     }
     hub.stop().await
 }

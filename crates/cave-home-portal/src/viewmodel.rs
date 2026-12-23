@@ -858,18 +858,59 @@ mod tests {
 
     #[test]
     fn a_device_that_has_not_reported_is_not_shown_in_a_state() {
-        let silent = [
-            EntityState::on_off(""),
-            EntityState::on_off("unknown"),
-            EntityState::on_off("unavailable"),
-            EntityState::on_off("Unavailable"),
+        let says_something = [
+            Domain::Climate,
+            Domain::Sensor,
+            Domain::BinarySensor,
+            Domain::Camera,
         ];
-        for domain in Domain::ALL.into_iter().filter(|d| *d != Domain::Scene) {
-            for state in &silent {
-                let t = tile(&ent(domain), state, Lang::En);
-                assert_eq!(t.status, "Not responding", "{domain:?}, {state:?}");
-                assert!(!t.active, "{domain:?}, {state:?}");
-                assert_eq!(t.actions, [] as [Action; 0], "{domain:?}, {state:?}");
+        let cases = Domain::ALL.into_iter().flat_map(|domain| {
+            // What can be told something has its buttons all the same.
+            let is_silent = says_something.contains(&domain);
+            let states = is_silent.then_some(["", "unknown"]);
+            let states = states.into_iter().flatten();
+            let states = states.chain(["unavailable", "Unavailable"]);
+            states.map(move |state| (domain, EntityState::on_off(state)))
+        });
+        for (domain, state) in cases {
+            let t = tile(&ent(domain), &state, Lang::En);
+            assert_eq!(t.status, "Not responding", "{domain:?}, {state:?}");
+            assert!(!t.active, "{domain:?}, {state:?}");
+            assert_eq!(t.actions, [] as [Action; 0], "{domain:?}, {state:?}");
+        }
+    }
+
+    /// A lamp or a gate on KNX that has no address for its state says nothing
+    /// before somebody has used it. Home Assistant has the buttons for both ways
+    /// then (frontend, `ha-entity-toggle.ts`, `cover.ts`, `lock.ts`), and for a
+    /// player the one that turns it on (`media-player.ts`).
+    #[test]
+    fn what_can_be_told_something_has_its_buttons_before_it_says_how_it_is() {
+        use ActionKind::{Close, Lock, Open, TurnOff, TurnOn, Unlock};
+        for (domain, features, kinds) in [
+            (Domain::Light, None, &[TurnOn, TurnOff][..]),
+            (Domain::Switch, None, &[TurnOn, TurnOff]),
+            (Domain::Lock, None, &[Lock, Unlock]),
+            (Domain::Cover, None, &[Open, Close]),
+            // This gate only opens.
+            (Domain::Cover, Some(1.0), &[Open]),
+            (Domain::MediaPlayer, Some(384.0), &[TurnOn]),
+            (Domain::MediaPlayer, None, &[]),
+        ] {
+            for (state, lang, says) in [
+                ("", Lang::En, "Unknown"),
+                ("unknown", Lang::De, "Unbekannt"),
+                ("Unknown", Lang::Tr, "Bilinmiyor"),
+            ] {
+                let mut state = EntityState::on_off(state);
+                if let Some(features) = features {
+                    state = state.with_number("supported_features", features);
+                }
+                let t = tile(&ent(domain), &state, lang);
+                assert_eq!(t.status, says, "{domain:?}");
+                assert!(!t.active, "{domain:?}");
+                let offered: Vec<ActionKind> = t.actions.iter().map(|one| one.kind).collect();
+                assert_eq!(offered, kinds, "{domain:?}, {features:?}");
             }
         }
     }

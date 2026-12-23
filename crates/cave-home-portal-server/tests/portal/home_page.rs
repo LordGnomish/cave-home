@@ -217,8 +217,15 @@ fn measured() -> Vec<Row> {
         ("binary_sensor", "on", nothing(), Some("On"), None),
         ("binary_sensor", "off", nothing(), Some("Off"), None),
         ("camera", "streaming", nothing(), Some("On"), None),
-        // What has reported nothing it could show, and what does not answer.
-        ("light", "unknown", nothing(), Some("Not responding"), None),
+        // What has not said how it is, what does not answer, and what has
+        // reported nothing it could show.
+        (
+            "light",
+            "unknown",
+            nothing(),
+            Some("Unknown"),
+            Some("turn_on"),
+        ),
         (
             "light",
             "unavailable",
@@ -281,7 +288,7 @@ async fn every_kind_of_device_says_what_it_has_reported() -> TestResult {
         assert_eq!(status(tile), *says, "{what}");
         assert_eq!(action(tile), *offers, "{what}");
     }
-    assert_eq!(status(tile(&page, &silent)?), Some("Not responding"));
+    assert_eq!(status(tile(&page, &silent)?), Some("Unknown"));
     hub.stop().await
 }
 
