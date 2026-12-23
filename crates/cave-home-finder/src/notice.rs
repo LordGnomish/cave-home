@@ -15,6 +15,9 @@ pub const WHAT_IT_CAN: &str =
 const FREE_AT_HOME: &str =
     "https://github.com/LordGnomish/cave-home/blob/main/docs/devices/free-at-home.md";
 
+/// The same for a Zigbee stick: it says which ones fit.
+const ZIGBEE: &str = "https://github.com/LordGnomish/cave-home/blob/main/docs/devices/zigbee.md";
+
 /// The place for a value in a sentence.
 const VALUE: &str = "{}";
 
@@ -127,6 +130,7 @@ fn step(found: &Found, options: &str) -> Step {
         (Kind::EspHome, Some(ip)) => Step::Line(esphome(found, ip)),
         (Kind::Tasmota, Some(ip)) => Step::AtDevice(format!("http://{ip}")),
         (Kind::FreeAtHome, _) => Step::Page(FREE_AT_HOME.to_owned()),
+        (Kind::ZigbeeStick | Kind::ZigbeeOrThreadStick, _) => Step::Page(ZIGBEE.to_owned()),
         _ => Step::NotYet,
     }
 }
@@ -299,7 +303,8 @@ mod tests {
     #[test]
     fn the_pages_are_there() {
         assert!(todo(Kind::FreeAtHome, "").ends_with("docs/devices/free-at-home.md"));
-        for page in [WHAT_IT_CAN, FREE_AT_HOME] {
+        assert!(todo(Kind::ZigbeeStick, "").ends_with("docs/devices/zigbee.md"));
+        for page in [WHAT_IT_CAN, FREE_AT_HOME, ZIGBEE] {
             let path = page.split_once("/blob/main/").map_or("", |(_, path)| path);
             let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
             assert!(repository.join(path).is_file(), "{page}");
