@@ -204,8 +204,13 @@ impl Started {
 
 /// Ask `program` to end, as an init system does.
 fn terminate(program: &Child) -> TestResult {
+    send(program, "TERM")
+}
+
+/// Send `program` this signal.
+fn send(program: &Child, signal: &str) -> TestResult {
     let killed = Command::new("kill")
-        .args(["-s", "TERM", &program.id().to_string()])
+        .args(["-s", signal, &program.id().to_string()])
         .status()?;
     assert!(killed.success());
     Ok(())
@@ -293,12 +298,20 @@ fn with_a_full_log(data_dir: &Path) -> Result<Child, TestError> {
     let many: Vec<String> = (0..5000).map(|n| format!("number_{n}: 1\n")).collect();
     fs::write(data_dir.join("configuration.yaml"), many.concat())?;
     let (api, devices) = free_places(own_address())?;
-    let mut program = start_at("run", data_dir, api, devices)
-        .stdout(Stdio::piped())
-        .spawn()?;
+    let mut command = start_at("run", data_dir, api, devices);
+    until_it_answers(command.stdout(Stdio::piped()), api)
+}
+
+/// Start the home of `command`, and wait until it answers at `api`. Nobody
+/// reads what it says.
+fn until_it_answers(command: &mut Command, api: SocketAddr) -> Result<Child, TestError> {
+    let mut program = command.spawn()?;
     let begun = Instant::now();
     let mut answer = String::new();
     while !answer.starts_with("HTTP/1.1 200") {
+        if let Some(status) = program.try_wait()? {
+            return Err(format!("it has ended: {status}").into());
+        }
         if begun.elapsed() > WAIT {
             program.kill()?;
             return Err("it waits for whoever reads its log".into());
@@ -361,6 +374,59 @@ fn a_log_that_nobody_reads_for_a_while_holds_up_no_home() -> TestResult {
     Ok(())
 }
 
+/// The window of its terminal is closed, or somebody sends the signal with
+/// which other services read their settings again. For a home it is a stop.
+#[test]
+fn a_home_that_is_hung_up_stops_in_order() -> TestResult {
+    let data_dir = Scratch::new()?;
+    Home::start(data_dir.path())?.stop_by("HUP")?;
+    Ok(())
+}
+
+/// Whoever has started it with `nohup` wants it to go on without them.
+#[test]
+fn a_home_that_nobody_can_hang_up_goes_on() -> TestResult {
+    let (here, data_dir) = (own_address(), Scratch::new()?);
+    let mut home = Home::start_as(data_dir.path(), here, here, |api, devices| {
+        limited(
+            "trap '' HUP",
+            &start_at("run", data_dir.path(), api, devices),
+        )
+    })?;
+    let mut lamp = home.lamp("lamp")?;
+    send(&home.program, "HUP")?;
+    // A stop disconnects the lamp long before the last of these.
+    for _ in 0..2000 {
+        lamp.expect_served()?;
+    }
+    home.expect_running()?;
+    home.stop()?;
+    Ok(())
+}
+
+/// As with `cave-home run >> log.txt` on a full disk. Each of its lines is
+/// lost, the first like all others, and nothing else.
+#[test]
+fn a_home_without_room_for_its_log_starts_and_stops_in_order() -> TestResult {
+    for name in ["run", "agent"] {
+        let data_dir = Scratch::new()?;
+        let (api, devices) = free_places(own_address())?;
+        let mut command = start_at(name, data_dir.path(), api, devices);
+        let mut program = until_it_answers(into_a_full_disk(&mut command)?, api)?;
+        terminate(&program)?;
+        let status = program.wait()?;
+        assert!(status.success(), "{name}: {status}");
+    }
+    // Nobody can read either why a home has not started. It ends as always.
+    let damaged = Scratch::new()?;
+    fs::write(damaged.path().join(cave_home_hub::FILE_NAME), "")?;
+    let (api, devices) = free_places(own_address())?;
+    let mut command = start_at("run", damaged.path(), api, devices);
+    let status = into_a_full_disk(&mut command)?.status()?;
+    assert_eq!(status.code(), Some(1), "{status}");
+    Ok(())
+}
+
 // ---- a program with room for few connections --------------------------------------
 
 /// How many files the program may have open at the same time in the tests
@@ -397,6 +463,13 @@ fn with_a_full_disk(command: &Command) -> Command {
     // The limit on the size of a file is an error only where its signal is
     // left out (setrlimit(2), RLIMIT_FSIZE).
     limited("trap '' XFSZ; ulimit -f 0", command)
+}
+
+/// `command`, with a file on a full disk for everything it says: there is room
+/// for none of it (full(4)).
+fn into_a_full_disk(command: &mut Command) -> std::io::Result<&mut Command> {
+    let full = fs::OpenOptions::new().write(true).open("/dev/full")?;
+    Ok(command.stdout(full.try_clone()?).stderr(full))
 }
 
 /// The program, running with room for [`FILES`] open files. It is ended when
@@ -584,8 +657,13 @@ impl Home {
 
     /// Send the program SIGTERM, and expect it to stop in order. Returns
     /// everything it has printed.
-    fn stop(mut self) -> Result<Vec<String>, TestError> {
-        terminate(&self.program)?;
+    fn stop(self) -> Result<Vec<String>, TestError> {
+        self.stop_by("TERM")
+    }
+
+    /// The same with another signal.
+    fn stop_by(mut self, signal: &str) -> Result<Vec<String>, TestError> {
+        send(&self.program, signal)?;
         self.wait_for(SAVED)?;
         self.wait_for("your devices are disconnected")?;
         self.wait_for("home stopped cleanly")?;

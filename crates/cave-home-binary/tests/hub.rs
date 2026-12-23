@@ -1035,10 +1035,9 @@ async fn a_hub_that_cannot_save_names_and_rooms_stops_in_order_with_an_error() -
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_hub_that_ends_by_itself_stops_its_home_core_as_well() -> TestResult {
-    // One of its three sockets cannot be used. The error of the hub's own one
-    // has no words of the home yet.
+    // One of its three sockets cannot be used.
     let says = [
-        "",
+        "your home has stopped: its own network port can no longer be used",
         "your devices can no longer connect",
         "the page of your home",
     ];
