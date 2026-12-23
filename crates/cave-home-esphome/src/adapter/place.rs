@@ -2,26 +2,24 @@
 //! The things of one device in the home: which there are, and how they are.
 
 use super::entities::{Thing, ThingKey, describe};
-use super::line::{Directory, Line, Refusal, Way};
+use super::line::{Line, Way};
 use super::mac::MacAddress;
 use super::session::Introduction;
-use super::wish::Wish;
 use super::{PLATFORM, TARGET};
 use crate::messages::State;
-use cave_home_hub::{Attributes, Home, Refused};
+use cave_home_hub::{Command, ControlError, Home, OwnEntity, Refused};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 /// Something that a device does, in the home.
 struct Shown {
     thing: Thing,
-    entity_id: String,
+    own: OwnEntity,
 }
 
 /// The things of one device.
 pub struct Place {
     home: Home,
-    directory: Arc<Directory>,
     line: Arc<Line>,
     /// By what the device calls them in its messages.
     things: HashMap<ThingKey, Shown>,
@@ -32,10 +30,9 @@ pub struct Place {
 }
 
 impl Place {
-    pub fn new(home: Home, directory: Arc<Directory>, line: Arc<Line>) -> Self {
+    pub fn new(home: Home, line: Arc<Line>) -> Self {
         Self {
             home,
-            directory,
             line,
             things: HashMap::new(),
             is_said_alike: false,
@@ -69,29 +66,26 @@ impl Place {
                 self.note_alike(host);
             }
         }
-        self.remove_all_but(mac, &unique, &mut before)?;
+        self.remove_all_but(mac, &unique)?;
 
         for (entity, mut thing) in found {
             let key = thing.key();
-            let way = Way {
-                key,
-                line: self.line.clone(),
-            };
-            let control = thing
-                .is_asked_by_the_home()
-                .then(|| Arc::new(way.clone()) as _);
-            let entity_id = self.home.add_entity(entity, control)?;
-            self.directory.insert(entity_id.clone(), way);
-            if let Some(before) = before.remove(&key) {
+            let line = self.line.clone();
+            let way = || Arc::new(Way { key, line }) as _;
+            let control = thing.can_be_asked().then(way);
+            let own = self.home.add(entity, control)?;
+            // The same key can stand for something else now.
+            let before = before.remove(&key);
+            if let Some(before) = before.filter(|shown| shown.own.unique_id() == own.unique_id()) {
                 thing.goes_on_from(before.thing);
             }
-            self.things.insert(key, Shown { thing, entity_id });
+            self.things.insert(key, Shown { thing, own });
         }
         if introduction.unknown > 0 {
             self.note_unknown(host, introduction.unknown);
         }
         for shown in self.things.values() {
-            self.show(shown)?;
+            show(shown)?;
         }
         Ok(())
     }
@@ -101,18 +95,12 @@ impl Place {
         &self,
         mac: MacAddress,
         unique: &BTreeSet<(String, String)>,
-        before: &mut HashMap<ThingKey, Shown>,
     ) -> Result<(), Refused> {
         let prefix = format!("{mac}-");
-        for entity in self.home.entities().list() {
-            let is_ours = entity.platform == PLATFORM && entity.unique_id.starts_with(&prefix);
-            let key = (entity.domain, entity.unique_id);
-            if is_ours && !unique.contains(&key) {
-                match self.home.remove_entity(&entity.entity_id) {
-                    Err(Refused::Stopped) => return Err(Refused::Stopped),
-                    _ => self.directory.remove(&entity.entity_id),
-                }
-                before.retain(|_, shown| shown.entity_id != entity.entity_id);
+        for own in self.home.own_entities(PLATFORM) {
+            let name = (own.domain().to_owned(), own.unique_id().to_owned());
+            if own.unique_id().starts_with(&prefix) && !unique.contains(&name) {
+                unless_stopped(own.remove())?;
             }
         }
         Ok(())
@@ -132,37 +120,26 @@ impl Place {
     }
 
     fn show_one(&self, key: ThingKey) -> Result<(), Refused> {
-        self.things
-            .get(&key)
-            .map_or(Ok(()), |shown| self.show(shown))
+        self.things.get(&key).map_or(Ok(()), show)
     }
 
-    fn show(&self, shown: &Shown) -> Result<(), Refused> {
-        let (state, attributes) = shown.thing.shown();
-        self.report(&shown.entity_id, &state, attributes)
+    /// The message for the device when the home asks `command` of `key`.
+    pub fn message(
+        &self,
+        key: ThingKey,
+        command: &Command,
+    ) -> Result<(u32, Vec<u8>), ControlError> {
+        let shown = self.things.get(&key).ok_or(ControlError::NotSupported)?;
+        shown.thing.message(command)
     }
 
-    fn report(&self, id: &str, state: &str, attributes: Attributes) -> Result<(), Refused> {
-        match self.home.report(id, state, attributes) {
-            Err(Refused::Stopped) => Err(Refused::Stopped),
-            // A person has removed it. It is back when the device is.
-            _ => Ok(()),
-        }
-    }
-
-    /// The message for the device when the home wants `wish` of `key`.
-    pub fn message(&self, key: ThingKey, wish: &Wish) -> Result<(u32, Vec<u8>), Refusal> {
-        let shown = self.things.get(&key).ok_or(Refusal::NotSupported)?;
-        shown.thing.message(wish)
-    }
-
-    /// The device has been told `wish`. Only a button changes with that: it
+    /// The device has been told `command`. Only a button changes with that: it
     /// has no state of its own but when it was pressed last.
     ///
     /// # Errors
     /// [`Refused::Stopped`]
-    pub fn told(&mut self, key: ThingKey, wish: &Wish) -> Result<(), Refused> {
-        if *wish != Wish::Press {
+    pub fn told(&mut self, key: ThingKey, command: &Command) -> Result<(), Refused> {
+        if *command != Command::Press {
             return Ok(());
         }
         if let Some(shown) = self.things.get_mut(&key) {
@@ -180,9 +157,9 @@ impl Place {
         for shown in self.things.values_mut() {
             shown.thing.state = None;
             if let Some((state, attributes)) = shown.thing.shown_without_the_device() {
-                let _ = self.home.report(&shown.entity_id, &state, attributes);
-            } else if self.home.set_available(&shown.entity_id, false) == Err(Refused::Stopped) {
-                return Err(Refused::Stopped);
+                unless_stopped(shown.own.report(&state, attributes))?;
+            } else {
+                unless_stopped(shown.own.set_available(false))?;
             }
         }
         Ok(())
@@ -192,7 +169,7 @@ impl Place {
     pub fn leave(&self) {
         for shown in self.things.values() {
             // The home may have stopped before.
-            let _ = self.home.set_available(&shown.entity_id, false);
+            let _ = shown.own.set_available(false);
         }
     }
 
@@ -214,5 +191,20 @@ impl Place {
                 "the device at `{host}` can do {unknown} more things that your home cannot show yet"
             );
         }
+    }
+}
+
+/// Tell the home how something is.
+fn show(shown: &Shown) -> Result<(), Refused> {
+    let (state, attributes) = shown.thing.shown();
+    unless_stopped(shown.own.report(&state, attributes))
+}
+
+/// An error only if the home has stopped. Otherwise a person has removed the
+/// entity, and it is back when the device is.
+fn unless_stopped(told: Result<(), Refused>) -> Result<(), Refused> {
+    match told {
+        Err(stopped @ Refused::Stopped) => Err(stopped),
+        _ => Ok(()),
     }
 }

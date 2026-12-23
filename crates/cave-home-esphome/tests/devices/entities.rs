@@ -3,6 +3,7 @@
 
 use crate::node::Setup;
 use crate::support::{Hub, Scratch, TestResult, at};
+use cave_home_esphome::adapter::Esphome;
 use cave_home_esphome::messages::*;
 use serde_json::json;
 
@@ -438,5 +439,56 @@ async fn what_a_person_removes_comes_back_with_the_device() -> TestResult {
     let (setup, address) = node.unplug().await?;
     let _node = setup.plug_in_at(address).await?;
     hub.until_it_is(pump, "off").await?;
+    hub.stop().await
+}
+
+/// A person removes the plug of one device, and that of another one gets its
+/// id. From then on the first device says nothing about it any more.
+#[tokio::test]
+async fn an_id_that_belongs_to_another_device_now() -> TestResult {
+    let scratch = Scratch::new()?;
+    let is = |key, state| SwitchStateResponse {
+        key,
+        state,
+        device_id: 0,
+    };
+    let relay = ListEntitiesSwitchResponse {
+        key: 1,
+        object_id: "relay".into(),
+        ..ListEntitiesSwitchResponse::default()
+    };
+    let plug = |address: &str| {
+        let setup = Setup::new("plug", "Plug", address);
+        setup.with(&relay).being(&is(1, true))
+    };
+    let fan = ListEntitiesSwitchResponse {
+        key: 2,
+        object_id: "fan".into(),
+        name: "Fan".into(),
+        ..relay.clone()
+    };
+    let first = plug("00:00:5E:00:53:41").with(&fan).being(&is(2, true));
+    let first = first.plug_in().await?;
+    let second = plug("00:00:5E:00:53:42").plug_in().await?;
+    let (id, fan) = ("switch.plug", "switch.plug_fan");
+    let mut hub = Hub::start(&scratch, vec![at(&first)])?;
+    hub.until_it_is(fan, "on").await?;
+    hub.home.remove_entity(id)?;
+    let other = Esphome::start(vec![at(&second)], hub.home.clone())?;
+    hub.until_it_is(id, "on").await?;
+
+    // When the home knows the last thing it said, it has heard the rest.
+    first.says(&is(1, false));
+    first.says(&is(2, false));
+    hub.until_it_is(fan, "off").await?;
+    assert_eq!(hub.state(id).as_deref(), Some("on"));
+    let _unplugged = first.unplug().await?;
+    hub.until_it_is(fan, "unavailable").await?;
+    hub.stop_adapter().await?;
+    assert_eq!(hub.state(id).as_deref(), Some("on"));
+
+    second.says(&is(1, false));
+    hub.until_it_is(id, "off").await?;
+    other.stop().await;
     hub.stop().await
 }

@@ -2,14 +2,11 @@
 //! Locks (`components/esphome/lock.py`, `components/lock/__init__.py`).
 
 use super::{Message, assumed, set};
-use crate::adapter::line::Refusal;
-use crate::adapter::wish::LockWish;
 use crate::messages::{ListEntitiesLockResponse, LockCommandRequest, LockStateResponse, Numbered};
-use cave_home_hub::Attributes;
+use cave_home_hub::command::{Code, Lock};
+use cave_home_hub::feature::lock::OPEN;
+use cave_home_hub::{Attributes, ControlError};
 use serde_json::json;
-
-/// `LockEntityFeature.OPEN`
-const OPEN: u8 = 1;
 
 pub fn shown(
     listed: &ListEntitiesLockResponse,
@@ -36,23 +33,24 @@ pub fn shown(
 
 pub fn message(
     listed: &ListEntitiesLockResponse,
-    wish: LockWish,
-    code: Option<&str>,
-) -> Result<Message, Refusal> {
-    let command = match wish {
-        LockWish::Unlock => 0,
-        LockWish::Lock => 1,
-        LockWish::Open if listed.supports_open => 2,
-        LockWish::Open => return Err(Refusal::NotSupported),
-    };
-    if listed.requires_code && code.is_none_or(str::is_empty) {
-        return Err(Refusal::Invalid("it needs its code".to_owned()));
+    command: Lock,
+    code: Option<&Code>,
+) -> Result<Message, ControlError> {
+    // The home compares a code with the form the lock has said, and that can
+    // be one that fits nothing at all.
+    if listed.requires_code && code.is_none() {
+        let why = "the device needs its code";
+        return Err(ControlError::Unsuitable(why.to_owned()));
     }
     let command = LockCommandRequest {
         key: listed.key,
-        command,
+        command: match command {
+            Lock::Unlock => 0,
+            Lock::Lock => 1,
+            Lock::Open => 2,
+        },
         has_code: code.is_some(),
-        code: code.unwrap_or_default().to_owned(),
+        code: code.map_or_else(String::new, |code| code.as_str().to_owned()),
         device_id: listed.device_id,
     };
     Ok(command.body())

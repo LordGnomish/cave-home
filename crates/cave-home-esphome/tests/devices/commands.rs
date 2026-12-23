@@ -4,14 +4,8 @@
 
 use crate::node::{Node, Setup};
 use crate::support::{Changes, Hub, Scratch, TestError, TestResult, at};
-use cave_home_automation::SupportsResponse;
-use cave_home_automation::service::service_handler;
-use cave_home_esphome::adapter::Esphome;
 use cave_home_esphome::messages::*;
-use cave_home_hub::{Home, HomeConfig};
 use serde_json::{Value, json};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 fn setup() -> Setup {
     Setup::new("garage-node", "Garage", "00:00:5E:00:53:26")
@@ -222,7 +216,7 @@ async fn a_call_with_something_wrong_does_nothing() -> TestResult {
     let (hub, node) = started(&scratch, with_a_fan()).await?;
     let speed = "fan.set_percentage";
     let to = |percentage: Value| json!({ "percentage": percentage });
-    let (range, number) = ("takes 0 to 100 for", "takes a number for");
+    let (range, number) = ("takes 0 to 100 for", "takes a whole number for");
     for (service, id, data, why) in [
         (speed, FAN, json!({}), "needs a `percentage`"),
         (speed, FAN, to(json!(101)), range),
@@ -269,7 +263,19 @@ async fn a_lock() -> TestResult {
         code_format: "^[0-9]+$".into(),
         ..ListEntitiesLockResponse::default()
     };
-    let (hub, mut node) = started(&scratch, setup().with(&gate).with(&vault)).await?;
+    // It wants a code and does not say what it looks like.
+    let safe = ListEntitiesLockResponse {
+        key: 3,
+        object_id: "safe".into(),
+        name: "Safe".into(),
+        code_format: String::new(),
+        ..vault.clone()
+    };
+    let setup = setup().with(&gate).with(&vault).with(&safe);
+    let (hub, mut node) = started(&scratch, setup).await?;
+    let refused = hub.refused("lock.unlock", "lock.garage_safe", json!({}));
+    let refused = refused.await?;
+    assert!(refused.contains("the device needs its code"), "{refused}");
     let (gate, vault) = ("lock.garage_gate", "lock.garage_vault");
     for (number, state) in [
         (1, "locked"),
@@ -303,7 +309,7 @@ async fn a_lock() -> TestResult {
         );
     }
     let refused = hub.refused("lock.unlock", vault, json!({})).await?;
-    assert!(refused.contains("it needs its code"), "{refused}");
+    assert!(refused.contains("needs a `code` of the form"), "{refused}");
     let refused = hub
         .refused("lock.open", vault, json!({ "code": "2580" }))
         .await?;
@@ -525,7 +531,7 @@ async fn heating_has_more_to_set_than_the_temperature() -> TestResult {
         (
             set,
             json!({ "temperature": 31 }),
-            "31 is not between 5 and 30",
+            "takes 5 to 30 for `temperature`",
         ),
         (set, json!({}), "needs a `temperature`"),
         (
@@ -536,17 +542,17 @@ async fn heating_has_more_to_set_than_the_temperature() -> TestResult {
         (
             "climate.set_humidity",
             json!({ "humidity": 80 }),
-            "80 is not between 30 and 70",
+            "takes 30 to 70 for `humidity`",
         ),
         (
             "climate.set_hvac_mode",
             json!({ "hvac_mode": "cool" }),
-            "none of: off, heat, auto",
+            "takes `off`, `heat`, `auto` for `hvac_mode`",
         ),
         (
             "climate.set_fan_mode",
             json!({ "fan_mode": "high" }),
-            "none of: auto, low, Whisper",
+            "takes `auto`, `low`, `Whisper` for `fan_mode`",
         ),
     ] {
         let refused = hub.refused(service, HEATING, data).await?;
@@ -608,7 +614,7 @@ async fn heating_and_cooling_have_two_temperatures() -> TestResult {
         .refused("climate.set_temperature", HEATING, wrong)
         .await?;
     assert!(
-        refused.contains("the lower temperature is above the higher one"),
+        refused.contains("takes no `target_temp_low` that is higher"),
         "{refused}"
     );
     hub.call("climate.turn_on", HEATING, json!({})).await?;
@@ -751,7 +757,10 @@ async fn a_fan_is_set() -> TestResult {
     }
     let loud = json!({ "preset_mode": "Loud" });
     let refused = hub.refused("fan.set_preset_mode", FAN, loud).await?;
-    assert!(refused.contains("`Loud` is none of: Night"), "{refused}");
+    assert!(
+        refused.contains("takes `Night` for `preset_mode`"),
+        "{refused}"
+    );
     hub.stop().await
 }
 
@@ -783,8 +792,18 @@ async fn a_button_shows_when_it_was_pressed() -> TestResult {
     // It does what it says, and still knows when it was pressed.
     let (setup, address) = node.goes().await?;
     hub.until_it_is(id, "unavailable").await?;
-    let _node = setup.plug_in_at(address).await?;
+    let node = setup.plug_in_at(address).await?;
     hub.until_it_is(id, &pressed).await?;
+    // It is set up anew, and has another button with the same key.
+    let (mut setup, address) = node.goes().await?;
+    let bell = ListEntitiesButtonResponse {
+        object_id: "bell".into(),
+        name: "Bell".into(),
+        ..restart
+    };
+    setup.things = vec![bell.body()];
+    let _node = setup.plug_in_at(address).await?;
+    hub.until_it_is("button.garage_bell", "unknown").await?;
     hub.stop().await
 }
 
@@ -844,7 +863,7 @@ async fn a_number_and_a_selection() -> TestResult {
     let refused = hub
         .refused("number.set_value", delay, json!({ "value": 0.5 }))
         .await?;
-    assert!(refused.contains("0.5 is not between 1 and 60"), "{refused}");
+    assert!(refused.contains("takes 1 to 60 for `value`"), "{refused}");
 
     assert_eq!(hub.state(mode).as_deref(), Some("unknown"));
     let expected = json!({ "options": ["Calm", "Party", "Away"] });
@@ -879,7 +898,7 @@ async fn a_number_and_a_selection() -> TestResult {
     let loud = json!({ "option": "Loud" });
     let refused = hub.refused("select.select_option", mode, loud).await?;
     assert!(
-        refused.contains("`Loud` is none of: Calm, Party, Away"),
+        refused.contains("takes `Calm`, `Party`, `Away` for `option`"),
         "{refused}"
     );
     // Something that is not on the list.
@@ -929,43 +948,27 @@ async fn all_of_a_kind_can_be_asked_at_once() -> TestResult {
     hub.stop().await
 }
 
-/// Another part of the program has locks of its own.
+/// One of two doors is not there. The other one is asked all the same.
 #[tokio::test]
-async fn a_service_of_somebody_else_stays() -> TestResult {
+async fn a_door_that_is_not_there_is_left_out() -> TestResult {
     let scratch = Scratch::new()?;
-    let home = Home::start(HomeConfig {
-        data_dir: scratch.path().to_owned(),
-    })?;
-    let asked = Arc::new(AtomicU32::new(0));
-    let count = asked.clone();
-    let handler = service_handler(move |_| {
-        count.fetch_add(1, Ordering::Relaxed);
-        async { Ok(None) }
-    });
-    let services = home.services();
-    services.register("lock", "lock", handler, None, SupportsResponse::None);
-    let adapter = Esphome::start(Vec::new(), home.clone())?;
-    assert!(services.has_service("lock", "unlock"));
-    services.call("lock", "lock", None, None, false).await?;
-    adapter.stop().await;
-    assert!(!services.has_service("lock", "unlock"));
-    services.call("lock", "lock", None, None, false).await?;
-    assert_eq!(asked.load(Ordering::Relaxed), 2);
-    home.stop().await?;
-    Ok(())
-}
-
-/// The services are there for as long as somebody answers them, and those of
-/// others stay.
-#[tokio::test]
-async fn the_services_go_with_the_adapter() -> TestResult {
-    let scratch = Scratch::new()?;
-    let (mut hub, _node) = started(&scratch, setup()).await?;
-    let home = hub.home.clone();
-    let has = |domain, service| home.services().has_service(domain, service);
-    assert!(has("lock", "lock") && has("light", "turn_on"));
-    hub.stop_adapter().await?;
-    assert!(!has("lock", "lock") && !has("button", "press"));
-    assert!(has("light", "turn_on") && has("cover", "open_cover"));
+    let lock = ListEntitiesLockResponse {
+        key: 1,
+        ..ListEntitiesLockResponse::default()
+    };
+    let gate = Setup::new("gate", "Gate", "00:00:5E:00:53:2B").with(&lock);
+    let gate = gate.plug_in().await?;
+    let mut garage = setup().with(&lock).plug_in().await?;
+    let hub = Hub::start(&scratch, vec![at(&gate), at(&garage)])?;
+    hub.until_it_is("lock.garage", "unknown").await?;
+    hub.until_it_is("lock.gate", "unknown").await?;
+    garage.is_heard().await?;
+    gate.unplug().await?;
+    hub.until_it_is("lock.gate", "unavailable").await?;
+    for both in ["lock.gate, lock.garage", "all"] {
+        hub.call("lock.lock", both, json!({})).await?;
+        garage.is_told::<LockCommandRequest>().await?;
+    }
+    assert_eq!(garage.commands_left(), 0);
     hub.stop().await
 }

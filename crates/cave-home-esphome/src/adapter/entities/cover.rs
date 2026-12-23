@@ -4,16 +4,15 @@
 
 use super::numbers::{meant, whole};
 use super::{Message, assumed, set};
-use crate::adapter::line::Refusal;
 use crate::adapter::session::Version;
 use crate::messages::{
     CoverCommandRequest, CoverStateResponse, ListEntitiesCoverResponse, Numbered,
 };
-use cave_home_hub::Attributes;
 use cave_home_hub::command::{Cover, Percent};
 use cave_home_hub::feature::cover::{
     CLOSE, CLOSE_TILT, OPEN, OPEN_TILT, SET_POSITION, SET_TILT_POSITION, STOP,
 };
+use cave_home_hub::{Attributes, ControlError};
 use serde_json::json;
 
 const IS_OPENING: i32 = 1;
@@ -83,9 +82,12 @@ pub fn shown(
 /// The home has seen to it that the cover can do it, by its
 /// `supported_features`, and has worked out what one button for everything
 /// means.
-pub fn message(listed: &ListEntitiesCoverResponse, wish: Cover) -> Result<Message, Refusal> {
+pub fn message(
+    listed: &ListEntitiesCoverResponse,
+    command: Cover,
+) -> Result<Message, ControlError> {
     let part = |percent: Percent| (f64::from(percent.get()) / 100.0) as f32;
-    let (position, tilt) = match wish {
+    let (position, tilt) = match command {
         Cover::Open => (Some(1.0), None),
         Cover::Close => (Some(0.0), None),
         Cover::Position(percent) => (Some(part(percent)), None),
@@ -94,7 +96,7 @@ pub fn message(listed: &ListEntitiesCoverResponse, wish: Cover) -> Result<Messag
         Cover::CloseTilt => (None, Some(0.0)),
         Cover::TiltPosition(percent) => (None, Some(part(percent))),
         // No device of this family can.
-        Cover::StopTilt => return Err(Refusal::NotSupported),
+        Cover::StopTilt => return Err(ControlError::NotSupported),
     };
     let command = CoverCommandRequest {
         key: listed.key,
@@ -102,7 +104,7 @@ pub fn message(listed: &ListEntitiesCoverResponse, wish: Cover) -> Result<Messag
         position: position.unwrap_or_default(),
         has_tilt: tilt.is_some(),
         tilt: tilt.unwrap_or_default(),
-        stop: wish == Cover::Stop,
+        stop: command == Cover::Stop,
         device_id: listed.device_id,
     };
     Ok(command.body())

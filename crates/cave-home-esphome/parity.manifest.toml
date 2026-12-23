@@ -7,7 +7,7 @@
 # of `aioesphomeapi` 44.24.1 (MIT), the client library, whose source and
 # `api.proto` were read. How a device becomes entities, their attributes and the
 # services were read in Home Assistant 2026.5.2 (Apache-2.0). Both are written
-# anew; numbers.rs and the hue in light.rs follow the Python line by line.
+# anew; numbers.rs follows the Python line by line. The services are the hub's.
 #
 # The firmware (`esphome/esphome`, GPL-3.0) was not opened, neither its C++ nor
 # its Python (ADR-032). cave-home is the hub: it speaks to these devices and is
@@ -39,13 +39,13 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 26 entries under [[mapped]], 14 under [[unmapped]].
+# Counted, not estimated: 25 entries under [[mapped]], 13 under [[unmapped]].
 # The scope is what these two lists say. The firmware is a scope cut.
-fill_ratio          = 0.65
-fill_ratio_basis    = "26 [[mapped]] of 40 [[mapped]] + [[unmapped]] entries in this file"
+fill_ratio          = 0.66
+fill_ratio_basis    = "25 [[mapped]] of 38 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of the two upstreams
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.65 / (0.65 + (1-0.65)*(1-1.00))
+honest_ratio        = 1.00  # 0.66 / (0.66 + (1-0.66)*(1-1.00))
 
 # ---- mapped (implemented and tested in this crate) ---------------------------
 
@@ -131,11 +131,11 @@ ours     = "src/adapter/entities/cover.rs. The services, and what one button for
 
 [[mapped]]
 upstream = "homeassistant/components/esphome/lock.py, components/lock/__init__.py"
-ours     = "src/adapter/entities/lock.rs. The code is not compared with code_format"
+ours     = "src/adapter/entities/lock.rs. The hub compares the code with code_format"
 
 [[mapped]]
-upstream = "homeassistant/components/esphome/climate.py, components/climate/__init__.py — modes, one or two temperatures, humidity, fan, swing, presets, their limits"
-ours     = "src/adapter/entities/climate.rs"
+upstream = "homeassistant/components/esphome/climate.py, components/climate/__init__.py — modes, one or two temperatures, humidity, fan, swing, presets"
+ours     = "src/adapter/entities/climate.rs. The hub keeps to the limits that are reported"
 
 [[mapped]]
 upstream = "homeassistant/components/esphome/fan.py, components/fan/__init__.py"
@@ -146,19 +146,10 @@ upstream = "homeassistant/components/esphome/{button,number,select}.py and the c
 ours     = "src/adapter/entities/{mod,settings}.rs. When a button was pressed is known until the hub starts again"
 
 [[mapped]]
-upstream = "homeassistant/components/{lock,climate,fan,button,number,select}/__init__.py — the services and their fields"
-ours     = "src/adapter/services.rs, for the entities of this adapter only and as long as nobody else has registered them"
-
-[[mapped]]
 upstream = "homeassistant/components/esphome/{alarm_control_panel,date,datetime,event,media_player,text,time,update,valve,water_heater}.py and the components of these domains — states and attributes"
 ours     = "src/adapter/entities/shown.rs, event in mod.rs. Versions of an update are compared as numbers with points between them; other ones are only the same or not. A player that announces something is playing"
 
 # ---- unmapped (not in this crate) --------------------------------------------
-
-[[unmapped]]
-area     = "Services of lock, climate, fan, button, number and select in the hub, for the devices of every family"
-priority = "phase-1b"
-note     = "Here they reach the entities of this adapter only. When the hub has them, this adapter registers none of its own any more and has to take the commands of the hub."
 
 [[unmapped]]
 area     = "Finding devices in the network (mDNS, _esphomelib._tcp), and connecting at once when a device says there that it is awake"
@@ -178,7 +169,7 @@ note     = "Home Assistant keeps what a device has said (entry_data.py::async_sa
 [[unmapped]]
 area     = "Setting valve, text, date, time, date with time, update, water heater, alarm and media player"
 priority = "phase-1b"
-note     = "They are shown. Neither the hub nor this adapter has services for them, and their commands are not in src/messages.rs."
+note     = "They are shown. The hub has services for them, and their commands are not in src/messages.rs yet, so a call for one is refused."
 
 [[unmapped]]
 area     = "Camera, siren, infrared, radio"

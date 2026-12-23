@@ -2,19 +2,13 @@
 //! Fans (`components/esphome/fan.py`, `components/fan/__init__.py`).
 
 use super::{Message, on_off, set};
-use crate::adapter::line::Refusal;
-use crate::adapter::wish::{FanWish, Wish};
 use crate::messages::{FanCommandRequest, FanStateResponse, ListEntitiesFanResponse, Numbered};
-use cave_home_hub::Attributes;
+use cave_home_hub::command::{Direction, Fan, Percent};
+use cave_home_hub::feature::fan::{
+    DIRECTION, OSCILLATE, PRESET_MODE, SET_SPEED, TURN_OFF, TURN_ON,
+};
+use cave_home_hub::{Attributes, ControlError};
 use serde_json::json;
-
-/// `FanEntityFeature`
-const SET_SPEED: u8 = 1;
-const OSCILLATE: u8 = 2;
-const DIRECTION: u8 = 4;
-const PRESET_MODE: u8 = 8;
-const TURN_OFF: u8 = 16;
-const TURN_ON: u8 = 32;
 
 const DIRECTIONS: [&str; 2] = ["forward", "reverse"];
 
@@ -84,17 +78,44 @@ pub fn shown(
     Some(on_off(state?.state))
 }
 
-pub fn message(
-    listed: &ListEntitiesFanResponse,
-    state: Option<&FanStateResponse>,
-    wish: &Wish,
-) -> Result<Message, Refusal> {
-    let command = match wish {
-        Wish::Toggle if state.is_some_and(|is| is.state) => off(),
-        Wish::Toggle | Wish::TurnOn(_) => on(),
-        Wish::TurnOff(_) => off(),
-        Wish::Fan(wish) => particular(listed, state, wish)?,
-        _ => return Err(Refusal::NotSupported),
+pub fn message(listed: &ListEntitiesFanResponse, command: &Fan) -> Result<Message, ControlError> {
+    let command = match command {
+        // The mode goes with the switch: Home Assistant 2026.5.2 looks at it
+        // and does not pass it on.
+        Fan::On { speed, preset } => {
+            let on = match speed {
+                Some(speed) => at(listed, *speed)?,
+                None => on(),
+            };
+            FanCommandRequest {
+                has_preset_mode: preset.is_some(),
+                preset_mode: preset.clone().unwrap_or_default(),
+                ..on
+            }
+        }
+        Fan::Off => FanCommandRequest {
+            has_state: true,
+            ..FanCommandRequest::default()
+        },
+        Fan::Speed(speed) => at(listed, *speed)?,
+        Fan::Preset(name) => FanCommandRequest {
+            has_preset_mode: true,
+            preset_mode: name.clone(),
+            ..FanCommandRequest::default()
+        },
+        Fan::Oscillate(oscillating) => FanCommandRequest {
+            has_oscillating: true,
+            oscillating: *oscillating,
+            ..FanCommandRequest::default()
+        },
+        Fan::Direction(direction) => FanCommandRequest {
+            has_direction: true,
+            direction: match direction {
+                Direction::Forward => 0,
+                Direction::Reverse => 1,
+            },
+            ..FanCommandRequest::default()
+        },
     };
     let command = FanCommandRequest {
         key: listed.key,
@@ -102,13 +123,6 @@ pub fn message(
         ..command
     };
     Ok(command.body())
-}
-
-fn off() -> FanCommandRequest {
-    FanCommandRequest {
-        has_state: true,
-        ..FanCommandRequest::default()
-    }
 }
 
 fn on() -> FanCommandRequest {
@@ -119,85 +133,12 @@ fn on() -> FanCommandRequest {
     }
 }
 
-fn particular(
-    listed: &ListEntitiesFanResponse,
-    state: Option<&FanStateResponse>,
-    wish: &FanWish,
-) -> Result<FanCommandRequest, Refusal> {
-    let speed = |percentage: i64| {
-        let count = speeds(listed).ok_or(Refusal::NotSupported)?;
-        if percentage <= 0 {
-            return Ok(off());
-        }
-        Ok(FanCommandRequest {
-            has_speed_level: true,
-            speed_level: level(percentage.min(100), count) as i32,
-            ..on()
-        })
-    };
-    let preset = |name: &String| {
-        let modes = &listed.supported_preset_modes;
-        if modes.contains(name) {
-            return Ok(FanCommandRequest {
-                has_preset_mode: true,
-                preset_mode: name.clone(),
-                ..FanCommandRequest::default()
-            });
-        }
-        if modes.is_empty() {
-            return Err(Refusal::NotSupported);
-        }
-        let why = format!("`{name}` is none of: {}", modes.join(", "));
-        Err(Refusal::Invalid(why))
-    };
-    let changed = |by: Option<u8>, direction: i64| {
-        let count = speeds(listed).ok_or(Refusal::NotSupported)?;
-        let now = state.map_or(0, |is| percent(is.speed_level.into(), count));
-        speed(by.map_or_else(
-            || percent(level(now, count) + direction, count),
-            |by| now + direction * i64::from(by),
-        ))
-    };
-    match wish {
-        // The mode goes with the switch: Home Assistant 2026.5.2 looks at it
-        // and does not pass it on.
-        FanWish::TurnOn {
-            percentage,
-            preset: name,
-        } => {
-            let mut command = match percentage {
-                // What has only one speed takes no notice of it.
-                Some(percentage) if speeds(listed).is_some() => speed((*percentage).into())?,
-                _ => on(),
-            };
-            if let Some(name) = name {
-                let chosen = preset(name)?;
-                command.has_preset_mode = true;
-                command.preset_mode = chosen.preset_mode;
-            }
-            Ok(command)
-        }
-        FanWish::Percentage(percentage) => speed((*percentage).into()),
-        FanWish::Faster(by) => changed(*by, 1),
-        FanWish::Slower(by) => changed(*by, -1),
-        FanWish::Oscillate(is_wanted) if listed.supports_oscillation => Ok(FanCommandRequest {
-            has_oscillating: true,
-            oscillating: *is_wanted,
-            ..FanCommandRequest::default()
-        }),
-        FanWish::Direction(name) if listed.supports_direction => {
-            let place = DIRECTIONS.iter().position(|direction| direction == name);
-            let place = place.ok_or_else(|| {
-                let why = format!("`{name}` is none of: {}", DIRECTIONS.join(", "));
-                Refusal::Invalid(why)
-            })?;
-            Ok(FanCommandRequest {
-                has_direction: true,
-                direction: i32::try_from(place).unwrap_or_default(),
-                ..FanCommandRequest::default()
-            })
-        }
-        FanWish::Oscillate(_) | FanWish::Direction(_) => Err(Refusal::NotSupported),
-        FanWish::Preset(name) => preset(name),
-    }
+/// On, with the level the fan has for `speed`.
+fn at(listed: &ListEntitiesFanResponse, speed: Percent) -> Result<FanCommandRequest, ControlError> {
+    let count = speeds(listed).ok_or(ControlError::NotSupported)?;
+    Ok(FanCommandRequest {
+        has_speed_level: true,
+        speed_level: level(speed.get().into(), count) as i32,
+        ..on()
+    })
 }

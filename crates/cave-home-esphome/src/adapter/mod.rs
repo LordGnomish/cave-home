@@ -63,9 +63,8 @@
 //!
 //! # Services
 //!
-//! Lights, switches and covers are asked by the services of the hub. For the other
-//! domains the hub has none yet, so the adapter registers those of Home
-//! Assistant for its own entities, for as long as it runs.
+//! The services of the hub ask lights, switches, covers, locks, climate, fans,
+//! buttons, numbers and selections. The adapter has none of its own.
 //!
 //! # What is not here
 //!
@@ -79,10 +78,8 @@ mod key;
 mod line;
 mod mac;
 mod place;
-mod services;
 mod session;
 mod trouble;
-mod wish;
 
 pub use channel::LONGEST_MESSAGE;
 pub use key::{Key, NoKey, Password};
@@ -91,8 +88,6 @@ pub use session::MAX_THINGS;
 
 use cave_home_hub::Home;
 use device::{Claims, Device, Network};
-use line::Directory;
-use services::Registered;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
@@ -184,29 +179,25 @@ impl Esphome {
             }
         }
         let (stop, stopped) = watch::channel(());
-        let directory = Arc::new(Directory::default());
         let claims = Arc::new(Claims::default());
-        let mut tasks = JoinSet::new();
-        for (number, config) in devices.into_iter().enumerate() {
+        let devices = devices.into_iter().enumerate();
+        let devices = devices.map(move |(number, config)| {
             let network = Network {
                 host: config.host.clone(),
                 port: config.port,
             };
-            let (directory, claims) = (directory.clone(), claims.clone());
-            let device = Device::new(number, config, network, home.clone(), directory, claims);
+            Device::new(number, config, network, home.clone(), claims.clone())
+        });
+        let mut tasks = JoinSet::new();
+        for device in devices {
             tasks.spawn_on(device.run(stopped.clone()), &runtime);
         }
-        let registered = Registered::new(home, &directory);
         let running = runtime.spawn(async move {
             while let Some(ended) = tasks.join_next().await {
                 if let Err(error) = ended {
                     tracing::error!(target: TARGET, "an ESPHome device ended: {error}");
                 }
             }
-            // The services are for as long as somebody can be asked.
-            let mut stopped = stopped;
-            while stopped.changed().await.is_ok() {}
-            drop(registered);
         });
         Ok(Self { stop, running })
     }

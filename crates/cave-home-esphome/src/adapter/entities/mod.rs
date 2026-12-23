@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The things a device does, in the words of the home: their names, their
-//! states and attributes, and what a wish of the home is for the device.
+//! states and attributes, and what a command of the home is for the device.
 //!
 //! All of it is as in Home Assistant 2026.5.2 (Apache-2.0,
 //! `components/esphome` and the components of the domains), and as
@@ -19,11 +19,9 @@ mod readings;
 mod settings;
 mod shown;
 
-use super::line::Refusal;
 use super::session::Version;
-use super::wish::Wish;
 use crate::messages::{ButtonCommandRequest, Listed, Numbered, State, SwitchCommandRequest};
-use cave_home_hub::Attributes;
+use cave_home_hub::{Attributes, Command, ControlError};
 use chrono::{SecondsFormat, Utc};
 use serde_json::{Value, json};
 
@@ -191,11 +189,19 @@ impl Thing {
         ThingKey(Kind::of(listed), listed.device_id(), listed.key())
     }
 
-    /// Whether the services of the hub itself ask it for something.
-    pub const fn is_asked_by_the_home(&self) -> bool {
+    /// Whether the home can ask it for something.
+    pub const fn can_be_asked(&self) -> bool {
         matches!(
             self.listed,
-            Listed::Cover(_) | Listed::Light(_) | Listed::Switch(_)
+            Listed::Button(_)
+                | Listed::Climate(_)
+                | Listed::Cover(_)
+                | Listed::Fan(_)
+                | Listed::Light(_)
+                | Listed::Lock(_)
+                | Listed::Number(_)
+                | Listed::Select(_)
+                | Listed::Switch(_)
         )
     }
 
@@ -348,43 +354,48 @@ impl Thing {
         }
     }
 
-    /// The message for the device when the home wants `wish`.
-    pub fn message(&self, wish: &Wish) -> Result<Message, Refusal> {
+    /// The message for the device when the home asks for `command`. The home
+    /// has seen to it that the thing can do it, by what it reports.
+    ///
+    /// # Errors
+    /// The home cannot know everything, and this says what is wrong then.
+    pub fn message(&self, command: &Command) -> Result<Message, ControlError> {
         let state = &self.state;
-        match (&self.listed, wish) {
-            (Listed::Switch(listed), wish) => {
+        match (&self.listed, command) {
+            (Listed::Switch(listed), Command::TurnOn(_) | Command::TurnOff(_)) => {
                 let command = SwitchCommandRequest {
                     key: listed.key,
-                    state: match wish {
-                        Wish::TurnOn(_) => true,
-                        Wish::TurnOff(_) => false,
-                        _ => return Err(Refusal::NotSupported),
-                    },
+                    state: matches!(command, Command::TurnOn(_)),
                     device_id: listed.device_id,
                 };
                 Ok(command.body())
             }
-            (Listed::Light(listed), wish) => light::message(listed, only!(state, Light), wish),
-            (Listed::Cover(listed), Wish::Cover(wish)) => cover::message(listed, *wish),
-            (Listed::Lock(listed), Wish::Lock(wish, code)) => {
-                lock::message(listed, *wish, code.as_deref())
+            (Listed::Light(listed), Command::TurnOn(on)) => {
+                Ok(light::on(listed, only!(state, Light), on))
             }
-            (Listed::Climate(listed), wish) => {
-                climate::message(listed, self.version, only!(state, Climate), wish)
+            (Listed::Light(listed), Command::TurnOff(off)) => Ok(light::off(listed, *off)),
+            (Listed::Cover(listed), Command::Cover(command)) => cover::message(listed, *command),
+            (Listed::Lock(listed), Command::Lock(command, code)) => {
+                lock::message(listed, *command, code.as_ref())
             }
-            (Listed::Fan(listed), wish) => fan::message(listed, only!(state, Fan), wish),
-            (Listed::Button(listed), Wish::Press) => {
+            (Listed::Climate(listed), Command::Climate(command)) => {
+                climate::message(listed, self.version, only!(state, Climate), command)
+            }
+            (Listed::Fan(listed), Command::Fan(command)) => fan::message(listed, command),
+            (Listed::Button(listed), Command::Press) => {
                 let command = ButtonCommandRequest {
                     key: listed.key,
                     device_id: listed.device_id,
                 };
                 Ok(command.body())
             }
-            (Listed::Number(listed), Wish::SetValue(value)) => settings::set_number(listed, *value),
-            (Listed::Select(listed), Wish::Select(wish)) => {
-                settings::choose(listed, only!(state, Select), wish)
+            (Listed::Number(listed), Command::Number(value)) => {
+                Ok(settings::set_number(listed, *value))
             }
-            _ => Err(Refusal::NotSupported),
+            (Listed::Select(listed), Command::Select(option)) => {
+                Ok(settings::choose(listed, option))
+            }
+            _ => Err(ControlError::NotSupported),
         }
     }
 }

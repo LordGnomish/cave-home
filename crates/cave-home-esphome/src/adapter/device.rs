@@ -3,7 +3,7 @@
 //! the connection is over.
 
 use super::channel::{Channel, Greeting};
-use super::line::{Directory, Line};
+use super::line::Line;
 use super::mac::MacAddress;
 use super::place::Place;
 use super::session::{End, Introduction, answer, begin, read};
@@ -111,7 +111,6 @@ impl<D: Dial> Device<D> {
         config: DeviceConfig,
         dial: D,
         home: Home,
-        directory: Arc<Directory>,
         claims: Arc<Claims>,
     ) -> Self {
         let line = Arc::new(Line::default());
@@ -121,7 +120,7 @@ impl<D: Dial> Device<D> {
             dial,
             number,
             claims,
-            place: Place::new(home, directory, line.clone()),
+            place: Place::new(home, line.clone()),
             line,
             sleeps: false,
             failed: 0,
@@ -248,7 +247,7 @@ impl<D: Dial> Device<D> {
                     if order.is_given_up() {
                         continue;
                     }
-                    let message = match self.place.message(order.key, &order.wish) {
+                    let message = match self.place.message(order.key, &order.command) {
                         Ok(message) => message,
                         Err(refusal) => {
                             order.answer(Err(refusal));
@@ -257,7 +256,7 @@ impl<D: Dial> Device<D> {
                     };
                     let sent = channel.send(vec![message]).await;
                     if sent.is_ok() {
-                        self.place.told(order.key, &order.wish)?;
+                        self.place.told(order.key, &order.command)?;
                         order.answer(Ok(()));
                     }
                     sent.map_err(End::from)

@@ -7,13 +7,16 @@
 
 use super::numbers::{finite, meant, round_to, whole};
 use super::{Message, set};
-use crate::adapter::line::Refusal;
 use crate::adapter::session::Version;
-use crate::adapter::wish::{ClimateWish, Wish};
 use crate::messages::{
     ClimateCommandRequest, ClimateStateResponse, ListEntitiesClimateResponse, Numbered,
 };
-use cave_home_hub::Attributes;
+use cave_home_hub::command::{Climate, HvacMode, Temperature};
+use cave_home_hub::feature::climate::{
+    FAN_MODE, PRESET_MODE, SWING_MODE, TARGET_HUMIDITY as HUMIDITY,
+    TARGET_TEMPERATURE as ONE_TARGET, TARGET_TEMPERATURE_RANGE as TARGET_RANGE, TURN_OFF, TURN_ON,
+};
+use cave_home_hub::{Attributes, ControlError};
 use serde_json::{Value, json};
 
 /// The words for the numbers of `api.proto`, in their order.
@@ -51,16 +54,6 @@ const HAS_TWO_TARGETS: u32 = 1 << 2;
 const CURRENT_HUMIDITY: u32 = 1 << 3;
 const TARGET_HUMIDITY: u32 = 1 << 4;
 const ACTION: u32 = 1 << 5;
-
-/// `ClimateEntityFeature`
-const ONE_TARGET: u32 = 1;
-const TARGET_RANGE: u32 = 2;
-const HUMIDITY: u32 = 4;
-const FAN_MODE: u32 = 8;
-const PRESET_MODE: u32 = 16;
-const SWING_MODE: u32 = 32;
-const TURN_OFF: u32 = 128;
-const TURN_ON: u32 = 256;
 
 type Listed = ListEntitiesClimateResponse;
 
@@ -281,35 +274,24 @@ pub fn message(
     listed: &Listed,
     version: Version,
     state: Option<&ClimateStateResponse>,
-    wish: &Wish,
-) -> Result<Message, Refusal> {
-    let mode = state.and_then(|is| word(&MODES, is.mode));
-    let command = match wish {
-        Wish::Toggle | Wish::TurnOn(_) if mode == Some(OFF) || *wish != Wish::Toggle => {
-            turned_on(listed)?
+    command: &Climate,
+) -> Result<Message, ControlError> {
+    let command = match command {
+        Climate::On(Some(mode)) | Climate::Mode(mode) => to_mode(listed, *mode)?,
+        Climate::Off => to_mode(listed, HvacMode::Off)?,
+        Climate::Temperature { to, mode } => {
+            let command = mode.map(|mode| to_mode(listed, mode)).transpose()?;
+            let current = state.and_then(|is| word(&MODES, is.mode));
+            let mode = mode.map(HvacMode::word).or(current);
+            let has_two = features(listed, version) & TARGET_RANGE != 0;
+            to_temperature(command.unwrap_or_default(), *to, mode, has_two)?
         }
-        Wish::Toggle | Wish::TurnOff(_) => to_mode(listed, OFF)?,
-        Wish::Climate(ClimateWish::Mode(mode)) => to_mode(listed, mode)?,
-        Wish::Climate(ClimateWish::Temperature { .. }) => {
-            to_temperature(listed, version, mode, wish)?
-        }
-        Wish::Climate(ClimateWish::Humidity(humidity)) => {
-            if features(listed, version) & HUMIDITY == 0 {
-                return Err(Refusal::NotSupported);
-            }
-            let low = whole(meant(listed.visual_min_humidity));
-            let high = whole(meant(listed.visual_max_humidity));
-            if !(low..=high).contains(humidity) {
-                let why = format!("{humidity} is not between {low} and {high}");
-                return Err(Refusal::Invalid(why));
-            }
-            ClimateCommandRequest {
-                has_target_humidity: true,
-                target_humidity: f64::from(*humidity) as f32,
-                ..ClimateCommandRequest::default()
-            }
-        }
-        Wish::Climate(ClimateWish::Fan(name)) => {
+        Climate::Humidity(humidity) => ClimateCommandRequest {
+            has_target_humidity: true,
+            target_humidity: humidity.get().into(),
+            ..ClimateCommandRequest::default()
+        },
+        Climate::FanMode(name) => {
             let own = &listed.supported_custom_fan_modes;
             let (number, own) = choose(&FAN_MODES, &listed.supported_fan_modes, own, name)?;
             ClimateCommandRequest {
@@ -320,7 +302,7 @@ pub fn message(
                 ..ClimateCommandRequest::default()
             }
         }
-        Wish::Climate(ClimateWish::Preset(name)) => {
+        Climate::Preset(name) => {
             let own = &listed.supported_custom_presets;
             let (number, own) = choose(&PRESETS, &listed.supported_presets, own, name)?;
             ClimateCommandRequest {
@@ -331,7 +313,7 @@ pub fn message(
                 ..ClimateCommandRequest::default()
             }
         }
-        Wish::Climate(ClimateWish::Swing(name)) => {
+        Climate::SwingMode(name) => {
             let (number, _) = choose(&SWING_MODES, &listed.supported_swing_modes, &[], name)?;
             ClimateCommandRequest {
                 has_swing_mode: true,
@@ -339,7 +321,11 @@ pub fn message(
                 ..ClimateCommandRequest::default()
             }
         }
-        _ => return Err(Refusal::NotSupported),
+        // None of these devices has a command for on alone, and horizontal is
+        // one of the swing modes.
+        Climate::On(None) | Climate::SwingHorizontalMode(_) => {
+            return Err(ControlError::NotSupported);
+        }
     };
     let command = ClimateCommandRequest {
         key: listed.key,
@@ -356,7 +342,7 @@ fn choose(
     numbers: &[i32],
     own: &[String],
     name: &str,
-) -> Result<(Option<i32>, Option<String>), Refusal> {
+) -> Result<(Option<i32>, Option<String>), ControlError> {
     if own.iter().any(|own| own == name) {
         return Ok((None, Some(name.to_owned())));
     }
@@ -364,16 +350,13 @@ fn choose(
     if let Some(number) = numbers_there.find(|number| word(common, *number) == Some(name)) {
         return Ok((Some(number), None));
     }
-    let all = words(common, numbers, own);
-    if all.is_empty() {
-        return Err(Refusal::NotSupported);
-    }
-    let why = format!("`{name}` is none of: {}", all.join(", "));
-    Err(Refusal::Invalid(why))
+    let all = words(common, numbers, own).join(", ");
+    let why = format!("`{name}` is none of: {all}");
+    Err(ControlError::Unsuitable(why))
 }
 
-fn to_mode(listed: &Listed, name: &str) -> Result<ClimateCommandRequest, Refusal> {
-    let (number, _) = choose(&MODES, &listed.supported_modes, &[], name)?;
+fn to_mode(listed: &Listed, mode: HvacMode) -> Result<ClimateCommandRequest, ControlError> {
+    let (number, _) = choose(&MODES, &listed.supported_modes, &[], mode.word())?;
     Ok(ClimateCommandRequest {
         has_mode: true,
         mode: number.unwrap_or_default(),
@@ -381,125 +364,51 @@ fn to_mode(listed: &Listed, name: &str) -> Result<ClimateCommandRequest, Refusal
     })
 }
 
-/// On is the only mode there is besides off, or else the first of these.
-fn turned_on(listed: &Listed) -> Result<ClimateCommandRequest, Refusal> {
-    let modes = words(&MODES, &listed.supported_modes, &[]);
-    if !modes.contains(&OFF) {
-        return Err(Refusal::NotSupported);
-    }
-    let mode = match *modes {
-        [OFF, only] | [only, OFF] => Some(only),
-        _ => ["heat_cool", HEAT, COOL]
-            .into_iter()
-            .find(|mode| modes.contains(mode)),
-    };
-    to_mode(listed, mode.ok_or(Refusal::NotSupported)?)
-}
-
+/// `command` with the temperature `to`, for a device that is in `mode` then.
+/// One that `has_two` heats below the lower one and cools above the higher one.
 fn to_temperature(
-    listed: &Listed,
-    version: Version,
-    current_mode: Option<&str>,
-    wish: &Wish,
-) -> Result<ClimateCommandRequest, Refusal> {
-    let Wish::Climate(ClimateWish::Temperature {
-        mode,
-        target,
-        low,
-        high,
-    }) = wish
-    else {
-        return Err(Refusal::NotSupported);
-    };
-    let features = features(listed, version);
-    if target.is_some() && features & ONE_TARGET == 0
-        || (low.is_some() || high.is_some()) && features & TARGET_RANGE == 0
-    {
-        return Err(Refusal::NotSupported);
-    }
-    if low.zip(*high).is_some_and(|(low, high)| low > high) {
-        let why = "the lower temperature is above the higher one";
-        return Err(Refusal::Invalid(why.to_owned()));
-    }
-    let coldest = finite(listed.visual_min_temperature).unwrap_or(f64::NEG_INFINITY);
-    let warmest = finite(listed.visual_max_temperature).unwrap_or(f64::INFINITY);
-    let mut wanted = [target, low, high].into_iter().flatten();
-    if let Some(wrong) = wanted.find(|value| !(coldest..=warmest).contains(*value)) {
-        let why = format!("{wrong} is not between {coldest} and {warmest}");
-        return Err(Refusal::Invalid(why));
-    }
-
-    let mut command = match mode {
-        Some(mode) => to_mode(listed, mode)?,
-        None => ClimateCommandRequest::default(),
-    };
-    let (mut low, mut high) = (*low, *high);
-    if let Some(target) = *target {
-        if features & TARGET_RANGE == 0 {
-            command.has_target_temperature = true;
-            command.target_temperature = target as f32;
-        } else {
-            // It has two targets, and the mode says which one is meant.
-            match mode.as_deref().or(current_mode) {
-                Some(HEAT) => low = low.or(Some(target)),
-                Some(COOL) => high = high.or(Some(target)),
-                _ => {
-                    let why = "one temperature is only possible when it heats or when it cools";
-                    return Err(Refusal::Invalid(why.to_owned()));
-                }
-            }
+    command: ClimateCommandRequest,
+    to: Temperature,
+    mode: Option<&str>,
+    has_two: bool,
+) -> Result<ClimateCommandRequest, ControlError> {
+    let (low, high) = match to {
+        Temperature::To(to) if !has_two => {
+            return Ok(ClimateCommandRequest {
+                has_target_temperature: true,
+                target_temperature: to as f32,
+                ..command
+            });
         }
-    }
-    if let Some(low) = low {
-        command.has_target_temperature_low = true;
-        command.target_temperature_low = low as f32;
-    }
-    if let Some(high) = high {
-        command.has_target_temperature_high = true;
-        command.target_temperature_high = high as f32;
-    }
-    Ok(command)
+        // The mode says which one is meant.
+        Temperature::To(to) => match mode {
+            Some(HEAT) => (Some(to), None),
+            Some(COOL) => (None, Some(to)),
+            _ => {
+                let why = "one temperature is only possible when it heats or when it cools";
+                return Err(ControlError::Unsuitable(why.to_owned()));
+            }
+        },
+        Temperature::Between(low, high) => (Some(low), Some(high)),
+    };
+    Ok(ClimateCommandRequest {
+        has_target_temperature_low: low.is_some(),
+        target_temperature_low: low.unwrap_or_default() as f32,
+        has_target_temperature_high: high.is_some(),
+        target_temperature_high: high.unwrap_or_default() as f32,
+        ..command
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::{CAN_HAVE_TWO_TARGETS, Listed, message};
-    use crate::adapter::line::Refusal;
     use crate::adapter::session::Version;
-    use crate::adapter::wish::{ClimateWish, Wish};
     use crate::messages::{ClimateCommandRequest, ClimateStateResponse, Numbered};
+    use cave_home_hub::ControlError;
+    use cave_home_hub::command::{Climate, HvacMode, Temperature};
 
     const VERSION: Version = Version(1, 14);
-
-    #[test]
-    fn on_is_the_only_mode_besides_off_or_the_best_one() {
-        for (supported_modes, expected) in [
-            // It dries, and nothing else.
-            (vec![0, 5], Ok(5)),
-            (vec![4, 0], Ok(4)),
-            (vec![0, 2, 3, 5], Ok(3)),
-            (vec![0, 1, 2, 3], Ok(1)),
-            (vec![0, 4, 5], Err(Refusal::NotSupported)),
-            // It cannot be switched off, so it is on.
-            (vec![3], Err(Refusal::NotSupported)),
-            (vec![2, 3], Err(Refusal::NotSupported)),
-        ] {
-            let listed = Listed {
-                supported_modes,
-                ..Listed::default()
-            };
-            let told = message(&listed, VERSION, None, &Wish::on());
-            let expected = expected.map(|mode| {
-                let command = ClimateCommandRequest {
-                    has_mode: true,
-                    mode,
-                    ..ClimateCommandRequest::default()
-                };
-                command.body()
-            });
-            assert_eq!(told, expected, "{:?}", listed.supported_modes);
-        }
-    }
 
     /// It heats below the lower temperature and cools above the higher one, so
     /// the mode says which of them a single one is.
@@ -530,20 +439,18 @@ mod tests {
         for (current, wanted, expected) in [
             (3, None, Ok(low)),
             (2, None, Ok(high)),
-            (3, Some("cool"), Ok(and_cools)),
-            (1, None, Err(Refusal::Invalid(which.to_owned()))),
+            (3, Some(HvacMode::Cool), Ok(and_cools)),
+            (1, None, Err(ControlError::Unsuitable(which.to_owned()))),
         ] {
             let state = ClimateStateResponse {
                 mode: current,
                 ..ClimateStateResponse::default()
             };
-            let wish = Wish::Climate(ClimateWish::Temperature {
-                mode: wanted.map(str::to_owned),
-                target: Some(20.0),
-                low: None,
-                high: None,
-            });
-            let told = message(&listed, VERSION, Some(&state), &wish);
+            let command = Climate::Temperature {
+                to: Temperature::To(20.0),
+                mode: wanted,
+            };
+            let told = message(&listed, VERSION, Some(&state), &command);
             assert_eq!(
                 told,
                 expected.map(|command| command.body()),

@@ -10,8 +10,6 @@
 
 use super::numbers::{meant, whole};
 use super::{Message, on_off, set};
-use crate::adapter::line::Refusal;
-use crate::adapter::wish::Wish;
 use crate::messages::{
     LightCommandRequest, LightStateResponse, ListEntitiesLightResponse, Numbered,
 };
@@ -215,23 +213,28 @@ fn cold_and_warm(listed: &ListEntitiesLightResponse, mireds: f64) -> [f64; 2] {
     [cold / strongest, warm / strongest]
 }
 
-pub fn message(
+/// The message for a light that goes on.
+pub fn on(
     listed: &ListEntitiesLightResponse,
     state: Option<&LightStateResponse>,
-    wish: &Wish,
-) -> Result<Message, Refusal> {
-    let command = match wish {
-        Wish::TurnOn(on) => turned_on(listed, state, on),
-        Wish::TurnOff(off) => turned_off(*off),
-        _ => return Err(Refusal::NotSupported),
-    };
+    on: &TurnOn,
+) -> Message {
+    message(listed, turned_on(listed, state, on))
+}
+
+/// The message for a light that goes off.
+pub fn off(listed: &ListEntitiesLightResponse, off: TurnOff) -> Message {
+    message(listed, turned_off(off))
+}
+
+fn message(listed: &ListEntitiesLightResponse, command: LightCommandRequest) -> Message {
     let command = LightCommandRequest {
         key: listed.key,
         has_state: true,
         device_id: listed.device_id,
         ..command
     };
-    Ok(command.body())
+    command.body()
 }
 
 /// `EsphomeLight.async_turn_off`. A light knows no other way of going off.

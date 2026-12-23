@@ -302,10 +302,6 @@ async fn the_end_in_every_order() -> TestResult {
     drop(hub.adapter.take());
     is_alone().await?;
     hub.until_it_is(PLUG, "unavailable").await?;
-    hub.until("the services are gone", |hub| {
-        !hub.home.services().has_service("lock", "lock")
-    })
-    .await?;
     hub.stop().await
 }
 
@@ -343,7 +339,5 @@ fn settings_that_cannot_be_right() -> TestResult {
     assert_eq!(start(&[" "]), Some(StartError::NoHost));
     let twice = start(&["garage.example.com", "GARAGE.example.com"]);
     assert_eq!(twice, Some(StartError::Twice("GARAGE.example.com".into())));
-    // Nothing has been left behind.
-    assert!(!home.services().has_service("lock", "lock"));
     Ok(())
 }

@@ -3,18 +3,18 @@
 //! clock stands still here and moves on when everybody waits, so that an hour
 //! takes no time. The network is a pipe.
 
-use super::{Claims, Device, Dial, Directory, TARGET};
+use super::{Claims, Device, Dial, TARGET};
 use crate::adapter::channel::Channel;
-use crate::adapter::line::Refusal;
-use crate::adapter::wish::Wish;
+use crate::adapter::entities::ThingKey;
+use crate::adapter::line::Way;
 use crate::adapter::{DeviceConfig, Key};
 use crate::messages::{
     DeviceInfoRequest, DeviceInfoResponse, DisconnectRequest, DisconnectResponse, FromDevice,
     HelloRequest, HelloResponse, ListEntitiesDoneResponse, ListEntitiesRequest,
-    ListEntitiesSwitchResponse, Numbered, PingRequest, PingResponse, SubscribeStatesRequest,
+    ListEntitiesSwitchResponse, Numbered, PingRequest, PingResponse, State, SubscribeStatesRequest,
     SwitchCommandRequest, SwitchStateResponse,
 };
-use cave_home_hub::{Home, HomeConfig};
+use cave_home_hub::{Command, Control, ControlError, Home, HomeConfig};
 use futures::FutureExt;
 use parking_lot::Mutex;
 use std::fmt;
@@ -57,7 +57,8 @@ impl Dial for Pipes {
 struct Bench {
     home: Home,
     folder: PathBuf,
-    directory: Arc<Directory>,
+    /// What the home asks the plug by.
+    way: Way,
     attempts: mpsc::UnboundedReceiver<Attempt>,
     stop: watch::Sender<()>,
     running: JoinHandle<()>,
@@ -74,25 +75,22 @@ impl Bench {
             data_dir: folder.clone(),
         })?;
         let (sender, attempts) = mpsc::unbounded_channel();
-        let directory = Arc::new(Directory::default());
         let config = DeviceConfig {
             key,
             ..DeviceConfig::new("plug.example.com")
         };
         let claims = Arc::new(Claims::default());
-        let device = Device::new(
-            0,
-            config,
-            Pipes(sender),
-            home.clone(),
-            directory.clone(),
-            claims,
-        );
+        let device = Device::new(0, config, Pipes(sender), home.clone(), claims);
+        let line = device.line.clone();
+        let key = ThingKey::of(&State::Switch(SwitchStateResponse {
+            key: 1,
+            ..SwitchStateResponse::default()
+        }));
         let (stop, stopped) = watch::channel(());
         Ok(Self {
             home,
             folder,
-            directory,
+            way: Way { key, line },
             attempts,
             stop,
             running: tokio::spawn(device.run(stopped)),
@@ -331,9 +329,9 @@ async fn a_device_that_sleeps_is_found_when_it_wakes_up() -> TestResult {
         assert_eq!(last.elapsed().as_secs(), 5);
         assert_eq!(bench.state().as_deref(), Some("on"));
     }
-    let way = bench.directory.get(PLUG).ok_or("no plug")?;
-    let refused = way.ask(Wish::off()).await;
-    let asleep = Refusal::Unreachable("it is asleep and wakes up by itself");
+    let way = bench.way.clone();
+    let refused = way.command(Command::OFF).await;
+    let asleep = ControlError::Unreachable("it is asleep and wakes up by itself".to_owned());
     assert_eq!(refused, Err(asleep));
     let _plug = bench.plug(true).await?;
     bench.end().await
@@ -397,9 +395,9 @@ async fn what_nobody_waits_for_any_more_is_not_done() -> TestResult {
     let mut plug = bench.plug(false).await?;
     // Until the home has heard that it is on.
     sleep(Duration::from_secs(1)).await;
-    let way = bench.directory.get(PLUG).ok_or("no plug")?;
-    assert_eq!(way.ask(Wish::on()).now_or_never(), None);
-    way.ask(Wish::off()).await?;
+    let way = bench.way.clone();
+    assert_eq!(way.command(Command::ON).now_or_never(), None);
+    way.command(Command::OFF).await?;
     let frame = plug
         .next()
         .await
@@ -514,18 +512,18 @@ async fn nobody_waits_for_ever_for_a_device_that_does_not_read() -> TestResult {
     let mut bench = Bench::new("reads-nothing", None)?;
     let _plug = bench.plug(false).await?;
     sleep(Duration::from_secs(1)).await;
-    let way = bench.directory.get(PLUG).ok_or("no plug")?;
-    let gone = Refusal::Unreachable("it is not connected to your home");
+    let way = bench.way.clone();
+    let gone = ControlError::Unreachable("it is not connected to your home".to_owned());
     let refused = timeout(Duration::from_secs(60), async {
         loop {
-            if let Err(refused) = way.ask(Wish::off()).await {
+            if let Err(refused) = way.command(Command::OFF).await {
                 return refused;
             }
         }
     });
     assert_eq!(refused.await?, gone);
     drop(bench.attempt().await?);
-    assert_eq!(way.ask(Wish::off()).await, Err(gone));
+    assert_eq!(way.command(Command::OFF).await, Err(gone));
     bench.end().await
 }
 
