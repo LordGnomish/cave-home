@@ -5,6 +5,7 @@
 //! while it runs ([`crate::adapters`]), and the file belongs to the user it runs
 //! as.
 
+use crate::configuration::no_home_in;
 use cave_home_hue::home::{Language, PairedBridge, PairingError};
 use std::io::ErrorKind;
 use std::path::Path;
@@ -53,11 +54,7 @@ pub async fn pair_hue(
                 ));
             }
             PairingError::NotSaved { reason } if reason.kind() == ErrorKind::NotFound => {
-                return Err(format!(
-                    "There is no home in `{}` yet. Start it once, or say where it is with \
-                     `--data-dir`.",
-                    folder.display()
-                ));
+                return Err(no_home_in(folder));
             }
             // The log is in this language as well.
             error => return Err(error.message(Language::English).to_owned()),

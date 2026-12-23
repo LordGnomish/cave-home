@@ -615,7 +615,7 @@ cave-home check-config — look for mistakes in the settings of your home
   A mistake never stops your home: until you have corrected it, your home
   goes on with what stood there before.
 
-  It ends with a failing exit code if there is a mistake or no file.
+  It ends with a failing exit code if there is a mistake.
 
   Options:
     --data-dir <path>    where your home's data is (/var/lib/cave-home unless

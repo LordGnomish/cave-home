@@ -47,7 +47,7 @@ use cave_home_configuration::{
 use cave_home_hub::Clock;
 use std::cell::OnceCell;
 use std::fs;
-use std::io;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -629,21 +629,15 @@ impl Settings {
         let path = self.path.display();
         let mut lines = self.about.clone();
         let verdict = self.verdict("would start", "would go");
-        if self.state == State::None {
-            // Another file can have a mistake all the same.
-            lines.extend(verdict);
-            lines.push(format!(
-                "there is no file `{path}`: your home starts without one"
-            ));
-            return Err(lines);
-        }
         let (more, rules) = automations::look(&self.rules, clock);
         lines.extend(more);
         match rules {
             Ok(rules) if verdict.is_empty() => {
-                lines.push(format!(
-                    "{path} is all right, with {rules}. Your home reads it when it starts."
-                ));
+                lines.push(if self.state == State::None {
+                    format!("there is no file {path}: your home starts without one, with {rules}.")
+                } else {
+                    format!("{path} is all right, with {rules}. Your home reads it when it starts.")
+                });
                 Ok(lines)
             }
             rules => {
@@ -752,21 +746,31 @@ fn all_of(names: &[String]) -> String {
     sentence
 }
 
+/// What a person reads who looks for a home in `folder`, where there is nothing.
+pub(crate) fn no_home_in(folder: &Path) -> String {
+    format!(
+        "There is no home in `{}` yet. Start it once, or say where it is with `--data-dir`.",
+        folder.display()
+    )
+}
+
 /// What `cave-home check-config` says about the files in `folder`. They are read
 /// as at a start, nothing is started, and nothing is changed: a home can be
 /// running meanwhile.
 ///
 /// # Errors
-/// What it says about files with a mistake in them.
+/// What it says about files with a mistake in them, or without a home.
 pub fn check(folder: &Path) -> Result<String, String> {
-    if let Err(error) = fs::read_dir(folder) {
-        if error.kind() == io::ErrorKind::PermissionDenied {
+    match fs::read_dir(folder).map_err(|error| error.kind()) {
+        Err(ErrorKind::PermissionDenied) => {
             return Err(format!(
                 "the settings in `{}` are for the user your home runs as: put `sudo` in front of \
                  this command",
                 folder.display()
             ));
         }
+        Err(ErrorKind::NotFound | ErrorKind::NotADirectory) => return Err(no_home_in(folder)),
+        _ => {}
     }
     let mut reading = Reading::of(folder);
     let home = HomeSettings::read(&mut reading);
@@ -817,7 +821,8 @@ mod tests {
     /// Home Assistant makes a file for the rooms of some sections, and they are
     /// empty until somebody needs them.
     #[test]
-    fn what_a_home_does_nothing_with_is_told_unless_it_is_empty_for_everybody() -> io::Result<()> {
+    fn what_a_home_does_nothing_with_is_told_unless_it_is_empty_for_everybody()
+    -> std::io::Result<()> {
         let text = "script: []\nscene:\ngroup: {}\ncloud:\nlight: [{platform: x}]\nmap: {}\n\
                     default_config:\n";
         assert_eq!(
