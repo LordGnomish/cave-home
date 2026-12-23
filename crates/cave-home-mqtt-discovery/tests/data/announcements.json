@@ -5524,6 +5524,241 @@
   ]
  },
  {
+  "name": "cover toggled",
+  "component": "cover",
+  "config": {
+   "name": "Blind",
+   "cmd_t": "c/set",
+   "stat_t": "c"
+  },
+  "steps": [
+   {
+    "say": [
+     "c",
+     "open",
+     false
+    ]
+   },
+   {
+    "call": [
+     "cover.toggle",
+     {
+      "entity_id": "cover.blind"
+     }
+    ]
+   },
+   {
+    "say": [
+     "c",
+     "closing",
+     false
+    ]
+   },
+   {
+    "call": [
+     "cover.toggle",
+     {
+      "entity_id": "cover.blind"
+     }
+    ]
+   },
+   {
+    "say": [
+     "c",
+     "closed",
+     false
+    ]
+   },
+   {
+    "call": [
+     "cover.toggle",
+     {
+      "entity_id": "cover.blind"
+     }
+    ]
+   },
+   {
+    "say": [
+     "c",
+     "opening",
+     false
+    ]
+   },
+   {
+    "call": [
+     "cover.toggle",
+     {
+      "entity_id": "cover.blind"
+     }
+    ]
+   },
+   {
+    "say": [
+     "c",
+     "stopped",
+     false
+    ]
+   },
+   {
+    "call": [
+     "cover.toggle",
+     {
+      "entity_id": "cover.blind"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "cover toggled that cannot stop",
+  "component": "cover",
+  "config": {
+   "name": "Blind",
+   "cmd_t": "c/set",
+   "stat_t": "c",
+   "pl_stop": null
+  },
+  "steps": [
+   {
+    "say": [
+     "c",
+     "closing",
+     false
+    ]
+   },
+   {
+    "call": [
+     "cover.toggle",
+     {
+      "entity_id": "cover.blind"
+     }
+    ]
+   },
+   {
+    "say": [
+     "c",
+     "opening",
+     false
+    ]
+   },
+   {
+    "call": [
+     "cover.toggle",
+     {
+      "entity_id": "cover.blind"
+     }
+    ]
+   },
+   {
+    "call": [
+     "cover.stop_cover",
+     {
+      "entity_id": "cover.blind"
+     }
+    ]
+   },
+   {
+    "say": [
+     "c",
+     "stopped",
+     false
+    ]
+   },
+   {
+    "call": [
+     "cover.toggle",
+     {
+      "entity_id": "cover.blind"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "cover that only opens",
+  "component": "cover",
+  "config": {
+   "name": "Blind",
+   "cmd_t": "c/set",
+   "stat_t": "c",
+   "pl_cls": null
+  },
+  "steps": [
+   {
+    "say": [
+     "c",
+     "open",
+     false
+    ]
+   },
+   {
+    "call": [
+     "cover.close_cover",
+     {
+      "entity_id": "cover.blind"
+     }
+    ]
+   },
+   {
+    "call": [
+     "cover.open_cover",
+     {
+      "entity_id": "cover.blind"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "cover that says nothing in many ways",
+  "component": "cover",
+  "config": {
+   "name": "Blind",
+   "cmd_t": "c/set",
+   "pos_t": "p",
+   "set_pos_t": "p/set",
+   "stat_t": "c",
+   "stat_stopped": "-"
+  },
+  "steps": [
+   {
+    "say": [
+     "c",
+     "",
+     false
+    ]
+   },
+   {
+    "say": [
+     "c",
+     "open",
+     false
+    ]
+   },
+   {
+    "say": [
+     "p",
+     "{}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "p",
+     "{\"tilt_position\": 5}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "p",
+     "{\"position\": \"70\"}",
+     false
+    ]
+   }
+  ]
+ },
+ {
   "name": "cover that is assumed",
   "component": "cover",
   "config": {
@@ -6655,6 +6890,392 @@
   "steps": []
  },
  {
+  "name": "climate toggled",
+  "component": "climate",
+  "config": {
+   "name": "Room",
+   "mode_cmd_t": "m/set",
+   "mode_stat_t": "m",
+   "temp_cmd_t": "t/set",
+   "temp_stat_t": "t",
+   "curr_temp_t": "now",
+   "modes": [
+    "off",
+    "heat"
+   ]
+  },
+  "steps": [
+   {
+    "say": [
+     "m",
+     "off",
+     false
+    ]
+   },
+   {
+    "call": [
+     "climate.toggle",
+     {
+      "entity_id": "climate.room"
+     }
+    ]
+   },
+   {
+    "say": [
+     "m",
+     "heat",
+     false
+    ]
+   },
+   {
+    "call": [
+     "climate.toggle",
+     {
+      "entity_id": "climate.room"
+     }
+    ]
+   },
+   {
+    "say": [
+     "m",
+     "None",
+     false
+    ]
+   },
+   {
+    "call": [
+     "climate.toggle",
+     {
+      "entity_id": "climate.room"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "climate with two modes",
+  "component": "climate",
+  "config": {
+   "name": "Room",
+   "mode_cmd_t": "m/set",
+   "mode_stat_t": "m",
+   "temp_cmd_t": "t/set",
+   "temp_stat_t": "t",
+   "curr_temp_t": "now",
+   "modes": [
+    "off",
+    "dry"
+   ]
+  },
+  "steps": [
+   {
+    "say": [
+     "m",
+     "dry",
+     false
+    ]
+   },
+   {
+    "say": [
+     "m",
+     "heat",
+     false
+    ]
+   },
+   {
+    "call": [
+     "climate.turn_on",
+     {
+      "entity_id": "climate.room"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "climate with one mode",
+  "component": "climate",
+  "config": {
+   "name": "Room",
+   "mode_cmd_t": "m/set",
+   "mode_stat_t": "m",
+   "temp_cmd_t": "t/set",
+   "temp_stat_t": "t",
+   "curr_temp_t": "now",
+   "modes": [
+    "dry"
+   ]
+  },
+  "steps": [
+   {
+    "call": [
+     "climate.turn_on",
+     {
+      "entity_id": "climate.room"
+     }
+    ]
+   },
+   {
+    "call": [
+     "climate.turn_off",
+     {
+      "entity_id": "climate.room"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "climate with a mode nobody knows",
+  "component": "climate",
+  "config": {
+   "name": "Room",
+   "mode_cmd_t": "m/set",
+   "mode_stat_t": "m",
+   "temp_cmd_t": "t/set",
+   "temp_stat_t": "t",
+   "curr_temp_t": "now",
+   "modes": [
+    "off",
+    "heat",
+    "boost"
+   ]
+  },
+  "steps": [
+   {
+    "say": [
+     "m",
+     "boost",
+     false
+    ]
+   },
+   {
+    "say": [
+     "m",
+     "heat",
+     false
+    ]
+   },
+   {
+    "call": [
+     "climate.set_hvac_mode",
+     {
+      "entity_id": "climate.room",
+      "hvac_mode": "boost"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "climate with a fan that is assumed",
+  "component": "climate",
+  "config": {
+   "name": "Room",
+   "mode_cmd_t": "m/set",
+   "mode_stat_t": "m",
+   "temp_cmd_t": "t/set",
+   "temp_stat_t": "t",
+   "curr_temp_t": "now",
+   "modes": [
+    "off",
+    "heat"
+   ],
+   "fan_mode_cmd_t": "f/set"
+  },
+  "steps": [
+   {
+    "call": [
+     "climate.set_fan_mode",
+     {
+      "entity_id": "climate.room",
+      "fan_mode": "high"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "climate with limits for the humidity, 0",
+  "component": "climate",
+  "config": {
+   "name": "Room",
+   "mode_cmd_t": "m/set",
+   "mode_stat_t": "m",
+   "temp_cmd_t": "t/set",
+   "temp_stat_t": "t",
+   "curr_temp_t": "now",
+   "modes": [
+    "off",
+    "heat"
+   ],
+   "hum_cmd_t": "hu/set",
+   "min_hum": 50,
+   "max_hum": 50
+  },
+  "steps": []
+ },
+ {
+  "name": "climate with limits for the humidity, 1",
+  "component": "climate",
+  "config": {
+   "name": "Room",
+   "mode_cmd_t": "m/set",
+   "mode_stat_t": "m",
+   "temp_cmd_t": "t/set",
+   "temp_stat_t": "t",
+   "curr_temp_t": "now",
+   "modes": [
+    "off",
+    "heat"
+   ],
+   "hum_cmd_t": "hu/set",
+   "min_hum": 0,
+   "max_hum": 50
+  },
+  "steps": []
+ },
+ {
+  "name": "climate with limits for the humidity, 2",
+  "component": "climate",
+  "config": {
+   "name": "Room",
+   "mode_cmd_t": "m/set",
+   "mode_stat_t": "m",
+   "temp_cmd_t": "t/set",
+   "temp_stat_t": "t",
+   "curr_temp_t": "now",
+   "modes": [
+    "off",
+    "heat"
+   ],
+   "hum_cmd_t": "hu/set",
+   "min_hum": -1,
+   "max_hum": 50
+  },
+  "steps": []
+ },
+ {
+  "name": "climate with limits for the humidity, 3",
+  "component": "climate",
+  "config": {
+   "name": "Room",
+   "mode_cmd_t": "m/set",
+   "mode_stat_t": "m",
+   "temp_cmd_t": "t/set",
+   "temp_stat_t": "t",
+   "curr_temp_t": "now",
+   "modes": [
+    "off",
+    "heat"
+   ],
+   "hum_cmd_t": "hu/set",
+   "min_hum": 30,
+   "max_hum": 100
+  },
+  "steps": []
+ },
+ {
+  "name": "climate with limits for the humidity, 4",
+  "component": "climate",
+  "config": {
+   "name": "Room",
+   "mode_cmd_t": "m/set",
+   "mode_stat_t": "m",
+   "temp_cmd_t": "t/set",
+   "temp_stat_t": "t",
+   "curr_temp_t": "now",
+   "modes": [
+    "off",
+    "heat"
+   ],
+   "hum_cmd_t": "hu/set",
+   "min_hum": 30,
+   "max_hum": 101
+  },
+  "steps": []
+ },
+ {
+  "name": "climate with limits for the humidity, 5",
+  "component": "climate",
+  "config": {
+   "name": "Room",
+   "mode_cmd_t": "m/set",
+   "mode_stat_t": "m",
+   "temp_cmd_t": "t/set",
+   "temp_stat_t": "t",
+   "curr_temp_t": "now",
+   "modes": [
+    "off",
+    "heat"
+   ],
+   "hum_cmd_t": "hu/set",
+   "min_hum": 30,
+   "max_hum": 31
+  },
+  "steps": []
+ },
+ {
+  "name": "climate with ends that meet",
+  "component": "climate",
+  "config": {
+   "name": "Room",
+   "temp_lo_cmd_t": "l/set",
+   "temp_hi_cmd_t": "h/set",
+   "mode_stat_t": "m"
+  },
+  "steps": [
+   {
+    "call": [
+     "climate.set_temperature",
+     {
+      "entity_id": "climate.room",
+      "target_temp_low": 20,
+      "target_temp_high": 20
+     }
+    ]
+   },
+   {
+    "call": [
+     "climate.set_temperature",
+     {
+      "entity_id": "climate.room",
+      "target_temp_low": 25,
+      "target_temp_high": 20
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "climate with a low end only",
+  "component": "climate",
+  "config": {
+   "name": "Room",
+   "temp_lo_cmd_t": "l/set",
+   "mode_stat_t": "m"
+  },
+  "steps": []
+ },
+ {
+  "name": "climate with a high end only",
+  "component": "climate",
+  "config": {
+   "name": "Room",
+   "temp_hi_stat_t": "h",
+   "mode_stat_t": "m"
+  },
+  "steps": [
+   {
+    "say": [
+     "h",
+     "24",
+     false
+    ]
+   }
+  ]
+ },
+ {
   "name": "climate in Fahrenheit",
   "component": "climate",
   "config": {
@@ -6902,6 +7523,26 @@
   ]
  },
  {
+  "name": "number with limits that meet",
+  "component": "number",
+  "config": {
+   "name": "Level",
+   "cmd_t": "n/set",
+   "stat_t": "n",
+   "min": 5,
+   "max": 5
+  },
+  "steps": [
+   {
+    "say": [
+     "n",
+     "5",
+     false
+    ]
+   }
+  ]
+ },
+ {
   "name": "number with limits the wrong way",
   "component": "number",
   "config": {
@@ -7079,6 +7720,69 @@
      {
       "entity_id": "select.program",
       "cycle": false
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "select in a circle",
+  "component": "select",
+  "config": {
+   "name": "Program",
+   "cmd_t": "o/set",
+   "stat_t": "o",
+   "ops": [
+    "wash",
+    "rinse",
+    "spin"
+   ]
+  },
+  "steps": [
+   {
+    "say": [
+     "o",
+     "spin",
+     false
+    ]
+   },
+   {
+    "call": [
+     "select.select_next",
+     {
+      "entity_id": "select.program"
+     }
+    ]
+   },
+   {
+    "say": [
+     "o",
+     "wash",
+     false
+    ]
+   },
+   {
+    "call": [
+     "select.select_previous",
+     {
+      "entity_id": "select.program"
+     }
+    ]
+   },
+   {
+    "call": [
+     "select.select_previous",
+     {
+      "entity_id": "select.program",
+      "cycle": false
+     }
+    ]
+   },
+   {
+    "call": [
+     "select.select_next",
+     {
+      "entity_id": "select.program"
      }
     ]
    }
@@ -7922,6 +8626,114 @@
     ]
    }
   ]
+ },
+ {
+  "name": "again, json",
+  "component": "light",
+  "config": {
+   "schema": "json",
+   "sup_clrm": [
+    "color_temp",
+    "rgb"
+   ],
+   "fx": true,
+   "fx_list": [
+    "a"
+   ],
+   "name": "Lamp",
+   "uniq_id": "k",
+   "cmd_t": "set",
+   "stat_t": "state"
+  },
+  "steps": [
+   {
+    "say": [
+     "state",
+     "{\"state\": \"ON\", \"color_mode\": \"rgb\", \"color\": {\"r\": 1, \"g\": 2, \"b\": 3}, \"effect\": \"a\", \"brightness\": 9}",
+     false
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/light/thing/config",
+     "{\"schema\": \"json\", \"sup_clrm\": [\"color_temp\", \"rgb\"], \"fx\": true, \"fx_list\": [\"a\"], \"name\": \"Lamp\", \"uniq_id\": \"k\", \"cmd_t\": \"set\", \"stat_t\": \"state\", \"ic\": \"mdi:star\"}",
+     false
+    ]
+   },
+   {
+    "call": [
+     "light.turn_off",
+     {
+      "entity_id": "light.lamp"
+     }
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/light/thing/config",
+     "{\"schema\": \"basic\", \"sup_clrm\": [\"color_temp\", \"rgb\"], \"fx\": true, \"fx_list\": [\"a\"], \"name\": \"Lamp\", \"uniq_id\": \"k\", \"cmd_t\": \"set\", \"stat_t\": \"state\"}",
+     false
+    ]
+   }
+  ]
+ },
+ {
+  "name": "again, template",
+  "component": "light",
+  "config": {
+   "schema": "template",
+   "cmd_on_tpl": "on",
+   "cmd_off_tpl": "off",
+   "stat_tpl": "{{ value }}",
+   "bri_tpl": "7",
+   "name": "Lamp",
+   "uniq_id": "k",
+   "cmd_t": "set",
+   "stat_t": "state"
+  },
+  "steps": [
+   {
+    "say": [
+     "state",
+     "on",
+     false
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/light/thing/config",
+     "{\"schema\": \"template\", \"cmd_on_tpl\": \"on\", \"cmd_off_tpl\": \"off\", \"stat_tpl\": \"{{ value }}\", \"bri_tpl\": \"7\", \"name\": \"Lamp\", \"uniq_id\": \"k\", \"cmd_t\": \"set\", \"stat_t\": \"state\", \"ic\": \"mdi:star\"}",
+     false
+    ]
+   },
+   {
+    "call": [
+     "light.turn_off",
+     {
+      "entity_id": "light.lamp"
+     }
+    ]
+   },
+   {
+    "say": [
+     "homeassistant/light/thing/config",
+     "{\"schema\": \"basic\", \"cmd_on_tpl\": \"on\", \"cmd_off_tpl\": \"off\", \"stat_tpl\": \"{{ value }}\", \"bri_tpl\": \"7\", \"name\": \"Lamp\", \"uniq_id\": \"k\", \"cmd_t\": \"set\", \"stat_t\": \"state\"}",
+     false
+    ]
+   }
+  ]
+ },
+ {
+  "name": "light in a schema nobody knows",
+  "component": "light",
+  "config": {
+   "schema": "other",
+   "name": "Lamp",
+   "cmd_t": "set",
+   "cmd_on_tpl": "on",
+   "cmd_off_tpl": "off"
+  },
+  "steps": []
  },
  {
   "name": "retained, 0",

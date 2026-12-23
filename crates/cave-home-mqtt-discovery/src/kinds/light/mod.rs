@@ -349,25 +349,28 @@ impl Kind for Light {
         }
     }
 
+    /// Also if it says how it is in another way now.
     fn take_over(&mut self, before: &Self) {
-        match (self, before) {
-            (Self::Basic(now), Self::Basic(before)) => now.take_over(before),
-            (Self::Json(now), Self::Json(before)) => now.take_over(before),
-            (Self::Template(now), Self::Template(before)) => now.take_over(before),
-            // It says how it is in another way now.
-            _ => {}
+        let before = before.state();
+        match self {
+            Self::Basic(light) => light.take_over(before),
+            Self::Json(light) => light.take_over(before),
+            Self::Template(light) => light.take_over(before),
         }
     }
 }
 
 impl Light {
-    const fn is_on(&self) -> bool {
-        let state = match self {
+    const fn state(&self) -> &State {
+        match self {
             Self::Basic(light) => light.state(),
             Self::Json(light) => light.state(),
             Self::Template(light) => light.state(),
-        };
-        matches!(state.is_on, Some(true))
+        }
+    }
+
+    const fn is_on(&self) -> bool {
+        matches!(self.state().is_on, Some(true))
     }
 }
 

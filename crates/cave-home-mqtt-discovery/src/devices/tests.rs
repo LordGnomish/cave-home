@@ -239,10 +239,20 @@ fn differences(given: &Answer, expected: &Answer) -> Vec<String> {
 
 /// What Home Assistant does otherwise, by the name of the case and the number
 /// of the step, and why.
-const OTHERWISE: [(&str, usize, &str); 2] = [
+const OTHERWISE: [(&str, usize, &str); 6] = [
+    ("again, json", 2, COLORLESS),
+    ("again, json", 3, COLORLESS),
+    ("again, json", 4, OLD_SCHEMA),
+    ("again, template", 4, OLD_SCHEMA),
     ("device with a page, 0", 0, NAMELESS),
     ("device with a page, 4", 0, NAMELESS),
 ];
+
+/// The lamp has said its color, and has not changed.
+const COLORLESS: &str = "a light that is announced once more forgets which color it shows";
+
+/// Here it speaks the new one at once.
+const OLD_SCHEMA: &str = "a light that changes its schema keeps the old one until the next start";
 
 /// A name nobody in the household has given it, and nobody understands.
 const NAMELESS: &str = "a device that says more than who it is, and not its name, is called `MQTT`";

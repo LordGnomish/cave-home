@@ -12094,6 +12094,515 @@
      "state": "unknown",
      "attributes": {
       "is_closed": null,
+      "supported_features": 11
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "open",
+     "attributes": {
+      "is_closed": false,
+      "supported_features": 11
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "open",
+     "attributes": {
+      "is_closed": false,
+      "supported_features": 11
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "c/set",
+     "CLOSE",
+     0,
+     false
+    ]
+   ]
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "closing",
+     "attributes": {
+      "is_closed": false,
+      "supported_features": 11
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "closing",
+     "attributes": {
+      "is_closed": false,
+      "supported_features": 11
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "c/set",
+     "STOP",
+     0,
+     false
+    ]
+   ]
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "closed",
+     "attributes": {
+      "is_closed": true,
+      "supported_features": 11
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "closed",
+     "attributes": {
+      "is_closed": true,
+      "supported_features": 11
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "c/set",
+     "OPEN",
+     0,
+     false
+    ]
+   ]
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "opening",
+     "attributes": {
+      "is_closed": false,
+      "supported_features": 11
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "opening",
+     "attributes": {
+      "is_closed": false,
+      "supported_features": 11
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "c/set",
+     "STOP",
+     0,
+     false
+    ]
+   ]
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "open",
+     "attributes": {
+      "is_closed": false,
+      "supported_features": 11
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "open",
+     "attributes": {
+      "is_closed": false,
+      "supported_features": 11
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "c/set",
+     "CLOSE",
+     0,
+     false
+    ]
+   ]
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "unknown",
+     "attributes": {
+      "is_closed": null,
+      "supported_features": 3
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "closing",
+     "attributes": {
+      "is_closed": false,
+      "supported_features": 3
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "closing",
+     "attributes": {
+      "is_closed": false,
+      "supported_features": 3
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "c/set",
+     "OPEN",
+     0,
+     false
+    ]
+   ]
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "opening",
+     "attributes": {
+      "is_closed": false,
+      "supported_features": 3
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "opening",
+     "attributes": {
+      "is_closed": false,
+      "supported_features": 3
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "c/set",
+     "CLOSE",
+     0,
+     false
+    ]
+   ]
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "opening",
+     "attributes": {
+      "is_closed": false,
+      "supported_features": 3
+     },
+     "device": null
+    }
+   ],
+   "told": [],
+   "error": "ServiceNotSupported"
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "open",
+     "attributes": {
+      "is_closed": false,
+      "supported_features": 3
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "open",
+     "attributes": {
+      "is_closed": false,
+      "supported_features": 3
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "c/set",
+     "CLOSE",
+     0,
+     false
+    ]
+   ]
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "unknown",
+     "attributes": {
+      "is_closed": null,
+      "supported_features": 9
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "open",
+     "attributes": {
+      "is_closed": false,
+      "supported_features": 9
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "open",
+     "attributes": {
+      "is_closed": false,
+      "supported_features": 9
+     },
+     "device": null
+    }
+   ],
+   "told": [],
+   "error": "ServiceNotSupported"
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "open",
+     "attributes": {
+      "is_closed": false,
+      "supported_features": 9
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "c/set",
+     "OPEN",
+     0,
+     false
+    ]
+   ]
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "unknown",
+     "attributes": {
+      "is_closed": null,
+      "supported_features": 15
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "unknown",
+     "attributes": {
+      "is_closed": null,
+      "supported_features": 15
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "open",
+     "attributes": {
+      "is_closed": false,
+      "supported_features": 15
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "open",
+     "attributes": {
+      "is_closed": false,
+      "supported_features": 15
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "open",
+     "attributes": {
+      "is_closed": false,
+      "supported_features": 15
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "open",
+     "attributes": {
+      "is_closed": false,
+      "current_position": 70,
+      "supported_features": 15
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "cover.blind",
+     "name": "Blind",
+     "state": "unknown",
+     "attributes": {
+      "is_closed": null,
       "assumed_state": true,
       "supported_features": 15
      },
@@ -14712,6 +15221,819 @@
        "off",
        "heat"
       ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "temperature": null,
+      "supported_features": 385
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "off",
+     "attributes": {
+      "hvac_modes": [
+       "off",
+       "heat"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "temperature": null,
+      "supported_features": 385
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "off",
+     "attributes": {
+      "hvac_modes": [
+       "off",
+       "heat"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "temperature": null,
+      "supported_features": 385
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "m/set",
+     "heat",
+     0,
+     false
+    ]
+   ]
+  },
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "heat",
+     "attributes": {
+      "hvac_modes": [
+       "off",
+       "heat"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "temperature": null,
+      "supported_features": 385
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "heat",
+     "attributes": {
+      "hvac_modes": [
+       "off",
+       "heat"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "temperature": null,
+      "supported_features": 385
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "m/set",
+     "off",
+     0,
+     false
+    ]
+   ]
+  },
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "unknown",
+     "attributes": {
+      "hvac_modes": [
+       "off",
+       "heat"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "temperature": null,
+      "supported_features": 385
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "unknown",
+     "attributes": {
+      "hvac_modes": [
+       "off",
+       "heat"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "temperature": null,
+      "supported_features": 385
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "m/set",
+     "off",
+     0,
+     false
+    ]
+   ]
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "unknown",
+     "attributes": {
+      "hvac_modes": [
+       "off",
+       "dry"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "temperature": null,
+      "supported_features": 385
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "dry",
+     "attributes": {
+      "hvac_modes": [
+       "off",
+       "dry"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "temperature": null,
+      "supported_features": 385
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "dry",
+     "attributes": {
+      "hvac_modes": [
+       "off",
+       "dry"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "temperature": null,
+      "supported_features": 385
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "dry",
+     "attributes": {
+      "hvac_modes": [
+       "off",
+       "dry"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "temperature": null,
+      "supported_features": 385
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "m/set",
+     "dry",
+     0,
+     false
+    ]
+   ]
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "unknown",
+     "attributes": {
+      "hvac_modes": [
+       "dry"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "temperature": null,
+      "supported_features": 385
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "unknown",
+     "attributes": {
+      "hvac_modes": [
+       "dry"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "temperature": null,
+      "supported_features": 385
+     },
+     "device": null
+    }
+   ],
+   "told": [],
+   "error": "NotImplementedError"
+  },
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "unknown",
+     "attributes": {
+      "hvac_modes": [
+       "dry"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "temperature": null,
+      "supported_features": 385
+     },
+     "device": null
+    }
+   ],
+   "told": [],
+   "error": "NotImplementedError"
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "unknown",
+     "attributes": {
+      "hvac_modes": [
+       "off",
+       "heat",
+       "boost"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "temperature": null,
+      "supported_features": 385
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "unknown",
+     "attributes": {
+      "hvac_modes": [
+       "off",
+       "heat",
+       "boost"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "temperature": null,
+      "supported_features": 385
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "heat",
+     "attributes": {
+      "hvac_modes": [
+       "off",
+       "heat",
+       "boost"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "temperature": null,
+      "supported_features": 385
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "heat",
+     "attributes": {
+      "hvac_modes": [
+       "off",
+       "heat",
+       "boost"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "temperature": null,
+      "supported_features": 385
+     },
+     "device": null
+    }
+   ],
+   "told": [],
+   "error": "MultipleInvalid"
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "unknown",
+     "attributes": {
+      "hvac_modes": [
+       "off",
+       "heat"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "fan_modes": [
+       "auto",
+       "low",
+       "medium",
+       "high"
+      ],
+      "current_temperature": null,
+      "temperature": null,
+      "fan_mode": "low",
+      "supported_features": 393
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "unknown",
+     "attributes": {
+      "hvac_modes": [
+       "off",
+       "heat"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "fan_modes": [
+       "auto",
+       "low",
+       "medium",
+       "high"
+      ],
+      "current_temperature": null,
+      "temperature": null,
+      "fan_mode": "high",
+      "supported_features": 393
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "f/set",
+     "high",
+     0,
+     false
+    ]
+   ]
+  }
+ ],
+ [
+  {
+   "entities": [],
+   "told": []
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "unknown",
+     "attributes": {
+      "hvac_modes": [
+       "off",
+       "heat"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "min_humidity": 0.0,
+      "max_humidity": 50.0,
+      "current_temperature": null,
+      "temperature": null,
+      "humidity": null,
+      "supported_features": 389
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  }
+ ],
+ [
+  {
+   "entities": [],
+   "told": []
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "unknown",
+     "attributes": {
+      "hvac_modes": [
+       "off",
+       "heat"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "min_humidity": 30.0,
+      "max_humidity": 100.0,
+      "current_temperature": null,
+      "temperature": null,
+      "humidity": null,
+      "supported_features": 389
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  }
+ ],
+ [
+  {
+   "entities": [],
+   "told": []
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "unknown",
+     "attributes": {
+      "hvac_modes": [
+       "off",
+       "heat"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "min_humidity": 30.0,
+      "max_humidity": 31.0,
+      "current_temperature": null,
+      "temperature": null,
+      "humidity": null,
+      "supported_features": 389
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "unknown",
+     "attributes": {
+      "hvac_modes": [
+       "auto",
+       "off",
+       "cool",
+       "heat",
+       "dry",
+       "fan_only"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "target_temp_high": 21.0,
+      "target_temp_low": 21.0,
+      "supported_features": 386
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "unknown",
+     "attributes": {
+      "hvac_modes": [
+       "auto",
+       "off",
+       "cool",
+       "heat",
+       "dry",
+       "fan_only"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "target_temp_high": 20.0,
+      "target_temp_low": 20.0,
+      "supported_features": 386
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "l/set",
+     "20.0",
+     0,
+     false
+    ],
+    [
+     "h/set",
+     "20.0",
+     0,
+     false
+    ]
+   ]
+  },
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "unknown",
+     "attributes": {
+      "hvac_modes": [
+       "auto",
+       "off",
+       "cool",
+       "heat",
+       "dry",
+       "fan_only"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "target_temp_high": 20.0,
+      "target_temp_low": 20.0,
+      "supported_features": 386
+     },
+     "device": null
+    }
+   ],
+   "told": [],
+   "error": "ServiceValidationError"
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "unknown",
+     "attributes": {
+      "hvac_modes": [
+       "auto",
+       "off",
+       "cool",
+       "heat",
+       "dry",
+       "fan_only"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "target_temp_high": 21.0,
+      "target_temp_low": 21.0,
+      "supported_features": 386
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "unknown",
+     "attributes": {
+      "hvac_modes": [
+       "auto",
+       "off",
+       "cool",
+       "heat",
+       "dry",
+       "fan_only"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "target_temp_high": null,
+      "target_temp_low": 21.0,
+      "supported_features": 386
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "unknown",
+     "attributes": {
+      "hvac_modes": [
+       "auto",
+       "off",
+       "cool",
+       "heat",
+       "dry",
+       "fan_only"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "target_temp_high": 24.0,
+      "target_temp_low": 21.0,
+      "supported_features": 386
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "unknown",
+     "attributes": {
+      "hvac_modes": [
+       "off",
+       "heat"
+      ],
       "min_temp": 7.0,
       "max_temp": 35.0,
       "target_temp_step": 1.0,
@@ -15199,6 +16521,42 @@
  ],
  [
   {
+   "entities": [
+    {
+     "id": "number.level",
+     "name": "Level",
+     "state": "unknown",
+     "attributes": {
+      "min": 5.0,
+      "max": 5.0,
+      "step": 1.0,
+      "mode": "auto"
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "number.level",
+     "name": "Level",
+     "state": "5",
+     "attributes": {
+      "min": 5.0,
+      "max": 5.0,
+      "step": 1.0,
+      "mode": "auto"
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  }
+ ],
+ [
+  {
    "entities": [],
    "told": []
   }
@@ -15564,6 +16922,162 @@
     [
      "o/set",
      "spin",
+     0,
+     false
+    ]
+   ]
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "select.program",
+     "name": "Program",
+     "state": "unknown",
+     "attributes": {
+      "options": [
+       "wash",
+       "rinse",
+       "spin"
+      ]
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "select.program",
+     "name": "Program",
+     "state": "spin",
+     "attributes": {
+      "options": [
+       "wash",
+       "rinse",
+       "spin"
+      ]
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "select.program",
+     "name": "Program",
+     "state": "spin",
+     "attributes": {
+      "options": [
+       "wash",
+       "rinse",
+       "spin"
+      ]
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "o/set",
+     "wash",
+     0,
+     false
+    ]
+   ]
+  },
+  {
+   "entities": [
+    {
+     "id": "select.program",
+     "name": "Program",
+     "state": "wash",
+     "attributes": {
+      "options": [
+       "wash",
+       "rinse",
+       "spin"
+      ]
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "select.program",
+     "name": "Program",
+     "state": "wash",
+     "attributes": {
+      "options": [
+       "wash",
+       "rinse",
+       "spin"
+      ]
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "o/set",
+     "spin",
+     0,
+     false
+    ]
+   ]
+  },
+  {
+   "entities": [
+    {
+     "id": "select.program",
+     "name": "Program",
+     "state": "wash",
+     "attributes": {
+      "options": [
+       "wash",
+       "rinse",
+       "spin"
+      ]
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "o/set",
+     "wash",
+     0,
+     false
+    ]
+   ]
+  },
+  {
+   "entities": [
+    {
+     "id": "select.program",
+     "name": "Program",
+     "state": "wash",
+     "attributes": {
+      "options": [
+       "wash",
+       "rinse",
+       "spin"
+      ]
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "o/set",
+     "rinse",
      0,
      false
     ]
@@ -17346,6 +18860,269 @@
      "device": null
     }
    ],
+   "told": []
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "unknown",
+     "attributes": {
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "supported_color_modes": [
+       "color_temp",
+       "rgb"
+      ],
+      "color_mode": null,
+      "brightness": null,
+      "color_temp_kelvin": null,
+      "hs_color": null,
+      "rgb_color": null,
+      "xy_color": null,
+      "supported_features": 40
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "supported_color_modes": [
+       "color_temp",
+       "rgb"
+      ],
+      "color_mode": "rgb",
+      "brightness": 9,
+      "color_temp_kelvin": null,
+      "hs_color": [
+       210.0,
+       66.667
+      ],
+      "rgb_color": [
+       1,
+       2,
+       3
+      ],
+      "xy_color": [
+       0.231,
+       0.279
+      ],
+      "supported_features": 40
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "supported_color_modes": [
+       "color_temp",
+       "rgb"
+      ],
+      "color_mode": "unknown",
+      "brightness": null,
+      "color_temp_kelvin": null,
+      "hs_color": null,
+      "rgb_color": null,
+      "xy_color": null,
+      "icon": "mdi:star",
+      "supported_features": 40
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "supported_color_modes": [
+       "color_temp",
+       "rgb"
+      ],
+      "color_mode": "unknown",
+      "brightness": null,
+      "color_temp_kelvin": null,
+      "hs_color": null,
+      "rgb_color": null,
+      "xy_color": null,
+      "icon": "mdi:star",
+      "supported_features": 40
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "set",
+     "{\"state\":\"OFF\"}",
+     0,
+     false
+    ]
+   ]
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "supported_color_modes": [
+       "color_temp",
+       "rgb"
+      ],
+      "color_mode": "unknown",
+      "brightness": null,
+      "color_temp_kelvin": null,
+      "hs_color": null,
+      "rgb_color": null,
+      "xy_color": null,
+      "supported_features": 40
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "unknown",
+     "attributes": {
+      "supported_color_modes": [
+       "brightness"
+      ],
+      "color_mode": null,
+      "brightness": null,
+      "supported_features": 40
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "supported_color_modes": [
+       "brightness"
+      ],
+      "color_mode": "brightness",
+      "brightness": 7,
+      "supported_features": 40
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "supported_color_modes": [
+       "brightness"
+      ],
+      "color_mode": "brightness",
+      "brightness": 7,
+      "icon": "mdi:star",
+      "supported_features": 40
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "supported_color_modes": [
+       "brightness"
+      ],
+      "color_mode": "brightness",
+      "brightness": 7,
+      "icon": "mdi:star",
+      "supported_features": 40
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "set",
+     "off",
+     0,
+     false
+    ]
+   ]
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "supported_color_modes": [
+       "brightness"
+      ],
+      "color_mode": "brightness",
+      "brightness": 7,
+      "supported_features": 40
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  }
+ ],
+ [
+  {
+   "entities": [],
    "told": []
   }
  ],

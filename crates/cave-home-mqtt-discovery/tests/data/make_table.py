@@ -239,6 +239,10 @@ case("cover with a tilt", "cover", C | {"stat_t": "c", "tilt_cmd_t": "t/set", "t
 case("cover with a tilt of its own scale", "cover", C | {"stat_t": "c", "tilt_cmd_t": "t/set", "tilt_status_t": "t", "tilt_min": 0, "tilt_max": 200, "tilt_clsd_val": 10, "tilt_opnd_val": 180, "tilt_status_tpl": "{{ value_json.t }}", "tilt_cmd_tpl": "{{ tilt_position }}:{{ value }}"}, say("t", {"t": 90}), call("cover.open_cover_tilt", EC), call("cover.close_cover_tilt", EC), call("cover.set_cover_tilt_position", EC, tilt_position=70))
 case("cover with a tilt that is assumed", "cover", C | {"tilt_cmd_t": "t/set"}, call("cover.open_cover_tilt", EC), call("cover.set_cover_tilt_position", EC, tilt_position=70), call("cover.close_cover_tilt", EC))
 case("cover without states", "cover", C, call("cover.open_cover", EC), call("cover.toggle", EC), call("cover.toggle", EC))
+case("cover toggled", "cover", C | {"stat_t": "c"}, say("c", "open"), call("cover.toggle", EC), say("c", "closing"), call("cover.toggle", EC), say("c", "closed"), call("cover.toggle", EC), say("c", "opening"), call("cover.toggle", EC), say("c", "stopped"), call("cover.toggle", EC))
+case("cover toggled that cannot stop", "cover", C | {"stat_t": "c", "pl_stop": None}, say("c", "closing"), call("cover.toggle", EC), say("c", "opening"), call("cover.toggle", EC), call("cover.stop_cover", EC), say("c", "stopped"), call("cover.toggle", EC))
+case("cover that only opens", "cover", C | {"stat_t": "c", "pl_cls": None}, say("c", "open"), call("cover.close_cover", EC), call("cover.open_cover", EC))
+case("cover that says nothing in many ways", "cover", P | {"stat_t": "c", "stat_stopped": "-"}, say("c", ""), say("c", "open"), say("p", {}), say("p", {"tilt_position": 5}), say("p", {"position": "70"}))
 case("cover that is assumed", "cover", P | {"opt": True}, call("cover.open_cover", EC), call("cover.set_cover_position", EC, position=20), call("cover.close_cover", EC))
 case("cover that is only seen", "cover", {"name": "Blind", "stat_t": "c"}, say("c", "open"))
 case("cover with a place to go and no place", "cover", C | {"set_pos_t": "p/set"})
@@ -277,6 +281,16 @@ case("climate with templates", "climate", H | {"val_tpl": "{{ value_json.v }}", 
 case("climate with a switch", "climate", H | {"pow_cmd_t": "pw/set", "pl_on": "1", "pl_off": "0"}, call("climate.turn_on", EH), call("climate.turn_off", EH))
 case("climate with limits", "climate", H | {"min_temp": 5, "max_temp": 30, "temp_step": 0.5, "precision": 0.5, "init": 18}, say("m", "heat"), say("t", "21.3"), say("now", "21.3"), call("climate.set_temperature", EH, temperature=35))
 case("climate with a precision that is none", "climate", H | {"precision": 0.3})
+case("climate toggled", "climate", H, say("m", "off"), call("climate.toggle", EH), say("m", "heat"), call("climate.toggle", EH), say("m", "None"), call("climate.toggle", EH))
+case("climate with two modes", "climate", H | {"modes": ["off", "dry"]}, say("m", "dry"), say("m", "heat"), call("climate.turn_on", EH))
+case("climate with one mode", "climate", H | {"modes": ["dry"]}, call("climate.turn_on", EH), call("climate.turn_off", EH))
+case("climate with a mode nobody knows", "climate", H | {"modes": ["off", "heat", "boost"]}, say("m", "boost"), say("m", "heat"), call("climate.set_hvac_mode", EH, hvac_mode="boost"))
+case("climate with a fan that is assumed", "climate", H | {"fan_mode_cmd_t": "f/set"}, call("climate.set_fan_mode", EH, fan_mode="high"))
+for at, (least, most) in enumerate([(50, 50), (0, 50), (-1, 50), (30, 100), (30, 101), (30, 31)]):
+    case(f"climate with limits for the humidity, {at}", "climate", H | {"hum_cmd_t": "hu/set", "min_hum": least, "max_hum": most})
+case("climate with ends that meet", "climate", {"name": "Room", "temp_lo_cmd_t": "l/set", "temp_hi_cmd_t": "h/set", "mode_stat_t": "m"}, call("climate.set_temperature", EH, target_temp_low=20, target_temp_high=20), call("climate.set_temperature", EH, target_temp_low=25, target_temp_high=20))
+case("climate with a low end only", "climate", {"name": "Room", "temp_lo_cmd_t": "l/set", "mode_stat_t": "m"})
+case("climate with a high end only", "climate", {"name": "Room", "temp_hi_stat_t": "h", "mode_stat_t": "m"}, say("h", "24"))
 case("climate in Fahrenheit", "climate", H | {"temp_unit": "F"}, say("m", "heat"), say("t", "68"), say("now", "70"), call("climate.set_temperature", EH, temperature=20))
 case("climate in another unit", "climate", H | {"temp_unit": "K"})
 
@@ -288,6 +302,7 @@ N = {"name": "Level", "cmd_t": "n/set", "stat_t": "n"}
 EN = "number.level"
 case("number", "number", N, say("n", "5"), say("n", "5.5"), say("n", "101"), say("n", "None"), say("n", "x"), say("n", ""), call("number.set_value", EN, value=7), call("number.set_value", EN, value=7.5), call("number.set_value", EN, value=500))
 case("number with limits", "number", N | {"min": -5, "max": 5, "step": 0.1, "mode": "slider", "unit_of_meas": "°C", "dev_cla": "temperature", "pl_rst": "off", "cmd_tpl": "{\"v\": {{ value }}}"}, say("n", "-2"), say("n", "off"), say("n", "1.25"), call("number.set_value", EN, value=1.2))
+case("number with limits that meet", "number", N | {"min": 5, "max": 5}, say("n", "5"))
 case("number with limits the wrong way", "number", N | {"min": 5, "max": 1})
 case("number with a step that is none", "number", N | {"step": 0.0001})
 case("number with a mode that is none", "number", N | {"mode": "wheel"})
@@ -296,6 +311,7 @@ case("number with a class that is none", "number", N | {"dev_cla": "mood"})
 O = {"name": "Program", "cmd_t": "o/set", "stat_t": "o", "ops": ["wash", "rinse", "spin"]}
 EO = "select.program"
 case("select", "select", O, say("o", "wash"), say("o", "dry"), say("o", "none"), say("o", ""), call("select.select_option", EO, option="spin"), call("select.select_option", EO, option="dry"), say("o", "spin"), call("select.select_next", EO), call("select.select_previous", EO), call("select.select_first", EO), call("select.select_last", EO), call("select.select_next", EO, cycle=False))
+case("select in a circle", "select", O, say("o", "spin"), call("select.select_next", EO), say("o", "wash"), call("select.select_previous", EO), call("select.select_previous", EO, cycle=False), call("select.select_next", EO))
 case("select without a state", "select", {"name": "Program", "cmd_t": "o/set", "ops": ["a", "b"], "cmd_tpl": "<{{ value }}>"}, call("select.select_option", EO, option="b"))
 case("select without options", "select", {"name": "Program", "cmd_t": "o/set"})
 V = {"name": "Bell", "stat_t": "e", "evt_typ": ["press", "hold"], "dev_cla": "doorbell"}
@@ -322,6 +338,10 @@ for kind, (config, word) in KINDS.items():
     config = config | {"uniq_id": "k", "avty_t": "there", "json_attr_t": "more"}
     topic = f"homeassistant/{kind}/thing/config"
     case(f"again, {kind}", kind, config, say("there", "online"), say("state", word), say("state2", "40"), say("more", {"a": 1}), say(topic, config | {"ic": "mdi:star"}), say(topic, config | {"avty_t": "other"}), say("other", "online"))
+for name, config, words in [("json", {"schema": "json", "sup_clrm": ["color_temp", "rgb"], "fx": True, "fx_list": ["a"]}, [{"state": "ON", "color_mode": "rgb", "color": {"r": 1, "g": 2, "b": 3}, "effect": "a", "brightness": 9}]), ("template", {"schema": "template", "cmd_on_tpl": "on", "cmd_off_tpl": "off", "stat_tpl": "{{ value }}", "bri_tpl": "7"}, ["on"])]:
+    config = config | {"name": "Lamp", "uniq_id": "k", "cmd_t": "set", "stat_t": "state"}
+    case(f"again, {name}", "light", config, *[say("state", word) for word in words], say("homeassistant/light/thing/config", config | {"ic": "mdi:star"}), call("light.turn_off", E), say("homeassistant/light/thing/config", config | {"schema": "basic"}))
+case("light in a schema nobody knows", "light", {"schema": "other", "name": "Lamp", "cmd_t": "set", "cmd_on_tpl": "on", "cmd_off_tpl": "off"})
 for word in ["0", "false", "no", "off", "disable", "1", "true", "yes", "on", "enable", "No", 0, 1, 2, 0.5]:
     case(f"retained, {word}", "switch", {"cmd_t": "a", "name": "Plug", "ret": word}, call("switch.turn_on", "switch.plug"))
 case("retained, maybe", "switch", {"cmd_t": "a", "name": "Plug", "ret": "maybe"})

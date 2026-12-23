@@ -308,8 +308,8 @@ impl Json {
         Ok(())
     }
 
-    pub fn take_over(&mut self, before: &Self) {
-        super::take_over(&mut self.state, &before.state, &self.can);
+    pub(super) fn take_over(&mut self, before: &State) {
+        super::take_over(&mut self.state, before, &self.can);
     }
 }
 
