@@ -17,6 +17,7 @@ use cave_home_binary::automations;
 use cave_home_binary::bootstrap::Plan;
 use cave_home_binary::cli::{self, Command, ServeRole};
 use cave_home_binary::config::{Config, ConfigLayer, Layer};
+use cave_home_binary::log;
 use cave_home_binary::server::{self, RuntimeConfig};
 use cave_home_binary::version::BuildInfo;
 
@@ -125,6 +126,7 @@ fn resolve(flags: Option<&ConfigLayer>) -> Result<Config, ExitCode> {
 /// Boot the cluster runtime in the requested K3s-style role. Builds the tokio
 /// runtime, then blocks on [`server::run`] until a shutdown signal arrives.
 fn boot(role: ServeRole, cfg: &Config) -> ExitCode {
+    log::open();
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(rt) => rt,
         Err(e) => {

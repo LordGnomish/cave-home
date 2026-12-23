@@ -26,15 +26,15 @@
 //! # The runtime half
 //!
 //! The async runtime, real component launch, and OS signal handling live in
-//! [`server`] (with [`supervisor`], [`lifecycle`], [`http`], [`apirest`]):
-//! `cave-home run` boots the K3s-class control plane, the apiserver HTTP
-//! surface, and the reconcile loop in-process and shuts them down gracefully
-//! in reverse bring-up order; `server` is the same start, `agent` and `etcd`
-//! are the other K3s-style roles. On a hub [`messaging`] runs the message
-//! broker for the household's devices in the same process; they sign in with
-//! the one [`sign_in`] of the home. After it comes the home core, `Home` of
-//! cave-home-hub: devices, rooms, states, services and automations. It follows
-//! the rules in a file of the household ([`automations`]); no device is
+//! [`server`] (with [`supervisor`], [`lifecycle`], [`http`], [`apirest`],
+//! [`log`]): `cave-home run` boots the K3s-class control plane, the apiserver
+//! HTTP surface, and the reconcile loop in-process and shuts them down
+//! gracefully in reverse bring-up order; `server` is the same start, `agent`
+//! and `etcd` are the other K3s-style roles. On a hub [`messaging`] runs the
+//! message broker for the household's devices in the same process; they sign in
+//! with the one [`sign_in`] of the home. After it comes the home core, `Home`
+//! of cave-home-hub: devices, rooms, states, services and automations. It
+//! follows the rules in a file of the household ([`automations`]); no device is
 //! connected to it yet. The other parts of the plan (connected devices,
 //! cameras, voice, the Portal) are not started at all ([`server::starts`]).
 //! That, install / upgrade / rollback mechanics and the config file/env loaders
@@ -57,6 +57,7 @@ pub mod config;
 pub mod health;
 pub mod http;
 pub mod lifecycle;
+pub mod log;
 pub mod messaging;
 pub mod node;
 pub mod server;

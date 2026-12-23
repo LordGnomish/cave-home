@@ -55,6 +55,7 @@ use cave_home_orchestration::role::NodeIntent;
 use crate::accept::Arrivals;
 use crate::cli::ServeRole;
 use crate::config::Config;
+use crate::log::log_line;
 use crate::messaging::{Messaging, MessagingConfig};
 use crate::node::LocalNode;
 use crate::sign_in::SignIn;
@@ -1130,12 +1131,6 @@ impl cave_home_controller_manager_rs::reconcile::Reconciler for NodeHeartbeat {
         }
         cave_home_controller_manager_rs::reconcile::Outcome::Requeue
     }
-}
-
-/// Emit a runtime log line. Kept in one place so the format is consistent and
-/// the call sites stay terse.
-fn log_line(msg: &str) {
-    println!("cave-home: {msg}");
 }
 
 #[cfg(test)]
