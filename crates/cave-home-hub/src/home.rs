@@ -4,6 +4,7 @@
 use crate::automations::Automations;
 use crate::bus::HomeBus;
 use crate::known::Known;
+use crate::saving::until_saved;
 use crate::storage::HomeFile;
 use crate::views::{Areas, Devices, Entities, States};
 use crate::{Control, HomeError, Refused, services};
@@ -256,19 +257,18 @@ async fn keep(home: Weak<Inner>, changed: Arc<Notify>) {
     loop {
         changed.notified().await;
         tokio::time::sleep(SOON).await;
-        let Some(home) = home.upgrade() else {
-            return;
-        };
-        let saved = tokio::task::spawn_blocking(move || home.save()).await;
-        if let Ok(Err(error)) = saved {
-            // It is tried again with the next change and at the stop, which
-            // returns the error if it is still not possible then.
-            tracing::error!(
-                target: "cave_home_hub",
-                "the names and rooms are not saved yet: {error}"
-            );
-        }
+        until_saved(|| save(home.clone())).await;
     }
+}
+
+/// Write what `home` knows, unless it is gone. It is held only for that.
+async fn save(home: Weak<Inner>) -> io::Result<()> {
+    let Some(home) = home.upgrade() else {
+        return Ok(());
+    };
+    // There is no answer when the home stops meanwhile, which saves by itself.
+    let saved = tokio::task::spawn_blocking(move || home.save()).await;
+    saved.unwrap_or(Ok(()))
 }
 
 impl Inner {

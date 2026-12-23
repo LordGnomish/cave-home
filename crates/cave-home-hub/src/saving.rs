@@ -5,6 +5,44 @@
 //! a moment. What a person has changed by then is not to wait for somebody who
 //! changes something else, nor for a stop: many a hub ends with a power cut.
 
+use std::io;
+use std::time::Duration;
+use tokio::time::sleep;
+
+/// The pause after the first attempt that has failed. Each further one is
+/// twice as long as the one before, up to [`LONGEST_PAUSE`].
+const FIRST_PAUSE: Duration = Duration::from_secs(1);
+
+/// The longest pause between two attempts.
+const LONGEST_PAUSE: Duration = Duration::from_secs(60);
+
+/// Do `save` until it has worked. The log says once that it does not, with the
+/// first reason, and once that it has.
+pub async fn until_saved<S, F>(mut save: S)
+where
+    S: FnMut() -> F,
+    F: Future<Output = io::Result<()>>,
+{
+    let mut pause = FIRST_PAUSE;
+    let mut has_failed = false;
+    while let Err(error) = save().await {
+        if !has_failed {
+            tracing::error!(
+                target: "cave_home_hub",
+                "the names and rooms are not saved yet: {error}"
+            );
+        }
+        has_failed = true;
+        sleep(pause).await;
+        pause = LONGEST_PAUSE.min(pause * 2);
+    }
+    if has_failed {
+        // A warning, although it is none: whoever has read the line above is to
+        // read this one too, and the log of the home begins at that level.
+        tracing::warn!(target: "cave_home_hub", "the names and rooms are saved now");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::until_saved;
