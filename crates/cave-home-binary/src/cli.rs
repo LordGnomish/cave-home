@@ -195,8 +195,8 @@ enum FlagParse {
     Flags(ConfigLayer),
 }
 
-/// Parse the shared `--name/--role/--data-dir/--bind/--port/--device-port/
-/// --log-level` flags used by both `run` and the K3s-style
+/// Parse the shared `--name/--role/--data-dir/--bind/--port/--device-bind/
+/// --device-port/--log-level` flags used by both `run` and the K3s-style
 /// `server/agent/etcd` commands.
 fn parse_flags(rest: &[String], help_topic: &str) -> Result<FlagParse, ParseError> {
     let mut flags = ConfigLayer::empty(Layer::Flags);
@@ -218,6 +218,7 @@ fn parse_flags(rest: &[String], help_topic: &str) -> Result<FlagParse, ParseErro
             "--data-dir" => flags.data_dir = Some(take(&mut it, arg)?),
             "--bind" => flags.bind_addr = Some(take(&mut it, arg)?),
             "--port" => flags.bind_port = Some(take_port(&mut it, arg)?),
+            "--device-bind" => flags.device_addr = Some(take(&mut it, arg)?),
             "--device-port" => flags.device_port = Some(take_port(&mut it, arg)?),
             "--log-level" => {
                 let v = take(&mut it, arg)?;
@@ -335,6 +336,10 @@ cave-home run — start your home
     --data-dir <path>    where to keep your home's data
     --bind <address>     the network address to listen on
     --port <number>      the network port to listen on
+    --device-bind <address>
+                         the network address your devices connect to (0.0.0.0
+                         unless you say otherwise: every address of this
+                         computer)
     --device-port <number>
                          the network port your devices connect to (1883 unless
                          you say otherwise)

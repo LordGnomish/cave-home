@@ -122,8 +122,12 @@ pub struct ConfigLayer {
     /// Explicit component set. `None` means "inherit"; `Some(set)` replaces.
     pub components: Option<BTreeSet<Component>>,
     pub data_dir: Option<String>,
+    /// The address of the home's own port.
     pub bind_addr: Option<String>,
+    /// The home's own port.
     pub bind_port: Option<u16>,
+    /// The address the household's devices connect to.
+    pub device_addr: Option<String>,
     /// The port the household's devices connect to.
     pub device_port: Option<u16>,
     pub log_level: Option<LogLevel>,
@@ -165,7 +169,10 @@ impl ConfigLayer {
             data_dir: Some("/var/lib/cave-home".to_string()),
             bind_addr: Some("0.0.0.0".to_string()),
             bind_port: Some(8123),
-            // The port registered for MQTT, where devices look for it.
+            // Devices are other machines, so they connect to any address of
+            // this computer, and to the port registered for MQTT, where they
+            // look for it.
+            device_addr: Some("0.0.0.0".to_string()),
             device_port: Some(1883),
             log_level: Some(LogLevel::Info),
         }
@@ -203,6 +210,9 @@ impl ConfigLayer {
         if higher.bind_port.is_some() {
             self.bind_port = higher.bind_port;
         }
+        if higher.device_addr.is_some() {
+            self.device_addr.clone_from(&higher.device_addr);
+        }
         if higher.device_port.is_some() {
             self.device_port = higher.device_port;
         }
@@ -221,10 +231,15 @@ pub struct Config {
     pub role: NodeRole,
     pub components: BTreeSet<Component>,
     pub data_dir: String,
+    /// The address of the home's own port.
     pub bind_addr: String,
+    /// The home's own port.
     pub bind_port: u16,
-    /// The port the household's devices connect to, on the same address. It
-    /// is only opened by a node with [`Component::Broker`].
+    /// The address the household's devices connect to. It is one of its own:
+    /// `bind_addr` does not move it.
+    pub device_addr: String,
+    /// The port the household's devices connect to, on `device_addr`. It is
+    /// only opened by a node with [`Component::Broker`].
     pub device_port: u16,
     pub log_level: LogLevel,
 }
@@ -243,6 +258,8 @@ pub enum ConfigError {
     BadBindAddr(String),
     /// Port 0 is not a valid listen port.
     BadPort,
+    /// The address for the devices was empty.
+    BadDeviceAddr,
     /// Port 0 is not a valid port for the devices either.
     BadDevicePort,
     /// The home itself and its devices are given the same port.
@@ -272,6 +289,11 @@ impl fmt::Display for ConfigError {
             }
             Self::BadBindAddr(a) => write!(f, "the network address `{a}` is empty"),
             Self::BadPort => write!(f, "the network port must be between 1 and 65535"),
+            Self::BadDeviceAddr => write!(
+                f,
+                "the network address for your devices is empty — write one after \
+                 `--device-bind`, or leave that option out"
+            ),
             Self::BadDevicePort => write!(
                 f,
                 "the network port for your devices must be between 1 and 65535"
@@ -341,6 +363,9 @@ impl Config {
         let data_dir = merged.data_dir.ok_or(ConfigError::Missing("data_dir"))?;
         let bind_addr = merged.bind_addr.ok_or(ConfigError::Missing("bind_addr"))?;
         let bind_port = merged.bind_port.ok_or(ConfigError::Missing("bind_port"))?;
+        let device_addr = merged
+            .device_addr
+            .ok_or(ConfigError::Missing("device_addr"))?;
         let device_port = merged
             .device_port
             .ok_or(ConfigError::Missing("device_port"))?;
@@ -358,6 +383,7 @@ impl Config {
             data_dir,
             bind_addr,
             bind_port,
+            device_addr,
             device_port,
             log_level,
         };
@@ -379,7 +405,7 @@ impl Config {
             let sign_in = Path::new(&self.data_dir).join(FILE_NAME);
             lines.push(format!(
                 "Devices:     {}:{}",
-                self.bind_addr, self.device_port
+                self.device_addr, self.device_port
             ));
             lines.push(format!("Sign-in:     {}", sign_in.display()));
         }
@@ -410,6 +436,9 @@ impl Config {
         }
         if self.bind_port == 0 {
             return Err(ConfigError::BadPort);
+        }
+        if self.device_addr.trim().is_empty() {
+            return Err(ConfigError::BadDeviceAddr);
         }
         if self.device_port == 0 {
             return Err(ConfigError::BadDevicePort);

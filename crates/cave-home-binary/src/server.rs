@@ -71,8 +71,8 @@ pub struct RuntimeConfig {
     pub bind_port: u16,
     /// How often each supervised component reconciles.
     pub reconcile_interval: Duration,
-    /// Device messaging on this node, on the address of `bind_addr`; `None`
-    /// for a node the household's devices do not connect to.
+    /// Device messaging on this node, on an address and a port of its own;
+    /// `None` for a node the household's devices do not connect to.
     pub device_messaging: Option<MessagingConfig>,
     /// TLS material for the apiserver listener (`tls` feature). `Some` serves
     /// over HTTPS — and mutual TLS when a client CA is configured; `None` (the
@@ -128,6 +128,7 @@ impl RuntimeConfig {
             // and run within a second or two rather than up to a tick later.
             reconcile_interval: Duration::from_secs(1),
             device_messaging: takes_devices.then(|| MessagingConfig {
+                bind_addr: cfg.device_addr.clone(),
                 bind_port: cfg.device_port,
                 data_dir: PathBuf::from(&cfg.data_dir),
             }),
@@ -391,7 +392,7 @@ async fn prepare_messaging(
     };
     let listener = match listener {
         Some(listener) => listener,
-        None => bind(&cfg.bind_addr, messaging.bind_port, "--device-port").await?,
+        None => bind(&messaging.bind_addr, messaging.bind_port, "--device-port").await?,
     };
     let address = listener.local_addr()?;
     let sign_in = SignIn::load_or_create(&messaging.data_dir).map_err(std::io::Error::other)?;
