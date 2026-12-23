@@ -323,11 +323,12 @@ const MANUAL_LONG_LEN: usize = 21;
 
 /// Parse the chip 11-or-21-digit manual pairing code.
 ///
-/// Format (short, 11 digits):
-///   `D1   PC1   D2   PC2   Verhoeff`  where
-///   - 1 digit  : version & high-nibble-of-discriminator (1 bit version flag + 3 bits high-disc)
-///   - 5 digits : first 14 bits of passcode (low chunk) + low-disc chunk
-///   - 4 digits : remaining 13 bits of passcode
+/// Short form, 11 digits:
+///   - 1 digit  : the first 2 bits of the discriminator, and whether maker and
+///     product follow
+///   - 5 digits : 2 more bits of the discriminator, the last 14 bits of the
+///     passcode
+///   - 4 digits : the first 13 bits of the passcode
 ///   - 1 digit  : Verhoeff check
 ///
 /// Long (21 digits) appends VID + PID (5 digits each, padded leading zeros).
@@ -336,7 +337,8 @@ const MANUAL_LONG_LEN: usize = 21;
 ///
 /// # Errors
 /// [`MatterError::SetupPayloadParse`] if `code` is not 11 or 21 ASCII
-/// digits, its Verhoeff check digit is wrong, the vendor or product id does
+/// digits, its Verhoeff check digit is wrong, its first digit does not fit its
+/// length, the vendor or product id does
 /// not fit 16 bits, or the payload fails [`SetupPayload::validate`].
 pub fn parse_manual_pairing_code(code: &str) -> Result<SetupPayload> {
     if !code.chars().all(|c| c.is_ascii_digit()) {
@@ -374,20 +376,20 @@ pub fn parse_manual_pairing_code(code: &str) -> Result<SetupPayload> {
         .parse()
         .map_err(|_| MatterError::SetupPayloadParse("bad d3 chunk".into()))?;
 
-    // d1: 1-bit flag (long form) | 3-bit MSBits of discriminator. The flag,
-    // `(d1 >> 3) & 0x1`, is not used: the code length decides the form.
-    let disc_msb3 = (d1 & 0x7) as u16; // top 3 bits of the discriminator.
-    // d2: 14-bit chunk; layout per upstream: high 13 bits = passcode_low, low 1 bit = disc_low
-    // (chip uses non-trivial bit packing; this implementation matches the reference).
-    let passcode_low14 = (d2 >> 1) & 0x3FFF;
-    let disc_low_bit = d2 & 0x1;
-    // d3: high 13 bits of passcode.
-    let passcode_high13 = d3 & 0x1FFF;
+    // 5.1.4.1 of the specification: the first digit holds the first
+    // two bits of the discriminator, and 4 more if maker and product follow.
+    let is_long = code.len() == MANUAL_LONG_LEN;
+    if d1 > 7 || (d1 & 0x4 != 0) != is_long {
+        return Err(MatterError::SetupPayloadParse(
+            "the first digit does not fit the length".into(),
+        ));
+    }
+    // The next five hold two more of them and the last 14 bits of the
+    // passcode, and four digits its first 13 bits.
+    let discriminator = low_u16(((d1 & 0x3) << 2) | ((d2 >> 14) & 0x3));
+    let passcode = (d3 << 14) | (d2 & 0x3FFF);
 
-    let discriminator = (disc_msb3 << 1) | disc_low_bit as u16;
-    let passcode = ((passcode_high13 << 14) | passcode_low14) & 0x07FF_FFFF;
-
-    let (vendor_id, product_id) = if code.len() == MANUAL_LONG_LEN {
+    let (vendor_id, product_id) = if is_long {
         let vid: u16 = body[10..15]
             .parse()
             .map_err(|_| MatterError::SetupPayloadParse("bad VID chunk".into()))?;
@@ -405,7 +407,7 @@ pub fn parse_manual_pairing_code(code: &str) -> Result<SetupPayload> {
         product_id,
         commissioning_flow: CommissioningFlow::Standard,
         rendezvous_information: RendezvousInformationFlags(RendezvousInformationFlags::BLE),
-        discriminator: discriminator & 0x0F, // manual codes only carry 4 disc bits.
+        discriminator, // the first 4 of its 12 bits
         passcode,
     };
     payload.validate()?;

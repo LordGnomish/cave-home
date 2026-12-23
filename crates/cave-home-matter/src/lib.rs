@@ -36,6 +36,7 @@
 pub mod acl;
 pub mod case;
 pub mod clusters;
+pub mod codes;
 pub mod commissioner;
 pub mod controller;
 pub mod error;
