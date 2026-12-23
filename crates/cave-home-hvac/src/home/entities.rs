@@ -10,7 +10,7 @@ use cave_home_hub::command::{Climate, HvacMode, Temperature};
 use cave_home_hub::feature::climate as can;
 use cave_home_hub::{Attributes, Command, ControlError, DeviceInfo, NewEntity};
 use serde_json::{Value as Json, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The platform of all entities of the adapter.
 pub const PLATFORM: &str = "heat_pump";
@@ -385,6 +385,60 @@ fn modes(words: &[String]) -> Vec<HvacMode> {
     found
 }
 
+/// The words that are not off, in the order in which one is taken for a circuit
+/// that has not been on yet: heating first, with hot water where a word says
+/// that, and cooling last. Whoever wants it warm does not want it cooled in
+/// summer.
+const ON: [&str; 9] = [
+    "dhwAndHeating",
+    "heating",
+    "forcedNormal",
+    "heat",
+    "auto",
+    "heat_cool",
+    "heatingCooling",
+    "dhwAndHeatingCooling",
+    "cooling",
+];
+
+/// How each circuit has run when it was not off, the last way first, by its
+/// number.
+pub type History = BTreeMap<u8, Vec<String>>;
+
+/// Remember how the circuits run.
+pub fn remember(history: &mut History, readings: &Readings) {
+    for circuit in circuits(readings) {
+        let word = text(readings, What::Mode.of(circuit));
+        let is_on = |word: &&str| hvac_mode(word).is_some_and(|mode| mode != HvacMode::Off);
+        let Some(word) = word.filter(is_on) else {
+            continue;
+        };
+        let ways = history.entry(circuit).or_default();
+        if ways.first().is_none_or(|last| last != word) {
+            ways.retain(|way| way != word);
+            ways.insert(0, word.to_owned());
+        }
+    }
+}
+
+/// The word among `words` for a circuit that is to be on: as it was last, or
+/// else heating. With `mode` only one that stands for that.
+fn on_again(words: &[String], ways: &[String], mode: Option<HvacMode>) -> Option<String> {
+    let is_meant = |word: &&String| {
+        hvac_mode(word)
+            .is_some_and(|known| mode.map_or(known != HvacMode::Off, |mode| known == mode))
+    };
+    let mut before = ways.iter().filter(|way| words.contains(way));
+    let place = |word: &&String| {
+        let known = ON.iter().position(|known| known == word);
+        known.unwrap_or(ON.len())
+    };
+    before
+        .find(is_meant)
+        .or_else(|| words.iter().filter(is_meant).min_by_key(place))
+        .cloned()
+}
+
 fn in_order(words: &[String]) -> impl Iterator<Item = &str> {
     let place = |word: &str| MODES.iter().position(|(known, _)| *known == word);
     let mut sorted: Vec<&str> = words.iter().map(String::as_str).collect();
@@ -437,13 +491,15 @@ pub fn target(readings: &Readings, circuit: u8) -> Option<(Point, Limits)> {
 /// The device cannot do that, or not as things are.
 pub fn wishes(
     readings: &Readings,
+    history: &History,
     thing: Thing,
     command: &Command,
 ) -> Result<Vec<(Point, Value)>, ControlError> {
     let takes = |point: Point| readings.get(&point).and_then(|known| known.takes.as_ref());
     match (thing, command) {
         (Thing::Heating(circuit), Command::Climate(command)) => {
-            for_a_circuit(readings, circuit, command)
+            let ways = history.get(&circuit).map_or(&[][..], Vec::as_slice);
+            for_a_circuit(readings, ways, circuit, command)
         }
         (Thing::HotWaterNow | Thing::HotWaterEnough, Command::Press) => {
             let point = What::HotWaterOnce.of(0);
@@ -470,26 +526,39 @@ pub fn wishes(
 
 fn for_a_circuit(
     readings: &Readings,
+    ways: &[String],
     circuit: u8,
     command: &Climate,
 ) -> Result<Vec<(Point, Value)>, ControlError> {
-    let mode_wish = |mode: HvacMode| -> Result<Vec<(Point, Value)>, ControlError> {
+    // Without a mode it is to go on, however that is.
+    let mode_wish = |mode: Option<HvacMode>| -> Result<Vec<(Point, Value)>, ControlError> {
         let point = What::Mode.of(circuit);
         // It may be there in another word than the first one for it.
-        if text(readings, point).and_then(hvac_mode) == Some(mode) {
+        let now = text(readings, point).and_then(hvac_mode);
+        let is_so = now.is_some_and(|now| mode.map_or(now != HvacMode::Off, |mode| now == mode));
+        if is_so {
             return Ok(Vec::new());
         }
         let takes = readings.get(&point).and_then(|known| known.takes.as_ref());
         let Some(Takes::Words(words)) = takes else {
             return Err(ControlError::NotSupported);
         };
-        let word = in_order(words).find(|word| hvac_mode(word) == Some(mode));
+        let word = if mode == Some(HvacMode::Off) {
+            let mut words = in_order(words);
+            let off = words.find(|word| hvac_mode(word) == mode);
+            off.map(str::to_owned)
+        } else {
+            on_again(words, ways, mode)
+        };
         let word = word.ok_or(ControlError::NotSupported)?;
-        Ok(vec![(point, Value::Text(word.to_owned()))])
+        Ok(vec![(point, Value::Text(word))])
     };
     match command {
-        Climate::On(Some(mode)) | Climate::Mode(mode) => mode_wish(*mode),
-        Climate::Off => mode_wish(HvacMode::Off),
+        // The mode in there is the first one that Home Assistant would take, and
+        // that can be cooling. Here it goes on as it was.
+        Climate::On(_) => mode_wish(None),
+        Climate::Mode(mode) => mode_wish(Some(*mode)),
+        Climate::Off => mode_wish(Some(HvacMode::Off)),
         Climate::Temperature {
             to: Temperature::To(to),
             mode,
@@ -499,7 +568,10 @@ fn for_a_circuit(
                     "the heating takes no other temperature in the programme it is in".to_owned(),
                 )
             })?;
-            let mut wishes = mode.map(mode_wish).transpose()?.unwrap_or_default();
+            let mut wishes = mode
+                .map(|mode| mode_wish(Some(mode)))
+                .transpose()?
+                .unwrap_or_default();
             wishes.push((point, Value::Number(limits.nearest(*to))));
             Ok(wishes)
         }

@@ -6,8 +6,13 @@
 //! as it is are the drawings of [`crate::icon`], which are part of this
 //! program. So no name of a device can become a part of a page.
 
+use crate::palette::Colour;
+
+/// An attribute of an element: its name and value.
+pub type Attribute<'a> = (&'static str, &'a str);
+
 /// The attributes of an element.
-type Attributes<'a> = &'a [(&'static str, &'a str)];
+type Attributes<'a> = &'a [Attribute<'a>];
 
 /// A page, or a part of one, that is being written.
 #[derive(Debug, Default)]
@@ -54,6 +59,21 @@ impl Markup {
             ("aria-hidden", "true"),
         ];
         self.element("svg", &attributes, |inside| inside.0.push_str(shapes));
+    }
+
+    /// A round spot in `colour`, out of sight for a screen reader. It is a
+    /// drawing, because the pages have no styles in themselves.
+    pub fn spot(&mut self, colour: Colour) {
+        let attributes = [
+            ("class", "spot"),
+            ("viewBox", "0 0 24 24"),
+            ("aria-hidden", "true"),
+        ];
+        let fill = colour.to_string();
+        self.element("svg", &attributes, |inside| {
+            let circle = [("cx", "12"), ("cy", "12"), ("r", "11"), ("fill", &*fill)];
+            inside.element("circle", &circle, |_| {});
+        });
     }
 
     /// The finished markup.
