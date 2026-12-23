@@ -283,6 +283,14 @@ ours     = "src/home/view.rs::{sensed,noticed,measured,pressed}"
 upstream = "home-assistant/core/homeassistant/components/hue/config_flow.py::{async_step_init,async_step_zeroconf} + manifest.json (zeroconf `_hue._tcp.local.`)"
 ours     = "src/home/finding.rs, src/home/finding/mdns.rs, src/home/devices.rs::Connection::has_moved — the home network first, Hue on the internet only when somebody wants it; a bridge with a new address is reached there if it has the certificate it was paired with"
 
+[[mapped]]
+upstream = "home-assistant/core/homeassistant/components/hue/switch.py::{HueMotionSensorEnabledEntity,HueLightSensorEnabledEntity}"
+ours     = "src/home/view.rs::Index::enabling, src/home/link.rs::Enabling — settings of the device, which a call for a whole room leaves out"
+
+[[mapped]]
+upstream = "home-assistant/core/homeassistant/components/hue/__init__.py::{async_setup_entry,async_unload_entry} (an entry for each bridge)"
+ours     = "src/home/bridges.rs, src/home/claims.rs, src/home/pairing.rs — `hue-bridge.json` for the bridge that was paired first and `hue-bridge-<id>.json` for each further one, looked at again while the home runs"
+
 # ---- unmapped (NOT in this crate; tagged for follow-up) ---------------------
 
 [[unmapped]]
@@ -306,9 +314,9 @@ priority = "phase-2"
 note     = "Home Assistant itself advises against it. `scene.turn_on` and `hue.activate_scene` go by the entity."
 
 [[unmapped]]
-area     = "Switches that turn a motion sensor, a light sensor or an automation of the Hue app off (switch.py)"
-priority = "phase-1b"
-note     = "In Home Assistant they are settings (`EntityCategory.CONFIG`), which a call for a whole room leaves out. The home has no such category yet: whoever switches off everything in the hall would switch off its motion sensor."
+area     = "The switch that turns an automation of the Hue app off (switch.py::HueBehaviorInstanceEnabledEntity)"
+priority = "phase-2"
+note     = "The automations go on in the bridge; the home does not show them."
 
 [[unmapped]]
 area     = "The radio connection of a device as a sensor (sensor.py::HueZigbeeConnectivitySensor)"
@@ -333,12 +341,7 @@ note     = "It tells the first press and the short release only."
 [[unmapped]]
 area     = "Finding a bridge through a network card that is not the one the computer reaches others by, or by IPv6; a home that takes over from another bridge (config_flow.py::_check_migrated_bridge)"
 priority = "phase-2"
-note     = "The question goes out by one way. After a change of the bridge it has to be paired again."
-
-[[unmapped]]
-area     = "More than one bridge"
-priority = "phase-2"
-note     = "The data folder has a file for one; pairing with another takes its place."
+note     = "The question goes out by one way. A new bridge is paired, and the old one forgotten; its lamps are new ones then."
 
 [[unmapped]]
 area     = "Availability that is ignored for single devices (CONF_IGNORE_AVAILABILITY)"
@@ -415,5 +418,5 @@ ours     = "src/v2/{models,controllers}/*.rs::tests"
 # ---- tests of this project ---------------------------------------------------
 
 [[spec_test]]
-designed_for = "The home and a bridge over HTTPS on 127.0.0.1: pairing, 50 lamps in 8 rooms, changes from outside, commands and their errors, rates, sensors, buttons, rules from a file, a bridge that goes away, comes back, has another address, is slow, says nonsense or is another one; effects, scenes, motion areas; answers from the home network as a bridge writes them"
+designed_for = "The home and a bridge over HTTPS on 127.0.0.1: pairing, 50 lamps in 8 rooms, changes from outside, commands and their errors, rates, sensors, buttons, rules from a file, a bridge that goes away, comes back, has another address, is slow, says nonsense or is another one; effects, scenes, motion areas; several bridges, one that is forgotten or paired once more; answers from the home network as a bridge writes them"
 ours         = "src/home/tests/*.rs"

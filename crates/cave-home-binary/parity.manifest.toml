@@ -62,7 +62,7 @@ spec = "Config validation → typed errors, no panic"
 ours = "src/config.rs::{Config::validate,ConfigError}"
 
 [[mapped]]
-spec = "Hand-rolled argv → typed Command (run, run --plan, devices, check-automations, check-config, hue pair, server/serve, agent, etcd, config check/show, version, help; status, node join/list and backup/restore are parsed and not ready yet, see below)"
+spec = "Hand-rolled argv → typed Command (run, run --plan, devices, check-automations, check-config, hue pair/find/forget, server/serve, agent, etcd, config check/show, version, help; status, node join/list and backup/restore are parsed and not ready yet, see below)"
 ours = "src/cli.rs::{parse,Command}"
 
 [[mapped]]
@@ -160,7 +160,7 @@ spec = "The home core (Component::Core) in the hub's own process (ADR-035): Home
 ours = "src/server.rs::{RuntimeConfig::for_role,run_until_on_listeners_with_home}, src/household.rs::{PreparedHousehold,Household}"
 
 [[mapped]]
-spec = "Connected devices (Component::Integrations) in the home core of the running program: those with Tasmota that sign in to device messaging (cave-home-devices, a client inside the process), what belongs to the Hue bridge that somebody has paired (cave-home-hue; <data folder>/hue-bridge.json), a KNX installation (cave-home-knx; section `knx`), and the messages to the phones (cave-home-notify; <data folder>/notifications.yaml)"
+spec = "Connected devices (Component::Integrations) in the home core of the running program: those with Tasmota that sign in to device messaging (cave-home-devices, a client inside the process), what belongs to the Hue bridges that somebody has paired (cave-home-hue; <data folder>/hue-bridge.json, and hue-bridge-<id>.json for each further one), a KNX installation (cave-home-knx; section `knx`), and the messages to the phones (cave-home-notify; <data folder>/notifications.yaml)"
 ours = "src/adapters/{tasmota,hue,knx,messages}.rs, src/messaging.rs::Clients"
 
 [[mapped]]
@@ -184,7 +184,7 @@ spec = "`check-config [--data-dir <path>]`, also as `config check`, reads the se
 ours = "src/configuration/mod.rs::check, src/automations.rs::look"
 
 [[mapped]]
-spec = "`hue pair <address> [--data-dir <path>]` makes a Hue bridge a part of the home, with somebody at its button for up to 90 seconds; a home that runs finds it within a minute. The words of the bridge for a person are in the log whenever that changes"
+spec = "`hue pair [address] [--ask-hue] [--data-dir <path>]` makes a Hue bridge a part of the home, with somebody at its button for up to 90 seconds; a home that runs finds it within a minute. Without an address it looks in the network of the home, takes the only bridge that is new or asks for the number of one; Hue on the internet is asked only with `--ask-hue`. Another bridge stays. `hue find` lists the bridges and changes nothing, `hue forget <digits>` removes one. The words of the bridge for a person are in the log whenever that changes"
 ours = "src/pairing.rs, src/adapters/hue.rs::watch"
 
 [[mapped]]
@@ -368,8 +368,8 @@ designed_for = "`devices` as a process, with a file the home core has written: n
 ours         = "tests/program.rs (what the devices are called in a rule)"
 
 [[spec_test]]
-designed_for = "A Hue bridge in the program as a process: one that does not answer holds up nothing, a damaged file is a line. With a bridge that answers it is tested in cave-home-hue"
-ours         = "tests/program.rs (a Hue bridge)"
+designed_for = "A Hue bridge in the program as a process: one that does not answer holds up nothing, a damaged file is a line. `hue find`, `hue pair` without an address and `hue forget` with bridges that answer in the network of the computer; skipped with a line where that carries no multicast"
+ours         = "tests/program.rs (a Hue bridge), tests/hue.rs"
 
 [[spec_test]]
 designed_for = "The service for systemd, the steps in the README and the program agree on where the program and its data are, and it starts `run` with the default settings"
