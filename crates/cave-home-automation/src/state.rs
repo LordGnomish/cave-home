@@ -126,8 +126,9 @@ impl State {
         })
     }
 
-    /// "Friendly name" — `attributes.friendly_name` or the object id with
-    /// underscores replaced by spaces.
+    /// What to call the entity in front of a person: its attribute
+    /// `friendly_name`. One that has none is called by what stands behind the
+    /// dot in its id, with a space for every `_`.
     ///
     /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::State.name`
     #[must_use]

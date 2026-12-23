@@ -47,14 +47,14 @@ pub enum Condition {
     /// # Upstream: `homeassistant/helpers/condition.py::async_template`
     Template { value_template: String },
 
-    /// Now is inside a daily window between two clock times "HH:MM[:SS]".
+    /// It is `after` or later, and not yet `before`: two times of day,
+    /// "HH:MM" or "HH:MM:SS", of which each can be left out.
     ///
-    /// The window starts exactly at `after` and ends just before `before`.
-    /// With only `after` it lasts until midnight, with only `before` it
-    /// starts at midnight, with neither it always holds. When `after` is
-    /// later than `before` the window crosses midnight: `after: "22:00"`
-    /// with `before: "06:00"` holds during the night. Equal bounds give an
-    /// empty window that never holds.
+    /// A day runs from midnight to midnight, so one bound alone leaves the
+    /// rest of the day on its side, and no bound the whole day. A night has
+    /// its end earlier on the clock than its beginning: `after: "23:15"` with
+    /// `before: "05:40"` goes on into the next morning. Between two equal
+    /// bounds there is no time, and the condition never holds.
     ///
     /// The clock times are compared in UTC, not in a local time zone: this
     /// crate has no configured time zone.
@@ -182,14 +182,12 @@ fn seconds_of_day(t: OffsetDateTime) -> u32 {
     u32::from(t.hour()) * 3600 + u32::from(t.minute()) * 60 + u32::from(t.second())
 }
 
-/// `true` when `now_sec` (seconds since midnight) is inside the daily
-/// window of the `time` condition.
+/// Whether the `time` condition holds at `now_sec`, in seconds since
+/// midnight. The second of `after` belongs to it, that of `before` does not.
 ///
-/// The window starts exactly at `after` and ends just before `before`; a
-/// missing bound is midnight. When `after` is later than `before` the
-/// window crosses midnight, so it holds from `after` to the end of the
-/// day and from the start of the day to `before`. Equal bounds give an
-/// empty window.
+/// With `after` later than `before` it holds in two pieces of the day, the
+/// one behind `after` and the one in front of `before`: together they are a
+/// night. Otherwise it holds in the one piece between them.
 ///
 /// Both bounds are read before anything is compared — whether the window
 /// crosses midnight depends on both — so a bad bound is an error at any
