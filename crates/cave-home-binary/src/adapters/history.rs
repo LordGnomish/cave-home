@@ -5,7 +5,8 @@
 //!
 //! It begins when one of the two sections is there, and never by itself: nobody
 //! is to find out later that it was all written down. Where people are is never
-//! kept, whatever stands in the section, and neither is a password.
+//! kept, whatever stands in the section, and neither is a passage at a door that
+//! knows who opens it, nor a password.
 
 use super::{Adapter, NotNow, With};
 use crate::Component;
@@ -21,6 +22,9 @@ pub struct History;
 /// The kinds of entities that say where somebody is. The state of a zone is how
 /// many people are in it, and with one person that is the same.
 const PEOPLE: [&str; 3] = ["person", "device_tracker", "zone"];
+
+/// What happens at a door that knows who opens it: somebody was let in.
+const PASSAGE: &str = "access_granted";
 
 /// What the recorder of Home Assistant has for its database.
 const UNUSED: [&str; 9] = [
@@ -46,6 +50,7 @@ impl Adapter for History {
         let mut settings = sections.into_iter().flatten().reduce(both)?;
         let people = PEOPLE.map(str::to_owned);
         settings.exclude.kinds.extend(people);
+        settings.private_events.insert(PASSAGE.to_owned());
         let passwords = super::helpers::passwords(reading);
         settings.exclude.entity_ids.extend(passwords);
         Some(settings)
