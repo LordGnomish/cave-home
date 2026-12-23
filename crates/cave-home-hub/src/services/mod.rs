@@ -65,6 +65,7 @@ use futures::FutureExt;
 use futures::future::{BoxFuture, join_all};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
+use std::mem::take;
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -396,14 +397,12 @@ fn asked(home: &Inner, offer: &Offer, call: &ServiceCall) -> HassResult<Vec<Wait
 
 /// Whoever `offer` is for and `target` stands for, if it can be reached. The log
 /// says who of those that are named is not among them, and if there is nobody at
-/// all.
+/// all, other than by the will of whoever has left them out.
 fn there(home: &Inner, offer: &Offer, target: &Target) -> Vec<Reached> {
     let (domain, name) = (offer.domain, offer.name);
     let mut found = target.found(home);
-    let wanted = found.entities.take();
-    let wanted = wanted.unwrap_or_else(|| home.everything());
     let (mut there, mut of_others) = (Vec::new(), Vec::new());
-    for (id, is_named) in wanted {
+    for (id, is_named) in take(&mut found.entities) {
         let known = home.known.read().entities.get(&id);
         let is_of_others = known.as_ref().is_some_and(|known| !offer.whom.has(known));
         if is_of_others {
@@ -424,7 +423,13 @@ fn there(home: &Inner, offer: &Offer, target: &Target) -> Vec<Reached> {
     }
     found.say(domain, name);
     let places = found.places();
-    let is_said = !of_others.is_empty() || !found.is_whole();
+    let could_be_there = |id: &String| {
+        let known = home.known.read().entities.get(id);
+        let known = known.filter(|known| offer.whom.has(known));
+        known.is_some_and(|known| home.reachable(known).is_some())
+    };
+    let is_said =
+        !of_others.is_empty() || !found.is_whole() || found.left_out.iter().any(could_be_there);
     if there.is_empty() && !is_said && !places.is_empty() {
         tracing::warn!(
             target: "cave_home_hub",

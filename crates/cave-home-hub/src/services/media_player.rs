@@ -159,7 +159,7 @@ pub const MEDIA_PLAYER: Kind = Kind {
             takes: &[&["group_members"]],
             needs: &[GROUPING],
             read: |fields| {
-                let others = entity_ids(fields.need("group_members")?.value())?;
+                let others = entity_ids(fields.need("group_members")?.value(), "be for")?;
                 Ok(player(MediaPlayer::Join(others)))
             },
         },

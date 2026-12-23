@@ -24,6 +24,7 @@ use cave_home_automation::{HassError, HassResult, ServiceCall, ServiceRegistry, 
 use futures::future::join_all;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
+use std::mem::take;
 use std::sync::{Arc, Weak};
 
 /// The domain of the services that pass a call on to the others.
@@ -65,7 +66,9 @@ fn checked(services: &ServiceRegistry, service: &str, data: &Value) -> HassResul
     let mut fields = named_values(data).map_err(refused)?;
     match Target::read(&fields).map_err(refused)? {
         // Everything there is, of every domain: nobody means that.
-        Some(Target::All) => return Err(refused("cannot be for `all`".to_owned())),
+        Some(target) if target.is_all() => {
+            return Err(refused("cannot be for `all`".to_owned()));
+        }
         Some(target) => target.write(&mut fields),
         None => {}
     }
@@ -119,14 +122,18 @@ async fn pass_on(home: Weak<Inner>, call: ServiceCall) -> HassResult<ServiceResp
     let (services, entities, found) = {
         let home = running(&home)?;
         let mut found = target.found(&home);
-        let mut entities = found.entities.take().unwrap_or_default();
+        let mut entities = take(&mut found.entities);
         entities.retain(|id, is_named| *is_named || home.is_available(id));
+        found.left_out.retain(|id| home.is_available(id));
         (home.services.clone(), entities, found)
     };
     // Here and once, and not again by each kind of device.
     found.say(GENERAL, service);
     found.known.write(&mut fields);
-    let is_said = !found.is_whole() || entities.values().any(|is_named| *is_named);
+    let is_switched = |id: &String| services.has_service(domain_of(id), service);
+    let is_said = !found.is_whole()
+        || entities.values().any(|is_named| *is_named)
+        || found.left_out.iter().any(is_switched);
     let shares = shares(&services, service, &fields, entities)?;
     if shares.is_empty() && !is_said {
         match found.places() {
@@ -170,8 +177,7 @@ fn shares(
     // rooms or devices.
     let mut by_domain: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (id, is_named) in found {
-        let domain = id.split_once('.').map_or("", |(domain, _)| domain);
-        let ids = by_domain.entry(domain.to_owned()).or_default();
+        let ids = by_domain.entry(domain_of(&id).to_owned()).or_default();
         ids.extend(is_named.then_some(id));
     }
     let known = services.services();
@@ -219,6 +225,11 @@ fn shares(
         return Err(HassError::ServiceValidationError(why.join("; ")));
     }
     Ok(shares)
+}
+
+/// What stands before the dot of an entity id.
+fn domain_of(id: &str) -> &str {
+    id.split_once('.').map_or("", |(domain, _)| domain)
 }
 
 /// Why `service` does not take the field `name`, `None` if it does.
