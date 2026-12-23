@@ -10,8 +10,9 @@
 //! as wanted already.
 
 use crate::limits::TIME_FOR_A_DEVICE;
+use crate::refusal::Refusal;
 use crate::view;
-use cave_home_hub::{ControlError, HassError, Home};
+use cave_home_hub::Home;
 use cave_home_portal::area::Entity;
 use cave_home_portal::label::{Lang, Phrase};
 use cave_home_portal::page::Problem;
@@ -22,13 +23,13 @@ use tokio::time::timeout;
 /// Do what `word` says with the device `id`: both come from a form.
 ///
 /// # Errors
-/// What a person reads about it. Except after [`Problem::SilentDevice`] and
-/// [`Problem::Hub`] the device has not been asked.
-pub async fn carry_out(home: &Home, id: &str, word: &str) -> Result<(), Problem> {
+/// Why it was not done. Without a reason for the log the home was not asked for
+/// it either.
+pub async fn carry_out(home: &Home, id: &str, word: &str) -> Result<(), Refusal> {
     let state = home.states().get(id).ok_or(Problem::NoDevice)?;
     let (device, reported) = view::tile(&state).ok_or(Problem::NoDevice)?;
     if is_silent(&device, &reported) {
-        return Err(Problem::SilentDevice);
+        return Err(Problem::SilentDevice.into());
     }
     let tile = viewmodel::tile(&device, &reported, Lang::En);
     let wanted = ActionKind::from_word(word).ok_or(Problem::OldPage)?;
@@ -40,7 +41,7 @@ pub async fn carry_out(home: &Home, id: &str, word: &str) -> Result<(), Problem>
         // With the button for the opposite the device is as wanted already:
         // somebody was faster, or has pressed twice.
         let is_done = opposite(wanted).is_some_and(has);
-        return is_done.then_some(()).ok_or(Problem::OldPage);
+        return is_done.then_some(()).ok_or(Problem::OldPage.into());
     }
     let data = json!({ "entity_id": device.id });
     call(home, &state.domain, service(wanted), data, &device.id).await
@@ -49,21 +50,21 @@ pub async fn carry_out(home: &Home, id: &str, word: &str) -> Result<(), Problem>
 /// Ask the device `id` for a service of its `domain`, which gets `data`.
 ///
 /// # Errors
-/// [`Problem::SilentDevice`] and [`Problem::Hub`]
+/// Why it was not asked: [`Problem::SilentDevice`], [`Problem::NotPossible`] or
+/// [`Problem::Hub`].
 pub async fn call(
     home: &Home,
     domain: &str,
     service: &str,
     data: Value,
     id: &str,
-) -> Result<(), Problem> {
+) -> Result<(), Refusal> {
     let services = home.services();
     let call = services.call(domain, service, Some(data), None, false);
     match timeout(TIME_FOR_A_DEVICE, call).await {
         Ok(Ok(_)) => Ok(()),
-        Ok(Err(error)) if is_out_of_reach(&error, id) => Err(Problem::SilentDevice),
-        Ok(Err(_)) => Err(Problem::Hub),
-        Err(_) => Err(Problem::SilentDevice),
+        Ok(Err(error)) => Err(Refusal::of_a_device(id, &error)),
+        Err(_) => Err(Refusal::no_answer(Problem::SilentDevice, id)),
     }
 }
 
@@ -112,12 +113,4 @@ fn is_under_way(kind: ActionKind, state: &str) -> bool {
         | ActionKind::TurnOff
         | ActionKind::Run => false,
     }
-}
-
-/// Whether `error` says that there is no way to the device `id`. A service of
-/// the home returns the error of the device as text, behind its id.
-fn is_out_of_reach(error: &HassError, id: &str) -> bool {
-    let without_a_reason = ControlError::Unreachable(String::new());
-    let text = format!("{id}: {without_a_reason}");
-    matches!(error, HassError::Other(message) if message.starts_with(&text))
 }

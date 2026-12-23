@@ -844,6 +844,20 @@ pub const NOT_ALL_NEXT: Words = Words {
     tr: "Nelerin değişmediğine bak ve elektriği var mı, kontrol et.",
 };
 
+/// The device has said so, or the home has no way to ask it.
+pub const NOT_POSSIBLE: Words = Words {
+    en: "The device cannot do that",
+    de: "Das kann das Gerät nicht",
+    tr: "Cihaz bunu yapamıyor",
+};
+
+/// What to do then.
+pub const NOT_POSSIBLE_NEXT: Words = Words {
+    en: "Nothing was changed. Look at the device itself, or try something else.",
+    de: "Es wurde nichts geändert. Sieh am Gerät selbst nach oder versuche etwas anderes.",
+    tr: "Hiçbir şey değişmedi. Cihazın kendisine bak ya da başka bir şey dene.",
+};
+
 /// A room that somebody has removed.
 pub const GONE_ROOM: Words = Words {
     en: "This room is no longer in your home",
@@ -1009,6 +1023,8 @@ pub const ALL: &[Words] = &[
     SILENT_DEVICE_NEXT,
     NOT_ALL,
     NOT_ALL_NEXT,
+    NOT_POSSIBLE,
+    NOT_POSSIBLE_NEXT,
     GONE_ROOM,
     OTHER_ROOM_NEXT,
     ROOM_EXISTS,

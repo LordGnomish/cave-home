@@ -40,8 +40,10 @@ pub struct DeviceAccess {
 /// Takes what the Portal has to say to the person at the hub, a line at a
 /// time and without an end of line.
 ///
-/// Nothing of the household's is in a line: no name of a person or a device, no
-/// state, no password.
+/// Nothing of the household's is in a line: no name of a person, no state, no
+/// password and no code. When a device could not do what somebody has asked it
+/// for, the line has its id, as everything else in the log of a home and every
+/// rule has it: nobody could look for the reason otherwise.
 #[derive(Clone)]
 pub struct Log(Arc<dyn Fn(&str) + Send + Sync>);
 

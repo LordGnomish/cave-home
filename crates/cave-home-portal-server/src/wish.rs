@@ -7,6 +7,7 @@
 //! ([`Wish::read`]).
 
 use crate::action;
+use crate::refusal::Refusal;
 use crate::view;
 use cave_home_hub::Home;
 use cave_home_portal::area::Domain;
@@ -19,13 +20,13 @@ use serde_json::{Value, json};
 ///
 /// # Errors
 /// Those of [`action::carry_out`].
-pub async fn carry_out(home: &Home, id: &str, word: &str, value: &str) -> Result<(), Problem> {
+pub async fn carry_out(home: &Home, id: &str, word: &str, value: &str) -> Result<(), Refusal> {
     let state = home.states().get(id).ok_or(Problem::NoDevice)?;
     let (device, reported) = view::tile(&state).ok_or(Problem::NoDevice)?;
     let Some(wish) = Wish::read(device.domain, &reported, word, value) else {
         if device.domain == Domain::Cover && !action::is_silent(&device, &reported) {
             // A cover says itself which buttons it has.
-            return Err(Problem::OldPage);
+            return Err(Problem::OldPage.into());
         }
         // Everything else has the button of its tile on the page as well.
         return action::carry_out(home, id, word).await;
@@ -178,7 +179,10 @@ mod tests {
                         assert_eq!((done, times), (Ok(()), 1), "{what}");
                         asked += 1;
                     }
-                    None => assert_eq!((done, times), (Err(Problem::OldPage), 0), "{what}"),
+                    None => {
+                        let old_page = Err(Problem::OldPage.into());
+                        assert_eq!((done, times), (old_page, 0), "{what}");
+                    }
                 }
             }
         }

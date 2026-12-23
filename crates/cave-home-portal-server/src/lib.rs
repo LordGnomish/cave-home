@@ -90,7 +90,8 @@
 //! # The log
 //!
 //! [`Log`] gets a sentence for the person at the hub now and then, with
-//! nothing of the household's in it. docs/ui-language.md has all of them.
+//! nothing of the household's in it but the id of a device that could not do
+//! what somebody has asked it for. docs/ui-language.md has all of them.
 
 mod accept;
 mod action;
@@ -112,6 +113,7 @@ mod names;
 mod origin;
 mod patience;
 mod portal;
+mod refusal;
 mod sessions;
 mod settings;
 mod sign_in;

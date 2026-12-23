@@ -6,6 +6,7 @@
 //! what can be set on it, and a device and a room have a name.
 
 use crate::form::Form;
+use crate::refusal::Refusal;
 use crate::{action, names, together, wish};
 use cave_home_hub::Home;
 use cave_home_portal::page::Problem;
@@ -25,8 +26,8 @@ pub enum Done {
 /// Do what `form` asks for on `page`.
 ///
 /// # Errors
-/// What a person reads about it.
-pub async fn carry_out(home: &Home, page: &Address, form: &Form) -> Result<Done, Problem> {
+/// Why it was not done.
+pub async fn carry_out(home: &Home, page: &Address, form: &Form) -> Result<Done, Refusal> {
     let field = |name: &str| form.field(name).unwrap_or_default();
     let (device, word) = (field(field::ENTITY), field(field::ACTION));
     let (room, one_device) = match page {
@@ -38,7 +39,7 @@ pub async fn carry_out(home: &Home, page: &Address, form: &Form) -> Result<Done,
         match (room, one_device) {
             (Some(id), _) => names::of_a_room(home, id, form)?,
             (_, Some(id)) => names::of_a_device(home, id, form)?,
-            (None, None) => return Err(Problem::OldPage),
+            (None, None) => return Err(Problem::OldPage.into()),
         }
         return Ok(Done::Named);
     }

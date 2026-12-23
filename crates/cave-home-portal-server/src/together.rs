@@ -7,6 +7,7 @@
 //! door is in the same room, and must not move.
 
 use crate::limits::TIME_FOR_A_DEVICE;
+use crate::refusal::Refusal;
 use crate::view::View;
 use cave_home_hub::{HassError, Home};
 use cave_home_portal::page::Problem;
@@ -19,9 +20,9 @@ use tokio::time::timeout;
 /// # Errors
 /// [`Problem::NoRoom`], and [`Problem::NotAll`] when some of the devices have
 /// not done it. The others have.
-pub async fn carry_out(home: &Home, room: Option<&str>, what: Together) -> Result<(), Problem> {
+pub async fn carry_out(home: &Home, room: Option<&str>, what: Together) -> Result<(), Refusal> {
     if room.is_some_and(|id| home.areas().get(id).is_none()) {
-        return Err(Problem::NoRoom);
+        return Err(Problem::NoRoom.into());
     }
     let everything = room.map_or_else(
         || json!({ "entity_id": "all" }),
@@ -34,7 +35,7 @@ pub async fn carry_out(home: &Home, room: Option<&str>, what: Together) -> Resul
             let blinds = blinds(home, room);
             if blinds.is_empty() {
                 // The page as it is now has no such button.
-                return Err(Problem::OldPage);
+                return Err(Problem::OldPage.into());
             }
             ("cover", "close_cover", json!({ "entity_id": blinds }))
         }
@@ -44,8 +45,12 @@ pub async fn carry_out(home: &Home, room: Option<&str>, what: Together) -> Resul
     match timeout(TIME_FOR_A_DEVICE, call).await {
         Ok(Ok(_)) => Ok(()),
         // The home has asked them all, and names those that have failed.
-        Ok(Err(HassError::Other(_))) | Err(_) => Err(Problem::NotAll),
-        Ok(Err(_)) => Err(Problem::Hub),
+        Ok(Err(error @ HassError::Other(_))) => Err(Refusal::because(Problem::NotAll, &error)),
+        Ok(Err(error)) => Err(Refusal::because(Problem::Hub, &error)),
+        Err(_) => {
+            let what = format!("{domain}.{service}");
+            Err(Refusal::no_answer(Problem::NotAll, &what))
+        }
     }
 }
 

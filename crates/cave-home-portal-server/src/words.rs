@@ -23,6 +23,12 @@ pub fn could_not_sign_in(address: impl Display, times: u32) -> String {
     format!("somebody at {address} could not sign in to your home: the password was wrong{times}")
 }
 
+/// Somebody has pressed a button, and it did not do what it should, for this
+/// `reason`.
+pub fn button_did_not_work(reason: &str) -> String {
+    format!("a button on the page of your home did not work: {reason}")
+}
+
 /// What the file at `path` holds is no list of who is signed in.
 pub fn list_is_damaged(path: &Path) -> String {
     format!(
@@ -68,8 +74,8 @@ pub fn page_is_gone(reason: impl Display) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        NO_ROOM, could_not_sign_in, has_two_names, list_cannot_be_saved, list_is_damaged,
-        nobody_came_for, page_is_gone,
+        NO_ROOM, button_did_not_work, could_not_sign_in, has_two_names, list_cannot_be_saved,
+        list_is_damaged, nobody_came_for, page_is_gone,
     };
     use crate::error::PortalError;
     use crate::sign_in::People;
@@ -120,6 +126,7 @@ mod tests {
             list_cannot_be_saved(&path(), VALUE),
             could_not_sign_in(VALUE, 1),
             could_not_sign_in(VALUE, 2).replace('2', VALUE),
+            button_did_not_work(VALUE),
             NO_ROOM.to_owned(),
             has_two_names(VALUE, VALUE),
             nobody_came_for(VALUE),

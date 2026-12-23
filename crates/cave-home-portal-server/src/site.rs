@@ -12,6 +12,7 @@ use crate::form::Form;
 use crate::language;
 use crate::message::Message;
 use crate::origin::Origins;
+use crate::refusal::Refusals;
 use crate::sessions::{Cookie, Sessions, SignedIn};
 use crate::settings::DeviceAccess;
 use crate::sign_in::{self, People, SignIn};
@@ -44,6 +45,7 @@ pub struct Site {
     pub streams: Arc<Streams>,
     pub tries: Tries,
     pub origins: Origins,
+    pub refusals: Refusals,
 }
 
 /// Whoever has sent a request, as far as it says.
@@ -217,7 +219,10 @@ impl Site {
                 }
                 answer::see_other(&path)
             }
-            Err(problem) => reader.refused(problem, &path),
+            Err(refusal) => {
+                self.refusals.tell(&refusal);
+                reader.refused(refusal.problem, &path)
+            }
         }
     }
 
