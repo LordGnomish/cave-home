@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Locks behind a bridge.
 
-use crate::bridge::{Bridge, Does, FRONT, front_door};
+use crate::bridge::{Behind, Bridge, Does, FRONT, front_door};
 use crate::lock::{Lock, front_door as says};
 use crate::support::{Events, FRONT_DOOR, Hub, Scratch, TestResult, error, pace};
 use cave_home_lock::home::Pace;
@@ -243,10 +243,21 @@ async fn a_bridge_without_power_knows_nothing() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_lock_that_the_bridge_has_forgotten_is_gone() -> TestResult {
-    let (_scratch, bridge, hub) = house(pace()).await?;
-    bridge.state().locks.clear();
+async fn a_lock_that_the_bridge_does_not_know_any_more_is_gone() -> TestResult {
+    let scratch = Scratch::new()?;
+    let cellar = Behind {
+        name: "Cellar",
+        ..front_door()
+    };
+    let bridge = Bridge::start(&[(FRONT, front_door()), (7, cellar)]).await?;
+    let hub = Hub::with(&scratch, bridge.config()).await?;
+    hub.until_it_is(FRONT_DOOR, "locked").await?;
+    hub.until_it_is("lock.cellar", "locked").await?;
+    let mut changes = Events::of(&hub.home, "state_changed");
+    bridge.state().locks.remove(&FRONT);
     hub.until_it_is(FRONT_DOOR, "unavailable").await?;
+    bridge.is_asked("list", 2).await?;
+    assert_eq!(changes.states_of("lock.cellar"), [""; 0]);
     hub.stop().await
 }
 
