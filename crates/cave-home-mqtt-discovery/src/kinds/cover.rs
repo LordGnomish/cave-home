@@ -11,6 +11,7 @@ use crate::text;
 use crate::wish::{AskError, Wish};
 use minijinja::Value;
 use serde_json::Value as Json;
+use std::cmp::Ordering;
 
 /// What a cover can be asked for.
 const OPEN: u32 = 1;
@@ -90,9 +91,11 @@ impl Slats {
         let closed = match fields.list("closed_tilt_positions") {
             Some(given) => closed(&given).ok_or(Problem::Value("closed_tilt_positions"))?,
             None => match angles {
-                Some((start, end)) if start.abs() == end.abs() => vec![0, 100],
-                Some((start, end)) if start.abs() > end.abs() => vec![0],
-                Some(_) => vec![100],
+                Some((start, end)) => match start.abs().cmp(&end.abs()) {
+                    Ordering::Equal => vec![0, 100],
+                    Ordering::Greater => vec![0],
+                    Ordering::Less => vec![100],
+                },
                 None => other_end(open),
             },
         };

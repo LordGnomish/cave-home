@@ -505,13 +505,11 @@ impl Climate {
     /// ends of what it takes are shown rounded, and what is shown can be asked
     /// for.
     fn within_limits(&self, celsius: f64) -> Result<f64, AskError> {
-        let degrees = self.degrees.of_the_device(celsius);
-        let shown = |end: f64| self.degrees.shown(end).as_f64().unwrap_or(celsius);
-        let is_too_cold = degrees < self.least && celsius < shown(self.least);
-        let is_too_warm = degrees > self.most && celsius > shown(self.most);
-        if is_too_cold || is_too_warm {
+        let shown = |end: f64| self.degrees.shown(end).as_f64().unwrap_or(end);
+        if !(shown(self.least)..=shown(self.most)).contains(&celsius) {
             return Err(AskError::Value);
         }
+        let degrees = self.degrees.of_the_device(celsius);
         Ok(degrees.max(self.least).min(self.most))
     }
 
