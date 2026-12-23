@@ -490,7 +490,8 @@ impl Bridge {
         let is_there = seen.is_there(Instant::now(), self.pace.silence);
         seen.mode = words.mode;
         let is_rung = if is_there {
-            words.rung.is_some_and(|rung| seen.bell.is_told(rung))
+            let now = self.board.lock().now();
+            words.ring.is_some_and(|ring| seen.bell.is_told(ring, now))
         } else {
             seen.bell.is_lost();
             false
