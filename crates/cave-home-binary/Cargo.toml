@@ -75,6 +75,9 @@ cave-home-notify              = { path = "../cave-home-notify" }
 cave-home-presence            = { path = "../cave-home-presence" }
 cave-home-zigbee              = { path = "../cave-home-zigbee" }
 
+# The robot vacuums of the household.
+cave-home-vacuum              = { path = "../cave-home-vacuum" }
+
 # The reader for the rules in the file of the household (`rules`), and what
 # they are made of. The data of their actions are JSON values.
 cave-home-automation          = { path = "../cave-home-automation" }

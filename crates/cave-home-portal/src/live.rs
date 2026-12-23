@@ -3,7 +3,8 @@
 //! `text/event-stream` (WHATWG HTML, "Server-sent events"), each a whole one
 //! that is written to the stream as it is.
 //!
-//! - [`device_changed`]: a device has another state.
+//! - [`device_changed`]: a device has another state. The page of that device
+//!   gets [`panel_changed`] instead.
 //! - [`HOME_CHANGED`]: a device or a room came, went, or has another name or
 //!   place. The page loads itself again and takes over what is different.
 //! - [`STILL_THERE`]: nothing has happened for [`LONGEST_SILENCE`]. A stream
@@ -17,10 +18,12 @@
 //! a device wins.
 //!
 //! Every page has a stream of its own, because a tile has the language and
-//! the form token of its reader in it. Over HTTP/1.1 a browser opens at most
+//! the form token of its reader in it. A stream only speaks of what is on its
+//! page ([`crate::serving::Address::events`]). Over HTTP/1.1 a browser opens at most
 //! six connections to one server, and every open page holds one of them.
 
 use crate::area::Entity;
+use crate::moment::Moment;
 use crate::page::Pages;
 use crate::viewmodel::EntityState;
 use std::fmt::Write;
@@ -51,10 +54,26 @@ pub const HOME_CHANGED: &str = "event: home\ndata:\n\n";
 /// wherever it shows the device, and loads itself again when that is nowhere.
 #[must_use]
 pub fn device_changed(pages: &Pages<'_>, entity: &Entity, state: Option<&EntityState>) -> String {
+    changed(entity, &pages.tile(entity, state))
+}
+
+/// The same for the page of that device alone: its id and all of what the page
+/// says about it ([`Pages::panel`]). `since` is when its state has changed.
+#[must_use]
+pub fn panel_changed(
+    pages: &Pages<'_>,
+    device: &Entity,
+    state: Option<&EntityState>,
+    since: Option<Moment>,
+) -> String {
+    changed(device, &pages.panel(device, state, since))
+}
+
+fn changed(entity: &Entity, html: &str) -> String {
     let mut event = String::from("data: {\"entity\":");
     json_string(&mut event, &entity.id);
     event.push_str(",\"html\":");
-    json_string(&mut event, &pages.tile(entity, state));
+    json_string(&mut event, html);
     event.push_str("}\n\n");
     event
 }

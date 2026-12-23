@@ -226,6 +226,22 @@ corrected, that part of the file is as it was before.
 - **A Zigbee stick** is a line there, and `sudo cave-home zigbee join` lets a lamp
   join: [the page about it](docs/devices/zigbee.md) says how. Nobody has tried a
   real stick yet.
+- **A robot vacuum** with [Valetudo](https://valetudo.cloud), which frees it
+  from the cloud of its maker, needs no line either if you have set up MQTT on
+  its page with the sign-in for your devices. Otherwise write down its address,
+  and the name and the password of its page if it has them:
+
+  ```yaml
+  valetudo:
+    robots:
+      - host: 192.0.2.30
+        username: robbie
+        password: !secret robbie
+  ```
+
+  `vacuum.clean_area` in a rule cleans the rooms of your home that have the same
+  name on the map of the robot. Where they are called something else there,
+  `rooms` in the same section says so, as in `rooms: {kitchen: Küche}`.
 - **Messages to the phones** of the family have a file of their own,
   [`notifications.yaml`](crates/cave-home-notify/src/lib.rs).
 - **Everything else** that can be in your home has

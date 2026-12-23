@@ -198,7 +198,7 @@ fn a_problem_has_a_name_a_next_step_and_a_way_back() -> TestResult {
 #[test]
 fn a_problem_is_answered_as_one() {
     let numbers = Problem::ALL.map(Problem::status);
-    assert_eq!(numbers, [404, 403, 404, 503, 500]);
+    assert_eq!(numbers, [404, 403, 404, 503, 503, 404, 409, 422, 500]);
 }
 
 #[test]

@@ -23,6 +23,7 @@ mod knx;
 mod messages;
 mod presence;
 mod tasmota;
+mod vacuums;
 mod zigbee;
 
 use crate::Component;
@@ -48,6 +49,7 @@ const ALL: &[Entry] = &[
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
     entry::<zigbee::ZigbeeStick>(),
+    entry::<vacuums::Robots>(),
     entry::<messages::Messages>(),
 ];
 
