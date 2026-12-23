@@ -80,8 +80,10 @@ These conventions apply across all locales:
 
 Proposed 2026-12-23, together with the first page of the Portal. The
 same texts are in `crates/cave-home-portal/src/words.rs`; a test compares
-the two. The short words of a tile ("On", "Turn off", "Not responding", …)
-are in `crates/cave-home-portal/src/label.rs`.
+the two. The short words of a tile that several kinds of device share ("On",
+"Open", "Turn off", "Not responding", …) are in
+`crates/cave-home-portal/src/label.rs`. What a sensor calls on and off is up to
+its class in Home Assistant; one without a class here is "On" or "Off".
 
 `{}` is the place for a value.
 
@@ -91,6 +93,19 @@ are in `crates/cave-home-portal/src/label.rs`.
 | Links to the rooms | Odalar | Rooms | Räume |
 | Device whose name is empty | Adsız cihaz | Device without a name | Gerät ohne Namen |
 | Room whose name is empty | Adsız oda | Room without a name | Raum ohne Namen |
+| Door or blind: it is opening | Açılıyor | Opening | Öffnet sich |
+| … it is closing | Kapanıyor | Closing | Schließt sich |
+| Lock: it is locking | Kilitleniyor | Locking | Wird verriegelt |
+| … it is unlocking | Kilidi açılıyor | Unlocking | Wird entriegelt |
+| … it is stuck | Sıkıştı | Jammed | Klemmt |
+| Sensor for smoke, water, motion and the like: there is some | Algılandı | Detected | Erkannt |
+| … there is none | Algılanmadı | Nothing detected | Nichts erkannt |
+| Sensor for a battery: change it soon | Bitmek üzere | Nearly empty | Fast leer |
+| … it is fine | İyi | Good | Gut |
+| Sensor for danger: there is some | Güvenli değil | Not safe | Nicht sicher |
+| … there is none | Güvenli | Safe | Sicher |
+| Sensor for a person: at home | Evde | At home | Zuhause |
+| … not at home | Dışarıda | Away | Unterwegs |
 | Device on mains power does not answer | Elektriği var mı, kontrol et. | Check that it has power. | Prüfe, ob es Strom hat. |
 | Device with a battery does not answer | Pili bitmiş olabilir. Yenisini dene. | Its battery may be empty. Try a new one. | Vielleicht ist die Batterie leer. Versuche es mit einer neuen. |
 | Home without a device | İlk cihazını böyle eklersin | How to add your first device | So fügst du dein erstes Gerät hinzu |
@@ -98,7 +113,7 @@ are in `crates/cave-home-portal/src/label.rs`.
 | First device, step 2 | Cihazın ayarlarını aç ve şunları gir: | Open the settings of the device and enter this: | Öffne die Einstellungen des Geräts und trage das hier ein: |
 | First device, step 3 | Cihaz bundan sonra bu sayfada görünür. | The device then appears on this page. | Danach erscheint das Gerät auf dieser Seite. |
 | First device: where the home is | Adres | Address | Adresse |
-| First device: its sign-in name | Ad | Name | Name |
+| First device, sign-in | Ad | Name | Name |
 | First device, sign-in | Şifre | Password | Passwort |
 | First device: `{}` is a file name | Hub'ındaki {} dosyasında yazıyor. | It is in the file {} on your hub. | Es steht in der Datei {} auf deinem Hub. |
 | Page does not hear from the hub | Evinle bağlantı koptu. Gördüklerin güncel olmayabilir. Wi-Fi bağlantını kontrol et. | The connection to your home is lost. What you see may be out of date. Check your Wi-Fi. | Die Verbindung zu deinem Zuhause ist unterbrochen. Was du siehst, ist vielleicht nicht mehr aktuell. Prüfe dein WLAN. |
@@ -106,8 +121,8 @@ are in `crates/cave-home-portal/src/label.rs`.
 | Button did nothing | Olmadı. Biraz bekle ve yeniden dene. | That did not work. Wait a moment and try again. | Das hat nicht geklappt. Warte einen Moment und versuche es noch einmal. |
 | Page does not update by itself | Bu sayfa, açıldığı andaki durumu gösterir. Değişiklikleri görmek için sayfayı yenile. | This page shows how things were when it was opened. Load it again to see what has changed. | Diese Seite zeigt, wie es beim Öffnen war. Lade sie neu, um Änderungen zu sehen. |
 | Sign-in: heading, button | Giriş yap | Sign in | Anmelden |
-| Sign-in | Adın | Your name | Dein Name |
-| Sign-in: wrong name or password | Ad ya da şifre doğru değil. İkisini de kontrol et ve yeniden dene. | The name or the password is not right. Check both and try again. | Der Name oder das Passwort stimmt nicht. Prüfe beides und versuche es noch einmal. |
+| Sign-in: wrong password | Şifre doğru değil. Kontrol et ve yeniden dene. | The password is not right. Check it and try again. | Das Passwort stimmt nicht. Prüfe es und versuche es noch einmal. |
+| Sign-in: too many others at the same moment | Şu anda başkaları giriş yapıyor. Biraz bekle ve yeniden dene. | Others are signing in right now. Wait a moment and try again. | Gerade melden sich andere an. Warte einen Moment und versuche es noch einmal. |
 | Link on every page about a problem | Ana sayfaya dön | Back to your home | Zurück zu deinem Zuhause |
 | No page at this address | Böyle bir sayfa yok | This page does not exist | Diese Seite gibt es nicht |
 | … what to do | Ana sayfaya dön ve oradan devam et. | Go back to your home and start from there. | Geh zurück zu deinem Zuhause und fang dort an. |
