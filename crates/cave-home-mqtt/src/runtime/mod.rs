@@ -19,14 +19,21 @@
 //! an identifier right now, and only that connection speaks for the client.
 //!
 //! What the broker sends to a client waits for the connection's writer in a
-//! queue with a limit ([`outbox`]); the hub never waits for a connection.
+//! queue with a limit ([`outbox`]); the hub never waits for a connection. The
+//! lock of the broker is held for one piece of work at a time and never while
+//! something is awaited, so nobody waits for a task that does not get its turn.
 //! A connection that is to be closed is given up after a limited time,
 //! whatever its writer is doing ([`Server::with_close_timeout`]).
 //!
 //! The reader of a connection also keeps the Keep Alive of its CONNECT
 //! ([`KeepAlive`]; 5.0 §3.1.2.10, 3.1.1 §3.1.2.10): a client that lets one
 //! and a half times its Keep Alive pass without a control packet is closed
-//! as a client whose connection is lost. The broker core has no clock.
+//! as a client whose connection is lost.
+//!
+//! The broker core has no clock. It is told the time with everything that is
+//! done with it, and one timer waits for the moment at which something is due
+//! although nothing is done: the session of a client ends that has not come
+//! back, its Will is published, or a retained message expires.
 //!
 //! A listener goes on after an error of `accept` that passes, and ends when
 //! its listening socket cannot be used ([`accept`]).
@@ -42,15 +49,21 @@
 mod accept;
 pub mod frame;
 mod local;
+mod log;
 mod mailbox;
 mod outbox;
+mod timer;
 pub mod tls;
 mod v311;
 mod ws;
 
 use crate::broker::{Action, Broker};
-use crate::limits::DecodeLimits;
-pub use crate::limits::{DEFAULT_MAX_PROPERTIES, DEFAULT_MAX_TOPIC_FILTERS};
+pub use crate::limits::{
+    DEFAULT_MAX_IN_FLIGHT, DEFAULT_MAX_PROPERTIES, DEFAULT_MAX_RETAINED_BYTES,
+    DEFAULT_MAX_RETAINED_MESSAGES, DEFAULT_MAX_STORED_BYTES, DEFAULT_MAX_STORED_SESSIONS,
+    DEFAULT_MAX_TOPIC_FILTERS, DEFAULT_MAX_WAITING_BYTES, DEFAULT_MAX_WAITING_MESSAGES,
+};
+use crate::limits::{DecodeLimits, RetainedLimits, SessionLimits};
 use crate::v5::codec::decode_v5_within;
 use crate::v5::packet::{ConnAckV5, ConnectV5, DisconnectV5, PacketV5};
 use crate::v5::property::Property;
@@ -65,12 +78,13 @@ use outbox::{Full, Outbox, outbox};
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::io;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Mutex, MutexGuard, watch};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
+use tokio::task::coop::consume_budget;
 use tokio::time::{Instant, timeout, timeout_at};
 use tokio_rustls::TlsAcceptor;
 
@@ -201,6 +215,13 @@ struct State {
 }
 
 impl State {
+    /// Tell the broker the time, and send what that makes it send: the Wills
+    /// that have been held back until now ([`Broker::advance`]).
+    fn advance(&mut self, now: Instant) {
+        let actions = self.broker.advance(now.into_std());
+        self.apply(actions);
+    }
+
     /// Whether `registration` is still the connection its client identifier
     /// is registered under. It no longer is once the session has been taken
     /// over or the broker has had the connection closed.
@@ -262,8 +283,10 @@ impl State {
     /// the session continues and is itself subscribed to it. The end of the
     /// old connection publishes nothing more ([`Self::disconnect`]).
     ///
-    /// With the CONNACK the connection is sent what a resumed session had
-    /// waiting. If that does not fit into its queue, the connection is
+    /// With the CONNACK the connection is sent what a session that continues
+    /// has not had acknowledged, whatever the size of that
+    /// ([`Outbox::send_again`]), and as much of what has waited in it as may be
+    /// under way. If something does not fit into its queue, the connection is
     /// closed like any other for which a packet does not fit
     /// ([`Self::lost`]), and `None` is returned.
     fn connect(
@@ -273,6 +296,8 @@ impl State {
         limits: Limits,
     ) -> Option<Registration> {
         let keep_alive = KeepAlive::of(connect.keep_alive_secs);
+        self.broker.set_session_limits(limits.of_sessions());
+        self.broker.set_retained_limits(limits.retained);
         let actions = self.broker.connect(connect);
 
         // The CONNACK tells whether the broker accepted the CONNECT, and
@@ -323,7 +348,12 @@ impl State {
                         ack.properties
                             .push(Property::MaximumPacketSize(limits.max_packet_size));
                     }
-                    fits &= outbox.send(packet).is_ok();
+                    let queued = if comes_again(&packet) {
+                        outbox.send_again(packet)
+                    } else {
+                        outbox.send(packet)
+                    };
+                    fits &= queued.is_ok();
                 }
                 // The Will of a connection that was taken over, for the
                 // other clients subscribed to it.
@@ -422,7 +452,9 @@ impl State {
     /// Code 0x00" (5.0 §3.1.2.5), after the connection has been closed
     /// (`[MQTT-3.1.2-8]` in both versions). The server MAY put that off to
     /// its next start (§3.1.2.5 in both versions); it does not, because it
-    /// keeps nothing for a next start. All connections are closed before
+    /// keeps nothing for a next start. Only a Will that has to wait for its
+    /// Will Delay Interval is not published: its session would go on, and
+    /// goes together with the server. All connections are closed before
     /// the first Will is published, so a Will reaches the retained messages
     /// and the stored sessions, and no client: one that has been sent
     /// DISCONNECT must not be sent anything after it (5.0
@@ -478,10 +510,25 @@ impl State {
     }
 }
 
+/// Whether `packet`, behind a CONNACK, is one the client was sent on an earlier
+/// connection of its session (5.0 §4.4 `[MQTT-4.4.0-1]`).
+const fn comes_again(packet: &PacketV5) -> bool {
+    match packet {
+        PacketV5::Publish(message) => message.dup,
+        PacketV5::PubRel(_) => true,
+        _ => false,
+    }
+}
+
 /// The [`State`] shared by every connection of a [`Server`], and what the
 /// server needs to stop.
 struct Hub {
-    /// To be locked with [`Self::enter`].
+    /// To be used with [`Self::enter`].
+    ///
+    /// The lock is one that is not awaited. A lock that is belongs to whoever
+    /// has waited for it longest, also when that is a future nobody polls any
+    /// more: a program that has begun a `publish` and turned to something else
+    /// would hold up every device.
     state: Mutex<State>,
     /// The clients inside the process that have been dropped and could not
     /// be taken out of `state` at that moment ([`Self::leave`]).
@@ -493,6 +540,12 @@ struct Hub {
     /// How many `serve_*` calls and tasks of connections there are
     /// ([`Running`]).
     running: watch::Sender<usize>,
+    /// When the broker is to be told the time at the latest, `None` when there
+    /// is no need to. Set under the lock of `state`, after everything that is
+    /// done with it.
+    due: watch::Sender<Option<Instant>>,
+    /// Locked by the one that waits for that moment ([`Self::keep_time`]).
+    timekeeper: tokio::sync::Mutex<()>,
 }
 
 /// One `serve_*` call of a [`Server`], or the task of one connection, for
@@ -524,32 +577,67 @@ impl Hub {
             departed: Departed::default(),
             stopping: watch::Sender::new(false),
             running: watch::Sender::new(0),
+            due: watch::Sender::new(None),
+            timekeeper: tokio::sync::Mutex::new(()),
         })
     }
 
-    /// Take the lock of the state. Everything that is done with the broker
-    /// and the registry begins here.
+    /// The state, once nobody else has it. A hook of the broker that panics
+    /// leaves the lock poisoned; what it was asked about is not done then, and
+    /// the home goes on.
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Do `work` under the lock of the state. Everything that is done with the
+    /// broker and the registry is done here, at once and without waiting for
+    /// anything in between.
+    ///
+    /// Whoever can be here again and again, a connection or a program that
+    /// publishes, first lets other tasks have their turn (`consume_budget`),
+    /// the writers of the connections above all.
+    ///
+    /// The broker is told the time first ([`State::advance`]): a session whose
+    /// end has come is not there any more, although the [`timer`] may not have
+    /// had its turn yet.
     ///
     /// A client inside the process that was dropped while somebody else had
     /// the lock has left word of it ([`Self::leave`]), and its session is
     /// ended before anything else happens. So nothing that begins after a
     /// client has been dropped finds it.
-    async fn enter(&self) -> MutexGuard<'_, State> {
-        let mut state = self.state.lock().await;
+    ///
+    /// What there is for the log is written once the lock is open again: a log
+    /// can take its time.
+    fn enter<R>(&self, work: impl FnOnce(&mut State) -> R) -> R {
+        let mut state = self.state();
+        state.advance(Instant::now());
         for registration in self.departed.take() {
             state.disconnect(&registration);
         }
-        state
+        let result = work(&mut state);
+        let due = state.broker.next_due().map(Instant::from_std);
+        self.due
+            .send_if_modified(|before| std::mem::replace(before, due) != due);
+        let full_sessions = state.broker.take_full_sessions();
+        let full_retained = state.broker.take_full_retained();
+        drop(state);
+        for client_id in full_sessions {
+            log::session_is_full(&client_id);
+        }
+        if let Some(client_id) = full_retained {
+            log::no_room_for_retained(&client_id);
+        }
+        result
     }
 
     /// Tell the listeners and the connections to end: the registered
     /// connections first ([`State::stop`]), then everything else, which
     /// waits for [`Self::stopping`].
-    async fn stop(&self) {
-        let mut state = self.enter().await;
-        state.stop();
-        self.stopping.send_replace(true);
-        drop(state);
+    fn stop(&self) {
+        self.enter(|state| {
+            state.stop();
+            self.stopping.send_replace(true);
+        });
     }
 
     /// Wait until the server has been told to stop.
@@ -570,27 +658,25 @@ impl Hub {
     /// [`State::connect`]. A CONNECT that arrives once the server has been
     /// told to stop does not reach the broker and is not answered; `None`
     /// has the connection closed.
-    async fn connect(
-        &self,
-        connect: ConnectV5,
-        outbox: &Outbox,
-        limits: Limits,
-    ) -> Option<Registration> {
-        let mut state = self.enter().await;
-        if *self.stopping.borrow() {
-            return None;
-        }
-        state.connect(connect, outbox, limits)
+    fn connect(&self, connect: ConnectV5, outbox: &Outbox, limits: Limits) -> Option<Registration> {
+        self.enter(|state| {
+            if *self.stopping.borrow() {
+                return None;
+            }
+            state.connect(connect, outbox, limits)
+        })
     }
 
-    /// [`State::handle`].
+    /// [`State::handle`]. A WebSocket message can hold a great many packets, and
+    /// the answers to them are written in between.
     async fn handle(&self, registration: &Registration, packet: PacketV5) -> bool {
-        self.enter().await.handle(registration, packet)
+        consume_budget().await;
+        self.enter(|state| state.handle(registration, packet))
     }
 
     /// [`State::keep_alive_timeout`].
-    async fn keep_alive_timeout(&self, registration: &Registration) {
-        self.enter().await.keep_alive_timeout(registration);
+    fn keep_alive_timeout(&self, registration: &Registration) {
+        self.enter(|state| state.keep_alive_timeout(registration));
     }
 
     /// The end of a network connection, whichever side ended it: the broker
@@ -611,7 +697,7 @@ impl Hub {
         close_timeout: Duration,
     ) {
         if let Some(registration) = registration {
-            self.enter().await.disconnect(&registration);
+            self.enter(|state| state.disconnect(&registration));
         }
         if !writer_ended {
             outbox.close();
@@ -678,11 +764,13 @@ impl Deadline {
     }
 }
 
-/// Take one step of a connection that has not delivered its CONNECT yet:
-/// the TLS handshake, the WebSocket upgrade, reading the first frame or
-/// the next WebSocket message. Returns `None` when `deadline` passes
-/// before the step is done; the caller closes the connection then,
-/// without a packet (5.0 §3.1.4, 3.1.1 §3.1.4).
+/// Take one step that has until `deadline`. Returns `None` when that passes
+/// before the step is done.
+///
+/// For a connection that has not delivered its CONNECT yet the steps are the
+/// TLS handshake, the WebSocket upgrade, reading the first frame or the next
+/// WebSocket message; the caller closes it when `None` is returned, without a
+/// packet (5.0 §3.1.4, 3.1.1 §3.1.4).
 async fn in_time<F: Future>(deadline: Deadline, step: F) -> Option<F::Output> {
     match deadline.0 {
         Some(deadline) => timeout_at(deadline, step).await.ok(),
@@ -818,7 +906,7 @@ async fn read_stream<R>(
         }
         Ok(_) | Err(_) => return,
     };
-    let Some(admitted) = hub.connect(connect, tx, limits).await else {
+    let Some(admitted) = hub.connect(connect, tx, limits) else {
         return;
     };
     let registration = registration.insert(admitted);
@@ -828,7 +916,7 @@ async fn read_stream<R>(
 
     loop {
         let Some(read) = before(due, read_frame_within(rd, max)).await else {
-            hub.keep_alive_timeout(registration).await;
+            hub.keep_alive_timeout(registration);
             return;
         };
         let frame = match read {
@@ -914,6 +1002,14 @@ struct Limits {
     max_queued_bytes: usize,
     /// [`Server::with_close_timeout`].
     close_timeout: Duration,
+    /// [`Server::with_max_in_flight`], [`Server::with_max_waiting_messages`],
+    /// [`Server::with_max_waiting_bytes`],
+    /// [`Server::with_max_stored_sessions`] and
+    /// [`Server::with_max_stored_bytes`].
+    sessions: SessionLimits,
+    /// [`Server::with_max_retained_messages`] and
+    /// [`Server::with_max_retained_bytes`].
+    retained: RetainedLimits,
 }
 
 impl Limits {
@@ -924,7 +1020,21 @@ impl Limits {
         connect_timeout: DEFAULT_CONNECT_TIMEOUT,
         max_queued_bytes: DEFAULT_MAX_QUEUED_BYTES,
         close_timeout: DEFAULT_CLOSE_TIMEOUT,
+        sessions: SessionLimits::DEFAULT,
+        retained: RetainedLimits::DEFAULT,
     };
+
+    /// What the broker is to keep in its sessions. What is under way to a
+    /// client may take half of the queue of its connection: it comes again all
+    /// at once on the next one, and there has to be room for something next to
+    /// it.
+    fn of_sessions(self) -> SessionLimits {
+        let half = self.max_queued_bytes / 2;
+        SessionLimits {
+            max_in_flight_bytes: self.sessions.max_in_flight_bytes.min(half),
+            ..self.sessions
+        }
+    }
 
     /// The deadline for the CONNECT of a network connection that has just
     /// been accepted.
@@ -963,7 +1073,7 @@ impl Limits {
 /// does once it has been accepted, a TLS handshake that fails among it, ends
 /// that connection only.
 ///
-/// The server has no log and does not report that a listener waits.
+/// The server does not report that a listener waits.
 ///
 /// # Keep Alive
 ///
@@ -995,6 +1105,58 @@ impl Limits {
 /// taken over or closed is not held to any. The listeners do not assign a
 /// Keep Alive of their own (Server Keep Alive, 5.0 §3.2.2.3.14).
 ///
+/// # When a session ends
+///
+/// The session of a client, with its subscriptions and the messages at `QoS`
+/// 1 and 2 it has not acknowledged, lasts as long as its connection and then as
+/// long as the client has asked for:
+///
+/// * a 5.0 client in its CONNECT, and once more in its DISCONNECT if it wants
+///   to change that (Session Expiry Interval, 5.0 §3.1.2.11.2, §3.14.2.2.2).
+///   Without one, and with 0, the session ends together with the connection;
+///   with 0xFFFFFFFF it has no end;
+/// * a 3.1.1 client with Clean Session 0, without an end (3.1.1 §3.1.2.4).
+///
+/// It ends earlier when the client begins a new one with Clean Start 1 or Clean
+/// Session 1, and when too much is stored for clients that are away: too many
+/// sessions ([`with_max_stored_sessions`](Self::with_max_stored_sessions)) or
+/// too many messages in them
+/// ([`with_max_stored_bytes`](Self::with_max_stored_bytes)). The server stores
+/// nothing on disk: a [stop](Self::stop) ends all of them.
+///
+/// The Will of a 5.0 client that names a Will Delay Interval is published when
+/// that has passed since the connection was lost, or when the session ends, and
+/// not at all if the client is back before (5.0 §3.1.3.2.2). So a device that
+/// loses its connection for a moment is not reported as gone.
+///
+/// The `serve_*` calls see to it that both happen on time also when nothing
+/// else does, with one timer between them.
+///
+/// # Messages that expire
+///
+/// A 5.0 client can say for how many seconds its message is worth something
+/// (Message Expiry Interval, 5.0 §3.3.2.3.3). When they have passed, the
+/// message is not sent any more to a client that was away or slow, and it is
+/// not stored any more as the retained message of its topic. Every message
+/// with an interval says how much of it is left. One that has been sent
+/// already comes again however old it is (`[MQTT-4.3.3-7]`). Messages of 3.1.1
+/// clients do not expire, and to them the interval is not sent.
+///
+/// # The log
+///
+/// The server writes two things to the log, as warnings and with [`tracing`]:
+///
+/// * that more messages wait for a client than its session keeps
+///   ([`with_max_waiting_messages`](Self::with_max_waiting_messages)), once each
+///   time a session gets there;
+/// * that there is no room for another retained message
+///   ([`with_max_retained_messages`](Self::with_max_retained_messages)), once,
+///   and again when half of the room has been free in between.
+///
+/// It does not say so for every message. A line names the client identifier,
+/// escaped and cut off after 64 characters, and neither a topic nor a payload nor
+/// a user name.
+///
 /// # The program's own clients
 ///
 /// The program the server runs in does not connect to its own port to hear
@@ -1008,13 +1170,24 @@ pub struct Server {
 impl Server {
     /// A server with the [`DEFAULT_MAX_PACKET_SIZE`], the
     /// [`DEFAULT_MAX_PROPERTIES`], the [`DEFAULT_MAX_TOPIC_FILTERS`], the
-    /// [`DEFAULT_CONNECT_TIMEOUT`], the [`DEFAULT_MAX_QUEUED_BYTES`] and the
-    /// [`DEFAULT_CLOSE_TIMEOUT`].
+    /// [`DEFAULT_CONNECT_TIMEOUT`], the [`DEFAULT_MAX_QUEUED_BYTES`], the
+    /// [`DEFAULT_CLOSE_TIMEOUT`], and the limits on sessions and on retained
+    /// messages of `broker` ([`Broker::set_session_limits`],
+    /// [`Broker::set_retained_limits`]). Unless it has been given others these
+    /// are [`DEFAULT_MAX_IN_FLIGHT`], [`DEFAULT_MAX_WAITING_MESSAGES`],
+    /// [`DEFAULT_MAX_WAITING_BYTES`], [`DEFAULT_MAX_STORED_SESSIONS`],
+    /// [`DEFAULT_MAX_STORED_BYTES`], [`DEFAULT_MAX_RETAINED_MESSAGES`] and
+    /// [`DEFAULT_MAX_RETAINED_BYTES`].
     #[must_use]
     pub fn new(broker: Broker) -> Self {
+        let limits = Limits {
+            sessions: broker.session_limits(),
+            retained: broker.retained_limits(),
+            ..Limits::DEFAULT
+        };
         Self {
             hub: Hub::new(broker),
-            limits: Limits::DEFAULT,
+            limits,
         }
     }
 
@@ -1179,9 +1352,15 @@ impl Server {
     ///
     /// A packet for which nothing has to wait is taken whatever its size,
     /// so a packet of the maximum packet size is delivered under any
-    /// limit. What is sent to a client at once has to fit as a whole: the
-    /// retained messages a subscription matches, or what a session has
-    /// kept for a client that comes back.
+    /// limit. What is sent to a client at once has to fit as a whole, such as
+    /// the retained messages at `QoS` 0 that a subscription matches.
+    ///
+    /// Messages at `QoS` 1 and 2 come as the client acknowledges them
+    /// ([`Self::with_max_in_flight`]), and those that are under way take no
+    /// more than half of this memory. So a session can have kept more for its
+    /// client than fits here. What it sends again when the client comes back is
+    /// queued in any case: a device whose connection is closed for it could not
+    /// connect any more.
     ///
     /// As much may wait for a [`LocalClient`]. It is not closed when that is
     /// not enough: messages are dropped, and it is told how many.
@@ -1235,6 +1414,235 @@ impl Server {
         self.limits.close_timeout
     }
 
+    /// Set how many messages at `QoS` 1 and 2 are under way to a client at a
+    /// time; the default is [`DEFAULT_MAX_IN_FLIGHT`], which gives the reason
+    /// for the number. Call it before the listeners are started; it applies to
+    /// the connections accepted afterwards.
+    ///
+    /// A message is under way from its PUBLISH until the client has
+    /// acknowledged it completely: PUBACK at `QoS` 1, PUBCOMP at `QoS` 2, or a
+    /// PUBREC that refuses it (5.0 §4.9). The next ones wait in the session of
+    /// the client, in order, and each acknowledgement lets one of them go.
+    /// Messages at `QoS` 0 and all other packets are not held back.
+    ///
+    /// A 5.0 client can ask for fewer in its CONNECT (Receive Maximum,
+    /// §3.1.2.11.3), and the smaller number counts. 3.1.1 has no such
+    /// property. When a client comes back to its session, what was under way is
+    /// sent again (5.0 §4.4 `[MQTT-4.4.0-1]`, 3.1.1 §4.4), so this is also how
+    /// many messages come twice after a connection was lost.
+    ///
+    /// `count` is taken as 1 when it is 0: one message follows the other.
+    #[must_use]
+    pub const fn with_max_in_flight(mut self, count: u16) -> Self {
+        self.limits.sessions.max_in_flight = if count == 0 { 1 } else { count };
+        self
+    }
+
+    /// How many messages are under way to a client at a time
+    /// ([`Self::with_max_in_flight`]).
+    #[must_use]
+    pub const fn max_in_flight(&self) -> u16 {
+        self.limits.sessions.max_in_flight
+    }
+
+    /// Set how many messages at `QoS` 1 and 2 wait for a client at most; the
+    /// default is [`DEFAULT_MAX_WAITING_MESSAGES`]. Call it before the
+    /// listeners are started.
+    ///
+    /// Messages wait while a client is away and its session is kept, and while
+    /// it is connected and as many are under way to it as may be
+    /// ([`Self::with_max_in_flight`]). There is a second limit, on the memory
+    /// they take ([`Self::with_max_waiting_bytes`]). A message whose Message
+    /// Expiry Interval has passed (5.0 §3.3.2.3.3) does not count. When either
+    /// limit is reached, messages are dropped:
+    ///
+    /// 1. first those for which a newer one on the same topic waits, the oldest
+    ///    of them first;
+    /// 2. when none of these is left, the oldest of all.
+    ///
+    /// So a lamp that comes back after an hour is told its last brightness, and
+    /// also the scene that was set just once, however often the brightness has
+    /// changed since. As long as a client is subscribed to no more topics than
+    /// this number, the last message of every one of them is there. What
+    /// arrives, arrives in order.
+    ///
+    /// The metrics count the messages that are dropped
+    /// ([`BrokerMetrics::deliveries_dropped`](crate::metrics::BrokerMetrics::deliveries_dropped)),
+    /// and the log has a line each time a session reaches a limit
+    /// ([`Server`](Self#the-log)). The client is not told: the protocol has
+    /// nothing to tell it with.
+    ///
+    /// The newest message always waits, so `count` is taken as 1 when it is 0.
+    /// A [`LocalClient`] acknowledges nothing, and its mailbox has a limit of
+    /// its own ([`Self::with_max_queued_bytes`]).
+    #[must_use]
+    pub const fn with_max_waiting_messages(mut self, count: usize) -> Self {
+        self.limits.sessions.max_waiting_messages = if count == 0 { 1 } else { count };
+        self
+    }
+
+    /// How many messages wait for a client at most
+    /// ([`Self::with_max_waiting_messages`]).
+    #[must_use]
+    pub const fn max_waiting_messages(&self) -> usize {
+        self.limits.sessions.max_waiting_messages
+    }
+
+    /// Set how much memory the messages at `QoS` 1 and 2 that wait for a client
+    /// take at most, in bytes; the default is [`DEFAULT_MAX_WAITING_BYTES`].
+    /// Call it before the listeners are started. What happens at the limit is
+    /// said at [`Self::with_max_waiting_messages`].
+    ///
+    /// A message is counted as the memory it takes while it waits: 552 bytes
+    /// for its place on a 64-bit target, its topic name twice, its payload and
+    /// its properties, each allocation with 32 bytes on top. A payload that
+    /// waits for several clients is counted in full for each.
+    ///
+    /// The messages that are under way are not among those that wait. They take
+    /// no more than 8 MiB
+    /// ([`DEFAULT_MAX_IN_FLIGHT_BYTES`](crate::limits::DEFAULT_MAX_IN_FLIGHT_BYTES)),
+    /// and no more than half of the
+    /// [queue of a connection](Self::with_max_queued_bytes). A single message
+    /// waits, and is under way, whatever its size.
+    ///
+    /// `bytes` is taken as 1 when it is 0: only the newest message waits.
+    #[must_use]
+    pub const fn with_max_waiting_bytes(mut self, bytes: usize) -> Self {
+        self.limits.sessions.max_waiting_bytes = if bytes == 0 { 1 } else { bytes };
+        self
+    }
+
+    /// How much memory the messages that wait for a client take at most
+    /// ([`Self::with_max_waiting_bytes`]).
+    #[must_use]
+    pub const fn max_waiting_bytes(&self) -> usize {
+        self.limits.sessions.max_waiting_bytes
+    }
+
+    /// Set how many sessions are stored for clients that are away; the default
+    /// is [`DEFAULT_MAX_STORED_SESSIONS`], which gives the reason for the
+    /// number. Call it before the listeners are started.
+    ///
+    /// A session is stored for as long as its client has asked for ([when a
+    /// session ends](Self#when-a-session-ends)), but no more than this number
+    /// at the same time. When one more client leaves, the session of the one
+    /// that has been away longest ends, with its subscriptions and messages
+    /// (5.0 §4.1.1, 3.1.1 §4.1). When that client connects again, its CONNACK
+    /// says that there is no session (Session Present 0), and it subscribes
+    /// anew. The clients that are connected are not counted.
+    ///
+    /// There is a second limit, on the memory these sessions take together
+    /// ([`Self::with_max_stored_bytes`]).
+    ///
+    /// `count` is taken as 1 when it is 0.
+    #[must_use]
+    pub const fn with_max_stored_sessions(mut self, count: usize) -> Self {
+        self.limits.sessions.max_stored_sessions = if count == 0 { 1 } else { count };
+        self
+    }
+
+    /// How many sessions are stored for clients that are away
+    /// ([`Self::with_max_stored_sessions`]).
+    #[must_use]
+    pub const fn max_stored_sessions(&self) -> usize {
+        self.limits.sessions.max_stored_sessions
+    }
+
+    /// Set how much memory the messages in all sessions together take that are
+    /// stored for clients that are away, in bytes; the default is
+    /// [`DEFAULT_MAX_STORED_BYTES`], which gives the reason for the number. Call
+    /// it before the listeners are started.
+    ///
+    /// Each session has a limit of its own ([`Self::with_max_waiting_bytes`]),
+    /// and messages are counted in the same way. When all of them take more
+    /// than this, the session ends that takes the most, and of two that take
+    /// the same the one whose client has been away longer. So a client that is
+    /// subscribed to everything and does not come back costs the lamps of a
+    /// home nothing. A session without messages does not take any of it. The
+    /// clients that are connected are not counted.
+    ///
+    /// `bytes` is no smaller than what one session is to keep for its client.
+    /// It is taken as 1 when it is 0: no messages are stored.
+    #[must_use]
+    pub const fn with_max_stored_bytes(mut self, bytes: usize) -> Self {
+        self.limits.sessions.max_stored_bytes = if bytes == 0 { 1 } else { bytes };
+        self
+    }
+
+    /// How much memory the messages take that are stored for clients that are
+    /// away ([`Self::with_max_stored_bytes`]).
+    #[must_use]
+    pub const fn max_stored_bytes(&self) -> usize {
+        self.limits.sessions.max_stored_bytes
+    }
+
+    /// Set how many retained messages are kept at most, and so how many topics
+    /// have one; the default is [`DEFAULT_MAX_RETAINED_MESSAGES`], which gives
+    /// the reason for the number. Call it before the listeners are started and
+    /// before the first [`local_client`](Self::local_client) is made.
+    ///
+    /// A retained message is kept for whoever subscribes to its topic later (5.0
+    /// and 3.1.1 §3.3.1.3), until there is another one on that topic. There is a
+    /// second limit, on the memory of all of them
+    /// ([`Self::with_max_retained_bytes`]). When either is reached,
+    ///
+    /// * a message on a topic that has none goes to those who are subscribed,
+    ///   and is not kept;
+    /// * the topics that have one go on as before, and a message without a
+    ///   payload removes one and makes room.
+    ///
+    /// So a device that thinks up new topics without end does not cost the others
+    /// their last word. The publisher is answered as for any other message. The
+    /// metrics count the messages that are not kept
+    /// ([`BrokerMetrics::retained_dropped`](crate::metrics::BrokerMetrics::retained_dropped)),
+    /// and the log has a line ([`Server`](Self#the-log)).
+    ///
+    /// Whoever subscribes to everything is sent every message that is kept.
+    /// Where more is kept than by default, more has to be able to wait for a
+    /// client, too ([`Self::with_max_waiting_messages`],
+    /// [`Self::with_max_waiting_bytes`], [`Self::with_max_queued_bytes`]).
+    ///
+    /// With 0 nothing is kept.
+    #[must_use]
+    pub const fn with_max_retained_messages(mut self, count: usize) -> Self {
+        self.limits.retained.max_messages = count;
+        self
+    }
+
+    /// How many retained messages are kept at most
+    /// ([`Self::with_max_retained_messages`]).
+    #[must_use]
+    pub const fn max_retained_messages(&self) -> usize {
+        self.limits.retained.max_messages
+    }
+
+    /// Set how much memory the retained messages take at most, in bytes; the
+    /// default is [`DEFAULT_MAX_RETAINED_BYTES`], which gives the reason for the
+    /// number. Call it before the listeners are started and before the first
+    /// [`local_client`](Self::local_client) is made. What happens at the limit
+    /// is said at [`Self::with_max_retained_messages`].
+    ///
+    /// Messages are counted as they are while they wait for a client
+    /// ([`Self::with_max_waiting_bytes`]). A sixteenth of the memory is for
+    /// messages on topics that have one already, which change their length. One
+    /// that is so much longer than the last that it does not fit is not kept;
+    /// then there is none for its topic, because the one before it is not the
+    /// last one any more.
+    ///
+    /// With 0 nothing is kept.
+    #[must_use]
+    pub const fn with_max_retained_bytes(mut self, bytes: usize) -> Self {
+        self.limits.retained.max_bytes = bytes;
+        self
+    }
+
+    /// How much memory the retained messages take at most
+    /// ([`Self::with_max_retained_bytes`]).
+    #[must_use]
+    pub const fn max_retained_bytes(&self) -> usize {
+        self.limits.retained.max_bytes
+    }
+
     /// Make a client of the broker inside this process, under the name
     /// `name`. It needs no listener, no network connection and no sign-in,
     /// and may subscribe and publish everywhere; see [`LocalClient`].
@@ -1252,7 +1660,8 @@ impl Server {
     /// name; [`LocalClientError::Closed`] when the server has been
     /// [stopped](Self::stop).
     pub async fn local_client(&self, name: &str) -> Result<LocalClient, LocalClientError> {
-        self.hub.connect_local(name, self.limits).await
+        consume_budget().await;
+        self.hub.connect_local(name, self.limits)
     }
 
     /// Accept plain MQTT-over-TCP connections (default port 1883) until the
@@ -1321,28 +1730,34 @@ impl Server {
 
     /// The accept loop of every listener: `serve` each connection in a task
     /// of its own, until the server is told to stop or the listening socket
-    /// cannot be used.
+    /// cannot be used. Next to that it keeps the [`timer`].
     async fn accept_each<S, F>(&self, listener: TcpListener, serve: S) -> io::Result<()>
     where
-        S: Fn(Arc<Hub>, TcpStream, Limits, Deadline) -> F,
+        S: Fn(Arc<Hub>, TcpStream, Limits, Deadline) -> F + Sync,
         F: Future<Output = ()> + Send + 'static,
     {
         let running = Running::new(&self.hub);
         // Dropped before `running`, so that the port is free once nothing
         // runs any more.
         let listener = listener;
-        while let Some((sock, _peer)) =
-            next_connection(|| listener.accept(), running.0.stopping()).await?
-        {
-            let deadline = self.limits.connect_deadline();
-            let connection = serve(self.hub.clone(), sock, self.limits, deadline);
-            let running = Running::new(&self.hub);
-            tokio::spawn(async move {
-                connection.await;
-                drop(running);
-            });
+        let accept = async {
+            while let Some((sock, _peer)) =
+                next_connection(|| listener.accept(), running.0.stopping()).await?
+            {
+                let deadline = self.limits.connect_deadline();
+                let connection = serve(self.hub.clone(), sock, self.limits, deadline);
+                let running = Running::new(&self.hub);
+                tokio::spawn(async move {
+                    connection.await;
+                    drop(running);
+                });
+            }
+            Ok(())
+        };
+        tokio::select! {
+            ended = accept => ended,
+            never = self.hub.keep_time() => match never {},
         }
-        Ok(())
     }
 
     /// Stop the server: close its listeners and all of its connections, and
@@ -1377,7 +1792,9 @@ impl Server {
     /// `[MQTT-3.1.2-8]`), after all connections have been closed. No client
     /// is therefore sent the Will of another one. Both standards allow a
     /// server that shuts down to publish the Wills after its next start
-    /// (§3.1.2.5); this one does not, it stores nothing for a next start.
+    /// (§3.1.2.5); this one does not, it stores nothing for a next start. That
+    /// is also why the Wills that wait for their Will Delay Interval (5.0
+    /// §3.1.3.2.2) go with it.
     ///
     /// A [`LocalClient`] is ended as well: it can still take the messages
     /// that wait for it, and is not sent the Wills either. The stop does not
@@ -1386,11 +1803,14 @@ impl Server {
     /// The `serve_*` calls have to be able to finish: this waits for each
     /// of them that has not been dropped. Run them in tasks of their own,
     /// or poll them together with the stop. The stop can be called more
-    /// than once, also at the same time. If the future is dropped before it
-    /// is done, the server is stopped all the same, without anyone waiting
-    /// for it.
+    /// than once, also at the same time.
+    ///
+    /// The server is stopped when the future is polled for the first time.
+    /// From then on it only waits until everything has ended. If it is dropped
+    /// meanwhile, the server is stopped all the same, without anyone waiting for
+    /// it.
     pub async fn stop(&self) {
-        self.hub.stop().await;
+        self.hub.stop();
         self.hub.ended().await;
     }
 }
@@ -2222,7 +2642,7 @@ mod tests {
     #[tokio::test]
     async fn a_stop_closes_every_connection_and_publishes_the_wills_after_that() -> TestResult {
         let hub = Hub::new(Broker::new(BrokerConfig::default(), open()));
-        let (mut watcher, watching) = watcher(&mut *hub.state.lock().await)?;
+        let (mut watcher, watching) = watcher(&mut hub.state())?;
         // Two lamps with a Will that is to be retained.
         let mut lamps = Vec::new();
         for client_id in ["lamp-1", "lamp-2"] {
@@ -2234,12 +2654,11 @@ mod tests {
             });
             let registration = hub
                 .connect(hello, &lamp.outbox, LIMITS)
-                .await
                 .ok_or("a lamp was refused")?;
             lamps.push((lamp, registration));
         }
 
-        hub.stop().await;
+        hub.stop();
 
         // Every connection is handed the DISCONNECT and the end. The
         // watcher, which is subscribed to everything, is not handed a Will:
@@ -2256,16 +2675,14 @@ mod tests {
             );
         }
         // The Wills have been published: the broker has stored both.
-        let state = hub.state.lock().await;
-        assert_eq!(state.broker.retained_count(), 2);
-        assert!(state.conns.is_empty());
-        drop(state);
+        assert_eq!(hub.state().broker.retained_count(), 2);
+        assert!(hub.state().conns.is_empty());
 
         // Nothing the connections still send reaches the broker, and their
         // end has no consequences.
         assert!(!hub.handle(&watching, PacketV5::PingReq).await);
         for (lamp, registration) in &mut lamps {
-            hub.state.lock().await.disconnect(registration);
+            hub.state().disconnect(registration);
             assert_eq!(lamp.handed(), []);
         }
         Ok(())
@@ -2282,7 +2699,6 @@ mod tests {
         });
         let registration = hub
             .connect(hello, &lamp.outbox, LIMITS)
-            .await
             .ok_or("the lamp was refused")?;
         // 5.0 [MQTT-3.14.4-3]: Reason Code 0x00 discards the Will.
         let goodbye = PacketV5::Disconnect(DisconnectV5 {
@@ -2291,22 +2707,22 @@ mod tests {
         });
         assert!(hub.handle(&registration, goodbye).await);
 
-        hub.stop().await;
-        assert_eq!(hub.state.lock().await.broker.retained_count(), 0);
+        hub.stop();
+        assert_eq!(hub.state().broker.retained_count(), 0);
         Ok(())
     }
 
     #[tokio::test]
     async fn a_connect_that_arrives_after_the_stop_is_not_answered() -> TestResult {
         let hub = Hub::new(Broker::new(BrokerConfig::default(), open()));
-        hub.stop().await;
+        hub.stop();
         // 5.0 [MQTT-3.14.0-1]: no DISCONNECT before a CONNACK that accepts.
         let mut lamp = Connection::new();
         let refused = hub.connect(connect("lamp", None, None), &lamp.outbox, LIMITS);
-        assert!(refused.await.is_none());
+        assert!(refused.is_none());
         assert_eq!(lamp.handed(), []);
         // The broker has not seen it.
-        assert_eq!(hub.state.lock().await.broker.session_count(), 0);
+        assert_eq!(hub.state().broker.session_count(), 0);
         Ok(())
     }
 
@@ -2326,8 +2742,8 @@ mod tests {
     }
 
     /// The client identifiers the registry holds a connection for, sorted.
-    async fn registered(hub: &Hub) -> Vec<String> {
-        let mut client_ids: Vec<String> = hub.state.lock().await.conns.keys().cloned().collect();
+    fn registered(hub: &Hub) -> Vec<String> {
+        let mut client_ids: Vec<String> = hub.state().conns.keys().cloned().collect();
         client_ids.sort();
         client_ids
     }
@@ -2335,7 +2751,7 @@ mod tests {
     #[tokio::test]
     async fn a_v5_connection_whose_keep_alive_runs_out_leaves_the_registry() -> TestResult {
         let hub = Hub::new(Broker::new(BrokerConfig::default(), open()));
-        let (mut watcher, _watching) = watcher(&mut *hub.state.lock().await)?;
+        let (mut watcher, _watching) = watcher(&mut hub.state())?;
         let mut client = served(&hub);
         let hello = ConnectV5 {
             keep_alive_secs: 1,
@@ -2348,7 +2764,7 @@ mod tests {
             connack,
             Some(PacketV5::ConnAck(ack)) if ack.reason_code == ReasonCode::Success
         ));
-        assert_eq!(registered(&hub).await, ["lamp", "watcher"]);
+        assert_eq!(registered(&hub), ["lamp", "watcher"]);
 
         // The client sends nothing more. One and a half seconds after its
         // CONNECT, not earlier, it is sent DISCONNECT with Reason Code 0x8D
@@ -2365,7 +2781,7 @@ mod tests {
 
         // The registry holds the connection no more, and the broker has
         // heard of a connection that is lost: the Will, once (5.0 §3.1.2.5).
-        assert_eq!(registered(&hub).await, ["watcher"]);
+        assert_eq!(registered(&hub), ["watcher"]);
         let will = publish("gone/lamp", b"lost", QoS::AtMostOnce, None);
         assert_eq!(watcher.handed(), [Handed::Packet(will)]);
         Ok(())
@@ -2374,7 +2790,7 @@ mod tests {
     #[tokio::test]
     async fn a_v311_connection_whose_keep_alive_runs_out_leaves_the_registry() -> TestResult {
         let hub = Hub::new(Broker::new(BrokerConfig::default(), open()));
-        let (mut watcher, _watching) = watcher(&mut *hub.state.lock().await)?;
+        let (mut watcher, _watching) = watcher(&mut hub.state())?;
         let mut client = served(&hub);
         // 3.1.1 §3.1, byte by byte.
         let hello = [
@@ -2393,7 +2809,7 @@ mod tests {
         let mut connack = [0_u8; 4];
         timeout(WAIT, client.read_exact(&mut connack)).await??;
         assert_eq!(connack, [0x20, 0x02, 0x00, 0x00]);
-        assert_eq!(registered(&hub).await, ["lamp", "watcher"]);
+        assert_eq!(registered(&hub), ["lamp", "watcher"]);
 
         // The client sends nothing more. One and a half seconds after its
         // CONNECT, not earlier, the connection ends, and not a byte comes
@@ -2406,7 +2822,7 @@ mod tests {
 
         // 3.1.1 §3.1.2.5: the Will, once, and the registry holds the
         // connection no more.
-        assert_eq!(registered(&hub).await, ["watcher"]);
+        assert_eq!(registered(&hub), ["watcher"]);
         let will = publish("gone/lamp", b"lost", QoS::AtMostOnce, None);
         assert_eq!(watcher.handed(), [Handed::Packet(will)]);
         Ok(())

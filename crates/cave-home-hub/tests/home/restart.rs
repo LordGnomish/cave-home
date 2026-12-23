@@ -661,6 +661,12 @@ fn expect_damage<const N: usize>(cases: [(&str, String); N]) -> TestResult {
             "{case}: {message}"
         );
         assert!(message.contains("delete the file"), "{case}: {message}");
+        // The ids of the devices go with it, and automations go by those.
+        assert!(
+            message
+                .ends_with("your automations may switch other devices until you have checked them"),
+            "{case}: {message}"
+        );
         assert_eq!(fs::read_to_string(&path)?, content, "{case}");
         assert_eq!(files(scratch.path())?, [FILE_NAME], "{case}");
     }
@@ -708,9 +714,27 @@ fn rooms_that_cannot_be_are_damage() -> TestResult {
         ("two with one id", with(hall, "\"id\": \"kitchen\"")?),
         ("an id that is none", with(hall, "\"id\": \"The hall\"")?),
         ("no id", with(hall, "\"id\": \"\"")?),
-        ("two with one name", with(kitchen, "\"name\": \"kitchen\"")?),
         ("no name", with(kitchen, "\"name\": \"\"")?),
     ])
+}
+
+/// Which names are one has changed before and may change again. A file that was
+/// all right does not become damaged by that.
+#[tokio::test]
+async fn rooms_with_one_name_in_the_file_are_as_they_were() -> TestResult {
+    for (one, other) in [("Kat 1", "Kat1"), ("Hall", "HALL"), ("Büro", "Buro")] {
+        let scratch = Scratch::new()?;
+        let rooms = json!([{ "id": "first", "name": one }, { "id": "second", "name": other }]);
+        let content = json!({ "version": 1, "rooms": rooms, "devices": [], "entities": [] });
+        let content = content.to_string();
+        write(scratch.path(), &content)?;
+        let home = scratch.home()?;
+        let names: Vec<_> = home.areas().list().into_iter().map(|r| r.name).collect();
+        assert_eq!(names, [one, other]);
+        home.stop().await?;
+        assert_eq!(fs::read_to_string(scratch.path().join(FILE_NAME))?, content);
+    }
+    Ok(())
 }
 
 #[test]

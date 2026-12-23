@@ -27,6 +27,11 @@ futures     = "0.3"
 # kept up, for Rust 1.81, and it takes what PyYAML takes, which is what files
 # of Home Assistant are written for. Only `src/rules/yaml.rs` knows it.
 granit-parser = { version = "3", default-features = false, features = ["std"] }
+# The time zones of the world. `time` knows none, and nothing else in the
+# workspace does. Pure Rust, kept up, for Rust 1.85; it reads the files of the
+# system and brings a copy for a system without them. Only `src/clock/zone.rs`
+# knows it.
+jiff        = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-always"] }
 minijinja   = { version = "2", features = ["builtins", "loader"] }
 parking_lot = "0.12"
 serde       = { version = "1", features = ["derive"] }

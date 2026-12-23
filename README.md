@@ -23,10 +23,11 @@ devices — and wants them on a sovereign, OSS, cloud-free box.
 
 **Pre-alpha.** Charter is draft, ADR-001 is draft, ADR-002 (Apache-2.0)
 is accepted. There is a first program, `cave-home`: one process with an
-MQTT broker for the devices of a household and a small K3s-class control
-plane, which runs its workloads in a simulated container runtime. Most of
-the other crates in this workspace are libraries with tests of their own
-that the program does not use yet.
+MQTT broker for the devices of a household, a home core that follows the
+household's rules, and a small K3s-class control plane, which runs its
+workloads in a simulated container runtime. Most of the other crates in this
+workspace are libraries with tests of their own that the program does not
+use yet.
 
 Start with:
 
@@ -56,10 +57,59 @@ opens two ports:
   start creates in the data folder. `--device-bind 127.0.0.1` keeps this
   port to this computer as well.
 
-What it cannot do yet: there is no dashboard, devices are not paired (they
-only reach one another through the home), and no automations run in it.
-Some commands are not ready either, `status` and `backup` among them:
+What it cannot do yet: there is no dashboard, and devices are not paired:
+they only reach one another through the home. It follows the rules you write
+for it, but no device takes part in them yet. Some commands are not ready
+either, `status` and `backup` among them:
 `cargo run --bin cave-home -- help` marks them.
+
+### Write the first rule
+
+What your home does by itself stands in the file `automations.yaml` in the
+data folder. It is written as in Home Assistant:
+
+```yaml
+- alias: "The switch at the door turns the porch light on and off"
+  triggers:
+    - trigger: state
+      entity_id: switch.door
+      from: "off"
+      to: "on"
+  actions:
+    - action: light.toggle
+      target:
+        entity_id: light.porch
+```
+
+Whenever `switch.door` goes from off to on, the home toggles `light.porch`.
+With `from: "off"` nothing happens when the switch only comes back after a
+power cut. The names with a dot are how the home calls its devices. Once it
+knows a device, you find its name as `entity_id` in `names-and-rooms.json`, in
+the data folder as well.
+
+The home reads the file when it starts. Look for mistakes first; the home can
+keep running meanwhile:
+
+```sh
+cargo run --bin cave-home -- check-automations --data-dir "$HOME/cave-home-data"
+```
+
+- A mistake never stops the home. Its log says what to change, with the line
+  and the rule, and until then the home follows the rules from when the file
+  was last all right. It keeps them in `automations.last-good.yaml`.
+- A rule can name a device that is still to come. The log says at every start
+  what your home does not know yet, which is also where a slip in a name
+  shows.
+- When a rule cannot do its work later on, the log says that too.
+
+Rules by the clock go by the time zone of the computer the home runs on.
+
+Not everything Home Assistant can do is possible yet. There are no rules by
+the sun, and an action is aimed at devices and not at a room, for example. The
+home says what it cannot do instead of leaving it out. The parity manifest of
+the reader has
+[the whole list](crates/cave-home-automation/parity.manifest.toml), under
+`[[unmapped]]`, with what each part needs.
 
 ---
 

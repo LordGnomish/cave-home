@@ -21,7 +21,7 @@ fn told(text: &str) -> String {
 }
 
 /// A rule in which `text` stands from line 4 on, as one of its triggers.
-fn told_of_trigger(text: &str) -> String {
+pub fn told_of_trigger(text: &str) -> String {
     let text = text.replace('\n', "\n      ");
     told(&format!(
         "- alias: A\n  triggers:\n    # line 3\n    - {text}\n  actions:\n    - action: \
@@ -30,7 +30,7 @@ fn told_of_trigger(text: &str) -> String {
 }
 
 /// A rule in which `text` stands from line 6 on, as one of its conditions.
-fn told_of_condition(text: &str) -> String {
+pub fn told_of_condition(text: &str) -> String {
     let text = text.replace('\n', "\n      ");
     told(&format!(
         "- alias: A\n  triggers:\n    - trigger: state\n      entity_id: light.a\n  \
@@ -39,7 +39,7 @@ fn told_of_condition(text: &str) -> String {
 }
 
 /// A rule in which `text` stands from line 6 on, as one of its steps.
-fn told_of_step(text: &str) -> String {
+pub fn told_of_step(text: &str) -> String {
     let text = text.replace('\n', "\n      ");
     told(&format!(
         "- alias: A\n  triggers:\n    - trigger: state\n      entity_id: light.a\n  actions:\n    \
@@ -49,7 +49,7 @@ fn told_of_step(text: &str) -> String {
 
 /// Compares every sentence, and shows all that differ together.
 #[track_caller]
-fn check(cases: &[(&str, &str)], tell: fn(&str) -> String) {
+pub fn check(cases: &[(&str, &str)], tell: fn(&str) -> String) {
     let mut differ = Vec::new();
     for (text, expected) in cases {
         let got = tell(text);
@@ -126,8 +126,8 @@ fn everything_is_told_at_once_and_nothing_runs() {
     - trigger: state
       entity_id: Kitchen lamp
       form: "on"
-    - trigger: time
-      at: "06:45"
+    - trigger: sun
+      event: sunset
   actions:
     - action: turn_on
     - dely: 5
@@ -143,7 +143,7 @@ fn everything_is_told_at_once_and_nothing_runs() {
          line 12, rule \"Bad\": `Kitchen lamp` is not the id of an entity; an id looks like \
          `light.stairs`\n\
          line 13, rule \"Bad\": `form` is not a field of a `state` trigger; did you mean `from`?\n\
-         line 14, rule \"Bad\": a trigger of the kind `time` is not possible yet\n\
+         line 14, rule \"Bad\": a trigger of the kind `sun` is not possible yet\n\
          line 17, rule \"Bad\": `turn_on` is not the name of an action; a name looks like \
          `light.turn_on`\n\
          line 18, rule \"Bad\": `dely` is not a field of a step; did you mean `delay`?\n\
@@ -412,7 +412,7 @@ fn triggers_that_are_wrong() {
             (
                 "trigger: xyz",
                 "line 4, rule \"A\": `trigger` cannot be `xyz`; it can be `state`, \
-                 `numeric_state`, `event` or `template`",
+                 `numeric_state`, `time`, `time_pattern`, `event` or `template`",
             ),
             (
                 "trigger: state\nplatform: state\nentity_id: light.a",
@@ -672,8 +672,6 @@ fn triggers_that_are_not_possible_yet() {
     let state = "trigger: state\nentity_id: light.a\n";
     let number = "trigger: numeric_state\nentity_id: sensor.a\nabove: 5\n";
     for kind in [
-        "time",
-        "time_pattern",
         "homeassistant",
         "sun",
         "zone",
@@ -693,11 +691,6 @@ fn triggers_that_are_not_possible_yet() {
         );
     }
     let cases = [
-        (
-            format!("{state}to: \"off\"\nfor: \"00:03:20\""),
-            "line 7, rule \"A\": waiting until something has lasted for a while (`for`) is not \
-             possible yet",
-        ),
         (
             // The value of an attribute need not be a text: not a word about it.
             format!("{state}attribute: brightness\nfrom: true\nto: [[1], null]"),
@@ -763,7 +756,7 @@ fn triggers_that_are_not_possible_yet() {
 
 #[test]
 fn conditions_that_are_not_possible_yet() {
-    for kind in ["time", "sun", "zone", "trigger", "device", "light.is_on"] {
+    for kind in ["sun", "zone", "trigger", "device", "light.is_on"] {
         assert_eq!(
             told_of_condition(&format!("condition: {kind}\nafter: \"21:10\"")),
             format!("line 6, rule \"A\": a condition of the kind `{kind}` is not possible yet")
@@ -778,11 +771,6 @@ fn conditions_that_are_not_possible_yet() {
                  - 2\n    - \"end\"",
                 "line 8, rule \"A\": looking at an attribute (`attribute`) is not possible yet; a \
                  rule looks at the state",
-            ),
-            (
-                "condition: state\nentity_id: light.a\nstate: \"on\"\nfor:\n  minutes: 7",
-                "line 9, rule \"A\": waiting until something has lasted for a while (`for`) is \
-                 not possible yet",
             ),
             (
                 "condition: state\nentity_id: light.a\nstate: input_select.mode",

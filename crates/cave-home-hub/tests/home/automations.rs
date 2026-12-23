@@ -157,29 +157,19 @@ async fn an_automation_that_is_removed_or_switched_off_does_nothing() -> TestRes
     Ok(())
 }
 
-/// Nothing in the home tells the engine the time, nor that the home starts or
-/// stops: such a rule would wait for ever without a word.
+/// Nothing in the home tells the engine that the home starts or stops: such a
+/// rule would wait for ever without a word.
 #[test]
 fn an_automation_that_nothing_would_start_is_refused() -> TestResult {
     let scratch = Scratch::new()?;
     let home = scratch.home()?;
-    let triggers = [
-        ("time", json!({ "platform": "time", "at": "07:00" })),
-        (
-            "time_pattern",
-            json!({ "platform": "time_pattern", "minutes": "/5" }),
-        ),
-        (
-            "homeassistant",
-            json!({ "platform": "homeassistant", "event": "start" }),
-        ),
-    ];
-    for (platform, trigger) in triggers {
+    for event in ["start", "shutdown"] {
+        let trigger = json!({ "platform": "homeassistant", "event": event });
         let mut config = rule("morning", "binary_sensor.motion", "turn_on", &json!({}))?;
         // Also when the others are possible.
         config.triggers.push(serde_json::from_value(trigger)?);
         let refused = home.automations().add(config);
-        assert_eq!(refused, Err(Refused::Trigger(platform)));
+        assert_eq!(refused, Err(Refused::Trigger("homeassistant")));
         assert_eq!(home.automations().list().len(), 0);
     }
     Ok(())

@@ -49,13 +49,13 @@
 //! its real name in the place of the one before. So it is there in full at
 //! every moment, also when the power fails in between.
 
-use crate::HomeError;
+use crate::{DataFolder, HomeError};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 /// The name of the file in the data folder.
@@ -144,26 +144,26 @@ pub struct StoredEntity {
     pub room: Option<String>,
 }
 
-/// The file of one home.
+/// The file of one home, which has the folder for itself.
 #[derive(Debug)]
 pub struct HomeFile {
-    folder: PathBuf,
+    folder: DataFolder,
     path: PathBuf,
     /// What the file says, as far as this program knows.
     says: Stored,
-    /// Whether it has to be written whatever it says: other users may read it.
+    /// Whether it has to be written whatever it says: other users may read it,
+    /// or a write has ended in an error and may have changed it all the same.
     is_due: bool,
 }
 
 impl HomeFile {
     /// The file in `folder`, and what it says: nothing if it is not there yet.
-    /// The folder is created if it is missing, for its owner only.
     ///
     /// # Errors
     /// Nothing can be written in the folder, or the file cannot be used. The
     /// file has not been changed then.
-    pub fn open(folder: PathBuf) -> Result<(Self, Stored), HomeError> {
-        let path = folder.join(FILE_NAME);
+    pub fn open(folder: DataFolder) -> Result<(Self, Stored), HomeError> {
+        let path = folder.path().join(FILE_NAME);
         let nothing = Stored::new(Vec::new(), Vec::new(), Vec::new());
         let (stored, is_open) = read(&path)?.unwrap_or((nothing, false));
         let file = Self {
@@ -173,7 +173,7 @@ impl HomeFile {
             is_due: is_open,
         };
         file.try_folder().map_err(|reason| HomeError::Folder {
-            folder: file.folder.clone(),
+            folder: file.folder.path().to_owned(),
             reason,
         })?;
         Ok((file, stored))
@@ -197,7 +197,7 @@ impl HomeFile {
         &self.path
     }
 
-    /// Whether the file has to be written although nothing has changed.
+    /// Whether the file has to be written although nothing is new.
     pub const fn is_due(&self) -> bool {
         self.is_due
     }
@@ -209,6 +209,7 @@ impl HomeFile {
     /// of before in most cases.
     pub fn save(&mut self, stored: Stored) -> io::Result<()> {
         if self.is_due || self.says != stored {
+            self.is_due = true;
             self.write(&stored)?;
             self.says = stored;
             self.is_due = false;
@@ -216,20 +217,15 @@ impl HomeFile {
         Ok(())
     }
 
-    /// Create the folder if it is missing, and see whether files can be
-    /// created in it.
+    /// See whether files can be created in the folder.
     fn try_folder(&self) -> io::Result<()> {
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&self.folder)?;
         self.create_unfinished()?;
         fs::remove_file(self.unfinished())
     }
 
     /// The name the file has while it is written.
     fn unfinished(&self) -> PathBuf {
-        self.folder.join(format!(".{FILE_NAME}.unfinished"))
+        self.folder.path().join(format!(".{FILE_NAME}.unfinished"))
     }
 
     /// A new, empty file under that name, for its owner only. What an
@@ -260,7 +256,7 @@ impl HomeFile {
             return Err(error);
         }
         // The new name is on the disk as well.
-        File::open(&self.folder)?.sync_all()
+        self.folder.sync()
     }
 }
 
@@ -280,11 +276,7 @@ fn read(path: &Path) -> Result<Option<(Stored, bool)>, HomeError> {
             });
         }
         Ok(found) => found.permissions().mode() & 0o077 != 0,
-        // Without its folder there is no file either. The folder is seen to
-        // afterwards.
-        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-            return Ok(None);
-        }
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(unreadable(error)),
     };
     let content = fs::read(path).map_err(unreadable)?;
@@ -306,5 +298,42 @@ fn parse(path: &Path, content: &[u8]) -> Result<Stored, HomeError> {
         Ordering::Equal => serde_json::from_slice(content).map_err(damaged),
         // There has been none before the first.
         Ordering::Less => Err(HomeError::Damaged { path: path() }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FILE_NAME, HomeFile, Stored, StoredRoom};
+    use crate::DataFolder;
+    use std::error::Error;
+    use std::fs;
+
+    fn with_room(name: &str) -> Stored {
+        let room = StoredRoom {
+            id: "hall".to_owned(),
+            name: name.to_owned(),
+        };
+        Stored::new(vec![room], Vec::new(), Vec::new())
+    }
+
+    /// The new file has its name, and the disk does not say that it has kept
+    /// that. Then nobody knows which of the two is there after a power cut,
+    /// and the person takes the new name of the room back.
+    #[test]
+    fn after_an_error_the_file_is_written_whatever_it_may_say() -> Result<(), Box<dyn Error>> {
+        let name = format!("cave-home-hub-storage-{}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&path);
+        let (mut file, _) = HomeFile::open(DataFolder::take(path.as_path())?)?;
+        file.save(with_room("Hall"))?;
+
+        let whole = std::mem::replace(&mut file.folder, DataFolder::that_keeps_nothing(&path)?);
+        assert!(file.save(with_room("Corridor")).is_err());
+        assert!(fs::read_to_string(path.join(FILE_NAME))?.contains("Corridor"));
+        file.folder = whole;
+        file.save(with_room("Hall"))?;
+        assert!(fs::read_to_string(path.join(FILE_NAME))?.contains("Hall"));
+        fs::remove_dir_all(&path)?;
+        Ok(())
     }
 }
