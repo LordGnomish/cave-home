@@ -595,16 +595,52 @@ mod tests {
     use crate::message::Message;
     use cave_home_hub::ControlError;
 
-    /// The home has more commands than a strip has words for, and may ask for all of
-    /// them one day.
-    #[test]
-    fn what_a_strip_has_no_word_for_it_cannot_do() -> Result<(), &'static str> {
-        let state = json!({ "on": true, "bri": 9, "seg": [{ "id": 0 }] });
+    /// A strip with this `part` and no other.
+    fn strip_with(part: &Value) -> Result<(Info, Strip), &'static str> {
+        let state = json!({ "on": true, "bri": 9, "seg": [part] });
         let said = json!({ "state": state, "info": { "mac": "00005e005301" } });
         let Message::Report(report) = Message::read(said.to_string().as_bytes()) else {
             return Err("no report");
         };
-        let (info, strip) = report.info.zip(report.strip).ok_or("half a report")?;
+        report.info.zip(report.strip).ok_or("half a report")
+    }
+
+    /// A strip that has its white in Kelvin hears it in Kelvin, also when it is made
+    /// of two.
+    #[test]
+    fn two_whites_are_told_in_the_words_of_the_strip() -> Result<(), &'static str> {
+        let (info, strip) = strip_with(&json!({
+            "id": 0, "start": 0, "stop": 9, "col": [[1, 2, 3, 200]], "cct": 2700, "lc": 7,
+        }))?;
+        let config = r#"{"hw":{"led":{"cb":0,"ins":[{"start":0,"len":9,"type":28}]}}}"#;
+        let wiring = Wiring::read(config.as_bytes());
+        let (names, presets) = (Names::default(), Presets::default());
+        let known = Known {
+            info: &info,
+            strip: &strip,
+            effects: &names,
+            palettes: &names,
+            presets: &presets,
+            wiring: wiring.as_ref(),
+        };
+        let (_, attributes) = known.state(Thing::Part(0)).ok_or("no state")?;
+        assert_eq!(attributes["rgbww_color"], json!([1, 2, 3, 30, 169]));
+        let command = Command::TurnOn(TurnOn {
+            color: Some(Color::Rgbww(1, 2, 3, 30, 169)),
+            ..TurnOn::default()
+        });
+        let task = known.task(Thing::Part(0), &Wish::Command(command));
+        let body = task.map_err(|_| "it cannot do that")?.body(true);
+        assert_eq!(body["seg"][0]["col"], json!([[1, 2, 3, 200]]));
+        assert_eq!(body["seg"][0]["cct"], json!(2693));
+        Ok(())
+    }
+
+    /// The home has more commands than a strip has words for, and may ask for all of
+    /// them one day.
+    #[test]
+    fn what_a_strip_has_no_word_for_it_cannot_do() -> Result<(), &'static str> {
+        let (info, strip) = strip_with(&json!({ "id": 0 }))?;
         let (names, presets) = (Names::default(), Presets::default());
         let known = Known {
             info: &info,

@@ -172,6 +172,10 @@ fn a_part_that_says_little_is_counted_and_on() -> TestResult {
     assert_eq!(strip.parts[&1].color, None);
     assert_eq!((strip.preset, strip.playlist), (None, None));
     assert_eq!(strip.nightlight, None);
+    // Of this one nobody knows which lights it has.
+    let state = json!({ "on": true, "bri": 5, "seg": [{ "id": 3 }] });
+    let strip = report(&state)?.strip.ok_or("no state")?;
+    assert_eq!(strip.parts[&3].lights, 0..0);
     Ok(())
 }
 
@@ -456,11 +460,12 @@ fn presets_and_playlists_are_told_apart() -> TestResult {
             "7": { "n": "", "win": "T=1" },
             "9": { "n": "Evening" },
             "12": { "n": "Calm", "playlist": { "ps": [] } },
+            "13": { "n": "Bright", "playlist": { "ps": 0 } },
             // Neither of the two, as somebody has written it.
             "14": { "n": "One", "playlist": { "ps": 5 } },
             "251": { "n": "Too far" },
             "x": { "n": "No number" },
-            "13": 5,
+            "15": 5,
         })
         .to_string()
         .as_bytes(),
@@ -469,7 +474,7 @@ fn presets_and_playlists_are_told_apart() -> TestResult {
     // Two of one name can be told apart by their number.
     assert_eq!(
         presets.presets.sorted(),
-        ["Calm", "Evening (1)", "Evening (9)", "Preset 7"]
+        ["Bright", "Calm", "Evening (1)", "Evening (9)", "Preset 7"]
     );
     assert_eq!(presets.presets.id("Evening (9)"), Some(9));
     assert_eq!(presets.presets.id("Evening"), None);
@@ -482,11 +487,20 @@ fn presets_and_playlists_are_told_apart() -> TestResult {
     Ok(())
 }
 
+/// Its lights are an area, with columns and rows.
+#[test]
+fn a_matrix_is_no_line() -> TestResult {
+    let mut both = both();
+    both["info"]["leds"]["matrix"] = json!({ "w": 12, "h": 5 });
+    assert!(report(&both)?.info.ok_or("no info")?.is_matrix);
+    Ok(())
+}
+
 /// Its configuration says which lights have a warm and a cold white of their own,
 /// and whether the strip mixes the two as it is told.
 #[test]
 fn the_white_of_a_part_can_be_mixed() -> TestResult {
-    let light = |start: u32, length: u32, kind: u8| json!({ "start": start, "len": length, "type": kind, "pin": [2] });
+    let light = |start, len, kind| json!({ "start": start, "len": len, "type": kind });
     let read = |more: &[(&str, Value)]| {
         let mut led = json!({ "cb": 30, "cr": false, "ins": [
             light(0, 30, 30), light(30, 30, 28), light(60, 9, 45), "?",

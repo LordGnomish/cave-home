@@ -59,6 +59,9 @@ impl Drop for Scratch {
     }
 }
 
+/// So long that a test would notice.
+pub const NEVER: Duration = Duration::from_secs(3600);
+
 /// Short pauses, and as much time for an answer as in a home: a busy computer
 /// is no reason for a strip to be gone.
 pub fn quick() -> Pace {

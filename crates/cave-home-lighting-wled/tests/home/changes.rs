@@ -2,16 +2,13 @@
 //! The home follows what somebody does in the app.
 
 use crate::strip::{Says, Strip, kitchen, television};
-use crate::support::{Changes, Hub, TestResult, call, impatient, quick};
+use crate::support::{Changes, Hub, NEVER, TestResult, call, impatient, quick};
 use cave_home_lighting_wled::home::Pace;
 use serde_json::json;
 use std::time::Duration;
 use tokio::runtime::Builder;
 
 const LIGHT: &str = "light.television";
-
-/// So long that a test would notice.
-const NEVER: Duration = Duration::from_secs(3600);
 
 /// The strip tells by itself: nobody asks it.
 #[tokio::test]

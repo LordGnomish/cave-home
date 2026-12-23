@@ -2,7 +2,7 @@
 //! What a strip is in the home.
 
 use crate::strip::{Says, Strip, kitchen, part, television, wired_with};
-use crate::support::{Hub, TestResult, impatient, quick};
+use crate::support::{Hub, NEVER, TestResult, impatient, quick};
 use cave_home_hub::State;
 use cave_home_lighting_wled::Lang;
 use cave_home_lighting_wled::home::Pace;
@@ -385,6 +385,27 @@ async fn a_strip_that_keeps_its_configuration_to_itself_is_there() -> TestResult
     hub.stop().await
 }
 
+/// Without a word from the strip in between.
+#[tokio::test]
+async fn a_strip_without_time_for_its_configuration_is_asked_again() -> TestResult {
+    let mut model = television();
+    model.info["leds"]["seglc"] = json!([7]);
+    model.config["hw"]["led"] = wired_with(28);
+    let strip = Strip::plug_in(model).await?;
+    strip.says_once("/json/cfg", Says::Text(503, String::new()));
+    let pace = Pace {
+        poll: NEVER,
+        heartbeat: NEVER,
+        ..quick()
+    };
+    let hub = Hub::at_pace(&[&strip], pace)?;
+    let modes = json!(["color_temp", "rgbww"]);
+    hub.until_it_has("light.television", "supported_color_modes", modes)
+        .await?;
+    assert_eq!(strip.times("GET /json/cfg"), 2);
+    hub.stop().await
+}
+
 /// As in Home Assistant: the choices stay, the values are not known.
 #[tokio::test]
 async fn a_light_that_is_off_has_no_values() -> TestResult {
@@ -539,6 +560,7 @@ async fn a_strip_that_is_updated_is_asked_again_what_it_can_do() -> TestResult {
 async fn a_strip_that_has_started_again_is_asked_for_everything() -> TestResult {
     let mut model = television();
     model.info["uptime"] = json!(5000);
+    model.info["leds"]["seglc"] = json!([7]);
     let strip = Strip::plug_in(model).await?;
     let hub = Hub::with(&[&strip])?;
     let id = "light.television";
@@ -548,15 +570,19 @@ async fn a_strip_that_has_started_again_is_asked_for_everything() -> TestResult 
         model.state["bri"] = json!(20);
     });
     hub.until_it_has(id, "brightness", json!(20)).await?;
-    let lists = ["/json/eff", "/json/pal", "/presets.json"].map(|page| format!("GET {page}"));
-    assert_eq!(lists.clone().map(|list| strip.times(&list)), [1; 3]);
+    let lists = ["/json/eff", "/json/pal", "/presets.json", "/json/cfg"];
+    let lists = lists.map(|page| format!("GET {page}"));
+    assert_eq!(lists.clone().map(|list| strip.times(&list)), [1; 4]);
     strip.app(|model| {
         model.info["uptime"] = json!(3);
         model.presets = json!({ "1": { "n": "Film" } });
     });
     hub.until_it_is("select.television_preset", "unknown")
         .await?;
-    assert_eq!(lists.map(|list| strip.times(&list)), [2; 3]);
+    for list in &lists {
+        strip.is_asked(list, 2).await?;
+    }
+    assert_eq!(lists.map(|list| strip.times(&list)), [2; 4]);
     hub.stop().await
 }
 

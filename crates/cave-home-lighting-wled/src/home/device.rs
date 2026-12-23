@@ -1035,6 +1035,55 @@ mod tests {
         Ok(())
     }
 
+    /// A strip counts whole seconds, and what it says can take a moment.
+    #[tokio::test]
+    async fn a_strip_that_is_slow_has_not_started_again() -> TestResult {
+        let mut bench = Bench::new("192.0.2.10".parse()?)?;
+        let (work, start) = (&mut bench.work, Instant::now());
+        let said = |seconds: u32| {
+            let state = json!({ "on": true, "bri": 9, "seg": [{ "id": 0 }] });
+            let info = json!({ "mac": MAC, "uptime": seconds });
+            Ok(json!({ "state": state, "info": info }).to_string().into())
+        };
+        work.looked(said(100), start)?;
+        // The milliseconds since then, how long it has been running, and whether
+        // it has started again.
+        for (after, seconds, expected) in [
+            (1000, 101, false),
+            (4900, 103, false),
+            (5000, 105, false),
+            (8100, 106, true),
+            (8200, 106, false),
+            (9000, 1, true),
+            (10_000, 2, false),
+        ] {
+            let now = start + Duration::from_millis(after);
+            work.effects
+                .learned(Some(Names::default()), now, Pace::default());
+            work.looked(said(seconds), now)?;
+            assert_eq!(work.effects.at, expected.then_some(now), "{after}");
+        }
+        Ok(())
+    }
+
+    /// One that has no such page is not asked for it all the time.
+    #[tokio::test]
+    async fn a_strip_need_not_say_how_it_is_connected() -> TestResult {
+        let mut bench = Bench::new("192.0.2.10".parse()?)?;
+        let (work, now) = (&mut bench.work, Instant::now());
+        for (answer, pause) in [
+            (Err(NoAnswer::Strange), None),
+            (Ok("no such page".into()), None),
+            (Err(NoAnswer::Busy), Some(1)),
+            (Err(NoAnswer::Silence), Some(2)),
+        ] {
+            work.answered(Errand::Wiring, answer, now)?;
+            assert_eq!(after(now, work.wiring.at), pause);
+            assert!(work.wiring.is_tried);
+        }
+        Ok(())
+    }
+
     /// Until it comes. After that the next one has short pauses again.
     #[test]
     fn a_list_that_does_not_come_is_asked_for_less_and_less() {
