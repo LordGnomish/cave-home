@@ -9,6 +9,7 @@ mod entities;
 mod lights;
 mod log;
 mod many;
+mod more;
 mod node;
 mod rules;
 mod support;

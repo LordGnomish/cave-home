@@ -3,6 +3,8 @@
 //! them: each text here was written by `aioesphomeapi` 44.24.1 (MIT) from the
 //! values next to it, which are this project's own.
 
+mod more;
+
 use cave_home_esphome::messages::*;
 use std::fmt::{Debug, Write};
 
@@ -623,6 +625,26 @@ fn a_message_is_read_by_its_number() -> TestResult {
         Listed Sensor ListEntitiesSensorResponse
         Listed Switch ListEntitiesSwitchResponse
         Listed TextSensor ListEntitiesTextSensorResponse
+        Listed MediaPlayer ListEntitiesMediaPlayerResponse
+        Listed AlarmControlPanel ListEntitiesAlarmControlPanelResponse
+        Listed Text ListEntitiesTextResponse
+        Listed Date ListEntitiesDateResponse
+        Listed Time ListEntitiesTimeResponse
+        Listed Event ListEntitiesEventResponse
+        Listed Valve ListEntitiesValveResponse
+        Listed DateTime ListEntitiesDateTimeResponse
+        Listed Update ListEntitiesUpdateResponse
+        Listed WaterHeater ListEntitiesWaterHeaterResponse
+        State MediaPlayer MediaPlayerStateResponse
+        State AlarmControlPanel AlarmControlPanelStateResponse
+        State Text TextStateResponse
+        State Date DateStateResponse
+        State Time TimeStateResponse
+        State Event EventResponse
+        State Valve ValveStateResponse
+        State DateTime DateTimeStateResponse
+        State Update UpdateStateResponse
+        State WaterHeater WaterHeaterStateResponse
         State BinarySensor BinarySensorStateResponse
         State Climate ClimateStateResponse
         State Cover CoverStateResponse
