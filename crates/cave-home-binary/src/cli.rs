@@ -8,6 +8,7 @@
 //! `agent` and `etcd` name the parts under the hood; the overview does not
 //! list these commands.
 
+use crate::automations::FILE_NAME as RULES;
 use crate::config::{ConfigLayer, Layer, LogLevel, NodeRole};
 use std::fmt;
 
@@ -26,6 +27,12 @@ pub enum Command {
     /// Carries the same CLI-flag config layer as [`Run`](Self::Run).
     Serve {
         role: ServeRole,
+        flags: Box<ConfigLayer>,
+    },
+    /// Look for mistakes in the rules of the home without starting anything:
+    /// in `file`, or in the one in the data folder.
+    CheckAutomations {
+        file: Option<String>,
         flags: Box<ConfigLayer>,
     },
     /// Show a short summary of how the home is doing. Not ready yet, like the
@@ -142,6 +149,7 @@ pub fn parse(argv: &[String]) -> Result<Command, ParseError> {
         "server" | "serve" => parse_serve(ServeRole::Server, rest),
         "agent" => parse_serve(ServeRole::Agent, rest),
         "etcd" => parse_serve(ServeRole::Etcd, rest),
+        "check-automations" => parse_check_automations(rest),
         "status" => no_args(rest, Command::Status),
         "version" => no_args(rest, Command::Version),
         "help" => Ok(Command::Help {
@@ -259,6 +267,32 @@ fn parse_flags(rest: &[String], command: &str) -> Result<FlagParse, ParseError> 
         }
     }
     Ok(FlagParse::Flags { flags, plan })
+}
+
+/// One file, or none, and `--data-dir`, which is that of `run`.
+fn parse_check_automations(rest: &[String]) -> Result<Command, ParseError> {
+    let mut flags = ConfigLayer::empty(Layer::Flags);
+    let mut file = None;
+    let mut it = rest.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "-h" | "--help" => {
+                return Ok(Command::Help {
+                    topic: Some("check-automations".to_string()),
+                });
+            }
+            "--data-dir" => flags.data_dir = Some(take(&mut it, arg)?),
+            other if other.starts_with('-') => {
+                return Err(ParseError::UnknownFlag(other.to_string()));
+            }
+            other if file.is_none() => file = Some(other.to_string()),
+            other => return Err(ParseError::UnexpectedArgument(other.to_string())),
+        }
+    }
+    Ok(Command::CheckAutomations {
+        file,
+        flags: Box::new(flags),
+    })
 }
 
 fn parse_config(rest: &[String]) -> Result<Command, ParseError> {
@@ -440,13 +474,33 @@ cave-home run — start your home
   They need the name and the password in the file device-sign-in.txt: the
   first start puts it in the data folder.
 
-  Your home follows the rules you write for it, and says at every start in
-  which file it looks for them. No device takes part in them yet. Cameras,
-  voice control and the dashboard are not ready yet.
+  Your home follows the rules you write for it: `cave-home help
+  check-automations` says in which file. No device takes part in them yet.
+  Cameras, voice control and the dashboard are not ready yet.
 
   Options:
 {NAME}{KIND_AND_DATA}{OWN_PORT}{DEVICES_AND_DETAIL}    --plan               show which parts would start, in which order, and
                          start nothing
+"
+        ),
+        Some("check-automations") => format!(
+            "\
+cave-home check-automations [file] — look for mistakes in your rules
+
+  Your home follows the rules in the file {RULES} in its data
+  folder. They are written as in Home Assistant, and your home reads them
+  when it starts: start it again after a change.
+
+  This command reads them in the same way and says what you have to change,
+  with the line and the rule. It changes nothing, and your home can keep
+  running. It cannot say whether your home has the devices in the rules: the
+  log says that when your home starts.
+
+  It ends with a failing exit code if there is a mistake or no file.
+
+  Options:
+    --data-dir <path>    where your home's data is (/var/lib/cave-home unless
+                         you say otherwise), if you name no file
 "
         ),
         Some("server" | "serve") => role_page(ServeRole::Server),
@@ -504,18 +558,19 @@ cave-home — your home, in one place
   Usage: cave-home <what-to-do> [options]
 
   What you can do:
-    run             start your home and keep it running
-    config check    make sure your settings are valid
-    config show     print your settings
-    version         show which build you are running
-    help <topic>    explain one of these commands
+    run                start your home and keep it running
+    check-automations  look for mistakes in your rules
+    config check       make sure your settings are valid
+    config show        print your settings
+    version            show which build you are running
+    help <topic>       explain one of these commands
 
   Not ready yet (each of these only says so, and changes nothing):
-    status          see how your home is doing
-    node list       show the parts that make up your home
-    node join       add this part to an existing home
-    backup          save a copy of your settings and history
-    restore         put your home back from a saved copy
+    status             see how your home is doing
+    node list          show the parts that make up your home
+    node join          add this part to an existing home
+    backup             save a copy of your settings and history
+    restore            put your home back from a saved copy
 
   Everything runs as one program on this node — one thing to install,
   one thing to update.
@@ -776,6 +831,36 @@ mod tests {
             parse(&argv(&["config", "edit"])),
             Err(ParseError::UnknownCommand(_))
         ));
+    }
+
+    #[test]
+    fn the_rules_to_check_are_a_file_or_those_in_the_data_folder() -> TestResult {
+        let command = |file: Option<&str>, data_dir: Option<&str>| {
+            let mut flags = ConfigLayer::empty(Layer::Flags);
+            flags.data_dir = data_dir.map(str::to_string);
+            Command::CheckAutomations {
+                file: file.map(str::to_string),
+                flags: Box::new(flags),
+            }
+        };
+        let cases: [(&[&str], Command); 5] = [
+            (&[], command(None, None)),
+            (&["rules.yaml"], command(Some("rules.yaml"), None)),
+            (&["--data-dir", "/srv/ch"], command(None, Some("/srv/ch"))),
+            (
+                &["--data-dir", "/srv/ch", "rules.yaml"],
+                command(Some("rules.yaml"), Some("/srv/ch")),
+            ),
+            (
+                &["rules.yaml", "--data-dir", "/srv/ch"],
+                command(Some("rules.yaml"), Some("/srv/ch")),
+            ),
+        ];
+        for (arguments, expected) in cases {
+            let line = [&["check-automations"], arguments].concat();
+            assert_eq!(parse(&argv(&line))?, expected, "{line:?}");
+        }
+        Ok(())
     }
 
     #[test]

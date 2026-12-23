@@ -10,8 +10,10 @@
 //! other K3s-style roles. `run --plan` prints the bring-up plan and boots
 //! nothing.
 
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use cave_home_binary::automations;
 use cave_home_binary::bootstrap::Plan;
 use cave_home_binary::cli::{self, Command, ServeRole};
 use cave_home_binary::config::{Config, ConfigLayer, Layer};
@@ -64,6 +66,13 @@ fn dispatch(command: &Command) -> ExitCode {
         },
         Command::Serve { role, flags } => match resolve(Some(flags)) {
             Ok(cfg) => boot(*role, &cfg),
+            Err(code) => code,
+        },
+        Command::CheckAutomations { file, flags } => match resolve(Some(flags)) {
+            Ok(cfg) => check_automations(&file.as_ref().map_or_else(
+                || Path::new(&cfg.data_dir).join(automations::FILE_NAME),
+                PathBuf::from,
+            )),
             Err(code) => code,
         },
         // The following surfaces are modelled in the pure-logic core but not
@@ -135,6 +144,21 @@ fn boot(role: ServeRole, cfg: &Config) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("cave-home: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Say what is wrong with the rules in the file at `path`, which are those of
+/// a home that may be running. This starts nothing.
+fn check_automations(path: &Path) -> ExitCode {
+    match automations::check(path) {
+        Ok(said) => {
+            println!("{said}");
+            ExitCode::SUCCESS
+        }
+        Err(said) => {
+            eprintln!("{said}");
             ExitCode::FAILURE
         }
     }

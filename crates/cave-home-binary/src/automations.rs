@@ -4,7 +4,8 @@
 //! A person writes them in [`FILE_NAME`] in the data folder, in the format of
 //! Home Assistant that [`cave_home_automation::rules`] reads. [`follow`] has
 //! the running home do what they say, once at every start: what changes in
-//! the file counts from the next start on.
+//! the file counts from the next start on. [`check`] reads a file in the same
+//! way without a home.
 //!
 //! # A mistake in the file
 //!
@@ -27,10 +28,10 @@
 
 mod missing;
 
-use cave_home_automation::rules::{self, MAX_BYTES, Note, Problem, ProblemKind, Rule};
+use cave_home_automation::rules::{self, MAX_BYTES, Note, Problem, ProblemKind, Rule, RuleFile};
 use cave_home_hub::{Home, Refused};
 use missing::Missing;
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -179,8 +180,8 @@ pub fn follow<L: FnMut(&str)>(home: &Home, data_dir: &Path, mut log: L) {
                 log(line);
             }
             format!(
-                "your home follows {} until {} is all right — correct it, and start your home \
-                 again",
+                "your home follows {} until {1} is all right — correct it, check it with \
+                 `cave-home check-automations {1}`, and start your home again",
                 before(home, &copy, &mut log),
                 path.display()
             )
@@ -214,16 +215,42 @@ fn before<L: FnMut(&str)>(home: &Home, copy: &Path, log: &mut L) -> String {
     "no rules".to_owned()
 }
 
+/// What `cave-home check-automations` says about the file at `path`.
+///
+/// The file is read as [`follow`] reads it, and nothing is changed, so a home
+/// can be running meanwhile. What that home does not have is not known here.
+///
+/// # Errors
+/// What it says about a file whose rules the home would not follow.
+pub fn check(path: &Path) -> Result<String, String> {
+    let (_, file) = read(path).map_err(|error| {
+        let mut said = error.to_string();
+        if !matches!(error, RulesError::Missing { .. }) {
+            let _ = write!(
+                said,
+                "\nyour home would follow none of the rules in {}",
+                path.display()
+            );
+        }
+        said
+    })?;
+    let mut said = String::new();
+    for note in &file.notes {
+        let _ = writeln!(said, "{}: {note}", name(path));
+    }
+    let (on, off) = on_and_off(&file.rules);
+    let _ = write!(said, "{} is all right: {}", path.display(), count(on));
+    if off > 0 {
+        let _ = write!(said, ", and {}", turned_off(off));
+    }
+    said.push_str(". Your home reads the file when it starts.");
+    Ok(said)
+}
+
 /// Have `home` follow the rules in the file at `path`.
 fn follow_file(home: &Home, path: &Path) -> Result<Followed, RulesError> {
-    let text = text_in(path)?;
-    let file = rules::from_text(&text).map_err(|problems| RulesError::Problems {
-        path: path.to_owned(),
-        problems,
-    })?;
-    let off = file.rules.iter().filter(|rule| !rule.config.enabled);
-    let off = off.count();
-    let on = file.rules.len() - off;
+    let (text, file) = read(path)?;
+    let (on, off) = on_and_off(&file.rules);
     let missing = missing::in_home(home, &file.rules);
     add(home, path, file.rules)?;
     Ok(Followed {
@@ -233,6 +260,18 @@ fn follow_file(home: &Home, path: &Path) -> Result<Followed, RulesError> {
         on,
         off,
     })
+}
+
+/// The text in the file at `path`, and what the reader makes of it.
+fn read(path: &Path) -> Result<(String, RuleFile), RulesError> {
+    let text = text_in(path)?;
+    match rules::from_text(&text) {
+        Ok(file) => Ok((text, file)),
+        Err(problems) => Err(RulesError::Problems {
+            path: path.to_owned(),
+            problems,
+        }),
+    }
 }
 
 fn text_in(path: &Path) -> Result<String, RulesError> {
@@ -310,16 +349,34 @@ fn verdict(path: &Path, followed: &Followed, copy: &Path) -> String {
         (0, _) => format!("your home follows no rules: those in {path} are turned off"),
         (on, 0) => format!("your home follows {} from {path}", count(on)),
         (on, off) => format!(
-            "your home follows {} from {path}; {off} more {} turned off",
+            "your home follows {} from {path}; {}",
             count(on),
-            if off == 1 { "is" } else { "are" }
+            turned_off(off)
         ),
     }
 }
 
-/// `1 rule`, `2 rules`.
+/// How many of `rules` are turned on, and how many are not.
+fn on_and_off(rules: &[Rule]) -> (usize, usize) {
+    let on = rules.iter().filter(|rule| rule.config.enabled).count();
+    (on, rules.len() - on)
+}
+
+/// `no rules`, `1 rule`, `2 rules`.
 fn count(rules: usize) -> String {
-    format!("{rules} rule{}", if rules == 1 { "" } else { "s" })
+    match rules {
+        0 => "no rules".to_owned(),
+        1 => "1 rule".to_owned(),
+        _ => format!("{rules} rules"),
+    }
+}
+
+/// `1 more is turned off`, `2 more are turned off`.
+fn turned_off(rules: usize) -> String {
+    format!(
+        "{rules} more {} turned off",
+        if rules == 1 { "is" } else { "are" }
+    )
 }
 
 /// Whether there is a file at `path`.
