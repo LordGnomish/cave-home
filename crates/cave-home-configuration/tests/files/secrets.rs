@@ -186,6 +186,71 @@ fn secrets_are_taken_out_of_the_words_of_others() -> TestResult {
     Ok(())
 }
 
+/// The home asks for a secret by its name when it starts the next time, and a
+/// part of one has none. Home Assistant does not take over a secret either.
+#[test]
+fn a_secret_is_not_taken_apart() -> TestResult {
+    let folder = Folder::with(&[
+        (
+            "configuration.yaml",
+            "a:\n  <<: !secret common\n  port: 1\nb: {<<: [{port: 1}, !secret common]}\n\
+             c: !include_dir_merge_list lists\nd: !include_dir_merge_named fields\n",
+        ),
+        (
+            "secrets.yaml",
+            "common: {host: rain-8-teapot}\nlist: [snow-3-kettle]\n",
+        ),
+        ("lists/a.yaml", "!secret list"),
+        ("fields/a.yaml", "!secret common"),
+    ])?;
+    let home = folder.read()?;
+    let nothing =
+        "`<<` takes over the fields of another block, as in `<<: *name`, and here is none";
+    for (section, expected) in [
+        ("a", &*format!("configuration.yaml, line 2: {nothing}")),
+        ("b", &*format!("configuration.yaml, line 4: {nothing}")),
+        (
+            "c",
+            "lists/a.yaml, line 1: this file has to be a list, and everything in it starts with a \
+             dash, because `!include_dir_merge_list` puts lists together",
+        ),
+        (
+            "d",
+            "fields/a.yaml, line 1: this file has to have fields with a name and a colon, because \
+             `!include_dir_merge_named` puts those together",
+        ),
+    ] {
+        assert_eq!(mistakes(&home, section)?, expected, "{section}");
+    }
+    Ok(())
+}
+
+/// In braces without quotes a text is a field, with nothing behind it.
+#[test]
+fn a_secret_that_is_a_field_by_a_slip_is_not_shown() -> TestResult {
+    let folder = Folder::with(&[
+        ("configuration.yaml", "x: !secret wifi\n"),
+        ("secrets.yaml", "wifi: {rain-8-teapot}\n"),
+    ])?;
+    let home = folder.read()?;
+    let found = Findings::default();
+    let block = content(&home, "x")?.block("a thing", &found);
+    let block = block.ok_or("no block")?;
+    assert_eq!(block.take("port", |node| node.to_whole(1..=65_535)), None);
+    block.finish();
+    let (problems, _) = found.finish();
+    assert_eq!(
+        crate::support::told(&problems),
+        "configuration.yaml, line 1: what is in the secret `wifi` has a field that a thing does \
+         not have"
+    );
+    assert_eq!(
+        home.without_secrets("no `rain-8-teapot` here"),
+        "no `the secret wifi` here"
+    );
+    Ok(())
+}
+
 /// A file outside of the folder of the home is not the household's.
 #[test]
 fn a_file_elsewhere_gets_no_secret() -> TestResult {
