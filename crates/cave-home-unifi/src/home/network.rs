@@ -120,10 +120,9 @@ pub fn remove_others(
             SWITCH => SWITCH,
             _ => continue,
         };
-        if !named.contains(&(domain, own.unique_id().to_owned())) {
-            if let Err(Refused::Stopped) = own.forget() {
-                return Err(Refused::Stopped);
-            }
+        let is_named = named.contains(&(domain, own.unique_id().to_owned()));
+        if !is_named && own.forget() == Err(Refused::Stopped) {
+            return Err(Refused::Stopped);
         }
     }
     Ok(())

@@ -371,6 +371,18 @@ impl AccessSide {
         }
     }
 
+    /// The door that an entry of the log is about: it is named there, or the device
+    /// at it is, or the hub that has said it.
+    fn door_of_log(&self, log: &Value, hub: &Value) -> Option<String> {
+        let targets = || log["target"].as_array().into_iter().flatten();
+        let named = targets().find(|target| target["type"] == "door");
+        let named = named.and_then(|door| self.door_meant(&door["id"]));
+        named.or_else(|| {
+            let mut devices = targets().map(|target| &target["id"]).chain([hub]);
+            devices.find_map(|device| self.door_of(device))
+        })
+    }
+
     fn hear_message(&mut self, message: &Value) -> std::result::Result<Next, Refused> {
         let data = &message["data"];
         let word = |value: &Value| value.as_str().unwrap_or_default().to_owned();
@@ -450,20 +462,11 @@ impl AccessSide {
             }
             "access.logs.add" => {
                 let log = &data["_source"];
-                let targets = || log["target"].as_array().into_iter().flatten();
-                let named = targets().find(|target| target["type"] == "door");
-                let door = named
-                    .and_then(|door| self.door_meant(&door["id"]))
-                    .or_else(|| {
-                        let devices = targets().map(|target| &target["id"]);
-                        devices
-                            .chain([&message["event_object_id"]])
-                            .find_map(|device| self.door_of(device))
-                    });
-                let Some(door) = door else {
+                let Some(door) = self.door_of_log(log, &message["event_object_id"]) else {
                     return Ok(Next::Listen);
                 };
-                let way = targets().find(|target| target["id"] == "door_entry_method");
+                let mut targets = log["target"].as_array().into_iter().flatten();
+                let way = targets.find(|target| target["id"] == "door_entry_method");
                 let details = passage(
                     &log["actor"]["display_name"],
                     &log["authentication"]["credential_provider"],

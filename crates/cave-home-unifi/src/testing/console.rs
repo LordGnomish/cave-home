@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A console for the tests: HTTPS and WebSocket on 127.0.0.1, with a
-//! certificate made for the run. It checks who asks, as a console does, knows
-//! the things of the house, does what it is told and says what changes.
+//! A console for the tests: HTTPS and WebSocket on 127.0.0.1.
+//!
+//! Its certificate is made for the run. It checks who asks, as a console does,
+//! knows the things of the house, does what it is told and says what changes.
 
 use super::{TestError, within};
 use futures_util::{SinkExt, StreamExt};

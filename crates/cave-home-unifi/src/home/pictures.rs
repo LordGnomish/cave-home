@@ -66,10 +66,12 @@ impl Pictures {
 
     /// The id at the console of the camera that has this entity id now.
     fn camera(&self, entity_id: &str) -> Option<String> {
+        let has_it = |own: &OwnEntity| own.id().as_deref() == Some(entity_id);
         let cameras = self.cameras.lock();
-        let mut cameras = cameras.iter();
-        let found = cameras.find(|(_, own)| own.id().as_deref() == Some(entity_id));
-        found.map(|(id, _)| id.clone())
+        let found = cameras.iter().find(|(_, own)| has_it(own));
+        let id = found.map(|(id, _)| id.clone());
+        drop(cameras);
+        id
     }
 
     /// What the camera with this entity id, `camera.front_door` say, sees now.

@@ -372,8 +372,10 @@ impl ReqwestTransport {
 }
 
 /// The certificate of whatever answers at `url`, for a person who has to say
-/// whether that is the console. It is asked for its first page only, and not
-/// told who asks: there is no name, no password and no key in that.
+/// whether that is the console.
+///
+/// It is asked for its first page only, and not told who asks: there is no name,
+/// no password and no key in that.
 ///
 /// # Errors
 /// Nobody answers there, or without a certificate.

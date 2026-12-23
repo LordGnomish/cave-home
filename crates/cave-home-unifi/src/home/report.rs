@@ -205,18 +205,18 @@ impl Report {
                 )
             }
             Trouble::OtherCertificate(found) => {
-                let (than, then) = self.file.as_ref().map_or_else(
+                let (than, what_to_do) = self.file.as_ref().map_or_else(
                     || {
-                        let then = "write the fingerprint of the new one there";
-                        ("the one in the settings of your home", then.to_owned())
+                        let there = "write the fingerprint of the new one there";
+                        ("the one in the settings of your home", there.to_owned())
                     },
                     |file| ("before", format!("delete the file `{}`", file.display())),
                 );
                 format!(
                     "the console at `{}` cannot show that it is your UniFi console: its \
                      certificate is another one than {than}, so your home does not talk to it. If \
-                     you have replaced it or set it up anew, {then} and start your home again. The \
-                     new certificate has the fingerprint {found}",
+                     you have replaced it or set it up anew, {what_to_do} and start your home \
+                     again. The new certificate has the fingerprint {found}",
                     self.address
                 )
             }

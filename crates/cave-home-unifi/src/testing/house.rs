@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The house of the tests: Mira and Jonas with their phones, Edda with a
-//! tablet, a visitor, a television, cameras at the front door and in the yard,
-//! and two doors. All of it is invented, and the addresses are those for
-//! documentation (RFC 7042, RFC 5737).
+//! The house of the tests.
+//!
+//! There are Mira and Jonas with their phones, Edda with a tablet, a visitor, a
+//! television, cameras at the front door and in the yard, and two doors. All of
+//! it is invented, and the addresses are those for documentation (RFC 7042,
+//! RFC 5737).
 
 use super::console::{Things, seconds_ago};
 use serde_json::{Value, json};
