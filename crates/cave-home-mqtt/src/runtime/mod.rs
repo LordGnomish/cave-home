@@ -1875,6 +1875,114 @@ mod tests {
         Ok(())
     }
 
+    // ---- the stop of the server ---------------------------------------------
+    //
+    // 5.0 §3.1.2.5: the Will is published when "The Server closes the Network
+    // Connection without first receiving a DISCONNECT packet with a Reason
+    // Code 0x00", "after the Network Connection is subsequently closed"
+    // [MQTT-3.1.2-8]; 3.1.1 [MQTT-3.1.2-8] says the same of every connection
+    // that ends without a DISCONNECT.
+
+    /// The DISCONNECT a writer is handed when the server stops: Reason Code
+    /// 0x8B (5.0 §3.14.2.1).
+    fn server_shutting_down() -> Handed {
+        Handed::Packet(PacketV5::Disconnect(DisconnectV5 {
+            reason_code: ReasonCode::ServerShuttingDown,
+            properties: vec![],
+        }))
+    }
+
+    #[tokio::test]
+    async fn a_stop_closes_every_connection_and_publishes_the_wills_after_that() -> TestResult {
+        let hub = Hub::new(Broker::new(BrokerConfig::default(), open()));
+        let (mut watcher, watching) = watcher(&mut *hub.state.lock().await)?;
+        // Two lamps with a Will that is to be retained.
+        let mut lamps = Vec::new();
+        for client_id in ["lamp-1", "lamp-2"] {
+            let lamp = Connection::new();
+            let mut hello = connect(client_id, Some(b"lost"), None);
+            hello.will = hello.will.map(|will| Will {
+                retain: true,
+                ..will
+            });
+            let registration = hub
+                .connect(hello, &lamp.outbox, LIMITS)
+                .await
+                .ok_or("a lamp was refused")?;
+            lamps.push((lamp, registration));
+        }
+
+        hub.stop().await;
+
+        // Every connection is handed the DISCONNECT and the end. The
+        // watcher, which is subscribed to everything, is not handed a Will:
+        // its own connection was closed by then.
+        assert_eq!(watcher.handed(), [server_shutting_down(), Handed::Close]);
+        for (lamp, _) in &mut lamps {
+            assert_eq!(
+                lamp.handed(),
+                [
+                    connack(ReasonCode::Success),
+                    server_shutting_down(),
+                    Handed::Close
+                ]
+            );
+        }
+        // The Wills have been published: the broker has stored both.
+        let state = hub.state.lock().await;
+        assert_eq!(state.broker.retained_count(), 2);
+        assert!(state.conns.is_empty());
+        drop(state);
+
+        // Nothing the connections still send reaches the broker, and their
+        // end has no consequences.
+        assert!(!hub.handle(&watching, PacketV5::PingReq).await);
+        for (lamp, registration) in &mut lamps {
+            hub.state.lock().await.disconnect(registration);
+            assert_eq!(lamp.handed(), []);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_will_that_a_disconnect_discarded_is_not_published_by_a_stop() -> TestResult {
+        let hub = Hub::new(Broker::new(BrokerConfig::default(), open()));
+        let lamp = Connection::new();
+        let mut hello = connect("lamp", Some(b"lost"), None);
+        hello.will = hello.will.map(|will| Will {
+            retain: true,
+            ..will
+        });
+        let registration = hub
+            .connect(hello, &lamp.outbox, LIMITS)
+            .await
+            .ok_or("the lamp was refused")?;
+        // 5.0 [MQTT-3.14.4-3]: Reason Code 0x00 discards the Will.
+        let goodbye = PacketV5::Disconnect(DisconnectV5 {
+            reason_code: ReasonCode::Success,
+            properties: vec![],
+        });
+        assert!(hub.handle(&registration, goodbye).await);
+
+        hub.stop().await;
+        assert_eq!(hub.state.lock().await.broker.retained_count(), 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_connect_that_arrives_after_the_stop_is_not_answered() -> TestResult {
+        let hub = Hub::new(Broker::new(BrokerConfig::default(), open()));
+        hub.stop().await;
+        // 5.0 [MQTT-3.14.0-1]: no DISCONNECT before a CONNACK that accepts.
+        let mut lamp = Connection::new();
+        let refused = hub.connect(connect("lamp", None, None), &lamp.outbox, LIMITS);
+        assert!(refused.await.is_none());
+        assert_eq!(lamp.handed(), []);
+        // The broker has not seen it.
+        assert_eq!(hub.state.lock().await.broker.session_count(), 0);
+        Ok(())
+    }
+
     /// Upper bound for a step of a test that waits for a listener to act.
     const WAIT: Duration = Duration::from_secs(30);
 
