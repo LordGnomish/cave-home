@@ -1482,8 +1482,8 @@ fn delayed_dier() -> ConnectV5 {
 #[test]
 fn a_delayed_will_fares_after_a_disconnect_as_it_does_on_connection_loss() {
     // Whatever the broker does with a Will Delay Interval when the
-    // connection is lost (today it publishes at once), it does the same
-    // after a DISCONNECT that leaves the will in place.
+    // connection is lost (without the time, as here, it publishes at once),
+    // it does the same after a DISCONNECT that leaves the will in place.
     let mut lost = watched_broker();
     lost.connect(delayed_dier());
     let on_connection_loss = lost.network_disconnect("dier");

@@ -3,10 +3,11 @@
 //!
 //! The broker has no clock. It is told the time with everything that is done
 //! with it ([`Hub::enter`]), and when nothing is done, something can still be
-//! due: the session of a client that does not come back ends at a certain
-//! moment ([`Broker::next_due`](crate::broker::Broker::next_due)). The timer
-//! waits for that moment, and only for the next one, however many sessions
-//! are stored. It does not look in between.
+//! due: when a client does not come back, its Will is published and its session
+//! ends at a certain moment
+//! ([`Broker::next_due`](crate::broker::Broker::next_due)). The timer waits for
+//! that moment, and only for the next one, however many sessions are stored. It
+//! does not look in between.
 //!
 //! It has no task of its own. Every `serve_*` call of the server would keep it
 //! next to accepting connections, and one at a time does; when that one ends,

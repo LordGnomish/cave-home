@@ -30,8 +30,8 @@
 //!
 //! The broker core has no clock. It is told the time with everything that is
 //! done with it, and one timer waits for the moment at which something is due
-//! although nothing is done: a session ends then whose client has not come
-//! back.
+//! although nothing is done: the session of a client ends that has not come
+//! back, or its Will is published.
 //!
 //! A listener goes on after an error of `accept` that passes, and ends when
 //! its listening socket cannot be used ([`accept`]).
@@ -211,6 +211,13 @@ struct State {
 }
 
 impl State {
+    /// Tell the broker the time, and send what that makes it send: the Wills
+    /// that have been held back until now ([`Broker::advance`]).
+    fn advance(&mut self, now: Instant) {
+        let actions = self.broker.advance(now.into_std());
+        self.apply(actions);
+    }
+
     /// Whether `registration` is still the connection its client identifier
     /// is registered under. It no longer is once the session has been taken
     /// over or the broker has had the connection closed.
@@ -440,7 +447,9 @@ impl State {
     /// Code 0x00" (5.0 §3.1.2.5), after the connection has been closed
     /// (`[MQTT-3.1.2-8]` in both versions). The server MAY put that off to
     /// its next start (§3.1.2.5 in both versions); it does not, because it
-    /// keeps nothing for a next start. All connections are closed before
+    /// keeps nothing for a next start. Only a Will that has to wait for its
+    /// Will Delay Interval is not published: its session would go on, and
+    /// goes together with the server. All connections are closed before
     /// the first Will is published, so a Will reaches the retained messages
     /// and the stored sessions, and no client: one that has been sent
     /// DISCONNECT must not be sent anything after it (5.0
@@ -566,7 +575,7 @@ impl Hub {
     /// Do `work` under the lock of the state. Everything that is done with the
     /// broker and the registry is done here.
     ///
-    /// The broker is told the time first ([`Broker::advance`]): a session whose
+    /// The broker is told the time first ([`State::advance`]): a session whose
     /// end has come is not there any more, although the [`timer`] may not have
     /// had its turn yet.
     ///
@@ -579,7 +588,7 @@ impl Hub {
     /// can take its time.
     async fn enter<R>(&self, work: impl FnOnce(&mut State) -> R + Send) -> R {
         let mut state = self.state.lock().await;
-        state.broker.advance(Instant::now().into_std());
+        state.advance(Instant::now());
         for registration in self.departed.take() {
             state.disconnect(&registration);
         }
@@ -1088,8 +1097,13 @@ impl Limits {
 /// ([`with_max_stored_sessions`](Self::with_max_stored_sessions)). The server
 /// stores nothing on disk: a [stop](Self::stop) ends all of them.
 ///
-/// The `serve_*` calls see to it that a session ends on time also when nothing
-/// else happens, with one timer between them.
+/// The Will of a 5.0 client that names a Will Delay Interval is published when
+/// that has passed since the connection was lost, or when the session ends, and
+/// not at all if the client is back before (5.0 §3.1.3.2.2). So a device that
+/// loses its connection for a moment is not reported as gone.
+///
+/// The `serve_*` calls see to it that both happen on time also when nothing
+/// else does, with one timer between them.
 ///
 /// # The log
 ///
@@ -1631,7 +1645,9 @@ impl Server {
     /// `[MQTT-3.1.2-8]`), after all connections have been closed. No client
     /// is therefore sent the Will of another one. Both standards allow a
     /// server that shuts down to publish the Wills after its next start
-    /// (§3.1.2.5); this one does not, it stores nothing for a next start.
+    /// (§3.1.2.5); this one does not, it stores nothing for a next start. That
+    /// is also why the Wills that wait for their Will Delay Interval (5.0
+    /// §3.1.3.2.2) go with it.
     ///
     /// A [`LocalClient`] is ended as well: it can still take the messages
     /// that wait for it, and is not sent the Wills either. The stop does not

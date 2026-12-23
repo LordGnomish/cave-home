@@ -185,48 +185,62 @@ impl Broker {
 
     // ---- The time --------------------------------------------------------
 
-    /// Tell the broker what time it is. The sessions end whose Session Expiry
-    /// Interval has passed since their client left, with their subscriptions
-    /// and messages (§4.1.1 `[MQTT-4.1.0-2]`).
+    /// Tell the broker what time it is. For the clients that are away:
+    ///
+    /// * the sessions end whose Session Expiry Interval has passed since the
+    ///   client left, with their subscriptions and messages (§4.1.1
+    ///   `[MQTT-4.1.0-2]`);
+    /// * the Wills are published whose Will Delay Interval has passed, or whose
+    ///   session ends before that (§3.1.3.2.2).
     ///
     /// Call it before every packet and every end of a connection that is
     /// brought to the broker, and at [`Self::next_due`]. What happens in
-    /// between happens at the time that was told last. A broker that is never
-    /// told the time keeps every session until there are too many. When it is
-    /// told for the first time, the clients that are away count as having left
-    /// at that moment. Time does not go back: an earlier `now` than the last
-    /// one changes nothing.
-    pub fn advance(&mut self, now: Instant) {
-        match self.now.replace(now) {
-            Some(before) if before > now => self.now = Some(before),
-            Some(_) => {}
-            None => {
-                let left: Vec<String> = self.away.clients().map(str::to_owned).collect();
-                for client_id in left {
-                    let end = self.end_of(&client_id);
-                    self.away.set_due(&client_id, end);
-                }
+    /// between happens at the time that was told last. Time does not go back:
+    /// an earlier `now` than the last one changes nothing.
+    ///
+    /// A broker that is never told the time keeps every session until there
+    /// are too many, and publishes every Will without a delay. When it is told
+    /// for the first time, the clients that are away count as having left at
+    /// that moment.
+    pub fn advance(&mut self, now: Instant) -> Vec<Action> {
+        let now = self.now.map_or(now, |before| before.max(now));
+        if self.now.replace(now).is_none() {
+            let left: Vec<String> = self.away.clients().map(str::to_owned).collect();
+            for client_id in left {
+                let end = self.end_of(&client_id);
+                self.away.set_end(&client_id, end);
             }
         }
-        while let Some(client_id) = self.due() {
-            self.end_session(&client_id);
+        let mut actions = Vec::new();
+        while let Some(client_id) = self.due(now) {
+            if self.away.has_ended(&client_id, now) {
+                self.end_session(&client_id);
+            } else {
+                self.away.release_will(&client_id);
+            }
+            self.publish_will_of(&client_id, &mut actions);
         }
+        actions
     }
 
-    /// When the next session ends unless its client comes back: the moment at
-    /// which [`Self::advance`] is to be called at the latest. `None` when no
-    /// session is going to end by itself.
+    /// When the next session ends or the next Will is published unless the
+    /// client comes back: the moment at which [`Self::advance`] is to be called
+    /// at the latest. `None` when nothing is going to happen by itself.
     #[must_use]
     pub fn next_due(&self) -> Option<Instant> {
         self.away.next_due().map(|(due, _)| due)
     }
 
-    /// A client whose session is due.
-    fn due(&self) -> Option<String> {
+    /// A client for which there is something to be done at `now`.
+    fn due(&self, now: Instant) -> Option<String> {
         let (due, client_id) = self.away.next_due()?;
-        self.now
-            .is_some_and(|now| due <= now)
-            .then(|| client_id.to_owned())
+        (due <= now).then(|| client_id.to_owned())
+    }
+
+    /// So many seconds from now. `None` when the broker does not know the time.
+    fn after(&self, seconds: u32) -> Option<Instant> {
+        let wait = Duration::from_secs(u64::from(seconds));
+        self.now.and_then(|now| now.checked_add(wait))
     }
 
     /// When the session of `client_id` ends if its client has left now: when
@@ -235,9 +249,7 @@ impl Broker {
     fn end_of(&self, client_id: &str) -> Option<Instant> {
         match self.sessions.get(client_id)?.session_expiry_secs {
             u32::MAX => None,
-            seconds => self
-                .now?
-                .checked_add(Duration::from_secs(u64::from(seconds))),
+            seconds => self.after(seconds),
         }
     }
 
@@ -285,15 +297,10 @@ impl Broker {
         // §3.1.4 — a second connection with the same id takes over.
         let old_will = self.take_over(&client_id, c.clean_start, &mut actions);
 
+        let session_present = self.sessions.contains_key(&client_id);
         // §3.1.2.11.2 — "If the Session Expiry Interval is absent the value 0
         // is used."
         let session_expiry = session_expiry_property(&c.properties).unwrap_or(0);
-        let session_present = if c.clean_start {
-            self.end_session(&client_id);
-            false
-        } else {
-            self.sessions.contains_key(&client_id)
-        };
 
         let will = c.will.take();
         {
@@ -341,7 +348,7 @@ impl Broker {
         // that, and the session may itself be subscribed to its topic. A
         // session that ended has no subscriptions left.
         if let Some(w) = old_will {
-            actions.extend(self.publish_will(&client_id, &w));
+            self.publish_will(&client_id, w, &mut actions);
         }
         actions
     }
@@ -366,25 +373,26 @@ impl Broker {
     /// to be closed (`Drop`), and its Will is published as §3.1.2.5
     /// describes.
     ///
-    /// The session of the existing connection ends with that connection
-    /// when the new CONNECT has Clean Start 1, or when the existing
-    /// connection has a Session Expiry Interval of 0 or none: such a
-    /// session "ends when the Network Connection is closed" (§3.1.2.11.2),
-    /// and a 3.1.1 session started with `CleanSession` 1 is one (3.1.1
-    /// `[MQTT-3.1.2-6]`). Its state is discarded here: the subscriptions,
-    /// the messages that are not completely acknowledged, and whatever
-    /// else the session holds (§4.1). The CONNECT then starts a new
+    /// The session of the client ends when the new CONNECT has Clean Start 1,
+    /// whether or not the client is connected (§3.1.2.4 `[MQTT-3.1.2-4]`), or
+    /// when the existing connection has a Session Expiry Interval of 0 or none:
+    /// such a session "ends when the Network Connection is closed"
+    /// (§3.1.2.11.2), and a 3.1.1 session started with `CleanSession` 1 is one
+    /// (3.1.1 `[MQTT-3.1.2-6]`). Its state is discarded here: the
+    /// subscriptions, the messages that are not completely acknowledged, and
+    /// whatever else the session holds (§4.1). The CONNECT then starts a new
     /// session, and its CONNACK has Session Present 0 (`[MQTT-3.2.2-3]`).
     /// Any other session continues on the new connection.
     ///
-    /// Returns the Will if it is to be published. It is not, and is
-    /// discarded, when the session continues and the Will has a Will Delay
-    /// Interval other than 0, which a new connection to the session cancels
-    /// (§3.1.3.2.2 `[MQTT-3.1.3-9]`). A 3.1.1 Will has no delay and is
-    /// always published (3.1.1 `[MQTT-3.1.2-8]`).
-    ///
-    /// Whether or not a connection is taken over, the Will stored under the
-    /// client identifier does not outlive the CONNECT.
+    /// Returns the Will if it is to be published. That is the Will of the
+    /// existing connection, or one that is still held back, or that of a
+    /// connection whose client has sent DISCONNECT and whose end the broker has
+    /// not heard of yet. It is not published, and is discarded, when the
+    /// session continues and the Will has a Will Delay Interval other than 0,
+    /// which a new connection to the session cancels (§3.1.3.2.2
+    /// `[MQTT-3.1.3-9]`). A 3.1.1 Will has no delay and is always published
+    /// (3.1.1 `[MQTT-3.1.2-8]`). So the Will stored under the client identifier
+    /// does not outlive the CONNECT.
     fn take_over(
         &mut self,
         client_id: &str,
@@ -392,12 +400,15 @@ impl Broker {
         actions: &mut Vec<Action>,
     ) -> Option<Will> {
         let will = self.wills.remove(client_id);
-        let existing = self.sessions.get(client_id).filter(|s| s.connected)?;
-        let session_ends = clean_start || existing.session_expiry_secs == 0;
-        actions.push(Action::Drop {
-            client_id: client_id.to_owned(),
-            reason: ReasonCode::SessionTakenOver,
-        });
+        let session = self.sessions.get(client_id);
+        if session.is_some_and(|s| s.connected) {
+            actions.push(Action::Drop {
+                client_id: client_id.to_owned(),
+                reason: ReasonCode::SessionTakenOver,
+            });
+        }
+        // One that is not there has ended with the DISCONNECT.
+        let session_ends = clean_start || session.is_none_or(|s| s.session_expiry_secs == 0);
         if session_ends {
             self.end_session(client_id);
         }
@@ -872,8 +883,9 @@ impl Broker {
         if d.reason_code == ReasonCode::Success {
             self.wills.remove(client_id);
         }
-        self.detach(client_id);
-        vec![]
+        let mut actions = Vec::new();
+        self.detach(client_id, &mut actions);
+        actions
     }
 
     /// The network connection of `client_id` has ended: its session is stored
@@ -881,15 +893,43 @@ impl Broker {
     /// discarded it (§3.1.2.5 `[MQTT-3.1.2-8]`: "after the Network Connection is
     /// subsequently closed"). If the stored session is subscribed to the Will,
     /// it waits there like any other message.
+    ///
+    /// A Will with a Will Delay Interval is held back as long as the session is
+    /// stored, and [`Self::advance`] publishes it when the interval has passed
+    /// or the session ends (§3.1.3.2.2). A client that is back before that was
+    /// never gone.
     pub fn network_disconnect(&mut self, client_id: &str) -> Vec<Action> {
-        self.detach(client_id);
-        let will = self.wills.remove(client_id);
-        will.map_or_else(Vec::new, |will| self.publish_will(client_id, &will))
+        let mut actions = Vec::new();
+        self.detach(client_id, &mut actions);
+        if !self.holds_back_the_will(client_id) {
+            self.publish_will_of(client_id, &mut actions);
+        }
+        actions
+    }
+
+    /// Hold the Will of `client_id` back if it has a delay and the session is
+    /// stored. Returns whether that is so.
+    fn holds_back_the_will(&mut self, client_id: &str) -> bool {
+        let will = self.wills.get(client_id);
+        let delay = will.map_or(0, |will| will_delay_from(&will.properties));
+        self.after(delay)
+            .is_some_and(|moment| delay != 0 && self.away.hold_will(client_id, moment))
+    }
+
+    /// Publish the Will of `client_id` if there is one.
+    fn publish_will_of(&mut self, client_id: &str, actions: &mut Vec<Action>) {
+        if let Some(will) = self.wills.remove(client_id) {
+            self.publish_will(client_id, will, actions);
+        }
     }
 
     /// §3.1.2.5 — publish `will`, the Will Message of `client_id`: stored if
-    /// it is to be retained, and routed to the matching subscriptions.
-    fn publish_will(&mut self, client_id: &str, will: &Will) -> Vec<Action> {
+    /// it is to be retained, and routed to the matching subscriptions. It has
+    /// the Will Properties but for the Will Delay Interval, which is about when
+    /// to publish it and no property of a message (§3.1.3.2, Table 2-4).
+    fn publish_will(&mut self, client_id: &str, mut will: Will, actions: &mut Vec<Action>) {
+        will.properties
+            .retain(|p| !matches!(p, Property::WillDelayInterval(_)));
         if will.retain && self.config.retain_available {
             self.retained.apply(
                 &will.topic,
@@ -900,7 +940,7 @@ impl Broker {
                 },
             );
         }
-        let (_n, actions) = self.route_publish(
+        let (_n, routed) = self.route_publish(
             Some(client_id),
             &will.topic,
             will.qos,
@@ -908,13 +948,13 @@ impl Broker {
             &will.properties,
             will.retain,
         );
-        actions
+        actions.extend(routed);
     }
 
     /// The client `client_id` is not connected any more. Its session is stored,
     /// or ends with the connection if its Session Expiry Interval is 0
     /// (§3.1.2.11.2).
-    fn detach(&mut self, client_id: &str) {
+    fn detach(&mut self, client_id: &str, actions: &mut Vec<Action>) {
         let Some(sess) = self.sessions.get_mut(client_id) else {
             return;
         };
@@ -931,7 +971,7 @@ impl Broker {
         if is_stored {
             let end = self.end_of(client_id);
             self.away.insert(client_id, end);
-            self.end_those_away_longest();
+            self.end_those_away_longest(actions);
         } else {
             self.end_session(client_id);
         }
@@ -940,17 +980,20 @@ impl Broker {
     /// End the sessions of the clients that have been away longest, as far as
     /// more are stored than the limit allows (§4.1.1, non-normative: "Stored
     /// Session State can be discarded as a result of an administrator action,
-    /// including an automated response to defined conditions").
-    fn end_those_away_longest(&mut self) {
+    /// including an automated response to defined conditions"). A Will that was
+    /// held back is published then.
+    fn end_those_away_longest(&mut self, actions: &mut Vec<Action>) {
         while self.away.len() > self.limits.max_stored_sessions.max(1) {
             let Some(client_id) = self.away.longest().map(str::to_owned) else {
                 return;
             };
             self.end_session(&client_id);
+            self.publish_will_of(&client_id, actions);
         }
     }
 
-    /// The session of `client_id` ends: everything that is kept for it goes.
+    /// The session of `client_id` ends: everything that is kept for it goes,
+    /// but for its Will, which is still to be published.
     fn end_session(&mut self, client_id: &str) {
         self.sessions.remove(client_id);
         self.away.remove(client_id);
