@@ -180,9 +180,9 @@ which address of the computer:
   sign-in. Devices without Tasmota can use it to reach one another; the home
   does not know them yet.
 - **127.0.0.1:6443**, the home's own port, for programs on this computer such
-  as `cargo run --bin cavehomectl -- get nodes`. It does not ask for a sign-in
-  yet: whoever reaches it can change the home. Think of that before you open
-  it to other computers.
+  as `cargo run --bin cavehomectl -- get nodes`. A web page gets no answer
+  there. It does not ask for a sign-in yet: whoever reaches it can change the
+  home. Think of that before you open it to other computers.
 
 There are no cameras and no voice control yet, and some commands are not
 ready, `status` and `backup` among them: `cargo run --bin cave-home -- help`

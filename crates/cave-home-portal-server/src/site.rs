@@ -6,6 +6,7 @@ use crate::answer::{self, Answer};
 use crate::events::Events;
 use crate::form::Form;
 use crate::language;
+use crate::message::Message;
 use crate::origin::Origins;
 use crate::sessions::{Cookie, Sessions, SignedIn};
 use crate::settings::DeviceAccess;
@@ -28,13 +29,10 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-/// The page for signing in with the name that everybody has.
-const FIRST: Entry<'_> = Entry::First {
-    name: People::USER_NAME,
-};
-
 /// The pages of one home.
 pub struct Site {
+    /// What the home is called, if it has a name.
+    pub name: Option<String>,
     pub sign_in: SignIn,
     pub device_sign_in: DeviceAccess,
     pub home: Home,
@@ -47,7 +45,11 @@ pub struct Site {
 /// Whoever has sent a request, as far as it says.
 struct Reader {
     lang: Lang,
+    /// How the pages look, with the name of the home.
+    theme: Theme,
     cookies: Vec<Cookie>,
+    /// What the page for signing in has to say.
+    message: Option<Message>,
 }
 
 impl Site {
@@ -56,9 +58,12 @@ impl Site {
         let Some(host) = host(&request).map(str::to_owned) else {
             return answer::nothing(StatusCode::BAD_REQUEST);
         };
+        let lang = language::of_reader(request.headers());
         let reader = Reader {
-            lang: language::of_reader(request.headers()),
+            lang,
+            theme: self.theme(lang),
             cookies: Cookie::of(request.headers()),
+            message: Message::of(request.headers()),
         };
         let path = request.uri().path();
         match *request.method() {
@@ -79,13 +84,26 @@ impl Site {
         }
     }
 
+    fn theme(&self, lang: Lang) -> Theme {
+        let mut theme = Theme::default_in(lang);
+        if let Some(name) = &self.name {
+            theme.brand.clone_from(name);
+        }
+        theme
+    }
+
     /// The page for signing in. Whoever is in already is led home: this address
     /// is what somebody keeps, or sends to the others.
     fn entrance(&self, reader: &Reader) -> Answer {
         if self.find(reader.cookies.clone()).is_some() {
             return answer::see_other(serving::HOME);
         }
-        reader.entrance(StatusCode::OK, FIRST)
+        let Some(message) = reader.message else {
+            let name = People::USER_NAME;
+            return reader.entrance(StatusCode::OK, Entry::First { name });
+        };
+        let page = reader.entrance(StatusCode::OK, message.entry());
+        answer::with_cookie(page, &Message::no_cookie())
     }
 
     /// Who comes with these cookies, `None` if nobody is signed in with one of
@@ -102,7 +120,7 @@ impl Site {
         let view = View::of(&self.home);
         let lang = reader.lang;
         let html = Pages {
-            theme: &Theme::default_in(lang),
+            theme: &reader.theme,
             lang,
             form_token: &signed_in.cookie.form_token(),
         }
@@ -181,22 +199,24 @@ impl Site {
         }
         let Some(form) = form(request, &reader.cookies).await else {
             // Whoever is in already has only opened an old page.
-            return if self.find(reader.cookies.clone()).is_some() {
-                answer::see_other(serving::HOME)
-            } else {
-                reader.entrance(StatusCode::FORBIDDEN, FIRST)
-            };
+            if self.find(reader.cookies.clone()).is_some() {
+                return answer::see_other(serving::HOME);
+            }
+            // A browser that keeps no cookies would not bring the message to
+            // the next page either, so this one has it.
+            if reader.cookies.is_empty() {
+                let name = People::USER_NAME;
+                return reader.entrance(StatusCode::FORBIDDEN, Entry::NoCookie { name });
+            }
+            return answer::sign_in_once_more(Message::Failed);
         };
-        let name = form.field(field::NAME).unwrap_or_default();
         let password = form.field(field::PASSWORD).unwrap_or_default();
         let is_right = || sign_in::is_right(&self.sign_in, password);
         match self.tries.look_at(address, is_right).await {
             Tried::Right => {}
-            Tried::Wrong => return reader.entrance(StatusCode::FORBIDDEN, Entry::Wrong { name }),
-            Tried::NotNow => {
-                let later = Entry::Later { name };
-                return answer::not_now(reader.entrance(StatusCode::TOO_MANY_REQUESTS, later));
-            }
+            Tried::Wrong => return answer::sign_in_once_more(Message::Wrong),
+            Tried::WrongAgain => return answer::sign_in_once_more(Message::WrongAgain),
+            Tried::NotNow => return answer::sign_in_once_more(Message::Later),
         }
         let Ok(cookie) = Cookie::new() else {
             return reader.problem(Problem::Hub);
@@ -221,7 +241,7 @@ impl Reader {
     fn entrance(&self, status: StatusCode, entry: Entry<'_>) -> Answer {
         let page = |cookie: &Cookie| {
             let pages = Pages {
-                theme: &Theme::default_in(self.lang),
+                theme: &self.theme,
                 lang: self.lang,
                 form_token: &cookie.form_token(),
             };
@@ -239,7 +259,7 @@ impl Reader {
     /// The page about `what`.
     fn problem(&self, what: Problem) -> Answer {
         let pages = Pages {
-            theme: &Theme::default_in(self.lang),
+            theme: &self.theme,
             lang: self.lang,
             // It has no form.
             form_token: "",
@@ -334,8 +354,13 @@ mod tests {
             let held = site.streams.hold();
             let page = threads.spawn(|| {
                 let _runtime = runtime.enter();
-                let lang = Lang::En;
-                site.events(Reader { lang, cookies }, false).status()
+                let reader = Reader {
+                    lang: Lang::En,
+                    theme: site.theme(Lang::En),
+                    cookies,
+                    message: None,
+                };
+                site.events(reader, false).status()
             });
             // It is waiting for the stream once it has used its session.
             while used() == before {

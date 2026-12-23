@@ -37,7 +37,7 @@ async fn request(addr: std::net::SocketAddr, raw: &str) -> (String, String) {
 async fn get(addr: std::net::SocketAddr, path: &str) -> (String, String) {
     request(
         addr,
-        &format!("GET {path} HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n"),
+        &format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
     )
     .await
 }
@@ -48,9 +48,9 @@ async fn wait_until_ready(addr: std::net::SocketAddr) -> bool {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             if let Ok(mut s) = TcpStream::connect(addr).await {
-                let _ = s
-                    .write_all(b"GET /healthz HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n")
-                    .await;
+                let request =
+                    format!("GET /healthz HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+                let _ = s.write_all(request.as_bytes()).await;
                 let mut buf = Vec::new();
                 if s.read_to_end(&mut buf).await.is_ok()
                     && String::from_utf8_lossy(&buf).contains("200")
@@ -97,7 +97,7 @@ async fn pod_created_over_the_wire_is_persisted_and_reconciled_to_running() {
     //    supervised scheduler + kubelet must fill those in.
     let pod = r#"{"apiVersion":"v1","kind":"Pod","metadata":{"name":"web"},"spec":{"containers":[{"name":"app","image":"nginx:1.27"}]}}"#;
     let post = format!(
-        "POST /api/v1/namespaces/default/pods HTTP/1.1\r\nHost: t\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "POST /api/v1/namespaces/default/pods HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         pod.len(),
         pod
     );

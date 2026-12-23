@@ -508,7 +508,8 @@ impl Home {
     /// `GET /healthz` must be answered with 200.
     fn expect_healthy(&self) -> TestResult {
         let mut stream = connect(self.api)?;
-        stream.write_all(b"GET /healthz HTTP/1.1\r\nHost: t\r\n\r\n")?;
+        let request = format!("GET /healthz HTTP/1.1\r\nHost: {}\r\n\r\n", self.api);
+        stream.write_all(request.as_bytes())?;
         let mut answer = String::new();
         stream.read_to_string(&mut answer)?;
         assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
