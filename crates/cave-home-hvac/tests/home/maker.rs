@@ -1081,3 +1081,34 @@ async fn the_sign_in_can_lie_somewhere_else() -> TestResult {
     hub.until_it_is(HOT_WATER, "unavailable").await?;
     hub.stop().await
 }
+
+/// Somebody has set it in the maker's app while the home saved its questions, and
+/// that stays.
+#[tokio::test]
+async fn the_way_back_does_not_go_by_an_old_answer() -> TestResult {
+    let mut hub = Hub::empty().await?;
+    let portal = Portal::open(winter()).await?;
+    sign_in(&hub, &portal).await?;
+    let mut config = config(&hub, &portal);
+    config.pace.maker.stale = Duration::from_millis(100);
+    if let Some(maker) = &mut config.maker {
+        maker.calls_in_ten_minutes = 100;
+    }
+    config.pace.maker.every = Some(Duration::from_millis(5));
+    hub.start(config).await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    let wish = json!({ "duration": "00:00:08", "hot_water": 55 });
+    hub.call("heat_pump.extra_heat", EXTRA, wish).await?;
+    hub.until_it_is(EXTRA, "on").await?;
+    portal
+        .until("the share of the home", |model| {
+            // The command was one of the calls.
+            model.questions.len() + model.commands.len() == 90
+        })
+        .await?;
+    portal.with(|model| model.set("heating.dhw.temperature.main", "value", json!(42)));
+    hub.until_it_is(HOT_WATER, "42").await?;
+    hub.until_it_is(EXTRA, "off").await?;
+    assert_eq!(portal.commands().len(), 1);
+    hub.stop().await
+}

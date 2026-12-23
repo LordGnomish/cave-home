@@ -516,6 +516,7 @@ impl Device {
             let answered = |question: &&mut Question| question.pause.is_some();
             for question in self.questions.iter_mut().filter(answered) {
                 question.is_given_up = false;
+                question.next = question.next.min(now);
             }
             self.pump.is_away(&NotDone::Away)?;
         }

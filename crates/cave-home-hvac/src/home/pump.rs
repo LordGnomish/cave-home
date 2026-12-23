@@ -1568,6 +1568,25 @@ mod tests {
         Ok(())
     }
 
+    /// The heating may be off by now, although it says that it is on.
+    #[tokio::test]
+    async fn a_circuit_that_has_not_answered_is_told_to_be_on() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("maybe-off")?;
+        let now = Instant::now();
+        pump.learn(heating("heating"))?;
+        let circuit = Thing::Heating(0);
+        let (off, _off) = order(circuit, Command::Climate(Climate::Off));
+        pump.take(off, now);
+        assert!(pump.next_write(now).is_some());
+        pump.written(&Err(NotDone::NotTaken));
+        let on = Command::Climate(Climate::On(None));
+        let (answer, written) = done(&mut pump, now + minutes(1), circuit, on)?;
+        assert_eq!(answer, Ok(()));
+        assert_eq!(written, [Value::Text("heating".to_owned())]);
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
     const fn water_point() -> super::Point {
         What::HotWaterTarget.of(0)
     }

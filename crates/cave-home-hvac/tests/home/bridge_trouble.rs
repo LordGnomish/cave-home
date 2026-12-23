@@ -5,7 +5,7 @@ use crate::bridge::{HEATING, HOT_WATER};
 use crate::log::{Log, own};
 use crate::support::{Changes, Hub, TestResult, impatient, quick, within};
 use crate::vitocal::{Model, Mood, Vitocal, winter, word};
-use cave_home_hvac::home::{NotStarted, Open3e, Table, TableError, What};
+use cave_home_hvac::home::{MostWrites, NotStarted, Open3e, Pace, Table, TableError, What};
 use cave_home_mqtt::packet::QoS;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -542,5 +542,105 @@ async fn a_circuit_without_a_state_does_not_go_when_the_bridge_connects() -> Tes
     pump.changes(396, "", json!(48.0));
     hub.until_it_is(HOT_WATER, "48").await?;
     assert_eq!(changes.so_far(HEATING), Vec::<String>::new());
+    hub.stop().await
+}
+
+/// How a heat pump is asked for its outside temperature, which it says, does not
+/// say for hours, and says again.
+#[tokio::test]
+async fn the_pauses_grow_for_a_value_that_is_silent() -> TestResult {
+    tokio::time::pause();
+    let mut hub = Hub::empty().await?;
+    let mut box_ = hub.server.local_client("open3e").await?;
+    box_.subscribe("open3e/cmnd").await?;
+    let answers = box_.publisher();
+    // How often it was asked, and which of the two values it says.
+    let state = Arc::new(Mutex::new((0, true, true)));
+    let shared = state.clone();
+    let answering = tokio::spawn(async move {
+        while let Some(message) = box_.next().await {
+            let request: Value = serde_json::from_slice(&message.payload).unwrap_or_default();
+            let number = request["data"][0].as_u64();
+            let (is_outside_there, is_water_there) = {
+                let mut state = shared.lock().unwrap_or_else(PoisonError::into_inner);
+                state.0 += u32::from(number == Some(274));
+                (state.1, state.2)
+            };
+            let (topic, value) = match number {
+                Some(274) if is_outside_there => ("OutsideTemperatureSensor/Actual", "-3.5"),
+                Some(396) if is_water_there => ("DomesticHotWaterTemperatureSetpoint", "47.0"),
+                _ => continue,
+            };
+            let topic = format!("open3e/{topic}");
+            let _ = answers.publish(&topic, value, QoS::AtMostOnce).await;
+        }
+    });
+    let set = |outside: bool, water: bool| {
+        let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+        *state = (0, outside, water);
+    };
+    let asked = || state.lock().unwrap_or_else(PoisonError::into_inner).0;
+    let minutes = |minutes: u64| tokio::time::sleep(Duration::from_secs(minutes * 60));
+    hub.look_after(vec![Open3e::default().table()], Pace::default())
+        .await?;
+    let outside = "sensor.heat_pump_outside_temperature";
+    hub.until_it_is(outside, "-3.5").await?;
+    set(true, true);
+    minutes(30).await;
+    let usually = asked();
+    set(false, true);
+    minutes(5 * 60).await;
+    assert_eq!(hub.state(outside).as_deref(), Some("unavailable"));
+    let silent = asked();
+    assert!((6..=20).contains(&silent), "{silent}");
+    // It is asked as before when it answers.
+    set(true, true);
+    minutes(61).await;
+    assert_eq!(hub.state(outside).as_deref(), Some("-3.5"));
+    set(true, true);
+    minutes(30).await;
+    assert!(asked().abs_diff(usually) <= 1, "{} {usually}", asked());
+    // The box is gone as well, and back after a while: then nothing waits for the
+    // end of a long pause.
+    set(false, true);
+    minutes(5 * 60).await;
+    assert_eq!(hub.state(outside).as_deref(), Some("unavailable"));
+    set(false, false);
+    minutes(20).await;
+    assert_eq!(hub.state(HOT_WATER).as_deref(), Some("unavailable"));
+    set(true, true);
+    minutes(5).await;
+    assert_eq!(hub.state(outside).as_deref(), Some("-3.5"));
+    hub.stop().await?;
+    within("the end of the answers", answering).await??;
+    Ok(())
+}
+
+/// Whoever reads the log hears of it once, and not each time a rule tries it.
+#[tokio::test]
+async fn too_many_commands_are_one_line_in_the_log() -> TestResult {
+    let (log, _guard) = Log::new();
+    let mut hub = Hub::empty().await?;
+    let mut config = hub.config(vec![Open3e::default().table()], quick()).await?;
+    config.most_writes = MostWrites {
+        in_an_hour: 2,
+        in_a_day: 100,
+    };
+    hub.start(config).await?;
+    let _pump = Vitocal::connect(hub.address, winter()).await?;
+    hub.until_it_is(HOT_WATER, "47").await?;
+    for degrees in [48, 49] {
+        hub.call("number.set_value", HOT_WATER, json!({ "value": degrees }))
+            .await?;
+    }
+    for degrees in [50, 51, 52] {
+        let wish = json!({ "value": degrees });
+        let why = hub.refused("number.set_value", HOT_WATER, wish).await?;
+        assert!(why.contains("spares its memory until"), "{why}");
+        assert!(!why.contains("cannot be reached"), "{why}");
+    }
+    let lines = own(&log);
+    let lines = lines.iter().filter(|line| line.contains("set so often"));
+    assert_eq!(lines.count(), 1);
     hub.stop().await
 }
