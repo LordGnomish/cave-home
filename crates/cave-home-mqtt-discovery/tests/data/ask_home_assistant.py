@@ -3,7 +3,8 @@
 `announcements.json` and of the templates in `templates.json`, and writes its
 answers to `home_assistant.json` and back to `templates.json`. What it makes of five
 hundred colors goes to `colors.json`, and which of two versions is newer to
-`versions.json`.
+`versions.json`. `triggers.json` gets which messages set off a rule that waits for
+the trigger.
 
 It is not part of the tests of the crate, which read the answers. To ask again:
 
@@ -26,6 +27,7 @@ import re
 import pytest
 from awesomeversion.exceptions import AwesomeVersionCompareException
 from homeassistant.components.mqtt.models import (
+    DATA_MQTT,
     MqttValueTemplate,
     MqttValueTemplateException,
     PayloadSentinel,
@@ -219,3 +221,36 @@ def test_versions():
 
     row = lambda latest: "".join(compared(latest, installed) for installed in VERSIONS)
     write("versions.json", [[latest, row(latest)] for latest in VERSIONS])
+
+
+TRIGGERS = json.loads((HERE / "triggers.json").read_text())
+
+
+@pytest.mark.parametrize("number", range(len(TRIGGERS)))
+async def test_trigger(hass, mqtt_mock, number):
+    case = TRIGGERS[number]
+    topic = "homeassistant/device_automation/thing/config"
+    async_fire_mqtt_message(hass, topic, json.dumps(case["config"]))
+    await hass.async_block_till_done()
+    triggers = list(hass.data[DATA_MQTT].device_triggers.values())
+    heard, removals = [], []
+    case["is_there"] = bool(triggers)
+    for trigger in triggers:
+        info = {"trigger_data": {}, "variables": {}}
+        try:
+            removals.append(await trigger.add_trigger(lambda *_: heard.append(1), info))
+        except Exception:  # noqa: BLE001
+            case["is_there"] = False
+    case["answers"] = []
+    for says in case["says"] if case["is_there"] else []:
+        heard.clear()
+        async_fire_mqtt_message(hass, case["topic"], says)
+        await hass.async_block_till_done()
+        case["answers"].append(bool(heard))
+    for remove in removals:
+        remove()
+    # It stops listening a moment later.
+    async_fire_time_changed(hass, dt_util.utcnow() + datetime.timedelta(seconds=9))
+    await hass.async_block_till_done()
+    if number == len(TRIGGERS) - 1:
+        write("triggers.json", TRIGGERS)

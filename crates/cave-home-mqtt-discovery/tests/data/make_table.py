@@ -534,3 +534,40 @@ here = pathlib.Path(__file__).parent
 lines = ",\n".join(json.dumps(entry, ensure_ascii=False) for entry in CASES)
 (here / "announcements.json").write_text(f"[\n{lines}\n]\n")
 print(len(CASES))
+
+# ---- triggers of a device, for the rules -------------------------------------
+# Each with what is said on its topic afterwards.
+T = {"atype": "trigger", "t": "remote", "type": "button_short_press", "stype": "button_1", "dev": DEVICE}
+ONE = T | {"pl": "one"}
+TRIGGERS = [
+    [ONE, ["one", "two", "", "ONE", " one"]],
+    [T, ["one", "", "{}"]],
+    [T | {"pl": None}, ["one"]],
+    [T | {"pl": ""}, ["one", ""]],
+    [T | {"pl": 1}, ["1", "1.0"]],
+    [T | {"pl": True}, ["True", "true"]],
+    [ONE | {"val_tpl": "{{ value_json.action }}"}, [{"action": "one"}, {"action": "two"}, {"x": "one"}, "one", ""]],
+    [ONE | {"val_tpl": None}, ["one"]],
+    [T | {"val_tpl": "{{ value_json.action }}"}, [{"x": 1}]],
+    [T | {"pl": "{{ 'on' }}e"}, ["one", "{{ 'on' }}e"]],
+    [ONE | {"val_tpl": "{{ value | upper }}", "pl": "ONE"}, ["one"]],
+    [ONE | {"qos": 1, "name": "Remote", "x": 1}, ["one"]],
+    [ONE | {"qos": 3}, []],
+    [ONE | {"atype": "condition"}, []],
+    [{name: value for name, value in ONE.items() if name != "atype"}, []],
+    [{name: value for name, value in ONE.items() if name != "t"}, []],
+    [{name: value for name, value in ONE.items() if name != "type"}, []],
+    [{name: value for name, value in ONE.items() if name != "stype"}, []],
+    [{name: value for name, value in ONE.items() if name != "dev"}, []],
+    [ONE | {"type": 1, "stype": 2}, ["one"]],
+    [ONE | {"stype": None}, []],
+    [ONE | {"val_tpl": "{{ value"}, []],
+    [ONE | {"t": "remote/x+"}, []],
+    [{"~": "far"} | ONE | {"t": "~/remote"}, ["one"], "far/remote"],
+    [ONE | {"t": "+/remote"}, ["one"], "far/remote"],
+]
+lines = ",\n".join(
+    json.dumps({"config": config, "topic": topic[0] if topic else "remote", "says": [says if isinstance(says, str) else json.dumps(says) for says in all_said]})
+    for config, all_said, *topic in TRIGGERS
+)
+(pathlib.Path(__file__).parent / "triggers.json").write_text(f"[\n{lines}\n]\n")

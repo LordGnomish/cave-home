@@ -480,6 +480,117 @@ fn whoever_asks_for_what_a_device_does_not_do_is_told_so() -> TestResult {
     Ok(())
 }
 
+#[derive(Deserialize)]
+struct Trigger {
+    config: Value,
+    topic: String,
+    says: Vec<String>,
+    is_there: bool,
+    answers: Vec<bool>,
+}
+
+#[test]
+fn a_trigger_is_an_event_when_a_rule_would_begin_in_home_assistant() -> TestResult {
+    let table: Vec<Trigger> = serde_json::from_str(include_str!("../../tests/data/triggers.json"))?;
+    let folder = Folder::new("triggers")?;
+    for trigger in &table {
+        let config = trigger.config.to_string();
+        let _ = std::fs::remove_file(folder.0.join(cave_home_hub::FILE_NAME));
+        let mut room = Room::new(folder.home()?)?;
+        room.say("homeassistant/device_automation/a/config", &config, false)?;
+        let events = room.shown();
+        // One that listens to every topic of this form is left out here.
+        let is_there = trigger.is_there && !config.contains("+/remote");
+        assert_eq!(events.len(), usize::from(is_there), "{config}");
+        let Some(event) = events.first() else {
+            continue;
+        };
+        assert_eq!(event.state, "unknown", "{config}");
+        for (says, answer) in trigger.says.iter().zip(&trigger.answers) {
+            // What happened before the hub listened begins nothing.
+            room.say(&trigger.topic, says, true)?;
+            let before = room.home.states().get(&event.id).ok_or("gone")?.state;
+            room.wait(Duration::from_secs(2))?;
+            room.say(&trigger.topic, says, false)?;
+            let after = room.home.states().get(&event.id).ok_or("gone")?.state;
+            assert_eq!(before != after, *answer, "{says} for {config}");
+        }
+    }
+    assert!(table.len() > 20);
+    Ok(())
+}
+
+/// A press on a button of a remote control, as a trigger.
+fn press(kind: &str, button: &str) -> Value {
+    json!({
+        "automation_type": "trigger", "topic": "remote", "payload": format!("{button} {kind}"),
+        "type": kind, "subtype": button, "device": { "identifiers": "r", "name": "Remote" },
+    })
+}
+
+#[test]
+fn each_trigger_of_a_device_is_an_event_of_its_own() -> TestResult {
+    let folder = Folder::new("presses")?;
+    let mut room = Room::new(folder.home()?)?;
+    let place = |name: &str| format!("homeassistant/device_automation/r/{name}/config");
+    let (short, long) = (
+        press("short_press", "button_1"),
+        press("long_press", "button_1"),
+    );
+    room.say(&place("a"), &short.to_string(), false)?;
+    room.say(&place("b"), &long.to_string(), false)?;
+    // The same one in another place.
+    room.say(&place("c"), &short.to_string(), false)?;
+    room.say("remote", "button_1 long_press", false)?;
+    let shown = room.shown();
+    let known: Vec<_> = shown
+        .iter()
+        .map(|event| (&*event.id, event.name.as_deref(), &*event.state))
+        .collect();
+    let long_id = "event.remote_button_1_long_press";
+    let short_id = "event.remote_button_1_short_press";
+    assert_eq!(
+        known,
+        [
+            (long_id, Some("Remote Button 1 long press"), "NOW"),
+            (short_id, Some("Remote Button 1 short press"), "unknown"),
+        ]
+    );
+    assert_eq!(
+        shown[0].attributes,
+        json!({ "event_type": "long_press", "event_types": ["long_press"] })
+    );
+    assert_eq!(room.device(long_id), room.device(short_id));
+    // It moves to an announcement of the whole device, and stays the same.
+    room.say(&place("a"), r#"{"migrate_discovery": true}"#, false)?;
+    let whole = json!({
+        "device": { "identifiers": "r", "name": "Remote" }, "origin": { "name": "t" },
+        "components": { "a": { "platform": "device_automation", "automation_type": "trigger",
+            "topic": "remote", "type": "short_press", "subtype": "button_1" } },
+    });
+    room.say("homeassistant/device/r/config", &whole.to_string(), false)?;
+    assert_eq!(room.shown().len(), 2);
+    room.say(&place("b"), "", false)?;
+    assert_eq!(room.shown().len(), 1);
+    // After the next start it is there at once, and once.
+    let (home, runtime) = (room.home, room.runtime);
+    runtime.block_on(home.stop())?;
+    let mut room = Room::new(folder.home()?)?;
+    let states = |room: &Room| {
+        let shown = room.shown().into_iter();
+        shown
+            .map(|event| (event.id, event.state))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        states(&room),
+        [(short_id.to_owned(), "unavailable".to_owned())]
+    );
+    room.say(&place("a"), &short.to_string(), false)?;
+    assert_eq!(states(&room), [(short_id.to_owned(), "unknown".to_owned())]);
+    Ok(())
+}
+
 #[test]
 fn a_siren_sounds_on_when_it_is_announced_again() -> TestResult {
     let folder = Folder::new("siren")?;
