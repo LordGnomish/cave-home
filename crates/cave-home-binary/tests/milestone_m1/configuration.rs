@@ -902,14 +902,6 @@ async fn rules_in_a_file_of_their_own_keep_their_own_copy() -> TestResult {
     let told = refused(&["check-automations", "--data-dir", "/nowhere", &rules_file])?;
     assert!(told.contains("where your home is"), "{told}");
 
-    // A slip in the other file does not hide where they are.
-    let settings = fs::read_to_string(path.join(FILE))?;
-    write(&folder, FILE, &format!("{settings}wled: \"\n"))?;
-    let after = said(path).await?;
-    let expected = format!("your home follows 1 rule from {rules_file}");
-    assert_eq!(follows(&after)?, expected, "{after:#?}");
-    write(&folder, FILE, &settings)?;
-
     fs::rename(path.join("rules.yaml"), path.join("tea.yaml"))?;
     let after = said(path).await?;
     let expected = format!(
@@ -923,6 +915,60 @@ async fn rules_in_a_file_of_their_own_keep_their_own_copy() -> TestResult {
         after.contains(&"configuration.yaml, line 2: there is no file `rules.yaml`".to_owned()),
         "{after:#?}"
     );
+    Ok(())
+}
+
+/// The copy of the sections says in which file the rules are, wherever the next
+/// slip is, and the rules have a copy of their own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slip_does_not_hide_where_the_rules_are() -> TestResult {
+    let rules = "- alias: Tea\n  triggers: [{trigger: time, at: \"16:00\"}]\n  actions: [{delay: \
+                 1}]\n";
+    let settings = "sun:\nautomation: !include rules.yaml\n";
+    let folder = home_with(&[(FILE, settings), ("rules.yaml", rules)])?;
+    let path = folder.path();
+    let place = path.display();
+    said(path).await?;
+    let before = format!(
+        "your home follows the 1 rule it had before, kept in {place}/automations.last-good.yaml, \
+         until"
+    );
+    for (file, text, expected) in [
+        (
+            "rules.yaml",
+            rules.replace("alias", "alais"),
+            format!("{before} {place}/rules.yaml is all right"),
+        ),
+        // They stand in the other file now.
+        (
+            FILE,
+            settings.replace("!include rules.yaml", "[{alais: Tea}]"),
+            format!("{before} {place}/{FILE} is all right"),
+        ),
+        // Nobody can tell where a section begins.
+        (
+            FILE,
+            format!("{settings}wled: \"\n"),
+            format!("your home follows 1 rule from {place}/rules.yaml"),
+        ),
+    ] {
+        let right = fs::read_to_string(path.join(file))?;
+        write(&folder, file, &text)?;
+        let said = said(path).await?;
+        let last = said.last().ok_or("it said nothing")?;
+        assert!(last.starts_with(&expected), "{said:#?}");
+        // There is nothing to say about the rules from before.
+        assert!(
+            !said.iter().any(|line| line.contains("cannot go back")),
+            "{said:#?}"
+        );
+        let copy = fs::read_to_string(path.join(COPY))?;
+        assert!(
+            copy.ends_with("\nsun:\nautomation: !include rules.yaml\n"),
+            "{copy}"
+        );
+        write(&folder, file, &right)?;
+    }
     Ok(())
 }
 
