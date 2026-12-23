@@ -241,8 +241,8 @@ which address of the computer:
 
 - **0.0.0.0:8123**, the page of the home, for whoever has the sign-in.
 - **0.0.0.0:1883**, the port for the devices: MQTT 3.1.1 and 5.0, with a
-  sign-in. Devices without Tasmota can use it to reach one another; the home
-  does not know them yet.
+  sign-in. Besides those with Tasmota, the home knows devices and bridges that
+  [introduce themselves](docs/devices/mqtt.md).
 - **127.0.0.1:6443**, the home's own port, for programs on this computer such
   as `cargo run --bin cavehomectl -- get nodes`. A web page gets no answer
   there. It does not ask for a sign-in yet: whoever reaches it can change the

@@ -731,7 +731,7 @@ fn in_order(mut names: Vec<(Place, String)>) -> Vec<String> {
 }
 
 /// `a`, `b` and `c`.
-fn all_of(names: &[String]) -> String {
+pub(crate) fn all_of(names: &[String]) -> String {
     let mut sentence = String::new();
     for (index, name) in names.iter().enumerate() {
         sentence.push_str(match index {

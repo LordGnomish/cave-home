@@ -17,6 +17,7 @@
 //! - They stop the other way round, before the home does. What one of them has not
 //!   done in its time is left.
 
+mod announced;
 mod history;
 mod hue;
 mod knx;
@@ -43,6 +44,8 @@ const ALL: &[Entry] = &[
     entry::<history::History>(),
     entry::<presence::WhoIsThere>(),
     entry::<tasmota::Tasmota>(),
+    // Behind it: what both know is found by the one that knows more about it.
+    entry::<announced::Announced>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
     entry::<messages::Messages>(),
