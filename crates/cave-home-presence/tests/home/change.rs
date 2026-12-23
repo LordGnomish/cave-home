@@ -77,6 +77,7 @@ async fn new_settings_send_nobody_away() -> TestResult {
 async fn new_settings_with_less_in_them() -> TestResult {
     let rig = Rig::new(ISTANBUL, settings()?, "")?;
     rig.presence.report(PHONE, TOWER)?;
+    rig.presence.report("person.ayse", TOWER)?;
     rig.presence.report("person.deniz", Seen::OnNetwork)?;
     let mut config = settings()?;
     config.place = None;
