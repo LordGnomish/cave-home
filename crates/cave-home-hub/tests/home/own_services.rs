@@ -163,6 +163,10 @@ async fn a_service_of_a_helper_is_for_entities_rooms_and_devices() -> TestResult
                 who("timer.tea", false, None),
             ],
         ),
+        (
+            json!({ "entity_id": "all", "exclude": { "area_id": "kitchen" } }),
+            vec![who("timer.laundry", false, None)],
+        ),
         // Nobody of them is a timer, or there.
         (json!({ "device_id": kitchen.strip() }), vec![]),
         (json!({ "entity_id": ["light.hood", "timer.gone"] }), vec![]),
@@ -568,6 +572,10 @@ async fn a_general_service_tells_a_helper_what_it_takes() -> TestResult {
         let both = ["timer.egg", "timer.tea"].map(|id| (id.to_owned(), false, expected));
         assert_eq!(noted.all(), both, "{name}");
     }
+    // Whom the call leaves out it hears as well.
+    let but = json!({ "area_id": "kitchen", "exclude": { "entity_id": "timer.egg" } });
+    kitchen.call("homeassistant.turn_on", but).await?;
+    assert_eq!(noted.all(), [("timer.tea".to_owned(), false, None)]);
     // Nor does anybody take it like this. What else can be told how long, a siren,
     // is not in the kitchen.
     for (name, expected) in [

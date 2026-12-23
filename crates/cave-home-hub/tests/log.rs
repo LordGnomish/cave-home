@@ -257,6 +257,33 @@ fn a_call_says_whom_it_does_not_reach() -> TestResult {
             json!({ "area_id": "attic" }),
             &["homeassistant.turn_on: the room `attic` missing or not available"],
         ),
+        // More goes on than somebody wants, as in Home Assistant, which says nothing.
+        (
+            "light.turn_off",
+            json!({
+                "area_id": "kitchen",
+                "exclude": { "area_id": ["attic", "Kitchen"], "entity_id": "light.none" },
+            }),
+            &[
+                "light.turn_off: the room `Kitchen` is `kitchen` in a call",
+                "light.turn_off is to leave out the room `attic`, light.none: your home does not \
+                 have that",
+            ],
+        ),
+        (
+            "homeassistant.turn_off",
+            json!({ "area_id": "kitchen", "exclude": { "device_id": "x1" } }),
+            &[
+                "homeassistant.turn_off is to leave out the device `x1`: your home does not have \
+               that",
+            ],
+        ),
+        // It cannot be reached at the moment, and is left out all the same.
+        (
+            "light.turn_off",
+            json!({ "area_id": "kitchen", "exclude": { "entity_id": "light.shelf" } }),
+            &[],
+        ),
         // Once, and not for each kind of device in the kitchen.
         (
             "homeassistant.toggle",
@@ -329,6 +356,23 @@ fn a_call_that_reaches_nobody_says_so() -> TestResult {
             json!({ "entity_id": "light.desk", "area_id": "kitchen" }),
             &["switch.turn_on is not for light.desk"],
         ),
+        // Whoever leaves all of them out knows that nobody is left.
+        (
+            "light.turn_on",
+            json!({ "area_id": "kitchen", "exclude": { "entity_id": "light.desk" } }),
+            &[],
+        ),
+        (
+            "homeassistant.turn_on",
+            json!({ "area_id": "kitchen", "exclude": { "area_id": "kitchen" } }),
+            &[],
+        ),
+        // There is none, whoever is left out.
+        (
+            "switch.turn_on",
+            json!({ "area_id": "kitchen", "exclude": { "entity_id": "light.desk" } }),
+            &["switch.turn_on for the room `kitchen`: there is no `switch` that can be reached"],
+        ),
         // It is there, and cannot do that.
         ("cover.stop_cover", json!({ "area_id": "kitchen" }), &[]),
         ("light.turn_on", json!({ "entity_id": "none" }), &[]),
@@ -360,6 +404,33 @@ fn a_call_that_reaches_nobody_says_so() -> TestResult {
             "light.turn_off",
             json!({ "entity_id": "all" }),
             &["light.turn_off for `all`: there is no `light` that can be reached"],
+        ),
+        // Nor could the one that is left out, and a blind is no lamp.
+        (
+            "light.turn_off",
+            json!({ "area_id": "kitchen", "exclude": { "entity_id": "light.desk" } }),
+            &["light.turn_off for the room `kitchen`: there is no `light` that can be reached"],
+        ),
+        (
+            "light.turn_off",
+            json!({ "area_id": "kitchen", "exclude": { "entity_id": "cover.blind" } }),
+            &["light.turn_off for the room `kitchen`: there is no `light` that can be reached"],
+        ),
+        (
+            "homeassistant.turn_off",
+            json!({ "area_id": "kitchen", "exclude": { "entity_id": "light.desk" } }),
+            &[
+                "homeassistant.turn_off for the room `kitchen`: there is nothing that can be \
+               switched",
+            ],
+        ),
+        (
+            "homeassistant.turn_off",
+            json!({ "area_id": "kitchen", "exclude": { "entity_id": "cover.blind" } }),
+            &[
+                "homeassistant.turn_off for the room `kitchen`: there is nothing that can be \
+               switched",
+            ],
         ),
         (
             "homeassistant.turn_off",
