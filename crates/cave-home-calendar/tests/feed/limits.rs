@@ -30,21 +30,21 @@ fn problems(text: &str) -> Result<Vec<String>, String> {
 fn a_rule_for_every_second() -> TestResult {
     let clock = clock("UTC")?;
     // The first event of the coming days is all that the last question is about.
-    for (often, is_found) in [
-        ("YEARLY;BYDAY=MO,TU,WE,TH,FR,SA,SU", false),
-        ("MONTHLY;BYDAY=MO,TU,WE,TH,FR,SA,SU", false),
-        ("DAILY", true),
-        ("DAILY;COUNT=4294967295", false),
-        ("HOURLY", true),
-        ("HOURLY;COUNT=4294967295", false),
+    for (often, year, is_found) in [
+        ("YEARLY;BYDAY=MO,TU,WE,TH,FR,SA,SU", 2027, false),
+        ("MONTHLY;BYDAY=MO,TU,WE,TH,FR,SA,SU", 2027, false),
+        ("DAILY", 2026, true),
+        ("DAILY;COUNT=4294967295", 2026, false),
+        ("HOURLY", 2026, true),
+        ("HOURLY;COUNT=4294967295", 2026, false),
     ] {
         let rule = format!("RRULE:FREQ={often};{}", every_second());
-        let odd = format!("BEGIN:VEVENT\nDTSTART:20260101T000000\n{rule}\nEND:VEVENT\n");
+        let odd = format!("BEGIN:VEVENT\nDTSTART:{year}0101T000000\n{rule}\nEND:VEVENT\n");
         let good = "BEGIN:VEVENT\nSUMMARY:good\nDTSTART:20270105\nEND:VEVENT";
         let calendar = calendar(&format!("{odd}{good}"))?;
         let to = datetime!(2027-06-01 0:00 UTC);
         let events = calendar.events(&clock, NOW, to, 10_000_000);
-        assert!(events.len() < 4_000_000, "{often}: {}", events.len());
+        assert!(events.len() < 500_000, "{often}: {}", events.len());
         assert!(
             events.iter().any(|event| event.summary() == "good"),
             "{often}"
