@@ -267,6 +267,22 @@ ours     = "src/home/view.rs::presses, src/home/shown.rs::Shown::press — the e
 upstream = "home-assistant/core/homeassistant/components/hue/bridge.py::async_request_call"
 ours     = "src/home/link.rs::Link::send"
 
+[[mapped]]
+upstream = "home-assistant/core/homeassistant/components/hue/v2/light.py::{HueLight.async_turn_on,async_turn_off,async_set_flash,effect} + v2/group.py + aiohue/v2/controllers/{lights,groups}.py::{set_state,set_flash}"
+ours     = "src/home/light.rs::Abilities::turn_on, src/home/link.rs::Way — transitions, effects, effects with an end, flashes, the brightness after a slow end. Other than there, an effect with an end is ended as one, a transition is no longer than the bridge takes, an effect the lamp does not have is refused, and the brightness of before a slow end is forgotten when the lamp goes on by other means"
+
+[[mapped]]
+upstream = "home-assistant/core/homeassistant/components/hue/scene.py + components/scene/__init__.py + aiohue/v2/controllers/scenes.py::recall"
+ours     = "src/home/view.rs::Index::scene, src/home/scenes.rs — `hue.activate_scene`, and `scene.turn_on` of the home. Other than there, a scene chosen in the Hue app says when, if the bridge does, and the scene of the moment of one that goes with the day is looked up in the times of that day"
+
+[[mapped]]
+upstream = "home-assistant/core/homeassistant/components/hue/v2/binary_sensor.py::{HueGroupedMotionSensor,HueMotionAwareSensor,HueEntertainmentActiveSensor,HueTamperSensor} + v2/sensor.py::HueGroupedLightLevelSensor + event.py::HueBellButtonEventEntity"
+ours     = "src/home/view.rs::{sensed,noticed,measured,pressed}"
+
+[[mapped]]
+upstream = "home-assistant/core/homeassistant/components/hue/config_flow.py::{async_step_init,async_step_zeroconf} + manifest.json (zeroconf `_hue._tcp.local.`)"
+ours     = "src/home/finding.rs, src/home/finding/mdns.rs, src/home/devices.rs::Connection::has_moved — the home network first, Hue on the internet only when somebody wants it; a bridge with a new address is reached there if it has the certificate it was paired with"
+
 # ---- unmapped (NOT in this crate; tagged for follow-up) ---------------------
 
 [[unmapped]]
@@ -280,24 +296,34 @@ priority = "phase-2"
 note     = "The home does not use the controllers: `src/v2/state.rs` keeps everything. `apply_event` of the controllers still takes whole resources only."
 
 [[unmapped]]
-area     = "Transitions, effects, timed effects and flash of a lamp"
-priority = "phase-1b"
-note     = "The attribute `supported_features` is 0 and there is no `effect_list`, so the home does not ask for them. It can since 2026-12-23."
-
-[[unmapped]]
 area     = "The colour mode of lamps that are not certified (HueLight._color_temp_active)"
 priority = "phase-2"
 note     = "Such a lamp does not say whether it is in a white. One with colours is always shown in its colour."
 
 [[unmapped]]
-area     = "Scenes as entities, hue.activate_scene"
-priority = "phase-1b"
-note     = "The names of the scenes of a room are in the attribute `hue_scenes`. cave-home-hub has no scenes yet."
+area     = "hue.hue_activate_scene (services.py::hue_activate_scene_v2): a scene by the names of its room and its own"
+priority = "phase-2"
+note     = "Home Assistant itself advises against it. `scene.turn_on` and `hue.activate_scene` go by the entity."
 
 [[unmapped]]
-area     = "Tamper, camera_motion, grouped_motion, security_area_motion, grouped_light_level, bell_button, zigbee_connectivity as entities; switches that turn a sensor off"
+area     = "Switches that turn a motion sensor, a light sensor or an automation of the Hue app off (switch.py)"
 priority = "phase-1b"
-note     = "The bridge may have them; nothing appears in the home."
+note     = "In Home Assistant they are settings (`EntityCategory.CONFIG`), which a call for a whole room leaves out. The home has no such category yet: whoever switches off everything in the hall would switch off its motion sensor."
+
+[[unmapped]]
+area     = "The radio connection of a device as a sensor (sensor.py::HueZigbeeConnectivitySensor)"
+priority = "phase-2"
+note     = "Home Assistant has it disabled at first. Without it a device is `unavailable`."
+
+[[unmapped]]
+area     = "The brightness of before for a room whose lamps went off slowly one after the other"
+priority = "phase-2"
+note     = "The bridge has one brightness for a room, so its lamps come back in the last, dark moment. Home Assistant has the same gap. The other way round, one lamp of a room that went off slowly, is as bright as before here."
+
+[[unmapped]]
+area     = "The single points of a light strip with several colours (`gradient`)"
+priority = "phase-2"
+note     = "Home Assistant has nothing for it either. A strip is one lamp with one colour; a scene of the Hue app gives it several."
 
 [[unmapped]]
 area     = "Long presses of the friends-of-Hue switch (FOHSWITCH, _handle_longpress_workaround)"
@@ -305,9 +331,9 @@ priority = "phase-2"
 note     = "It tells the first press and the short release only."
 
 [[unmapped]]
-area     = "A bridge that is found by itself, or again after its address has changed"
-priority = "phase-1b"
-note     = "Pairing needs the address. `src/discovery.rs` has the requests and no client that makes them. After a new address the bridge has to be paired again."
+area     = "Finding a bridge through a network card that is not the one the computer reaches others by, or by IPv6; a home that takes over from another bridge (config_flow.py::_check_migrated_bridge)"
+priority = "phase-2"
+note     = "The question goes out by one way. After a change of the bridge it has to be paired again."
 
 [[unmapped]]
 area     = "More than one bridge"
@@ -330,9 +356,9 @@ priority = "phase-2"
 note     = "Niche legacy v1 API surfaces (sensors-on-rules, schedules-on-bridge). v2 supersedes via behavior_instance."
 
 [[unmapped]]
-area     = "Behavior scripts / smart scenes (v2 behavior_instance, smart_scene)"
+area     = "Automations of the Hue app (v2 behavior_instance, behavior_script)"
 priority = "phase-1b"
-note     = "Models will land in Phase 1b alongside the events controller."
+note     = "They go on in the bridge; the home does not show them."
 
 [[unmapped]]
 area     = "HomeKit / Matter resources (homekit, matter, matter_fabric)"
@@ -389,5 +415,5 @@ ours     = "src/v2/{models,controllers}/*.rs::tests"
 # ---- tests of this project ---------------------------------------------------
 
 [[spec_test]]
-designed_for = "The home and a bridge over HTTPS on 127.0.0.1: pairing, 50 lamps in 8 rooms, changes from outside, commands and their errors, rates, sensors, buttons, rules from a file, a bridge that goes away, comes back, is slow, says nonsense or is another one"
+designed_for = "The home and a bridge over HTTPS on 127.0.0.1: pairing, 50 lamps in 8 rooms, changes from outside, commands and their errors, rates, sensors, buttons, rules from a file, a bridge that goes away, comes back, has another address, is slow, says nonsense or is another one; effects, scenes, motion areas; answers from the home network as a bridge writes them"
 ours         = "src/home/tests/*.rs"
