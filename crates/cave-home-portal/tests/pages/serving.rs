@@ -490,7 +490,7 @@ fn the_script_finds_on_the_page_what_it_looks_for() -> TestResult {
 
 /// Whether one of the simple selectors the script uses fits: `h3`, `.next`,
 /// `[data-entity]`, `[type=range]`, `link[href], script[src]`, `*`.
-fn fits(element: &Element, selector: &str) -> bool {
+pub fn fits(element: &Element, selector: &str) -> bool {
     selector.split(", ").any(|one| {
         let (rest, attribute) = one
             .strip_suffix(']')
