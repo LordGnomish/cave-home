@@ -15,6 +15,7 @@ mod packet_size;
 mod repeated;
 mod resume;
 mod waiting;
+mod will_delay;
 
 use bytes::Bytes;
 use cave_home_mqtt::broker::auth::Authenticator;

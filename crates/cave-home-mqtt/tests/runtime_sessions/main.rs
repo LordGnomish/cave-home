@@ -13,6 +13,7 @@ mod ending;
 mod log;
 mod under_way;
 mod waiting;
+mod will_delay;
 
 use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
