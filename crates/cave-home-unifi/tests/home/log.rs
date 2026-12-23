@@ -153,6 +153,31 @@ async fn a_console_that_goes_and_comes_back_is_said_once() -> TestResult {
     house.stop().await
 }
 
+/// The certificate stands in the settings, and that is where the new one goes.
+#[tokio::test]
+async fn a_certificate_from_the_settings_is_corrected_there() -> TestResult {
+    lines();
+    let scratch = Scratch::new()?;
+    let console = Console::start(things()).await?;
+    let address = console.address.to_string();
+    let home = scratch.home()?;
+    let mut settings = config(&scratch, &console);
+    settings.certificate = Some(fingerprint(&Identity::new()?));
+    settings.protect = false;
+    settings.access = None;
+    let unifi = Unifi::start(settings, &home)?;
+    is_said(&address, &fingerprint(&console.identity).to_string()).await?;
+    let said = sentences(&address);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("in the settings of your home"), "{said:?}");
+    assert!(!said[0].contains(FILE_NAME), "{said:?}");
+    is_plain(&address);
+    within("the stop", unifi.stop()).await?;
+    home.stop().await?;
+    console.stop().await?;
+    Ok(())
+}
+
 /// A console of tomorrow may say things in another way. The log says that much,
 /// and not what they were.
 #[tokio::test]
