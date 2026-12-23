@@ -106,6 +106,20 @@ async fn a_rule_that_is_turned_off_can_be_started() -> TestResult {
     Ok(())
 }
 
+/// Nobody can start a rule that is taken away, although the engine still
+/// knows what it was.
+#[tokio::test(start_paused = true)]
+async fn a_rule_that_is_taken_away_cannot_be_started() -> TestResult {
+    let mut home = home()?;
+    home.remove_first();
+    assert!(home.engine.get("watering").is_some());
+    let refused = home.engine.run_manual("watering", None, true).await;
+    let error = refused.err().ok_or("it was started")?;
+    assert_eq!(error.to_string(), "unknown automation: watering");
+    assert_eq!(home.called().await, NOTHING);
+    Ok(())
+}
+
 /// What goes wrong is told to whoever started it, and counts as ever.
 #[tokio::test]
 async fn an_error_comes_back() -> TestResult {
