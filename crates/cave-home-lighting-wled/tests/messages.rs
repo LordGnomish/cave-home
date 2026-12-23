@@ -1,0 +1,455 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What a light strip says and what it is told, in the words of its public
+//! interface (<https://kno.wled.ge/interfaces/json-api/>). The messages are
+//! our own.
+
+use cave_home_lighting_wled::change::{Change, Target};
+use cave_home_lighting_wled::message::{Abilities, Message, Names, Presets};
+use serde_json::{Value, json};
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+/// Everything about a strip with two parts.
+fn both() -> Value {
+    json!({
+        "state": {
+            "on": true, "bri": 90, "transition": 7, "ps": 4, "pl": -1,
+            "seg": [
+                { "id": 0, "start": 0, "stop": 40, "on": true, "bri": 200, "n": "Shelf",
+                  "col": [[10, 20, 30, 40], [0, 0, 0, 0], [0, 0, 0, 0]],
+                  "fx": 9, "sx": 11, "ix": 12, "pal": 6, "cct": 127 },
+                { "id": 3, "start": 40, "stop": 60, "on": false, "bri": 1,
+                  "col": [[1, 2, 3]], "fx": 0, "sx": 0, "ix": 255, "pal": 0, "cct": 2700 },
+            ],
+        },
+        "info": {
+            "ver": "0.15.0", "vid": 2_412_100, "name": "Television", "mac": "00005e005301",
+            "brand": "WLED", "product": "FOSS", "arch": "esp32", "ws": 2,
+            "fxcount": 187, "palcount": 71, "fs": { "u": 12, "t": 983, "pmt": 1_700_000_000 },
+            "leds": { "count": 60, "lc": 1, "seglc": [3, 0, 0, 7], "fps": 40.5 },
+        },
+    })
+}
+
+fn report(value: &Value) -> Result<cave_home_lighting_wled::message::Report, String> {
+    match Message::read(value.to_string().as_bytes()) {
+        Message::Report(report) => Ok(*report),
+        other => Err(format!("{other:?}")),
+    }
+}
+
+#[test]
+fn every_field_of_the_state_is_read() -> TestResult {
+    let strip = report(&both())?.strip.ok_or("no state")?;
+    assert!(strip.on);
+    assert_eq!(strip.brightness, 90);
+    assert_eq!((strip.preset, strip.playlist), (Some(4), None));
+    assert_eq!(strip.parts.keys().copied().collect::<Vec<_>>(), [0, 3]);
+    let shelf = &strip.parts[&0];
+    assert_eq!(shelf.name.as_deref(), Some("Shelf"));
+    assert!(shelf.on);
+    assert_eq!(shelf.brightness, 200);
+    assert_eq!(shelf.color, Some([10, 20, 30, 40]));
+    assert_eq!((shelf.effect, shelf.palette), (9, 6));
+    assert_eq!((shelf.speed, shelf.intensity), (11, 12));
+    assert_eq!(shelf.temperature, Some(127));
+    let other = &strip.parts[&3];
+    assert!(!other.on);
+    assert_eq!(other.name, None);
+    // Three bytes are a color without white.
+    assert_eq!(other.color, Some([1, 2, 3, 0]));
+    assert_eq!(other.temperature, Some(2700));
+    Ok(())
+}
+
+#[test]
+fn every_field_about_the_device_is_read() -> TestResult {
+    let info = report(&both())?.info.ok_or("no info")?;
+    assert_eq!(info.mac, "00005e005301");
+    assert_eq!(info.name, "Television");
+    assert_eq!(info.version.as_deref(), Some("0.15.0"));
+    assert_eq!(info.brand.as_deref(), Some("WLED"));
+    assert_eq!(info.product.as_deref(), Some("FOSS"));
+    assert_eq!(info.hardware.as_deref(), Some("esp32"));
+    assert!(info.pushes);
+    assert_eq!(info.presets_changed, Some(1_700_000_000));
+    assert_eq!(info.abilities(0), Abilities::of(3));
+    assert_eq!(info.abilities(3), Abilities::of(7));
+    // One the list does not have can do what all can do.
+    assert_eq!(info.abilities(9), Abilities::of(1));
+    Ok(())
+}
+
+#[test]
+fn what_a_part_can_do_is_in_three_bits() {
+    let can = |bits| {
+        let abilities = Abilities::of(bits);
+        (abilities.color, abilities.white, abilities.temperature)
+    };
+    assert_eq!(can(0), (false, false, false));
+    assert_eq!(can(1), (true, false, false));
+    assert_eq!(can(2), (false, true, false));
+    assert_eq!(can(4), (false, false, true));
+    assert_eq!(can(7), (true, true, true));
+    // The others are reserved and can have any value.
+    assert_eq!(can(0b1111_1001), (true, false, false));
+}
+
+/// Older devices say only whether there is white.
+#[test]
+fn a_device_without_a_list_of_abilities_has_colors() -> TestResult {
+    let mut both = both();
+    both["info"]["leds"] = json!({ "count": 60, "rgbw": true });
+    let info = report(&both)?.info.ok_or("no info")?;
+    assert_eq!(info.abilities(0), Abilities::of(3));
+    both["info"]["leds"] = json!({ "count": 60, "rgbw": false });
+    let info = report(&both)?.info.ok_or("no info")?;
+    assert_eq!(info.abilities(0), Abilities::of(1));
+    Ok(())
+}
+
+#[test]
+fn a_device_says_whether_it_tells_of_changes_by_itself() -> TestResult {
+    let mut both = both();
+    for (ws, pushes) in [(json!(0), true), (json!(-1), false), (Value::Null, false)] {
+        both["info"]["ws"] = ws;
+        assert_eq!(report(&both)?.info.ok_or("no info")?.pushes, pushes);
+    }
+    Ok(())
+}
+
+/// The segment may come without its number, its switch and its brightness.
+#[test]
+fn a_part_that_says_little_is_counted_and_on() -> TestResult {
+    let state = json!({ "on": true, "bri": 5, "seg": [
+        { "start": 0, "stop": 10, "col": [[1, 1, 1]], "fx": 2 },
+        { "start": 10, "stop": 20 },
+    ]});
+    let strip = report(&state)?.strip.ok_or("no state")?;
+    assert_eq!(strip.parts.keys().copied().collect::<Vec<_>>(), [0, 1]);
+    assert!(strip.parts[&0].on);
+    assert_eq!(strip.parts[&0].brightness, 255);
+    assert_eq!(strip.parts[&0].effect, 2);
+    assert_eq!(strip.parts[&1].color, None);
+    assert_eq!((strip.preset, strip.playlist), (None, None));
+    Ok(())
+}
+
+#[test]
+fn a_part_without_lights_is_none() -> TestResult {
+    let state = json!({ "on": true, "bri": 5, "seg": [
+        { "id": 0, "start": 0, "stop": 10 },
+        { "id": 1, "start": 0, "stop": 0 },
+        { "id": 2, "start": 9, "stop": 4 },
+        { "id": 64, "start": 0, "stop": 9 },
+        { "id": 0, "start": 0, "stop": 9, "bri": 3 },
+        "nothing",
+    ]});
+    let strip = report(&state)?.strip.ok_or("no state")?;
+    assert_eq!(strip.parts.keys().copied().collect::<Vec<_>>(), [0]);
+    assert_eq!(strip.parts[&0].brightness, 255);
+    Ok(())
+}
+
+#[test]
+fn one_part_can_come_without_a_list() -> TestResult {
+    let state = json!({ "on": false, "bri": 5, "seg": { "id": 2, "start": 0, "stop": 3 } });
+    let strip = report(&state)?.strip.ok_or("no state")?;
+    assert_eq!(strip.parts.keys().copied().collect::<Vec<_>>(), [2]);
+    Ok(())
+}
+
+#[test]
+fn values_beyond_their_limits_become_the_limit() -> TestResult {
+    let state = json!({ "on": true, "bri": 4000, "ps": 251, "pl": 0, "seg": [
+        { "id": 0, "col": [[300, -5, 7.9, "x"]], "sx": -1, "ix": 1e9, "fx": 12, "cct": 1e12 },
+    ]});
+    let strip = report(&state)?.strip.ok_or("no state")?;
+    assert_eq!(strip.brightness, 255);
+    assert_eq!((strip.preset, strip.playlist), (None, None));
+    let part = &strip.parts[&0];
+    assert_eq!(part.color, Some([255, 0, 7, 0]));
+    assert_eq!((part.speed, part.intensity), (0, 255));
+    assert_eq!(part.temperature, Some(u16::MAX));
+    Ok(())
+}
+
+/// `/json/state` answers with the state alone, `/json/info` with the other.
+#[test]
+fn the_state_and_the_device_can_come_alone() -> TestResult {
+    let both = both();
+    let state = report(&both["state"])?;
+    assert!(state.strip.is_some() && state.info.is_none());
+    let only = report(&json!({ "state": both["state"] }))?;
+    assert_eq!(only.strip, state.strip);
+    let info = report(&json!({ "info": both["info"] }))?;
+    assert!(info.strip.is_none() && info.info.is_some());
+    Ok(())
+}
+
+#[test]
+fn an_answer_can_be_no_state() {
+    let read = |text: &str| Message::read(text.as_bytes());
+    assert_eq!(read(r#"{"success":true}"#), Message::Done);
+    assert_eq!(read(r#"{"error":3}"#), Message::Refused);
+    // A state may carry the last error next to it and is a state all the same.
+    let state = r#"{"on":true,"bri":1,"seg":[],"error":4}"#;
+    assert!(matches!(read(state), Message::Report(_)));
+    let deep = "[".repeat(100_000);
+    for nothing in [
+        "",
+        "pong",
+        "{",
+        "[1]",
+        "7",
+        "{}",
+        r#"{"on":1,"bri":3}"#,
+        r#"{"on":true}"#,
+        r#"{"state":7,"info":{"name":"x"}}"#,
+        &*deep,
+    ] {
+        assert_eq!(read(nothing), Message::Unknown, "{nothing:.40}");
+    }
+    assert_eq!(Message::read(&[0xff, 0xfe]), Message::Unknown);
+}
+
+/// Everything in the home goes by the address, so it has to be one.
+#[test]
+fn a_device_needs_an_address_of_its_own() -> TestResult {
+    let mut both = both();
+    for mac in ["", "00005e00530", "00005e00530g", "00:00:5e:00:53:01x"] {
+        both["info"]["mac"] = json!(mac);
+        assert!(report(&both)?.info.is_none(), "{mac}");
+    }
+    for mac in ["00005E0053AB", "00:00:5E:00:53:ab"] {
+        both["info"]["mac"] = json!(mac);
+        let info = report(&both)?.info.ok_or("no info")?;
+        assert_eq!(info.mac, "00005e0053ab");
+    }
+    Ok(())
+}
+
+#[test]
+fn names_are_one_short_line() -> TestResult {
+    let mut both = both();
+    both["info"]["name"] = json!(format!("  Tele\nvision {}", "x".repeat(500)));
+    both["info"]["product"] = json!("\u{7} ");
+    let info = report(&both)?.info.ok_or("no info")?;
+    assert!(info.name.starts_with("Tele vision xxx"), "{}", info.name);
+    assert_eq!(info.name.chars().count(), 64);
+    assert_eq!(info.product, None);
+    Ok(())
+}
+
+/// What a device can do changes with its software. These say when to ask.
+#[test]
+fn a_change_of_the_software_can_be_seen() -> TestResult {
+    let mut value = both();
+    let before = report(&value)?.info.ok_or("no info")?;
+    value["info"]["name"] = json!("Other");
+    let renamed = report(&value)?.info.ok_or("no info")?;
+    assert_eq!(before.effects_version, renamed.effects_version);
+    assert_eq!(before.palettes_version, renamed.palettes_version);
+    value["info"]["palcount"] = json!(72);
+    let palette = report(&value)?.info.ok_or("no info")?;
+    assert_eq!(before.effects_version, palette.effects_version);
+    assert_ne!(before.palettes_version, palette.palettes_version);
+    value["info"]["ver"] = json!("16.0.0");
+    let updated = report(&value)?.info.ok_or("no info")?;
+    assert_ne!(before.effects_version, updated.effects_version);
+    Ok(())
+}
+
+#[test]
+fn effects_that_a_device_does_not_have_are_left_out() -> TestResult {
+    let names =
+        Names::read(br#"["Solid","RSVD","Blink","-","Chase","Chase",7,""]"#).ok_or("no names")?;
+    assert_eq!(names.list(), ["Solid", "Blink", "Chase"]);
+    assert_eq!(names.name(0), Some("Solid"));
+    assert_eq!(names.name(1), None);
+    assert_eq!(names.name(2), Some("Blink"));
+    assert_eq!(names.name(5), Some("Chase"));
+    assert_eq!(names.name(200), None);
+    assert_eq!(names.id("Blink"), Some(2));
+    assert_eq!(names.id(" blink"), Some(2));
+    // Of two with one name it is the first.
+    assert_eq!(names.id("Chase"), Some(4));
+    assert_eq!(names.id("RSVD"), None);
+    assert_eq!(names.id(""), None);
+    assert!(Names::read(b"{}").is_none());
+    assert!(Names::read(b"[").is_none());
+    Ok(())
+}
+
+/// An id is one byte.
+#[test]
+fn there_are_no_more_names_than_ids() -> TestResult {
+    let many: Vec<String> = (0..300).map(|number| format!("E{number}")).collect();
+    let names = Names::read(json!(many).to_string().as_bytes()).ok_or("no names")?;
+    assert_eq!(names.list().len(), 256);
+    assert_eq!(names.name(255), Some("E255"));
+    Ok(())
+}
+
+#[test]
+fn presets_and_playlists_are_told_apart() -> TestResult {
+    let presets = Presets::read(
+        json!({
+            "0": {},
+            "1": { "n": "Evening", "on": true, "bri": 40 },
+            "2": { "n": "Party", "playlist": { "ps": [1, 7], "dur": [30], "repeat": 0 } },
+            "7": { "n": "", "win": "T=1" },
+            "9": { "n": "Evening" },
+            "12": { "n": "Calm", "playlist": { "ps": [] } },
+            "251": { "n": "Too far" },
+            "x": { "n": "No number" },
+            "13": 5,
+        })
+        .to_string()
+        .as_bytes(),
+    )
+    .ok_or("no presets")?;
+    // Two of one name can be told apart by their number.
+    assert_eq!(
+        presets.presets.list(),
+        ["Calm", "Evening (1)", "Evening (9)", "Preset 7"]
+    );
+    assert_eq!(presets.presets.id("Evening (9)"), Some(9));
+    assert_eq!(presets.presets.id("Evening"), None);
+    assert_eq!(presets.presets.name(7), Some("Preset 7"));
+    assert_eq!(presets.playlists.list(), ["Party"]);
+    assert_eq!(presets.playlists.id("Party"), Some(2));
+    assert!(Presets::read(b"[]").is_none());
+    let none = Presets::read(b"{}").ok_or("no presets")?;
+    assert!(none.presets.list().is_empty());
+    Ok(())
+}
+
+/// A strip with one part is switched as a whole, and the part gives way to
+/// the brightness of the whole.
+#[test]
+fn a_command_for_the_only_part_is_one_for_the_whole_strip() {
+    let change = Change {
+        on: true,
+        brightness: Some(40),
+        transition: Some(15),
+        effect: Some(9),
+        ..Change::default()
+    };
+    assert_eq!(
+        change.body(Target::Part(2), true),
+        json!({ "on": true, "bri": 40, "tt": 15, "v": true,
+                "seg": [{ "id": 2, "on": true, "bri": 255, "fx": 9 }] })
+    );
+    assert_eq!(
+        Change::default().body(Target::Part(2), true),
+        json!({ "on": false, "v": true })
+    );
+    let on = Change {
+        on: true,
+        ..Change::default()
+    };
+    assert_eq!(
+        on.body(Target::Part(0), true),
+        json!({ "on": true, "v": true, "seg": [{ "id": 0, "on": true }] })
+    );
+}
+
+#[test]
+fn a_command_for_one_of_several_parts_leaves_the_others_alone() {
+    let change = Change {
+        on: true,
+        brightness: Some(1),
+        color: Some([1, 2, 3, 4]),
+        temperature: Some(99),
+        effect: Some(5),
+        palette: Some(6),
+        speed: Some(7),
+        intensity: Some(8),
+        transition: Some(0),
+    };
+    assert_eq!(
+        change.body(Target::Part(1), false),
+        json!({ "tt": 0, "v": true, "seg": [{ "id": 1, "on": true, "bri": 1,
+                "col": [[1, 2, 3, 4]], "cct": 99, "fx": 5, "pal": 6, "sx": 7, "ix": 8 }] })
+    );
+    let off = Change {
+        transition: Some(3),
+        ..Change::default()
+    };
+    assert_eq!(
+        off.body(Target::Part(1), false),
+        json!({ "tt": 3, "v": true, "seg": [{ "id": 1, "on": false }] })
+    );
+}
+
+#[test]
+fn a_command_for_the_whole_strip_names_no_part() {
+    let on = Change {
+        on: true,
+        brightness: Some(9),
+        ..Change::default()
+    };
+    let whole = json!({ "on": true, "bri": 9, "v": true });
+    assert_eq!(on.body(Target::Strip, false), whole);
+    assert_eq!(on.body(Target::Strip, true), whole);
+    assert_eq!(
+        Change::default().body(Target::Strip, false),
+        json!({ "on": false, "v": true })
+    );
+}
+
+/// Of many commands only those count that leave something behind.
+#[test]
+fn a_later_command_covers_an_earlier_one_with_nothing_of_its_own() {
+    let on = Change {
+        on: true,
+        ..Change::default()
+    };
+    let bright = Change {
+        brightness: Some(9),
+        ..on.clone()
+    };
+    let brighter = Change {
+        brightness: Some(90),
+        transition: Some(4),
+        ..on.clone()
+    };
+    let effect = Change {
+        effect: Some(1),
+        ..on.clone()
+    };
+    let off = Change::default();
+    assert!(brighter.covers(&bright) && bright.covers(&brighter));
+    assert!(bright.covers(&on));
+    assert!(!on.covers(&bright));
+    assert!(!effect.covers(&bright) && !bright.covers(&effect));
+    assert!(off.covers(&off) && on.covers(&off) && off.covers(&on));
+    // The strip would come back with another brightness.
+    assert!(!off.covers(&bright));
+    let fields: [(&str, fn(&mut Change)); 6] = [
+        ("color", |change| change.color = Some([0; 4])),
+        ("temperature", |change| change.temperature = Some(0)),
+        ("effect", |change| change.effect = Some(0)),
+        ("palette", |change| change.palette = Some(0)),
+        ("speed", |change| change.speed = Some(0)),
+        ("intensity", |change| change.intensity = Some(0)),
+    ];
+    for (name, set) in fields {
+        let mut change = bright.clone();
+        set(&mut change);
+        assert!(!bright.covers(&change), "{name}");
+        assert!(change.covers(&bright), "{name}");
+    }
+}
+
+/// The documentation calls the field `mi`.
+#[test]
+fn a_mirrored_part_is_read_and_written_as_documented() -> TestResult {
+    use cave_home_lighting_wled::State;
+    let state = State::from_json(r#"{"on":true,"seg":[{"id":0,"start":0,"stop":4,"mi":true}]}"#)?;
+    assert!(state.segments[0].mirror);
+    let written: Value = serde_json::from_str(&state.to_json())?;
+    assert_eq!(written["seg"][0]["mi"], json!(true));
+    Ok(())
+}

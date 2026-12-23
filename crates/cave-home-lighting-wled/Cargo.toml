@@ -6,13 +6,17 @@ license.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 repository.workspace   = true
-description = "cave-home-lighting-wled — WLED addressable-LED firmware client; reference: WLED upstream (treated as copyleft, source NOT read); port method: CLEAN-ROOM from WLED JSON API + UDP realtime public docs (ADR-014, Charter §6.1)"
+description = "cave-home-lighting-wled — light strips with WLED in the home: what they say and understand, and the adapter that makes lights of them; reference: WLED upstream (treated as copyleft, source NOT read); port method: CLEAN-ROOM from the public documentation of its JSON API and WebSocket (ADR-014, Charter §6.1)"
 
 [package.metadata.cave-home]
 upstream    = "Aircoookie/WLED (treated as copyleft, source NOT read)"
 port-method = "clean-room"
-spec-source = "WLED JSON API public docs (kno.wled.ge) + UDP realtime protocol public spec + WS2812/SK6812 NeoPixel public timing diagrams"
-adr         = "ADR-014"
+spec-source = "WLED JSON API and WebSocket public docs (kno.wled.ge)"
+adr         = "ADR-014, ADR-035"
+
+[dependencies]
+serde      = "1"
+serde_json = "1"
 
 [lints]
 workspace = true
