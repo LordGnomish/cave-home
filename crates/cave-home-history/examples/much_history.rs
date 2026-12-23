@@ -223,7 +223,7 @@ fn year(folder: &Path, sensors: i64) -> Result<(), Box<dyn Error>> {
         let from = START + day * DAY;
         let every = if day < YEAR - 12 { 10 } else { 1 };
         for minute in (0..24 * 60).step_by(every) {
-            let at = from + i64::try_from(minute)? * MINUTE;
+            let at = from + i64::from(minute) * MINUTE;
             let n = (at - START) / MINUTE;
             let mut changes: Vec<Change> = Vec::new();
             for sensor in 0..ids.len() {

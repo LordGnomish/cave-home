@@ -4,7 +4,7 @@
 use super::attributes::kept;
 use super::dating::Dating;
 use super::inbox::{Inbox, Report};
-use super::{Answer, Numbers, Order, steady, wall};
+use super::{Numbers, Order, steady, wall};
 use crate::store::{Change, Description, History, LAST_RESET, Number, Value, part, split};
 use std::collections::HashMap;
 use std::io::{self, ErrorKind};
@@ -65,7 +65,8 @@ impl Writer {
             match order {
                 Ok(Order::Stop(answer)) => break Some(answer),
                 Ok(Order::Move(from, to, answer)) => {
-                    self.move_history(&from, to.as_deref(), answer);
+                    // Nobody waits for it any more if that fails.
+                    drop(answer.send(self.move_history(&from, to.as_deref())));
                 }
                 Err(RecvTimeoutError::Disconnected) => break None,
                 Err(RecvTimeoutError::Timeout) => {}
@@ -114,7 +115,8 @@ impl Writer {
         self.trouble.hear(&self.history.begin());
     }
 
-    fn move_history(&mut self, from: &str, to: Option<&str>, answer: Answer) {
+    /// Have the history of `from` go on under `to`, or take it out.
+    pub fn move_history(&mut self, from: &str, to: Option<&str>) -> io::Result<()> {
         for (id, known) in std::mem::take(&mut self.known) {
             let (entity, name) = split(&id);
             if entity != from {
@@ -126,12 +128,10 @@ impl Writer {
                 self.known.insert(id.into(), known);
             }
         }
-        let moved = match to {
+        match to {
             Some(to) => self.history.rename(from, to),
             None => self.history.remove(from),
-        };
-        // Nobody waits for it any more if that fails.
-        drop(answer.send(moved));
+        }
     }
 
     /// The time of the last state.

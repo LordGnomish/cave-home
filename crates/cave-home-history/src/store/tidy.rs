@@ -818,12 +818,11 @@ fn together(id: Arc<str>, parts: impl Iterator<Item = Entity>) -> Entity {
     all
 }
 
-/// Of two states of the same entity the one that counts: the later one that
-/// is known.
+/// Of two states of the same entity the one that counts: the later one, as in
+/// the list of all states.
 fn later(a: Option<Standing>, b: Option<Standing>) -> Option<Standing> {
-    let rank = |it: &Standing| (it.value != Value::Nothing, it.since);
     match (a, b) {
-        (Some(a), Some(b)) => Some(if rank(&b) > rank(&a) { b } else { a }),
+        (Some(a), Some(b)) => Some(if b.since > a.since { b } else { a }),
         (a, b) => a.or(b),
     }
 }

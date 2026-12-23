@@ -202,9 +202,10 @@ fn an_attribute_has_a_history_and_is_no_entity() -> TestResult {
 fn angles_add_up_as_directions() {
     let rule = Rule::from(Meter::Angle);
     let states = [
-        change("a", 0, "355"),
-        change("a", 50, "5"),
-        change("a", 100, "25"),
+        // First from two sides, and then for certain from one.
+        change("a", 0, "0"),
+        change("a", 50, "170"),
+        change("a", 100, "300"),
     ];
     let states: Vec<_> = states
         .into_iter()

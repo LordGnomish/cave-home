@@ -143,6 +143,16 @@ fn two_histories_under_one_id_become_one() -> TestResult {
     assert_eq!(told, ["on", "", "off", "on"]);
     let found = history.state_at("light.new", at(2, 5));
     assert_eq!(found.map(|s| s.value.to_string()).as_deref(), Some("off"));
+    // The later state counts, on the days after it as well.
+    history.record(&[change("light.third", at(4, 0), "on")]);
+    history.record(&[
+        change("light.new", at(4, 1), "off"),
+        change("light.hall", at(6, 0), "on"),
+    ]);
+    history.tidy(at(7, 1), true)?;
+    history.rename("light.third", "light.new")?;
+    let found = history.state_at("light.new", at(6, 5));
+    assert_eq!(found.map(|s| s.value.to_string()).as_deref(), Some("off"));
     Ok(())
 }
 
@@ -191,6 +201,70 @@ fn a_power_cut_while_it_moves_leaves_it_whole_under_one_id() -> TestResult {
         }
     }
     assert!(cuts > 60, "{cuts}");
+    Ok(())
+}
+
+#[test]
+fn one_that_was_all_there_was_does_not_come_back_after_a_power_cut() -> TestResult {
+    for number in 1.. {
+        let disk = TestDisk::default();
+        let history = open(&disk)?;
+        // In two logs, and in no other file.
+        history.record(&[change(OLD, START, "20")]);
+        history.begin()?;
+        history.record(&[change(OLD, START + 1, "21")]);
+        history.save()?;
+        disk.fail_at(number);
+        let removed = history.remove(OLD);
+        drop(history);
+        if removed.is_ok() && !disk.is_off() {
+            assert!(number > 5);
+            return Ok(());
+        }
+        for seed in 0..8 {
+            let after = disk.after_power_cut(&mut Dice::new(seed));
+            let states = open(&after)?.states(&[OLD], 0, i64::MAX).remove(0).changes;
+            assert!(matches!(states.len(), 0 | 2), "{number} {seed}: {states:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn another_one_with_the_earlier_id_is_not_moved() -> TestResult {
+    for number in 1.. {
+        let disk = TestDisk::default();
+        let history = days(&disk)?;
+        disk.set_broken(Some("unfinished"));
+        assert!(history.rename(OLD, NEW).is_err());
+        disk.set_broken(None);
+        // It happens on two days, so in two files.
+        let day = |day: i64| START + (DAYS + day) * DAY;
+        history.record(&[change(OLD, day(0), "1"), change(OLD, day(1), "2")]);
+        history.save()?;
+        disk.fail_at(number);
+        let done = history.tidy(day(1) + HOUR, true);
+        drop(history);
+        if done.is_ok() && !disk.is_off() {
+            return Ok(());
+        }
+        let history = open(&disk.after_power_cut(&mut Dice::new(number)))?;
+        let count = |id: &str| history.states(&[id], day(0), i64::MAX)[0].changes.len();
+        assert_eq!((count(OLD), count(NEW)), (2, 0), "{number}");
+    }
+    Ok(())
+}
+
+#[test]
+fn what_was_set_aside_goes_with_a_history_that_is_taken_out() -> TestResult {
+    let disk = TestDisk::default();
+    let history = days(&disk)?;
+    let aside = "damaged-detail-20000-1-0000000001";
+    disk.put(aside, OLD.as_bytes());
+    history.rename("light.hall", "light.stairs")?;
+    assert!(disk.names().iter().any(|name| name == aside));
+    history.remove(OLD)?;
+    assert!(!is_in_files(&disk, OLD));
     Ok(())
 }
 

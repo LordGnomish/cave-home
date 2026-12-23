@@ -101,8 +101,14 @@ fn what_happened_later_is_later_whatever_the_clock_does() -> Result<(), Box<dyn 
     }
     let saved = writer.write();
     let states = history.states(&["light.hall"], 0, i64::MAX).remove(0);
+    // Under its new id it is as open as it was.
+    let moved = writer.move_history("light.hall", Some("light.stairs"));
+    inbox.put(report("light.stairs", "open"));
+    let again = writer.write();
+    let after = history.states(&["light.stairs"], 0, i64::MAX).remove(0);
     std::fs::remove_dir_all(&folder)?;
-    saved?;
+    saved.and(moved).and(again)?;
+    assert_eq!(after.changes, states.changes);
     let states: Vec<_> = states.changes.iter().map(|s| s.value.to_string()).collect();
     assert_eq!(states, ["on", "off", "open"]);
     Ok(())
