@@ -81,10 +81,11 @@
 //! # Behind a proxy
 //!
 //! It has to pass on `Host` as the browser has sent it, because the page that
-//! a form comes from is compared with it, and every event at once. Everybody
-//! who comes through it has one address here (`X-Forwarded-For` is not read),
-//! and shares what is counted for each address: the connections, and the
-//! pauses after a wrong password.
+//! a form comes from is compared with it, and every event at once. nginx does
+//! that by itself, because the stream asks it to (`X-Accel-Buffering`).
+//! Everybody who comes through a proxy has one address here (`X-Forwarded-For`
+//! is not read), and shares what is counted for each address: the connections,
+//! and the pauses after a wrong password.
 //!
 //! # The log
 //!

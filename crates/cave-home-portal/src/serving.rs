@@ -275,10 +275,15 @@ pub const PAGE_HEADERS: &[Header] = &[
 ];
 
 /// The headers of the stream at [`EVENTS`].
+///
+/// `X-Accel-Buffering` is for nginx in front of the home. It collects an answer
+/// before it passes it on, unless the answer asks for something else, and an
+/// event is much too small for that: the page would hear nothing.
 pub const EVENT_HEADERS: &[Header] = &[
     ("Content-Type", "text/event-stream"),
     ("X-Content-Type-Options", "nosniff"),
     ("Cache-Control", "no-store"),
+    ("X-Accel-Buffering", "no"),
 ];
 
 /// A file that belongs to the pages.
