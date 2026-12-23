@@ -455,13 +455,13 @@
   };
 
   // When the page has moved under the finger.
-  let moved = -500;
+  let moved = -1000;
 
   // The button of a question. The second tap of a double tap does not close it
   // again. A question that opens below the edge of the screen comes into sight,
   // so far that its answer is above the finger: whoever taps on does not say yes.
   document.addEventListener("click", (event) => {
-    if (performance.now() - moved < 500) {
+    if (performance.now() - moved < 1000) {
       // It was for what was there before.
       event.preventDefault();
       return;
