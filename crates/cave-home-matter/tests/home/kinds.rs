@@ -652,6 +652,16 @@ async fn some_thermostats_can_do_more_or_less_than_they_say() -> TestResult {
         let (house, device) = House::with(thermostat(maker, 0x23, 4)?).await?;
         assert_eq!(house.attribute(id, "hvac_modes"), modes, "{maker:x?}");
         assert_eq!(house.attribute(id, "supported_features"), json!(can));
+        // In both modes at once it has one goal or two.
+        device.set(at(1, 0x201, 0x1C), Value::from(1_u8)).await;
+        house.is(id, "heat_cool").await?;
+        let (one, two) = if can == 385 {
+            (json!(21.0), json!(null))
+        } else {
+            (json!(null), json!(26.0))
+        };
+        assert_eq!(house.attribute(id, "temperature"), one, "{maker:x?}");
+        assert_eq!(house.attribute(id, "target_temp_high"), two);
         let data = json!({"entity_id": id, "hvac_mode": "dry"});
         let has_dried = house.call("climate.set_hvac_mode", data).await.is_ok();
         assert_eq!(has_dried, modes.to_string().contains("dry"), "{maker:x?}");
@@ -677,6 +687,8 @@ async fn a_thermostat_has_presets() -> TestResult {
         preset(3, 6, None),
         preset(4, 254, Some("Cinema")),
         preset(5, 254, None),
+        // Of two with one name it is the last one.
+        preset(6, 254, Some("Cinema")),
     ];
     let mut memory = thermostat((0xFFF1, 0x8000), 0x101, 4)?;
     memory
@@ -696,7 +708,7 @@ async fn a_thermostat_has_presets() -> TestResult {
     assert_eq!(house.attribute(id, "preset_modes"), json!(names));
     assert_eq!(house.attribute(id, "preset_mode"), json!("away"));
     assert_eq!(house.attribute(id, "supported_features"), json!(401));
-    for (name, handle) in [("Cinema", Some(vec![4])), ("none", None)] {
+    for (name, handle) in [("Cinema", Some(vec![6])), ("none", None)] {
         let data = json!({"entity_id": id, "preset_mode": name});
         house.call("climate.set_preset_mode", data).await?;
         let (command, fields) = device.heard().pop().ok_or("nothing")?;

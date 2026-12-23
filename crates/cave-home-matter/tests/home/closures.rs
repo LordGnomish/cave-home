@@ -225,12 +225,27 @@ async fn slats_are_open_in_the_middle() -> TestResult {
     blind.set(at(2, PANEL, 1), place(6000, Some(false))).await;
     blind.set(at(1, CLOSURE, 1), Value::from(1_u8)).await;
     house.is(ID, "opening").await?;
-    // Another range is one that is closed at one end.
-    let range = Value::structure([(0, Some(Value::Signed(0))), (1, Some(Value::Signed(90)))]);
-    blind.set(at(2, PANEL, 5), range).await;
-    house
-        .until(|house| house.attribute(ID, "current_tilt_position") == json!(10))
-        .await
+    let tilt = |house: &House| house.attribute(ID, "current_tilt_position");
+    house.until(|house| tilt(house) == json!(20)).await?;
+    // With another range, in another unit, or if something else than slats lets
+    // the light through, it is closed at one end.
+    let range = |least| {
+        Value::structure([
+            (0, Some(Value::Signed(least))),
+            (1, Some(Value::Signed(90))),
+        ])
+    };
+    for (attribute, other, own) in [
+        (5, range(0), range(-90)),
+        (4, Value::from(0_u8), Value::from(1_u8)),
+        (10, Value::from(1_u8), Value::from(0_u8)),
+    ] {
+        blind.set(at(2, PANEL, attribute), other).await;
+        house.until(|house| tilt(house) == json!(10)).await?;
+        blind.set(at(2, PANEL, attribute), own).await;
+        house.until(|house| tilt(house) == json!(20)).await?;
+    }
+    Ok(())
 }
 
 /// The first part for a direction counts, and one that does not say where it
@@ -269,6 +284,14 @@ async fn a_latched_door_is_unlatched_to_move() -> TestResult {
     house.is(ID, "opening").await?;
     call(&house, "close_cover").await?;
     assert_eq!(last(&door), Some((1, CLOSURE, 0, None, None)));
+
+    // One without a latch can be told to stay where it is.
+    let (house, door) = House::with(closure(place(0, None), 1, &[(68, 6)])?).await?;
+    door.set(at(1, CLOSURE, 4), place(1, None)).await;
+    door.set(at(1, CLOSURE, 1), Value::from(2_u8)).await;
+    house.is(ID, "opening").await?;
+    call(&house, "close_cover").await?;
+    assert_eq!(last(&door), Some((1, CLOSURE, 1, Some(0), None)));
 
     // One that is there at once cannot be stopped.
     let (house, door) = House::with(closure(place(0, Some(true)), 7, &[(68, 6)])?).await?;

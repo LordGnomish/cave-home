@@ -143,14 +143,24 @@ async fn names_that_do_not_tell_outlets_apart_are_no_names() -> TestResult {
     Ok(())
 }
 
+/// A bridge has outlets of its own, and others behind it: it is no strip.
+#[tokio::test]
+async fn the_outlets_of_a_bridge_have_no_places() -> TestResult {
+    let number = |word| vec![tag(None, NUMBER, word, None)];
+    let bridge = strip(&[number(1), number(2)])?.with(9, &[0x000E], []);
+    let expected = ["Example Lamp Switch (1)", "Example Lamp Switch (2)"];
+    assert_eq!(names(bridge).await?, expected);
+    Ok(())
+}
+
 /// The meter of an outlet says which one it measures.
 #[tokio::test]
 async fn a_meter_is_called_like_the_outlet_it_measures() -> TestResult {
     let number = |word| vec![tag(None, NUMBER, word, None)];
-    let meter = |of: &[u16]| {
+    let meter = |kind: u32, of: &[u16]| {
         [
             (0x90, 8, Value::Signed(1000)),
-            (0x9C, 0xFFFC, Value::from(4_u32)),
+            (0x9C, 0xFFFC, Value::from(kind)),
             (
                 0x9C,
                 0,
@@ -159,9 +169,11 @@ async fn a_meter_is_called_like_the_outlet_it_measures() -> TestResult {
         ]
     };
     let memory = strip(&[number(1), number(2)])?
-        .with(3, &[0x0510], meter(&[1]))
-        .with(4, &[0x0510], meter(&[2]))
-        .with(5, &[0x0510], meter(&[1, 2]));
+        .with(3, &[0x0510], meter(4, &[1]))
+        .with(4, &[0x0510], meter(4, &[2]))
+        .with(5, &[0x0510], meter(4, &[1, 2]))
+        // It measures the whole tree, whatever it lists.
+        .with(6, &[0x0510], meter(2, &[1]));
     assert_eq!(
         names(memory).await?,
         [
@@ -169,7 +181,8 @@ async fn a_meter_is_called_like_the_outlet_it_measures() -> TestResult {
             "Example Lamp Channel 2",
             "Example Lamp Channel 1 Power",
             "Example Lamp Channel 2 Power",
-            "Example Lamp Power",
+            "Example Lamp Power (5)",
+            "Example Lamp Power (6)",
         ]
     );
     Ok(())
@@ -218,6 +231,12 @@ async fn a_part_is_called_as_its_maker_calls_it() -> TestResult {
     let expected = ["Example Lamp Top", "Example Lamp Bottom"];
     assert_eq!(names(outlets(None)?).await?, expected);
     assert_eq!(names(outlets(Some(0x0102_0000))?).await?, expected);
+    // One is a number and one is not, so they stay as the maker has them.
+    let mut mixed = outlets(None)?;
+    let labels = label("orientation", "2");
+    mixed.attributes.insert(at(1, 0x40, 0), labels);
+    let expected = ["Example Lamp 2", "Example Lamp Bottom"];
+    assert_eq!(names(mixed).await?, expected);
     // From 1.3 on a device has to say it in the way of everybody.
     let expected = ["Example Lamp Switch (top)", "Example Lamp Switch (Bottom)"];
     assert_eq!(names(outlets(Some(0x0103_0000))?).await?, expected);

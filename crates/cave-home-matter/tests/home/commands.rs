@@ -467,6 +467,15 @@ async fn a_thermostat_goes_on_as_before() -> TestResult {
     house.is(id, "off").await?;
     house.call("climate.turn_on", on.clone()).await?;
     assert_eq!(modes(&device), [3]);
+    house.is(id, "cool").await?;
+    // It dried once, and does not say that it can. That is nothing to go on
+    // with.
+    device.set(at(1, 0x201, 0x1C), Value::from(8_u8)).await;
+    house.is(id, "dry").await?;
+    device.set(at(1, 0x201, 0x1C), Value::from(0_u8)).await;
+    house.is(id, "off").await?;
+    house.call("climate.turn_on", on.clone()).await?;
+    assert_eq!(modes(&device), [3, 4]);
     // Nobody knows what it did, so it is what the home chooses.
     let (house, device) = House::with(thermostat(None, 0)?).await?;
     house.call("climate.turn_on", on.clone()).await?;
