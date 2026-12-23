@@ -30,7 +30,10 @@ use cave_home_binary::server::{
     RuntimeConfig, run_until, run_until_on_listeners, run_until_on_listeners_with_home,
 };
 use cave_home_binary::sign_in::FILE_NAME;
-use cave_home_hub::{Attributes, BoxFuture, Command, Control, ControlError, NewEntity, Refused};
+use cave_home_hub::{
+    Attributes, BoxFuture, Command, Context, Control, ControlError, Event, EventOrigin, NewEntity,
+    Refused,
+};
 use scratch::Scratch;
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -460,6 +463,29 @@ fn entity(domain: &str, name: &str) -> NewEntity {
     }
 }
 
+/// Wait until the automation `id` has run `times` times and can run again: it
+/// runs once at a time (`mode: single` in Home Assistant), so a button that is
+/// pressed before that may have been pressed for nothing.
+async fn has_run(core: &cave_home_hub::Home, id: &str, times: u64) -> TestResult {
+    let (sender, mut over) = mpsc::unbounded_channel();
+    let start = move |_: &Event| {
+        let sender = sender.clone();
+        tokio::spawn(async move { sender.send(()) });
+    };
+    let _listening = core.bus().async_listen_dyn("test", Arc::new(start));
+    let mut run = None;
+    while run != Some(times) {
+        run = core.automations().get(id).map(|rule| rule.run_count);
+        // A run is counted in its last step. The home core has one thread, so
+        // that step is over when a new task has its turn.
+        let data = json!({});
+        let test = Event::new("test".to_owned(), data, EventOrigin::Local, Context::new());
+        core.bus().fire(test);
+        over.recv().await.ok_or("the home core has ended")?;
+    }
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_automation_toggles_a_lamp_from_a_state_change_event() -> TestResult {
     let data_dir = Scratch::new()?;
@@ -483,13 +509,16 @@ async fn an_automation_toggles_a_lamp_from_a_state_change_event() -> TestResult 
     }))?)?;
 
     let on = Command::TurnOn { brightness: None };
-    for (expected, state) in [(on, "on"), (Command::TurnOff, "off"), (on, "on")] {
+    let asked_for = [(on, "on"), (Command::TurnOff, "off"), (on, "on")];
+    for (times, (expected, state)) in (1..).zip(asked_for) {
         home.core.report(&button, "on", Attributes::new())?;
         let command = within("the automation", asked.recv()).await?;
         assert_eq!(command, Some(expected));
         // The lamp does it and says so.
         home.core.report(&lamp, state, Attributes::new())?;
         home.core.report(&button, "off", Attributes::new())?;
+        let run = has_run(&home.core, "button", times);
+        within("the end of its run", run).await??;
     }
     // Everything else is as it was.
     let (_lamp, _display) = a_lamp_is_switched(&home).await?;

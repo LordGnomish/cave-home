@@ -3,7 +3,8 @@
 //! adapter would say about a lamp and do for it.
 
 use cave_home_hub::{
-    Attributes, BoxFuture, Command, Control, ControlError, DeviceInfo, Home, HomeConfig, NewEntity,
+    Attributes, BoxFuture, Command, Context, Control, ControlError, DeviceInfo, Event, EventOrigin,
+    Home, HomeConfig, NewEntity,
 };
 use serde_json::Value;
 use std::future::Future;
@@ -111,4 +112,38 @@ impl Control for Notes {
 pub fn notes() -> (Option<Arc<dyn Control>>, UnboundedReceiver<Command>) {
     let (sender, asked) = unbounded_channel();
     (Some(Arc::new(Notes(sender))), asked)
+}
+
+/// Wait until the automation `id` has run `times` times and can run again.
+///
+/// In Home Assistant an automation runs once at a time (`mode: single`), so a
+/// button that is pressed before that may have been pressed for nothing. The
+/// device has been asked a little earlier.
+pub async fn has_run(home: &Home, id: &str, times: u64) -> TestResult {
+    within(async {
+        loop {
+            let run = home.automations().get(id).map(|rule| rule.run_count);
+            // A run is counted in its last step, which may not be over yet.
+            next_step(home).await?;
+            if run == Some(times) {
+                return Ok(());
+            }
+        }
+    })
+    .await?
+}
+
+/// Wait until the home is done with what it is doing at the moment: it has one
+/// thread, and a new task has its turn after that.
+async fn next_step(home: &Home) -> TestResult {
+    let (sender, mut done) = unbounded_channel();
+    let start = move |_: &Event| {
+        let sender = sender.clone();
+        tokio::spawn(async move { sender.send(()) });
+    };
+    let _listening = home.bus().async_listen_dyn("test", Arc::new(start));
+    let (origin, context) = (EventOrigin::Local, Context::new());
+    home.bus()
+        .fire(Event::new("test".to_owned(), Value::Null, origin, context));
+    done.recv().await.ok_or_else(|| "the home has ended".into())
 }

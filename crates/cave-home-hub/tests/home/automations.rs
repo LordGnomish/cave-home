@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Automations: what the home does by itself when something changes.
 
-use crate::support::{Scratch, TestResult, attributes, entity, notes, within};
+use crate::support::{Scratch, TestResult, attributes, entity, has_run, notes, within};
 use cave_home_hub::{Attributes, AutomationConfig, Command, Context, Event, Home, Refused};
 use serde_json::{Value, json};
 use std::num::NonZeroU8;
@@ -73,13 +73,13 @@ async fn a_button_toggles_a_lamp_for_as_long_as_the_home_runs() -> TestResult {
     home.automations()
         .add(rule("button", &button, "toggle", &data)?)?;
 
-    for _ in 0..20 {
-        for (expected, state) in [(ON, "on"), (Command::TurnOff, "off")] {
-            pass(&home, &button)?;
-            assert_eq!(within(asked.recv()).await?, Some(expected));
-            // The lamp does it and says so.
-            home.report(&lamp, state, Attributes::new())?;
-        }
+    let on_and_off = [(ON, "on"), (Command::TurnOff, "off")];
+    for (times, (expected, state)) in (1..=40).zip(on_and_off.into_iter().cycle()) {
+        pass(&home, &button)?;
+        assert_eq!(within(asked.recv()).await?, Some(expected));
+        // The lamp does it and says so.
+        home.report(&lamp, state, Attributes::new())?;
+        has_run(&home, "button", times).await?;
     }
     home.stop().await?;
     assert_eq!(within(asked.recv()).await?, None);
@@ -99,9 +99,10 @@ async fn an_automation_with_the_id_of_another_takes_its_place() -> TestResult {
     home.automations()
         .add(rule("hall", &motion, "turn_off", &data)?)?;
     assert_eq!(home.automations().list().len(), 1);
-    for _ in 0..3 {
+    for times in 1..=3 {
         pass(&home, &motion)?;
         assert_eq!(within(asked.recv()).await?, Some(Command::TurnOff));
+        has_run(&home, "hall", times).await?;
     }
     home.stop().await?;
     assert_eq!(within(asked.recv()).await?, None);
