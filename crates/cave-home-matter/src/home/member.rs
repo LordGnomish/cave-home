@@ -912,6 +912,18 @@ mod tests {
         }
     }
 
+    /// A lamp may be without power for a year.
+    #[test]
+    fn a_device_that_does_not_answer_is_a_line_once() {
+        let mut work = Work::default();
+        assert!(!work.is_missed());
+        work.missed_since = Some(Instant::now());
+        assert!(!work.is_missed());
+        work.missed_since = Instant::now().checked_sub(MISSED);
+        assert!(work.is_missed());
+        assert!(!work.is_missed());
+    }
+
     #[test]
     fn the_place_that_has_worked_comes_soon() {
         let at = |port| SocketAddr::from(([192, 0, 2, 1], port));
