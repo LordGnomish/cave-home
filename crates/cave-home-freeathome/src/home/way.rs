@@ -330,8 +330,8 @@ impl Target {
             }
             (F::ColorTemperatureActuator, Wish::White(kelvin)) => {
                 let (warmest, coldest) = self.whites.ok_or(ControlError::NotSupported)?;
-                let kelvin = f64::from(*kelvin).clamp(warmest, coldest);
-                let cold = (kelvin - warmest) / (coldest - warmest) * 100.0;
+                // The home asks only for whites between the two.
+                let cold = (f64::from(*kelvin) - warmest) / (coldest - warmest) * 100.0;
                 let percent = (0..=100)
                     .rev()
                     .find(|part| f64::from(*part) <= cold.round());

@@ -134,6 +134,13 @@ async fn a_blind_that_stands_still_is_not_stopped() -> TestResult {
     let id = "cover.kitchen_blind";
     house.call("cover.stop_cover", id, Value::Null).await?;
     assert_eq!(house.point.commands("Kitchen blind"), []);
+    // Somebody at the wall has it go down: that can be stopped from here.
+    house.point.says("Kitchen blind", 288, "3")?;
+    house.until_state(id, "closing").await?;
+    house.call("cover.stop_cover", id, Value::Null).await?;
+    let written = house.point.commands("Kitchen blind");
+    assert_eq!(written, [(33, "0".to_owned())]);
+    house.until_state(id, "open").await?;
     // It has been told to move and has not said yet that it does.
     house
         .point
@@ -142,7 +149,8 @@ async fn a_blind_that_stands_still_is_not_stopped() -> TestResult {
     house.call("cover.stop_cover", id, Value::Null).await?;
     house.call("cover.stop_cover", id, Value::Null).await?;
     let written = house.point.commands("Kitchen blind");
-    assert_eq!(written, [(32, "0".to_owned()), (33, "0".to_owned())]);
+    let expected = [(33, "0"), (32, "0"), (33, "0")];
+    assert_eq!(written, expected.map(|(at, value)| (at, value.to_owned())));
     house.stop().await
 }
 
