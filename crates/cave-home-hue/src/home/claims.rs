@@ -132,3 +132,60 @@ impl Inner {
         Fate::Goes
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::time::advance;
+
+    const PATIENCE: Duration = Duration::from_secs(10);
+
+    fn thing(id: &str) -> Key {
+        ("light".to_owned(), id.to_owned())
+    }
+
+    /// The bridge has looked, and has the thing `id` alone.
+    fn looks(claims: &Claims, bridge: &str, id: &str) {
+        claims.has_looked(bridge);
+        claims.has(bridge, HashSet::from([thing(id)]), BTreeSet::new());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn something_goes_when_every_bridge_has_looked_twice() {
+        let claims = Claims::default();
+        claims.add("a");
+        claims.add("b");
+        let fate = |id: &str| claims.fate(&thing(id), PATIENCE);
+        // Whoever has not said anything may have it.
+        looks(&claims, "a", "1");
+        assert_eq!(fate("3"), Fate::Stays);
+        looks(&claims, "b", "2");
+        assert_eq!((fate("2"), fate("3")), (Fate::Stays, Fate::Waits));
+        advance(PATIENCE).await;
+        assert_eq!(fate("3"), Fate::Waits);
+        looks(&claims, "a", "1");
+        assert_eq!(fate("3"), Fate::Waits);
+        looks(&claims, "b", "2");
+        assert_eq!(fate("3"), Fate::Goes);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_wait_begins_again_when_a_bridge_was_away() {
+        let claims = Claims::default();
+        claims.add("a");
+        let fate = || claims.fate(&thing("3"), PATIENCE);
+        looks(&claims, "a", "1");
+        assert_eq!(fate(), Fate::Waits);
+        claims.is_away("a");
+        assert_eq!(fate(), Fate::Stays);
+        advance(PATIENCE).await;
+        looks(&claims, "a", "1");
+        assert_eq!(fate(), Fate::Waits);
+        claims.is_unclear(true);
+        advance(PATIENCE).await;
+        looks(&claims, "a", "1");
+        assert_eq!(fate(), Fate::Stays);
+        claims.is_unclear(false);
+        assert_eq!(fate(), Fate::Goes);
+    }
+}

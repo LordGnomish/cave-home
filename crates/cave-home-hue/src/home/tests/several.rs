@@ -92,6 +92,10 @@ async fn each_bridge_has_a_file_and_the_first_one_stays_as_it_is() -> TestResult
     let two_again = PairedBridge::all(folder.path()).pop().ok_or("none")??;
     assert_ne!(two_again, two);
 
+    // Somebody has copied its file. It is one bridge.
+    let copy = folder.path().join("hue-bridge-copy.json");
+    fs::copy(folder.path().join(&second_file), copy)?;
+    assert_eq!(PairedBridge::all(folder.path()).len(), 2);
     two.forget(folder.path())?;
     assert_eq!(kept(&folder)?, files(&[(FILE_NAME, FIRST)]));
     // It is not there any more, and nothing else happens.
@@ -207,14 +211,19 @@ async fn two_bridges_are_in_one_home() -> TestResult {
 #[tokio::test]
 async fn a_bridge_that_is_forgotten_goes_with_its_lamps() -> TestResult {
     let mut house = House::start(house(1, &["Kitchen"])).await?;
-    let other = second("Study").await?;
+    let mut other = second("Study").await?;
     let paired = pair(&house.folder, &other).await?;
     house.is("light.desk", "off").await?;
     let first = PairedBridge::load(house.folder.path())?;
+    // Also while the other one is away, whose lamps stay.
+    other.goes_away().await;
+    house.is("light.desk", "unavailable").await?;
     first.forget(house.folder.path())?;
     house
         .until("the lamp is gone", || house.state("light.lamp_1").is_err())
         .await?;
+    other.comes_back().await?;
+    house.is("light.desk", "off").await?;
     assert_eq!(states(&house), [(SECOND.to_owned(), HueStatus::Connected)]);
     house
         .light("turn_on", json!({"entity_id": "light.desk"}))
