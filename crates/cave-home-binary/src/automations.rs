@@ -490,8 +490,8 @@ mod tests {
         let place = Place::new()?;
         let path = Path::new("/data/automations.yaml");
         let mut rules = three_rules()?;
-        rules[1].config.triggers = vec![Trigger::Time {
-            at: "12:00".to_owned(),
+        rules[1].config.triggers = vec![Trigger::Homeassistant {
+            event: "start".to_owned(),
         }];
         let refused = add(&place.home, path, rules).err();
         let refused = refused.ok_or("the home took every rule")?.to_string();
@@ -499,7 +499,7 @@ mod tests {
             refused.starts_with("automations.yaml, line 5: "),
             "{refused}"
         );
-        assert!(refused.contains("`time`"), "{refused}");
+        assert!(refused.contains("`homeassistant`"), "{refused}");
         assert_eq!(place.followed(), [""; 0]);
 
         add(&place.home, path, three_rules()?)?;

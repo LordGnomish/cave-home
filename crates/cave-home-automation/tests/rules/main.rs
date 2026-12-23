@@ -4,11 +4,21 @@
 
 mod answers;
 mod any_text;
+mod by_hand;
 mod changes;
+mod clock;
+mod ends;
 mod forms;
+mod hours;
+mod lasting;
 mod limits;
+mod log;
+mod moments;
 mod once;
 mod problems;
 mod runs;
+mod starts;
 mod support;
+mod templates;
+mod texts;
 mod waits;

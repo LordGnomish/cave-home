@@ -135,7 +135,7 @@ pub async fn has_run(home: &Home, id: &str, times: u64) -> TestResult {
 
 /// Wait until the home is done with what it is doing at the moment: it has one
 /// thread, and a new task has its turn after that.
-async fn next_step(home: &Home) -> TestResult {
+pub async fn next_step(home: &Home) -> TestResult {
     let (sender, mut done) = unbounded_channel();
     let start = move |_: &Event| {
         let sender = sender.clone();
