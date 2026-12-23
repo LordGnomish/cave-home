@@ -27,12 +27,12 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 7 entries under [[mapped]], 7 under [[unmapped]].
-fill_ratio          = 0.50
-fill_ratio_basis    = "7 [[mapped]] of 14 [[mapped]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 7 entries under [[mapped]], 6 under [[unmapped]].
+fill_ratio          = 0.54
+fill_ratio_basis    = "7 [[mapped]] of 13 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.50 / (0.50 + (1-0.50)*(1-1.00))
+honest_ratio        = 1.00  # 0.54 / (0.54 + (1-0.54)*(1-1.00))
 
 # ---- mapped (implemented and tested in this crate) ---------------------------
 
@@ -62,14 +62,9 @@ ours     = "src/seen.rs::Sightings, by how long the clock has been running. One 
 
 [[mapped]]
 upstream = "homeassistant/components/person/__init__.py::Person._update_state"
-ours     = "src/people.rs::Words::person"
+ours     = "src/people.rs::Words::person. A device of another adapter counts from its last news on: one that reports the same again, because it is asked every minute, has none. Times are by how long the clock has been running"
 
 # ---- unmapped (not here; each with a priority and a note) --------------------
-
-[[unmapped]]
-area     = "Starting it in `cave-home run`, with settings a person can write"
-priority = "phase-1b"
-note     = "A later item. What the program needs is Presence::start with a PresenceConfig."
 
 [[unmapped]]
 area     = "homeassistant/components/person: restoring where somebody was after a restart"
@@ -77,9 +72,9 @@ priority = "deferred"
 note     = "Where somebody was is not kept (Charter §9). After a start a person is unknown until a phone is reported."
 
 [[unmapped]]
-area     = "homeassistant/components/person: people and zones that somebody edits on a page, `user_id`, pictures; `person:` in YAML"
+area     = "homeassistant/components/person: people and zones that somebody edits on a page, `user_id`, pictures"
 priority = "phase-1b"
-note     = "The program gives them. The home has no accounts that a person could belong to yet."
+note     = "They stand in configuration.yaml, which cave-home-binary reads. The home has no accounts that a person could belong to yet."
 
 [[unmapped]]
 area     = "homeassistant/components/zone: the attribute `icon`"

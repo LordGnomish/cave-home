@@ -798,17 +798,27 @@ impl Dialect {
                     delivered: status == Status::Ok,
                 }
             }
-            id::TRUST_CENTER_JOIN => Callback::Device {
-                short: reader.u16()?,
-                eui64: reader.u64()?,
-                update: match reader.u8()? {
+            id::TRUST_CENTER_JOIN => {
+                // SL_ZIGBEE_DENY_JOIN (`sl_zigbee_join_decision_t`)
+                const DENIED: u8 = 0x02;
+                let (short, eui64) = (reader.u16()?, reader.u64()?);
+                let update = match reader.u8()? {
                     0 => DeviceUpdate::SecuredRejoin,
                     1 => DeviceUpdate::Join,
                     2 => DeviceUpdate::Left,
                     3 => DeviceUpdate::UnsecuredRejoin,
                     _ => return None,
-                },
-            },
+                };
+                if reader.u8()? == DENIED {
+                    // It has tried and is not in the network.
+                    return None;
+                }
+                Callback::Device {
+                    short,
+                    eui64,
+                    update,
+                }
+            }
             id::ENERGY_SCAN_RESULT => Callback::Energy {
                 channel: reader.u8()?,
                 rssi: reader.i8()?,

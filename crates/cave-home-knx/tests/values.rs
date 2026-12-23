@@ -158,6 +158,11 @@ fn a_value_that_does_not_fit_is_refused() {
         ("temperature", &[0x0c, 0x1a, 0x00]),
         // What a thermostat says that has no measurement.
         ("temperature", &[0x7f, 0xff]),
+        // A device that cannot say its value says this.
+        ("ppm", &[0x7f, 0xff]),
+        ("voltage", &[0x7f, 0xff]),
+        ("air_flow", &[0x7f, 0xff]),
+        ("power_2byte", &[0x7f, 0xff]),
         // Below the absolute zero, less than no light.
         ("temperature", &[0xff, 0x80]),
         ("illuminance", &[0x87, 0xff]),
