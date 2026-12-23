@@ -184,7 +184,6 @@ impl Pump {
     pub fn is_away(&mut self, why: &NotDone) -> Result<(), Refused> {
         self.is_there = false;
         // Somebody may set it at the device meanwhile.
-        self.readings.clear();
         self.taken.clear();
         for job in std::mem::take(&mut self.jobs) {
             self.end(job, &Err(why.clone()));
@@ -1159,14 +1158,10 @@ mod tests {
             in_an_hour: 1,
             in_a_day: 1,
         };
-        let day = std::time::Duration::from_secs(24 * 60 * 60);
-        let early = pump
-            .place
-            .hour_in(day - std::time::Duration::from_secs(20 * 60));
+        let in_minutes = |minutes: u64| std::time::Duration::from_secs(minutes * 60);
+        let early = pump.place.hour_in(in_minutes(24 * 60 - 20));
         let refused = set(&mut pump, 47.0, minutes(25 * 60 + 20))?;
-        let late = pump
-            .place
-            .hour_in(day - std::time::Duration::from_secs(19 * 60));
+        let late = pump.place.hour_in(in_minutes(24 * 60 - 19));
         let Err(NotDone::Enough(hour)) = refused else {
             return Err(format!("{refused:?}").into());
         };
