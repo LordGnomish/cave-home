@@ -58,7 +58,7 @@ somfy:
 | `host` | the address of the box |
 | `port` | only if it is not 8443 |
 | `token` | the token from the app |
-| `devices` | the names in the app, each with a `name`, a `device_class`, or both |
+| `devices` | the names in the app, each with a `name`, a `device_class` or `one_button` |
 
 A `device_class` is for older motors of which the box does not know what they
 move. Until you say what such a motor moves, your home takes it for a gate: "all
@@ -73,14 +73,33 @@ the two round: "close" brings it in. Try that on a calm day before you rely on a
 rule. The motor does not say where it is, so nobody notices if it goes the wrong
 way.
 
+**A gate or a garage door with one button.** Some motors have a single button that
+opens, stops and closes in turn, and they do not say which comes next. Your home
+shows such a door and does not move it, and neither does a rule. If you want that
+all the same, say so for this one door:
+
+```yaml
+somfy:
+  host: 192.0.2.30
+  token: !secret somfy_token
+  devices:
+    Portail:
+      name: Driveway gate
+      one_button: true
+```
+
+"Open" and "close" then both press the button. Your home does not know where the
+gate is, so a rule that is to close it can open it. After a press it waits half a
+minute before the next one, which would stop the gate half way.
+
 ## What is in your home then
 
 | Behind the box | In your home |
 | -------------- | ------------ |
 | Awnings, blinds, shutters, screens, curtains, pergolas, windows, gates, garage doors | something that opens, closes and stops, and goes to a position if its motor can |
 | Slats | they tilt, with a position of their own if the motor can |
-| The position you have saved with the button "my" | a button |
-| Sensors for wind, sun, rain, temperature | what they measure, their battery and how well the box hears them |
+| Positions you have saved, with the button "my" say, or for a gate that lets people through | a button for each |
+| Sensors for wind, sun, rain, temperature, contacts at windows | what they measure, their battery and how well the box hears them |
 | A motor that could not do what it was asked | a problem, with the reason |
 
 **Motors that answer and motors that do not.** Newer motors, those with
@@ -91,6 +110,10 @@ know.
 **When a motor cannot.** If the wind protection holds an awning, or something is
 in the way of a door, whoever has asked reads that at once. If it happens on the
 way, there is a problem in your home that you can use in a rule.
+
+**A blind and its slats at once.** A motor stops for the second of two orders. In a
+rule, `overkiz.set_cover_position_and_tilt` with a `position` and a
+`tilt_position` moves both together, if the blind can do that.
 
 ## Bring the awning in when the wind rises
 

@@ -14,6 +14,8 @@ use super::{SomfyConfig, SomfyError, SomfyStatus, stored};
 use crate::LOG;
 use crate::shown::Shown;
 use cave_home_freeathome::{Backoff, Fingerprint};
+use cave_home_hub::feature::cover::{SET_POSITION, SET_TILT_POSITION};
+use cave_home_hub::service::{EntityService, ServiceHandle, Whom};
 use cave_home_hub::{Control, Home, Refused};
 use parking_lot::Mutex;
 use std::collections::BTreeMap;
@@ -36,6 +38,8 @@ const GOODBYE: Duration = Duration::from_secs(2);
 #[derive(Debug)]
 pub struct Somfy {
     status: Arc<Mutex<SomfyStatus>>,
+    /// `overkiz.set_cover_position_and_tilt`. It goes with this.
+    _service: Option<ServiceHandle>,
     /// Dropped to end the task.
     stop: Option<oneshot::Sender<()>>,
     task: Option<JoinHandle<()>>,
@@ -82,9 +86,12 @@ impl Somfy {
         })?;
         Line::new(&config.host, config.port, &config.token, known).map_err(SomfyError::NoWay)?;
         let status = Arc::new(Mutex::new(SomfyStatus::Connecting));
+        let shared = Shared::new(config.pace, config.wishes.clone());
+        // Only a home that has stopped does not take it.
+        let service = offer(home, &shared).ok();
         let mut connection = Connection {
             shown: Shown::new(home.clone(), PLATFORM),
-            shared: Shared::new(config.pace, config.wishes.clone()),
+            shared,
             config: config.clone(),
             status: status.clone(),
             known,
@@ -104,6 +111,7 @@ impl Somfy {
         });
         Ok(Self {
             status,
+            _service: service,
             stop: Some(stop),
             task: Some(task),
         })
@@ -131,6 +139,32 @@ impl Drop for Somfy {
             task.abort();
         }
     }
+}
+
+/// Offer the service that moves a blind and its slats at once (`services.py` of
+/// `overkiz`): the motor stops for the second of two orders.
+fn offer(home: &Home, shared: &Arc<Shared>) -> Result<ServiceHandle, Refused> {
+    let covers = Whom::Platform {
+        platform: PLATFORM,
+        domain: "cover",
+    };
+    let service = EntityService::new(PLATFORM, "set_cover_position_and_tilt", covers, |fields| {
+        let whole = fields.need("position")?.percent()?;
+        let slats = fields.need("tilt_position")?.percent()?;
+        Ok((whole.get(), slats.get()))
+    });
+    let service = service
+        .takes(&["position", "tilt_position"])
+        .needs(&[SET_POSITION | SET_TILT_POSITION]);
+    let shared = shared.clone();
+    home.add_service(service, move |asked, (whole, slats)| {
+        let shared = shared.clone();
+        async move {
+            let url = asked.entity.unique_id;
+            shared.position_and_slats(&url, whole, slats).await?;
+            Ok(None)
+        }
+    })
 }
 
 /// Whether `host` can stand in an address: a name, or an address of either
@@ -252,7 +286,9 @@ impl Connection {
         let mut misses = 0;
         let mut is_new = false;
         let mut asked_at = Instant::now();
-        let mut look_at = asked_at + pace.look_again;
+        // A box that has just started knows only half of what it has.
+        let mut is_settled = false;
+        let mut look_at = asked_at + pace.settle;
         loop {
             self.shared.runs.lock().forget_older(pace.longest_run);
             let is_busy = !self.shared.runs.lock().is_empty();
@@ -288,6 +324,7 @@ impl Connection {
                     self.shared.runs.lock().forget();
                     let listener = line.register().await?;
                     self.listener = Some((line.clone(), listener));
+                    is_settled = false;
                     look_at = asked_at;
                 }
                 Err(failed) => return Err(failed.into()),
@@ -296,7 +333,13 @@ impl Connection {
                 match line.setup().await {
                     Ok(setup) => {
                         self.take(setup)?;
-                        look_at = Instant::now() + pace.look_again;
+                        let is_late = std::mem::replace(&mut is_settled, true);
+                        let pause = if is_late {
+                            pace.look_again
+                        } else {
+                            pace.settle
+                        };
+                        look_at = Instant::now() + pause;
                     }
                     Err(Failed::Silence(_) | Failed::Busy) if misses + 1 < MISSES => misses += 1,
                     Err(failed) => return Err(failed.into()),
@@ -333,6 +376,16 @@ impl Connection {
                      with this name"
                 );
             }
+            for device in &setup.devices {
+                if things::waits_for_a_word(device, &self.shared.wish(device)) {
+                    tracing::warn!(
+                        target: LOG,
+                        "`{}` has one button that opens, stops and closes in turn, so your home \
+                         does not move it — with `one_button: true` in your settings it does",
+                        device.label
+                    );
+                }
+            }
         }
         self.rooms = setup.rooms;
         let devices = setup.devices.into_iter();
@@ -346,11 +399,14 @@ impl Connection {
         let mut all = Vec::new();
         for (url, device) in &devices {
             let beside = self.beside(device);
-            let motor: Arc<dyn Control> = Arc::new(Motor {
-                url: url.clone(),
-                shared: self.shared.clone(),
-            });
-            all.extend(things::things(device, &beside, &motor));
+            let motor = |button| -> Arc<dyn Control> {
+                Arc::new(Motor {
+                    url: url.clone(),
+                    button,
+                    shared: self.shared.clone(),
+                })
+            };
+            all.extend(things::things(device, &beside, motor));
         }
         self.shown.show(all)
     }
@@ -361,7 +417,7 @@ impl Connection {
         let wish = self.shared.wish(device);
         let room = device.room.as_ref();
         let mut runs = self.shared.runs.lock();
-        runs.is_somewhere(url, |goal| things::is_at(device, wish.class, goal));
+        runs.is_somewhere(url, |goal| things::is_at(device, &wish, goal));
         Beside {
             wish,
             room: room.and_then(|id| self.rooms.get(id).cloned()),
@@ -385,7 +441,17 @@ impl Connection {
             match event {
                 Event::States(url, states) => {
                     look |= !self.change(&url, |device| device.states.extend(states));
+                    // Whoever says something can be reached.
+                    let device = self.shared.devices.lock().get(&url).cloned();
+                    if let Some(device) = device {
+                        self.reaches(device.gateway(), true);
+                    }
                 }
+                Event::Box(number, is_there) => self.reaches(&number, is_there),
+                // A box that has started anew announces what it has once more, and
+                // knows only half of it yet.
+                Event::Created(url) => look |= !self.shared.devices.lock().contains_key(&url),
+                Event::Registered(id, commands) => self.others_want(&id, &commands),
                 Event::Available(url, is_available) => {
                     look |= !self.change(&url, |device| {
                         device.is_available = is_available;
@@ -420,6 +486,26 @@ impl Connection {
         }
         self.show()?;
         Ok(look)
+    }
+
+    /// The box with this `number` can be reached, or not.
+    fn reaches(&self, number: &str, is_there: bool) {
+        let mut devices = self.shared.devices.lock();
+        for device in devices.values_mut() {
+            if device.gateway() == number {
+                device.has_its_box = is_there;
+            }
+        }
+    }
+
+    /// Somebody has the box do `commands`: the home itself, or the app.
+    fn others_want(&self, id: &str, commands: &[(String, String)]) {
+        for (url, command) in commands {
+            let device = self.shared.devices.lock().get(url).cloned();
+            let Some(device) = device else { continue };
+            let way = things::way_of(&device, &self.shared.wish(&device), command);
+            self.shared.runs.lock().by_others(id, url, way);
+        }
     }
 
     /// Change what is known of the device `url`. Returns whether there is one.

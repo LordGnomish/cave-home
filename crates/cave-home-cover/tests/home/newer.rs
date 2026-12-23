@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! What Home Assistant 2026.12.3 and `pyoverkiz` 2.3 know of a box, and those of
-//! 2026.5.2 and 1.20 did not.
+//! What the newest Home Assistant and `pyoverkiz` know of a box, and those before
+//! did not.
 
 use crate::devices::{AWNING, WIND, awning, device, shutter, wind};
 use crate::support::{House, TestError, TestResult};

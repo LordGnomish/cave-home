@@ -3,10 +3,10 @@
 //! position somebody has saved, and what its sensors say.
 //!
 //! Names, classes and units are those of the integration `overkiz` of Home
-//! Assistant (Apache-2.0, release 2026.5.2: `cover.py`, `button.py`,
+//! Assistant (Apache-2.0: `cover.py`, `button.py`,
 //! `sensor.py`, `binary_sensor.py`).
 
-use super::kinds::{Axis, Kind, Step};
+use super::kinds::{Axis, Kind, ONE_BUTTON, STEPS, Step, has_only_slats};
 use super::said::{Device, number};
 use crate::shown::{Thing, UNKNOWN, attributes};
 use crate::{DeviceClass, Position};
@@ -38,6 +38,9 @@ pub struct Wish {
     /// box calls a garage door or a gate stays one. A motor that only knows up
     /// and down is turned round for an awning, which comes in with "up".
     pub class: Option<DeviceClass>,
+    /// Whether the home may press the button of a door or a gate that has only
+    /// one. It opens, stops and closes in turn, and nobody knows what is next.
+    pub one_button: bool,
 }
 
 /// Which way something moves.
@@ -81,8 +84,18 @@ pub struct Beside {
     pub way: Option<Way>,
     /// Why the last order came to nothing.
     pub problem: Option<String>,
-    /// When its button was pressed last.
-    pub pressed: Option<String>,
+    /// When its buttons were pressed last.
+    pub pressed: BTreeMap<String, String>,
+}
+
+/// A button for something that a device does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Button {
+    /// What tells it from the others of the device.
+    pub key: String,
+    name: String,
+    pub command: &'static str,
+    pub parameters: Vec<Value>,
 }
 
 /// What a sensor says, by the name of its state.
@@ -95,6 +108,9 @@ struct Sensor {
     /// Whether it says something of the sensor itself, and not of what that
     /// measures: it counts also when the sensor is dead.
     is_about_itself: bool,
+    /// The only class of devices for which it says that. Others say it of
+    /// something else.
+    only: Option<&'static str>,
 }
 
 enum Says {
@@ -102,8 +118,12 @@ enum Says {
     Number(&'static str, u8),
     /// One of these words.
     Word(&'static [&'static str]),
+    /// Whatever word it is.
+    Anything,
     /// Whether it is this word.
     Is(&'static str),
+    /// Whether it is so.
+    IsSo,
 }
 
 const fn measures(
@@ -118,6 +138,7 @@ const fn measures(
         class: Some(class),
         says: Says::Number(unit, 2),
         is_about_itself: false,
+        only: None,
     }
 }
 
@@ -133,6 +154,7 @@ const fn notices(
         class,
         says: Says::Is(word),
         is_about_itself: false,
+        only: None,
     }
 }
 
@@ -148,12 +170,13 @@ const fn itself(
         class: Some(class),
         says,
         is_about_itself: true,
+        only: None,
     }
 }
 
 const DEFECT: &str = "core:SensorDefectState";
 
-const SENSORS: [Sensor; 18] = [
+const SENSORS: [Sensor; 23] = [
     measures("core:WindSpeedState", "Wind speed", "wind_speed", "m/s"),
     measures("core:SunEnergyState", "Sun energy", "power", "W"),
     measures("core:LuminanceState", "Luminance", "illuminance", "lx"),
@@ -185,6 +208,15 @@ const SENSORS: [Sensor; 18] = [
         "detected",
     ),
     notices("core:ContactState", "Contact", Some("door"), "open"),
+    // An awning says this as well, and is no window.
+    Sensor {
+        only: Some("ContactSensor"),
+        ..notices("core:OpenClosedState", "", Some("window"), "open")
+    },
+    Sensor {
+        says: Says::IsSo,
+        ..notices("core:TiltedState", "Tilt", None, "")
+    },
     itself(
         "core:BatteryLevelState",
         "Battery level",
@@ -203,6 +235,23 @@ const SENSORS: [Sensor; 18] = [
         "enum",
         Says::Word(&["good", "medium", "low", "critical"]),
     ),
+    // Some smoke detectors have one battery for the radio and one for the rest.
+    itself(
+        "io:MaintenanceRadioPartBatteryState",
+        "Radio battery",
+        "enum",
+        Says::Word(&["low", "normal"]),
+    ),
+    itself(
+        "io:MaintenanceSensorPartBatteryState",
+        "Sensor battery",
+        "enum",
+        Says::Word(&["absence", "low", "normal"]),
+    ),
+    Sensor {
+        class: None,
+        ..itself("core:ErrorCodeState", "Error code", "", Says::Anything)
+    },
     itself(
         "core:RSSILevelState",
         "RSSI level",
@@ -236,8 +285,13 @@ const UNITS: [(&str, &str, &str); 2] = [
     ("core:ElectricalPowerInKW", "power", "kW"),
 ];
 
-/// Everything that `device` is in the home. `control` is the way to it.
-pub fn things(device: &Device, beside: &Beside, control: &Arc<dyn Control>) -> Vec<Thing> {
+/// Everything that `device` is in the home. `control` makes the way to it, or to
+/// one of its buttons.
+pub fn things(
+    device: &Device,
+    beside: &Beside,
+    control: impl Fn(Option<Button>) -> Arc<dyn Control>,
+) -> Vec<Thing> {
     if IGNORED.contains(&device.class.as_str()) || IGNORED.contains(&device.widget.as_str()) {
         return Vec::new();
     }
@@ -262,10 +316,10 @@ pub fn things(device: &Device, beside: &Beside, control: &Arc<dyn Control>) -> V
         control: None,
     };
     let mut things = Vec::new();
-    if let Some(kind) = &Kind::wished(device, beside.wish.class) {
+    if let Some(kind) = &Kind::wished(device, &beside.wish) {
         let (state, shown) = cover(device, kind, beside);
         things.push(Thing {
-            control: Some(control.clone()),
+            control: Some(control(None)),
             ..thing("cover", "", "", Some(state), shown)
         });
         if says_how_it_is(device) {
@@ -284,17 +338,22 @@ pub fn things(device: &Device, beside: &Beside, control: &Arc<dyn Control>) -> V
             ));
         }
     }
-    if let Some((command, _)) = saved(device) {
-        let state = beside.pressed.clone().unwrap_or_else(|| UNKNOWN.to_owned());
+    for button in buttons(device) {
+        let pressed = beside.pressed.get(&button.key).cloned();
+        let state = pressed.unwrap_or_else(|| UNKNOWN.to_owned());
+        let shown = thing("button", &button.key, &button.name, Some(state), json!({}));
         things.push(Thing {
-            control: Some(control.clone()),
-            ..thing("button", command, "My position", Some(state), json!({}))
+            control: Some(control(Some(button))),
+            ..shown
         });
     }
     let is_dead = device.word(DEFECT) == Some("dead");
-    for sensor in SENSORS.iter().filter(|sensor| device.has(sensor.state)) {
+    let is_its = |sensor: &&Sensor| {
+        device.has(sensor.state) && sensor.only.is_none_or(|class| class == device.class)
+    };
+    for sensor in SENSORS.iter().filter(is_its) {
         let domain = match sensor.says {
-            Says::Is(_) => "binary_sensor",
+            Says::Is(_) | Says::IsSo => "binary_sensor",
             _ => "sensor",
         };
         let (state, shown) = reading(device, sensor);
@@ -383,6 +442,18 @@ fn reading(device: &Device, sensor: &Sensor) -> (Option<String>, Value) {
             let shown = json!({ "device_class": sensor.class, "options": words });
             (word, shown)
         }
+        Says::Anything => {
+            let word = said.map(|said| {
+                said.as_str()
+                    .map_or_else(|| said.to_string(), str::to_owned)
+            });
+            (word.filter(|word| !word.is_empty()), json!({}))
+        }
+        Says::IsSo => {
+            let state = said.map(|_| device.is_true(sensor.state));
+            let state = state.map(|is_so| if is_so { "on" } else { "off" }.to_owned());
+            (state, json!({ "device_class": sensor.class }))
+        }
         Says::Is(word) => {
             let is_so = said.and_then(Value::as_str).map(|said| said == *word);
             let state = is_so.map(|is_so| if is_so { "on" } else { "off" }.to_owned());
@@ -453,9 +524,9 @@ fn cover(device: &Device, kind: &Kind, beside: &Beside) -> (String, Value) {
     (state.to_owned(), shown)
 }
 
-/// Whether `device`, which is a `wish` for the household, is at the `goal` of an
+/// Whether `device`, for which the household has this `wish`, is at the `goal` of an
 /// order.
-pub fn is_at(device: &Device, wish: Option<DeviceClass>, goal: u8) -> bool {
+pub fn is_at(device: &Device, wish: &Wish, goal: u8) -> bool {
     let Some(kind) = Kind::wished(device, wish) else {
         return false;
     };
@@ -478,6 +549,10 @@ fn moves(device: &Device, kind: &Kind) -> Option<Way> {
     let axis = kind.place.as_ref();
     let now = device.number(axis.map_or("core:ClosureState", |axis| axis.state))?;
     let then = device.number("core:TargetClosureState")?;
+    if now > 100.0 {
+        // It is none.
+        return None;
+    }
     let is_inverted = axis.is_none_or(|axis| axis.is_inverted);
     // Both are whole numbers.
     if (now - then).abs() < 0.5 {
@@ -489,52 +564,156 @@ fn moves(device: &Device, kind: &Kind) -> Option<Way> {
     }
 }
 
+/// As in `OverkizCover.__init__`: what stops goes with what opens.
 fn features(device: &Device, kind: &Kind) -> u32 {
-    let mut features = 0;
-    let mut add = |command: &str, feature: u32| {
-        if device.can(command) {
-            features |= feature;
+    if !kind.moves {
+        return 0;
+    }
+    let has = |command: Option<&str>, feature: u32| {
+        if command.is_some_and(|command| device.can(command)) {
+            feature
+        } else {
+            0
         }
     };
-    add(kind.open, can::OPEN);
-    add(kind.close, can::CLOSE);
-    add("stop", can::STOP);
-    if let Some(axis) = &kind.place {
-        add(axis.set, can::SET_POSITION);
+    let slats = kind.slats.as_ref();
+    let opens = slats.and_then(|slats| slats.open).map(|step| step.0);
+    let closes = slats.and_then(|slats| slats.close).map(|step| step.0);
+    let turns = slats.and_then(|slats| slats.place).map(|axis| axis.set);
+    let mut features = has(Some(kind.open), can::OPEN)
+        | has(Some(kind.close), can::CLOSE)
+        | has(kind.place.map(|axis| axis.set), can::SET_POSITION)
+        | has(opens, can::OPEN_TILT)
+        | has(closes, can::CLOSE_TILT)
+        | has(turns, can::SET_TILT_POSITION);
+    // One with a single button is stopped by the next press.
+    if features & can::OPEN != 0 && kind.open != ONE_BUTTON {
+        features |= has(Some("stop"), can::STOP);
     }
-    if let Some(slats) = &kind.slats {
-        if let Some((command, _)) = slats.open {
-            add(command, can::OPEN_TILT);
-        }
-        if let Some((command, _)) = slats.close {
-            add(command, can::CLOSE_TILT);
-        }
-        if let Some(axis) = &slats.place {
-            add(axis.set, can::SET_TILT_POSITION);
-        }
-        add("stop", can::STOP_TILT);
+    if features & can::OPEN_TILT != 0 {
+        features |= has(Some("stop"), can::STOP_TILT);
     }
     features
 }
 
-/// The command for the position that somebody has saved. A few blinds know
-/// several, and it is the first of them.
-fn saved(device: &Device) -> Option<(&'static str, Vec<Value>)> {
-    let commands = [("my", Vec::new()), ("goToAlias", vec![json!("1")])];
-    commands
-        .into_iter()
-        .find(|(command, _)| device.can(command))
+/// The names of the positions that a box knows by their kinds (`strings.json`).
+const SAVED_POSITIONS: [(&str, &str); 4] = [
+    ("favorite1", "My position"),
+    ("ventilation", "Ventilation position"),
+    ("partial", "Partial position"),
+    ("pedestrian", "Pedestrian position"),
+];
+
+/// The command for one of several saved positions.
+const GO_TO: &str = "goToAlias";
+
+/// The buttons of `device` (`button.py`): one for each position that somebody
+/// has saved, and the steps of slats that have nothing else.
+fn buttons(device: &Device) -> Vec<Button> {
+    let mut buttons = Vec::new();
+    if device.can("my") {
+        buttons.push(Button {
+            key: "my".to_owned(),
+            name: "My position".to_owned(),
+            command: "my",
+            parameters: Vec::new(),
+        });
+    }
+    if device.can(GO_TO) {
+        buttons.extend(saved_positions(device).into_iter().map(|(kind, id)| {
+            let known = SAVED_POSITIONS.iter().find(|(one, _)| *one == kind);
+            let name = known.map_or_else(
+                || {
+                    let mut letters = kind.chars();
+                    let first = letters.next().map(|one| one.to_ascii_uppercase());
+                    let word: String = first.into_iter().chain(letters).collect();
+                    format!("{word} position")
+                },
+                |(_, name)| (*name).to_owned(),
+            );
+            Button {
+                key: format!("{GO_TO}_{kind}"),
+                name,
+                command: GO_TO,
+                parameters: vec![json!(id)],
+            }
+        }));
+    }
+    if has_only_slats(device) {
+        let steps = STEPS.iter().filter(|(command, ..)| device.can(command));
+        buttons.extend(steps.map(|(command, name, parameters)| Button {
+            key: (*command).to_owned(),
+            name: (*name).to_owned(),
+            command,
+            parameters: parameters.iter().map(|one| json!(one)).collect(),
+        }));
+    }
+    buttons
+}
+
+/// The saved positions of `device`, one for each kind with its number: of several
+/// the one that does most (`get_most_featured_aliases` in `pyoverkiz`).
+fn saved_positions(device: &Device) -> BTreeMap<String, String> {
+    let said = device.attributes.get("core:SupportedAliases");
+    let said = said.and_then(Value::as_array).into_iter().flatten();
+    let mut most: BTreeMap<String, (usize, String)> = BTreeMap::new();
+    for one in said {
+        let text = |name: &str| match &one[name] {
+            Value::String(text) => Some(text.clone()),
+            Value::Number(number) => Some(number.to_string()),
+            _ => None,
+        };
+        let (Some(kind), Some(id)) = (text("type"), text("id")) else {
+            continue;
+        };
+        let is_plain = |kind: &str| {
+            let is_a_word = kind.bytes().all(|byte| byte.is_ascii_alphanumeric());
+            is_a_word && (1..=40).contains(&kind.len())
+        };
+        let does = one["features"].as_array().map_or(0, Vec::len);
+        let is_more = most.get(&kind).is_none_or(|(before, _)| does > *before);
+        if is_plain(&kind) && is_more {
+            most.insert(kind, (does, id));
+        }
+    }
+    most.into_iter().map(|(kind, (_, id))| (kind, id)).collect()
+}
+
+/// What the box is told when somebody presses `button`.
+///
+/// # Errors
+/// `device` cannot do that.
+pub fn press(device: &Device, button: &Button) -> Result<Order, ControlError> {
+    let order = Order {
+        command: button.command,
+        parameters: button.parameters.clone(),
+        way: None,
+        goal: None,
+        part: Part::All,
+    };
+    ready(device, Some(order))
+}
+
+/// Which way `device` goes when somebody else has the box do `command`.
+pub fn way_of(device: &Device, wish: &Wish, command: &str) -> Option<Way> {
+    let kind = Kind::wished(device, wish)?;
+    let is = |step: Option<Step>| step.is_some_and(|(one, _)| one == command);
+    if command == ONE_BUTTON {
+        None
+    } else if command == kind.open || is(kind.slats.and_then(|slats| slats.open)) {
+        Some(Way::Opening)
+    } else if command == kind.close || is(kind.slats.and_then(|slats| slats.close)) {
+        Some(Way::Closing)
+    } else {
+        None
+    }
 }
 
 /// `command` in the words of the box.
 ///
 /// # Errors
-/// `device`, which is a `wish` for the household, cannot do that.
-pub fn order(
-    device: &Device,
-    wish: Option<DeviceClass>,
-    command: &Command,
-) -> Result<Order, ControlError> {
+/// `device`, for which the household has this `wish`, cannot do that.
+pub fn order(device: &Device, wish: &Wish, command: &Command) -> Result<Order, ControlError> {
     let plain = |step: Option<Step>, way: Option<Way>| {
         let (command, parameters) = step?;
         Some(Order {
@@ -566,16 +745,13 @@ pub fn order(
     };
     let for_part = |part: Part, order: Option<Order>| order.map(|order| Order { part, ..order });
     let order = match (command, &Kind::wished(device, wish)) {
-        (Command::Press, _) => saved(device).map(|(command, parameters)| Order {
-            command,
-            parameters,
-            way: None,
-            goal: None,
-            part: Part::All,
-        }),
-        (Command::Cover(command), Some(kind)) => {
+        (Command::Cover(command), Some(kind)) if kind.moves => {
             let slats = kind.slats.as_ref();
             let raw = |goal: u8| kind.place.as_ref().map(|axis| axis.turned(goal));
+            if kind.open == ONE_BUTTON && matches!(command, Cover::Open | Cover::Close) {
+                // Nobody knows which way it goes.
+                return ready(device, plain(Some((ONE_BUTTON, &[])), None));
+            }
             let whole = |goal: u8, order| for_part(Part::Whole(raw(goal)), goes_to(goal, order));
             match command {
                 Cover::Open => whole(100, plain(Some((kind.open, &[])), Some(Way::Opening))),
@@ -602,6 +778,11 @@ pub fn order(
         }
         _ => None,
     };
+    ready(device, order)
+}
+
+/// `order` as `device` takes it.
+fn ready(device: &Device, order: Option<Order>) -> Result<Order, ControlError> {
     let order = order.filter(|order| device.can(order.command));
     let mut order = order.ok_or(ControlError::NotSupported)?;
     let takes = device.commands.get(order.command).copied();
@@ -622,7 +803,7 @@ const BOTH: &str = "setClosureAndOrientation";
 /// in the words of the box. `None` if it has no such command, or the words are
 /// not about the same two things.
 pub fn both(device: &Device, whole: u8, slats: u8, way: Option<Way>) -> Option<Order> {
-    let kind = Kind::wished(device, None)?;
+    let kind = Kind::wished(device, &Wish::default())?;
     let is_plain = kind.place.is_some_and(|axis| axis.set == "setClosure")
         && kind
             .slats
@@ -635,6 +816,29 @@ pub fn both(device: &Device, whole: u8, slats: u8, way: Option<Way>) -> Option<O
         goal: kind.place.map(|axis| axis.turned(whole)),
         part: Part::Whole(Some(whole)),
     })
+}
+
+/// The order for a position and for slats at the same time.
+///
+/// # Errors
+/// `device` cannot do that.
+pub fn position_and_slats(
+    device: &Device,
+    wish: &Wish,
+    whole: u8,
+    slats: u8,
+) -> Result<Order, ControlError> {
+    let kind = Kind::wished(device, wish);
+    let axes = kind.and_then(|kind| Some((kind.place?, kind.slats?.place?)));
+    let order =
+        axes.and_then(|(place, turn)| both(device, place.turned(whole), turn.turned(slats), None));
+    let why = "it cannot move and turn its slats at once";
+    order.ok_or_else(|| ControlError::Unsuitable(why.to_owned()))
+}
+
+/// Whether `device` waits for a word of the household before anybody moves it.
+pub fn waits_for_a_word(device: &Device, wish: &Wish) -> bool {
+    Kind::wished(device, wish).is_some_and(|kind| !kind.moves)
 }
 
 /// Those in the wishes of the household that no device answers to, by the names
@@ -662,7 +866,8 @@ mod tests {
         }]});
         let setup = Setup::read(&said).ok_or("no setup")?;
         let gate = setup.devices.first().ok_or("no gate")?;
-        let opens = order(gate, None, &Command::Cover(Cover::Open)).map(|order| order.command);
+        let opens =
+            order(gate, &Wish::default(), &Command::Cover(Cover::Open)).map(|order| order.command);
         assert_eq!(opens, Ok("open"));
         for command in [
             Command::Cover(Cover::Close),
@@ -671,7 +876,7 @@ mod tests {
             Command::Press,
             Command::ON,
         ] {
-            let refused = order(gate, None, &command);
+            let refused = order(gate, &Wish::default(), &command);
             assert_eq!(refused, Err(ControlError::NotSupported), "{command:?}");
         }
         Ok(())

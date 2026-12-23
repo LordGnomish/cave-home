@@ -184,6 +184,11 @@ pub fn things(
         "device_class": DeviceClass::Garage.word(),
         "supported_features": OPEN | CLOSE,
         "is_closed": is_closed,
+        "current_position": match state {
+            "closed" => Some(0),
+            "open" if said.door == Door::Open => Some(100),
+            _ => None,
+        },
     });
     let on = |is_so: bool| Some(if is_so { "on" } else { "off" });
     let mut things = vec![

@@ -2,7 +2,7 @@
 //! What a Somfy box says: its devices, and what happens.
 //!
 //! The fields are those of Somfy's description of the local API and of
-//! `models.py` of `pyoverkiz` (MIT, release 1.20.3). One thing that cannot be
+//! `models.py` of `pyoverkiz` (MIT). One thing that cannot be
 //! read is left out, and the rest counts.
 
 use serde_json::Value;
@@ -34,6 +34,9 @@ pub struct Device {
     pub states: BTreeMap<String, Value>,
     pub attributes: BTreeMap<String, Value>,
     pub is_available: bool,
+    /// Whether the box it is behind can be reached. A box that speaks for
+    /// another one keeps saying what it knew last.
+    pub has_its_box: bool,
     pub room: Option<String>,
 }
 
@@ -48,10 +51,16 @@ impl Setup {
             }
             places.extend(place["subPlaces"].as_array().into_iter().flatten());
         }
-        Some(Self {
-            devices: devices.iter().filter_map(Device::read).collect(),
-            rooms,
-        })
+        let boxes = said["gateways"].as_array().into_iter().flatten();
+        let away: Vec<String> = boxes
+            .filter(|one| one["alive"].as_bool() == Some(false))
+            .filter_map(|one| text(&one["gatewayId"]))
+            .collect();
+        let mut devices: Vec<Device> = devices.iter().filter_map(Device::read).collect();
+        for device in &mut devices {
+            device.has_its_box = !away.iter().any(|one| one == device.gateway());
+        }
+        Some(Self { devices, rooms })
     }
 }
 
@@ -82,6 +91,7 @@ impl Device {
             states: named_values(&said["states"]),
             attributes: named_values(&said["attributes"]),
             is_available: said["available"].as_bool().unwrap_or(true),
+            has_its_box: true,
             room: text(&said["placeOID"]),
             url,
         })
@@ -104,6 +114,12 @@ impl Device {
         self.url
             .split_once("://")
             .map_or("", |(protocol, _)| protocol)
+    }
+
+    /// The number of the box it is behind.
+    pub fn gateway(&self) -> &str {
+        let rest = self.url.split_once("://").map_or("", |(_, rest)| rest);
+        rest.split('/').next().unwrap_or_default()
     }
 
     pub fn can(&self, command: &str) -> bool {
@@ -133,9 +149,10 @@ impl Device {
 
     /// Whether it can be reached. The local API says of some devices that they
     /// cannot and is wrong; their state says better then (`available` in
-    /// `entity.py` of `overkiz`, Home Assistant 2026.5.2).
+    /// `entity.py` of `overkiz`).
     pub fn is_there(&self) -> bool {
-        self.is_available || self.word("core:StatusState") == Some("available")
+        let is_there = self.is_available || self.word("core:StatusState") == Some("available");
+        is_there && self.has_its_box
     }
 }
 
@@ -158,8 +175,15 @@ pub enum Event {
     /// A device says how it is.
     States(String, BTreeMap<String, Value>),
     Available(String, bool),
-    /// There is a new device, or another name for one.
+    /// This device is new, or is announced once more because the box has
+    /// started anew.
+    Created(String),
+    /// There is another name for one, say.
     Changed,
+    /// The box with this number can be reached, or not.
+    Box(String, bool),
+    /// Somebody has the box do these commands with these devices under this id.
+    Registered(String, Vec<(String, String)>),
     Removed(String),
     /// What the box does under this id.
     Execution(String, Progress),
@@ -174,7 +198,20 @@ impl Event {
             }
             "DeviceAvailableEvent" => Self::Available(device()?, true),
             "DeviceUnavailableEvent" | "DeviceDisabledEvent" => Self::Available(device()?, false),
-            "DeviceCreatedEvent" | "DeviceUpdatedEvent" => Self::Changed,
+            "DeviceCreatedEvent" => Self::Created(device()?),
+            "DeviceUpdatedEvent" => Self::Changed,
+            "GatewayDownEvent" => Self::Box(text(&said["gatewayId"])?, false),
+            "GatewayAliveEvent" => Self::Box(text(&said["gatewayId"])?, true),
+            "ExecutionRegisteredEvent" => {
+                let actions = said["actions"].as_array().into_iter().flatten();
+                let commands = actions.flat_map(|action| {
+                    let commands = action["commands"].as_array().into_iter().flatten();
+                    commands.filter_map(|command| {
+                        Some((text(&action["deviceURL"])?, text(&command["name"])?))
+                    })
+                });
+                Self::Registered(text(&said["execId"])?, commands.collect())
+            }
             "DeviceRemovedEvent" => Self::Removed(device()?),
             "ExecutionStateChangedEvent" => {
                 let progress = match said["newState"].as_str()? {

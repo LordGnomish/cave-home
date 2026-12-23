@@ -97,6 +97,12 @@ pub struct Pace {
     pub longest_run: Duration,
     /// After so long somebody looks at everything in any case.
     pub look_again: Duration,
+    /// The same after a box has started anew: it knows only half of what it has
+    /// at first.
+    pub settle: Duration,
+    /// How long a door or a gate with a single button may still be moving. The
+    /// next press would stop it.
+    pub one_button: Duration,
 }
 
 impl Default for Pace {
@@ -113,6 +119,8 @@ impl Default for Pace {
             busy_times: 4,
             longest_run: Duration::from_secs(5 * 60),
             look_again: Duration::from_secs(60 * 60),
+            settle: Duration::from_secs(60),
+            one_button: Duration::from_secs(30),
         }
     }
 }
