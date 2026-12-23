@@ -14,7 +14,7 @@
 //! No real device has been connected yet.
 //!
 //! What came after the milestone and needs the same people is here as well:
-//! [`by_hand`] and [`configuration`].
+//! [`by_hand`], [`configuration`] and [`robots`].
 
 #[path = "../address/mod.rs"]
 mod address;
@@ -24,6 +24,7 @@ mod configuration;
 mod criterion;
 mod log;
 mod program;
+mod robots;
 #[path = "../scratch/mod.rs"]
 mod scratch;
 mod stop;

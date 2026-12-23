@@ -236,3 +236,36 @@ fn restarts_in_a_row_with_a_calendar_that_jumps() -> TestResult {
     }
     Ok(())
 }
+
+/// A time so long that no clock gets there is never.
+#[test]
+fn times_without_an_end() {
+    const EVER: Duration = Duration::MAX;
+    let now = Instant::now();
+    let with = |soon, apart, later| Schedule::new(SaveTimes { soon, apart, later });
+    let mut schedule = with(SECOND, SECOND, EVER);
+    schedule.changed(Pressing::Later, now);
+    assert_eq!(schedule.due(), None);
+    // It goes with whatever comes first.
+    schedule.changed(Pressing::Soon, now);
+    assert_eq!(schedule.due(), Some(now + SECOND));
+
+    let mut schedule = with(EVER, SECOND, SECOND);
+    schedule.changed(Pressing::Soon, now);
+    assert_eq!(schedule.due(), None);
+    schedule.changed(Pressing::Later, now);
+    assert_eq!(schedule.due(), Some(now + SECOND));
+
+    let mut schedule = with(SECOND, EVER, HOUR);
+    schedule.changed(Pressing::Soon, now);
+    assert_eq!(schedule.due(), Some(now + SECOND));
+    schedule.begins(now + SECOND);
+    assert!(!schedule.ended(false, now + SECOND));
+    schedule.changed(Pressing::Soon, now + SECOND);
+    assert_eq!(schedule.due(), None);
+    // And a disk that has failed is not tried again.
+    schedule.begins(now + SECOND);
+    assert!(schedule.ended(true, now + SECOND));
+    schedule.changed(Pressing::Later, now + SECOND);
+    assert_eq!(schedule.due(), None);
+}
