@@ -295,17 +295,14 @@ fn a_home_whose_log_nobody_reads_any_more_goes_on_and_stops_in_order() -> TestRe
     Ok(())
 }
 
-/// A pipe holds a few hundred lines. Whoever reads them can be slow, or stopped
-/// with Ctrl-S, and that is no reason for a lamp to stay dark.
-#[test]
-fn a_log_that_nobody_reads_for_a_while_holds_up_no_home() -> TestResult {
-    let data_dir = Scratch::new()?;
+/// Start a home that has more to say than a pipe can hold, and wait until it
+/// answers although nobody reads that.
+fn with_a_full_log(data_dir: &Path) -> Result<Child, TestError> {
     // Each of them is a line.
     let many: Vec<String> = (0..5000).map(|n| format!("number_{n}: 1\n")).collect();
-    let many = many.concat();
-    fs::write(data_dir.path().join("configuration.yaml"), many)?;
+    fs::write(data_dir.join("configuration.yaml"), many.concat())?;
     let (api, devices) = free_places(own_address())?;
-    let mut program = start_at("run", data_dir.path(), api, devices)
+    let mut program = start_at("run", data_dir, api, devices)
         .stdout(Stdio::piped())
         .spawn()?;
     let begun = Instant::now();
@@ -322,6 +319,29 @@ fn a_log_that_nobody_reads_for_a_while_holds_up_no_home() -> TestResult {
             let _ = home.read_to_string(&mut answer);
         }
     }
+    Ok(program)
+}
+
+/// The end waits a moment for whoever reads the last lines, and then it does not
+/// wait any longer.
+#[test]
+fn a_log_that_nobody_reads_does_not_keep_a_home_from_its_end() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let mut program = with_a_full_log(data_dir.path())?;
+    let begun = Instant::now();
+    terminate(&program)?;
+    assert!(program.wait()?.success());
+    // Sooner would mean that nobody could have read them.
+    assert!(begun.elapsed() >= Duration::from_secs(2));
+    Ok(())
+}
+
+/// A pipe holds a few hundred lines. Whoever reads them can be slow, or stopped
+/// with Ctrl-S, and that is no reason for a lamp to stay dark.
+#[test]
+fn a_log_that_nobody_reads_for_a_while_holds_up_no_home() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let mut program = with_a_full_log(data_dir.path())?;
     // Now somebody reads.
     let output = program.stdout.take().ok_or("no output")?;
     let reading = thread::spawn(move || {
@@ -331,11 +351,15 @@ fn a_log_that_nobody_reads_for_a_while_holds_up_no_home() -> TestResult {
     terminate(&program)?;
     let printed = reading.join().map_err(|_| "nobody could read it")?;
     assert!(program.wait()?.success());
-    let missing: Vec<&String> = printed
-        .iter()
-        .filter(|line| line.contains("lines are missing here"))
-        .collect();
-    assert_eq!(missing.len(), 1, "{missing:?}");
+    // Every line is there or counted, and hundreds at a time.
+    let missing = printed.iter().filter_map(|line| {
+        let line = line.strip_prefix("cave-home: ")?;
+        line.split_once(" lines are missing here")?.0.parse().ok()
+    });
+    let missing: Vec<usize> = missing.collect();
+    assert!((1..=4).contains(&missing.len()), "{missing:?}");
+    let there = printed.iter().filter(|line| line.contains("`number_"));
+    assert!(there.count() + missing.iter().sum::<usize>() >= 5000);
     let last = printed.last().ok_or("it said nothing")?;
     assert_eq!(last, "cave-home: home stopped cleanly");
     // The first ones are all there, in their order.

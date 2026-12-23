@@ -194,9 +194,9 @@ mod tests {
             ("routing: {}", Way::routing()),
             (
                 "routing: {local_ip: 192.0.2.7}, individual_address: 1.1.250, multicast_group: \
-                 224.0.23.99, multicast_port: 3700",
+                 233.252.0.99, multicast_port: 3700",
                 Way::Routing {
-                    group: Ipv4Addr::new(224, 0, 23, 99),
+                    group: Ipv4Addr::new(233, 252, 0, 99),
                     port: 3700,
                     local: Some(Ipv4Addr::new(192, 0, 2, 7)),
                     address: IndividualAddress::parse("1.1.250")?,
