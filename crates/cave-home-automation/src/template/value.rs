@@ -17,6 +17,12 @@ pub fn is_template(text: &str) -> bool {
     text.contains("{{") || text.contains("{%") || text.contains("{#")
 }
 
+/// What `value` is, for a message about it. The value itself is not for a log:
+/// it can be what an entity says, and so where somebody is.
+pub fn kind(value: &Json) -> ValueKind {
+    Value::from_serialize(value).kind()
+}
+
 /// `value` as JSON has it. What JSON does not have is the text it prints.
 pub fn to_json(value: &Value) -> Json {
     match value.kind() {

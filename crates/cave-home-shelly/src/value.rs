@@ -41,6 +41,23 @@ pub fn is_yes(value: &Value, path: &[&str]) -> bool {
     })
 }
 
+/// About how long `value` is when it is written.
+pub fn size(value: &Value) -> usize {
+    match value {
+        Value::Null | Value::Bool(_) => 4,
+        Value::Number(_) => 8,
+        Value::String(text) => text.len() + 2,
+        Value::Array(list) => list.iter().map(|one| size(one) + 1).sum::<usize>() + 2,
+        Value::Object(fields) => size_of(fields),
+    }
+}
+
+/// The same for fields.
+pub fn size_of(fields: &Fields) -> usize {
+    let one = |(name, value): (&String, &Value)| name.len() + 4 + size(value);
+    fields.iter().map(one).sum::<usize>() + 2
+}
+
 /// Lay `news` over `known`: what is not in it stays as it is.
 pub fn overlay(known: &mut Fields, news: Fields) {
     for (name, value) in news {

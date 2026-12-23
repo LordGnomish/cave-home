@@ -116,7 +116,19 @@ fn what_is_wrong_is_told_with_its_line() {
         ),
         (
             in_house("declination: 30", "declination: 95"),
-            "line 6: panel tilt must be between flat and upright",
+            "line 8: `declination` is from 0 for flat to 90 for upright",
+        ),
+        (
+            in_house("azimuth: 180", "azimuth: 400"),
+            "line 9: `azimuth` is a direction from 0 to 360, 180 for south",
+        ),
+        (
+            in_house("efficiency: 0.8", "efficiency: 80"),
+            "line 13: `efficiency` is from 0 to 1, 0.86 say",
+        ),
+        (
+            in_house("modules_power: 6200", "modules_power: -6200"),
+            "line 7: `modules_power` is more than 0",
         ),
         (
             in_house("modules_power: 6200", "modules_power: .nan"),

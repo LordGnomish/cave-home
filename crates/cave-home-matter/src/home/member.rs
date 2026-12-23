@@ -12,7 +12,7 @@
 //! the device has shown in a new one that it is the device, and the task waits
 //! for nothing: while a new session is made, everything else goes on.
 
-use super::picture::{Changes, Picture};
+use super::picture::{Changes, Picture, is_incomplete};
 use super::tell::{Tell, Way, tell};
 use super::things::{LOCKS, SWITCHES, Things};
 use super::{Device, LOG, Shared};
@@ -52,8 +52,11 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(300);
 /// A session that has lasted for as long as this was a good one.
 const LASTS: Duration = Duration::from_secs(60);
 
-/// How long a device has to say how it is, once there is a session.
-const INTRODUCTION: Duration = Duration::from_secs(60);
+/// How long a device that says how it is keeps others from doing that. A large
+/// bridge has more to say, and goes on beside them.
+const TURN: Duration = Duration::from_secs(60);
+/// In how many places a device is looked for. Everybody can announce more.
+const MOST_PLACES: usize = 8;
 /// How long a device that is removed is waited for.
 const FAREWELL: Duration = Duration::from_secs(10);
 
@@ -239,11 +242,10 @@ impl Member {
                     // The device may have started again and know nothing of the
                     // session, and whoever wants something of it does not have
                     // to care about that. There can be a new one already.
+                    work.waiting = Some(order);
                     if work.is_with(session) {
                         self.lose(work).await?;
-                        work.again = Some(Instant::now());
                     }
-                    work.waiting = Some(order);
                     work.go_on();
                 }
                 Next::Call(mut call) => {
@@ -264,6 +266,8 @@ impl Member {
                         continue;
                     }
                     match &work.connection {
+                        // What is said last counts, also while it is called.
+                        None if work.meeting.is_some() => work.places = self.places(),
                         // It is where it was, and has not been away.
                         Some(connection)
                             if before.is_some() && now.addresses.contains(&connection.address) => {}
@@ -290,7 +294,13 @@ impl Member {
         if connection.since.elapsed() >= LASTS {
             work.pause = FIRST_PAUSE;
         }
-        let again = work.next_time();
+        // Nobody who wants something of it waits for a pause.
+        let is_wanted = work.order.is_some() || work.waiting.is_some();
+        let again = if is_wanted {
+            Instant::now()
+        } else {
+            work.next_time()
+        };
         work.again = Some(again);
         // One that is called again at once is not shown as gone.
         if again > Instant::now() + FIRST_PAUSE {
@@ -304,7 +314,7 @@ impl Member {
         work.again = None;
         work.tried = Some(Instant::now());
         work.pause = (work.pause * 2).min(LONGEST_PAUSE);
-        work.places = self.places().into();
+        work.places = self.places();
         self.next_place(work)
     }
 
@@ -374,23 +384,12 @@ impl Member {
         Ok(())
     }
 
-    /// Where the device can be, those places first that it has said itself.
-    fn places(&self) -> Vec<(SocketAddr, Timing)> {
+    /// Where the device can be.
+    fn places(&self) -> VecDeque<(SocketAddr, Timing)> {
         let said = self.shared.hub.network.member(&self.instance);
-        let mut places: Vec<_> = said
-            .iter()
-            .flat_map(|device| {
-                let timing = device.timing();
-                let all = device.in_order().into_iter();
-                all.map(move |address| (address, timing))
-            })
-            .collect();
-        if let Some(last) = self.known.address {
-            if !places.iter().any(|(address, _)| *address == last) {
-                places.push((last, Timing::default()));
-            }
-        }
-        places
+        let said = said.map(|device| (device.in_order(), device.timing()));
+        let (addresses, timing) = said.unwrap_or_default();
+        in_turn(addresses, timing, self.known.address)
     }
 
     /// Make a session with the device at `place`, and have it say how it is.
@@ -462,10 +461,7 @@ impl Member {
 
     /// Keep what is known of the device for the next start.
     fn remember(&self) {
-        let kept = self.shared.store.lock().put(self.known.clone());
-        if let Err(error) = kept {
-            tracing::error!(target: LOG, "{error}");
-        }
+        self.shared.keeper.note(self.known.clone());
     }
 
     /// The device has said something.
@@ -511,17 +507,25 @@ impl Member {
 
     /// Have the device forget the home. Returns whether it has.
     async fn leave(&self, work: &mut Work) -> bool {
-        let meeting = work.meeting.take();
+        let mut places = self.places().into_iter();
+        // It is being called at this moment, or it is called now.
+        let mut meeting = work.meeting.take();
+        if meeting.is_none() && work.connection.is_none() {
+            meeting = places.next().map(|place| self.meet(place));
+        }
         let farewell = async {
             if let Some(Connection { session, .. }) = &work.connection {
                 return leave(session).await;
             }
-            // It is being called at this moment.
-            let Some(meeting) = meeting else { return false };
-            let Ok(met) = meeting.await else { return false };
-            let has_left = leave(&met.session).await;
-            met.session.close().await;
-            has_left
+            while let Some(calling) = meeting.take() {
+                if let Ok(met) = calling.await {
+                    let has_left = leave(&met.session).await;
+                    met.session.close().await;
+                    return has_left;
+                }
+                meeting = places.next().map(|place| self.meet(place));
+            }
+            false
         };
         timeout(FAREWELL, farewell).await.unwrap_or(false)
     }
@@ -560,6 +564,10 @@ impl Work {
     /// It is tried only once more.
     fn go_on(&mut self) {
         let Some(connection) = &self.connection else {
+            // It is called at once, if it is not being called.
+            if self.waiting.is_some() && self.meeting.is_none() {
+                self.again = Some(Instant::now());
+            }
             return;
         };
         let Some(order) = self.waiting.take() else {
@@ -578,6 +586,28 @@ impl Work {
     }
 }
 
+/// The places in which to look for a device that has announced `addresses` and
+/// was at `known` the last time, the most likely ones first.
+fn in_turn(
+    addresses: Vec<SocketAddr>,
+    timing: Timing,
+    known: Option<SocketAddr>,
+) -> VecDeque<(SocketAddr, Timing)> {
+    // It has said this one, and it has worked before.
+    let sure = known.filter(|known| addresses.contains(known));
+    let others = addresses
+        .into_iter()
+        .filter(|address| Some(*address) != sure);
+    let all = sure.into_iter().chain(others);
+    let mut places: VecDeque<_> = all.map(|address| (address, timing)).collect();
+    // It may not have said where it is, or somebody else has.
+    if let Some(last) = known.filter(|_| sure.is_none()) {
+        places.insert(places.len().min(1), (last, Timing::default()));
+    }
+    places.truncate(MOST_PLACES);
+    places
+}
+
 /// Have the device in `session` say how it is, and from then on what changes.
 async fn introduce(
     shared: &Shared,
@@ -590,9 +620,23 @@ async fn introduce(
     let unfinished = session.clone().unless_kept();
     // After a power cut all devices come back at once, and a small hub computes
     // for a while for each of them. Only those that have answered take a turn.
-    let _turn = shared.turns.acquire().await;
-    let subscribed = timeout(INTRODUCTION, session.subscribe(request)).await;
-    match subscribed.unwrap_or(Err(MatterError::Timeout)) {
+    let turn = shared.turns.acquire().await;
+    let asking = session.clone();
+    let mut subscribing = std::pin::pin!(asking.subscribe(request));
+    let soon = timeout(TURN, &mut subscribing).await;
+    drop(turn);
+    let subscribed = match soon {
+        Ok(subscribed) => subscribed,
+        // It has an end: the device may not be silent in between.
+        Err(_) => subscribing.await,
+    };
+    match subscribed {
+        Ok((_, report)) if is_incomplete(&report.attributes) => {
+            session.close().await;
+            Err(MatterError::IncorrectState(
+                "it is too busy to say what it is".into(),
+            ))
+        }
         Ok((subscription, report)) => {
             unfinished.keep();
             Ok(Met {
@@ -684,5 +728,27 @@ async fn until(time: Option<Instant>) {
     match time {
         Some(time) => sleep_until(time).await,
         None => std::future::pending().await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_place_that_has_worked_comes_soon() {
+        let at = |port| SocketAddr::from(([192, 0, 2, 1], port));
+        let ports = |said: &[u16], known: Option<u16>| -> Vec<u16> {
+            let said = said.iter().copied().map(at).collect();
+            let places = in_turn(said, Timing::default(), known.map(at));
+            places.iter().map(|(address, _)| address.port()).collect()
+        };
+        assert_eq!(ports(&[1, 2, 3], Some(3)), [3, 1, 2]);
+        assert_eq!(ports(&[1, 2, 3], Some(4)), [1, 4, 2, 3]);
+        assert_eq!(ports(&[], Some(4)), [4]);
+        assert_eq!(ports(&[1], None), [1]);
+        // Nobody looks in a hundred places.
+        let many: Vec<u16> = (1..=100).collect();
+        assert_eq!(ports(&many, Some(200)), [1, 200, 2, 3, 4, 5, 6, 7]);
     }
 }

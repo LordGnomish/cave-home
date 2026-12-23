@@ -9,11 +9,11 @@
 
 use super::{Adapter, NotNow, With, house};
 use crate::configuration::{HomeSettings, Reading, Section};
-use cave_home_configuration::{Block, Expected, Findings, Node, Place};
+use cave_home_configuration::{Block, Expected, Findings, Node, Place, Value};
 use cave_home_energy::{Battery, Car, Energy, EnergyConfig, Flow, Grid, Roof};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::future::{Future, ready};
+use std::future::Future;
 
 /// Where the counters of the day are kept, in the data folder.
 const FILE_NAME: &str = "energy.json";
@@ -38,7 +38,12 @@ impl Adapter for Balance {
             ..settings.clone()
         };
         let started = Energy::start(config, &with.home);
-        ready(started.map_err(|error| NotNow::Never(error.to_string())))
+        async {
+            let mut energy = started.map_err(|error| NotNow::Never(error.to_string()))?;
+            // The rules, which are read next, find its sensors.
+            energy.first_look().await;
+            Ok(energy)
+        }
     }
 
     async fn stop(running: Energy) {
@@ -102,7 +107,15 @@ impl Sensors<'_> {
 
 fn settings(section: &Section<'_>, home: &HomeSettings) -> Option<EnergyConfig> {
     let found = section.found;
-    let house = section.one()?.block("the energy of your home", found)?;
+    let node = section.one()?;
+    if matches!(node.value, Value::Nothing) {
+        // Home Assistant has this section for everybody.
+        let what = "your home works out its energy when it knows a sensor for it, as in `grid: \
+                    {power: sensor.meter_power}`";
+        found.note(&node.place, what);
+        return None;
+    }
+    let house = node.block("the energy of your home", found)?;
     let sensors = Sensors {
         found,
         seen: RefCell::default(),
@@ -282,6 +295,12 @@ mod tests {
             assert!(settings.is_none(), "{to}");
             assert_eq!(told, [expected]);
         }
+        // As Home Assistant has it: a section that says nothing is no mistake.
+        let mut empty = home_with("energy:\n")?;
+        assert!(Balance::read(&mut empty, &HomeSettings::default()).is_none());
+        let lines = empty.finish().lines().join("\n");
+        assert!(lines.contains("when it knows a sensor for it"), "{lines}");
+        assert!(!lines.contains("starts without"), "{lines}");
         let (settings, told) = read("  roofs: []\n")?;
         assert!(settings.is_none());
         assert!(told[0].contains("needs a sensor for one part"), "{told:?}");

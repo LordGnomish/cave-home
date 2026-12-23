@@ -7,7 +7,7 @@
 //! simulated device would answer in real time.
 
 use crate::log::Log;
-use crate::support::{Scratch, TestError, TestResult, broker, within};
+use crate::support::{Changes, Scratch, TestError, TestResult, broker, within};
 use cave_home_devices::tasmota::Tasmota;
 use cave_home_hub::Home;
 use cave_home_mqtt::packet::QoS;
@@ -50,9 +50,28 @@ impl Silence {
         })
     }
 
-    async fn says(&self, topic: &str, payload: &'static str) -> TestResult {
+    async fn says(&self, topic: &str, payload: &str) -> TestResult {
         let publisher = self.ear.publisher();
+        let payload = payload.to_owned();
         publisher.publish(topic, payload, QoS::AtMostOnce).await?;
+        Ok(())
+    }
+
+    /// The lamp says who it is and everything else it would be asked for, with
+    /// `report` at the end.
+    async fn introduce(&mut self, report: &str) -> TestResult {
+        for (topic, payload) in [
+            (
+                "stat/lamp/STATUS5",
+                r#"{"StatusNET":{"Mac":"00:00:5E:00:53:01"}}"#,
+            ),
+            ("stat/lamp/RESULT", r#"{"DeviceName":"Reading lamp"}"#),
+            ("stat/lamp/STATUS", r#"{"Status":{"Module":1}}"#),
+            ("tele/lamp/STATE", report),
+        ] {
+            self.says(topic, payload).await?;
+        }
+        self.questions().await?;
         Ok(())
     }
 
@@ -150,6 +169,95 @@ async fn a_lamp_that_comes_back_and_never_says_who_it_is_is_named_in_the_log() -
         lines[0].contains("does not say which device it is"),
         "{lines:?}"
     );
+    home.stop().await
+}
+
+/// Somebody may still be there, and is asked as often as a device that has just
+/// connected, but for nothing else. A lamp without power keeps its topic, one
+/// that has moved to another one does not.
+#[tokio::test(start_paused = true)]
+async fn after_a_last_will_it_is_asked_for_a_while_who_is_there() -> TestResult {
+    let (log, _listening) = Log::new();
+    let id = "switch.reading_lamp";
+    for (last_will, keeps_its_topic) in [("Offline", true), ("", false)] {
+        let mut home = Silence::new().await?;
+        home.says("tele/lamp/LWT", "Online").await?;
+        home.introduce(r#"{"Uptime":"0T00:05:00","POWER":"ON"}"#)
+            .await?;
+        assert!(home.home.states().is_state(id, "on"));
+
+        home.says("tele/lamp/LWT", last_will).await?;
+        let questions = home.questions().await?;
+        let times = [0.5, 1.5, 3.5, 7.5, 15.5, 31.5];
+        assert_eq!(questions.len(), times.len(), "{questions:?}");
+        for ((at, topic), expected) in questions.iter().zip(times) {
+            assert_eq!(topic, "cmnd/lamp/Status");
+            assert!((at - expected).abs() < 0.1, "asked after {at} seconds");
+        }
+        assert!(home.home.states().is_state(id, "unavailable"));
+        // Now something is said there that is no proof of a device.
+        home.says("stat/lamp/POWER", "OFF").await?;
+        let times = if keeps_its_topic { times.len() } else { 0 };
+        assert_eq!(home.questions().await?.len(), times, "after {last_will:?}");
+        assert!(home.home.states().is_state(id, "unavailable"));
+        // A regular report is one, and has its outputs in it: that is asked for
+        // everything else, and does not say who it is.
+        let report = r#"{"Uptime":"0T00:10:00","POWER":"ON"}"#;
+        home.says("tele/lamp/STATE", report).await?;
+        assert_eq!(home.questions().await?.len(), 4 * 6, "after {last_will:?}");
+        assert!(home.home.states().is_state(id, "unavailable"));
+        assert_eq!(log.lines().len(), 1, "{:?}", log.lines());
+        log.forget();
+        home.stop().await?;
+    }
+    Ok(())
+}
+
+/// The last thing a lamp has said before it goes can arrive behind its last
+/// will. It is not about the other one with this topic, which is still there
+/// and dark.
+#[tokio::test(start_paused = true)]
+async fn what_was_said_in_doubt_is_not_about_whoever_answers() -> TestResult {
+    let mut home = Silence::new().await?;
+    let is_dark = r#"{"Uptime":"0T00:05:00","POWER":"OFF"}"#;
+    home.says("tele/lamp/LWT", "Online").await?;
+    home.introduce(is_dark).await?;
+    let mut changes = Changes::of(&home.home);
+    home.says("tele/lamp/LWT", "Offline").await?;
+    home.says("stat/lamp/POWER", "ON").await?;
+    home.introduce(is_dark).await?;
+    let states = changes.so_far("switch.reading_lamp");
+    assert_eq!(states, ["unavailable", "unknown", "off"]);
+    home.stop().await
+}
+
+/// What was kept is fetched once more when messages got lost. A last will that
+/// says the same as before is no news then.
+#[tokio::test(start_paused = true)]
+async fn a_last_will_that_is_only_fetched_again_asks_nobody() -> TestResult {
+    let mut home = Silence::on(broker().with_max_queued_bytes(16 * 1024)).await?;
+    let publisher = home.ear.publisher();
+    home.says("tele/lamp/LWT", "Online").await?;
+    home.says(
+        "stat/lamp/STATUS5",
+        r#"{"StatusNET":{"Mac":"00:00:5E:00:53:01"}}"#,
+    )
+    .await?;
+    home.questions().await?;
+    publisher
+        .publish_retained("tele/lamp/LWT", "Offline", QoS::AtMostOnce)
+        .await?;
+    assert_eq!(home.questions().await?.len(), 6);
+    // The adapter has its turn after this, and not in between.
+    let much = async {
+        for number in 0..200 {
+            home.says(&format!("tele/meter{number}/SENSOR"), "{}")
+                .await?;
+        }
+        TestResult::Ok(())
+    };
+    unconstrained(much).await?;
+    assert_eq!(home.questions().await?, []);
     home.stop().await
 }
 

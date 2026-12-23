@@ -20,6 +20,9 @@ const VERSION: u32 = 1;
 /// The most a file has. That of a house full of sensors is a hundredth of it.
 const MOST: u64 = 8 * 1024 * 1024;
 
+/// The most one device has in it. A sensor has a tenth of it.
+const LONGEST: usize = 32 * 1024;
+
 /// How long a change waits for the next one before it is written.
 const SOON: Duration = Duration::from_secs(1);
 
@@ -91,6 +94,12 @@ impl Memory {
     }
 
     pub fn keep(&self, mac: &str, kept: Kept) {
+        // One that says much more than any sensor is not kept, or the file could
+        // not be read any more.
+        let length = serde_json::to_string(&kept).map_or(usize::MAX, |text| text.len());
+        if length > LONGEST {
+            return self.forget(mac);
+        }
         self.devices.lock().insert(mac.to_owned(), kept);
         self.changed.notify_one();
     }
@@ -152,6 +161,9 @@ fn read(path: &Path) -> io::Result<BTreeMap<String, Kept>> {
 fn save(path: &Path, devices: BTreeMap<String, Kept>) -> io::Result<()> {
     let version = VERSION;
     let text = serde_json::to_string(&File { version, devices })?;
+    if u64::try_from(text.len()).map_or(true, |length| length > MOST) {
+        return Err(io::Error::other("there are too many of them"));
+    }
     let new = path.with_extension("new");
     // One may be left from a hub that has lost its power.
     match std::fs::remove_file(&new) {

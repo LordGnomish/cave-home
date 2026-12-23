@@ -126,14 +126,14 @@ priority = "phase-2"
 note     = "Refused with a sentence."
 
 [[unmapped]]
-area     = "`!include`, `!secret` and packages"
+area     = "Packages (`homeassistant: packages:`)"
 priority = "phase-1b"
-note     = "The program reads files; this crate gets their texts. A section can come from a text of its own."
+note     = "The program reads the files, with `!include` and `!secret`, and this crate gets their texts. It has no packages yet."
 
 [[unmapped]]
 area     = "The services `reload` of each domain"
 priority = "phase-1b"
-note     = "They read the files again, which the program does; it calls Helpers::reload."
+note     = "They read the files again, which the program does at a start only; Helpers::reload is there for it."
 
 [[unmapped]]
 area     = "Helpers that are made in the user interface (collections with storage, `editable: true`)"

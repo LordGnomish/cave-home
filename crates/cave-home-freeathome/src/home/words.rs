@@ -33,6 +33,13 @@ pub enum Part {
     Smoke,
     CarbonMonoxide,
     WallSwitch,
+    Heating,
+    Cooling,
+    CarbonDioxide,
+    MuchCarbonDioxide,
+    Voc,
+    ManyVoc,
+    Humidity,
 }
 
 impl Part {
@@ -54,6 +61,17 @@ impl Part {
                 Self::Smoke => ["Smoke", "Rauch", "Duman"],
                 Self::CarbonMonoxide => ["Carbon monoxide", "Kohlenmonoxid", "Karbonmonoksit"],
                 Self::WallSwitch => ["Wall switch", "Wandschalter", "Duvar düğmesi"],
+                Self::Heating => ["Heating", "Heizung", "Isıtma"],
+                Self::Cooling => ["Cooling", "Kühlung", "Soğutma"],
+                Self::CarbonDioxide => ["Carbon dioxide", "Kohlendioxid", "Karbondioksit"],
+                Self::MuchCarbonDioxide => [
+                    "Too much carbon dioxide",
+                    "Zu viel Kohlendioxid",
+                    "Fazla karbondioksit",
+                ],
+                Self::Voc => ["Air quality", "Luftqualität", "Hava kalitesi"],
+                Self::ManyVoc => ["Bad air", "Schlechte Luft", "Kötü hava"],
+                Self::Humidity => ["Humidity", "Luftfeuchtigkeit", "Nem"],
             },
         )
     }

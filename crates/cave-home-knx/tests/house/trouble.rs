@@ -244,3 +244,140 @@ async fn what_a_person_has_removed_is_gone() -> TestResult {
     assert_eq!(hub.state("light.lamp").as_deref(), Some("on"));
     hub.stop().await
 }
+
+/// A finger on a slider over a slow bus: the newest place is what counts, and
+/// nobody waits behind all the others.
+#[tokio::test]
+async fn only_the_newest_value_waits() -> TestResult {
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "light: {name: Lamp, address: 1/0/1, brightness_address: 1/0/2}\nswitch: {name: \
+                Pump, address: 1/2/1}";
+    let hub = Hub::start(&interface, text).await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(50));
+    let to = |brightness: u8| {
+        let data = json!({ "brightness": brightness });
+        hub.call("light.turn_on", "light.lamp", data)
+    };
+    let answers = futures::future::join_all((1..=60).map(to)).await;
+    // All of them hear how the last one went.
+    for answer in answers {
+        answer?;
+    }
+    hub.call("switch.turn_on", "switch.pump", json!({})).await?;
+    let mut said = vec![interface.command().await?];
+    while said.last().is_none_or(|(address, _)| address != "1/2/1") {
+        said.push(interface.command().await?);
+    }
+    assert!(said.len() <= 5, "{said:?}");
+    let last = said.iter().rev().nth(1);
+    assert_eq!(last, Some(&("1/0/2".to_owned(), Payload::Bytes(vec![60]))));
+    hub.stop().await
+}
+
+/// Whoever does not wait any longer does not want it any more.
+#[tokio::test]
+async fn what_nobody_waits_for_is_not_sent() -> TestResult {
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "switch: [{name: A, address: 1/2/1}, {name: B, address: 1/2/2}, {name: C, address: \
+                1/2/3}]";
+    let hub = Hub::start(&interface, text).await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(300));
+    let on = |id| hub.call("switch.turn_on", id, json!({}));
+    let impatient = tokio::time::timeout(Duration::from_millis(100), on("switch.b"));
+    let (first, impatient) = tokio::join!(on("switch.a"), impatient);
+    first?;
+    assert!(impatient.is_err());
+    on("switch.c").await?;
+    assert_eq!(interface.command().await?.0, "1/2/1");
+    assert_eq!(interface.command().await?.0, "1/2/3");
+    hub.stop().await
+}
+
+/// Half a color is none that anybody has wanted.
+#[tokio::test]
+async fn what_has_begun_is_brought_to_its_end() -> TestResult {
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "light: {name: Lamp, address: 1/0/1, brightness_address: 1/0/2, hue_address: \
+                1/0/3, saturation_address: 1/0/4}";
+    let hub = Hub::start(&interface, text).await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(100));
+    let data = json!({ "hs_color": [120, 100], "brightness": 9 });
+    let call = hub.call("light.turn_on", "light.lamp", data);
+    let impatient = tokio::time::timeout(Duration::from_millis(50), call).await;
+    assert!(impatient.is_err());
+    for address in ["1/0/3", "1/0/4", "1/0/2"] {
+        assert_eq!(interface.command().await?.0, address);
+    }
+    hub.stop().await
+}
+
+/// Two scenes at one address are two wishes.
+#[tokio::test]
+async fn every_scene_is_called() -> TestResult {
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "scene: [{name: A, address: 8/0/1, scene_number: 1}, {name: B, address: 8/0/1, \
+                scene_number: 2}, {name: C, address: 8/0/1, scene_number: 3}]";
+    let hub = Hub::start(&interface, text).await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(20));
+    let call = |id| hub.call("scene.turn_on", id, json!({}));
+    let (a, b, c) = tokio::join!(call("scene.a"), call("scene.b"), call("scene.c"));
+    a.and(b).and(c)?;
+    let mut called = Vec::new();
+    for _ in 0..3 {
+        called.push(interface.command().await?.1);
+    }
+    for number in 0..3 {
+        assert!(called.contains(&Payload::Bytes(vec![number])), "{called:?}");
+    }
+    hub.stop().await
+}
+
+/// What waits when the connection ends has failed, and does not come later.
+#[tokio::test]
+async fn nothing_waits_for_a_new_connection() -> TestResult {
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "switch: [{name: A, address: 1/2/1}, {name: B, address: 1/2/2}, {name: C, address: \
+                1/2/3}]";
+    let hub = Hub::start(&interface, text).await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(200));
+    let on = |id| hub.refusal("switch.turn_on", id, json!({}));
+    let end = async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        interface.hangs_up();
+    };
+    let (a, b, c, ()) = tokio::join!(on("switch.a"), on("switch.b"), on("switch.c"), end);
+    for refusal in [a?, b?, c?] {
+        assert!(refusal.contains("no connection"), "{refusal}");
+    }
+    hub.stop().await
+}
+
+/// A color and a brightness at one address are told one after the other, if two
+/// people want one each.
+#[tokio::test]
+async fn both_halves_of_a_telegram() -> TestResult {
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "light: {name: Lamp, address: 1/0/1, xyy_address: 1/0/2}\nswitch: {name: Pump, \
+                address: 1/2/1}";
+    let hub = Hub::start(&interface, text).await?;
+    interface.says("1/0/1", ON)?;
+    hub.until_it_is("light.lamp", "on").await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(50));
+    let lamp = |data| hub.call("light.turn_on", "light.lamp", data);
+    let (pump, color, brightness) = tokio::join!(
+        hub.call("switch.turn_on", "switch.pump", json!({})),
+        lamp(json!({ "xy_color": [0.5, 0.4] })),
+        lamp(json!({ "brightness": 9 })),
+    );
+    pump.and(color).and(brightness)?;
+    let mut meant = Vec::new();
+    while meant.len() < 2 {
+        if let (address, Payload::Bytes(bytes)) = interface.command().await? {
+            assert_eq!(address, "1/0/2");
+            meant.extend(bytes.last().copied());
+        }
+    }
+    meant.sort_unstable();
+    assert_eq!(meant, [1, 2]);
+    hub.stop().await
+}
