@@ -6,6 +6,7 @@ use crate::house::{House, config, doorbell, picture, things, yard};
 use crate::support::{Changes, TestResult, call, ids, shown, state, until, until_it_is};
 use cave_home_unifi::home::{PictureError, Unifi, UnifiConfig};
 use serde_json::{Value, json};
+use std::time::Duration;
 use tokio_tungstenite::tungstenite::Message;
 
 const BELL: &str = "event.front_door_doorbell";
@@ -132,9 +133,12 @@ async fn somebody_rings() -> TestResult {
         "the console has said it by itself"
     );
 
-    // The same ring once more, and its end, are no other ring.
+    // The same ring once more, and its end, are no other ring. The state is
+    // the time to the millisecond, so what is another one happens later.
+    tokio::time::sleep(Duration::from_millis(20)).await;
     mind.protect("add", "event", "ring-1", &ring);
     mind.protect("update", "event", "ring-1", &json!({"end": 2}));
+    tokio::time::sleep(Duration::from_millis(20)).await;
     mind.protect("add", "event", "ring-2", &ring);
     until(home, "it has rung again", || {
         shown(home, BELL)["event_id"] == "ring-2"
