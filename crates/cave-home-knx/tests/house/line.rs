@@ -3,6 +3,7 @@
 
 use crate::interface::{HUB, Interface};
 use crate::support::{TestError, TestResult, group, within};
+use cave_home_knx::cemi::{Cemi, Message};
 use cave_home_knx::knxip::{Endpoint, Family, Frame, Status, Transport};
 use cave_home_knx::line::{
     Line, LineConfig, LineEvent, NotSent, Times, Trouble, Way, describe, search,
@@ -546,4 +547,51 @@ fn ways_and_troubles_are_told_in_plain_words() {
             assert!(!words.contains(jargon), "{words}");
         }
     }
+}
+
+/// An interface can have its telegrams come from another address than its
+/// answers, and only from that one.
+#[tokio::test]
+async fn telegrams_from_a_second_address() -> TestResult {
+    let control = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+    let data = tokio::net::UdpSocket::bind("127.0.0.2:0").await?;
+    let stranger = tokio::net::UdpSocket::bind("127.0.0.3:0").await?;
+    let way = Way::Udp {
+        host: "127.0.0.1".to_owned(),
+        port: control.local_addr()?.port(),
+        route_back: false,
+    };
+    let mut line = line(way, Times::default());
+    let address = IndividualAddress::parse(HUB)?;
+    let interface = async {
+        let mut buffer = [0; 64];
+        let (_, hub) = control.recv_from(&mut buffer).await?;
+        let answer = Frame::ConnectResponse {
+            channel: 1,
+            status: Status::Fine,
+            data: Some((
+                Endpoint::udp(Ipv4Addr::new(127, 0, 0, 2), data.local_addr()?.port()),
+                address,
+            )),
+        };
+        control.send_to(&answer.encode()?, hub).await?;
+        for (socket, number) in [(&stranger, 1), (&data, 2)] {
+            let cemi = Cemi::new(Message::Indication, switch(number, true)?).encode()?;
+            let frame = Frame::TunnellingRequest {
+                channel: 1,
+                sequence: 0,
+                cemi,
+            };
+            socket.send_to(&frame.encode()?, hub).await?;
+        }
+        Ok::<_, TestError>(())
+    };
+    let hub = async {
+        assert_eq!(next(&mut line).await?, LineEvent::Up { address });
+        next(&mut line).await
+    };
+    let (interface, heard) = tokio::join!(interface, hub);
+    interface?;
+    assert_eq!(heard?, LineEvent::Telegram(switch(2, true)?));
+    Ok(())
 }

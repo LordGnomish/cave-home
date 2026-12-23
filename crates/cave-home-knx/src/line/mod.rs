@@ -265,6 +265,9 @@ pub enum LineEvent {
     /// The telegram with this ticket ([`Line::send`]) was on the bus.
     Sent(u64),
     NotSent(u64, NotSent),
+    /// This telegram was on the bus after all, some time after it was
+    /// [not confirmed](NotSent::NotConfirmed). It is the last one of these.
+    Late(u64),
     /// Somebody has spoken and wants a key for it: to this group, or to
     /// nobody knows whom.
     Secured(Option<GroupAddress>),
@@ -412,6 +415,7 @@ impl Line {
                 News::NotSent(ticket, why) => {
                     self.events.push_back(LineEvent::NotSent(ticket, why));
                 }
+                News::Late(ticket) => self.events.push_back(LineEvent::Late(ticket)),
                 News::RouterLost(count) => {
                     self.events.push_back(LineEvent::RouterLost(count));
                 }
