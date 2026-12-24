@@ -9,6 +9,7 @@ use super::{Adapter, NotNow, With};
 use crate::Component;
 use crate::configuration::{HomeSettings, Reading, Section, elsewhere};
 use cave_home_groups::{Config, PLATFORM, platform, sections};
+use std::future::ready;
 use std::iter::once;
 
 pub struct Groups;
@@ -34,9 +35,12 @@ impl Adapter for Groups {
         Some(all)
     }
 
-    async fn start(settings: &Config, with: &With) -> Result<Self::Running, NotNow> {
+    fn start(
+        settings: &Config,
+        with: &With,
+    ) -> impl Future<Output = Result<Self::Running, NotNow>> + Send {
         let started = Self::Running::start(settings.clone(), &with.home);
-        started.map_err(|error| NotNow::Never(error.to_string()))
+        ready(started.map_err(|error| NotNow::Never(error.to_string())))
     }
 
     async fn stop(running: Self::Running) {
