@@ -101,6 +101,18 @@ impl Hub {
         })
     }
 
+    /// The same, with an adapter that remembers its devices.
+    pub fn start_again(scratch: &Scratch, devices: Vec<DeviceConfig>) -> Result<Self, TestError> {
+        let home = Home::start(HomeConfig {
+            data_dir: scratch.0.clone(),
+        })?;
+        let adapter = Esphome::start_in(&scratch.0, devices, home.clone())?;
+        Ok(Self {
+            home,
+            adapter: Some(adapter),
+        })
+    }
+
     pub async fn stop_adapter(&mut self) -> TestResult {
         let adapter = self.adapter.take().ok_or("there is no adapter")?;
         within("the stop of the adapter", adapter.stop()).await
