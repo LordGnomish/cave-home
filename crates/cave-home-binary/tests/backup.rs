@@ -164,7 +164,7 @@ fn a_home_comes_back_on_a_new_card() -> TestResult {
     let running = Running::at(&family.at("home"))?;
     let stick = family.at("stick");
     let stick = stick.to_string_lossy();
-    let said = done(&family.say(&["backup", &stick], "home", "")?)?;
+    let said = done(&family.say(&["backup", &stick, "--print-key"], "home", "")?)?;
     let key = key_in(&said)?.to_owned();
     assert!(said.contains("Write this key down"), "{said}");
     // In a test everything is on one disk, and a person has to hear that.
@@ -203,15 +203,79 @@ fn the_key_is_shown_once() -> TestResult {
     let family = Family::new()?;
     let stick = family.at("stick");
     let stick = stick.to_string_lossy();
-    let first = done(&family.say(&["backup", &stick], "home", "")?)?;
+    let first = done(&family.say(&["backup", &stick, "--print-key"], "home", "")?)?;
     let key = key_in(&first)?.to_owned();
-    for words in [&["backup"][..], &["backup", &stick], &["backup", "status"]] {
+    for words in [
+        &["backup"][..],
+        &["backup", &stick, "--print-key"],
+        &["backup", "status"],
+    ] {
         let said = done(&family.say(words, "home", "")?)?;
         assert!(!said.contains("AGE-SECRET-KEY-1"), "{said}");
     }
-    let new = done(&family.say(&["backup", "new-key"], "home", "")?)?;
+    let new = done(&family.say(&["backup", "new-key", "--print-key"], "home", "")?)?;
     assert_ne!(key_in(&new)?, key);
     assert!(new.contains("older copies"), "{new}");
+    Ok(())
+}
+
+/// A timer, or a line that throws away what is said: nobody would see the key,
+/// and nobody could open a copy.
+#[test]
+fn no_key_is_made_up_where_nobody_sees_it() -> TestResult {
+    let family = Family::new()?;
+    let stick = family.at("stick");
+    let stick = stick.to_string_lossy();
+    let error = refused(&family.say(&["backup", &stick], "home", "")?)?;
+    assert!(error.contains("--print-key"), "{error}");
+    assert!(!family.at("home/backup.json").exists());
+    // The output is closed before anybody has read the key.
+    let program = env!("CARGO_BIN_EXE_cave-home");
+    let status = Command::new("sh")
+        .args(["-c", "exec \"$0\" \"$@\" > /dev/full", program])
+        .args(["backup", &stick, "--print-key", "--data-dir"])
+        .arg(family.at("home"))
+        .stderr(Stdio::null())
+        .status()?;
+    assert_eq!(status.code(), Some(1));
+    assert!(!family.at("home/backup.json").exists());
+
+    let said = done(&family.say(&["backup", &stick, "--print-key"], "home", "")?)?;
+    let key = key_in(&said)?.to_owned();
+    // From then on there is no key to show.
+    done(&family.say(&["backup", &stick], "home", "")?)?;
+    let error = refused(&family.say(&["backup", "new-key"], "home", "")?)?;
+    assert!(error.contains("--print-key"), "{error}");
+    let status = done(&family.say(&["backup", "status"], "home", "")?)?;
+    assert!(
+        status.contains("paper") && status.contains("new-key"),
+        "{status}"
+    );
+    let mut copies = Vec::new();
+    for entry in fs::read_dir(family.at("stick"))? {
+        copies.push(entry?.path().to_string_lossy().into_owned());
+    }
+    copies.sort();
+    let last = copies.last().ok_or("no copy")?;
+    done(&family.say(&["backup", "check", last], "home", &key)?)?;
+    Ok(())
+}
+
+/// The history is on a disk that is not connected.
+#[test]
+fn a_copy_without_everything_says_so() -> TestResult {
+    let family = Family::new()?;
+    std::os::unix::fs::symlink("nowhere", family.at("home/history"))?;
+    let stick = family.at("stick");
+    let words = ["backup", &stick.to_string_lossy(), "--print-key"];
+    let said = done(&family.say(&words, "home", "")?)?;
+    let key = key_in(&said)?.to_owned();
+    let status = done(&family.say(&["backup", "status"], "home", "")?)?;
+    let copy = family.copy()?;
+    let checked = done(&family.say(&["backup", "check", &copy], "home", &key)?)?;
+    for said in [said, status, checked] {
+        assert!(said.contains("`history` is not in"), "{said}");
+    }
     Ok(())
 }
 
@@ -227,7 +291,11 @@ fn a_command_that_cannot_do_its_work_says_what_to_do() -> TestResult {
     assert!(!family.at("nowhere").exists());
 
     let stick = family.at("stick");
-    let said = done(&family.say(&["backup", &stick.to_string_lossy()], "home", "")?)?;
+    let said = done(&family.say(
+        &["backup", &stick.to_string_lossy(), "--print-key"],
+        "home",
+        "",
+    )?)?;
     let copy = family.copy()?;
     let error = refused(&family.say(&["restore", &copy], "card", "AGE-SECRET-KEY-1 ABCD\n")?)?;
     assert!(error.contains("letter by letter"), "{error}");

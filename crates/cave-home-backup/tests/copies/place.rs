@@ -230,6 +230,85 @@ fn a_new_key_is_for_the_copies_from_then_on() -> TestResult {
     Ok(())
 }
 
+/// A key that nobody has seen locks nothing. The choice counts when whoever
+/// shows the key says that it was shown.
+#[test]
+fn a_choice_counts_only_when_it_is_saved() -> TestResult {
+    let scratch = small_home()?;
+    let backup = Backup::new(scratch.home(), about());
+    let choice = backup.choosing(&scratch.stick())?;
+    assert!(choice.chosen().key.is_some());
+    drop(choice);
+    assert_eq!(backup.place()?, None);
+    assert_eq!(names(&scratch.stick())?, [""; 0]);
+    let again = backup.choosing(&scratch.stick())?.save()?;
+    let key = again.key.ok_or("no key")?;
+    let change = backup.changing_key()?;
+    drop(change);
+    check(&file_of(&backup.make()?), &key, "1.4.0")?;
+    let new = backup.changing_key()?.save()?.key.ok_or("no key")?;
+    check(&file_of(&backup.make()?), &new, "1.4.0")?;
+    Ok(())
+}
+
+/// Of two that choose at the same moment one has the key that counts, and the
+/// other one hears that it has not.
+#[test]
+fn of_two_choices_at_once_one_counts() -> TestResult {
+    let scratch = small_home()?;
+    let backup = Backup::new(scratch.home(), about());
+    let (one, other) = (
+        backup.choosing(&scratch.stick())?,
+        backup.choosing(&scratch.stick())?,
+    );
+    let key = one.save()?.key.ok_or("no key")?;
+    assert!(matches!(other.save().err(), Some(BackupError::Busy)));
+    check(&file_of(&backup.make()?), &key, "1.4.0")?;
+    Ok(())
+}
+
+/// The paper has the day on it as well.
+#[test]
+fn the_day_of_the_key_is_known() -> TestResult {
+    let scratch = small_home()?;
+    let hands = TestClock::at(datetime!(2027-06-01 12:00 UTC));
+    let backup = Backup::new(scratch.home(), about()).by_clock(hands.clock().in_zone("UTC")?);
+    assert_eq!(backup.key_day()?, None);
+    backup.choose(&scratch.stick())?;
+    assert_eq!(backup.key_day()?.as_deref(), Some("1 June 2027"));
+    hands.pass(Duration::from_secs(48 * 3_600));
+    backup.choose(&scratch.stick())?;
+    assert_eq!(backup.key_day()?.as_deref(), Some("1 June 2027"));
+    backup.new_key()?;
+    assert_eq!(backup.key_day()?.as_deref(), Some("3 June 2027"));
+    Ok(())
+}
+
+/// The first version of the two files, which homes and copies have: nobody
+/// knows of which day the key is, and everything else goes on.
+#[test]
+fn files_of_the_first_version_are_read() -> TestResult {
+    let scratch = small_home()?;
+    let (backup, key) = chosen(&scratch)?;
+    let good = backup.make()?;
+    for name in ["backup.json", "backup-status.json"] {
+        let file = scratch.home().join(name);
+        let mut now: serde_json::Value = serde_json::from_slice(&fs::read(&file)?)?;
+        now["version"] = 1.into();
+        if let Some(fields) = now.as_object_mut() {
+            fields.remove("key_made");
+        }
+        if let Some(made) = now["last_good"].as_object_mut() {
+            made.remove("left_out");
+        }
+        write(&file, now.to_string())?;
+    }
+    assert_eq!(backup.key_day()?, None);
+    assert_eq!(backup.status()?.last_good, Some(good));
+    check(&file_of(&backup.make()?), &key, "1.4.0")?;
+    Ok(())
+}
+
 /// The key is shown to the person and kept nowhere.
 #[test]
 fn the_key_is_in_no_file() -> TestResult {
@@ -260,7 +339,7 @@ fn settings_that_are_damaged_or_newer_are_said_and_left_alone() -> TestResult {
     let good = fs::read_to_string(&file)?;
     for (content, is_newer) in [
         ("{".to_owned(), false),
-        (good.replacen("\"version\": 1", "\"version\": 2", 1), true),
+        (good.replacen("\"version\": 2", "\"version\": 3", 1), true),
     ] {
         write(&file, &content)?;
         for error in [backup.make().err(), backup.choose(&scratch.stick()).err()] {

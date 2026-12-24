@@ -359,6 +359,29 @@ async fn a_status_that_cannot_be_kept_does_not_keep_the_home_from_copies() -> Te
     Ok(())
 }
 
+/// A copy without the history is a copy, and the family has to do something.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_that_lacks_something_is_a_problem() -> TestResult {
+    let living = Living::at(datetime!(2027-06-10 12:00 UTC))?;
+    living.choose()?;
+    let link = living.folder.join("home/history");
+    std::os::unix::fs::symlink("nowhere", &link)?;
+    let nightly = living.start()?;
+    nightly.copy_now().await?;
+    let problem = living
+        .until_state(PROBLEM, |state| state.state == "on")
+        .await?;
+    let reason = problem.attributes["reason"].as_str().ok_or("no reason")?;
+    assert!(reason.contains("`history`"), "{reason}");
+    fs::remove_file(link)?;
+    nightly.copy_now().await?;
+    living
+        .until_state(PROBLEM, |state| state.state == "off")
+        .await?;
+    nightly.stop().await;
+    Ok(())
+}
+
 /// A stop does not wait for the whole copy, and leaves none that is not whole.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_home_that_stops_does_not_wait_for_its_copy() -> TestResult {

@@ -165,6 +165,71 @@ fn a_link_is_followed() -> TestResult {
     Ok(())
 }
 
+/// The history is on a disk that is not there. The copy is as good as it can
+/// be, and nobody may take it for all of the home.
+#[test]
+fn what_leads_nowhere_is_named() -> TestResult {
+    let scratch = small_home()?;
+    let home = scratch.home();
+    fs::remove_dir_all(home.join("history"))?;
+    let disk = scratch.path().join("disk");
+    symlink(&disk, home.join("history"))?;
+    write(&home.join("rules/one"), "1")?;
+    symlink("nowhere", home.join("rules/two"))?;
+    symlink("circle", home.join("circle"))?;
+    let (backup, key) = chosen(&scratch)?;
+    let made = backup.make()?;
+    assert_eq!(made.left_out, ["circle", "history", "rules/two"]);
+    let said = made.warning().ok_or("no warning")?;
+    assert!(said.contains("`history`"), "{said}");
+    assert_eq!(
+        check(&file_of(&made), &key, "1.4.0")?.left_out,
+        made.left_out
+    );
+    assert_eq!(backup.status()?.last_good, Some(made));
+
+    fs::remove_file(home.join("rules/two"))?;
+    fs::remove_file(home.join("circle"))?;
+    write(&disk.join("log-1"), "there")?;
+    let made = backup.make()?;
+    assert_eq!(made.left_out, [""; 0]);
+    assert_eq!(made.warning(), None);
+    Ok(())
+}
+
+/// The parts of the home come and go, and nobody tells the copies of a new file.
+#[test]
+fn a_file_that_nobody_has_told_the_copies_of_is_in_them() -> TestResult {
+    let scratch = small_home()?;
+    let home = scratch.home();
+    let names = [
+        "zigbee-network.json",
+        "something-new.of-next-year",
+        ".hidden",
+        "calendars-kept/a/b/c.ics",
+        "no-ending",
+        "energy.new",
+        "helpers.json.damaged",
+    ];
+    for name in names {
+        write(&home.join(name), name)?;
+    }
+    // This one is there only while the home runs.
+    let _orders = UnixListener::bind(home.join("orders.sock"))?;
+    let (backup, key) = chosen(&scratch)?;
+    let made = backup.make()?;
+    assert_eq!(made.left_out, [""; 0]);
+    let to = scratch.path().join("new");
+    restore_to(&to, &file_of(&made), &key)?;
+    for name in names {
+        assert_eq!(fs::read(to.join(name))?, name.as_bytes());
+        let mode = fs::metadata(to.join(name))?.permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "{name}");
+    }
+    assert!(!to.join("orders.sock").exists());
+    Ok(())
+}
+
 /// Not a copy with a hole in it that nobody knows of.
 #[test]
 fn a_file_that_cannot_be_read_is_named_and_there_is_no_copy() -> TestResult {
