@@ -86,7 +86,7 @@ fn folder() -> Result<Scratch, TestError> {
 }
 
 /// What `id` is worth in the file in which the home keeps that.
-fn kept(folder: &Path, id: &str) -> Option<String> {
+pub fn kept(folder: &Path, id: &str) -> Option<String> {
     let file = fs::read(folder.join(cave_home_helpers::FILE_NAME)).ok()?;
     let file: Value = serde_json::from_slice(&file).ok()?;
     let state = file.get("states")?.get(id)?.get("state")?;
@@ -94,7 +94,7 @@ fn kept(folder: &Path, id: &str) -> Option<String> {
 }
 
 /// Waits until `id` is kept as `state`.
-async fn becomes(folder: &Path, id: &str, state: &str) -> TestResult {
+pub async fn becomes(folder: &Path, id: &str, state: &str) -> TestResult {
     let begun = Instant::now();
     while kept(folder, id).as_deref() != Some(state) {
         if begun.elapsed() > Duration::from_secs(60) {

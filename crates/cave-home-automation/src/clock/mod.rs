@@ -4,7 +4,8 @@
 //! "At seven" is seven on the clock in the kitchen, in summer and in winter,
 //! and on the two days on which somebody has to turn that clock. So a
 //! [`Clock`] has a time zone besides the time: the one it is given by name,
-//! or that of the computer.
+//! or that of the computer, also when somebody puts that right
+//! ([`Clock::refresh_zone`]).
 //!
 //! Everything in a home goes by the clock of its
 //! [`StateMachine`](crate::state::StateMachine): when a state has changed,
@@ -33,7 +34,7 @@ pub use zone::UnknownZone;
 
 use alarms::Alarms;
 use hands::Hands;
-use zone::Zone;
+use zone::{Zone, Zones};
 
 use crate::place::Place;
 
@@ -47,17 +48,28 @@ pub struct Clock(Arc<Inner>);
 
 struct Inner {
     face: Face,
+    /// Whether it goes by the time zone of its computer, and not by one that
+    /// somebody has named.
+    is_of_the_computer: bool,
     alarms: Alarms,
 }
 
 /// What makes the time a clock shows.
+///
+/// All copies of a face have the same time zone, and stand in the same place.
 #[derive(Clone)]
 struct Face {
     hands: Hands,
-    zone: Zone,
-    /// Where the clock stands, if somebody has said it. All copies of a face
-    /// have the same.
+    zones: Arc<Zones>,
+    /// Where the clock stands, if somebody has said it.
     place: Arc<RwLock<Option<Place>>>,
+}
+
+impl Face {
+    /// The time zone whose time the clock shows.
+    fn zone(&self) -> &Zone {
+        self.zones.latest()
+    }
 }
 
 impl Clock {
@@ -65,7 +77,12 @@ impl Clock {
     /// that has none goes by UTC, and so does this.
     #[must_use]
     pub fn system() -> Self {
-        Self::new(Hands::system(), Zone::system())
+        Self::of_a_computer(Hands::system())
+    }
+
+    fn of_a_computer(hands: Hands) -> Self {
+        let zone = hands.zone().unwrap_or_else(Zone::utc);
+        Self::new(hands, zone, true)
     }
 
     /// The same clock in the time zone `name`, which is one of the names of
@@ -74,34 +91,60 @@ impl Clock {
     /// # Errors
     /// There is no such name.
     pub fn in_zone(self, name: &str) -> Result<Self, UnknownZone> {
-        let clock = Self::new(self.0.face.hands.clone(), Zone::named(name)?);
+        let clock = Self::new(self.0.face.hands.clone(), Zone::named(name)?, false);
         *clock.0.face.place.write() = self.place();
         Ok(clock)
     }
 
-    fn new(hands: Hands, zone: Zone) -> Self {
+    fn new(hands: Hands, zone: Zone, is_of_the_computer: bool) -> Self {
         let face = Face {
             hands,
-            zone,
+            zones: Arc::new(Zones::new(zone)),
             place: Arc::default(),
         };
         Self(Arc::new(Inner {
             alarms: Alarms::new(face.clone()),
+            is_of_the_computer,
             face,
         }))
+    }
+
+    /// Look which time zone the computer has now, and go by it from here on.
+    /// Returns whether it is another one than before, or has other rules.
+    ///
+    /// Nobody tells a program that a person has put it right, so whoever has a
+    /// home run looks now and then. A clock that has got its zone by name keeps
+    /// it, and so does one whose computer does not say what it has.
+    ///
+    /// A rule by the clock runs when the clock shows its time from now on. What
+    /// has been by that is not made up for.
+    #[must_use]
+    pub fn refresh_zone(&self) -> bool {
+        let Inner {
+            face,
+            is_of_the_computer,
+            alarms,
+        } = &*self.0;
+        let zone = is_of_the_computer.then(|| face.hands.zone()).flatten();
+        let Some(zone) = zone.filter(|zone| zone != face.zone()) else {
+            return false;
+        };
+        face.zones.add(zone);
+        alarms.has_another_zone();
+        true
     }
 
     /// The time it is, as people in the time zone write it.
     #[must_use]
     pub fn now(&self) -> OffsetDateTime {
-        self.0.face.zone.show(self.utc_now())
+        self.0.face.zone().show(self.utc_now())
     }
 
     /// The name of the time zone, if it has one: a computer can be given the
     /// rules of a zone without its name.
     #[must_use]
     pub fn zone(&self) -> Option<&str> {
-        self.0.face.zone.name()
+        self.0.face.zone().name()
     }
 
     /// Where the clock stands, if it knows that.
@@ -141,17 +184,17 @@ impl Clock {
     /// `moment` as people in the time zone of this clock write it.
     #[must_use]
     pub fn show(&self, moment: OffsetDateTime) -> OffsetDateTime {
-        self.0.face.zone.show(moment)
+        self.0.face.zone().show(moment)
     }
 
     /// What people call the time of this clock at `moment`: `CET`, `CEST`.
     pub(crate) fn zone_name_at(&self, moment: OffsetDateTime) -> String {
-        self.0.face.zone.name_at(moment)
+        self.0.face.zone().name_at(moment)
     }
 
     /// How far this clock is from UTC when it shows `wall`.
     pub(crate) fn offset_at(&self, wall: PrimitiveDateTime) -> UtcOffset {
-        self.0.face.zone.offset_at(wall)
+        self.0.face.zone().offset_at(wall)
     }
 
     /// The time in UTC and how long the clock has been running, both of one

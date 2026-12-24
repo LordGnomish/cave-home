@@ -51,8 +51,9 @@ use tokio_rustls::TlsAcceptor;
 /// MQTT.
 const USUAL_PORT: u16 = 1883;
 
-/// How often the home looks whether this computer has another address. That
-/// is a question to the system, and nothing goes into the network.
+/// How often the home looks whether this computer has another address or
+/// another time zone. Those are questions to the system, and nothing goes into
+/// the network.
 const LOOK_AGAIN: Duration = Duration::from_secs(10);
 
 /// Where the page of the home is, and where its files are.
@@ -117,6 +118,8 @@ impl Written {
 /// What the home core starts with, and what comes into it.
 struct Core {
     home: PreparedHome,
+    /// What the household calls the home, for its page.
+    name: Option<String>,
     /// The data folder.
     folder: PathBuf,
     settings: Settings,
@@ -207,7 +210,9 @@ impl PreparedHousehold {
             }
             _ => None,
         };
-        let page = page.map(|(config, listener)| Page::prepare(config, listener, devices.as_ref()));
+        let name = core.as_ref().and_then(|core| core.name.clone());
+        let page =
+            page.map(|(config, listener)| Page::prepare(config, listener, devices.as_ref(), name));
         let mut page = page.transpose()?;
         let data_dir = cfg.page.as_ref().map(|page| &page.data_dir);
         let data_dir =
@@ -324,6 +329,7 @@ impl Core {
         let parts = adapters::read(&mut reading, about, is_there);
         Self {
             home: home.with_clock(about.clock()),
+            name: about.name.clone(),
             folder: reading.folder().to_owned(),
             settings: reading.finish(),
             parts,
@@ -490,7 +496,8 @@ impl Devices {
             self.sign_in.is_new(),
             self.sign_in.path(),
         ));
-        let mut line = where_devices_connect(&self.place, "the password from that file");
+        let entries = entries(self.sign_in.name(), "from that file");
+        let mut line = where_devices_connect(&self.place, &entries);
         if !is_plain {
             line.push_str("; they have to encrypt the connection");
         } else if let Some(place) = &self.encrypted {
@@ -506,23 +513,24 @@ impl Devices {
 
 impl Page {
     /// `devices` is what the first device needs, for the page of a home without
-    /// one.
+    /// one, and `name` what the home is called.
     fn prepare(
         config: &PageConfig,
         listener: TcpListener,
         devices: Option<&Devices>,
+        name: Option<String>,
     ) -> io::Result<Self> {
         let address = listener.local_addr()?;
         let place = Place::of(address);
         let portal = PreparedPortal::prepare(PortalConfig {
             data_dir: config.data_dir.clone(),
-            name: None,
+            name,
             device_sign_in: DeviceAccess {
                 address: devices.map_or_else(
                     || place.host.to_string(),
                     |devices| what_a_device_needs(&devices.place),
                 ),
-                name: USER_NAME.to_owned(),
+                name: name_of(devices),
                 password_file: FILE_NAME.to_owned(),
             },
             log: Log::new(log_line),
@@ -564,8 +572,8 @@ impl Page {
 /// last.
 #[derive(Default)]
 struct Whereabouts {
-    /// Also the file with the sign-in of the devices.
-    devices: Option<(SocketAddr, Known, PathBuf)>,
+    /// Also what a person [enters](entries) in a device.
+    devices: Option<(SocketAddr, Known, String)>,
     page: Option<(SocketAddr, Known)>,
 }
 
@@ -583,8 +591,9 @@ impl Whereabouts {
             let listener = listener.ok_or_else(|| io::Error::other("your devices have no port"))?;
             let listens_at = listener.local_addr()?;
             let known = known(&devices.place, listens_at);
-            let file = devices.sign_in.path().to_owned();
-            io::Result::Ok((listens_at, known, file))
+            let sign_in = &devices.sign_in;
+            let entries = entries(sign_in.name(), &format!("in {}", sign_in.path().display()));
+            io::Result::Ok((listens_at, known, entries))
         });
         let page = page.map(|page| {
             let listens_at = page.listener.local_addr()?;
@@ -633,16 +642,15 @@ impl Whereabouts {
         mut say: impl FnMut(&str),
     ) -> Option<String> {
         let mut for_devices = None;
-        if let Some((listens_at, known, file)) = &mut self.devices {
+        if let Some((listens_at, known, entries)) = &mut self.devices {
             let (now, is_sure) = find(*listens_at);
             if let Some(before) = known.is_now(now, is_sure) {
                 let place = known.place();
-                let password = format!("the password in {}", file.display());
                 match before.host {
                     Host::Address(before) if !is_here(before) => {
-                        say(&devices_have_to_know(place, before, &password));
+                        say(&devices_have_to_know(place, before, entries));
                     }
-                    _ => say(&where_devices_connect(place, &password)),
+                    _ => say(&where_devices_connect(place, entries)),
                 }
                 for_devices = Some(what_a_device_needs(place));
             }
@@ -678,24 +686,36 @@ fn is_still_here(address: IpAddr) -> bool {
     UdpSocket::bind((address, 0)).is_ok()
 }
 
+/// The name that the devices sign in with.
+fn name_of(devices: Option<&Devices>) -> String {
+    let name = devices.map_or(USER_NAME, |devices| devices.sign_in.name());
+    name.to_owned()
+}
+
+/// What a person enters in a device besides the address: this `name`, and a
+/// password of which only its `place` is said.
+fn entries(name: &str, place: &str) -> String {
+    format!("User {name}, and the password {place}")
+}
+
 /// Where the devices of the home connect. The words are those on the page of a
-/// device with Tasmota. `password` says where the password is.
-fn where_devices_connect(place: &Place, password: &str) -> String {
+/// device with Tasmota.
+fn where_devices_connect(place: &Place, entries: &str) -> String {
     let Place { host, port } = place;
     format!(
         "your devices can connect to {place} — in the settings of a device with Tasmota: Host \
-         {host}, Port {port}, User {USER_NAME}, and {password}"
+         {host}, Port {port}, {entries}"
     )
 }
 
 /// What to do now that the devices of the home connect at `place` and no longer
 /// at the address `before`.
-fn devices_have_to_know(place: &Place, before: IpAddr, password: &str) -> String {
+fn devices_have_to_know(place: &Place, before: IpAddr, entries: &str) -> String {
     let Place { host, port } = place;
     format!(
         "this computer has another address in your network, {host} instead of {before}: your \
          devices do not find your home until you enter it — in the settings of a device with \
-         Tasmota: Host {host}, Port {port}, User {USER_NAME}, and {password}"
+         Tasmota: Host {host}, Port {port}, {entries}"
     )
 }
 
@@ -796,6 +816,7 @@ impl Household {
             () = ends_by_itself(&mut messaging) => {}
             ended = &mut page => shown = Some(ended),
             () = whereabouts.follow(on_the_page, encryption) => {}
+            () = follow_the_time_zone(home.as_ref()) => {}
         }
 
         let _ = close.send(());
@@ -803,8 +824,12 @@ impl Household {
             Some(ended) => ended,
             None => page.await,
         };
+        // Rules for this moment have their time while the devices are there. What
+        // is heard of the devices from now on comes from the stop, and is no
+        // reason to switch anything.
         if let Some(home) = &home {
-            automations::rest(home);
+            automations::say_what_ends(home, log_line);
+            home.stop_automations().await;
         }
         if let Some(counter) = counter {
             counter.close().await;
@@ -837,6 +862,32 @@ async fn ends_by_itself(messaging: &mut Option<Messaging>) {
     }
 }
 
+/// Have the home, if the node has one, go by the time zone of its computer also
+/// when somebody puts that right, and say so. Its clock and its rules follow at
+/// once. The helpers, the energy and the forecast for the roof have read it at
+/// their start and keep it. This does not end.
+async fn follow_the_time_zone(home: Option<&Home>) {
+    let Some(home) = home else {
+        return std::future::pending().await;
+    };
+    let clock = home.clock();
+    loop {
+        sleep(LOOK_AGAIN).await;
+        if clock.refresh_zone() {
+            let now = clock.now();
+            let there = clock.zone().map(|zone| format!(" in {zone}"));
+            log_line(&format!(
+                "the time zone of this computer has changed: it is {:02}:{:02} now{}, and your \
+                 rules go by that — start your home again so that schedules and what it counts by \
+                 the day do too",
+                now.hour(),
+                now.minute(),
+                there.unwrap_or_default()
+            ));
+        }
+    }
+}
+
 /// Disconnect the devices, if the node has any.
 async fn stop_messaging(messaging: Option<Messaging>) -> io::Result<()> {
     let Some(messaging) = messaging else {
@@ -865,6 +916,8 @@ async fn stop_home(home: Option<Home>) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::io::Write as _;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -886,10 +939,10 @@ mod tests {
             Ok((listens_at, Known::new(at("hub", port), false)))
         };
         Ok(Whereabouts {
-            devices: devices
-                .map(port)
-                .transpose()?
-                .map(|(listens_at, known)| (listens_at, known, "/data/devices.txt".into())),
+            devices: devices.map(port).transpose()?.map(|(listens_at, known)| {
+                let entries = entries("workshop", "in /data/devices.txt");
+                (listens_at, known, entries)
+            }),
             page: Some(port(page)?),
         })
     }
@@ -925,7 +978,7 @@ mod tests {
             assert!(page.contains("try 198.51.100.2 instead"), "{page}");
             if let Some(port) = devices {
                 let line = said.pop().ok_or("nothing about the devices")?;
-                let entries = format!("Host 192.0.2.7, Port {port}, User home");
+                let entries = format!("Host 192.0.2.7, Port {port}, User workshop");
                 assert!(line.contains(&entries), "{line}");
                 assert!(
                     line.ends_with("the password in /data/devices.txt"),
@@ -961,7 +1014,7 @@ mod tests {
             "{devices}"
         );
         assert!(
-            devices.contains("Host 192.0.2.20, Port 1883, User home"),
+            devices.contains("Host 192.0.2.20, Port 1883, User workshop"),
             "{devices}"
         );
         assert!(
@@ -973,6 +1026,43 @@ mod tests {
             page.contains("no longer at http://192.0.2.7:8123"),
             "{page}"
         );
+        Ok(())
+    }
+
+    /// The devices have a name and a password from the home they were in before.
+    /// Whoever has to enter the new address reads that name.
+    #[tokio::test]
+    async fn a_change_names_the_sign_in_that_the_household_has_chosen() -> TestResult {
+        let name = format!("cave-home-places-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&folder);
+        cave_home_files::create_folder(&folder)?;
+        let mut file = cave_home_files::create(&folder.join(FILE_NAME))?;
+        file.write_all(b"name: workshop\npassword: since.2019.in.every.lamp\n")?;
+        let config = MessagingConfig {
+            bind_addr: "127.0.0.1".to_owned(),
+            bind_port: 0,
+            data_dir: folder.clone(),
+        };
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        let ports = DevicePorts {
+            plain: Some((listener, Unencrypted::All)),
+            encrypted: None,
+        };
+        let devices = Devices::prepare(&config, ports);
+        fs::remove_dir_all(&folder)?;
+        let mut whereabouts = Whereabouts::of(Some(&devices?), None)?;
+        let mut said = Vec::new();
+        whereabouts.look(
+            |listens_at| (at("192.0.2.20", listens_at.port()), true),
+            |_| vec![],
+            |_| true,
+            |line| said.push(line.to_owned()),
+        );
+        let file = folder.join(FILE_NAME);
+        let expected = format!(", User workshop, and the password in {}", file.display());
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].ends_with(&expected), "{said:?}");
         Ok(())
     }
 

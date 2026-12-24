@@ -35,7 +35,9 @@
 //! - `media_player.volume_up` makes each player louder from where it is. There
 //!   all of them get the same volume.
 //! - A group of people, locks or blinds is `unknown` as long as none of them says
-//!   anything. There everybody is away then, and every door locked.
+//!   anything. There everybody is away then, and every door locked. One of people
+//!   is so also as long as somebody who is followed was not seen yet and nobody
+//!   else is at home.
 //! - A group for messages does not take the place of an action that is there
 //!   already, and one that writes to itself is a mistake.
 //! - After a start a button and an event are `unknown` until something happens.

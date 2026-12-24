@@ -10,7 +10,7 @@
 //! other K3s-style roles. `run --plan` prints the bring-up plan and boots
 //! nothing.
 
-use std::io::{self, IsTerminal};
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -28,6 +28,7 @@ use cave_home_binary::names;
 use cave_home_binary::options;
 use cave_home_binary::orders;
 use cave_home_binary::pairing::{self, Person};
+use cave_home_binary::phones;
 use cave_home_binary::server::{self, RuntimeConfig};
 use cave_home_binary::version::BuildInfo;
 
@@ -105,6 +106,7 @@ fn dispatch(command: &Command) -> ExitCode {
             Ok(cfg) => about_bridges(command, Path::new(&cfg.data_dir)),
             Err(code) => code,
         },
+        Command::UnifiPhones { flags } => unifi_phones(flags),
         Command::Order { to, words, flags } => match resolve(Some(flags)) {
             Ok(cfg) => {
                 let folder = Path::new(&cfg.data_dir);
@@ -279,20 +281,23 @@ fn boot(role: ServeRole, cfg: &Config) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match role {
+    let begins = match role {
         // Also what `run` prints: nothing about roles for the household.
-        ServeRole::Server => println!("Starting your home (Ctrl-C to stop)…"),
-        ServeRole::Agent | ServeRole::Etcd => println!(
+        ServeRole::Server => "Starting your home (Ctrl-C to stop)…".to_owned(),
+        ServeRole::Agent | ServeRole::Etcd => format!(
             "Starting your home as an {} node (Ctrl-C to stop)…",
             role.as_str()
         ),
-    }
+    };
+    // Where there is no room for it, as in a file on a full disk, this line is
+    // lost like those of the log, and the home starts.
+    let _ = writeln!(io::stdout(), "{begins}");
     let ended = runtime.block_on(server::run(RuntimeConfig::for_role(role, cfg)));
     log::close();
     match ended {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("cave-home: {e}");
+            let _ = writeln!(io::stderr(), "cave-home: {e}");
             ExitCode::FAILURE
         }
     }
@@ -320,6 +325,18 @@ fn at_the_bridge(work: impl AsyncFnOnce(fn(&str)) -> Result<String, String>) -> 
     match tokio::runtime::Runtime::new() {
         Ok(runtime) => say(runtime.block_on(work(|words| println!("{words}")))),
         Err(error) => say(Err(format!("cave-home cannot ask the bridge: {error}"))),
+    }
+}
+
+/// Ask the `UniFi` console of the home which phones there are.
+fn unifi_phones(flags: &ConfigLayer) -> ExitCode {
+    let cfg = match resolve(Some(flags)) {
+        Ok(cfg) => cfg,
+        Err(code) => return code,
+    };
+    match tokio::runtime::Runtime::new() {
+        Ok(runtime) => say(runtime.block_on(phones::list(Path::new(&cfg.data_dir)))),
+        Err(error) => say(Err(format!("cave-home cannot ask the console: {error}"))),
     }
 }
 

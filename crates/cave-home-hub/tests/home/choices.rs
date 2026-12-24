@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Buttons, selections, numbers, scenes, texts, dates and times
 //! (`components/{button,select,number,scene,text,date,time,datetime}/
-//! __init__.py` of Home Assistant 2026.5.2).
+//! services.py` of Home Assistant).
 
 use crate::support::{OneDevice, TestResult};
 use cave_home_hub::Clock;
-use cave_home_hub::command::Command;
+use cave_home_hub::command::{
+    Alarm, Climate, Command, Cover, Fan, Humidifier, Install, LawnMower, Lock, MediaPlayer, Siren,
+    Vacuum, Valve, WaterHeater,
+};
 use serde_json::{Value, json};
 use std::time::Duration;
 use time::macros::{date, datetime, time};
@@ -241,6 +244,59 @@ async fn a_text_is_set_if_it_fits() -> TestResult {
         assert!(said.contains(why), "{data}: {said}");
     }
     Ok(())
+}
+
+/// It may be the password of the guests' network. Every other command shows what
+/// it asks for.
+#[test]
+fn a_text_is_not_printed_with_its_command() {
+    let text = Command::Text("tulip".to_owned());
+    assert_eq!(format!("{text:?}"), "Text(..)");
+    let latest = Install {
+        version: None,
+        backup: true,
+    };
+    let evening = datetime!(2026-12-24 18:30 UTC);
+    for (command, expected) in [
+        (
+            Command::OFF,
+            "TurnOff(TurnOff { transition: None, flash: None })",
+        ),
+        (Command::Cover(Cover::Close), "Cover(Close)"),
+        (
+            Command::CoverAtSpeed(Cover::Open, "slow".to_owned()),
+            "CoverAtSpeed(Open, \"slow\")",
+        ),
+        (Command::Climate(Climate::Off), "Climate(Off)"),
+        (Command::Lock(Lock::Open, None), "Lock(Open, None)"),
+        (Command::Fan(Fan::Off), "Fan(Off)"),
+        (Command::Press, "Press"),
+        (Command::Select("Eco".to_owned()), "Select(\"Eco\")"),
+        (Command::Number(21.5), "Number(21.5)"),
+        (Command::Activate(None), "Activate(None)"),
+        (Command::Valve(Valve::Close), "Valve(Close)"),
+        (Command::Siren(Siren::Off), "Siren(Off)"),
+        (Command::Vacuum(Vacuum::Locate), "Vacuum(Locate)"),
+        (Command::LawnMower(LawnMower::Dock), "LawnMower(Dock)"),
+        (Command::MediaPlayer(MediaPlayer::Next), "MediaPlayer(Next)"),
+        (Command::Humidifier(Humidifier::On), "Humidifier(On)"),
+        (Command::WaterHeater(WaterHeater::On), "WaterHeater(On)"),
+        (Command::Alarm(Alarm::ArmHome, None), "Alarm(ArmHome, None)"),
+        (Command::Date(date!(2026 - 12 - 24)), "Date(2026-12-24)"),
+        (Command::Time(time!(18:30)), "Time(18:30:00.0)"),
+        (
+            Command::DateTime(evening),
+            "DateTime(2026-12-24 18:30:00.0 +00:00:00)",
+        ),
+        (
+            Command::Install(latest),
+            "Install(Install { version: None, backup: true })",
+        ),
+    ] {
+        assert_eq!(format!("{command:?}"), expected);
+    }
+    let on = format!("{:?}", Command::ON);
+    assert!(on.starts_with("TurnOn(TurnOn { brightness: None"), "{on}");
 }
 
 #[tokio::test]

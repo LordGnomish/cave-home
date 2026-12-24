@@ -108,7 +108,7 @@ impl State {
         m.insert("bri".to_string(), Json::Int(i64::from(seg.brightness)));
         m.insert("on".to_string(), Json::Bool(seg.on));
         m.insert("rev".to_string(), Json::Bool(seg.reversed));
-        m.insert("mir".to_string(), Json::Bool(seg.mirror));
+        m.insert("mi".to_string(), Json::Bool(seg.mirror));
         Json::Obj(m)
     }
 
@@ -137,7 +137,7 @@ impl State {
             brightness: byte("bri", 255),
             on: flag("on", true),
             reversed: flag("rev", false),
-            mirror: flag("mir", false),
+            mirror: flag("mi", false),
         }
     }
 
