@@ -7,6 +7,7 @@ use super::dating::Dating;
 use super::inbox::{Inbox, Report};
 use super::{Numbers, Order, is_private, steady, wall};
 use crate::store::{Change, Description, History, LAST_RESET, Number, Value, part, split};
+use cave_home_groups::units::converted;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, ErrorKind};
 use std::sync::Arc;
@@ -298,6 +299,41 @@ impl Writer {
         self.told(entity_id, at, value, description)
     }
 
+    /// A number in the unit in which the entity has its history already, if it
+    /// has changed to another one of the same kind: kilowatt hours that go on
+    /// from watt hours. The recorder of Home Assistant does it for its averages
+    /// (`_normalize_states`, `components/sensor/recorder.py`).
+    fn in_its_unit(
+        &self,
+        entity_id: &str,
+        value: Value,
+        description: Arc<Description>,
+    ) -> (Value, Arc<Description>) {
+        let known = self.known.get(entity_id).map(|known| &known.description);
+        let units =
+            known.and_then(|known| Some((description.unit.as_ref()?, known.unit.as_ref()?)));
+        let (Some((from, to)), Value::Number(number)) = (units, &value) else {
+            return (value, description);
+        };
+        if from == to {
+            return (value, description);
+        }
+        let class = description.device_class.as_deref();
+        let Some(number) = converted(number.value(), class, from, to) else {
+            return (value, description);
+        };
+        // Without what only the arithmetic has added.
+        let text = format!("{number:.8}");
+        let text = text.trim_end_matches('0').trim_end_matches('.');
+        let value = Number::parse(text).map_or(value, Value::Number);
+        let unit = Some(to.clone());
+        let description = Description {
+            unit,
+            ..(*description).clone()
+        };
+        (value, Arc::new(description))
+    }
+
     /// The change to `value` at the time `at`, `None` if it is that already.
     fn told(
         &mut self,
@@ -306,6 +342,7 @@ impl Writer {
         value: Value,
         description: Arc<Description>,
     ) -> Option<Change> {
+        let (value, description) = self.in_its_unit(&entity_id, value, description);
         let is_new = !self.known.contains_key(&entity_id);
         let known = self
             .known
