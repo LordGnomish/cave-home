@@ -68,7 +68,11 @@ impl Units {
                 };
                 Some(match to {
                     CELSIUS => celsius,
-                    FAHRENHEIT => celsius * 1.8 + 32.0,
+                    FAHRENHEIT => {
+                        // In two steps, as Home Assistant counts it.
+                        let scaled = celsius * 1.8;
+                        scaled + 32.0
+                    }
                     KELVIN => celsius + 273.15,
                     _ => return None,
                 })
