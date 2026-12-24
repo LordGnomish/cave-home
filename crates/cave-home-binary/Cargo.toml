@@ -72,13 +72,12 @@ cave-home-finder              = { path = "../cave-home-finder" }
 # it includes.
 cave-home-configuration       = { path = "../cave-home-configuration" }
 
-# What else the household can write there: a KNX installation, its place and its
-# people, what the roof gives and the house takes, timers, scenes and scripts,
-# and that the home remembers what happens; and in a file of its own, who
 # What else the household can write there: a free@home system, a KNX installation,
-# its place and its people, what the roof gives and the house takes, and that the
-# home remembers what happens; and in a file of its own, who
-# gets messages. Ids are made of names as everywhere else.
+# awnings and garage doors, its place and its people, what the roof gives and the
+# house takes, timers, scenes and scripts, and that the home remembers what
+# happens; and in a file of its own, who gets messages. Ids are made of names as
+# everywhere else.
+cave-home-cover               = { path = "../cave-home-cover" }
 cave-home-energy              = { path = "../cave-home-energy" }
 cave-home-solar-evcc          = { path = "../cave-home-solar-evcc" }
 cave-home-solar-forecast      = { path = "../cave-home-solar-forecast" }
