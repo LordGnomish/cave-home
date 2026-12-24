@@ -126,6 +126,21 @@ fn the_other_answer_first() -> TestResult {
     Ok(())
 }
 
+/// Nothing is colder than the absolute zero, and a thermostat can say that it has
+/// not measured anything. What it has said before that stays.
+#[test]
+fn what_is_no_temperature() -> TestResult {
+    let mut bench = Bench::new(ROOM)?;
+    bench.hears("6/0/1", &TWENTY)?;
+    for none in [dpt9::encode(-273.5)?, dpt9::INVALID] {
+        bench.hears("6/0/1", &none)?;
+        let (_, attributes) = bench.room.shown(bench.now);
+        let measured = attributes.get("current_temperature");
+        assert_eq!(measured, Some(&20.0.into()), "{none:02x?}");
+    }
+    Ok(())
+}
+
 /// Somebody turns the wheel at the wall, and it says so in one order or the
 /// other.
 #[test]
@@ -145,6 +160,42 @@ fn turned_at_the_wall() -> TestResult {
     assert_eq!(bench.wants(21.0), Ok(steps(3)));
     bench.room.forget(bench.now);
     assert!(bench.wants(21.0).is_err());
+    Ok(())
+}
+
+/// It is turned at the wall, and what it says about its shift gets lost. The hub asks
+/// for that, and does not count the next wish from a wrong temperature.
+#[test]
+fn a_shift_that_gets_lost() -> TestResult {
+    for asked_after in [1100, 5000] {
+        let mut bench = Bench::new(ROOM)?;
+        bench.hears("6/0/2", &TWENTY)?;
+        bench.hears("6/0/4", &[0])?;
+        bench.now += minutes(1);
+        assert_eq!(bench.hears("6/0/2", &TWENTY_TWO)?, ["6/0/4"]);
+        bench.now += ms(asked_after);
+        // The answer. If that took too long to belong together, both are asked for.
+        assert_eq!(bench.hears("6/0/4", &[2])?, ["6/0/2"]);
+        bench.hears("6/0/2", &TWENTY_TWO)?;
+        assert_eq!(bench.wants(23.0), Ok(steps(3)), "{asked_after}");
+    }
+    Ok(())
+}
+
+/// Some tell the shift in degrees and not in steps. Down is less than none.
+#[test]
+fn turned_down_by_degrees() -> TestResult {
+    let mut bench = Bench::new(&ROOM.replace(
+        "temperature_step: 1",
+        "temperature_step: 0.5, setpoint_shift_mode: DPT9002",
+    ))?;
+    bench.hears("6/0/2", &TWENTY)?;
+    bench.hears("6/0/4", &dpt9::encode(0.0)?)?;
+    let down = dpt9::encode(-1.5)?;
+    assert_eq!(bench.hears("6/0/4", &down)?, ["6/0/2"]);
+    assert_eq!(bench.hears("6/0/2", &dpt9::encode(18.5)?)?, [""; 0]);
+    let three = Payload::Bytes(dpt9::encode(-3.0)?.to_vec());
+    assert_eq!(bench.wants(17.0), Ok(vec![three]));
     Ok(())
 }
 
