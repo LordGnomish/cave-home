@@ -5,7 +5,7 @@ use crate::others::{
     HANGS_UP, HOLD, HOLDS, Mail, NO_GOODBYE, NO_SIGN_IN, SILENCE, WORKS, Web, acceptor, log,
 };
 use crate::support::{Hub, Scratch, TestError, TestResult, at_most, json, texts, wide, within};
-use cave_home_notify::{Limits, SECRETS_FILE};
+use cave_home_notify::{Limits, SECRETS_FILE, Settings};
 use reqwest::Method;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -102,6 +102,83 @@ async fn a_web_address_hears_of_a_message() -> TestResult {
     let buttons = said["actions"].as_array().ok_or("no buttons")?;
     assert_eq!(buttons.len(), 1);
     assert_eq!(buttons[0]["label"], "Look");
+    Ok(())
+}
+
+/// A password that leaves the home in the clear is worth a line in the log. In the
+/// home, and without a password, there is nothing to say.
+#[tokio::test]
+async fn a_way_without_encryption_is_named() -> TestResult {
+    log();
+    let cases = [
+        (
+            "clear_a",
+            "webhook",
+            "http://example.net/hook/b7",
+            true,
+            true,
+        ),
+        ("clear_b", "ntfy", "http://198.51.100.7/cabin", true, true),
+        ("clear_c", "webhook", "http://[2001:db8::7]/", true, true),
+        ("clear_d", "webhook", "https://example.net/", true, false),
+        ("clear_e", "webhook", "http://example.net/", false, false),
+        ("clear_f", "webhook", "http://192.168.7.7/", true, false),
+        ("clear_g", "ntfy", "http://10.7.7.7/cabin", true, false),
+        ("clear_h", "webhook", "http://[fd00::7]/", true, false),
+        (
+            "clear_i",
+            "webhook",
+            "http://board.local:8080/",
+            true,
+            false,
+        ),
+        ("clear_j", "webhook", "http://board/", true, false),
+        ("clear_k", "webhook", "http://127.0.0.1/", true, false),
+        ("clear_l", "webhook", "http://local/", true, false),
+        ("clear_m", "webhook", "http://172.32.0.1/", true, true),
+        (
+            "clear_n",
+            "webhook",
+            "http://notlocal.example.com/",
+            true,
+            true,
+        ),
+    ];
+    let scratch = Scratch::new()?;
+    let mut settings = "people:\n  - name: Anna\nother_ways:\n".to_owned();
+    let mut secrets = String::new();
+    for (name, kind, address, has_secret, _) in cases {
+        settings += &format!("  - name: {name}\n    type: {kind}\n    address: {address}\n");
+        if has_secret {
+            secrets += &format!("{name}: b7b7b7\n");
+        }
+    }
+    scratch.write(SECRETS_FILE, &secrets)?;
+    let hub = Hub::start(scratch, &settings, wide()).await?;
+    let read = Settings::read(hub.scratch.path())?.ok_or("no settings")?;
+    let remarks = read.remarks();
+    for (name, _, address, _, is_told) in cases {
+        let name = format!("`{name}`");
+        for (place, lines) in [
+            ("log", log().about(&name)),
+            (
+                "remarks",
+                remarks
+                    .iter()
+                    .filter(|it| it.contains(&name))
+                    .cloned()
+                    .collect(),
+            ),
+        ] {
+            assert_eq!(
+                lines.len(),
+                usize::from(is_told),
+                "{place}: {address}: {lines:?}"
+            );
+            // Neither the password nor what an address may have of one.
+            assert!(!lines.concat().contains("b7"), "{lines:?}");
+        }
+    }
     Ok(())
 }
 
