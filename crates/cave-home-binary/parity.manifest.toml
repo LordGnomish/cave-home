@@ -136,7 +136,7 @@ spec = "The address and the port for the household's devices as layered settings
 ours = "src/config.rs::Config::{device_addr,device_port}, src/cli.rs (--device-bind, --device-port), src/config.rs::Config::summary"
 
 [[mapped]]
-spec = "The home's own port is for programs on this computer: 127.0.0.1:6443 by default, where cavehomectl looks for it; --bind, --port. When other computers can reach it, the log says once at the start that whoever does can change the home, because it does not ask for a sign-in yet; it goes by the address of the socket and says nothing for 127.0.0.0/8 and ::1, nor when the listener asks for certificates (feature tls with a client CA)"
+spec = "The home's own port is for programs on this computer: 127.0.0.1:6443 by default, where the README has kubectl ask; --bind, --port. When other computers can reach it, the log says once at the start that whoever does can change the home, because it does not ask for a sign-in yet; it goes by the address of the socket and says nothing for 127.0.0.0/8 and ::1, nor when the listener asks for certificates (feature tls with a client CA)"
 ours = "src/config.rs::ConfigLayer::defaults, src/server.rs::{RuntimeConfig::server,announce,open_to_others}"
 
 [[mapped]]
