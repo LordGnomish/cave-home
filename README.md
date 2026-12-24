@@ -109,12 +109,15 @@ lamp can be dimmed or has colours, that is on this page too. The name of a room
 leads to everything in it, with one button for all lights. *Sign out*, for this
 phone or for all of them, is at the end of the page of your home.
 
-The page and the connection of the devices are **not encrypted yet**: keep the
-ports 8123 and 1883 inside the network of your home. Everything your home
-knows is in `/var/lib/cave-home`: the two sign-ins (each file says how you can
-choose a password yourself), the names of your devices (`names-and-rooms.json`)
-and your rules. [Save a copy of it](docs/install.md#save-your-home) now and
-then.
+The page and the port for the devices are there **with and without
+encryption**. Without it, which is how they start, anybody in your network can
+read along, so keep the ports 8123 and 1883 inside the network of your home.
+[A few steps on each phone](docs/devices/https.md) protect the page.
+Everything your home knows is in `/var/lib/cave-home`: the two sign-ins (each
+file says how you can choose a password yourself), the names of your devices
+(`names-and-rooms.json`), your rules, and the key that your phones trust
+(`certificates`).
+[Save a copy of it](docs/install.md#save-your-home) now and then.
 
 ### Write the first rule
 
@@ -205,6 +208,7 @@ zone:
 person:
   - name: Ada
     followed: true
+    device_trackers: device_tracker.ada_phone
 
 knx:
   tunneling:
@@ -220,9 +224,11 @@ recorder:
 
 The `name` is above every page of your home, also above the one for signing in,
 so whoever opens that can read it. Nobody is followed who has not agreed to it,
-so `followed` is for Ada to say. `device_class` says what the kitchen has:
+so `followed` is for Ada to say. No part that the program starts shows phones
+yet, so nobody is seen for now. `device_class` says what the kitchen has:
 `shutter` and `blind` go down with *All blinds down*. Before anything else
-closes, a `garage` or something that does not say what it is, the page asks.
+closes, a `garage` or something that does not say what it is, the page asks. A
+`garage`, a `gate`, a `door` and every lock ask before they open.
 `recorder` has the home remember what happens, and never where somebody was.
 `!include`, its four relatives for a whole folder and `!secret` work as in Home
 Assistant.
@@ -238,8 +244,8 @@ corrected, that part of the file is as it was before.
 
 - **What else is at home**: `sudo cave-home found` says which new devices your home
   has noticed, and what to do with each ([more](docs/finding-devices.md)).
-- **A Hue bridge** needs no line there: `sudo cave-home hue pair 192.0.2.21`
-  with its address, and a press on its button when the command asks for it.
+- **[A Hue bridge](docs/devices/hue.md)** needs no line there: `sudo cave-home
+  hue pair`, and a press on its button when the command asks for it.
 - **A Zigbee stick** is a line there, and `sudo cave-home zigbee join` lets a lamp
   join: [the page about it](docs/devices/zigbee.md) says how. Nobody has tried a
   real stick yet.
@@ -256,14 +262,16 @@ This starts a home in a terminal, until you press Ctrl-C:
 cargo run --bin cave-home -- run --data-dir "$HOME/cave-home-data"
 ```
 
-It opens three ports, and `--portal-bind`, `--device-bind` and `--bind` say on
+It opens four ports, and `--portal-bind`, `--device-bind` and `--bind` say on
 which address of the computer:
 
-- **0.0.0.0:8123**, the page of the home, for whoever has the sign-in.
+- **0.0.0.0:8123**, the page of the home, for whoever has the sign-in, with
+  `http://` and with `https://`.
 - **0.0.0.0:1883**, the port for the devices: MQTT 3.1.1 and 5.0, with a
   sign-in. [Which devices](docs/devices/README.md) the home knows there, and
   what to write for the others, is on a page of its own. Any other device can
   use it to reach its own kind.
+- **0.0.0.0:8883**, the same port for devices that encrypt their connection.
 - **127.0.0.1:6443**, the home's own port, for programs on this computer such
   as `cargo run --bin cavehomectl -- get nodes`. A web page gets no answer
   there. It does not ask for a sign-in yet: whoever reaches it can change the

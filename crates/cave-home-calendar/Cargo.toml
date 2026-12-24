@@ -9,7 +9,7 @@ repository.workspace   = true
 description = "cave-home-calendar — the calendars of a home: iCalendar (RFC 5545, 7986) from files and from the internet, with all rules and time zones, as Home Assistant shows them; and appointments in plain EN/DE/TR. Radicale source NOT read (ADR-027, Charter §6.1)."
 
 [package.metadata.cave-home]
-upstream    = "Radicale (reference only, source NOT read) + home-assistant/core 2026.5.2 (calendar, local_calendar, remote_calendar: behaviour)"
+upstream    = "Radicale (reference only, source NOT read) + home-assistant/core (calendar, local_calendar, remote_calendar: behaviour)"
 port-method = "clean-room"
 spec-source = "RFC 5545 + RFC 7986 (iCalendar) + RFC 4791 (CalDAV)"
 adr         = "ADR-027"

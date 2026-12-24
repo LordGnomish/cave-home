@@ -10,13 +10,13 @@ use std::time::Duration;
 use time::macros::datetime;
 
 /// What the events of one kind have said since somebody began to listen.
-struct Heard {
+pub struct Heard {
     all: Arc<Mutex<Vec<Value>>>,
     _listening: ListenerHandle,
 }
 
 impl Heard {
-    fn new(rig: &Rig, event_type: &str) -> Self {
+    pub fn new(rig: &Rig, event_type: &str) -> Self {
         let all = Arc::<Mutex<Vec<Value>>>::default();
         let list = all.clone();
         let note = move |event: &Event| {
@@ -30,7 +30,7 @@ impl Heard {
         }
     }
 
-    fn all(&self) -> Vec<Value> {
+    pub fn all(&self) -> Vec<Value> {
         self.all.lock().map(|all| all.clone()).unwrap_or_default()
     }
 }
