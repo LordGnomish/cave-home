@@ -96,10 +96,14 @@ own and is not compared here.
 
 ### Groups
 
+Compared with 2026.12.3; `groups/tests/compared/groups.yaml` has a case for each
+of the first five.
+
 | What | There | Here, and why | Where |
 |---|---|---|---|
-| A group that is in itself, also through another one | changes for ever, or not at all | is a mistake in the file | `groups/src/config.rs` |
-| A member that cannot do what the group is asked for | makes the whole call an error in some cases | is left out, the others do it | `groups/src/asks.rs` |
+| A group that is in itself, also through another one | every call for it is an error | is a mistake in the file | `groups/src/nested.rs` |
+| More than 20 groups in one another | have a state; with some eighty in a row a call for the outermost one is an error | are a mistake in the file, or are left out at the start with a line in the log: each of them is found out in the turn of the change below it, and there has to be an end to that | `groups/src/nested.rs` |
+| A member that cannot do what the group is asked for | is asked all the same, and with some services the whole call is an error | is left out, the others do it | `groups/src/asks.rs` |
 | `media_player.volume_up` for a group | all get the same volume | each gets louder from where it is | `groups/src/asks.rs` |
 | A group of people, locks or blinds, none of which says anything | everybody is away, every door is locked | `unknown`: nobody knows it | `groups/src/combine/old.rs` |
 | A group for messages with the name of an action that is there | takes its place | is left out, and the log says so | `groups/src/messages.rs` |

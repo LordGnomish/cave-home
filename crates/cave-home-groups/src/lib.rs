@@ -5,7 +5,7 @@
 //! everybody who gets a message: a group is a thing of its own with an id, which
 //! says what its members are together, and passes on to them what it is asked
 //! for. Groups are written as in the `configuration.yaml` of Home Assistant and
-//! behave as they do there, release 2026.5.2.
+//! behave as they do there; `parity.manifest.toml` says in which release.
 //!
 //! # What there is
 //!
@@ -28,8 +28,9 @@
 //!
 //! # What is different from Home Assistant
 //!
-//! - A group cannot be in itself, also not through others. There it changes for
-//!   ever, or not at all.
+//! - A group cannot be in itself, also not through others, and there are at most
+//!   twenty in one another. There a call for one like that is an error, or as
+//!   soon as there are some eighty.
 //! - A member that cannot do what the group is asked for is left out. There the
 //!   whole call is an error in some cases.
 //! - `media_player.volume_up` makes each player louder from where it is. There
@@ -47,6 +48,7 @@ mod asks;
 mod combine;
 mod config;
 mod messages;
+mod nested;
 mod running;
 
 pub use config::{Config, PLATFORM, platform, sections};

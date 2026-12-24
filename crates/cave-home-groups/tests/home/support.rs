@@ -71,6 +71,7 @@ pub fn read(text: &str) -> Result<Config, Vec<String>> {
             }
         }
     }
+    config.finish(&Config::default(), &found);
     let (problems, _) = found.finish();
     if problems.is_empty() {
         Ok(config)

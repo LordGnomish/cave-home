@@ -9,8 +9,9 @@
 use crate::asks;
 use crate::combine::old::{self, Old};
 use crate::combine::{Before, Member, Mode, UNKNOWN, combined};
-use crate::config::{Config, Kind, PLATFORM, Thing, is_in_itself};
+use crate::config::{Config, Kind, PLATFORM, Thing};
 use crate::messages;
+use crate::nested::{MOST, Nested};
 use cave_home_automation::service::service_handler;
 use cave_home_hub::{
     Attributes, BoxFuture, Command, Control, ControlError, Event, HassError, Home, ListenerHandle,
@@ -79,7 +80,13 @@ impl Groups {
             watched: Mutex::default(),
             next: Mutex::default(),
         });
+        let mut nested = Nested::default();
+        for one in &config.messages {
+            nested.add(one.id(), one.members());
+        }
+        let left_out = nested.left_out();
         let messages = config.messages.iter();
+        let messages = messages.filter(|one| !left_out.contains(&one.id()));
         let messages = messages.filter(|one| (*one).clone().offer(home));
         let messages: Vec<String> = messages.map(|one| one.name.clone()).collect();
         let mut config = Some(config);
@@ -161,7 +168,7 @@ impl Running {
         for thing in things {
             self.add(thing);
         }
-        self.leave_out_circles();
+        self.leave_out();
         self.watch();
         // Those that are in others first, so that nobody sees a group before its
         // members are as they are.
@@ -200,13 +207,8 @@ impl Running {
         let is_new = !own.iter().any(is_known);
         let added = if is_new {
             // A lamp in it can have the same name, and may come later.
-            let is_taken = thing.members.contains(&thing.id());
-            let first = if is_taken {
-                format!("{} 2", thing.object_id)
-            } else {
-                thing.object_id.clone()
-            };
-            let first = self.home.add(entity(&first), control.clone());
+            let first = entity(&thing.new_object_id());
+            let first = self.home.add(first, control.clone());
             first.and_then(|_| self.home.add(entity(&thing.name), control))
         } else {
             self.home.add(entity(&thing.name), control)
@@ -391,25 +393,25 @@ impl Running {
         })
     }
 
-    fn members_of(&self, id: &str) -> Option<Vec<String>> {
-        Some(self.get(id)?.thing.lock().members.clone())
+    /// What is in which group.
+    fn nested(&self) -> Nested {
+        let mut nested = Nested::default();
+        for unit in self.all() {
+            let members = unit.thing.lock().members.clone();
+            nested.add(unit.id.clone(), members);
+        }
+        nested
     }
 
-    /// Leave out the groups that are in themselves: they would change for ever.
-    fn leave_out_circles(&self) {
-        let is_circle = |unit: &Arc<Unit>| {
-            let members = unit.thing.lock().members.clone();
-            is_in_itself(&unit.id, &members, |id| self.members_of(id))
-        };
-        let circles: Vec<Arc<Unit>> = self.all().into_iter().filter(is_circle).collect();
-        for unit in circles {
-            tracing::error!(
-                target: "cave_home_groups",
-                "`{}` is in itself, perhaps through another group, and is left out",
-                unit.id
-            );
-            self.units.lock().remove(&unit.id);
-            let _ = unit.entity.set_available(false);
+    /// Leave out the groups that are in themselves, and those that are too many in
+    /// one another. The file has shown most of them already, but an id can be
+    /// another one in the home.
+    fn leave_out(&self) {
+        for id in self.nested().left_out() {
+            let unit = self.units.lock().remove(&id);
+            if let Some(unit) = unit {
+                let _ = unit.entity.set_available(false);
+            }
         }
     }
 
@@ -434,8 +436,15 @@ impl Running {
             (_, Some(unit)) => unit.thing.lock().members.clone(),
             (_, None) => Vec::new(),
         };
-        if is_in_itself(&id, &members, |id| self.members_of(id)) {
+        let mut nested = self.nested();
+        nested.set(&id, members.clone());
+        if nested.is_in_itself(&id) {
             return Err(format!("`{id}` cannot be in itself"));
+        }
+        if !nested.first_too_many().is_empty() {
+            return Err(format!(
+                "`{id}` cannot be one of more than {MOST} groups in one another"
+            ));
         }
         let unit = if let Some(unit) = known {
             self.change(&unit, wanted, members)?;

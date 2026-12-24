@@ -100,6 +100,32 @@ group:
             "line 6: `group.e` is in itself, perhaps through another group",
         ],
     );
+    is_told(
+        "\
+light:
+  - {platform: group, name: One, entities: [light.two, light.x]}
+  - {platform: group, name: Two, entities: [light.one]}
+  - {platform: group, name: Three, entities: [light.one]}
+",
+        &[
+            "line 2: `light.one` is in itself, perhaps through another group",
+            "line 3: `light.two` is in itself, perhaps through another group",
+        ],
+    );
+}
+
+/// The lamp in the kitchen is called like the group, which gets another id.
+#[test]
+fn a_group_with_the_name_of_a_lamp_is_not_that_lamp() -> Result<(), Vec<String>> {
+    let config = read(
+        "\
+light:
+  - {platform: group, name: Kitchen, entities: [light.kitchen, light.downstairs]}
+  - {platform: group, name: Downstairs, entities: [light.kitchen, light.hall]}
+",
+    )?;
+    assert_eq!(config.ids(), ["light.kitchen_2", "light.downstairs"]);
+    Ok(())
 }
 
 /// It would write to itself for ever.
