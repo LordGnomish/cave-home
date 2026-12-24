@@ -2,7 +2,7 @@
 //! Why a motor has not done what it was asked, in words for a family.
 //!
 //! The box says a number, a word or both (`FailureType` in
-//! `enums/general.py` of `pyoverkiz`, MIT, release 1.20.3).
+//! `enums/general.py` of `pyoverkiz`, MIT).
 
 /// What a failure means.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -3,7 +3,7 @@
 //!
 //! A device is a list of features. Each has a name, properties with a value and
 //! a unit, and commands with the limits of what they take. The names and their
-//! properties are those of `PyViCare` 2.70.0 (Apache-2.0,
+//! properties are those of `PyViCare` (Apache-2.0,
 //! `PyViCareHeatPump.py`, `PyViCareHeatingDevice.py`, `PyViCareDevice.py`).
 
 use super::super::entities::{one_line, preset};
@@ -198,6 +198,9 @@ impl Features {
                 &format!("heating.compressors.{part}"),
             );
         }
+        if let Some(activity) = self.activity() {
+            readings.insert(What::Activity.of(0), activity);
+        }
         for part in 0..PARTS {
             let statistics = format!("heating.compressors.{part}.statistics");
             let speed = format!("heating.compressors.{part}.sensors.power");
@@ -228,6 +231,27 @@ impl Features {
             readings.insert(What::Faults.of(0), Reading::of(count));
             readings.insert(What::FaultCodes.of(0), Reading::of(codes.map(Value::Text)));
         }
+    }
+
+    /// What the compressors run for, by their phase, `None` if none of them says
+    /// it in a word that is known. Cooling counts more than the rest, as in Home
+    /// Assistant.
+    fn activity(&self) -> Option<Reading> {
+        let phases = (0..PARTS).filter_map(|part| {
+            let phase = self.property(&format!("heating.compressors.{part}"), "phase")?;
+            let word = phase.value.as_str()?.to_ascii_lowercase();
+            Some(match word.replace(['-', ' '], "_").as_str() {
+                "cooling" => "cooling",
+                "defrost" | "passive_defrost" => "defrosting",
+                "heating" => "heating",
+                "off" | "pause" | "ready" | "preparing" | "preparing_defrost" => "off",
+                _ => return None,
+            })
+        });
+        let phases: Vec<&str> = phases.collect();
+        let mut order = ["cooling", "defrosting", "heating", "off"].into_iter();
+        let activity = order.find(|activity| phases.contains(activity))?;
+        Some(Reading::of(Some(Value::Text(activity.to_owned()))))
     }
 
     /// How much quieter it is now, `None` if it does not have that.
