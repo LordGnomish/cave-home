@@ -4,8 +4,10 @@
 
 use crate::support::{
     HOME, MORNING, Rig, Scratch, Server, TestError, TestResult, forecast, good, holds, hours,
-    istanbul, minutes, oslo, packed, reply, until,
+    istanbul, minutes, oslo, packed, reply, state, until,
 };
+use cave_home_hub::TestClock;
+use cave_home_weather::{Contact, Weather, WeatherConfig};
 use std::os::unix::fs::PermissionsExt as _;
 use std::time::Duration;
 
@@ -218,6 +220,69 @@ async fn a_service_that_says_no() -> TestResult {
         server.until_asked(3).await?;
         rig.stop().await?;
     }
+    Ok(())
+}
+
+/// A service that has trouble is not asked at each start of a home that starts
+/// again and again. One that nobody got through to is: the internet may be back.
+#[tokio::test]
+async fn many_starts_and_a_service_with_trouble() -> TestResult {
+    for answer in [
+        reply("500 Internal Server Error", "", ""),
+        reply("200 OK", "", "<html>Sign in</html>"),
+    ] {
+        let server = Server::new(move |_| answer.clone()).await?;
+        let rig = Rig::new(&server).await?;
+        server.until_asked(1).await?;
+        let file = rig.scratch.path().join("weather-kept.json");
+        until(|| kept(&file, "next") >= kept(&file, "asked") + 300).await?;
+        let mut scratch = rig.stop().await?;
+        for later in 1..=4 {
+            let rig = again(scratch, &server, later).await?;
+            moment().await;
+            assert_eq!(server.count(), 1, "{later} minutes later");
+            scratch = rig.stop().await?;
+        }
+        let rig = again(scratch, &server, 6).await?;
+        server.until_asked(2).await?;
+        rig.stop().await?;
+    }
+    let server = Server::new(|_| Vec::new()).await?;
+    let rig = Rig::new(&server).await?;
+    server.until_asked(1).await?;
+    moment().await;
+    let rig = again(rig.stop().await?, &server, 1).await?;
+    server.until_asked(2).await?;
+    rig.stop().await?;
+    Ok(())
+}
+
+/// A household that was refused and then says whom else the service can reach
+/// does not wait for a day.
+#[tokio::test]
+async fn another_contact_after_a_no() -> TestResult {
+    let server = Server::new(|_| reply("403 Forbidden", "", "")).await?;
+    let rig = Rig::new(&server).await?;
+    server.until_asked(1).await?;
+    let file = rig.scratch.path().join("weather-kept.json");
+    until(|| kept(&file, "next") > kept(&file, "asked")).await?;
+    let rig = again(rig.stop().await?, &server, 1).await?;
+    moment().await;
+    assert_eq!(server.count(), 1, "the same one");
+    let scratch = rig.stop().await?;
+    server.answer(|_| good("fog"));
+    let home = scratch.home(&TestClock::at(MORNING + minutes(2)), "UTC")?;
+    let config = WeatherConfig {
+        contact: Contact::new("https://example.org/ada")?,
+        place: Some(oslo()?),
+        service: server.address("/complete"),
+    };
+    let weather = Weather::start(config, home.clone()).await?;
+    server.until_asked(2).await?;
+    assert!(server.last().contains("(https://example.org/ada)"));
+    until(|| state(&home, HOME) == "fog").await?;
+    weather.stop().await;
+    home.stop().await?;
     Ok(())
 }
 
