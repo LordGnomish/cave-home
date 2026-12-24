@@ -14,11 +14,13 @@
 //! it. A knob, a meter or a lamp that another rule switches start a rule as
 //! often as they like, also while it rests. Each lamp counts by itself, and
 //! what a lamp has said last while the rule did not listen starts it when the
-//! rest is over, if the lamp is still so. If two lamps go together, only the one
-//! that has said something last does.
+//! rest is over, if the lamp is still so. If two lamps go together, the one that
+//! has said something last does. The other one has another look ten seconds
+//! later: if it is still so and nothing has come of the first, it counts.
 //!
 //! The way back is known through lamps, groups, rooms, events and scripts, for
-//! ten seconds each. It is not known through a scene.
+//! ten seconds each. It is not known through a scene, nor through something that
+//! only follows a lamp, a light sensor say.
 
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
@@ -124,6 +126,9 @@ impl Switched {
         };
         let mut entities = Vec::new();
         for id in ids("entity_id") {
+            if id.eq_ignore_ascii_case("all") {
+                entities.extend(home.entity_ids(Some(domain)));
+            }
             entities.extend(members(home, id));
             entities.push(id.to_owned());
         }
@@ -256,6 +261,8 @@ pub struct Held {
     pub cause: Cause,
     /// When it was held back.
     at: Duration,
+    /// When to look at it again, if something newer has had its turn first.
+    later: Option<Duration>,
     /// How the entity was then.
     state: String,
 }
@@ -278,7 +285,7 @@ struct Last {
 impl Last {
     fn is_over(&self, now: Duration) -> bool {
         let is_old = |at: &Duration| now.saturating_sub(*at) >= SPAN;
-        self.rests_until.is_none() && self.starts.back().is_none_or(is_old)
+        self.rests_until.is_none() && self.held.is_none() && self.starts.back().is_none_or(is_old)
     }
 }
 
@@ -348,27 +355,43 @@ impl Starts {
 
     /// The rest of the rule from `what` is over. What has waited for that, if it
     /// is still so.
-    pub fn end_rest(&self, home: &StateMachine, what: &What) -> Option<Held> {
+    ///
+    /// # Errors
+    /// Something newer has its turn first. This is when to ask again.
+    pub fn end_rest(&self, home: &StateMachine, what: &What) -> Result<Option<Held>, Duration> {
         let now = home.clock().running();
         let mut all = self.0.lock();
-        let last = all.get_mut(what)?;
-        if last.rests_until.is_none_or(|until| until > now) {
-            return None;
+        let Some(last) = all.get_mut(what) else {
+            return Ok(None);
+        };
+        let later = last.held.as_ref().and_then(|held| held.later);
+        if last.rests_until.or(later).is_none_or(|until| until > now) {
+            return Ok(None);
         }
         last.rests_until = None;
-        let held = last.held.take().filter(|held| {
-            let What::Entity(id) = what else {
-                return false;
-            };
-            home.is_state(id, &held.state)
-                && !home.switched().holds_newer(what, &held.behind, held.at)
-        });
+        let is_still_so = |held: &Held| match what {
+            What::Entity(id) => home.is_state(id, &held.state),
+            _ => false,
+        };
+        let mut held = last.held.take().filter(is_still_so);
+        let is_older = |held: &mut Held| home.switched().holds_newer(what, &held.behind, held.at);
+        if let Some(older) = held.take_if(is_older) {
+            // The rule does not rest meanwhile, and what starts it takes the
+            // place of this.
+            let later = now.saturating_add(SPAN);
+            last.held = Some(Held {
+                at: now,
+                later: Some(later),
+                ..older
+            });
+            return Err(later);
+        }
         if held.is_some() {
             // If it goes on in a circle, the next one is one too many.
             last.starts = std::iter::repeat_n(now, MOST).collect();
         }
         drop(all);
-        held
+        Ok(held)
     }
 
     /// Nothing waits any more.
@@ -390,6 +413,7 @@ fn held(home: &StateMachine, what: &What, firing: &Firing, behind: &Behind) -> O
         cause: Cause::now(),
         state: home.get(id)?.state,
         at: home.switched().hold(home, what),
+        later: None,
     })
 }
 

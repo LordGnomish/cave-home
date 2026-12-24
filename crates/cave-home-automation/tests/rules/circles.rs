@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use cave_home_automation::automation::Action;
 use cave_home_automation::script::Script;
-use cave_home_automation::service::service_handler;
+use cave_home_automation::service::{ServiceCall, service_handler};
 use cave_home_automation::{StateMachine, SupportsResponse};
 
 use serde_json::{Value, json};
@@ -38,11 +38,10 @@ fn with_lamps() -> Result<Home, Box<dyn std::error::Error>> {
                     let steps = call.data["steps"].as_u64();
                     let given = call.data["brightness"].as_u64();
                     let warm = call.data.get("color_temp");
-                    let lamps = call.data["entity_id"].as_array().cloned();
-                    let lamps = lamps.unwrap_or_default();
+                    let lamps = asked(&states, &call);
                     for step in 0..steps.unwrap_or(1) {
                         tokio::time::sleep(Duration::from_millis(30)).await;
-                        for lamp in lamps.iter().filter_map(Value::as_str) {
+                        for lamp in &lamps {
                             let mut said = attributes(&states, lamp);
                             if given.or(steps).is_some() {
                                 let bright = json!(given.unwrap_or(0) + step);
@@ -63,6 +62,16 @@ fn with_lamps() -> Result<Home, Box<dyn std::error::Error>> {
             .register("light", &service, handler, None, SupportsResponse::None);
     }
     Ok(home)
+}
+
+/// Whom a call is for: those that it names, or all of its kind.
+fn asked(states: &StateMachine, call: &ServiceCall) -> Vec<String> {
+    let ids = &call.data["entity_id"];
+    if ids == "all" {
+        return states.entity_ids(Some(&call.domain));
+    }
+    let ids = ids.as_array().into_iter().flatten();
+    ids.filter_map(Value::as_str).map(str::to_owned).collect()
 }
 
 fn add(home: &mut Home, text: &str) -> TestResult {
@@ -650,21 +659,39 @@ async fn a_press_right_after_a_circle_is_followed_soon() -> TestResult {
     Ok(())
 }
 
-/// Somebody turns the ring of a loudspeaker, and a rule keeps it from being too
-/// loud. The rule answers a person, and is there soon after the last step.
+/// One of two lamps that follow each other is switched with all the others.
 #[tokio::test(start_paused = true)]
-async fn a_limit_holds_while_somebody_turns() -> TestResult {
-    let mut home = with_lamps()?;
-    let (speaker, volume) = ("media_player.speaker", "volume_level");
+async fn a_circle_through_all_lamps_comes_to_rest() -> TestResult {
+    let with_all = follows("one", "two", "{{ true }}").replace("light.one }", "all }");
+    let home = lamps(&(with_all + &follows("two", "one", "{{ true }}")))?;
+    let heard = home.heard_calls();
+    home.set("light.one", "off")?;
+    home.set("light.two", "on")?;
+    home.wait(30).await;
+    let calls = heard.calls().len();
+    assert!((20..=100).contains(&calls), "{calls}");
+    home.wait(60).await;
+    assert_eq!(heard.calls().len(), 0);
+    let state = |lamp: &str| home.states.get(lamp).map(|lamp| lamp.state);
+    assert_eq!(state("light.one"), state("light.two"));
+    Ok(())
+}
+
+/// A home in which every loudspeaker is as loud as it is asked to be, and says
+/// so 30 ms later.
+fn with_speakers() -> Result<Home, Box<dyn std::error::Error>> {
+    let home = with_lamps()?;
     let states = home.states.clone();
     let handler = service_handler(move |call| {
         let states = states.clone();
         async move {
             tokio::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(30)).await;
-                let mut said = attributes(&states, speaker);
-                said.insert(volume.to_owned(), call.data[volume].clone());
-                states.async_set(speaker, "on", said, false, None)
+                for speaker in asked(&states, &call) {
+                    let mut said = attributes(&states, &speaker);
+                    said.insert(VOLUME.to_owned(), call.data[VOLUME].clone());
+                    let _ = states.async_set(&speaker, "on", said, false, None);
+                }
             });
             Ok(None)
         }
@@ -676,26 +703,80 @@ async fn a_limit_holds_while_somebody_turns() -> TestResult {
         None,
         SupportsResponse::None,
     );
-    moves(&home, speaker, volume, json!(30))?;
-    let text = "- id: limit\n  triggers: { trigger: numeric_state, entity_id: \
-                media_player.speaker, attribute: volume_level, above: 40 }\n  actions:\n    - \
-                action: media_player.volume_set\n      target: { entity_id: media_player.speaker \
-                }\n      data: { volume_level: 40 }\n";
-    add(&mut home, text)?;
-    let level = || {
-        attributes(&home.states, speaker)[volume]
-            .as_u64()
-            .unwrap_or(0)
-    };
+    Ok(home)
+}
+
+const VOLUME: &str = "volume_level";
+
+/// None of `speakers` is to be louder than 40.
+fn limit(speakers: &str) -> String {
+    format!(
+        "- id: limit\n  triggers: {{ trigger: numeric_state, entity_id: [{speakers}], attribute: \
+         volume_level, above: 40 }}\n  actions:\n    - action: media_player.volume_set\n      \
+         target: {{ entity_id: \"{{{{ trigger.entity_id }}}}\" }}\n      data: {{ volume_level: 40 \
+         }}\n"
+    )
+}
+
+fn loudness(home: &Home, speaker: &str) -> u64 {
+    let said = attributes(&home.states, speaker);
+    said.get(VOLUME).and_then(Value::as_u64).unwrap_or(0)
+}
+
+/// Turns the ring of `speaker` so many steps up, one after each `pause`, and
+/// says how loud it was at most.
+async fn turns(home: &Home, speaker: &str, steps: usize, pause: u64) -> Result<u64, String> {
     let mut loudest = 0;
-    for _ in 0..60 {
-        moves(&home, speaker, volume, json!((level() + 2).min(100)))?;
-        loudest = loudest.max(level());
-        tokio::time::sleep(Duration::from_millis(80)).await;
+    for _ in 0..steps {
+        let next = (loudness(home, speaker) + 2).min(100);
+        moves(home, speaker, VOLUME, json!(next)).map_err(|error| error.to_string())?;
+        loudest = loudest.max(next);
+        tokio::time::sleep(Duration::from_millis(pause)).await;
     }
+    Ok(loudest)
+}
+
+/// Somebody turns the ring of a loudspeaker, and a rule keeps it from being too
+/// loud. The rule answers a person, and is there soon after the last step.
+#[tokio::test(start_paused = true)]
+async fn a_limit_holds_while_somebody_turns() -> TestResult {
+    let mut home = with_speakers()?;
+    let speaker = "media_player.speaker";
+    moves(&home, speaker, VOLUME, json!(30))?;
+    add(&mut home, &limit(speaker))?;
+    let loudest = turns(&home, speaker, 60, 80).await?;
     assert!(loudest <= 70, "{loudest}");
     home.wait(2).await;
-    assert_eq!(level(), 40);
+    assert_eq!(loudness(&home, speaker), 40);
+    Ok(())
+}
+
+/// Two loudspeakers go together as well, by two rules, and so the one has said
+/// something newer than what the limit has heard of the other. The limit counts
+/// all the same, soon after the last step.
+#[tokio::test(start_paused = true)]
+async fn a_limit_counts_for_two_speakers_that_go_together() -> TestResult {
+    let (one, two) = ("media_player.one", "media_player.two");
+    let same = |leader: &str, follower: &str| {
+        format!(
+            "- id: {follower}\n  mode: queued\n  max: 100\n  triggers: {{ trigger: state, \
+             entity_id: {leader}, attribute: volume_level }}\n  actions:\n    - action: \
+             media_player.volume_set\n      target: {{ entity_id: {follower} }}\n      data: {{ \
+             volume_level: \"{{{{ trigger.to_state.attributes.volume_level }}}}\" }}\n"
+        )
+    };
+    let text = same(one, two) + &same(two, one) + &limit(&format!("{one}, {two}"));
+    for (steps, pause) in [(60, 80), (100, 100)] {
+        let mut home = with_speakers()?;
+        for speaker in [one, two] {
+            moves(&home, speaker, VOLUME, json!(38))?;
+        }
+        add(&mut home, &text)?;
+        turns(&home, one, steps, pause).await?;
+        home.wait(15).await;
+        let loud = (loudness(&home, one), loudness(&home, two));
+        assert_eq!(loud, (40, 40), "{steps} {pause}");
+    }
     Ok(())
 }
 

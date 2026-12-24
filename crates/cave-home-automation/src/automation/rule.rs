@@ -177,7 +177,10 @@ impl Rule {
                 return;
             };
             rule.home.bus.in_turn(&mut || {
-                let held = rule.starts.end_rest(&rule.home.sm, &what);
+                let held = match rule.starts.end_rest(&rule.home.sm, &what) {
+                    Ok(held) => held,
+                    Err(later) => return rule.rest(what.clone(), later),
+                };
                 if let Some(held) = held.filter(|_| rule.is_on()) {
                     let start = || rule.start_by(None, &held.firing, &held.behind);
                     held.cause.of(start);

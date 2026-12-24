@@ -123,8 +123,9 @@
 //! names the rule. Home Assistant lets it go on.
 //!
 //! The same is so for a group, for events that rules send each other, and for a
-//! script in between. A circle through a scene goes on, and so does one whose
-//! lamps take longer than half a second for a round.
+//! script in between. A circle through a scene goes on, or through something that
+//! only follows a lamp, such as a light sensor, and so does one whose lamps take
+//! longer than half a second for a round.
 //!
 //! # A rule in two forms
 //!
