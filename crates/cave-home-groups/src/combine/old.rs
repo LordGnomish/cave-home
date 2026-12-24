@@ -125,9 +125,37 @@ pub struct Old {
 struct Sight {
     is_on: bool,
     is_assumed: bool,
-    /// Nobody knows whether this one is there, open or on. A lamp or a plug
-    /// counts as off then.
-    says_nothing: bool,
+    says: Says,
+}
+
+/// What a member says about how it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Says {
+    /// That it is there, open or on, or that it is not. A lamp or a plug of which
+    /// nobody knows it counts as off.
+    Something,
+    Nothing,
+    /// Somebody who is followed was not seen yet. They may be at home.
+    NotYet,
+}
+
+impl Says {
+    /// `has_words`: whether it counts when one like this says nothing.
+    fn of(state: &State, has_words: bool) -> Self {
+        let is_followed = match state.domain.as_str() {
+            // Whoever is not followed has no `device_trackers`, is never known and
+            // keeps nobody from leaving, as for `zone.home`.
+            "person" => state.attributes.contains_key("device_trackers"),
+            domain => domain == "device_tracker",
+        };
+        if !has_words || is_known(state) {
+            Self::Something
+        } else if is_followed {
+            Self::NotYet
+        } else {
+            Self::Nothing
+        }
+    }
 }
 
 /// What such a group has seen of its members.
@@ -160,7 +188,7 @@ impl Seen {
         let sight = Sight {
             is_on,
             is_assumed,
-            says_nothing: has_words && !is_known(state),
+            says: Says::of(state, has_words),
         };
         self.members.insert(state.entity_id.clone(), sight);
     }
@@ -213,7 +241,8 @@ impl Seen {
     fn word(&self, old: &Old) -> Option<String> {
         // Other than in Home Assistant: a family of whom nothing is known is not
         // away, and a door that cannot be reached is not locked.
-        if self.members.values().all(|sight| sight.says_nothing) {
+        let mut said = self.members.values().map(|sight| sight.says);
+        if said.clone().all(|says| says != Says::Something) {
             return None;
         }
         let only = self.on.first()?;
@@ -224,6 +253,10 @@ impl Seen {
         };
         let off = old.words.map_or("off", |(_, off)| off);
         let is_on = old.mode.of(self.members.values().map(|sight| sight.is_on));
+        // Nor has the last one left while somebody was not seen yet.
+        if !is_on && said.any(|says| says == Says::NotYet) {
+            return None;
+        }
         Some(if is_on { on } else { off }.to_owned())
     }
 }

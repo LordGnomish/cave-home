@@ -744,8 +744,8 @@ async fn a_room_gets_a_message() -> TestResult {
     Ok(())
 }
 
-/// Everybody but one, or but a room. Other than there, the family stands for its
-/// people also here: whoever is left out of it is not told by it.
+/// Everybody but one, or but a room. Other than in Home Assistant, the family
+/// stands for its people: whoever is left out is not told by it either.
 #[tokio::test]
 async fn somebody_can_be_left_out() -> TestResult {
     log();
@@ -794,6 +794,8 @@ async fn somebody_can_be_left_out() -> TestResult {
         let now = [hub.all("anna").await?.len(), hub.all("ben").await?.len()];
         assert_eq!(now, told, "{to}, {exclude}");
     }
+    // Somebody may wait for it.
+    log().line("went to nobody", "`exclude`").await?;
     // Whoever writes them expects that somebody is left out.
     log().line("`notify.eve`", "left out").await?;
     log().line("`cellar`", "left out").await?;

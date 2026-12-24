@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `lock.lock`, `unlock` and `open`, each with the `code` that somebody has
-//! typed (`components/lock/__init__.py`).
+//! typed (`components/lock/services.py`).
 //!
 //! A lock that wants a code says with `code_format`, a regular expression, what
 //! it looks like. A call without one that fits is an error. Home Assistant can
 //! keep a code for a lock and add it by itself; this home keeps none.
 
-use super::{Choose, Kind, Service, is_like};
+use super::{Choose, Kind, Service};
 use crate::command::{Code, Lock};
 use crate::feature::lock::OPEN;
 use crate::service::{Entity, Field, Fields};
@@ -47,18 +47,17 @@ fn read(lock: Lock, fields: Fields<'_>) -> Result<Choose, String> {
 }
 
 /// `LockEntity.add_default_code`: an error unless `code` is what the lock
-/// wants. The error does not say what was typed.
+/// wants. The error says neither what was typed nor what the lock takes: that is
+/// between the two.
 fn fits(device: &Entity, code: &str) -> Result<(), ControlError> {
     let format = device.state.attributes.get("code_format");
     let Some(format) = format.and_then(Value::as_str) else {
         return Ok(());
     };
-    let why = match is_like(format, code) {
+    let why = match Code::suits(format, code) {
         Some(true) => return Ok(()),
-        Some(false) => format!("the device needs a `code` of the form `{format}`"),
-        None => "the `code_format` of the device cannot be read, so nobody can tell whether the \
-                 code fits"
-            .to_owned(),
+        Some(false) => Code::UNSUITABLE,
+        None => Code::UNREADABLE_FORMAT,
     };
-    Err(ControlError::Unsuitable(why))
+    Err(ControlError::Unsuitable(why.to_owned()))
 }

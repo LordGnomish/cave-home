@@ -11,10 +11,8 @@
 //! nothing about it, and nothing that somebody has typed goes along.
 
 use crate::cookies;
-use crate::sign_in::People;
 use cave_home_portal::page::{Entry, Problem};
 use cave_home_portal::serving::HOME;
-use cave_home_sign_in::Purpose;
 use hyper::HeaderMap;
 use std::time::Duration;
 
@@ -44,6 +42,8 @@ pub enum Message {
     Later,
     /// It was not the form of a page that the browser has, or not all of it.
     Failed,
+    /// Somebody has signed out, and the hub could not write that down.
+    OutForNow,
     /// On any other page: the form has led to nothing, because of this.
     Refused(Problem),
 }
@@ -51,7 +51,13 @@ pub enum Message {
 impl Message {
     /// All there are.
     fn all() -> impl Iterator<Item = Self> {
-        let of_signing_in = [Self::Wrong, Self::WrongAgain, Self::Later, Self::Failed];
+        let of_signing_in = [
+            Self::Wrong,
+            Self::WrongAgain,
+            Self::Later,
+            Self::Failed,
+            Self::OutForNow,
+        ];
         let of_the_others = Problem::ALL.into_iter().map(Self::Refused);
         of_signing_in.into_iter().chain(of_the_others)
     }
@@ -63,6 +69,7 @@ impl Message {
             Self::WrongAgain => "again",
             Self::Later => "later",
             Self::Failed => "failed",
+            Self::OutForNow => "out-for-now",
             Self::Refused(problem) => match problem {
                 Problem::NoPage => "no-page",
                 Problem::OldPage => "old-page",
@@ -70,7 +77,9 @@ impl Message {
                 Problem::SilentDevice => "silent-device",
                 Problem::NotAll => "not-all",
                 Problem::NotPossible => "not-possible",
+                Problem::NotDone => "not-done",
                 Problem::WrongCode => "wrong-code",
+                Problem::TooManyCodes => "too-many-codes",
                 Problem::AskFirst => "ask-first",
                 Problem::NoRoom => "no-room",
                 Problem::RoomExists => "room-exists",
@@ -87,15 +96,15 @@ impl Message {
             .find_map(|value| Self::all().find(|message| is(message, value)))
     }
 
-    /// What the page for signing in shows then, with the name that everybody
+    /// What the page for signing in shows then, with the `name` that everybody
     /// has. `None` if the message is for another page.
-    pub const fn entry(self) -> Option<Entry<'static>> {
-        let name = People::USER_NAME;
+    pub const fn entry(self, name: &str) -> Option<Entry<'_>> {
         Some(match self {
             Self::Wrong => Entry::Wrong { name },
             Self::WrongAgain => Entry::WrongAgain { name },
             Self::Later => Entry::Later { name },
             Self::Failed => Entry::Failed { name },
+            Self::OutForNow => Entry::OutForNow { name },
             Self::Refused(_) => return None,
         })
     }
@@ -153,7 +162,7 @@ mod tests {
         // The page for signing in has words for its own and for no other.
         for message in Message::all() {
             let is_for_another_page = matches!(message, Message::Refused(_));
-            assert_eq!(message.entry().is_none(), is_for_another_page);
+            assert_eq!(message.entry("family").is_none(), is_for_another_page);
         }
         Ok(())
     }

@@ -97,11 +97,13 @@ impl Card {
             Domain::Camera => Self::Camera { entity_id: id },
             Domain::Sensor => Self::SensorGraph { entity_id: id },
             Domain::Scene => Self::Scene { entity_id: id },
-            // Switches and media players read well as a single Entity card;
+            // Switches, fans and media players read well as a single Entity card;
             // a binary sensor (motion/contact) is a plain Entity status tile.
-            Domain::Switch | Domain::MediaPlayer | Domain::BinarySensor | Domain::Lock => {
-                Self::Entity { entity_id: id }
-            }
+            Domain::Switch
+            | Domain::Fan
+            | Domain::MediaPlayer
+            | Domain::BinarySensor
+            | Domain::Lock => Self::Entity { entity_id: id },
         }
     }
 }
