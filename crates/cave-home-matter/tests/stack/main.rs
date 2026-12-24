@@ -8,8 +8,6 @@ mod case;
 mod certificates;
 mod codes;
 mod crypto;
-#[path = "../common/factory.rs"]
-mod factory;
 mod im;
 mod link;
 mod messages;
@@ -17,8 +15,7 @@ mod pase;
 mod spake2p;
 mod tlv;
 
-type TestError = Box<dyn std::error::Error + Send + Sync>;
-type TestResult<T = ()> = Result<T, TestError>;
+use cave_home_matter::testing::{TestError, TestResult, factory};
 
 /// The bytes that `text` writes down, with spaces between them or not.
 fn hex(text: &str) -> TestResult<Vec<u8>> {

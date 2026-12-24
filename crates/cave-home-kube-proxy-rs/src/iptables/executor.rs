@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! `IptablesExecutor` trait + Linux subprocess implementation.
 //!
 //! Modelled on the documented `iptables-restore --noflush --counters` flow
