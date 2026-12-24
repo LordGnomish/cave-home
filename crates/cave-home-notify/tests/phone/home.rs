@@ -1102,7 +1102,7 @@ async fn questions_have_a_pace() -> TestResult {
 /// in no message.
 #[tokio::test]
 async fn nothing_lets_somebody_in_after_one_tap() -> TestResult {
-    const RULE: &str = r#"
+    const RULE: &str = r"
 - id: way_in
   triggers:
     - trigger: event
@@ -1112,7 +1112,7 @@ async fn nothing_lets_somebody_in_after_one_tap() -> TestResult {
     - action: SERVICE
       target: { entity_id: ENTITY }
       data: { DATA }
-"#;
+";
     for (domain, name, state, service, data) in [
         ("lock", "Front door", "locked", "lock.unlock", ""),
         ("cover", "Door", "closed", "cover.open_cover", ""),
