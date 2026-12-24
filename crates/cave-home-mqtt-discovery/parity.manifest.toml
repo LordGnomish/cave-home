@@ -5,11 +5,12 @@
 #
 # Port method: a behavioural reimplementation. What an announcement means, which
 # states and attributes a thing has and what a device is told was read in the
-# source of Home Assistant, release 2026.5.2 (Apache-2.0). Taken over as they
+# source of Home Assistant (Apache-2.0), in the release below, which stands
+# nowhere else in this crate. Taken over as they
 # are: the short names of the fields, the lists of classes with their units,
 # and the formulas for colors. Nothing else is transcribed line by line.
 #
-# Home Assistant itself has been asked, too: its own code of that release was
+# Home Assistant itself has been asked, too: its own code of this release was
 # run with the announcements, messages and commands in tests/data, and its
 # answers are next to them. All of these examples are our own. No firmware of a
 # device and no program that announces devices was opened.
@@ -17,16 +18,16 @@
 [crate]
 name             = "cave-home-mqtt-discovery"
 upstream_repo    = "home-assistant/core"
-upstream_release = "2026.5.2"
+upstream_release = "2026.12.3"
 upstream_subpath = "homeassistant/components/mqtt"
 port_method      = "behavioural reimplementation (read in the source of the release above; not line-by-line, except the tables and formulas named above)"
 upstream_license = "Apache-2.0"
 adr              = "ADR-002, ADR-007, ADR-035"
 spec_sources     = [
-    "home-assistant/core 2026.5.2, homeassistant/components/mqtt/{discovery,abbreviations,schemas,entity,models,util,const,config}.py — announcements, devices, availability, attributes, templates",
-    "home-assistant/core 2026.5.2, homeassistant/components/mqtt/{switch,binary_sensor,sensor,cover,lock,climate,button,number,select,event,fan,valve,siren,vacuum,humidifier,water_heater,alarm_control_panel,text,update,device_trigger,trigger}.py and light/*.py — the kinds",
-    "home-assistant/core 2026.5.2, homeassistant/components/{switch,light,binary_sensor,sensor,cover,lock,climate,button,number,select,event,fan,valve,siren,vacuum,humidifier,water_heater,alarm_control_panel,text,update}/ — states, attributes, classes and services",
-    "home-assistant/core 2026.5.2, homeassistant/util/color.py, homeassistant/helpers/{config_validation,template}, homeassistant/helpers/device_registry.py",
+    "home-assistant/core, homeassistant/components/mqtt/{discovery,abbreviations,schemas,entity,models,util,const,config}.py — announcements, devices, availability, attributes, templates",
+    "home-assistant/core, homeassistant/components/mqtt/{switch,binary_sensor,sensor,cover,lock,climate,button,number,select,event,fan,valve,siren,vacuum,humidifier,water_heater,alarm_control_panel,text,update,device_trigger,trigger}.py and light/*.py — the kinds",
+    "home-assistant/core, homeassistant/components/{switch,light,binary_sensor,sensor,cover,lock,climate,button,number,select,event,fan,valve,siren,vacuum,humidifier,water_heater,alarm_control_panel,text,update}/ — states, attributes, classes and services",
+    "home-assistant/core, homeassistant/util/color.py, homeassistant/helpers/{config_validation,template}, homeassistant/helpers/device_registry.py",
     "ludeeus/awesomeversion 25.8.0 (MIT) — which of two versions is newer",
     "docs/adr/ADR-035-one-home-core.md — an adapter adds entities to the one home and creates no bus and no states of its own",
     "docs/ui-language.md, docs/CHARTER.md §6.3 (words for the household)",
@@ -36,13 +37,13 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 31 entries under [[mapped]], 14 under [[unmapped]].
+# Counted, not estimated: 32 entries under [[mapped]], 15 under [[unmapped]].
 # The scope is what these two lists say.
-fill_ratio          = 0.69
-fill_ratio_basis    = "31 [[mapped]] of 45 [[mapped]] + [[unmapped]] entries in this file"
+fill_ratio          = 0.68
+fill_ratio_basis    = "32 [[mapped]] of 47 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.69 / (0.69 + (1-0.69)*(1-1.00))
+honest_ratio        = 1.00  # 0.68 / (0.68 + (1-0.68)*(1-1.00))
 
 # ---- mapped (implemented and tested in this crate) ---------------------------
 
@@ -71,7 +72,11 @@ upstream = "entity.py::device_info_from_specifications, schemas.py::MQTT_ENTITY_
 ours     = "src/entity.rs::device. `configuration_url` is checked and not kept: the home has no place for it"
 
 [[mapped]]
-upstream = "entity.py::MqttEntity.{_set_entity_name,_init_entity_id}, helpers/entity_platform.py — names, `default_entity_id`, `unique_id`, ids that stay after a restart"
+upstream = "schemas.py::{MQTT_ENTITY_CHILD_DEVICE_INFO_SCHEMA,DEVICE_DISCOVERY_SCHEMA,validate_device_discovery_components}, entity.py::MqttEntityDeviceInfo — a device in a device: `child_device` for one thing, `child_devices` for a whole announcement"
+ours     = "src/announcement.rs, src/entity.rs::devices. It is a device of its own that is reached through the other one, in the same room at first. The home knows no device that has no things: one that only holds others is not in it, and the link to it is made when a thing in it is added or changes after that"
+
+[[mapped]]
+upstream = "entity.py::MqttEntity.{_set_entity_name,_init_entity_id}, helpers/entity_platform.py — names, `default_entity_id`, `unique_id`, ids that begin with the room and stay after a restart"
 ours     = "src/entity.rs, src/devices/mod.rs"
 
 [[mapped]]
@@ -107,7 +112,7 @@ upstream = "sensor.py, components/sensor/const.py — class, unit and `state_cla
 ours     = "src/kinds/sensor.rs, src/classes.rs, src/moments.rs"
 
 [[mapped]]
-upstream = "cover.py — open, close, stop, position and tilt, turned round ranges, assumed states"
+upstream = "cover.py — open, close, stop, position and tilt, turned round ranges, assumed states; where slats are open and closed, by a place or by angles"
 ours     = "src/kinds/cover.rs"
 
 [[mapped]]
@@ -115,7 +120,7 @@ upstream = "lock.py — lock, unlock, open, five states, codes with a format"
 ours     = "src/kinds/lock.rs"
 
 [[mapped]]
-upstream = "climate.py — modes, what it does now, one temperature or two, humidity, presets, fan, swing, power"
+upstream = "climate.py — modes, what it does now, one temperature or two and which of them its mode wants, humidity, presets, fan, swing, power"
 ours     = "src/kinds/climate.rs. The home is in degrees Celsius; a thermostat in degrees Fahrenheit is told and read in those"
 
 [[mapped]]
@@ -178,6 +183,11 @@ priority = "phase-1b"
 note     = "The home has services for them. The announcement is named in the log."
 
 [[unmapped]]
+area     = "Senders of infrared light (infrared.py), and how long a message to a device counts (`message_expiry_interval`)"
+priority = "phase-2"
+note     = "The home has no kind of thing for the first; the announcement is named in the log. The second is checked and not used: the broker inside the hub gives a message to a device at once or not at all, and one that is kept (`retain`) is kept."
+
+[[unmapped]]
 area     = "`trigger: device` in a rule, for a trigger that a device has announced"
 priority = "phase-1b"
 note     = "It belongs to cave-home-automation. Until then a rule waits for the event of the button."
@@ -198,9 +208,9 @@ priority = "phase-2"
 note     = "Not reached in the first step. The announcement is named in the log."
 
 [[unmapped]]
-area     = "Things that are not shown until somebody wants them (`enabled_by_default: false`), and `entity_category`"
+area     = "Things that are not shown until somebody wants them (`enabled_by_default: false`, `visible_by_default: false`), and `entity_category`"
 priority = "phase-1b"
-note     = "The home knows neither. The first are not added, and the second is checked and not used."
+note     = "The home knows none of it. The first are not added, the second are shown like all others, and the third is checked and not used."
 
 [[unmapped]]
 area     = "Units a household has chosen (components/sensor/__init__.py, util/unit_conversion.py), `suggested_display_precision`, `force_update`, `group`"
@@ -245,7 +255,7 @@ note     = "What cannot be shown is in the log."
 # ---- spec_test ----------------------------------------------------------------
 
 [[spec_test]]
-designed_for = "426 announcements of every kind, with messages and commands; states, attributes, devices and what a device is told are those of Home Assistant, but for twenty-one steps that are listed with the reason in src/devices/tests.rs"
+designed_for = "570 announcements of every kind, with messages and commands; states, attributes, devices and what a device is told are those of Home Assistant, but for twenty-eight steps that are listed with the reason in src/devices/tests.rs"
 ours         = "tests/data/{announcements,home_assistant}.json, src/devices/tests.rs"
 
 [[spec_test]]

@@ -10,8 +10,8 @@
 //! up anything.
 //!
 //! What an announcement means, which states and attributes there are and what a
-//! device is told is what Home Assistant 2026.5.2 makes of it, read in its
-//! source (Apache-2.0). The tests compare the two: Home Assistant's own code has
+//! device is told is what Home Assistant makes of it, read in its source
+//! (Apache-2.0); the release is in `parity.manifest.toml`. The tests compare the two: Home Assistant's own code has
 //! been given the announcements in `tests/data`, and its answers are next to
 //! them. Where the two differ, the tests say why.
 //!
@@ -48,7 +48,9 @@
 //! beginning of topics. An empty message takes the thing away. A changed one
 //! changes it: it keeps its id, its name in the household, its room and its
 //! last state. A move from one form of announcement to the other
-//! (`migrate_discovery`) does so, too.
+//! (`migrate_discovery`) does so, too. A device can hold others, a strip of
+//! sockets say (`child_devices`, or `child_device` for one thing): each of them
+//! is a device of its own in the home, reached through the one that holds it.
 //!
 //! | Kind | What there is of it |
 //! |------|---------------------|
@@ -56,7 +58,7 @@
 //! | `switch`, `button`, `event` | everything |
 //! | `binary_sensor` | with `off_delay` and `expire_after` |
 //! | `sensor` | with class, unit, `state_class`, `options`, `expire_after` and `last_reset_value_template` |
-//! | `cover` | with position and tilt |
+//! | `cover` | with position and tilt, and slats that are open halfway |
 //! | `lock` | with a code, and opening the door |
 //! | `climate` | with one temperature or two, humidity, modes, presets, fan and swing |
 //! | `number`, `select`, `text` | everything |
@@ -80,8 +82,8 @@
 //!
 //! # In the home
 //!
-//! - **Its id** is `default_entity_id` if there is one, or made of its name and
-//!   that of the device. A thing with a `unique_id` keeps its id for ever. For
+//! - **Its id** is `default_entity_id` if there is one, or made of the room its
+//!   device is in, the name of the device and its own. A thing with a `unique_id` keeps its id for ever. For
 //!   one without, the place of its announcement is what it is known by.
 //! - **Its state** is the last one the device has said, `unknown` before that.
 //!   While the device is away it is `unavailable`, and it is as it was when the
@@ -161,12 +163,14 @@
 //!
 //! # What is not here
 //!
-//! The other kinds (`camera`, `date`, `lawn_mower`, `scene` and more), and what
+//! The other kinds (`camera`, `date`, `infrared`, `lawn_mower`, `scene` and
+//! more), and what
 //! has no entity (`tag`). A rule cannot say `trigger: device` for a button yet;
 //! it waits for the event. Units of a sensor stay: a thermometer in degrees
 //! Fahrenheit shows those. A thing that is `enabled_by_default: false` is not
 //! shown, because the home has no way yet to
-//! switch it on. `parity.manifest.toml` has the whole list.
+//! switch it on, and one that is not to be seen at first
+//! (`visible_by_default: false`) is seen. `parity.manifest.toml` has the whole list.
 
 mod abbreviations;
 mod adapter;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `mqtt:`: devices and bridges that introduce themselves at the port for the
-//! devices, in the format Home Assistant 2026.5.2 calls MQTT discovery
+//! devices, in the format Home Assistant calls MQTT discovery
 //! (<https://www.home-assistant.io/integrations/mqtt/#mqtt-discovery>). They need
 //! no section: whatever signs in to the home and says what it is, is a part of it.
 //!
