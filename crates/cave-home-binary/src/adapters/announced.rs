@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `mqtt:`: devices and bridges that introduce themselves at the port for the
-//! devices, in the format Home Assistant 2026.5.2 calls MQTT discovery
+//! devices, in the format Home Assistant calls MQTT discovery
 //! (<https://www.home-assistant.io/integrations/mqtt/#mqtt-discovery>). They need
 //! no section: whatever signs in to the home and says what it is, is a part of it.
 //!
-//! Two fields count here, `discovery` and `discovery_prefix`. The section is read in
-//! one place for everybody ([`DeviceSettings`]).
+//! Three fields count here, `discovery`, `discovery_prefix` and `locks`, which is one of
+//! this home. The section is read in one place for everybody ([`DeviceSettings`]).
 
 use super::{Adapter, FIRST_PAUSE, LONGEST_PAUSE, NotNow, With};
 use crate::configuration::{DeviceSettings, HomeSettings, Reading};
@@ -28,9 +28,10 @@ impl Adapter for Announced {
     type Running = Kept;
 
     fn read(reading: &mut Reading, _: &HomeSettings) -> Option<Settings> {
-        let prefix = DeviceSettings::read(reading).announced?;
+        let devices = DeviceSettings::read(reading);
         Some(Settings {
-            prefix,
+            prefix: devices.announced?,
+            locks: devices.locks,
             ..Settings::default()
         })
     }
@@ -174,6 +175,16 @@ mod tests {
         let mut reading = home_with(text)?;
         let settings = Announced::read(&mut reading, &HomeSettings::default());
         Ok((settings.map(|settings| settings.prefix), told(reading)))
+    }
+
+    /// The log tells whoever has one to write this.
+    #[test]
+    fn a_lock_is_in_the_home_when_somebody_asks_for_it() -> TestResult {
+        for (text, expected) in [("mqtt:\n", None), ("mqtt: {locks: true}\n", Some(true))] {
+            let settings = Announced::read(&mut home_with(text)?, &HomeSettings::default());
+            assert_eq!(settings.map(|settings| settings.locks), Some(expected));
+        }
+        Ok(())
     }
 
     /// Something that runs for `lasts`, and fails then if it `fails`.

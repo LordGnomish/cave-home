@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of aiohue (Apache-2.0): copyright 2018 Paulus Schoutsen
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 // Copyright 2026 cave-home contributors
-// Source: home-assistant/core@456202325ac48549bd3c895dc3e69ecd3e2ba6a4 homeassistant/util/color.py
-// Source: home-assistant-libs/aiohue@394aa9394838841bbd5358d78edc140766db127c aiohue/v2/models/light.py (gamut handling)
+// Source: home-assistant/core homeassistant/util/color.py
+// Source: home-assistant-libs/aiohue aiohue/v2/models/light.py (gamut handling)
 //! Hue colour science — CIE 1931 `xy` ⇄ sRGB ⇄ HSV, mirek ⇄ kelvin, and
 //! gamut-triangle clamping.
 //!
@@ -193,7 +195,7 @@ pub fn xy_to_rgb(x: f64, y: f64, brightness: u8) -> (u8, u8, u8) {
 
 /// The sRGB channels, 0 to 1, of a colour with the brightness `bri`.
 fn xy_to_channels(x: f64, y: f64, bri: f64) -> (f64, f64, f64) {
-    let vy = if y == 0.0 { 1e-11 } else { y };
+    let vy = y.max(1e-11);
     let big_y = bri;
     let big_x = (big_y / vy) * x;
     let big_z = (big_y / vy) * (1.0 - x - vy);
@@ -535,7 +537,7 @@ mod tests {
     }
 
     // The expected values of the next three tests are what
-    // `homeassistant/util/color.py`, release 2026.5.2, gives.
+    // `homeassistant/util/color.py` gives.
 
     #[test]
     fn xy_to_full_rgb_and_hs_are_those_of_home_assistant() {

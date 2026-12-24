@@ -54,10 +54,13 @@ impl Claims {
         inner.strangers.clear();
     }
 
-    /// The bridge is no part of the home any more.
-    pub fn remove(&self, bridge: &str) {
+    /// The bridge is no part of the home any more. `digits` are the last ones of
+    /// its id, or all of them.
+    pub fn remove(&self, digits: &str) {
         let mut inner = self.0.lock();
-        if inner.bridges.remove(bridge).is_some() {
+        let before = inner.bridges.len();
+        inner.bridges.retain(|id, _| !id.ends_with(digits));
+        if inner.bridges.len() < before {
             inner.strangers.clear();
         }
     }
@@ -98,11 +101,11 @@ impl Claims {
         self.0.lock().rooms_of_others(bridge)
     }
 
-    /// What becomes of `key`, which is in the home and which whoever asks does
-    /// not know. It goes when no bridge has it, and none has found it either
-    /// when it has looked again after `patience`.
-    pub fn fate(&self, key: &Key, patience: Duration) -> Fate {
-        self.0.lock().fate(key, patience)
+    /// What becomes of `key`, which is in the home and which `bridge` does not
+    /// know, if it is one that asks. It goes when no bridge has it, and none has
+    /// found it either when it has looked again after `patience`.
+    pub fn fate(&self, bridge: Option<&str>, key: &Key, patience: Duration) -> Fate {
+        self.0.lock().fate(bridge, key, patience)
     }
 }
 
@@ -112,7 +115,7 @@ impl Inner {
         others.flat_map(|(_, claim)| claim.rooms.clone()).collect()
     }
 
-    fn fate(&mut self, key: &Key, patience: Duration) -> Fate {
+    fn fate(&mut self, bridge: Option<&str>, key: &Key, patience: Duration) -> Fate {
         let may_have = |claim: &Claim| claim.looked_at.is_none() || claim.things.contains(key);
         if self.is_unclear || self.bridges.values().any(may_have) {
             return Fate::Stays;
@@ -127,7 +130,14 @@ impl Inner {
                 .is_some_and(|looked_at| looked_at >= since + patience)
         };
         if since.elapsed() < patience || !self.bridges.values().all(has_looked_again) {
-            return Fate::Waits;
+            // One that has done its part need not look again: the last one does
+            // it.
+            let asks = bridge.and_then(|bridge| self.bridges.get(bridge));
+            return if asks.is_some_and(has_looked_again) {
+                Fate::Stays
+            } else {
+                Fate::Waits
+            };
         }
         self.strangers.remove(key);
         Fate::Goes
@@ -156,7 +166,7 @@ mod tests {
         let claims = Claims::default();
         claims.add("a");
         claims.add("b");
-        let fate = |id: &str| claims.fate(&thing(id), PATIENCE);
+        let fate = |id: &str| claims.fate(Some("a"), &thing(id), PATIENCE);
         // Whoever has not said anything may have it.
         looks(&claims, "a", "1");
         assert_eq!(fate("3"), Fate::Stays);
@@ -165,7 +175,10 @@ mod tests {
         advance(PATIENCE).await;
         assert_eq!(fate("3"), Fate::Waits);
         looks(&claims, "a", "1");
-        assert_eq!(fate("3"), Fate::Waits);
+        // This one need not be asked again and again until the other one says
+        // something.
+        assert_eq!(fate("3"), Fate::Stays);
+        assert_eq!(claims.fate(Some("b"), &thing("3"), PATIENCE), Fate::Waits);
         looks(&claims, "b", "2");
         assert_eq!(fate("3"), Fate::Goes);
     }
@@ -174,7 +187,7 @@ mod tests {
     async fn the_wait_begins_again_when_a_bridge_was_away() {
         let claims = Claims::default();
         claims.add("a");
-        let fate = || claims.fate(&thing("3"), PATIENCE);
+        let fate = || claims.fate(Some("a"), &thing("3"), PATIENCE);
         looks(&claims, "a", "1");
         assert_eq!(fate(), Fate::Waits);
         claims.is_away("a");

@@ -77,7 +77,9 @@ list` and `node join` say that they are not ready yet and end with exit code 1.
 
 (2026-12-24: `cavehomectl` is gone. Most of its commands answered with invented
 data or with "not yet attached". What `cavehomectl get nodes` did, `kubectl
---server=http://127.0.0.1:6443 get nodes` does.)
+--server=http://127.0.0.1:6443 get nodes` does; for `cavehomectl get pods` it is
+`get pods -A`, because kubectl shows only the namespace `default` without it.
+kubectl is a program of Kubernetes that has to be installed.)
 
 - **Single binary size (release):** ~2 MB — well under the 200 MB budget.
 - **Tests:** binary 108, cli 136+24, portal 66+ — all green.
