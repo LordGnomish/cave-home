@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What this crate and the libraries it uses write into the log.
 
-use crate::devices::{as_awning, awning, motor};
+use crate::devices::{as_awning, awning, motor, shutter};
 use crate::opengarage::{KEY, OpenGarage};
 use crate::support::{House, TestResult, refused, state, until, within};
 use crate::tahoma::{Obeys, TOKEN};
@@ -179,5 +179,40 @@ async fn a_name_that_nothing_has_is_said_when_the_box_has_settled() -> TestResul
         .await?;
     house.until_heard().await?;
     assert_eq!(about("`").len(), 2);
+    house.stop().await
+}
+
+/// Somebody gives a shutter the name of the awning, and puts that right. The
+/// shutter is not an awning for ever.
+#[tokio::test]
+async fn a_name_that_was_given_by_mistake_is_let_go() -> TestResult {
+    let warnings = Warnings::default();
+    let _reading = tracing::subscriber::set_default(warnings.clone());
+    let kitchen = |label: &str| shutter("io://1234-1234-1234/5", label);
+    let old = || motor("rts://1234-1234-1234/1", "Balcony");
+    let house = House::set_up(vec![old(), kitchen("Kitchen")], |config| {
+        config.pace.settle = Duration::from_millis(50);
+        as_awning(config, "Balcony");
+    })
+    .await?;
+    let id = "cover.kitchen";
+    house.until_state(id, "closed").await?;
+    let event = json!({ "name": "DeviceUpdatedEvent" });
+    house.tahoma.has(vec![old(), kitchen("Balcony")]);
+    house.tahoma.happens(&event);
+    let is = |class: &str| house.attribute(id, "device_class") == json!(class);
+    house.until("it is an awning", || is("awning")).await?;
+    // A box that has just started can have other names, so this takes a while.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    house.tahoma.has(vec![old(), kitchen("Kitchen")]);
+    house.tahoma.happens(&event);
+    house.until("it is a shutter", || is("shutter")).await?;
+    assert_eq!(
+        house.attribute("cover.balcony", "device_class"),
+        json!("awning")
+    );
+    let expected = "what your settings say of `Balcony` no longer counts for `Kitchen` — another \
+                    device of your Somfy box has this name now";
+    assert_eq!(*warnings.0.lock(), [expected]);
     house.stop().await
 }

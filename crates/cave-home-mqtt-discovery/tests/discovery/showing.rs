@@ -199,6 +199,7 @@ async fn the_hub_says_that_it_is_there_after_it_has_listened() -> TestResult {
     hub.listen_with(Settings {
         prefix: "house/new".to_owned(),
         status_topic: "house/status".to_owned(),
+        locks: Some(true),
     })
     .await?;
     let hello = ("house/status".to_owned(), "online".to_owned());
@@ -221,6 +222,7 @@ async fn settings_that_are_no_topics_are_an_error() -> TestResult {
         let settings = Settings {
             prefix: prefix.to_owned(),
             status_topic: status.to_owned(),
+            locks: Some(true),
         };
         assert!(
             hub.listen_with(settings).await.is_err(),

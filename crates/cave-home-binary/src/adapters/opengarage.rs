@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `opengarage:`: a garage door with an `OpenGarage`, or several in a list. The
-//! fields are those that Home Assistant 2026.5.2 asks for in its dialogue. What
+//! fields are those that Home Assistant asks for in its dialogue. What
 //! a person writes stands in `docs/devices/opengarage.md`.
 
 use super::somfy::{first_word, host_in, port_in, secret_in};

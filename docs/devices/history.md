@@ -82,7 +82,8 @@ Whatever stands in the lists:
 - when somebody got a message: `notify`
 - a text that is a password: a `text` or an `input_text` with the `mode`
   `password`. If a text becomes one later, what was written down about it before
-  goes as well.
+  goes as well. One that is no password any more has a history again after the
+  next start of your home.
 
 A sensor for motion, for somebody in a room (`occupancy`) or for a door says
 something about people, too. Leave it out if nobody should read that later.
