@@ -401,7 +401,8 @@ fn there(home: &Inner, offer: &Offer, target: &Target) -> Vec<Reached> {
     let (domain, name) = (offer.domain, offer.name);
     let mut found = target.found(home);
     let wanted = found.entities.take();
-    let wanted = wanted.unwrap_or_else(|| home.everything());
+    let mut wanted = wanted.unwrap_or_else(|| home.everything());
+    home.each_once(&mut wanted);
     let (mut there, mut of_others) = (Vec::new(), Vec::new());
     for (id, is_named) in wanted {
         let known = home.known.read().entities.get(&id);

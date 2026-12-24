@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the home has of a bridge, and how it becomes what the bridge says.
 
+use super::claims::{Claims, Fate};
 use super::light::Now;
-use super::link::{Link, Target, Way};
+use super::link::{Enabling, Link, Target, Way};
 use super::scenes::{SceneWay, Scenes};
 use super::view::{PLATFORM, Press, Thing, View};
 use cave_home_core::AreaRegistry;
@@ -25,13 +26,16 @@ const HUE_EVENT: &str = "hue_event";
 
 /// What tells an entity from all others: its domain and the id of its
 /// resource.
-type Key = (String, String);
+pub type Key = (String, String);
 
 /// The entities of a bridge in the home.
 pub struct Shown {
     home: Home,
     link: Arc<Link>,
     scenes: Scenes,
+    /// What each bridge has, and the id of this one.
+    claims: Claims,
+    bridge: String,
     /// How long something may be missing before it is taken for gone.
     patience: Duration,
     entities: BTreeMap<Key, Entity>,
@@ -67,11 +71,20 @@ pub struct Outcome {
 }
 
 impl Shown {
-    pub fn new(home: Home, link: Arc<Link>, scenes: Scenes, patience: Duration) -> Self {
+    pub fn new(
+        home: Home,
+        link: Arc<Link>,
+        scenes: Scenes,
+        claims: Claims,
+        bridge: String,
+        patience: Duration,
+    ) -> Self {
         Self {
             home,
             link,
             scenes,
+            claims,
+            bridge,
             patience,
             entities: BTreeMap::new(),
             places: HashMap::new(),
@@ -97,8 +110,27 @@ impl Shown {
                 }
             }
         }
+        let there = view.things.iter();
+        let there = there.map(|thing| (thing.domain.to_owned(), thing.id.clone()));
+        let things = there.chain(self.entities.keys().cloned()).collect();
+        let rooms = view.rooms.values().cloned().collect();
+        self.claims.has(&self.bridge, things, rooms);
         outcome.is_missing = self.remove_missing(view, deleted)?;
         Ok(outcome)
+    }
+
+    /// What is shown next is everything the bridge knows by now.
+    pub fn has_looked(&self) {
+        self.claims.has_looked(&self.bridge);
+    }
+
+    /// Remove everything the bridge has brought into the home.
+    pub fn forget(&mut self) {
+        for (_, entity) in std::mem::take(&mut self.entities) {
+            self.scenes.lock().remove(entity.own.unique_id());
+            // Somebody may have removed it already.
+            let _ = entity.own.remove();
+        }
     }
 
     /// The bridge cannot be reached: nobody knows how anything is.
@@ -106,6 +138,7 @@ impl Shown {
     /// # Errors
     /// [`Refused::Stopped`]
     pub fn nothing_is_known(&mut self) -> Result<(), Refused> {
+        self.claims.is_away(&self.bridge);
         for entity in self.entities.values_mut() {
             entity.unavailable()?;
         }
@@ -137,7 +170,8 @@ impl Shown {
     }
 
     /// Have the areas follow the Hue rooms that have got another name. Returns
-    /// the rooms whose devices have to go to another area for that.
+    /// the rooms whose devices have to go to another area for that. An area with
+    /// things of another bridge keeps its name.
     fn rename_rooms(
         &mut self,
         rooms: &BTreeMap<String, String>,
@@ -154,7 +188,11 @@ impl Shown {
                 continue;
             };
             let is_other = self.area(name).is_some_and(|other| other.id != area.id);
-            let renamed = if is_other {
+            let of_others = self.claims.rooms_of_others(&self.bridge).into_iter();
+            let is_shared = of_others
+                .filter_map(|name| self.area(&name))
+                .any(|other| other.id == area.id);
+            let renamed = if is_other || is_shared {
                 Err(Refused::RoomExists(name.clone()))
             } else {
                 self.home.areas().rename(&area.id, name)
@@ -259,6 +297,9 @@ impl Shown {
             };
             self.scenes.lock().insert(thing.id.clone(), way.clone());
             Some(Arc::new(way) as Arc<dyn Control>)
+        } else if let Some(kind) = thing.enables {
+            let id = thing.id.clone();
+            Some(Arc::new(Enabling { link, kind, id }) as Arc<dyn Control>)
         } else {
             thing.target.clone().map(|target| {
                 let now = now.clone();
@@ -285,7 +326,9 @@ impl Shown {
         };
         // The home has forgotten how it was if somebody has removed it.
         let is_there = before.is_some_and(|entity| entity.own.id().is_some());
-        let own = if thing.is_available {
+        let own = if thing.enables.is_some() {
+            self.home.add_setting(new, control)?
+        } else if thing.is_available {
             self.home.add(new, control)?
         } else {
             self.home.add_unavailable(new, control)?
@@ -326,13 +369,13 @@ impl Shown {
     }
 
     /// Remove what the bridge does not know any more, also what the home knows
-    /// from before this start. Returns whether something is missing that is
+    /// from before this start if no other bridge has it. Returns whether something is missing that is
     /// not removed yet.
     ///
     /// What the bridge says is gone, is gone. What is only not there when
     /// somebody looks may come back: a bridge that has just started does not
-    /// know everything yet, and with an entity the name and the room are lost
-    /// that a person has given it.
+    /// know everything yet. The home remembers the name and the room that a
+    /// person has given to what is removed.
     fn remove_missing(&mut self, view: &View, deleted: &HashSet<String>) -> Result<bool, Refused> {
         let there: HashSet<(&str, &str)> = view
             .things
@@ -345,11 +388,22 @@ impl Shown {
                 continue;
             }
             let key = (own.domain().to_owned(), own.unique_id().to_owned());
+            let Some(entity) = self.entities.get(&key) else {
+                match self.claims.fate(&key, self.patience) {
+                    Fate::Stays => {}
+                    Fate::Waits => is_missing = true,
+                    Fate::Goes => {
+                        unless_stopped(own.remove())?;
+                        self.scenes.lock().remove(own.unique_id());
+                    }
+                }
+                continue;
+            };
             let since = *self.missing.entry(key.clone()).or_insert_with(Instant::now);
-            let owner = self.entities.get(&key).and_then(|entity| {
+            let owner = {
                 let identifier = entity.device.identifiers.first();
                 identifier.map(|(_, owner)| owner)
-            });
+            };
             let is_deleted =
                 deleted.contains(&key.1) || owner.is_some_and(|owner| deleted.contains(owner));
             if is_deleted || since.elapsed() >= self.patience {
