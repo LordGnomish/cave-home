@@ -81,11 +81,34 @@
 //! cannot show is left out, and the log says so once: the message goes out all
 //! the same.
 //!
+//! `image` can also be a camera of the home, `/api/camera_proxy/camera.front_door`,
+//! and so can `entity_id: camera.front_door`. The camera takes one picture for the
+//! message, and [`Notifications::pictures_from`] says with what. The message waits
+//! five seconds for it and comes without it then. The picture is in the memory of
+//! the hub only: never on its disk, and on none of the other ways. Its address
+//! ends after three hours, or when the hub starts anew. Until then whoever has the
+//! message can fetch it.
+//!
+//! What nobody may miss, such as smoke, water or the alarm of the house, has the
+//! priority 5, which is also what `channel: alarm_stream`,
+//! `push: {sound: {critical: 1}}` and `push: {interruption-level: critical}` mean.
+//! The app rings for longer then. It comes through the quiet hours (`Do Not
+//! Disturb`) of an Android phone if its owner allows that for the priority 5 in the
+//! settings of the app: the hub cannot do it for them, so try it once.
+//!
 //! A button with an `action` and a `title` answers: when it is pressed the
 //! event `mobile_app_notification_action` is fired with the `action`, the `tag`
 //! and the `action_data` of the message, and with the `person` who pressed it.
 //! It works for as long as the message is kept, also after a restart. A button
 //! with a `uri` opens that.
+//!
+//! Give `authenticationRequired: true` to every button that opens a door or
+//! switches something off that watches the house. On an iPhone with the app of Home
+//! Assistant it asks for the code of the phone. The ntfy app cannot, so the phone
+//! gets a question, `Open the door?`, with a button of its own: only that one fires
+//! the event, once, and for two minutes. The first button asks for ten minutes after
+//! its message: whoever rang an hour ago is not at the door any more. Without the
+//! word one tap is enough, and the hub cannot know what a rule makes of it.
 //!
 //! ```yaml
 //! - action: notify.family
@@ -211,7 +234,7 @@ pub use route::{Channel, Delivery, DeliveryPlan, Subscriber, route};
 #[cfg(feature = "runtime")]
 pub use runtime::{
     ACCOUNTS_FILE, AccountsError, Limits, MESSAGES_FILE, Notifications, NotifyError, Problem,
-    SECRETS_FILE, SETTINGS_FILE, SIGN_IN_FILE, Settings, SettingsError, SignIn,
+    SECRETS_FILE, SETTINGS_FILE, SIGN_IN_FILE, Settings, SettingsError, SignIn, TakePicture,
 };
 pub use throttle::{DedupCache, RateLimiter};
 pub use topic::{Topic, TopicError};

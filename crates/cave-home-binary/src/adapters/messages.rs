@@ -61,6 +61,11 @@ impl Adapter for Messages {
         let running = started
             .await
             .map_err(|error| NotNow::Later(Some(error.to_string())))?;
+        let cameras = with.cameras.clone();
+        running.pictures_from(Box::new(move |camera| {
+            let cameras = cameras.clone();
+            Box::pin(async move { cameras.picture(camera).await })
+        }));
         // The family deletes that file when everybody has it in their app.
         let sign_in = with.folder.join(SIGN_IN_FILE);
         let sign_in = if sign_in.exists() {

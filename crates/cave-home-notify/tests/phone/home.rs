@@ -285,6 +285,26 @@ async fn every_word_for_a_priority() -> TestResult {
             json!({ "push": { "interruption-level": "passive" } }),
             json!(2),
         ),
+        // What comes through the quiet hours of an Android phone, and of an iPhone.
+        (
+            json!({ "ttl": 0, "priority": "high", "channel": "alarm_stream" }),
+            json!(5),
+        ),
+        (json!({ "channel": "alarm_stream_max" }), json!(5)),
+        (json!({ "channel": "Laundry" }), Value::Null),
+        (
+            json!({ "push": { "sound": { "name": "default", "critical": 1, "volume": 1.0 } } }),
+            json!(5),
+        ),
+        (
+            json!({ "priority": "high", "push": { "interruption-level": "critical" } }),
+            json!(5),
+        ),
+        (
+            json!({ "priority": 2, "push": { "sound": { "critical": 0 } } }),
+            json!(2),
+        ),
+        (json!({ "push": { "sound": "none" } }), Value::Null),
         (Value::Null, Value::Null),
     ] {
         hub.call("anna", json!({ "message": "a", "data": data }))
@@ -956,5 +976,202 @@ async fn the_services_end_with_the_messages() -> TestResult {
         .fire(Event::new(PRESSED.to_owned(), Value::Null, origin, context));
     home.stop().await?;
     drop(scratch);
+    Ok(())
+}
+
+/// Somebody is at the door, with a button that opens it and one that does not.
+fn door() -> Value {
+    json!({
+        "message": "Somebody is at the door",
+        "data": {
+            "tag": "door",
+            "actions": [
+                { "action": "OPEN", "title": "Open the door", "authenticationRequired": true },
+                { "action": "WAIT", "title": "One moment" },
+            ],
+        },
+    })
+}
+
+/// One tap in a pocket opens no door: the phone is asked again, and only the second
+/// button does something.
+#[tokio::test]
+async fn a_button_can_ask_again() -> TestResult {
+    let hub = Hub::new().await?;
+    let (_listener, mut heard) = hub.answers();
+    hub.call("anna", door()).await?;
+    let first = hub.all("anna").await?.remove(0);
+    // The message stays, with its picture: the person looks at it once more.
+    assert_eq!(first["actions"][0]["clear"], false);
+    assert_eq!(first["actions"][1]["clear"], true);
+    assert_eq!(hub.press(&first["actions"][0]).await?.status(), 200);
+    let all = hub.all("anna").await?;
+    assert_eq!(all.len(), 2);
+    let again = &all[1];
+    assert_eq!(again["message"], "Open the door?");
+    assert_eq!(again["priority"], 4);
+    assert!(again["sequence_id"].is_null());
+    let buttons = again["actions"].as_array().ok_or("no buttons")?;
+    assert_eq!(buttons.len(), 1);
+    assert_eq!(buttons[0]["label"], "Open the door");
+    assert_eq!(buttons[0]["clear"], true);
+    assert_eq!(hub.all("ben").await?.len(), 0);
+    // Whatever was heard before would come first.
+    assert_eq!(hub.press(&first["actions"][1]).await?.status(), 200);
+    let said = within(heard.recv()).await?.ok_or("nothing")?;
+    assert_eq!(said["action"], "WAIT");
+    assert_eq!(hub.press(&buttons[0]).await?.status(), 200);
+    let said = within(heard.recv()).await?.ok_or("nothing")?;
+    let expected = json!({ "action": "OPEN", "person": "anna", "tag": "door" });
+    assert_eq!(said, expected);
+    // A second tap does not open it once more.
+    assert_eq!(hub.press(&buttons[0]).await?.status(), 404);
+    assert!(heard.try_recv().is_err());
+    // The first button goes on asking.
+    assert_eq!(hub.press(&first["actions"][0]).await?.status(), 200);
+    assert_eq!(hub.all("anna").await?.len(), 3);
+    assert!(heard.try_recv().is_err());
+    Ok(())
+}
+
+/// A question that lies on the phone for an hour opens nothing any more.
+#[tokio::test]
+async fn the_second_button_works_for_a_short_time() -> TestResult {
+    let limits = Limits {
+        asked_again_for: std::time::Duration::from_secs(1),
+        ..wide()
+    };
+    let hub = Hub::with(HOUSEHOLD, limits).await?;
+    let (_listener, mut heard) = hub.answers();
+    hub.call("anna", door()).await?;
+    let first = hub.all("anna").await?.remove(0);
+    hub.press(&first["actions"][0]).await?;
+    // It may have gone from the board already.
+    let mut phone = hub.stream("anna", "/anna/json").await?;
+    hub.press(&first["actions"][0]).await?;
+    let again = phone.message().await?;
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    assert_eq!(hub.press(&again["actions"][0]).await?.status(), 404);
+    assert!(heard.try_recv().is_err());
+    Ok(())
+}
+
+/// The question is asked also after a restart, and the answer counts then.
+#[tokio::test]
+async fn a_button_asks_again_after_a_restart() -> TestResult {
+    let hub = Hub::new().await?;
+    hub.call("anna", door()).await?;
+    let first = hub.all("anna").await?.remove(0);
+    let hub = Hub::start(hub.stop().await?, HOUSEHOLD, wide()).await?;
+    let (_listener, mut heard) = hub.answers();
+    let at_new_port = |button: &Value| {
+        let mut button = button.clone();
+        button["url"] = json!(hub.url("/v1/answer"));
+        button
+    };
+    let button = at_new_port(&first["actions"][0]);
+    assert_eq!(hub.press(&button).await?.status(), 200);
+    assert!(heard.try_recv().is_err());
+    let again = hub.all("anna").await?.pop().ok_or("no question")?;
+    assert_eq!(hub.press(&again["actions"][0]).await?.status(), 200);
+    let said = within(heard.recv()).await?.ok_or("nothing")?;
+    assert_eq!(said["action"], "OPEN");
+    Ok(())
+}
+
+/// Whoever has the message cannot fill the phone with questions.
+#[tokio::test]
+async fn questions_have_a_pace() -> TestResult {
+    let limits = Limits {
+        requests: 5,
+        ..Limits::default()
+    };
+    let hub = Hub::with(HOUSEHOLD, limits).await?;
+    let mut phone = hub.stream("anna", "/anna/json").await?;
+    hub.call("anna", door()).await?;
+    let first = phone.message().await?;
+    let mut statuses = Vec::new();
+    for _ in 0..6 {
+        statuses.push(hub.press(&first["actions"][0]).await?.status().as_u16());
+    }
+    assert_eq!(statuses, [200, 200, 200, 200, 200, 429]);
+    Ok(())
+}
+
+/// Whatever lets somebody in: one tap does nothing, two do it once, and the code is
+/// in no message.
+#[tokio::test]
+async fn nothing_lets_somebody_in_after_one_tap() -> TestResult {
+    const RULE: &str = r"
+- id: way_in
+  triggers:
+    - trigger: event
+      event_type: mobile_app_notification_action
+      event_data: { action: WAY_IN }
+  actions:
+    - action: SERVICE
+      target: { entity_id: ENTITY }
+      data: { DATA }
+";
+    for (domain, name, state, service, data) in [
+        ("lock", "Front door", "locked", "lock.unlock", ""),
+        ("cover", "Door", "closed", "cover.open_cover", ""),
+        ("cover", "Gate", "closed", "cover.open_cover", ""),
+        ("cover", "Garage", "closed", "cover.open_cover", ""),
+        (
+            "alarm_control_panel",
+            "House",
+            "armed_away",
+            "alarm_control_panel.alarm_disarm",
+            "code: \"0417\"",
+        ),
+    ] {
+        let hub = Hub::new().await?;
+        let (sender, mut asked) = unbounded_channel();
+        let control = Arc::new(Lamp(sender));
+        let id = hub.home.add_entity(entity(domain, name), Some(control))?;
+        hub.home.report(&id, state, Attributes::new())?;
+        let rule = RULE.replace("SERVICE", service).replace("ENTITY", &id);
+        let file = rules::from_text(&rule.replace("DATA", data));
+        for rule in file.map_err(|problems| format!("{problems:?}"))?.rules {
+            hub.home.automations().add(rule.config)?;
+        }
+        let button = json!({
+            "action": "WAY_IN", "title": format!("Open: {name}"), "authenticationRequired": true,
+        });
+        let data = json!({ "message": "Somebody rings", "data": { "actions": [button] } });
+        hub.call("anna", data).await?;
+        let first = hub.all("anna").await?.remove(0);
+        assert_eq!(hub.press(&first["actions"][0]).await?.status(), 200);
+        let all = hub.all("anna").await?;
+        assert_eq!(all.len(), 2, "{service}");
+        assert!(!json!(all).to_string().contains("0417"));
+        // Nothing has been fired, so no rule can be on its way.
+        assert!(asked.try_recv().is_err(), "{service}");
+        assert_eq!(hub.press(&all[1]["actions"][0]).await?.status(), 200);
+        within(asked.recv()).await?.ok_or("nothing")?;
+        assert_eq!(hub.press(&all[1]["actions"][0]).await?.status(), 404);
+        assert!(asked.try_recv().is_err(), "{service}");
+    }
+    Ok(())
+}
+
+/// Whoever rang an hour ago is not at the door any more. The other buttons go on.
+#[tokio::test]
+async fn a_button_that_asks_again_works_while_the_message_is_new() -> TestResult {
+    let limits = Limits {
+        asks_again_for: std::time::Duration::from_secs(1),
+        ..wide()
+    };
+    let hub = Hub::with(HOUSEHOLD, limits).await?;
+    let (_listener, mut heard) = hub.answers();
+    hub.call("anna", door()).await?;
+    let first = hub.all("anna").await?.remove(0);
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    assert_eq!(hub.press(&first["actions"][0]).await?.status(), 404);
+    assert_eq!(hub.all("anna").await?.len(), 1);
+    assert_eq!(hub.press(&first["actions"][1]).await?.status(), 200);
+    let said = within(heard.recv()).await?.ok_or("nothing")?;
+    assert_eq!(said["action"], "WAIT");
     Ok(())
 }
