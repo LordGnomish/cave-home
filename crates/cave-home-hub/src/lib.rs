@@ -133,7 +133,7 @@ pub use cave_home_automation::{
     Context, Event, EventBus, EventOrigin, HassError, ListenerHandle, ServiceRegistry, State,
     SupportsResponse,
 };
-pub use cave_home_core::{AreaEntry, DeviceEntry, DeviceInfo, RegistryEntry};
+pub use cave_home_core::{AreaEntry, DeviceEntry, DeviceInfo, EntityCategory, RegistryEntry};
 pub use futures::future::BoxFuture;
 
 /// What a state has besides its value, `brightness` say, by name.
