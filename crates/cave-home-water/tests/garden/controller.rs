@@ -53,6 +53,8 @@ pub struct Garden {
     pub log: Value,
     /// What it says to a stop for a station that neither runs nor waits.
     pub refuses_with: i64,
+    /// Stations that open others with them, all from 0 on.
+    pub bundles: BTreeMap<usize, Vec<usize>>,
     /// A station that was stopped is in the queue for a moment longer.
     pub is_slow: bool,
     /// Every question but its password, in the order in which they came.
@@ -102,6 +104,7 @@ impl Garden {
             }),
             log: json!([]),
             refuses_with: 17,
+            bundles: BTreeMap::new(),
             is_slow: false,
             asked: Vec::new(),
         }
@@ -124,6 +127,27 @@ impl Garden {
         self.settings["ps"][sid] = json!([0, 0, 0, 0]);
         let byte = self.settings["sbits"][sid / 8].as_i64().unwrap_or_default();
         self.settings["sbits"][sid / 8] = json!(byte & !(1 << (sid % 8)));
+    }
+
+    /// The station `leader` opens `members` with it, and runs.
+    pub fn leads(&mut self, leader: usize, members: &[usize]) {
+        self.bundles.insert(leader, members.to_vec());
+        self.stations["stn_bnd"] = json!([1 << leader]);
+        self.runs(leader, 99, 600);
+        self.shows_bundles();
+    }
+
+    /// Have the bits show what the leaders that run hold open.
+    fn shows_bundles(&mut self) {
+        let before = self.settings["bap"][0].as_i64().unwrap_or_default();
+        let runs = |sid: &usize| self.settings["ps"][*sid][0] != json!(0);
+        let held = self.bundles.iter().filter(|(leader, _)| runs(leader));
+        let held = held.flat_map(|(_, members)| members);
+        let held = held.fold(0, |held, member| held | 1_i64 << member);
+        let direct = (0..8).filter(runs).fold(0, |bits, sid| bits | 1_i64 << sid);
+        let open = self.settings["sbits"][0].as_i64().unwrap_or_default();
+        self.settings["bap"] = json!([held]);
+        self.settings["sbits"][0] = json!(open & !(before & !direct) | held);
     }
 
     /// `seconds` go by in the garden.
@@ -169,6 +193,14 @@ impl Garden {
                 "nprogs": self.programs.len(), "nboards": 1, "mnp": 40, "pd": self.programs,
             }),
             "/jl" => self.log.clone(),
+            "/je" => {
+                let bundles = self.bundles.iter().map(|(leader, members)| {
+                    let bits = members.iter().fold(0, |bits, member| bits | 1 << member);
+                    let station = json!({ "st": 7, "sd": format!("{bits:02X}") });
+                    (leader.to_string(), station)
+                });
+                Value::Object(bundles.collect())
+            }
             "/cm" => self.station(index("sid"), number("en"), number("t")),
             "/cv" => {
                 if fields.contains_key("rsn") {
@@ -222,6 +254,7 @@ impl Garden {
             }
             let run = self.settings["ps"][sid].clone();
             self.rests(sid);
+            self.shows_bundles();
             if self.is_slow {
                 self.settings["ps"][sid] = run;
             }
