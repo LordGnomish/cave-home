@@ -147,7 +147,7 @@ impl Known {
         // The registry takes the suggestion for the id of a room, and would
         // take it up again for a device that a person has taken out of there.
         // Home Assistant finds or makes a room of that name, for a new device
-        // only (`helpers/device_registry.py`, release 2026.5.2).
+        // only (`helpers/device_registry.py`).
         info.suggested_area = info
             .suggested_area
             .filter(|_| known.is_none() && before.is_none())
@@ -701,7 +701,7 @@ fn areas_from(stored: &[StoredRoom]) -> Option<AreaRegistry> {
 /// The part of an entity id behind the dot, for one that is new: from its
 /// name, or from its platform and its unique id when the name has no letter
 /// and no digit that an id may have. That is what Home Assistant does
-/// (`helpers/entity_registry.py`, `util/__init__.py`, release 2026.5.2).
+/// (`helpers/entity_registry.py`, `util/__init__.py`).
 pub fn object_id(name: &str, platform: &str, unique_id: &str) -> String {
     [name, &format!("{platform} {unique_id}")]
         .into_iter()

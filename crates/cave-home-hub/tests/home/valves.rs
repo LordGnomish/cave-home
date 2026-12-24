@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The services of `valve` (`components/valve/__init__.py` of Home Assistant
-//! 2026.5.2).
+//! The services of `valve` (`components/valve/services.py` of Home Assistant).
 
 use crate::support::{OneDevice, TestError, TestResult};
 use cave_home_hub::command::{Command, Percent, Valve};

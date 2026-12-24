@@ -5,7 +5,7 @@
 //! keeps it over a restart: `__async_calculate_state` in `helpers/entity.py`,
 //! `RegistryEntry` and its `write_unavailable_state` in
 //! `helpers/entity_registry.py`, and the `capability_attributes` of the
-//! components, release 2026.5.2.
+//! components.
 
 use crate::support::{OneDevice, Scratch, TestError, TestResult, WAIT, entity, notes, within};
 use cave_home_hub::command::{Command, Lock, TurnOn};

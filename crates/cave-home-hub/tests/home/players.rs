@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The services of `media_player` (`components/media_player/__init__.py` of
-//! Home Assistant 2026.5.2).
+//! The services of `media_player` (`components/media_player/services.py` of
+//! Home Assistant).
 
 use crate::support::{OneDevice, TestResult};
 use cave_home_hub::command::{Command, Media, MediaPlayer, Repeat, When};
@@ -198,7 +198,7 @@ async fn a_toggle_and_play_pause_go_by_the_state() -> TestResult {
     for (state, toggled, play_pause) in [
         ("off", MediaPlayer::On, MediaPlayer::Play),
         ("idle", MediaPlayer::Off, MediaPlayer::Play),
-        // This was one that is off, before release 2026.12.
+        // It was one that is off, as long as Home Assistant had such a state.
         ("standby", MediaPlayer::Off, MediaPlayer::Play),
         ("paused", MediaPlayer::Off, MediaPlayer::Play),
         ("playing", MediaPlayer::Off, MediaPlayer::Pause),

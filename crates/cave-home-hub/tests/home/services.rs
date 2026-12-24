@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The services of the home, which are those of Home Assistant. What it does
-//! is quoted from its source (Apache-2.0), release 2026.5.2: `helpers/service.py`,
-//! `helpers/config_validation.py`, `components/light/__init__.py`,
-//! `components/switch/__init__.py`, `components/homeassistant/__init__.py`.
+//! is quoted from its source (Apache-2.0): `helpers/service.py`,
+//! `helpers/config_validation.py`, and `services.py` in `components/light`,
+//! `components/switch` and `components/homeassistant`.
 
 use crate::support::{Scratch, TestError, TestResult, attributes, entity, notes, within};
 use cave_home_hub::command::TurnOn;
@@ -128,7 +128,7 @@ async fn a_toggle_goes_by_the_state_the_device_has_reported() -> TestResult {
 /// `VALID_BRIGHTNESS_PCT` and `preprocess_turn_on_alternatives`: 0 to 100,
 /// `round(255 * brightness_pct / 100)`, which in Python goes to the even
 /// neighbour of two. "If brightness is set to 0, this service will turn the
-/// light off" (`async_handle_light_on_service`).
+/// light off" (`_async_handle_light_on_service`).
 #[tokio::test]
 async fn brightness_is_a_number_or_a_part_of_a_hundred() -> TestResult {
     let scratch = Scratch::new()?;
@@ -461,7 +461,7 @@ async fn devices_are_asked_at_the_same_time() -> TestResult {
     Ok(())
 }
 
-/// `async_handle_turn_service`: one call for each domain that has the service,
+/// `_async_handle_turn_service`: one call for each domain that has the service,
 /// with the entities of that domain; the rest is logged.
 #[tokio::test]
 async fn the_general_services_pass_the_call_on_to_the_domains() -> TestResult {

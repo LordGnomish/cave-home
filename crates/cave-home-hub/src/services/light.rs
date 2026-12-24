@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `light.turn_on`, `turn_off` and `toggle` (`components/light/__init__.py`).
+//! `light.turn_on`, `turn_off` and `toggle` (`components/light/services.py`).
 //!
 //! | what | fields |
 //! |---|---|

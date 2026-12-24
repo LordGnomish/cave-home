@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `homeassistant.turn_on`, `turn_off` and `toggle`: the service of that name
-//! of whatever it is for (`async_handle_turn_service`,
-//! `components/homeassistant/__init__.py`).
+//! of whatever it is for (`_async_handle_turn_service`,
+//! `components/homeassistant/services.py`).
 //!
 //! What else a call says, how bright or how slowly say, is for each kind of
 //! device among them. A kind that the call names is told all of it, and refuses

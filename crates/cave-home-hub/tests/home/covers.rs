@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The services of `cover` (`components/cover/__init__.py` of Home Assistant
-//! 2026.5.2).
+//! The services of `cover` (`components/cover/services.py` of Home Assistant).
 
 use crate::support::{Scratch, TestError, TestResult, attributes, entity, notes};
 use cave_home_hub::command::{Command, Cover, Percent};
@@ -156,7 +155,7 @@ async fn a_cover_opens_closes_stops_and_moves_to_a_position() -> TestResult {
 /// `CoverEntity._get_toggle_function`.
 /// The shutter of the bedroom goes up slowly in the morning, because that is
 /// quiet. Of a speed that a cover does not have it is not told
-/// (`CoverEntity._without_unsupported_speed`, release 2026.12.3).
+/// (`CoverEntity._without_unsupported_speed`).
 #[tokio::test]
 async fn a_cover_moves_at_one_of_its_speeds() -> TestResult {
     let scratch = Scratch::new()?;

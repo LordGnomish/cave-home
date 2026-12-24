@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The services of `water_heater` (`components/water_heater/__init__.py` of
-//! Home Assistant 2026.5.2).
+//! The services of `water_heater` (`components/water_heater/services.py` of
+//! Home Assistant).
 
 use crate::support::{OneDevice, TestResult};
 use cave_home_hub::command::{Command, WaterHeater};

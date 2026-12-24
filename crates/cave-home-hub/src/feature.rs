@@ -2,7 +2,7 @@
 //! What an entity can do, as it says so itself.
 //!
 //! An adapter reports it with the state, in the attributes Home Assistant has
-//! for it, release 2026.5.2. The home refuses what a person asks of an entity
+//! for it. The home refuses what a person asks of an entity
 //! that cannot do it, so the adapter is asked for nothing else. One thing can
 //! come all the same, as there: a fan is told to go off when somebody wants a
 //! speed of 0, or slower at the lowest speed, and a toggle asks a fan or a
@@ -55,8 +55,7 @@ pub mod cover {
     pub const STOP_TILT: u32 = 64;
     pub const SET_TILT_POSITION: u32 = 128;
     /// Move at one of the speeds in `supported_speeds`, a list of words: those of
-    /// Home Assistant are `fast`, `medium` and `slow`. It has them since release
-    /// 2026.12.
+    /// Home Assistant are `fast`, `medium` and `slow`.
     pub const SPEED: u32 = 256;
 }
 
@@ -81,7 +80,7 @@ pub mod climate {
     pub const SWING_HORIZONTAL_MODE: u32 = 512;
 }
 
-/// A lock (`LockEntityFeature`, `components/lock/__init__.py`). Every lock can
+/// A lock (`LockEntityFeature`, `components/lock/const.py`). Every lock can
 /// be locked and unlocked.
 ///
 /// One that wants a code says so with `code_format`, a regular expression of the
@@ -91,7 +90,7 @@ pub mod lock {
     pub const OPEN: u32 = 1;
 }
 
-/// A valve (`ValveEntityFeature`, `components/valve/__init__.py`). It has none
+/// A valve (`ValveEntityFeature`, `components/valve/const.py`). It has none
 /// of them if it does not say.
 pub mod valve {
     pub const OPEN: u32 = 1;
@@ -100,7 +99,7 @@ pub mod valve {
     pub const STOP: u32 = 8;
 }
 
-/// A fan (`FanEntityFeature`, `components/fan/__init__.py`). It has none of them
+/// A fan (`FanEntityFeature`, `components/fan/const.py`). It has none of them
 /// if it does not say.
 pub mod fan {
     /// A speed in percent, which it reports as `percentage`. A fan with few
@@ -193,7 +192,7 @@ pub mod humidifier {
 }
 
 /// A water heater (`WaterHeaterEntityFeature`,
-/// `components/water_heater/__init__.py`). It has none of them if it does not
+/// `components/water_heater/const.py`). It has none of them if it does not
 /// say.
 pub mod water_heater {
     /// A temperature in °C. Its limits are `min_temp` and `max_temp`, and 0 and

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `cover.open_cover`, `close_cover`, `stop_cover`, `set_cover_position` with a
 //! `position` from 0 (closed) to 100, `toggle`, and the same for the slats
-//! (`components/cover/__init__.py`). The ones that move it somewhere can have a
-//! `speed` as well (`components/cover/services.py`, release 2026.12.3).
+//! (`components/cover/services.py`). The ones that move it somewhere can have a
+//! `speed` as well.
 
 use super::{Choose, Kind, Service, always, is_closed, plain};
 use crate::command::Cover;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `text.set_value` with a `value` of `min` to `max` characters, which are 0 and
 //! 255 for one that does not say, and of the form of its `pattern`, a regular
-//! expression (`components/text/__init__.py`). More than 255 it never is,
+//! expression (`components/text/services.py`). More than 255 it never is,
 //! because no state is longer.
 
 use super::pattern::is_like;

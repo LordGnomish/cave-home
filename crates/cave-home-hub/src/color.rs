@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Colours, from one way of writing them to another.
 //!
-//! The arithmetic is that of Home Assistant 2026.5.2 (`util/color.py`,
+//! The arithmetic is that of Home Assistant (`util/color.py`,
 //! Apache-2.0), with its rounding, so that a lamp shows the same colour here as
 //! there. The home uses it for what it asks of a light
 //! ([`Color`](crate::command::Color)), an adapter for the states it reports.
