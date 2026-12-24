@@ -325,6 +325,14 @@ impl Inner {
         let joined = self
             .let_in_and_give_keys(&mut door, wish, whom, &asked)
             .await;
+        if let (Ok(device), Some(label)) = (&joined, asked.label) {
+            if device.trouble.is_none() && self.state().network.expected.contains(&label) {
+                let remove = |expected: &mut Vec<Label>| expected.retain(|its| *its != label);
+                // If this cannot be saved, one that is there is expected. It
+                // does not ask any more.
+                let _ = self.change_expected(remove).await;
+            }
+        }
         // Before anybody else has the door. If the stick is gone, whoever asks
         // it next hears that.
         let _ = self.listen_for_expected().await;
@@ -344,7 +352,7 @@ impl Inner {
         self.stick.order(JOIN, order).await?;
         let mut visitor = Visitor::default();
         let came = door
-            .wait(JOIN, number, asked, &mut visitor, status::IN)
+            .wait(JOIN, &[number], asked, &mut visitor, status::IN)
             .await;
         // Also after a failure: nobody else may come in.
         let closing = self.stick.number();
@@ -354,9 +362,11 @@ impl Inner {
             steps: None,
         };
         visitor.node = None;
-        // It may have come in at the last moment.
+        // It may have come in at the last moment, and is told of with the first
+        // number then.
+        let numbers = [closing, number];
         let closed = door
-            .wait(JOIN, closing, &nobody, &mut visitor, status::DONE)
+            .wait(JOIN, &numbers, &nobody, &mut visitor, status::DONE)
             .await;
         self.stop(JOIN, 0).await?;
         let (node, (kind, classes)) = match (visitor.node, visitor.about) {
@@ -402,13 +412,7 @@ impl Inner {
         let event = match joined.await {
             // Somebody else is at the door. It asks again.
             Err(NetworkError::Busy) => return,
-            Ok(device) if device.trouble.is_none() => {
-                let remove = |expected: &mut Vec<Label>| expected.retain(|its| *its != label);
-                if let Err(error) = self.change_expected(remove).await {
-                    self.announce(Event::NotJoined(error));
-                }
-                Event::Joined(device)
-            }
+            Ok(device) if device.trouble.is_none() => Event::Joined(device),
             Ok(device) => {
                 *self.state().in_vain.entry(label).or_default() += 1;
                 // It leaves by itself then, and asks again.
@@ -422,10 +426,6 @@ impl Inner {
             Err(error) => Event::NotJoined(error),
         };
         self.announce(event);
-        // The last one that was expected may have come.
-        if let Err(error) = self.listen_if_free().await {
-            self.announce(Event::NotJoined(error));
-        }
     }
 
     async fn let_out(
@@ -438,7 +438,7 @@ impl Inner {
         self.stick.order(LEAVE, order).await?;
         let mut visitor = Visitor::default();
         let gone = door
-            .wait(LEAVE, number, &asked, &mut visitor, status::DONE)
+            .wait(LEAVE, &[number], &asked, &mut visitor, status::DONE)
             .await;
         self.stop(LEAVE, 0).await?;
         // Whoever has said its number is out, whatever came after it.
@@ -484,11 +484,11 @@ impl Inner {
 }
 
 impl Door {
-    /// Wait until the stick says `end` in the matter with this number.
+    /// Wait until the stick says `end` in a matter with one of these numbers.
     async fn wait(
         &mut self,
         function: u8,
-        number: u8,
+        numbers: &[u8],
         asked: &Asked,
         visitor: &mut Visitor,
         end: u8,
@@ -513,7 +513,7 @@ impl Door {
             let [its, status, rest @ ..] = &*message.payload else {
                 continue;
             };
-            if message.function != function || *its != number {
+            if message.function != function || !numbers.contains(its) {
                 continue;
             }
             match *status {
