@@ -219,7 +219,8 @@ Nobody is followed who has not agreed to it, so `followed` is for Ada to say.
 No part that the program starts shows phones yet, so nobody is seen for now.
 `device_class` says what the kitchen has: `shutter` and `blind` go down with *All
 blinds down*. Before anything else closes, a `garage` or something that does not
-say what it is, the page asks.
+say what it is, the page asks. A `garage`, a `gate`, a `door` and every lock ask
+before they open.
 `recorder` has the home remember what happens, and never where somebody was.
 `!include`, its four relatives for a whole folder and `!secret` work as in Home
 Assistant.
