@@ -965,6 +965,20 @@ pub const YES_UNLOCK: Words = Words {
     tr: "Evet, kilidi aç",
 };
 
+/// Before a scene that opens one of these. The names of all of them are in it.
+pub const ASK_RUN: Words = Words {
+    en: "This also opens {}. Run it?",
+    de: "Das öffnet auch {}. Starten?",
+    tr: "Bu şunları da açar: {}. Başlatılsın mı?",
+};
+
+/// The answer.
+pub const YES_RUN: Words = Words {
+    en: "Yes, run",
+    de: "Ja, starten",
+    tr: "Evet, başlat",
+};
+
 /// The field for the code that a lock wants.
 pub const CODE: Words = Words {
     en: "Code",
@@ -1038,6 +1052,95 @@ pub const RENAME_ROOM: Words = Words {
     tr: "Odanın adını değiştir",
 };
 
+// ---- what is not as it should be ----------------------------------------------
+
+/// Above the names of the devices that a page has no tile for.
+pub const NOT_SHOWN: Words = Words {
+    en: "Also at home, but this page cannot show it yet",
+    de: "Auch zuhause, aber diese Seite kann es noch nicht zeigen",
+    tr: "Evde bunlar da var, ama bu sayfa henüz gösteremiyor",
+};
+
+/// A device has said nothing since the home was started.
+pub const NEVER_HEARD: Words = Words {
+    en: "Nothing heard from it since your home was started.",
+    de: "Seit dem Start deines Zuhauses hat es sich nicht gemeldet.",
+    tr: "Evin başladığından beri ondan haber yok.",
+};
+
+/// Somebody has pressed a button, and the device has said nothing for a while. Its name is in it.
+pub const NO_REACTION: Words = Words {
+    en: "{} has not reacted. Try again, or check that it has power.",
+    de: "{} hat nicht reagiert. Versuche es noch einmal, oder prüfe, ob es Strom hat.",
+    tr: "{} tepki vermedi. Yeniden dene ya da elektriği var mı, kontrol et.",
+};
+
+// ---- a danger ---------------------------------------------------------------
+
+/// A sensor has noticed smoke.
+pub const SMOKE: Words = Words {
+    en: "Smoke!",
+    de: "Rauch!",
+    tr: "Duman!",
+};
+
+/// What to do then.
+pub const SMOKE_NEXT: Words = Words {
+    en: "Everybody leave the house now, and close the doors behind you. Then call the fire \
+         service.",
+    de: "Geht jetzt alle aus dem Haus und schließt die Türen hinter euch. Ruft dann die \
+         Feuerwehr.",
+    tr: "Herkes hemen evden çıksın ve kapıları arkasından kapatsın. Sonra itfaiyeyi arayın.",
+};
+
+/// A sensor has noticed gas that burns.
+pub const GAS: Words = Words {
+    en: "Gas in the air!",
+    de: "Gas in der Luft!",
+    tr: "Havada gaz var!",
+};
+
+/// What to do then. A switch or a plug can make a spark.
+pub const GAS_NEXT: Words = Words {
+    en: "No flame, and touch no switch and no plug. Open the windows, leave the house, and \
+         call for help only from outside.",
+    de: "Keine Flamme, und fasst keinen Schalter und keinen Stecker an. Öffnet die Fenster, \
+         geht aus dem Haus und ruft erst draußen Hilfe.",
+    tr: "Ateş yakmayın, düğmelere ve fişlere dokunmayın. Pencereleri açın, evden çıkın ve \
+         yardımı ancak dışarıdan arayın.",
+};
+
+/// A sensor has noticed carbon monoxide, which nobody smells.
+pub const MONOXIDE: Words = Words {
+    en: "Poisonous gas that nobody smells!",
+    de: "Giftiges Gas, das niemand riecht!",
+    tr: "Kokusu olmayan zehirli gaz!",
+};
+
+/// What to do then.
+pub const MONOXIDE_NEXT: Words = Words {
+    en: "Everybody go out into the fresh air now. Then call the fire service, even if you \
+         feel well.",
+    de: "Geht jetzt alle an die frische Luft. Ruft dann die Feuerwehr, auch wenn es euch \
+         gut geht.",
+    tr: "Herkes hemen temiz havaya çıksın. Kendinizi iyi hissetseniz de sonra itfaiyeyi \
+         arayın.",
+};
+
+/// A sensor has noticed water.
+pub const WATER: Words = Words {
+    en: "Water where none should be!",
+    de: "Wasser, wo keines sein soll!",
+    tr: "Olmaması gereken yerde su var!",
+};
+
+/// What to do then.
+pub const WATER_NEXT: Words = Words {
+    en: "Turn off the main water tap. Do not touch anything electric that is wet.",
+    de: "Dreht den Haupthahn für das Wasser zu. Fasst nichts Elektrisches an, das nass ist.",
+    tr: "Ana su vanasını kapatın. Islanmış elektrikli hiçbir şeye dokunmayın.",
+};
+
 // ---- signing in -------------------------------------------------------------
 
 /// The heading of the page and its button.
@@ -1060,6 +1163,30 @@ pub const SLOW_ENTRY: Words = Words {
     en: "The next try can take a few seconds.",
     de: "Der nächste Versuch kann ein paar Sekunden dauern.",
     tr: "Bir sonraki deneme birkaç saniye sürebilir.",
+};
+
+/// Below the form, for whoever does not know the password.
+pub const FORGOTTEN: Words = Words {
+    en: "Forgotten the password?",
+    de: "Passwort vergessen?",
+    tr: "Şifreyi mi unuttun?",
+};
+
+/// Behind it: who else has it.
+pub const FORGOTTEN_OTHERS: Words = Words {
+    en: "Everybody in your home has the same password, so somebody else may know it.",
+    de: "Alle in deinem Zuhause haben dasselbe Passwort, vielleicht weiß es also jemand anders.",
+    tr: "Evdeki herkesin şifresi aynıdır, belki bir başkası biliyordur.",
+};
+
+/// And where it is written down, with the name of the file.
+pub const FORGOTTEN_HUB: Words = Words {
+    en: "It is also in the file {} on the computer that runs your home. Whoever has set that up \
+         can look there.",
+    de: "Es steht auch in der Datei {} auf dem Computer, auf dem dein Zuhause läuft. Wer ihn \
+         eingerichtet hat, kann dort nachsehen.",
+    tr: "Evini çalıştıran bilgisayardaki {} dosyasında da yazıyor. O bilgisayarı kim kurduysa \
+         oraya bakabilir.",
 };
 
 /// Too many others are signing in at the same moment.
@@ -1262,9 +1389,9 @@ pub const NO_CODE_NOW: Words = Words {
 
 /// What to do then.
 pub const NO_CODE_NOW_NEXT: Words = Words {
-    en: "After five that did not work it waits for a minute. Then try again.",
-    de: "Nach fünf, die nicht funktioniert haben, wartet es eine Minute. Versuche es dann noch einmal.",
-    tr: "İşe yaramayan beş koddan sonra bir dakika bekler. Sonra yeniden dene.",
+    en: "After five that did not work it waits, a minute or longer. Then try again.",
+    de: "Nach fünf, die nicht funktioniert haben, wartet es, eine Minute oder länger. Versuche es dann noch einmal.",
+    tr: "İşe yaramayan beş koddan sonra bir dakika ya da daha uzun bekler. Sonra yeniden dene.",
 };
 
 /// A page of before has sent a form that lets people in, without the question.
@@ -1698,6 +1825,8 @@ pub const ALL: &[Words] = &[
     YES_OPEN,
     ASK_UNLOCK,
     YES_UNLOCK,
+    ASK_RUN,
+    YES_RUN,
     CODE,
     SET,
     SAME_DEVICE,
@@ -1708,9 +1837,23 @@ pub const ALL: &[Words] = &[
     TAKE_ALONG,
     SAVE,
     RENAME_ROOM,
+    NOT_SHOWN,
+    NEVER_HEARD,
+    NO_REACTION,
+    SMOKE,
+    SMOKE_NEXT,
+    GAS,
+    GAS_NEXT,
+    MONOXIDE,
+    MONOXIDE_NEXT,
+    WATER,
+    WATER_NEXT,
     SIGN_IN,
     WRONG_ENTRY,
     SLOW_ENTRY,
+    FORGOTTEN,
+    FORGOTTEN_OTHERS,
+    FORGOTTEN_HUB,
     LATER_ENTRY,
     NO_COOKIE_ENTRY,
     OUT_FOR_NOW,

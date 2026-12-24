@@ -5,6 +5,8 @@
 //!
 //! - [`device_changed`]: a device has another state. The page of that device
 //!   gets [`panel_changed`] instead.
+//! - [`alarm_changed`]: there is smoke, gas or water where none should be, or it
+//!   is over.
 //! - [`HOME_CHANGED`]: a device or a room came, went, or has another name or
 //!   place. The page loads itself again and takes over what is different.
 //! - [`STILL_THERE`]: nothing has happened for [`LONGEST_SILENCE`]. A stream
@@ -24,7 +26,7 @@
 
 use crate::area::Entity;
 use crate::moment::Moment;
-use crate::page::Pages;
+use crate::page::{ALARM, Pages};
 use crate::viewmodel::EntityState;
 use std::fmt::Write;
 use std::time::Duration;
@@ -54,7 +56,7 @@ pub const HOME_CHANGED: &str = "event: home\ndata:\n\n";
 /// wherever it shows the device, and loads itself again when that is nowhere.
 #[must_use]
 pub fn device_changed(pages: &Pages<'_>, entity: &Entity, state: Option<&EntityState>) -> String {
-    changed(entity, &pages.tile(entity, state))
+    changed(&entity.id, &pages.tile(entity, state))
 }
 
 /// The same for the page of that device alone: its id and all of what the page
@@ -66,12 +68,20 @@ pub fn panel_changed(
     state: Option<&EntityState>,
     since: Option<Moment>,
 ) -> String {
-    changed(device, &pages.panel(device, state, since))
+    changed(&device.id, &pages.panel(device, state, since))
 }
 
-fn changed(entity: &Entity, html: &str) -> String {
+/// There is another danger than before, or one less ([`Pages::alarm`]). Every
+/// page is told, wherever the sensor is. For the page this is a change like that
+/// of a device.
+#[must_use]
+pub fn alarm_changed(pages: &Pages<'_>) -> String {
+    changed(ALARM, &pages.alarm())
+}
+
+fn changed(entity: &str, html: &str) -> String {
     let mut event = String::from("data: {\"entity\":");
-    json_string(&mut event, &entity.id);
+    json_string(&mut event, entity);
     event.push_str(",\"html\":");
     json_string(&mut event, html);
     event.push_str("}\n\n");

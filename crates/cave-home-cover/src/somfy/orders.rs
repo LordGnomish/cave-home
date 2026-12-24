@@ -27,9 +27,6 @@ use tokio::time::{Instant, sleep, timeout};
 /// faster than the answer to an order.
 const EARLY: usize = 32;
 
-/// The number of what the box does for somebody else.
-const OTHERS: u64 = 0;
-
 /// How many orders the box gets at the same time. It is a small computer, and
 /// says so when they are too many.
 const TOGETHER: usize = 4;
@@ -60,6 +57,9 @@ pub struct Shared {
 pub struct Runs {
     /// By the id the box has given it.
     going: HashMap<String, Run>,
+    /// The same for what somebody else has it do, with the app say. One order can
+    /// be for several devices.
+    others: HashMap<String, Vec<Other>>,
     /// How those go on that nobody knows yet.
     early: VecDeque<(String, Progress)>,
     /// The number of the last order for each device, and for its slats. An older
@@ -74,10 +74,16 @@ pub struct Runs {
     moved: HashMap<String, Instant>,
 }
 
+/// What somebody else has the box do with one device.
+struct Other {
+    device: String,
+    way: Option<Way>,
+    since: Instant,
+}
+
 struct Run {
     device: String,
     part: Part,
-    /// Nought if somebody else has the box do it, the app say.
     number: u64,
     way: Option<Way>,
     goal: Option<u8>,
@@ -126,6 +132,7 @@ impl Runs {
     fn begin(&mut self, id: &str, run: Run) {
         let early = self.early.iter().position(|(one, _)| one == id);
         let early = early.and_then(|place| self.early.remove(place));
+        self.others.remove(id);
         self.going.insert(id.to_owned(), run);
         if let Some((_, progress)) = early {
             self.goes_on(id, progress);
@@ -138,12 +145,11 @@ impl Runs {
         if progress == Progress::Waiting {
             return None;
         }
-        let is_ours = self.going.get(id).is_some_and(|run| run.number != OTHERS);
-        if !is_ours {
-            // It may be one of the home, whose id is still on its way here.
+        if !self.going.contains_key(id) {
             if progress != Progress::Running {
-                self.going.remove(id);
+                self.others.remove(id);
             }
+            // It may be one of the home, whose id is still on its way here.
             self.early.retain(|(early, _)| early != id);
             self.early.truncate(EARLY - 1);
             self.early.push_front((id.to_owned(), progress));
@@ -180,33 +186,33 @@ impl Runs {
 
     /// Somebody else has the box do `command` with `device` under this id.
     pub fn by_others(&mut self, id: &str, device: &str, command: &str, way: Option<Way>) {
-        let is_ours = self.going.get(id).is_some_and(|run| run.number != OTHERS);
-        if command == ONE_BUTTON && !is_ours {
+        if self.going.contains_key(id) {
+            return;
+        }
+        if command == ONE_BUTTON {
             // Whoever has pressed it, the next press would stop it.
             self.moved.insert(device.to_owned(), Instant::now());
         }
-        let run = Run {
+        self.others.entry(id.to_owned()).or_default().push(Other {
             device: device.to_owned(),
-            part: Part::All,
-            number: OTHERS,
             way,
-            goal: None,
             since: Instant::now(),
-            tell: None,
-        };
-        self.going.entry(id.to_owned()).or_insert(run);
+        });
     }
 
     /// Which way `device` goes because of the last order, or because somebody
     /// else wants it.
     pub fn way(&self, device: &str) -> Option<Way> {
-        let own = self.going.values().filter(|run| run.device == device);
-        let (others, own): (Vec<_>, Vec<_>) = own.partition(|run| run.number == OTHERS);
-        let last = own
-            .into_iter()
-            .find(|run| self.is_last(device, run.part, run.number));
-        let others = || others.into_iter().max_by_key(|run| run.since);
-        last.or_else(others).and_then(|run| run.way)
+        let mut own = self.going.values();
+        let own = own
+            .find(|run| run.device == device && self.is_last(device, run.part, run.number))
+            .map(|run| run.way);
+        let others = || {
+            let others = self.others.values().flatten();
+            let others = others.filter(|other| other.device == device);
+            others.max_by_key(|other| other.since).map(|run| run.way)
+        };
+        own.or_else(others).flatten()
     }
 
     pub fn problem(&self, device: &str) -> Option<String> {
@@ -233,17 +239,22 @@ impl Runs {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.going.is_empty()
+        self.going.is_empty() && self.others.is_empty()
     }
 
     /// Nobody will hear how those go on that are older than `patience`.
     pub fn forget_older(&mut self, patience: std::time::Duration) {
         self.going.retain(|_, run| run.since.elapsed() < patience);
+        self.others.retain(|_, others| {
+            others.retain(|other| other.since.elapsed() < patience);
+            !others.is_empty()
+        });
     }
 
     /// Nobody will hear how anything goes on.
     pub fn forget(&mut self) {
         self.going.clear();
+        self.others.clear();
         self.early.clear();
     }
 }
@@ -287,7 +298,7 @@ impl Shared {
     /// Have the box do what `make` makes of the device `url`. An order whose
     /// answer is lost is not given again: the motor may be running already.
     async fn give(
-        &self,
+        self: &Arc<Self>,
         url: &str,
         make: impl Fn(&Device, &Wish) -> Result<Order, ControlError> + Send + Sync,
     ) -> Result<(), ControlError> {
@@ -299,10 +310,8 @@ impl Shared {
         let mut number = self.runs.lock().wanted(url, order.part);
         // One motor moves a blind and its slats, and would stop for the second
         // order: it gets both in one, or the slats wait until it has arrived.
-        while let Part::Slats(slats) = order.part {
-            let Some((whole, way)) = self.runs.lock().is_on_its_way(url) else {
-                break;
-            };
+        let on_its_way = self.runs.lock().is_on_its_way(url);
+        if let (Part::Slats(slats), Some((whole, way))) = (order.part, on_its_way) {
             let together = whole.zip(slats);
             let together =
                 together.and_then(|(whole, slats)| things::both(&device, whole, slats, way));
@@ -310,37 +319,53 @@ impl Shared {
                 // It takes the place of the first one.
                 order = both;
                 number = self.runs.lock().wanted(url, order.part);
-                break;
-            }
-            sleep(self.pace.ask_soon).await;
-            if !self.runs.lock().is_last(url, order.part, number) {
-                return Ok(());
+            } else {
+                // Whoever wants that has something else to do meanwhile.
+                let (shared, url) = (self.clone(), url.to_owned());
+                let turning = tokio::spawn(async move {
+                    shared.arrived(&url, number, order.part).await;
+                    shared.have_done(&url, number, &order).await
+                });
+                let turned = timeout(self.pace.first_word, turning).await;
+                return turned.map_or(Ok(()), |turned| turned.unwrap_or(Ok(())));
             }
         }
-        let answer = match self.go_out(url, number, &order).await {
-            Ok(answer) => answer,
-            Err(refusal) => {
-                if order.command == ONE_BUTTON && !matches!(refusal, Refusal::Lost(_)) {
-                    // It has not moved, so the next press is the first.
-                    self.runs.lock().moved.remove(url);
+        self.have_done(url, number, &order).await
+    }
+
+    /// Wait until the blind `url` has arrived, or somebody wants something else of
+    /// this `part`.
+    async fn arrived(&self, url: &str, number: u64, part: Part) {
+        loop {
+            {
+                let runs = self.runs.lock();
+                if runs.is_on_its_way(url).is_none() || !runs.is_last(url, part, number) {
+                    return;
                 }
-                return match refusal {
-                    // Somebody has wanted something else of it since. Before or
-                    // after it has gone out makes no difference to whoever
-                    // asked.
-                    Refusal::Late => Ok(()),
-                    Refusal::Busy => Err(ControlError::Unsuitable(
-                        "your Somfy box has too much to do at the moment, try it again later"
-                            .to_owned(),
-                    )),
-                    Refusal::Other(error) | Refusal::Lost(error) => Err(error),
-                };
             }
+            sleep(self.pace.ask_soon).await;
+        }
+    }
+
+    /// Have the box do `order`, and wait for the first word about it.
+    async fn have_done(&self, url: &str, number: u64, order: &Order) -> Result<(), ControlError> {
+        let answer = match self.go_out(url, number, order).await {
+            Ok(answer) => answer,
+            // Somebody has wanted something else of it since. Before or after it
+            // has gone out makes no difference to whoever asked.
+            Err(Refusal::Late) => return Ok(()),
+            Err(Refusal::Busy) => {
+                return Err(ControlError::Unsuitable(
+                    "your Somfy box has too much to do at the moment, try it again later"
+                        .to_owned(),
+                ));
+            }
+            Err(Refusal::Other(error) | Refusal::Lost(error)) => return Err(error),
         };
         self.news.notify_one();
         match timeout(self.pace.first_word, answer).await {
             // The box can have brought it there by itself.
-            Ok(Ok(Err(_))) if self.has_arrived(url, &order) => Ok(()),
+            Ok(Ok(Err(_))) if self.has_arrived(url, order) => Ok(()),
             Ok(Ok(Err(why))) => Err(ControlError::Unsuitable(format!("it did not move: {why}"))),
             // It moves, or has moved, or nobody has said anything yet.
             _ => Ok(()),
@@ -367,6 +392,17 @@ impl Shared {
         Ok(())
     }
 
+    /// Remember what has become of the press of a single button.
+    fn note(&self, url: &str, result: Result<(), &Refusal>) {
+        let moved = &mut self.runs.lock().moved;
+        match result {
+            // It may move from now on.
+            Ok(()) | Err(Refusal::Lost(_)) => drop(moved.insert(url.to_owned(), Instant::now())),
+            // It stands still, so the next press is the first.
+            Err(_) => drop(moved.remove(url)),
+        }
+    }
+
     /// Give `order`, and give it again as long as the box has no time for it.
     async fn go_out(
         &self,
@@ -383,6 +419,12 @@ impl Shared {
                     sleep(pause).await;
                     pause *= 2;
                 }
+                Err(refusal) => {
+                    if order.command == ONE_BUTTON {
+                        self.note(url, Err(&refusal));
+                    }
+                    return Err(refusal);
+                }
                 answer => return answer,
             }
         }
@@ -391,7 +433,7 @@ impl Shared {
     /// Bring the device `url` and its slats to these positions at once, both from
     /// 0 for closed to 100.
     pub async fn position_and_slats(
-        &self,
+        self: &Arc<Self>,
         url: &str,
         whole: u8,
         slats: u8,
@@ -417,7 +459,7 @@ impl Shared {
     ) -> Result<oneshot::Receiver<Result<(), String>>, Refusal> {
         let turn = self.turns.lock().entry(url.to_owned()).or_default().clone();
         let _turn = turn.lock().await;
-        let _room = if order.command == "stop" {
+        let _room = if order.is_stop {
             None
         } else {
             self.room.acquire().await.ok()
@@ -436,6 +478,9 @@ impl Shared {
                 "your Somfy box: {failed}"
             ))),
         })?;
+        if order.command == ONE_BUTTON {
+            self.note(url, Ok(()));
+        }
         let (tell, answer) = oneshot::channel();
         let run = Run {
             device: url.to_owned(),

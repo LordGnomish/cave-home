@@ -37,6 +37,9 @@ async fn sensors_have_the_classes_and_units_of_home_assistant() -> TestResult {
         ("sensor.bath_window_window_position", "enum"),
     ] {
         assert_eq!(house.attribute(id, "device_class"), json!(class), "{id}");
+        // Rain has the class of a leak and is none.
+        let danger = (class == "moisture").then_some(false);
+        assert_eq!(house.attribute(id, "danger"), json!(danger), "{id}");
     }
     house.stop().await
 }

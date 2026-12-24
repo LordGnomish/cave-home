@@ -133,11 +133,6 @@ priority = "later"
 note     = "overkiz has light, switch, lock, siren, alarm_control_panel, climate, water_heater, number, select and scene. Only what opens and closes and its sensors are here."
 
 [[unmapped]]
-area     = "The speed of a cover (CoverEntityFeature.SPEED = 256, setClosureAndLinearSpeed)"
-priority = "next"
-note     = "The home has a command for it (Command::CoverAtSpeed); no cover here reports `supported_speeds` yet. A box then gets setClosureAndLinearSpeed with the closure and `lowspeed` for `slow`."
-
-[[unmapped]]
 area     = "The limits of slats (open_tilt_position, tilt_start_angle, tilt_end_angle of a cover)"
 priority = "next"
 note     = "New attributes in Home Assistant 2026.12, which the home knows; no cover here reports them yet. The flaps of a BioclimaticPergola open to 60 here as well."
@@ -179,7 +174,7 @@ note = "Home Assistant shows them where they were to go. Here they have no posit
 
 [[deviation]]
 area = "Doors and gates with one button (cycle)"
-note = "There open and close both press it. Here nobody moves such a door until the household has said `one_button: true` for it, and the next press waits half a minute."
+note = "There open and close both press it. Here nobody moves such a door until the household has said `one_button: true` for it, and the next press waits half a minute from the moment the box has taken the last one. As there, it has no stop: the button would move one that stands still already."
 
 [[deviation]]
 area = "A motor of which the box does not know what it moves (RTSGeneric)"
@@ -252,5 +247,5 @@ designed_for = "The program with an awning, from configuration.yaml to a rule th
 ours         = "crates/cave-home-binary/tests/somfy/"
 
 [[spec_test]]
-designed_for = "41 covers of real boxes look as in Home Assistant: recordings of its tests (Apache-2.0), state, position, slats, features and class"
+designed_for = "42 covers of real boxes look as in Home Assistant: recordings of its tests (Apache-2.0), state, position, slats, features and class"
 ours         = "tests/home/recorded.rs, tests/home/recorded/"

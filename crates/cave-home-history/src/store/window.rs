@@ -37,14 +37,15 @@ pub struct Standing {
 }
 
 /// How a number is counted, as the statistics of Home Assistant do for the
-/// classes of the same names (`sensor/recorder.py`, release 2026.5.2).
+/// classes of the same names (`sensor/recorder.py`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Meter {
     /// It is no meter, but a temperature say.
     None,
     /// It may run backwards: `total`.
     Total,
-    /// It only grows, and may begin again at 0: `total_increasing`.
+    /// It only grows, and may begin again at 0: `total_increasing`. A number
+    /// below 0 is a slip, and it goes on from the one before.
     Increasing,
     /// It is a direction in degrees, `measurement_angle`: between 350 and 10
     /// is 0 and not 180.
@@ -59,6 +60,11 @@ impl Meter {
             Some("measurement_angle") => Self::Angle,
             _ => Self::None,
         }
+    }
+
+    /// Whether it can go on from this number.
+    fn goes_on_from(self, number: Number) -> bool {
+        self != Self::Increasing || number.value() >= 0.0
     }
 
     /// By how much a meter has grown that says `now` after `before`.
@@ -116,6 +122,8 @@ pub struct Sum {
     growth: f64,
     /// The most decimals a number in it had, [`ALL`] for one that is an `f64`.
     decimals: u8,
+    /// The same for the growth, which comes from the number before as well.
+    growth_decimals: u8,
 }
 
 impl Sum {
@@ -129,11 +137,15 @@ impl Sum {
             largest: f64::NEG_INFINITY,
             growth: 0.0,
             decimals: 0,
+            growth_decimals: 0,
         }
     }
 
     pub fn add(&mut self, window: &Window) {
         let growth = window.growth.value();
+        if self.meter != Meter::Angle {
+            self.grow(0.0, window.growth);
+        }
         let share = match self.meter {
             Meter::Angle if growth > 0.0 => growth,
             Meter::Angle | Meter::None => 1.0,
@@ -171,6 +183,13 @@ impl Sum {
         self.decimals = self.decimals.max(number.decimals().unwrap_or(ALL));
     }
 
+    /// A meter has grown by `growth`, which was made from `number`.
+    fn grow(&mut self, growth: f64, number: Number) {
+        self.growth += growth;
+        let decimals = number.decimals().unwrap_or(ALL);
+        self.growth_decimals = self.growth_decimals.max(decimals);
+    }
+
     /// The average, `None` if there was no value.
     pub fn mean(&self) -> Option<f64> {
         if self.covered <= 0 {
@@ -191,7 +210,8 @@ impl Sum {
     }
 
     /// It as the window that begins at `start`. The average has two decimals
-    /// more than the device says, and the growth as many as the device.
+    /// more than the device says, and the growth as many as the device, also if
+    /// the last number has fewer: from 102.5 to 103 it is 0.5.
     pub fn window(&self, start: i64) -> Option<Window> {
         let short = |value| Number::rounded(value, self.decimals);
         let mean = Number::rounded(self.mean()?, self.decimals.saturating_add(2));
@@ -208,7 +228,7 @@ impl Sum {
                 let share = east.hypot(north) / i64_to_f64(self.covered);
                 Number::rounded(share.max(LEAST_SHARE), 6)
             } else {
-                short(self.growth)
+                Number::rounded(self.growth, self.decimals.max(self.growth_decimals))
             },
         })
     }
@@ -230,7 +250,8 @@ pub fn windows_of(
     let mut sum = Sum::new(rule.meter);
     let (mut start, mut end) = (from, end_of(from));
     // The last number, and a time at which it was that.
-    let mut last = before.and_then(|before| Some((before.since, before.number?)));
+    let goes_on = |number: &Number| rule.meter.goes_on_from(*number);
+    let mut last = before.and_then(|before| Some((before.since, before.number.filter(goes_on)?)));
     let mut now = before.and_then(|before| before.value.number());
     let mut at = from;
     let changes = states.iter().filter(|state| (from..to).contains(&state.at));
@@ -254,17 +275,20 @@ pub fn windows_of(
             }
         }
         now = next.and_then(Value::number);
-        if let Some(number) = now {
+        if now.is_some() {
             sum.changes = sum.changes.saturating_add(1);
+        }
+        if let Some(number) = now.filter(|number| last.is_none() || goes_on(number)) {
             if let Some((since, last)) = last {
                 let next = rule.resets.partition_point(|at| *at <= since);
                 let next = rule.resets.get(next).filter(|at| **at <= until);
                 let has_begun_again = next.is_some();
-                sum.growth += if has_begun_again {
+                let growth = if has_begun_again {
                     number.value()
                 } else {
                     rule.meter.growth(last.value(), number.value())
                 };
+                sum.grow(growth, last);
             }
             last = Some((until, number));
         }

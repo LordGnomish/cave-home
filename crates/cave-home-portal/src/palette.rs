@@ -125,6 +125,9 @@ pub(crate) const fn sources(mode: Mode) -> [Colour; 3] {
 /// white accent becomes hard to read.
 const TINT: u8 = 16;
 
+/// The red of a danger, by day and by night.
+const ALARM: Colour = Colour::new(0xb3, 0x00, 0x1b);
+
 /// The colours of the pages in the light or in the dark look.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Palette {
@@ -148,6 +151,10 @@ pub struct Palette {
     pub accent: Colour,
     /// What stands on the accent colour: black or white.
     pub on_accent: Colour,
+    /// Behind a danger. It is red whatever the colour of the household is.
+    pub alarm: Colour,
+    /// What stands on that.
+    pub on_alarm: Colour,
 }
 
 impl Palette {
@@ -175,6 +182,8 @@ impl Palette {
                     quiet: Colour::new(0x57, 0x4f, 0x43),
                     accent,
                     on_accent,
+                    alarm: ALARM,
+                    on_alarm: white,
                 }
             }
             Mode::Dark => {
@@ -190,6 +199,8 @@ impl Palette {
                     quiet: Colour::new(0xc2, 0xb9, 0xab),
                     accent,
                     on_accent,
+                    alarm: ALARM,
+                    on_alarm: white,
                 }
             }
         }

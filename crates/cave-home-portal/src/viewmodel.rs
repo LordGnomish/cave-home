@@ -385,18 +385,22 @@ fn can(domain: Domain, state: &EntityState, kind: ActionKind) -> bool {
     }
 }
 
-/// The covers that people come in by, of the device classes of Home Assistant
-/// (`homeassistant/components/cover/const.py`, `CoverDeviceClass`).
-const ENTRANCES: [&str; 3] = ["door", "garage", "gate"];
+/// The covers that nobody comes in by, of the device classes of Home Assistant
+/// (`homeassistant/components/cover/const.py`, `CoverDeviceClass`, release
+/// 2026.12.3). The others are door, garage and gate.
+const NO_ENTRANCES: [&str; 7] = [
+    "awning", "blind", "curtain", "damper", "shade", "shutter", "window",
+];
 
-/// Whether people come in by a device: every lock, and a cover that has said it
-/// is one of these.
-pub(crate) fn is_an_entrance(domain: Domain, state: &EntityState) -> bool {
+/// Whether people come in by a device: every lock, and every cover that has not
+/// said it is one of these. A garage door on a relay often says nothing.
+#[must_use]
+pub fn is_an_entrance(domain: Domain, state: &EntityState) -> bool {
     match domain {
         Domain::Lock => true,
         Domain::Cover => {
             let class = state.text("device_class");
-            class.is_some_and(|class| ENTRANCES.contains(&class))
+            class.is_none_or(|class| !NO_ENTRANCES.contains(&class))
         }
         _ => false,
     }
@@ -405,11 +409,22 @@ pub(crate) fn is_an_entrance(domain: Domain, state: &EntityState) -> bool {
 /// Whether a page asks before a device of `domain` does `kind`: it would let
 /// people in, or move a heavy door above them.
 ///
-/// To close, to lock and to stop is always one press.
+/// To close, to lock and to stop is always one press. A scene does several
+/// things at once, and asks if one of them is that ([`OPENS`]).
 #[must_use]
 pub fn asks_first(domain: Domain, state: &EntityState, kind: ActionKind) -> bool {
-    matches!(kind, ActionKind::Open | ActionKind::Unlock) && is_an_entrance(domain, state)
+    match kind {
+        ActionKind::Open | ActionKind::Unlock => is_an_entrance(domain, state),
+        ActionKind::Run => !state.list(OPENS).is_empty(),
+        _ => false,
+    }
 }
+
+/// A text of a device that has said nothing since the home was started.
+pub const UNHEARD: &str = "unheard";
+
+/// The list of a scene with the names of what it opens that people come in by.
+pub const OPENS: &str = "opens";
 
 /// Whether a light, a switch, a fan, a player or a thermostat is on.
 pub(crate) fn is_on(domain: Domain, state: &EntityState) -> bool {
@@ -527,17 +542,28 @@ pub(crate) fn does(state: &EntityState, lang: Lang) -> &'static str {
 /// `state_active.ts`), and what moves can be sent back.
 fn cover(state: &EntityState, lang: Lang) -> (&'static str, bool, &'static [ActionKind]) {
     use ActionKind::{Close, Open};
-    let token = state.token();
-    let position = state.number("position");
-    if position.is_none() && !state.has_state() {
-        return (words::UNKNOWN.text(lang), false, &[Open, Close]);
-    }
-    let open = position.map_or(token != "closed", |position| position > 0.0);
-    match (&*token, open) {
+    let is_up = state.number("position").is_some_and(|now| now > 0.0);
+    match (&*state.token(), is_closed(state)) {
         ("opening", _) => (words::OPENING.text(lang), true, &[Close]),
         ("closing", _) => (words::CLOSING.text(lang), true, &[Open]),
-        (_, true) => (Phrase::Open.text(lang), true, &[Close]),
-        (_, false) => (Phrase::Closed.text(lang), false, &[Open]),
+        (_, true) => (Phrase::Closed.text(lang), false, &[Open]),
+        _ if is_up || state.has_state() => (Phrase::Open.text(lang), true, &[Close]),
+        _ => (words::UNKNOWN.text(lang), false, &[Open, Close]),
+    }
+}
+
+/// Whether a cover is closed. A blind is when it is at the bottom, and so is one that
+/// has not said what it is. A door, a garage or a gate is when it says so and is not
+/// somewhere else: one that says it is open, or that it does not know, may still have
+/// the position of before.
+pub(crate) fn is_closed(state: &EntityState) -> bool {
+    let says_so = state.token() == "closed";
+    let is_down = state.number("position").map(|now| now <= 0.0);
+    let is_a_door = state.text("device_class").is_some() && is_an_entrance(Domain::Cover, state);
+    if is_a_door {
+        says_so && is_down != Some(false)
+    } else {
+        is_down.unwrap_or(says_so)
     }
 }
 
