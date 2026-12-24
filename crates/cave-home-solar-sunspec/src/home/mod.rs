@@ -85,6 +85,9 @@ use tokio::time::sleep;
 const LOG: &str = "cave_home_solar_sunspec";
 const PLATFORM: &str = "sunspec";
 
+/// What a device is called that has not said its name.
+const NAMELESS: &str = "the inverter";
+
 /// So often a device may miss a question before it counts as gone.
 const MISSES: u32 = 2;
 
@@ -170,7 +173,10 @@ impl SunSpec {
         let _ = self.stop.send(());
         for place in self.running {
             if let Err(error) = place.await {
-                tracing::error!(target: LOG, "an inverter has ended: {error}");
+                tracing::error!(
+                    target: LOG,
+                    "an inverter has ended: {error} — start your home again"
+                );
             }
         }
     }
@@ -354,7 +360,14 @@ impl Station {
         unit.is_new = is_elsewhere;
         unit.misses = 0;
         unit.is_twice = is_elsewhere;
-        unit.is_said = false;
+        if std::mem::take(&mut unit.is_said) && !is_elsewhere {
+            tracing::warn!(
+                target: LOG,
+                "the inverter at {}, device {}, answers now",
+                self.client.address(),
+                unit.number
+            );
+        }
         Ok(())
     }
 
@@ -486,7 +499,10 @@ impl Station {
         device.good_night = said.has_nothing_to_do.then(|| self.now());
         device.last = said.shown;
         device.misses = 0;
-        device.is_said = false;
+        if std::mem::take(&mut device.is_said) {
+            let name = device.info.name.as_deref().unwrap_or(NAMELESS);
+            tracing::warn!(target: LOG, "{name} at {} answers now", self.client.address());
+        }
         if !said.no_strings.is_empty() && !device.is_tidy {
             self.remove(&said.no_strings)?;
             device.is_tidy = true;
@@ -567,7 +583,7 @@ impl Station {
         self.let_go(&device.key, unit);
         if !device.is_said {
             device.is_said = true;
-            let name = device.info.name.as_deref().unwrap_or("the inverter");
+            let name = device.info.name.as_deref().unwrap_or(NAMELESS);
             tracing::warn!(
                 target: LOG,
                 "{name} at {} does not answer — check that it has power",

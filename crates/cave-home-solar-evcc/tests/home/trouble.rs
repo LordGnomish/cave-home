@@ -35,7 +35,7 @@ async fn an_evcc_that_starts_again_is_heard_again() -> TestResult {
         "evcc at {} does not answer — check that it is running",
         evcc.device.address
     );
-    assert_eq!(log.lines(), [said]);
+    assert_eq!(log.lines(), [said.as_str()]);
     // The carport is gone from its settings, and the garage has a new name.
     let mut state = noon();
     state["loadpoints"] = json!([state["loadpoints"][0]]);
@@ -50,7 +50,12 @@ async fn an_evcc_that_starts_again_is_heard_again() -> TestResult {
         home.state("select.carport_mode").as_deref(),
         Some("unavailable")
     );
-    assert_eq!(log.lines().len(), 1);
+    // Once, however often it answers after that.
+    evcc.change("pvPower", &json!(6400));
+    home.until_it_is(SUN, "6400").await?;
+    a_while().await;
+    let back = format!("evcc at {} answers now", evcc.device.address);
+    assert_eq!(log.lines(), [said, back]);
     adapter.stop().await;
     home.stop().await
 }

@@ -2,7 +2,8 @@
 
 **Branch:** `feature/unifi-real-api` (worktree `../cave-home-unifi-real`)
 **Date:** 2026-06-07
-**Status:** complete, all green, **merged --no-ff to the local integration base, not pushed**
+**Status:** a library with tests of its own, against a simulated console. (Corrected 2026-12-24:
+this said "complete". `cave-home run` starts it with `unifi:`; no real console has been tried.)
 
 ## What this is
 
@@ -64,8 +65,8 @@ the e2e suite swaps in the real transport against `wiremock`.
 
 ## 4-track
 
-(2026-12-24: `cavehomectl` and its crate are gone, `unifi live` with them. No
-program uses this crate at the moment; its own tests do.)
+(2026-12-24: `cavehomectl` and its crate are gone, `unifi live` with them.
+`cave-home run` uses this crate since #75: docs/devices/unifi.md.)
 
 1. **Crate** — `cave-home-unifi` (above).
 2. **CLI** — `cave-home-cli` now depends on the crate; `main.rs` routes `unifi`

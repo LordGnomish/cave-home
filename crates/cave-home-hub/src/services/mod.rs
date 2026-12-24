@@ -34,6 +34,7 @@
 
 mod alarm_control_panel;
 mod button;
+pub mod callers;
 mod climate;
 mod cover;
 mod date;
@@ -61,7 +62,9 @@ use crate::home::Inner;
 use crate::service::{Asked, Entity, Field, Fields, Whom};
 use crate::{Attributes, Clock, Command, Control, ControlError, Refused, RegistryEntry};
 use cave_home_automation::service::{ServiceHandler, ServiceResponse, service_handler};
-use cave_home_automation::{HassError, HassResult, ServiceCall, ServiceRegistry, SupportsResponse};
+use cave_home_automation::{
+    Context, HassError, HassResult, ServiceCall, ServiceRegistry, SupportsResponse,
+};
 use futures::FutureExt;
 use futures::future::{BoxFuture, join_all};
 use serde_json::{Map, Value};
@@ -369,7 +372,7 @@ fn asked(home: &Inner, offer: &Offer, call: &ServiceCall) -> HassResult<Vec<Wait
     // What is asked may go by the state, which must not change meanwhile.
     let _turn = home.turn().map_err(HassError::msg)?;
     let mut asked = Vec::new();
-    for one in there(home, offer, &target) {
+    for one in there(home, offer, &target, &call.context) {
         let (entity, is_named) = (one.entity, one.is_named);
         let features = entity.features();
         let features = features.unwrap_or_else(|| (offer.features)(&entity.state.attributes));
@@ -399,8 +402,8 @@ fn asked(home: &Inner, offer: &Offer, call: &ServiceCall) -> HassResult<Vec<Wait
 /// Whoever `offer` is for and `target` stands for, if it can be reached. The log
 /// says who of those that are named is not among them, and if there is nobody at
 /// all, other than by the will of whoever has left them out.
-fn there(home: &Inner, offer: &Offer, target: &Target) -> Vec<Reached> {
-    let (domain, name) = (offer.domain, offer.name);
+fn there(home: &Inner, offer: &Offer, target: &Target, context: &Context) -> Vec<Reached> {
+    let call = || home.callers.call(offer.domain, offer.name, context);
     let mut found = target.found(home);
     let (mut there, mut of_others) = (Vec::new(), Vec::new());
     for (id, is_named) in take(&mut found.entities) {
@@ -420,9 +423,9 @@ fn there(home: &Inner, offer: &Offer, target: &Target) -> Vec<Reached> {
     }
     if !of_others.is_empty() {
         let others = of_others.join(", ");
-        tracing::warn!(target: "cave_home_hub", "{domain}.{name} is not for {others}");
+        tracing::warn!(target: "cave_home_hub", "{} is not for {others}", call());
     }
-    found.say(domain, name);
+    found.say(call);
     let places = found.places();
     let could_be_there = |id: &String| {
         let known = home.known.read().entities.get(id);
@@ -434,7 +437,8 @@ fn there(home: &Inner, offer: &Offer, target: &Target) -> Vec<Reached> {
     if there.is_empty() && !is_said && !places.is_empty() {
         tracing::warn!(
             target: "cave_home_hub",
-            "{domain}.{name} for {places}: there is no `{}` that can be reached",
+            "{} for {places}: there is no `{}` that can be reached",
+            call(),
             offer.whom.domain()
         );
     }

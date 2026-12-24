@@ -4,6 +4,7 @@
 
 use crate::controller::{Controller, Mood, PASSWORD};
 use crate::support::{Hub, TestResult, impatient, quick, told, until_asked, within};
+use cave_home_energy::testing::Log;
 use cave_home_water::opensprinkler::{ControllerSettings, Pace, Password, Trouble};
 use serde_json::json;
 use std::time::Duration;
@@ -30,6 +31,27 @@ async fn one_that_is_away_is_not_available_until_it_is_back() -> TestResult {
         garden.change(|garden| garden.mood = Mood::Good);
     }
     hub.until_it_is("valve.lawn", "closed").await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn that_it_is_back_is_told_where_its_loss_was() -> TestResult {
+    let log = Log::listen();
+    let garden = Controller::new().await?;
+    let hub = Hub::set_up(vec![told(&garden)?], impatient())?;
+    hub.until_it_is("valve.lawn", "closed").await?;
+    assert_eq!(log.lines(), [""; 0]);
+    garden.change(|garden| garden.mood = Mood::Gone);
+    hub.until_it_has_trouble(Trouble::Silent).await?;
+    hub.until_it_is("valve.lawn", "unavailable").await?;
+    garden.change(|garden| garden.mood = Mood::Good);
+    hub.until_it_is("valve.lawn", "closed").await?;
+    // It is asked again and again, and nothing more is said about it.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let lines = log.lines();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[1].starts_with("your garden at "), "{lines:?}");
+    assert!(lines[1].ends_with(" is there again"), "{lines:?}");
     hub.stop().await
 }
 

@@ -122,6 +122,8 @@ pub struct Device<D> {
     doubled: usize,
     /// What the log has said about it since it last worked well.
     said: Vec<Trouble>,
+    /// Whether the last thing the log has said is that it is missed.
+    is_missed: bool,
 }
 
 impl<D: Dial> Device<D> {
@@ -147,6 +149,7 @@ impl<D: Dial> Device<D> {
             failed: 0,
             doubled: 0,
             said: Vec::new(),
+            is_missed: false,
         }
     }
 
@@ -391,6 +394,7 @@ impl<D: Dial> Device<D> {
                 }) {
                     Ok(message) => {
                         pulse.beats();
+                        self.is_back();
                         if let FromDevice::State(state) = message {
                             self.place.hear(state)?;
                             Ok(())
@@ -430,6 +434,15 @@ impl<D: Dial> Device<D> {
         }
     }
 
+    /// It says something that the home understands. Whoever was told that there
+    /// is no connection hears this as well.
+    fn is_back(&mut self) {
+        if std::mem::take(&mut self.is_missed) {
+            let host = &self.config.host;
+            tracing::warn!(target: TARGET, "the device at `{host}` answers now");
+        }
+    }
+
     /// Say why there is no connection, once for each reason until it has worked
     /// well for a while. A device that is
     /// asleep is no reason.
@@ -450,6 +463,7 @@ impl<D: Dial> Device<D> {
             return;
         }
         self.said.push(trouble);
+        self.is_missed = true;
         tracing::warn!(target: TARGET, "{}", trouble.sentence(&self.config.host));
     }
 }

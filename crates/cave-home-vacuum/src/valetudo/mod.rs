@@ -341,7 +341,10 @@ impl Vacuums {
         drop(self.stop.take());
         if let Some(task) = self.task.take() {
             if let Err(error) = task.await {
-                tracing::error!(target: "cave_home_vacuum", "the robot vacuums ended: {error}");
+                tracing::error!(
+                    target: "cave_home_vacuum",
+                    "the robot vacuums ended: {error} — start your home again"
+                );
             }
         }
     }

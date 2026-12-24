@@ -29,7 +29,8 @@ const MOST: usize = 64;
 pub struct Entity {
     pub own: OwnEntity,
     pub name: String,
-    pub line: usize,
+    /// Where it stands in the file of the household.
+    pub place: String,
     pub sync: Sync,
     pub thing: Box<dyn Thing>,
 }
@@ -186,8 +187,12 @@ impl House {
         match event {
             LineEvent::Up { address } => {
                 self.own = address;
-                self.told.trouble = None;
-                tracing::info!(target: LOG, "connected to {}", self.way);
+                // Whoever was told that there is none is told this as well.
+                if self.told.trouble.take().is_some() {
+                    tracing::warn!(target: LOG, "connected to {}", self.way);
+                } else {
+                    tracing::info!(target: LOG, "connected to {}", self.way);
+                }
                 self.is_up = true;
                 self.asking.begin(now);
                 for place in 0..self.entities.len() {
@@ -650,8 +655,8 @@ impl House {
     /// One sentence about the entity at `place` and its `group`. A person finds
     /// both in the file.
     fn tell(&self, group: GroupAddress, place: usize, (before, after): Words) {
-        let Entity { name, line, .. } = &self.entities[place];
-        let about = format!("{before} \"{name}\" (address {group}, line {line} of the file)");
+        let Entity { name, place, .. } = &self.entities[place];
+        let about = format!("{before} \"{name}\" (address {group}, {place})");
         tracing::warn!(target: LOG, "{}", format!("{about} {after}").trim_end());
     }
 

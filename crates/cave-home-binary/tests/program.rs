@@ -2472,7 +2472,8 @@ fn what_a_part_of_the_home_says_is_in_the_log_like_every_other_line() -> TestRes
             with_a_full_disk(&command)
         })?;
         home.wait_for("not saved yet")?;
-        let line = "cave-home: the names and rooms are not saved yet: File too large (os error 27)";
+        let line = "cave-home: the names and rooms are not saved yet: File too large (os error \
+                    27) — make room on the disk, and make the folder writable for cave-home";
         assert_eq!(home.printed.last().map(String::as_str), Some(line));
         home.expect_healthy()?;
 
@@ -2536,17 +2537,9 @@ fn a_hue_bridge_that_was_paired_is_a_part_of_the_home_also_when_it_is_away() -> 
     let data_dir = Scratch::new()?;
     pair_a_bridge_that_is_away(data_dir.path())?;
     let said = about_the_bridge(data_dir.path(), "is not responding")?;
-    assert_eq!(said.len(), 3, "{said:#?}");
-    assert_eq!(said[0], "cave-home: your home connects to your Hue bridge");
-    // Two parts of the home say the others, and either can be the first.
-    let is_there = |is_it: &dyn Fn(&str) -> bool| said[1..].iter().any(|line| is_it(line));
-    let reason = |line: &str| line.contains("the bridge is not there");
-    assert!(is_there(&reason), "{said:#?}");
-    assert!(is_there(&|line| line == AWAY), "{said:#?}");
-    assert!(
-        !is_there(&|line| line.contains("a-key-of-this-test")),
-        "{said:#?}"
-    );
+    // Once, in words that somebody can do something with.
+    let connects = "cave-home: your home connects to your Hue bridge";
+    assert_eq!(said, [connects, AWAY]);
     Ok(())
 }
 

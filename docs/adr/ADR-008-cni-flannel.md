@@ -7,6 +7,8 @@
 Created: 2026-05-14
 Supersedes: —
 Superseded by: —
+Amended by: ADR-034 — `cave-home-cni-flannel` is written from the public
+documentation, with parts after pinned sources. No program starts it yet.
 
 ## Context
 

@@ -102,7 +102,7 @@ fn lock(folder: File, path: &Path) -> Option<Open> {
             tracing::warn!(
                 target: "cave_home_hub",
                 "a second cave-home could use the data folder `{}` at the same time: its disk has \
-                 no way to prevent that ({reason})",
+                 no way to prevent that ({reason}) — see that only one runs",
                 path.display()
             );
             Some(Open::Unlocked(folder))

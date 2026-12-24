@@ -397,7 +397,8 @@ impl Speaker {
                 if let Err(why) = told {
                     tracing::error!(
                         target: "cave_home_notify",
-                        "`{person}` did not get a message for several people: it {why}"
+                        "`{person}` did not get a message for several people: it {why} — look at \
+                         the rule that sends it"
                     );
                 }
             }
@@ -685,7 +686,8 @@ impl Data<'_> {
         drop(left_out);
         tracing::warn!(
             target: "cave_home_notify",
-            "a message for `{}` went out without its `{name}`: {why} (this is said once)",
+            "a message for `{}` went out without its `{name}`: {why} — look at the rule that \
+             sends it (this is said once)",
             self.person
         );
     }

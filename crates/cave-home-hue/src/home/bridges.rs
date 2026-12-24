@@ -309,7 +309,11 @@ impl Keeper {
                     Ok(())
                 };
                 if let Err(error) = gone.and_then(|()| pairing::unmark(&folder, &id)) {
-                    tracing::warn!(target: "cave_home_hue", "a mark cannot be removed: {error}");
+                    tracing::warn!(
+                        target: "cave_home_hue",
+                        "what is left of a bridge that is gone cannot be removed ({error}) — make \
+                         the data folder writable for cave-home"
+                    );
                 }
             }
         };
@@ -361,7 +365,7 @@ impl Keeper {
         // Also if that fails: the bridge has lamps in the home.
         self.claims.add(paired.bridge_id());
         if let Err(error) = pairing::remember(&self.config.data_dir, paired.bridge_id()) {
-            tracing::warn!(target: "cave_home_hue", "a bridge cannot be remembered: {error}");
+            tracing::warn!(target: "cave_home_hue", "a Hue bridge cannot be remembered: {error} — make the data folder writable for cave-home");
         }
         let config = &self.config;
         let (home, scenes, claims) = (&self.home, &self.scenes, &self.claims);
@@ -369,7 +373,11 @@ impl Keeper {
         let connection = match made {
             Ok(connection) => connection,
             Err(error) => {
-                tracing::warn!(target: "cave_home_hue", "a bridge cannot be connected: {error}");
+                tracing::warn!(
+                    target: "cave_home_hue",
+                    "a Hue bridge cannot be connected: {error} — pair it again with `cave-home \
+                     hue pair`"
+                );
                 return false;
             }
         };

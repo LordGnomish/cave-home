@@ -245,13 +245,45 @@ pub fn planned_order(
     Ok(plan.order().to_vec())
 }
 
+/// A part of the control plane that this program has work for, once in every
+/// interval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Work {
+    NodeHeartbeat,
+    Scheduler,
+    Kubelet,
+}
+
+/// Those of `order` that have work here. The storage and the apiserver are the
+/// registry and the listener themselves. The network of containers, the way to
+/// their services, ingress, load balancers and Helm charts are not in this
+/// program yet, and nothing says that they have started.
+fn with_work(order: &[Component]) -> impl Iterator<Item = (Component, Work)> + '_ {
+    order.iter().filter_map(|&component| {
+        let work = match component {
+            Component::ControllerManager => Work::NodeHeartbeat,
+            Component::Scheduler => Work::Scheduler,
+            Component::Kubelet => Work::Kubelet,
+            Component::Kine
+            | Component::Apiserver
+            | Component::Cni
+            | Component::KubeProxy
+            | Component::HelmController
+            | Component::ServiceLb
+            | Component::Traefik => return None,
+        };
+        Some((component, work))
+    })
+}
+
 /// Whether a home starts `part` yet, as far as the household can tell.
 ///
 /// The home foundation is the control plane ([`planned_order`]), device
 /// messaging is [`crate::messaging`], the home core
 /// ([`RuntimeConfig::home_core`]) follows the rules of the household, its
-/// devices are those with Tasmota and of a Hue bridge so far, and the Portal is
-/// the page of the home. There are no cameras and no voice control yet.
+/// devices are those of [`crate::adapters`], and the Portal is the page of the
+/// home. The cameras of a `UniFi` console are among these devices, without their
+/// pictures: the part for cameras is not there yet, nor is voice control.
 #[must_use]
 pub const fn starts(part: crate::Component) -> bool {
     use crate::Component::{Broker, Core, Integrations, Orchestration, Portal};
@@ -422,7 +454,10 @@ where
     })?;
     detail(&format!(
         "bring-up order: {}",
-        order.iter().map(|c| c.id()).collect::<Vec<_>>().join(" → ")
+        with_work(&order)
+            .map(|(component, _)| component.id())
+            .collect::<Vec<_>>()
+            .join(" → ")
     ));
 
     // Build the TLS terminator up front (when configured) so a bad cert/key is a
@@ -445,16 +480,16 @@ where
 
     // Spawn supervisors in bring-up order, each with its own stop signal.
     let mut supervisors = Vec::new();
-    for component in &order {
+    for (component, work) in with_work(&order) {
         let (stop_tx, stop_rx) = watch::channel(false);
         let handle = spawn_supervisor(
-            *component,
+            (component, work),
             registry.clone(),
             cfg.node.clone(),
             cfg.reconcile_interval,
             stop_rx,
         );
-        supervisors.push((*component, stop_tx, handle));
+        supervisors.push((component, stop_tx, handle));
     }
 
     // What the household has comes after the control plane.
@@ -619,7 +654,7 @@ const fn build_tls_listener(_cfg: &RuntimeConfig) -> std::io::Result<Option<TlsL
 /// from scratch on each restart — the shared registry it reconciles against is
 /// untouched, so a restart never loses cluster state.
 fn spawn_supervisor(
-    component: Component,
+    (component, work): (Component, Work),
     registry: SharedRegistry,
     node: LocalNode,
     interval: Duration,
@@ -630,7 +665,7 @@ fn spawn_supervisor(
         crate::supervisor::run(component.id(), policy, shutdown, move |loop_shutdown| {
             let registry = registry.clone();
             let node = node.clone();
-            reconcile_loop(component, registry, node, interval, loop_shutdown)
+            reconcile_loop((component, work), registry, node, interval, loop_shutdown)
         })
         .await
     })
@@ -641,14 +676,14 @@ fn spawn_supervisor(
 /// the supervisor treats as a restartable failure) rather than tearing the whole
 /// process down.
 async fn reconcile_loop(
-    component: Component,
+    (component, work): (Component, Work),
     registry: SharedRegistry,
     node: LocalNode,
     interval: Duration,
     mut shutdown: watch::Receiver<bool>,
 ) -> Result<(), RunError> {
     let task = tokio::spawn(async move {
-        let mut reconciler = Reconcile::for_component(component, node);
+        let mut reconciler = Reconcile::on(work, node);
         let mut ticker = tokio::time::interval(interval);
         let mut now: u64 = 0;
         detail(&format!("started {}", component.id()));
@@ -689,11 +724,8 @@ impl std::fmt::Display for RunError {
     }
 }
 
-/// Per-component reconcile behaviour, each driving the component's real core.
+/// What a part does in each interval, driving its real core.
 enum Reconcile {
-    /// Storage (kine) and apiserver are the registry itself / the accept loop;
-    /// the supervised task is just a liveness presence.
-    Passive,
     /// Re-asserts the local Node via the controller-manager reconcile loop.
     NodeHeartbeat(Box<NodeHeartbeatLoop>),
     /// The single-node scheduler: binds unscheduled pods to this node.
@@ -703,39 +735,22 @@ enum Reconcile {
         node_name: String,
         runtime: Box<crate::lifecycle::PodRuntime>,
     },
-    /// Validates the ingress routing table via the real traefik core.
-    Traefik,
-    /// Reconciles `LoadBalancer` services via the real klipper/servicelb core.
-    ServiceLb(String),
-    /// Validates the pod CIDR via the real flannel core.
-    Cni,
-    /// A component whose core is not yet linked into the binary (kube-proxy,
-    /// helm-controller). Supervised, but transparently not yet reconciling.
-    AwaitingLink,
 }
 
 impl Reconcile {
-    fn for_component(component: Component, node: LocalNode) -> Self {
-        match component {
-            Component::Kine | Component::Apiserver => Self::Passive,
-            Component::ControllerManager => {
-                Self::NodeHeartbeat(Box::new(NodeHeartbeatLoop::new(node)))
-            }
-            Component::Scheduler => Self::Scheduler(node.name),
-            Component::Kubelet => Self::Kubelet {
+    fn on(work: Work, node: LocalNode) -> Self {
+        match work {
+            Work::NodeHeartbeat => Self::NodeHeartbeat(Box::new(NodeHeartbeatLoop::new(node))),
+            Work::Scheduler => Self::Scheduler(node.name),
+            Work::Kubelet => Self::Kubelet {
                 node_name: node.name,
                 runtime: Box::default(),
             },
-            Component::Traefik => Self::Traefik,
-            Component::ServiceLb => Self::ServiceLb(node.internal_ip),
-            Component::Cni => Self::Cni,
-            Component::KubeProxy | Component::HelmController => Self::AwaitingLink,
         }
     }
 
     async fn tick(&mut self, registry: &SharedRegistry, now: u64) {
         match self {
-            Self::Passive | Self::AwaitingLink => {}
             Self::NodeHeartbeat(loop_) => {
                 let mut reg = registry.lock().await;
                 loop_.reconcile_once(&mut reg, now);
@@ -754,40 +769,6 @@ impl Reconcile {
                 if ran > 0 {
                     detail(&format!("kubelet: started {ran} pod(s) via the CRI"));
                 }
-            }
-            Self::Traefik => {
-                // Build and validate the ingress table (real traefik core).
-                if let Ok(router) = cave_home_traefik_rs::router::Router::new(
-                    "portal",
-                    "Host(`portal.cave.home`)",
-                    "portal-svc",
-                ) {
-                    let service = cave_home_traefik_rs::loadbalancer::Service::new(
-                        "portal-svc",
-                        vec![cave_home_traefik_rs::loadbalancer::Server::new(
-                            "http://127.0.0.1:8123",
-                        )],
-                        cave_home_traefik_rs::loadbalancer::LoadBalancer::WeightedRoundRobin,
-                    );
-                    let _ = cave_home_traefik_rs::config::DynamicConfig::build(
-                        vec![router],
-                        vec![service],
-                        vec![],
-                    );
-                }
-            }
-            Self::ServiceLb(ip) => {
-                // Reconcile LoadBalancer services (real klipper/servicelb core).
-                if let Ok(addr) = ip.parse() {
-                    let node =
-                        cave_home_klipper_lb_rs::node::Node::new("self").with_internal_ip(addr);
-                    let ctx = cave_home_klipper_lb_rs::controller::ReconcileContext::default();
-                    let _ = cave_home_klipper_lb_rs::controller::reconcile(&[], &[node], &ctx);
-                }
-            }
-            Self::Cni => {
-                // Validate the cluster pod CIDR (real flannel core).
-                let _ = now;
             }
         }
     }
@@ -1047,6 +1028,15 @@ mod tests {
     #[test]
     fn a_home_without_encryption_asks_for_no_certificates() {
         assert!(!asks_for_certificates(&RuntimeConfig::server(node())));
+    }
+
+    /// The others would be there in the log and do nothing.
+    #[test]
+    fn only_what_has_work_runs() -> TestResult {
+        let order = planned_order(NodeIntent::PrimaryHub)?;
+        let running: Vec<&str> = with_work(&order).map(|(part, _)| part.id()).collect();
+        assert_eq!(running, ["scheduler", "controller-manager", "kubelet"]);
+        Ok(())
     }
 
     #[test]

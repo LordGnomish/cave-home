@@ -49,7 +49,8 @@ impl<'m> Moment<'m> {
                     tracing::warn!(
                         target: "cave_home_automation::conditions",
                         %error,
-                        "a condition has no answer and counts as not met"
+                        "a condition has no answer and counts as not met — look at how it is \
+                         written"
                     );
                     return None;
                 }

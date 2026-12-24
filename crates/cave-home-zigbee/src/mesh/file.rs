@@ -259,4 +259,23 @@ mod tests {
         }
         Ok(())
     }
+
+    /// Nobody makes a folder writable that is.
+    #[test]
+    fn what_to_do_goes_by_why_it_cannot_be_saved() {
+        use io::ErrorKind::{PermissionDenied, QuotaExceeded, StorageFull};
+        for (kind, advice) in [
+            (StorageFull, "make room on the disk"),
+            (QuotaExceeded, "make room on the disk"),
+            (
+                PermissionDenied,
+                "make the data folder writable for cave-home",
+            ),
+        ] {
+            let path = PathBuf::from("/var/lib/cave-home/zigbee.json");
+            let reason = io::Error::from(kind);
+            let said = MeshError::NotSaved { path, reason }.to_string();
+            assert!(said.ends_with(&format!(" — {advice}")), "{said}");
+        }
+    }
 }

@@ -170,7 +170,10 @@ impl OpenDtu {
         // Nobody hears it if it has ended already.
         let _ = stop.send(());
         if let Err(error) = running.await {
-            tracing::error!(target: LOG, "the inverters have ended: {error}");
+            tracing::error!(
+                target: LOG,
+                "the inverters have ended: {error} — start your home again"
+            );
         }
     }
 }
@@ -266,7 +269,10 @@ impl Asker {
 
     fn show(&mut self, all: &[Inverter]) -> Result<(), Refused> {
         self.misses = 0;
-        self.is_said.clear();
+        if !self.is_said.is_empty() {
+            self.is_said.clear();
+            tracing::warn!(target: LOG, "OpenDTU at {} answers now", self.config.address);
+        }
         let is_there = |serial: &String| all.iter().any(|inverter| inverter.serial == *serial);
         let gone: Vec<String> = self.seen.keys().cloned().collect();
         for serial in gone.into_iter().filter(|serial| !is_there(serial)) {
@@ -290,7 +296,10 @@ impl Asker {
             let power = inverter.measures.as_ref().and_then(|says| says.power);
             let is_idle = !inverter.is_producing || power.is_some_and(|power| power <= 0.0);
             seen.good_night = is_idle.then_some(now);
-            seen.is_said = false;
+            if std::mem::take(&mut seen.is_said) {
+                let name = info.name.as_deref().unwrap_or(&inverter.serial);
+                tracing::warn!(target: LOG, "the inverter {name} answers to OpenDTU now");
+            }
             self.put(&info, &said, Some(&inverter.serial))?;
             seen.last = said;
         } else if may_sleep(self.config.site, seen.good_night, now) {

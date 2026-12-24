@@ -212,7 +212,10 @@ impl Energy {
         // Nobody hears it if it has ended already.
         let _ = self.stop.send(());
         if let Err(error) = self.running.await {
-            tracing::error!(target: LOG, "the energy of your home has ended: {error}");
+            tracing::error!(
+                target: LOG,
+                "the energy of your home has ended: {error} — start your home again"
+            );
         }
     }
 }

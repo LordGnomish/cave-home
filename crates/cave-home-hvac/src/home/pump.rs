@@ -914,7 +914,7 @@ impl Pump {
                 Ok(own) => own,
                 Err(Refused::Stopped) => return Err(Refused::Stopped),
                 Err(error) => {
-                    tracing::error!(target: LOG, "{error}");
+                    tracing::error!(target: LOG, "a part of your heat pump cannot be shown: {error} — start your home again, and update it if that does not help");
                     return Ok(());
                 }
             }

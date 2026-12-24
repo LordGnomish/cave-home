@@ -518,6 +518,7 @@ impl Reader {
         }
         self.house.entities.push(Entity {
             line,
+            place: super::in_the_file(line),
             name,
             sync,
             kind,

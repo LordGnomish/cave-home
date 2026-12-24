@@ -81,6 +81,7 @@ fn settings(section: &Section<'_>) -> Option<KnxConfig> {
     };
     // The adapter writes them into the log without a file.
     let mut installation = installation;
+    installation.is_from(|line| text.place(line).to_string());
     for note in installation.notes.drain(..) {
         let what = with_its_thing(note.thing, &note.kind);
         section.found.note(text.place(note.line), text.hide(&what));
@@ -275,6 +276,21 @@ mod tests {
                 "line 1: `fan` is not possible yet; nothing of it is in the home",
             ]
         );
+        Ok(())
+    }
+
+    /// What the home says about a thing later on names the place in the file of
+    /// the household, and not in what the other reader has got.
+    #[test]
+    fn a_thing_knows_its_place_in_the_file() -> TestResult {
+        let mut reading = home_with(
+            "# My home\n\nknx:\n  tunneling: {host: 192.0.2.20}\n\n  light:\n    # Upstairs\n    \
+             - name: Hall\n      address: 1/0/1\n",
+        )?;
+        let settings = Knx::read(&mut reading, &HomeSettings::default());
+        let installation = settings.ok_or("no house")?.installation;
+        let places: Vec<String> = installation.things().map(|thing| thing.place).collect();
+        assert_eq!(places, ["configuration.yaml, line 8"]);
         Ok(())
     }
 

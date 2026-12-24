@@ -70,7 +70,7 @@ pub(super) fn has_to_be_encrypted(address: IpAddr) {
 /// fault that was: a device that does not know the certificate says so with an alert.
 pub(super) fn no_encryption_agreed_on(address: IpAddr, error: &io::Error) {
     tracing::warn!(
-        "a device at {address} wanted to come encrypted and did not get in ({error}): if it does \
+        "a device at {address} wanted to come encrypted and did not get in ({error}) — if it does \
          not know the certificate of your home, tell it, as docs/devices/https.md says"
     );
 }
@@ -105,7 +105,7 @@ pub(super) fn found(file: &str, found: &Found) {
             file,
             kept_as,
             %error,
-            "what your devices have said before the restart could not be read: your home \
+            "what your devices have said before the restart could not be read — your home \
              starts without it, and the old file has been kept"
         ),
         Found::Unreadable {
@@ -114,7 +114,7 @@ pub(super) fn found(file: &str, found: &Found) {
         } => tracing::warn!(
             file,
             %error,
-            "what your devices have said before the restart could not be read: your home \
+            "what your devices have said before the restart could not be read — your home \
              starts without it"
         ),
     }
@@ -125,8 +125,8 @@ pub(super) fn cannot_be_saved(file: &str, error: &io::Error) {
     tracing::warn!(
         file,
         %error,
-        "what your devices say cannot be saved at the moment: your home goes on and tries \
-         again, but after a restart it would not know what has happened since"
+        "what your devices say cannot be saved at the moment — make room on the disk: your home \
+         goes on and tries again, but after a restart it would not know what has happened since"
     );
 }
 

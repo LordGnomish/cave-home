@@ -57,7 +57,7 @@ fn house(home: &Home, text: &str) -> Result<House, Box<dyn std::error::Error>> {
         entities.push(Entity {
             own: home.add(new, None)?,
             name: described.name,
-            line: described.line,
+            place: described.place,
             sync: described.sync,
             thing: thing::thing(described.kind, home.clock()),
         });

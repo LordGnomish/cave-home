@@ -14,7 +14,7 @@
 
 [crate]
 name             = "cave-home-air-quality"
-upstream_repo    = "home-assistant/core (airgradient, awair, ikea_vindriktning, airthings)"
+upstream_repo    = "home-assistant/core (airgradient, awair, airthings)"
 port_method      = "line-by-line (vendor adapters) + spec-based (AQI engine)"
 upstream_license = "Apache-2.0"
 spec_sources     = [

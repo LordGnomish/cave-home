@@ -1761,7 +1761,7 @@ mod tests {
         Ok(())
     }
 
-    /// Also in a list, and in what `cavehomectl` reads it with.
+    /// Also in a list, and by `serde_json`, which goes less deep than others.
     #[test]
     fn what_can_be_stored_can_be_read_again() -> TestResult {
         let mut reg = Registry::new();

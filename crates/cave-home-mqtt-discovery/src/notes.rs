@@ -45,7 +45,9 @@ impl Notes {
         }
         tracing::warn!(
             target: "cave_home_mqtt_discovery",
-            "the device at `{what}` cannot be shown in your home as it introduces itself: {why}"
+            "the device at `{what}` cannot be shown in your home as it introduces itself: {why} — \
+             look for \
+             an update of the device"
         );
         self.said.insert(what, why);
     }

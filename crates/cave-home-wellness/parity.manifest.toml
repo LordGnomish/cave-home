@@ -21,7 +21,7 @@
 
 [crate]
 name             = "cave-home-wellness"
-upstream_repo    = "home-assistant/core (withings, garmin_connect, fitbit, oura)"
+upstream_repo    = "home-assistant/core (withings, fitbit)"
 port_method      = "spec-based (wellness engine) + line-by-line (vendor adapters, phase-1b)"
 upstream_license = "Apache-2.0"
 spec_sources     = [
@@ -107,7 +107,7 @@ note     = "ADR-025: line-by-line port of the HA withings integration (Apache-2.
 [[unmapped]]
 area     = "Garmin Connect adapter"
 priority = "phase-1b"
-note     = "ADR-025: line-by-line port of the HA garmin_connect integration (Apache-2.0). Cloud API, account-bound on the user side. I/O adapter only."
+note     = "ADR-025: Home Assistant 2026.12.3 has no integration for it that could be followed. Cloud API, account-bound on the user side. I/O adapter only."
 
 [[unmapped]]
 area     = "BLE heart-rate / smart-scale adapter"

@@ -337,7 +337,7 @@ impl Keeper {
         self.pause = self.pace().first_pause;
         if self.told.take().is_some() {
             let address = &self.settings.address;
-            tracing::info!(target: LOG, "your garden at {address} is there again");
+            tracing::warn!(target: LOG, "your garden at {address} is there again");
         }
         let pause = if self.soon > 0 {
             self.soon -= 1;

@@ -243,7 +243,12 @@ impl Place {
         let file = file.map_err(|error| self.failed(error))?;
         // What others have left takes room, and is no reason not to go on.
         if let Err(error) = self.remove_left_over(&file) {
-            tracing::warn!(target: "cave_home_backup", "{}: {error}", self.path.display());
+            tracing::warn!(
+                target: "cave_home_backup",
+                "what is left of an earlier copy in `{}` cannot be removed ({error}) — it only \
+                 takes room",
+                self.path.display()
+            );
         }
         Ok(Unfinished {
             file,

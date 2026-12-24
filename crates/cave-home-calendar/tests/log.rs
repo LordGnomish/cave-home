@@ -176,7 +176,10 @@ async fn no_line_says_an_address() -> TestResult {
             "the calendar `Bins` cannot be read at the moment: it answers with an error (500) — \
              your home does not know its events yet, and tries again later"
                 .to_owned(),
-            format!("the calendar `Family` cannot be read: there is no file `{missing}`"),
+            format!(
+                "the calendar `Family` cannot be read: there is no file `{missing}` — look at \
+                     the file, and at its name in your settings"
+            ),
         ]
     );
     // The second time without an answer is no news, and a good one is.
