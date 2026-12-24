@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The stations of a home while it runs.
+
+use super::message::{self, Heard, Station};
+use super::shown::Shown;
+use super::{LOG, PLATFORM};
+use crate::Lang;
+use cave_home_hub::{Home, Refused};
+use parking_lot::Mutex;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::Notify;
+use tokio::task::JoinHandle;
+use tokio::time::{Instant, sleep_until};
+
+/// How long nothing is heard of a sensor until it is not available: a little longer
+/// than the longest pause that can be set in a gateway (`UNAVAILABLE_TIMEOUT`,
+/// `components/ecowitt/entity.py`).
+pub const SILENT_AFTER: Duration = Duration::from_secs(11 * 60);
+
+/// The most stations a home has, those included that it knows from before. A household
+/// has one, or one and a gateway in the garage.
+pub const MOST_STATIONS: usize = 8;
+
+/// How a home listens to its stations.
+#[derive(Debug, Clone)]
+pub struct StationsConfig {
+    /// What the household calls its station. Without that it has the name of its model.
+    pub name: Option<String>,
+    pub language: Lang,
+    /// See [`SILENT_AFTER`].
+    pub silent_after: Duration,
+}
+
+impl Default for StationsConfig {
+    fn default() -> Self {
+        Self {
+            name: None,
+            language: Lang::En,
+            silent_after: SILENT_AFTER,
+        }
+    }
+}
+
+/// The weather stations of a home that runs. It is to be [stopped](Self::stop).
+pub struct Stations {
+    shared: Arc<Shared>,
+    /// Looks whether one of them is silent.
+    watching: JoinHandle<()>,
+}
+
+struct Shared {
+    home: Home,
+    config: StationsConfig,
+    /// By their keys.
+    stations: Mutex<BTreeMap<String, Shown>>,
+    /// Something is available that was not.
+    news: Notify,
+}
+
+impl Stations {
+    /// Have what stations say in `home` from now on.
+    ///
+    /// # Panics
+    /// Outside a runtime of tokio.
+    #[must_use = "stations that nobody holds are not heard"]
+    pub fn start(config: StationsConfig, home: &Home) -> Self {
+        let known = home.own_entities(PLATFORM).into_iter();
+        let known = known.filter_map(|one| Some(one.unique_id().split_once('-')?.0.to_owned()));
+        let shared = Arc::new(Shared {
+            home: home.clone(),
+            config,
+            stations: Mutex::new(known.map(|key| (key, Shown::default())).collect()),
+            news: Notify::new(),
+        });
+        Self {
+            watching: tokio::spawn(watch(shared.clone())),
+            shared,
+        }
+    }
+
+    /// A message has come, a form with these `fields`.
+    ///
+    /// What of it cannot be read is unknown, and the rest counts. Nothing of the message
+    /// goes to the log.
+    #[must_use]
+    pub fn hear(&self, fields: &[(String, String)]) -> Heard {
+        let Some(station) = Station::of(fields) else {
+            return Heard::NoStation;
+        };
+        let readings = message::readings(fields);
+        let Shared { home, config, .. } = &*self.shared;
+        let name = config.name.as_deref().unwrap_or(&station.model);
+        let mut stations = self.shared.stations.lock();
+        if !stations.contains_key(&station.key) && stations.len() >= MOST_STATIONS {
+            return Heard::TooMany;
+        }
+        let shown = stations.entry(station.key.clone()).or_default();
+        let done = shown.show(
+            home,
+            &station,
+            name,
+            config.language,
+            readings,
+            Instant::now(),
+        );
+        drop(stations);
+        self.shared.news.notify_one();
+        if done.is_ok() {
+            Heard::Taken
+        } else {
+            Heard::Stopped
+        }
+    }
+
+    /// Hear nothing any more. What the stations have said is not available then.
+    pub async fn stop(self) {
+        self.watching.abort();
+        let _ = self.watching.await;
+        let mut stations = self.shared.stations.lock();
+        // A home that has stopped already shows nothing.
+        let _ = stations.values_mut().try_for_each(Shown::hide);
+    }
+}
+
+/// Hide what nothing is heard of, as long as the home runs.
+async fn watch(shared: Arc<Shared>) {
+    let so_long = shared.config.silent_after;
+    loop {
+        let first = shared
+            .stations
+            .lock()
+            .values()
+            .filter_map(Shown::first)
+            .min();
+        let Some(first) = first else {
+            shared.news.notified().await;
+            continue;
+        };
+        // Whatever is heard until then only makes it later.
+        sleep_until(first + so_long).await;
+        let now = Instant::now();
+        let mut stations = shared.stations.lock();
+        let hidden = stations
+            .values_mut()
+            .try_for_each(|shown| shown.hide_silent(now, so_long));
+        drop(stations);
+        if hidden == Err(Refused::Stopped) {
+            tracing::debug!(target: LOG, "the home has stopped");
+            return;
+        }
+    }
+}

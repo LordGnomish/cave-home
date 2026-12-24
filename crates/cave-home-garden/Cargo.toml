@@ -13,5 +13,17 @@ upstream    = "home-assistant/core (husqvarna_automower, worx_landroid, weather 
 port-method = "spec-based (care engine) + line-by-line (vendor adapters, deferred)"
 adr         = "ADR-029"
 
+[dependencies]
+# The running home.
+cave-home-hub = { path = "../cave-home-hub" }
+parking_lot   = "0.12"
+serde_json    = "1"
+time          = { version = "0.3", features = ["formatting", "macros"] }
+tokio         = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tracing       = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+
 [lints]
 workspace = true
