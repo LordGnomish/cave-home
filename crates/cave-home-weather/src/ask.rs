@@ -100,6 +100,13 @@ pub enum Trouble {
     NoClient,
 }
 
+impl Trouble {
+    /// Whether nobody got through to the service.
+    pub const fn is_silence(&self) -> bool {
+        matches!(self, Self::Slow | Self::Unreachable | Self::NoClient)
+    }
+}
+
 /// A [`Trouble`], and how long the service wants to be left alone.
 #[derive(Debug)]
 pub struct Failure {

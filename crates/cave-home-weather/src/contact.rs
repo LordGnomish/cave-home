@@ -35,6 +35,11 @@ impl Contact {
             .ok_or(WeatherError::Contact)
     }
 
+    /// For the note that only the home can read.
+    pub(crate) fn text(&self) -> &str {
+        &self.0
+    }
+
     /// How a home calls itself when it asks.
     pub(crate) fn user_agent(&self) -> String {
         format!("cave-home ({})", self.0)

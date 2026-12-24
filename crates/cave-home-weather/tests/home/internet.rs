@@ -4,7 +4,7 @@
 
 use crate::support::{
     HOME, MORNING, Rig, Scratch, Server, TestError, TestResult, forecast, good, holds, hours,
-    istanbul, minutes, oslo, packed, reply, state, until,
+    istanbul, minutes, oslo, packed, reply, until,
 };
 use cave_home_hub::TestClock;
 use cave_home_weather::{Contact, Weather, WeatherConfig};
@@ -270,19 +270,25 @@ async fn another_contact_after_a_no() -> TestResult {
     moment().await;
     assert_eq!(server.count(), 1, "the same one");
     let scratch = rig.stop().await?;
-    server.answer(|_| good("fog"));
-    let home = scratch.home(&TestClock::at(MORNING + minutes(2)), "UTC")?;
-    let config = WeatherConfig {
-        contact: Contact::new("https://example.org/ada")?,
-        place: Some(oslo()?),
-        service: server.address("/complete"),
-    };
-    let weather = Weather::start(config, home.clone()).await?;
-    server.until_asked(2).await?;
-    assert!(server.last().contains("(https://example.org/ada)"));
-    until(|| state(&home, HOME) == "fog").await?;
-    weather.stop().await;
-    home.stop().await?;
+    // The next one is heard, and does not ask at each start either.
+    server.answer(|_| reply("500 Internal Server Error", "", ""));
+    for later in [2, 3] {
+        let home = scratch.home(&TestClock::at(MORNING + minutes(later)), "UTC")?;
+        let config = WeatherConfig {
+            contact: Contact::new("https://example.org/ada")?,
+            place: Some(oslo()?),
+            service: server.address("/complete"),
+        };
+        let weather = Weather::start(config, home.clone()).await?;
+        server.until_asked(2).await?;
+        assert!(server.last().contains("(https://example.org/ada)"));
+        let asked = (MORNING + minutes(2)).unix_timestamp();
+        until(|| kept(&file, "asked") == asked).await?;
+        moment().await;
+        assert_eq!(server.count(), 2, "{later} minutes later");
+        weather.stop().await;
+        home.stop().await?;
+    }
     Ok(())
 }
 

@@ -28,7 +28,8 @@ this section you say that you accept them.
 
 ## What leaves your house
 
-- Where your home is, rounded to about a kilometre.
+- Where your home is, rounded to about a kilometre, and its height above the sea,
+  rounded to 50 metres, if `elevation` stands in `homeassistant:`.
 - What stands behind `contact`, and that a cave-home asks.
 - The address of your connection, as with everything on the internet.
 

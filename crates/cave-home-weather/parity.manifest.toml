@@ -28,9 +28,9 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 5 entries under [[mapped]], 6 under [[unmapped]].
-fill_ratio          = 0.45
-fill_ratio_basis    = "5 [[mapped]] of 11 [[mapped]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 6 entries under [[mapped]], 6 under [[unmapped]].
+fill_ratio          = 0.50
+fill_ratio_basis    = "6 [[mapped]] of 12 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
 honest_ratio        = 1.00
