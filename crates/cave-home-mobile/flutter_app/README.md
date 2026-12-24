@@ -1,12 +1,21 @@
-# cave-home-mobile — Flutter companion app
+# cave-home-mobile — a mock-up of the app, on invented data
+
+> **This is not an app for a home.** It shows a home that somebody has made up
+> (`MockApiClient`), says that all is well in it, and talks to no hub. No message
+> ever arrives (`FakePushService`). Any name with any password is taken, and the
+> button for the fingerprint signs in without asking for one. Both first screens
+> say so in Turkish, German and English.
+>
+> [ADR-006](../../../docs/adr/ADR-006-mobile-app-stack.md), about what the app
+> is to be made with, is a draft: until the owner has chosen, nothing for a
+> platform is added here. What works on a phone today is the
+> [page of the home](../../../README.md#from-a-fresh-box-to-the-first-lamp).
 
 Apache-2.0 — © 2026 cave-home contributors
 
-This directory hosts the **Flutter** companion app that ships
-alongside the cave-home back-end. Per **ADR-006 (b)** Flutter is the
-recommended mobile stack and per **ADR-007** the default UI uses
-home-world vocabulary only — there is no Developer-view toggle on
-mobile.
+It is written with **Flutter**, which ADR-006 recommends and has not decided.
+Per **ADR-007** the default UI uses home-world vocabulary only — there is no
+Developer-view toggle on mobile.
 
 ## Stack
 
@@ -14,31 +23,25 @@ mobile.
 * Dart `>= 3.5.0`.
 * Material 3 / Material You.
 * `provider` for state management (MVP).
-* `local_auth` for biometric login.
-* `geolocator` + `flutter_local_notifications` for geofencing.
-* Push notifications are routed through the cave-home back-end
-  (Charter §9 privacy-first — no third-party push relay).
+* `pubspec.yaml` also names packages for the fingerprint, the position, messages
+  and routes. No line of the code uses them.
 
-## MVP feature coverage
+## What the screens do
 
-| Feature                                    | Status |
-| ------------------------------------------ | ------ |
-| Login (username + password)                | done   |
-| Biometric login (Face ID / fingerprint)    | done   |
-| Dashboard (status cards)                   | done   |
-| Device list                                | done   |
-| Device detail                              | done   |
-| Device toggle (light on/off)               | done   |
-| Automation list                            | done   |
-| Automation enable / disable                | done   |
-| Scene grid                                 | done   |
-| Scene trigger                              | done   |
-| Geofence service (add / remove / detect)   | done   |
-| Push service (back-end-routed seam)        | done   |
-| Settings + logout                          | done   |
-| i18n (TR / EN / DE .arb files)             | scaffolded |
-| FCM / APNs wiring                          | Phase 2b |
-| Real Portal API client                     | Phase 2b |
+Everything here is on invented data and forgotten when the app ends.
+
+| Screen | What it does |
+| ------ | ------------ |
+| Sign-in | takes any name with any password |
+| Fingerprint / Face ID | signs in; it does not ask the phone |
+| Start page | five cards with fixed texts |
+| Devices, automations, scenes | lists of the made-up home; a switch changes the list |
+| Places (`GeofenceService`) | works out whether a position is inside a circle; nothing gives it one |
+| Messages (`PushService`) | nothing sends any |
+| Languages | the screens are in Turkish; the texts in `l10n/` are not used |
+
+Not there: a connection to a hub, messages, the folders for Android and iOS, and
+so nothing that could be installed.
 
 ## Layout
 
@@ -54,6 +57,7 @@ flutter_app/
                                GeofenceService
     features/
       login/                 — login page (creds + biometric)
+      mock_up_note.dart      — says that the home is made up
       dashboard/             — bottom-nav scaffold + home status cards
       devices/               — device list + detail
       automations/           — automation list + toggle
@@ -73,10 +77,14 @@ flutter_app/
 cd crates/cave-home-mobile/flutter_app
 flutter pub get
 flutter test
-flutter run            # device / emulator
 ```
 
-## Phase 2b backlog
+Last run on 2026-12-24 with Flutter 3.50.4. CI does not run it. `flutter run`
+needs a folder for a platform, and there is none.
+
+## What an app would need
+
+All of it waits for ADR-006.
 
 * Wire `flutter-rust-bridge` against the cave-home-binary's Portal API.
 * Replace `MockApiClient` with a real REST + websocket client.

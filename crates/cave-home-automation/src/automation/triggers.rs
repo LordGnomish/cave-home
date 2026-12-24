@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Trigger definitions — port of
 //! `homeassistant/components/homeassistant/triggers/*.py`.
 //!

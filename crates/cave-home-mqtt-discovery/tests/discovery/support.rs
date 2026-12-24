@@ -296,7 +296,8 @@ pub async fn plug_in(hub: &Hub, name: &str) -> Result<Device, TestError> {
     device
         .say_for_later(&format!("{name}/there"), "online")
         .await?;
-    hub.until_it_is(&format!("light.{name}"), "off").await?;
+    hub.until_it_is(&format!("light.hall_{name}"), "off")
+        .await?;
     Ok(device)
 }
 

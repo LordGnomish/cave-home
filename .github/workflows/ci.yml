@@ -27,6 +27,22 @@ jobs:
       - name: cargo fmt --check
         run: cargo fmt --all -- --check
 
+  sources:
+    name: sources and licences
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: install rust stable
+        run: rustup update stable && rustup default stable
+      - name: the tests of the scripts
+        run: |
+          python3 -m unittest discover --start-directory packaging/tests
+          python3 -I scripts/tests/test_recordings.py
+      # What is from others stands in packaging/third-party/sources.toml, and
+      # every crate that cargo fetches has a licence that is allowed there.
+      - name: what is from others, and its licences
+        run: python3 packaging/sources.py
+
   clippy:
     name: cargo clippy
     runs-on: ubuntu-latest

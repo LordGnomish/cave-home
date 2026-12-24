@@ -39,7 +39,7 @@ thiserror   = "2"
 tokio       = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
 tracing     = "0.1"
 # The password for a device of the first generation goes out in base64 (RFC 7617).
-base64 = "0.22"
+base64 = "0.23"
 # The password for all others is answered with SHA-256 (RFC 7616).
 sha2   = "0.10"
 # HTTP to one address in the house: no TLS, no proxy of the system and no
@@ -50,7 +50,7 @@ hyper-util     = { version = "0.1", default-features = false, features = ["tokio
 # When a button was pressed, as Home Assistant writes it.
 time = { version = "0.3", features = ["formatting", "macros"] }
 # The version cave-home-mqtt has.
-tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 
 [dev-dependencies]
 # Rules from the text of a file.

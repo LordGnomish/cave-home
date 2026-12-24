@@ -779,6 +779,8 @@ fn a_stick_the_hub_cannot_talk_to_says_with_what_radio_it_works() {
         (0x0403, 0x6015, "ConBee", Some("deconz")),
         (0x0403, 0x6015, "ZiGate", Some("zigate")),
         (0x1a86, 0x55d4, "SONOFF Zigbee 3.0 USB Dongle Plus V2", None),
+        // The same one, built with the chip of the older one.
+        (0x10c4, 0xea60, "Sonoff Zigbee 3.0 USB Dongle Plus V2", None),
         (0x10c4, 0xea60, "SONOFF Dongle Plus MG24", None),
         (0x10c4, 0xea60, "SONOFF Dongle Max MG24", None),
         (0x10c4, 0xea60, "SkyConnect v1.0", None),

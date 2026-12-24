@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of aiohue (Apache-2.0): copyright 2018 Paulus Schoutsen
 // Copyright 2026 cave-home contributors
 // Source: home-assistant-libs/aiohue aiohue/v2/controllers/events.py
 //! v2 `EventStream` — parser + types for the Hue CLIP Server-Sent Events

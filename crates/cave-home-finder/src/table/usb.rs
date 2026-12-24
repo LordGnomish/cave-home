@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Sticks, by what they say at the USB.
 
 use crate::kind::Kind;
@@ -104,9 +105,11 @@ const OTHER_RADIOS: [(&str, &str); 7] = [
 
 /// The radio of a Zigbee stick with the name `text`, if the hub cannot talk to it.
 fn other_radio(vendor: u16, text: &str) -> Option<&'static str> {
-    // Its two sorts have the same name and differ in the chip for the USB; the
-    // newer one with a radio the hub knows has that in its name.
-    if vendor == SILICON_LABS && is_in(text, &["sonoff", "plus"]) && !text.contains("mg2") {
+    // The one with a radio that the hub knows is called `V2`, and a newer one has the
+    // radio in its name. The chip for the USB tells nothing: some with `V2` have that
+    // of the older sort.
+    let is_known = ["v2", "mg2"].iter().any(|part| text.contains(part));
+    if vendor == SILICON_LABS && is_in(text, &["sonoff", "plus"]) && !is_known {
         return Some("znp");
     }
     let radio = OTHER_RADIOS.iter().find(|(part, _)| text.contains(part));
