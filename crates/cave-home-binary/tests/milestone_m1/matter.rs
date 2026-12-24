@@ -34,6 +34,14 @@ const ELSEWHERE: &str = "02491107530";
 const OF_THE_LOCK: &str = "03331712331";
 const NUMBER_OF_THE_LOCK: u16 = 0x200;
 
+/// The same for one that the home can show nothing of.
+const OF_THE_ODD_ONE: &str = "04970112335";
+const NUMBER_OF_THE_ODD_ONE: u16 = 0x300;
+
+/// The same for the one whose home loses its key.
+const OF_THE_FORGOTTEN: &str = "10054912339";
+const NUMBER_OF_THE_FORGOTTEN: u16 = 0x400;
+
 const SETTINGS: &str = "\
 automation:
   - alias: Light when somebody comes
@@ -213,6 +221,78 @@ async fn a_lamp_comes_with_its_code_and_goes_when_somebody_says_so() -> TestResu
     home.stop().await?;
     let why = refuses(folder, &["matter", "devices"], "")?;
     assert!(why.contains("does not run at the moment"), "{why}");
+    Ok(())
+}
+
+/// Nobody types a code that nobody can use.
+#[test]
+fn a_code_is_asked_for_only_while_the_home_runs() -> TestResult {
+    let folder = Scratch::new()?;
+    let output = asked(folder.path(), &["matter", "add"], &format!("{DIGITS}\n"))?;
+    assert!(!output.status.success());
+    let why = String::from_utf8(output.stderr)?;
+    assert!(why.contains("does not run at the moment"), "{why}");
+    assert!(!why.contains("The code of the device"), "{why}");
+    Ok(())
+}
+
+/// The file with the key is lost, and nobody has a copy. The home says what is
+/// left, and lets it go.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_is_left_of_a_lost_key_can_go() -> TestResult {
+    let folder = Scratch::new()?;
+    let folder = folder.path();
+    let network = Network::by_hand();
+    let _air = OnAir::new(&network)?;
+    let fresh = || -> Result<Memory, TestError> {
+        let mut memory = lamp_with_a_door()?;
+        memory.discriminator = NUMBER_OF_THE_FORGOTTEN;
+        Ok(memory)
+    };
+    let lamp = Device::start(fresh()?, &network).await?;
+    let home = Program::run(folder, &[]).await?;
+    does(folder, &["matter", "add", OF_THE_FORGOTTEN])?;
+    home.stop().await?;
+    fs::remove_file(folder.join(FILE_NAME))?;
+    let home = Program::run(folder, &[]).await?;
+    let left = does(folder, &["matter", "devices"])?;
+    assert!(left.contains(LAMP) && left.contains(DOOR), "{left}");
+    assert!(left.contains("saved copy"), "{left}");
+    let output = asked(folder, &["matter", "remove", LAMP], "yes\n")?;
+    let said = String::from_utf8(output.stdout)?;
+    assert!(output.status.success(), "{said}");
+    assert!(said.contains("This removes"), "{said}");
+    assert!(said.contains(DOOR), "{said}");
+    let nothing = does(folder, &["matter", "devices"])?;
+    assert!(nothing.contains("no Matter device"), "{nothing}");
+    // The lamp is reset, and is called as before.
+    drop(lamp.stop().await?);
+    let _lamp = Device::start(fresh()?, &network).await?;
+    let added = does(folder, &["matter", "add", OF_THE_FORGOTTEN])?;
+    assert!(added.contains(&format!("{LAMP} ")), "{added}");
+    home.stop().await?;
+    Ok(())
+}
+
+/// The home has a key for its Matter devices and nothing about them in its
+/// settings, and nobody gives it an order. It calls them all the same, also
+/// when they have nothing to show.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_home_that_has_a_key_calls_its_devices() -> TestResult {
+    let folder = Scratch::new()?;
+    let folder = folder.path();
+    let network = Network::by_hand();
+    let _air = OnAir::new(&network)?;
+    let mut memory = Memory::new(0xFFF1, 0x8000)?.talkative();
+    memory.discriminator = NUMBER_OF_THE_ODD_ONE;
+    let device = Device::start(memory, &network).await?;
+    let home = Program::run(folder, &[]).await?;
+    does(folder, &["matter", "add", OF_THE_ODD_ONE])?;
+    home.stop().await?;
+    is_so("nobody listens to it", || Ok(!device.is_watched())).await?;
+    let home = Program::run(folder, &[]).await?;
+    is_so("the home listens to it", || Ok(device.is_watched())).await?;
+    home.stop().await?;
     Ok(())
 }
 

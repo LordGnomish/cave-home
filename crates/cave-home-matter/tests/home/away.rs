@@ -601,7 +601,12 @@ async fn an_order_for_a_lock_is_for_now() -> TestResult {
     let (told, locked) = tokio::join!(house.call("lock.unlock", unlock.clone()), by_hand);
     let took = begin.elapsed();
     locked?;
-    assert!(told.is_err());
+    let why = told.err().ok_or("nobody has heard that")?.to_string();
+    assert!(
+        why.contains("nobody knows whether it has done that"),
+        "{why}"
+    );
+    assert!(why.contains("Look at the door"), "{why}");
     assert!(took < Duration::from_secs(15), "{took:?}");
     device.end_sessions().await;
     let before = device.sessions();
@@ -642,4 +647,67 @@ async fn an_order_for_a_lock_that_could_not_be_done_is_over() -> TestResult {
     house.is("lock.example_lamp", "locked").await?;
     house.call("lock.unlock", unlock).await?;
     house.is("lock.example_lamp", "unlocked").await
+}
+
+/// Some bridges have a name for something and never say it. The rest of what
+/// they have is there all the same.
+#[tokio::test]
+async fn what_a_device_can_never_say_hides_nothing_else() -> TestResult {
+    let mut memory = Memory::new(0xFFF1, 0x8000)?.with(1, &[0x000E], []);
+    for number in 10..13 {
+        let own = [
+            (6, 0, Value::Bool(true)),
+            (0x39, 3, Value::from("Bulb")),
+            (0x39, 5, Value::from(format!("Lamp {number}").as_str())),
+        ];
+        memory = memory.with(number, &[0x0100, 0x0013], own);
+    }
+    // FAILURE is what connectedhomeip says for it.
+    memory.hides.insert(at(11, 0x39, 3), 0x01);
+    let (house, _device) = House::with(memory).await?;
+    let ids = ["light.lamp_10", "light.lamp_11", "light.lamp_12"];
+    assert_eq!(house.entities(), ids);
+    let all = house.matter.devices().await;
+    assert!(all.iter().all(|one| one.is_there));
+    Ok(())
+}
+
+/// What a device cannot say does not keep the rest from being asked for, and
+/// it is not asked for ever: a device with a battery wakes up for that.
+#[tokio::test]
+async fn everything_a_device_did_not_say_has_its_turn() -> TestResult {
+    let id = "sensor.example_lamp_temperature";
+    let odd = (0..20).map(|number| (0x400, 0x1000 + number, Value::from(1_u8)));
+    let warm = [(0x402, 0, Value::Signed(2100))];
+    let sensor = Memory::new(0xFFF1, 0x8000)?.with(1, &[0x0302], warm.into_iter().chain(odd));
+    let (house, device) = House::with(sensor.talkative()).await?;
+    let before = device.questions().len();
+    for number in 0..20 {
+        device.hide(at(1, 0x400, 0x1000 + number));
+    }
+    device.hide(at(1, 0x402, 0));
+    device.forget_sessions();
+    house.is(id, "unknown").await?;
+    device.hide_nothing();
+    for number in 0..20 {
+        device.hide(at(1, 0x400, 0x1000 + number));
+    }
+    // Behind the first nine and the second nine, in the third question.
+    house.is(id, "21.0").await?;
+    assert_eq!(device.questions().split_off(before), [9, 9, 3]);
+    Ok(())
+}
+
+/// It says nothing by itself for a minute, and is busy when it is asked for
+/// the first time. That does not end it.
+#[tokio::test]
+async fn a_quiet_device_that_is_still_busy_is_asked_again() -> TestResult {
+    let warm = [(0x402, 0, Value::Signed(2100))];
+    let mut sensor = Memory::new(0xFFF1, 0x8000)?.with(1, &[0x0302], warm);
+    sensor.hides.insert(at(1, 0x402, 0), 0x9C);
+    let (house, device) = House::with(sensor).await?;
+    let before = device.questions().len();
+    until(|| device.questions().len() > before).await?;
+    device.hide_nothing();
+    house.is("sensor.example_lamp_temperature", "21.0").await
 }
