@@ -8,7 +8,7 @@
 //! in-memory store — the actual etcd/kine storage backend and the HTTP
 //! transport are deferred (see `parity.manifest.toml`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use crate::gvk::{self, GroupVersionResource};
 use crate::json::Value;
@@ -71,17 +71,109 @@ fn store_key(namespace: &str, name: &str) -> String {
     format!("{namespace}/{name}")
 }
 
+/// How much a registry holds. What is counted in bytes is counted as
+/// [`Value::weight`] does it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Limits {
+    /// The bytes of one object. Nothing larger can be made.
+    pub object: usize,
+    /// The bytes of all objects together. Without room nothing can be made and
+    /// nothing can grow; what is there can shrink and be deleted.
+    pub objects: usize,
+    /// The events in the history of each kind. The oldest ones go first.
+    pub events: usize,
+    /// The bytes of the history of each kind.
+    pub history: usize,
+}
+
+const MIB: usize = 1024 * 1024;
+
+impl Default for Limits {
+    /// For a hub with 1 GiB of memory, which has a home to run besides.
+    ///
+    /// A pod of 3 KiB of JSON weighs about 30 KiB. So there is room for about a
+    /// thousand of them, nine times as many as Kubernetes has on a node
+    /// (`maxPods`, 110). A watch looks for news four times a second and needs
+    /// the history for that long, or for as long as a program takes from its
+    /// list to its watch. The newest event always finds room in it.
+    fn default() -> Self {
+        Self {
+            object: 8 * MIB,
+            objects: 32 * MIB,
+            events: 1000,
+            history: 8 * MIB,
+        }
+    }
+}
+
+/// An object as it is stored.
+#[derive(Debug)]
+struct Stored {
+    object: Value,
+    weight: usize,
+    /// Its `resourceVersion`.
+    version: u64,
+}
+
+/// What has happened with the objects of a kind, as far back as there is room.
+#[derive(Debug, Default)]
+struct History {
+    events: VecDeque<WatchEvent>,
+    /// The bytes of the objects in it.
+    weight: usize,
+    /// The version of the newest event that is not in it any more.
+    forgotten: u64,
+}
+
+impl History {
+    fn add(&mut self, event: WatchEvent, limits: &Limits) {
+        self.weight += event.object.weight();
+        self.events.push_back(event);
+        while self.events.len() > limits.events || self.weight > limits.history {
+            let Some(oldest) = self.events.pop_front() else {
+                return;
+            };
+            self.weight -= oldest.object.weight();
+            self.forgotten = oldest.resource_version;
+        }
+    }
+
+    /// The events after `version`.
+    fn after(&self, version: u64) -> impl Iterator<Item = &WatchEvent> {
+        let seen = self
+            .events
+            .partition_point(|event| event.resource_version <= version);
+        self.events.range(seen..)
+    }
+}
+
+/// How far a watch has come ([`Registry::watch_from`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WatchPosition {
+    /// The version of what was looked at last.
+    after: u64,
+    /// While the objects that are there are told: up to which version.
+    objects_until: Option<u64>,
+}
+
 /// The registry: holds every registered resource's objects plus the global
-/// monotonic resourceVersion counter and a bounded watch-event history.
+/// monotonic resourceVersion counter and a watch-event history. All of it has
+/// an end ([`Limits`]).
 #[derive(Debug, Default)]
 pub struct Registry {
+    limits: Limits,
     /// gvr -> (`store_key` -> object)
-    stores: BTreeMap<GroupVersionResource, BTreeMap<String, Value>>,
+    stores: BTreeMap<GroupVersionResource, BTreeMap<String, Stored>>,
+    /// gvr -> (version -> `store_key`), for a watch that begins with the objects
+    /// in the order in which they have changed last
+    by_version: BTreeMap<GroupVersionResource, BTreeMap<u64, String>>,
+    /// The bytes of all objects together.
+    weight: usize,
     /// Monotonic resourceVersion counter (shared across all resources, as in
     /// upstream where it derives from a single etcd revision).
     rv: u64,
     /// Per-gvr ordered event history for watch replay.
-    history: BTreeMap<GroupVersionResource, Vec<WatchEvent>>,
+    history: BTreeMap<GroupVersionResource, History>,
     /// UID counter for server-assigned UIDs.
     uid_seq: u64,
 }
@@ -93,20 +185,114 @@ impl Registry {
         Self::default()
     }
 
+    /// An empty registry that holds as much as `limits` say.
+    #[must_use]
+    pub fn with_limits(limits: Limits) -> Self {
+        Self {
+            limits,
+            ..Self::default()
+        }
+    }
+
+    /// How much it holds.
+    #[must_use]
+    pub const fn limits(&self) -> Limits {
+        self.limits
+    }
+
+    /// The bytes of all objects together.
+    #[must_use]
+    pub const fn weight(&self) -> usize {
+        self.weight
+    }
+
+    /// The bytes of one object, none if it is not there.
+    #[must_use]
+    pub fn weight_of(&self, gvr: &GroupVersionResource, namespace: &str, name: &str) -> usize {
+        self.stored(gvr, &store_key(namespace, name))
+            .map_or(0, |stored| stored.weight)
+    }
+
+    /// The bytes of all objects of a kind.
+    #[must_use]
+    pub fn weight_of_kind(&self, gvr: &GroupVersionResource) -> usize {
+        let there = self.stores.get(gvr).into_iter().flat_map(BTreeMap::values);
+        there.map(|stored| stored.weight).sum()
+    }
+
+    /// The bytes of the history of a kind.
+    #[must_use]
+    pub fn history_weight(&self, gvr: &GroupVersionResource) -> usize {
+        self.history.get(gvr).map_or(0, |history| history.weight)
+    }
+
     /// The current global resourceVersion.
     #[must_use]
     pub const fn resource_version(&self) -> u64 {
         self.rv
     }
 
-    const fn next_rv(&mut self) -> u64 {
-        self.rv += 1;
-        self.rv
+    fn stored(&self, gvr: &GroupVersionResource, key: &str) -> Option<&Stored> {
+        self.stores.get(gvr)?.get(key)
     }
 
-    fn next_uid(&mut self) -> String {
-        self.uid_seq += 1;
-        format!("uid-{:08}", self.uid_seq)
+    /// Whether `object` can be stored as `key`, in the place of what is there.
+    fn check_room(&self, gvr: &GroupVersionResource, key: &str, object: &Value) -> Result<()> {
+        let weight = object.weight();
+        let before = self.stored(gvr, key).map_or(0, |stored| stored.weight);
+        if weight <= before {
+            return Ok(());
+        }
+        let Limits {
+            object, objects, ..
+        } = self.limits;
+        if weight > object {
+            return Err(Status::new(
+                StatusReason::RequestEntityTooLarge,
+                format!(
+                    "this object is too large: it takes {} KiB of memory, and one can have {} KiB",
+                    weight.div_ceil(1024),
+                    object / 1024
+                ),
+            ));
+        }
+        if self.weight - before + weight > objects {
+            return Err(Status::new(
+                StatusReason::InsufficientStorage,
+                format!(
+                    "there is no room for this: all objects of your home together can have {} KiB \
+                     of memory, so delete some first",
+                    objects / 1024
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Store `object`, which has the version `rv`, as `key`. That is an event of
+    /// this `kind`.
+    fn store(
+        &mut self,
+        gvr: &GroupVersionResource,
+        key: String,
+        object: Value,
+        kind: WatchEventKind,
+        rv: u64,
+    ) {
+        let stored = Stored {
+            weight: object.weight(),
+            object: object.clone(),
+            version: rv,
+        };
+        self.weight += stored.weight;
+        let versions = self.by_version.entry(gvr.clone()).or_default();
+        versions.insert(rv, key.clone());
+        let store = self.stores.entry(gvr.clone()).or_default();
+        if let Some(before) = store.insert(key, stored) {
+            self.weight -= before.weight;
+            versions.remove(&before.version);
+        }
+        self.record(gvr, kind, object, rv);
     }
 
     fn check_known(gvr: &GroupVersionResource) -> Result<bool> {
@@ -121,22 +307,24 @@ impl Registry {
         })
     }
 
+    /// Remember an event, and that `rv` is the version now.
     fn record(&mut self, gvr: &GroupVersionResource, kind: WatchEventKind, object: Value, rv: u64) {
-        self.history
-            .entry(gvr.clone())
-            .or_default()
-            .push(WatchEvent {
-                kind,
-                object,
-                resource_version: rv,
-            });
+        self.rv = rv;
+        let event = WatchEvent {
+            kind,
+            object,
+            resource_version: rv,
+        };
+        let history = self.history.entry(gvr.clone()).or_default();
+        history.add(event, &self.limits);
     }
 
     /// CREATE: reject a duplicate name (`AlreadyExists` 409). Assigns uid,
     /// resourceVersion, generation=1, and emits an Added event.
     ///
     /// # Errors
-    /// `NotFound` for unknown resource, `AlreadyExists` for a name collision.
+    /// `NotFound` for unknown resource, `AlreadyExists` for a name collision,
+    /// `RequestEntityTooLarge` and `InsufficientStorage` if there is no room.
     pub fn create(&mut self, gvr: &GroupVersionResource, mut object: Value) -> Result<Value> {
         let namespaced = Self::check_known(gvr)?;
         let mut m = meta::read_meta(&object);
@@ -150,23 +338,21 @@ impl Registry {
             )));
         }
         let key = store_key(&m.namespace, &m.name);
-        if self.stores.get(gvr).is_some_and(|s| s.contains_key(&key)) {
+        if self.stored(gvr, &key).is_some() {
             return Err(Status::already_exists(format!(
                 "{} \"{}\" already exists",
                 gvr.resource, m.name
             )));
         }
-        let rv = self.next_rv();
-        m.uid = self.next_uid();
+        let rv = self.rv + 1;
+        m.uid = format!("uid-{:08}", self.uid_seq + 1);
         m.resource_version = rv.to_string();
         m.generation = 1;
         m.deletion_timestamp = None;
         meta::write_meta(&mut object, &m);
-        self.stores
-            .entry(gvr.clone())
-            .or_default()
-            .insert(key, object.clone());
-        self.record(gvr, WatchEventKind::Added, object.clone(), rv);
+        self.check_room(gvr, &key, &object)?;
+        self.uid_seq += 1;
+        self.store(gvr, key, object.clone(), WatchEventKind::Added, rv);
         Ok(object)
     }
 
@@ -177,10 +363,8 @@ impl Registry {
     pub fn get(&self, gvr: &GroupVersionResource, namespace: &str, name: &str) -> Result<Value> {
         Self::check_known(gvr)?;
         let key = store_key(namespace, name);
-        self.stores
-            .get(gvr)
-            .and_then(|s| s.get(&key))
-            .cloned()
+        self.stored(gvr, &key)
+            .map(|stored| stored.object.clone())
             .ok_or_else(|| Status::not_found(format!("{} \"{name}\" not found", gvr.resource)))
     }
 
@@ -188,7 +372,8 @@ impl Registry {
     /// yields `Conflict` (409). Bumps generation when `.spec` changes.
     ///
     /// # Errors
-    /// `NotFound`, `Conflict`, or `Invalid`.
+    /// `NotFound`, `Conflict`, `Invalid`, or that there is no room as in
+    /// [`Self::create`].
     pub fn update(&mut self, gvr: &GroupVersionResource, mut object: Value) -> Result<Value> {
         Self::check_known(gvr)?;
         let incoming = meta::read_meta(&object);
@@ -197,10 +382,8 @@ impl Registry {
         }
         let key = store_key(&incoming.namespace, &incoming.name);
         let existing = self
-            .stores
-            .get(gvr)
-            .and_then(|s| s.get(&key))
-            .cloned()
+            .stored(gvr, &key)
+            .map(|stored| stored.object.clone())
             .ok_or_else(|| {
                 Status::not_found(format!("{} \"{}\" not found", gvr.resource, incoming.name))
             })?;
@@ -214,7 +397,7 @@ impl Registry {
             )));
         }
 
-        let rv = self.next_rv();
+        let rv = self.rv + 1;
         let mut new_meta = current.clone();
         new_meta.resource_version = rv.to_string();
         // Carry forward the new mutable metadata the client may have changed
@@ -225,11 +408,8 @@ impl Registry {
             new_meta.generation = current.generation + 1;
         }
         meta::write_meta(&mut object, &new_meta);
-        self.stores
-            .entry(gvr.clone())
-            .or_default()
-            .insert(key, object.clone());
-        self.record(gvr, WatchEventKind::Modified, object.clone(), rv);
+        self.check_room(gvr, &key, &object)?;
+        self.store(gvr, key, object.clone(), WatchEventKind::Modified, rv);
         Ok(object)
     }
 
@@ -243,7 +423,8 @@ impl Registry {
     /// submission omits `.status`, the stored status is cleared.
     ///
     /// # Errors
-    /// `NotFound`, `Conflict`, or `Invalid`.
+    /// `NotFound`, `Conflict`, `Invalid`, or that there is no room as in
+    /// [`Self::create`].
     pub fn update_status(&mut self, gvr: &GroupVersionResource, object: Value) -> Result<Value> {
         Self::check_known(gvr)?;
         let incoming = meta::read_meta(&object);
@@ -252,10 +433,8 @@ impl Registry {
         }
         let key = store_key(&incoming.namespace, &incoming.name);
         let mut stored = self
-            .stores
-            .get(gvr)
-            .and_then(|s| s.get(&key))
-            .cloned()
+            .stored(gvr, &key)
+            .map(|stored| stored.object.clone())
             .ok_or_else(|| {
                 Status::not_found(format!("{} \"{}\" not found", gvr.resource, incoming.name))
             })?;
@@ -286,15 +465,12 @@ impl Registry {
         }
 
         // Bump resourceVersion; generation is left untouched (spec unchanged).
-        let rv = self.next_rv();
+        let rv = self.rv + 1;
         let mut new_meta = current;
         new_meta.resource_version = rv.to_string();
         meta::write_meta(&mut stored, &new_meta);
-        self.stores
-            .entry(gvr.clone())
-            .or_default()
-            .insert(key, stored.clone());
-        self.record(gvr, WatchEventKind::Modified, stored.clone(), rv);
+        self.check_room(gvr, &key, &stored)?;
+        self.store(gvr, key, stored.clone(), WatchEventKind::Modified, rv);
         Ok(stored)
     }
 
@@ -303,7 +479,7 @@ impl Registry {
     /// object inherits the stored resourceVersion, so it never self-conflicts).
     ///
     /// # Errors
-    /// `NotFound` or `Invalid`.
+    /// `NotFound`, `Invalid`, or that there is no room as in [`Self::create`].
     pub fn patch_merge(
         &mut self,
         gvr: &GroupVersionResource,
@@ -313,13 +489,15 @@ impl Registry {
     ) -> Result<Value> {
         let existing = self.get(gvr, namespace, name)?;
         let patched = patch::apply_merge_patch(&existing, patch_doc);
-        Ok(self.apply_patched(gvr, namespace, name, &existing, patched))
+        let patched = self.patched(&existing, patched);
+        self.check_room(gvr, &store_key(namespace, name), &patched)?;
+        Ok(self.store_patched(gvr, namespace, name, patched))
     }
 
     /// PATCH with an RFC 6902 JSON Patch op list.
     ///
     /// # Errors
-    /// `NotFound` or `Invalid`.
+    /// `NotFound`, `Invalid`, or that there is no room as in [`Self::create`].
     pub fn patch_json(
         &mut self,
         gvr: &GroupVersionResource,
@@ -329,37 +507,58 @@ impl Registry {
     ) -> Result<Value> {
         let existing = self.get(gvr, namespace, name)?;
         let patched = patch::apply_json_patch(&existing, ops)?;
-        Ok(self.apply_patched(gvr, namespace, name, &existing, patched))
+        let patched = self.patched(&existing, patched);
+        self.check_room(gvr, &store_key(namespace, name), &patched)?;
+        Ok(self.store_patched(gvr, namespace, name, patched))
     }
 
-    /// Store `patched` in place of `existing`: keep the stored uid, take the
-    /// next resourceVersion, bump the generation if the spec changed, and
-    /// record a Modified event. Returns the object as stored.
-    fn apply_patched(
+    /// [`Self::patch_merge`] for what the home itself has to say about an object:
+    /// where it runs, and how it is. There is always room for that, or the home
+    /// would do the same again and again. It is a few times what the object
+    /// itself takes at most, and counts like everything else, so nobody finds
+    /// room for a new object before there is some again.
+    ///
+    /// # Errors
+    /// `NotFound`.
+    pub fn patch_by_home(
         &mut self,
         gvr: &GroupVersionResource,
         namespace: &str,
         name: &str,
-        existing: &Value,
-        mut patched: Value,
-    ) -> Value {
+        patch_doc: &Value,
+    ) -> Result<Value> {
+        let existing = self.get(gvr, namespace, name)?;
+        let patched = patch::apply_merge_patch(&existing, patch_doc);
+        let patched = self.patched(&existing, patched);
+        Ok(self.store_patched(gvr, namespace, name, patched))
+    }
+
+    /// `patched` as it takes the place of `existing`: with the stored uid, the
+    /// next resourceVersion, and another generation if the spec changed.
+    fn patched(&self, existing: &Value, mut patched: Value) -> Value {
         let current = meta::read_meta(existing);
-        let rv = self.next_rv();
         let mut new_meta = meta::read_meta(&patched);
         new_meta.uid.clone_from(&current.uid);
-        new_meta.resource_version = rv.to_string();
+        new_meta.resource_version = (self.rv + 1).to_string();
         new_meta.generation = if meta::spec_changed(existing, &patched) {
             current.generation + 1
         } else {
             current.generation
         };
         meta::write_meta(&mut patched, &new_meta);
-        let key = store_key(namespace, name);
-        self.stores
-            .entry(gvr.clone())
-            .or_default()
-            .insert(key, patched.clone());
-        self.record(gvr, WatchEventKind::Modified, patched.clone(), rv);
+        patched
+    }
+
+    /// Store what [`Self::patched`] has made, and record a Modified event.
+    fn store_patched(
+        &mut self,
+        gvr: &GroupVersionResource,
+        namespace: &str,
+        name: &str,
+        patched: Value,
+    ) -> Value {
+        let (key, rv) = (store_key(namespace, name), self.rv + 1);
+        self.store(gvr, key, patched.clone(), WatchEventKind::Modified, rv);
         patched
     }
 
@@ -388,23 +587,24 @@ impl Registry {
             let mut object = existing;
             let mut m = meta_now;
             if m.deletion_timestamp.is_none() {
-                let rv = self.next_rv();
+                let rv = self.rv + 1;
                 m.deletion_timestamp = Some(format!("delete-requested@rv-{rv}"));
                 m.resource_version = rv.to_string();
                 meta::write_meta(&mut object, &m);
-                self.stores
-                    .entry(gvr.clone())
-                    .or_default()
-                    .insert(key, object.clone());
-                self.record(gvr, WatchEventKind::Modified, object.clone(), rv);
+                // It says that it is going, for which there is always room.
+                self.store(gvr, key, object.clone(), WatchEventKind::Modified, rv);
             }
             return Ok((object, false));
         }
 
         // No finalizers: actually remove.
-        let rv = self.next_rv();
-        if let Some(s) = self.stores.get_mut(gvr) {
-            s.remove(&key);
+        let rv = self.rv + 1;
+        let store = self.stores.get_mut(gvr);
+        if let Some(gone) = store.and_then(|store| store.remove(&key)) {
+            self.weight -= gone.weight;
+            if let Some(versions) = self.by_version.get_mut(gvr) {
+                versions.remove(&gone.version);
+            }
         }
         self.record(gvr, WatchEventKind::Deleted, existing.clone(), rv);
         Ok((existing, true))
@@ -422,6 +622,7 @@ impl Registry {
             .get(gvr)
             .map(|s| {
                 s.values()
+                    .map(|stored| &stored.object)
                     .filter(|o| {
                         let m = meta::read_meta(o);
                         opts.namespace.as_ref().is_none_or(|ns| &m.namespace == ns)
@@ -464,27 +665,125 @@ impl Registry {
         })
     }
 
+    /// All objects of a kind, by namespace and name, without a copy of them. None
+    /// for an unknown resource.
+    pub fn objects<'a>(
+        &'a self,
+        gvr: &GroupVersionResource,
+    ) -> impl Iterator<Item = &'a Value> + use<'a> {
+        let there = self.stores.get(gvr).into_iter().flat_map(BTreeMap::values);
+        there.map(|stored| &stored.object)
+    }
+
     /// WATCH replay: every event for `gvr` strictly newer than
     /// `after_resource_version`, in order.
     ///
+    /// After 0 that is everything there has been. If the history does not go
+    /// back to that any more it is what there is now, each object as `Added`.
+    ///
     /// # Errors
-    /// `NotFound` for unknown resource.
+    /// `NotFound` for unknown resource, and `Expired` if the history does not
+    /// know the version, as in [`Self::watch_from`].
     pub fn watch_since(
         &self,
         gvr: &GroupVersionResource,
         after_resource_version: u64,
     ) -> Result<Vec<WatchEvent>> {
         Self::check_known(gvr)?;
-        Ok(self
-            .history
-            .get(gvr)
-            .map(|h| {
-                h.iter()
-                    .filter(|e| e.resource_version > after_resource_version)
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default())
+        let history = self.history.get(gvr);
+        let is_known = self.check_version(gvr, after_resource_version);
+        if after_resource_version > 0 {
+            is_known?;
+        } else if is_known.is_err() {
+            let there = self.stores.get(gvr).into_iter().flat_map(BTreeMap::values);
+            let mut there: Vec<_> = there
+                .map(|stored| WatchEvent {
+                    kind: WatchEventKind::Added,
+                    object: stored.object.clone(),
+                    resource_version: stored.version,
+                })
+                .collect();
+            there.sort_by_key(|event| event.resource_version);
+            return Ok(there);
+        }
+        let events = history.map(|history| history.after(after_resource_version));
+        Ok(events.into_iter().flatten().cloned().collect())
+    }
+
+    /// Whether everything that has happened after `version` is known.
+    fn check_version(&self, gvr: &GroupVersionResource, version: u64) -> Result<()> {
+        let forgotten = self.history.get(gvr).map_or(0, |history| history.forgotten);
+        // The versions begin anew when the home starts, so a newer one is from
+        // before that.
+        if (forgotten..=self.rv).contains(&version) {
+            return Ok(());
+        }
+        Err(Status::new(
+            StatusReason::Expired,
+            format!(
+                "too much has happened since version {version}: list the {} again",
+                gvr.resource
+            ),
+        ))
+    }
+
+    /// Where a watch begins that has seen everything up to `version`. After 0
+    /// it begins with the objects that are there, in the order in which they
+    /// have changed last, and goes on with what happens (Kubernetes API
+    /// Concepts, "Semantics for watch").
+    ///
+    /// # Errors
+    /// `NotFound` for unknown resource, and `Expired` if the history does not go
+    /// back to `version`, or the home has started since then.
+    pub fn watch_from(&self, gvr: &GroupVersionResource, version: u64) -> Result<WatchPosition> {
+        Self::check_known(gvr)?;
+        let objects_until = (version == 0).then_some(self.rv);
+        if objects_until.is_none() {
+            self.check_version(gvr, version)?;
+        }
+        Ok(WatchPosition {
+            after: version,
+            objects_until,
+        })
+    }
+
+    /// What a watch at `position` tells next, if there is something: what has
+    /// happened, and the object. The position is behind it then. Objects that
+    /// the watch is not `about` are left out.
+    ///
+    /// # Errors
+    /// `Expired` if more has happened than the history holds since somebody
+    /// looked last.
+    pub fn watch_next(
+        &self,
+        gvr: &GroupVersionResource,
+        position: &mut WatchPosition,
+        about: impl Fn(&Value) -> bool,
+    ) -> Result<Option<(WatchEventKind, &Value)>> {
+        if let Some(until) = position.objects_until {
+            let versions = self.by_version.get(gvr).into_iter();
+            let next = versions
+                .flat_map(|versions| versions.range(position.after..=until))
+                .filter(|(version, _)| **version > position.after)
+                .filter_map(|(_, key)| self.stored(gvr, key))
+                .find(|stored| about(&stored.object));
+            if let Some(next) = next {
+                position.after = next.version;
+                return Ok(Some((WatchEventKind::Added, &next.object)));
+            }
+            *position = WatchPosition {
+                after: until,
+                objects_until: None,
+            };
+        }
+        self.check_version(gvr, position.after)?;
+        let events = self.history.get(gvr).map(|it| it.after(position.after));
+        let next = events
+            .into_iter()
+            .flatten()
+            .find(|event| about(&event.object));
+        position.after = next.map_or(self.rv, |event| event.resource_version);
+        Ok(next.map(|event| (event.kind, &event.object)))
     }
 
     /// Convenience: read metadata of a stored object (None if absent).
@@ -495,10 +794,8 @@ impl Registry {
         namespace: &str,
         name: &str,
     ) -> Option<ObjectMeta> {
-        self.stores
-            .get(gvr)
-            .and_then(|s| s.get(&store_key(namespace, name)))
-            .map(meta::read_meta)
+        self.stored(gvr, &store_key(namespace, name))
+            .map(|stored| meta::read_meta(&stored.object))
     }
 }
 
@@ -1064,6 +1361,338 @@ mod tests {
             r.get(&pods(), "default", "q"),
             Err(Status::not_found("pods \"q\" not found"))
         );
+        Ok(())
+    }
+
+    // --- the end of the history, and of all objects ---------------------------
+
+    /// A pod called `name` with a note of so many letters.
+    fn noted(name: &str, letters: usize) -> Value {
+        let mut pod = pod("default", name);
+        pod.insert("note", Value::from("x".repeat(letters)));
+        pod
+    }
+
+    /// Room for three events of each kind, and for a good many bytes.
+    fn three_events() -> Registry {
+        Registry::with_limits(Limits {
+            events: 3,
+            ..Limits::default()
+        })
+    }
+
+    /// What a watch from `after` tells until it has nothing more to tell.
+    fn told(r: &Registry, after: u64) -> Result<Vec<(WatchEventKind, String)>> {
+        let mut position = r.watch_from(&pods(), after)?;
+        let mut told = Vec::new();
+        while let Some((kind, object)) = r.watch_next(&pods(), &mut position, |_| true)? {
+            told.push((kind, meta::read_meta(object).name));
+        }
+        Ok(told)
+    }
+
+    #[test]
+    fn the_history_of_a_kind_has_so_many_events_and_not_one_more() -> TestResult {
+        let mut r = three_events();
+        let services = GroupVersionResource::new("", "v1", "services");
+        r.create(&services, pod("default", "s"))?; // rv 1
+        for name in ["a", "b", "c", "d", "e"] {
+            r.create(&pods(), pod("default", name))?; // rv 2 to 6
+        }
+        let expired = |after| match r.watch_since(&pods(), after) {
+            Err(status) => Some((status.reason, status.code)),
+            Ok(_) => None,
+        };
+        // The events 4, 5 and 6 are there. Whoever has seen 3 misses nothing.
+        for after in [1, 2] {
+            assert_eq!(
+                expired(after),
+                Some((StatusReason::Expired, 410)),
+                "{after}"
+            );
+            assert_eq!(told(&r, after).map_err(|s| s.code), Err(410), "{after}");
+        }
+        for (after, events) in [(3, 3), (4, 2), (6, 0)] {
+            assert_eq!(r.watch_since(&pods(), after)?.len(), events, "{after}");
+            assert_eq!(told(&r, after)?.len(), events, "{after}");
+        }
+        // Each kind has a history of its own.
+        assert_eq!(r.watch_since(&services, 1)?.len(), 0);
+        assert_eq!(r.watch_since(&services, 0)?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn the_history_of_a_kind_has_so_many_bytes_and_not_one_more() -> TestResult {
+        let weight = Registry::new().create(&pods(), noted("a", 1000))?.weight();
+        for (history, events) in [(3 * weight, 3), (3 * weight - 1, 2)] {
+            let mut r = Registry::with_limits(Limits {
+                history,
+                ..Limits::default()
+            });
+            for name in ["a", "b", "c", "d", "e"] {
+                r.create(&pods(), noted(name, 1000))?;
+            }
+            assert_eq!(r.history_weight(&pods()), events * weight);
+            assert_eq!(r.watch_since(&pods(), 5 - events as u64)?.len(), events);
+            assert!(r.watch_since(&pods(), 4 - events as u64).is_err());
+        }
+        Ok(())
+    }
+
+    /// What is made and deleted again leaves nothing behind but that.
+    #[test]
+    fn what_was_deleted_does_not_stay() -> TestResult {
+        let mut r = Registry::new();
+        let limits = Limits::default();
+        for number in 0..60 {
+            let name = format!("pod-{number}");
+            r.create(&pods(), noted(&name, 3_000_000))?;
+            r.delete(&pods(), "default", &name)?;
+        }
+        assert_eq!(r.weight(), 0);
+        assert!(r.by_version.values().all(BTreeMap::is_empty));
+        let history = r.history_weight(&pods());
+        assert!(history <= limits.history, "{history}");
+        Ok(())
+    }
+
+    /// Whoever does not say from when hears what is there, as in Kubernetes
+    /// ("Get State and Start at Any"), however much has happened before.
+    #[test]
+    fn a_watch_from_the_beginning_tells_what_is_there() -> TestResult {
+        use WatchEventKind::{Added, Deleted, Modified};
+        let mut r = three_events();
+        for name in ["d", "c", "b", "a"] {
+            r.create(&pods(), pod("default", name))?;
+        }
+        r.delete(&pods(), "default", "c")?;
+        r.patch_merge(&pods(), "default", "d", &Value::object())?;
+        // In the order in which they have changed last.
+        let names: Vec<_> = r.watch_since(&pods(), 0)?;
+        let names: Vec<_> = names
+            .iter()
+            .map(|event| (event.kind, meta::read_meta(&event.object).name))
+            .collect();
+        let there = ["b", "a", "d"].map(|name| (Added, name.to_owned()));
+        assert_eq!(names, there);
+        assert_eq!(told(&r, 0)?, there);
+
+        // And then what happens, also in between.
+        let mut position = r.watch_from(&pods(), 0)?;
+        let next = |r: &Registry, position: &mut WatchPosition| {
+            let next = r.watch_next(&pods(), position, |_| true)?;
+            Ok::<_, Status>(next.map(|(kind, object)| (kind, meta::read_meta(object).name)))
+        };
+        assert_eq!(next(&r, &mut position)?, Some((Added, "b".into())));
+        r.delete(&pods(), "default", "a")?;
+        r.patch_merge(&pods(), "default", "d", &Value::object())?;
+        assert_eq!(next(&r, &mut position)?, Some((Deleted, "a".into())));
+        assert_eq!(next(&r, &mut position)?, Some((Modified, "d".into())));
+        assert_eq!(next(&r, &mut position)?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_watch_that_was_left_behind_hears_that() -> TestResult {
+        let mut r = three_events();
+        r.create(&pods(), pod("default", "a"))?;
+        let mut left_behind = r.watch_from(&pods(), 1)?;
+        let mut goes_along = left_behind;
+        let mut is_about_others = left_behind;
+        for number in 0..10 {
+            r.create(&pods(), pod("default", &format!("pod-{number}")))?;
+            let next = r.watch_next(&pods(), &mut goes_along, |_| true)?;
+            assert!(next.is_some(), "{number}");
+            // What is about something else has been looked at as well.
+            let next = r.watch_next(&pods(), &mut is_about_others, |_| false)?;
+            assert_eq!(next, None);
+        }
+        let next = r.watch_next(&pods(), &mut left_behind, |_| true);
+        assert_eq!(next.map_err(|s| s.reason), Err(StatusReason::Expired));
+        Ok(())
+    }
+
+    /// The versions begin anew with every start of the home.
+    #[test]
+    fn a_version_from_before_the_start_is_not_known() -> TestResult {
+        let mut r = Registry::new();
+        r.create(&pods(), pod("default", "a"))?;
+        assert!(r.watch_from(&pods(), 1).is_ok());
+        for known in [
+            r.watch_from(&pods(), 2).err(),
+            r.watch_since(&pods(), 2).err(),
+        ] {
+            assert_eq!(known.map(|s| s.code), Some(410));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn all_objects_together_have_so_many_bytes_and_not_one_more() -> TestResult {
+        let weight = Registry::new().create(&pods(), noted("a", 1000))?.weight();
+        for (objects, fits) in [(3 * weight, true), (3 * weight - 1, false)] {
+            let mut r = Registry::with_limits(Limits {
+                objects,
+                ..Limits::default()
+            });
+            let services = GroupVersionResource::new("", "v1", "services");
+            r.create(&pods(), noted("a", 1000))?;
+            r.create(&services, noted("b", 1000))?;
+            let version = r.resource_version();
+            let third = r.create(&pods(), noted("c", 1000));
+            assert_eq!(third.is_ok(), fits);
+            if let Err(status) = third {
+                assert_eq!(status.reason, StatusReason::InsufficientStorage);
+                assert_eq!(status.code, 507);
+                assert_eq!(r.resource_version(), version);
+                assert!(r.get(&pods(), "default", "c").is_err());
+                // There is room again when something is gone.
+                r.delete(&services, "default", "b")?;
+                r.create(&pods(), noted("c", 1000))?;
+            }
+            // What does not grow can change, and what grows cannot.
+            let longer = obj([("note", Value::from("x".repeat(3 * weight)))]);
+            let shorter = obj([("note", Value::from("x"))]);
+            let grown = r.patch_merge(&pods(), "default", "a", &longer);
+            assert_eq!(grown.map_err(|s| s.code), Err(507));
+            let mut grown = r.get(&pods(), "default", "a")?;
+            grown.insert("note", Value::from("x".repeat(3 * weight)));
+            assert_eq!(
+                r.update(&pods(), grown.clone()).map_err(|s| s.code),
+                Err(507)
+            );
+            grown.insert("status", Value::from("x".repeat(3 * weight)));
+            let status = r.update_status(&pods(), grown);
+            assert_eq!(status.map_err(|s| s.code), Err(507));
+            r.patch_merge(&pods(), "default", "a", &shorter)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_bytes_of_all_objects_are_counted_as_they_come_and_go() -> TestResult {
+        let mut r = Registry::new();
+        let sum = |r: &Registry| {
+            let there = r.list(&pods(), &ListOptions::default())?.items;
+            Ok::<usize, Status>(there.iter().map(Value::weight).sum())
+        };
+        r.create(&pods(), noted("a", 10))?;
+        r.create(&pods(), noted("b", 1000))?;
+        assert_eq!(r.weight(), sum(&r)?);
+        let long = obj([("note", Value::from("x".repeat(5000)))]);
+        r.patch_merge(&pods(), "default", "a", &long)?;
+        assert_eq!(r.weight(), sum(&r)?);
+        let mut b = r.get(&pods(), "default", "b")?;
+        b.insert("status", Value::from("fine"));
+        b.insert("metadata", {
+            let mut meta = b.get("metadata").cloned().ok_or("no metadata")?;
+            meta.insert("finalizers", Value::Array(vec![Value::from("wait")]));
+            meta
+        });
+        let b = r.update(&pods(), b)?;
+        assert_eq!(r.weight(), sum(&r)?);
+        r.update_status(&pods(), b)?;
+        assert_eq!(r.weight(), sum(&r)?);
+        // It waits for somebody, and is still there.
+        r.delete(&pods(), "default", "b")?;
+        assert_eq!(r.weight(), sum(&r)?);
+        r.delete(&pods(), "default", "a")?;
+        assert_eq!(r.weight(), sum(&r)?);
+        assert_eq!(r.weight_of(&pods(), "default", "b"), r.weight());
+        assert_eq!(r.weight_of(&pods(), "default", "a"), 0);
+        assert_eq!(r.weight_of_kind(&pods()), r.weight());
+        let services = GroupVersionResource::new("", "v1", "services");
+        assert_eq!(r.weight_of_kind(&services), 0);
+        Ok(())
+    }
+
+    /// An object that is going says so, and can be a little more than there is
+    /// room for. Whoever is waited for can still let it go.
+    #[test]
+    fn an_object_that_is_going_can_change_without_room() -> TestResult {
+        let mut waited_for = noted("a", 1000);
+        let finalizers = obj([
+            ("name", Value::from("a")),
+            ("namespace", Value::from("default")),
+            ("finalizers", Value::Array(vec![Value::from("wait")])),
+        ]);
+        waited_for.insert("metadata", finalizers);
+        let made = Registry::new().create(&pods(), waited_for.clone())?;
+        let mut r = Registry::with_limits(Limits {
+            objects: made.weight(),
+            ..Limits::default()
+        });
+        r.create(&pods(), waited_for)?;
+        let (mut object, is_gone) = r.delete(&pods(), "default", "a")?;
+        assert!(!is_gone && r.weight() > r.limits().objects);
+        object.insert("note", Value::from("x".repeat(999)));
+        r.update(&pods(), object)?;
+        assert!(r.weight() > r.limits().objects);
+        Ok(())
+    }
+
+    #[test]
+    fn one_object_has_so_many_bytes_and_not_one_more() -> TestResult {
+        let weight = Registry::new().create(&pods(), noted("a", 1000))?.weight();
+        for (object, code) in [(weight, None), (weight - 1, Some(413))] {
+            let mut r = Registry::with_limits(Limits {
+                object,
+                ..Limits::default()
+            });
+            let made = r.create(&pods(), noted("a", 1000));
+            assert_eq!(made.err().map(|s| s.code), code);
+            r.create(&pods(), noted("b", 0))?;
+            let long = obj([("note", Value::from("x".repeat(weight)))]);
+            let grown = r.patch_merge(&pods(), "default", "b", &long);
+            assert_eq!(
+                grown.map_err(|s| s.reason),
+                Err(StatusReason::RequestEntityTooLarge)
+            );
+        }
+        Ok(())
+    }
+
+    /// The home says how an object is, also when nobody else finds room.
+    #[test]
+    fn what_the_home_says_about_an_object_always_finds_room() -> TestResult {
+        let weight = Registry::new().create(&pods(), noted("a", 0))?.weight();
+        let mut r = Registry::with_limits(Limits {
+            objects: weight,
+            ..Limits::default()
+        });
+        r.create(&pods(), noted("a", 0))?;
+        let status = obj([("status", obj([("phase", Value::from("Running"))]))]);
+        let refused = r.patch_merge(&pods(), "default", "a", &status);
+        assert_eq!(refused.map_err(|s| s.code), Err(507));
+        let told = r.patch_by_home(&pods(), "default", "a", &status)?;
+        assert_eq!(told.pointer("status.phase"), Some(&Value::from("Running")));
+        assert_eq!(r.weight(), told.weight());
+        // It counts, so there is no more room for others than before.
+        let more = r.create(&pods(), noted("b", 0));
+        assert_eq!(more.map_err(|s| s.code), Err(507));
+        Ok(())
+    }
+
+    /// Each step looks at one object, however many there are.
+    #[test]
+    fn a_watch_of_many_objects_begins_quickly() -> TestResult {
+        let mut r = Registry::new();
+        for number in 0..5000 {
+            r.create(&pods(), pod("default", &format!("pod-{number}")))?;
+        }
+        let looked_at = std::cell::Cell::new(0);
+        let mut position = r.watch_from(&pods(), 0)?;
+        let about = |_: &Value| {
+            looked_at.set(looked_at.get() + 1);
+            true
+        };
+        for number in 0..5000 {
+            let next = r.watch_next(&pods(), &mut position, about)?;
+            let (_, object) = next.ok_or("it is over")?;
+            assert_eq!(meta::read_meta(object).name, format!("pod-{number}"));
+        }
+        assert_eq!(looked_at.get(), 5000);
         Ok(())
     }
 }

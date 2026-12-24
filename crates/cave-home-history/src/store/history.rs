@@ -253,7 +253,7 @@ impl History {
                 log.tell(Op::Describe {
                     entity: entity.clone(),
                     at,
-                    description: new.clone(),
+                    description: new,
                 });
             }
             let value = change.value.clone();

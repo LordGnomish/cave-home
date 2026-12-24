@@ -42,6 +42,9 @@ pub struct Pace {
     pub ask_idle: Duration,
     /// How long a robot on the broker has to say everything about itself.
     pub settling: Duration,
+    /// How long the home looks by itself which robot it is that has the name of
+    /// several, before it tells a person.
+    pub patience: Duration,
     /// The port of a robot that has only said its address.
     pub port: u16,
 }
@@ -55,6 +58,7 @@ impl Default for Pace {
             ask_busy: Duration::from_secs(60),
             ask_idle: Duration::from_secs(30 * 60),
             settling: Duration::from_millis(200),
+            patience: Duration::from_secs(120),
             port: 80,
         }
     }
@@ -366,7 +370,9 @@ impl Link {
             return Err(Fault::SomethingElse("it does not say who it is".to_owned()));
         }
         let topic = self.topic(&system).await?;
-        if self.expected.is_some() && self.expected != topic {
+        // One that was here before is the same one, whatever it is called now.
+        let is_known = self.facts.lock().ids.system.as_ref() == Some(&system);
+        if !is_known && self.expected.is_some() && self.expected != topic {
             return Err(Fault::SomethingElse("it is another robot".to_owned()));
         }
         let mut facts = Facts {
