@@ -150,3 +150,9 @@ also    = [
 edition = "not written down"
 look    = "https://developer.ui.com"
 looked  = 2026-06-07
+
+[[exception]]
+upstream = "emontnemery/hatasmota"
+crate    = "cave-home-devices"
+reason   = "Home Assistant 2026.12.3 asks for 0.10.2, and lamps are compared with that."
+until    = 2027-02-14
