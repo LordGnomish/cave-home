@@ -129,7 +129,7 @@
 //! | 4 | a decimal number: entity, time, how many decimals in a byte, its digits as a signed number |
 //! | 5 | another number: entity, time, the eight bytes of an `f64` |
 //! | 6 | a word: entity, time, a text |
-//! | 7 | an entity has another id, or none any more: a number, 0, the id as a text, the new one or an empty text; it is about all that was told before, and about the files with a lower number than that |
+//! | 7 | an entity has another id, or none any more: a number, 0, the id as a text, the new one or an empty text; it is about all that was told before, and about the files with a lower number than that. As long as there is such a file, it is told again at the beginning of the next log, and is not about what was told in between |
 //!
 //! where a time is a signed number, the difference to the time before in the
 //! same record.
@@ -190,7 +190,8 @@
 //! hour, of the quarter of an hour at which it begins, written as a time; a `1` if the number was known all the time, or a `0` and
 //! for how many milliseconds in 22 bits; how often it changed, written as a
 //! time; and four numbers: the average, the smallest, the largest and the
-//! growth of a meter or, of an angle, how far its directions agree (0 to 1).
+//! growth of a meter or, of an angle, how far its directions agree (more than 0, to 1; 0 when that is not
+//! known).
 //! Each of these five goes on from its own one before. The
 //! average is rounded to two decimals more than the device says.
 

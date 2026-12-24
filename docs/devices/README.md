@@ -22,10 +22,12 @@ its name leads there.
 | What the roof gives and the house takes | [`energy:`](energy.md) |
 | Devices with [ESPHome](esphome.md) | `esphome:` |
 | [Busch-Jaeger free@home](free-at-home.md) | `freeathome:` |
+| Awnings, blinds, gates and garage doors of Somfy | [`somfy:`](somfy.md) |
+| A garage door with OpenGarage | [`opengarage:`](opengarage.md) |
 | [Calendars](calendars.md): the days of the bins, the family | `calendar:` |
 | Switches, numbers and texts of your own, counters, timers, weekly plans, scenes, scripts | [`input_boolean:`, `timer:`, `scene:` and others](helpers.md) |
 | Several things as one: lamps, blinds, people, the mean of some sensors | [`group:` and `platform: group`](groups.md) |
-| What has happened | `recorder:` |
+| [What has happened](history.md) | `recorder:` |
 | New devices | nothing: `sudo cave-home found` shows them. [`finder:`](finding.md) says where to look |
 | Messages to your phones | [`notifications.yaml`](../../crates/cave-home-notify/src/lib.rs) |
 
