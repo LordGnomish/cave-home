@@ -35,6 +35,17 @@ written anew:
 | `utils.py` | How a device makes a warm and a cold white of one value, and which value comes closest to two of them. |
 | `wled.py` | A question goes out up to three times when the connection is lost. The lists are asked for again when a device has started again, which `uptime` tells to about two seconds, and the configuration also when its lights can show something else. A device that had no memory for what it wanted to say over the WebSocket is asked for it once. |
 
+Two of these facts are in no page above, and the comments of the library say that
+WLED 16.0 has them like that: which types of lights have both kinds of white, and
+how a device mixes the two. They were taken from the library and nowhere else.
+
+## The licences
+
+Looked up on 2026-12-24. The pages above are MIT
+([`wled/WLED-Docs`](https://github.com/wled/WLED-Docs)), and so is the library. The
+firmware was MIT up to 0.15.0-b6 and is EUPL-1.2 since 0.15.0-b7: nothing of it may
+be read for this crate, whichever release it is.
+
 ## The behaviour in the home
 
 Read in Home Assistant (Apache-2.0), and written anew:

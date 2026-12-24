@@ -64,6 +64,9 @@ the e2e suite swaps in the real transport against `wiremock`.
 
 ## 4-track
 
+(2026-12-24: `cavehomectl` and its crate are gone, `unifi live` with them. No
+program uses this crate at the moment; its own tests do.)
+
 1. **Crate** — `cave-home-unifi` (above).
 2. **CLI** — `cave-home-cli` now depends on the crate; `main.rs` routes `unifi`
    through `run_matched` (was a no-op stub). New **`cavehomectl unifi live

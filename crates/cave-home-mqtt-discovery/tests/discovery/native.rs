@@ -56,6 +56,110 @@ async fn a_device_the_hub_speaks_to_itself_is_not_added_again() -> TestResult {
     hub.stop().await
 }
 
+/// A robot vacuum has no hardware address here. It is known by its own id and by
+/// its name on the broker, and it introduces itself with that name.
+#[tokio::test]
+async fn a_robot_the_hub_speaks_to_itself_is_not_added_again() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let device = hub.device("robot").await?;
+    let says = |name: &str| {
+        json!({
+            "name": name, "command_topic": "c", "state_topic": "s", "unique_id": name,
+            "device": { "name": "Robot", "identifiers": [name] },
+        })
+    };
+    for name in ["Robbie", "PlainBlueFox", "Rob"] {
+        let topic = format!("homeassistant/vacuum/{name}/config");
+        device.say(&topic, says(name)).await?;
+    }
+    let (robbie, fox) = ("vacuum.robot_robbie", "vacuum.robot_plainbluefox");
+    hub.until("all three are there", |hub| hub.ids().len() == 3)
+        .await?;
+    let own = NewEntity {
+        platform: "valetudo".to_owned(),
+        unique_id: "PlainBlueFox/vacuum".to_owned(),
+        domain: "vacuum".to_owned(),
+        name: "Upstairs".to_owned(),
+        device: Some(DeviceInfo {
+            identifiers: vec![
+                ("valetudo".to_owned(), "PlainBlueFox".to_owned()),
+                ("mqtt".to_owned(), "Robbie".to_owned()),
+            ],
+            ..DeviceInfo::default()
+        }),
+    };
+    hub.home.add_entity(own, None)?;
+    hub.until_it_is_gone(robbie).await?;
+    hub.until_it_is_gone(fox).await?;
+    assert_eq!(hub.ids(), ["vacuum.robot_rob", "vacuum.upstairs"]);
+    hub.stop().await
+}
+
+/// The adapters for `ESPHome` and for `OpenDTU` start with the home, too.
+#[tokio::test]
+async fn a_device_with_esphome_and_an_inverter_are_there_once() -> TestResult {
+    let scratch = Scratch::new()?;
+    let mut hub = Hub::without_adapter(&scratch, crate::support::broker().into())?;
+    let own = |platform: &str, id: &str, connections| NewEntity {
+        platform: platform.to_owned(),
+        unique_id: format!("{id}-1"),
+        domain: "sensor".to_owned(),
+        name: platform.to_owned(),
+        device: Some(DeviceInfo {
+            identifiers: vec![(platform.to_owned(), id.to_owned())],
+            connections,
+            ..DeviceInfo::default()
+        }),
+    };
+    let mac = vec![("mac".to_owned(), ADDRESS.to_owned())];
+    hub.home
+        .add_entity(own("esphome", "00:00:5E:00:53:01", mac), None)?;
+    hub.home
+        .add_entity(own("opendtu", "114100000001", Vec::new()), None)?;
+    hub.listen().await?;
+    let device = hub.device("both").await?;
+    for id in ["00005e005301", "114100000001"] {
+        let topic = format!("homeassistant/switch/{id}/config");
+        let about = json!({ "name": id, "identifiers": id });
+        let mut says = announced(&about);
+        says["unique_id"] = json!(id);
+        device.say(&topic, says).await?;
+    }
+    plug_in(&hub, "reading").await?;
+    let once = ["light.reading", "sensor.esphome", "sensor.opendtu"];
+    assert_eq!(hub.ids(), once);
+    hub.stop().await
+}
+
+/// Whichever adapter brings it in: nobody has to be told of a new one. That
+/// somebody sees a device in the network does not bring it into the home.
+#[tokio::test]
+async fn any_adapter_with_the_same_address_counts() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let device = hub.device("plug").await?;
+    let about = json!({ "name": "Announced", "connections": [["mac", ADDRESS]] });
+    device
+        .say("homeassistant/switch/plug/config", announced(&about))
+        .await?;
+    hub.until("it is there", |hub| hub.ids().len() == 1).await?;
+    let mut seen = plug();
+    seen.platform = "network".to_owned();
+    seen.domain = "device_tracker".to_owned();
+    seen.unique_id = "seen".to_owned();
+    hub.home.add_entity(seen, None)?;
+    plug_in(&hub, "reading").await?;
+    let both = ["device_tracker.plug", "light.reading", "switch.announced"];
+    hub.until("all of them are there", |hub| hub.ids() == both)
+        .await?;
+    let mut own = plug();
+    own.platform = "something_new".to_owned();
+    hub.home.add_entity(own, None)?;
+    hub.until_it_is_gone("switch.announced").await?;
+    hub.stop().await
+}
+
 /// Which of the two is first is a matter of moments.
 #[tokio::test]
 async fn it_goes_when_the_hub_begins_to_speak_to_it_and_comes_back_when_it_ends() -> TestResult {
