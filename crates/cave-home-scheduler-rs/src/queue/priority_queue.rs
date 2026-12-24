@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! Priority-ordered scheduling queue with active and backoff sub-queues.
 //!
 //! Source: kubernetes/kubernetes@756939600b9a7180fc2df6550a4585b638875e67

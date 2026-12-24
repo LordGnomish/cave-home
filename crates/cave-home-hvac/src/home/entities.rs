@@ -477,9 +477,11 @@ fn in_order(words: &[String]) -> impl Iterator<Item = &str> {
 pub enum Warmer {
     /// It is off, or cools, and goes on or heats. Or it was cold, and is not any more.
     OnAgain,
-    /// It gets more degrees, or a programme with more of them. Of the hot water: it is
-    /// heated once.
+    /// It gets more degrees, or a programme with more of them.
     MoreDegrees,
+    /// The water is heated once. Somebody can want that again and again, without
+    /// making it colder first.
+    Once,
 }
 
 /// Nobody wants to live in a room that is colder than this, in degrees.
@@ -518,7 +520,7 @@ pub fn warmer(
         };
     }
     if point.what == What::HotWaterOnce {
-        return (*value == Value::Yes(true)).then_some(Warmer::MoreDegrees);
+        return (*value == Value::Yes(true)).then_some(Warmer::Once);
     }
     let (now, then) = match point.what {
         What::WantedTemperature

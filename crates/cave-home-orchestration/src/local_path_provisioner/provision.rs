@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Portions of local-path-provisioner (Apache-2.0): copyright the authors of local-path-provisioner
 //! The `Provision` decision (port of the upstream `provisionFor`).
 //!
 //! Given a claim, its selected node and the storage class config, upstream

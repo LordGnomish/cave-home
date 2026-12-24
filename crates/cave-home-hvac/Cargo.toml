@@ -59,7 +59,7 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 # The random numbers and the SHA-256 of a sign-in (RFC 7636), which reqwest
 # brings along already, and the letters they are written in.
 ring   = { version = "0.17", optional = true }
-base64 = { version = "0.22", optional = true }
+base64 = { version = "0.23", optional = true }
 
 [dev-dependencies]
 # Rules from the text of a file.

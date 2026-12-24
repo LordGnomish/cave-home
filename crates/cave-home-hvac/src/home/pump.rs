@@ -65,6 +65,8 @@ enum Share {
     OnAgain,
     /// One gets warmer.
     MoreDegrees,
+    /// The hot water is heated once.
+    Once,
     /// Whatever else a person or a rule wants.
     People,
     /// Extra heat, and its way back.
@@ -457,6 +459,7 @@ impl Pump {
     /// the cold because it was made colder once too often. Of that tenth the last half
     /// is for a circuit that is off or cold and is not any more, and for water that was
     /// too cold for a shower, however many steps somebody takes to a warmer room.
+    /// Hot water once has the first half, and extra heat counts for that.
     ///
     /// # Errors
     /// It was told so much that its memory is to be spared.
@@ -476,6 +479,7 @@ impl Pump {
                 |of| of != Share::ExtraHeat,
                 |most| most - (most / 10).div_ceil(2),
             )],
+            Share::Once => &[(|_| true, |most| most - (most / 10).div_ceil(2))],
             Share::People => &[(|_| true, nine_tenths)],
             Share::ExtraHeat => &[(|_| true, nine_tenths), (is_extra, |most| most / 2)],
         };
@@ -690,6 +694,7 @@ impl Pump {
                 share = match warmer {
                     Some(Warmer::OnAgain) => Share::OnAgain,
                     Some(Warmer::MoreDegrees) => Share::MoreDegrees,
+                    Some(Warmer::Once) => Share::Once,
                     None => Share::People,
                 };
                 if let Err(why) = self.spare_its_memory(now, 1, share) {
@@ -1899,6 +1904,39 @@ mod tests {
         now += minutes(4);
         let on = Command::Climate(Climate::On(None));
         assert_eq!(done(&mut pump, now, Thing::Heating(0), on)?.0, Ok(()));
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    /// A rule that presses the button all day, on a day with many clouds: the heat
+    /// pump is not told more than on any other day.
+    #[tokio::test]
+    async fn the_button_has_an_end_beside_extra_heat() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("water-button")?;
+        let mut now = Instant::now();
+        let once = Reading {
+            value: Some(Value::Yes(false)),
+            takes: Some(Takes::Yes),
+        };
+        let mut readings = warm();
+        readings.insert(What::HotWaterOnce.of(0), once.clone());
+        pump.learn(readings)?;
+        for _ in 0..50 {
+            for command in [Command::ON, Command::OFF] {
+                now += minutes(3);
+                let _ = done(&mut pump, now, Thing::ExtraHeat, command)?;
+            }
+        }
+        for _ in 0..200 {
+            now += minutes(3);
+            let _ = done(&mut pump, now, Thing::HotWaterNow, Command::Press)?;
+            // It has made the water hot, and says so.
+            let mut readings = pump.readings.clone();
+            readings.insert(What::HotWaterOnce.of(0), once.clone());
+            pump.taken.clear();
+            pump.learn(readings)?;
+        }
+        assert_eq!(pump.writes.len(), 95);
         std::fs::remove_dir_all(folder)?;
         Ok(())
     }
