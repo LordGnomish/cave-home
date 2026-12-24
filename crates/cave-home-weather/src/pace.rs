@@ -35,10 +35,6 @@ const LONGEST: Duration = Duration::from_secs(6 * 60 * 60);
 /// The pause when the service asks for one and does not say how long.
 const ASKED_FOR: Duration = Duration::from_secs(30 * 60);
 
-/// The pause between two questions about warnings, as in Home Assistant
-/// (`DEFAULT_SCAN_INTERVAL`), and the longest one without an answer.
-pub const WARNINGS: Duration = Duration::from_secs(15 * 60);
-
 /// The times that an answer names, as they are written.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Named {
@@ -62,8 +58,8 @@ fn some(most: Duration) -> Duration {
     most.mul_f64(f64::from(u32::try_from(number).unwrap_or(0)) / 1000.0)
 }
 
-/// How long an answer holds, by what it says itself.
-fn holds(named: &Named) -> Duration {
+/// How long to wait after an answer about `place`.
+pub fn after_an_answer(named: &Named, place: &Place) -> Duration {
     let read = |text: &Option<String>| {
         let text = text.as_deref()?;
         OffsetDateTime::parse(text, &Rfc2822).ok()
@@ -72,29 +68,7 @@ fn holds(named: &Named) -> Duration {
     // the home is right.
     let holds = read(&named.expires).zip(read(&named.date));
     let holds = holds.and_then(|(expires, date)| Duration::try_from(expires - date).ok());
-    holds.unwrap_or_default().min(DAY)
-}
-
-/// How long to wait after an answer about `place`.
-pub fn after_an_answer(named: &Named, place: &Place) -> Duration {
-    holds(named).max(least(place)) + some(SPREAD)
-}
-
-/// How long to wait after so many answers without a forecast. The last of them
-/// holds as well.
-pub fn after_nothing(named: &Named, times: u32) -> Duration {
-    let holds = holds(named);
-    let silence = after_silence(times);
-    if holds > silence {
-        holds + some(SPREAD)
-    } else {
-        silence
-    }
-}
-
-/// How long to wait after an answer about warnings.
-pub fn after_warnings() -> Duration {
-    WARNINGS.saturating_sub(some(MINUTE))
+    holds.unwrap_or_default().min(DAY).max(least(place)) + some(SPREAD)
 }
 
 /// How long to wait when there was no answer for so many times.

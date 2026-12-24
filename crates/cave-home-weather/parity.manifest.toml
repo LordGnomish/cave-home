@@ -2,19 +2,17 @@
 #
 # The weather at home and what is to come: weather.home and
 # weather.get_forecasts in the home of cave-home-hub (ADR-035), from the open
-# data of MET Norway; and official warnings, from that of the German weather
-# service.
+# data of MET Norway.
 #
 # Port method: a behavioural reimplementation. The names, attributes, units and
-# conditions are those of the integrations `weather`, `met` and
-# `dwd_weather_warnings` of release
+# conditions are those of the integrations `weather` and `met` of release
 # 2026.12.3 (Apache-2.0). Nothing is transcribed line by line.
 
 [crate]
 name             = "cave-home-weather"
 upstream_repo    = "home-assistant/core"
 upstream_release = "2026.12.3"
-upstream_subpath = "homeassistant/components/{weather,met,dwd_weather_warnings}"
+upstream_subpath = "homeassistant/components/{weather,met}"
 port_method      = "behavioural reimplementation (read in the source of the release above; not line-by-line)"
 upstream_license = "Apache-2.0"
 adr              = "ADR-035"
@@ -23,18 +21,16 @@ spec_sources     = [
     "https://docs.api.met.no/doc/locationforecast/datamodel.html — the answer",
     "https://api.met.no/doc/TermsOfService and https://api.met.no/doc/License — the terms, CC BY 4.0",
     "https://github.com/metno/weathericons — the names of the symbols",
-    "https://www.dwd.de/DE/leistungen/opendata/hilfe.html — CAP DWD Profile 2.1.14 and the list of its codes, the fields and kinds of warnings",
-    "https://www.dwd.de/EN/service/legal_notice/legal_notice.html — the terms, CC BY 4.0",
     "PyMetno 0.14.0 (MIT) — what the integration `met` reads out of an answer",
 ]
-ported_at        = "2026-12-24"
+ported_at        = "2026-12-23"
 linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 8 entries under [[mapped]], 7 under [[unmapped]].
-fill_ratio          = 0.53
-fill_ratio_basis    = "8 [[mapped]] of 15 [[mapped]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 5 entries under [[mapped]], 6 under [[unmapped]].
+fill_ratio          = 0.45
+fill_ratio_basis    = "5 [[mapped]] of 11 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
 honest_ratio        = 1.00
@@ -61,34 +57,17 @@ ours     = "src/condition.rs, every symbol there is"
 upstream = "homeassistant/components/met/coordinator.py::MetWeatherData"
 ours     = "src/forecast.rs, src/ask.rs, src/pace.rs, by the documentation of the service and not by the library PyMetno. The differences are at the top of src/forecast.rs"
 
-[[mapped]]
-upstream = "homeassistant/components/met/config_flow.py and __init__.py (setup of the weather at home)"
-ours     = "cave-home-binary, src/adapters/weather.rs — not in every new home, as there: a household writes `weather:` with the name of the service and whom it can reach (src/contact.rs, sent in the User-Agent), as the terms of MET Norway want it. Without that nobody is asked"
-
-[[mapped]]
-upstream = "homeassistant/components/dwd_weather_warnings/{sensor,coordinator,const}.py"
-ours     = "src/warnings/mod.rs — the two sensors with their states, attributes and unique ids, asked for every fifteen minutes. Not the same: a warning without an end (coasts and lakes have none) counts until the service takes it back; tests and what is taken back are no warnings; one of an unknown severity has level 1; the highest is the first, and at most ten are told one by one; a warning that is over goes at that moment; after a question without an answer the last one counts for 45 minutes. `level_name`, `levels` and `warning_1_about` are ours"
-
-[[mapped]]
-upstream = "dwdwfsapi 1.2.0 (MIT): weatherwarnings.py, core.py (what Home Assistant asks with)"
-ours     = "src/warnings/{region,message}.rs — the same questions for towns, districts, lakes and coasts, without the shape of the region. Not the same: also the short name of a region; with several of one name nobody is asked on, where it takes the first one"
-
 # ---- unmapped (not here; each with a priority and a note) --------------------
 
 [[unmapped]]
-area     = "A card in the Portal"
+area     = "Starting it in `cave-home run`, a section in configuration.yaml, a card in the Portal"
 priority = "phase-1"
-note     = "Another part of the program."
+note     = "Other parts of the program. This crate has `Weather::start(config, home)`. Two decisions of the owner come before its first start: accepting the terms of MET Norway, and what stands in the User-Agent (src/ask.rs), which has to say whom the service can reach."
 
 [[unmapped]]
 area     = "components/met/config_flow.py — several places"
 priority = "phase-1b"
 note     = "There is one weather, the one at home. The program can start a second one only once ids for places are decided."
-
-[[unmapped]]
-area     = "components/dwd_weather_warnings — the region from where a phone is (`region_device_tracker`)"
-priority = "never"
-note     = "Where a person is does not leave the house."
 
 [[unmapped]]
 area     = "components/weather/entity.py — units that a person has chosen (°F, mph, inHg)"

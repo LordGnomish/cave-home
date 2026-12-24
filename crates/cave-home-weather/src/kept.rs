@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The file in the folder of the home.
-pub const FILE: &str = "weather-kept.json";
+const FILE: &str = "weather-kept.json";
 
 /// Where the forecast of a home is kept. A clone is the same place.
 #[derive(Debug, Clone)]
@@ -39,9 +39,6 @@ pub struct Kept {
     /// When it has answered last, with a forecast or that nothing has changed.
     #[serde(default)]
     pub answered: Option<i64>,
-    /// Whom the service could reach when it said no, if that was its last word.
-    #[serde(default)]
-    pub refused: Option<String>,
 }
 
 impl Shelf {
@@ -65,14 +62,6 @@ impl Shelf {
         (kept.address == address).then_some(kept)
     }
 
-    /// Forget the forecast, and where it is from.
-    ///
-    /// # Errors
-    /// It is still there.
-    pub fn forget(&self) -> io::Result<()> {
-        delete(&self.file)
-    }
-
     /// # Errors
     /// The disk does not take it.
     pub fn put(&self, kept: &Kept) -> io::Result<()> {
@@ -85,24 +74,9 @@ impl Shelf {
     }
 }
 
-/// Delete a file that [`write`] has made, if it is there.
-///
-/// # Errors
-/// It is still there.
-pub fn delete(file: &Path) -> io::Result<()> {
-    for file in [file, &file.with_extension("new")] {
-        match fs::remove_file(file) {
-            // Nearly always there is none.
-            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
 /// Write a file so that whoever reads it finds the whole one, or the one from
 /// before.
-pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let new = path.with_extension("new");
     match fs::remove_file(&new) {
         Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
@@ -133,7 +107,6 @@ mod tests {
             asked,
             next: 0,
             answered: None,
-            refused: None,
         };
         let asked = |address| shelf.take(address).map(|kept| kept.asked);
         shelf.put(&kept(1))?;

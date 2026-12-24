@@ -2,11 +2,11 @@
 //! `weather.home`, its service, and the start and the stop.
 
 use crate::support::{
-    HOME, MORNING, Rig, Scratch, Server, TestResult, contact, forecast, good, holds, hours,
-    minutes, oslo, reply, state, until,
+    HOME, MORNING, Rig, Scratch, Server, TestResult, forecast, good, holds, hours, minutes, oslo,
+    reply, state, until,
 };
 use cave_home_hub::{Home, TestClock};
-use cave_home_weather::{ATTRIBUTION, Contact, Weather, WeatherConfig};
+use cave_home_weather::{ATTRIBUTION, Weather, WeatherConfig};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -165,14 +165,13 @@ async fn a_home_without_a_place() -> TestResult {
     let home = scratch.home(&TestClock::at(MORNING), "UTC")?;
     let service = |service: &str| -> Result<WeatherConfig, crate::support::TestError> {
         Ok(WeatherConfig {
-            contact: contact()?,
             place: Some(oslo()?),
             service: service.to_owned(),
         })
     };
     for (config, expected) in [
         (
-            WeatherConfig::new(contact()?),
+            WeatherConfig::default(),
             "your home does not know where it is, and so not which weather it has — give it its \
              latitude and longitude",
         ),
@@ -201,7 +200,6 @@ async fn the_place_of_the_clock() -> TestResult {
     let home = scratch.home(&TestClock::at(MORNING), "UTC")?;
     home.clock().set_place(Some(oslo()?));
     let config = WeatherConfig {
-        contact: contact()?,
         place: None,
         service: server.address("/complete"),
     };
@@ -226,7 +224,6 @@ async fn a_second_start() -> TestResult {
     rig.until("fog").await?;
     rig.home.entities().rename(HOME, Some("Outside"))?;
     let config = WeatherConfig {
-        contact: contact()?,
         place: Some(oslo()?),
         service: server.address("/complete"),
     };
@@ -250,7 +247,6 @@ async fn a_home_that_stops_first() -> TestResult {
     let scratch = Scratch::new()?;
     let home = scratch.home(&TestClock::at(MORNING), "UTC")?;
     let config = WeatherConfig {
-        contact: contact()?,
         place: Some(oslo()?),
         service: server.address("/"),
     };
@@ -273,7 +269,6 @@ async fn weather_that_is_dropped() -> TestResult {
     let hands = TestClock::at(MORNING);
     let home = scratch.home(&hands, "UTC")?;
     let config = WeatherConfig {
-        contact: contact()?,
         place: Some(oslo()?),
         service: server.address("/"),
     };
@@ -285,81 +280,5 @@ async fn weather_that_is_dropped() -> TestResult {
     tokio::time::sleep(Duration::from_millis(60)).await;
     assert_eq!((state(&home, HOME).as_str(), server.count()), ("fog", 1));
     home.stop().await?;
-    Ok(())
-}
-
-/// Whoever does not want the weather any more has nothing of it in the home and
-/// on its disk. A home that never had it is as it was.
-#[tokio::test]
-async fn a_home_that_forgets_the_weather() -> TestResult {
-    let server = Server::new(|_| good("fog")).await?;
-    let rig = Rig::new(&server).await?;
-    rig.until("fog").await?;
-    let file = rig.scratch.path().join("weather-kept.json");
-    until(|| file.exists()).await?;
-    rig.weather.stop().await;
-    assert!(file.exists() && rig.home.states().get(HOME).is_some());
-    for _ in 0..2 {
-        Weather::forget(&rig.home).await?;
-        assert!(!file.exists() && rig.home.states().get(HOME).is_none());
-    }
-    assert!(rig.home.states().get("cover.skylight").is_some());
-    assert_eq!(server.count(), 1, "nobody is asked for that");
-    rig.stop().await?;
-    Ok(())
-}
-
-/// A mail address or the address of a page. Nothing else gets into a request.
-#[test]
-fn whom_the_service_can_reach() -> TestResult {
-    let long = format!("{}@example.org", "a".repeat(300));
-    for good in [
-        "ada@home.example.org",
-        " ada.l+home@mail.example.org ",
-        "https://home.example.org/about",
-    ] {
-        Contact::new(good).map_err(|error| format!("{good}: {error}"))?;
-    }
-    for wrong in [
-        "",
-        "ada",
-        "ada@",
-        "@example.org",
-        "ada@home",
-        "ada@example..org",
-        "ada@@example.org",
-        "ada@example.org\r\nx: y",
-        "ada (home)@example.org",
-        "ad\u{e4}@example.org",
-        "ada@example.org, ben@example.org",
-        "ftp://example.org/",
-        "https://",
-        "https://ada@example.org/",
-        "https://:secret@example.org/",
-        &long,
-    ] {
-        let told = Contact::new(wrong).err().ok_or(wrong)?;
-        assert_eq!(
-            told.to_string(),
-            "a weather service wants to know whom it can reach about your home: a mail address, \
-             or the address of a page"
-        );
-    }
-    // Somebody has copied it from a page, and nobody can be reached there.
-    for (contact, example) in [
-        ("somebody@example.org", "example.org"),
-        ("ada@EXAMPLE.com", "example.com"),
-        ("https://example.net/ada", "example.net"),
-    ] {
-        let told = Contact::new(contact).err().ok_or(contact)?;
-        assert_eq!(
-            told.to_string(),
-            format!(
-                "nobody can be reached at an address of `{example}`, which is only an example — \
-                 write your own mail address, or the address of your own page"
-            )
-        );
-    }
-    assert_eq!(format!("{:?}", contact()?), "Contact(..)");
     Ok(())
 }

@@ -6,4 +6,3 @@ mod internet;
 mod rules;
 mod states;
 mod support;
-mod warnings;
