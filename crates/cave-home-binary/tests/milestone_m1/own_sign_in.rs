@@ -9,6 +9,8 @@ use crate::support::{TestError, TestResult, within};
 use crate::wire::Wire;
 use serde_json::json;
 use std::path::Path;
+use std::time::Duration;
+use tokio::time::timeout;
 
 /// `cave-home device-sign-in <words>` for the home in `folder`.
 fn sign_ins(folder: &Path, words: &[&str]) -> Result<String, TestError> {
@@ -126,7 +128,9 @@ async fn a_device_with_its_own_sign_in_speaks_for_itself_alone() -> TestResult {
     let access = home.for_devices()?;
     let mut garage = connect(&access, &door, "garage").await?;
     sign_ins(folder.path(), &["remove", "garage"])?;
-    assert!(within("the end", garage.packet()).await??.is_none());
+    // At once, and not only when it has said nothing for a while.
+    let end = timeout(Duration::from_secs(10), garage.packet()).await??;
+    assert!(end.is_none(), "{end:?}");
     assert!(connect(&access, &door, "garage").await.is_err());
     connect(&access, &porch, "porch").await?;
     home.stop().await?;

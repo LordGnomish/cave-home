@@ -30,6 +30,37 @@ password right, the device is in with its next try. Devices at other addresses n
 nothing of it. Behind a bridge or a proxy all devices have one address: there a device
 that comes for the first time can take a few minutes.
 
+## A garage door has its own
+
+The sign-in above is one for all: whoever has it can speak in the name of every
+device. For a lamp that is good enough. A garage door, a lock or an alarm is better
+off with a name and a password of its own:
+
+```sh
+sudo cave-home device-sign-in add garage
+```
+
+This shows a password, once. Enter `garage` as the user and that password in the
+device, and have the device called `garage` in its topics as well:
+
+| Device | Where it is called so |
+| ------ | --------------------- |
+| Tasmota | *Configure MQTT*, the field *Topic*. Leave *Full Topic* as it was |
+| ESPHome | the `name:` of the device, or `topic_prefix:` below `mqtt:` |
+| Others | the first part of its topics: `garage/state`, `garage/set` |
+
+- Until the device signs in with it, everything goes on as before.
+- From then on nobody else speaks as `garage`, or opens it by a message or by a button
+  that they announce. That goes for programs of your own as well, which send it
+  commands with the sign-in for all: have a [rule](rules.md) of your home do that.
+- The device says and hears what is its own, and nothing else. When somebody has got at
+  the lamp on the porch, and it has a sign-in of its own, that is all they have.
+- A bridge that speaks for many devices, such as Zigbee2MQTT, keeps the sign-in for all.
+
+`sudo cave-home device-sign-in` shows who has their own and who shares one, and
+`sudo cave-home device-sign-in remove garage` takes it away again. A password that is
+lost cannot be shown again: take it away, and make a new one.
+
 ## Who introduces itself
 
 - **[OpenMQTTGateway](https://docs.openmqttgateway.com/integrate/home_assistant.html)**

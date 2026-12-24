@@ -32,6 +32,7 @@ of the page is on every phone.
 |---|---|---|---|
 | the page | `family` | 12 characters | `portal-sign-in.txt` |
 | the port of the devices | `home` | 24 characters | `device-sign-in.txt` |
+| the same, for a device that has its own | the name of the device | 24 characters | shown once by `cave-home device-sign-in add` |
 | messages | one for each person and each program in `notifications.yaml` | a password and a token | `notifications-sign-in.txt`, told once |
 
 A browser stays signed in until it was not used for 90 days, over restarts as
@@ -76,6 +77,16 @@ well.
    the same moment. Behind a bridge or a proxy they have one address: there each
    has one place in line, and one that was right does not stand in it again. A
    restart forgets who was wrong.
+
+10. **A device can have a sign-in of its own, and then speaks for itself alone.** Its
+    name is also what it is called in its topics (`garage/…`, `cmnd/garage/…`,
+    `homeassistant/<kind>/garage/…`), so there are no rights that somebody has to write
+    down. Nobody else says anything there from the moment on that it has used its own.
+    An announcement counts for topics that belong to whoever made it. The list in the
+    data folder has the SHA-256 of each password: they are made here, 24 characters
+    long, and nobody chooses them. The one that all share stays (5): what is set up
+    goes on, and a bridge that speaks for many devices has nothing else. One for each
+    person is still to come.
 
 Encrypted connections are the subject of ADR-037 (#122).
 

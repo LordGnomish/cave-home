@@ -504,6 +504,15 @@ fn write_private(path: &Path, content: &str) -> io::Result<()> {
     file.sync_all()
 }
 
+/// A new password with this many groups of four characters, for a sign-in that is kept
+/// somewhere else than in a file of its own.
+///
+/// # Errors
+/// The operating system gave no random numbers.
+pub fn password(groups: usize) -> io::Result<String> {
+    new_password(groups)
+}
+
 /// A new password with this many groups.
 fn new_password(groups: usize) -> io::Result<String> {
     let characters = random_characters(groups * GROUP)?;
