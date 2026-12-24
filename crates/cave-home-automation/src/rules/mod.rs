@@ -117,9 +117,10 @@
 //!
 //! A rule that starts itself more than twenty times in ten seconds, by a lamp
 //! that it or a rule behind it has switched, does not listen to that lamp for
-//! about a minute, and the log names it. Everything else starts it as ever, and
-//! if the lamp is still as it was last, that starts the rule after the rest.
-//! Home Assistant lets it go on.
+//! about a second. Everything else starts it as ever, and if the lamp is still
+//! as it was last, that starts the rule after the rest. If it goes on in this
+//! way for more than thirty rests, one takes a minute from then on, and the log
+//! names the rule. Home Assistant lets it go on.
 //!
 //! The same is so for a group, for events that rules send each other, and for a
 //! script in between. A circle through a scene goes on, and so does one whose

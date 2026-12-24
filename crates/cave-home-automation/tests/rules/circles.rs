@@ -717,7 +717,19 @@ async fn each_lamp_has_the_colour_of_its_last_step() -> TestResult {
       target: { entity_id: "{{ trigger.entity_id }}" }
       data: { color_temp: "{{ 500 - trigger.to_state.attributes.brightness }}" }
 "#;
-    for (pause, later) in [(333, 0), (333, 100), (100, 0), (100, 30)] {
+    // Another rule hears of another slider of the first lamp, and what that says
+    // is no news about how bright the lamp is.
+    let other = r"
+- id: hears
+  mode: queued
+  max: 100
+  triggers: { trigger: state, entity_id: light.one, attribute: tint }
+  actions: [{ action: light.turn_on, target: { entity_id: light.one } }]
+";
+    for (text, pause, later) in [text.to_owned(), text.to_owned() + other]
+        .iter()
+        .flat_map(|text| [(333, 0), (333, 100), (100, 0), (100, 30)].map(|(a, b)| (text, a, b)))
+    {
         let mut home = with_lamps()?;
         for lamp in ["light.one", "light.two"] {
             moves(&home, lamp, "brightness", json!(0))?;
@@ -727,6 +739,8 @@ async fn each_lamp_has_the_colour_of_its_last_step() -> TestResult {
             moves(&home, "light.one", "brightness", json!(step))?;
             tokio::time::sleep(Duration::from_millis(later)).await;
             moves(&home, "light.two", "brightness", json!(100 + step))?;
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            moves(&home, "light.one", "tint", json!(step))?;
             tokio::time::sleep(Duration::from_millis(pause)).await;
         }
         home.wait(3).await;

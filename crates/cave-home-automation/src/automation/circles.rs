@@ -6,12 +6,16 @@
 //! then on each answer of a lamp starts the next rule, for ever. In Home
 //! Assistant, release 2026.5.2, nothing ends that.
 //!
-//! Here such a rule rests for a while. What counts are starts by something that
+//! Here such a rule rests, for a second at first. Whoever turns a ring that a
+//! rule turns back is in no circle, and has to find the home right soon after
+//! the last step. Only a rule that goes on after thirty of these rests has one
+//! of a minute from then on. What counts are starts by something that
 //! was switched because of the rule itself, by it or by another that follows
 //! it. A knob, a meter or a lamp that another rule switches start a rule as
 //! often as they like, also while it rests. Each lamp counts by itself, and
 //! what a lamp has said last while the rule did not listen starts it when the
-//! rest is over, if the lamp is still so.
+//! rest is over, if the lamp is still so. If two lamps go together, only the one
+//! that has said something last does.
 //!
 //! The way back is known through lamps, groups, rooms, events and scripts, for
 //! ten seconds each. It is not known through a scene.
@@ -34,11 +38,14 @@ use crate::template::Variables;
 /// So many starts of a rule by itself, in this time, are a circle.
 const MOST: usize = 20;
 const SPAN: Duration = Duration::from_secs(10);
-/// How long a rule rests then.
+/// How long a rule rests then: so many times for a moment, and if it still goes
+/// on, for a minute.
+const PAUSE: Duration = Duration::from_secs(1);
+const PAUSES: u32 = 30;
 const REST: Duration = Duration::from_secs(60);
 /// The rests of the rules of a circle end one after the other, so that the
 /// second finds what the first has done.
-const APART: Duration = Duration::from_secs(2);
+const APART: Duration = Duration::from_millis(500);
 
 /// What only says something, and is not switched with the room it is in.
 const SENSES: [&str; 4] = ["binary_sensor", "device_tracker", "event", "sensor"];
@@ -52,23 +59,61 @@ pub enum What {
     Context(String),
 }
 
-/// What rules have done, when, by how long the clock has been running, and
-/// which rules have led to it.
+impl What {
+    fn name(&self) -> &str {
+        let (Self::Entity(name) | Self::Event(name) | Self::Context(name)) = self;
+        name
+    }
+}
+
+/// What has led to something: rules, and the entities and events that have
+/// started them.
+#[derive(Debug, Clone, Default)]
+pub struct Behind {
+    pub rules: Cause,
+    from: Cause,
+}
+
+impl Behind {
+    pub fn of_rules(rules: Cause) -> Self {
+        let from = Cause::default();
+        Self { rules, from }
+    }
+
+    pub fn with(&self, others: &Self) -> Self {
+        Self {
+            rules: self.rules.with(&others.rules),
+            from: self.from.with(&others.from),
+        }
+    }
+
+    /// The same with `rule`, which `what` has started.
+    pub fn and(&self, rule: &str, what: Option<&What>) -> Self {
+        let from = what.map_or_else(|| self.from.clone(), |what| self.from.and(what.name()));
+        let rules = self.rules.and(rule);
+        Self { rules, from }
+    }
+}
+
+/// What rules have done, when, by how long the clock has been running, and what
+/// has led to it.
 #[derive(Default)]
 pub struct Switched {
-    done: Mutex<HashMap<What, (Duration, Cause)>>,
+    done: Mutex<HashMap<What, (Duration, Behind)>>,
+    /// When something has last been held back, by the name of what it is.
+    held_at: Mutex<HashMap<String, Duration>>,
     /// When the last of the rests ends.
     last_end: Mutex<Duration>,
 }
 
 impl Switched {
-    /// `rules` have led to the call of an action of `domain` with `data`.
+    /// `behind` has led to the call of an action of `domain` with `data`.
     pub fn note(
         &self,
         home: &StateMachine,
         (domain, data): (&str, &Map<String, Json>),
         context: &Context,
-        rules: &Cause,
+        behind: &Behind,
     ) {
         let ids = |name: &str| -> Vec<&str> {
             match data.get(name) {
@@ -85,29 +130,29 @@ impl Switched {
         entities.extend(in_rooms(home, domain, &ids("area_id"), &ids("device_id")));
         let context = What::Context(context.id.clone());
         let all = entities.into_iter().map(What::Entity).chain([context]);
-        self.add(home, all, rules);
+        self.add(home, all, behind);
     }
 
-    /// `rules` have led to an event.
-    pub fn note_event(&self, home: &StateMachine, event_type: &str, rules: &Cause) {
-        self.add(home, [What::Event(event_type.to_owned())], rules);
+    /// `behind` has led to an event.
+    pub fn note_event(&self, home: &StateMachine, event_type: &str, behind: &Behind) {
+        self.add(home, [What::Event(event_type.to_owned())], behind);
     }
 
-    fn add(&self, home: &StateMachine, what: impl IntoIterator<Item = What>, rules: &Cause) {
+    fn add(&self, home: &StateMachine, what: impl IntoIterator<Item = What>, behind: &Behind) {
         let now = home.clock().running();
         let mut done = self.done.lock();
         done.retain(|_, (at, _)| now.saturating_sub(*at) < SPAN);
-        done.extend(what.into_iter().map(|what| (what, (now, rules.clone()))));
+        done.extend(what.into_iter().map(|what| (what, (now, behind.clone()))));
         drop(done);
     }
 
-    /// The rules that have led to what is done with `context`.
-    pub fn rules_of(&self, home: &StateMachine, context: &Context) -> Cause {
-        self.rules_behind(home, &What::Context(context.id.clone()))
+    /// What has led to what is done with `context`.
+    pub fn behind_context(&self, home: &StateMachine, context: &Context) -> Behind {
+        self.behind(home, &What::Context(context.id.clone()))
     }
 
-    /// The rules that have lately led to something, or to a part of it.
-    pub fn rules_behind(&self, home: &StateMachine, what: &What) -> Cause {
+    /// What has lately led to something, or to a part of it.
+    pub fn behind(&self, home: &StateMachine, what: &What) -> Behind {
         let now = home.clock().running();
         let parts = match what {
             What::Entity(id) => members(home, id),
@@ -115,26 +160,47 @@ impl Switched {
         };
         let done = self.done.lock();
         let lately = |what: &What| {
-            let (at, rules) = done.get(what)?;
-            (now.saturating_sub(*at) < SPAN).then(|| rules.clone())
+            let (at, behind) = done.get(what)?;
+            (now.saturating_sub(*at) < SPAN).then(|| behind.clone())
         };
-        let mut rules = lately(what).unwrap_or_default();
+        let mut behind = lately(what).unwrap_or_default();
         for part in parts {
             if let Some(others) = lately(&What::Entity(part)) {
-                rules = rules.with(&others);
+                behind = behind.with(&others);
             }
         }
         drop(done);
-        rules
+        behind
     }
 
-    /// When a rest that begins now is over.
-    fn end_of_rest(&self, now: Duration) -> Duration {
-        let soonest = now.saturating_add(REST);
+    /// Something is held back now, and says when that is.
+    fn hold(&self, home: &StateMachine, what: &What) -> Duration {
+        let now = home.clock().running();
+        let mut held_at = self.held_at.lock();
+        held_at.retain(|_, at| now.saturating_sub(*at) < 3 * REST);
+        held_at.insert(what.name().to_owned(), now);
+        drop(held_at);
+        now
+    }
+
+    /// Whether something else that has led to a start by `what` was held back
+    /// itself later than that, and so says what is new.
+    fn holds_newer(&self, what: &What, behind: &Behind, at: Duration) -> bool {
+        let held_at = self.held_at.lock();
+        let is_newer = |name: &str| {
+            name != what.name() && held_at.get(name).is_some_and(|newest| *newest > at)
+        };
+        behind.from.any(is_newer)
+    }
+
+    /// When a rest that begins now is over, the last of so many `in_a_row`.
+    fn end_of_rest(&self, now: Duration, in_a_row: u32) -> Duration {
+        let rest = if in_a_row <= PAUSES { PAUSE } else { REST };
+        let soonest = now.saturating_add(rest);
         let mut last = self.last_end.lock();
         let next = last.saturating_add(APART);
         // With very many of them some end together.
-        let end = if next <= soonest.saturating_add(REST) {
+        let end = if next <= soonest.saturating_add(rest) {
             soonest.max(next)
         } else {
             soonest
@@ -184,10 +250,12 @@ fn in_rooms(home: &StateMachine, domain: &str, rooms: &[&str], devices: &[&str])
 /// A start that waits for the end of a rest.
 pub struct Held {
     pub firing: Firing,
-    /// The rules that have led to it.
-    pub behind: Cause,
+    /// What has led to it.
+    pub behind: Behind,
     /// The same for the entities of rules.
     pub cause: Cause,
+    /// When it was held back.
+    at: Duration,
     /// How the entity was then.
     state: String,
 }
@@ -201,6 +269,8 @@ struct Last {
     starts: VecDeque<Duration>,
     rests_until: Option<Duration>,
     held: Option<Held>,
+    /// The rests in a row so far.
+    rests: u32,
     /// The log says already that this is a circle.
     is_told: bool,
 }
@@ -219,7 +289,7 @@ impl Starts {
         &self,
         home: &StateMachine,
         (what, is_circle): (&What, bool),
-        (firing, behind): (&Firing, &Cause),
+        (firing, behind): (&Firing, &Behind),
     ) -> bool {
         let now = home.clock().running();
         let mut all = self.0.lock();
@@ -244,7 +314,7 @@ impl Starts {
         rule: &str,
         home: &StateMachine,
         what: &What,
-        (firing, behind): (&Firing, &Cause),
+        (firing, behind): (&Firing, &Behind),
     ) -> Option<Duration> {
         let now = home.clock().running();
         let mut all = self.0.lock();
@@ -257,18 +327,17 @@ impl Starts {
             return None;
         }
         last.starts.clear();
-        let until = home.switched().end_of_rest(now);
+        last.rests = last.rests.saturating_add(1);
+        let until = home.switched().end_of_rest(now, last.rests);
         last.rests_until = Some(until);
         last.held = held(home, what, firing, behind);
-        let is_told = std::mem::replace(&mut last.is_told, true);
+        let is_told = last.rests <= PAUSES || std::mem::replace(&mut last.is_told, true);
         drop(all);
         if !is_told {
             tracing::warn!(
                 target: "cave_home_automation::engine",
                 automation = %rule,
-                by = %match what {
-                    What::Entity(name) | What::Event(name) | What::Context(name) => name,
-                },
+                by = %what.name(),
                 "this automation starts itself again and again by what it switches; it does not \
                  listen to that for a minute — have it look first whether there is still \
                  something to do"
@@ -292,6 +361,7 @@ impl Starts {
                 return false;
             };
             home.is_state(id, &held.state)
+                && !home.switched().holds_newer(what, &held.behind, held.at)
         });
         if held.is_some() {
             // If it goes on in a circle, the next one is one too many.
@@ -310,7 +380,7 @@ impl Starts {
 }
 
 /// Only an entity can still be so later. An event is over.
-fn held(home: &StateMachine, what: &What, firing: &Firing, behind: &Cause) -> Option<Held> {
+fn held(home: &StateMachine, what: &What, firing: &Firing, behind: &Behind) -> Option<Held> {
     let What::Entity(id) = what else {
         return None;
     };
@@ -319,6 +389,7 @@ fn held(home: &StateMachine, what: &What, firing: &Firing, behind: &Cause) -> Op
         behind: behind.clone(),
         cause: Cause::now(),
         state: home.get(id)?.state,
+        at: home.switched().hold(home, what),
     })
 }
 

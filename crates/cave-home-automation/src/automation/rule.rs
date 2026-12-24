@@ -30,7 +30,7 @@ use tokio::task::AbortHandle;
 
 use crate::automation::cause::Cause;
 use crate::automation::checks::Moment;
-use crate::automation::circles::{Starts, What, started_by};
+use crate::automation::circles::{Behind, Starts, What, started_by};
 use crate::automation::engine::{Automation, AutomationConfig, EVENT_AUTOMATION_TRIGGERED};
 use crate::automation::plan::{Exceeded, Mode, Plan};
 use crate::automation::watch::{Around, Attached, Firing, Follower};
@@ -118,11 +118,13 @@ impl Follower for Rule {
             return;
         }
         let sm = &self.home.sm;
-        let (by, mut behind) = (started_by(&firing.variables), Cause::now());
+        let by = started_by(&firing.variables);
+        let mut behind = Behind::of_rules(Cause::now());
         if let Some(what) = &by {
-            behind = behind.with(&sm.switched().rules_behind(sm, what));
+            behind = behind.with(&sm.switched().behind(sm, what));
         }
-        let is_circle = behind.has(&self.id);
+        let is_circle = behind.rules.has(&self.id);
+        behind = behind.and(&self.id, by.as_ref());
         if let Some(what) = &by {
             let (what, start) = ((what, is_circle), (&firing, &behind));
             if self.starts.is_resting(sm, what, start) {
@@ -134,9 +136,9 @@ impl Follower for Rule {
 }
 
 impl Rule {
-    /// `behind` are the rules that have led to this, and `circle` what has
+    /// `behind` is what has led to this, and `circle` what has
     /// started the rule, if that comes from the rule itself.
-    fn start_by(self: &Arc<Self>, circle: Option<What>, firing: &Firing, behind: &Cause) {
+    fn start_by(self: &Arc<Self>, circle: Option<What>, firing: &Firing, behind: &Behind) {
         let Some(variables) = self.variables(firing.variables.clone()) else {
             return;
         };
@@ -311,13 +313,13 @@ impl Rule {
     }
 
     /// Begins a run, for somebody who waits until it is `done` also if the rule
-    /// is turned off. `behind` are the rules that have led to it.
+    /// is turned off. `behind` is what has led to it.
     pub fn begin(
         self: &Arc<Self>,
         context: Context,
         variables: Variables,
         done: Option<Done>,
-        behind: &Cause,
+        behind: &Behind,
     ) -> Result<(), No> {
         let is_over = self.take_place(done.is_some())?;
         let beginner = Beginner {
@@ -327,7 +329,7 @@ impl Rule {
             is_over,
             done,
             cause: Cause::now().and(&self.id),
-            rules: behind.and(&self.id),
+            behind: behind.and(&self.id, None),
         };
         beginner.begin();
         Ok(())
@@ -512,7 +514,7 @@ struct Beginner {
     /// The rules that have led to this run, itself included: for the entities
     /// of rules, and for what the run switches.
     cause: Cause,
-    rules: Cause,
+    behind: Behind,
 }
 
 thread_local! {
@@ -571,7 +573,7 @@ impl Beginner {
         let rule = &self.rule;
         let mut run = Run::new(rule.home.clone(), self.context.clone(), &rule.id);
         run.is_over = self.is_over.clone();
-        run.rules = self.rules.clone();
+        run.behind = self.behind.clone();
         let is_ahead = run.is_ahead.clone();
         is_ahead.store(true, Ordering::SeqCst);
         let variables = std::mem::take(&mut self.variables);
