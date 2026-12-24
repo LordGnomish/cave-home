@@ -1,0 +1,26 @@
+[package]
+name              = "cave-home-stick-port"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+repository.workspace   = true
+description = "cave-home-stick-port — the serial port or socket to a radio stick, for Zigbee and Z-Wave (first-party, no upstream port)"
+
+[package.metadata.cave-home]
+upstream    = "none"
+port-method = "first-party"
+
+[dependencies]
+# The settings of a serial port, without `unsafe` here and without a C library.
+rustix = { version = "1", features = ["event", "fs", "termios"] }
+tokio  = { version = "1", features = ["io-util", "net", "rt", "time"] }
+
+[dev-dependencies]
+# Two ends of a line that behaves as a serial port does.
+rustix = { version = "1", features = ["pty"] }
+tokio  = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
+
+[lints]
+workspace = true

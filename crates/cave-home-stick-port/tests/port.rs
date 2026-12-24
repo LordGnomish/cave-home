@@ -2,7 +2,7 @@
 //! The line to a stick: a serial port, played by a pseudo terminal, and a
 //! socket.
 
-use cave_home_zigbee::ezsp::port::{Line, Port};
+use cave_home_stick_port::{Line, Port};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use rustix::termios::{ControlModes, InputModes, LocalModes, OutputModes, tcgetattr};
 use std::fs::File;

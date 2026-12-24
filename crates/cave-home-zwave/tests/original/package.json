@@ -1,0 +1,10 @@
+{
+  "name": "original",
+  "private": true,
+  "type": "module",
+  "description": "Plays the frames of frames.txt through node-zwave-js; see record.mjs",
+  "dependencies": {
+    "@zwave-js/cc": "15.34.1",
+    "@zwave-js/shared": "15.34.1"
+  }
+}

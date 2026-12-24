@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The line to a stick: a serial port, or a socket of a stick that is
 //! somewhere on the network and passes on what a serial port would.
+//!
+//! Zigbee and Z-Wave sticks both have such a line, at the same speed.
 
 use std::fmt;
 use std::io;
@@ -21,7 +23,9 @@ use tokio::net::TcpStream;
 use tokio::runtime::Handle;
 
 /// `BAUD_RATE` of the UART gateway reference, "Configuration Parameters". The
-/// firmware that comes with the usual sticks has it too.
+/// firmware that comes with the usual Zigbee sticks has it too, and Z-Wave
+/// sticks have it by the Serial API guide of Silicon Labs, "Communication
+/// Channel Settings".
 const SPEED: u32 = 115_200;
 
 /// How much may be on its way between a serial port and its reader.
@@ -134,7 +138,7 @@ fn open_serial(path: &Path, flow_control: bool) -> io::Result<DuplexStream> {
     let (reader, writer) = (port.clone(), port);
     let reader_runtime = runtime.clone();
     std::thread::Builder::new()
-        .name("zigbee-read".to_owned())
+        .name("stick-read".to_owned())
         .spawn(move || {
             let mut from_port = from_port;
             // Either way the line ends, which is all there is to say.
@@ -142,7 +146,7 @@ fn open_serial(path: &Path, flow_control: bool) -> io::Result<DuplexStream> {
             let _ = reader_runtime.block_on(from_port.shutdown());
         })?;
     std::thread::Builder::new()
-        .name("zigbee-write".to_owned())
+        .name("stick-write".to_owned())
         .spawn(move || {
             let _ = write_port(&writer.0, to_port, &runtime, &writer_end);
         })?;
