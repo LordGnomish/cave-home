@@ -169,7 +169,7 @@ ours     = "src/home/{cover,travel}.rs. A blind that the hub stops is stopped by
 
 [[mapped]]
 upstream = "homeassistant/components/knx/climate.py, xknx/devices/{climate,climate_mode}.py — temperatures, setpoint shift, modes, on and off, what the valve does, humidity"
-ours     = "src/home/climate.rs. A mode nobody has told is unknown, not heat and standby. A shift is counted from a temperature and a shift of the same time, and one that is too large is refused; xknx counts from what came last and cuts it"
+ours     = "src/home/climate.rs. A mode nobody has told is unknown, not heat and standby. A shift is counted from a temperature and a shift of the same time, whichever the thermostat tells first, and one that is too large is refused; xknx counts from what came last and cuts it"
 
 [[mapped]]
 upstream = "homeassistant/components/knx/{sensor,binary_sensor}.py — value, unit, classes, source, reset_after"
