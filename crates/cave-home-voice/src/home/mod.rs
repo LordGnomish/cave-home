@@ -25,6 +25,7 @@
 //! not in an event.
 
 mod can;
+mod entrance;
 mod hear;
 mod kinds;
 mod sentences;
@@ -65,6 +66,9 @@ pub struct Thing {
     pub room: Option<String>,
     pub state: String,
     pub attributes: Attributes,
+    /// Its name, that of its device or that of its room says that people come in
+    /// there: it may be the drive of a garage that is set up as a switch.
+    pub may_open_entrance: bool,
 }
 
 /// A device with a name.
@@ -110,6 +114,7 @@ impl House {
             id: area.id,
             names: std::iter::once(area.name).chain(area.aliases).collect(),
         });
+        let rooms: Vec<Room> = rooms.collect();
         let devices: BTreeMap<String, Device> = home
             .devices()
             .list()
@@ -125,25 +130,30 @@ impl House {
         });
         let things = used.filter_map(|entity| {
             let state = home.states().get(&entity.entity_id)?;
+            let room = home.entities().area_of(&entity.entity_id);
+            let device = entity.device_id.and_then(|id| devices.get(&id).cloned());
+            let name = state.name();
+            let of_room = room.as_ref().and_then(|room| {
+                let mut rooms = rooms.iter();
+                rooms.find(|other| other.id == room.id)
+            });
+            let may_open_entrance = std::iter::once(&name)
+                .chain(device.as_ref().map(|device| &device.name))
+                .chain(of_room.into_iter().flat_map(|room| &room.names))
+                .any(|name| entrance::is_named_so(name));
             Some(Thing {
-                name: state.name(),
-                room: home
-                    .entities()
-                    .area_of(&entity.entity_id)
-                    .map(|room| room.id),
-                device: entity
-                    .device_id
-                    .and_then(|device| devices.get(&device).cloned()),
+                may_open_entrance,
+                name,
+                room: room.map(|room| room.id),
+                device,
                 entity_id: state.entity_id,
                 domain: state.domain,
                 state: state.state,
                 attributes: state.attributes,
             })
         });
-        Self {
-            rooms: rooms.collect(),
-            things: things.collect(),
-        }
+        let things = things.collect();
+        Self { rooms, things }
     }
 }
 

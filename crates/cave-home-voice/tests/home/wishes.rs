@@ -189,3 +189,44 @@ fn a_letter_is_no_wish_and_is_answered_at_once() -> TestResult {
     assert!(begun.elapsed().as_secs() < 20, "{:?}", begun.elapsed());
     Ok(())
 }
+
+/// A drive that is set up as a switch does not say that it opens something. Its
+/// name or its room does, in whichever language.
+#[test]
+fn a_switch_that_may_be_a_drive_asks_as_well() -> TestResult {
+    let family = Family::new()?;
+    let add = |domain: &str, name: &str| family.add(domain, name, "off", Attributes::new());
+    for name in ["Garage", "Side gate", "Hoftor", "Kellertür", "Bahçe kapısı"] {
+        add("switch", name)?;
+    }
+    let (relay, lamp) = (add("switch", "Relay")?, add("light", "Bulb")?);
+    for (name, asks) in [("Radiator", false), ("Motor", false), ("Outdoor", false)] {
+        add("switch", name)?;
+        let heard = House::of(&family.home).hear(&format!("turn on {name}"), Lang::En);
+        assert_eq!(
+            matches!(heard, Heard::AskFirst(_)),
+            asks,
+            "{name}: {heard:?}"
+        );
+    }
+    let room = family.home.areas().create("Garaj")?;
+    for thing in [&relay, &lamp] {
+        family.home.entities().set_area(thing, Some(&room.id))?;
+    }
+    let house = House::of(&family.home);
+    for name in [
+        "garage",
+        "side gate",
+        "hoftor",
+        "kellertür",
+        "bahçe kapısı",
+        "relay",
+        "bulb",
+    ] {
+        let heard = house.hear(&format!("turn on {name}"), Lang::En);
+        assert!(matches!(heard, Heard::AskFirst(_)), "{name}: {heard:?}");
+        let heard = house.hear(&format!("turn off {name}"), Lang::En);
+        assert!(matches!(heard, Heard::Do(_)), "{name}: {heard:?}");
+    }
+    Ok(())
+}

@@ -56,6 +56,22 @@ fn with<const N: usize>(service: &'static str, data: [(&str, Value); N]) -> Task
 /// How `thing` does `act`, with the number that has been said. `None` if it
 /// cannot.
 pub fn can(thing: &Thing, act: Act, level: Option<f64>) -> Option<Task> {
+    let task = of_kind(thing, act, level)?;
+    // What says itself what it is, a cover with a class, has been looked at.
+    let is_said = thing.domain == "cover" && thing.text("device_class").is_some();
+    let starts = match act {
+        Act::On | Act::Open | Act::Up | Act::Out => true,
+        Act::Level => level.is_some_and(|level| level > 0.0),
+        _ => false,
+    };
+    Some(if thing.may_open_entrance && starts && !is_said {
+        entrance(task)
+    } else {
+        task
+    })
+}
+
+fn of_kind(thing: &Thing, act: Act, level: Option<f64>) -> Option<Task> {
     match &*thing.domain {
         "light" => light(thing, act, level),
         "switch" | "input_boolean" => on_or_off(act),

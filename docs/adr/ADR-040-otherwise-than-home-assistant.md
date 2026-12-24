@@ -86,7 +86,7 @@ have been told.
 
 | What | There | Here, and why | Where |
 |---|---|---|---|
-| "Unlock the front door", "open the garage" | does it | needs a yes first, as on the page: a sentence is misheard more easily than a button is missed | `voice/src/home/can.rs` |
+| "Unlock the front door", "open the garage", and switching on whatever has a garage, a gate or a door in its name or that of its room | does it | needs a yes first: a sentence is misheard more easily than a button is missed, and a drive can be set up as a plain switch. So the lamp in the garage asks as well | `voice/src/home/can.rs` |
 | A lamp that cannot be dimmed "to 40 percent", a radiator "to 45 degrees", a blind without positions "to 30 percent" | calls the service; the lamp goes on, the others end in an error | says that it cannot, and calls nothing | `voice/src/home/can.rs` |
 | A sentence that no pattern fits, "don't turn on the lamp" | English gets a second reading that goes by the words it knows, and turns the lamp on | is not understood, and nothing happens | `voice/src/home/hear.rs` |
 | "Close all blinds" | those of the class `blind` | also shutters, shades and curtains, which is what the button of the page closes. A cover that has not said what it is closes after a question, and only if there is no other | `voice/src/home/kinds.rs` |
