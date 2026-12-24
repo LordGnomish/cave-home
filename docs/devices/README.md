@@ -30,6 +30,7 @@ its name leads there.
 | [UniFi](unifi.md): who is at home by their phones, the Wi-Fi for guests, cameras, the doorbell, doors | `unifi:` |
 | [Calendars](calendars.md): the days of the bins, the family | `calendar:` |
 | Switches, numbers and texts of your own, counters, timers, weekly plans, scenes, scripts | [`input_boolean:`, `timer:`, `scene:` and others](helpers.md) |
+| [The alarm of the house](alarm.md) | `alarm_control_panel:` |
 | Several things as one: lamps, blinds, people, the mean of some sensors | [`group:` and `platform: group`](groups.md) |
 | [What has happened](history.md) | `recorder:` |
 | New devices | nothing: `sudo cave-home found` shows them. [`finder:`](finding.md) says where to look |

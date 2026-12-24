@@ -17,6 +17,7 @@
 //! - They stop the other way round, before the home does. What one of them has not
 //!   done in its time is left.
 
+mod alarm;
 mod announced;
 mod calendars;
 mod energy;
@@ -92,6 +93,7 @@ const ALL: &[Entry] = &[
     entry::<energy::Balance>(),
     entry::<messages::Messages>(),
     // What they do is for all the others.
+    entry::<alarm::AlarmOfTheHouse>(),
     entry::<helpers::Helpers>(),
     entry::<groups::Groups>(),
     // The last one: what the others have is not new.
