@@ -49,6 +49,10 @@ pub struct Garden {
     pub programs: Vec<Value>,
     pub settings: Value,
     pub log: Value,
+    /// What it says to a stop for a station that neither runs nor waits.
+    pub refuses_with: i64,
+    /// A station that was stopped is in the queue for a moment longer.
+    pub is_slow: bool,
     /// Every question but its password, in the order in which they came.
     pub asked: Vec<String>,
 }
@@ -95,6 +99,8 @@ impl Garden {
                 "pq": 0, "pt": 0, "nq": 0, "flwrt": 30, "flcrt": 0, "dname": "Garden",
             }),
             log: json!([]),
+            refuses_with: 17,
+            is_slow: false,
             asked: Vec::new(),
         }
     }
@@ -206,11 +212,23 @@ impl Garden {
         let Some(sid) = sid.filter(|sid| *sid < self.count()) else {
             return json!({ "result": 17 });
         };
+        let is_there = self.settings["ps"][sid][0] != json!(0);
         if en == Some(0) {
+            // Nothing is stopped that neither runs nor waits.
+            if !is_there {
+                return json!({ "result": self.refuses_with });
+            }
+            let run = self.settings["ps"][sid].clone();
             self.rests(sid);
+            if self.is_slow {
+                self.settings["ps"][sid] = run;
+            }
             return json!({ "result": 1 });
         }
-        let is_there = self.settings["ps"][sid][0] != json!(0);
+        if is_there && !self.is_open(sid) && self.is_slow {
+            self.rests(sid);
+            return json!({ "result": 48 });
+        }
         if is_there || self.options["mas"] == json!(sid + 1) {
             return json!({ "result": 48 });
         }

@@ -223,8 +223,8 @@ async fn closing_is_said_again_and_opening_is_not() -> TestResult {
         .refused("valve.open_valve", "valve.lawn", json!({}))
         .await?;
     assert!(why.contains("does not answer"), "{why}");
-    let _ = hub
-        .refused("valve.close_valve", "valve.beds", json!({}))
+    // It was closed the first time already, and what is closed is closed.
+    hub.call("valve.close_valve", "valve.beds", json!({}))
         .await?;
     assert_eq!(
         garden.asked("/cm"),
@@ -277,5 +277,75 @@ async fn a_stop_comes_before_what_waits_to_open() -> TestResult {
     assert_eq!(garden.asked("/cm?sid=0"), [""; 0]);
     assert_eq!(garden.asked("/cv?rsn"), ["/cv?rsn=1"]);
     assert_eq!(garden.at_once.load(Ordering::SeqCst), 1);
+    hub.stop().await
+}
+
+/// Firmware 2.2.1(6) and later refuses to stop what neither runs nor waits. For
+/// a rule, a valve that is closed already is what it wants, and it goes on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn closing_a_closed_valve_is_no_error() -> TestResult {
+    for refuses_with in [17, 48] {
+        let garden = Controller::with(|garden| garden.refuses_with = refuses_with).await?;
+        let hub = Hub::with(&garden)?;
+        hub.until_it_is("valve.lawn", "closed").await?;
+        hub.call("valve.close_valve", "valve.lawn", json!({}))
+            .await?;
+        assert_eq!(garden.asked("/cm"), ["/cm?sid=0&en=0"]);
+        hub.stop().await?;
+    }
+    Ok(())
+}
+
+/// Water that runs although the queue does not know of it cannot be stopped like
+/// this, and nobody is told that it was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_valve_that_stays_open_is_not_closed() -> TestResult {
+    let garden = Controller::with(|garden| {
+        garden.runs(0, 99, 600);
+        garden.settings["ps"][0] = json!([0, 0, 0, 0]);
+    })
+    .await?;
+    let hub = Hub::with(&garden)?;
+    hub.until_it_is("valve.lawn", "open").await?;
+    let why = hub
+        .refused("valve.close_valve", "valve.lawn", json!({}))
+        .await?;
+    assert!(why.contains("did not take the command"), "{why}");
+    hub.stop().await
+}
+
+/// It is closed, is in the queue for a moment longer, and opens then.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_station_runs_again_also_when_the_queue_is_slow() -> TestResult {
+    let garden = Controller::with(|garden| {
+        garden.runs(1, 1, 3000);
+        garden.is_slow = true;
+    })
+    .await?;
+    let hub = Hub::with(&garden)?;
+    hub.until_it_is("valve.beds", "open").await?;
+    let minutes = json!({ "minutes": 2 });
+    hub.call("opensprinkler.run_station", "valve.beds", minutes)
+        .await?;
+    assert_eq!(garden.asked("/cm?sid=1&en=1").len(), 2);
+    hub.until_it_has("valve.beds", "minutes_left", json!(2))
+        .await?;
+    hub.stop().await
+}
+
+/// It has ended by itself since the last look.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_station_runs_also_when_it_has_just_ended() -> TestResult {
+    let garden = Controller::with(|garden| garden.runs(1, 1, 3000)).await?;
+    let mut pace = crate::support::quick();
+    pace.look = std::time::Duration::from_secs(600);
+    let hub = Hub::set_up(vec![told(&garden)?], pace)?;
+    hub.until_it_is("valve.beds", "open").await?;
+    garden.change(|garden| garden.rests(1));
+    let minutes = json!({ "minutes": 2 });
+    hub.call("opensprinkler.run_station", "valve.beds", minutes)
+        .await?;
+    hub.until_it_has("valve.beds", "minutes_left", json!(2))
+        .await?;
     hub.stop().await
 }
