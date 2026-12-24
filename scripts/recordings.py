@@ -127,13 +127,23 @@ PLACES = {
     "bssid": "00:00:5e:00:53:02",
     "lat": 0.0,
     "lon": 0.0,
+    "serial": "SN-0001",
     "ssid": "example",
     "tz": "UTC",
 }
 
+# What Home Assistant has left of the devices somebody has: a hardware address, the end
+# of another one in a topic, and where devices of the maker have sent their logs.
+LEFT = [
+    (r"\b(?:[0-9A-F]{2}:){5}[0-9A-F]{2}(?=\")", "00:00:5E:00:53:01"),
+    (r"(?<=shellies-gen3/)(shelly-[\w-]+-)[0-9a-f]{6,12}(?=\")", r"\g<1>005301"),
+    (r'("udp": \{\s*"addr": ")[\d.]+', r"\g<1>192.0.2.20"),
+]
+
 
 def without_places(said):
-    """The same without where the device is and the networks around it."""
+    """The same without where the device is, its serial number and the networks around
+    it."""
     if isinstance(said, list):
         return [without_places(one) for one in said]
     if not isinstance(said, dict):
@@ -153,7 +163,8 @@ def shelly(core, out, names):
         text = (tests / f"fixtures/{name}.json").read_text(encoding="utf-8")
         for theirs, ours in (("AABBCCDDEEFF", "00005E005301"), ("aabbccddeeff", "00005e005301")):
             text = text.replace(theirs, ours)
-        text = re.sub(r"\b192\.168\.\d+\.\d+\b", "192.0.2.20", text)
+        for theirs, ours in (*LEFT, (r"\b192\.168\.\d+\.\d+\b", "192.0.2.20")):
+            text = re.sub(theirs, ours, text)
         write(out / f"devices/{name}.json", without_places(json.loads(text)))
         wanted = SHELLY_TESTS.get(name, name)
         shown = states(tests / "snapshots", wanted, by_unique_id=True)

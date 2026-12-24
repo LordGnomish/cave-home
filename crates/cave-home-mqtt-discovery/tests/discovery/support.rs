@@ -118,7 +118,7 @@ impl Hub {
     /// Start the adapter.
     pub async fn listen(&mut self) -> TestResult {
         let settings = Settings {
-            locks: true,
+            locks: Some(true),
             ..Settings::default()
         };
         self.listen_with(settings).await

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What happens when somebody sets something on the page of a device: how
-//! bright, which colour, how far open.
+//! bright, which colour, how far open, how loud.
 //!
 //! It is a call of a service of the home, as for a button ([`crate::action`]),
 //! and the device is asked only for what its page offers at this moment
@@ -9,43 +9,78 @@
 //! The code of a lock goes from the form into that call and nowhere else.
 
 use crate::action;
+use crate::codes::Codes;
 use crate::refusal::Refusal;
 use crate::view;
 use cave_home_hub::Home;
 use cave_home_portal::area::Domain;
-use cave_home_portal::control::{Choice, Part, Wish};
+use cave_home_portal::control::{A_LITTLE, Choice, Part, Wish};
 use cave_home_portal::page::Problem;
+use cave_home_portal::viewmodel::{self, ActionKind};
 use cave_home_portal::warmth::Warm;
 use serde_json::{Value, json};
 
-/// Do what `word` and `value` say with the device `id`, for a lock with this
-/// `code`. All of them come from a form.
+/// What a form on the page of a device says.
+pub struct Asked<'a> {
+    /// What is to be done.
+    pub word: &'a str,
+    /// How bright, how far, how warm.
+    pub value: &'a str,
+    /// Where the other one of two temperatures is by the page.
+    pub other: &'a str,
+    /// What somebody has typed for a lock.
+    pub code: &'a str,
+    /// Whether somebody has answered the question. A code is an answer as well:
+    /// nobody types one by mistake.
+    pub is_sure: bool,
+}
+
+/// Do with the device `id` what somebody has asked for. `codes` are those that
+/// the locks have had.
 ///
 /// # Errors
-/// Those of [`action::carry_out`], and [`Problem::WrongCode`].
+/// Those of [`action::carry_out`], [`Problem::WrongCode`] and
+/// [`Problem::TooManyCodes`].
 pub async fn carry_out(
     home: &Home,
+    codes: &Codes,
     id: &str,
-    word: &str,
-    value: &str,
-    code: &str,
+    asked: &Asked<'_>,
 ) -> Result<(), Refusal> {
+    let &Asked {
+        word,
+        value,
+        other,
+        code,
+        is_sure,
+    } = asked;
     let state = home.states().get(id).ok_or(Problem::NoDevice)?;
     let (device, reported) = view::tile(&state).ok_or(Problem::NoDevice)?;
-    let Some(wish) = Wish::read(device.domain, &reported, word, value) else {
+    let Some(wish) = Wish::read_with(device.domain, &reported, word, value, other) else {
         if device.domain == Domain::Cover && !action::is_silent(&device, &reported) {
             // A cover says itself which buttons it has.
             return Err(Problem::OldPage.into());
         }
         // Everything else has the button of its tile on the page as well.
-        return action::carry_out(home, id, word).await;
+        return action::carry_out(home, id, word, is_sure).await;
     };
     if wish.is_done(&reported) {
         return Ok(());
     }
+    let opens = matches!(wish, Wish::Open(Part::Cover) | Wish::ALittle);
+    if opens && viewmodel::asks_first(device.domain, &reported, ActionKind::Open) && !is_sure {
+        return Err(Problem::AskFirst.into());
+    }
     let (service, mut data) = call(&wish);
     data["entity_id"] = json!(device.id);
     if let Wish::WithCode(_) = wish {
+        if code.is_empty() {
+            // Nobody has typed anything, whatever the lock says to that.
+            return Err(Problem::WrongCode.into());
+        }
+        if !codes.takes_one(&device.id, state.last_changed) {
+            return Err(Refusal::no_more_codes(&device.id));
+        }
         data["code"] = json!(code);
         let asked = action::call(home, &state.domain, service, data, &device.id);
         return asked
@@ -72,6 +107,7 @@ fn call(wish: &Wish) -> (&'static str, Value) {
         Wish::Position(Part::Cover, percent) => {
             ("set_cover_position", json!({ "position": percent }))
         }
+        Wish::ALittle => ("set_cover_position", json!({ "position": A_LITTLE })),
         Wish::Open(Part::Slats) => ("open_cover_tilt", json!({})),
         Wish::Stop(Part::Slats) => ("stop_cover_tilt", json!({})),
         Wish::Close(Part::Slats) => ("close_cover_tilt", json!({})),
@@ -87,18 +123,30 @@ fn call(wish: &Wish) -> (&'static str, Value) {
         Wish::Choice(Choice::Mode, mode) => ("set_hvac_mode", json!({ "hvac_mode": mode })),
         Wish::Choice(Choice::Programme, one) => ("set_preset_mode", json!({ "preset_mode": one })),
         Wish::Choice(Choice::FanSpeed, one) => ("set_fan_mode", json!({ "fan_mode": one })),
-        Wish::WithCode(kind) => (action::service(*kind), json!({})),
+        Wish::Choice(Choice::Source, one) => ("select_source", json!({ "source": one })),
+        Wish::Speed(percent) => ("set_percentage", json!({ "percentage": percent })),
+        Wish::Volume(percent) => {
+            let level = f64::from(*percent) / 100.0;
+            ("volume_set", json!({ "volume_level": level }))
+        }
+        Wish::Louder => ("volume_up", json!({})),
+        Wish::Quieter => ("volume_down", json!({})),
+        Wish::Mute(is_silent) => ("volume_mute", json!({ "is_volume_muted": is_silent })),
+        Wish::WithCode(kind) | Wish::Player(kind) => (action::service(*kind), json!({})),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::carry_out;
+    use super::{Asked, carry_out};
+    use crate::codes::Codes;
     use crate::testing::{Hub, TestResult};
     use crate::view;
     use cave_home_hub::{BoxFuture, Command, Control, ControlError, NewEntity, State};
     use cave_home_portal::control::Wish;
+    use cave_home_portal::label::Lang;
     use cave_home_portal::page::Problem;
+    use cave_home_portal::viewmodel;
     use parking_lot::Mutex;
     use serde_json::{Value, json};
     use std::sync::Arc;
@@ -118,12 +166,13 @@ mod tests {
     const CODE: &str = "2580";
 
     /// Everything a page can ask for.
-    const WISHES: [(&str, &str); 22] = [
+    const WISHES: [(&str, &str); 37] = [
         ("brightness", "40"),
         ("white", "40"),
         ("colour", "#00ff00"),
         ("effect", "Fire"),
         ("open", ""),
+        ("a_little", ""),
         ("stop", ""),
         ("close", ""),
         ("position", "40"),
@@ -141,6 +190,20 @@ mod tests {
         ("programme", "eco"),
         ("fan_speed", "auto"),
         ("fan_speed", "Fast"),
+        ("speed", "40"),
+        ("speed", "50"),
+        ("programme", "sleep"),
+        ("previous", ""),
+        ("play", ""),
+        ("pause", ""),
+        ("next", ""),
+        ("volume", "0"),
+        ("volume", "40"),
+        ("quieter", ""),
+        ("louder", ""),
+        ("mute", ""),
+        ("unmute", ""),
+        ("source", "TV"),
     ];
 
     /// What a device may say: its kind, its state and its attributes.
@@ -187,7 +250,12 @@ mod tests {
             json!({ "current_position": 40, "current_tilt_position": 40 }),
         ];
         let covers = covers.chain(silent);
-        covers.map(|one| ("cover", "open", one)).collect()
+        let covers = covers.map(|one| ("cover", "open", one));
+        let garages = (0..=255).map(|features| {
+            let garage = json!({ "device_class": "garage", "supported_features": features });
+            ("cover", "closed", garage)
+        });
+        covers.chain(garages).collect()
     }
 
     /// Those that want a code.
@@ -221,6 +289,46 @@ mod tests {
         thermostats.collect()
     }
 
+    /// With a few speeds, with many, and with none.
+    fn fans() -> Vec<Said> {
+        let fans = (0..=63).flat_map(|features| {
+            [json!(50), json!(1), json!(null)].map(|step| {
+                let says = json!({
+                    "supported_features": features,
+                    "percentage": 50,
+                    "percentage_step": step,
+                    "preset_modes": ["auto", "sleep"],
+                });
+                ("fan", "on", says)
+            })
+        });
+        fans.collect()
+    }
+
+    /// With each of the features alone, with all but each, and with all of them.
+    fn players() -> Vec<Said> {
+        let every = [1, 4, 8, 16, 32, 128, 256, 1024, 2048, 4096, 16384];
+        let all: u32 = every.iter().sum();
+        let without = every.map(|feature| all - feature);
+        let features = every.into_iter().chain(without).chain([0, all]);
+        let players = features.flat_map(|features| {
+            let states = ["playing", "paused", "idle", "on", "buffering", "off"];
+            states.map(|state| {
+                [false, true].map(|is_a_guess| {
+                    let says = json!({
+                        "supported_features": features,
+                        "assumed_state": is_a_guess,
+                        "is_volume_muted": is_a_guess,
+                        "volume_level": 0.4,
+                        "source_list": ["TV", "Radio"],
+                    });
+                    ("media_player", state, says)
+                })
+            })
+        });
+        players.flatten().collect()
+    }
+
     /// The page and the home read by themselves what a device can do. They have
     /// to come to the same: a button that the home refuses would be there for
     /// nothing.
@@ -239,7 +347,10 @@ mod tests {
             hub.home.add_entity(entity, Some(device.clone()))
         };
         let covers = covers().into_iter().chain(locks());
-        let everything = lights().into_iter().chain(covers).chain(thermostats());
+        let everything = lights().into_iter().chain(covers);
+        let everything = everything.chain(thermostats());
+        let everything = everything.chain(fans()).chain(players());
+        let codes = Codes::default();
         let mut asked = 0;
         for (domain, state, attributes) in everything {
             let id = add(domain)?;
@@ -251,7 +362,14 @@ mod tests {
                 let (entity, reported) = view::tile(&state).ok_or("no tile")?;
                 let wish = Wish::read(entity.domain, &reported, word, value);
                 let before = *device.0.lock();
-                let done = carry_out(&hub.home, &id, word, value, CODE).await;
+                let asked_for = Asked {
+                    word,
+                    value,
+                    other: "",
+                    code: CODE,
+                    is_sure: true,
+                };
+                let done = carry_out(&hub.home, &codes, &id, &asked_for).await;
                 let times = *device.0.lock() - before;
                 let what = format!("{word} of a {domain} with {said}");
                 match wish {
@@ -262,8 +380,13 @@ mod tests {
                         assert_eq!((done, times), (Ok(()), 1), "{what}");
                         asked += 1;
                     }
-                    // It is locked already.
-                    None if done.is_ok() && domain == "lock" => assert_eq!(times, 0, "{what}"),
+                    // It is as wanted already, or this is the button of its tile.
+                    None if done.is_ok() && ["lock", "media_player"].contains(&domain) => {
+                        let tile = viewmodel::tile(&entity, &reported, Lang::En);
+                        let mut actions = tile.actions.iter();
+                        let has_one = actions.any(|action| action.kind.word() == word);
+                        assert_eq!(times, u32::from(has_one), "{what}");
+                    }
                     None => {
                         let old_page = Err(Problem::OldPage.into());
                         assert_eq!((done, times), (old_page, 0), "{what}");
@@ -271,7 +394,7 @@ mod tests {
                 }
             }
         }
-        assert!(asked > 1900, "{asked}");
+        assert!(asked > 3200, "{asked}");
         Ok(())
     }
 }

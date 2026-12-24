@@ -29,8 +29,8 @@ python3 -I scripts/recordings.py shelly <core> \
 | `pro_3em` | Shelly Pro 3EM |
 | `wall_display_xl` | Shelly Wall Display XL |
 
-What was changed: Home Assistant had replaced the hardware address and the name of
-each device, and the servers. Here the hardware addresses, the addresses in the
-network, the names of the networks, the places on the map and the time zones are
-ours. The passwords of the strip and of the Pro 3EM were not recorded; the one in
-the tests is ours.
+What was changed: Home Assistant had replaced most hardware addresses, the name of
+each device, and most servers. Here all hardware addresses and serial numbers, the
+addresses in the network, the names of the networks, the places on the map and the
+time zones are ours. The passwords of the strip and of the Pro 3EM were not recorded;
+the one in the tests is ours.

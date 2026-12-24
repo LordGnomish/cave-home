@@ -9,15 +9,18 @@
 
 [crate]
 name             = "cave-home-freeathome"
-upstream_repo    = "ABB free@home local API v1 (public documentation) + local-abbfreeathome 3.14.1 and local-abbfreeathome-hass (MIT) + home-assistant/core 2026.5.2 (Apache-2.0)"
+upstream_repo    = "ABB free@home local API v1 (public documentation) + local-abbfreeathome and local-abbfreeathome-hass (MIT) + home-assistant/core (Apache-2.0)"
+# The newest of each on 2026-12-23. The documentation of the local API has no
+# edition of its own: it asks for a System Access Point 2.0 with 2.6.0 or later.
+upstream_release = "home-assistant/core 2026.12.3, local-abbfreeathome 3.14.1, local-abbfreeathome-hass 1.21.0"
 port_method      = "spec-based and behavioural reimplementation"
 upstream_license = "MIT AND Apache-2.0"
 spec_sources     = [
     "https://developer.eu.mybuildings.abb.com/fah_local — signing in, the model of the data, the WebSocket, the values of switches, dimmers, blinds and thermostats",
-    "local-abbfreeathome 3.14.1 (MIT) — api.py, freeathome.py, device.py, floorplan.py, const.py, channels/",
-    "local-abbfreeathome-hass, main on 2026-12-23 (MIT) — custom_components/abbfreeathome_ci: cover, climate, light, switch, lock, button, event, sensor, binary_sensor",
+    "local-abbfreeathome (MIT) — api.py, freeathome.py, device.py, floorplan.py, const.py, channels/",
+    "local-abbfreeathome-hass (MIT) — custom_components/abbfreeathome_ci: cover, climate, light, switch, lock, button, event, sensor, binary_sensor, valve",
     "lion-and-bear/freeathome-local-api-client, main on 2026-12-23 (MIT) — src/model, src/system-access-point.ts",
-    "home-assistant/core 2026.5.2 (Apache-2.0) — components/{cover,climate,light,lock,event,button}/__init__.py, util/color.py",
+    "home-assistant/core (Apache-2.0) — components/{cover,climate,light,lock,event,button,valve}/{__init__,entity,services}.py, helpers/temperature.py, util/color.py",
 ]
 ported_at        = "2026-12-23"
 linux_min_kernel = "7.1"
@@ -87,7 +90,7 @@ note = "There they only take a position. Here they can be opened and closed as w
 
 [[deviation]]
 area = "Brightness"
-note = "There a brightness is cut to whole percent, here it is rounded, so that each percent a lamp has said comes back as it went."
+note = "There a brightness is cut to whole percent, here it is rounded, so that each percent a lamp has said comes back as it went. A lamp that is on with 0 percent has a brightness of 1 here and of 0 there."
 
 [[deviation]]
 area = "Virtual devices"
@@ -96,6 +99,18 @@ note = "There they are taken for devices the user provides. Here they are things
 [[deviation]]
 area = "Events"
 note = "The door bell has the type `ring` only, not `activated` as well, and does not ring when the ringing ends. The event for a requested position of a blind is left out."
+
+[[deviation]]
+area = "Types of a press"
+note = "There `unknown` is one of them, though nothing ever has it. Here the list has what can happen."
+
+[[deviation]]
+area = "Saving energy"
+note = "There a thermostat that does not save energy has no preset. Here it has `none`, which is one of its presets."
+
+[[deviation]]
+area = "Valves"
+note = "There they only take a position. Here they can be opened and closed as well, which is 100 and 0."
 
 [[deviation]]
 area = "Names"
@@ -155,6 +170,10 @@ designed_for = "Rules from the text of an automations.yaml: the blinds close whe
 ours         = "tests/home/rules.rs"
 
 [[spec_test]]
+designed_for = "How things look, compared on 2026-12-23 by a script that is not in the repository: the entities of local-abbfreeathome-hass, run in Home Assistant, and ours for the same 60 houses of random values. What differed is repaired or among the deviations above."
+ours         = "tests/home/lights.rs, covers.rs, thermostats.rs, valves.rs, walls.rs hold what came of it"
+
+[[spec_test]]
 designed_for = "The end in every order"
 ours         = "tests/home/ending.rs"
 
@@ -162,4 +181,4 @@ ours         = "tests/home/ending.rs"
 
 [[unrecorded]]
 area = "Door openers"
-note = "No recording of a real door opener was found under a licence that fits: local-abbfreeathome 3.14.1, local-abbfreeathome-hass and homebridge-freeathome-local-api 1.26.0 (all MIT) make theirs up for each test. Home Assistant has no integration of its own. ADR-016 asks for one, so a door opener is in the home only with `locks: true` below `freeathome:` (src/home/connection.rs, tests/home/sensors.rs::a_door_opener_is_there_when_somebody_asks_for_it)."
+note = "No recording of a real door opener was found under a licence that fits: local-abbfreeathome 3.14.1, local-abbfreeathome-hass and homebridge-freeathome-local-api 1.26.0 (all MIT) make theirs up for each test. Home Assistant has no integration of its own. ADR-016 asks for one, so a new door opener is in the home only with `locks: true` below `freeathome:`; one that a home has from before stays until somebody writes `locks: false` (src/home/connection.rs, tests/home/sensors.rs::a_door_opener_is_there_when_somebody_asks_for_it)."

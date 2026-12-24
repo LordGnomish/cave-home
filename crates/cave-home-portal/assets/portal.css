@@ -228,6 +228,15 @@ summary::after {
   opacity: 0.6;
 }
 
+/* The one of several that it is now. The line around it is for whoever does not
+   see the colour. */
+button[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+
 /* It would do nothing at the moment. */
 button:disabled,
 button[aria-disabled="true"] {
@@ -414,8 +423,32 @@ h2 a::after {
   content: "";
 }
 
-.tile button {
+.tile button,
+.tile summary {
   z-index: 1;
+}
+
+/* What people come in by has its button in a line of its own. The question
+   opens below that, and a second tap finds the same button again. */
+.tile[data-door] form,
+.tile .ask {
+  flex: 1 0 100%;
+}
+
+/* It stays where it is then, also next to a taller tile. */
+.tile[data-door] {
+  align-content: flex-start;
+}
+
+.tile .question {
+  position: relative;
+  z-index: 1;
+  background: var(--page);
+}
+
+/* Two answers are below each other, as wide as each other. */
+.tile .question form {
+  margin: 0;
 }
 
 .tile a:focus-visible {
@@ -1182,4 +1215,17 @@ html:has(.notice:not(:empty)) {
       visibility: hidden;
     }
   }
+}
+
+/* The page about the encrypted connection. */
+code {
+  word-break: break-all;
+}
+
+.card details {
+  margin: 0.75rem 0;
+}
+
+.card li {
+  margin: 0.5rem 0;
 }

@@ -97,6 +97,16 @@ impl fmt::Display for Problem {
     }
 }
 
+/// `value` as Python's `int` reads it: without what is behind the point.
+fn to_whole(value: &Value) -> Option<i64> {
+    match value {
+        Value::String(text) => text::read_whole(text),
+        Value::Bool(is) => Some(i64::from(*is)),
+        Value::Number(number) => number.as_i64().or_else(|| text::whole(number.as_f64()?)),
+        _ => None,
+    }
+}
+
 /// The fields of an announcement, or of a part of one.
 #[derive(Clone, Copy)]
 pub struct Fields<'a>(pub &'a Map<String, Value>);
@@ -176,19 +186,16 @@ impl<'a> Fields<'a> {
 
     /// A whole number from `least` on. What is behind a point does not count.
     pub fn count(self, name: &'static str, least: u32) -> Result<Option<u32>, Problem> {
-        let read = |value: &Value| {
-            let whole = match value {
-                Value::String(text) => text::read_whole(text)?,
-                Value::Bool(is) => i64::from(*is),
-                Value::Number(number) => match number.as_i64() {
-                    Some(whole) => whole,
-                    None => text::whole(number.as_f64()?)?,
-                },
-                _ => return None,
-            };
-            u32::try_from(whole).ok().filter(|count| *count >= least)
-        };
-        self.read(name, read)
+        self.read(name, |value| {
+            let count = u32::try_from(to_whole(value)?).ok();
+            count.filter(|count| *count >= least)
+        })
+    }
+
+    /// A whole number, if need be made of another one.
+    pub fn made_whole(self, name: &'static str, default: i32) -> Result<i32, Problem> {
+        let read = |value: &Value| i32::try_from(to_whole(value)?).ok();
+        Ok(self.read(name, read)?.unwrap_or(default))
     }
 
     /// A whole number that is written as one.

@@ -157,42 +157,49 @@ async fn the_weather_and_the_detectors_say_what_they_notice() -> TestResult {
     house.stop().await
 }
 
-/// Nobody has tried a door opener that somebody has. The rest of the house is
-/// there, and the door comes when somebody asks for it.
+/// Nobody has tried a door opener that somebody has, so it comes when somebody asks
+/// for it. One from before stays until somebody says no, because rules go by it. The
+/// rest of the house is there.
 #[tokio::test]
 async fn a_door_opener_is_there_when_somebody_asks_for_it() -> TestResult {
     let id = "lock.front_door";
-    let house = House::start().await?;
+    let mut house = House::start().await?;
     assert_eq!(house.state(id), "locked");
-    let House {
-        point,
-        home,
-        free_at_home,
-        folder,
-    } = house;
-    free_at_home.stop().await;
-    home.stop().await?;
-    let home = Home::start(HomeConfig {
-        data_dir: folder.path().to_owned(),
-    })?;
-    let settings = FreeAtHomeConfig {
-        locks: false,
-        ..config(&point, folder.path(), quick())
-    };
-    let free_at_home = FreeAtHome::start(&settings, &home)?;
-    let house = House {
-        point,
-        home,
-        free_at_home,
-        folder,
-    };
-    house.until_state("light.kitchen_ceiling", "on").await?;
-    // One from before is not there any more, and nobody opens it.
-    house
-        .until("the door has gone", || house.state(id).is_empty())
-        .await?;
-    house.call("lock.unlock", id, Value::Null).await?;
-    assert_eq!(house.point.commands("Front door"), []);
+    for (locks, is_there) in [(None, true), (Some(false), false), (None, false)] {
+        let House {
+            point,
+            home,
+            free_at_home,
+            folder,
+        } = house;
+        free_at_home.stop().await;
+        home.stop().await?;
+        let home = Home::start(HomeConfig {
+            data_dir: folder.path().to_owned(),
+        })?;
+        let settings = FreeAtHomeConfig {
+            locks,
+            ..config(&point, folder.path(), quick())
+        };
+        let free_at_home = FreeAtHome::start(&settings, &home)?;
+        house = House {
+            point,
+            home,
+            free_at_home,
+            folder,
+        };
+        house.until_state("light.kitchen_ceiling", "on").await?;
+        if is_there {
+            house.until_state(id, "locked").await?;
+            continue;
+        }
+        // It is not there any more, and nobody opens it.
+        house
+            .until("the door has gone", || house.state(id).is_empty())
+            .await?;
+        house.call("lock.unlock", id, Value::Null).await?;
+        assert_eq!(house.point.commands("Front door"), []);
+    }
     house.stop().await
 }
 

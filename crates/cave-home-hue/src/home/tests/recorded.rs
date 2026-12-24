@@ -166,7 +166,7 @@ async fn the_sensors_are_as_home_assistant_shows_them() -> TestResult {
             json!({ "device_class": "motion" }),
         ),
         (
-            "binary_sensor.entertainmentroom_1",
+            "binary_sensor.philips_hue_entertainment_area_entertainmentroom_1",
             "off",
             json!({ "device_class": "running" }),
         ),

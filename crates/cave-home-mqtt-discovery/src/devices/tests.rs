@@ -106,7 +106,7 @@ impl Room {
     fn new(home: Home) -> Result<Self, TestError> {
         let (sender, orders) = mpsc::channel(1);
         let mut devices = Devices::new(home.clone(), "homeassistant".to_owned(), sender);
-        devices.has_locks = true;
+        devices.locks = Some(true);
         Ok(Self {
             orders,
             runtime: tokio::runtime::Builder::new_current_thread().build()?,
@@ -260,14 +260,41 @@ fn differences(given: &Answer, expected: &Answer) -> Vec<String> {
 
 /// What Home Assistant does otherwise, by the name of the case and the number
 /// of the step, and why.
-const OTHERWISE: [(&str, usize, &str); 6] = [
+const OTHERWISE: [(&str, usize, &str); 21] = [
     ("again, json", 2, COLORLESS),
     ("again, json", 3, COLORLESS),
     ("again, json", 4, OLD_SCHEMA),
     ("again, template", 4, OLD_SCHEMA),
     ("device with a page, 0", 0, NAMELESS),
     ("device with a page, 4", 0, NAMELESS),
+    ("again, siren", 5, SILENT_SIREN),
+    ("again, siren", 6, SILENT_SIREN),
+    ("again, siren", 7, SILENT_SIREN),
+    ("fan with a speed", 10, NO_SPEED),
+    ("vacuum that can do everything", 7, NOTHING_DONE),
+    ("vacuum that is told nothing", 1, NOTHING_DONE),
+    ("humidifier with modes", 6, NOTHING_DONE),
+    ("water heater with a mode and a switch", 3, NOTHING_DONE),
+    ("alarm with a code", 7, NOTHING_DONE),
+    ("alarm with a code", 8, NOTHING_DONE),
+    ("alarm with a word", 3, NOTHING_DONE),
+    ("alarm with a code the device looks at", 2, NOTHING_DONE),
+    ("water heater", 13, TOO_HOT),
+    ("water heater with limits", 3, TOO_HOT),
+    ("water heater with limits", 4, TOO_HOT),
 ];
+
+/// It has not stopped because it was announced again.
+const SILENT_SIREN: &str = "a siren that is announced once more forgets whether it sounds";
+
+/// The services of this home switch a fan off for that.
+const NO_SPEED: &str = "a fan with a speed of 0 is told its speed";
+
+/// Whoever asked for it is told that nothing happened, and why.
+const NOTHING_DONE: &str = "a device is not asked for what it cannot do, and nobody is told";
+
+/// The services of this home look at the limits of the device.
+const TOO_HOT: &str = "water can be heated to more than the device takes";
 
 /// The lamp has said its color, and has not changed.
 const COLORLESS: &str = "a light that is announced once more forgets which color it shows";
@@ -383,7 +410,7 @@ fn announcements_become_what_they_become_in_home_assistant() -> TestResult {
         wrong.join("\n"),
         wrong.len()
     );
-    assert!(topic_matches("a/+", "a/b") && cases.len() > 200);
+    assert!(topic_matches("a/+", "a/b") && cases.len() > 400);
     Ok(())
 }
 
@@ -397,6 +424,311 @@ fn plug(room: &mut Room, name: &str, more: Value) -> TestResult {
     }
     let topic = format!("homeassistant/switch/{name}/config");
     room.say(&topic, &says.to_string(), false)
+}
+
+#[test]
+fn whoever_asks_for_what_a_device_does_not_do_is_told_so() -> TestResult {
+    let folder = Folder::new("errors")?;
+    let mut room = Room::new(folder.home()?)?;
+    for (kind, says) in [
+        (
+            "alarm_control_panel",
+            json!({"code": "1234", "state_topic": "s"}),
+        ),
+        (
+            "humidifier",
+            json!({"target_humidity_command_topic": "h", "modes": ["eco"], "mode_command_topic": "m"}),
+        ),
+        (
+            "vacuum",
+            json!({"supported_features": ["fan_speed", "start"], "set_fan_speed_topic": "v", "fan_speed_list": ["low"]}),
+        ),
+    ] {
+        let mut says = says;
+        says["name"] = json!("a");
+        says["command_topic"] = json!("c");
+        let topic = format!("homeassistant/{kind}/a/config");
+        room.say(&topic, &says.to_string(), false)?;
+    }
+    let vacuum = json!({"name": "b", "state_topic": "s"}).to_string();
+    room.say("homeassistant/vacuum/b/config", &vacuum, false)?;
+    let mut asked = |service: &str, entity: &str, name: &str, value: &str| {
+        let mut data = json!({ "entity_id": entity });
+        if !name.is_empty() {
+            data[name] = json!(value);
+        }
+        room.call(service, &data)
+            .map(|told| told.len())
+            .map_err(|why| why.rsplit(": ").next().unwrap_or_default().to_owned())
+    };
+    let alarm = "alarm_control_panel.a";
+    let disarm = "alarm_control_panel.alarm_disarm";
+    let wrong = Err("the code is not right".to_owned());
+    assert_eq!(asked(disarm, alarm, "code", "4321"), wrong);
+    assert_eq!(asked(disarm, alarm, "code", ""), wrong);
+    assert_eq!(asked(disarm, alarm, "", ""), wrong);
+    assert_eq!(asked(disarm, alarm, "code", "1234"), Ok(1));
+    let other = Err("the device does not have this value".to_owned());
+    let mode = "humidifier.set_mode";
+    assert_eq!(asked(mode, "humidifier.a", "mode", "party"), other);
+    assert_eq!(asked(mode, "humidifier.a", "mode", "eco"), Ok(1));
+    let speed = "vacuum.set_fan_speed";
+    assert_eq!(asked(speed, "vacuum.a", "fan_speed", "storm"), other);
+    assert_eq!(asked(speed, "vacuum.a", "fan_speed", "low"), Ok(1));
+    let water = json!({"name": "a", "temperature_command_topic": "t", "mode_command_topic": "m"});
+    let heat = "water_heater.set_temperature";
+    let warm = json!({"entity_id": "water_heater.a", "temperature": 50, "operation_mode": "party"});
+    let deaf = Err("the device cannot do that".to_owned());
+    assert_eq!(asked("vacuum.start", "vacuum.b", "", ""), deaf);
+    let place = "homeassistant/water_heater/a/config";
+    room.say(place, &water.to_string(), false)?;
+    let told = room.call(heat, &warm).map(|told| told.len());
+    assert!(told.is_err_and(|why| why.ends_with("does not have this value")));
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct Trigger {
+    config: Value,
+    topic: String,
+    says: Vec<String>,
+    is_there: bool,
+    answers: Vec<bool>,
+}
+
+#[test]
+fn a_trigger_is_an_event_when_a_rule_would_begin_in_home_assistant() -> TestResult {
+    let table: Vec<Trigger> = serde_json::from_str(include_str!("../../tests/data/triggers.json"))?;
+    let folder = Folder::new("triggers")?;
+    for trigger in &table {
+        let config = trigger.config.to_string();
+        let _ = std::fs::remove_file(folder.0.join(cave_home_hub::FILE_NAME));
+        let mut room = Room::new(folder.home()?)?;
+        room.say("homeassistant/device_automation/a/config", &config, false)?;
+        let events = room.shown();
+        // One that listens to every topic of this form is left out here.
+        let is_there = trigger.is_there && !config.contains("+/remote");
+        assert_eq!(events.len(), usize::from(is_there), "{config}");
+        let Some(event) = events.first() else {
+            continue;
+        };
+        assert_eq!(event.state, "unknown", "{config}");
+        for (says, answer) in trigger.says.iter().zip(&trigger.answers) {
+            // What happened before the hub listened begins nothing.
+            room.say(&trigger.topic, says, true)?;
+            let before = room.home.states().get(&event.id).ok_or("gone")?.state;
+            room.wait(Duration::from_secs(2))?;
+            room.say(&trigger.topic, says, false)?;
+            let after = room.home.states().get(&event.id).ok_or("gone")?.state;
+            assert_eq!(before != after, *answer, "{says} for {config}");
+        }
+    }
+    assert!(table.len() > 20);
+    Ok(())
+}
+
+/// A press on a button of a remote control, as a trigger.
+fn press(kind: &str, button: &str) -> Value {
+    json!({
+        "automation_type": "trigger", "topic": "remote", "payload": format!("{button} {kind}"),
+        "type": kind, "subtype": button, "device": { "identifiers": "r", "name": "Remote" },
+    })
+}
+
+#[test]
+fn each_trigger_of_a_device_is_an_event_of_its_own() -> TestResult {
+    let folder = Folder::new("presses")?;
+    let mut room = Room::new(folder.home()?)?;
+    let place = |name: &str| format!("homeassistant/device_automation/r/{name}/config");
+    let (short, long) = (
+        press("short_press", "button_1"),
+        press("long_press", "button_1"),
+    );
+    room.say(&place("a"), &short.to_string(), false)?;
+    room.say(&place("b"), &long.to_string(), false)?;
+    // The same one in another place.
+    room.say(&place("c"), &short.to_string(), false)?;
+    room.say("remote", "button_1 long_press", false)?;
+    let shown = room.shown();
+    let known: Vec<_> = shown
+        .iter()
+        .map(|event| (&*event.id, event.name.as_deref(), &*event.state))
+        .collect();
+    let long_id = "event.remote_button_1_long_press";
+    let short_id = "event.remote_button_1_short_press";
+    assert_eq!(
+        known,
+        [
+            (long_id, Some("Remote Button 1 long press"), "NOW"),
+            (short_id, Some("Remote Button 1 short press"), "unknown"),
+        ]
+    );
+    assert_eq!(
+        shown[0].attributes,
+        json!({ "event_type": "long_press", "event_types": ["long_press"] })
+    );
+    assert_eq!(room.device(long_id), room.device(short_id));
+    // It says a little more about itself, and has not been pressed again.
+    let mut more = long;
+    more["qos"] = json!(1);
+    room.say(&place("b"), &more.to_string(), false)?;
+    assert_eq!(room.shown()[0].state, "NOW");
+    // It moves to an announcement of the whole device, and stays the same.
+    room.say(&place("a"), r#"{"migrate_discovery": true}"#, false)?;
+    let whole = json!({
+        "device": { "identifiers": "r", "name": "Remote" }, "origin": { "name": "t" },
+        "components": { "a": { "platform": "device_automation", "automation_type": "trigger",
+            "topic": "remote", "type": "short_press", "subtype": "button_1" } },
+    });
+    room.say("homeassistant/device/r/config", &whole.to_string(), false)?;
+    assert_eq!(room.shown().len(), 2);
+    room.say(&place("b"), "", false)?;
+    assert_eq!(room.shown().len(), 1);
+    // After the next start it is there at once, and once.
+    let (home, runtime) = (room.home, room.runtime);
+    runtime.block_on(home.stop())?;
+    let mut room = Room::new(folder.home()?)?;
+    let states = |room: &Room| {
+        let shown = room.shown().into_iter();
+        shown
+            .map(|event| (event.id, event.state))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        states(&room),
+        [(short_id.to_owned(), "unavailable".to_owned())]
+    );
+    room.say(&place("a"), &short.to_string(), false)?;
+    assert_eq!(states(&room), [(short_id.to_owned(), "unknown".to_owned())]);
+    Ok(())
+}
+
+/// What a device says of itself in words has a length, as every state has.
+#[test]
+fn a_word_that_is_too_long_is_not_used() -> TestResult {
+    let folder = Folder::new("words")?;
+    let mut room = Room::new(folder.home()?)?;
+    let long = "x".repeat(256);
+    let page = format!("https://example.com/{}", "x".repeat(2048));
+    let cases = [
+        (
+            "light",
+            json!({"state_topic": "on", "effect_state_topic": "s", "effect_command_topic": "e", "effect_list": ["a"]}),
+            "effect",
+            ["a".to_owned(), long.clone()],
+        ),
+        (
+            "fan",
+            json!({"direction_state_topic": "s", "direction_command_topic": "d"}),
+            "direction",
+            ["forward".to_owned(), long.clone()],
+        ),
+        (
+            "vacuum",
+            json!({"state_topic": "s", "supported_features": ["fan_speed"]}),
+            "fan_speed",
+            [
+                r#"{"fan_speed": "low"}"#.to_owned(),
+                json!({ "fan_speed": long }).to_string(),
+            ],
+        ),
+        (
+            "update",
+            json!({"state_topic": "s"}),
+            "installed_version",
+            ["1.0".to_owned(), long.clone()],
+        ),
+        (
+            "update",
+            json!({"latest_version_topic": "s"}),
+            "latest_version",
+            ["1.0".to_owned(), long.clone()],
+        ),
+        (
+            "update",
+            json!({"state_topic": "s"}),
+            "title",
+            [
+                r#"{"title": "Lamp"}"#.to_owned(),
+                json!({ "title": long }).to_string(),
+            ],
+        ),
+        (
+            "update",
+            json!({"state_topic": "s"}),
+            "release_url",
+            [
+                r#"{"release_url": "https://example.com/a"}"#.to_owned(),
+                json!({ "release_url": page }).to_string(),
+            ],
+        ),
+    ];
+    for (kind, says, attribute, [short, long]) in cases {
+        let mut says = says;
+        says["name"] = json!("a");
+        says["command_topic"] = json!("c");
+        let topic = format!("homeassistant/{kind}/a/config");
+        room.say(&topic, &says.to_string(), false)?;
+        let known = |room: &Room| {
+            let state = room.home.states().get(&format!("{kind}.a"));
+            state.and_then(|state| state.attributes.get(attribute).cloned())
+        };
+        room.say("on", "ON", false)?;
+        room.say("s", &short, false)?;
+        room.wait(EACH)?;
+        let before = known(&room);
+        assert!(
+            before.as_ref().is_some_and(|it| !it.is_null()),
+            "{attribute}"
+        );
+        room.say("s", &long, false)?;
+        room.wait(EACH)?;
+        assert_eq!(known(&room), before, "{attribute}");
+        room.say(&topic, "", false)?;
+    }
+    Ok(())
+}
+
+/// A place at which something was announced is forgotten with it.
+#[test]
+fn nothing_is_left_of_a_place_when_the_thing_has_gone() -> TestResult {
+    let folder = Folder::new("places")?;
+    let mut room = Room::new(folder.home()?)?;
+    let part =
+        json!({"platform": "switch", "command_topic": "c", "unique_id": "a", "state_topic": "s"});
+    let whole = |part: &Value| {
+        json!({
+            "device": { "identifiers": "d" }, "origin": { "name": "t" }, "components": { "a": part },
+        })
+        .to_string()
+    };
+    let topic = "homeassistant/device/d/config";
+    room.say(topic, &whole(&part), false)?;
+    assert_eq!(room.devices.by_source.len(), 1);
+    room.say(topic, &whole(&json!({"platform": "switch"})), false)?;
+    assert_eq!(room.shown().len(), 0);
+    assert_eq!(room.devices.by_source.len(), 0);
+    room.say(topic, &whole(&part), false)?;
+    room.devices.fails_at = Some("strange");
+    room.say("s", "strange", false)?;
+    assert_eq!(room.devices.by_source.len(), 0);
+    Ok(())
+}
+
+#[test]
+fn a_siren_sounds_on_when_it_is_announced_again() -> TestResult {
+    let folder = Folder::new("siren")?;
+    let mut room = Room::new(folder.home()?)?;
+    let topic = "homeassistant/siren/a/config";
+    let mut says = json!({"name": "a", "command_topic": "c", "state_topic": "s"});
+    room.say(topic, &says.to_string(), false)?;
+    room.say("s", r#"{"state": "ON", "duration": 9}"#, false)?;
+    says["icon"] = json!("mdi:bell");
+    room.say(topic, &says.to_string(), false)?;
+    let siren = room.home.states().get("siren.a").ok_or("no siren")?;
+    assert_eq!(siren.state, "on");
+    assert_eq!(siren.attributes.get("duration"), Some(&json!(9)));
+    Ok(())
 }
 
 #[test]
@@ -614,6 +946,108 @@ fn an_event_has_a_size() -> TestResult {
     assert!(room.home.states().is_state("event.button", "unknown"));
     room.say("state", &press("x"), false)?;
     assert!(!room.home.states().is_state("event.button", "unknown"));
+    Ok(())
+}
+
+/// What is empty has a weight as well.
+#[test]
+fn what_a_thing_keeps_has_a_weight() -> TestResult {
+    let folder = Folder::new("weight")?;
+    let mut room = Room::new(folder.home()?)?;
+    plug(&mut room, "a", json!({ "json_attributes_topic": "more" }))?;
+    let button = r#"{"state_topic": "press", "event_types": ["press"], "name": "Button"}"#;
+    room.say("homeassistant/event/button/config", button, false)?;
+    for (item, fits, is_too_much) in [
+        (json!(""), 1900, 2100),
+        (json!([]), 1900, 2100),
+        (json!(null), 1900, 2100),
+        (json!({}), 1900, 2100),
+        (json!({ "b": "" }), 85, 100),
+        (json!([[[""]]]), 480, 530),
+        (json!("x".repeat(68)), 200, 700),
+    ] {
+        for (count, is_kept) in [(fits, true), (is_too_much, false)] {
+            let list = vec![item.clone(); count];
+            room.say("more", &json!({ "list": list }).to_string(), false)?;
+            let plug = room.home.states().get("switch.a").ok_or("no plug")?;
+            assert_eq!(
+                plug.attributes.contains_key("list"),
+                is_kept,
+                "{item} {count}"
+            );
+            let press = json!({ "event_type": "press", "count": count, "list": list });
+            room.say("press", &press.to_string(), false)?;
+            let button = room.home.states().get("event.button").ok_or("no button")?;
+            let is_there = button.attributes.get("count") == Some(&json!(count));
+            assert_eq!(is_there, is_kept, "{item} {count}");
+            room.wait(EACH)?;
+        }
+    }
+    // The first ones that have room are used.
+    let many: Map<String, Value> = (0..200).map(|at| (format!("{at:03}"), json!(1))).collect();
+    room.say("more", &Value::Object(many).to_string(), false)?;
+    let plug = room.home.states().get("switch.a").ok_or("no plug")?;
+    assert!(plug.attributes.contains_key("127") && !plug.attributes.contains_key("128"));
+    Ok(())
+}
+
+/// How a text has to look is said in few words.
+#[test]
+fn a_form_has_a_size() -> TestResult {
+    let folder = Folder::new("form")?;
+    let mut room = Room::new(folder.home()?)?;
+    for (name, length, is_there) in [("a", 1024, true), ("b", 1025, false)] {
+        let pattern = format!("[{}]", "a".repeat(length - 2));
+        let says = json!({ "name": name, "command_topic": "c", "pattern": pattern });
+        let place = format!("homeassistant/text/{name}/config");
+        room.say(&place, &says.to_string(), false)?;
+        let state = room.home.states().get(&format!("text.{name}"));
+        assert_eq!(state.is_some(), is_there, "{length}");
+    }
+    Ok(())
+}
+
+/// Only a text is a password, and it stays one.
+#[test]
+fn only_a_text_is_a_password() -> TestResult {
+    let folder = Folder::new("password")?;
+    let mut room = Room::new(folder.home()?)?;
+    let has = |room: &Room, id: &str, name: &str| {
+        let state = room.home.states().get(id);
+        state.and_then(|state| state.attributes.get(name).cloned())
+    };
+    plug(&mut room, "a", json!({ "json_attributes_topic": "more" }))?;
+    let keypad = r#"{"state_topic": "press", "event_types": ["unlock"], "name": "Keypad"}"#;
+    room.say("homeassistant/event/keypad/config", keypad, false)?;
+    for (mode, expected) in [("eco", Some(json!("eco"))), ("password", None)] {
+        room.say(
+            "more",
+            &json!({ "mode": mode, "b": mode }).to_string(),
+            false,
+        )?;
+        assert_eq!(has(&room, "switch.a", "mode"), expected);
+        assert_eq!(has(&room, "switch.a", "b"), Some(json!(mode)));
+        let press = json!({ "event_type": "unlock", "mode": mode, "b": mode });
+        room.say("press", &press.to_string(), false)?;
+        assert_eq!(has(&room, "event.keypad", "mode"), expected);
+        assert_eq!(has(&room, "event.keypad", "b"), Some(json!(mode)));
+    }
+    let mut text =
+        json!({ "name": "Note", "state_topic": "note", "command_topic": "c", "mode": "password" });
+    let place = "homeassistant/text/note/config";
+    room.say(place, &text.to_string(), false)?;
+    room.say("note", "1234", false)?;
+    assert!(room.home.states().is_state("text.note", "1234"));
+    text["icon"] = json!("mdi:lock");
+    room.say(place, &text.to_string(), false)?;
+    assert!(room.home.states().is_state("text.note", "1234"));
+    text["mode"] = json!("text");
+    room.say(place, &text.to_string(), false)?;
+    assert!(room.home.states().is_state("text.note", "unknown"));
+    room.say("note", "hello", false)?;
+    text["max"] = json!(9);
+    room.say(place, &text.to_string(), false)?;
+    assert!(room.home.states().is_state("text.note", "hello"));
     Ok(())
 }
 

@@ -149,7 +149,7 @@
      "enable": false
     },
     "udp": {
-     "addr": "35.205.173.252:8910"
+     "addr": "192.0.2.20:8910"
     },
     "websocket": {
      "enable": false

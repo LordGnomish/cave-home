@@ -74,7 +74,7 @@ pub fn config(point: &AccessPoint, folder: &Path, pace: Pace) -> FreeAtHomeConfi
     let config = FreeAtHomeConfig::new(point.address.to_string(), credentials, folder);
     FreeAtHomeConfig {
         pace,
-        locks: true,
+        locks: Some(true),
         ..config
     }
 }

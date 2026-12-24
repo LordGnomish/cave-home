@@ -10,7 +10,9 @@ It has not been tried with a real free@home system yet.
 ## In the free@home app
 
 You need a System Access Point 2.0, the central unit of your system, with at
-least version 2.6.0.
+least version 2.6.0. The documentation of the manufacturer names no other one: if
+you have the newer 3.0, look first whether the app has the page about the local
+API.
 
 1. Switch on the local API: *More → free@home Settings → Local API*.
 2. Write down the name on that page. It is not the one you sign in with. The
@@ -41,7 +43,7 @@ free_at_home_password: your-password
 | `host` | the address of the System Access Point |
 | `username` | the name on the page about the local API |
 | `password` | your password for free@home |
-| `locks` | `true` if the door openers are to be in your home, see below |
+| `locks` | `true` if the door openers are to be in your home and `false` if not, see below |
 | `certificate` | only if your home asks you for it, see below |
 
 Then have it checked, and start your home again:
@@ -57,6 +59,10 @@ It is not in your home until you ask for it, because nobody has tried it with a
 real one yet. The log says so when your system has one. If you want it, write
 `locks: true` below `freeathome:`, and try it at an open door before you rely on
 it.
+
+A door opener that was in your home before this line was needed stays there, so
+that your rules go on. The log says what to write each time your home starts.
+`locks: false` takes it out.
 
 ## If you have replaced or reset it
 

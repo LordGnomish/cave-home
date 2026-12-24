@@ -44,8 +44,9 @@ pub struct Settings {
     /// themselves again and say how they are.
     pub status_topic: String,
     /// Whether locks are in the home. They have not been tried with what a real
-    /// one says (ADR-016), so somebody has to ask for them.
-    pub locks: bool,
+    /// one says (ADR-016), so somebody has to ask for them. As long as nobody has said
+    /// anything, those stay that the home has from before.
+    pub locks: Option<bool>,
 }
 
 /// Those that devices have for Home Assistant if nobody changes them.
@@ -54,7 +55,7 @@ impl Default for Settings {
         Self {
             prefix: "homeassistant".to_owned(),
             status_topic: "homeassistant/status".to_owned(),
-            locks: false,
+            locks: None,
         }
     }
 }
@@ -67,8 +68,8 @@ impl Default for Settings {
 #[derive(Debug)]
 pub struct MqttDiscovery {
     stop: oneshot::Sender<()>,
-    /// One task for all devices.
-    running: JoinHandle<()>,
+    /// One task for all devices, `None` when it is known to have ended.
+    running: Option<JoinHandle<()>>,
 }
 
 impl MqttDiscovery {
@@ -104,7 +105,7 @@ impl MqttDiscovery {
         let (orders, waiting) = mpsc::channel(WAITING_ORDERS);
         let (stop, stopped) = oneshot::channel();
         let mut devices = Devices::new(home.clone(), settings.prefix.clone(), orders);
-        devices.has_locks = settings.locks;
+        devices.locks = settings.locks;
         let news = Arc::new(Notify::new());
         let listening = listen(&home, news.clone());
         let mut running = Running {
@@ -125,11 +126,29 @@ impl MqttDiscovery {
         }
         Ok(Self {
             stop,
-            running: tokio::spawn(async move {
+            running: Some(tokio::spawn(async move {
                 running.run(waiting, stopped, &news).await;
                 drop(listening);
-            }),
+            })),
         })
+    }
+
+    /// Wait until it ends by itself, because the broker or the home has been
+    /// stopped or because it has failed. Returns whether it has failed; it can
+    /// be started again then. Whoever stops waiting changes nothing.
+    pub async fn ended(&mut self) -> bool {
+        let Some(running) = &mut self.running else {
+            return false;
+        };
+        let ended = running.await;
+        self.running = None;
+        if let Err(error) = &ended {
+            tracing::error!(
+                target: "cave_home_mqtt_discovery",
+                "the devices that introduce themselves ended: {error}"
+            );
+        }
+        ended.is_err()
     }
 
     /// Stop listening, and wait until nothing of it runs any more. The devices
@@ -140,13 +159,13 @@ impl MqttDiscovery {
     pub async fn stop(self) {
         let Self { stop, running } = self;
         // Nobody hears it if it has ended already.
+        let (rest, _) = oneshot::channel();
+        let mut stopped = Self {
+            stop: rest,
+            running,
+        };
         let _ = stop.send(());
-        if let Err(error) = running.await {
-            tracing::error!(
-                target: "cave_home_mqtt_discovery",
-                "the devices that introduce themselves ended: {error}"
-            );
-        }
+        stopped.ended().await;
     }
 }
 

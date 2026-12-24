@@ -1,0 +1,97 @@
+# cave-home-groups — parity manifest.
+#
+# Several things of a home as one, read from the YAML Home Assistant has for it.
+# The groups live in the running home of cave-home-hub.
+#
+# Port method: a behavioural reimplementation. The behaviour was read in the
+# source of release 2026.5.2 (Apache-2.0), and the module that depends on it
+# names the file. `tools/compare.py` plays the homes of `tests/compared` in that
+# release and writes down what it shows; a test compares with that.
+
+[crate]
+name             = "cave-home-groups"
+upstream_repo    = "home-assistant/core"
+upstream_release = "2026.5.2"
+upstream_subpath = "homeassistant/components/group"
+port_method      = "behavioural reimplementation (read in the source of the release above; not line-by-line)"
+upstream_license = "Apache-2.0"
+adr              = "ADR-035"
+spec_sources     = [
+    "home-assistant/core 2026.5.2, homeassistant/components/group/*.py — settings, states, attributes, services",
+    "home-assistant/core 2026.5.2, homeassistant/components/{light,cover,valve,fan,lock,media_player,button,event,sensor}/__init__.py — what an entity of each kind shows",
+    "home-assistant/core 2026.5.2, homeassistant/util/unit_conversion.py, components/sensor/const.py — units, written into src/units/table.rs by tools/compare.py",
+    "home-assistant/core 2026.5.2, homeassistant/helpers/{group,entity}.py — whom a call for a group is for, how a number is written",
+    "docs/adr/ADR-035-one-home-core.md — one bus, one state machine; a device says what its state is",
+    "docs/adr/ADR-007-grandma-friendly-ux.md — plain words",
+]
+ported_at        = "2026-12-23"
+
+# ---- mapped ------------------------------------------------------------------
+
+[[mapped]]
+upstream = "homeassistant/components/group/{entity,registry}.py — Group, the words for on and off"
+ours     = "src/combine/old.rs"
+
+[[mapped]]
+upstream = "homeassistant/components/group/{light,util}.py — LightGroup"
+ours     = "src/combine/light.rs"
+
+[[mapped]]
+upstream = "homeassistant/components/group/{cover,valve,fan}.py"
+ours     = "src/combine/moving.rs"
+
+[[mapped]]
+upstream = "homeassistant/components/group/media_player.py"
+ours     = "src/combine/players.rs"
+
+[[mapped]]
+upstream = "homeassistant/components/group/{switch,binary_sensor,lock,button,event}.py"
+ours     = "src/combine/mod.rs"
+
+[[mapped]]
+upstream = "homeassistant/components/group/sensor.py"
+ours     = "src/combine/sensor.rs, src/units/"
+
+[[mapped]]
+upstream = "homeassistant/components/group/notify.py — GroupNotifyPlatform"
+ours     = "src/messages.rs"
+
+[[mapped]]
+upstream = "homeassistant/components/group/__init__.py — the section `group`, group.set, group.remove"
+ours     = "src/config.rs, src/running.rs"
+
+[[mapped]]
+upstream = "homeassistant/helpers/group.py::expand_entity_ids"
+ours     = "cave-home-hub, src/services/target.rs"
+
+# ---- unmapped (not in this crate) --------------------------------------------
+
+[[unmapped]]
+area     = "The service group.reload"
+priority = "phase-1b"
+note     = "It reads the files again, which the program does at a start only."
+
+[[unmapped]]
+area     = "Groups that are made in the user interface (config entries, hide_members)"
+priority = "phase-2"
+note     = "The Portal has no page for them."
+
+[[unmapped]]
+area     = "The last press of a button group and the last event of an event group after a restart"
+priority = "phase-1b"
+note     = "They are `unknown` until something happens again."
+
+[[unmapped]]
+area     = "The context of a state: who or what has changed a member"
+priority = "phase-1b"
+note     = "Home::report takes no context."
+
+[[unmapped]]
+area     = "Wind in Beaufort"
+priority = "phase-3"
+note     = "A sensor with this unit is left out of a group with others."
+
+[[unmapped]]
+area     = "`expand` in a template, for groups with a platform"
+priority = "phase-1b"
+note     = "It knows groups of the section `group:`; the state machine does not say who has added an entity."

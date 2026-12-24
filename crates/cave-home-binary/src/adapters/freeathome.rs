@@ -48,7 +48,7 @@ pub struct Settings {
     credentials: Credentials,
     certificate: Option<Fingerprint>,
     language: Lang,
-    locks: bool,
+    locks: Option<bool>,
 }
 
 pub struct Running {
@@ -190,8 +190,8 @@ fn settings(section: &Section<'_>, language: Lang) -> Option<Settings> {
     let certificate = block.take("certificate", |node| {
         node.to_parsed("the 64 digits and letters that your home has told you")
     });
-    let locks = block.take("locks", Node::to_bool).unwrap_or_default();
-    if let Some(field) = block.field("locks").filter(|_| locks) {
+    let locks = block.take("locks", Node::to_bool);
+    if let Some(field) = block.field("locks").filter(|_| locks == Some(true)) {
         section.found.note(&field.place, LOCKS_ARE_NEW);
     }
     block.unused(&UNUSED);
@@ -340,9 +340,9 @@ mod tests {
     fn door_openers_are_there_when_somebody_asks_for_them() -> TestResult {
         let note = format!("line 1: {LOCKS_ARE_NEW}");
         for (more, expected, said) in [
-            ("", false, None),
-            (", locks: false", false, None),
-            (", locks: true", true, Some(note)),
+            ("", None, None),
+            (", locks: false", Some(false), None),
+            (", locks: true", Some(true), Some(note)),
         ] {
             let (settings, told) = read(&format!("{{{FINE}{more}}}"))?;
             assert_eq!(settings.map(|settings| settings.locks), Some(expected));

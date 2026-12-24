@@ -87,7 +87,7 @@
    "server": "mqtt.test.server",
    "ssl_ca": null,
    "status_ntf": true,
-   "topic_prefix": "shellies-gen3/shelly-2pm-gen3-365730",
+   "topic_prefix": "shellies-gen3/shelly-2pm-gen3-005301",
    "use_client_cert": false,
    "user": "iot"
   },

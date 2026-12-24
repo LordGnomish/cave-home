@@ -39,7 +39,7 @@
    "server": "mqtt.test.server",
    "ssl_ca": null,
    "status_ntf": true,
-   "topic_prefix": "shellies-gen3/shelly-duo-bulb-gen3-aabbccdd",
+   "topic_prefix": "shellies-gen3/shelly-duo-bulb-gen3-005301",
    "use_client_cert": false,
    "user": "mqtt_user"
   },
@@ -55,7 +55,7 @@
      "enable": false
     },
     "udp": {
-     "addr": "35.205.173.252:8910"
+     "addr": "192.0.2.20:8910"
     },
     "websocket": {
      "enable": false

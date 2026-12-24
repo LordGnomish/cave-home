@@ -67,7 +67,7 @@
      "enable": false
     },
     "udp": {
-     "addr": "35.205.173.252:8910"
+     "addr": "192.0.2.20:8910"
     },
     "websocket": {
      "enable": false
@@ -172,7 +172,7 @@
      "vial": {
       "level": 100,
       "name": "Shelly",
-      "serial": "123"
+      "serial": "SN-0001"
      }
     },
     "right": {
@@ -183,7 +183,7 @@
      "vial": {
       "level": 93,
       "name": "Aqua Noire",
-      "serial": "456"
+      "serial": "SN-0001"
      }
     }
    }
