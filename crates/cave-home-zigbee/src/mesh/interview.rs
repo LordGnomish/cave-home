@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 
 use super::abilities::{
     CLIMATE, COOL_TO, COVER, HEAT_TO, LIFT, LOCAL_TEMPERATURE, LOCK, LOCK_STATE, RUNNING_STATE,
@@ -12,7 +12,7 @@ use super::abilities::{
 };
 use super::device::{Colour, Device, Endpoint, Stage, Zone};
 use super::talk::Urgency;
-use super::{Eui64, HUB_ENDPOINT, Inner, Known, MeshError, MeshEvent, zdo};
+use super::{Eui64, HUB_ENDPOINT, Inner, Known, MeshError, MeshEvent, Refresh, zdo};
 use crate::color_control::{COLOR_CONTROL_CLUSTER_ID as COLOUR, attribute_id as colour_attribute};
 use crate::ias_zone::{
     EnrollResponseCode, IAS_ZONE_CLUSTER_ID as IAS_ZONE, IasZoneCommand,
@@ -26,6 +26,10 @@ use crate::zcl::foundation::{ConfigureReporting, ReportingDirection, WriteAttrib
 
 pub const BASIC: u16 = 0x0000;
 pub const POWER: u16 = 0x0001;
+/// With these two a device finds out whether the hub is there. The hub has to
+/// answer both (Base Device Behavior 3.1, 6.4, 7.3; ZCL revision 8, 3.16, 3.18).
+pub const POLL_CONTROL: u16 = 0x0020;
+pub const KEEP_ALIVE: u16 = 0x0025;
 pub const SCENES: u16 = 0x0005;
 pub const ILLUMINANCE: u16 = 0x0400;
 pub const TEMPERATURE: u16 = 0x0402;
@@ -208,6 +212,7 @@ impl Inner {
         }
         let (device, joins) = known()?;
         let configured = self.set_up(device).await?;
+        self.with_known(address, |known| known.learned = Some(Instant::now()));
         self.set_device(&configured, joins);
         self.refresh(address, Urgency::Question).await;
         Ok(())
@@ -322,10 +327,13 @@ impl Inner {
             let mut lock_reports = false;
             for cluster in endpoint.inputs.clone() {
                 let records: Vec<u8> = wanted(cluster).iter().flat_map(record).collect();
-                if records.is_empty() {
+                if records.is_empty() && cluster != POLL_CONTROL {
                     continue;
                 }
                 self.bind(address, endpoint.id, cluster, hub).await?;
+                if records.is_empty() {
+                    continue;
+                }
                 // A device that cannot report what it is asked for says so,
                 // and is asked for its values instead.
                 let done = self
@@ -511,30 +519,64 @@ impl Inner {
     /// up.
     pub async fn refresh(&self, address: Eui64, urgency: Urgency) {
         let device = self.with_known(address, |known| {
-            let is_due = !known.refreshed && !known.device.left && known.is_ready();
+            let is_due = known.refresh == Refresh::Over && !known.device.left && known.is_ready();
             is_due.then(|| {
-                known.refreshed = true;
+                known.refresh = Refresh::Runs;
                 known.device.clone()
             })
         });
         let Some(device) = device.flatten() else {
             return;
         };
-        'all: for endpoint in &device.endpoints {
-            for cluster in &endpoint.inputs {
-                let attributes = state_of(*cluster);
-                if attributes.is_empty() {
-                    continue;
-                }
-                let read = self
-                    .read(address, endpoint.id, *cluster, &attributes, urgency)
-                    .await;
-                if answered(read).is_err() {
-                    break 'all;
+        loop {
+            let mut is_there = true;
+            'all: for endpoint in &device.endpoints {
+                for cluster in &endpoint.inputs {
+                    let attributes = state_of(*cluster);
+                    if attributes.is_empty() {
+                        continue;
+                    }
+                    let read = self
+                        .read(address, endpoint.id, *cluster, &attributes, urgency)
+                        .await;
+                    if answered(read).is_err() {
+                        is_there = false;
+                        break 'all;
+                    }
                 }
             }
+
+            // Once more, however much has happened meanwhile.
+            let again = self.with_known(address, |known| {
+                let again = known.refresh == Refresh::Again && is_there;
+                known.refresh = if again { Refresh::Runs } else { Refresh::Over };
+                again
+            });
+            if again != Some(true) {
+                return;
+            }
         }
-        self.with_known(address, |known| known.refreshed = false);
+    }
+
+    /// Something has happened at a device: ask it how it is, also if that is just
+    /// being done.
+    pub async fn something_happened(&self, address: Eui64) {
+        let is_asked = self.with_known(address, |known| {
+            let is_asked = known.refresh != Refresh::Over;
+            if is_asked {
+                known.refresh = Refresh::Again;
+            }
+            is_asked
+        });
+        if is_asked == Some(false) {
+            self.refresh(address, Urgency::Question).await;
+        }
+    }
+
+    /// Ask a device how it is and what it can do.
+    pub async fn renew(&self, address: Eui64, urgency: Urgency) {
+        self.refresh(address, urgency).await;
+        self.learn_again(address).await;
     }
 
     /// Ask what has become of a command, once the device has had the time to
@@ -679,6 +721,22 @@ mod tests {
         assert!(gone(1).flatten().is_some_and(|since| since >= now));
         assert_eq!(gone(2).flatten(), Some(now - 31 * 24 * 3600));
         assert_eq!(gone(3), Some(None));
+        mesh.stop().await?;
+        std::fs::remove_dir_all(&folder)?;
+        Ok(())
+    }
+
+    /// The hub runs for weeks. Somebody sets the clock meanwhile.
+    #[tokio::test]
+    async fn the_month_begins_while_the_hub_runs() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = std::env::temp_dir().join(format!("cave-home-clock-{}", std::process::id()));
+        let mesh = mesh(&folder)?;
+        let now = super::super::seconds();
+        mesh.inner
+            .with(|state| state.gone.insert(Eui64(1), Some(60)));
+        mesh.inner.look_around();
+        let since = mesh.inner.with(|state| state.gone.get(&Eui64(1)).copied());
+        assert!(since.flatten().is_some_and(|since| since >= now));
         mesh.stop().await?;
         std::fs::remove_dir_all(&folder)?;
         Ok(())

@@ -3,7 +3,7 @@
 //!
 //! The home counts how far open a cover is, as Home Assistant does, and the
 //! cluster how far closed. The attributes are those of `components/cover` of Home
-//! Assistant 2026.5.2.
+//! Assistant 2026.12.3.
 
 use cave_home_hub::command::Cover;
 use cave_home_hub::feature::cover as can;
@@ -76,6 +76,11 @@ pub fn state(cover: Covering, value: &Values<'_>) -> (String, Attributes) {
     ]);
     for (name, open) in [("current_position", lift), ("current_tilt_position", tilt)] {
         attributes.extend(open.map(|open| (name.to_owned(), json!(open))));
+    }
+    if cover.knows_tilt() {
+        // Where the slats are when they are open, and when they are closed.
+        attributes.insert("open_tilt_position".to_owned(), json!(100));
+        attributes.insert("closed_tilt_positions".to_owned(), json!([0]));
     }
     (state.to_owned(), attributes)
 }
