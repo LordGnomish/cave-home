@@ -324,7 +324,7 @@ ours     = "src/clock/moments.rs::SunTime, src/rules/places.rs — by the one ti
 
 [[mapped]]
 upstream = "homeassistant/components/calendar/trigger.py::{SingleEntityEventTrigger,EventStartedTrigger,EventEndedTrigger}"
-ours     = "src/automation/watch/calendars.rs, src/rules/calendars.rs, src/calendar.rs::Calendars — the calendars themselves are those of the home (cave-home-calendar); they are asked once a minute instead of every fifteen, so an event that is new and begins soon counts too; a clock that is set is noticed as for a time of day"
+ours     = "src/automation/watch/calendars.rs, src/rules/calendars.rs, src/calendar.rs::Calendars — the calendars themselves are those of the home (cave-home-calendar); they are asked once a minute instead of every fifteen, so an event that is new and begins soon counts too; a clock that is set is noticed as for a time of day. As in release 2026.12.3 an offset is time that passes, and `offset_type` is only for older rules"
 
 [[mapped]]
 upstream = "homeassistant/components/sun/condition.py::sun"
@@ -604,7 +604,7 @@ ours     = "src/automation/watch.rs::Watch::is_too_soon — once a second for bo
 
 [[mapped]]
 upstream = "homeassistant/components/automation/__init__.py — rules that start each other by way of what they switch"
-ours     = "src/automation/circles.rs — a deliberate difference: there they go on for ever; here a rule that has started itself 20 times in 10 seconds by the same entity or event does not listen to that for a minute, and then once to what it said last; not through a scene, and not when a round takes longer than half a second"
+ours     = "src/automation/circles.rs — a deliberate difference: there they go on for ever; here a rule that has started itself 20 times in 10 seconds by the same entity or event does not listen to that for a second, and then once to what it said last, and after thirty of these rests in a row for a minute each; not through a scene or a sensor that follows the lamp, and not when a round takes longer than half a second"
 
 # ---- unmapped (NOT in this crate; tagged for follow-up) ---------------------
 

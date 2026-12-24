@@ -176,9 +176,9 @@ impl Script {
         given: &Map<String, Value>,
     ) -> HassResult<()> {
         let context = context.unwrap_or_default();
-        let rules = ctx.sm.switched().rules_of(&ctx.sm, &context);
+        let behind = ctx.sm.switched().behind_context(&ctx.sm, &context);
         let mut run = run::Run::new(ctx.clone(), context, &self.name);
-        run.rules = rules;
+        run.behind = behind;
         let value = |(name, value): (&String, &Value)| {
             (name.clone(), minijinja::Value::from_serialize(value))
         };

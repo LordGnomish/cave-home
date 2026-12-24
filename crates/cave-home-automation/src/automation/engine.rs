@@ -217,7 +217,7 @@ impl Shared {
                 return;
             };
             begun = if skip_condition || rule.is_met(&variables) {
-                let behind = self.sm.switched().rules_of(&self.sm, &context);
+                let behind = self.sm.switched().behind_context(&self.sm, &context);
                 let context = Context::with_links(None, Some(context.id.clone()));
                 let begun = rule.begin(context, variables, tell.take(), &behind);
                 begun.map(|()| true).map_err(|no| match no {

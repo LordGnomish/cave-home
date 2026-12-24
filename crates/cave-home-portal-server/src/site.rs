@@ -15,7 +15,7 @@ use crate::message::Message;
 use crate::origin::Origins;
 use crate::refusal::Refusals;
 use crate::register::Register;
-use crate::sessions::{Cookie, Sessions, SignedIn};
+use crate::sessions::{Cookie, Sessions, SignedIn, Way};
 use crate::settings::HubAddress;
 use crate::sign_in::{self, SignIn};
 use crate::streams::Streams;
@@ -60,6 +60,8 @@ struct Reader {
     lang: Lang,
     /// How the pages look, with the name of the home.
     theme: Theme,
+    /// How the request has come, as `crate::door` says.
+    way: Way,
     cookies: Vec<Cookie>,
     /// What the page has to say about the form before.
     message: Option<Message>,
@@ -80,6 +82,7 @@ impl Site {
         let reader = Reader {
             lang,
             theme: self.theme(lang),
+            way: request.extensions().get().copied().unwrap_or_default(),
             cookies: Cookie::of(headers),
             message,
             sees_the_answer: is_for_a_page(headers),
@@ -123,7 +126,7 @@ impl Site {
         }
     }
 
-    fn theme(&self, lang: Lang) -> Theme {
+    pub fn theme(&self, lang: Lang) -> Theme {
         let mut theme = Theme::default_in(lang);
         if let Some(name) = &self.name {
             theme.brand.clone_from(name);
@@ -231,6 +234,12 @@ impl Site {
             }
             Err(refusal) => {
                 self.refusals.tell(&refusal);
+                let device = form.field(field::ENTITY).unwrap_or_default().to_owned();
+                // The question is on the page of the device.
+                let path = match refusal.problem {
+                    Problem::AskFirst => Address::Device(device).path(),
+                    _ => path,
+                };
                 reader.refused(refusal.problem, &path)
             }
         }
@@ -274,6 +283,7 @@ impl Site {
         let Ok(cookie) = Cookie::new() else {
             return reader.problem(Problem::Hub);
         };
+        let cookie = cookie.on(reader.way);
         if let Some(before) = self.find(reader.cookies) {
             self.sessions.end(before.id);
             self.streams.end_of(before.id);
@@ -455,6 +465,7 @@ mod tests {
                 let reader = Reader {
                     lang: Lang::En,
                     theme: site.theme(Lang::En),
+                    way: super::Way::Plain,
                     cookies,
                     message: None,
                     sees_the_answer: false,

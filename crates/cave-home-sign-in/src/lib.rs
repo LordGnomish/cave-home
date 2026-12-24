@@ -32,6 +32,9 @@
 //! rules about which ones. A person does not choose them as evenly as they are
 //! drawn here, so a password from here may be shorter.
 //!
+//! What an editor does by itself makes no difference: other ends of lines, a mark
+//! in front of the text, a capital letter at the beginning of `name:`.
+//!
 //! One from here that has lost a character is taken for one of somebody's own if
 //! it is still long enough.
 //!
@@ -219,8 +222,10 @@ impl fmt::Display for SignInError {
                 path,
             } => write!(
                 f,
-                "the sign-in for {whose} in `{}` is damaged — put a saved copy back, or \
-                 delete the file: the next start makes a new sign-in, which {who_needs_it}",
+                "the sign-in for {whose} in `{}` is damaged: it needs one line `name: …` and one \
+                 line `password: …`, and a `#` in front of everything else — correct that, put a \
+                 saved copy back, or delete the file: the next start makes a new sign-in, which \
+                 {who_needs_it}",
                 path.display()
             ),
             Self::WrongLength {
@@ -247,6 +252,22 @@ impl fmt::Display for SignInError {
 impl std::error::Error for SignInError {}
 
 impl<P: Purpose> SignIn<P> {
+    /// The sign-in that is in `data_dir` already, `None` if there is none.
+    /// Nothing is created.
+    ///
+    /// # Errors
+    /// A [`SignInError`] when the file cannot be used.
+    pub fn look(data_dir: &Path) -> Result<Option<Self>, SignInError> {
+        let path = data_dir.join(P::FILE_NAME);
+        let entry = read::<P>(&path)?;
+        Ok(entry.map(|entry| Self {
+            path,
+            entry,
+            is_new: false,
+            purpose: PhantomData,
+        }))
+    }
+
     /// The sign-in in `data_dir`: the one that is there, or a new one if
     /// there is none. The folder is created if it is missing, for its owner
     /// only.
@@ -265,10 +286,10 @@ impl<P: Purpose> SignIn<P> {
             is_new,
             purpose: PhantomData,
         };
-        let path = data_dir.join(P::FILE_NAME);
-        if let Some(entry) = read::<P>(&path)? {
-            return Ok(sign_in(path, entry, false));
+        if let Some(there) = Self::look(data_dir)? {
+            return Ok(there);
         }
+        let path = data_dir.join(P::FILE_NAME);
         let entry = Entry {
             name: P::USER_NAME.to_owned(),
             password: new_password(P::GROUPS).map_err(no_randomness)?,
@@ -378,13 +399,16 @@ fn read<P: Purpose>(path: &Path) -> Result<Option<Entry>, SignInError> {
 fn entry_in(content: &[u8]) -> Option<Entry> {
     let mut name = None;
     let mut password = None;
-    for line in std::str::from_utf8(content).ok()?.lines() {
+    let text = std::str::from_utf8(content).ok()?;
+    // Some editors write this mark in front of every text.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    for line in text.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
         let (key, value) = line.split_once(':')?;
-        let place = match key.trim_end() {
+        let place = match &*key.trim_end().to_ascii_lowercase() {
             "name" => &mut name,
             "password" => &mut password,
             _ => return None,

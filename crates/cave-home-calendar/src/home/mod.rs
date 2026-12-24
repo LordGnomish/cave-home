@@ -4,7 +4,7 @@
 //! that a family shares.
 //!
 //! [`Calendars::start`] adds a `calendar.…` for each of them, with the state and
-//! the attributes it has in Home Assistant, release 2026.5.2, and keeps it up to
+//! the attributes it has in Home Assistant, and keeps it up to
 //! date until [`Calendars::stop`]:
 //!
 //! | | |

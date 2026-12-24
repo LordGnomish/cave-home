@@ -69,6 +69,7 @@ impl Message {
                 Problem::NotAll => "not-all",
                 Problem::NotPossible => "not-possible",
                 Problem::WrongCode => "wrong-code",
+                Problem::AskFirst => "ask-first",
                 Problem::NoRoom => "no-room",
                 Problem::RoomExists => "room-exists",
                 Problem::RoomWithoutName => "room-without-name",
