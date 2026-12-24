@@ -127,6 +127,8 @@ struct Core {
     parts: Vec<Box<dyn Part>>,
     /// The address of this computer for the phones of the family.
     address: String,
+    /// The one for the devices of the home.
+    for_devices: String,
 }
 
 /// What device messaging starts with.
@@ -199,13 +201,14 @@ impl PreparedHousehold {
         let core = match (&cfg.home_core, folder, written.reading) {
             (Some(core), Some(taken), Some(reading)) => {
                 let home = Home::prepare_in(taken, core.clone()).map_err(io::Error::other)?;
-                let page = cfg.page.as_ref();
-                let address = page.map_or("0.0.0.0", |page| &page.bind_addr);
+                let page = cfg.page.as_ref().map(|page| &*page.bind_addr);
+                let devices = cfg.device_messaging.as_ref();
+                let devices = devices.map(|config| &*config.bind_addr);
                 Some(Core::prepare(
                     home,
                     (reading, &written.home),
                     cfg.connected_devices,
-                    address,
+                    [page, devices].map(|address| address.unwrap_or("0.0.0.0")),
                 ))
             }
             _ => None,
@@ -284,6 +287,7 @@ impl PreparedHousehold {
             folder: core.folder.clone(),
             devices: household.messaging.as_ref().map(Messaging::clients),
             address: core.address,
+            for_devices: core.for_devices,
             orders: orders.clone(),
             hiding: settings.hiding.clone(),
             at_home: AtHome::default(),
@@ -319,12 +323,13 @@ impl PreparedHousehold {
 impl Core {
     /// Has everybody read what the household has written about `home`, whose `about`
     /// has been read already. Without `connected_devices` it is a home of its own, and
-    /// nothing brings devices into it.
+    /// nothing brings devices into it. The addresses are those for the phones and for
+    /// the devices.
     fn prepare(
         home: PreparedHome,
         (mut reading, about): (Reading, &HomeSettings),
         connected_devices: bool,
-        address: &str,
+        [address, for_devices]: [&str; 2],
     ) -> Self {
         let is_there = |part| connected_devices || part != Component::Integrations;
         let parts = adapters::read(&mut reading, about, is_there);
@@ -335,6 +340,7 @@ impl Core {
             settings: reading.finish(),
             parts,
             address: address.to_owned(),
+            for_devices: for_devices.to_owned(),
         }
     }
 }

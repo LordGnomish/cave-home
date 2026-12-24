@@ -356,7 +356,8 @@ fn the_password_is_nowhere_else(folder: &Path) -> TestResult {
             let bytes = fs::read(&path)?;
             let mut parts = bytes.windows(PASSWORD.len());
             let has_it = parts.any(|part| part == PASSWORD.as_bytes());
-            assert_eq!(has_it, path.ends_with("secrets.yaml"), "{path:?}");
+            let is_secret = path.ends_with("secrets.yaml");
+            assert_eq!(has_it, is_secret, "{}", path.display());
         }
     }
     Ok(())

@@ -78,9 +78,10 @@
 //!
 //! # What is missing
 //!
-//! Devices are not found by themselves, and `cave-home run` does not start
-//! this yet. The whole list is in `parity.manifest.toml`, the sources are in
-//! `SOURCES.md`.
+//! The whole list is in `parity.manifest.toml`, the sources are in `SOURCES.md`.
+//! `cave-home run` starts this with the devices below `shelly:` in the settings of
+//! the household (`docs/devices/shelly.md`), and `cave-home-finder` finds those
+//! that are new.
 
 mod adapter;
 mod address;

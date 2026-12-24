@@ -198,6 +198,11 @@ impl Addresses {
         Self::of(own(FAR_AWAY), &networks.collect::<Vec<_>>())
     }
 
+    /// Each of them, that in the network of the home first.
+    pub fn all(self) -> Vec<Ipv4Addr> {
+        self.in_the_home.into_iter().chain(self.others).collect()
+    }
+
     /// More addresses at which others may find what listens at `address`: there
     /// are some if it listens everywhere.
     pub fn others_than(address: SocketAddr) -> Vec<Ipv4Addr> {

@@ -83,6 +83,7 @@ const ALL: &[Entry] = &[
     entry::<matter::MatterDevices>(),
     entry::<zigbee::ZigbeeStick>(),
     entry::<wled::LightStrips>(),
+    entry::<shelly::Shelly>(),
     entry::<opensprinkler::Garden>(),
     entry::<sunspec::Inverters>(),
     entry::<evcc::Wallboxes>(),
@@ -188,6 +189,8 @@ pub struct With {
     pub devices: Option<Clients>,
     /// The address of this computer for the phones of the family.
     pub address: String,
+    /// The one for the devices of the home.
+    pub for_devices: String,
     /// Here an adapter says that it takes orders of a person while it runs.
     pub orders: Orders,
     /// It takes the secrets out of what is told.

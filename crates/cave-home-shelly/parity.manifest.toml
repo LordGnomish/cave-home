@@ -24,10 +24,10 @@ spec_sources     = [
 ported_at        = "2026-12-24"
 
 [ratios]
-# Counted, not estimated: 23 entries under [[spec_section]], 21 under
+# Counted, not estimated: 23 entries under [[spec_section]], 19 under
 # [[unmapped]]. The scope is what these two lists say.
-fill_ratio          = 0.52
-fill_ratio_basis    = "23 [[spec_section]] of 44 [[spec_section]] + [[unmapped]] entries in this file"
+fill_ratio          = 0.55
+fill_ratio_basis    = "23 [[spec_section]] of 42 [[spec_section]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are our own, against devices written for them
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
 
@@ -128,16 +128,6 @@ ours = "src/models.rs"
 # ---- what is missing ---------------------------------------------------------
 
 [[unmapped]]
-area     = "Finding devices by mDNS"
-priority = "P1"
-note     = "A later item. Until then the household names the address of a device."
-
-[[unmapped]]
-area     = "Starting it in `cave-home run`, with its settings"
-priority = "P1"
-note     = "A later item."
-
-[[unmapped]]
 area     = "`button` entities of the device itself: restart, calibrate, mute an alarm"
 priority = "P3"
 note     = "Home Assistant puts them with the settings of a device. The home has no such place yet, and among the lamps they would be in the way."
@@ -230,7 +220,7 @@ note     = "Nothing in the settings is changed. A device that does not reach the
 [[unmapped]]
 area     = "Adding and removing a device while it runs"
 priority = "P1"
-note     = "It is stopped and started again with the new list."
+note     = "It is stopped and started again with the new list. cave-home-finder finds a new one, and says what to write."
 
 # ---- how it is tested --------------------------------------------------------
 

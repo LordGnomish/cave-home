@@ -134,7 +134,8 @@ fn step(found: &Found, options: &str) -> Step {
         (Kind::MatterToAdd, _) => Step::Command(format!("sudo cave-home matter add{options}")),
         (Kind::KnxGateway, Some(ip)) => Step::Line(format!("knx: {{tunneling: {{host: {ip}}}}}")),
         (Kind::EspHome, Some(ip)) => Step::Line(esphome(found, ip)),
-        (Kind::Wled, Some(ip)) => Step::Line(wled(found, ip)),
+        (Kind::Wled, Some(ip)) => Step::Line(address_alone("wled", found, ip)),
+        (Kind::Shelly, Some(ip)) => Step::Line(address_alone("shelly", found, ip)),
         (Kind::Tasmota, Some(ip)) => Step::AtDevice(format!("http://{ip}")),
         (Kind::FreeAtHome, _) => Step::Page(FREE_AT_HOME.to_owned()),
         (Kind::ZigbeeStick | Kind::ZigbeeOrThreadStick, _) => Step::Page(ZIGBEE.to_owned()),
@@ -158,11 +159,11 @@ fn esphome(found: &Found, ip: IpAddr) -> String {
     format!("esphome {name}: {{host: {ip}{port}{key}}}")
 }
 
-/// The same for a light strip, of which the address is all there is to write.
-fn wled(found: &Found, ip: IpAddr) -> String {
+/// The same for a device of which the address is all there is to write.
+fn address_alone(section: &str, found: &Found, ip: IpAddr) -> String {
     let port = other_port(found, 80).map_or_else(String::new, |port| format!(":{port}"));
     let name = section_name(found);
-    format!("wled {name}: {ip}{port}")
+    format!("{section} {name}: {ip}{port}")
 }
 
 /// The port of a device, if it is not the `usual` one, which need not be there.
