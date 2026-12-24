@@ -442,3 +442,41 @@ fn a_device_that_does_not_do_it_is_spoken_of() -> TestResult {
     assert!(hold.contains("unheard.has(entity)"), "{hold}");
     Ok(())
 }
+
+/// A browser that reads a name twice in one block runs nothing of the script, and
+/// the page is the one without it. Nothing else here would notice.
+#[test]
+fn no_block_of_the_script_has_a_name_twice() -> TestResult {
+    let twice = |script: &str| -> Result<Vec<String>, String> {
+        let code = code(script)?;
+        let mut blocks = vec![BTreeSet::new()];
+        let mut twice = Vec::new();
+        let mut words = code
+            .split_inclusive(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '$'))
+            .peekable();
+        while let Some(part) = words.next() {
+            let word = part.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+            if ["const", "let"].contains(&word) {
+                let name = words.peek().copied().unwrap_or_default();
+                let name = name.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+                let block = blocks.last_mut().ok_or("a block too many has ended")?;
+                if !name.is_empty() && !block.insert(name.to_owned()) {
+                    twice.push(name.to_owned());
+                }
+            }
+            for sign in part.chars() {
+                match sign {
+                    // What a loop goes through is a name of the loop alone.
+                    '{' | '(' => blocks.push(BTreeSet::new()),
+                    '}' | ')' => drop(blocks.pop()),
+                    _ => {}
+                }
+            }
+        }
+        Ok(twice)
+    };
+    let example = "const a = 1; if (a) { const a = 2; let b; } for (const c of a) for (const c of a) f(c); const f = () => { let b; let b; };";
+    assert_eq!(twice(example)?, ["b"]);
+    assert_eq!(twice(&script()?)?, [""; 0]);
+    Ok(())
+}

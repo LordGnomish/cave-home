@@ -693,8 +693,8 @@
     sending = true;
     sent = performance.now();
     // What is there already does not come once more.
-    const field = fieldOf(form.closest(".control"));
-    if (field.value !== field.getAttribute("value")) expect(form);
+    const one = fieldOf(form.closest(".control"));
+    if (one.value !== one.getAttribute("value")) expect(form);
     const request = send(form);
     // Whoever sends a blind somewhere else does not wait until it is there.
     if (!form.dataset.moves) await request;
