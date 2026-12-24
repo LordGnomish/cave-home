@@ -66,7 +66,10 @@ impl Authority {
             return Ok(authority);
         }
         let key_path = folder.join(KEY);
-        let key = if let Some(text) = files::read_if_there(&key_path)? {
+        let kept = files::read_if_there(&key_path)?;
+        // For a phone it is the same one as long as the key is.
+        let is_new = kept.is_none();
+        let key = if let Some(text) = kept {
             key_of(&text, &key_path)?
         } else {
             let key = KeyPair::generate()?;
@@ -76,7 +79,7 @@ impl Authority {
         };
         let mut authority = Self::with(key, names)?;
         files::keep(&folder, CERTIFICATE, &authority.pem())?;
-        authority.is_new = true;
+        authority.is_new = is_new;
         authority.path = Some(folder.join(CERTIFICATE));
         Ok(authority)
     }
