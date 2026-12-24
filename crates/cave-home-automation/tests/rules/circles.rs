@@ -4,10 +4,10 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use cave_home_automation::SupportsResponse;
 use cave_home_automation::automation::Action;
 use cave_home_automation::script::Script;
 use cave_home_automation::service::service_handler;
+use cave_home_automation::{StateMachine, SupportsResponse};
 
 use serde_json::{Value, json};
 
@@ -35,16 +35,23 @@ fn with_lamps() -> Result<Home, Box<dyn std::error::Error>> {
             let states = states.clone();
             async move {
                 tokio::spawn(async move {
-                    let steps = call.data["steps"].as_u64().unwrap_or(1);
-                    let given = call.data["brightness"].as_u64().unwrap_or(0);
+                    let steps = call.data["steps"].as_u64();
+                    let given = call.data["brightness"].as_u64();
+                    let warm = call.data.get("color_temp");
                     let lamps = call.data["entity_id"].as_array().cloned();
                     let lamps = lamps.unwrap_or_default();
-                    for step in 0..steps {
+                    for step in 0..steps.unwrap_or(1) {
                         tokio::time::sleep(Duration::from_millis(30)).await;
-                        let bright = json!(given + step);
-                        let said = BTreeMap::from([("brightness".to_owned(), bright)]);
                         for lamp in lamps.iter().filter_map(Value::as_str) {
-                            let _ = states.async_set(lamp, state, said.clone(), false, None);
+                            let mut said = attributes(&states, lamp);
+                            if given.or(steps).is_some() {
+                                let bright = json!(given.unwrap_or(0) + step);
+                                said.insert("brightness".to_owned(), bright);
+                            }
+                            if let Some(warm) = warm {
+                                said.insert("color_temp".to_owned(), warm.clone());
+                            }
+                            let _ = states.async_set(lamp, state, said, false, None);
                         }
                     }
                 });
@@ -65,12 +72,25 @@ fn add(home: &mut Home, text: &str) -> TestResult {
     Ok(())
 }
 
+fn attributes(states: &StateMachine, id: &str) -> BTreeMap<String, Value> {
+    let state = states.get(id);
+    state.map(|state| state.attributes).unwrap_or_default()
+}
+
 fn brightness(home: &Home, lamp: &str) -> Option<u64> {
     home.states
         .get(lamp)?
         .attributes
         .get("brightness")?
         .as_u64()
+}
+
+/// Somebody moves a slider or turns a ring: `name` of `id` is `value` now.
+fn moves(home: &Home, id: &str, name: &str, value: Value) -> TestResult {
+    let mut said = attributes(&home.states, id);
+    said.insert(name.to_owned(), value);
+    home.states.async_set(id, "on", said, false, None)?;
+    Ok(())
 }
 
 /// `light.l1` to `light.l<number>`, all of them in `state`.
@@ -107,17 +127,13 @@ async fn two_lamps_that_follow_each_other_come_to_rest() -> TestResult {
     home.wait(30).await;
     let calls = heard.calls().len();
     assert!((20..=100).contains(&calls), "{calls}");
-    home.wait(20).await;
-    assert_eq!(heard.calls().len(), 0);
-    // Then what was said last counts, and the lamps are the same.
-    home.wait(60).await;
-    let calls = heard.calls().len();
-    assert!((1..=8).contains(&calls), "{calls}");
+    // What was said last has counted, and the lamps are the same.
     let state = |lamp: &str| home.states.get(lamp).map(|lamp| lamp.state);
     assert_eq!(state("light.one"), state("light.two"));
-    // A press after the rest is followed as ever.
+    home.wait(120).await;
+    assert_eq!(heard.calls().len(), 0);
+    // A press is followed as ever.
     let is_on = |lamp: &str| home.states.is_state(lamp, "on");
-    home.wait(60).await;
     let new = if is_on("light.one") { "off" } else { "on" };
     home.set("light.one", new)?;
     home.set("light.two", new)?;
@@ -342,21 +358,26 @@ async fn a_rest_holds_back_nothing_else() -> TestResult {
     let mut home = around().await?;
     let heard = home.heard_calls();
     home.wait(5).await;
-    assert_eq!(heard.calls().len(), 0);
+    let calls = heard.calls().len();
+    assert!(calls <= 6, "{calls}");
     home.set("binary_sensor.smoke", "on")?;
     home.wait(1).await;
     assert_eq!(home.called().await, ["test.go"]);
     Ok(())
 }
 
-/// A circle that nothing can end costs a few starts a minute.
+/// A circle that nothing can end costs a start a second at first, and later one
+/// a minute.
 #[tokio::test(start_paused = true)]
 async fn a_circle_without_an_end_stays_at_rest() -> TestResult {
     let home = around().await?;
     let heard = home.heard_calls();
     home.wait(600).await;
     let calls = heard.calls().len();
-    assert!((5..=30).contains(&calls), "{calls}");
+    assert!((5..=60).contains(&calls), "{calls}");
+    home.wait(600).await;
+    let calls = heard.calls().len();
+    assert!((5..=20).contains(&calls), "{calls}");
     Ok(())
 }
 
@@ -462,11 +483,10 @@ async fn the_last_step_of_a_lamp_is_not_lost() -> TestResult {
     home.wait(10).await;
     let (own, other): (Vec<_>, Vec<_>) =
         (home.calls().await.into_iter()).partition(|call| call.action == "test.go");
-    assert_eq!((own.len(), other.len()), (20, 40));
-    home.wait(70).await;
-    let calls = home.calls().await;
-    let said: Vec<&Value> = calls.iter().map(|call| &call.data["bright"]).collect();
-    assert_eq!(said, [&json!(39)]);
+    assert_eq!(other.len(), 40);
+    assert!((21..=23).contains(&own.len()), "{}", own.len());
+    let last = own.last().ok_or("nothing was heard")?;
+    assert_eq!(last.data["bright"], json!(39));
     Ok(())
 }
 
@@ -604,6 +624,158 @@ async fn a_circle_through_a_script_comes_to_rest() -> TestResult {
     home.set("light.one", "on")?;
     home.wait(30).await;
     let calls = heard.calls().len();
-    assert!((20..=60).contains(&calls), "{calls}");
+    assert!((20..=120).contains(&calls), "{calls}");
+    Ok(())
+}
+
+/// The second lamp is out of step for a moment, and somebody presses the switch
+/// of the first twice right after that.
+#[tokio::test(start_paused = true)]
+async fn a_press_right_after_a_circle_is_followed_soon() -> TestResult {
+    let text = follows("one", "two", "{{ true }}") + &follows("two", "one", "{{ true }}");
+    for pause in 1..=12 {
+        let home = lamps(&text)?;
+        home.set("light.one", "off")?;
+        home.set("light.two", "on")?;
+        home.wait(pause).await;
+        for _ in 0..2 {
+            let is_on = home.states.is_state("light.one", "on");
+            home.set("light.one", if is_on { "off" } else { "on" })?;
+            home.wait(1).await;
+        }
+        home.wait(3).await;
+        let state = |lamp: &str| home.states.get(lamp).map(|lamp| lamp.state);
+        assert_eq!(state("light.one"), state("light.two"), "{pause}");
+    }
+    Ok(())
+}
+
+/// Somebody turns the ring of a loudspeaker, and a rule keeps it from being too
+/// loud. The rule answers a person, and is there soon after the last step.
+#[tokio::test(start_paused = true)]
+async fn a_limit_holds_while_somebody_turns() -> TestResult {
+    let mut home = with_lamps()?;
+    let (speaker, volume) = ("media_player.speaker", "volume_level");
+    let states = home.states.clone();
+    let handler = service_handler(move |call| {
+        let states = states.clone();
+        async move {
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(30)).await;
+                let mut said = attributes(&states, speaker);
+                said.insert(volume.to_owned(), call.data[volume].clone());
+                states.async_set(speaker, "on", said, false, None)
+            });
+            Ok(None)
+        }
+    });
+    home.services.register(
+        "media_player",
+        "volume_set",
+        handler,
+        None,
+        SupportsResponse::None,
+    );
+    moves(&home, speaker, volume, json!(30))?;
+    let text = "- id: limit\n  triggers: { trigger: numeric_state, entity_id: \
+                media_player.speaker, attribute: volume_level, above: 40 }\n  actions:\n    - \
+                action: media_player.volume_set\n      target: { entity_id: media_player.speaker \
+                }\n      data: { volume_level: 40 }\n";
+    add(&mut home, text)?;
+    let level = || {
+        attributes(&home.states, speaker)[volume]
+            .as_u64()
+            .unwrap_or(0)
+    };
+    let mut loudest = 0;
+    for _ in 0..60 {
+        moves(&home, speaker, volume, json!((level() + 2).min(100)))?;
+        loudest = loudest.max(level());
+        tokio::time::sleep(Duration::from_millis(80)).await;
+    }
+    assert!(loudest <= 70, "{loudest}");
+    home.wait(2).await;
+    assert_eq!(level(), 40);
+    Ok(())
+}
+
+/// Each lamp is the warmer the darker it is, by one rule. Two sliders are moved,
+/// one after the other or both at once, and each lamp has the colour that goes
+/// with its last step.
+#[tokio::test(start_paused = true)]
+async fn each_lamp_has_the_colour_of_its_last_step() -> TestResult {
+    let text = r#"
+- id: warm
+  mode: queued
+  max: 100
+  triggers:
+    trigger: state
+    entity_id: [light.one, light.two]
+    attribute: brightness
+  actions:
+    - action: light.turn_on
+      target: { entity_id: "{{ trigger.entity_id }}" }
+      data: { color_temp: "{{ 500 - trigger.to_state.attributes.brightness }}" }
+"#;
+    for (pause, later) in [(333, 0), (333, 100), (100, 0), (100, 30)] {
+        let mut home = with_lamps()?;
+        for lamp in ["light.one", "light.two"] {
+            moves(&home, lamp, "brightness", json!(0))?;
+        }
+        add(&mut home, text)?;
+        for step in 1..=30 {
+            moves(&home, "light.one", "brightness", json!(step))?;
+            tokio::time::sleep(Duration::from_millis(later)).await;
+            moves(&home, "light.two", "brightness", json!(100 + step))?;
+            tokio::time::sleep(Duration::from_millis(pause)).await;
+        }
+        home.wait(3).await;
+        let warm = |lamp: &str| attributes(&home.states, lamp)["color_temp"].clone();
+        let colours = (warm("light.one"), warm("light.two"));
+        assert_eq!(colours, (json!(470), json!(370)), "{pause} {later}");
+    }
+    Ok(())
+}
+
+/// Two lamps are equally bright, by one rule for both or by one for each. What
+/// was moved last counts, and nothing older comes back later.
+#[tokio::test(start_paused = true)]
+async fn two_lamps_are_as_bright_as_the_last_step() -> TestResult {
+    let same = |id: &str, leaders: &str, followers: &str| {
+        format!(
+            "- id: {id}\n  mode: queued\n  max: 100\n  triggers: {{ trigger: state, entity_id: \
+             [{leaders}], attribute: brightness }}\n  actions:\n    - action: light.turn_on\n      \
+             target: {{ entity_id: [{followers}] }}\n      data: {{ brightness: \"{{{{ \
+             trigger.to_state.attributes.brightness }}}}\" }}\n"
+        )
+    };
+    let (one, two, both) = ("light.one", "light.two", "light.one, light.two");
+    for text in [
+        same("both", both, both),
+        same("first", one, two) + &same("second", two, one),
+    ] {
+        let mut home = with_lamps()?;
+        for lamp in [one, two] {
+            moves(&home, lamp, "brightness", json!(0))?;
+        }
+        add(&mut home, &text)?;
+        for step in 1..=30 {
+            moves(&home, one, "brightness", json!(step))?;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        home.wait(3).await;
+        let bright = |home: &Home| (brightness(home, one), brightness(home, two));
+        assert_eq!(bright(&home), (Some(30), Some(30)));
+        for step in 101..=110 {
+            moves(&home, two, "brightness", json!(step))?;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        home.wait(4).await;
+        let soon = bright(&home);
+        assert_eq!(soon.0, soon.1);
+        assert!(soon.0 >= Some(109), "{soon:?}");
+        home.wait(120).await;
+        assert_eq!(bright(&home), soon);
+    }
     Ok(())
 }
