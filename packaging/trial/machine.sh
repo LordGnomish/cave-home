@@ -4,7 +4,10 @@
 # Tries the package on the system it is made for: Debian 14 with its own Linux,
 # in a virtual machine (ADR-043). The steps are those of steps.sh.
 #
-#   packaging/trial/machine.sh <older.deb> <newer.deb> [image]
+#   packaging/trial/machine.sh [--short] <older.deb> <newer.deb> [image]
+#
+# The short one installs the newer package, opens the page and stops the home:
+# for a processor that this computer can only imitate.
 #
 # The image is that of Debian for virtual machines, for the processor of the
 # packages. Without one the newest is downloaded; as long as Debian 14 is not
@@ -13,6 +16,11 @@
 # Needs qemu, cloud-localds, ssh and curl; /dev/kvm makes it fast.
 set -euo pipefail
 
+is_short=''
+if [ "${1:-}" = --short ]; then
+    is_short=yes
+    shift
+fi
 if [ $# -lt 2 ]; then
     sed -n 's/^#   //p' "$0" >&2
     exit 2
@@ -113,6 +121,11 @@ cp "$older" "$folder/trial/older.deb"
 cp "$newer" "$folder/trial/newer.deb"
 tar -c -C "$folder" trial | inside tar -x --no-same-owner -C /
 
+if [ -n "$is_short" ]; then
+    inside bash /trial/steps.sh a_short_one
+    echo "=== The package starts a home and stops it."
+    exit
+fi
 inside bash /trial/steps.sh before_the_restart
 before=$(boot)
 inside systemctl reboot || true
