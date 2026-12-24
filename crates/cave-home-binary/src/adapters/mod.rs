@@ -33,6 +33,7 @@ mod history;
 mod house;
 mod hue;
 mod knx;
+mod lists;
 mod matter;
 mod messages;
 mod nuki;
@@ -76,6 +77,7 @@ const ALL: &[Entry] = &[
     entry::<history::History>(),
     entry::<presence::WhoIsThere>(),
     entry::<calendars::Calendars>(),
+    entry::<lists::Lists>(),
     entry::<tasmota::Tasmota>(),
     entry::<nuki::Nuki>(),
     // Behind them: what both know is found by the one that knows more about it.
