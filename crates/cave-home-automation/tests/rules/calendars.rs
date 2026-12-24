@@ -375,3 +375,86 @@ impl Calendars for Torn {
         None
     }
 }
+
+/// Twelve hours are twelve hours that pass, also in the nights in which the
+/// clocks are turned.
+#[tokio::test(start_paused = true)]
+async fn an_offset_in_a_night_in_which_clocks_are_turned() -> TestResult {
+    for (begins, expected) in [
+        // Summer time begins on that Sunday,
+        (
+            datetime!(2027-03-28 9:00 +2),
+            datetime!(2027-03-27 20:00 +1),
+        ),
+        // and it ends on this one.
+        (
+            datetime!(2027-10-31 9:00 +1),
+            datetime!(2027-10-30 22:00 +2),
+        ),
+    ] {
+        let start = expected - Duration::from_secs(7200);
+        let clock = TestClock::at(start).clock().in_zone("Europe/Berlin")?;
+        let mut home = Home::by(clock, &["test.go"])?;
+        let family = Family::default();
+        family.has(&[("Choir", begins, begins + Duration::from_secs(3600))]);
+        home.states.set_calendars(Some(Arc::new(family)));
+        let trigger = format!("{START}\noffset: \"-12:00:00\"").replace('\n', "\n      ");
+        let text = format!("- triggers:\n    - {trigger}\n  actions:\n    - action: test.go\n");
+        for rule in read(&text)?.rules {
+            home.add(rule.config)?;
+        }
+        let heard = home.heard_calls();
+        home.wait(20 * 3600).await;
+        let times: Vec<_> = heard.calls().iter().map(|(moment, ..)| *moment).collect();
+        assert_eq!(times, [expected]);
+    }
+    Ok(())
+}
+
+/// A calendar whose answer takes some time.
+struct Slow {
+    asked: tokio::sync::mpsc::UnboundedSender<()>,
+    go_on: Mutex<std::sync::mpsc::Receiver<()>>,
+    /// Whether it was told to go on, and did not only lose its patience.
+    was_told: Arc<Mutex<Option<bool>>>,
+}
+
+impl Calendars for Slow {
+    fn events(&self, _: &str, _: OffsetDateTime, _: OffsetDateTime) -> Option<Vec<CalendarEvent>> {
+        let _ = self.asked.send(());
+        let go_on = self.go_on.lock().unwrap_or_else(PoisonError::into_inner);
+        let told = go_on.recv_timeout(Duration::from_secs(20)).is_ok();
+        drop(go_on);
+        let mut was_told = self.was_told.lock().unwrap_or_else(PoisonError::into_inner);
+        was_told.get_or_insert(told);
+        drop(was_told);
+        Some(Vec::new())
+    }
+}
+
+/// Nobody else in the home waits until a calendar has answered.
+#[tokio::test]
+async fn a_calendar_that_takes_long() -> TestResult {
+    let (asked, mut is_asked) = tokio::sync::mpsc::unbounded_channel();
+    let (tell, go_on) = std::sync::mpsc::channel();
+    let was_told = Arc::new(Mutex::new(None));
+    let mut home = Home::by(TestClock::at(NINE).clock(), &["test.go"])?;
+    home.states.set_calendars(Some(Arc::new(Slow {
+        asked,
+        go_on: Mutex::new(go_on),
+        was_told: was_told.clone(),
+    })));
+    let trigger = START.replace('\n', "\n      ");
+    let text = format!("- triggers:\n    - {trigger}\n  actions:\n    - action: test.go\n");
+    for rule in read(&text)?.rules {
+        home.add(rule.config)?;
+    }
+    is_asked.recv().await.ok_or("nobody has asked")?;
+    tell.send(())?;
+    let said = || *was_told.lock().unwrap_or_else(PoisonError::into_inner);
+    while said().is_none() {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    assert_eq!(said(), Some(true));
+    Ok(())
+}

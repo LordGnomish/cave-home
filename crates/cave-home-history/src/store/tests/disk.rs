@@ -45,6 +45,8 @@ struct State {
     room: Option<u64>,
     /// Reads and writes of files with this in their name fail.
     broken: Option<String>,
+    /// No file gets a name with this in it.
+    refused: Option<String>,
 }
 
 /// What a disk had to do.
@@ -155,6 +157,11 @@ impl TestDisk {
 
     pub fn set_broken(&self, name: Option<&str>) {
         self.state().broken = name.map(str::to_owned);
+    }
+
+    /// Give no file a name with `name` in it from now on.
+    pub fn refuse(&self, name: Option<&str>) {
+        self.state().refused = name.map(str::to_owned);
     }
 
     pub fn names(&self) -> Vec<String> {
@@ -326,6 +333,9 @@ impl Disk for TestDisk {
     fn rename(&self, from: &str, to: &str) -> Result<()> {
         let mut state = self.state();
         let file = *state.seen.get(from).ok_or(ErrorKind::NotFound)?;
+        if state.refused.as_ref().is_some_and(|name| to.contains(name)) {
+            return Err(Error::other("the disk does not take this name"));
+        }
         state.name(vec![
             Name::IsNot(from.to_owned()),
             Name::Is(to.to_owned(), file),

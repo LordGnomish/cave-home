@@ -232,6 +232,12 @@ impl Site {
             }
             Err(refusal) => {
                 self.refusals.tell(&refusal);
+                let device = form.field(field::ENTITY).unwrap_or_default().to_owned();
+                // The question is on the page of the device.
+                let path = match refusal.problem {
+                    Problem::AskFirst => Address::Device(device).path(),
+                    _ => path,
+                };
                 reader.refused(refusal.problem, &path)
             }
         }
