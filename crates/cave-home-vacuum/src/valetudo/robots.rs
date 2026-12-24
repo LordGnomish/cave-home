@@ -496,6 +496,18 @@ impl Robots {
         devices.collect()
     }
 
+    /// Whether a person has named the robot `uid` or one of its things, or has put
+    /// it into a room.
+    fn is_seen_to(&self, uid: &str) -> bool {
+        let entities = self.home.entities().list();
+        let mut own = entities
+            .iter()
+            .filter(|entity| entity.platform == PLATFORM && robot_of(&entity.unique_id) == uid);
+        let mut devices = self.devices_of(uid).into_iter();
+        own.any(|entity| entity.name.is_some() || entity.area_id.is_some())
+            || devices.any(|device| device.name_by_user.is_some() || device.area_id.is_some())
+    }
+
     /// The id that the hardware of the robot `uid` had before this start. `None`
     /// if nobody knows it, or its device is that of several robots.
     fn id_from_before(&self, uid: &str) -> Option<String> {
@@ -570,15 +582,16 @@ impl Robots {
             .map(|(name, _)| name.clone())
             .collect();
         for other in others {
+            let is_seen_to = self.is_seen_to(&other);
             let Some(robot) = self.all.get_mut(&other) else {
                 continue;
             };
             robot.ids.topic = None;
             let way = robot.ways.remove_entry(&WayId::Broker(topic.clone()));
-            if robot.ids.system.is_none() && !robot.is_from_before {
+            if robot.ids.system.is_none() && !robot.is_from_before && !is_seen_to {
                 // It never was a robot of its own, and the next one with that name
-                // is another one. One from before stays, with what a person has
-                // called it: only a person knows whether it is gone.
+                // is another one. One from before stays, and so does one that a
+                // person has seen to: only a person knows whether it is gone.
                 let things = self.home.own_entities(PLATFORM).into_iter();
                 for thing in things.filter(|thing| robot_of(thing.unique_id()) == other) {
                     unless_stopped(thing.forget())?;
