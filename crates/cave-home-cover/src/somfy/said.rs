@@ -37,6 +37,9 @@ pub struct Device {
     /// Whether the box it is behind can be reached. A box that speaks for
     /// another one keeps saying what it knew last.
     pub has_its_box: bool,
+    /// Whether it moves something, and the box does not say yet what it can be
+    /// asked for.
+    pub is_mute: bool,
     pub room: Option<String>,
 }
 
@@ -92,6 +95,7 @@ impl Device {
             attributes: named_values(&said["attributes"]),
             is_available: said["available"].as_bool().unwrap_or(true),
             has_its_box: true,
+            is_mute: false,
             room: text(&said["placeOID"]),
             url,
         })
@@ -167,7 +171,7 @@ impl Device {
     /// `entity.py` of `overkiz`).
     pub fn is_there(&self) -> bool {
         let is_there = self.is_available || self.word("core:StatusState") == Some("available");
-        is_there && self.has_its_box
+        is_there && self.has_its_box && !self.is_mute
     }
 }
 

@@ -135,6 +135,7 @@ measured by something else: put the name of your sensor in its place.
 automation:
   - id: awning_in_when_the_wind_rises
     alias: Bring the awning in when the wind rises
+    mode: restart
     triggers:
       - trigger: numeric_state
         entity_id: sensor.roof_wind_speed
@@ -190,6 +191,9 @@ The awning comes in for five reasons:
 - The box is back after it was away, or your home has just started, and one of the
   two is so already.
 
+`mode: restart` is there for whoever opens the awning again just when it is coming
+in: the rule then begins anew.
+
 If the box itself does not answer, your home cannot move the awning at all. That is
 why it looks at the wind again as soon as the box is back.
 
@@ -204,8 +208,10 @@ is in the log:
   app then. From there on it is tried every five minutes and not more often, because
   the box listens to nobody for a while when it has seen a wrong token too often.
 - **This is not the box your home knows.** Your home remembers the box it has met
-  first and gives the token to no other. If you have replaced or reset the box,
-  delete the file `somfy.json` in the data folder and start your home again.
+  first and gives the token to no other. If you have replaced or reset the box, first
+  write the names that the app has today into your settings, because the file also
+  says which motor an old name meant. Then delete the file `somfy.json` in the data
+  folder and start your home again.
 - **Your box has nothing with a name from your settings.** Look for the name in the
   app, and write it as it stands there. If you change a name in the app later, your
   home still knows which motor you meant, and says what it is called now.

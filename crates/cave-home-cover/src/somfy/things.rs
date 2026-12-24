@@ -835,6 +835,12 @@ pub fn position_and_slats(
     order.ok_or_else(|| ControlError::Unsuitable(why.to_owned()))
 }
 
+/// Whether `device` moves something, and the box does not say yet what it can be
+/// asked for.
+pub fn is_mute(device: &Device, wish: &Wish) -> bool {
+    device.commands.is_empty() && (wish.class.is_some() || Kind::wished(device, wish).is_some())
+}
+
 /// Whether `device` waits for a word of the household before anybody moves it.
 pub fn waits_for_a_word(device: &Device, wish: &Wish) -> bool {
     Kind::wished(device, wish).is_some_and(|kind| !kind.moves)

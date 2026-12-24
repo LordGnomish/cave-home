@@ -358,6 +358,11 @@ impl Connection {
                 match line.setup().await {
                     Ok(setup) => {
                         self.shared.names.lock().learn(&setup.devices);
+                        // Names that a box has after a start can be others for a
+                        // while, so this waits for longer.
+                        if since.elapsed() >= pace.settle * 2 {
+                            self.let_go(&setup);
+                        }
                         self.remember().await;
                         let is_settled = since.elapsed() >= pace.settle;
                         if is_settled {
@@ -401,6 +406,19 @@ impl Connection {
                  writable for cave-home",
                 self.config.data_dir.display()
             ),
+        }
+    }
+
+    /// What the settings say of a name counts for the device that has it. One
+    /// that had it by mistake is what it was.
+    fn let_go(&self, setup: &Setup) {
+        let gone = self.shared.names.lock().let_go(&setup.devices);
+        for (name, device) in gone {
+            tracing::warn!(
+                target: LOG,
+                "what your settings say of `{name}` no longer counts for `{device}` — another \
+                 device of your Somfy box has this name now"
+            );
         }
     }
 
@@ -449,6 +467,10 @@ impl Connection {
                 self.whole.insert(device.url.clone(), device.clone());
             } else if let Some(before) = self.whole.get(&device.url) {
                 device.is_still(before);
+                is_whole = false;
+            } else if things::is_mute(device, &self.shared.wish(device)) {
+                // Nobody can ask it for anything yet.
+                device.is_mute = true;
                 is_whole = false;
             }
         }

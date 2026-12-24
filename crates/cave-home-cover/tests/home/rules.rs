@@ -232,7 +232,12 @@ async fn a_motor_that_can_do_nothing_yet_is_not_available() -> TestResult {
                 house.tahoma.asked("setup") >= before + looks
             })
             .await?;
+        // That it can be reached does not help.
+        let event = json!({ "name": "DeviceAvailableEvent", "deviceURL": MOTOR });
+        house.tahoma.happens(&event);
+        house.until_heard().await?;
         assert_eq!(house.state(ID), "unavailable");
+        assert_eq!(house.tahoma.orders(), []);
         house.tahoma.has(vec![motor(MOTOR, "RTS 1"), storm()]);
         house
             .until("it comes in", || !house.tahoma.orders().is_empty())
