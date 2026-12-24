@@ -2,9 +2,9 @@
 //! What the tests share: a data folder, a network with a stick, and the wait
 //! for something to be so.
 
-use crate::devices::Device;
-use crate::stick::Stick;
 use cave_home_zigbee::mesh::{Eui64, Mesh, MeshConfig, MeshEvent, MeshStatus, Port, Timing};
+use cave_home_zigbee_stick::devices::Device;
+use cave_home_zigbee_stick::stick::Stick;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
