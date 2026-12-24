@@ -60,21 +60,42 @@ fn asked(place: &Element) -> (Vec<&str>, Vec<&str>) {
 #[test]
 fn what_people_come_in_by_asks_before_it_opens() -> TestResult {
     let nothing: &[&str] = &[];
-    for (state, on_the_tile, on_its_page) in [
-        ("closed", (nothing, &["open"][..]), &["stop", "close"][..]),
-        ("closing", (nothing, &["open"]), &["stop", "close"]),
-        ("unknown", (&["close"], &["open"]), &["stop", "close"]),
-        // The last one is there and would do nothing.
-        ("open", (&["close"], nothing), &["stop", "close", "open"]),
-        ("opening", (&["close"], nothing), &["stop", "close", "open"]),
+    let open = &["open"][..];
+    let others = &["stop", "close"][..];
+    // This one is there and would do nothing, so it does not ask either.
+    let does_nothing = &["stop", "close", "open"][..];
+    for (state, position, on_the_tile, on_its_page) in [
+        ("closed", None, (nothing, open), (others, open)),
+        ("closing", None, (nothing, open), (others, open)),
+        ("unknown", None, (&["close"][..], open), (others, open)),
+        // Perhaps it is open a little, and opens further.
+        ("open", None, (&["close"], nothing), (others, open)),
+        ("open", Some(40.0), (&["close"], nothing), (others, open)),
+        (
+            "open",
+            Some(100.0),
+            (&["close"], nothing),
+            (does_nothing, nothing),
+        ),
+        (
+            "opening",
+            None,
+            (&["close"], nothing),
+            (does_nothing, nothing),
+        ),
     ] {
         for class in ["door", "garage", "gate"] {
-            let state = cover(state, class);
-            let (at_once, asks) = on_the_tile;
-            let expected = (at_once.to_vec(), asks.to_vec());
-            assert_eq!(asked(&tile(Domain::Cover, &state, Lang::En)?), expected);
-            let expected = (on_its_page.to_vec(), asks.to_vec());
-            assert_eq!(asked(&panel(Domain::Cover, &state, Lang::En)?), expected);
+            let mut state = cover(state, class);
+            if let Some(position) = position {
+                state = state.with_number("position", position);
+            }
+            let both = |(at_once, asks): (&[&'static str], &[&'static str])| {
+                (at_once.to_vec(), asks.to_vec())
+            };
+            let tile = tile(Domain::Cover, &state, Lang::En)?;
+            assert_eq!(asked(&tile), both(on_the_tile), "{state:?}");
+            let panel = panel(Domain::Cover, &state, Lang::En)?;
+            assert_eq!(asked(&panel), both(on_its_page), "{state:?}");
         }
     }
     // Nobody comes in by these.
