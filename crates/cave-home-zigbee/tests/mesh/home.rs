@@ -11,7 +11,8 @@ use cave_home_zigbee::mesh::{
     DEVICES_FILE, Eui64, Mesh, MeshError, MeshEvent, MeshStatus, NETWORK_FILE,
 };
 use cave_home_zigbee::zcl::data_type::AttributeValue;
-use cave_home_zigbee_stick::devices::Device;
+use cave_home_zigbee_stick::captured;
+use cave_home_zigbee_stick::devices::{Bolt, Device};
 use cave_home_zigbee_stick::stick::Stick;
 use serde_json::{Value, json};
 
@@ -1405,17 +1406,12 @@ async fn a_lock_obeys_whoever_knows_its_code() -> TestResult {
         house.stick.with(|world| world.device(DOOR).commands.len()),
         0
     );
-    // Whether it is right only the lock knows.
-    unlock(careful, Some("1111")).await?;
-    is_so("the lock has it", || {
-        house.stick.with(|world| world.device(DOOR).commands.len()) == 1
-    })
-    .await?;
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-    assert_eq!(
-        house.state(careful).map(|state| state.state),
-        Some("locked".to_owned())
-    );
+    // Whether it is right only the lock knows, and it says so.
+    let refused = unlock(careful, Some("1111")).await;
+    let refused = refused.err().map(|error| error.to_string());
+    assert!(refused.is_some_and(|why| why.contains("has not obeyed")));
+    let state = house.state(careful).map(|state| state.state);
+    assert_eq!(state.as_deref(), Some("locked"));
     unlock(careful, Some("2468")).await?;
     house.until_it_is(careful, "unlocked").await?;
 
@@ -1436,6 +1432,176 @@ async fn a_lock_obeys_whoever_knows_its_code() -> TestResult {
     house.act(DOOR + 1, |lock| lock.set(1, 0x101, 0, &[0]));
     house.until_it_is(simple, "unlocked").await?;
     house.stop().await?;
+    Ok(())
+}
+
+/// A house with a lock at its door that behaves like `bolt`, and does not report.
+async fn with_a_lock(scratch: &Scratch, bolt: Bolt) -> Result<House, TestError> {
+    let lock = Device {
+        bolt,
+        reports: false,
+        ..Device::lock(DOOR, false)
+    };
+    let house = House::new(scratch, vec![lock]).await?;
+    house.until_it_is("lock.lock", "locked").await?;
+    Ok(house)
+}
+
+/// Its motor takes a while. Until the lock says that it is there, nobody else does.
+#[tokio::test]
+async fn a_lock_is_on_its_way_until_it_says_that_it_is_there() -> TestResult {
+    let scratch = Scratch::new()?;
+    let bolt = Bolt {
+        takes: std::time::Duration::from_millis(150),
+        ..Bolt::default()
+    };
+    let house = with_a_lock(&scratch, bolt).await?;
+    let door = json!({ "entity_id": "lock.lock" });
+    let mut seen = Vec::new();
+    for (service, way, end) in [
+        ("unlock", "unlocking", "unlocked"),
+        ("lock", "locking", "locked"),
+    ] {
+        house.call("lock", service, door.clone()).await?;
+        is_so(end, || {
+            let state = house.state("lock.lock").map(|state| state.state);
+            if seen.last() != state.as_ref() {
+                seen.extend(state.clone());
+            }
+            state.as_deref() == Some(end)
+        })
+        .await?;
+        assert_eq!(seen, [way, end]);
+        seen.clear();
+    }
+    house.stop().await?;
+    Ok(())
+}
+
+/// It says that it obeys, and is not locked. After a while the home says what is.
+#[tokio::test]
+async fn a_bolt_that_is_stuck_is_not_locked() -> TestResult {
+    let scratch = Scratch::new()?;
+    let house = with_a_lock(&scratch, Bolt::default()).await?;
+    house.act(DOOR, |lock| {
+        lock.bolt.is_stuck = true;
+        lock.set(1, 0x101, 0, &[2])
+    });
+    let door = json!({ "entity_id": "lock.lock" });
+    house.call("lock", "lock", door).await?;
+    house.until_it_is("lock.lock", "unlocked").await?;
+    let asked = house.stick.with(|world| world.device(DOOR).asked);
+    // It does not report, so it is asked now and then, and somebody has a key.
+    house.stick.with(|world| {
+        let lock = world.device(DOOR);
+        lock.attributes.insert((1, 0x101, 0), (0x30, vec![1]));
+    });
+    house.until_it_is("lock.lock", "locked").await?;
+    assert!(house.stick.with(|world| world.device(DOOR).asked) > asked);
+    house.stop().await?;
+    Ok(())
+}
+
+/// A lock that does not say how it is after an order, or at all, is neither locked
+/// nor unlocked for the home.
+#[tokio::test]
+async fn a_lock_that_says_nothing_is_unknown() -> TestResult {
+    let scratch = Scratch::new()?;
+    let mut bolt = Bolt::default();
+    let house = with_a_lock(&scratch, bolt.clone()).await?;
+    // It obeys, says so, and no longer answers what it is asked.
+    house.act(DOOR, |lock| {
+        lock.ignores = vec![0x00];
+        Vec::new()
+    });
+    let door = json!({ "entity_id": "lock.lock" });
+    house.call("lock", "unlock", door.clone()).await?;
+    let state = house.state("lock.lock").map(|state| state.state);
+    assert_eq!(state.as_deref(), Some("unlocking"));
+    house.until_it_is("lock.lock", "unknown").await?;
+
+    // It is itself again, but for its answer to an order.
+    bolt.is_mute = true;
+    house.act(DOOR, |lock| {
+        lock.ignores.clear();
+        lock.bolt = bolt;
+        Vec::new()
+    });
+    house.until_it_is("lock.lock", "unlocked").await?;
+    let orders = || {
+        let commands = house
+            .stick
+            .with(|world| world.device(DOOR).commands.clone());
+        commands
+            .iter()
+            .filter(|(cluster, ..)| *cluster == 0x101)
+            .count()
+    };
+    let before = orders();
+    assert!(house.call("lock", "lock", door).await.is_err());
+    // It has the order. Told twice it could undo what somebody does meanwhile.
+    assert_eq!(orders(), before + 1);
+    house.until_it_is("lock.lock", "locked").await?;
+
+    // And it is not asked for ever without a word.
+    house.act(DOOR, |lock| {
+        lock.ignores = vec![0x00];
+        Vec::new()
+    });
+    house.until_it_is("lock.lock", "unknown").await?;
+    house.stop().await?;
+    Ok(())
+}
+
+/// What devices have told that people have. See
+/// [`cave_home_zigbee_stick::captured`].
+#[tokio::test]
+async fn locks_that_people_have_are_in_the_home() -> TestResult {
+    for reports in [true, false] {
+        let scratch = Scratch::new()?;
+        let locks = captured::locks(DOOR);
+        let devices = locks.iter().map(|lock| Device {
+            reports,
+            ..lock.device.clone()
+        });
+        let house = House::new(&scratch, devices.collect()).await?;
+        for lock in locks {
+            let (file, address) = (lock.file, lock.device.address);
+            let things = things_of(&house.home, Eui64(address));
+            let mut ids = things.iter().filter_map(OwnEntity::id);
+            let id = ids.find(|id| id.starts_with("lock."));
+            let Some(state) = lock.state else {
+                assert_eq!(id, None, "{file}");
+                continue;
+            };
+            let id = id.ok_or(file)?;
+            let shown = house.until_it_is(&id, state).await?;
+            assert_eq!(shown.attributes.get("code_format"), None, "{file}");
+            let other = if state == "locked" { "unlock" } else { "lock" };
+            for service in [other, if state == "locked" { "lock" } else { "unlock" }] {
+                house
+                    .call("lock", service, json!({ "entity_id": id }))
+                    .await
+                    .map_err(|error| format!("{file}: {error}"))?;
+                house.until_it_is(&id, &format!("{service}ed")).await?;
+            }
+            // Somebody uses the keypad: the lock tells what has happened, and is
+            // asked how it is now.
+            house.act(address, |device| {
+                let place = (lock.endpoint, 0x101, 0);
+                device.attributes.insert(place, (0x30, vec![1]));
+                let locked = [0x00, 0x01, 1, 0, 0, 0, 0, 0, 0];
+                let said = [&[0x09, 0x77, 0x20][..], &locked].concat();
+                vec![(0x0104, 0x101, lock.endpoint, said)]
+            });
+            house.until_it_is(&id, "locked").await?;
+            let open = house
+                .stick
+                .with(|world| world.device(address).open_messages);
+            assert_eq!(open, 0, "{file}");
+        }
+        house.stop().await?;
+    }
     Ok(())
 }
 

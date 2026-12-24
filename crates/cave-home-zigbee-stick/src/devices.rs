@@ -5,7 +5,7 @@
 //! revision 8 (07-5123-08). All names and addresses are made up.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The address of the stick.
 pub const HUB: u64 = 0x0200_0000_0000_0001;
@@ -60,6 +60,24 @@ pub struct Device {
     /// payload.
     pub answers: Vec<(u8, u8, Vec<u8>)>,
     pub sequence: u8,
+    /// How a lock behaves.
+    pub bolt: Bolt,
+    /// How many messages to its lock were not encrypted for it alone.
+    pub open_messages: u32,
+}
+
+/// How a lock behaves that is told to lock or to unlock.
+#[derive(Clone, Debug, Default)]
+pub struct Bolt {
+    /// How long its motor takes. Then nobody is told when it is there: it has to
+    /// be asked.
+    pub takes: Duration,
+    /// It says that it obeys, and stops half way.
+    pub is_stuck: bool,
+    /// It does not say whether it obeys.
+    pub is_mute: bool,
+    /// Where it will be, and when. Nobody but the lock says so.
+    pub coming: Option<(Instant, u8)>,
 }
 
 /// Something a device says: profile, cluster, its endpoint, message.
@@ -98,7 +116,15 @@ impl Device {
             commands: Vec::new(),
             answers: Vec::new(),
             sequence: 0,
+            bolt: Bolt::default(),
+            open_messages: 0,
         }
+    }
+
+    /// A device that is awake and has nothing but its name.
+    #[must_use]
+    pub fn plain(address: u64, model: &str, endpoints: Vec<Endpoint>) -> Self {
+        Self::new(address, model, endpoints)
     }
 
     fn with(mut self, place: (u8, u16, u16), kind: u8, bytes: &[u8]) -> Self {
@@ -390,6 +416,14 @@ impl Device {
     /// What it says to a message of the hub.
     pub fn hear(&mut self, profile: u16, cluster: u16, endpoint: u8, message: &[u8]) -> Vec<Said> {
         self.asked += 1;
+        if let Some((_, state)) = self.bolt.coming.filter(|(at, _)| Instant::now() >= *at) {
+            self.bolt.coming = None;
+            for ((_, cluster, attribute), kept) in &mut self.attributes {
+                if (*cluster, *attribute) == (0x101, 0) {
+                    kept.1 = vec![state];
+                }
+            }
+        }
         if profile == 0 {
             return self.about_itself(cluster, message);
         }
@@ -419,9 +453,9 @@ impl Device {
             self.general(cluster, endpoint, *command, payload)
         } else {
             self.commands.push((cluster, *command, payload.to_vec()));
-            said = self.obey(cluster, endpoint, *command, payload);
-            // "Disable Default Response"
-            (control & 0x10 == 0).then(|| (0x0b, vec![*command, 0]))
+            said = self.obey((cluster, *sequence), endpoint, *command, payload);
+            // "Disable Default Response", and none if there is another answer.
+            (control & 0x10 == 0 && cluster != 0x101).then(|| (0x0b, vec![*command, 0]))
         };
         if let Some((command, payload)) = answer {
             let mut message = vec![0x18, *sequence, command];
@@ -573,7 +607,13 @@ impl Device {
         }
     }
 
-    fn obey(&mut self, cluster: u16, endpoint: u8, command: u8, payload: &[u8]) -> Vec<Said> {
+    fn obey(
+        &mut self,
+        (cluster, sequence): (u16, u8),
+        endpoint: u8,
+        command: u8,
+        payload: &[u8],
+    ) -> Vec<Said> {
         let is_on = self.value(endpoint, 6, 0) == Some(&[1]);
         match (cluster, command, payload) {
             (6, 0..=2, _) => {
@@ -626,10 +666,15 @@ impl Device {
             (0x101, 0 | 1, [_, code @ ..]) => {
                 let needs_code = self.value(endpoint, 0x101, 0x33) == Some(&[1]);
                 let obeys = !needs_code || code == b"2468";
-                let answer = vec![0x09, self.next(), command, u8::from(!obeys)];
+                // With the number of the question. "Disable Default Response".
+                let answer = vec![0x19, sequence, command, u8::from(!obeys)];
                 let mut said = vec![(0x0104, 0x101, endpoint, answer)];
-                if obeys {
-                    said.extend(self.set(endpoint, 0x101, 0, &[command + 1]));
+                said.retain(|_| !self.bolt.is_mute);
+                let to = if self.bolt.is_stuck { 0 } else { command + 1 };
+                if obeys && self.bolt.takes > Duration::ZERO {
+                    self.bolt.coming = Some((Instant::now() + self.bolt.takes, to));
+                } else if obeys {
+                    said.extend(self.set(endpoint, 0x101, 0, &[to]));
                 }
                 said
             }

@@ -7,6 +7,7 @@
 use crate::program::{Program, says};
 use crate::scratch::Scratch;
 use crate::support::{TestError, TestResult, within};
+use cave_home_zigbee_stick::captured;
 use cave_home_zigbee_stick::devices::Device;
 use cave_home_zigbee_stick::stick::Stick;
 use std::fs;
@@ -416,6 +417,95 @@ async fn whoever_is_slow_or_silent_is_told() -> TestResult {
     does(folder, &["zigbee", "remove", &address])?;
     let known = does(folder, &["zigbee", "devices"])?;
     assert!(!known.contains(&address), "{known}");
+    home.stop().await?;
+    Ok(())
+}
+
+/// The locks that people have, in the program: the plug goes on, and a rule locks
+/// all doors. When the last one says that it is locked, the plug goes off again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_rule_locks_the_doors() -> TestResult {
+    const DOORS: u64 = 0x0200_0000_0000_00e1;
+    let stick = Stick::new(14).await?;
+    let locks: Vec<_> = captured::locks(DOORS);
+    let ids = [
+        "lock.keypad_lock",
+        "lock.front_lock",
+        "lock.handle_lock",
+        "lock.hidden_lock",
+        "lock.yard_lock",
+    ];
+    let conditions: String = ids
+        .iter()
+        .map(|id| {
+            format!("      - condition: state\n        entity_id: {id}\n        state: locked\n")
+        })
+        .collect();
+    let settings = format!(
+        "\
+zigbee:
+  port: tcp://{}
+automation:
+  - alias: Lock everything
+    triggers:
+      - trigger: state
+        entity_id: switch.plug
+        to: \"on\"
+    actions:
+      - action: lock.lock
+        target:
+          entity_id: [{ids}]
+  - alias: Everything is locked
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id: [{ids}]
+        to: locked
+    conditions:
+{conditions}    actions:
+      - action: switch.turn_off
+        target:
+          entity_id: switch.plug
+",
+        stick.port,
+        ids = ids.join(", ")
+    );
+    let folder = home_with(&settings)?;
+    let folder = folder.path();
+    let mut home = Program::run(folder, &[]).await?;
+    tells(&mut home, "your Zigbee network runs").await?;
+    let mut joining = Asked::new(folder, &["zigbee", "join"])?;
+    joining.wait_for("New devices can join")?;
+    for lock in &locks {
+        // The motor of each takes a while, and none tells when it is there.
+        let mut device = Device {
+            reports: false,
+            ..lock.device.clone()
+        };
+        device.bolt.takes = Duration::from_millis(500);
+        assert!(stick.with(|world| world.join(device)), "{}", lock.file);
+        joining.wait_for("has joined")?;
+    }
+    assert!(stick.with(|world| world.join(Device::plug(PLUG))));
+    joining.wait_for("switch.plug")?;
+    drop(joining);
+    let known = does(folder, &["zigbee", "devices"])?;
+    for id in ids {
+        assert!(known.contains(id), "{known}");
+    }
+    assert!(!known.contains("lock.shaker"), "{known}");
+    // Two of them are open. Somebody presses the button of the plug.
+    let state = |lock: &captured::Captured| {
+        stick.with(|world| {
+            let device = world.device(lock.device.address);
+            device.value(lock.endpoint, 0x101, 0).map(<[u8]>::to_vec)
+        })
+    };
+    stick.with(|world| world.act(PLUG, |plug| plug.set(1, ON_OFF, 0, &[1])));
+    is_so("the plug is off again", || Ok(!plug_is_on(&stick))).await?;
+    for lock in locks.iter().filter(|lock| lock.state.is_some()) {
+        assert_eq!(state(lock), Some(vec![1]), "{}", lock.file);
+    }
     home.stop().await?;
     Ok(())
 }
