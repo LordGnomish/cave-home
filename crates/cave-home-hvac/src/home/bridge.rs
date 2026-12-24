@@ -5,7 +5,7 @@
 //! That a command has been carried out is known when the bridge says the new
 //! value: it is asked for it at once, where the table says how.
 
-use super::entities::{About, one_line};
+use super::entities::{About, PLATFORM, circuit_of, one_line};
 use super::orders::{NotDone, Order};
 use super::point::{Reading, Readings, Value, What};
 use super::pump::{Place, Pump, Write};
@@ -23,7 +23,8 @@ use tokio::time::Instant;
 const LONGEST: usize = 64 * 1024;
 
 /// How often a value is asked for that the heat pump does not seem to have,
-/// and how long it is left alone then.
+/// and how long it is left alone then. One that it has said before is asked for
+/// again soon, with pauses that grow until they are as long as that.
 const TRIES: u8 = 3;
 const LEFT_ALONE: Duration = Duration::from_secs(60 * 60);
 
@@ -71,6 +72,8 @@ struct Question {
     tries: u8,
     /// Whether the heat pump does not seem to have it.
     is_given_up: bool,
+    /// How long to wait then, if it has answered before.
+    pause: Option<Duration>,
 }
 
 impl Question {
@@ -101,6 +104,10 @@ struct Device {
     out: Option<Out>,
     /// The circuits that the house has: they were in use once.
     used: BTreeSet<u8>,
+    /// Those that are not in use, by what the heat pump has said last.
+    unused: BTreeSet<u8>,
+    /// Those of which it does not say it.
+    silent: BTreeSet<u8>,
     /// Whether the log says that it is away.
     is_said_away: bool,
     since: Instant,
@@ -250,10 +257,18 @@ impl Device {
                     next: now,
                     tries: 0,
                     is_given_up: false,
+                    pause: None,
                 });
             }
         }
+        // The home knows them from before.
+        let known = place.home.own_entities(PLATFORM).into_iter();
+        let known = known.filter(|own| own.domain() == "climate");
+        let used = known.filter_map(|own| circuit_of(&table.id, own.unique_id()));
         Self {
+            used: used.collect(),
+            unused: BTreeSet::new(),
+            silent: BTreeSet::new(),
             heard: vec![Heard::default(); table.values.len()],
             pump: Pump::new(about, place.clone()),
             pace: place.pace,
@@ -262,7 +277,6 @@ impl Device {
             last: None,
             questions,
             out: None,
-            used: BTreeSet::new(),
             is_said_away: false,
             since: now,
         }
@@ -309,7 +323,10 @@ impl Device {
                 return heard.is_there;
             }
             Says::Field(_) if known.healthy.is_some() => {
-                heard.pending = Some((known.read(said), Instant::now() + A_MOMENT));
+                // Counted from the first one: the next may come before that is over.
+                let at = heard.pending.as_ref().map(|(_, at)| *at);
+                let at = at.unwrap_or_else(|| Instant::now() + A_MOMENT);
+                heard.pending = Some((known.read(said), at));
             }
             Says::Field(_) => {
                 heard.value = known.read(said);
@@ -336,10 +353,15 @@ impl Device {
         }
         let now = Instant::now();
         self.last = Some(now);
+        if !is_old {
+            self.pump.is_said(known.point());
+        }
         let ask = known.ask.as_ref();
         for question in &mut self.questions {
             if ask.is_some_and(|ask| question.is_for(ask)) {
                 question.tries = 0;
+                question.is_given_up = false;
+                question.pause = Some(self.pace.first_pause);
                 question.next = now + Duration::from_secs(u64::from(question.ask.every.max(1)));
             }
         }
@@ -400,7 +422,8 @@ impl Device {
 
     /// The circuits that the house does not have, and those of which that is not
     /// known yet: an entity that was in the home for a moment is in its list for
-    /// ever. One that was in use once is not hidden any more.
+    /// ever. One that was in use once is not hidden any more, and one that is not
+    /// in use stays so until the heat pump says something else.
     fn circuits_to_hide(&mut self) -> BTreeSet<u8> {
         let mut hidden = BTreeSet::new();
         for (entry, heard) in self.table.values.iter().zip(&self.heard) {
@@ -409,15 +432,32 @@ impl Device {
                 continue;
             }
             let is_unused = heard.value.as_ref().and_then(Value::text) == Some(UNUSED);
-            if heard.is_there && !is_unused {
+            if heard.is_there && is_unused {
+                let is_news = self.unused.insert(entry.part);
+                if is_news && !self.used.contains(&entry.part) {
+                    tracing::info!(
+                        target: LOG,
+                        "{} says that heating circuit {} is not in use, so your home does not \
+                         show it",
+                        self.pump.about.name,
+                        u16::from(entry.part) + 1
+                    );
+                }
+            } else if heard.is_there {
                 self.used.insert(entry.part);
+                self.unused.remove(&entry.part);
             }
             let ask = entry.ask.as_ref();
             let may_answer = ask.is_some_and(|ask| {
                 let mut questions = self.questions.iter();
                 questions.any(|one| one.is_for(ask) && !one.is_given_up)
             });
-            let is_open = !heard.is_there && may_answer;
+            let is_known = heard.is_there || self.silent.contains(&entry.part);
+            if !is_known && !may_answer {
+                self.silent.insert(entry.part);
+            }
+            let is_open = !is_known && may_answer;
+            let is_unused = self.unused.contains(&entry.part);
             if (is_unused || is_open) && !self.used.contains(&entry.part) {
                 hidden.insert(entry.part);
             }
@@ -473,6 +513,11 @@ impl Device {
         if self.pump.is_there() {
             // What it said before says nothing about how it is when it is back.
             self.heard.fill(Heard::default());
+            let answered = |question: &&mut Question| question.pause.is_some();
+            for question in self.questions.iter_mut().filter(answered) {
+                question.is_given_up = false;
+                question.next = question.next.min(now);
+            }
             self.pump.is_away(&NotDone::Away)?;
         }
         if !self.is_said_away {
@@ -521,9 +566,15 @@ impl Device {
             let every = Duration::from_secs(u64::from(question.ask.every.max(1)));
             // With nothing else heard either, it is not the value that is missing.
             let others_answer = last.is_some_and(|last| now < last + every * TRIES.into());
+            if let Some(pause) = question.pause.filter(|_| question.is_given_up) {
+                question.next = now + pause;
+                question.pause = Some((pause * 2).min(LEFT_ALONE));
+                say(publisher, &question.ask).await;
+                continue;
+            }
             if question.tries >= TRIES && is_there && others_answer {
                 question.tries = 0;
-                question.next = now + LEFT_ALONE;
+                question.next = now + question.pause.unwrap_or(LEFT_ALONE);
                 question.is_given_up = true;
                 is_news = true;
                 // What it said long ago is not how it is.

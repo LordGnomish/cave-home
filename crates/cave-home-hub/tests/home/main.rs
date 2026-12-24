@@ -3,6 +3,7 @@
 //! Portal and the program see it.
 
 mod abilities;
+mod adapters;
 mod alarms;
 mod appliances;
 mod automations;

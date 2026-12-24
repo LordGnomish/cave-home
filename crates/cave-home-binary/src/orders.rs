@@ -34,6 +34,7 @@ use std::io::{self, BufRead, ErrorKind, Write};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt, lchown};
 use std::os::unix::net::UnixStream as Client;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -75,7 +76,14 @@ impl Say {
 
 /// Everybody who takes orders in this home.
 #[derive(Clone, Default)]
-pub struct Orders(Arc<Mutex<BTreeMap<&'static str, Taker>>>);
+pub struct Orders(Arc<Everybody>);
+
+#[derive(Default)]
+struct Everybody {
+    takers: Mutex<BTreeMap<&'static str, Taker>>,
+    /// Whether all of them have had the time to start.
+    are_there: AtomicBool,
+}
 
 /// Somebody takes orders as long as this is there.
 pub struct Taking {
@@ -108,8 +116,14 @@ impl Orders {
         }
     }
 
+    /// Everybody has had the time to start. Whoever is not there by now is not
+    /// just late.
+    pub fn all_are_there(&self) {
+        self.0.are_there.store(true, Ordering::Release);
+    }
+
     fn takers(&self) -> MutexGuard<'_, BTreeMap<&'static str, Taker>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.takers.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Do what `line` says.
@@ -125,6 +139,9 @@ impl Orders {
         let words = words.ok_or_else(not_understood)?;
         let taker = self.takers().get(to).cloned();
         let Some(taker) = taker else {
+            if !self.0.are_there.load(Ordering::Acquire) {
+                return Err("Your home is still starting. Try again in a moment.".to_owned());
+            }
             return Err(format!(
                 "Your home runs without this part. Either `{to}:` is not in configuration.yaml \
                  yet, or the log of your home says what is the matter with it. `cave-home help \
@@ -299,7 +316,7 @@ fn not_there(folder: &Path, error: &io::Error) -> String {
 mod tests {
     use super::*;
     use std::io::Read;
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::AtomicU32;
     use tokio::sync::Notify;
     use tokio::task::spawn_blocking;
 
@@ -365,7 +382,10 @@ mod tests {
         let (said, outcome) = ask(&folder.0, "numbers", &[]).await?;
         assert_eq!(said, ["that is all"]);
         assert_eq!(outcome, Err("there is nothing to count".to_owned()));
-        // Nobody of this name, and nobody any more.
+        // Nobody of this name: not yet, not at all, and not any more.
+        let (_, outcome) = ask(&folder.0, "letters", &[]).await?;
+        assert!(outcome.is_err_and(|why| why.contains("still starting")));
+        orders.all_are_there();
         let (_, outcome) = ask(&folder.0, "letters", &[]).await?;
         assert!(outcome.is_err_and(|why| why.contains("`letters:` is not in configuration.yaml")));
         drop(taking);

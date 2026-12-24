@@ -403,9 +403,11 @@ fn an_action_has_a_target_and_options() -> TestResult {
 }
 
 /// One room or several, by their ids, alone and together with an entity. The
-/// word `none` is no room. In a file of Home Assistant a room stands in the
-/// target (<https://www.home-assistant.io/docs/scripts/perform-actions/>), and
-/// the data end up in the same place (`async_prepare_call_from_config` in
+/// word `none` is no room, and there is no word for all of them: `all` is for
+/// entities, and here it is a room of that name (`ENTITY_SERVICE_FIELDS` in
+/// `helpers/config_validation.py`). In a file of Home Assistant a room stands
+/// in the target (<https://www.home-assistant.io/docs/scripts/perform-actions/>),
+/// and the data end up in the same place (`async_prepare_call_from_config` in
 /// `helpers/service.py`).
 #[test]
 fn an_action_can_be_for_a_room() -> TestResult {
@@ -426,6 +428,12 @@ fn an_action_can_be_for_a_room() -> TestResult {
         ),
         ("target: { area_id: cellar }\n  entity_id: light.ramp", both),
         ("target: { area_id: none }", json!({"area_id": "none"})),
+        ("target: { area_id: all }", json!({"area_id": ["all"]})),
+        ("target: { area_id: [all] }", json!({"area_id": ["all"]})),
+        (
+            "target: { area_id: none, entity_id: ALL }",
+            json!({"area_id": "none", "entity_id": "all"}),
+        ),
     ] {
         assert_eq!(
             actions(&format!("- action: light.turn_off\n  {aim}\n"))?,
@@ -858,6 +866,26 @@ fn the_data_of_an_action_arrives_as_written() -> TestResult {
             })
         )])
     );
+    Ok(())
+}
+
+/// Five minutes or five hours is a question only where a duration stands. The
+/// quotes answer it, as in Home Assistant, and so does a third part.
+#[test]
+fn the_duration_of_an_action_arrives_as_written() -> TestResult {
+    for (duration, expected) in [
+        ("\"5:00\"", json!("5:00")),
+        ("05:00", json!("05:00")),
+        ("0:05:00", json!("0:05:00")),
+        ("5:00:00", json!("5:00:00")),
+        ("300", json!(300)),
+        ("{ minutes: 5 }", json!({"minutes": 5})),
+        ("", json!(null)),
+    ] {
+        let step = format!("- action: timer.start\n  data:\n    duration: {duration}\n");
+        let expected = json!([calls("timer", "start", &json!({ "duration": expected }))]);
+        assert_eq!(actions(&step)?, expected, "{duration}");
+    }
     Ok(())
 }
 

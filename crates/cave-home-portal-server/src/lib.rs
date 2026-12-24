@@ -57,10 +57,13 @@
 //! hub keeps a hash of the cookie in `portal-sessions.json`. With a new
 //! `portal-sign-in.txt` everybody signs in again.
 //!
-//! The cookie has no `Secure`, because there is no HTTPS yet. It belongs to the
-//! name of the hub and not to the port of the Portal (RFC 6265, section 8.5):
-//! a browser sends it to every program that has pages at the same name. A
-//! program that is not part of the home needs a name of its own.
+//! Over HTTPS the cookie has another name, `__Host-cave-home-session`, and is
+//! `Secure`: a browser sends it back over HTTPS only, and nothing that comes over a
+//! plain connection can take its place. So whoever goes from the plain page to the
+//! encrypted one signs in once more there. Without HTTPS the cookie belongs to the
+//! name of the hub and not to the port of the Portal (RFC 6265, section 8.5): a
+//! browser sends it to every program that has pages at the same name. A program that
+//! is not part of the home needs a name of its own.
 //!
 //! A form counts only with the token of its session, and only from a page of
 //! the home. That is one with the name that the browser asks the home for. A
@@ -73,19 +76,23 @@
 //! of a request, the time for an answer, open pages, sessions. Every number is
 //! in `src/limits.rs`, with its reason.
 //!
-//! The listener has to be one for IPv4 for now. With IPv6 a computer has as
-//! many addresses as it likes, and what is counted for each address does not
-//! go together there: connections count for the whole network, and tries for
-//! the single address.
+//! With IPv6 a computer has as many addresses as it likes, so what is counted for
+//! each address counts for its network there.
 //!
-//! # Behind a proxy
+//! # How it is reached
 //!
-//! It has to pass on `Host` as the browser has sent it, because the page that
-//! a form comes from is compared with it, and every event at once. nginx does
-//! that by itself, because the stream asks it to (`X-Accel-Buffering`).
-//! Everybody who comes through a proxy has one address here (`X-Forwarded-For`
-//! is not read), and shares what is counted for each address: the connections,
-//! and the pauses after a wrong password.
+//! [`Entrance`] says that, and by default it is as simple as it can be: plain
+//! requests, under any name. With an acceptor for TLS the same port takes encrypted
+//! connections too; the first byte tells which one it is. Plain requests are answered
+//! as well, or led to the encrypted page ([`Plain`]). Under which names the home is
+//! known can change while it runs ([`KnownNames`]).
+//!
+//! A proxy that is in [`Entrance::proxies`] says for whom it asks, with
+//! `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host`. From anybody else
+//! nobody reads these headers. Behind a proxy that is not named there everybody has
+//! one address and shares what is counted for each, and it has to pass on `Host` as
+//! the browser has sent it. nginx sends events at once by itself, because the stream
+//! asks it to (`X-Accel-Buffering`).
 //!
 //! # The log
 //!
@@ -102,9 +109,13 @@ mod codes;
 mod connection;
 mod cookies;
 mod device;
+mod door;
+mod entrance;
 mod error;
 mod events;
 mod form;
+mod forwarded;
+mod greeting;
 mod guests;
 mod hex;
 mod kept;
@@ -131,6 +142,7 @@ mod view;
 mod wish;
 mod words;
 
+pub use entrance::{Entrance, Known, KnownNames, Plain, Trust};
 pub use error::PortalError;
 pub use portal::{Portal, PreparedPortal};
 pub use settings::{DeviceAccess, HubAddress, Log, PortalConfig};

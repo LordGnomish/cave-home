@@ -6,7 +6,7 @@
 //! decision core does not yet produce that object (node-status is deferred), so
 //! the unified binary builds the `Node` here and seeds it into the in-process
 //! [`Registry`](cave_home_apiserver_rs::registry::Registry) at boot. That is
-//! what makes `cavehomectl get nodes` return the running host.
+//! what makes `kubectl get nodes` return the running host.
 //!
 //! This module only *builds* the object (a pure `Value` tree); the seeding and
 //! the periodic Ready heartbeat live in [`crate::server`].

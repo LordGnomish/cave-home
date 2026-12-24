@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `lock.lock`, `unlock` and `open`, each with the `code` that somebody has
-//! typed (`components/lock/__init__.py`).
+//! typed (`components/lock/services.py`).
 //!
 //! A lock that wants a code says with `code_format`, a regular expression, what
 //! it looks like. A call without one that fits is an error. Home Assistant can

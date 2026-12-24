@@ -129,6 +129,7 @@ pub mod player;
 pub mod serving;
 pub mod theme;
 pub mod together;
+pub mod trust;
 pub mod unifi;
 pub mod view_mode;
 pub mod viewmodel;

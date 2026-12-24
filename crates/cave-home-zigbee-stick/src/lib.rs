@@ -12,5 +12,6 @@
 //! runs contains it.
 
 mod ash;
+pub mod captured;
 pub mod devices;
 pub mod stick;

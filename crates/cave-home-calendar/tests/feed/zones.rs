@@ -2,7 +2,7 @@
 //! Time zones by their names and as calendars describe them, and the nights in
 //! which clocks are turned.
 
-use crate::support::{TestResult, calendar, clock, line, shown};
+use crate::support::{TestResult, calendar, clock, line, shown, text};
 use cave_home_calendar::feed::Calendar;
 use time::macros::datetime;
 
@@ -41,6 +41,13 @@ fn names_of_zones() -> TestResult {
         ("Europe/Kiev", "2027-07-01T06:00:00+00:00"),
         ("W. Europe Standard Time", "2027-07-01T07:00:00+00:00"),
         ("Turkey Standard Time", "2027-07-01T06:00:00+00:00"),
+        // Names that Windows has only had since 2026.
+        ("Alberta Standard Time", "2027-07-01T15:00:00+00:00"),
+        ("Central Asia Standard Time", "2027-07-01T03:00:00+00:00"),
+        (
+            "/example.org/a/b/America/Argentina/Ushuaia",
+            "2027-07-01T12:00:00+00:00",
+        ),
         (
             "/example.org/20260101_1/America/New_York",
             "2027-07-01T13:00:00+00:00",
@@ -54,6 +61,116 @@ fn names_of_zones() -> TestResult {
         "2027-07-01T09:00:00+00:00",
         "it says itself that it is that of Greenwich"
     );
+    Ok(())
+}
+
+/// A length in hours is time that passes, and one in days goes by the clock. An
+/// end is what the clock shows.
+#[test]
+fn how_long_the_night_is_in_which_clocks_are_turned() -> TestResult {
+    let start = "DTSTART;TZID=Europe/Berlin:20271030T120000";
+    for (end, expected) in [
+        ("DURATION:PT24H", "2027-10-31T11:00:00+01:00"),
+        ("DURATION:P1D", "2027-10-31T12:00:00+01:00"),
+        (
+            "DTEND;TZID=Europe/Berlin:20271031T120000",
+            "2027-10-31T12:00:00+01:00",
+        ),
+    ] {
+        let calendar = calendar(&format!("BEGIN:VEVENT\n{start}\n{end}\nEND:VEVENT"))?;
+        let next = calendar.next(&clock("Europe/Berlin")?, datetime!(2027-01-01 0:00 UTC));
+        assert_eq!(next.ok_or("no event")?.end_text(), expected, "{end}");
+    }
+    Ok(())
+}
+
+/// `X-WR-TIMEZONE` is the zone of the times that name none.
+#[test]
+fn the_zone_of_a_whole_calendar() -> TestResult {
+    let events = "BEGIN:VEVENT
+        SUMMARY:none
+        DTSTART:20270105T090000
+        DURATION:PT1H
+        RRULE:FREQ=DAILY;COUNT=5
+        EXDATE:20270106T090000
+        RDATE:20270120T090000
+        UID:1
+        END:VEVENT
+        BEGIN:VEVENT
+        SUMMARY:moved
+        RECURRENCE-ID:20270107T090000
+        DTSTART:20270107T120000
+        DTEND:20270107T130000
+        UID:1
+        END:VEVENT
+        BEGIN:VEVENT
+        SUMMARY:its
+        DTSTART;TZID=Asia/Tokyo:20270201T090000
+        DTEND;TZID=Asia/Tokyo:20270201T100000
+        END:VEVENT
+        BEGIN:VEVENT
+        SUMMARY:greenwich
+        DTSTART:20270202T090000Z
+        DTEND:20270202T100000Z
+        END:VEVENT
+        BEGIN:VEVENT
+        SUMMARY:day
+        DTSTART:20270203
+        END:VEVENT";
+    let shown = |zones: &str| -> Result<_, Box<dyn std::error::Error>> {
+        let calendar = calendar(&format!("{zones}{events}"))?;
+        let from = datetime!(2027-01-01 0:00 UTC);
+        let found = shown(&calendar, "UTC", from, datetime!(2028-01-01 0:00 UTC))?;
+        let starts = found.iter().map(|line| {
+            let mut words = line.split(' ');
+            let start = words.next().unwrap_or_default().replace(":00:00+00:00", "");
+            format!("{start} {}", words.next_back().unwrap_or_default())
+        });
+        Ok(starts.collect::<Vec<_>>())
+    };
+    let with = |hour: &str, moved: &str| {
+        [
+            format!("2027-01-05T{hour} none"),
+            format!("2027-01-07T{moved} moved"),
+            format!("2027-01-08T{hour} none"),
+            format!("2027-01-09T{hour} none"),
+            format!("2027-01-20T{hour} none"),
+            "2027-02-01T00 its".to_owned(),
+            "2027-02-02T09 greenwich".to_owned(),
+            "2027-02-03 day".to_owned(),
+        ]
+    };
+    assert_eq!(shown("")?, with("09", "12"));
+    assert_eq!(shown("X-WR-TIMEZONE:\n")?, with("09", "12"));
+    assert_eq!(shown("X-WR-TIMEZONE:UTC\n")?, with("09", "12"));
+    let new_york = with("14", "17");
+    assert_eq!(shown("X-WR-TIMEZONE:America/New_York\n")?, new_york);
+    let windows = shown("X-WR-TIMEZONE:Eastern Standard Time\n")?;
+    assert_eq!(windows, new_york);
+    let described = format!("{DESCRIBED}X-WR-TIMEZONE:Our place\n");
+    assert_eq!(shown(&described)?, with("08", "11"));
+    Ok(())
+}
+
+/// When nobody knows it, that is told once, and the times are those of the home.
+#[test]
+fn a_whole_calendar_in_a_zone_that_nobody_knows() -> TestResult {
+    let events = "BEGIN:VEVENT\nDTSTART:20270105T090000\nDTEND:20270105T100000\nEND:VEVENT";
+    let calendar = text(&format!("X-WR-TIMEZONE:Mars/Olympus\n{events}"));
+    let read = Calendar::read(calendar.as_bytes())?;
+    let told: Vec<String> = read.problems.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        told,
+        [
+            "line 2: nobody knows the time zone `Mars/Olympus`, and its times are taken for those \
+             of your home"
+        ]
+    );
+    let next = read
+        .calendar
+        .next(&clock("Europe/Istanbul")?, datetime!(2027-01-01 0:00 UTC));
+    let next = next.ok_or("no event")?;
+    assert_eq!(next.start_text(), "2027-01-05T09:00:00+03:00");
     Ok(())
 }
 
@@ -139,6 +256,31 @@ fn other_descriptions() -> TestResult {
     let next = calendar.next(&clock("UTC")?, datetime!(2027-01-01 0:00 UTC));
     let next = next.map(|event| event.start_text());
     assert_eq!(next.as_deref(), Some("2027-07-01T07:00:00+00:00"));
+    Ok(())
+}
+
+/// The name of a zone is a text, in which a comma has a mark in front of it.
+/// Between the quotes of a parameter it has none.
+#[test]
+fn a_name_with_a_comma() -> TestResult {
+    let zone = DESCRIBED.replace("Our place", "(UTC+01:00) Amsterdam\\, Berlin");
+    assert_eq!(
+        start(
+            &zone,
+            "\"(UTC+01:00) Amsterdam, Berlin\"",
+            "20270701T090000"
+        )?,
+        "2027-07-01T07:00:00+00:00"
+    );
+    // Some programs write it there all the same.
+    assert_eq!(
+        start(
+            &zone,
+            "\"(UTC+01:00) Amsterdam\\, Berlin\"",
+            "20270701T090000"
+        )?,
+        "2027-07-01T07:00:00+00:00"
+    );
     Ok(())
 }
 

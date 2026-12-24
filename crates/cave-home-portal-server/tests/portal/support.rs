@@ -6,7 +6,7 @@ use cave_home_hub::command::{Fan, Lock};
 use cave_home_hub::{
     Attributes, BoxFuture, Command, Control, ControlError, Home, HomeConfig, NewEntity,
 };
-use cave_home_portal_server::{DeviceAccess, Log, Portal, PortalConfig, PreparedPortal};
+use cave_home_portal_server::{DeviceAccess, Entrance, Log, Portal, PortalConfig, PreparedPortal};
 use serde_json::Value;
 use std::future::Future;
 use std::net::SocketAddr;
@@ -192,9 +192,28 @@ impl Hub {
         config: PortalConfig,
         lines: Lines,
     ) -> Result<Self, TestError> {
+        Self::start_through(listener, Entrance::default(), config, lines)
+    }
+
+    /// [`start_on`](Self::start_on) for a home that is reached in this way.
+    pub fn start_behind(
+        listener: TcpListener,
+        entrance: Entrance,
+        folder: &Path,
+    ) -> Result<Self, TestError> {
+        let (config, lines) = settings(folder);
+        Self::start_through(listener, entrance, config, lines)
+    }
+
+    fn start_through(
+        listener: TcpListener,
+        entrance: Entrance,
+        config: PortalConfig,
+        lines: Lines,
+    ) -> Result<Self, TestError> {
         let address = listener.local_addr()?;
         let data_dir = config.data_dir.clone();
-        let prepared = PreparedPortal::prepare(config)?;
+        let prepared = PreparedPortal::prepare(config)?.with_entrance(entrance);
         let home = Home::start(HomeConfig { data_dir })?;
         Ok(Self {
             password: prepared.sign_in().password().to_owned(),

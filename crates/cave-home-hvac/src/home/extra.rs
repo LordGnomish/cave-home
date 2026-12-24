@@ -13,6 +13,7 @@ use super::point::{Point, Readings, Takes, Value, What, number, text};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io;
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -54,6 +55,19 @@ pub struct Raised {
     pub point: Point,
     pub before: Value,
     pub to: Value,
+    /// What the home had it raised to before that. The device may say so for a
+    /// while.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<Value>,
+}
+
+impl Raised {
+    /// Whether `now` is how it was at some time since it was raised, by what the
+    /// home has done.
+    fn is_known(&self, now: &Value) -> bool {
+        let mut known = [&self.to, &self.before].into_iter().chain(&self.earlier);
+        known.any(|known| now.is_as_good_as(known))
+    }
 }
 
 /// More heat, from when it was wished until everything is as it was before.
@@ -69,10 +83,15 @@ pub struct Record {
 impl ExtraHeat {
     /// Whether it makes sense: for a day at most, and warmer rather than colder.
     pub(super) fn is_sensible(&self) -> bool {
-        let is_so = |degrees: f64| (0.0..=50.0).contains(&degrees);
-        i64::from(self.minutes) * 60 <= A_DAY && is_so(self.hot_water_by) && is_so(self.rooms_by)
+        i64::from(self.minutes) * 60 <= A_DAY
+            && (0.0..=50.0).contains(&self.hot_water_by)
+            && WARMER_ROOMS.contains(&self.rooms_by)
     }
 }
+
+/// How much warmer the rooms can get, in degrees. Whoever writes 21 means how warm
+/// they are to be.
+pub const WARMER_ROOMS: RangeInclusive<f64> = 0.0..=5.0;
 
 /// Nobody means more than that, in seconds.
 pub const A_DAY: i64 = 24 * 60 * 60;
@@ -99,9 +118,7 @@ impl Record {
     pub fn forget_what_was_changed(&mut self, readings: &Readings) -> bool {
         let all = self.raised.len();
         self.raised.retain(|raised| {
-            super::point::value(readings, raised.point).is_none_or(|now| {
-                now.is_as_good_as(&raised.to) || now.is_as_good_as(&raised.before)
-            })
+            super::point::value(readings, raised.point).is_none_or(|now| raised.is_known(now))
         });
         self.raised.len() < all
     }
@@ -155,15 +172,23 @@ pub fn plan(
         let known = now.and_then(|now| now.raised.iter().find(|raised| raised.point == point));
         known.map(|raised| raised.before.clone())
     };
+    let earlier = |point: Point, to: &Value| -> Vec<Value> {
+        let known = now.and_then(|now| now.raised.iter().find(|raised| raised.point == point));
+        let known = known.into_iter();
+        let all = known.flat_map(|raised| raised.earlier.iter().chain([&raised.to]));
+        all.filter(|value| *value != to).cloned().collect()
+    };
     let is_plain = wish.hot_water.is_none() && wish.rooms_by.is_none();
     if is_plain && takes_the_wish(readings) {
         let point = What::SmartGrid.of(0);
         let current = text(readings, point).filter(|word| *word != RECOMMENDED);
         let current = Value::Text(current.unwrap_or(NORMAL).to_owned());
+        let to = Value::Text(RECOMMENDED.to_owned());
         return Ok(vec![Raised {
             point,
             before: before(point).unwrap_or(current),
-            to: Value::Text(RECOMMENDED.to_owned()),
+            earlier: earlier(point, &to),
+            to,
         }]);
     }
     let mut raised = Vec::new();
@@ -188,6 +213,7 @@ pub fn plan(
             raised.push(Raised {
                 point,
                 before: Value::Number(start),
+                earlier: earlier(point, &Value::Number(to)),
                 to: Value::Number(to),
             });
         }

@@ -2,16 +2,15 @@
 //! One connection of a browser, from its first request to its last answer.
 
 use crate::answer;
+use crate::door::{Door, Peer};
 use crate::guests::Room;
 use crate::limits::{LARGEST_HEAD, TIME_FOR_A_HEAD};
 use crate::patience::Patient;
 use crate::portal::Ending;
-use crate::site::Site;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use std::convert::Infallible;
-use std::net::IpAddr;
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,26 +29,21 @@ pub async fn is_given_up(stream: &TcpStream) -> bool {
     matches!(state, Ok(Ok(state)) if state.is_read_closed())
 }
 
-/// Answer the requests that come from `address` over `stream` until the
+/// Answer the requests that come from `peer` over `stream` until the
 /// browser closes it, takes too long, or the Portal is `closing`. A request
 /// that is being answered then is answered to the end.
 ///
 /// While there is no `room` for anybody else the connection ends with its next
 /// answer, and whoever waits has its place. The browser opens another one when
 /// it needs it, and may have to wait then.
-pub async fn serve<T>(
-    stream: T,
-    address: IpAddr,
-    site: Arc<Site>,
-    room: Arc<Room>,
-    mut closing: Ending,
-) where
+pub async fn serve<T>(stream: T, peer: Peer, door: Arc<Door>, room: Arc<Room>, mut closing: Ending)
+where
     T: AsyncRead + AsyncWrite + Unpin,
 {
     let answers = service_fn(move |request| {
-        let (site, room) = (site.clone(), room.clone());
+        let (door, room) = (door.clone(), room.clone());
         async move {
-            let mut answer = site.answer(address, request).await;
+            let mut answer = door.answer(peer, request).await;
             if room.is_full() {
                 answer = answer::last(answer);
             }
@@ -82,7 +76,7 @@ mod tests {
     use super::is_given_up;
     use crate::limits::{
         LARGEST_FORM, LARGEST_HEAD, SESSIONS, STREAMS, TIME_FOR_A_DEVICE, TIME_FOR_A_FORM,
-        TIME_FOR_A_HEAD, TIME_FOR_AN_ANSWER, TIME_TO_HEAR, WAITING_DEVICES,
+        TIME_FOR_A_HEAD, TIME_FOR_A_MOTOR, TIME_FOR_AN_ANSWER, TIME_TO_HEAR, WAITING_DEVICES,
     };
     use crate::sessions::{Cookie, Id};
     use crate::streams::Stream;
@@ -324,6 +318,26 @@ mod tests {
         let answer = until(browser, "</html>").await?;
         assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
         assert_eq!(begun.elapsed(), TIME_FOR_A_DEVICE);
+        Ok(())
+    }
+
+    /// A bolt may take longer than an answer has to leave the hub. Nothing of the
+    /// answer is on its way until then, so the browser still gets it.
+    #[tokio::test(start_paused = true)]
+    async fn a_lock_has_forty_seconds() -> TestResult {
+        const { assert!(TIME_FOR_A_MOTOR.as_secs() > TIME_FOR_AN_ANSWER.as_secs()) };
+        let hub = Hub::new()?;
+        let cookie = hub.signed_in()?;
+        let id = hub.add_silent("lock", "Door", "unlocked")?;
+        let body = format!("entity={id}&action=lock&token={}", cookie.form_token());
+        let head = head_of_a_form("/action", &cookie, body.len());
+        let mut connection = hub.connect(ROOM);
+        let browser = &mut connection.browser;
+        browser.write_all((head + &body).as_bytes()).await?;
+        let begun = Instant::now();
+        let answer = until(browser, "</html>").await?;
+        assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
+        assert_eq!(begun.elapsed(), TIME_FOR_A_MOTOR);
         Ok(())
     }
 
