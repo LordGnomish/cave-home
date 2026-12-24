@@ -21,7 +21,7 @@ pub enum Together {
     LightsOff,
     /// All blinds down, and nothing else that closes.
     BlindsDown,
-    /// Everything closed that can close, the doors as well.
+    /// The blinds down, and closed what the question has named.
     EverythingClosed,
 }
 

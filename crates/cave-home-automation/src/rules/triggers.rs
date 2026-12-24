@@ -8,6 +8,7 @@ use crate::clock::{LAST_HOUR, LAST_MINUTE};
 use crate::event_bus::{EVENT_STATE_REPORTED, MATCH_ALL};
 use crate::state::valid_entity_id;
 
+use super::calendars;
 use super::cut;
 use super::domains;
 use super::findings::Read;
@@ -19,7 +20,7 @@ use super::values::{is_template, number};
 use super::yaml::{Node, Value};
 
 /// The kinds the engine reacts to.
-const KINDS: [&str; 9] = [
+const KINDS: [&str; 10] = [
     "state",
     "numeric_state",
     "time",
@@ -29,15 +30,15 @@ const KINDS: [&str; 9] = [
     "sun",
     "zone",
     "homeassistant",
+    "calendar",
 ];
 
 /// The other general kinds of Home Assistant, which need parts of a home that
 /// rules do not reach yet. Those with a dot are in [`domains`].
-const OTHER_KINDS: [&str; 8] = [
+const OTHER_KINDS: [&str; 7] = [
     "mqtt",
     "webhook",
     "tag",
-    "calendar",
     "conversation",
     "geo_location",
     "persistent_notification",
@@ -264,6 +265,8 @@ impl Reader<'_> {
             "homeassistant" => &HOMEASSISTANT,
             "sun" => &places::SUN_TRIGGER,
             "zone" => &places::ZONE_TRIGGER,
+            "calendar" => &calendars::TRIGGER,
+            "calendar.event_started" | "calendar.event_ended" => &calendars::EVENT_TRIGGER,
             kind if domains::trigger(kind).is_some() => &domains::TRIGGER,
             kind if OTHER_KINDS.contains(&kind) || valid_entity_id(kind) => {
                 let kind = NotYet::Trigger(cut(kind));
@@ -293,6 +296,8 @@ impl Reader<'_> {
             Part::Trigger(Some("homeassistant")) => self.homeassistant_trigger(&given),
             Part::Trigger(Some("sun")) => self.sun_trigger(&given),
             Part::Trigger(Some("zone")) => self.zone_trigger(&given),
+            Part::Trigger(Some("calendar")) => self.calendar_trigger(&given),
+            _ if kind.starts_with("calendar.") => self.calendar_event_trigger(&given, kind),
             Part::Trigger(Some("template")) => self.template_trigger(&given),
             _ => self.domain_trigger(&given),
         };

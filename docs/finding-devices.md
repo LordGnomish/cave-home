@@ -6,6 +6,32 @@ looks: it does not sign in anywhere, and it changes nothing at a device.
 
 This page is for the day when something is missing in that list.
 
+## Seeing what was found
+
+```sh
+sudo cave-home found
+```
+
+There is a line for each new device, with what it is, where it is and what to do
+to take it in: a command to type, a line to write into `configuration.yaml`, or
+something to enter at the device. Some kinds of device your hub notices and
+cannot take in yet; it says that as well. The log has a line for a new device
+too, once.
+
+The first word of a line is the name of the device in this list. With it you can
+say that you do not want the device, and take that back:
+
+```sh
+sudo cave-home found --ignore shelly:02005eaa0004
+sudo cave-home found --notice shelly:02005eaa0004
+```
+
+Your home need not be started again for that. `sudo cave-home found --json` has
+everything that was found, for programs.
+
+How to have it look in one network only, or not at all, stands in
+[a page of its own](devices/finding.md).
+
 ## What it can find
 
 | At home | How it is noticed |
@@ -13,7 +39,7 @@ This page is for the day when something is missing in that list.
 | Hue bridge, WLED strips, ESPHome, Shelly, new Matter devices, accessories for Apple Home | They introduce themselves in the network. |
 | Tasmota | Only if this is switched on in the device. |
 | KNX and free@home, UniFi consoles, cameras and doorbells | They answer when your hub asks who is there. |
-| Sticks for Zigbee, Thread and Z-Wave | Your hub sees them at its USB ports. |
+| Sticks for Zigbee, Thread and Z-Wave | Your hub sees them at its USB ports. [Zigbee](devices/zigbee.md) says what to do with one. |
 | Sonos, Chromecast, AirPlay, printers, the router | They are noticed, and your hub does nothing with them. |
 
 A device that is switched on introduces itself, and is in the list a few

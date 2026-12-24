@@ -63,6 +63,11 @@ impl Findings {
                 let what = format!("there is nothing behind `{name}`; it needs {expected}");
                 self.problem(place, what);
             }
+            // It is more than an address, and nobody but its owner needs to see it.
+            (Value::Text { text, .. }, None, _) if text.contains('@') => {
+                let what = format!("`{name}` needs {expected}, not a text");
+                self.problem(&node.place, what);
+            }
             (Value::Text { text, .. }, None, Expected::Word(words)) => {
                 let near = nearest(text.trim(), words.iter().copied());
                 let instead = near.map_or_else(
@@ -70,6 +75,11 @@ impl Findings {
                     |near| did_you_mean(Some(near)),
                 );
                 let what = format!("`{name}` cannot be `{}`{instead}", shown(text));
+                self.problem(&node.place, what);
+            }
+            // It is more than an address, and nobody but its owner needs to see it.
+            (Value::Text { text, .. }, None, _) if text.contains('@') => {
+                let what = format!("`{name}` needs {expected}, not a text");
                 self.problem(&node.place, what);
             }
             _ => {
@@ -149,9 +159,15 @@ impl Node {
             Value::Fields(fields) => fields.as_slice(),
             Value::Nothing => &[],
             _ => {
+                // Which one, the line says. A person may have written anything
+                // there, also what is nobody's business.
+                let stands_there = match (&self.origin, &self.value) {
+                    (None, Value::Text { .. }) => "a text".to_owned(),
+                    _ => self.shown(),
+                };
                 let what = format!(
-                    "{} stands where {what} is expected; it needs fields with a name and a colon",
-                    self.shown()
+                    "{stands_there} stands where {what} is expected; it needs fields with a name \
+                     and a colon"
                 );
                 found.problem(&self.place, what);
                 return None;

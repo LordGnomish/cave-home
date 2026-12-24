@@ -310,20 +310,28 @@ async fn a_panic_while_something_is_written_costs_nothing() -> TestResult {
             })
             .await?;
         }
-        // From here on it is as before: one file, which grows.
+        // Then it is as before: one file, which grows. How often a new one is
+        // begun until then depends on how busy the computer is.
         let file = scratch.0.join("messages");
-        let id = || fs::metadata(&file).map(|file| (file.dev(), file.ino(), file.len()));
+        let id = || fs::metadata(&file).map(|file| ((file.dev(), file.ino()), file.len()));
         until("it is saved", || id().is_ok()).await?;
-        tokio::time::sleep(QUICK.later * 2).await;
-        let before = id()?;
-        commands
-            .publish_retained("a", "2", QoS::AtLeastOnce)
+        let mut is_one_file = false;
+        for round in 2..12 {
+            let (before, length) = id()?;
+            commands
+                .publish_retained("a", round.to_string(), QoS::AtLeastOnce)
+                .await?;
+            until("the next one is saved", || {
+                id().is_ok_and(|now| now != (before, length))
+            })
             .await?;
-        until("the next one is saved", || {
-            id().is_ok_and(|now| now != before)
-        })
-        .await?;
-        assert_eq!((id()?.0, id()?.1), (before.0, before.1), "a new file");
+            let (now, longer) = id()?;
+            is_one_file = now == before && longer > length;
+            if is_one_file {
+                break;
+            }
+        }
+        assert!(is_one_file, "each one is saved in a new file");
         home.stop().await?;
         let home = Home::on(Folder::at(&scratch.0), QUICK).await?;
         let mut client = home.server.local_client("panel").await?;

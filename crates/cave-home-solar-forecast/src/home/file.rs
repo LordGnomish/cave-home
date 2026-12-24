@@ -318,10 +318,27 @@ fn roof(node: &Node) -> Result<PvArray, Problem> {
         let what = "`modules_power` is in watts: write 6200 for 6.2 kilowatts";
         return Err(problem(line, what));
     }
-    let (_, declination) = roof.needed("declination")?;
-    let (_, azimuth) = roof.needed("azimuth")?;
+    if power < 0.0 {
+        return Err(problem(line, "`modules_power` is more than 0"));
+    }
+    let within = |(line, value): (usize, f64), most: f64, what: &str| {
+        let is_right = (0.0..=most).contains(&value);
+        is_right.then_some(value).ok_or_else(|| problem(line, what))
+    };
+    let declination = within(
+        roof.needed("declination")?,
+        90.0,
+        "`declination` is from 0 for flat to 90 for upright",
+    )?;
+    let azimuth = within(
+        roof.needed("azimuth")?,
+        360.0,
+        "`azimuth` is a direction from 0 to 360, 180 for south",
+    )?;
     let efficiency = roof.number("efficiency")?;
-    let efficiency = efficiency.map_or(USUAL_EFFICIENCY, |(_, efficiency)| efficiency);
+    let efficiency = efficiency.map_or(Ok(USUAL_EFFICIENCY), |given| {
+        within(given, 1.0, "`efficiency` is from 0 to 1, 0.86 say")
+    })?;
     let wrong = |error: ArrayError| problem(roof.line, error.to_string());
     PvArray::new(power / 1000.0, declination, azimuth, efficiency).map_err(wrong)
 }

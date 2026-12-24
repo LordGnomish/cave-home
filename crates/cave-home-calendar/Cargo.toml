@@ -6,13 +6,45 @@ license.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 repository.workspace   = true
-description = "cave-home-calendar — household calendar engine: iCalendar (RFC 5545) parsing + recurrence (RRULE) expansion + agenda queries, in plain EN/DE/TR. Clean-room from public RFCs; Radicale source NOT read (ADR-027, Charter §6.1)."
+description = "cave-home-calendar — the calendars of a home: iCalendar (RFC 5545, 7986) from files and from the internet, with all rules and time zones, as Home Assistant shows them; and appointments in plain EN/DE/TR. Radicale source NOT read (ADR-027, Charter §6.1)."
 
 [package.metadata.cave-home]
-upstream    = "Radicale (reference only, source NOT read) + home-assistant/core (caldav client, deferred)"
+upstream    = "Radicale (reference only, source NOT read) + home-assistant/core 2026.5.2 (calendar, local_calendar, remote_calendar: behaviour)"
 port-method = "clean-room"
-spec-source = "RFC 5545 (iCalendar) + RFC 4791 (CalDAV)"
+spec-source = "RFC 5545 + RFC 7986 (iCalendar) + RFC 4791 (CalDAV)"
 adr         = "ADR-027"
+
+[dependencies]
+# The clock of the home, and in which zone it is.
+cave-home-automation = { path = "../cave-home-automation" }
+# What is kept of a calendar belongs to whoever has the folder of the home.
+cave-home-files      = { path = "../cave-home-files" }
+cave-home-hub        = { path = "../cave-home-hub" }
+# The time zones of the world, and calendar arithmetic up to the year 9999. It
+# is in the clock of the home already.
+jiff             = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-always"] }
+parking_lot      = "0.12"
+# A name and a password in an address are written with `%`.
+percent-encoding = "2"
+# Asks servers for calendars, as cave-home-notify and others ask theirs.
+reqwest          = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+serde            = { version = "1", features = ["derive"] }
+serde_json       = "1"
+# Tells whether an address and a content are the same without keeping them.
+sha2             = "0.10"
+thiserror        = "2"
+time             = { version = "0.3", features = ["formatting", "macros", "parsing"] }
+tokio            = { version = "1", features = ["rt", "macros", "sync", "time"] }
+tracing          = "0.1"
+
+[dev-dependencies]
+# Hears what the libraries underneath say, which some of them say with it.
+log   = { version = "0.4", features = ["std"] }
+tokio = { version = "1", features = ["rt-multi-thread", "io-util", "macros", "net", "sync", "time"] }
+
+[[test]]
+name = "feed"
+path = "tests/feed/main.rs"
 
 [lints]
 workspace = true

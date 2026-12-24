@@ -21,6 +21,20 @@ pub enum News {
     Called(Box<Line>, Said),
     /// It is of the first generation and tells how it is.
     Told(coap::Said),
+    /// The device was found at its address. Whoever has it because it has
+    /// called lets go of it.
+    Leave,
+}
+
+/// Why a device is not to be had: somebody else has it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Taken {
+    /// It was found at another address.
+    Twice,
+    /// It has called, and it is not clear yet whether it gets in.
+    Calls,
+    /// It has called and is in the home.
+    Visits,
 }
 
 /// A device of the first generation that nobody looks after has said
@@ -37,7 +51,20 @@ struct Owner {
     seat: usize,
     /// Whether the device has found the hub, and not the other way round.
     is_visitor: bool,
+    /// Whether somebody only waits for the device, and lets everybody have it
+    /// who finds it.
+    is_waiting: bool,
+    /// Whether the home has it.
+    is_in: bool,
     news: mpsc::Sender<News>,
+}
+
+impl Owner {
+    /// Whether nobody else can have the device. Somebody who has ended without
+    /// a word has none.
+    fn has_it(&self) -> bool {
+        !self.is_waiting && !self.news.is_closed()
+    }
 }
 
 /// The place of somebody who looks after a device.
@@ -95,25 +122,70 @@ impl Places {
     /// Have `seat` look after the device `mac` and no other one.
     ///
     /// # Errors
-    /// Somebody else does already. Returns whether it is a device that has
-    /// found the hub by itself.
-    pub fn take(&self, mac: &str, seat: &Seat) -> Result<(), bool> {
+    /// Somebody else does already.
+    pub fn take(&self, mac: &str, seat: &Seat) -> Result<(), Taken> {
         let mut owners = self.owners.lock();
-        if let Some(owner) = owners.get(mac) {
-            if owner.seat != seat.number {
-                return Err(owner.is_visitor);
+        let taken = match owners.get_mut(mac) {
+            Some(owner) if owner.seat == seat.number => {
+                owner.is_waiting = false;
+                Ok(())
             }
-            return Ok(());
+            Some(owner) if owner.has_it() => Err(match (owner.is_visitor, owner.is_in) {
+                (false, _) => Taken::Twice,
+                (true, false) => Taken::Calls,
+                (true, true) => Taken::Visits,
+            }),
+            _ => {
+                Self::put(&mut owners, mac, seat);
+                Ok(())
+            }
+        };
+        drop(owners);
+        taken
+    }
+
+    /// Have `seat` hear of the calls of the device `mac` until somebody finds
+    /// it, if nobody has it.
+    pub fn wait_for(&self, mac: &str, seat: &Seat) {
+        if self.take(mac, seat).is_ok() {
+            self.change(seat, |owner| owner.is_waiting = true);
         }
+    }
+
+    /// Have `seat` look after the device `mac`, whoever has it. Returns the way
+    /// to whoever had it, which is closed as soon as they have ended.
+    pub fn claim(&self, mac: &str, seat: &Seat) -> Option<mpsc::Sender<News>> {
+        let mut owners = self.owners.lock();
+        let before = owners.remove(mac);
+        Self::put(&mut owners, mac, seat);
+        drop(owners);
+        let before = before.filter(|owner| owner.seat != seat.number)?;
+        Some(before.news)
+    }
+
+    fn put(owners: &mut HashMap<String, Owner>, mac: &str, seat: &Seat) {
         owners.retain(|_, owner| owner.seat != seat.number);
         let owner = Owner {
             seat: seat.number,
             is_visitor: seat.is_visitor,
+            is_waiting: false,
+            is_in: false,
             news: seat.sender.clone(),
         };
         owners.insert(mac.to_owned(), owner);
-        drop(owners);
-        Ok(())
+    }
+
+    /// The home has the device that `seat` looks after.
+    pub fn is_in(&self, seat: &Seat) {
+        self.change(seat, |owner| owner.is_in = true);
+    }
+
+    fn change(&self, seat: &Seat, change: impl Fn(&mut Owner)) {
+        self.owners
+            .lock()
+            .values_mut()
+            .filter(|owner| owner.seat == seat.number)
+            .for_each(change);
     }
 
     /// `seat` looks after no device any more.
@@ -122,16 +194,19 @@ impl Places {
         owners.retain(|_, owner| owner.seat != seat.number);
     }
 
-    /// Whether the device `mac` has found the hub by itself, and somebody looks
-    /// after it.
+    /// Whether the device `mac` has found the hub by itself, and is in the
+    /// home.
     pub fn is_visitor(&self, mac: &str) -> bool {
-        let owners = self.owners.lock();
-        owners.get(mac).is_some_and(|owner| owner.is_visitor)
+        self.owners
+            .lock()
+            .get(mac)
+            .is_some_and(|owner| owner.has_it() && owner.is_visitor && owner.is_in)
     }
 
     /// Whoever looks after the device `mac`.
     pub fn owner(&self, mac: &str) -> Option<mpsc::Sender<News>> {
-        Some(self.owners.lock().get(mac)?.news.clone())
+        let news = self.owners.lock().get(mac)?.news.clone();
+        (!news.is_closed()).then_some(news)
     }
 
     /// Pass on a message of a device of the first generation.
@@ -143,7 +218,7 @@ impl Places {
             .iter()
             .find(|(mac, _)| is_from(mac))
             .map(|(_, owner)| owner.news.clone());
-        if let Some(news) = news {
+        if let Some(news) = news.filter(|news| !news.is_closed()) {
             // The device repeats it.
             let _ = news.try_send(News::Told(said));
         } else {
@@ -181,5 +256,33 @@ mod tests {
         }
         places.told(said("5E005311".to_owned()), from);
         assert_eq!(heard(&mut seat.knocks).await.mac, "5E005311");
+    }
+
+    #[tokio::test]
+    async fn somebody_who_has_ended_has_nothing() {
+        let places = Places::default();
+        let (one, two) = (places.seat(true), places.seat(false));
+        let mac = "00005E005311";
+        assert_eq!(places.take(mac, &one), Ok(()));
+        assert_eq!(places.take(mac, &two), Err(Taken::Calls));
+        places.is_in(&one);
+        assert_eq!(places.take(mac, &two), Err(Taken::Visits));
+        assert!(places.is_visitor(mac) && places.owner(mac).is_some());
+        // Without giving it up.
+        drop(one);
+        assert!(!places.is_visitor(mac) && places.owner(mac).is_none());
+        assert_eq!(places.take(mac, &two), Ok(()));
+    }
+
+    #[tokio::test]
+    async fn whoever_waits_lets_others_have_it() {
+        let places = Places::default();
+        let (one, two) = (places.seat(false), places.seat(false));
+        let mac = "00005E005311";
+        places.wait_for(mac, &one);
+        assert!(places.owner(mac).is_some());
+        assert_eq!(places.take(mac, &two), Ok(()));
+        places.wait_for(mac, &one);
+        assert_eq!(places.take(mac, &one), Err(Taken::Twice));
     }
 }
