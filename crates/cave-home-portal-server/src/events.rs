@@ -135,11 +135,11 @@ impl Events {
         Some(device_changed(pages, &device, Some(&state)))
     }
 
-    /// Whether the page has a day on it that is not right any more: that of a
-    /// device says when it has changed last, "yesterday" perhaps.
+    /// Whether the page may have a day on it that is not right any more: that of a
+    /// device says when it has changed last, and many a tile when something was,
+    /// "yesterday" perhaps.
     fn is_another_day(&self) -> bool {
-        let has_a_day = matches!(self.page, Address::Device(_));
-        has_a_day && self.home.clock().now().date() != self.day
+        self.home.clock().now().date() != self.day
     }
 
     /// The page loads itself again, and then knows the rooms and the day as they
@@ -259,24 +259,26 @@ mod tests {
     /// It says "yesterday" by the clock of the home. That of the tablet on the wall
     /// may be ahead or behind.
     #[tokio::test(start_paused = true)]
-    async fn the_page_of_a_device_loads_itself_again_on_another_day() -> TestResult {
-        let hands = TestClock::at(datetime!(2026-12-23 22:00 UTC));
-        let hub = Hub::by_the_clock(hands.clock().in_zone("Europe/Berlin")?)?;
-        let lamp = hub.add_lamp("Lamp")?;
-        let mut of_the_lamp = events(&hub).await?.of_page(Address::Device(lamp));
-        let mut of_the_home = events(&hub).await?;
-        assert_eq!(next(&mut of_the_lamp).await, still_there(LONGEST_SILENCE));
-        // It is midnight in Berlin.
-        hands.pass(Duration::from_secs(60 * 60));
-        let (event, took) = next(&mut of_the_lamp).await;
-        assert_eq!(event, HOME_CHANGED);
-        assert!(took <= LOOK_AGAIN, "{took:?}");
-        for _ in 0..3 {
-            assert_eq!(next(&mut of_the_lamp).await, still_there(LONGEST_SILENCE));
-        }
-        // No tile has a day on it.
-        for _ in 0..3 {
-            assert_eq!(next(&mut of_the_home).await.0, STILL_THERE);
+    async fn a_page_loads_itself_again_on_another_day() -> TestResult {
+        // The page of a device says when it has changed last, and a tile when the
+        // last copy of the home was made.
+        for is_of_a_device in [true, false] {
+            let hands = TestClock::at(datetime!(2026-12-23 22:00 UTC));
+            let hub = Hub::by_the_clock(hands.clock().in_zone("Europe/Berlin")?)?;
+            let lamp = hub.add_lamp("Lamp")?;
+            let mut events = events(&hub).await?;
+            if is_of_a_device {
+                events = events.of_page(Address::Device(lamp));
+            }
+            assert_eq!(next(&mut events).await, still_there(LONGEST_SILENCE));
+            // It is midnight in Berlin.
+            hands.pass(Duration::from_secs(60 * 60));
+            let (event, took) = next(&mut events).await;
+            assert_eq!(event, HOME_CHANGED);
+            assert!(took <= LOOK_AGAIN, "{took:?}");
+            for _ in 0..3 {
+                assert_eq!(next(&mut events).await, still_there(LONGEST_SILENCE));
+            }
         }
         Ok(())
     }

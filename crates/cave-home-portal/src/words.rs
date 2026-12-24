@@ -381,6 +381,12 @@ pub const YESTERDAY: Words = Words {
     tr: "dün",
 };
 
+pub const TOMORROW: Words = Words {
+    en: "tomorrow",
+    de: "morgen",
+    tr: "yarın",
+};
+
 /// The months, in front of the time.
 pub const JANUARY: Words = Words {
     en: "January",
@@ -822,6 +828,106 @@ pub const HIGH: Words = Words {
     en: "High",
     de: "Hoch",
     tr: "Yüksek",
+};
+
+/// The buttons at the ends of the slider for the speed of a fan.
+pub const SLOWER: Words = Words {
+    en: "Slower",
+    de: "Langsamer",
+    tr: "Daha yavaş",
+};
+
+pub const FASTER: Words = Words {
+    en: "Faster",
+    de: "Schneller",
+    tr: "Daha hızlı",
+};
+
+/// A player that plays: music, a film, the news.
+pub const PLAYING: Words = Words {
+    en: "Playing",
+    de: "Läuft",
+    tr: "Oynatılıyor",
+};
+
+/// One that waits where it is.
+pub const PAUSED: Words = Words {
+    en: "Paused",
+    de: "Pause",
+    tr: "Duraklatıldı",
+};
+
+/// The buttons of a player.
+pub const PLAY: Words = Words {
+    en: "Play",
+    de: "Abspielen",
+    tr: "Oynat",
+};
+
+pub const PAUSE: Words = Words {
+    en: "Pause",
+    de: "Pause",
+    tr: "Duraklat",
+};
+
+/// Its two buttons that are a drawing, for a screen reader.
+pub const PREVIOUS: Words = Words {
+    en: "Previous track",
+    de: "Vorheriger Titel",
+    tr: "Önceki parça",
+};
+
+pub const NEXT: Words = Words {
+    en: "Next track",
+    de: "Nächster Titel",
+    tr: "Sonraki parça",
+};
+
+/// How loud a player is, next to its slider.
+pub const VOLUME: Words = Words {
+    en: "Volume",
+    de: "Lautstärke",
+    tr: "Ses düzeyi",
+};
+
+/// The buttons at the ends of that.
+pub const QUIETER: Words = Words {
+    en: "Quieter",
+    de: "Leiser",
+    tr: "Sesi azalt",
+};
+
+pub const LOUDER: Words = Words {
+    en: "Louder",
+    de: "Lauter",
+    tr: "Sesi artır",
+};
+
+/// In place of how loud it is, when it is silent.
+pub const MUTED: Words = Words {
+    en: "Muted",
+    de: "Stumm",
+    tr: "Sessiz",
+};
+
+/// The button for that, and the one for the end of it.
+pub const MUTE: Words = Words {
+    en: "Mute",
+    de: "Ton aus",
+    tr: "Sesi kapat",
+};
+
+pub const UNMUTE: Words = Words {
+    en: "Sound on",
+    de: "Ton an",
+    tr: "Sesi aç",
+};
+
+/// Above the list of where the sound of a player can come from.
+pub const SOURCE: Words = Words {
+    en: "Source",
+    de: "Quelle",
+    tr: "Kaynak",
 };
 
 /// In a list, as long as the device has not said which one it is.
@@ -1281,6 +1387,7 @@ pub const ALL: &[Words] = &[
     WAY_BACK,
     LAST_CHANGE,
     YESTERDAY,
+    TOMORROW,
     JANUARY,
     FEBRUARY,
     MARCH,
@@ -1346,6 +1453,21 @@ pub const ALL: &[Words] = &[
     LOW,
     MEDIUM,
     HIGH,
+    SLOWER,
+    FASTER,
+    PLAYING,
+    PAUSED,
+    PLAY,
+    PAUSE,
+    PREVIOUS,
+    NEXT,
+    VOLUME,
+    QUIETER,
+    LOUDER,
+    MUTED,
+    MUTE,
+    UNMUTE,
+    SOURCE,
     CHOOSE,
     ASK_OPEN,
     YES_OPEN,

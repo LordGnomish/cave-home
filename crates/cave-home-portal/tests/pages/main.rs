@@ -9,6 +9,7 @@
 mod browsers;
 mod device;
 mod entrances;
+mod fan;
 mod home;
 mod html;
 mod live;
@@ -17,6 +18,7 @@ mod motors;
 mod names;
 mod other_names;
 mod other_pages;
+mod player;
 mod room;
 mod serving;
 mod sign_out;
@@ -143,6 +145,22 @@ fn devices_with_a_page() -> Vec<(Domain, Option<EntityState>)> {
             .with_list("preset_modes", ["none", "Ding-5"])
             .with_list("fan_modes", ["auto", "Ding-6"])
     };
+    // With many speeds or a few.
+    let fan = |step| {
+        EntityState::on_off("on")
+            .with_number("supported_features", 57.0)
+            .with_number("percentage", 50.0)
+            .with_number("percentage_step", step)
+            .with_list("preset_modes", ["auto", "Ding-10"])
+    };
+    // With everything a player can do and the page has a button for.
+    let player = |state: &str| {
+        EntityState::on_off(state)
+            .with_number("supported_features", 23997.0)
+            .with_number("volume_level", 0.4)
+            .with_string("media_title", "Ding-7")
+            .with_list("source_list", ["Ding-8", "Ding-9"])
+    };
     let mut plain = lamp("");
     plain.lists.clear();
     vec![
@@ -168,6 +186,11 @@ fn devices_with_a_page() -> Vec<(Domain, Option<EntityState>)> {
         (Domain::Sensor, None),
         (Domain::Climate, Some(thermostat("heat", 1.0))),
         (Domain::Climate, Some(thermostat("heat_cool", 2.0))),
+        (Domain::Fan, Some(fan(1.0))),
+        (Domain::Fan, Some(fan(12.5))),
+        (Domain::Fan, Some(fan(50.0))),
+        (Domain::MediaPlayer, Some(player("playing"))),
+        (Domain::MediaPlayer, Some(player("on"))),
         (Domain::Lock, Some(EntityState::on_off("jammed"))),
         (
             Domain::Lock,

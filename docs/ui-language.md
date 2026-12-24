@@ -136,6 +136,7 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | Links at the top of a page: to the home and to the room | Geri | Back | Zurück |
 | Device: since when it is as it is | Son değişiklik: {} | Last change: {} | Letzte Änderung: {} |
 | … before the time: the day before today | dün | yesterday | gestern |
+| … the day after today | yarın | tomorrow | morgen |
 | … before the time: the month | Ocak | January | Januar |
 | … | Şubat | February | Februar |
 | … | Mart | March | März |
@@ -173,7 +174,7 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … while it plays none | Bir efekt seç | Choose an effect | Effekt wählen |
 | Blind or door: slider | Ne kadar açık | How far open | Wie weit offen |
 | … button at its left end | Biraz kapat | Close a little | Etwas schließen |
-| … button at its right end | Biraz aç | Open a little | Etwas öffnen |
+| … button at its right end, and the other answer for a garage that can stop on its way | Biraz aç | Open a little | Etwas öffnen |
 | Blind or door: button | Durdur | Stop | Stopp |
 | Blind: its slats | Lameller | Slats | Lamellen |
 | Thermostat: how warm it is | Şimdi | Now | Jetzt |
@@ -201,6 +202,21 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … in that list | Düşük | Low | Niedrig |
 | … | Orta | Medium | Mittel |
 | … | Yüksek | High | Hoch |
+| Fan: button at the left end of the slider for its speed | Daha yavaş | Slower | Langsamer |
+| … button at its right end | Daha hızlı | Faster | Schneller |
+| Player: it plays | Oynatılıyor | Playing | Läuft |
+| … it waits | Duraklatıldı | Paused | Pause |
+| … button | Oynat | Play | Abspielen |
+| … | Duraklat | Pause | Pause |
+| … button that is a drawing, for a screen reader | Önceki parça | Previous track | Vorheriger Titel |
+| … | Sonraki parça | Next track | Nächster Titel |
+| Player: slider | Ses düzeyi | Volume | Lautstärke |
+| … button at its left end | Sesi azalt | Quieter | Leiser |
+| … button at its right end | Sesi artır | Louder | Lauter |
+| … it is silent | Sessiz | Muted | Stumm |
+| … button for that | Sesi kapat | Mute | Ton aus |
+| … button for the end of it | Sesi aç | Sound on | Ton an |
+| Player: above the list of where the sound can come from | Kaynak | Source | Quelle |
 | Any list: the device has not said which one it is | Lütfen seç | Please choose | Bitte wählen |
 | Garage, gate or door: before it opens, with its name and its room | {} açılsın mı? | Open {}? | {} öffnen? |
 | … the answer | Evet, aç | Yes, open | Ja, öffnen |

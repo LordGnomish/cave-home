@@ -7,12 +7,15 @@
 //! which stay when somebody changes a name.
 
 use cave_home_hub::command::Code;
-use cave_home_hub::{Home, State, color};
+use cave_home_hub::{Clock, Home, State, color};
 use cave_home_portal::area::{self, Area, Domain, Entity};
+use cave_home_portal::moment::Moment;
 use cave_home_portal::palette::Colour;
 use cave_home_portal::viewmodel::EntityState;
 use serde_json::Value;
 use std::collections::HashMap;
+use time::OffsetDateTime;
+use time::format_description::well_known::Iso8601;
 
 /// The home at one moment.
 pub struct View {
@@ -76,12 +79,33 @@ pub fn places(home: &Home) -> Places {
 
 /// [`tile`] with the room of the device, for a page.
 pub fn placed(home: &Home, state: &State) -> Option<(Entity, EntityState)> {
-    let (mut device, reported) = tile(state)?;
+    let (mut device, mut reported) = tile(state)?;
     if let Some(room) = home.entities().area_of(&device.id) {
         device.area = Some(room.id);
         device.area_name = Some(room.name);
     }
+    if device.domain == Domain::Sensor {
+        let class = text(state, "device_class");
+        let is_a_moment = class.is_some_and(|class| MOMENTS.contains(&class));
+        let then = is_a_moment.then(|| OffsetDateTime::parse(&state.state, &Iso8601::DEFAULT));
+        if let Some(Ok(then)) = then {
+            reported = reported.with_moment(moment(home.clock(), then));
+        }
+    }
     Some((device, reported))
+}
+
+/// The moment `then` by `clock`.
+pub fn moment(clock: &Clock, then: OffsetDateTime) -> Moment {
+    let (now, then) = (clock.now(), clock.show(then));
+    Moment {
+        days_ago: (now.date() - then.date()).whole_days(),
+        year: then.year(),
+        month: then.month().into(),
+        day: then.day(),
+        hour: then.hour(),
+        minute: then.minute(),
+    }
 }
 
 /// The device behind `state` and what it has reported, `None` if there is no
@@ -97,6 +121,7 @@ pub fn kind(id: &str) -> Option<Domain> {
     match id.split_once('.')?.0 {
         "light" => Some(Domain::Light),
         "switch" => Some(Domain::Switch),
+        "fan" => Some(Domain::Fan),
         "lock" => Some(Domain::Lock),
         "cover" => Some(Domain::Cover),
         "climate" => Some(Domain::Climate),
@@ -112,12 +137,11 @@ pub fn kind(id: &str) -> Option<Domain> {
 /// What the pages read of the `state` of a device of `domain`.
 fn reported(domain: Domain, state: &State) -> EntityState {
     let mut shown = EntityState::on_off(&state.state);
-    let number = |name: &str| state.attributes.get(name).and_then(Value::as_f64);
     let text = |name: &str| text(state, name);
     if let Some(class) = text("device_class") {
         shown = shown.with_string("device_class", class);
     }
-    let (name, value) = match domain {
+    let value = match domain {
         Domain::Light => return light(shown, state),
         Domain::Cover => return cover(shown, state),
         Domain::Lock => {
@@ -131,7 +155,8 @@ fn reported(domain: Domain, state: &State) -> EntityState {
             };
         }
         Domain::Climate => return thermostat(shown, state),
-        Domain::MediaPlayer => ("supported_features", number("supported_features")),
+        Domain::Fan => return fan(shown, state),
+        Domain::MediaPlayer => return player(shown, state),
         // The state of a sensor is text. Home Assistant takes it for a number
         // if it has a unit, a state class, or a class of something that is
         // measured (frontend, src/common/entity/compute_state_display.ts): the
@@ -145,18 +170,22 @@ fn reported(domain: Domain, state: &State) -> EntityState {
                 // `nan` or `inf`: a thermometer that has lost its probe.
                 return EntityState::on_off("unknown");
             }
-            ("value", value)
+            value
         }
         _ => return shown,
     };
     if let Some(value) = value {
-        shown = shown.with_number(name, value);
+        shown = shown.with_number("value", value);
     }
     match text("unit_of_measurement") {
-        Some(unit) if domain == Domain::Sensor => shown.with_string("unit", unit),
-        _ => shown,
+        Some(unit) => shown.with_string("unit", unit),
+        None => shown,
     }
 }
+
+/// The classes of a sensor that says when something was or will be
+/// (`SENSOR_TIMESTAMP_DEVICE_CLASSES`, frontend, src/data/sensor.ts).
+const MOMENTS: [&str; 2] = ["timestamp", "uptime"];
 
 /// The classes of a sensor that says no number. All others do
 /// (`NON_NUMERIC_DEVICE_CLASSES`, `homeassistant/components/sensor/const.py`).
@@ -186,6 +215,13 @@ fn with_texts(shown: EntityState, state: &State, names: &[&str]) -> EntityState 
             Some(text) => shown.with_string(name, text),
             None => shown,
         })
+}
+
+/// `shown` with those of `names` that are true in `state`.
+fn with_flags(shown: EntityState, state: &State, names: &[&str]) -> EntityState {
+    let is_true = |name: &&&str| state.attributes.get(**name) == Some(&Value::Bool(true));
+    let names = names.iter().filter(is_true);
+    names.fold(shown, |shown, name| shown.with_string(name, "yes"))
 }
 
 /// `shown` with the lists of texts of `state` that have one of these `names`.
@@ -269,8 +305,93 @@ fn cover(shown: EntityState, state: &State) -> EntityState {
     let shut = shut.and_then(Value::as_array).into_iter().flatten();
     let shut = shut.filter_map(Value::as_f64).map(|at| at.to_string());
     let shown = shown.with_list("closed_tilt_positions", shut);
-    if state.attributes.get("assumed_state") == Some(&Value::Bool(true)) {
-        return shown.with_string("assumed_state", "yes");
+    with_flags(shown, state, &["assumed_state"])
+}
+
+/// How fast a fan is, and what it can do.
+fn fan(shown: EntityState, state: &State) -> EntityState {
+    let numbers = ["percentage", "percentage_step", "supported_features"];
+    let shown = with_numbers(shown, state, &numbers.map(|name| (name, name)));
+    let shown = with_texts(shown, state, &["preset_mode"]);
+    with_lists(shown, state, &["preset_modes"])
+}
+
+/// What plays, how loud and from where, and what a player can do.
+fn player(shown: EntityState, state: &State) -> EntityState {
+    let numbers = ["volume_level", "supported_features"];
+    let shown = with_numbers(shown, state, &numbers.map(|name| (name, name)));
+    let texts = [
+        "source",
+        "media_title",
+        "media_content_type",
+        "media_artist",
+        "media_playlist",
+        "media_series_title",
+        "media_channel",
+        "app_name",
+    ];
+    let shown = with_texts(shown, state, &texts);
+    let shown = with_lists(shown, state, &["source_list"]);
+    with_flags(shown, state, &["is_volume_muted", "assumed_state"])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::placed;
+    use crate::testing::{Hub, TestResult};
+    use cave_home_hub::{NewEntity, TestClock};
+    use cave_home_portal::label::Lang;
+    use cave_home_portal::viewmodel;
+    use serde_json::json;
+    use time::macros::datetime;
+
+    /// The home writes moments in UTC, for programs. The tile has the clock of the
+    /// home.
+    #[test]
+    fn a_moment_goes_by_the_clock_of_the_home() -> TestResult {
+        // It is half past midnight in Berlin.
+        let hands = TestClock::at(datetime!(2026-12-23 23:30 UTC));
+        let hub = Hub::by_the_clock(hands.clock().in_zone("Europe/Berlin")?)?;
+        let sensor = hub.home.add_entity(
+            NewEntity {
+                platform: "test".to_owned(),
+                unique_id: "copy".to_owned(),
+                domain: "sensor".to_owned(),
+                name: "Last backup".to_owned(),
+                device: None,
+            },
+            None,
+        )?;
+        for (class, state, says) in [
+            ("timestamp", "2026-12-23T23:10:00+00:00", "0:10"),
+            (
+                "timestamp",
+                "2026-12-23T22:59:59.123456+00:00",
+                "Yesterday, 23:59",
+            ),
+            ("uptime", "2026-12-24T23:00:00Z", "Tomorrow, 0:00"),
+            (
+                "timestamp",
+                "2026-12-20T21:00:00-02:00",
+                "21 December, 0:00",
+            ),
+            ("timestamp", "unknown", "Unknown"),
+            // Without a zone nobody knows when that is.
+            ("timestamp", "2026-12-23T23:10:00", "2026-12-23T23:10:00"),
+            // A text may look like one.
+            (
+                "enum",
+                "2026-12-23T23:10:00+00:00",
+                "2026-12-23T23:10:00+00:00",
+            ),
+        ] {
+            let attributes = serde_json::from_value(json!({ "device_class": class }))?;
+            hub.home.report(&sensor, state, attributes)?;
+            let state = hub.home.states().get(&sensor).ok_or("it is gone")?;
+            let (device, reported) = placed(&hub.home, &state).ok_or("no tile")?;
+            let tile = viewmodel::tile(&device, &reported, Lang::En);
+            assert_eq!(tile.status, says, "{class} {}", state.state);
+        }
+        Ok(())
     }
-    shown
 }

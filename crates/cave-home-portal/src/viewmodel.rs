@@ -12,7 +12,9 @@
 use crate::area::{Domain, Entity};
 use crate::control;
 use crate::label::{Lang, Phrase};
+use crate::moment::Moment;
 use crate::palette::Colour;
+use crate::player;
 use crate::words::{self, Words};
 
 /// A raw device reading as the rest of cave-home reports it. Deliberately
@@ -30,6 +32,9 @@ pub struct EntityState {
     pub strings: Vec<(String, String)>,
     /// Named lists (`supported_color_modes`, `effect_list`).
     pub lists: Vec<(String, Vec<String>)>,
+    /// When something was or will be, for a sensor that says that. The server
+    /// reads it by the clock of the home.
+    pub moment: Option<Moment>,
     /// Whether the device is currently reachable.
     pub available: bool,
 }
@@ -43,6 +48,7 @@ impl EntityState {
             numbers: Vec::new(),
             strings: Vec::new(),
             lists: Vec::new(),
+            moment: None,
             available: true,
         }
     }
@@ -55,6 +61,7 @@ impl EntityState {
             numbers: Vec::new(),
             strings: Vec::new(),
             lists: Vec::new(),
+            moment: None,
             available: false,
         }
     }
@@ -70,6 +77,13 @@ impl EntityState {
     #[must_use]
     pub fn with_string(mut self, key: &str, value: &str) -> Self {
         self.strings.push((key.to_string(), value.to_string()));
+        self
+    }
+
+    /// Attach the moment that a sensor says (builder style).
+    #[must_use]
+    pub const fn with_moment(mut self, moment: Moment) -> Self {
+        self.moment = Some(moment);
         self
     }
 
@@ -119,14 +133,24 @@ impl EntityState {
             && match domain {
                 Domain::Light
                 | Domain::Switch
+                | Domain::Fan
                 | Domain::Lock
                 | Domain::Cover
                 | Domain::MediaPlayer
                 | Domain::Scene => true,
                 Domain::Climate => self.has_state() || self.number("current_temperature").is_some(),
-                Domain::Sensor => self.has_state() || self.number("value").is_some(),
+                Domain::Sensor => {
+                    self.has_state() || self.number("value").is_some() || self.is_a_moment()
+                }
                 Domain::BinarySensor | Domain::Camera => self.has_state(),
             }
+    }
+
+    /// Whether a sensor says when something was, or will be. As long as nothing
+    /// was nothing is wrong with it either.
+    fn is_a_moment(&self) -> bool {
+        let class = self.text("device_class");
+        matches!(class, Some("timestamp" | "uptime"))
     }
 
     /// Whether the home can ask the device, even if that has not said how it is.
@@ -180,11 +204,21 @@ pub enum ActionKind {
     Unlock,
     /// Run a scene.
     Run,
+    /// Let a player play.
+    Play,
+    /// Let it wait where it is.
+    Pause,
+    /// End what it plays.
+    Stop,
+    /// Go on with what comes next.
+    Next,
+    /// Go back to what was before.
+    Previous,
 }
 
 impl ActionKind {
     /// Every action, for exhaustive iteration.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 12] = [
         Self::TurnOn,
         Self::TurnOff,
         Self::Open,
@@ -192,6 +226,11 @@ impl ActionKind {
         Self::Lock,
         Self::Unlock,
         Self::Run,
+        Self::Play,
+        Self::Pause,
+        Self::Stop,
+        Self::Next,
+        Self::Previous,
     ];
 
     /// The word for the action in a form. It is the same in every language and
@@ -206,6 +245,11 @@ impl ActionKind {
             Self::Lock => "lock",
             Self::Unlock => "unlock",
             Self::Run => "run",
+            Self::Play => "play",
+            Self::Pause => "pause",
+            Self::Stop => "stop",
+            Self::Next => "next",
+            Self::Previous => "previous",
         }
     }
 
@@ -229,6 +273,11 @@ impl ActionKind {
             Self::Lock => Phrase::ActionLock.text(lang),
             Self::Unlock => Phrase::ActionUnlock.text(lang),
             Self::Run => Phrase::ActionRun.text(lang),
+            Self::Play => words::PLAY.text(lang),
+            Self::Pause => words::PAUSE.text(lang),
+            Self::Stop => words::STOP.text(lang),
+            Self::Next => words::NEXT.text(lang),
+            Self::Previous => words::PREVIOUS.text(lang),
         }
     }
 }
@@ -270,6 +319,10 @@ pub fn tile(entity: &Entity, state: &EntityState, lang: Lang) -> Tile {
     let (status, active) = render_domain(entity.domain, state, lang);
     let mut kinds = next_actions(entity.domain, state);
     kinds.retain(|kind| can(entity.domain, state, *kind));
+    if entity.domain == Domain::MediaPlayer {
+        // The first one that it can do. The others are on its page.
+        kinds.truncate(1);
+    }
     Tile {
         name: entity.name.clone(),
         status,
@@ -290,13 +343,19 @@ pub fn next_actions(domain: Domain, state: &EntityState) -> Vec<ActionKind> {
         return Vec::new();
     }
     match domain {
-        Domain::Light | Domain::Switch if !state.has_state() => {
+        Domain::Light | Domain::Switch | Domain::Fan if !state.has_state() => {
             vec![ActionKind::TurnOn, ActionKind::TurnOff]
         }
-        Domain::Light | Domain::Switch | Domain::MediaPlayer if is_on(domain, state) => {
+        Domain::Light | Domain::Switch | Domain::Fan if is_on(domain, state) => {
             vec![ActionKind::TurnOff]
         }
-        Domain::Light | Domain::Switch | Domain::MediaPlayer => vec![ActionKind::TurnOn],
+        Domain::Light | Domain::Switch | Domain::Fan => vec![ActionKind::TurnOn],
+        Domain::MediaPlayer if !is_on(domain, state) => vec![ActionKind::TurnOn],
+        Domain::MediaPlayer => match &*state.token() {
+            "playing" => vec![ActionKind::TurnOff, ActionKind::Pause],
+            "paused" | "idle" | "on" => vec![ActionKind::TurnOff, ActionKind::Play],
+            _ => vec![ActionKind::TurnOff],
+        },
         Domain::Lock => lock(&state.token(), Lang::En).1.to_vec(),
         Domain::Cover => cover(state, Lang::En).2.to_vec(),
         Domain::Scene => vec![ActionKind::Run],
@@ -304,21 +363,21 @@ pub fn next_actions(domain: Domain, state: &EntityState) -> Vec<ActionKind> {
     }
 }
 
-/// `MediaPlayerEntityFeature.TURN_ON` and `TURN_OFF`
-/// (`homeassistant/components/media_player/const.py`).
-const PLAYER_GOES_ON: u32 = 128;
-const PLAYER_GOES_OFF: u32 = 256;
+/// `FanEntityFeature.TURN_ON` and `TURN_OFF`
+/// (`homeassistant/components/fan/const.py`).
+const FAN_GOES_ON: u32 = 32;
+const FAN_GOES_OFF: u32 = 16;
 
 /// Whether the button for `kind` on the tile of a device of `domain` would do
 /// something, as the device says itself. For a light, a switch and a scene there
 /// is nothing to say. What a lock wants a code for has its field on the page of
 /// the lock: a tile has no room for one.
 fn can(domain: Domain, state: &EntityState, kind: ActionKind) -> bool {
-    let has = |feature| control::features(state).is_some_and(|has| has & feature != 0);
     let moves = || control::moves_of_a_cover(state);
     match (domain, kind) {
-        (Domain::MediaPlayer, ActionKind::TurnOn) => has(PLAYER_GOES_ON),
-        (Domain::MediaPlayer, ActionKind::TurnOff) => has(PLAYER_GOES_OFF),
+        (Domain::MediaPlayer, kind) => player::can(state, kind),
+        (Domain::Fan, ActionKind::TurnOn) => control::has(state, FAN_GOES_ON),
+        (Domain::Fan, ActionKind::TurnOff) => control::has(state, FAN_GOES_OFF),
         (Domain::Lock, _) => !control::needs_a_code(state, kind),
         (Domain::Cover, ActionKind::Open) => moves().is_some_and(|has| has.open.is_some()),
         (Domain::Cover, ActionKind::Close) => moves().is_some_and(|has| has.close.is_some()),
@@ -352,8 +411,8 @@ pub fn asks_first(domain: Domain, state: &EntityState, kind: ActionKind) -> bool
     matches!(kind, ActionKind::Open | ActionKind::Unlock) && is_an_entrance(domain, state)
 }
 
-/// Whether a light, a switch, a player or a thermostat is on.
-fn is_on(domain: Domain, state: &EntityState) -> bool {
+/// Whether a light, a switch, a fan, a player or a thermostat is on.
+pub(crate) fn is_on(domain: Domain, state: &EntityState) -> bool {
     match domain {
         // One that is paused is on (Home Assistant, state_active.ts).
         Domain::MediaPlayer => state.has_state() && !["off", "standby"].contains(&&*state.token()),
@@ -366,11 +425,15 @@ fn is_on(domain: Domain, state: &EntityState) -> bool {
 /// active. Split out of [`tile`] to keep each piece readable.
 fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bool) {
     match domain {
-        Domain::Light | Domain::Switch | Domain::MediaPlayer => {
+        Domain::Light | Domain::Switch | Domain::Fan | Domain::MediaPlayer => {
             let on = is_on(domain, state);
-            let phrase = if on { Phrase::On } else { Phrase::Off };
-            let known = state.has_state().then(|| phrase.text(lang));
-            let status = known.unwrap_or_else(|| words::UNKNOWN.text(lang));
+            let status = match (domain, &*state.token()) {
+                _ if !state.has_state() => words::UNKNOWN.text(lang),
+                (Domain::MediaPlayer, "playing") => words::PLAYING.text(lang),
+                (Domain::MediaPlayer, "paused") => words::PAUSED.text(lang),
+                _ if on => Phrase::On.text(lang),
+                _ => Phrase::Off.text(lang),
+            };
             (status.to_string(), on)
         }
         Domain::Lock => {
@@ -391,8 +454,12 @@ fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bo
             (status, is_on(domain, state))
         }
         Domain::Sensor => {
+            if let Some(moment) = state.moment {
+                return (moment.alone(lang), false);
+            }
             // A sensor shows its value + unit, e.g. "62 %", "415 W".
             let status = match state.number("value") {
+                None if !state.has_state() => words::UNKNOWN.text(lang).to_owned(),
                 Some(v) => {
                     let unit = state.text("unit");
                     let number = trim_float(v, unit, lang);
@@ -559,6 +626,7 @@ pub const fn icon_name(domain: Domain) -> &'static str {
     match domain {
         Domain::Light => "lightbulb",
         Domain::Switch => "power-plug",
+        Domain::Fan => "fan",
         Domain::Lock => "lock",
         Domain::Cover => "blinds",
         Domain::Climate => "thermostat",
@@ -574,6 +642,7 @@ pub const fn icon_name(domain: Domain) -> &'static str {
 mod tests {
     use super::*;
     use crate::label::BANNED_JARGON;
+    use crate::moment::Moment;
 
     fn ent(domain: Domain) -> Entity {
         Entity::new("e", "Device", domain, Some("living"))
@@ -728,21 +797,21 @@ mod tests {
     /// on.
     #[test]
     fn a_player_is_off_when_it_says_so() {
-        for (state, on) in [
-            ("playing", true),
-            ("paused", true),
-            ("idle", true),
-            ("buffering", true),
-            ("on", true),
-            ("off", false),
-            ("standby", false),
+        for (state, word, on) in [
+            ("playing", "Playing", true),
+            ("paused", "Paused", true),
+            ("idle", "On", true),
+            ("buffering", "On", true),
+            ("on", "On", true),
+            ("off", "Off", false),
+            ("standby", "Off", false),
         ] {
             let player = EntityState::on_off(state).with_number("supported_features", ON_AND_OFF);
             let (status, active, offers) = says(Domain::MediaPlayer, &player);
-            let (word, action) = if on {
-                ("On", ActionKind::TurnOff)
+            let action = if on {
+                ActionKind::TurnOff
             } else {
-                ("Off", ActionKind::TurnOn)
+                ActionKind::TurnOn
             };
             assert_eq!(
                 (&*status, active, offers),
@@ -756,7 +825,7 @@ mod tests {
     /// for nobody.
     #[test]
     fn a_player_has_a_button_for_what_it_has_said_it_can_do() {
-        use ActionKind::{TurnOff, TurnOn};
+        use ActionKind::{Pause, TurnOff, TurnOn};
         for (features, when_on, when_off) in [
             (None, None, None),
             (Some(0.0), None, None),
@@ -775,8 +844,11 @@ mod tests {
                 let expected: Vec<ActionKind> = expected.into_iter().collect();
                 assert_eq!(offers, expected, "{features:?} {state}");
                 // What is next goes by the state alone.
-                let next = if state == "off" { TurnOn } else { TurnOff };
-                assert_eq!(next_actions(Domain::MediaPlayer, &player), [next]);
+                let next = match state {
+                    "off" => &[TurnOn][..],
+                    _ => &[TurnOff, Pause],
+                };
+                assert_eq!(next_actions(Domain::MediaPlayer, &player), next);
             }
         }
     }
@@ -945,6 +1017,8 @@ mod tests {
             (Domain::Cover, None, &[Open, Close]),
             // This gate only opens.
             (Domain::Cover, Some(1.0), &[Open]),
+            (Domain::Fan, Some(48.0), &[TurnOn, TurnOff]),
+            (Domain::Fan, None, &[]),
             (Domain::MediaPlayer, Some(384.0), &[TurnOn]),
             (Domain::MediaPlayer, None, &[]),
         ] {
@@ -997,6 +1071,67 @@ mod tests {
         for lang in Lang::ALL {
             assert_eq!(tile(&e, &whole, lang).status, "62");
         }
+    }
+
+    /// The home writes a moment for programs. A person reads when that was, or
+    /// will be.
+    #[test]
+    fn a_sensor_says_a_moment_in_words() {
+        let at = |days_ago, year, month, day| Moment {
+            days_ago,
+            year,
+            month,
+            day,
+            hour: 2,
+            minute: 10,
+        };
+        let sensor = |state: &str| {
+            let sensor = EntityState::on_off(state);
+            sensor.with_string("device_class", "timestamp")
+        };
+        let written = sensor("2026-12-24T02:10:00+00:00");
+        for (moment, expected) in [
+            (at(0, 2026, 12, 24), ["2:10", "2:10", "2:10"]),
+            (
+                at(1, 2026, 12, 23),
+                ["Yesterday, 2:10", "Gestern, 2:10", "Dün, 2:10"],
+            ),
+            (
+                at(-1, 2026, 12, 25),
+                ["Tomorrow, 2:10", "Morgen, 2:10", "Yarın, 2:10"],
+            ),
+            (
+                at(3, 2026, 12, 21),
+                ["21 December, 2:10", "21. Dezember, 2:10", "21 Aralık, 2:10"],
+            ),
+            (
+                at(-20, 2027, 1, 13),
+                ["13 January, 2:10", "13. Januar, 2:10", "13 Ocak, 2:10"],
+            ),
+            (
+                at(-365, 2027, 12, 24),
+                [
+                    "24 December 2027, 2:10",
+                    "24. Dezember 2027, 2:10",
+                    "24 Aralık 2027, 2:10",
+                ],
+            ),
+        ] {
+            let state = written.clone().with_moment(moment);
+            let shown = Lang::ALL.map(|lang| tile(&ent(Domain::Sensor), &state, lang).status);
+            assert_eq!(shown, expected);
+        }
+        // It has not happened yet, and nothing is wrong with the sensor.
+        let never = ["unknown", ""].map(sensor);
+        for state in never {
+            let shown = Lang::ALL.map(|lang| tile(&ent(Domain::Sensor), &state, lang).status);
+            assert_eq!(shown, ["Unknown", "Unbekannt", "Bilinmiyor"]);
+        }
+        let gone = tile(&ent(Domain::Sensor), &sensor("unavailable"), Lang::En);
+        assert_eq!(gone.status, "Not responding");
+        // Nobody could read it.
+        let other = tile(&ent(Domain::Sensor), &sensor("soon"), Lang::En);
+        assert_eq!(other.status, "soon");
     }
 
     /// What matters is the number that is shown, not the one that was
