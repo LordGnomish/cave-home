@@ -6,6 +6,7 @@
 //! redirects. What went wrong is told without the place of the home.
 
 use crate::WeatherError;
+use crate::contact::Contact;
 use crate::pace::Named;
 use cave_home_automation::place::Place;
 use flate2::read::MultiGzDecoder;
@@ -115,9 +116,10 @@ impl From<Trouble> for Failure {
     }
 }
 
-pub fn client() -> Result<Client, Trouble> {
+/// Asks as this home, about which the service can reach `contact`.
+pub fn client(contact: &Contact) -> Result<Client, Trouble> {
     let client = Client::builder()
-        .user_agent("cave-home")
+        .user_agent(contact.user_agent())
         .connect_timeout(CONNECT)
         .timeout(WHOLE)
         .redirect(Policy::none())

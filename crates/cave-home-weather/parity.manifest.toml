@@ -57,12 +57,16 @@ ours     = "src/condition.rs, every symbol there is"
 upstream = "homeassistant/components/met/coordinator.py::MetWeatherData"
 ours     = "src/forecast.rs, src/ask.rs, src/pace.rs, by the documentation of the service and not by the library PyMetno. The differences are at the top of src/forecast.rs"
 
+[[mapped]]
+upstream = "homeassistant/components/met/config_flow.py and __init__.py (setup of the weather at home)"
+ours     = "cave-home-binary, src/adapters/weather.rs — not in every new home, as there: a household writes `weather:` with the name of the service and whom it can reach (src/contact.rs, sent in the User-Agent), as the terms of MET Norway want it. Without that nobody is asked"
+
 # ---- unmapped (not here; each with a priority and a note) --------------------
 
 [[unmapped]]
-area     = "Starting it in `cave-home run`, a section in configuration.yaml, a card in the Portal"
+area     = "A card in the Portal"
 priority = "phase-1"
-note     = "Other parts of the program. This crate has `Weather::start(config, home)`. Two decisions of the owner come before its first start: accepting the terms of MET Norway, and what stands in the User-Agent (src/ask.rs), which has to say whom the service can reach."
+note     = "Another part of the program."
 
 [[unmapped]]
 area     = "components/met/config_flow.py — several places"

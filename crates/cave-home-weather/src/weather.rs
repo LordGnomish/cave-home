@@ -77,7 +77,7 @@ impl Weather {
         let place = config.place.or_else(|| home.clock().place());
         let place = place.ok_or(WeatherError::NoPlace)?;
         let url = ask::address(&config.service, &place)?;
-        let client = ask::client().map_err(|_| WeatherError::NoRuntime)?;
+        let client = ask::client(&config.contact).map_err(|_| WeatherError::NoRuntime)?;
         let folder = home.file_path().parent().map(Path::to_owned);
         let shelf = Shelf::below(&folder.unwrap_or_default());
         let clock = home.clock().clone();
@@ -127,6 +127,23 @@ impl Weather {
             tokio::spawn(asker.follow(Arc::downgrade(&inner), begun, pause)),
         ];
         Ok(Self(inner))
+    }
+
+    /// Take everything out of `home` that an earlier start has left there:
+    /// `weather.home`, and the forecast on the disk. This is for a home that does
+    /// not want the weather any more, while none is started. Nobody is asked.
+    ///
+    /// # Errors
+    /// The home has stopped, or there is no Tokio runtime here.
+    pub async fn forget(home: &Home) -> Result<(), WeatherError> {
+        tokio::runtime::Handle::try_current().map_err(|_| WeatherError::NoRuntime)?;
+        for entity in home.own_entities(PLATFORM) {
+            entity.remove()?;
+        }
+        let folder = home.file_path().parent().map(Path::to_owned);
+        let shelf = Shelf::below(&folder.unwrap_or_default());
+        let forgotten = spawn_blocking(move || shelf.forget()).await;
+        forgotten.map_err(|_| WeatherError::Stopped)
     }
 
     /// Stop, and wait until nothing goes on any more. `weather.home` is not

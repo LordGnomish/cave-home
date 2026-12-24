@@ -39,6 +39,7 @@ mod somfy;
 mod sunspec;
 mod tasmota;
 mod vacuums;
+mod weather;
 mod zigbee;
 
 use crate::Component;
@@ -63,6 +64,7 @@ const ALL: &[Entry] = &[
     entry::<history::History>(),
     entry::<presence::WhoIsThere>(),
     entry::<calendars::Calendars>(),
+    entry::<weather::Sky>(),
     entry::<tasmota::Tasmota>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),

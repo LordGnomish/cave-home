@@ -25,6 +25,7 @@ its name leads there.
 | Awnings, blinds, gates and garage doors of Somfy | [`somfy:`](somfy.md) |
 | A garage door with OpenGarage | [`opengarage:`](opengarage.md) |
 | [Calendars](calendars.md): the days of the bins, the family | `calendar:` |
+| [The weather](weather.md) outside, and what is to come | `weather:` |
 | Switches, numbers and texts of your own, counters, timers, weekly plans, scenes, scripts | [`input_boolean:`, `timer:`, `scene:` and others](helpers.md) |
 | Several things as one: lamps, blinds, people, the mean of some sensors | [`group:` and `platform: group`](groups.md) |
 | [What has happened](history.md) | `recorder:` |

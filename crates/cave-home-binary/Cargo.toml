@@ -104,6 +104,8 @@ serde_json                    = "1"
 
 # The calendars of the household, from files and from the internet.
 cave-home-calendar            = { path = "../cave-home-calendar" }
+# The weather, for a household that asks for it.
+cave-home-weather             = { path = "../cave-home-weather" }
 
 # What the parts of the home say about themselves, for the log.
 tracing                       = "0.1"

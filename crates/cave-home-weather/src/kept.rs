@@ -62,6 +62,14 @@ impl Shelf {
         (kept.address == address).then_some(kept)
     }
 
+    /// Forget the forecast, and where it is from.
+    pub fn forget(&self) {
+        for file in [&self.file, &self.file.with_extension("new")] {
+            // Nearly always there is none.
+            let _ = fs::remove_file(file);
+        }
+    }
+
     /// # Errors
     /// The disk does not take it.
     pub fn put(&self, kept: &Kept) -> io::Result<()> {
