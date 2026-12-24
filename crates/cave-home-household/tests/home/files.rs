@@ -30,13 +30,13 @@ async fn a_list_is_the_same_after_a_restart() -> TestResult {
     )
     .await?;
     let before = rig.items().await?;
-    let scratch = rig.stop().await;
+    let scratch = rig.stop().await?;
     let mode = fs::metadata(scratch.file())?.permissions().mode();
     assert_eq!(mode & 0o777, 0o600, "it is nobody else's");
     let rig = Rig::with(scratch, shopping()).await?;
     assert_eq!(rig.items().await?, before);
     assert_eq!(rig.state("todo.shopping").as_deref(), Some("1"));
-    rig.stop().await;
+    rig.stop().await?;
     Ok(())
 }
 
@@ -45,20 +45,20 @@ async fn a_list_is_the_same_after_a_restart() -> TestResult {
 async fn a_list_that_is_taken_out_keeps_its_file() -> TestResult {
     let rig = Rig::new().await?;
     rig.call("add_item", json!({ "item": "Milk" })).await?;
-    let scratch = rig.stop().await;
+    let scratch = rig.stop().await?;
     let rig = Rig::with(scratch, vec![list("jobs", "Jobs")]).await?;
     assert_eq!(rig.state("todo.shopping"), None);
-    let scratch = rig.stop().await;
+    let scratch = rig.stop().await?;
     let home = home_in(&scratch)?;
     Lists::forget(&home)?;
     assert_eq!(
         home.states().get("todo.jobs").map(|state| state.state),
         None
     );
-    home.stop().await;
+    home.stop().await?;
     let rig = Rig::with(scratch, shopping()).await?;
     assert_eq!(rig.items().await?.len(), 1);
-    rig.stop().await;
+    rig.stop().await?;
     Ok(())
 }
 
@@ -86,7 +86,7 @@ async fn a_file_that_nobody_can_read_is_left_alone() -> TestResult {
         rig.call_for("todo.jobs", "add_item", json!({ "item": "Filter" }))
             .await?;
         assert_eq!(rig.state("todo.jobs").as_deref(), Some("1"));
-        rig.stop().await;
+        rig.stop().await?;
     }
     Ok(())
 }
@@ -104,7 +104,7 @@ async fn what_the_disk_does_not_take_is_not_in_the_list() -> TestResult {
     fs::remove_file(rig.scratch.path().join("lists"))?;
     rig.call("add_item", json!({ "item": "Milk" })).await?;
     assert_eq!(rig.items().await?.len(), 1);
-    rig.stop().await;
+    rig.stop().await?;
     Ok(())
 }
 
@@ -127,7 +127,7 @@ async fn nothing_changes_after_the_stop() -> TestResult {
     rig.call("add_item", json!({ "item": "Tea" })).await?;
     assert_eq!(rig.items().await?.len(), 2);
     again.stop().await;
-    rig.stop().await;
+    rig.stop().await?;
     Ok(())
 }
 
@@ -151,6 +151,6 @@ async fn settings_that_make_no_sense_are_refused() -> TestResult {
         let started = Lists::start(ListsConfig { lists }, home.clone()).await;
         assert_eq!(started.err(), Some(expected));
     }
-    home.stop().await;
+    home.stop().await?;
     Ok(())
 }

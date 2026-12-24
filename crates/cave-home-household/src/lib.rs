@@ -62,6 +62,7 @@
 
 pub mod chore;
 pub mod expiry;
+pub mod home;
 pub mod label;
 pub mod product;
 pub mod recipe;

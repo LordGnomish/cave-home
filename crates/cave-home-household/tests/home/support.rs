@@ -115,10 +115,10 @@ impl Rig {
     }
 
     /// Stop, and give back the folder.
-    pub async fn stop(self) -> Scratch {
+    pub async fn stop(self) -> Result<Scratch, TestError> {
         self.lists.stop().await;
-        self.home.stop().await;
-        self.scratch
+        self.home.stop().await?;
+        Ok(self.scratch)
     }
 }
 

@@ -36,7 +36,7 @@ async fn an_entry_is_added_ticked_off_and_removed() -> TestResult {
     rig.call("remove_item", json!({ "item": "Bread" })).await?;
     assert_eq!(rig.names().await?, named(&[("Milk", true)]));
     assert_eq!(rig.state("todo.shopping").as_deref(), Some("0"));
-    rig.stop().await;
+    rig.stop().await?;
     Ok(())
 }
 
@@ -49,6 +49,8 @@ async fn an_entry_has_all_that_somebody_has_said_about_it() -> TestResult {
         json!({ "item": "Cake", "due_datetime": "2027-01-06 15:30:00" }),
         json!({ "item": "Flowers", "due_datetime": "2027-01-06T15:30:00+01:00" }),
         json!({ "item": 7 }),
+        json!({ "item": "Tax", "due_datetime": "2027-6-1" }),
+        json!({ "item": "Call", "due_datetime": "2027-06-01T06:00Z" }),
     ] {
         rig.call("add_item", item).await?;
     }
@@ -68,12 +70,16 @@ async fn an_entry_has_all_that_somebody_has_said_about_it() -> TestResult {
             json!({ "summary": "Flowers", "status": "needs_action",
                     "due": "2027-01-06T17:30:00+03:00" }),
             json!({ "summary": "7", "status": "needs_action" }),
+            json!({ "summary": "Tax", "status": "needs_action",
+                    "due": "2027-06-01T00:00:00+03:00" }),
+            json!({ "summary": "Call", "status": "needs_action",
+                    "due": "2027-06-01T09:00:00+03:00" }),
         ]
     );
     ids.sort();
     ids.dedup();
-    assert_eq!(ids.len(), 4, "each has an id of its own");
-    rig.stop().await;
+    assert_eq!(ids.len(), 6, "each has an id of its own");
+    rig.stop().await?;
     Ok(())
 }
 
@@ -119,7 +125,7 @@ async fn an_entry_is_changed_field_by_field() -> TestResult {
     )
     .await?;
     assert_eq!(rig.items().await?, [expected]);
-    rig.stop().await;
+    rig.stop().await?;
     Ok(())
 }
 
@@ -144,7 +150,7 @@ async fn an_answer_has_the_entries_that_somebody_asks_for() -> TestResult {
         let names: Vec<_> = items.iter().map(|item| item["summary"].clone()).collect();
         assert_eq!(names, expected, "{status}");
     }
-    rig.stop().await;
+    rig.stop().await?;
     Ok(())
 }
 
@@ -176,7 +182,7 @@ async fn several_entries_go_at_once_or_none() -> TestResult {
     .await?;
     rig.call("remove_completed_items", json!({})).await?;
     assert_eq!(rig.names().await?, named(&[("Rice", false)]));
-    rig.stop().await;
+    rig.stop().await?;
     Ok(())
 }
 
@@ -247,7 +253,7 @@ async fn what_a_list_cannot_take_is_told() -> TestResult {
         assert!(wrong.contains(says), "{service} {data}: {wrong}");
         assert_eq!(rig.items().await?, before, "{service} {data}");
     }
-    rig.stop().await;
+    rig.stop().await?;
     Ok(())
 }
 
@@ -264,7 +270,7 @@ async fn each_list_has_its_own_entries() -> TestResult {
     assert_eq!(shown.name(), "Things to do");
     // Add, delete and change, a day, a time and a text; no order of one's own.
     assert_eq!(shown.attributes["supported_features"], json!(119));
-    rig.stop().await;
+    rig.stop().await?;
     Ok(())
 }
 
@@ -286,6 +292,6 @@ async fn everybody_can_write_at_once() -> TestResult {
     assert_eq!(rig.items().await?.len(), 20);
     assert_eq!(rig.state("todo.shopping").as_deref(), Some("20"));
     let rig = std::sync::Arc::into_inner(rig).ok_or("somebody still has it")?;
-    rig.stop().await;
+    rig.stop().await?;
     Ok(())
 }
