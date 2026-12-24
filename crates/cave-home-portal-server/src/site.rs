@@ -2,12 +2,14 @@
 //! Which request is answered with what (`cave_home_portal::serving`).
 
 mod device;
+mod energy;
 mod room;
 mod sign_out;
 
 use crate::answer::{self, Answer};
 use crate::asked::{self, Done};
 use crate::changes::Changes;
+use crate::energy::EnergySource;
 use crate::events::Events;
 use crate::form::Form;
 use crate::language;
@@ -24,7 +26,7 @@ use crate::view::View;
 use cave_home_hub::Home;
 use cave_home_portal::autogen::auto_dashboard;
 use cave_home_portal::label::Lang;
-use cave_home_portal::page::{DeviceSignIn, Entry, HomeView, Pages, Problem};
+use cave_home_portal::page::{DeviceSignIn, Entry, HomeView, Pages, Problem, Time};
 use cave_home_portal::serving::{self, Address, field};
 use cave_home_portal::theme::Theme;
 use cave_home_portal::view_mode::{Surface, ViewMode};
@@ -53,6 +55,7 @@ pub struct Site {
     pub tries: Tries,
     pub origins: Origins,
     pub refusals: Refusals,
+    pub energy: Option<Arc<dyn EnergySource>>,
 }
 
 /// Whoever has sent a request, as far as it says.
@@ -98,9 +101,10 @@ impl Site {
                         Some(page) => self.events(reader, page, request.method() == Method::HEAD),
                         None => reader.problem(Problem::NoPage),
                     },
-                    path => match Address::of(path) {
-                        Some(Address::Device(id)) => self.device(&reader, &id),
-                        Some(Address::Room(id)) => self.room(&reader, &id),
+                    path => match (Address::of(path), Time::of(path)) {
+                        (Some(Address::Device(id)), _) => self.device(&reader, &id),
+                        (Some(Address::Room(id)), _) => self.room(&reader, &id),
+                        (_, Some(time)) => self.energy(&reader, time).await,
                         _ => serving::file(path)
                             .map_or_else(|| reader.problem(Problem::NoPage), answer::file),
                     },
@@ -164,6 +168,7 @@ impl Site {
             dashboard: &auto_dashboard(&view.home, reader.lang),
             states: &view.states,
             mode: ViewMode::resident(Surface::Portal),
+            has_energy: self.energy_source().is_some(),
             device_sign_in: DeviceSignIn {
                 address: &found_at(host, &hub_address),
                 name: &self.device_name,

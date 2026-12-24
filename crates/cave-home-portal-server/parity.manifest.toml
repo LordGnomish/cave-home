@@ -33,12 +33,12 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 18 entries under [[mapped]], 11 under [[unmapped]].
-fill_ratio          = 0.62
-fill_ratio_basis    = "18 [[mapped]] of 29 [[mapped]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 19 entries under [[mapped]], 11 under [[unmapped]].
+fill_ratio          = 0.63
+fill_ratio_basis    = "19 [[mapped]] of 30 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.62 / (0.62 + (1-0.62)*(1-1.00))
+honest_ratio        = 1.00  # 0.63 / (0.63 + (1-0.63)*(1-1.00))
 
 # ---- mapped (implemented and tested) -----------------------------------------
 
@@ -101,6 +101,10 @@ ours = "src/site/room.rs, src/together.rs::carry_out, src/asked.rs::carry_out"
 [[mapped]]
 spec = "Another name for a device or a room, and another room for a device: all of the physical device or this part alone. The ids stay. A new room is made first, and is the one there is if it differs in capital letters and blanks alone; a name that cannot be used changes nothing. A room with nothing at all in it can be removed. All open pages hear of it at once"
 ours = "src/names.rs, src/streams.rs::Streams::home_has_changed"
+
+[[mapped]]
+spec = "The page about the energy of the home, for somebody who is signed in, from a source that the hub gives (EnergySource). A home that does not count its energy has no such page and no link to it"
+ours = "src/energy.rs, src/site/energy.rs"
 
 [[mapped]]
 spec = "Signing out, here or everywhere: the sessions end with their open pages, and the browser drops the cookie. It counts when it is written down: a file that cannot be written is removed, and if that is not possible either nothing changes and the page says so. Whoever knows the password can sign in again"
