@@ -10,6 +10,7 @@ use crate::telegram::Payload;
 use crate::{GroupAddress, GroupService, GroupTelegram, IndividualAddress};
 use cave_home_hub::Home;
 use cave_home_hub::command::Color;
+use std::collections::BTreeMap;
 use std::num::NonZeroU8;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
@@ -119,6 +120,49 @@ impl Bench {
         let state = self.home.states().get(id)?;
         state.attributes.get("current_position")?.as_u64()
     }
+}
+
+/// What the file says about that counts for everything that can be asked.
+#[test]
+fn asked_as_often_as_the_file_says() -> TestResult {
+    let mut bench = Bench::new(
+        "asked",
+        "
+light: {name: A, address: 1/0/1, state_address: 1/1/1, sync_state: every 5}
+switch: {name: B, address: 1/0/2, state_address: 1/1/2, sync_state: every 10}
+cover: {name: C, move_long_address: 1/0/3, position_state_address: 1/1/3, sync_state: every 20}
+climate:
+  name: D
+  temperature_address: 1/1/4
+  target_temperature_state_address: 1/1/5
+  operation_mode_state_address: 1/1/6
+  sync_state: every 7
+sensor: {name: E, state_address: 1/1/7, type: percent, sync_state: init}
+",
+    )?;
+    let mut asked = BTreeMap::new();
+    for _ in 0..21 * 60 {
+        for (group, _) in bench.says_all()? {
+            *asked.entry(group).or_insert(0) += 1;
+        }
+        bench.waits(1000)?;
+    }
+    let expected = [
+        ("1/1/1", 5),
+        ("1/1/2", 3),
+        ("1/1/3", 2),
+        ("1/1/4", 3),
+        ("1/1/5", 3),
+        ("1/1/6", 3),
+        ("1/1/7", 1),
+    ];
+    assert_eq!(
+        asked,
+        expected
+            .map(|(group, times)| (group.to_owned(), times))
+            .into()
+    );
+    Ok(())
 }
 
 fn said(all: &[(&str, &[u8])]) -> Said {
