@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The token, and the certificate of the box.
 
-use crate::devices::awning;
-use crate::support::{House, Scratch, TestResult, config, home_in, quick, within};
+use crate::devices::{AWNING, as_awning, awning};
+use crate::support::{House, Scratch, TestError, TestResult, config, home_in, quick, within};
 use crate::tahoma::{TOKEN, Tahoma};
 use cave_home_cover::somfy::{FILE_NAME, Somfy, SomfyError, SomfyStatus, Token};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt as _;
 use std::time::Duration;
 
@@ -113,6 +113,39 @@ async fn another_box_gets_no_token() -> TestResult {
     house.until_state(ID, "open").await?;
     let now: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
     assert_ne!(now, stored);
+    house.stop().await
+}
+
+/// Most begin without a word about their devices and write it later, and some
+/// give a device its name while the home runs. Both are remembered.
+#[tokio::test]
+async fn a_name_that_comes_later_is_remembered_as_well() -> TestResult {
+    let mut house = House::with(vec![awning()]).await?;
+    let path = house.folder.path().join(FILE_NAME);
+    let names = || -> Result<Value, TestError> {
+        let stored: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+        Ok(stored["names"].clone())
+    };
+    assert_eq!(names()?, json!({}));
+    house.somfy.stop().await;
+    let mut settings = config(&house.tahoma, &house.folder, quick())?;
+    as_awning(&mut settings, "Terrace awning");
+    as_awning(&mut settings, "Balcony");
+    house.somfy = Somfy::start(&settings, &house.home)?;
+    house.until_state(ID, "open").await?;
+    assert_eq!(names()?, json!({ AWNING: "Terrace awning" }));
+    let mut renamed = awning();
+    renamed["label"] = json!("Balcony");
+    house.tahoma.has(vec![renamed]);
+    house
+        .tahoma
+        .happens(&json!({ "name": "DeviceUpdatedEvent" }));
+    let expected = json!({ AWNING: "Balcony" });
+    house
+        .until("it is in the file", || {
+            names().is_ok_and(|names| names == expected)
+        })
+        .await?;
     house.stop().await
 }
 

@@ -10,7 +10,7 @@ use cave_home_automation::event_bus::EventOrigin;
 use cave_home_automation::rules::from_text;
 use cave_home_cover::somfy::{Somfy, SomfyStatus};
 use cave_home_hub::{Attributes, NewEntity, OwnEntity};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -170,19 +170,24 @@ async fn an_awning_with_another_name_for_a_while_comes_in() -> TestResult {
     a_gust_brings_it_in(house).await
 }
 
-/// The same after everything in the house was without power, the home as well.
-#[tokio::test]
-async fn a_home_that_starts_anew_knows_which_motor_was_meant() -> TestResult {
+/// Everything in the house was without power, the home as well. The box has
+/// these devices then, and the home looks again after `settle`.
+async fn both_start_anew(
+    house: House,
+    devices: Vec<Value>,
+    settle: Duration,
+) -> Result<House, TestError> {
     let House {
         tahoma,
         home,
         somfy,
         folder,
-    } = with_an_old_motor().await?;
+    } = house;
     within(somfy.stop()).await?;
     within(home.stop()).await??;
-    tahoma.has(vec![motor(MOTOR, "RTS 1"), wind()]);
+    tahoma.has(devices);
     let mut settings = config(&tahoma, &folder, quick())?;
+    settings.pace.settle = settle;
     as_awning(&mut settings, LABEL);
     let home = started_home_in(&folder).await?;
     let somfy = Somfy::start(&settings, &home)?;
@@ -192,9 +197,97 @@ async fn a_home_that_starts_anew_knows_which_motor_was_meant() -> TestResult {
         somfy,
         folder,
     };
-    house.until_it_is(SomfyStatus::Connected).await?;
     follow(&house, "\"00:05:00\"")?;
+    house.until_it_is(SomfyStatus::Connected).await?;
+    Ok(house)
+}
+
+#[tokio::test]
+async fn a_home_that_starts_anew_knows_which_motor_was_meant() -> TestResult {
+    let devices = vec![motor(MOTOR, "RTS 1"), wind()];
+    let hour = Duration::from_secs(3600);
+    let house = both_start_anew(with_an_old_motor().await?, devices, hour).await?;
     a_gust_brings_it_in(house).await
+}
+
+/// It blows already, and the box does not say yet what the motor can do. It is
+/// not available until then, and the rule finds something that it can move.
+#[tokio::test]
+async fn a_motor_that_can_do_nothing_yet_is_not_available() -> TestResult {
+    let storm = || {
+        let mut storm = wind();
+        storm["states"][0]["value"] = json!(20);
+        storm
+    };
+    let mut bare = motor(MOTOR, "RTS 1");
+    bare["definition"]["commands"] = json!([]);
+    // The commands are there when somebody looks for the second time, or later.
+    for looks in [0, 3] {
+        let (house, devices) = (with_an_old_motor().await?, vec![bare.clone(), storm()]);
+        let house = both_start_anew(house, devices, Duration::from_millis(300)).await?;
+        house.until_state("sensor.roof_wind_speed", "20").await?;
+        let before = house.tahoma.asked("setup");
+        house
+            .until("it was looked at", || {
+                house.tahoma.asked("setup") >= before + looks
+            })
+            .await?;
+        assert_eq!(house.state(ID), "unavailable");
+        house.tahoma.has(vec![motor(MOTOR, "RTS 1"), storm()]);
+        house
+            .until("it comes in", || !house.tahoma.orders().is_empty())
+            .await?;
+        assert_eq!(house.tahoma.commands(), ["up"]);
+        house.stop().await?;
+    }
+    Ok(())
+}
+
+/// Such a motor says only that it opens, and only while it does.
+#[tokio::test]
+async fn an_awning_that_says_nothing_and_opens_in_the_wind_comes_in_again() -> TestResult {
+    let house = with_an_old_motor().await?;
+    house.tahoma.behave(|manners| manners.obeys = Obeys::Starts);
+    house.tahoma.says(WIND, "core:WindSpeedState", 20);
+    house.until_state(ID, "closing").await?;
+    house.tahoma.arrives();
+    house.until_state(ID, "unknown").await?;
+    house.call("cover.open_cover", ID, json!({})).await?;
+    house
+        .until("it comes in again", || {
+            house.tahoma.commands() == ["up", "down", "up"]
+        })
+        .await?;
+    house.stop().await
+}
+
+/// The rule still waits for the first word about its own order.
+#[tokio::test]
+async fn an_awning_that_somebody_opens_right_after_the_gust_comes_in_again() -> TestResult {
+    let house = House::with(vec![awning(), wind()]).await?;
+    follow(&house, "\"00:05:00\"")?;
+    house
+        .tahoma
+        .behave(|manners| manners.obeys = Obeys::Nothing);
+    house.tahoma.says(WIND, "core:WindSpeedState", 20);
+    house
+        .until("it comes in", || house.tahoma.orders().len() == 1)
+        .await?;
+    house.tahoma.says(AWNING, "core:OpenClosedState", "closed");
+    house.tahoma.says(AWNING, "core:DeploymentState", 0);
+    house
+        .until("it is in", || {
+            house.attribute(ID, "current_position") == json!(0)
+        })
+        .await?;
+    house.tahoma.behave(|manners| manners.obeys = Obeys::AtOnce);
+    house.call("cover.open_cover", ID, json!({})).await?;
+    house
+        .until("it comes in again", || {
+            house.tahoma.commands() == ["undeploy", "deploy", "undeploy"]
+        })
+        .await?;
+    house.stop().await
 }
 
 /// At first it does not say either what the motor can do.
