@@ -14,3 +14,4 @@
   most, and a quarter of that for one device. That is enough for thousands of
   things. A device there is no room for is left out, and the log names it once.
   What your home knows from before has twice that room, so that it comes back.
+- Scenes that a device or a bridge keeps, and lawn mowers, are in your home.

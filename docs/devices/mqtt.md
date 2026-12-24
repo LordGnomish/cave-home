@@ -51,9 +51,10 @@ has been tested with are our own.
 ## What your home understands
 
 Lamps, plugs, blinds, valves, fans, heatings, water heaters, humidifiers,
-vacuum cleaners, sirens, alarm systems, sensors, buttons, and what else can be
+vacuum cleaners, lawn mowers, sirens, alarm systems, sensors, buttons, and what else can be
 set on a device: a number, a choice, a text. A strip of sockets can have each
-socket as a device of its own. It also shows whether there is a
+socket as a device of its own. A scene that a device or a bridge keeps, for a group
+of lamps say, can be chosen like any other. It also shows whether there is a
 newer program for a device, and starts the update when you ask for it.
 
 A lock is not in your home until you ask for it, because locks that introduce
@@ -139,8 +140,7 @@ mosquitto_pub -h 192.0.2.7 -u home -P "the password" -r -n -t homeassistant/swit
 ## What is not possible yet
 
 - Things that somebody has described by hand in `configuration.yaml`.
-- Cameras and pictures, senders of infrared light, lawn mowers, dates and times,
-  and scenes that a device keeps.
+- Cameras and pictures, senders of infrared light, dates and times.
 - A rule with `trigger: device`. Use the event of the button.
 - When you remove a device from your home and it still introduces itself, it is
   there again after the next start.

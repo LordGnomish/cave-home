@@ -161,12 +161,16 @@ fn wanted(command: Command) -> Result<Wish, ControlError> {
             Lock::Open => Wish::Unlatch { code },
         },
         Command::Press => Wish::Press,
+        // How long that may take is not in the format, and Home Assistant does not say
+        // so either.
+        Command::Activate(_) => Wish::Activate,
         Command::Select(option) => Wish::Choose(option),
         Command::Number(value) => Wish::Value(value),
         Command::Fan(fan) => Wish::Fan(fan),
         Command::Valve(valve) => Wish::Valve(valve),
         Command::Siren(siren) => Wish::Siren(siren),
         Command::Vacuum(vacuum) => Wish::Vacuum(vacuum),
+        Command::LawnMower(mower) => Wish::LawnMower(mower),
         Command::Humidifier(humidifier) => Wish::Humidifier(humidifier),
         Command::WaterHeater(heater) => Wish::WaterHeater(heater),
         Command::Alarm(alarm, code) => Wish::Alarm { alarm, code },

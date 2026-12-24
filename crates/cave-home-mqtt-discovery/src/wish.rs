@@ -2,7 +2,9 @@
 //! What somebody can want of a thing.
 
 use crate::colors::{HueSaturation, Rgb, Xy};
-use cave_home_hub::command::{Alarm, Code, Fan, Humidifier, Siren, Vacuum, Valve, WaterHeater};
+use cave_home_hub::command::{
+    Alarm, Code, Fan, Humidifier, LawnMower, Siren, Vacuum, Valve, WaterHeater,
+};
 use thiserror::Error;
 
 /// What somebody wants of a thing.
@@ -53,6 +55,8 @@ pub enum Wish {
     Swing(String),
     SwingHorizontal(String),
     Press,
+    /// Have a scene.
+    Activate,
     /// The value of a number.
     Value(f64),
     /// One of the options of a choice.
@@ -61,6 +65,7 @@ pub enum Wish {
     Valve(Valve),
     Siren(Siren),
     Vacuum(Vacuum),
+    LawnMower(LawnMower),
     Humidifier(Humidifier),
     WaterHeater(WaterHeater),
     Alarm {

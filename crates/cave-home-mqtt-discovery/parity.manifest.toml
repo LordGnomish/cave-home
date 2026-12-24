@@ -37,13 +37,13 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 33 entries under [[mapped]], 15 under [[unmapped]].
+# Counted, not estimated: 35 entries under [[mapped]], 15 under [[unmapped]].
 # The scope is what these two lists say.
-fill_ratio          = 0.69
-fill_ratio_basis    = "33 [[mapped]] of 48 [[mapped]] + [[unmapped]] entries in this file"
+fill_ratio          = 0.70
+fill_ratio_basis    = "35 [[mapped]] of 50 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.69 / (0.69 + (1-0.69)*(1-1.00))
+honest_ratio        = 1.00  # 0.70 / (0.70 + (1-0.70)*(1-1.00))
 
 # ---- mapped (implemented and tested in this crate) ---------------------------
 
@@ -156,6 +156,14 @@ upstream = "humidifier.py — on and off, the humidity to be reached and that of
 ours     = "src/kinds/humidifier.rs"
 
 [[mapped]]
+upstream = "lawn_mower.py — what it does, and its four commands"
+ours     = "src/kinds/lawn_mower.rs. What it cannot do is an error for whoever asks"
+
+[[mapped]]
+upstream = "scene.py — a scene that a device or a bridge keeps"
+ours     = "src/kinds/scene.rs. One without `payload_on` is an error for whoever wants it, and does not look as if it had been there"
+
+[[mapped]]
 upstream = "water_heater.py — modes, temperature, power"
 ours     = "src/kinds/water_heater.rs. A temperature the device does not take is an error, as the services of the home have it"
 
@@ -182,7 +190,7 @@ ours     = "src/control.rs::Outlet. The services themselves are in cave-home-hub
 # ---- unmapped (not in this crate) --------------------------------------------
 
 [[unmapped]]
-area     = "Dates, times, scenes and lawn mowers (date.py, datetime.py, time.py, scene.py, lawn_mower.py)"
+area     = "Dates and times (date.py, datetime.py, time.py)"
 priority = "phase-1b"
 note     = "The home has services for them. The announcement is named in the log."
 
@@ -259,7 +267,7 @@ note     = "What cannot be shown is in the log."
 # ---- spec_test ----------------------------------------------------------------
 
 [[spec_test]]
-designed_for = "575 announcements of every kind, with messages and commands; states, attributes, devices and what a device is told are those of Home Assistant, but for twenty-eight steps that are listed with the reason in src/devices/tests.rs"
+designed_for = "589 announcements of every kind, with messages and commands; states, attributes, devices and what a device is told are those of Home Assistant, but for twenty-nine steps that are listed with the reason in src/devices/tests.rs"
 ours         = "tests/data/{announcements,home_assistant}.json, src/devices/tests.rs"
 
 [[spec_test]]

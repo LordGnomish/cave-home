@@ -274,7 +274,7 @@ fn differences(given: &Answer, expected: &Answer) -> Vec<String> {
 
 /// What Home Assistant does otherwise, by the name of the case and the number
 /// of the step, and why.
-const OTHERWISE: [(&str, usize, &str); 28] = [
+const OTHERWISE: [(&str, usize, &str); 29] = [
     ("again, json", 2, COLORLESS),
     ("again, json", 3, COLORLESS),
     ("again, json", 4, OLD_SCHEMA),
@@ -288,6 +288,7 @@ const OTHERWISE: [(&str, usize, &str); 28] = [
     ("fan with a speed", 10, NO_SPEED),
     ("vacuum that can do everything", 7, NOTHING_DONE),
     ("vacuum that is told nothing", 1, NOTHING_DONE),
+    ("scene without a word", 1, NOTHING_DONE),
     ("humidifier with modes", 6, NOTHING_DONE),
     ("water heater with a mode and a switch", 3, NOTHING_DONE),
     ("alarm with a code", 8, NOTHING_DONE),

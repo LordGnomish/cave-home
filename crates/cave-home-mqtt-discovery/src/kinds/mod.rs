@@ -13,10 +13,12 @@ pub mod cover;
 pub mod event;
 pub mod fan;
 pub mod humidifier;
+pub mod lawn_mower;
 pub mod light;
 pub mod lock;
 pub mod number;
 mod part;
+pub mod scene;
 pub mod select;
 pub mod sensor;
 pub mod siren;
@@ -296,6 +298,8 @@ pub enum Thing {
     Alarm(alarm::Alarm),
     Text(text::Text),
     Update(update::Update),
+    Scene(scene::Scene),
+    LawnMower(lawn_mower::LawnMower),
 }
 
 /// The same for every kind.
@@ -323,6 +327,8 @@ macro_rules! each {
             Self::Alarm($kind) => $what,
             Self::Text($kind) => $what,
             Self::Update($kind) => $what,
+            Self::Scene($kind) => $what,
+            Self::LawnMower($kind) => $what,
         }
     };
 }
@@ -351,6 +357,8 @@ impl Thing {
             "alarm_control_panel" => Self::Alarm(Kind::read(fields)?),
             "text" => Self::Text(Kind::read(fields)?),
             "update" => Self::Update(Kind::read(fields)?),
+            "scene" => Self::Scene(Kind::read(fields)?),
+            "lawn_mower" => Self::LawnMower(Kind::read(fields)?),
             _ => return Err(Problem::Kind),
         })
     }
@@ -378,6 +386,8 @@ impl Thing {
             "alarm_control_panel" => "MQTT Alarm",
             "text" => "MQTT Text",
             "update" => "MQTT Update",
+            "scene" => "MQTT Scene",
+            "lawn_mower" => "MQTT Lawn Mower",
             _ => "MQTT Event",
         }
     }
@@ -415,7 +425,12 @@ impl Thing {
             Self::WaterHeater(_) => water_heater::WaterHeater::OWN_ATTRIBUTES,
             Self::Alarm(_) => alarm::Alarm::OWN_ATTRIBUTES,
             Self::Text(_) => text::Text::OWN_ATTRIBUTES,
-            Self::Switch(_) | Self::BinarySensor(_) | Self::Button(_) | Self::Update(_) => &[],
+            Self::Switch(_)
+            | Self::BinarySensor(_)
+            | Self::Button(_)
+            | Self::Update(_)
+            | Self::Scene(_)
+            | Self::LawnMower(_) => &[],
         }
     }
 
@@ -469,7 +484,8 @@ impl Thing {
             (Self::Alarm(now), Self::Alarm(before)) => now.take_over(before),
             (Self::Text(now), Self::Text(before)) => now.take_over(before),
             (Self::Update(now), Self::Update(before)) => now.take_over(before),
-            // A button has nothing to remember, and the kind of a thing is a
+            (Self::LawnMower(now), Self::LawnMower(before)) => now.take_over(before),
+            // A button and a scene have nothing to remember, and the kind of a thing is a
             // part of its topic.
             _ => {}
         }

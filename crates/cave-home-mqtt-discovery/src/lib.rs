@@ -65,7 +65,9 @@
 //! | `fan` | with speeds, presets, turning and direction |
 //! | `valve` | with a position |
 //! | `siren` | with tones, duration and volume |
+//! | `scene` | everything |
 //! | `vacuum` | without its rooms |
+//! | `lawn_mower` | everything |
 //! | `humidifier`, `water_heater` | with modes |
 //! | `alarm_control_panel` | with a code, that is compared here or by the device |
 //! | `update` | with what is new, and beginning it |
@@ -178,7 +180,7 @@
 //!
 //! # What is not here
 //!
-//! The other kinds (`camera`, `date`, `infrared`, `lawn_mower`, `scene` and
+//! The other kinds (`camera`, `date`, `infrared`, `time` and
 //! more), and what
 //! has no entity (`tag`). A rule cannot say `trigger: device` for a button yet;
 //! it waits for the event. Units of a sensor stay: a thermometer in degrees
