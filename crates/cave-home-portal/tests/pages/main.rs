@@ -16,6 +16,7 @@ mod locks;
 mod names;
 mod other_names;
 mod other_pages;
+mod past;
 mod room;
 mod serving;
 mod sign_out;
@@ -74,6 +75,7 @@ fn page_of_a_device(
     html::document(&pages(&theme, lang).device(&DeviceView {
         device: &device,
         changed: Some(changed),
+        past: None,
         others: &[other],
         states: &states,
         rooms: &[Area::new("living", "Zimmer-A", "sofa")],

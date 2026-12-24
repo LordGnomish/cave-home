@@ -25,6 +25,7 @@ fn page(room: Option<&str>, others: &[Entity], lang: Lang) -> Result<Element, St
     html::document(&pages(&theme, lang).device(&DeviceView {
         device: &Entity::new("light.a", "Ding", Domain::Light, room),
         changed: None,
+        past: None,
         others,
         states: &States::new(),
         rooms: &rooms(),

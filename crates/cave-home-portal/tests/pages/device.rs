@@ -1102,6 +1102,7 @@ fn the_page_has_the_device_and_what_belongs_to_it() -> TestResult {
         let view = DeviceView {
             device: &motion,
             changed: None,
+            past: None,
             others: &others,
             states: &states,
             rooms: &[],
@@ -1148,6 +1149,7 @@ fn the_page_has_the_device_and_what_belongs_to_it() -> TestResult {
     let view = DeviceView {
         device: &motion,
         changed: None,
+        past: None,
         others: &[],
         states: &states,
         rooms: &[],
@@ -1177,6 +1179,7 @@ fn the_event_for_the_page_is_its_part_about_the_device() {
         let view = DeviceView {
             device: &device,
             changed: Some(moment),
+            past: None,
             others: &[],
             states: &states,
             rooms: &[],

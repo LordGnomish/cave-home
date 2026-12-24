@@ -35,7 +35,7 @@ const KNOWN: [&str; 3] = [
      open parse parseFromString pathname performance persisted \
      preventDefault prototype querySelector querySelectorAll readyState \
      redirected reload remove removeAttribute repeat replace replaceWith \
-     Request reset round scrollBy scrollTo scrollX scrollY Set set setAttribute \
+     Request reset round scrollBy scrollTo scrollX scrollY search Set set setAttribute \
      setInterval setTimeout signal size slice status tabIndex target text \
      textContent title toLocaleString top touches URL url URLSearchParams value \
      values visibilityState WeakMap window",
@@ -263,7 +263,7 @@ fn a_browser_that_cannot_run_the_script_keeps_the_forms() -> TestResult {
 fn a_page_is_waited_for_as_long_as_the_hub_sends_it() -> TestResult {
     let script = script()?;
     let (_, load) = script
-        .split_once("ask(location.pathname, ")
+        .split_once("ask(location.pathname + location.search, ")
         .ok_or("the page is never loaded again")?;
     let (time, _) = load.split_once(')').ok_or("no end")?;
     assert_eq!(time.parse::<u32>()?, 30_000);

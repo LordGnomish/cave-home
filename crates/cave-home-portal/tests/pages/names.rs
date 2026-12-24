@@ -131,6 +131,7 @@ fn device_page_with(name: &str, lang: Lang) -> Result<Element, Box<dyn std::erro
     .device(&DeviceView {
         device: &lamp,
         changed: None,
+        past: None,
         others: &others,
         states: &states,
         rooms: &[Area::new(name, name, name)],

@@ -2,6 +2,7 @@
 //! Every word a page shows is from the vocabulary of its language.
 
 use crate::html::{self, Element};
+use crate::past::pages_with_a_past;
 use crate::{
     DEVICE_SIGN_IN, States, TestResult, devices_with_a_page, furnished, page_of, page_of_a_device,
     page_of_a_room, page_with_a_question, pages,
@@ -72,6 +73,7 @@ fn every_page(lang: Lang) -> Result<Vec<Element>, Box<dyn std::error::Error>> {
     for (domain, state) in devices_with_a_page() {
         all.push(page_of_a_device(domain, state, lang)?);
     }
+    all.extend(pages_with_a_past(lang)?);
     Ok(all)
 }
 
@@ -111,7 +113,7 @@ fn vocabulary(lang: Lang) -> Vec<&'static str> {
 fn without_names(text: &str) -> String {
     let mut text = text.to_owned();
     for name in [
-        "Ding-", "Zimmer-A", "Zimmer-B", "Zimmer-C", "21°", "4.2 kW", "4,2 kW",
+        "°C", "kWh", "Ding-", "Zimmer-A", "Zimmer-B", "Zimmer-C", "21°", "4.2 kW", "4,2 kW",
     ] {
         text = text.replace(name, "");
     }
