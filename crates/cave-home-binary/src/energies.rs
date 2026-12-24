@@ -230,7 +230,7 @@ fn energies(report: &Report, parts: &[Stretch]) -> page::Energies {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cave_home_energy::{Flow, Grid, Roof};
+    use cave_home_energy::{Battery, Car, Flow, Grid, Roof};
     use cave_home_history::store::{Change, Description, Number, Settings, Value};
     use cave_home_hub::TestClock;
     use std::path::PathBuf;
@@ -532,6 +532,248 @@ mod tests {
             assert_eq!((page.sun, page.used), (None, None));
             assert_eq!(page.missing, [page::Part::Sun]);
         }
+        Ok(())
+    }
+
+    /// What `counter` says at a time, as a device writes it.
+    type Said<'a> = (OffsetDateTime, &'a str);
+
+    fn told(counter: &str, about: &Arc<Description>, says: &[Said<'_>]) -> Vec<Change> {
+        let change = |(at, state): &Said<'_>| Change {
+            entity_id: format!("sensor.{counter}").into(),
+            at: millis(*at),
+            value: Number::parse(state).map_or_else(|| Value::Word((*state).into()), Value::Number),
+            description: Some(about.clone()),
+        };
+        says.iter().map(change).collect()
+    }
+
+    fn in_unit(unit: &str) -> Arc<Description> {
+        Arc::new(Description {
+            unit: Some(unit.into()),
+            state_class: Some("total_increasing".into()),
+            ..Description::default()
+        })
+    }
+
+    fn known_until(
+        place: &Place,
+        changes: &[Change],
+        now: OffsetDateTime,
+    ) -> Result<Arc<History>, Box<dyn std::error::Error>> {
+        let history = open(place, "Europe/Berlin")?;
+        history.record(changes);
+        history.save()?;
+        history.know_until(millis(now));
+        Ok(history)
+    }
+
+    /// The day of a house at the grid and with a roof, on the 12th of June. The grid
+    /// gives half a kilowatt-hour an hour, and `roof` is what that counter says.
+    fn a_day_with(
+        place: &Place,
+        roof: &[Change],
+        now: OffsetDateTime,
+    ) -> Result<Arc<History>, Box<dyn std::error::Error>> {
+        let begin = datetime!(2026-06-08 00:00 +2);
+        let mut changes = roof.to_vec();
+        let mut at = begin;
+        let mut half_hours = 0_i64;
+        while at < now {
+            for (id, digits) in [("in", 100_000 + 25 * half_hours), ("out", 500)] {
+                changes.push(Change {
+                    entity_id: format!("sensor.{id}").into(),
+                    at: millis(at),
+                    value: Value::Number(Number::decimal(digits, 2)),
+                    description: Some(in_unit("kWh")),
+                });
+            }
+            (at, half_hours) = (at + Duration::minutes(30), half_hours + 1);
+        }
+        changes.sort_by_key(|change| change.at);
+        known_until(place, &changes, now)
+    }
+
+    /// 12345, for ten minutes 0, and 12346. The day has one kilowatt-hour and not
+    /// twelve thousand, and so has the month.
+    #[tokio::test]
+    async fn a_counter_that_says_nothing_for_a_while_does_not_count_its_years() -> TestResult {
+        let place = Place::new()?;
+        let now = datetime!(2026-06-12 15:20 +2);
+        let roof = told(
+            "roof",
+            &in_unit("kWh"),
+            &[
+                (datetime!(2026-06-08 00:00 +2), "12344"),
+                (datetime!(2026-06-12 10:00 +2), "12345"),
+                (datetime!(2026-06-12 14:10 +2), "0"),
+                (datetime!(2026-06-12 14:20 +2), "12346"),
+            ],
+        );
+        let history = a_day_with(&place, &roof, now)?;
+        for time in Time::ALL {
+            let page = asked(history.clone(), now, time).await?;
+            assert!(is(page.sun, 2.0), "{page:?}");
+        }
+        Ok(())
+    }
+
+    /// Wh until the 10th, and kWh from then on.
+    #[tokio::test]
+    async fn each_hour_counts_in_the_unit_that_it_had() -> TestResult {
+        let place = Place::new()?;
+        let now = datetime!(2026-06-12 15:20 +2);
+        let mut roof = told(
+            "roof",
+            &in_unit("Wh"),
+            &[
+                (datetime!(2026-06-08 00:00 +2), "12340000"),
+                (datetime!(2026-06-09 12:00 +2), "12343500"),
+            ],
+        );
+        roof.extend(told(
+            "roof",
+            &in_unit("kWh"),
+            &[
+                (datetime!(2026-06-10 12:00 +2), "12343.5"),
+                (datetime!(2026-06-11 12:00 +2), "12345.5"),
+            ],
+        ));
+        let page = asked(a_day_with(&place, &roof, now)?, now, Time::Week).await?;
+        assert!(is(page.sun, 5.5), "{page:?}");
+        Ok(())
+    }
+
+    /// The sun that nobody knows of is no reason to say that the house has taken
+    /// less, nor that the grid is not known.
+    #[tokio::test]
+    async fn a_roof_that_falls_silent_by_day_is_named_and_nothing_is_added_up_after_it()
+    -> TestResult {
+        let place = Place::new()?;
+        let mut says = vec![(datetime!(2026-06-08 00:00 +2), "100")];
+        says.extend([
+            (datetime!(2026-06-12 08:30 +2), "101"),
+            (datetime!(2026-06-12 09:30 +2), "102"),
+            (datetime!(2026-06-12 10:05 +2), "unavailable"),
+        ]);
+        let roof = told("roof", &in_unit("kWh"), &says);
+        let late = datetime!(2026-06-12 13:20 +2);
+        let history = a_day_with(&place, &roof, late)?;
+        let page = asked(history.clone(), late, Time::Today).await?;
+        assert_eq!(page.silent, [(page::Part::Sun, When::Hour(10))]);
+        assert_eq!(page.missing, []);
+        // Ten hours at the grid, and what the roof gave in them.
+        assert!(is(page.sun, 2.0) && is(page.used, 7.0), "{page:?}");
+        let week = asked(history, late, Time::Week).await?;
+        let friday = When::Day {
+            day: 12,
+            weekday: 4,
+        };
+        assert_eq!(week.silent, [(page::Part::Sun, When::Hour(10))]);
+        assert_eq!(week.columns[4].when, friday);
+        Ok(())
+    }
+
+    /// An inverter that has no power from nine in the evening to six.
+    #[tokio::test]
+    async fn an_inverter_that_sleeps_is_known_all_night() -> TestResult {
+        let place = Place::new()?;
+        let night = datetime!(2026-06-12 02:20 +2);
+        let mut roof = Vec::new();
+        for day in 0..4_i64 {
+            let on = |hour: i64| datetime!(2026-06-08 00:00 +2) + Duration::hours(day * 24 + hour);
+            let says = [100 + 10 * day, 105 + 10 * day].map(|kwh| kwh.to_string());
+            let [morning, noon] = &says;
+            let day = [
+                (on(6), &**morning),
+                (on(12), &**noon),
+                (on(21), "unavailable"),
+            ];
+            roof.extend(told("roof", &in_unit("kWh"), &day));
+        }
+        let history = a_day_with(&place, &roof, night)?;
+        let page = asked(history.clone(), night, Time::Today).await?;
+        assert_eq!((&page.missing[..], &page.silent[..]), (&[][..], &[][..]));
+        // Three steps of the grid, and nothing from the roof.
+        assert!(is(page.sun, 0.0) && is(page.used, 1.25), "{page:?}");
+        let evening = datetime!(2026-06-11 23:20 +2);
+        let page = asked(history, evening, Time::Today).await?;
+        assert_eq!((&page.missing[..], &page.silent[..]), (&[][..], &[][..]));
+        Ok(())
+    }
+
+    /// A battery that has counted nothing before was not there before. One that has
+    /// counted for years was, and nobody knew it.
+    #[tokio::test]
+    async fn a_new_battery_does_not_cut_the_month_of_the_others() -> TestResult {
+        let now = datetime!(2026-06-12 15:20 +2);
+        for (begins_with, since) in [
+            (["0.0", "2.5"], None),
+            (
+                ["310.0", "312.5"],
+                Some(When::Day {
+                    day: 10,
+                    weekday: 2,
+                }),
+            ),
+        ] {
+            let place = Place::new()?;
+            let mut changes = told(
+                "roof",
+                &in_unit("kWh"),
+                &[(datetime!(2026-06-08 00:00 +2), "100")],
+            );
+            let says = [
+                (datetime!(2026-06-10 10:00 +2), begins_with[0]),
+                (datetime!(2026-06-11 12:00 +2), begins_with[1]),
+            ];
+            for id in ["battery_out", "battery_in"] {
+                changes.extend(told(id, &in_unit("kWh"), &says));
+            }
+            let history = a_day_with(&place, &changes, now)?;
+            let mut house = house();
+            house.batteries = vec![Battery {
+                given: Some("sensor.battery_out".to_owned()),
+                taken: Some("sensor.battery_in".to_owned()),
+                ..Battery::default()
+            }];
+            let memory = Memory::default();
+            memory.counts_with(Some(house));
+            memory.is_now(Some(history));
+            let source = Energies::new(memory, clock("Europe/Berlin", now)?);
+            let page = source.energies(Time::Week).await.ok_or("nothing")?;
+            assert_eq!(page.since, since, "{page:?}");
+            assert!(is(page.from_battery, 2.5), "{page:?}");
+            assert_eq!(page.columns[0].grid > 0.0, since.is_none(), "{page:?}");
+        }
+        Ok(())
+    }
+
+    /// The car is not needed to know what the house has taken.
+    #[tokio::test]
+    async fn a_wallbox_that_comes_later_cuts_nothing() -> TestResult {
+        let place = Place::new()?;
+        let now = datetime!(2026-06-12 15:20 +2);
+        let begin = datetime!(2026-06-08 00:00 +2);
+        let mut changes = told("roof", &in_unit("kWh"), &[(begin, "100")]);
+        let says = [
+            (datetime!(2026-06-10 10:00 +2), "900"),
+            (datetime!(2026-06-11 12:00 +2), "907"),
+        ];
+        changes.extend(told("wallbox", &in_unit("kWh"), &says));
+        let history = a_day_with(&place, &changes, now)?;
+        let mut house = house();
+        house.cars = vec![Car {
+            power: "sensor.wallbox_power".to_owned(),
+            energy: Some("sensor.wallbox".to_owned()),
+        }];
+        let memory = Memory::default();
+        memory.counts_with(Some(house));
+        memory.is_now(Some(history));
+        let source = Energies::new(memory, clock("Europe/Berlin", now)?);
+        let page = source.energies(Time::Week).await.ok_or("nothing")?;
+        assert_eq!(page.since, None);
+        assert!(is(page.cars, 7.0) && page.columns[0].grid > 0.0, "{page:?}");
         Ok(())
     }
 }
