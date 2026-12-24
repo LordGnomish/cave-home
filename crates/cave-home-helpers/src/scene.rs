@@ -275,3 +275,46 @@ impl Helper for Scene {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A page asks before it lets people in, and whoever locks up is not asked.
+    #[test]
+    fn a_scene_says_what_it_opens() -> Result<(), Box<dyn std::error::Error>> {
+        let opens = |entities: Value| -> Result<Option<Value>, Box<dyn std::error::Error>> {
+            let entities = json!({ "entities": entities });
+            let (wanted, _) = applied(&entities)?;
+            let scene = Scene::new(Settings { id: None, wanted });
+            Ok(scene.shown().attributes.get("opens").cloned())
+        };
+        for (entities, expected) in [
+            (json!({ "cover.a": "open" }), Some(json!(["cover.a"]))),
+            (json!({ "cover.a": "opening" }), Some(json!(["cover.a"]))),
+            (
+                json!({ "cover.a": { "state": "closed", "current_position": 30 } }),
+                Some(json!(["cover.a"])),
+            ),
+            (
+                json!({ "lock.b": "unlocked", "lock.a": "open", "light.a": "on" }),
+                Some(json!(["lock.a", "lock.b"])),
+            ),
+            (json!({ "lock.a": "unlocking" }), Some(json!(["lock.a"]))),
+            (json!({ "lock.a": "opening" }), Some(json!(["lock.a"]))),
+            // Home Assistant has no such attribute, so it is there only if it
+            // has something to say.
+            (json!({ "cover.a": "closed", "lock.a": "locked" }), None),
+            (
+                json!({ "cover.a": { "state": "closed", "current_position": 0 } }),
+                None,
+            ),
+            (json!({ "light.a": "open", "switch.a": "on" }), None),
+            (json!({}), None),
+        ] {
+            let what = entities.to_string();
+            assert_eq!(opens(entities)?, expected, "{what}");
+        }
+        Ok(())
+    }
+}
