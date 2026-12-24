@@ -15,11 +15,14 @@ use cave_home_hub::Home;
 use cave_home_portal::area::Domain;
 use cave_home_portal::control::{Choice, Part, Wish};
 use cave_home_portal::page::Problem;
+use cave_home_portal::viewmodel::{self, ActionKind};
 use cave_home_portal::warmth::Warm;
 use serde_json::{Value, json};
 
 /// Do what `word` and `value` say with the device `id`, for a lock with this
-/// `code`. All of them come from a form.
+/// `code`. All of them come from a form. `is_sure` is whether somebody has
+/// answered the question. A code is an answer as well: nobody types one by
+/// mistake.
 ///
 /// # Errors
 /// Those of [`action::carry_out`], and [`Problem::WrongCode`].
@@ -29,6 +32,7 @@ pub async fn carry_out(
     word: &str,
     value: &str,
     code: &str,
+    is_sure: bool,
 ) -> Result<(), Refusal> {
     let state = home.states().get(id).ok_or(Problem::NoDevice)?;
     let (device, reported) = view::tile(&state).ok_or(Problem::NoDevice)?;
@@ -38,10 +42,14 @@ pub async fn carry_out(
             return Err(Problem::OldPage.into());
         }
         // Everything else has the button of its tile on the page as well.
-        return action::carry_out(home, id, word).await;
+        return action::carry_out(home, id, word, is_sure).await;
     };
     if wish.is_done(&reported) {
         return Ok(());
+    }
+    let opens = wish == Wish::Open(Part::Cover);
+    if opens && viewmodel::asks_first(device.domain, &reported, ActionKind::Open) && !is_sure {
+        return Err(Problem::AskFirst.into());
     }
     let (service, mut data) = call(&wish);
     data["entity_id"] = json!(device.id);
@@ -251,7 +259,7 @@ mod tests {
                 let (entity, reported) = view::tile(&state).ok_or("no tile")?;
                 let wish = Wish::read(entity.domain, &reported, word, value);
                 let before = *device.0.lock();
-                let done = carry_out(&hub.home, &id, word, value, CODE).await;
+                let done = carry_out(&hub.home, &id, word, value, CODE, true).await;
                 let times = *device.0.lock() - before;
                 let what = format!("{word} of a {domain} with {said}");
                 match wish {

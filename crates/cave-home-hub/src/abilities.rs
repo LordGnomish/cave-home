@@ -55,7 +55,8 @@ const OF_ALL: [&str; 4] = [FEATURES, "device_class", "icon", "unit_of_measuremen
 /// What an entity of `domain` can say besides. Home Assistant has all of it in
 /// `capability_attributes`, but for `percentage_step`, `code_format` and
 /// `code_arm_required`: there a service asks the entity itself for them, and
-/// here it goes by the state.
+/// here it goes by the state. And but for `attribution`, which every entity there
+/// keeps.
 fn of_domain(domain: &str) -> &'static [&'static str] {
     match domain {
         "alarm_control_panel" => &["code_arm_required", "code_format"],
@@ -94,6 +95,14 @@ fn of_domain(domain: &str) -> &'static [&'static str] {
         "siren" => &["available_tones"],
         "text" => &["max", "min", "mode", "pattern"],
         "vacuum" => &["fan_speed_list"],
+        "weather" => &[
+            "attribution",
+            "precipitation_unit",
+            "pressure_unit",
+            "temperature_unit",
+            "visibility_unit",
+            "wind_speed_unit",
+        ],
         "water_heater" => &["max_temp", "min_temp", "operation_list", "target_temp_step"],
         _ => &[],
     }

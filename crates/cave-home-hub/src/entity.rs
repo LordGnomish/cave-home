@@ -5,8 +5,8 @@ use crate::home::Inner;
 use crate::known::Known;
 use crate::{Attributes, Control, Home, Refused, abilities};
 use cave_home_automation::state::{STATE_UNAVAILABLE, STATE_UNKNOWN};
-use cave_home_core::DeviceInfo;
 use cave_home_core::entity::ATTR_FRIENDLY_NAME;
+use cave_home_core::{DeviceInfo, EntityCategory};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -194,6 +194,30 @@ impl Home {
         })
     }
 
+    /// Add something that sets a device up and is not what people have it for:
+    /// a switch, say, by which a sensor stops to notice who moves
+    /// (`EntityCategory.CONFIG`).
+    ///
+    /// It is asked when it is named, and with all of its domain. A call for a
+    /// room or for a device leaves it out. The rest is as for
+    /// [`add`](Self::add).
+    ///
+    /// # Errors
+    /// As for [`add`](Self::add).
+    pub fn add_setting(
+        &self,
+        entity: NewEntity,
+        control: Option<Arc<dyn Control>>,
+    ) -> Result<OwnEntity, Refused> {
+        // Nobody finds it through its room in between.
+        let _turn = self.inner.turn()?;
+        let own = self.add(entity, control)?;
+        let known = self.inner.known.write();
+        known.set_category(&own.id_then, Some(EntityCategory::Config));
+        drop(known);
+        Ok(own)
+    }
+
     /// The entities of `platform` that the home knows, in the order of their
     /// entity ids: those that have been added, and those from before the last
     /// start that have not been added again. An adapter removes the ones its
@@ -212,6 +236,19 @@ impl Home {
         .collect()
     }
 
+    /// Whether an adapter has taken this entity out of the home
+    /// ([`OwnEntity::remove`]), and [`add`](Self::add) is going to put it back as
+    /// it was.
+    ///
+    /// For an adapter that has rooms of its own for its things. It is a new
+    /// thing for the adapter and not for the home: where a person has put it, it
+    /// stays.
+    #[must_use]
+    pub fn remembers(&self, platform: &str, domain: &str, unique_id: &str) -> bool {
+        let known = self.inner.known.read();
+        known.remembers(platform, domain, unique_id)
+    }
+
     /// Add `entity`, and have its entity id.
     ///
     /// An adapter uses [`add`](Self::add) instead. What it says by an entity id
@@ -228,7 +265,12 @@ impl Home {
     ) -> Result<String, Refused> {
         let home = &*self.inner;
         let _turn = home.turn()?;
-        let id = home.known.write().add(entity)?;
+        let id = {
+            let mut known = home.known.write();
+            let id = known.add(entity)?;
+            known.set_category(&id, None);
+            id
+        };
         home.has_changed();
         // Dropped at the end and not under the lock: it is code of the adapter.
         let before = {

@@ -17,6 +17,7 @@
 //! - They stop the other way round, before the home does. What one of them has not
 //!   done in its time is left.
 
+mod announced;
 mod calendars;
 mod energy;
 mod esphome;
@@ -24,15 +25,19 @@ mod evcc;
 mod finder;
 mod forecast;
 mod freeathome;
+mod groups;
 mod helpers;
 mod history;
 mod house;
 mod hue;
 mod knx;
 mod messages;
+mod nuki;
 mod opendtu;
+mod opengarage;
 mod opensprinkler;
 mod presence;
+mod somfy;
 mod sunspec;
 mod tasmota;
 mod vacuums;
@@ -41,6 +46,7 @@ mod zigbee;
 use crate::Component;
 use crate::configuration::{HomeSettings, Reading};
 use crate::log::log_line;
+use crate::memory::Memory;
 use crate::messaging::Clients;
 use crate::orders::Orders;
 use cave_home_configuration::Configuration;
@@ -60,6 +66,9 @@ const ALL: &[Entry] = &[
     entry::<presence::WhoIsThere>(),
     entry::<calendars::Calendars>(),
     entry::<tasmota::Tasmota>(),
+    entry::<nuki::Nuki>(),
+    // Behind them: what both know is found by the one that knows more about it.
+    entry::<announced::Announced>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
     entry::<zigbee::ZigbeeStick>(),
@@ -68,6 +77,8 @@ const ALL: &[Entry] = &[
     entry::<evcc::Wallboxes>(),
     entry::<opendtu::Microinverters>(),
     entry::<esphome::Esphome>(),
+    entry::<somfy::Somfy>(),
+    entry::<opengarage::OpenGarage>(),
     entry::<freeathome::FreeAtHome>(),
     entry::<vacuums::Robots>(),
     // These two look at the sensors of all the others.
@@ -76,6 +87,7 @@ const ALL: &[Entry] = &[
     entry::<messages::Messages>(),
     // What they do is for all the others.
     entry::<helpers::Helpers>(),
+    entry::<groups::Groups>(),
     // The last one: what the others have is not new.
     entry::<finder::LooksAround>(),
 ];
@@ -161,6 +173,8 @@ pub struct With {
     pub orders: Orders,
     /// It takes the secrets out of what is told.
     pub hiding: Arc<Configuration>,
+    /// Where the page asks what the home remembers.
+    pub memory: Memory,
     /// What the adapters of this home have. [`Adapters::start`] fills it.
     pub at_home: AtHome,
 }
@@ -501,6 +515,7 @@ mod tests {
                 orders: Orders::default(),
                 hiding: Arc::default(),
                 at_home: AtHome::default(),
+                memory: Memory::default(),
             }))
         }
 
@@ -513,6 +528,7 @@ mod tests {
                 orders: Orders::default(),
                 hiding: Arc::default(),
                 at_home: AtHome::default(),
+                memory: Memory::default(),
             }
         }
     }
