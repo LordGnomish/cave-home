@@ -96,6 +96,10 @@ async fn a_robot_at_the_broker_appears_by_itself() -> TestResult {
         ("binary_sensor.robbie_mop_in_place", "on"),
         ("binary_sensor.robbie_on_its_dock", "on"),
         ("binary_sensor.robbie_water_tank_in_place", "off"),
+        ("button.robbie_clean_bath", "unknown"),
+        ("button.robbie_clean_cocuk_odasi", "unknown"),
+        ("button.robbie_clean_hall", "unknown"),
+        ("button.robbie_clean_kitchen", "unknown"),
         ("button.robbie_empty_the_dust_bin", "unknown"),
         ("button.robbie_filter_is_new", "unknown"),
         ("button.robbie_main_brush_is_new", "unknown"),
@@ -110,9 +114,7 @@ async fn a_robot_at_the_broker_appears_by_itself() -> TestResult {
         ("switch.robbie_more_suction_on_carpets", "off"),
         ("vacuum.robbie", "docked"),
     ];
-    let shown = house.shown();
-    let shown: Vec<(&str, &str)> = shown.iter().map(|(id, state)| (&**id, &**state)).collect();
-    assert_eq!(shown, expected);
+    super::home::expect(&house, &expected);
     assert_eq!(
         house.attributes("vacuum.robbie")["rooms"]["17"],
         "Çocuk odası"
@@ -376,7 +378,7 @@ async fn a_robot_that_is_seen_both_ways_is_one() -> TestResult {
         }
         house.listen(with_robot(&robot)?, &server, pace()).await?;
         let everything = |house: &House| {
-            count(house) == (29, 1)
+            count(house) == (33, 1)
                 && house
                     .state("switch.robbie_quiet_time")
                     .is_some_and(|state| state == "on")
@@ -401,7 +403,7 @@ async fn a_robot_that_is_seen_both_ways_is_one() -> TestResult {
             .call("vacuum.pause", "vacuum.robbie", json!({}))
             .await?;
         assert_eq!(speaker.order().await?.1, "PAUSE");
-        assert_eq!(count(&house), (29, 1), "{name} {is_broker_first}");
+        assert_eq!(count(&house), (33, 1), "{name} {is_broker_first}");
         speaker.says("$state", "lost").await?;
         house.until_it_is("vacuum.robbie", "unavailable").await?;
         house.stop().await?;
@@ -514,7 +516,7 @@ async fn a_robot_whose_name_on_the_broker_is_its_id() -> TestResult {
             .until_it_is("switch.robbie_quiet_time", "unavailable")
             .await?;
         house.until_it_is("vacuum.robbie", "docked").await?;
-        assert_eq!(count(&house), (29, 1), "{is_broker_first}");
+        assert_eq!(count(&house), (33, 1), "{is_broker_first}");
         house.stop().await?;
     }
     Ok(())
@@ -539,7 +541,7 @@ async fn two_that_turn_out_to_be_one() -> TestResult {
     robot.answers(interface, robbie_with_broker("upstairs")[interface].clone());
     robot.hangs_up();
     house
-        .until("there is one", |house| count(house) == (29, 1))
+        .until("there is one", |house| count(house) == (33, 1))
         .await?;
     robot.switch_off().await;
     house
@@ -573,7 +575,7 @@ async fn a_robot_gives_up_its_name_on_the_broker() -> TestResult {
     speaker.says("BatteryStateAttribute/level", "44").await?;
     robot.switch_off().await;
     house.until_it_is("sensor.robbie_battery", "44").await?;
-    assert_eq!(count(&house), (29, 1));
+    assert_eq!(count(&house), (33, 1));
     house.stop().await
 }
 
@@ -730,7 +732,7 @@ async fn a_connected_robot_that_appears_on_the_broker_too() -> TestResult {
         .until("it is one", |house| {
             let name = ("mqtt".to_owned(), "upstairs".to_owned());
             let devices = house.home.devices().list();
-            count(house) == (29, 1) && devices[0].identifiers.contains(&name)
+            count(house) == (33, 1) && devices[0].identifiers.contains(&name)
         })
         .await?;
     assert_eq!(robot.times(stream), opened);
@@ -739,7 +741,7 @@ async fn a_connected_robot_that_appears_on_the_broker_too() -> TestResult {
         .until_it_is("switch.robbie_quiet_time", "unavailable")
         .await?;
     house.until_it_is("vacuum.robbie", "docked").await?;
-    assert_eq!(count(&house), (29, 1));
+    assert_eq!(count(&house), (33, 1));
     house.stop().await
 }
 
@@ -882,7 +884,7 @@ async fn without_alfa(server: &Server) -> Result<House, TestError> {
     let mut house = House::empty()?;
     house.listen(with_robot(&alfa)?, server, pace()).await?;
     house.until_it_is("switch.alfa_quiet_time", "on").await?;
-    assert_eq!(things_of(&house, "alfa").len(), 29);
+    assert_eq!(things_of(&house, "alfa").len(), 33);
     house.restart().await
 }
 
@@ -898,7 +900,7 @@ async fn a_new_robot_with_the_name_of_one_that_is_away() -> TestResult {
     let _speaker = speaker(&server, "up", "Zeta", "127.0.0.1").await?;
     house.until_it_is("vacuum.zeta", "docked").await?;
     house.until_it_is("vacuum.alfa", "unavailable").await?;
-    assert_eq!(things_of(&house, "alfa").len(), 29);
+    assert_eq!(things_of(&house, "alfa").len(), 33);
     house.call("vacuum.start", "vacuum.zeta", json!({})).await?;
     zeta.order().await?;
 
@@ -937,7 +939,7 @@ async fn a_robot_that_gets_the_name_of_one_that_is_away() -> TestResult {
     zeta.switch_off().await;
     house.until_it_is("sensor.zeta_battery", "44").await?;
     assert_eq!(house.state("vacuum.alfa").as_deref(), Some("unavailable"));
-    assert_eq!(things_of(&house, "alfa").len(), 29);
+    assert_eq!(things_of(&house, "alfa").len(), 33);
     let alfa = house.home.states().get("vacuum.alfa").ok_or("no Alfa")?;
     assert_eq!(alfa.name(), "Oldie");
     assert_eq!(house.home.devices().list().len(), 2);
@@ -1194,7 +1196,7 @@ impl Last {
 /// Alfa and Zeta are one robot each, and nothing of a third one is there.
 fn are_two(house: &House) {
     let things = ["alfa", "zeta", "last"].map(|name| things_of(house, name).len());
-    assert_eq!((things[0], things[1]), (29, 29));
+    assert_eq!((things[0], things[1]), (33, 33));
     assert_eq!(house.shown().len(), things.iter().sum::<usize>());
     assert_eq!(house.home.devices().list().len(), 3);
 }
@@ -1252,7 +1254,7 @@ async fn the_first_name_of_a_robot_goes_to_another_one() -> TestResult {
         let page = TestRobot::start(named("PlainBlueFox", "Zeta", first)).await?;
         house.vacuums()?.found(robot_at(&page)?.address).await;
         house.until_it_is("switch.zeta_quiet_time", "on").await?;
-        assert_eq!(count(&house), (58, 2), "{first}");
+        assert_eq!(count(&house), (66, 2), "{first}");
         house.stop().await?;
     }
     Ok(())
@@ -1280,7 +1282,7 @@ async fn a_robot_with_another_name_after_a_start() -> TestResult {
         house.vacuums()?.found(robot_at(&alfa)?.address).await;
         house.until_it_is("switch.alfa_quiet_time", "on").await?;
         house
-            .until("there is one", |house| count(house) == (29, 1))
+            .until("there is one", |house| count(house) == (33, 1))
             .await?;
         house = house.restart().await?;
     }
@@ -1728,7 +1730,7 @@ async fn a_robot_from_before_keeps_its_things() -> TestResult {
     house.until_it_is("vacuum.oldie", "unavailable").await?;
     let is_as_it_was = |house: &House| -> TestResult {
         assert_eq!(things_of(house, "oldie"), things);
-        assert_eq!(things_of(house, "alfa").len(), 29);
+        assert_eq!(things_of(house, "alfa").len(), 33);
         assert_eq!(house.home.devices().list().len(), 3);
         let oldie = house.home.states().get("vacuum.oldie").ok_or("no Oldie")?;
         assert_eq!(
@@ -1770,7 +1772,7 @@ async fn a_robot_from_before_keeps_its_things() -> TestResult {
     old.introduces_itself("Oldie", "").await?;
     house.until_it_is("vacuum.oldie", "docked").await?;
     assert_eq!(things_of(&house, "oldie"), things);
-    assert_eq!(things_of(&house, "alfa").len(), 29);
+    assert_eq!(things_of(&house, "alfa").len(), 33);
     let device_of = |id: &str| house.home.entities().get(id).and_then(|one| one.device_id);
     assert_ne!(device_of("vacuum.oldie"), device_of("vacuum.alfa"));
     assert_eq!(house.home.devices().list().len(), 3);

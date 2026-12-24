@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 /// `list` as entity ids and states, in their order.
-fn expect(house: &House, expected: &[(&str, &str)]) {
+pub fn expect(house: &House, expected: &[(&str, &str)]) {
     let shown = house.shown();
     let shown: Vec<(&str, &str)> = shown.iter().map(|(id, state)| (&**id, &**state)).collect();
     assert_eq!(shown, expected);
@@ -37,6 +37,10 @@ async fn a_robot_with_everything() -> TestResult {
             ("binary_sensor.robbie_on_its_dock", "on"),
             ("binary_sensor.robbie_refill_fresh_water", "unknown"),
             ("binary_sensor.robbie_water_tank_in_place", "off"),
+            ("button.robbie_clean_bath", "unknown"),
+            ("button.robbie_clean_cocuk_odasi", "unknown"),
+            ("button.robbie_clean_hall", "unknown"),
+            ("button.robbie_clean_kitchen", "unknown"),
             ("button.robbie_dry_the_mop", "unknown"),
             ("button.robbie_empty_the_dust_bin", "unknown"),
             ("button.robbie_filter_is_new", "unknown"),

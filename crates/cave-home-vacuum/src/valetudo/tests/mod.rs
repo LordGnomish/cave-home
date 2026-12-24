@@ -11,5 +11,6 @@ mod home;
 mod maps;
 mod odd;
 mod robot;
+mod rooms;
 mod rules;
 pub mod support;
