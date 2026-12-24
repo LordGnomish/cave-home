@@ -22,6 +22,22 @@ are; on main (`0d40697f6`) it is this:
   GPL-3.0. It is not read. What is written for Nuki stands on the maker's
   documentation and on Home Assistant itself.
 
+**Note** — 2026-12-24, later the same day, autopilot, pending founder
+ratification. Three points of the note above are over; on main (`3bb7b6985`, and
+#119) it is this:
+
+- Nuki (#104, #149), MQTT discovery (#110), Matter (#119) and the locks of Zigbee
+  (#145) are in `cave-home run`.
+- Two Matter locks (#166, an Aqara U200 and a Secuyou) and five with Zigbee (#145)
+  are tried with what real ones have said about themselves. Their answers to an
+  order were not recorded and are those of a device written for the tests. For
+  Nuki (#104) there is what people have shown in its forum, answers as well.
+- For locks with ESPHome, door openers of free@home and locks that introduce
+  themselves over MQTT no recording was found under a licence that fits. A new
+  one comes into the home when somebody writes `locks: true`; one that the home
+  has from before stays until somebody writes `locks: false`. `[[unrecorded]]` in
+  the manifests says what was looked at.
+
 ## Context
 
 Front-door / interior smart locks (Nuki, SwitchBot Lock, August,

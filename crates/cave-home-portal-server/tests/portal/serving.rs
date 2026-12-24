@@ -27,6 +27,7 @@ fn files() -> Vec<String> {
         dashboard: &auto_dashboard(&home, Lang::En),
         states: &HashMap::new(),
         mode: ViewMode::default(),
+        has_energy: false,
         device_sign_in: DeviceSignIn {
             address: "",
             name: "",

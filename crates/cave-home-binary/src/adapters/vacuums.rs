@@ -6,14 +6,16 @@
 //! Home Assistant has no section for them. The fields are called as in other
 //! sections there: `host`, `username`, `password`.
 
-use super::{Adapter, NotNow, With};
+use super::{Adapter, NotNow, With, house};
 use crate::configuration::{HomeSettings, Reading, Section};
 use cave_home_configuration::{Expected, Findings, Node, Value};
 use cave_home_core::util::slugify;
+use cave_home_finder::{Kind, Known};
 use cave_home_vacuum::Lang;
 use cave_home_vacuum::valetudo::{
     Address, RobotConfig, RoomNames, SignIn, VacuumConfig, VacuumError, Vacuums,
 };
+use std::path::Path;
 
 pub struct Robots;
 
@@ -50,6 +52,18 @@ impl Adapter for Robots {
             VacuumError::Connect(_) => NotNow::Later(Some(error.to_string())),
             _ => NotNow::Never(error.to_string()),
         })
+    }
+
+    /// Those that have signed in are known by their name
+    /// (`super::finder`).
+    fn known(settings: &VacuumConfig, _: &Path) -> Vec<Known> {
+        let known = settings.robots.iter().map(|robot| {
+            let address = robot.address.to_string();
+            let is_port = |(_, port): &(&str, &str)| port.parse::<u16>().is_ok();
+            let host = address.rsplit_once(':').filter(is_port);
+            house::known(Kind::RobotVacuum, host.map_or(&address, |(host, _)| host))
+        });
+        known.collect()
     }
 
     async fn stop(vacuums: Vacuums) {
@@ -158,6 +172,27 @@ mod tests {
         };
         let settings = Robots::read(&mut home_with("")?, &home);
         assert_eq!(settings.map(|settings| settings.language), Some(Lang::De));
+        Ok(())
+    }
+
+    #[test]
+    fn the_finder_hears_which_robots_have_an_address() -> TestResult {
+        let text = "valetudo:\n  robots:\n    - host: 192.0.2.30\n    - host: 192.0.2.31:8080\n    \
+                    - host: robot.example.org:8080\n    - host: \"[2001:db8::1]:81\"\n";
+        let known = Robots::known(&read(text)?.0, Path::new("/"));
+        let kind = Some(Kind::RobotVacuum);
+        let at = |address: &str| Known {
+            kind,
+            addresses: address.parse().into_iter().collect(),
+            ..Known::default()
+        };
+        let named = Known {
+            kind,
+            id: Some("robot.example.org".to_owned()),
+            ..Known::default()
+        };
+        let expected = [at("192.0.2.30"), at("192.0.2.31"), named, at("2001:db8::1")];
+        assert_eq!(known, expected);
         Ok(())
     }
 

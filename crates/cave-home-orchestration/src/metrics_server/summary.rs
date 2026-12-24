@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Portions of metrics-server (Apache-2.0): copyright 2018-2021 The Kubernetes Authors
 //! The kubelet `/stats/summary` model and its decode into [`MetricsPoint`]s.
 //!
 //! Node / pod / container sample extraction, the `decode.go` slice.
