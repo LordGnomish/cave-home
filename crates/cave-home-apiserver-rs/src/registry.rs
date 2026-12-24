@@ -837,7 +837,7 @@ impl Registry {
         position: &mut WatchPosition,
         about: impl Fn(&Value) -> bool,
     ) -> Result<Option<(WatchEventKind, &Value)>> {
-        self.watch_next_matching(gvr, position, about, |_| true)
+        self.watch_next_matching(gvr, position, about, None)
     }
 
     /// [`Self::watch_next`] for a watch of those objects that it is `about` and
@@ -853,7 +853,7 @@ impl Registry {
         gvr: &GroupVersionResource,
         position: &mut WatchPosition,
         about: impl Fn(&Value) -> bool,
-        matches: impl Fn(&Value) -> bool,
+        matches: Option<&dyn Fn(&Value) -> bool>,
     ) -> Result<Option<(WatchEventKind, &Value)>> {
         if let Some(until) = position.objects_until {
             let versions = self.by_version.get(gvr).into_iter();
@@ -861,7 +861,8 @@ impl Registry {
                 .flat_map(|versions| versions.range(position.after..=until))
                 .filter(|(version, _)| **version > position.after)
                 .filter_map(|(_, key)| self.stored(gvr, key))
-                .find(|stored| about(&stored.object) && matches(&stored.object));
+                .filter(|stored| about(&stored.object))
+                .find(|stored| matches.is_none_or(|matches| matches(&stored.object)));
             if let Some(next) = next {
                 position.after = next.version;
                 return Ok(Some((WatchEventKind::Added, &next.object)));
@@ -875,8 +876,11 @@ impl Registry {
         let events = self.history.get(gvr).map(|it| it.after(position.after));
         let mut events = events.into_iter().flatten();
         let next = events.find_map(|event| {
-            let is_told = about(&event.object).then(|| self.told_as(gvr, event, &matches))?;
-            is_told.map(|kind| (kind, event))
+            if !about(&event.object) {
+                return None;
+            }
+            let kind = matches.map_or(Some(event.kind), |it| self.told_as(gvr, event, it));
+            kind.map(|kind| (kind, event))
         });
         position.after = next.map_or(self.rv, |(_, event)| event.resource_version);
         Ok(next.map(|(kind, event)| (kind, &event.object)))
@@ -888,20 +892,18 @@ impl Registry {
         &self,
         gvr: &GroupVersionResource,
         event: &WatchEvent,
-        matches: impl Fn(&Value) -> bool,
+        matches: &dyn Fn(&Value) -> bool,
     ) -> Option<WatchEventKind> {
         let does = matches(&event.object);
         if event.kind != WatchEventKind::Modified {
             return does.then_some(event.kind);
         }
-        let uid = |object: &'_ Value| object.pointer("metadata.uid").cloned();
-        let own = uid(&event.object);
-        // Only an event of a selector needs to know what was before.
+        let own = event.object.pointer("metadata.uid");
         let before = || {
             let history = self.history.get(gvr)?.events.iter().rev();
             let mut before = history.skip_while(|it| it.resource_version >= event.resource_version);
             before
-                .find(|it| uid(&it.object) == own)
+                .find(|it| it.object.pointer("metadata.uid") == own)
                 .map(|it| matches(&it.object))
         };
         match (does, before()) {
@@ -1906,7 +1908,7 @@ mod tests {
         let mut position = r.watch_from(&pods(), 1)?;
         let mut told = Vec::new();
         while let Some((kind, object)) =
-            r.watch_next_matching(&pods(), &mut position, |_| true, is_red)?
+            r.watch_next_matching(&pods(), &mut position, |_| true, Some(&is_red))?
         {
             told.push((kind, meta::read_meta(object).name));
         }

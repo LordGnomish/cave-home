@@ -186,6 +186,11 @@ impl Changes {
         let registry = self.registry.lock().await;
         let is_about = |object: &Value| self.is_about(object);
         let selects = |object: &Value| self.selection.selects(object);
+        let selects: Option<&dyn Fn(&Value) -> bool> = if self.selection == Selection::default() {
+            None
+        } else {
+            Some(&selects)
+        };
         let next =
             registry.watch_next_matching(&self.of.gvr(), &mut position, is_about, selects)?;
         // Without room it is not written out, nor is it the next time.
