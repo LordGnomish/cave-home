@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Whom a call is for: entities, rooms and devices, one or several of each
 //! (`helpers/target.py` and `entity_service_call` in `helpers/service.py` of
-//! Home Assistant 2026.5.2).
+//! Home Assistant).
 
 use crate::support::{
     Scratch, TestError, TestResult, add, call, device, entity, has_run, notes, room,

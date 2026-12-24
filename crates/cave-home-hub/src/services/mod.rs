@@ -3,14 +3,15 @@
 //! and the general ones of `homeassistant`.
 //!
 //! A service asks devices and never sets a state: the state changes when a
-//! device reports it. For the rest they behave as in Home Assistant, release
-//! 2026.5.2 (`helpers/service.py`, `helpers/target.py`,
-//! `helpers/config_validation.py`, and `__init__.py` of the components):
+//! device reports it. For the rest they behave as in Home Assistant
+//! (`helpers/service.py`, `helpers/target.py`, `helpers/config_validation.py`, and
+//! `services.py` and `entity.py` of the components):
 //!
 //! - A call is for entities, rooms or devices ([`target`]). `entity_id` is one
 //!   id, several with commas between them, or a list, in small letters or not;
 //!   `all` alone is every entity of the domain, `none` is nobody. `area_id` and
-//!   `device_id` are one id or a list.
+//!   `device_id` are one id or a list. What stands in `exclude` in the same way is
+//!   not asked, however the call has found it.
 //! - Of the entities that are named, those that do not exist, belong to
 //!   another domain or are not available are left out. The log names them, and
 //!   says which of them are only of another kind, and the call goes on for the
@@ -168,7 +169,7 @@ fn byte(value: f64) -> u8 {
 
 /// The seconds in `field`: at least none, and not more than a light and a scene
 /// of Home Assistant can have (`VALID_TRANSITION`,
-/// `components/light/__init__.py`).
+/// `components/light/const.py`).
 fn transition(field: Field<'_>) -> Result<Duration, String> {
     let seconds = field.number()?.clamp(0.0, 6553.0);
     Ok(Duration::from_secs_f64(seconds))

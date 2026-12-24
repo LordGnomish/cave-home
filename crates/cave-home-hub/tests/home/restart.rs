@@ -420,7 +420,7 @@ async fn whatever_happens_the_next_start_knows_the_same_home() -> TestResult {
 
 /// Home Assistant writes `unavailable` and the attribute `restored` for an
 /// entity it knows and nobody has added yet (`write_unavailable_state`,
-/// `helpers/entity_registry.py`, release 2026.5.2).
+/// `helpers/entity_registry.py`).
 #[tokio::test]
 async fn an_entity_from_before_is_not_available_until_it_is_added_again() -> TestResult {
     let scratch = Scratch::new()?;

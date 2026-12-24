@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The services of `humidifier`, `vacuum`, `lawn_mower` and `update`
-//! (`components/{humidifier,vacuum,lawn_mower,update}/__init__.py` of Home
-//! Assistant 2026.5.2).
+//! (`components/{humidifier,vacuum,lawn_mower,update}/services.py` of Home
+//! Assistant).
 
 use crate::support::{OneDevice, TestResult};
 use cave_home_hub::command::{Command, Humidifier, Install, LawnMower, Percent, Vacuum};

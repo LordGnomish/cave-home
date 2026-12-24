@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The services of `lock` (`components/lock/__init__.py` of Home Assistant
-//! 2026.5.2).
+//! The services of `lock` (`components/lock/services.py` of Home Assistant).
 
 use crate::support::{OneDevice, TestResult};
 use cave_home_hub::command::{Code, Command, Lock};

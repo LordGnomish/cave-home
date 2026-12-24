@@ -11,7 +11,7 @@ use serde_json::Value;
 use std::sync::Arc;
 
 /// The attribute of an entity that is known from before and has not been
-/// added yet (`ATTR_RESTORED`, `const.py`, release 2026.5.2).
+/// added yet (`ATTR_RESTORED`, `const.py`).
 const ATTR_RESTORED: &str = "restored";
 
 /// One thing a device does or tells, as its adapter describes it: a lamp, one
@@ -389,7 +389,7 @@ impl Inner {
 
     /// Give every entity the home knows from before a state: `unavailable`, as
     /// Home Assistant does (`RegistryEntry.write_unavailable_state`,
-    /// `helpers/entity_registry.py`, release 2026.5.2).
+    /// `helpers/entity_registry.py`).
     pub fn show_known(&self) {
         let entities = self.known.read().entities.list();
         for entity in entities {

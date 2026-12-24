@@ -181,8 +181,8 @@ impl<T> EntityService<T> {
         }
     }
 
-    /// The fields it takes besides `entity_id`, `area_id` and `device_id`. A
-    /// call with any other one is refused.
+    /// The fields it takes besides `entity_id`, `area_id`, `device_id` and
+    /// `exclude`. A call with any other one is refused.
     #[must_use]
     pub const fn takes(mut self, fields: &'static [&'static str]) -> Self {
         self.takes = fields;

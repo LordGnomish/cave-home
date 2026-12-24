@@ -22,8 +22,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 
 /// The kinds of entities whose actions are for themselves alone, as in Home
-/// Assistant (`Platform` in `const.py` and the helpers, release 2026.5.2). A
-/// group is for everything in it.
+/// Assistant (`Platform` in `const.py` and the helpers). A group is for
+/// everything in it.
 const KINDS: [&str; 38] = [
     "alarm_control_panel",
     "automation",

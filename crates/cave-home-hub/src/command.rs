@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a device can be asked for, by the kind of device.
 //!
-//! The kinds and what there is to ask of them are those of Home Assistant,
-//! release 2026.5.2 (`components/<domain>/__init__.py`). An adapter gets them
+//! The kinds and what there is to ask of them are those of Home Assistant
+//! (`components/<domain>/services.py`). An adapter gets them
 //! through its [`Control`](crate::Control), checked and in the form its device
 //! has said it knows: see [`crate::feature`] for how it says that.
 
@@ -176,7 +176,7 @@ impl Command {
 /// How something is to go on. What is `None` is as the device likes.
 ///
 /// For a switch all of it is `None`. A light is asked for nothing that it has
-/// not said it can do (`filter_turn_on_params`, `components/light/__init__.py`).
+/// not said it can do (`filter_turn_on_params`, `components/light/helper.py`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TurnOn {
     /// How bright, from 1 to 255. On with no light at all is [`TurnOff`].

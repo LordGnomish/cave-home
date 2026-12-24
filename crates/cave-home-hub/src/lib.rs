@@ -90,7 +90,8 @@
 //!   which gives it the call as it stands.
 //!
 //! Where a person or an automation meets the home, it behaves as Home
-//! Assistant does, release 2026.5.2.
+//! Assistant does. Which release of it that is, and what is different here, is in
+//! `parity.manifest.toml`.
 
 mod abilities;
 mod automations;

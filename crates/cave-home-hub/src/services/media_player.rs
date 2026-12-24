@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `media_player`: televisions, radios and loudspeakers
-//! (`components/media_player/__init__.py`).
+//! (`components/media_player/services.py`).
 //!
 //! | service | takes |
 //! |---|---|

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Colours from one way of writing them to another.
 //!
-//! The expected values are what the functions of Home Assistant 2026.5.2
-//! (`util/color.py`) answer in Python 3.13, asked on 2026-12-23.
+//! The expected values are what the functions of Home Assistant
+//! (`util/color.py`) answer, those of the release in `parity.manifest.toml`.
 
 use cave_home_hub::color::{
     Whites, hs_to_rgb, hs_to_xy, kelvin_to_hs, kelvin_to_mired, kelvin_to_rgbww, mired_to_kelvin,

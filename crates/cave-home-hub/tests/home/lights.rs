@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `light.turn_on`, `turn_off` and `toggle` for lights of every kind.
 //!
-//! What Home Assistant 2026.5.2 does was not only read in
-//! `components/light/__init__.py`: the expected values of the tables are the
+//! What Home Assistant does was not only read in
+//! `components/light/helper.py`: the expected values of the tables are the
 //! answers of its functions in Python, asked on 2026-12-23, and 220,000 calls at
 //! random were compared with them on that day.
 

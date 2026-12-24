@@ -184,8 +184,8 @@ fn what_another_adapter_adds_is_not_taken_for_what_is_remembered() -> TestResult
     Ok(())
 }
 
-/// As in Home Assistant (`async_clear_area_id` of both registries, release
-/// 2026.5.2): a room of the same name later is another room.
+/// As in Home Assistant (`async_clear_area_id` of both registries): a
+/// room of the same name later is another room.
 #[tokio::test]
 async fn a_room_that_was_removed_meanwhile_does_not_come_back() -> TestResult {
     let scratch = Scratch::new()?;

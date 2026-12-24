@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Buttons, selections, numbers, scenes, texts, dates and times
 //! (`components/{button,select,number,scene,text,date,time,datetime}/
-//! __init__.py` of Home Assistant 2026.5.2).
+//! services.py` of Home Assistant).
 
 use crate::support::{OneDevice, TestResult};
 use cave_home_hub::Clock;
