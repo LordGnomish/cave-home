@@ -68,6 +68,19 @@ fn words(place: &Element) -> Result<Vec<String>, String> {
     Ok(asked.map(|(word, _)| word).collect())
 }
 
+/// What the buttons of `panel` ask for. All of them stand in one line.
+fn in_one_line(panel: &Element) -> Result<Vec<String>, String> {
+    let lines = panel.all_with_class("moves");
+    let line = lines.first().map(|line| words(line)).transpose()?;
+    let line = line.unwrap_or_default();
+    let all = words(panel)?;
+    if line == all {
+        Ok(line)
+    } else {
+        Err(format!("{line:?} in the line of {all:?}"))
+    }
+}
+
 /// `computeMediaControls` in `src/data/media-player.ts` of Home Assistant. A
 /// player that is on and does not say whether it plays has both buttons.
 #[test]
@@ -84,7 +97,7 @@ fn the_buttons_of_a_player_go_by_what_it_does() -> TestResult {
         ("unavailable", &[]),
     ] {
         assert_eq!(
-            words(&panel(&player(state, TRACKS), Lang::En)?)?,
+            in_one_line(&panel(&player(state, TRACKS), Lang::En)?)?,
             buttons,
             "{state}"
         );
@@ -92,7 +105,7 @@ fn the_buttons_of_a_player_go_by_what_it_does() -> TestResult {
         if state != "unavailable" {
             let guess = player(state, TRACKS).with_string("assumed_state", "yes");
             let all = ["previous", "play", "pause", "next", "stop"];
-            assert_eq!(words(&panel(&guess, Lang::En)?)?, all, "{state}");
+            assert_eq!(in_one_line(&panel(&guess, Lang::En)?)?, all, "{state}");
         }
     }
     // It has those that it can do.
@@ -106,7 +119,7 @@ fn the_buttons_of_a_player_go_by_what_it_does() -> TestResult {
         let kind = ActionKind::from_word(word).ok_or("no such word")?;
         for (features, has_it) in [(feature, true), (TRACKS - feature, false)] {
             let state = player(state, features);
-            let words = words(&panel(&state, Lang::En)?)?;
+            let words = in_one_line(&panel(&state, Lang::En)?)?;
             assert_eq!(words.contains(&word.to_owned()), has_it, "{word}");
             let wish = Wish::read(Domain::MediaPlayer, &state, word, "");
             assert_eq!(wish, has_it.then_some(Wish::Player(kind)), "{word}");
@@ -114,12 +127,12 @@ fn the_buttons_of_a_player_go_by_what_it_does() -> TestResult {
     }
     // To stop is for one that cannot wait.
     let without = |feature| player("playing", TRACKS - feature);
-    let buttons = words(&panel(&without(PAUSE), Lang::En)?)?;
+    let buttons = in_one_line(&panel(&without(PAUSE), Lang::En)?)?;
     assert_eq!(buttons, ["previous", "next", "stop"]);
-    let buttons = words(&panel(&without(PLAY), Lang::En)?)?;
+    let buttons = in_one_line(&panel(&without(PLAY), Lang::En)?)?;
     assert_eq!(buttons, ["previous", "pause", "next"]);
     let nothing = EntityState::on_off("playing");
-    assert_eq!(words(&panel(&nothing, Lang::En)?)?, [""; 0]);
+    assert_eq!(in_one_line(&panel(&nothing, Lang::En)?)?, [""; 0]);
     Ok(())
 }
 
