@@ -19,6 +19,7 @@
 
 #[path = "../address/mod.rs"]
 mod address;
+mod announced;
 mod browser;
 mod by_hand;
 mod chosen;

@@ -17,6 +17,7 @@
 //! - They stop the other way round, before the home does. What one of them has not
 //!   done in its time is left.
 
+mod announced;
 mod calendars;
 mod energy;
 mod esphome;
@@ -66,6 +67,8 @@ const ALL: &[Entry] = &[
     entry::<calendars::Calendars>(),
     entry::<tasmota::Tasmota>(),
     entry::<nuki::Nuki>(),
+    // Behind them: what both know is found by the one that knows more about it.
+    entry::<announced::Announced>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
     entry::<zigbee::ZigbeeStick>(),

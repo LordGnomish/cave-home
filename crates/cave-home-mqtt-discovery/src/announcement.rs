@@ -3,7 +3,7 @@
 //! (`components/mqtt/discovery.py`).
 
 use crate::abbreviations;
-use crate::entity::{check_origin, device};
+use crate::entity::{MAX_PRESENCES, check_origin, device};
 use crate::fields::{Fields, Problem, needed};
 use crate::text;
 use serde_json::{Map, Value};
@@ -15,6 +15,14 @@ pub const MAX_ANNOUNCEMENT: usize = 32 * 1024;
 
 /// The most bytes of the text that `~` stands for.
 const MAX_BASE: usize = 1024;
+
+/// The most bytes that `~` puts into an announcement, all of them together.
+const MAX_PUT: usize = 64 * 1024;
+
+/// The most parts of a device, and the most bytes of what all of them have in
+/// common, which each of them gets.
+const MAX_PARTS: usize = 512;
+const MAX_IN_COMMON: usize = 4 * 1024;
 
 /// The component of an announcement for a device with several parts.
 const DEVICE: &str = "device";
@@ -225,6 +233,19 @@ fn parts(place: Place<'_>, mut says: Map<String, Value>) -> Result<Vec<Part>, Pr
     let Some(Value::Object(components)) = says.remove("components") else {
         return Err(Problem::Missing("components"));
     };
+    if components.len() > MAX_PARTS {
+        return Err(Problem::DeviceFull);
+    }
+    let presences = Fields(&says)
+        .list("availability")
+        .map_or(0, |all| all.len());
+    if presences > MAX_PRESENCES {
+        return Err(Problem::Value("availability"));
+    }
+    let says = Value::Object(says);
+    if says.to_string().len() > MAX_IN_COMMON {
+        return Err(Problem::TooLong);
+    }
     let node = place
         .node
         .map(|node| format!("{node} "))
@@ -271,19 +292,28 @@ fn put_base(says: &mut Map<String, Value>) -> Result<(), Problem> {
     };
     let base = text::json(&base).filter(|base| base.len() <= MAX_BASE);
     let base = base.ok_or(Problem::Value("~"))?;
-    let put = |value: &mut Value| {
+    let mut bytes = 0_usize;
+    let mut put = |value: &mut Value| {
         let Value::String(topic) = value else {
-            return;
+            return Ok(());
         };
-        if let Some(rest) = topic.strip_prefix('~') {
-            *topic = format!("{base}{rest}");
+        let long = if let Some(rest) = topic.strip_prefix('~') {
+            format!("{base}{rest}")
         } else if let Some(rest) = topic.strip_suffix('~') {
-            *topic = format!("{rest}{base}");
+            format!("{rest}{base}")
+        } else {
+            return Ok(());
+        };
+        *topic = long;
+        bytes += base.len();
+        if bytes > MAX_PUT {
+            return Err(Problem::TooLong);
         }
+        Ok(())
     };
     for (name, value) in says.iter_mut() {
         if name.ends_with("topic") {
-            put(value);
+            put(value)?;
         }
     }
     let entries = match says.get_mut("availability") {
@@ -293,7 +323,7 @@ fn put_base(says: &mut Map<String, Value>) -> Result<(), Problem> {
     };
     for entry in entries {
         if let Some(topic) = entry.get_mut("topic") {
-            put(topic);
+            put(topic)?;
         }
     }
     Ok(())
@@ -352,6 +382,57 @@ mod tests {
         assert_eq!(MAX_DEVICE_ANNOUNCEMENT, 262_144);
         let base = json!({ "~": "x".repeat(MAX_BASE + 1) }).to_string();
         assert_eq!(read(switch, &base), Err(Problem::Value("~")));
+        Ok(())
+    }
+
+    /// Every part gets what all of them have in common.
+    #[test]
+    fn what_all_parts_have_in_common_has_a_size() -> Result<(), &'static str> {
+        let device = place("homeassistant/device/a/config").ok_or("no place")?;
+        let with = |parts: usize, more: Value| {
+            let part = |number| (format!("p{number}"), json!({ "platform": "tag", "a": 1 }));
+            let parts: Map<String, Value> = (0..parts).map(part).collect();
+            let mut says = json!({
+                "device": { "identifiers": "a" }, "origin": { "name": "o" }, "components": parts,
+            });
+            if let (Some(says), Value::Object(more)) = (says.as_object_mut(), more) {
+                says.extend(more);
+            }
+            read(device, &says.to_string())
+        };
+        let count = |announcement| match announcement {
+            Ok(Announcement::Parts(parts)) => Ok(parts.len()),
+            Ok(_) => Err(Problem::Failed),
+            Err(problem) => Err(problem),
+        };
+        assert_eq!(count(with(512, json!({}))), Ok(512));
+        assert_eq!(count(with(513, json!({}))), Err(Problem::DeviceFull));
+        let topics = |count| json!({ "availability": vec![json!({ "topic": "a" }); count] });
+        assert_eq!(count(with(1, topics(16))), Ok(1));
+        assert_eq!(
+            count(with(1, topics(17))),
+            Err(Problem::Value("availability"))
+        );
+        let long = |length| json!({ "payload_available": "x".repeat(length) });
+        assert_eq!(count(with(1, long(4000))), Ok(1));
+        assert_eq!(count(with(1, long(4096))), Err(Problem::TooLong));
+        let thing = |count| {
+            let mut says = topics(count);
+            says["command_topic"] = json!("a");
+            crate::entity::Entity::read("switch", Fields(says.as_object()?)).err()
+        };
+        assert_eq!(thing(16), None);
+        assert_eq!(thing(17), Some(Problem::Value("availability")));
+        // The same for the text that `~` stands for.
+        let switch = place("homeassistant/switch/a/config").ok_or("no place")?;
+        let with_base = |topics: usize| {
+            let topic = |number| (format!("{number}_topic"), json!("~"));
+            let mut says: Map<String, Value> = (0..topics).map(topic).collect();
+            says.insert("~".to_owned(), json!("x".repeat(1024)));
+            read(switch, &Value::Object(says).to_string())
+        };
+        assert_eq!(count(with_base(64)), Ok(1));
+        assert_eq!(count(with_base(65)), Err(Problem::TooLong));
         Ok(())
     }
 
