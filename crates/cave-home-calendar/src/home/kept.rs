@@ -18,10 +18,15 @@ use std::sync::Arc;
 /// The folder below that of the home.
 const FOLDER: &str = "calendars-kept";
 
+/// The one of the calendars that nobody else keeps. Nothing here deletes them.
+const OWN: &str = "calendars";
+
 /// Where the calendars of a home are kept. A clone is the same place.
 #[derive(Debug, Clone)]
 pub struct Shelf {
     folder: PathBuf,
+    /// That of the calendars that the home keeps itself.
+    own: PathBuf,
     /// Whether something is put there still. Held while it is.
     is_open: Arc<Mutex<bool>>,
 }
@@ -50,6 +55,7 @@ impl Shelf {
     pub fn below(folder: &Path) -> Self {
         Self {
             folder: folder.join(FOLDER),
+            own: folder.join(OWN),
             is_open: Arc::new(Mutex::new(true)),
         }
     }
@@ -58,6 +64,38 @@ impl Shelf {
     /// another home may have the folder.
     pub fn close(&self) {
         *self.is_open.lock() = false;
+    }
+
+    /// The file of the calendar `id` that the home keeps itself.
+    pub fn own(&self, id: &str) -> PathBuf {
+        self.own.join(format!("{id}.ics"))
+    }
+
+    /// Make something else of that file, in which `change` finds what was in it.
+    /// `None` if this has closed. Nobody else writes there meanwhile.
+    ///
+    /// # Errors
+    /// Those of `change`, and of the disk. The file is as it was then.
+    pub fn change_own<T, E: From<io::Error>>(
+        &self,
+        id: &str,
+        change: impl FnOnce(Option<Vec<u8>>) -> Result<(Vec<u8>, T), E>,
+    ) -> Result<Option<T>, E> {
+        let is_open = self.is_open.lock();
+        if !*is_open {
+            return Ok(None);
+        }
+        let file = self.own(id);
+        let before = match fs::read(&file) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        let (after, made) = change(before)?;
+        cave_home_files::create_folder(&self.own)?;
+        write(&file, &after)?;
+        drop(is_open);
+        Ok(Some(made))
     }
 
     fn calendar(&self, id: &str) -> PathBuf {

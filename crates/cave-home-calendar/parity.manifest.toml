@@ -41,13 +41,13 @@ ported_at        = "2026-05-29"
 linux_min_kernel = "7.1"
 
 [ratios]
-# Counted, not estimated: 22 entries under [[mapped]] and [[spec_section]], 11
+# Counted, not estimated: 23 entries under [[mapped]] and [[spec_section]], 11
 # under [[unmapped]].
-fill_ratio              = 0.67
-fill_ratio_basis        = "22 [[mapped]] and [[spec_section]] of 33 entries with [[unmapped]] in this file"
+fill_ratio              = 0.68
+fill_ratio_basis        = "23 [[mapped]] and [[spec_section]] of 34 entries with [[unmapped]] in this file"
 test_port_ratio         = 0.0   # clean-room: tests designed from the RFC worked examples, not ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries a phase disposition + note
-honest_ratio            = 1.00  # 0.67 / (0.67 + (1-0.67)*(1-1.00))
+honest_ratio            = 1.00  # 0.68 / (0.68 + (1-0.68)*(1-1.00))
 
 # ---- mapped (Home Assistant 2026.12.3, behaviour) -----------------------------
 
@@ -62,6 +62,10 @@ ours     = "src/home/service.rs — at most 5000 events in an answer, each with 
 [[mapped]]
 upstream = "homeassistant/components/calendar/trigger.py"
 ours     = "cave-home-automation, src/automation/watch/calendars.rs and src/rules/calendars.rs — it looks once a minute instead of every fifteen, and an event that is new and begins before the next look counts"
+
+[[mapped]]
+upstream = "homeassistant/components/calendar/services.py::CREATE_EVENT_SCHEMA, _async_create_event; homeassistant/components/local_calendar/{calendar,store}.py (async_create_event)"
+ours     = "src/home/create.rs, src/home/kept.rs::Shelf::change_own — for a calendar with `own: true` in calendars/<id>.ics. The event is one more block in the file, and everything else in it stays as it is; there the file is written anew. The two ends may be at different distances from Greenwich, texts have at most 16 KB, and the file stays when the calendar is taken out of the settings"
 
 [[mapped]]
 upstream = "homeassistant/components/local_calendar/calendar.py (reading)"
@@ -159,9 +163,9 @@ priority = "phase-1b"
 note     = "ADR-027 / ROADMAP M10: durable storage of calendars/resources on disk. Storage/IO-bound; the engine here is storage-agnostic (it parses and reasons over in-memory text). No new calendar logic."
 
 [[unmapped]]
-area     = "homeassistant/components/calendar: create_event, delete_event, update_event; local_calendar as a calendar that the home writes"
+area     = "homeassistant/components/local_calendar: delete and change an event (websocket commands there), and rules that repeat for a new one"
 priority = "phase-1b"
-note     = "The home reads calendars and writes none. What it writes belongs to the calendar server of ADR-027."
+note     = "They belong to a page of the Portal. Until then a person changes the file, which the home reads again."
 
 [[unmapped]]
 area     = "homeassistant/components/calendar: the pages and the websocket commands (calendars, events of a time, subscribe)"
