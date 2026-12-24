@@ -36,6 +36,7 @@ use std::future::Future;
 use std::io::ErrorKind;
 use std::io::Write as _;
 use std::net::SocketAddr;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -1014,18 +1015,52 @@ async fn a_port_that_is_taken_stops_the_start_and_is_named() -> TestResult {
     Ok(())
 }
 
+/// One that others can read is not damaged, and somebody may have seen it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sign_in_that_cannot_be_used_stops_the_start() -> TestResult {
     // The one for the devices, and the one for the family.
     for file in [FILE_NAME, FAMILY] {
-        a_damaged_file_stops_the_start(file).await?;
+        a_file_open_to_others_stops_the_start(file).await?;
     }
     Ok(())
 }
 
-async fn a_damaged_file_stops_the_start(file: &str) -> TestResult {
+/// The home makes up another one, and the person can put the old one right.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_damaged_sign_in_is_put_aside_and_the_home_starts() -> TestResult {
     let data_dir = Scratch::new()?;
-    std::fs::write(data_dir.path().join(file), "name: home\n")?;
+    let home = Home::boot(data_dir.path()).await?;
+    let first = Login::read_from(data_dir.path())?;
+    home.stop().await?;
+    let (path, family) = (
+        data_dir.path().join(FILE_NAME),
+        data_dir.path().join(FAMILY),
+    );
+    for (number, content) in ["name: home\n", "name: home\npassword: too-short\n"]
+        .into_iter()
+        .enumerate()
+    {
+        std::fs::write(&path, content)?;
+        std::fs::write(&family, content)?;
+        let home = Home::boot(data_dir.path()).await?;
+        let (_lamp, _display) = a_lamp_is_switched(&home).await?;
+        assert_ne!(Login::read_from(data_dir.path())?, first);
+        assert!(std::fs::read_to_string(&family)?.contains("password: "));
+        home.stop().await?;
+        let which = if number == 0 { "" } else { "-2" };
+        for name in ["device-sign-in", "portal-sign-in"] {
+            let aside = data_dir.path().join(format!("{name}.damaged{which}.txt"));
+            assert_eq!(std::fs::read_to_string(aside)?, content);
+        }
+    }
+    Ok(())
+}
+
+async fn a_file_open_to_others_stops_the_start(file: &str) -> TestResult {
+    let data_dir = Scratch::new()?;
+    let path = data_dir.path().join(file);
+    std::fs::write(&path, "name: home\npassword: aaaa-aaaa-aaaa-aaaa\n")?;
+    std::fs::set_permissions(&path, PermissionsExt::from_mode(0o644))?;
     let config = runtime_config(ServeRole::Server, &settings(NodeRole::Hub, data_dir.path()))?;
     let here = own_address();
     let api_listener = TcpListener::bind((here, 0)).await?;
@@ -1048,10 +1083,10 @@ async fn a_damaged_file_stops_the_start(file: &str) -> TestResult {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn names_and_rooms_that_cannot_be_read_stop_the_start() -> TestResult {
+async fn names_and_rooms_of_a_newer_program_stop_the_start() -> TestResult {
     let data_dir = Scratch::new()?;
     let path = data_dir.path().join(cave_home_hub::FILE_NAME);
-    std::fs::write(&path, "{ \"version\": 1, \"rooms\": [")?;
+    std::fs::write(&path, "{ \"version\": 99 }")?;
     let config = runtime_config(ServeRole::Server, &settings(NodeRole::Hub, data_dir.path()))?;
     let here = own_address();
     let api_listener = TcpListener::bind((here, 0)).await?;
@@ -1076,10 +1111,36 @@ async fn names_and_rooms_that_cannot_be_read_stop_the_start() -> TestResult {
     // Nothing of the hub is left running, and the file is as it was.
     TcpListener::bind(api).await?;
     TcpListener::bind(devices).await?;
-    assert_eq!(
-        std::fs::read_to_string(&path)?,
-        "{ \"version\": 1, \"rooms\": ["
-    );
+    assert_eq!(std::fs::read_to_string(&path)?, "{ \"version\": 99 }");
+    Ok(())
+}
+
+/// Without the names a rule may be about another device than before. So the
+/// home starts, and its rules wait until a person has looked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn damaged_names_and_rooms_are_put_aside_and_the_rules_wait() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let path = data_dir.path().join(cave_home_hub::FILE_NAME);
+    let aside = data_dir.path().join("names-and-rooms.damaged.json");
+    let rules = data_dir.path().join("automations.yaml");
+    std::fs::write(
+        rules,
+        "- alias: Evening\n  triggers:\n    - trigger: time\n      at: \"20:00\"\n  actions:\n    \
+         - action: light.turn_on\n      target:\n        entity_id: light.hall\n",
+    )?;
+    let damaged = "{ \"version\": 1, \"rooms\": [";
+    std::fs::write(&path, damaged)?;
+    // The second time nothing is damaged any more, and nobody has looked yet.
+    for _ in 0..2 {
+        let home = Home::boot(data_dir.path()).await?;
+        assert_eq!(std::fs::read_to_string(&aside)?, damaged);
+        assert_eq!(home.core.automations().list().len(), 0);
+        home.stop().await?;
+    }
+    std::fs::remove_file(&aside)?;
+    let home = Home::boot(data_dir.path()).await?;
+    assert_eq!(home.core.automations().list().len(), 1);
+    home.stop().await?;
     Ok(())
 }
 
