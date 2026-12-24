@@ -56,6 +56,13 @@ fn is_same(node: &Node, there: &Json) -> bool {
     }
 }
 
+/// The same for a whole section: one without anything in it is an empty block
+/// there, whatever stands in the file.
+fn is_the_same_section(node: &Node, there: &Json) -> bool {
+    let is_empty = there.as_object().is_some_and(Map::is_empty);
+    is_same(node, there) || (is_empty && node.items().is_empty())
+}
+
 /// The name of a section with one space in front of the words behind it.
 fn key(name: &str) -> String {
     name.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -66,9 +73,12 @@ fn lines(list: &Json) -> Vec<&str> {
     lines.filter_map(Json::as_str).collect()
 }
 
+/// Sections by their names.
+type Sections = Vec<(String, Node)>;
+
 /// The home of `case` once it has been read here: its sections that are all right,
 /// or `None` if nobody can tell what is in it, and everything that is said about it.
-fn read(case: &Json) -> Result<(Option<Vec<(String, Node)>>, Vec<String>), TestError> {
+fn read(case: &Json) -> Result<(Option<Sections>, Vec<String>), TestError> {
     let files = case["files"].as_object().ok_or("no files")?;
     let files = files
         .iter()
@@ -134,7 +144,7 @@ fn differences(case: &Json, shown: &Json) -> Result<Vec<String>, TestError> {
     expected.extend(own.iter().map(|(name, value)| (key(name), value)));
     for (name, node) in &sections {
         match expected.iter().find(|(other, _)| other == name) {
-            Some((_, value)) if is_same(node, value) => {}
+            Some((_, value)) if is_the_same_section(node, value) => {}
             Some((_, value)) => {
                 let ours = crate::support::shown(node);
                 differences.push(format!("`{name}` is {ours} and not {value}"));

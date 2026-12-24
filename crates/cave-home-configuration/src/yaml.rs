@@ -11,6 +11,7 @@
 
 use crate::files::{Files, MAX_DEPTH};
 use crate::node::{Field, Node, VALUE, Value};
+use crate::packages::{HOME, PACKAGES};
 use crate::problem::{FileName, MOST, Place, Problem, each_once, shown};
 use crate::{Section, WholeFile};
 use granit_parser::{ErrorKind, Event, Marker, Parser, ScalarStyle, ScanError, Span, Tag};
@@ -160,6 +161,8 @@ pub struct Builder<'t, 'f> {
     before: Before,
     /// The file whose name stands behind the name of the section.
     pub(crate) whole: Option<WholeFile>,
+    /// Whether there is a field in the section that can have packages.
+    has_packages: bool,
 }
 
 /// Reads the `text` of the file at `path`.
@@ -186,6 +189,7 @@ pub fn read(files: &mut Files, file: &Arc<FileName>, path: &Path, text: &str, ki
         is_plain: true,
         sections: Vec::new(),
         whole: None,
+        has_packages: false,
     };
     let mut is_readable = true;
     for event in Parser::new_from_str_with_options(text, options) {
@@ -509,6 +513,12 @@ impl Builder<'_, '_> {
             Some(Name::TakeOver(place)) => self.take_over(&place, node),
             Some(Name::Unusable) => {
                 if is_a_section {
+                    // It may be a second one about the home, with packages.
+                    let mut home = self.sections.iter_mut().filter(|one| one.name == HOME);
+                    let home = home.find(|one| one.label.is_none());
+                    if let Some(home) = home {
+                        home.may_have_packages |= self.has_packages;
+                    }
                     // The problem about its name is enough.
                     self.problems.clear();
                     self.forget_the_section();
@@ -552,6 +562,7 @@ impl Builder<'_, '_> {
             return self.unusable_name(&text, place);
         }
         lines.insert(text.clone(), place.line);
+        self.has_packages |= text == PACKAGES && self.open.len() == 2;
         if text == "<<" && plain {
             self.is_plain = false;
             return Name::TakeOver(place);
@@ -617,6 +628,7 @@ impl Builder<'_, '_> {
 
     fn begin_a_section(&mut self) {
         self.whole = None;
+        self.has_packages = false;
         self.before = Before {
             size: self.files.size,
             marked: self.marked_size,
@@ -641,6 +653,9 @@ impl Builder<'_, '_> {
         };
         let mut section = Section::new(name, place, content);
         section.file = self.whole.take();
+        let in_the_file = section.file.as_ref();
+        let in_the_file = in_the_file.is_some_and(|file| file.text.contains(PACKAGES));
+        section.may_have_packages = self.has_packages || in_the_file;
         self.sections.push(section);
         self.begin_a_section();
     }

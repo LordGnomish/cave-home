@@ -16,7 +16,7 @@
 use crate::WholeFile;
 use crate::files::{Failure, SECRETS};
 use crate::nearest::nearest;
-use crate::node::{Field, Node, Origin, VALUE, Value};
+use crate::node::{Field, Node, Origin, Value};
 use crate::problem::{Place, did_you_mean, shown};
 use crate::yaml::{Builder, Kind, Wrong};
 use std::env::{self, VarError};
@@ -229,21 +229,12 @@ impl Builder<'_, '_> {
             }
         }
         let is_a_list = matches!(together, Together::List | Together::MergedList);
-        let of_fields = fields.iter().map(|field| &field.value);
-        let (size, depth) = items.iter().chain(of_fields).fold((VALUE, 0), |all, node| {
-            (all.0 + node.size, all.1.max(node.depth))
-        });
-        Some(Node {
-            place: place.clone(),
-            value: if is_a_list {
-                Value::List(items)
-            } else {
-                Value::Fields(fields)
-            },
-            origin: None,
-            size,
-            depth: depth + 1,
-        })
+        let value = if is_a_list {
+            Value::List(items)
+        } else {
+            Value::Fields(fields)
+        };
+        Some(Node::of(place.clone(), value))
     }
 
     fn secret(&mut self, place: &Place, name: &str) -> Option<Node> {

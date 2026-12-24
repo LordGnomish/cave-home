@@ -1,20 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The files in which a household writes what is in its home.
 //!
-//! They are those of Home Assistant (release 2026.5.2): `configuration.yaml` in
-//! the folder of the home, with a section for each part of it, and whatever that
-//! includes. [`Configuration::read`] gives the sections with everything in its
-//! place: `!include` and its four relatives, `!secret`, `!env_var`, blocks that
-//! are repeated (`*name`) or taken over (`<<`). It does not know what a section
-//! is for. Whoever does reads it field by field ([`Node::block`],
-//! [`Findings`]), or as a text of its own ([`Node::written`]).
+//! They are those of Home Assistant, in the release that `parity.manifest.toml`
+//! names: `configuration.yaml` in the folder of the home, with a section for each
+//! part of it, and whatever that includes. [`Configuration::read`] gives the
+//! sections with everything in its place: `!include` and its four relatives,
+//! `!secret`, `!env_var`, blocks that are repeated (`*name`) or taken over (`<<`),
+//! and the packages. It does not know what a section is for. Whoever does reads it
+//! field by field ([`Node::block`], [`Findings`]), or as a text of its own
+//! ([`Node::written`]).
+//!
+//! # Packages
+//!
+//! What is about one thing can stand in one place: `packages: !include_dir_named
+//! packages` in the section `homeassistant` takes the sections in each file of that
+//! folder into those of the home. Then the file `packages/bath.yaml` has the lamp of
+//! the bathroom, its timer and its rules, and whoever reads the sections finds them
+//! with all others.
 //!
 //! # A mistake
 //!
 //! Everything a person has to change is a [`Problem`]: the file, the line in it
 //! and a sentence with what to write instead. It belongs to the section in which
 //! it stands, and the others are as they would be without it. Only a mistake
-//! after which nobody can tell where a section begins is one of the whole file.
+//! after which nobody can tell where a section begins, or what is in the packages,
+//! is one of the whole file.
 //!
 //! # Secrets
 //!
@@ -54,6 +64,7 @@ mod hiding;
 mod include;
 mod nearest;
 mod node;
+mod packages;
 mod problem;
 mod written;
 mod yaml;
@@ -67,6 +78,7 @@ pub use written::{Secrets, Written, text_of};
 
 use files::{Failure, Files};
 use hiding::Hiding;
+use packages::{Together, Usual};
 use problem::{FileName, shown};
 use std::fmt::{self, Debug, Formatter};
 use std::path::{Path, PathBuf};
@@ -79,10 +91,12 @@ pub const FILE_NAME: &str = "configuration.yaml";
 /// default is one without a section.
 #[derive(Clone, Default)]
 pub struct Configuration {
-    /// In the order of the file.
+    /// In the order of the file, and then those that only the packages have.
     pub sections: Vec<Section>,
     /// Every file that has been read, in this order.
     pub files: Vec<HomeFile>,
+    /// What there is to know about the files, and no mistake.
+    pub notes: Vec<Problem>,
     hiding: Hiding,
 }
 
@@ -102,6 +116,8 @@ pub struct Section {
     /// automations.yaml`. It is there as well if that file has a mistake, and
     /// that is then the only one of the section.
     pub file: Option<WholeFile>,
+    /// Whether there may be packages in it, also if it has a mistake.
+    may_have_packages: bool,
 }
 
 /// A file that is a section as a whole.
@@ -121,39 +137,55 @@ impl Configuration {
     ///
     /// # Errors
     /// The file cannot be read, or nobody can tell where its sections begin and
-    /// end: everything that a person has to change, and never an empty list.
+    /// end, or what is in its packages: everything that a person has to change, and
+    /// never an empty list.
     pub fn read(folder: &Path) -> Result<Option<Self>, Vec<Problem>> {
-        Self::read_as(folder, FILE_NAME)
+        Self::read_with(folder, &[])
     }
 
-    /// The same for the file with this `name`, which has the same form.
+    /// The same for a home in which some sections have a file of their own, by their
+    /// names: `automation` has its rules in `automations.yaml`, say. If a package
+    /// has such a section and [`FILE_NAME`] has none, that file counts with it. In
+    /// a home without such a package it is for the caller to read.
+    ///
+    /// # Errors
+    /// Those of [`read`](Self::read).
+    pub fn read_with(folder: &Path, usual: &[(&str, &str)]) -> Result<Option<Self>, Vec<Problem>> {
+        Self::read_file(folder, FILE_NAME, usual)
+    }
+
+    /// The same as [`read`](Self::read) for the file with this `name`, which has the
+    /// same form.
     ///
     /// # Errors
     /// Those of [`read`](Self::read).
     pub fn read_as(folder: &Path, name: &str) -> Result<Option<Self>, Vec<Problem>> {
+        Self::read_file(folder, name, &[])
+    }
+
+    fn read_file(
+        folder: &Path,
+        name: &str,
+        usual: &[(&str, &str)],
+    ) -> Result<Option<Self>, Vec<Problem>> {
         let mut files = Files::new(folder);
         let read = match files.home(&folder.join(name)) {
             Ok(read) => read,
             Err(Failure::Missing) => return Ok(None),
-            Err(why) => {
-                let file = Arc::new(FileName {
-                    name: name.to_owned(),
-                    number: 0,
-                });
-                let place = Place {
-                    file,
-                    line: 0,
-                    column: 0,
-                };
-                return Err(vec![Problem::new(&place, why.of_the_home())]);
-            }
+            Err(why) => return Err(vec![Problem::new(&place_of(name), why.of_the_home())]),
         };
         if !read.problems.is_empty() {
             return Err(read.problems);
         }
+        let of_a_file = |section: &str| {
+            let (_, file) = usual.iter().find(|(known, _)| *known == section)?;
+            whole_file(&mut files, folder, file)
+        };
+        let Together { sections, notes } = packages::put_together(read.sections, of_a_file)?;
         let secrets = files.secrets();
         Ok(Some(Self {
-            sections: read.sections,
+            sections,
+            notes,
             files: files.opened,
             hiding: Hiding::of(secrets, files.variables),
         }))
@@ -189,6 +221,7 @@ impl Section {
             place,
             content,
             file: None,
+            may_have_packages: false,
         }
     }
 
@@ -207,6 +240,30 @@ impl Section {
     }
 }
 
+/// What is in the file `name` in the `folder` of the home, `None` if there is none.
+fn whole_file(files: &mut Files, folder: &Path, name: &str) -> Usual {
+    let content = match files.content(&folder.join(name)) {
+        Ok(content) => content,
+        Err(Failure::Missing) => return None,
+        Err(why) => {
+            let place = place_of(name);
+            return Some(Err(vec![Problem::new(&place, why.of_the_home())]));
+        }
+    };
+    let node = content.node.clone();
+    Some(node.ok_or_else(|| content.problems.clone()))
+}
+
+/// The file `name` in the folder of the home, as a whole.
+fn place_of(name: &str) -> Place {
+    let name = name.to_owned();
+    Place {
+        file: Arc::new(FileName { name, number: 0 }),
+        line: 0,
+        column: 0,
+    }
+}
+
 fn name_and_label(key: &str) -> (&str, Option<&str>) {
     match key.trim().split_once(' ') {
         Some((name, label)) => (name, Some(label)),
@@ -219,6 +276,7 @@ impl Debug for Configuration {
         f.debug_struct("Configuration")
             .field("sections", &self.sections)
             .field("files", &self.files)
+            .field("notes", &self.notes)
             .finish_non_exhaustive()
     }
 }

@@ -106,6 +106,35 @@ impl Node {
         }
     }
 
+    /// A list or a block at `place`, with what is in it.
+    pub(crate) fn of(place: Place, value: Value) -> Self {
+        let (mut size, mut depth) = (VALUE, 0);
+        let mut add = |node: &Self| {
+            size += node.size;
+            depth = depth.max(node.depth);
+        };
+        match &value {
+            Value::List(items) => items.iter().for_each(add),
+            Value::Fields(fields) => fields.iter().for_each(|field| add(&field.value)),
+            Value::Nothing | Value::Text { .. } => {}
+        }
+        Self {
+            place,
+            value,
+            origin: None,
+            size,
+            depth: depth + 1,
+        }
+    }
+
+    /// The fields of a block, none of anything else.
+    pub(crate) fn into_fields(self) -> Vec<Field> {
+        match self.value {
+            Value::Fields(fields) => fields,
+            _ => Vec::new(),
+        }
+    }
+
     /// What stands for everything in the file `name`, for whoever writes a section
     /// ([`text_of`](crate::text_of)): `!include name`. The file is not read, and
     /// nothing of it is in here. `place` is where it is asked for.
@@ -146,15 +175,8 @@ impl Node {
     #[must_use]
     pub fn list_of(nodes: &[&Self]) -> Option<Self> {
         let items = nodes.iter().flat_map(|node| node.items()).cloned();
-        let items: Vec<Self> = items.collect();
-        let depth = items.iter().map(|item| item.depth).max();
-        Some(Self {
-            place: nodes.first()?.place.clone(),
-            origin: None,
-            size: VALUE + items.iter().map(|item| item.size).sum::<usize>(),
-            depth: depth.unwrap_or_default() + 1,
-            value: Value::List(items),
-        })
+        let place = nodes.first()?.place.clone();
+        Some(Self::of(place, Value::List(items.collect())))
     }
 
     /// This block without the fields with these `names`.

@@ -77,7 +77,7 @@ fn a_file_that_is_usual_for_a_section_counts_next_to_the_packages() -> TestResul
             "[] [{alias: \"Drain it\"}]",
         ),
         // Nobody asks for that file here.
-        ("", "timer: {tea: }\n", Some(own), ""),
+        ("", "timer:\n  tea:\n", Some(own), ""),
     ] {
         let main = format!("{HOME}{main}");
         let mut files = vec![
@@ -109,7 +109,7 @@ fn a_mistake_in_the_usual_file_is_one_of_its_section() -> TestResult {
         ("configuration.yaml", HOME),
         (
             "packages/a.yaml",
-            "automation: [{alias: Tea}]\ntimer: {tea: }\n",
+            "automation: [{alias: Tea}]\ntimer:\n  tea:\n",
         ),
         ("automations.yaml", "- alias: \"Good night\n"),
     ])?;
@@ -155,7 +155,7 @@ fn packages_in_a_file_with_another_mistake() -> TestResult {
             "configuration.yaml",
             "homeassistant: !include home.yaml\nlight: []\n",
         ),
-        ("packages/a.yaml", "timer: {tea: }\n"),
+        ("packages/a.yaml", "timer:\n  tea:\n"),
         (
             "home.yaml",
             "name: A\nname: B\npackages: !include_dir_named packages\n",
