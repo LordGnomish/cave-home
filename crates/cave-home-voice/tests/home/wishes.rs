@@ -172,3 +172,20 @@ fn nothing_opens_for_people_without_a_question() -> TestResult {
     );
     Ok(())
 }
+
+/// Somebody puts a whole letter into the line.
+#[test]
+fn a_letter_is_no_wish_and_is_answered_at_once() -> TestResult {
+    let family = Family::speaking(Lang::En)?;
+    let house = House::of(&family.home);
+    let begun = std::time::Instant::now();
+    for words in [30, 40, 41, 20_000] {
+        let letter = "turn on the lamp in the kitchen ".repeat(words / 7 + 1);
+        let letter: Vec<&str> = letter.split(' ').take(words).collect();
+        let heard = house.hear(&letter.join(" "), Lang::En);
+        assert_eq!(heard, Heard::NotUnderstood, "{words} words");
+    }
+    // Far more than it takes, and far less than without a limit.
+    assert!(begun.elapsed().as_secs() < 20, "{:?}", begun.elapsed());
+    Ok(())
+}

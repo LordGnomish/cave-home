@@ -56,6 +56,10 @@ pub enum Told {
     },
 }
 
+/// No wish has more words than this. Every way to divide them is tried, and there
+/// are ever more of those the longer a text is.
+const MOST_WORDS: usize = 40;
+
 /// The things that a sentence is about.
 struct Meant<'h> {
     things: Vec<&'h Thing>,
@@ -83,6 +87,9 @@ impl House {
             if words.len() > nicely.len() && words.iter().zip(*nicely).all(|(a, b)| a == b) {
                 words.drain(..nicely.len());
             }
+        }
+        if words.len() > MOST_WORDS {
+            return Heard::NotUnderstood;
         }
         let names = Names::of(self, lang);
         let mut heard: Vec<(bool, Rank, Heard)> = Vec::new();
