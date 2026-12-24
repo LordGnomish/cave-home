@@ -363,6 +363,7 @@ fn what_a_person_typed_is_text_too() -> TestResult {
             Entry::Later { name: &name },
             Entry::Failed { name: &name },
             Entry::NoCookie { name: &name },
+            Entry::OutForNow { name: &name },
         ] {
             let page = html::document(&pages.sign_in(entry))?;
             let field = page

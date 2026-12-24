@@ -118,8 +118,10 @@ fn a_button_is_half_a_degree() -> TestResult {
             [further("16"), further("16.5")],
         ),
         (30.0, None, Some((16.0, 30.0)), [further("29.5"), end("30")]),
-        // It was set at the device, below what it lets others set.
+        // It was set at the device, below what it lets others set,
         (5.0, None, None, [end("5"), further("7")]),
+        // and above that.
+        (25.0, None, Some((16.0, 24.0)), [further("24"), end("25")]),
     ] {
         let mut state = heater();
         state.numbers.retain(|(name, _)| name != "temperature");
@@ -209,6 +211,25 @@ fn a_thermostat_can_stay_between_two_temperatures() -> TestResult {
         ["21°", "19°", "24.5°"],
         "how warm it is is there once"
     );
+    // Whoever sets both in a row sets both: each form has the other one as well,
+    // and the script knows where that is by now.
+    for form in panel.all("form") {
+        let field = |name: &str| {
+            let mut fields = form.all("input").into_iter();
+            fields.find(|one| one.get("name") == Some(name))
+        };
+        let word = field("action").and_then(|one| one.get("value"));
+        let expected = match word {
+            Some("low") => ("24.5", "high"),
+            Some("high") => ("19", "low"),
+            _ => return Err(format!("a form for {word:?}").into()),
+        };
+        let other = field("other").ok_or("nothing about the other one")?;
+        assert_eq!(other.get("type"), Some("hidden"));
+        let says = (other.get("value"), other.get("data-of"));
+        assert_eq!(says, (Some(expected.0), Some(expected.1)));
+        assert!(panel.by_id(expected.1).is_some());
+    }
     // Neither goes beyond the other.
     for (id, least, most) in [("low", "7", "24.5"), ("high", "19", "35")] {
         let field = panel.by_id(id).ok_or("no field")?;
