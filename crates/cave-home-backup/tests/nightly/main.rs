@@ -359,7 +359,9 @@ async fn a_home_that_finds_the_command_at_its_copies_waits_for_it_only() -> Test
     sleep(QUIET).await;
     assert_eq!(living.copies()?, [""; 0]);
     assert!(living.events().is_empty());
-    let problem = living.until_state(PROBLEM, |_| true).await?;
+    let problem = living
+        .until_state(PROBLEM, |state| state.state != "unknown")
+        .await?;
     assert_eq!(problem.state, "off");
     drop(command);
     let events = living.until_events(1).await?;
@@ -378,8 +380,11 @@ async fn a_home_that_waits_for_the_command_is_in_no_hurry() -> TestResult {
     living.choose()?;
     let command = living.at_the_copies()?;
     let nightly = living.start_looking_every(WAIT * 60)?;
-    // It has looked once, and does not look by itself again in this test.
-    living.until_state(PROBLEM, |_| true).await?;
+    // It has looked once, and does not look by itself again in this test. Until
+    // then its state is `unknown`.
+    living
+        .until_state(PROBLEM, |state| state.state == "off")
+        .await?;
     living.hands.pass(Duration::from_secs(11 * 60));
     let error = nightly.copy_now().await.err();
     assert!(matches!(error, Some(BackupError::Busy)), "{error:?}");

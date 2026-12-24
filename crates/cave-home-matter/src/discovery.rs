@@ -11,7 +11,7 @@ use crate::error::{MatterError, Result};
 use crate::session::Timing;
 use mdns_sd::{IfKind, ResolvedService, ScopedIp, ServiceDaemon, ServiceEvent};
 use parking_lot::Mutex;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::net::{IpAddr, SocketAddr, SocketAddrV6};
 use std::sync::Arc;
@@ -37,7 +37,7 @@ pub enum Kind {
 impl Kind {
     const ALL: [Self; 2] = [Self::Waiting, Self::Member];
 
-    const fn service(self) -> &'static str {
+    pub(crate) const fn service(self) -> &'static str {
         match self {
             Self::Waiting => "_matterc._udp.local.",
             Self::Member => "_matter._tcp.local.",
@@ -115,8 +115,8 @@ type Seen = BTreeMap<(Kind, String), Announcement>;
 #[derive(Clone)]
 pub struct Network {
     seen: Arc<watch::Sender<Seen>>,
-    /// How the names of the members begin that are kept, if not all are.
-    only: Arc<Mutex<Option<String>>>,
+    /// The names of the members that are kept, in capitals, if not all are.
+    only: Arc<Mutex<Option<BTreeSet<String>>>>,
     /// Kept for as long as somebody asks for devices.
     looking: Option<Arc<Looking>>,
 }
@@ -208,22 +208,39 @@ impl Network {
     /// A device has said that it is there.
     pub fn announce(&self, kind: Kind, device: Announcement) {
         let name = device.instance.to_ascii_uppercase();
-        let is_ours = |home: &String| name.starts_with(home);
-        if kind == Kind::Waiting || self.only.lock().as_ref().is_none_or(is_ours) {
+        let is_kept = |only: &BTreeSet<String>| only.contains(&name);
+        if kind == Kind::Waiting || self.only.lock().as_ref().is_none_or(is_kept) {
             put(&self.seen, kind, device);
         }
     }
 
-    /// Keep only the members of the home `home` from now on. A device has a
-    /// name for each home it is in, and those of the others are of no use.
-    pub fn keep_only(&self, home: u64) {
-        let ours = format!("{home:016X}-");
+    /// Keep only the members with these names from now on, and those that
+    /// [`keep`](Self::keep) adds. Everybody can announce others, and a device
+    /// has a name for each home it is in.
+    pub fn keep_only(&self, instances: impl IntoIterator<Item = String>) {
+        let only = instances.into_iter().map(|name| name.to_ascii_uppercase());
+        let only: BTreeSet<String> = only.collect();
+        *self.only.lock() = Some(only.clone());
         self.seen.send_if_modified(|seen| {
             let before = seen.len();
-            seen.retain(|(kind, name), _| *kind == Kind::Waiting || name.starts_with(&ours));
+            seen.retain(|(kind, name), _| *kind == Kind::Waiting || only.contains(name));
             seen.len() != before
         });
-        *self.only.lock() = Some(ours);
+    }
+
+    /// Keep the member `instance` as well, from before it announces itself.
+    pub fn keep(&self, instance: &str) {
+        if let Some(only) = &mut *self.only.lock() {
+            only.insert(instance.to_ascii_uppercase());
+        }
+    }
+
+    /// Nobody wants to know any more where the member `instance` is.
+    pub fn let_go(&self, instance: &str) {
+        if let Some(only) = &mut *self.only.lock() {
+            only.remove(&instance.to_ascii_uppercase());
+            remove(&self.seen, Kind::Member, instance);
+        }
     }
 
     /// A device has said that it is not there any more.

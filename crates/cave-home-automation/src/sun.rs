@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Astral (Apache-2.0): copyright Simon Kennedy and the authors of Astral
 //! Where the sun stands over a place, and when it rises and sets there.
 //!
 //! The formulas are those of the solar calculator of NOAA

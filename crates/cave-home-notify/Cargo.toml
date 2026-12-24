@@ -57,7 +57,7 @@ cave-home-core       = { path = "../cave-home-core", optional = true }
 
 # Passwords are kept as Argon2id, by the implementation of RustCrypto.
 argon2      = { version = "0.6", optional = true }
-base64      = { version = "0.22", optional = true }
+base64      = { version = "0.23", optional = true }
 # The names and values behind the `?` of an address, as browsers write them.
 form_urlencoded = { version = "1", optional = true }
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink"], optional = true }
@@ -81,7 +81,7 @@ socket2     = { version = "0.6", features = ["all"], optional = true }
 thiserror   = { version = "2", optional = true }
 time        = { version = "0.3", features = ["formatting", "macros", "parsing"], optional = true }
 tokio       = { version = "1", features = ["rt", "net", "io-util", "sync", "macros", "time"], optional = true }
-tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake"], optional = true }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"], optional = true }
 tracing     = { version = "0.1", optional = true }
 
 [dev-dependencies]
@@ -89,7 +89,7 @@ tracing     = { version = "0.1", optional = true }
 rcgen        = { version = "0.13", default-features = false, features = ["ring", "pem"] }
 tokio        = { version = "1", features = ["rt-multi-thread", "net", "io-std", "io-util", "macros", "sync", "test-util", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
-base64       = "0.22"
+base64       = "0.23"
 reqwest      = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 
 [[example]]
