@@ -8,20 +8,20 @@ earth.
 **Your home asks nobody before you write this**, in `configuration.yaml`, in the
 data folder of your home:
 
-```yaml
+```text
 homeassistant:
   latitude: 59.91
   longitude: 10.75
 
 weather:
   service: met.no
-  contact: somebody@example.org
+  contact: YOUR MAIL ADDRESS
 ```
 
 | Field | |
 | ----- | --- |
 | `service` | who is asked. There is only `met.no`. |
-| `contact` | your own mail address, or a page that says how to reach you. MET Norway wants to be able to write to whoever asks, if something goes wrong. |
+| `contact` | your own mail address, or a page that says how to reach you. MET Norway wants to be able to write to whoever asks, if something goes wrong. An address that is only an example is refused. |
 
 Read [the terms of MET Norway](https://api.met.no/doc/TermsOfService) first. With
 this section you say that you accept them.

@@ -8,6 +8,9 @@ use std::fmt;
 /// No address of a mailbox is longer (RFC 5321, section 4.5.3.1).
 const LONGEST: usize = 254;
 
+/// The names that stand in examples, and belong to nobody (RFC 2606, section 3).
+const EXAMPLES: [&str; 3] = ["example.com", "example.net", "example.org"];
+
 /// A mail address, or the address of a page that names one. The service hears it
 /// with each request, and nobody else: it is in no message and in no line of the
 /// log.
@@ -22,7 +25,7 @@ impl fmt::Debug for Contact {
 
 impl Contact {
     /// # Errors
-    /// `text` is neither of the two.
+    /// `text` is neither of the two, or only an example.
     pub fn new(text: &str) -> Result<Self, WeatherError> {
         let text = text.trim();
         // It stands between brackets in a line of the request.
@@ -30,9 +33,17 @@ impl Contact {
         let is_one = text.len() <= LONGEST
             && text.bytes().all(is_plain)
             && (is_mail_address(text) || is_page(text));
-        is_one
-            .then(|| Self(text.to_owned()))
-            .ok_or(WeatherError::Contact)
+        if !is_one {
+            return Err(WeatherError::Contact);
+        }
+        let host = text.split_once('@').map(|(_, host)| host.to_owned());
+        let host = host.or_else(|| Url::parse(text).ok()?.host_str().map(str::to_owned));
+        let host = host.unwrap_or_default().to_ascii_lowercase();
+        let example = EXAMPLES.into_iter().find(|example| *example == host);
+        example.map_or_else(
+            || Ok(Self(text.to_owned())),
+            |example| Err(WeatherError::Example(example)),
+        )
     }
 
     /// For the note that only the home can read.

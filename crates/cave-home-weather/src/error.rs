@@ -23,6 +23,12 @@ pub enum WeatherError {
          the address of a page"
     )]
     Contact,
+    /// Somebody has copied it from a page.
+    #[error(
+        "nobody can be reached at an address of `{0}`, which is only an example — write your own \
+         mail address, or the address of your own page"
+    )]
+    Example(&'static str),
     /// The program has called it from outside of its Tokio runtime.
     #[error("your home could not begin to look after the weather")]
     NoRuntime,

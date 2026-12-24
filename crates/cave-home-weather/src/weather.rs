@@ -6,7 +6,7 @@
 
 use crate::ask::{self, Answer, Failure, Trouble};
 use crate::forecast::{Forecast, moment};
-use crate::kept::{Kept, Shelf};
+use crate::kept::{FILE, Kept, Shelf};
 use crate::pace;
 use crate::service::{answer, get_forecasts};
 use crate::{ATTRIBUTION, Contact, WeatherConfig, WeatherError};
@@ -145,7 +145,14 @@ impl Weather {
         let folder = home.file_path().parent().map(Path::to_owned);
         let shelf = Shelf::below(&folder.unwrap_or_default());
         let forgotten = spawn_blocking(move || shelf.forget()).await;
-        forgotten.map_err(|_| WeatherError::Stopped)
+        if let Err(error) = forgotten.map_err(|_| WeatherError::Stopped)? {
+            tracing::warn!(
+                target: "cave_home_weather",
+                "the forecast for your home is still on its disk, in `{FILE}`, and cannot be \
+                 deleted ({error}) — delete it by hand"
+            );
+        }
+        Ok(())
     }
 
     /// Stop, and wait until nothing goes on any more. `weather.home` is not
@@ -350,19 +357,22 @@ impl Asker {
             let mut is_refused = false;
             // What there is of a new forecast, if this was an answer.
             let (new, is_kept) = match answer {
-                Ok(answer) => match self.read(answer).await {
-                    Ok((new, wait)) => {
-                        pause = wait;
-                        self.succeed();
-                        self.kept.answered = Some(second);
-                        (Some(new), true)
+                Ok(answer) => {
+                    let named = answer.named.clone();
+                    match self.read(answer).await {
+                        Ok((new, wait)) => {
+                            pause = wait;
+                            self.succeed();
+                            self.kept.answered = Some(second);
+                            (Some(new), true)
+                        }
+                        Err(trouble) => {
+                            self.fail(&trouble);
+                            pause = pace::after_nothing(&named, self.failures);
+                            (None, true)
+                        }
                     }
-                    Err(trouble) => {
-                        self.fail(&trouble);
-                        pause = pace::after_silence(self.failures);
-                        (None, true)
-                    }
-                },
+                }
                 Err(Failure { trouble, wait }) => {
                     self.fail(&trouble);
                     let is_a_no = matches!(trouble, Trouble::Unwanted | Trouble::Pause);

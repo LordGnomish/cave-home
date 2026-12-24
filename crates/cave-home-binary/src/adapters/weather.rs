@@ -11,7 +11,7 @@
 use super::{Adapter, NotNow, With};
 use crate::configuration::{HomeSettings, Reading, Section};
 use cave_home_configuration::Expected;
-use cave_home_weather::{Contact, Weather, WeatherConfig};
+use cave_home_weather::{Contact, Weather, WeatherConfig, WeatherError};
 
 /// The services that a home can ask: the Norwegian Meteorological Institute.
 const SERVICES: [&str; 1] = ["met.no"];
@@ -24,8 +24,22 @@ impl Adapter for Sky {
     type Settings = Option<WeatherConfig>;
     type Running = Option<Weather>;
 
-    fn read(reading: &mut Reading, _: &HomeSettings) -> Option<Self::Settings> {
-        let config = reading.section("weather", weather);
+    fn read(reading: &mut Reading, home: &HomeSettings) -> Option<Self::Settings> {
+        let config = reading.section("weather", |section| {
+            let config = weather(section)?;
+            let nowhere = section.nodes.first().filter(|_| home.place.is_none());
+            if let Some(node) = nowhere {
+                // It is no mistake in this section.
+                let what = "your home does not know where it is, and so not which weather it \
+                            has — give it its latitude and longitude in `homeassistant`";
+                section.found.note(&node.place, what);
+            }
+            Some(config)
+        });
+        // Nobody can be asked then, and nothing is forgotten.
+        if config.is_some() && home.place.is_none() {
+            return None;
+        }
         let is_in_doubt = reading.is_in_doubt("weather") || reading.has_nearly("weather");
         (config.is_some() || !is_in_doubt).then_some(config)
     }
@@ -61,17 +75,25 @@ fn weather(section: &Section<'_>) -> Option<WeatherConfig> {
     let contact = block.needed("contact", |node| {
         let expected =
             Expected::Said("a mail address at which the service can reach you, or a page");
-        Contact::new(node.to_text()?).map_err(|_| expected)
+        match Contact::new(node.to_text()?) {
+            Ok(contact) => Ok(Some(contact)),
+            Err(error @ WeatherError::Example(_)) => {
+                section.found.problem(&node.place, error.to_string());
+                Ok(None)
+            }
+            Err(_) => Err(expected),
+        }
     });
     block.finish();
     service?;
-    Some(WeatherConfig::new(contact?))
+    Some(WeatherConfig::new(contact??))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::configuration::testing::{home_with, told};
+    use cave_home_automation::place::Place;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -80,7 +102,11 @@ mod tests {
 
     fn read(text: &str) -> std::io::Result<Read> {
         let mut reading = home_with(text)?;
-        let settings = Sky::read(&mut reading, &HomeSettings::default());
+        let home = HomeSettings {
+            place: Place::new(59.91, 10.75, 0.0).ok(),
+            ..HomeSettings::default()
+        };
+        let settings = Sky::read(&mut reading, &home);
         Ok((settings, told(reading)))
     }
 
@@ -119,6 +145,13 @@ mod tests {
                     "line 2: `service` cannot be `yr`; it can be `met.no`",
                     "line 3: `contact` needs a mail address at which the service can reach you, \
                      or a page, not `somebody`",
+                ],
+            ),
+            (
+                "weather: {service: met.no, contact: somebody@example.org}\n",
+                &[
+                    "line 1: nobody can be reached at an address of `example.org`, which is only \
+                   an example — write your own mail address, or the address of your own page",
                 ],
             ),
             (

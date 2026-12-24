@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The file in the folder of the home.
-const FILE: &str = "weather-kept.json";
+pub const FILE: &str = "weather-kept.json";
 
 /// Where the forecast of a home is kept. A clone is the same place.
 #[derive(Debug, Clone)]
@@ -66,11 +66,18 @@ impl Shelf {
     }
 
     /// Forget the forecast, and where it is from.
-    pub fn forget(&self) {
+    ///
+    /// # Errors
+    /// It is still there.
+    pub fn forget(&self) -> io::Result<()> {
         for file in [&self.file, &self.file.with_extension("new")] {
-            // Nearly always there is none.
-            let _ = fs::remove_file(file);
+            match fs::remove_file(file) {
+                // Nearly always there is none.
+                Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
         }
+        Ok(())
     }
 
     /// # Errors
