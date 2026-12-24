@@ -8,7 +8,7 @@
 //! checks whether tonight's recipe can actually be made — all in plain language
 //! in EN / DE / TR.
 //!
-//! There is **no clock and no network**: the caller supplies "today" as an
+//! There is **no clock and no network** in the engine: the caller supplies "today" as an
 //! integer day number, so every function here is pure and deterministic. The
 //! domain model is implemented first-party from Grocy-class *semantics* (food /
 //! medicine / battery inventory, chores, shopping list, recipes) — no Grocy PHP
@@ -24,9 +24,11 @@
 //! - [`chore`] — recurring chores: due / next-due math, assignment, due-list.
 //! - [`recipe`] — "can we make it?" + shortfall shopping list.
 //! - [`label`] — the localisation surface (Charter §6.3, ADR-007).
+//! - [`home`] — the lists of a home that runs, with their files and services. It
+//!   is the one part with a clock and a disk; the others stay pure.
 //!
 //! **Barcode lookup + product-database import**, the **Grocy REST API-compat
-//! layer**, **persistent storage**, and **cave-home-core / cave-home-calendar
+//! layer**, **storage for what is in stock and for chores**, and **cave-home-core / cave-home-calendar
 //! integration** (chore reminders as calendar/notify events) are
 //! storage/network-bound and deferred to Phase 1b — each is enumerated in
 //! `parity.manifest.toml` `[[unmapped]]` with an ADR-026 disposition. They feed

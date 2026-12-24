@@ -111,6 +111,10 @@ spec = "The page with the next days: every calendar of the home, but no group of
 ours = "src/days.rs, src/site/days.rs"
 
 [[mapped]]
+spec = "The page of a list: what is left as it came, and what is done with the newest first, 500 entries at most. Its forms call todo.add_item, update_item, remove_item and remove_completed_items. What is on the list and still to do is not written down once more, and an entry that is gone meanwhile is no error"
+ours = "src/lists.rs, src/site/list.rs"
+
+[[mapped]]
 spec = "Signing out, here or everywhere: the sessions end with their open pages, and the browser drops the cookie. The answer waits until it is written down: a file that cannot be written is removed, and if that is not possible either they are out until the next start, and the page for signing in says so. Whoever knows the password can sign in again"
 ours = "src/site/sign_out.rs, src/register.rs::Register, src/kept.rs::KeptFile"
 

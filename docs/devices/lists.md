@@ -15,6 +15,14 @@ todo:
 `Shopping` is `todo.shopping` in your rules, and `Things to do` is
 `todo.things_to_do`. The state is how many entries are left.
 
+## The page
+
+At the top of the page of your home there is a link to each list. On its page there
+is a field for one more entry. Press an entry to tick it off, and press it once more
+to put it back; the cross takes it out. What is on the list already is not written
+down twice. The page does not change by itself: load it again to see what the others
+have written since.
+
 ## Rules
 
 This one writes down the tablets for the dishwasher when somebody presses the button

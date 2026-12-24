@@ -143,6 +143,10 @@ spec = "The page with the next days: what a server has read in the calendars, wi
 ours = "src/page/days.rs::{DaysView,Day,Planned}"
 
 [[mapped]]
+spec = "The page of a list: a field for one more entry, a wide button that ticks an entry off or puts it back, one that takes it out, and one for everything that is done; until when and what else somebody has written. Every button is a form. The home has a link to each list"
+ours = "src/page/list.rs::{ListView,ListEntry,Due,ListLink} + src/serving.rs::{ListWish,list_at,list_of}"
+
+[[mapped]]
 spec = "Another name for a device or a room, another room or a new one for a device and what belongs to it, and signing out here or everywhere. All of it are forms that leave the page. Whoever writes is not disturbed while the page renews itself, and what is open stays open"
 ours = "src/page/names.rs + src/page/sign_out.rs + src/serving.rs::{RENAME,LONGEST_NAME,SignOut} + assets/portal.js"
 

@@ -27,6 +27,7 @@ port_method      = "spec-based (first-party domain model from Grocy-class semant
 upstream_license = "MIT"
 spec_sources     = [
     "Grocy public feature documentation — inventory (food/medicine/battery), chores, shopping list, recipes (behavioural semantics only; ADR-026 [ASSUMPTION] behavioural-port note)",
+    "home-assistant/core 2026.12.3 (Apache-2.0) — homeassistant/components/todo/{services,entity,const}.py, homeassistant/components/local_todo/todo.py: fields, answers and errors of the services; no code taken",
     "ADR-026 — household management scope: inventory + chores + shopping + recipes as one integrated pillar",
     "Charter §6.3 / ADR-007 — grandma-friendly localised UX (EN/DE/TR) from M1",
 ]
@@ -87,6 +88,10 @@ spec = "Recipe stock-check: can-we-make-it + shortfall shopping list"
 ours = "src/recipe.rs::can_make"
 
 [[mapped]]
+spec = "The lists of a home that runs, as Home Assistant 2026.12.3 has them (todo, local_todo): a todo.… with the number of entries that are left as its state, and add_item, update_item, remove_item, remove_completed_items and get_items with their fields. Each list is a file in the folder of the home, written whole before a change counts; one that cannot be read is left as it is"
+ours = "src/home/"
+
+[[mapped]]
 spec = "Grandma-friendly EN/DE/TR localisation surface (Charter §6.3, ADR-007)"
 ours = "src/label.rs::Lang + per-module line()/reminder()/summary()"
 
@@ -103,9 +108,14 @@ priority = "phase-1b"
 note     = "ADR-026: exposing the same data model over a compatible HTTP surface (so existing Grocy mobile clients keep working) is a network/transport layer over this engine. Deferred until the engine's types are stable; no domain logic lives there."
 
 [[unmapped]]
-area     = "Persistent storage (inventory / chore / shopping-list store)"
+area     = "Persistent storage (inventory / chore store)"
 priority = "phase-1b"
-note     = "ADR-026: the MVP engine is pure and storage-neutral. A filesystem-backed store (also needed for recipe photos per ADR-026) lands in Phase 1b; it loads/saves Product/Chore values the engine already validates."
+note     = "ADR-026: the MVP engine is pure and storage-neutral; the lists that a family writes have their files (src/home/shelf.rs). A filesystem-backed store (also needed for recipe photos per ADR-026) lands in Phase 1b; it loads/saves Product/Chore values the engine already validates."
+
+[[unmapped]]
+area     = "What else Home Assistant has for lists"
+priority = "phase-1b"
+note     = "Another order of the entries (todo/item/move, a command of its page), the triggers todo.item_added, todo.item_completed and todo.item_removed, which name the entries, and lists that somebody else keeps. A rule can go by the state, which is how many entries are left. The engine for what runs low (src/shopping.rs) does not write into a list yet."
 
 [[unmapped]]
 area     = "cave-home-core entity/state integration"
@@ -128,6 +138,10 @@ priority = "permanent"
 note     = "ADR-026 [ASSUMPTION] + Charter §7 always-latest / §8 no-backcompat: the port is behavioural (first-party idiomatic Rust), not a literal PHP translation. There will never be a PHP-runtime compatibility mode and no backward-compat with Grocy's internal schema."
 
 # ---- spec_test (designed from semantics / ADR-026 scope) -------------------
+
+[[spec_test]]
+designed_for = "The lists of a home through its services and its files: every field and every error, a restart, files that nobody can read, a disk that takes nothing, everybody at once, the stop"
+ours         = "tests/home/"
 
 [[spec_test]]
 designed_for = "Stock consume/purchase/open + over-consume error + zero-floor"
