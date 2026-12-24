@@ -366,6 +366,8 @@ struct Known {
     since: Instant,
     /// Told when it says something: a sleeping device can be reached then.
     awake: Arc<Notify>,
+    /// Held by everything that waits for it to take a message or to answer.
+    wanted: Arc<()>,
     /// Whether somebody is asking it what it is.
     interviewed: bool,
     /// How often it has joined as if for the first time. What it was told
@@ -424,6 +426,7 @@ impl Known {
             heard: None,
             since: Instant::now(),
             awake: Arc::default(),
+            wanted: Arc::default(),
             interviewed: false,
             joins: 0,
             refresh: Refresh::Over,

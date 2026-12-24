@@ -156,5 +156,6 @@ pub fn endpoint(answer: &[u8]) -> Option<Endpoint> {
         cover: None,
         climate: None,
         lock: None,
+        checks_in: false,
     })
 }

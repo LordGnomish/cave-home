@@ -319,6 +319,16 @@ impl Adapter {
             };
             added.push(Added { own, thing });
         }
+        // What it has no more nobody tells anything about.
+        for gone in &told.entities {
+            let is_same = |new: &Added| {
+                let (new, gone) = (&new.own, &gone.own);
+                (new.domain(), new.unique_id()) == (gone.domain(), gone.unique_id())
+            };
+            if !added.iter().any(is_same) {
+                ended(gone.own.set_available(false))?;
+            }
+        }
         told.entities = added;
         told.device = Some(device);
         if told.available {
@@ -538,39 +548,94 @@ mod tests {
     use crate::mesh::{Endpoint, MeshConfig, Port, Stage};
     use cave_home_hub::HomeConfig;
 
-    /// Only values that are shown are kept, whatever a device reports besides.
-    #[tokio::test]
-    async fn what_nobody_sees_is_not_kept() -> Result<(), Box<dyn std::error::Error>> {
-        let folder = std::env::temp_dir().join(format!("cave-home-kept-{}", std::process::id()));
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// An adapter whose network has no stick.
+    fn adapter(folder: &std::path::Path) -> Result<Adapter, Box<dyn std::error::Error>> {
         let home = Home::start(HomeConfig {
-            data_dir: folder.clone(),
+            data_dir: folder.to_owned(),
         })?;
         let port = Port::Network {
             // Nobody listens there.
             address: "127.0.0.1:1".to_owned(),
         };
-        let mesh = Mesh::start(MeshConfig::new(port, &folder))?;
-        let mut adapter = Adapter {
-            home: home.clone(),
-            mesh: mesh.clone(),
+        Ok(Adapter {
+            home,
+            mesh: Mesh::start(MeshConfig::new(port, folder))?,
             devices: HashMap::new(),
             news: unbounded_channel().0,
-        };
-        let address = Eui64(7);
-        let mut lamp = Device::new(address, 1);
-        lamp.stage = Stage::Configured;
-        lamp.endpoints = vec![Endpoint {
-            id: 1,
+        })
+    }
+
+    async fn stop(adapter: Adapter, folder: &std::path::Path) -> TestResult {
+        adapter.mesh.stop().await?;
+        adapter.home.stop().await?;
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    fn serving(id: u8, inputs: Vec<u16>) -> Endpoint {
+        Endpoint {
+            id,
             profile: 0x0104,
             device_type: 0x0102,
-            inputs: vec![1, 6, 8, 0x300, 0x402, 0x500],
+            inputs,
             outputs: Vec::new(),
             zone: None,
             colour: None,
             cover: None,
             climate: None,
             lock: None,
-        }];
+            checks_in: false,
+        }
+    }
+
+    /// What a device has no more nobody can tell anything about.
+    #[tokio::test]
+    async fn what_a_device_has_no_more_is_unavailable() -> TestResult {
+        let folder = std::env::temp_dir().join(format!("cave-home-no-more-{}", std::process::id()));
+        let mut adapter = adapter(&folder)?;
+        let address = Eui64(7);
+        let mut plug = Device::new(address, 1);
+        plug.stage = Stage::Configured;
+        plug.endpoints = vec![serving(1, vec![6]), serving(2, vec![6])];
+        let both = plug.clone();
+        plug.endpoints.pop();
+        let states = |adapter: &Adapter| {
+            let own = &adapter.home.own_entities(PLATFORM);
+            let mut own: Vec<_> = own
+                .iter()
+                .filter_map(|own| {
+                    let state = adapter.home.states().get(&own.id()?)?.state;
+                    Some((own.unique_id().to_owned(), state))
+                })
+                .collect();
+            own.sort();
+            own.into_iter().map(|(_, state)| state).collect::<Vec<_>>()
+        };
+        adapter.device(both.clone())?;
+        adapter.available(address, true)?;
+        for endpoint in [1, 2] {
+            adapter.value(address, (endpoint, 6, 0), AttributeValue::Boolean(true))?;
+        }
+        assert_eq!(states(&adapter), ["on", "on"]);
+        adapter.device(plug)?;
+        assert_eq!(states(&adapter), ["on", "unavailable"]);
+        // It is there again, and is as it says.
+        adapter.device(both)?;
+        assert_eq!(states(&adapter), ["on", "on"]);
+        stop(adapter, &folder).await
+    }
+
+    /// Only values that are shown are kept, whatever a device reports besides.
+    #[tokio::test]
+    async fn what_nobody_sees_is_not_kept() -> TestResult {
+        let folder = std::env::temp_dir().join(format!("cave-home-kept-{}", std::process::id()));
+        let mut adapter = adapter(&folder)?;
+        let address = Eui64(7);
+        let mut lamp = Device::new(address, 1);
+        lamp.stage = Stage::Configured;
+        lamp.endpoints = vec![serving(1, vec![1, 6, 8, 0x300, 0x402, 0x500])];
         adapter.device(lamp)?;
         for cluster in [0, 1, 6, 8, 0x300, 0x402, 0x500] {
             for attribute in 0..0x5000 {
@@ -584,9 +649,6 @@ mod tests {
         let others = [(1, 0x21), (6, 0), (8, 0)];
         let shown = [&others[..], &colour, &[(0x402, 0), (0x500, 2)]].concat();
         assert_eq!(kept, shown);
-        mesh.stop().await?;
-        home.stop().await?;
-        std::fs::remove_dir_all(&folder)?;
-        Ok(())
+        stop(adapter, &folder).await
     }
 }
