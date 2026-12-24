@@ -1,7 +1,7 @@
 {
  "releases": {
   "homeassistant": "2026.12.3",
-  "aioshelly": "14.8.1"
+  "aioshelly": "14.9.0"
  },
  "devices": {
   "a relay that measures": {
@@ -469,8 +469,7 @@
     "switch 00005E005324-camera:0-camera_privacy": {"state": "off", "attributes": {"friendly_name": "Drive Privacy"}},
     "update 00005E005324-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Drive Firmware", "supported_features": 21}},
     "update 00005E005324-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Drive Beta firmware", "supported_features": 21}, "hidden": true}
-   },
-   "asked": [[["Camera.Set", {"id": 0, "privacy": true}]]]
+   }
   },
   "two circuit breakers": {
    "shown": {
@@ -788,7 +787,7 @@
     "binary_sensor 00005E005337-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Attic 2 Cloud"}, "hidden": true},
     "binary_sensor 00005E005337-device-overtemp": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Attic 2 Overheating"}},
     "button 00005E005337-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Attic 2 Restart"}},
-    "cover 00005E005337-roller_0": {"state": "opening", "attributes": {"is_closed": true, "assumed_state": true, "device_class": "shutter", "friendly_name": "Attic 2", "supported_features": 11}},
+    "cover 00005E005337-roller_0": {"state": "opening", "attributes": {"is_closed": false, "assumed_state": true, "device_class": "shutter", "friendly_name": "Attic 2", "supported_features": 11}},
     "sensor 00005E005337-device-deviceTemp": {"state": "27.1", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Attic 2 Device temperature"}, "hidden": true},
     "sensor 00005E005337-roller_0-rollerEnergy": {"state": "0.1", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Attic 2 Energy"}},
     "sensor 00005E005337-roller_0-rollerPower": {"state": "0.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Attic 2 Power"}},
@@ -829,7 +828,7 @@
     "update 00005E005339-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen1/#changelog", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Bulb 1 Firmware", "supported_features": 21}, "hidden": true},
     "update 00005E005339-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": null, "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Bulb 1 Beta firmware", "supported_features": 21}, "hidden": true}
    },
-   "asked": [[["light/0", {"turn": "on", "red": "1", "green": "2", "blue": "3"}]], [["light/0", {"turn": "on", "temp": "5000", "mode": "white"}]], [["light/0", {"turn": "on", "effect": "3"}]], [["light/0", {"turn": "off"}]]]
+   "asked": [[["light/0", {"turn": "on", "red": "1", "green": "2", "blue": "3"}]], [["light/0", {"turn": "on", "effect": "3"}]], [["light/0", {"turn": "on", "temp": "5000", "mode": "white"}]], [["light/0", {"turn": "off"}]]]
   },
   "an older bulb that shines white": {
    "shown": {

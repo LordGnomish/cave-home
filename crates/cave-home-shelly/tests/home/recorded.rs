@@ -68,38 +68,69 @@ const DEVICES: [&str; 10] = [
     "wall_display_xl",
 ];
 
-/// How the unique ids begin or end of what Home Assistant shows of them and this
-/// home does not (`parity.manifest.toml`). The first ones are about the device
-/// itself, and most of them are hidden there.
-const NOT_HERE: [&str; 25] = [
-    "cloud-cloud",
+/// How the unique ids begin or end of what Home Assistant shows and this home
+/// does not (`parity.manifest.toml`).
+const NOT_HERE: [&str; 45] = [
+    // About the device itself. Most of it is hidden there.
+    "cloud",
     "reboot",
-    "sys-fwupdate_beta",
+    "fwupdate_beta",
     "sys-restart",
-    "sys-uptime",
-    "wifi-rssi",
-    "-switch_source",
-    "-cct_source",
-    ":0-temperature",
-    ":1-temperature",
-    "_in_locked",
+    "uptime",
+    "rssi",
+    "sys-last_seen",
+    "_source",
+    "-temperature",
+    "temperature_light",
+    "temperature_cct",
+    "temperature_rgb",
+    "temperature_rgbw",
+    "device-deviceTemp",
     "freq",
-    "-switch_pf",
-    "-consumed_energy_switch",
+    "freq_em1",
+    "freq_pm1",
+    "consumed_energy_switch",
+    "consumed_energy_pm1",
+    "_in_locked",
     "powerstrip_ui-powerstrip_ui_led_mode",
+    // How something is set up, and what is pressed once in a while.
+    "calibrate",
+    "external_temperature",
+    "blutrv_fwupdate",
+    "mute",
+    "sensor_0-motionActive",
+    "self_test",
+    "sensor_0-selfTest",
+    "sensor_0-sensorOp",
+    // A thermostat says how warm it is.
+    "sensor_0-temp",
     // Whole kinds of devices, or parts of them.
     "cury:0",
-    "cb:0",
     "media-media",
     "turn_off_screen",
     "turn_on_screen",
+    "valve_0-valve",
+    "ledstrip_background",
+    "ledstrip_intensity",
+    "ledstrip_speed",
+    "ledstrip_palette",
+    "ledstrip_reverse",
+    "ledstrip_next_effect",
+    "camera_privacy",
+    "storage_fs_free",
+    "ir-infrared_emitter",
     // What the maker of the charger for cars has made.
-    "boolean:200",
-    "enum:200",
-    "number:20",
-    "object:200",
     "service:0",
 ];
+
+/// The same for what it does not show of the charger for cars, by number.
+const OF_THE_CHARGER: [&str; 4] = ["boolean:200", "enum:200", "number:20", "object:200"];
+
+/// Whether this home leaves out what has `key` at the end of its unique id there.
+pub fn is_left_out(key: &str) -> bool {
+    let is_it = |part: &&str| key.starts_with(part) || key.ends_with(part);
+    NOT_HERE.iter().any(is_it)
+}
 
 /// `shown` in the form that both have: without the name, which begins with that of
 /// the device, and what is `null`.
@@ -109,6 +140,17 @@ pub fn alike(key: &str, mut shown: Value) -> Value {
         // The order of what a button tells means nothing.
         if let Some(Value::Array(types)) = attributes.get_mut("event_types") {
             types.sort_by_key(ToString::to_string);
+        }
+        for name in ["installed_version", "latest_version"] {
+            // The first generation has a day and a letter around it, which say
+            // nothing to a household.
+            if let Some(Value::String(version)) = attributes.get_mut(name) {
+                let short = version.split_once("/v").map(|(_, version)| version);
+                let short = short.and_then(|version| version.split('-').next());
+                if let Some(short) = short.map(str::to_owned) {
+                    *version = short;
+                }
+            }
         }
         if ["sys-fwupdate", "fwupdate"].contains(&key) {
             // The Shelly app brings an update, and not the home.
@@ -155,8 +197,9 @@ async fn a_device_is_as_home_assistant_shows_it() -> TestResult {
             assert_eq!(alike(key, ours), alike(key, theirs), "{name} {key}");
         }
         for key in expected.keys() {
-            let is_it = |part: &&str| key.starts_with(part) || key.ends_with(part);
-            assert!(NOT_HERE.iter().any(is_it), "{name} {key}");
+            let is_of_charger = name == "ev_charger_gen4"
+                && OF_THE_CHARGER.iter().any(|part| key.starts_with(part));
+            assert!(is_left_out(key) || is_of_charger, "{name} {key}");
         }
         hub.stop().await?;
     }

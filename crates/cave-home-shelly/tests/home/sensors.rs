@@ -107,8 +107,8 @@ async fn a_thermostat_on_the_wall_is_one() -> TestResult {
         ("current_temperature", json!(20.0)),
         ("current_humidity", json!(44.0)),
         ("hvac_action", json!("heating")),
-        ("min_temp", json!(5.0)),
-        ("max_temp", json!(35.0)),
+        ("min_temp", json!(5)),
+        ("max_temp", json!(35)),
         ("supported_features", json!(385)),
     ] {
         assert_eq!(shown[name], value, "{name}");

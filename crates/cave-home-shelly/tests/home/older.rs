@@ -446,6 +446,42 @@ pub fn humidity() -> Model {
 }
 
 #[tokio::test]
+async fn an_older_blind_without_a_position_is_where_it_went() -> TestResult {
+    let mut model = Model::new("SHSW-25", "00005E005323")
+        .called("Attic")
+        .having("roller_0", "roller", "", json!("stop"))
+        .having("roller_0", "rollerPos", "", json!(101));
+    model.settings["mode"] = json!("roller");
+    model.settings["rollers"] = json!([{"positioning": false}]);
+    model.status["rollers"] = json!([{"state": "stop", "last_direction": ""}]);
+    let attic = Classic::plug_in(model).await?;
+    let mut config = settings(vec![attic.told()?])?;
+    // Nobody asks it within this test.
+    config.pace.ask = Duration::from_secs(600);
+    config.pace.look = Duration::from_secs(600);
+    let hub = Hub::set_up(config)?;
+    let id = "cover.attic";
+    // It has just got its power.
+    hub.until_it_is(id, "unknown").await?;
+    // Somebody closes it at the wall: its messages say that it goes down, and
+    // that it has stopped, and not where.
+    for (moves, state) in [("close", "closing"), ("stop", "closed")] {
+        attic.with(|model| model.set("roller_0", "roller", json!(moves)));
+        attic.tells(hub.changes()?).await?;
+        hub.until_it_is(id, state).await?;
+    }
+    assert_eq!(hub.attribute(id, "assumed_state"), json!(true));
+    // Its answer to a command has that as well.
+    attic.with(|model| model.status["rollers"][0]["last_direction"] = json!("open"));
+    hub.call("cover.open_cover", id, json!({})).await?;
+    hub.until_it_is(id, "opening").await?;
+    attic.with(|model| model.set("roller_0", "roller", json!("stop")));
+    attic.tells(hub.changes()?).await?;
+    hub.until_it_is(id, "open").await?;
+    hub.stop().await
+}
+
+#[tokio::test]
 async fn an_older_sensor_sleeps_and_is_not_gone() -> TestResult {
     let bath = Classic::plug_in(humidity()).await?;
     let hub = Hub::with(vec![bath.told()?])?;

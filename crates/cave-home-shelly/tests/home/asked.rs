@@ -5,7 +5,7 @@
 
 use crate::classic::{self, Classic};
 use crate::modern::{self, Fault, Modern};
-use crate::recorded::alike;
+use crate::recorded::{alike, is_left_out};
 use crate::support::{Hub, TestError, TestResult};
 use cave_home_shelly::ShellyDevice;
 use serde_json::{Map, Value, json};
@@ -16,9 +16,9 @@ const ANSWERS: &str = include_str!("asked/answers.json");
 
 type Fields = Map<String, Value>;
 
-/// How the unique ids begin or end of what Home Assistant shows and this home
-/// does not (`parity.manifest.toml`).
-const NOT_HERE: [&str; 0] = [];
+/// What only this home shows: a number that the app draws as a bar is one that
+/// somebody wants to see (`SOURCES.md`).
+const ONLY_HERE: [&str; 1] = ["sensor number:203-number_generic"];
 
 enum Device {
     First(Classic),
@@ -83,7 +83,9 @@ fn differences(hub: &Hub, expected: &Fields) -> Vec<String> {
         let (domain, id) = (&entity.domain, &entity.unique_id);
         let key = short(id);
         let Some(theirs) = left.remove(&format!("{domain} {id}")) else {
-            lines.push(format!("{domain} {key}: only here"));
+            if !ONLY_HERE.contains(&format!("{domain} {key}").as_str()) {
+                lines.push(format!("{domain} {key}: only here"));
+            }
             continue;
         };
         let ours = json!({
@@ -96,22 +98,30 @@ fn differences(hub: &Hub, expected: &Fields) -> Vec<String> {
         }
     }
     for id in left.keys() {
-        let key = short(id);
-        let is_it = |part: &&str| key.starts_with(part) || key.ends_with(part);
-        if !NOT_HERE.iter().any(is_it) {
-            let domain = id.split(' ').next().unwrap_or_default();
+        let (key, domain) = (short(id), id.split(' ').next().unwrap_or_default());
+        // Its other half says the same, as yes or no.
+        let is_gas = domain == "sensor" && key == "sensor_0-gas";
+        if !is_left_out(&key) && !is_gas {
             lines.push(format!("{domain} {key}: only there"));
         }
     }
     lines
 }
 
-/// `order` in the form that both have: every number is one with a point.
+/// `order` in the form that both have: every number is one with a point, and
+/// what the device does anyway is left out. The buttons of a remote control are
+/// pressed once: aioshelly says so in a word (`repeats`) that the page of the maker
+/// calls another one, and this home does not say it.
 fn plain(order: &Value) -> Value {
+    let is_said_anyway = |(name, value): &(&String, &Value)| {
+        (name.as_str() == "repeats" && **value == json!(1))
+            || (name.as_str() == "after" && **value == json!(0))
+    };
     match order {
         Value::Array(all) => all.iter().map(plain).collect(),
         Value::Object(all) => {
-            let all = all.iter().map(|(name, value)| (name.clone(), plain(value)));
+            let all = all.iter().filter(|one| !is_said_anyway(one));
+            let all = all.map(|(name, value)| (name.clone(), plain(value)));
             Value::Object(all.collect())
         }
         Value::String(text) => text

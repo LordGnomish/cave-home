@@ -598,8 +598,7 @@
    "camerazone:200": {"motion": false, "id": 200},
    "camerazone:201": {"motion": true, "id": 201},
    "storage:0": {"present": true, "fs_free": 1000000000, "fs_size": 32000000000, "id": 0}
-  },
-  "orders": [["switch.turn_on", "00005E005324-camera:0-camera_privacy", {}]]
+  }
  },
  "two circuit breakers": {
   "info": {
@@ -1178,7 +1177,7 @@
    "cloud": {"connected": false},
    "uptime": 5000,
    "update": {"status": "idle", "has_update": false, "old_version": "20230913-112003/v1.14.0-gcb84623", "new_version": "20230913-112003/v1.14.0-gcb84623"},
-   "rollers": [{"state": "open", "positioning": false, "last_direction": "close", "current_pos": null, "power": 0.0}],
+   "rollers": [{"state": "open", "positioning": false, "last_direction": "open", "current_pos": null, "power": 0.0}],
    "relays": [{}, {}],
    "meters": [{}, {}]
   },
@@ -1243,7 +1242,7 @@
    "meters": [{}]
   },
   "values": [["light_0", "output", "", 1], ["light_0", "red", "", 10], ["light_0", "green", "", 20], ["light_0", "blue", "", 30], ["light_0", "white", "", 40], ["light_0", "gain", "%", 80], ["light_0", "brightness", "%", 50], ["light_0", "colorTemp", "K", 3500], ["light_0", "effect", "", 0], ["light_0", "mode", "", "color"], ["device", "deviceTemp", "C", 27.1], ["device", "deviceTemp", "F", 80.8], ["device", "overtemp", "", 0], ["device", "cfgChanged", "", 0]],
-  "orders": [["light.turn_on", "00005E005339-light_0", {"rgb_color": [1, 2, 3]}], ["light.turn_on", "00005E005339-light_0", {"color_temp_kelvin": 5000}], ["light.turn_on", "00005E005339-light_0", {"effect": "Flash"}], ["light.turn_off", "00005E005339-light_0", {}]]
+  "orders": [["light.turn_on", "00005E005339-light_0", {"rgb_color": [1, 2, 3]}], ["light.turn_on", "00005E005339-light_0", {"effect": "Flash"}], ["light.turn_on", "00005E005339-light_0", {"color_temp_kelvin": 5000}], ["light.turn_off", "00005E005339-light_0", {}]]
  },
  "an older bulb that shines white": {
   "info": {

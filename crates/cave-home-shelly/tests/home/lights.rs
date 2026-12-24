@@ -106,7 +106,7 @@ async fn lamps_with_colours_say_which_they_have() -> TestResult {
     let shown = |id: &str, names: &[&str]| -> Value {
         names.iter().map(|name| hub.attribute(id, name)).collect()
     };
-    // The colours are what `homeassistant/util/color.py`, release 2026.5.2,
+    // The colours are what `homeassistant/util/color.py`, release 2026.12.3,
     // gives.
     let white = [
         "supported_color_modes",
