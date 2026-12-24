@@ -67,6 +67,8 @@ pub enum ProblemKind {
         first: &'static str,
         second: &'static str,
     },
+    /// `for` next to a state that another entity says.
+    SinceWhen,
     /// `not:` next to `or:` in one block: two conditions, and the dash in
     /// front of the second is missing.
     SecondCondition {
@@ -352,6 +354,10 @@ impl fmt::Display for ProblemKind {
             Self::Both { first, second } => write!(
                 f,
                 "`{first}` and `{second}` do not go together; keep one of the two"
+            ),
+            Self::SinceWhen => f.write_str(
+                "`for` does not go together with a state that another entity says; leave out `for`, \
+                 or write the state itself",
             ),
             Self::SecondCondition { first, second } => write!(
                 f,

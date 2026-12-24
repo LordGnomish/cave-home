@@ -7,8 +7,7 @@ use time::{OffsetDateTime, Time};
 
 use super::zone::Zone;
 
-/// A day of the week, `mon` to `sun` (`WEEKDAYS` in `const.py`, release
-/// 2026.5.2).
+/// A day of the week, `mon` to `sun` (`WEEKDAYS` in `const.py`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Weekday {
@@ -162,8 +161,7 @@ impl Times {
     ///
     /// A time that is left out when the clocks are turned in spring does not
     /// come on that day, and one that they show twice in autumn comes twice.
-    /// It is what `find_next_time_expression_time` finds (`util/dt.py`,
-    /// release 2026.5.2), from another side: that one looks for a time on the
+    /// It is what `find_next_time_expression_time` finds (`util/dt.py`), from another side: that one looks for a time on the
     /// clock and then asks whether it exists, this one follows the clock from
     /// one turn to the next.
     pub(super) fn next(&self, moment: OffsetDateTime, zone: &Zone) -> Option<OffsetDateTime> {

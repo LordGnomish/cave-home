@@ -3,7 +3,7 @@
 //! Entity state machine — port of `homeassistant/core.py::State` /
 //! `StateMachine`.
 //!
-//! # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py`
+//! # Upstream: `homeassistant/core.py`
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
@@ -25,7 +25,7 @@ use crate::template::places::Places;
 
 /// HA's `MAX_LENGTH_STATE_STATE` (255 chars).
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/const.py::MAX_LENGTH_STATE_STATE`
+/// # Upstream: `homeassistant/const.py::MAX_LENGTH_STATE_STATE`
 pub const MAX_LENGTH_STATE_STATE: usize = 255;
 
 /// Sentinel state strings.
@@ -34,7 +34,7 @@ pub const STATE_UNAVAILABLE: &str = "unavailable";
 
 /// Split `light.kitchen` -> `("light", "kitchen")`.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::split_entity_id`
+/// # Upstream: `homeassistant/core.py::split_entity_id`
 pub fn split_entity_id(entity_id: &str) -> HassResult<(String, String)> {
     let (domain, object_id) = entity_id
         .split_once('.')
@@ -47,7 +47,7 @@ pub fn split_entity_id(entity_id: &str) -> HassResult<(String, String)> {
 
 /// Validate domain — lower-case alpha plus underscore.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::valid_domain`
+/// # Upstream: `homeassistant/core.py::valid_domain`
 #[must_use]
 pub fn valid_domain(domain: &str) -> bool {
     !domain.is_empty()
@@ -58,7 +58,7 @@ pub fn valid_domain(domain: &str) -> bool {
 
 /// Validate entity id (`<domain>.<object_id>` shape).
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::valid_entity_id`
+/// # Upstream: `homeassistant/core.py::valid_entity_id`
 #[must_use]
 pub fn valid_entity_id(entity_id: &str) -> bool {
     let Some((domain, object_id)) = entity_id.split_once('.') else {
@@ -75,7 +75,7 @@ pub fn valid_entity_id(entity_id: &str) -> bool {
 
 /// Validate state value — length and absence of control chars.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::validate_state`
+/// # Upstream: `homeassistant/core.py::validate_state`
 pub fn validate_state(state: &str) -> HassResult<String> {
     if is_too_long(state) {
         return Err(HassError::InvalidState(format!(
@@ -94,7 +94,7 @@ fn is_too_long(state: &str) -> bool {
 /// Object representing the state of a single entity in the state
 /// machine.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::State`
+/// # Upstream: `homeassistant/core.py::State`
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct State {
     pub entity_id: String,
@@ -111,7 +111,7 @@ pub struct State {
 impl State {
     /// Build a new state, validating the entity id.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::State.__init__`
+    /// # Upstream: `homeassistant/core.py::State.__init__`
     pub fn new(
         entity_id: impl Into<String>,
         state: impl Into<String>,
@@ -143,7 +143,7 @@ impl State {
     /// `friendly_name`. One that has none is called by what stands behind the
     /// dot in its id, with a space for every `_`.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::State.name`
+    /// # Upstream: `homeassistant/core.py::State.name`
     #[must_use]
     pub fn name(&self) -> String {
         if let Some(Value::String(name)) = self.attributes.get("friendly_name") {
@@ -154,7 +154,7 @@ impl State {
 
     /// JSON-ish dictionary representation.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::State.as_dict`
+    /// # Upstream: `homeassistant/core.py::State.as_dict`
     #[must_use]
     pub fn as_dict(&self) -> serde_json::Map<String, Value> {
         let mut map = serde_json::Map::new();
@@ -190,7 +190,7 @@ impl State {
 
     /// Reconstruct a `State` from its JSON dict representation.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::State.from_dict`
+    /// # Upstream: `homeassistant/core.py::State.from_dict`
     pub fn from_dict(map: &serde_json::Map<String, Value>) -> HassResult<Self> {
         let entity_id = map
             .get("entity_id")
@@ -243,7 +243,7 @@ impl State {
     /// Replace the context with a clone of the same id so the original can
     /// be garbage collected — Python's `Context(user_id, parent_id, id)`.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::State.expire`
+    /// # Upstream: `homeassistant/core.py::State.expire`
     pub fn expire(&mut self) {
         self.context = Context {
             id: self.context.id.clone(),
@@ -265,7 +265,7 @@ fn parse_iso8601(s: &str) -> Option<OffsetDateTime> {
 /// Inner state container with an additional `domain -> entity_id` index,
 /// mirroring HA core's `States(UserDict)`.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::States`
+/// # Upstream: `homeassistant/core.py::States`
 #[derive(Debug, Default)]
 pub struct States {
     by_entity: HashMap<String, State>,
@@ -332,7 +332,7 @@ impl States {
 /// Helper class tracking the state of all entities and firing
 /// `state_changed` / `state_reported` events on mutations.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::StateMachine`
+/// # Upstream: `homeassistant/core.py::StateMachine`
 pub struct StateMachine {
     states: RwLock<States>,
     reservations: RwLock<HashSet<String>>,
@@ -355,7 +355,7 @@ impl fmt::Debug for StateMachine {
 
 /// Payload of `EVENT_STATE_CHANGED`.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::EventStateChangedData`
+/// # Upstream: `homeassistant/core.py::EventStateChangedData`
 #[derive(Debug, Clone, Serialize)]
 pub struct StateChangedData {
     pub entity_id: String,
@@ -365,7 +365,7 @@ pub struct StateChangedData {
 
 /// Payload of `EVENT_STATE_REPORTED`.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::EventStateReportedData`
+/// # Upstream: `homeassistant/core.py::EventStateReportedData`
 #[derive(Debug, Clone, Serialize)]
 pub struct StateReportedData {
     pub entity_id: String,
@@ -378,7 +378,7 @@ impl StateMachine {
     /// New state machine wired to a shared event bus. Its clock is that of
     /// this computer.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::StateMachine.__init__`
+    /// # Upstream: `homeassistant/core.py::StateMachine.__init__`
     #[must_use]
     pub fn new(bus: Arc<dyn EventBus>) -> Self {
         Self::with_clock(bus, Clock::system())
@@ -439,7 +439,7 @@ impl StateMachine {
 
     /// Retrieve state of `entity_id` or `None`.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::StateMachine.get`
+    /// # Upstream: `homeassistant/core.py::StateMachine.get`
     #[must_use]
     pub fn get(&self, entity_id: &str) -> Option<State> {
         let states = self.states.read();
@@ -451,14 +451,14 @@ impl StateMachine {
 
     /// Test if entity exists and is in `state`.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::StateMachine.is_state`
+    /// # Upstream: `homeassistant/core.py::StateMachine.is_state`
     pub fn is_state(&self, entity_id: &str, state: &str) -> bool {
         self.get(entity_id).is_some_and(|s| s.state == state)
     }
 
     /// List all entity ids, optionally filtered to a single domain.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::StateMachine.async_entity_ids`
+    /// # Upstream: `homeassistant/core.py::StateMachine.async_entity_ids`
     #[must_use]
     pub fn entity_ids(&self, domain_filter: Option<&str>) -> Vec<String> {
         let states = self.states.read();
@@ -470,7 +470,7 @@ impl StateMachine {
 
     /// All states, optionally filtered to a single domain.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::StateMachine.async_all`
+    /// # Upstream: `homeassistant/core.py::StateMachine.async_all`
     #[must_use]
     pub fn all(&self, domain_filter: Option<&str>) -> Vec<State> {
         let states = self.states.read();
@@ -488,7 +488,7 @@ impl StateMachine {
 
     /// Remove the state of `entity_id`. Fires `state_changed`.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::StateMachine.async_remove`
+    /// # Upstream: `homeassistant/core.py::StateMachine.async_remove`
     pub fn async_remove(&self, entity_id: &str, context: Option<Context>) -> bool {
         let entity_id = entity_id.to_ascii_lowercase();
         let mut states = self.states.write();
@@ -517,7 +517,7 @@ impl StateMachine {
 
     /// Reserve an entity id so a concurrent caller can't take it.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::StateMachine.async_reserve`
+    /// # Upstream: `homeassistant/core.py::StateMachine.async_reserve`
     pub fn async_reserve(&self, entity_id: &str) -> HassResult<()> {
         let states = self.states.read();
         let mut reservations = self.reservations.write();
@@ -534,7 +534,7 @@ impl StateMachine {
 
     /// True iff `entity_id` is free (not reserved and no current state).
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::StateMachine.async_available`
+    /// # Upstream: `homeassistant/core.py::StateMachine.async_available`
     pub fn async_available(&self, entity_id: &str) -> bool {
         let entity_id = entity_id.to_ascii_lowercase();
         let states = self.states.read();
@@ -544,7 +544,7 @@ impl StateMachine {
 
     /// Set / replace the state of an entity.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::StateMachine.async_set`
+    /// # Upstream: `homeassistant/core.py::StateMachine.async_set`
     pub fn async_set(
         &self,
         entity_id: &str,
@@ -562,7 +562,7 @@ impl StateMachine {
     /// Internal set — mirrors HA's `async_set_internal` semantics around
     /// `state_changed` vs `state_reported`.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::StateMachine.async_set_internal`
+    /// # Upstream: `homeassistant/core.py::StateMachine.async_set_internal`
     pub fn async_set_internal(
         &self,
         entity_id: &str,

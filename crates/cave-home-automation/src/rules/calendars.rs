@@ -27,7 +27,7 @@ pub(super) const TRIGGER: Shape = Shape {
         "offset",
     ],
     older: &[("platform", "trigger")],
-    no_effect: &[],
+    no_effect: &["note"],
     not_yet: &[],
 };
 

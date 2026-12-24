@@ -100,7 +100,7 @@ const STATE: Shape = Shape {
         "for",
     ],
     older: OLDER,
-    no_effect: &[],
+    no_effect: &["note"],
     not_yet: &[],
 };
 
@@ -286,7 +286,7 @@ impl Reader<'_> {
         let id = given.get("id").map(|field| self.text(field.into()));
         let alias = given.get("alias").map(|field| self.text(field.into()));
         let variables = self.named(&given, "variables", Asked::InRun);
-        let enabled = self.enabled(&given);
+        let enabled = self.enabled(&given, Asked::Before);
         let watched = match shape.part {
             Part::Trigger(Some("state")) => self.state_trigger(&given),
             Part::Trigger(Some("numeric_state")) => self.numeric_state_trigger(&given),

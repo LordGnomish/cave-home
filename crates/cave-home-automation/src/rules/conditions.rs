@@ -41,7 +41,7 @@ pub(super) const SHORT: [&str; 3] = ["and", "or", "not"];
 /// The domains of entities that say a time for a condition.
 const WITH_TIMES: [&str; 3] = ["input_datetime", "time", "sensor"];
 
-const NO_EFFECT: &[&str] = &["alias"];
+const NO_EFFECT: &[&str] = &["alias", "note"];
 
 const STATE: Shape = Shape {
     part: Part::Condition(Some("state")),
@@ -106,6 +106,16 @@ const BRIEF: Shape = Shape {
     ..STATE
 };
 
+/// Whether `text` is the id of a helper, whose state counts then
+/// (`INPUT_ENTITY_ID`).
+fn is_helper(text: &str) -> bool {
+    let kind = text
+        .split_once('.')
+        .and_then(|(kind, _)| kind.strip_prefix("input_"));
+    let kinds = ["select", "text", "number", "boolean", "datetime"];
+    valid_entity_id(text) && kind.is_some_and(|kind| kinds.contains(&kind))
+}
+
 /// Whether `node` is a condition where a step can stand as well.
 pub(super) fn is_condition(node: &Node) -> bool {
     node.field("condition").is_some() || SHORT.iter().any(|short| node.field(short).is_some())
@@ -149,12 +159,12 @@ impl Reader<'_> {
                 return self.template_condition(spot).ok();
             }
         }
-        if !self.is_part(node, Part::Condition(None)) || self.is_off(node) {
+        if !self.counts(node) {
             return None;
         }
         let enabled = node
             .field("enabled")
-            .map(|field| self.enabled_in(field.into()));
+            .map(|field| self.enabled_in(field.into(), Asked::Before));
         let check = self.block(node).ok()?;
         Some(match enabled.transpose().ok()?.flatten() {
             Some(enabled) => Check::Enabled {
@@ -163,6 +173,11 @@ impl Reader<'_> {
             },
             None => check,
         })
+    }
+
+    /// Whether `node` is a condition that is not turned off.
+    pub(super) fn counts(&mut self, node: &Node) -> bool {
+        self.is_part(node, Part::Condition(None)) && !self.is_off(node)
     }
 
     fn template_condition(&mut self, spot: Spot<'_>) -> Read<Check> {
@@ -184,7 +199,7 @@ impl Reader<'_> {
     }
 
     /// A condition that is a block of fields.
-    fn block(&mut self, node: &Node) -> Read<Check> {
+    pub(super) fn block(&mut self, node: &Node) -> Read<Check> {
         let Some(field) = node.field("condition") else {
             let short = SHORT
                 .into_iter()
@@ -275,6 +290,18 @@ impl Reader<'_> {
             .get("match")
             .map_or(Ok(false), |field| self.is_any(field.into()));
         let (entity_ids, states, any) = (entity_ids?, states?, any?);
+        if let Some(field) = given.get("for") {
+            // Nobody knows since when an attribute is so, or since when both
+            // entities say the same.
+            let is_of_another = |state: &Json| state.as_str().is_some_and(is_helper);
+            if attribute.is_some() {
+                let (first, second) = ("attribute", "for");
+                return Err(self.tell(field.at, ProblemKind::Both { first, second }));
+            }
+            if states.iter().any(is_of_another) {
+                return Err(self.tell(field.at, ProblemKind::SinceWhen));
+            }
+        }
         self.spend(given.at, entity_ids.len().saturating_mul(states.len()))?;
         Ok(Check::State {
             entity_ids,

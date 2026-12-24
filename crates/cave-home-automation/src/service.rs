@@ -2,7 +2,7 @@
 // Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Service registry — port of `homeassistant/core.py::ServiceRegistry`.
 //!
-//! # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::ServiceRegistry`
+//! # Upstream: `homeassistant/core.py::ServiceRegistry`
 
 use std::collections::HashMap;
 use std::fmt;
@@ -22,7 +22,7 @@ use crate::event_bus::{
 
 /// Whether and how a service returns response data.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::SupportsResponse`
+/// # Upstream: `homeassistant/core.py::SupportsResponse`
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum SupportsResponse {
@@ -51,7 +51,7 @@ pub type ServiceSchema = Arc<dyn Fn(&Value) -> HassResult<Value> + Send + Sync +
 
 /// Representation of a callable service.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::Service`
+/// # Upstream: `homeassistant/core.py::Service`
 #[derive(Clone)]
 pub struct Service {
     pub domain: String,
@@ -74,7 +74,7 @@ impl fmt::Debug for Service {
 
 /// Representation of a call to a service.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::ServiceCall`
+/// # Upstream: `homeassistant/core.py::ServiceCall`
 #[derive(Debug, Clone, Serialize)]
 pub struct ServiceCall {
     pub domain: String,
@@ -86,7 +86,7 @@ pub struct ServiceCall {
 
 /// Service registry — offers services over the event bus.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::ServiceRegistry`
+/// # Upstream: `homeassistant/core.py::ServiceRegistry`
 #[derive(Debug)]
 pub struct ServiceRegistry {
     services: RwLock<HashMap<String, HashMap<String, Service>>>,
@@ -104,7 +104,7 @@ impl ServiceRegistry {
 
     /// Test if `domain.service` is registered.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::ServiceRegistry.has_service`
+    /// # Upstream: `homeassistant/core.py::ServiceRegistry.has_service`
     pub fn has_service(&self, domain: &str, service: &str) -> bool {
         let services = self.services.read();
         services
@@ -114,7 +114,7 @@ impl ServiceRegistry {
 
     /// Register a new service.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::ServiceRegistry.async_register`
+    /// # Upstream: `homeassistant/core.py::ServiceRegistry.async_register`
     pub fn register(
         &self,
         domain: &str,
@@ -152,7 +152,7 @@ impl ServiceRegistry {
 
     /// Remove a registered service.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::ServiceRegistry.async_remove`
+    /// # Upstream: `homeassistant/core.py::ServiceRegistry.async_remove`
     pub fn remove(&self, domain: &str, service: &str) {
         let domain = domain.to_ascii_lowercase();
         let service = service.to_ascii_lowercase();
@@ -179,14 +179,14 @@ impl ServiceRegistry {
 
     /// Return a snapshot of all registered services.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::ServiceRegistry.async_services`
+    /// # Upstream: `homeassistant/core.py::ServiceRegistry.async_services`
     pub fn services(&self) -> HashMap<String, HashMap<String, Service>> {
         self.services.read().clone()
     }
 
     /// Async-call a service.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::ServiceRegistry.async_call`
+    /// # Upstream: `homeassistant/core.py::ServiceRegistry.async_call`
     pub async fn call(
         &self,
         domain: &str,

@@ -16,8 +16,7 @@ use super::yaml::{Field, Node, Value};
 use super::{MAX_DEPTH, cut};
 
 /// The fields that say what a step is, in the order in which Home Assistant
-/// looks for them (`ACTIONS_MAP` in `helpers/config_validation.py` of release
-/// 2026.5.2). A condition is a step as well.
+/// looks for them (`ACTIONS_MAP` in `helpers/config_validation.py`). A condition is a step as well.
 const KINDS: &[&str] = &[
     "delay",
     "wait_template",
@@ -78,7 +77,7 @@ const CALL: Shape = Shape {
         ("service_template", "action"),
         ("data_template", "data"),
     ],
-    no_effect: &["alias", "metadata"],
+    no_effect: &["alias", "note", "metadata"],
     not_yet: &[],
 };
 
@@ -98,7 +97,7 @@ const DELAY: Shape = Shape {
     part: Part::Step(Some("delay")),
     fields: &["delay", "enabled", "continue_on_error"],
     older: &[],
-    no_effect: &["alias"],
+    no_effect: &["alias", "note"],
     not_yet: &[],
 };
 
@@ -111,7 +110,7 @@ const VARIABLES: Shape = Shape {
 const SCENE: Shape = Shape {
     part: Part::Step(Some("scene")),
     fields: &["scene", "enabled", "continue_on_error"],
-    no_effect: &["alias", "metadata"],
+    no_effect: &["alias", "note", "metadata"],
     ..DELAY
 };
 
@@ -126,7 +125,7 @@ const STOP: Shape = Shape {
     part: Part::Step(Some("stop")),
     fields: &["stop", "error", "enabled", "continue_on_error"],
     // The answer of a script; nobody asks a rule for one.
-    no_effect: &["alias", "response_variable"],
+    no_effect: &["alias", "note", "response_variable"],
     ..DELAY
 };
 
@@ -160,7 +159,7 @@ const CHOOSE: Shape = Shape {
     part: Part::Step(Some("choose")),
     fields: &["choose", "default", "enabled", "continue_on_error"],
     older: &[],
-    no_effect: &["alias"],
+    no_effect: &["alias", "note"],
     not_yet: &[],
 };
 
@@ -168,7 +167,7 @@ const CHOICE: Shape = Shape {
     part: Part::Choice,
     fields: &["conditions", "sequence"],
     older: &[],
-    no_effect: &["alias"],
+    no_effect: &["alias", "note"],
     not_yet: &[],
 };
 
@@ -176,7 +175,7 @@ const IF: Shape = Shape {
     part: Part::Step(Some("if")),
     fields: &["if", "then", "else", "enabled", "continue_on_error"],
     older: &[],
-    no_effect: &["alias"],
+    no_effect: &["alias", "note"],
     not_yet: &[],
 };
 
@@ -184,7 +183,7 @@ const REPEAT_STEP: Shape = Shape {
     part: Part::Step(Some("repeat")),
     fields: &["repeat", "enabled", "continue_on_error"],
     older: &[],
-    no_effect: &["alias"],
+    no_effect: &["alias", "note"],
     not_yet: &[],
 };
 
@@ -206,7 +205,7 @@ const WAIT: Shape = Shape {
         "continue_on_error",
     ],
     older: &[],
-    no_effect: &["alias"],
+    no_effect: &["alias", "note"],
     not_yet: &[],
 };
 
@@ -214,7 +213,7 @@ const SEQUENCE: Shape = Shape {
     part: Part::Step(Some("sequence")),
     fields: &["sequence", "enabled", "continue_on_error"],
     older: &[],
-    no_effect: &["alias", "metadata"],
+    no_effect: &["alias", "note", "metadata"],
     not_yet: &[],
 };
 
@@ -262,8 +261,16 @@ impl Reader<'_> {
             if let Some(spot) = goes_on {
                 self.yes_or_no(spot)?;
             }
-            let check = self.condition(node);
-            return Ok(check.map(|check| StepKind::Check(check).into()));
+            if !self.counts(node) {
+                return Ok(None);
+            }
+            let enabled = node.field("enabled").map(Spot::from);
+            let enabled = enabled.map(|spot| self.enabled_in(spot, Asked::InRun));
+            let check = self.block(node)?;
+            return Ok(Some(Step {
+                enabled: enabled.transpose()?.flatten(),
+                ..StepKind::Check(check).into()
+            }));
         }
         if !self.is_part(node, Part::Step(None)) {
             return Err(super::findings::Findings::told_before());
@@ -313,7 +320,8 @@ impl Reader<'_> {
         let given = self.given(node, shape);
         let goes_on = given.get("continue_on_error");
         let goes_on = goes_on.map_or(Ok(false), |field| self.yes_or_no(field.into()));
-        let enabled = self.enabled(&given);
+        // Unlike a trigger, a step knows the states and the variables by then.
+        let enabled = self.enabled(&given, Asked::InRun);
         let manner = enabled.and_then(|enabled| Ok((enabled, goes_on?)));
         let step = match kind {
             "delay" => StepKind::Delay(self.duration(spot)?),
@@ -363,6 +371,12 @@ impl Reader<'_> {
             "stop" => {
                 let is_error = given.get("error");
                 let is_error = is_error.map_or(Ok(false), |field| self.yes_or_no(field.into()));
+                if let Some(answer) = node.field("response_variable") {
+                    if matches!(is_error, Ok(true)) {
+                        let (first, second) = ("error", "response_variable");
+                        return Err(self.tell(answer.at, ProblemKind::Both { first, second }));
+                    }
+                }
                 let reason = match &spot.node.value {
                     Value::Nothing => String::new(),
                     _ => self.text(spot)?.to_owned(),

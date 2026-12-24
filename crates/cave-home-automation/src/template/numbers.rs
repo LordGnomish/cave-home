@@ -51,7 +51,9 @@ pub fn register(env: &mut Environment<'static>) {
             .get("base")
             .map_or(Some(std::f64::consts::E), |base| real(&base));
         let positive = |number: &f64| *number > 0.0;
-        match (real(value).filter(positive), base.filter(positive)) {
+        // Nothing is a power of 1 but 1.
+        let base = base.filter(|base| positive(base) && base.total_cmp(&1.0).is_ne());
+        match (real(value).filter(positive), base) {
             (Some(number), Some(base)) => Ok(Value::from(number.log(base))),
             _ => default_for("log", value, given),
         }
@@ -102,7 +104,10 @@ fn register_limits(env: &mut Environment<'static>) {
         if size.abs() <= 0.0 {
             return Ok(Value::from(least));
         }
-        Ok(Value::from(rest(value - least, size) + least))
+        let wrapped = rest(value - least, size) + least;
+        // A tiny bit below the least is the most by rounding.
+        let is_most = size > 0.0 && wrapped >= most;
+        Ok(Value::from(if is_most { least } else { wrapped }))
     });
     let names = &["in_min", "in_max", "out_min", "out_max", "steps", "edges"];
     both(env, "remap", names, remap);
@@ -229,7 +234,14 @@ fn remap(value: &Value, given: &Given) -> Answer {
     if steps > 0.0 {
         part = (part * steps).round_ties_even() / steps;
     }
-    Ok(Value::from(part.mul_add(out_most - out_least, out_least)))
+    let mapped = part.mul_add(out_most - out_least, out_least);
+    let is_kept = edges == "clamp";
+    let (low, high) = (out_least.min(out_most), out_least.max(out_most));
+    Ok(Value::from(if is_kept {
+        low.max(high.min(mapped))
+    } else {
+        mapped
+    }))
 }
 
 /// The things a function is about, which are its arguments or stand in the

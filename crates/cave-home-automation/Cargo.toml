@@ -17,7 +17,7 @@ phase       = "phase-1-mvp"
 # (the same hash had been reused across unrelated upstreams) and was removed.
 [package.metadata.upstream]
 repo    = "home-assistant/core"
-release = "2026.5.2"
+release = "2026.12.3"
 subpath = "homeassistant"
 
 [dependencies]

@@ -4,9 +4,8 @@
 //!
 //! This crate is a line-by-line port of the
 //! [home-assistant/core](https://github.com/home-assistant/core) Python
-//! codebase (Apache-2.0), pinned to tag `2026.5.2`
-//! (commit `456202325ac48549bd3c895dc3e69ecd3e2ba6a4`) — see
-//! `parity.manifest.toml` for the canonical mapping table.
+//! codebase (Apache-2.0), in the release that stands in
+//! `parity.manifest.toml`, next to the canonical mapping table.
 //!
 //! Phase 1 MVP scope (Charter golden rule 7, honest fill ratio 0.42 vs
 //! the MVP slice):

@@ -5,7 +5,7 @@
 //! A script is a sequence of [`Action`]s executed in order; each
 //! action variant maps 1:1 to one of HA's `_async_step_*` methods.
 //!
-//! # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/script.py`
+//! # Upstream: `homeassistant/helpers/script.py`
 
 pub(crate) mod run;
 pub(crate) mod scope;
@@ -27,7 +27,7 @@ use crate::template::{self, Variables};
 
 /// Sequence of [`Action`]s.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/script.py::Script`
+/// # Upstream: `homeassistant/helpers/script.py::Script`
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Script {
     pub name: String,
@@ -40,7 +40,7 @@ pub struct Script {
 
 /// One step inside a [`Script`] sequence.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/script.py`
+/// # Upstream: `homeassistant/helpers/script.py`
 ///   (`_async_step_*` methods)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -159,7 +159,7 @@ impl Script {
 
     /// Run the script to completion.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/script.py::Script.async_run`
+    /// # Upstream: `homeassistant/helpers/script.py::Script.async_run`
     pub async fn run(&self, ctx: &ScriptContext, context: Option<Context>) -> HassResult<()> {
         self.run_with(ctx, context, &Map::new()).await
     }

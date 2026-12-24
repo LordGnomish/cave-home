@@ -24,7 +24,7 @@ use tokio::sync::oneshot;
 
 use super::ScriptContext;
 use super::scope::Scope;
-use crate::automation::checks::{Moment, duration, is_enabled, is_true};
+use crate::automation::checks::{Moment, duration, is_step_enabled, is_true};
 use crate::automation::circles::{Behind, CALM};
 use crate::automation::plan::{
     Check, Length, Named, PlannedTrigger, Rounds, Step, StepKind, Watched,
@@ -160,7 +160,7 @@ impl Run {
 
     async fn step(&self, step: &Step, scope: &Scope) -> Result<(), Halt> {
         if let Some(enabled) = &step.enabled {
-            if !is_enabled(enabled, &self.home.sm, &Variables::new())? {
+            if !is_step_enabled(enabled, &self.home.sm, &scope.all())? {
                 return Ok(());
             }
         }
@@ -563,8 +563,13 @@ impl Run {
             return is_up();
         };
         let remaining = until.map(|until| until.saturating_sub(clock.running()));
-        let trigger = firing.variables.get("trigger").cloned();
+        let mut variables = firing.variables;
+        let trigger = variables.remove("trigger");
         said(remaining, true, trigger.unwrap_or_default());
+        // The variables of the trigger itself are those of the run from now on.
+        for (name, value) in variables {
+            scope.set(&name, value);
+        }
         Ok(())
     }
 }

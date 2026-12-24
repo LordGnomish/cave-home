@@ -17,7 +17,7 @@ use super::yaml::{Document, Node, Value};
 use super::{Note, Problem, readable};
 
 /// The radius of a zone that does not say it, in metres (`DEFAULT_RADIUS`,
-/// `components/zone/__init__.py`, release 2026.5.2).
+/// `components/zone/__init__.py`).
 pub const DEFAULT_RADIUS: f64 = 100.0;
 
 /// The zones of a text, and what there is to say about it.
