@@ -275,6 +275,10 @@ designed_for = "The restart of the hub with everything kept, in any order; messa
 ours         = "tests/discovery/restart.rs, tests/discovery/lost.rs"
 
 [[spec_test]]
+designed_for = "Two devices with one `unique_id`: after a restart the thing, a lock too, is that of the topic it was announced at before; how it moves"
+ours         = "tests/discovery/origin.rs, src/origins.rs"
+
+[[spec_test]]
 designed_for = "Commands by the services of the home; a device nobody reaches"
 ours         = "tests/discovery/commands.rs"
 

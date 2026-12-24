@@ -878,7 +878,7 @@ fn a_device_has_its_limits_for_attributes_and_names() -> TestResult {
 fn a_home_has_so_many_things() -> TestResult {
     let folder = Folder::new("full")?;
     let mut room = Room::new(folder.home()?)?;
-    let known = |number: usize| ("switch".to_owned(), format!("p{number}"));
+    let known = |number: usize| (("switch".to_owned(), format!("p{number}")), None);
     room.devices.remembered = (2..MAX_ENTITIES).map(known).collect();
     let add = |room: &mut Room, number: usize| plug(room, &format!("p{number}"), json!({}));
     // There is room for two.

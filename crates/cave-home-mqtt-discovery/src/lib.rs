@@ -98,7 +98,10 @@
 //!   nothing has changed.
 //! - **After a restart** of the hub things that were there before are there at
 //!   once, `unavailable` until they have introduced themselves again. The order
-//!   in which the broker hands out what it has kept does not matter. When the
+//!   in which the broker hands out what it has kept does not matter. A thing is
+//!   taken only from the topic it was announced at before, which is in a file in
+//!   the data folder. It can move after an empty message or `migrate_discovery`
+//!   at the old one. When the
 //!   hub has listened everywhere it says `online` at `homeassistant/status`, and
 //!   `offline` when it stops, and both are kept for devices that connect later.
 //!   Many devices answer by saying everything again.
@@ -184,6 +187,7 @@ mod fields;
 mod kinds;
 mod moments;
 mod notes;
+mod origins;
 mod routes;
 mod template;
 mod text;

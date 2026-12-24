@@ -25,6 +25,8 @@ subpath = "homeassistant/components/mqtt"
 [dependencies]
 # The running home: its entities, their states and its services.
 cave-home-hub        = { path = "../cave-home-hub" }
+# Files that belong to whoever the data folder belongs to.
+cave-home-files      = { path = "../cave-home-files" }
 # The broker, for the client inside its process.
 cave-home-mqtt       = { path = "../cave-home-mqtt", features = ["runtime"] }
 # The template engine cave-home-automation uses as well. Here it runs with
@@ -33,6 +35,8 @@ minijinja  = { version = "2.24", features = ["builtins", "fuel"] }
 # The code a lock wants has to look the way the device says, in a regular
 # expression. This one takes no longer than the code is.
 regex      = "1"
+# The form of the file with the topics of the devices.
+serde      = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror  = "2"
 time       = "0.3"
@@ -44,7 +48,6 @@ tracing    = "0.1"
 cave-home-devices = { path = "../cave-home-devices" }
 # Rules from the text of an `automations.yaml`.
 cave-home-automation = { path = "../cave-home-automation" }
-serde = { version = "1", features = ["derive"] }
 # `test-util` is the clock that tests can pause.
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "test-util"] }
 
