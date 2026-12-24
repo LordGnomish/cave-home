@@ -232,3 +232,9 @@ note     = "Charter §8, no legacy. The log asks to update them."
 spec     = "The firmware: the YAML compiler, the framework and drivers on the device, updates over the air, its web page"
 priority = "permanent"
 note     = "It is GPL-3.0 and is not read (ADR-032, ADR-002). The hub speaks to these devices and is none."
+
+# ---- recordings of real devices ----------------------------------------------
+
+[[unrecorded]]
+area = "Locks"
+note = "No recording of a real lock with ESPHome was found under a licence that fits: home-assistant/core 2026.12.3 (tests/components/esphome/test_lock.py) and aioesphomeapi 46.35.1 (tests) make theirs up. ADR-016 asks for one, so a new lock is in the home only with `locks: true` at its device; one that a home has from before stays until somebody writes `locks: false` (src/adapter/place.rs, tests/devices/log.rs::a_lock_is_left_out_unless_somebody_asks_for_it)."

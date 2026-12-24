@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! Tracker for pods the scheduler has tentatively bound (assumed)
 //! but not yet observed via the informer reflection.
 //!

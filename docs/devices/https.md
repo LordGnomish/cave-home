@@ -72,12 +72,13 @@ forget the old one: a new one alone does not help them.
 1. Note what the old one is called, `cave-home` with eight letters and digits. The steps
    for each system name it: `sudo cave-home certificate`. Without the old computer, look
    for it in the lists below.
-2. Have your home make a new one. If you have given the computer away, the new one has
-   made its own already, unless you brought the old data folder.
+2. Have your home make a new one, and a new key of its own, `home.key`, with it: both are
+   in this folder. If you have given the computer away, the new one has made its own
+   already, unless you brought the old data folder.
 
    ```sh
    sudo systemctl stop cave-home
-   sudo rm /var/lib/cave-home/certificates/authority.key /var/lib/cave-home/certificates/authority.crt
+   sudo rm -r /var/lib/cave-home/certificates
    sudo systemctl start cave-home
    ```
 
@@ -92,7 +93,7 @@ forget the old one: a new one alone does not help them.
    | Firefox | its settings, *View Certificates*, *Authorities*, the old name, *Delete or Distrust* |
 
 4. Install the new one as before. Devices that have the text of the old one need the new
-   one too.
+   one too, and those that go by a fingerprint the new fingerprint.
 
 The passwords of your family and of your devices are in the same folder. Make new ones
 as well, as it says above.

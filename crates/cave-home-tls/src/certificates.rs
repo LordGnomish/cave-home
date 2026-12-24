@@ -50,10 +50,12 @@ impl Choice {
     fn of(&self, asked: Option<&Name>) -> &Pair {
         let brought = self.brought.as_ref().filter(|brought| {
             let names = brought.names();
-            asked.map_or_else(
-                || names.iter().any(Name::is_address),
-                |asked| names.iter().any(|name| name.covers(asked)),
-            )
+            // One that does not say for whom it is has been brought for everybody.
+            names.is_empty()
+                || asked.map_or_else(
+                    || names.iter().any(Name::is_address),
+                    |asked| names.iter().any(|name| name.covers(asked)),
+                )
         });
         brought.unwrap_or(&self.own)
     }

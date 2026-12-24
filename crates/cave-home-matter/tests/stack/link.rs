@@ -490,3 +490,20 @@ async fn a_call_there_is_no_room_for_comes_again() -> TestResult {
     assert!(sent.join_all().await.iter().all(Result::is_ok));
     Ok(())
 }
+
+/// A device can ask for an hour before a message is sent again. Whoever wants
+/// something of it does not wait for that.
+#[tokio::test(start_paused = true)]
+async fn a_question_has_an_end_also_for_a_device_that_sleeps() -> TestResult {
+    let slow = Timing {
+        idle_ms: 3_600_000,
+        active_ms: 3_600_000,
+        threshold_ms: 4000,
+    };
+    let pair = pair_with(Box::new(|_, _| Fate::IsLost), slow).await?;
+    let begin = tokio::time::Instant::now();
+    let asked = pair.hub.read(&[AttributePath::ALL]).await;
+    assert!(matches!(asked, Err(MatterError::Timeout)), "{asked:?}");
+    assert!(begin.elapsed() <= Duration::from_secs(31));
+    Ok(())
+}
