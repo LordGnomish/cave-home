@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 name: release
 
-# Builds the packages for Debian and Raspberry Pi OS and tries them: for a pull
+# Builds the packages for Debian and tries them: for a pull
 # request that touches the packaging, for every change of the program on main,
 # and by hand. The packages are kept with the run for 30 days, and each is an
 # update of the one before it. For a tag `v*` they also go on a draft release,
@@ -83,15 +83,49 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # On the system the package is made for (ADR-043). This one decides.
   trial:
-    name: try the package (${{ matrix.arch }}, ${{ matrix.debian }})
+    name: try the package (${{ matrix.arch }}, Debian 14)
     needs: build
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         arch: [arm64, amd64]
-        debian: ["debian:bookworm-slim", "debian:trixie-slim"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: package-${{ matrix.arch }}
+          path: package
+      - uses: actions/download-artifact@v4
+        with:
+          name: older-${{ matrix.arch }}
+          path: older
+      - name: a virtual machine
+        run: |
+          sudo apt-get update -q >/dev/null
+          sudo apt-get install -yq --no-install-recommends qemu-utils cloud-image-utils \
+            ${{ matrix.arch == 'arm64' && 'qemu-system-arm qemu-efi-aarch64' || 'qemu-system-x86' }} >/dev/null
+          # The machines for arm64 have none, so theirs takes longer.
+          if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
+      - name: install, update, restart, save, remove, purge
+        run: packaging/trial/machine.sh older/*.deb package/*.deb
+
+  # On the released Debian the package may work, without a promise. What fails
+  # here is seen and stops nothing.
+  without-a-promise:
+    name: see how it does without a promise (${{ matrix.arch }}, Debian 13)
+    needs: build
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, amd64]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -105,7 +139,7 @@ jobs:
           name: older-${{ matrix.arch }}
           path: older
       - name: install, update, restart, save, remove, purge
-        run: packaging/trial/run.sh older/*.deb package/*.deb ${{ matrix.debian }}
+        run: packaging/trial/run.sh older/*.deb package/*.deb
 
   release:
     name: draft release

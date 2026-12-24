@@ -22,8 +22,9 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/.."
 
-# The oldest glibc among the systems the package is for: Debian 12 and the
-# Raspberry Pi OS made from it. Debian 13 has 2.41.
+# That of Debian 12, which is older than any system the package is for (Debian
+# 14 has 2.44): a low number costs nothing. It goes up as soon as a part needs
+# more, and so does that of systemd below (ADR-043).
 glibc=2.36
 
 fail() { echo "build.sh: $*" >&2; exit 1; }

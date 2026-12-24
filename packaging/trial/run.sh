@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Tries the package the way a household uses it: in a clean Debian with
-# systemd it installs, updates, restarts, saves, removes and purges it.
+# systemd it installs, updates, restarts, saves, removes and purges it. The
+# Linux is that of this computer, and Debian 13 is older than what the package is
+# made for: machine.sh is the trial that decides.
 #
 #   packaging/trial/run.sh <older.deb> <newer.deb> [debian image ...]
 #
@@ -16,7 +18,7 @@ fi
 older=$(realpath "$1")
 newer=$(realpath "$2")
 shift 2
-[ $# -gt 0 ] || set -- debian:bookworm-slim debian:trixie-slim
+[ $# -gt 0 ] || set -- debian:trixie-slim
 
 here=$(cd "$(dirname "$0")" && pwd)
 container=cave-home-trial-$$

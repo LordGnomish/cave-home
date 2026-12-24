@@ -108,6 +108,7 @@ phone() {
 # Where the log says that the page is.
 page() { log | sed -n 's/.*the page of your home is at \(http:[^ ]*\).*/\1/p' | tail -n 1; }
 
+the_page_is() { [ "$(page)" = "$1" ]; }
 the_page_has_an_address() { [[ $(page) =~ ^http://[0-9.]+:8123$ ]]; }
 
 # What stands in a hidden field of a form: from the page in the standard input.
@@ -319,17 +320,23 @@ RULE
     # It waits for one, but not for ever.
     [[ " $(systemctl show --property After --value cave-home) " == *" network-online.target "* ]] \
         || fail "the home does not wait for the network"
-    local way
-    way=$(ip route show default)
-    ip route del default
+    local way cable own
+    way=$(ip route show default | sed 's/ src [^ ]*//')
+    cable=${way#* dev }
+    cable=${cable%% *}
+    own=$(ip -4 -oneline address show dev "$cable" | awk '{ print $4; exit }')
+    # The way to the router goes with it.
+    ip address del "$own" dev "$cable"
     systemctl restart cave-home
     soon answers
-    same "$(page)" "http://$(hostname):8123" "the page of a computer without an address"
+    # It says so after it answers.
+    soon the_page_is "http://$(hostname):8123"
     [ "$(ip netns exec home curl --silent --output /dev/null --write-out '%{http_code}' http://198.51.100.1:8123/sign-in)" = 200 ] \
         || fail "the page does not open"
     # The router comes later, and nobody starts the home again.
     local before
     before=$(main_process)
+    ip address add "$own" brd + dev "$cable"
     # shellcheck disable=SC2086  # these are several words
     ip route add $way
     soon the_page_has_an_address
@@ -339,15 +346,15 @@ RULE
     step "Another address, with the old one still there and without it"
     local old new=203.0.113.77 gone
     old=$(page | sed 's|http://||; s|:8123||')
-    gone=$(count "instead of")
-    ip address add "$new/32" dev eth0
+    gone=$(count "this computer has another address")
+    ip address add "$new/24" dev "$cable"
     # shellcheck disable=SC2086  # these are several words
     ip route replace $way src "$new"
     soon grep_log "your devices can connect to $new:1883"
     soon grep_log "the page of your home is at http://$new:8123"
-    same "$(count "instead of")" "$gone" "the lines about an address that is gone"
+    same "$(count "this computer has another address")" "$gone" "the lines about an address that is gone"
     the_home_works
-    ip address del "$new/32" dev eth0
+    ip address del "$new/24" dev "$cable"
     # shellcheck disable=SC2086
     ip route replace $way
     soon grep_log "$old instead of $new"
