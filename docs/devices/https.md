@@ -25,8 +25,8 @@ sudo cave-home certificate
 ```
 
 Your phones see the same steps on the page `http://192.0.2.7:8123/certificate`, with
-the address of your own home. Compare the letters and digits on both: the file comes
-over a connection that is not protected yet.
+the address of your own home. Compare the letters and digits as it says there: the file
+comes over a connection that is not protected yet.
 
 What you should know:
 
@@ -34,10 +34,12 @@ What you should know:
   its end. Nobody has to do anything on the phones then.
 - The authority can only speak for names and addresses inside a home. Systems that
   look at that take nothing else from it. Do not rely on it, and keep its key,
-  `certificates/authority.key` in the data folder, to yourself.
+  `certificates/authority.key` in the data folder, to yourself: whoever has it can pass
+  for any page inside any home on the phones that trust it, until 2056.
 - Apps other than the browser may not go by what you install.
 - With a copy of the data folder a new computer is the same home for your phones.
-  Without `authority.key` each phone has to be set up again.
+  Without `authority.key` each phone has to be set up again, and until your home has
+  one it offers no file: the log says what to do.
 
 When all of your phones and computers are done, this ends the page without
 encryption. Whoever opens `http://` is led to `https://`:
@@ -60,6 +62,40 @@ sleep 5; sudo cat /var/lib/cave-home/portal-sign-in.txt
 
 When your devices connect encrypted only (see [Devices](#devices)), the same goes for
 `device-sign-in.txt`. Every device then needs the new password.
+
+### When somebody else may have the key
+
+You have given the computer away, or its old memory card, or a copy of the data folder
+is with somebody else. Then your home needs a new authority, and your phones have to
+forget the old one: a new one alone does not help them.
+
+1. Note what the old one is called, `cave-home` with eight letters and digits. The steps
+   for each system name it: `sudo cave-home certificate`. Without the old computer, look
+   for it in the lists below.
+2. Have your home make a new one. If you have given the computer away, the new one has
+   made its own already, unless you brought the old data folder.
+
+   ```sh
+   sudo systemctl stop cave-home
+   sudo rm /var/lib/cave-home/certificates/authority.key /var/lib/cave-home/certificates/authority.crt
+   sudo systemctl start cave-home
+   ```
+
+3. Take the old one off every phone, tablet and computer:
+
+   | Where | How |
+   | ----- | --- |
+   | iPhone, iPad | *Settings*, *General*, *VPN & Device Management*, the old name, *Remove Profile* |
+   | Android | look for *Trusted credentials* in the settings, *User*, the old name, *Remove* or *Uninstall* |
+   | Windows | press the Windows key and R, enter `certmgr.msc`; *Trusted Root Certification Authorities*, *Certificates*, the old name, *Delete* |
+   | Mac | *Keychain Access*, look for the old name, delete it |
+   | Firefox | its settings, *View Certificates*, *Authorities*, the old name, *Delete or Distrust* |
+
+4. Install the new one as before. Devices that have the text of the old one need the new
+   one too.
+
+The passwords of your family and of your devices are in the same folder. Make new ones
+as well, as it says above.
 
 ## A certificate from the internet
 
@@ -91,6 +127,9 @@ homeassistant:
   restart. The log says until when it lasts.
 - The page is there with `https://` only, as in Home Assistant. `https_only: false`
   keeps the other one as well.
+- It is shown to whoever opens its name. Whoever opens the address of your home, or a
+  name such as `raspberrypi.local`, is shown the one your home makes for itself. So
+  devices and phones that were set up with that one go on.
 - **When the certificate has ended or cannot be read**, your home goes on with the one
   it had, or with its own. The browser then warns, and the log says which file it is.
   Your home never goes back to an open connection because of that.
@@ -112,7 +151,8 @@ homeassistant:
   external_url: https://home.example.org
 ```
 
-- Name the address of the proxy alone, and not your whole network.
+- Name the address of the proxy alone, and not your whole network: every device in it
+  would be believed. If your home is in that network itself, the log says so.
 - The proxy has to send `X-Forwarded-For`, `X-Forwarded-Proto` and, if it changes
   `Host`, `X-Forwarded-Host`. Then the pauses after wrong passwords are for the one who
   was wrong, and not for everybody.
@@ -159,6 +199,9 @@ mqtt:
       - 192.0.2.30
       - 192.0.2.64/28
 ```
+
+If the port after `encrypted_port` is taken, by the page of your home for example, your
+home starts all the same, and the log says it.
 
 **Tasmota.** Of the ready-made firmware only that for the ESP32 can encrypt
 ([documentation](https://tasmota.github.io/docs/TLS/)); for the ESP8266 it has to be

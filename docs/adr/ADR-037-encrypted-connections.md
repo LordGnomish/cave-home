@@ -82,7 +82,10 @@ makes it smaller.
    document that promises it, so it is a second line and not the first.
 4. **A certificate of the household comes first**: `ssl_certificate` and `ssl_key`
    in the section `http:`, as in Home Assistant. With one there are no plain
-   connections, as there, unless somebody writes `https_only: false`. The files are
+   connections, as there, unless somebody writes `https_only: false`. It is shown to
+   whoever asks for one of its names. Whoever asks for a name of the home, or opens its
+   address and so asks for none (RFC 6066, section 3), is shown the home's own: a device
+   that was set up with that one does not have to be set up again. The files are
    looked at every ten seconds, and a new certificate is taken without a restart.
 5. **When that certificate cannot be used**, the home starts. It goes on with the
    one it had, if it runs and that one has not ended; otherwise it shows the one it
@@ -112,10 +115,9 @@ makes it smaller.
    true`, and only with its own certificate or behind its proxy. A browser that has
    been told so once does not let anybody past a warning any more, and it counts
    for every port of that name.
-10. **The devices** get the same certificate on 8883, next to 1883. The section
+10. **The devices** get the same certificates on 8883, next to 1883. The section
     `mqtt:` can close 1883, or keep it to some addresses.
-11. **One place names the cryptography** (`cave-home-tls`, `src/provider.rs`), part
-    by part. It is *ring*, as everywhere in the program. rustls would choose by
+11. **One place names the cryptography** (`cave-home-tls-provider`), part by part. It is *ring*, as everywhere in the program. rustls would choose by
     itself, and panics as soon as an update brings a second one into the program.
 
 ## Consequences
@@ -125,7 +127,11 @@ makes it smaller.
   could have read on the way is not carried over.
 - The folder `certificates/` belongs into every copy of the home. With
   `authority.key` the phones go on trusting a hub that was set up anew from it;
-  whoever has that file can pass for the home.
+  whoever has that file can pass for the home, and for any other one on the same
+  phones. A new authority does not end that: each phone has to forget the old one
+  (`docs/devices/https.md`).
+- An authority is offered only while its files are there. One that is made for a single
+  run would have to be installed again after every start.
 - Chosen for making certificates: `rcgen`, of the rustls project, MIT or
   Apache-2.0, and already in the tests of three crates here. `x509-parser`, MIT or
   Apache-2.0, reads names and dates, which rustls does not tell. No C library.
