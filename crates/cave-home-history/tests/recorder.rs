@@ -556,6 +556,8 @@ async fn who_was_at_home_goes_out_of_an_earlier_history() -> TestResult {
         ("group.family", None, "not_home"),
         ("group.guests", None, "home"),
         ("group.lamps", None, "off"),
+        ("sensor.ada", None, "not_home"),
+        ("sensor.mode", None, "home"),
     ];
     let changes = said.map(|(id, class, state)| Change {
         entity_id: id.into(),
@@ -573,9 +575,10 @@ async fn who_was_at_home_goes_out_of_an_earlier_history() -> TestResult {
     let recorder = scratch.record(&home)?;
     let entities = recorder.history().entities();
     let ids: Vec<_> = entities.iter().map(|e| &*e.entity_id).collect();
-    assert_eq!(ids, ["binary_sensor.hall", "group.lamps"]);
+    assert_eq!(ids, ["binary_sensor.hall", "group.lamps", "sensor.mode"]);
     recorder.stop().await?;
-    for id in ["binary_sensor.phone", "group.family", "group.guests"] {
+    let private = ["binary_sensor.phone", "group.family", "group.guests"];
+    for id in private.into_iter().chain(["sensor.ada"]) {
         assert!(!is_written(&scratch, id)?, "{id}");
     }
     home.stop().await?;
