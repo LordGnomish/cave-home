@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Which programs there are, and that nothing sends a person to another one.
 
+mod scratch;
+
 use cave_home_binary::config::ConfigLayer;
+use scratch::Scratch;
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -13,11 +16,11 @@ fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// The names of the programs in this workspace: the `[[bin]]` sections, and the
-/// files in the folders `src/bin`.
-fn programs() -> std::io::Result<BTreeSet<String>> {
+/// The names of the programs of the crates in `crates`: the `[[bin]]` sections, and
+/// the files in the folders `src/bin`.
+fn programs(crates: &Path) -> std::io::Result<BTreeSet<String>> {
     let mut names = BTreeSet::new();
-    for folder in std::fs::read_dir(repository().join("crates"))? {
+    for folder in std::fs::read_dir(crates)? {
         let folder = folder?.path();
         let Ok(manifest) = std::fs::read_to_string(folder.join("Cargo.toml")) else {
             continue;
@@ -58,14 +61,41 @@ fn texts(folder: &Path, found: &mut Vec<PathBuf>) -> std::io::Result<()> {
 #[test]
 fn a_household_has_one_program() -> TestResult {
     let expected = ["cave-home", "cave-home-tracker", "flannel"];
-    assert_eq!(programs()?, expected.map(str::to_owned).into());
+    let programs = programs(&repository().join("crates"))?;
+    assert_eq!(programs, expected.map(str::to_owned).into());
+    Ok(())
+}
+
+/// Cargo names a `src/main.rs` that no `[[bin]]` section has after its package.
+#[test]
+fn a_program_without_a_section_is_one_too() -> TestResult {
+    let folder = Scratch::new()?;
+    for (package, sections) in [
+        ("plain", ""),
+        (
+            "beside",
+            "[[bin]]\nname = \"other\"\npath = \"src/other.rs\"\n",
+        ),
+        (
+            "named",
+            "[[bin]]\nname = \"called\"\npath = \"src/main.rs\"\n",
+        ),
+    ] {
+        let source = folder.path().join(package).join("src");
+        std::fs::create_dir_all(&source)?;
+        std::fs::write(source.join("main.rs"), "fn main() {}\n")?;
+        let manifest = format!("[package]\nname = \"{package}\"\n\n{sections}");
+        std::fs::write(source.with_file_name("Cargo.toml"), manifest)?;
+    }
+    let expected = ["beside", "called", "other", "plain"];
+    assert_eq!(programs(folder.path())?, expected.map(str::to_owned).into());
     Ok(())
 }
 
 /// Whatever a text has somebody start with `cargo run --bin` can be started.
 #[test]
 fn the_texts_start_programs_that_are_there() -> TestResult {
-    let programs = programs()?;
+    let programs = programs(&repository().join("crates"))?;
     let mut found = vec![repository().join("README.md")];
     for folder in ["docs", "crates", "packaging"] {
         texts(&repository().join(folder), &mut found)?;
