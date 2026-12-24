@@ -413,18 +413,6 @@ fn instead_of_them<L: FnMut(&str)>(
     (none(), nodes)
 }
 
-/// Have `home` follow no rule any more, because it is about to stop.
-///
-/// What is heard of its devices from now on comes from the stop, and is no
-/// reason to switch anything. What a rule has begun goes on until the home
-/// stops.
-pub fn rest(home: &Home) {
-    let automations = home.automations();
-    for rule in automations.list() {
-        let _ = automations.remove(&rule.config.id);
-    }
-}
-
 /// What `cave-home check-automations` says about the file at `path`, for a home
 /// that goes by `clock`. `is_read` is whether that home reads it.
 ///
