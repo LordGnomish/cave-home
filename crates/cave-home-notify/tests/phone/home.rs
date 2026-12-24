@@ -1097,3 +1097,81 @@ async fn questions_have_a_pace() -> TestResult {
     assert_eq!(statuses, [200, 200, 200, 200, 200, 429]);
     Ok(())
 }
+
+/// Whatever lets somebody in: one tap does nothing, two do it once, and the code is
+/// in no message.
+#[tokio::test]
+async fn nothing_lets_somebody_in_after_one_tap() -> TestResult {
+    const RULE: &str = r#"
+- id: way_in
+  triggers:
+    - trigger: event
+      event_type: mobile_app_notification_action
+      event_data: { action: WAY_IN }
+  actions:
+    - action: SERVICE
+      target: { entity_id: ENTITY }
+      data: { DATA }
+"#;
+    for (domain, name, state, service, data) in [
+        ("lock", "Front door", "locked", "lock.unlock", ""),
+        ("cover", "Door", "closed", "cover.open_cover", ""),
+        ("cover", "Gate", "closed", "cover.open_cover", ""),
+        ("cover", "Garage", "closed", "cover.open_cover", ""),
+        (
+            "alarm_control_panel",
+            "House",
+            "armed_away",
+            "alarm_control_panel.alarm_disarm",
+            "code: \"0417\"",
+        ),
+    ] {
+        let hub = Hub::new().await?;
+        let (sender, mut asked) = unbounded_channel();
+        let control = Arc::new(Lamp(sender));
+        let id = hub.home.add_entity(entity(domain, name), Some(control))?;
+        hub.home.report(&id, state, Attributes::new())?;
+        let rule = RULE.replace("SERVICE", service).replace("ENTITY", &id);
+        let file = rules::from_text(&rule.replace("DATA", data));
+        for rule in file.map_err(|problems| format!("{problems:?}"))?.rules {
+            hub.home.automations().add(rule.config)?;
+        }
+        let button = json!({
+            "action": "WAY_IN", "title": format!("Open: {name}"), "authenticationRequired": true,
+        });
+        let data = json!({ "message": "Somebody rings", "data": { "actions": [button] } });
+        hub.call("anna", data).await?;
+        let first = hub.all("anna").await?.remove(0);
+        assert_eq!(hub.press(&first["actions"][0]).await?.status(), 200);
+        let all = hub.all("anna").await?;
+        assert_eq!(all.len(), 2, "{service}");
+        assert!(!json!(all).to_string().contains("0417"));
+        // Nothing has been fired, so no rule can be on its way.
+        assert!(asked.try_recv().is_err(), "{service}");
+        assert_eq!(hub.press(&all[1]["actions"][0]).await?.status(), 200);
+        within(asked.recv()).await?.ok_or("nothing")?;
+        assert_eq!(hub.press(&all[1]["actions"][0]).await?.status(), 404);
+        assert!(asked.try_recv().is_err(), "{service}");
+    }
+    Ok(())
+}
+
+/// Whoever rang an hour ago is not at the door any more. The other buttons go on.
+#[tokio::test]
+async fn a_button_that_asks_again_works_while_the_message_is_new() -> TestResult {
+    let limits = Limits {
+        asks_again_for: std::time::Duration::from_secs(1),
+        ..wide()
+    };
+    let hub = Hub::with(HOUSEHOLD, limits).await?;
+    let (_listener, mut heard) = hub.answers();
+    hub.call("anna", door()).await?;
+    let first = hub.all("anna").await?.remove(0);
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    assert_eq!(hub.press(&first["actions"][0]).await?.status(), 404);
+    assert_eq!(hub.all("anna").await?.len(), 1);
+    assert_eq!(hub.press(&first["actions"][1]).await?.status(), 200);
+    let said = within(heard.recv()).await?.ok_or("nothing")?;
+    assert_eq!(said["action"], "WAIT");
+    Ok(())
+}
