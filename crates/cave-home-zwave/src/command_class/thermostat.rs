@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of node-zwave-js (MIT): copyright 2018-2024 AlCalzone
 //! What sets a thermostat: Thermostat Mode and Thermostat Setpoint.
 
 use super::{CommandClass, unknown};

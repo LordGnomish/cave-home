@@ -345,6 +345,29 @@ note      = "Read for layouts that are in a document of Silicon Labs; no code is
 read_for  = ["cave-home-zigbee", "cave-home-zigbee-stick"]
 
 [[source]]
+name      = "zha"
+upstream  = "https://github.com/zigpy/zha"
+release   = "2.5.2"
+licence   = "Apache-2.0"
+copyright = "the authors of zha"
+note      = "Only its test data was opened, tests/data/devices: what devices have told about themselves. Its code was not."
+files     = ["crates/cave-home-zigbee-stick/src/captured.rs"]
+
+[[source]]
+name      = "node-zwave-js"
+upstream  = "https://github.com/zwave-js/zwave-js"
+release   = "15.34.1"
+licence   = "MIT"
+copyright = "2018-2024 AlCalzone"
+text      = "node-zwave-js.txt"
+note      = "The commands, the orders for a stick and the start of one. The frames between the home and a stick are from a document, the Serial API Host Application Programming Guide 8.1.0 of Silicon Labs."
+files     = [
+    "crates/cave-home-zwave/src/command_class/thermostat.rs",
+    "crates/cave-home-zwave/src/sensor_decode.rs",
+]
+read_for  = ["cave-home-zwave", "cave-home-zwave-stick"]
+
+[[source]]
 name      = "the models of the SunSpec Alliance"
 upstream  = "https://github.com/sunspec/models"
 release   = "not written down"

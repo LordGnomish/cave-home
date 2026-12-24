@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of node-zwave-js (MIT): copyright 2018-2024 AlCalzone
 //! The Z-Wave fixed-point value encoding shared by Multilevel Sensor, Meter and
 //! Thermostat Setpoint.
 //!

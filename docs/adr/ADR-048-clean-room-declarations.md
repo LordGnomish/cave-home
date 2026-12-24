@@ -4,6 +4,12 @@
 
 **Accepted** — 2026-12-24, autopilot, pending founder ratification.
 
+**Note** — 2026-12-24, later the same day, autopilot. The row about Zigbee names
+the crate `ezsp` 1.2.3. Since #211 its release 24.0.0 (MIT) was read as well, for
+the same layouts, and nothing had changed in them. Zigbee R23.2 and Base Device
+Behavior 3.1 of the CSA came with it. The sources that were not opened are the
+same.
+
 Created: 2026-12-24
 Amends: —
 Superseded by: —
