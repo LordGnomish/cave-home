@@ -7,8 +7,9 @@
 #
 # These are the ones you may want:
 #
-#   --name <name>        a name for your home: the letters a to z, numbers and
-#                        dashes
+#   --name <name>        a name for this computer: the letters a to z, numbers
+#                        and dashes (the page has the one of your home from
+#                        /var/lib/cave-home/configuration.yaml)
 #   --log-level info     write more into the log
 #   --portal-port <number>
 #                        another port for the page of your home, from 1024 to

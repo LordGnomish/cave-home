@@ -16,6 +16,8 @@ use tracing::{Event, Level, Metadata, Subscriber};
 #[derive(Clone, Default)]
 struct Log {
     lines: Arc<Mutex<Vec<String>>>,
+    /// How important the last line was.
+    level: Arc<Mutex<Option<Level>>>,
     news: Arc<Notify>,
 }
 
@@ -69,6 +71,9 @@ impl Subscriber for Log {
         event.record(&mut text);
         let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
         lines.push(text.0);
+        let mut level = self.level.lock().unwrap_or_else(PoisonError::into_inner);
+        *level = Some(*event.metadata().level());
+        drop(level);
         drop(lines);
         self.news.notify_one();
     }
@@ -100,7 +105,7 @@ async fn every_reason_is_said_once_with_its_topic() -> TestResult {
     let wrong = [
         ("switch", "{".to_owned(), "what it says about itself cannot be read"),
         ("switch", format!("{{\"a\": \"{}\"}}", "x".repeat(40_000)), "it says more about itself than the hub reads"),
-        ("fan", with("name", json!("x")), "your home has nothing of this kind yet"),
+        ("camera", with("name", json!("x")), "your home has nothing of this kind yet"),
         ("switch", json!({ "name": secret }).to_string(), "it does not say its `command_topic`"),
         ("switch", with("qos", json!(secret)), "nobody can use what it says for `qos`"),
         ("switch", with("command_template", json!("{{ value")), "there is a mistake in its template `command_template`"),
@@ -178,7 +183,7 @@ async fn a_thing_that_is_there_already_is_named() -> TestResult {
     part["platform"] = json!("light");
     let whole = json!({
         "device": part["device"].clone(), "origin": { "name": "tool" },
-        "components": { "reading": part.clone(), "second": { "platform": "fan", "unique_id": "f" } },
+        "components": { "reading": part.clone(), "second": { "platform": "camera", "unique_id": "f" } },
     });
     let whole_topic = "homeassistant/device/hall/config";
     device.say(whole_topic, &whole).await?;
@@ -284,6 +289,80 @@ async fn a_device_that_is_shown_already_is_no_mistake() -> TestResult {
     assert_eq!(log.take(1).await?, [expected]);
     device.say(topic, &says).await?;
     drop(plug_in(&hub, "reading").await?);
+    log.take(0).await?;
+    hub.stop().await
+}
+
+/// Locks of one make have a part of their own in the home, and it has them
+/// whatever they call themselves here.
+#[tokio::test]
+async fn a_lock_that_has_a_part_of_its_own_is_left_to_it() -> TestResult {
+    let (log, _guard) = Log::new();
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let device = hub.device("door").await?;
+    let gate = json!({ "identifiers": "gate", "name": "Garden gate" });
+    let says = |more: Value| {
+        let mut says = json!({ "name": "Gate", "device": gate });
+        if let (Some(says), Value::Object(more)) = (says.as_object_mut(), more) {
+            says.extend(more);
+        }
+        says
+    };
+    // A part of it that says nothing of that comes first.
+    let light = json!({ "command_topic": "gate/light", "unique_id": "light" });
+    device
+        .say("homeassistant/switch/light/config", says(light))
+        .await?;
+    hub.until_it_is("switch.garden_gate_gate", "unknown")
+        .await?;
+    // A sensor of a lock is left out alone, and it is said once for the device.
+    let battery = json!({ "state_topic": "nuki/2B00F1C4/batteryChargeState", "unique_id": "b" });
+    device
+        .say("homeassistant/sensor/gate/config", says(battery))
+        .await?;
+    let lines = log.take(1).await?;
+    assert_eq!(
+        lines,
+        [
+            "the device at `homeassistant/sensor/gate/config` is left to `nuki`, the part of your home that has such locks"
+        ]
+    );
+    // The home has the lock by the other part, so nobody is warned.
+    let level = *log.level.lock().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(level, Some(Level::INFO));
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert_eq!(hub.ids(), ["switch.garden_gate_gate"]);
+    // With the lock itself all of it goes.
+    let lock =
+        json!({ "~": "nuki/2B00F1C4", "command_topic": "~/lockAction", "unique_id": "lock" });
+    device
+        .say("homeassistant/lock/gate/config", says(lock.clone()))
+        .await?;
+    hub.until_it_is_gone("switch.garden_gate_gate").await?;
+    log.take(0).await?;
+    // One that only sounds like it is none, and nor is one without a number.
+    for (name, topic) in [
+        ("other", "nukis/1/set"),
+        ("far", "home/nuki/1/set"),
+        ("make", "nuki/gate/set"),
+    ] {
+        let other = json!({ "name": name, "command_topic": topic, "unique_id": name });
+        device
+            .say(&format!("homeassistant/lock/{name}/config"), other)
+            .await?;
+        hub.until_it_is(&format!("lock.{name}"), "unlocked").await?;
+    }
+    assert_eq!(hub.ids(), ["lock.far", "lock.make", "lock.other"]);
+    // Once it is another one, it is there with all it has.
+    let mut own = lock;
+    own["~"] = json!("gate");
+    device
+        .say("homeassistant/lock/gate/config", says(own))
+        .await?;
+    device.say("homeassistant/sensor/gate/config", "").await?;
+    hub.until("all of it is there", |hub| hub.ids().len() == 5)
+        .await?;
     log.take(0).await?;
     hub.stop().await
 }
