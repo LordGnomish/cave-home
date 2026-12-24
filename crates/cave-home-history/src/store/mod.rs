@@ -16,6 +16,8 @@
 //! - A damaged file costs its own content and nothing else. It is set aside
 //!   under a name that begins with `damaged-`, and the log of the program
 //!   names it. Of a file of which only a part is damaged the rest is kept.
+//!   What the disk does not read is asked for again: it counts as damaged only
+//!   after ten tidyings in a row.
 //! - A full disk stops the writing and nothing else. What happens meanwhile
 //!   stays in memory, up to some 200,000 states, and is written when there is
 //!   room again.

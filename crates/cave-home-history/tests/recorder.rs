@@ -398,6 +398,8 @@ async fn texts_that_become_passwords_are_taken_out_together() -> TestResult {
     let lamp = add(&home, "light", "Hall")?;
     home.report(&lamp, "on", Attributes::new())?;
     has(&history, &lamp, 2).await?;
+    // The first file has its name then.
+    gets_written(&scratch, &lamp).await?;
     let names = || -> Result<Vec<_>, TestError> {
         let mut names = Vec::new();
         for file in std::fs::read_dir(scratch.0.join(FOLDER_NAME))? {
@@ -417,6 +419,13 @@ async fn texts_that_become_passwords_are_taken_out_together() -> TestResult {
             assert!(start.elapsed() < WAIT, "{text} is still there");
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
+    }
+    // One that changes its mind without a pause is no reason either.
+    let hasty = add(&home, "text", "Hasty")?;
+    for number in 0..200 {
+        let says = if number % 2 == 0 { "text" } else { "password" };
+        home.report(&hasty, "open please", mode(says))?;
+        tokio::time::sleep(Duration::from_millis(2)).await;
     }
     // The files are put in order once a minute.
     assert_eq!(names()?, before);
