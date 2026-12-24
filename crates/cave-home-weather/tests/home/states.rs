@@ -334,7 +334,8 @@ fn whom_the_service_can_reach() -> TestResult {
         "ada@example.org, ben@example.org",
         "ftp://example.org/",
         "https://",
-        "https://ada:secret@example.org/",
+        "https://ada@example.org/",
+        "https://:secret@example.org/",
         &long,
     ] {
         let told = Contact::new(wrong).err().ok_or(wrong)?;
