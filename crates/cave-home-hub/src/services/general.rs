@@ -173,17 +173,21 @@ fn shares(
     fields: &Map<String, Value>,
     found: Named,
 ) -> HassResult<Vec<(String, Map<String, Value>)>> {
-    // The ones that are named, by domain. A domain without any has some in the
-    // rooms or devices.
-    let mut by_domain: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // The ones that are named, by domain, and whether it has others in the rooms or
+    // devices.
+    let mut by_domain: BTreeMap<String, (Vec<String>, bool)> = BTreeMap::new();
     for (id, is_named) in found {
-        let ids = by_domain.entry(domain_of(&id).to_owned()).or_default();
-        ids.extend(is_named.then_some(id));
+        let (ids, has_others) = by_domain.entry(domain_of(&id).to_owned()).or_default();
+        if is_named {
+            ids.push(id);
+        } else {
+            *has_others = true;
+        }
     }
     let known = services.services();
     // Which field somebody is not told, and why.
     let (mut shares, mut left_out) = (Vec::new(), Vec::new());
-    for (domain, ids) in by_domain {
+    for (domain, (ids, has_others)) in by_domain {
         // To itself it would pass it on for ever.
         let own = known.get(&domain).filter(|_| domain != GENERAL);
         let Some(own) = own.and_then(|own| own.get(service)) else {
@@ -196,13 +200,15 @@ fn shares(
             }
             continue;
         };
-        // The rooms and devices stay: the service finds what it can ask there.
+        let is_by_name = service != "turn_off" && BY_NAME.contains(&domain.as_str());
+        if is_by_name && ids.is_empty() {
+            continue;
+        }
+        // The rooms and devices stay if there is somebody of this kind: the service
+        // finds what it can ask there. Of a rule they say nothing, and its services
+        // do not take them.
         let mut share = fields.clone();
-        if service != "turn_off" && BY_NAME.contains(&domain.as_str()) {
-            if ids.is_empty() {
-                continue;
-            }
-            // Not for the others that are there.
+        if is_by_name || !has_others {
             share.retain(|name, _| !TARGETS.contains(&name.as_str()));
         }
         if ids.is_empty() {
