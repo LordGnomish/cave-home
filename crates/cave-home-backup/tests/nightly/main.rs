@@ -85,11 +85,23 @@ impl Living {
     }
 
     fn start(&self) -> TestResult<Nightly> {
+        self.start_looking_every(Duration::from_millis(5))
+    }
+
+    fn start_looking_every(&self, look_every: Duration) -> TestResult<Nightly> {
         let settings = NightlySettings {
-            look_every: Duration::from_millis(5),
+            look_every,
             ..NightlySettings::default()
         };
         Ok(Nightly::start(&self.home, self.backup.clone(), settings)?)
+    }
+
+    /// Be where the command is while it chooses a place or makes a copy, until
+    /// what this returns is dropped.
+    fn at_the_copies(&self) -> TestResult<fs::File> {
+        let lock = fs::File::open(self.folder.join("home/.backup.lock"))?;
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)?;
+        Ok(lock)
     }
 
     fn copies(&self) -> TestResult<Vec<String>> {
@@ -330,6 +342,53 @@ async fn a_home_without_a_place_for_copies_says_so() -> TestResult {
             .is_some_and(|file| *file == by_hand.name.as_str())
     };
     living.until_state(SENSOR, sensor).await?;
+    nightly.stop().await;
+    Ok(())
+}
+
+/// Somebody chooses a place or makes a copy with the command just then. That is
+/// over in a moment, and the home does not wait an hour as after a copy that has
+/// failed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_home_that_finds_the_command_at_its_copies_waits_for_it_only() -> TestResult {
+    let living = Living::at(datetime!(2027-06-10 12:00 UTC))?;
+    living.choose()?;
+    let command = living.at_the_copies()?;
+    let nightly = living.start()?;
+    living.hands.pass(Duration::from_secs(11 * 60));
+    sleep(QUIET).await;
+    assert_eq!(living.copies()?, [""; 0]);
+    assert!(living.events().is_empty());
+    let problem = living.until_state(PROBLEM, |_| true).await?;
+    assert_eq!(problem.state, "off");
+    drop(command);
+    let events = living.until_events(1).await?;
+    assert_eq!(events[0].event_type, "backup_made");
+    sleep(QUIET).await;
+    assert_eq!(living.copies()?.len(), 1);
+    nightly.stop().await;
+    Ok(())
+}
+
+/// The command may need an hour for its copy. The home asks again when it looks
+/// at its clock the next time, and not all the while.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_home_that_waits_for_the_command_is_in_no_hurry() -> TestResult {
+    let living = Living::at(datetime!(2027-06-10 12:00 UTC))?;
+    living.choose()?;
+    let command = living.at_the_copies()?;
+    let nightly = living.start_looking_every(WAIT * 60)?;
+    // It has looked once, and does not look by itself again in this test.
+    living.until_state(PROBLEM, |_| true).await?;
+    living.hands.pass(Duration::from_secs(11 * 60));
+    let error = nightly.copy_now().await.err();
+    assert!(matches!(error, Some(BackupError::Busy)), "{error:?}");
+    drop(command);
+    sleep(QUIET).await;
+    assert_eq!(living.copies()?, [""; 0]);
+    // A person who asks once more does not wait for that.
+    nightly.copy_now().await?;
+    assert_eq!(living.copies()?.len(), 1);
     nightly.stop().await;
     Ok(())
 }
