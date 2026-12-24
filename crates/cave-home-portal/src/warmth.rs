@@ -2,10 +2,9 @@
 //! How warm it is to be: the temperatures that a thermostat takes.
 //!
 //! Which ones it has is for the device to say, by the rules of Home Assistant
-//! (frontend 20260429.4,
-//! `src/state-control/climate/ha-state-control-climate-temperature.ts`). A finger
-//! goes by the steps of the device, and a button by half a degree: a tenth is
-//! too little for one press.
+//! (frontend, `src/state-control/climate/ha-state-control-climate-temperature.ts`).
+//! A finger goes by the steps of the device, and a button by half a degree: a
+//! tenth is too little for one press.
 //!
 //! A temperature is a whole number of hundredths of a degree here, so that a
 //! step more than 21.6 is 21.8 and not 21.800000000000004.
@@ -19,7 +18,7 @@ use std::fmt;
 pub struct Degrees(i32);
 
 /// What a thermostat goes from and to if it does not say
-/// (`homeassistant/components/climate/const.py`, release 2026.5.2).
+/// (`homeassistant/components/climate/const.py`).
 const USUAL_LIMITS: [Degrees; 2] = [Degrees(700), Degrees(3500)];
 
 /// What a button goes by, and a device that says nothing about its steps.
