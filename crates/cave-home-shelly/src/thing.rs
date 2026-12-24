@@ -283,15 +283,21 @@ pub struct Blind {
     pub features: u32,
     pub position: Option<i64>,
     pub tilt: Option<i64>,
+    /// It does not know how far it is open, only where it went last.
+    pub is_assumed: bool,
 }
 
 impl Blind {
     pub fn attributes(&self) -> Attributes {
+        let is_closed = (self.state != UNKNOWN).then_some(self.state == "closed");
         let mut shown = attributes(json!({
             "device_class": "shutter",
             "supported_features": self.features,
-            "is_closed": self.state == "closed",
+            "is_closed": is_closed,
         }));
+        if self.is_assumed {
+            shown.insert("assumed_state".to_owned(), json!(true));
+        }
         for (name, value) in [
             ("current_position", self.position),
             ("current_tilt_position", self.tilt),

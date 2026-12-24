@@ -332,11 +332,11 @@ impl Inner {
                 }
             }
             // What it is told is an effect, and what it says is how it is.
-            let ended = change.get("effects_v2").is_some();
+            let begun = change["effects_v2"]["action"]["effect"].clone();
             if let Some(change) = change.as_object_mut() {
                 change.remove("effects_v2");
-                if ended {
-                    change.insert("effects".to_owned(), json!({"effect": "no_effect"}));
+                if begun.is_string() {
+                    change.insert("effects".to_owned(), json!({ "effect": begun }));
                 }
             }
             for name in ["effects", "timed_effects"] {

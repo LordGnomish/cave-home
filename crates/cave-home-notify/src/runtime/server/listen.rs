@@ -30,6 +30,9 @@ use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{self, Message as Said};
 
+/// So much is read from a connection at once, and kept for it as long as it lasts.
+const READ_AT_ONCE: usize = 4 * 1024;
+
 /// The longest thing a device can say over a WebSocket. It has nothing to say.
 const LONGEST_WORD: usize = 4096;
 
@@ -306,11 +309,10 @@ pub async fn over_websocket(socket: Socket) {
     let Ok(upgraded) = upgrade.await else {
         return;
     };
-    let config = WebSocketConfig {
-        max_message_size: Some(LONGEST_WORD),
-        max_frame_size: Some(LONGEST_WORD),
-        ..WebSocketConfig::default()
-    };
+    let config = WebSocketConfig::default()
+        .read_buffer_size(READ_AT_ONCE)
+        .max_message_size(Some(LONGEST_WORD))
+        .max_frame_size(Some(LONGEST_WORD));
     let io = TokioIo::new(upgraded);
     let mut socket = WebSocketStream::from_raw_socket(io, Role::Server, Some(config)).await;
     let _ = say(&mut stream, &mut socket).await;
@@ -330,11 +332,11 @@ async fn say(stream: &mut Stream, socket: &mut Upgraded) -> Result<(), tungsteni
                     if !std::mem::take(&mut is_there) {
                         return Ok(());
                     }
-                    socket.send(Said::Ping(Vec::new())).await?;
+                    socket.send(Said::Ping(Bytes::new())).await?;
                 }
                 Some(message) => {
                     let line = Form::WebSocket.write(&message);
-                    socket.send(Said::Text(line.trim_end().to_owned())).await?;
+                    socket.send(Said::Text(line.trim_end().into())).await?;
                 }
             },
             said = socket.next() => match said {

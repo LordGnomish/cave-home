@@ -3,7 +3,7 @@
 //! needs, by their numbers.
 //!
 //! The numbers, the names and the types of the fields are those of `api.proto`
-//! in `aioesphomeapi` 44.24.1 (MIT), the client library of the protocol. Fields
+//! in `aioesphomeapi` (MIT), the client library of the protocol. Fields
 //! and messages a home has no use for are left out: a field that is not known
 //! is skipped when a message is read, so a newer device can say more.
 //!
@@ -13,7 +13,7 @@
 //! ```
 //! use cave_home_esphome::messages::{FromDevice, Numbered, State, SwitchStateResponse};
 //!
-//! let (number, body) = SwitchStateResponse { key: 9, state: true, device_id: 0 }.body();
+//! let (number, body) = SwitchStateResponse { key: 9, state: true, ..Default::default() }.body();
 //! let read = FromDevice::read(number, &body)?;
 //! assert!(matches!(read, FromDevice::State(State::Switch(on)) if on.state));
 //! # Ok::<(), prost::DecodeError>(())
@@ -80,12 +80,15 @@ messages! {
         2 api_version_major: uint32;
         3 api_version_minor: uint32;
     }
-    /// Which version of the protocol the device speaks, and its name.
+    /// Which version of the protocol the device speaks, its name, and after how
+    /// many seconds of quiet it wants to be asked whether it is there, 0 if it
+    /// does not mind.
     2 HelloResponse Eq {
         1 api_version_major: uint32;
         2 api_version_minor: uint32;
         3 server_info: string;
         4 name: string;
+        5 keepalive_interval: uint32;
     }
     /// The password. Devices since 2026.1.0 have none and take no notice.
     3 AuthenticationRequest Eq, skip_debug {
@@ -95,8 +98,11 @@ messages! {
     4 AuthenticationResponse Eq {
         1 invalid_password: bool;
     }
-    /// One side is about to close the connection.
-    5 DisconnectRequest Eq {}
+    /// One side is about to close the connection. The reason is 0 for none in
+    /// particular, and 1 when the time to set up the device is over.
+    5 DisconnectRequest Eq {
+        1 reason: int32;
+    }
     /// The other side knows. The connection is closed now.
     6 DisconnectResponse Eq {}
     /// Is anybody there?
@@ -151,6 +157,7 @@ messages! {
         11 entity_category: int32;
         12 supports_stop: bool;
         13 device_id: uint32;
+        14 supports_stop_tilt: bool;
     }
     /// `position` and `tilt` are 0 for closed and 1 for open.
     22 CoverStateResponse {
@@ -169,6 +176,7 @@ messages! {
         7 tilt: float;
         8 stop: bool;
         9 device_id: uint32;
+        10 stop_tilt: bool;
     }
 
     14 ListEntitiesFanResponse Eq {
@@ -308,6 +316,7 @@ messages! {
         1 key: fixed32;
         2 state: bool;
         3 device_id: uint32;
+        4 missing_state: bool;
     }
     33 SwitchCommandRequest Eq {
         1 key: fixed32;
@@ -358,6 +367,7 @@ messages! {
         25 visual_max_humidity: float;
         26 device_id: uint32;
         27 feature_flags: uint32;
+        28 temperature_unit: int32;
     }
     47 ClimateStateResponse {
         1 key: fixed32;
@@ -375,6 +385,7 @@ messages! {
         14 current_humidity: float;
         15 target_humidity: float;
         16 device_id: uint32;
+        17 missing_state: bool;
     }
     48 ClimateCommandRequest {
         1 key: fixed32;
@@ -728,6 +739,7 @@ messages! {
         10 target_temperature_step: float;
         11 supported_modes: int32 repeated;
         12 supported_features: uint32;
+        13 temperature_unit: int32;
     }
     133 WaterHeaterStateResponse {
         1 key: fixed32;
@@ -736,6 +748,7 @@ messages! {
         4 mode: int32;
         5 device_id: uint32;
         6 state: uint32;
+        9 missing_state: bool;
     }
     /// `has_fields` says which of the others count, a bit for each.
     134 WaterHeaterCommandRequest {
@@ -1001,7 +1014,7 @@ impl Listed {
 pub enum FromDevice {
     Hello(HelloResponse),
     Authentication(AuthenticationResponse),
-    DisconnectRequest,
+    DisconnectRequest(DisconnectRequest),
     DisconnectResponse,
     PingRequest,
     PingResponse,
@@ -1036,7 +1049,9 @@ impl FromDevice {
             AuthenticationResponse::NUMBER => {
                 AuthenticationResponse::decode(body).map(Self::Authentication)
             }
-            DisconnectRequest::NUMBER => Ok(Self::DisconnectRequest),
+            DisconnectRequest::NUMBER => {
+                DisconnectRequest::decode(body).map(Self::DisconnectRequest)
+            }
             DisconnectResponse::NUMBER => Ok(Self::DisconnectResponse),
             PingRequest::NUMBER => Ok(Self::PingRequest),
             PingResponse::NUMBER => Ok(Self::PingResponse),

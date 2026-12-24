@@ -274,6 +274,15 @@ fn broken_frames_are_refused() -> TestResult {
     Ok(())
 }
 
+/// A datagram may be longer than the frame in it.
+#[test]
+fn what_stands_behind_a_frame_is_passed_over() -> TestResult {
+    let whole = bytes("06 10 04 20 00 0c 04 07 ff 00 11 00")?;
+    let longer = [whole.as_slice(), &[0x00, 0x00, 0x06, 0x10]].concat();
+    assert_eq!(Frame::decode(&longer)?, Frame::decode(&whole)?);
+    Ok(())
+}
+
 /// A stream has frames behind one another, and parts of them.
 #[test]
 fn a_frame_in_a_stream_says_how_long_it_is() -> TestResult {
@@ -363,8 +372,12 @@ fn other_messages_are_told_from_broken_ones() -> TestResult {
         "2b 07 03 01 00 04 02 00 00 b0 11",
         // Another service of the application layer.
         "29 00 bc e0 11 05 0a 03 01 03 00",
-        // A group telegram with a tag.
+        // A group telegram with a tag, in a long frame and in one of the usual kind.
         "29 00 3c e4 11 05 0a 03 01 04 81",
+        "29 00 bc e4 11 05 0a 03 01 00 81",
+        // The same in formats that nobody uses yet.
+        "29 00 3c e1 11 05 0a 03 01 00 81",
+        "29 00 3c ef 11 05 0a 03 01 00 81",
     ] {
         assert_eq!(Cemi::decode(&bytes(text)?)?, Heard::Other, "{text}");
     }
@@ -396,6 +409,8 @@ fn broken_messages_are_refused() -> TestResult {
         "29 00 bc e0 11 05 0a 03 01 00 81 00",
         // No payload at all belongs to a group.
         "29 00 bc e0 11 05 0a 03 00 00",
+        // A question with a value in it.
+        "29 00 bc e0 11 05 0a 03 02 00 00 01",
     ] {
         assert!(Cemi::decode(&bytes(text)?).is_err(), "{text}");
     }
