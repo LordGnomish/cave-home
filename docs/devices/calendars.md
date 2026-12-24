@@ -74,11 +74,13 @@ line.
 
 A day begins at midnight, and `offset` is five hours before that. In a rule,
 `{{ trigger.calendar_event.summary }}` is the name of what comes, and
-`location`, `description`, `start` and `end` are there as well. The action
+`location`, `description`, `start` and `end` are there as well. `status` is
+`confirmed` or `tentative` when the calendar says how certain it is. The action
 `calendar.get_events` answers with everything in the next hours or days.
 
-If the start and the stop of something fall into the time in which your home was
-off, the rule does not start later.
+A rule does not start later for a moment that your home has missed. If it was
+off at seven in the evening, the rule above says nothing about the bins, also when
+your home is on again at eight.
 
 ## If something is missing
 

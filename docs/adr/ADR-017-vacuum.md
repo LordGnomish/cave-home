@@ -10,6 +10,16 @@ expansion).
 behavioural reimplementation and not a line-by-line port. The decision
 is the same.
 
+**Note** — 2026-12-24, autopilot, pending founder ratification. The
+correction above says that the decision is the same. That is so for what is
+taken over, and not for the way: in May this record had "line-by-line", and
+since #115 it has "behavioural reimplementation". That is a change of substance,
+and it waits for the founder together with ADR-047.
+
+What is built (#98, #115, #134) speaks with robots that run Valetudo 2026.12.0,
+over HTTP or MQTT, and is a part of `cave-home run`. The integration
+`xiaomi_miio` is not there: a robot without Valetudo has no way into the home yet.
+
 ## Context
 
 Xiaomi / Roborock / Dreame / Viomi robot vacuums ship with

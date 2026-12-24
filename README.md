@@ -95,7 +95,9 @@ log, with the first command of step 3:
 
 - *A device … could not sign in*: the user or the password in the lamp is
   wrong. The dashes belong to the password, and it is not the one for your
-  family.
+  family. The log says this once an hour for each lamp, so the line can be from
+  before you have corrected it: with `-o short` in the place of `-o cat` it has
+  the time in front.
 - No such line: the lamp has not found your home. Look at Host and Port, and
   at the *Console* on the page of the lamp, which says what it tries.
 - It signs in and does not appear all the same: *Full Topic*, below *Topic*,
@@ -107,11 +109,18 @@ lamp can be dimmed or has colours, that is on this page too. The name of a room
 leads to everything in it, with one button for all lights. *Sign out*, for this
 phone or for all of them, is at the end of the page of your home.
 
-The page and the connection of the devices are **not encrypted yet**: keep the
-ports 8123 and 1883 inside the network of your home. Everything your home
-knows is in `/var/lib/cave-home`: the two sign-ins, the names of your devices
-(`names-and-rooms.json`) and your rules.
+The page and the port for the devices are there **with and without
+encryption**. Without it, which is how they start, anybody in your network can
+read along, so keep the ports 8123 and 1883 inside the network of your home.
+[A few steps on each phone](docs/devices/https.md) protect the page.
+Everything your home knows is in `/var/lib/cave-home`: the two sign-ins (each
+file says how you can choose a password yourself), the names of your devices
+(`names-and-rooms.json`), your rules, and the key that your phones trust
+(`certificates`).
 [Save a copy of it](docs/install.md#save-your-home) now and then.
+
+Names and rooms are changed on the page. The hub reads the file with them only when
+it starts, so stop it first if you want to change something in there.
 
 ### Write the first rule
 
@@ -169,9 +178,9 @@ sudo systemctl restart cave-home
   shows.
 - When a rule cannot do its work later on, the log says that too.
 
-Rules by the clock go by the time zone of the computer the home runs on, and
-rules by the sun need to know where the home is: the next part says how to
-write down both.
+Rules by the clock go by the time zone of the computer the home runs on, from
+the moment on at which you change it there, and rules by the sun need to know
+where the home is: the next part says how to write down both.
 
 Not possible yet, for example: an action for a floor or a label. The home says
 so instead of leaving something out.
@@ -186,6 +195,7 @@ can be left out:
 
 ```yaml
 homeassistant:
+  name: Our little house
   latitude: 48.21
   longitude: 16.37
   time_zone: Europe/Vienna
@@ -201,6 +211,7 @@ zone:
 person:
   - name: Ada
     followed: true
+    device_trackers: device_tracker.ada_phone
 
 knx:
   tunneling:
@@ -214,11 +225,13 @@ recorder:
   purge_keep_days: 10
 ```
 
-Nobody is followed who has not agreed to it, so `followed` is for Ada to say.
-`device_class` says what the kitchen has: `shutter` and `blind` go down with *All
-blinds down*. Before anything else closes, a `garage` or something that does not
-say what it is, the page asks. A `garage`, a `gate`, a `door` and every lock ask
-before they open.
+The `name` is above every page of your home, also above the one for signing in,
+so whoever opens that can read it. Nobody is followed who has not agreed to it,
+so `followed` is for Ada to say. No part that the program starts shows phones
+yet, so nobody is seen for now. `device_class` says what the kitchen has:
+`shutter` and `blind` go down with *All blinds down*. Before anything else
+closes, a `garage` or something that does not say what it is, the page asks. A
+`garage`, a `gate`, a `door` and every lock ask before they open.
 `recorder` has the home remember what happens, and never where somebody was.
 `!include`, its four relatives for a whole folder and `!secret` work as in Home
 Assistant.
@@ -234,11 +247,15 @@ corrected, that part of the file is as it was before.
 
 - **What else is at home**: `sudo cave-home found` says which new devices your home
   has noticed, and what to do with each ([more](docs/finding-devices.md)).
-- **A Hue bridge** needs no line there: `sudo cave-home hue pair 192.0.2.21`
-  with its address, and a press on its button when the command asks for it.
+- **[A Hue bridge](docs/devices/hue.md)** needs no line there: `sudo cave-home
+  hue pair`, and a press on its button when the command asks for it.
 - **A Zigbee stick** is a line there, and `sudo cave-home zigbee join` lets a lamp
   join: [the page about it](docs/devices/zigbee.md) says how. Nobody has tried a
   real stick yet.
+- **A heat pump of Viessmann** is two lines there, and once
+  `sudo cave-home vicare sign-in`: [the page about it](docs/devices/heat-pump.md)
+  says how. It goes over the internet, by way of the maker. Nobody has tried a
+  real one yet.
 - **Messages to the phones** of the family have a file of their own,
   [`notifications.yaml`](crates/cave-home-notify/src/lib.rs).
 - **Everything else** that can be in your home has
@@ -252,16 +269,18 @@ This starts a home in a terminal, until you press Ctrl-C:
 cargo run --bin cave-home -- run --data-dir "$HOME/cave-home-data"
 ```
 
-It opens three ports, and `--portal-bind`, `--device-bind` and `--bind` say on
+It opens four ports, and `--portal-bind`, `--device-bind` and `--bind` say on
 which address of the computer:
 
-- **0.0.0.0:8123**, the page of the home, for whoever has the sign-in.
+- **0.0.0.0:8123**, the page of the home, for whoever has the sign-in, with
+  `http://` and with `https://`.
 - **0.0.0.0:1883**, the port for the devices: MQTT 3.1.1 and 5.0, with a
   sign-in. [Which devices](docs/devices/README.md) the home knows there, and
   what to write for the others, is on a page of its own. Any other device can
   use it to reach its own kind.
+- **0.0.0.0:8883**, the same port for devices that encrypt their connection.
 - **127.0.0.1:6443**, the home's own port, for programs on this computer such
-  as `cargo run --bin cavehomectl -- get nodes`. A web page gets no answer
+  as `kubectl --server=http://127.0.0.1:6443 get nodes`. A web page gets no answer
   there. It does not ask for a sign-in yet: whoever reaches it can change the
   home. Think of that before you open it to other computers with `--bind`. It
   then answers a page that only asks to read something, too, because a browser

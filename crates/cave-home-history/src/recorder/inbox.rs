@@ -15,6 +15,8 @@ pub struct Report {
     pub steady: i64,
     /// `None` when the entity was removed.
     pub state: Option<Arc<str>>,
+    /// Whether it says that its state is a password. Then that is not in here.
+    pub is_password: bool,
     pub description: Arc<Description>,
     /// The attributes that are kept, as far as it has them.
     pub parts: Vec<(&'static str, Value)>,

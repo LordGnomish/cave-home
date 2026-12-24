@@ -26,6 +26,9 @@ leaves a pure dependency-light core (color/scene/models still present).
 
 ### 4-track wiring
 
+(2026-12-24: `cavehomectl` and its crate are gone, because its lights were
+invented. A bridge is paired with `cave-home hue pair`.)
+
 - **CLI**: `cave-home-cli` now depends on `cave-home-hue` (`default-features = false`,
   so **no reqwest in the cavehomectl build**). `hue::run` re-parses argv and
   dispatches like `energy::run`. `hue list-lights` renders demo lights with colour

@@ -288,3 +288,24 @@ fn a_description_in_another_encoding_is_read_as_far_as_possible() {
         Some("B\u{fffd}ro")
     );
 }
+
+#[test]
+fn only_an_answer_that_says_something_else_asks_for_another_look() {
+    let mut neighbours = Neighbours::default();
+    let now = Instant::now();
+    let mut says_more = |text: &str| neighbours.hear(LINK, at("192.0.2.9"), text.as_bytes(), now);
+    let bridge = |text: &str| text.replace("EXT:", "EXT:\r\nhue-bridgeid: 02005EFFFEAA0001");
+    assert!(says_more(&answer(PLACE)));
+    assert!(!says_more(&answer(PLACE)));
+    assert!(!says_more(&notify("ssdp:alive", PLACE)));
+    assert!(says_more(&bridge(&answer(PLACE))));
+    assert!(!says_more(&bridge(&answer(PLACE))));
+    // It has said that once already.
+    assert!(!says_more(&answer(PLACE)));
+    let other = "http://192.0.2.9:81/description.xml";
+    assert!(says_more(&answer(other)));
+    assert!(!says_more(&answer(other)));
+    assert!(says_more(&notify("ssdp:byebye", other)));
+    assert!(!says_more(&notify("ssdp:byebye", other)));
+    assert!(!says_more("?"));
+}

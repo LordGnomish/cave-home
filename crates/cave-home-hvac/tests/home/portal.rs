@@ -17,6 +17,9 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
+/// The heat pump that is there unless a test says otherwise.
+const GATEWAY: &str = "7571381000000001";
+
 pub const CLIENT: &str = "client-of-the-test";
 
 /// How it answers a question about the heat pump.
@@ -42,6 +45,18 @@ pub struct Model {
     /// Tokens are numbered: only the last ones are good.
     pub tokens: u32,
     pub is_signed_out: bool,
+    /// Those from this one on are good as well, as with several accounts.
+    pub good_from: Option<u32>,
+    /// The one that came with the last question.
+    pub last_access: String,
+    /// What it says instead of handing out tokens (RFC 6749, 5.2).
+    pub token_error: Option<&'static str>,
+    /// Where the heat pump of the account is, or none.
+    pub gateway: Option<&'static str>,
+    /// It does not answer questions that begin like this for the account.
+    pub not_paid_for: Option<&'static str>,
+    /// The id of a second heat pump, about which it does not say anything.
+    pub another: Option<&'static str>,
     /// How often somebody has asked for tokens.
     pub token_requests: u32,
     pub lasts: i64,
@@ -191,6 +206,12 @@ pub fn winter() -> Model {
         status: "Online",
         tokens: 0,
         is_signed_out: false,
+        good_from: None,
+        last_access: String::new(),
+        token_error: None,
+        gateway: Some(GATEWAY),
+        not_paid_for: None,
+        another: None,
         token_requests: 0,
         lasts: 3600,
         is_rotating: true,
@@ -210,6 +231,13 @@ impl Model {
     pub fn set(&mut self, name: &str, property: &str, value: Value) {
         if let Some(feature) = self.find(name) {
             feature["properties"][property]["value"] = value;
+        }
+    }
+
+    /// Have a feature take a command with these words, or numbers.
+    pub fn offer(&mut self, name: &str, command: &str, param: &str, constraints: &Value) {
+        if let Some(feature) = self.find(name) {
+            feature["commands"][command]["params"][param]["constraints"] = constraints.clone();
         }
     }
 
@@ -313,7 +341,7 @@ impl Portal {
         let of = |name: &str| query.get(name).cloned().ok_or_else(|| format!("no {name}"));
         assert_eq!(of("response_type")?, "code");
         assert_eq!(of("client_id")?, CLIENT);
-        assert_eq!(of("scope")?, "IoT User offline_access");
+        assert_eq!(of("scope")?, "IoT offline_access");
         assert_eq!(of("code_challenge_method")?, "S256");
         let code = self.with(|model| {
             let code = format!("code-{}", model.codes.len() + 1);
@@ -415,38 +443,62 @@ fn answer(model: &mut Model, method: &str, path: &str, access: Option<&str>, bod
     if path == "/token" {
         return token(model, body);
     }
-    if access != Some(&format!("access-{}", model.tokens)) || model.tokens == 0 {
+    let number = access.and_then(|access| access.strip_prefix("access-")?.parse().ok());
+    let is_good = number.is_some_and(|number: u32| {
+        number == model.tokens
+            || (model.good_from.is_some_and(|first| number >= first) && number < model.tokens)
+    });
+    access
+        .unwrap_or_default()
+        .clone_into(&mut model.last_access);
+    if !is_good || model.tokens == 0 {
         return says(401, &json!({ "statusCode": 401, "error": "EXPIRED TOKEN" }));
     }
     let Some(path) = path.strip_prefix("/iot/v2") else {
         return says(404, &json!({}));
     };
-    let device = "/features/installations/4711/gateways/7571381000000001/devices/0/features/";
+    let device = model.gateway.unwrap_or("none");
+    let device = &format!("/features/installations/4711/gateways/{device}/devices/0/features/");
     if method == "GET" {
         model.questions.push(path.to_owned());
         if model.mood != Mood::Willing {
             return model.mood.clone();
         }
+        if model
+            .not_paid_for
+            .is_some_and(|begin| path.starts_with(begin))
+        {
+            return says(
+                403,
+                &json!({ "statusCode": 403, "errorType": "PACKAGE_NOT_PAID_FOR" }),
+            );
+        }
         if path == "/equipment/installations?includeGateways=true" {
-            let devices = json!([
+            let mut devices = json!([
                 { "id": "gateway", "modelId": "Heatbox2", "status": "Online", "deviceType": "vitoconnect" },
                 { "id": "0", "modelId": "E3_Vitocal_250A", "status": model.status, "deviceType": "heating" },
                 { "id": "../0", "modelId": "Odd", "status": "Online", "deviceType": "heating" },
             ]);
-            let gateway = json!({ "serial": "7571381000000001", "devices": devices });
+            if let Some(id) = model.another {
+                devices[2] = json!({ "id": id, "modelId": "Other", "deviceType": "heating" });
+            }
+            let gateways = model.gateway.into_iter();
+            let gateways =
+                gateways.map(|serial| json!({ "serial": serial, "devices": devices.clone() }));
+            let gateways: Vec<Value> = gateways.collect();
             return says(
                 200,
-                &json!({ "data": [{ "id": 4711, "gateways": [gateway] }] }),
+                &json!({ "data": [{ "id": 4711, "gateways": gateways }] }),
             );
         }
-        return if path == device {
+        return if path == *device {
             says(200, &json!({ "data": model.features }))
         } else {
             says(404, &json!({ "statusCode": 404 }))
         };
     }
     let command = path
-        .strip_prefix(device)
+        .strip_prefix(device.as_str())
         .and_then(|rest| rest.split_once("/commands/"));
     let (Some((feature, command)), Ok(body)) = (command, serde_json::from_str::<Value>(body))
     else {
@@ -469,6 +521,9 @@ fn answer(model: &mut Model, method: &str, path: &str, access: Option<&str>, bod
 
 fn token(model: &mut Model, body: &str) -> Mood {
     model.token_requests += 1;
+    if let Some(error) = model.token_error {
+        return says(400, &json!({ "error": error }));
+    }
     let refused = says(400, &json!({ "error": "invalid_grant" }));
     let Ok(form) = reqwest::Url::parse(&format!("http://localhost/?{body}")) else {
         return refused;

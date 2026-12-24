@@ -5,6 +5,7 @@
 use super::things::{PLATFORM, Spot, Thing, View};
 use super::way::{Link, Way};
 use super::{LOG, time};
+use ::time::OffsetDateTime;
 use cave_home_core::AreaRegistry;
 use cave_home_free_home::DeviceSerial;
 use cave_home_hub::{
@@ -44,7 +45,7 @@ struct Entity {
     /// What was reported last, `None` while it is not available.
     reported: Option<(String, Attributes)>,
     /// When a wall switch was pressed last, and how.
-    pressed: Option<(String, Attributes)>,
+    pressed: Option<(OffsetDateTime, Attributes)>,
 }
 
 impl Shown {
@@ -123,7 +124,8 @@ impl Shown {
             return Ok(());
         };
         let details = Attributes::from([("event_type".to_owned(), json!(event_type))]);
-        entity.pressed = Some((time::now(), details));
+        let last = entity.pressed.as_ref().map(|(time, _)| *time);
+        entity.pressed = Some((time::after(last), details));
         still(entity.show(thing))
     }
 
@@ -240,12 +242,14 @@ impl Shown {
     fn add(&mut self, key: &Key, thing: &Thing) -> Result<(), Refused> {
         let before = self.entities.remove(key);
         let known = self.home.own_entities(PLATFORM);
-        let is_new = !known.iter().any(|own| self::key(own) == *key);
+        let is_back = self.home.remembers(PLATFORM, &key.0, &key.1);
+        let is_new = !is_back && !known.iter().any(|own| self::key(own) == *key);
         let target = thing.target.clone();
         let way = target.map(|target| Arc::new(Way::new(self.link.clone(), target)));
         let spots = before.as_ref().map(|entity| entity.spots.clone());
-        // Where it was when this program started stays as it is: a person may
-        // have moved it in the home. From then on it follows the app.
+        // Where it was when this program started, or when it went away, stays as
+        // it is: a person may have moved it in the home. From then on it follows
+        // the app.
         let spots = spots.unwrap_or_else(|| {
             if is_new {
                 (None, None)
@@ -334,10 +338,10 @@ impl Shown {
     /// is not removed yet.
     ///
     /// What is not there when somebody looks may come back: an access point
-    /// that has just started may not know everything yet, and with an entity
-    /// the name and the room are lost that a person has given it. If nothing
-    /// is there of what the home knows, it is another house, and nothing is
-    /// removed.
+    /// that has just started may not know everything yet. A thing that is
+    /// removed is not on the page any more, and comes back with the name and the
+    /// room that a person has given it. If nothing is there of what the home
+    /// knows, it is another house, and nothing is removed.
     fn remove_missing(&mut self, view: &View) -> Result<bool, Refused> {
         let there: HashSet<(&str, &str)> = view
             .things
@@ -402,7 +406,7 @@ impl Entity {
                 attributes.insert("event_type".to_owned(), Value::Null);
                 let (time, details) = self.pressed.clone().unzip();
                 attributes.extend(details.unwrap_or_default());
-                time.unwrap_or_else(|| "unknown".to_owned())
+                time.map_or_else(|| "unknown".to_owned(), time::written)
             }
         };
         let new = (state, attributes);

@@ -6,15 +6,14 @@
 //! key. [`STATUS`] says how the last ones went. It is about this disk, and in
 //! no copy.
 
-use crate::contents::when;
+use crate::BackupError;
+use crate::contents::{warning, when};
 use crate::keep::Keep;
-use crate::{BackupError, owner};
 use jiff::Timestamp;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 pub const SETTINGS: &str = "backup.json";
@@ -26,8 +25,13 @@ pub const LOCK: &str = ".backup.lock";
 /// The folder for what the parts need while they copy.
 pub const SCRATCH: &str = ".backup-scratch";
 
-/// The version of both files.
-const VERSION: u64 = 1;
+/// The version of the settings. The first one did not say of which day the key
+/// is. It is still read.
+const VERSION: u64 = 2;
+
+/// The version of the status. The first one did not say what a copy lacks, and
+/// the second not which copy lacks nothing. Both are still read.
+const STATUS_VERSION: u64 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,27 +43,36 @@ pub struct Settings {
     pub folder: PathBuf,
     /// The half of the key that locks.
     pub key: String,
+    /// When the key was made up, if that is known.
+    #[serde(default)]
+    pub key_made: Option<Timestamp>,
     pub keep: Keep,
 }
 
 impl Settings {
-    pub fn new(home: String, folder: PathBuf, key: String) -> Self {
+    pub fn new(home: String, folder: PathBuf, key: String, made: Timestamp) -> Self {
         Self {
             version: VERSION,
             home,
             folder,
             key,
+            key_made: Some(made),
             keep: Keep::default(),
         }
     }
 
     /// Those in `data_dir`, `None` if nobody has chosen a place yet.
     pub fn load(data_dir: &Path) -> Result<Option<Self>, BackupError> {
-        load(&data_dir.join(SETTINGS))
+        load(&data_dir.join(SETTINGS), VERSION)
     }
 
     pub fn save(&self, data_dir: &Path) -> Result<(), BackupError> {
-        save(data_dir, SETTINGS, self)
+        let version = VERSION;
+        let this = Self {
+            version,
+            ..self.clone()
+        };
+        save(data_dir, SETTINGS, &this)
     }
 }
 
@@ -68,6 +81,8 @@ impl Settings {
 pub struct Status {
     /// The last good copy.
     pub last_good: Option<Made>,
+    /// The name of the last copy that lacks nothing. It never goes by itself.
+    pub last_whole: Option<String>,
     /// Why the last attempt after it has failed.
     pub problem: Option<Problem>,
 }
@@ -83,6 +98,13 @@ pub struct Made {
     pub folder: PathBuf,
     /// How large its file is.
     pub bytes: u64,
+    /// What of the home is not in it, because a link leads to something that is
+    /// not there.
+    #[serde(default)]
+    pub left_out: Vec<String>,
+    /// How many more there are that are not named.
+    #[serde(default)]
+    pub left_out_more: usize,
 }
 
 impl Made {
@@ -90,6 +112,12 @@ impl Made {
     #[must_use]
     pub fn when(&self) -> String {
         when(self.made)
+    }
+
+    /// What the family has to do about it, if something is not in it.
+    #[must_use]
+    pub fn warning(&self) -> Option<String> {
+        warning(&self.left_out, self.left_out_more)
     }
 }
 
@@ -110,30 +138,35 @@ pub struct Problem {
 struct StoredStatus {
     version: u64,
     last_good: Option<Made>,
+    #[serde(default)]
+    last_whole: Option<String>,
     problem: Option<Problem>,
 }
 
 impl Status {
     pub(crate) fn load(data_dir: &Path) -> Result<Self, BackupError> {
-        let stored: Option<StoredStatus> = load(&data_dir.join(STATUS))?;
+        let stored: Option<StoredStatus> = load(&data_dir.join(STATUS), STATUS_VERSION)?;
         Ok(stored.map_or_else(Self::default, |stored| Self {
             last_good: stored.last_good,
+            last_whole: stored.last_whole,
             problem: stored.problem,
         }))
     }
 
     pub(crate) fn save(&self, data_dir: &Path) -> Result<(), BackupError> {
         let stored = StoredStatus {
-            version: VERSION,
+            version: STATUS_VERSION,
             last_good: self.last_good.clone(),
+            last_whole: self.last_whole.clone(),
             problem: self.problem.clone(),
         };
         save(data_dir, STATUS, &stored)
     }
 }
 
-/// What the file at `path` says, `None` if there is none.
-fn load<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, BackupError> {
+/// What the file at `path` says, `None` if there is none. `newest` is the last
+/// version that is known here.
+fn load<T: DeserializeOwned>(path: &Path, newest: u64) -> Result<Option<T>, BackupError> {
     let mut content = Vec::new();
     let read = File::open(path).and_then(|file| file.take(1 << 20).read_to_end(&mut content));
     match read {
@@ -150,8 +183,8 @@ fn load<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, BackupError> {
     // The version first: a newer one may have fields nobody here knows.
     let found: serde_json::Value = serde_json::from_slice(&content).unwrap_or_default();
     match found.get("version").and_then(serde_json::Value::as_u64) {
-        Some(VERSION) => {}
-        Some(newer) if newer > VERSION => return Err(BackupError::NewerSettings { path }),
+        Some(version) if (1..=newest).contains(&version) => {}
+        Some(version) if version > newest => return Err(BackupError::NewerSettings { path }),
         _ => return Err(BackupError::DamagedSettings { path }),
     }
     let found = serde_json::from_value(found);
@@ -166,7 +199,6 @@ fn save(data_dir: &Path, name: &str, what: &impl Serialize) -> Result<(), Backup
     let path = data_dir.join(name);
     let unfinished = data_dir.join(format!(".{name}.unfinished"));
     let written = write(&unfinished, what)
-        .and_then(|()| owner::like(Some(&fs::metadata(data_dir)?), &unfinished))
         .and_then(|()| fs::rename(&unfinished, &path))
         .and_then(|()| File::open(data_dir)?.sync_all());
     written.map_err(|reason| {
@@ -182,11 +214,7 @@ fn write(path: &Path, what: &impl Serialize) -> io::Result<()> {
     }
     let mut text = serde_json::to_vec_pretty(what)?;
     text.push(b'\n');
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?;
+    let mut file = cave_home_files::create(path)?;
     file.write_all(&text)?;
     file.sync_all()
 }

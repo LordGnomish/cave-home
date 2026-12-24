@@ -54,7 +54,7 @@ pub struct Keeper {
     settings: ControllerSettings,
     orders: Arc<Orders>,
     entities: Entities,
-    known: Option<Known>,
+    known: Option<Box<Known>>,
     /// When to look next, and when at the settings as well.
     next: Instant,
     settings_at: Instant,
@@ -62,6 +62,8 @@ pub struct Keeper {
     soon: u32,
     /// How many looks in a row have had no answer.
     lost: u32,
+    /// Whether a command has had none since the last look.
+    is_unsure: bool,
     pause: Duration,
     /// What the log has said about it.
     told: Option<Trouble>,
@@ -81,6 +83,7 @@ impl Keeper {
             settings_at: now,
             soon: 0,
             lost: 0,
+            is_unsure: false,
             pause: shared.pace.first_pause,
             told: None,
             shared,
@@ -107,7 +110,16 @@ impl Keeper {
 
     async fn go_on(&mut self) -> Result<(), Refused> {
         loop {
-            if let Some(Waiting { order, answer }) = self.orders.next() {
+            // One that does not answer may be away. That is to be known before the
+            // next one waits for it.
+            let is_sure = !self.is_unsure && self.lost == 0;
+            let next = if is_sure {
+                self.orders.next()
+            } else {
+                // Nobody waits for a look who wants all water to end.
+                self.orders.next_stop()
+            };
+            if let Some(Waiting { order, answer }) = next {
                 let done = self.carry_out(order).await;
                 // Whoever has asked may be gone.
                 let _ = answer.send(done);
@@ -118,11 +130,27 @@ impl Keeper {
                 () = self.orders.news() => {}
                 () = sleep_until(self.next) => match self.look().await {
                     Ok(()) => self.is_there(),
-                    Err(End::Trouble(trouble)) => self.has(trouble)?,
+                    // A stop that came meanwhile is said before the controller is
+                    // given up. If it is heard, that was too early.
+                    Err(End::Trouble(trouble)) => {
+                        if !self.has_stopped().await {
+                            self.has(trouble)?;
+                        }
+                    }
                     Err(End::Stopped(why)) => return Err(why),
                 },
             }
         }
+    }
+
+    /// Whether somebody wanted everything to stop, and the controller has done it.
+    async fn has_stopped(&mut self) -> bool {
+        let Some(Waiting { order, answer }) = self.orders.next_stop() else {
+            return false;
+        };
+        let done = self.carry_out(order).await;
+        let _ = answer.send(done);
+        done.is_ok()
     }
 
     async fn ask(&self, path: &str, fields: &str) -> Result<Value, NoAnswer> {
@@ -144,7 +172,7 @@ impl Keeper {
 
     const fn trouble(&self, why: NoAnswer) -> End {
         End::Trouble(match why {
-            NoAnswer::Silence => Trouble::Silent,
+            NoAnswer::Away | NoAnswer::Silence => Trouble::Silent,
             NoAnswer::Strange => Trouble::Strange,
             NoAnswer::Password if self.settings.password.is_none() => Trouble::NoPassword,
             NoAnswer::Password => Trouble::WrongPassword,
@@ -153,6 +181,7 @@ impl Keeper {
 
     /// Ask how everything is, and have the home show it.
     async fn look(&mut self) -> Result<(), End> {
+        self.is_unsure = false;
         let begin = Instant::now();
         let before = self.known.take();
         let looked = self.look_again(before, begin).await;
@@ -174,9 +203,9 @@ impl Keeper {
 
     async fn look_again(
         &mut self,
-        before: Option<Known>,
+        before: Option<Box<Known>>,
         begin: Instant,
-    ) -> Result<Known, (Option<Known>, End)> {
+    ) -> Result<Box<Known>, (Option<Box<Known>>, End)> {
         let is_due = before.is_none() || self.settings_at <= begin;
         let settings = if is_due {
             match self.read_settings().await {
@@ -250,7 +279,7 @@ impl Keeper {
         if is_due {
             self.settings_at = begin + self.pace().settings;
         }
-        Ok(Known {
+        Ok(Box::new(Known {
             id,
             options,
             stations,
@@ -258,7 +287,7 @@ impl Keeper {
             now,
             behind,
             turns_today,
-        })
+        }))
     }
 
     async fn read_settings(&self) -> Result<(Options, Vec<said::Station>, Vec<Program>), End> {
@@ -365,7 +394,7 @@ impl Keeper {
             }
             Order::Run(station, seconds) => self.run_from_now(*station, *seconds).await,
             Order::Close(station) => self.close(*station).await,
-            Order::StopAll => self.again("/cv", "rsn=1").await,
+            Order::StopAll => self.stop("/cv", "rsn=1").await,
             Order::RainDelay(hours) => self.again("/cv", &format!("rd={hours}")).await,
             Order::Pause(seconds) => self.again("/pq", &format!("repl={seconds}")).await,
             Order::Enable(is_on) => self.again("/cv", &format!("en={}", u8::from(*is_on))).await,
@@ -385,6 +414,7 @@ impl Keeper {
         };
         self.soon = SOON;
         self.next = Instant::now();
+        self.is_unsure = matches!(done, Err(NotDone::NoAnswer | NotDone::MayRun));
         done
     }
 
@@ -395,22 +425,96 @@ impl Keeper {
     }
 
     /// Say something that does no harm twice, and once more if there is no answer.
-    async fn again(&self, path: &str, fields: &str) -> Answer {
-        let mut said = self.say(path, fields).await;
-        if matches!(said, Err(NoAnswer::Silence | NoAnswer::Strange)) {
-            said = self.say(path, fields).await;
+    async fn say_twice(&self, path: &str, fields: &str) -> Result<i64, NoAnswer> {
+        match self.say(path, fields).await {
+            Err(NoAnswer::Password) => Err(NoAnswer::Password),
+            Err(_) => self.say(path, fields).await,
+            said => said,
         }
-        taken(said, NotDone::NoAnswer)
     }
 
+    async fn again(&self, path: &str, fields: &str) -> Answer {
+        taken(self.say_twice(path, fields).await, NotDone::NoAnswer)
+    }
+
+    /// The same for what ends water. Without an answer, it may still run.
+    async fn stop(&self, path: &str, fields: &str) -> Answer {
+        match self.say_twice(path, fields).await {
+            Err(NoAnswer::Away) => Err(NotDone::MayRun),
+            said => taken(said, NotDone::MayRun),
+        }
+    }
+
+    /// Say something that lets water run. It is said once more only if nobody has
+    /// heard it.
+    async fn water(&self, path: &str, fields: &str) -> Answer {
+        let mut said = self.say(path, fields).await;
+        if said == Err(NoAnswer::Away) {
+            // It may be there again in a moment.
+            sleep(self.pace().soon).await;
+            said = self.say(path, fields).await;
+        }
+        taken(said, NotDone::MayRun)
+    }
+
+    /// Close `station`. A controller refuses that for one that neither runs nor
+    /// waits (documented from firmware 2.2.1(6) on), and then it is closed, which
+    /// is all that anybody wants.
+    ///
+    /// Another station can hold it open. Then a stop is refused as well, or ends
+    /// only its own run, and the other one is closed.
     async fn close(&self, station: usize) -> Answer {
-        self.again("/cm", &format!("sid={station}&en=0")).await
+        let done = self.say_close(station).await;
+        let is_refused = is_refused(done);
+        let mut stations = self.known.iter().flat_map(|known| &known.stations);
+        let has_leaders = stations.any(|station| station.is_leader);
+        let is_to_be_seen = is_refused || (done.is_ok() && has_leaders);
+        if !is_to_be_seen {
+            return done;
+        }
+        let Some(now) = self.now(station).await else {
+            return done.and(Err(NotDone::MayRun));
+        };
+        if now.is_open(station) && now.is_held(station) {
+            return self.close_leaders(station).await;
+        }
+        let is_closed = !now.is_open(station) && now.run(station).is_none();
+        if is_closed { Ok(()) } else { done }
+    }
+
+    async fn say_close(&self, station: usize) -> Answer {
+        self.stop("/cm", &format!("sid={station}&en=0")).await
+    }
+
+    /// Close every station that opens `station` with it.
+    async fn close_leaders(&self, station: usize) -> Answer {
+        let said = self.ask("/je", "").await;
+        let leaders = said.map(|said| said::leaders_of(&said, station));
+        let leaders = leaders.unwrap_or_default();
+        if leaders.is_empty() {
+            return Err(NotDone::Together);
+        }
+        let mut all = Ok(());
+        for leader in leaders {
+            let done = self.say_close(leader).await;
+            // One that does not run holds nothing open.
+            if !is_refused(done) {
+                all = all.and(done);
+            }
+        }
+        all
+    }
+
+    /// How it is with `station` at this moment.
+    async fn now(&self, station: usize) -> Option<Now> {
+        let said = self.ask("/jc", "").await.ok()?;
+        Now::of(&said, station + 1)
     }
 
     /// Open `station`. The controller closes it after so many seconds.
     async fn say_open(&self, station: usize, seconds: u32) -> Answer {
         let fields = format!("sid={station}&en=1&t={seconds}");
-        taken(self.say("/cm", &fields).await, NotDone::MayRun)
+        self.water("/cm", &fields).await
     }
 
     async fn open(&self, station: usize, seconds: u32) -> Answer {
@@ -420,8 +524,7 @@ impl Keeper {
         }
         // It says that also of one that runs, or that has its turn soon. Whoever
         // wants it open has what they want then.
-        let said = self.ask("/jc", "").await.ok();
-        let now = said.and_then(|said| Now::of(&said, station + 1));
+        let now = self.now(station).await;
         let is_on_its_way = now.is_some_and(|now| now.run(station).is_some());
         if is_on_its_way { Ok(()) } else { done }
     }
@@ -431,11 +534,21 @@ impl Keeper {
     async fn run_from_now(&self, station: usize, seconds: u32) -> Answer {
         let known = self.known.as_ref();
         let mut runs = known.is_some_and(|known| known.now.run(station).is_some());
+        // Others may wait for their turn after it. It keeps its place before them
+        // if the controller can do that (2.2.1(4)).
+        let is_first =
+            known.is_some_and(|known| known.now.is_open(station) && known.options.is_from(221, 4));
+        let place = if is_first { "&qo=1" } else { "" };
+        let fields = format!("sid={station}&en=1&t={seconds}{place}");
         for _ in 0..TRIES {
             if runs {
-                self.close(station).await?;
+                // Only its own run: others may hold it open, and go on.
+                let done = self.say_close(station).await;
+                if !is_refused(done) {
+                    done?;
+                }
             }
-            match self.say_open(station, seconds).await {
+            match self.water("/cm", &fields).await {
                 // Somebody else was faster, or it takes a moment to close.
                 Err(NotDone::NotPermitted) => sleep(self.pace().soon).await,
                 done => return done,
@@ -464,12 +577,25 @@ impl Keeper {
         done
     }
 
-    /// Start a programme now, by the weather if it is set up like that.
+    /// Start a programme now, by the weather and by its sensor if it is set up like that.
     async fn start(&self, key: &ProgramKey) -> Answer {
         let (index, program) = self.find(key).await?;
-        let fields = format!("pid={index}&uwt={}", u8::from(program.by_weather));
-        taken(self.say("/mp", &fields).await, NotDone::MayRun)
+        let known = self.known.as_ref();
+        let has_sensors = known.is_some_and(|known| known.options.is_from(221, 5));
+        let sensor = if has_sensors && program.by_sensor {
+            "&usa=1"
+        } else {
+            ""
+        };
+        let weather = u8::from(program.by_weather);
+        let fields = format!("pid={index}&uwt={weather}{sensor}");
+        self.water("/mp", &fields).await
     }
+}
+
+/// Whether the controller has heard it and does not do it.
+const fn is_refused(done: Answer) -> bool {
+    matches!(done, Err(NotDone::NotTaken | NotDone::NotPermitted))
 }
 
 /// What the answer `said` to a command means. Without one it is `silence`.
@@ -484,6 +610,7 @@ const fn taken(said: Result<i64, NoAnswer>, silence: NotDone) -> Answer {
 
 const fn not_taken(why: NoAnswer, silence: NotDone) -> NotDone {
     match why {
+        NoAnswer::Away => NotDone::NoAnswer,
         // Half an answer is none.
         NoAnswer::Silence | NoAnswer::Strange => silence,
         NoAnswer::Password => NotDone::Password,

@@ -19,9 +19,9 @@ use crate::label::Lang;
 /// `{}` in a text is the place for a value, a file name for example.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Words {
-    en: &'static str,
-    de: &'static str,
-    tr: &'static str,
+    pub(crate) en: &'static str,
+    pub(crate) de: &'static str,
+    pub(crate) tr: &'static str,
 }
 
 impl Words {
@@ -199,7 +199,7 @@ pub const EMPTY_ROOM: Words = Words {
 pub const UNSHOWN_HERE: Words = Words {
     en: "There is something in this room that has no page here yet.",
     de: "In diesem Raum ist etwas, das hier noch keine Seite hat.",
-    tr: "Bu odada burada henüz sayfası olmayan bir şey var.",
+    tr: "Bu odada henüz sayfası olmayan bir şey var.",
 };
 
 /// At the end of the home, above the names of the rooms without a tile.
@@ -979,7 +979,7 @@ pub const NO_COOKIE_ENTRY: Words = Words {
 pub const OUT_FOR_NOW: Words = Words {
     en: "You are signed out, but only until your hub starts again: its disk or memory card takes nothing new. Have a look at that, and then sign out once more.",
     de: "Du bist abgemeldet, aber nur bis dein Hub neu startet: Seine Festplatte oder Speicherkarte nimmt nichts Neues an. Sieh dort nach und melde dich dann noch einmal ab.",
-    tr: "Çıkış yapıldı, ama yalnızca merkezin yeniden başlayana kadar: diski ya da hafıza kartı yeni bir şey kaydetmiyor. Ona bir bak, sonra bir kez daha çıkış yap.",
+    tr: "Çıkış yapıldı, ama yalnızca hub'ın yeniden başlayana kadar: diski ya da hafıza kartı yeni bir şey kaydetmiyor. Ona bir bak, sonra bir kez daha çıkış yap.",
 };
 
 // ---- signing out ------------------------------------------------------------
