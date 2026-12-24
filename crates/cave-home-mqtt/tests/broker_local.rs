@@ -16,6 +16,7 @@ use cave_home_mqtt::v5::packet::{
     ConnAckV5, ConnectV5, PacketV5, PubAckV5, PublishV5, RetainHandling, SubAckV5, SubscribeV5,
     SubscriptionV5,
 };
+use cave_home_mqtt::v5::property::Property;
 use cave_home_mqtt::v5::reason::ReasonCode;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -350,6 +351,55 @@ fn a_local_client_learns_whether_anybody_is_subscribed() {
     );
     assert_eq!(broker.metrics().messages_received, 2);
     assert_eq!(broker.metrics().messages_sent, 1);
+}
+
+/// At `QoS` 0 nothing is kept for a client that is away (§4.1 in both), so an
+/// order for it goes to nobody. Whoever has given it has to know that.
+#[test]
+fn a_local_client_learns_that_the_subscriber_is_away() {
+    let mut broker = open_broker();
+    assert!(broker.connect_local("hub").is_some());
+    for (client_id, qos) in [("lock", QoS::AtLeastOnce), ("lamp", QoS::AtMostOnce)] {
+        let stays = ConnectV5 {
+            properties: vec![Property::SessionExpiryInterval(3600)],
+            ..connect(client_id, true)
+        };
+        assert!(is_accepted(&mut broker, stays));
+        broker.handle(client_id, subscribe(client_id, qos));
+        broker.network_disconnect(client_id);
+    }
+    let served =
+        |broker: &mut Broker, topic, qos| broker.publish_local(HUB, &message(topic, qos, b"now"));
+    assert_eq!(
+        served(&mut broker, "lock", QoS::AtMostOnce),
+        Ok((0, vec![]))
+    );
+    // One at QoS 1 waits, unless the subscription makes QoS 0 of it.
+    assert_eq!(
+        served(&mut broker, "lock", QoS::AtLeastOnce),
+        Ok((1, vec![]))
+    );
+    assert_eq!(
+        served(&mut broker, "lamp", QoS::AtLeastOnce),
+        Ok((0, vec![]))
+    );
+
+    // A PUBACK says whether there is a subscription (5.0 §3.4.2.1), and there
+    // is one.
+    assert!(is_accepted(&mut broker, connect("remote", true)));
+    let pressed = PublishV5 {
+        packet_id: Some(7),
+        ..message("lamp", QoS::AtLeastOnce, b"now")
+    };
+    let answer = PubAckV5 {
+        packet_id: 7,
+        reason_code: ReasonCode::Success,
+        properties: vec![],
+    };
+    assert_eq!(
+        broker.handle("remote", PacketV5::Publish(pressed)),
+        [send("remote", PacketV5::PubAck(answer))]
+    );
 }
 
 #[test]
