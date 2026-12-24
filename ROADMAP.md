@@ -173,8 +173,8 @@ vendor-agnostic inverter monitoring and production forecasting.
 - **Solar Tier 2 (opportunistic, priority driven by Burak's hardware):**
   Hoymiles microinverter support (`cave-home-solar-hoymiles`) —
   clean-room reimplementation from Hoymiles wire protocol +
-  AhoyDTU public API docs (refs lumapu/ahoy + tbnobody/OpenDTU
-  are GPL-3.0 and therefore *reference only*; contributors must not
+  AhoyDTU public API docs (refs lumapu/ahoy, CC BY-NC-SA 4.0, +
+  tbnobody/OpenDTU, GPL-2.0, are therefore *reference only*; contributors must not
   read those sources). If Burak's installed hardware needs Tier 2
   earlier, this work shifts forward.
 - **Parallel — Orchestration Phase 4:** K3s-spec ancillary

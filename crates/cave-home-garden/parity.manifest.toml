@@ -21,7 +21,7 @@
 
 [crate]
 name             = "cave-home-garden"
-upstream_repo    = "home-assistant/core (husqvarna_automower, worx_landroid, weather integrations)"
+upstream_repo    = "home-assistant/core (husqvarna_automower, worxlandroid, weather integrations)"
 port_method      = "spec-based (care engine) + line-by-line (vendor adapters, deferred)"
 upstream_license = "Apache-2.0"
 spec_sources     = [
@@ -119,7 +119,7 @@ note     = "ADR-029: surfacing care advice as core State entities + automation t
 [[unmapped]]
 area     = "Husqvarna Automower / Worx Landroid robot-mower control"
 priority = "phase-1b"
-note     = "ADR-029: the lawnmower surface is a line-by-line port of HA's Apache-2.0 husqvarna_automower / worx_landroid integrations. Cloud/network-bound (Husqvarna Connect; no published local LAN API as of 2026-05) and orthogonal to the plant-care engine shipped here."
+note     = "ADR-029: not written yet. HA's Apache-2.0 husqvarna_automower and worxlandroid can be followed. Cloud/network-bound (Husqvarna Connect; no published local LAN API as of 2026-05) and orthogonal to the plant-care engine shipped here."
 
 [[unmapped]]
 area     = "Sub-daily / multi-day weather extrapolation for frost timing"
