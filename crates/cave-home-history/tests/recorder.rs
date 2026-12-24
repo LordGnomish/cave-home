@@ -3,7 +3,8 @@
 #![cfg(feature = "recorder")]
 
 use cave_home_history::recorder::{Choice, Recorder, RecorderSettings};
-use cave_home_history::store::{FOLDER_NAME, History, HistoryError};
+use cave_home_history::store::Value as State;
+use cave_home_history::store::{Change, FOLDER_NAME, History, HistoryError};
 use cave_home_hub::{Attributes, Home, HomeConfig, NewEntity};
 use serde_json::Value;
 use std::os::unix::fs::PermissionsExt;
@@ -207,6 +208,155 @@ async fn entities_can_be_left_out() -> TestResult {
     let ids: Vec<_> = entities.iter().map(|e| &*e.entity_id).collect();
     assert_eq!(ids, ["light.hall"]);
     recorder.stop().await?;
+    home.stop().await?;
+    Ok(())
+}
+
+/// Everything that is named can be included, and that by name.
+fn all_of(ids: &[&str]) -> Choice {
+    let kind = |id: &&str| id.split('.').next().map(str::to_owned);
+    Choice {
+        entity_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+        kinds: ids.iter().filter_map(kind).collect(),
+        globs: vec!["*ada*".to_owned(), "*".to_owned()],
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn where_people_are_is_never_recorded_whatever_is_included() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let ids = ["person.ada", "device_tracker.ada", "zone.ada", "notify.ada"];
+    let settings = RecorderSettings {
+        include: all_of(&ids),
+        ..settings()
+    };
+    // Two that are there at the start, and two that come later.
+    let say = |id: &str| -> TestResult {
+        let kind = id.split('.').next().ok_or("no kind")?;
+        assert_eq!(add(&home, kind, "Ada")?, id);
+        home.report(id, "home", Attributes::new())?;
+        Ok(())
+    };
+    say(ids[0])?;
+    say(ids[1])?;
+    let recorder = Recorder::start(&home, &scratch.0, settings)?;
+    say(ids[2])?;
+    say(ids[3])?;
+    home.report(ids[0], "not_home", Attributes::new())?;
+    let lamp = add(&home, "light", "Ada")?;
+    home.report(&lamp, "on", Attributes::new())?;
+    has(&recorder.history(), &lamp, 2).await?;
+    let entities = recorder.history().entities();
+    let ids: Vec<_> = entities.iter().map(|e| &*e.entity_id).collect();
+    assert_eq!(ids, [&*lamp]);
+    recorder.stop().await?;
+    home.stop().await?;
+    Ok(())
+}
+
+/// Whether some file of the history has `text` in it.
+fn is_written(scratch: &Scratch, text: &str) -> Result<bool, TestError> {
+    for file in std::fs::read_dir(scratch.0.join(FOLDER_NAME))? {
+        let content = std::fs::read(file?.path())?;
+        if content
+            .windows(text.len())
+            .any(|part| part == text.as_bytes())
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_recorded_before_there_was_that_rule_goes() -> TestResult {
+    let scratch = Scratch::new()?;
+    let history = History::open(&scratch.0, &settings().history)?;
+    let changes = ["zone.home", "light.hall"].map(|id| Change {
+        entity_id: id.into(),
+        at: 1_800_000_000_000,
+        value: State::Word("one".into()),
+        description: None,
+    });
+    history.record(&changes);
+    history.save()?;
+    drop(history);
+    assert!(is_written(&scratch, "zone.home")?);
+    let home = scratch.home()?;
+    let recorder = scratch.record(&home)?;
+    let entities = recorder.history().entities();
+    let ids: Vec<_> = entities.iter().map(|e| &*e.entity_id).collect();
+    assert_eq!(ids, ["light.hall"]);
+    recorder.stop().await?;
+    assert!(!is_written(&scratch, "zone.home")?);
+    home.stop().await?;
+    Ok(())
+}
+
+fn mode(mode: &str) -> Attributes {
+    Attributes::from([("mode".to_owned(), Value::from(mode))])
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_text_that_is_a_password_is_in_no_file() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    // One that is there at the start, one that comes later, and one that
+    // becomes a password.
+    let early = add(&home, "text", "Early")?;
+    home.report(&early, "open please 1", mode("password"))?;
+    let settings = RecorderSettings {
+        include: all_of(&["text.early", "input_text.late", "text.garage"]),
+        ..settings()
+    };
+    let recorder = Recorder::start(&home, &scratch.0, settings)?;
+    let history = recorder.history();
+    let late = add(&home, "input_text", "Late")?;
+    home.report(&late, "open please 2", mode("password"))?;
+    let garage = add(&home, "text", "Garage")?;
+    home.report(&garage, "open please 3", mode("text"))?;
+    has(&history, &garage, 2).await?;
+    assert!(is_written(&scratch, "open please 3")?);
+    home.report(&garage, "open please 4", mode("password"))?;
+    // It says nothing of that while it is away, and is one all the same.
+    home.set_available(&garage, false)?;
+    home.report(&garage, "open please 5", Attributes::new())?;
+    let lamp = add(&home, "light", "Hall")?;
+    home.report(&lamp, "on", Attributes::new())?;
+    has(&history, &lamp, 2).await?;
+    // Until it says that it is none.
+    let known = || told(&history, &garage);
+    assert_eq!(known(), [""; 0]);
+    home.report(&garage, "a poem", mode("text"))?;
+    has(&history, &garage, 1).await?;
+    recorder.stop().await?;
+    assert!(!is_written(&scratch, "open please")?);
+    assert!(is_written(&scratch, "a poem")?);
+    home.stop().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_password_from_before_goes_also_when_it_is_left_out_now() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let recorder = scratch.record(&home)?;
+    let garage = add(&home, "text", "Garage")?;
+    home.report(&garage, "open please", mode("text"))?;
+    has(&recorder.history(), &garage, 2).await?;
+    recorder.stop().await?;
+    home.report(&garage, "open please", mode("password"))?;
+    let settings = RecorderSettings {
+        exclude: Choice {
+            kinds: ["text".to_owned()].into(),
+            ..Choice::default()
+        },
+        ..settings()
+    };
+    let recorder = Recorder::start(&home, &scratch.0, settings)?;
+    recorder.stop().await?;
+    assert!(!is_written(&scratch, "open please")?);
     home.stop().await?;
     Ok(())
 }

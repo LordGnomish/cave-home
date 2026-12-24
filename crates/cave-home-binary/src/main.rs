@@ -22,6 +22,7 @@ use cave_home_binary::configuration::{self, HomeSettings, Reading};
 use cave_home_binary::copies;
 use cave_home_binary::found;
 use cave_home_binary::log;
+use cave_home_binary::memory;
 use cave_home_binary::names;
 use cave_home_binary::options;
 use cave_home_binary::orders;
@@ -119,6 +120,14 @@ fn dispatch(command: &Command) -> ExitCode {
                 let folder = Path::new(&cfg.data_dir);
                 say(orders::give(folder, to, words, |line| println!("{line}")))
             }
+            Err(code) => code,
+        },
+        Command::HistoryRemove { id, flags } => match resolve(Some(flags)) {
+            Ok(cfg) => say(memory::remove(Path::new(&cfg.data_dir), id)),
+            Err(code) => code,
+        },
+        Command::HistoryRename { from, to, flags } => match resolve(Some(flags)) {
+            Ok(cfg) => say(memory::rename(Path::new(&cfg.data_dir), from, to)),
             Err(code) => code,
         },
         // The following surfaces are modelled in the pure-logic core but not

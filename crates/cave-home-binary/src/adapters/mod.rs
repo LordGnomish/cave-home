@@ -42,6 +42,7 @@ mod zigbee;
 use crate::Component;
 use crate::configuration::{HomeSettings, Reading};
 use crate::log::log_line;
+use crate::memory::Memory;
 use crate::messaging::Clients;
 use crate::orders::Orders;
 use cave_home_configuration::Configuration;
@@ -163,6 +164,8 @@ pub struct With {
     pub orders: Orders,
     /// It takes the secrets out of what is told.
     pub hiding: Arc<Configuration>,
+    /// Where the page asks what the home remembers.
+    pub memory: Memory,
     /// What the adapters of this home have. [`Adapters::start`] fills it.
     pub at_home: AtHome,
 }
@@ -503,6 +506,7 @@ mod tests {
                 orders: Orders::default(),
                 hiding: Arc::default(),
                 at_home: AtHome::default(),
+                memory: Memory::default(),
             }))
         }
 
@@ -515,6 +519,7 @@ mod tests {
                 orders: Orders::default(),
                 hiding: Arc::default(),
                 at_home: AtHome::default(),
+                memory: Memory::default(),
             }
         }
     }
