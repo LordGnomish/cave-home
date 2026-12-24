@@ -241,7 +241,7 @@ mod tests {
         // A second one means nothing.
         link.receive(&[0x06, 0x15, 0x18], now);
         assert_eq!(events(&mut link), []);
-        assert_eq!(link.output(), []);
+        assert_eq!(link.output(), [0_u8; 0]);
     }
 
     #[test]
@@ -255,7 +255,7 @@ mod tests {
             link.tick(at + ms(1599));
             assert_eq!(link.next_tick(), Some(at + ms(1600)));
             link.tick(at + ms(wait - 1));
-            assert_eq!(link.output(), [], "{wait}");
+            assert_eq!(link.output(), [0_u8; 0], "{wait}");
             at += ms(wait);
             link.tick(at);
             assert_eq!(link.output(), VERSION, "{wait}");
@@ -263,7 +263,7 @@ mod tests {
         }
         link.tick(at + ms(1600));
         assert_eq!(events(&mut link), [LinkEvent::NotDelivered]);
-        assert_eq!(link.output(), []);
+        assert_eq!(link.output(), [0_u8; 0]);
         assert!(link.is_free());
     }
 
@@ -276,7 +276,7 @@ mod tests {
                 link.receive(&[refusal], at);
                 assert_eq!(link.next_tick(), Some(at + ms(pause)));
                 link.tick(at + ms(pause - 1));
-                assert_eq!(link.output(), []);
+                assert_eq!(link.output(), [0_u8; 0]);
                 at += ms(pause);
                 link.tick(at);
                 assert_eq!(link.output(), VERSION);
@@ -349,7 +349,7 @@ mod tests {
         link.output();
         link.send(&Message::order(0x20, Vec::new()), now);
         assert_eq!(events(&mut link), [LinkEvent::NotDelivered]);
-        assert_eq!(link.output(), []);
+        assert_eq!(link.output(), [0_u8; 0]);
         link.receive(&[0x06], now);
         assert_eq!(events(&mut link), [LinkEvent::Delivered]);
         link.send(&Message::order(0x20, vec![0; 253]), now);

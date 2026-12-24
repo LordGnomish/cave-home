@@ -31,6 +31,7 @@ pub mod address;
 pub mod command_class;
 pub mod error;
 pub mod label;
+pub mod security;
 pub mod sensor_decode;
 pub mod serial;
 pub mod value;

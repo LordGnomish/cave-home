@@ -14,14 +14,28 @@ port-method = "behavioural port (MIT)"
 phase       = "smart-home-phase-1"
 
 [dependencies]
+# The files of the network, for their owner only.
+cave-home-files      = { path = "../cave-home-files" }
 # The line to the stick.
 cave-home-stick-port = { path = "../cave-home-stick-port" }
+# The cryptography of Z-Wave is not written here: AES and AES-CCM, and SHA-1 for
+# the check value in the square of a label, come from RustCrypto, Curve25519 from
+# dalek. 0.8, 0.5 and 0.10 are the last ones that fit each other and Rust 1.85.
+aes           = "0.8"
+ccm           = "0.5"
+sha1          = "0.10"
+x25519-dalek  = { version = "2", default-features = false }
+# Keys from the random numbers of the operating system.
+getrandom     = { version = "0.4", features = ["std"] }
+serde         = { version = "1", features = ["derive"] }
+serde_json    = "1"
+thiserror     = "2"
 tokio = { version = "1", features = ["io-util", "macros", "rt", "sync", "time"] }
 
 [dev-dependencies]
+tempfile = "3"
 # The other end of the line.
 cave-home-zwave-stick = { path = "../cave-home-zwave-stick" }
-serde_json = "1"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 
 [lints]
