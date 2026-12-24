@@ -15,6 +15,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context as Turn, Waker};
@@ -35,7 +36,7 @@ use crate::automation::engine::{Automation, AutomationConfig, EVENT_AUTOMATION_T
 use crate::automation::plan::{Exceeded, Mode, Plan};
 use crate::automation::watch::{Around, Attached, Firing, Follower};
 use crate::context::Context;
-use crate::error::HassResult;
+use crate::error::{HassError, HassResult};
 use crate::event_bus::{Event, EventOrigin};
 use crate::script::ScriptContext;
 use crate::script::run::{Run, asked};
@@ -120,8 +121,9 @@ impl Follower for Rule {
         let sm = &self.home.sm;
         let by = started_by(&firing.variables);
         let mut behind = Behind::of_rules(Cause::now());
-        if let Some(what) = &by {
-            behind = behind.with(&sm.switched().behind(sm, what));
+        if let Some(what) = by.as_ref().filter(|_| !firing.is_calm) {
+            let context = firing.context.as_ref();
+            behind = behind.with(&sm.switched().behind(sm, what, context));
         }
         let is_circle = behind.rules.has(&self.id);
         behind = behind.and(&self.id, by.as_ref());
@@ -315,6 +317,15 @@ impl Rule {
         }
     }
 
+    /// Whether a run that somebody waits for would wait for that one itself, or
+    /// end it: it is `behind` that.
+    ///
+    /// # Upstream: `homeassistant/helpers/script.py::Script._async_run` (the
+    ///   recursion that is not allowed)
+    pub fn is_behind_itself(&self, behind: &Behind) -> bool {
+        matches!(self.plan.mode, Mode::Restart | Mode::Queued) && behind.rules.has(&self.id)
+    }
+
     /// Begins a run, for somebody who waits until it is `done` also if the rule
     /// is turned off. `behind` is what has led to it.
     pub fn begin(
@@ -375,7 +386,9 @@ impl Rule {
             Mode::Queued => Some(self.queue.lock().await),
             _ => None,
         };
-        let done = run.to_the_end(&self.plan.steps, variables).await;
+        let steps = AssertUnwindSafe(run.to_the_end(&self.plan.steps, variables));
+        let wrong = |_| Err(HassError::msg("something has gone wrong in a step"));
+        let done = steps.catch_unwind().await.unwrap_or_else(wrong);
         drop(turn);
         let is_it = |at_work: &AtWork| Arc::ptr_eq(&at_work.is_over, &run.is_over);
         self.place.lock().runs.retain(|at_work| !is_it(at_work));

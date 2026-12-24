@@ -18,11 +18,14 @@
 //! has said something last does. The other one has another look ten seconds
 //! later: if it is still so and nothing has come of the first, it counts.
 //!
+//! A rule that waits a second or more before it goes on, or whose trigger does,
+//! is left alone: a lamp that shall blink does.
+//!
 //! The way back is known through lamps, groups, rooms, events and scripts, for
 //! ten seconds each. It is not known through a scene, nor through something that
 //! only follows a lamp, a light sensor say.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
 use minijinja::value::Value;
@@ -37,9 +40,13 @@ use crate::event_bus::EVENT_STATE_CHANGED;
 use crate::state::StateMachine;
 use crate::template::Variables;
 
-/// So many starts of a rule by itself, in this time, are a circle.
+/// So many starts of a rule by itself are a circle, each of them so long behind
+/// the one before at most.
 const MOST: usize = 20;
 const SPAN: Duration = Duration::from_secs(10);
+/// Whoever waits so long before he goes on is in no hurry, and wants a lamp to
+/// blink, say. What follows is no circle.
+pub const CALM: Duration = Duration::from_secs(1);
 /// How long a rule rests then: so many times for a moment, and if it still goes
 /// on, for a minute.
 const PAUSE: Duration = Duration::from_secs(1);
@@ -50,7 +57,26 @@ const REST: Duration = Duration::from_secs(60);
 const APART: Duration = Duration::from_millis(500);
 
 /// What only says something, and is not switched with the room it is in.
-const SENSES: [&str; 4] = ["binary_sensor", "device_tracker", "event", "sensor"];
+const SENSES: [&str; 18] = [
+    "binary_sensor",
+    "button",
+    "calendar",
+    "conversation",
+    "date",
+    "datetime",
+    "device_tracker",
+    "event",
+    "image",
+    "number",
+    "person",
+    "select",
+    "sensor",
+    "sun",
+    "text",
+    "time",
+    "weather",
+    "zone",
+];
 
 /// Something that a rule does and another hears of.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -74,26 +100,42 @@ impl What {
 pub struct Behind {
     pub rules: Cause,
     from: Cause,
+    /// One of the rules has [waited](CALM).
+    is_calm: bool,
 }
 
 impl Behind {
     pub fn of_rules(rules: Cause) -> Self {
-        let from = Cause::default();
-        Self { rules, from }
+        Self {
+            rules,
+            ..Self::default()
+        }
     }
 
     pub fn with(&self, others: &Self) -> Self {
         Self {
             rules: self.rules.with(&others.rules),
             from: self.from.with(&others.from),
+            is_calm: self.is_calm || others.is_calm,
+        }
+    }
+
+    /// The same after a [wait](CALM), if it `is_calm` or was before.
+    pub fn after(&self, is_calm: bool) -> Self {
+        Self {
+            is_calm: is_calm || self.is_calm,
+            ..self.clone()
         }
     }
 
     /// The same with `rule`, which `what` has started.
     pub fn and(&self, rule: &str, what: Option<&What>) -> Self {
         let from = what.map_or_else(|| self.from.clone(), |what| self.from.and(what.name()));
-        let rules = self.rules.and(rule);
-        Self { rules, from }
+        Self {
+            rules: self.rules.and(rule),
+            from,
+            is_calm: self.is_calm,
+        }
     }
 }
 
@@ -138,9 +180,9 @@ impl Switched {
         self.add(home, all, behind);
     }
 
-    /// `behind` has led to an event.
-    pub fn note_event(&self, home: &StateMachine, event_type: &str, behind: &Behind) {
-        self.add(home, [What::Event(event_type.to_owned())], behind);
+    /// `behind` has led to an event with `context`.
+    pub fn note_event(&self, home: &StateMachine, context: &Context, behind: &Behind) {
+        self.add(home, [What::Context(context.id.clone())], behind);
     }
 
     fn add(&self, home: &StateMachine, what: impl IntoIterator<Item = What>, behind: &Behind) {
@@ -153,11 +195,31 @@ impl Switched {
 
     /// What has led to what is done with `context`.
     pub fn behind_context(&self, home: &StateMachine, context: &Context) -> Behind {
-        self.behind(home, &What::Context(context.id.clone()))
+        let now = home.clock().running();
+        let context = What::Context(context.id.clone());
+        let found = self.done.lock().get(&context).cloned();
+        let lately = found.filter(|(at, _)| now.saturating_sub(*at) < SPAN);
+        lately.map(|(_, behind)| behind).unwrap_or_default()
+    }
+
+    /// What has led to a start by `what`, in an event with `context`, without a
+    /// wait in between.
+    pub fn behind(&self, home: &StateMachine, what: &What, context: Option<&Context>) -> Behind {
+        let behind = match (what, context) {
+            (What::Entity(_), _) => self.behind_entity(home, what),
+            // Others send events of the same name.
+            (_, Some(context)) => self.behind_context(home, context),
+            _ => Behind::default(),
+        };
+        if behind.is_calm {
+            Behind::default()
+        } else {
+            behind
+        }
     }
 
     /// What has lately led to something, or to a part of it.
-    pub fn behind(&self, home: &StateMachine, what: &What) -> Behind {
+    fn behind_entity(&self, home: &StateMachine, what: &What) -> Behind {
         let now = home.clock().running();
         let parts = match what {
             What::Entity(id) => members(home, id),
@@ -166,7 +228,8 @@ impl Switched {
         let done = self.done.lock();
         let lately = |what: &What| {
             let (at, behind) = done.get(what)?;
-            (now.saturating_sub(*at) < SPAN).then(|| behind.clone())
+            let is_lately = now.saturating_sub(*at) < SPAN && !behind.is_calm;
+            is_lately.then(|| behind.clone())
         };
         let mut behind = lately(what).unwrap_or_default();
         for part in parts {
@@ -216,14 +279,26 @@ impl Switched {
     }
 }
 
-/// The lamps of a group, none for anything else.
+/// The lamps of a group and of the groups in it, none for anything else.
 fn members(home: &StateMachine, id: &str) -> Vec<String> {
-    let group = home.get(id);
-    let ids = group.as_ref().and_then(|group| {
-        let ids = group.attributes.get("entity_id")?.as_array()?;
-        Some(ids.iter().filter_map(Json::as_str).map(str::to_owned))
-    });
-    ids.into_iter().flatten().collect()
+    let of_one = |id: &str| -> Vec<String> {
+        let group = home.get(id);
+        let ids = group.as_ref().and_then(|group| {
+            let ids = group.attributes.get("entity_id")?.as_array()?;
+            Some(ids.iter().filter_map(Json::as_str).map(str::to_owned))
+        });
+        ids.into_iter().flatten().collect()
+    };
+    let mut all = Vec::new();
+    let mut seen = BTreeSet::from([id.to_owned()]);
+    let mut left = of_one(id);
+    while let Some(id) = left.pop() {
+        if seen.insert(id.clone()) {
+            left.extend(of_one(&id));
+            all.push(id);
+        }
+    }
+    all
 }
 
 /// What an action of `domain` switches in these rooms and of these devices.
@@ -273,7 +348,9 @@ pub struct Starts(Mutex<HashMap<What, Last>>);
 
 #[derive(Default)]
 struct Last {
-    starts: VecDeque<Duration>,
+    /// How many there were in a row, and when the last of them was.
+    starts: usize,
+    began: Duration,
     rests_until: Option<Duration>,
     held: Option<Held>,
     /// The rests in a row so far.
@@ -284,8 +361,8 @@ struct Last {
 
 impl Last {
     fn is_over(&self, now: Duration) -> bool {
-        let is_old = |at: &Duration| now.saturating_sub(*at) >= SPAN;
-        self.rests_until.is_none() && self.held.is_none() && self.starts.back().is_none_or(is_old)
+        let is_old = self.starts == 0 || now.saturating_sub(self.began) >= SPAN;
+        self.rests_until.is_none() && self.held.is_none() && is_old
     }
 }
 
@@ -328,12 +405,15 @@ impl Starts {
         all.retain(|_, last| !last.is_over(now));
         let last = all.entry(what.clone()).or_default();
         last.rests_until = None;
-        last.starts.retain(|at| now.saturating_sub(*at) < SPAN);
-        last.starts.push_back(now);
-        if last.starts.len() <= MOST {
+        if now.saturating_sub(last.began) >= SPAN {
+            last.starts = 0;
+        }
+        last.starts += 1;
+        last.began = now;
+        if last.starts <= MOST {
             return None;
         }
-        last.starts.clear();
+        last.starts = 0;
         last.rests = last.rests.saturating_add(1);
         let until = home.switched().end_of_rest(now, last.rests);
         last.rests_until = Some(until);
@@ -388,7 +468,7 @@ impl Starts {
         }
         if held.is_some() {
             // If it goes on in a circle, the next one is one too many.
-            last.starts = std::iter::repeat_n(now, MOST).collect();
+            (last.starts, last.began) = (MOST, now);
         }
         drop(all);
         Ok(held)
