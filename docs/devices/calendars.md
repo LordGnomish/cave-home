@@ -58,6 +58,10 @@ them:
 
 ```yaml
 calendar:
+  - name: Family
+    file: family.ics
+  - name: Bins
+    url: !secret bins_calendar
   - platform: group
     name: Everything
     entities: [calendar.family, calendar.bins]
