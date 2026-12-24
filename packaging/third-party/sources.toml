@@ -107,6 +107,7 @@ files     = [
     "crates/cave-home-shelly/src/gen2/things.rs",
 ]
 read_for  = [
+    "cave-home-alarm",
     "cave-home-automation",
     "cave-home-binary",
     "cave-home-calendar",

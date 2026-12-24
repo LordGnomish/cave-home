@@ -163,6 +163,28 @@ own and is not compared here.
 | Heat pump (not in the program yet) | `heating` whenever the compressor runs | hot water, defrosting and cooling are said; "on" goes on as it was | `hvac/src/home/entities.rs` |
 | Shelly (not in the program yet) | voltage, current, the energy of each phase and what is about the device itself are hidden at first | the first three are shown and the rest is left out: the home cannot hide any | `shelly/src/gen2/things.rs` |
 
+### The alarm of the house
+
+"There" is the platform `manual` of Home Assistant 2026.12.3. An alarm is as
+serious as a lock (ADR-016): it says nothing that is not so, and nobody is locked
+out.
+
+| What | There | Here, and why | Where |
+|---|---|---|---|
+| The home starts again | an alarm that sounded waits for its `delay_time` once more; one that was armed a moment ago is `arming` again | everything goes on, and what was over by then is over: whoever has left finds it armed | `alarm/src/home/kept.rs` |
+| It was about to sound when the power failed, and is back after that time | armed again, and nobody has heard anything | it sounds as soon as the home is there: nobody has heard it yet | `alarm/src/home/kept.rs` |
+| It sounded when the home stopped | is `triggered` before the rules are there | `pending` until they are, and then `triggered`: otherwise the rule for the siren hears nothing | `alarm/src/home/running.rs` |
+| Nobody knows whether it was armed: its file is damaged or gone | `disarmed` | `unknown`, and the log says so | `alarm/src/home/running.rs` |
+| When it is written down | every 15 minutes and at the stop | as soon as it has changed: a power failure must not disarm the house | `alarm/src/home/kept.rs` |
+| Arming it while it is `pending` or `triggered`, with `code_arm_required: false` | silences it without a code | needs the code | `alarm/src/home/running.rs` |
+| `alarm_trigger` while it sounds, or after `disarm_after_trigger` has disarmed it | an error; nothing | nothing changes; it sounds again | `alarm/src/home/panel.rs` |
+| `alarm_trigger` while somebody leaves for a way with `trigger_time: 0` | `triggered` for an instant, and armed at once | nothing: this way does not sound, and whoever leaves has all of the time | `alarm/src/home/panel.rs` |
+| Arming it in another way while somebody leaves | `previous_state` is the way it was never armed in | what it really was before | `alarm/src/home/panel.rs` |
+| Somebody sets the clock | the times that run end earlier or later | they do not change | `alarm/src/home/panel.rs` |
+| An alarm without a `code` | something has to be typed to arm it | nothing has to | `alarm/src/home/running.rs` |
+| Wrong codes | as fast as somebody can type | after five, a pause of up to ten seconds before each: nobody is refused, or one person could keep the others out | `alarm/src/home/tries.rs` |
+| `code: 0123` | YAML makes 83 of it | `0123`, as it stands there | `alarm/src/home/config.rs` |
+
 ## What should rather become the same as there
 
 A list for later work, not a decision.

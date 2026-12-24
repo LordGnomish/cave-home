@@ -9,6 +9,8 @@
 //!
 //! # What is different from Home Assistant
 //!
+//! ADR-040 has the same list as a table.
+//!
 //! - **After a start it is what it was.** There an alarm that sounded waits for its
 //!   `delay_time` once more, and one that was armed a moment ago is `arming` again.
 //!   Here everything goes on, and what was over while the home did not run is over:
