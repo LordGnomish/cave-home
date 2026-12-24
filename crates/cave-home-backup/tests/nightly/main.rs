@@ -382,6 +382,23 @@ async fn a_copy_that_lacks_something_is_a_problem() -> TestResult {
     Ok(())
 }
 
+/// The clock was a year ahead when the home started, and somebody sets it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_clock_that_is_set_back_does_not_keep_the_home_from_copies() -> TestResult {
+    let living = Living::at(datetime!(2028-06-10 12:00 UTC))?;
+    living.choose()?;
+    let nightly = living.start()?;
+    sleep(QUIET).await;
+    living.hands.set(datetime!(2027-06-10 12:00 UTC));
+    sleep(QUIET).await;
+    assert_eq!(living.copies()?, [""; 0]);
+    living.hands.pass(Duration::from_secs(11 * 60));
+    living.until_events(1).await?;
+    assert_eq!(living.copies()?.len(), 1);
+    nightly.stop().await;
+    Ok(())
+}
+
 /// A stop does not wait for the whole copy, and leaves none that is not whole.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_home_that_stops_does_not_wait_for_its_copy() -> TestResult {

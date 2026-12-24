@@ -9,7 +9,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::Path;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 fn has(contents: &Contents, name: &str) -> bool {
     contents
@@ -194,6 +194,56 @@ fn what_leads_nowhere_is_named() -> TestResult {
     let made = backup.make()?;
     assert_eq!(made.left_out, [""; 0]);
     assert_eq!(made.warning(), None);
+    Ok(())
+}
+
+/// The clock was three hours ahead once. The files from then are no other than
+/// those of today.
+#[test]
+fn files_from_the_future_are_copied_like_all_others() -> TestResult {
+    let scratch = small_home()?;
+    let later = SystemTime::now() + Duration::from_secs(3 * 3_600);
+    for number in 0..3 {
+        let file = scratch.home().join(format!("history/detail-{number}"));
+        write(&file, vec![number; 100_000])?;
+        fs::File::options()
+            .write(true)
+            .open(&file)?
+            .set_modified(later)?;
+    }
+    // They have been left alone for a moment.
+    std::thread::sleep(Duration::from_millis(100));
+    let (backup, _) = chosen(&scratch)?;
+    let made = backup.make()?;
+    // Each of them is in there once.
+    assert!(made.bytes < 400_000, "{}", made.bytes);
+    Ok(())
+}
+
+/// Somebody has a short way from the home to its copies.
+#[test]
+fn the_copies_are_not_in_the_copy() -> TestResult {
+    let scratch = small_home()?;
+    let home = scratch.home();
+    symlink(scratch.stick(), home.join("copies"))?;
+    // And one to the folder in which the sticks appear.
+    let media = scratch.path().join("media");
+    fs::create_dir(&media)?;
+    write(&media.join("note"), "one")?;
+    symlink(scratch.stick(), media.join("stick"))?;
+    symlink(&media, home.join("media"))?;
+    let (backup, key) = chosen(&scratch)?;
+    backup.make()?;
+    let made = backup.make()?;
+    let contents = check(&file_of(&made), &key, "1.4.0")?;
+    assert!(has(&contents, "media/note"));
+    let names = contents
+        .items
+        .iter()
+        .map(|item| item.path.display().to_string());
+    let copies: Vec<_> = names.filter(|name| name.contains("age")).collect();
+    assert_eq!(copies, [""; 0]);
+    assert_eq!(made.left_out, [""; 0]);
     Ok(())
 }
 

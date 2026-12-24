@@ -507,3 +507,57 @@ fn finish(home: &Path, items: &[Item], target: &Target) -> io::Result<()> {
     fs::set_permissions(home, Permissions::from_mode(mode))?;
     sync_folder(home)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Restore;
+    use crate::copying::Order;
+    use crate::{About, RecoveryKey, check};
+    use std::fs;
+    use std::path::Path;
+
+    /// While the copy was made, somebody put a file in the place of a folder and
+    /// a folder in the place of a file.
+    #[test]
+    fn a_folder_that_became_a_file_is_one() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = std::env::temp_dir().join(format!("cave-home-became-{}", std::process::id()));
+        fs::create_dir(&folder)?;
+        let key = RecoveryKey::make();
+        let about = About {
+            program: "1.0.0".to_owned(),
+            home: "Our home".to_owned(),
+        };
+        let order = Order {
+            about: &about,
+            made: jiff::Timestamp::UNIX_EPOCH,
+            locks: &[key.lock()],
+            place: &folder,
+            scratch: Path::new("/none"),
+        };
+        let mut copy = Vec::new();
+        order.write(&mut copy, |copying| {
+            copying.folder(Path::new("a"), 0o700)?;
+            copying.file(Path::new("a/b"), 0o600, 3, &mut &b"old"[..])?;
+            copying.file(Path::new("c"), 0o600, 3, &mut &b"old"[..])?;
+            copying.take_out(Path::new("a/b"));
+            copying.file(Path::new("a"), 0o600, 3, &mut &b"new"[..])?;
+            copying.folder(Path::new("c"), 0o700)?;
+            copying.file(Path::new("c/d"), 0o600, 3, &mut &b"new"[..])
+        })?;
+        let file = folder.join("copy.age");
+        fs::write(&file, copy)?;
+        check(&file, &key, "1.0.0")?;
+        let restore = Restore {
+            file: &file,
+            key: &key,
+            data_dir: &folder.join("home"),
+            replace: false,
+            program: "1.0.0",
+        };
+        restore.run()?;
+        assert_eq!(fs::read(folder.join("home/a"))?, b"new");
+        assert_eq!(fs::read(folder.join("home/c/d"))?, b"new");
+        fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+}

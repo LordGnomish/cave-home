@@ -310,6 +310,27 @@ fn files_of_the_first_version_are_read() -> TestResult {
     Ok(())
 }
 
+/// What this makes in the folder of the home is made there and nowhere else.
+#[test]
+fn a_link_in_the_place_of_its_own_files_is_not_followed() -> TestResult {
+    let scratch = small_home()?;
+    let (backup, _) = chosen(&scratch)?;
+    let other = scratch.path().join("other");
+    write(&other, "mine")?;
+    let lock = scratch.home().join(".backup.lock");
+    fs::remove_file(&lock)?;
+    std::os::unix::fs::symlink(&other, &lock)?;
+    assert!(backup.make().is_err());
+    fs::remove_file(&lock)?;
+    std::os::unix::fs::symlink(scratch.path().join("new"), &lock)?;
+    assert!(backup.make().is_err());
+    assert!(!scratch.path().join("new").exists());
+    fs::remove_file(&lock)?;
+    backup.make()?;
+    assert_eq!(fs::read(&other)?, b"mine");
+    Ok(())
+}
+
 /// The key is shown to the person and kept nowhere.
 #[test]
 fn the_key_is_in_no_file() -> TestResult {
