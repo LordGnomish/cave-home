@@ -418,6 +418,30 @@ async fn a_fresh_box_boots_and_a_lamp_is_switched_through_the_hub() -> TestResul
     lamp.expect_end_after(&[]).await
 }
 
+/// Nobody writes anything for it: it signs in, and says that it is a lock.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lock_of_nuki_that_signs_in_is_in_the_home() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let home = Home::boot(data_dir.path()).await?;
+    let mut lock = Device::display(&home).await?;
+    for (name, value) in [
+        ("connected", "true"),
+        ("deviceType", "4"),
+        ("name", "Front door"),
+        ("state", "1"),
+    ] {
+        let topic = format!("nuki/2B00F1C4/{name}");
+        lock.send(&publish(&topic, value.as_bytes())).await?;
+    }
+    let is_locked = async {
+        while !home.core.states().is_state("lock.front_door", "locked") {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    within("the lock in the home", is_locked).await?;
+    home.stop().await
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_restarted_hub_accepts_the_same_sign_in() -> TestResult {
     let data_dir = Scratch::new()?;
