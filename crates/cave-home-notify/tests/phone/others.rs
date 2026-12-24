@@ -218,7 +218,7 @@ async fn answer<S: AsyncRead + AsyncWrite + Unpin>(
 pub fn acceptor(scratch: &Scratch) -> Result<TlsAcceptor, TestError> {
     let made = rcgen::generate_simple_self_signed(["127.0.0.1".to_owned()])?;
     scratch.write("certificate.pem", &made.cert.pem())?;
-    let key = PrivateKeyDer::try_from(made.key_pair.serialize_der())?;
+    let key = PrivateKeyDer::try_from(made.signing_key.serialize_der())?;
     let config = ServerConfig::builder_with_provider(Arc::new(provider()))
         .with_safe_default_protocol_versions()?
         .with_no_client_auth()

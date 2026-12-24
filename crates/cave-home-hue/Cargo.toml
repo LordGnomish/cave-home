@@ -84,7 +84,7 @@ time = { version = "0.3", features = ["formatting", "macros", "parsing"], option
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "io-util", "test-util", "net"] }
 # The bridge of the tests has a certificate that is made in the test.
-rcgen        = { version = "0.13", default-features = false, features = ["ring"] }
+rcgen        = { version = "0.14.7", default-features = false, features = ["ring"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 # Rules from the text of a file.
 cave-home-automation = { path = "../cave-home-automation" }

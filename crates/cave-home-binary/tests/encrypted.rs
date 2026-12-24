@@ -8,7 +8,7 @@ mod scratch;
 
 use address::own_address;
 use cave_home_tls::{Authority, Files, provider};
-use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
+use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair};
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
 use scratch::Scratch;
@@ -352,15 +352,14 @@ fn a_household_can_keep_the_plain_port_to_some_devices() -> TestResult {
 }
 
 /// Somebody who gives certificates to households.
-struct Giver(KeyPair, rcgen::Certificate);
+struct Giver(CertifiedIssuer<'static, KeyPair>);
 
 impl Giver {
     fn new() -> Result<Self, TestError> {
-        let key = KeyPair::generate()?;
         let mut params = CertificateParams::default();
         params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-        let certificate = params.self_signed(&key)?;
-        Ok(Self(key, certificate))
+        let key = KeyPair::generate()?;
+        Ok(Self(CertifiedIssuer::self_signed(params, key)?))
     }
 
     /// Put a certificate that lasts `days` into `files`.
@@ -369,7 +368,7 @@ impl Giver {
         let mut params = CertificateParams::new(vec![DOMAIN.to_owned()])?;
         params.not_before = (SystemTime::now() - 100 * DAY).into();
         params.not_after = (SystemTime::now() - 50 * DAY + days * DAY).into();
-        let certificate = params.signed_by(&key, &self.1, &self.0)?;
+        let certificate = params.signed_by(&key, &self.0)?;
         fs::write(&files.certificate, certificate.pem())?;
         fs::write(&files.key, key.serialize_pem())?;
         Ok(())
@@ -411,14 +410,14 @@ fn a_household_brings_a_certificate_and_renews_it_while_the_home_runs() -> TestR
     giver.give(&files, 100)?;
     home.wait_for("your home shows the certificate in")?;
     let begun = Instant::now();
-    let answer = home.encrypted(giver.1.der(), DOMAIN, "/sign-in")?;
+    let answer = home.encrypted(giver.0.der(), DOMAIN, "/sign-in")?;
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
     assert!(
         answer.contains("strict-transport-security: max-age="),
         "{answer}"
     );
     // The page knows its name now, and no other one in the internet.
-    let mut stream = trusting(giver.1.der(), DOMAIN, connect(home.at(home.page))?)?;
+    let mut stream = trusting(giver.0.der(), DOMAIN, connect(home.at(home.page))?)?;
     let answer = ask(&mut stream, "home.example.net", "/sign-in")?;
     assert!(answer.starts_with("HTTP/1.1 421"), "{answer}");
     assert!(begun.elapsed() < WAIT);
@@ -426,7 +425,7 @@ fn a_household_brings_a_certificate_and_renews_it_while_the_home_runs() -> TestR
     let password = password_of_the_devices(folder.path())?;
     let device = connect(home.at(home.encrypted))?;
     assert!(signs_in(
-        &mut trusting(giver.1.der(), DOMAIN, device)?,
+        &mut trusting(giver.0.der(), DOMAIN, device)?,
         &password
     )?);
     let (said, is_well) = says(folder.path(), &["certificate", "--language", "en"])?;

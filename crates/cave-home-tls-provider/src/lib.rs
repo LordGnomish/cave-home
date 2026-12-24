@@ -102,3 +102,21 @@ pub fn provider() -> Arc<CryptoProvider> {
         key_provider: &Ring,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// It is what rustls has together for ring, with nothing added or left out.
+    #[test]
+    fn it_offers_what_rustls_offers_with_ring() {
+        let provider = provider();
+        let names = |groups: &[&'static dyn rustls::crypto::SupportedKxGroup]| {
+            groups.iter().map(|group| group.name()).collect::<Vec<_>>()
+        };
+        assert_eq!(names(&provider.kx_groups), names(parts::DEFAULT_KX_GROUPS));
+        assert_eq!(provider.cipher_suites, parts::DEFAULT_CIPHER_SUITES);
+        let schemes = provider.signature_verification_algorithms;
+        assert_eq!(schemes.supported_schemes().len(), 9);
+    }
+}

@@ -44,7 +44,7 @@ cave-home-automation = { path = "../cave-home-automation" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "io-util"] }
 # The access point of the tests: a certificate made in the test, HTTPS, and the
 # other end of the WebSocket.
-rcgen        = { version = "0.13", default-features = false, features = ["ring"] }
+rcgen        = { version = "0.14.7", default-features = false, features = ["ring"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
 # What the libraries write into the log.

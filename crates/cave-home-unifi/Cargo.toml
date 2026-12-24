@@ -22,6 +22,8 @@ base64      = "0.22"
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 parking_lot = "0.12"
 reqwest     = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# The cryptography, the same one for the whole program.
+cave-home-tls-provider = { path = "../cave-home-tls-provider" }
 rustls      = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde       = { version = "1", features = ["derive"] }
 serde_json  = "1"

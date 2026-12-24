@@ -292,7 +292,7 @@ fn open_broker() -> Broker {
 impl Served {
     async fn start(server: Server) -> Result<Self, TestError> {
         let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])?;
-        let acceptor = acceptor_from_pem(&cert.cert.pem(), &cert.key_pair.serialize_pem())?;
+        let acceptor = acceptor_from_pem(&cert.cert.pem(), &cert.signing_key.serialize_pem())?;
         let mut roots = RootCertStore::empty();
         roots.add(CertificateDer::from(cert.cert.der().to_vec()))?;
         let provider = Arc::clone(acceptor.config().crypto_provider());

@@ -81,7 +81,7 @@ fn bring_a_certificate(folder: &Path) -> TestResult {
     let made = rcgen::generate_simple_self_signed(vec![name])?;
     std::fs::create_dir(folder)?;
     std::fs::write(folder.join("fullchain.pem"), made.cert.pem())?;
-    std::fs::write(folder.join("privkey.pem"), made.key_pair.serialize_pem())?;
+    std::fs::write(folder.join("privkey.pem"), made.signing_key.serialize_pem())?;
     Ok(())
 }
 

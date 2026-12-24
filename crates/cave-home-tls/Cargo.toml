@@ -15,6 +15,8 @@ port-method = "first-party"
 [dependencies]
 # Whose the files in the data folder are.
 cave-home-files = { path = "../cave-home-files" }
+# The cryptography.
+cave-home-tls-provider = { path = "../cave-home-tls-provider" }
 
 parking_lot = "0.12"
 # Makes certificates (RFC 5280); of the rustls project. The last one for Rust 1.85.
@@ -22,9 +24,6 @@ rcgen = { version = "0.14.7", default-features = false, features = ["ring", "pem
 # Hashes, and the random numbers of the system.
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-# The signatures that the provider in `src/provider.rs` can check; rustls itself
-# has it.
-rustls-webpki = { version = "0.103", default-features = false, features = ["ring", "std"] }
 thiserror = "2"
 # Dates in a calendar, for rcgen and for the sentences.
 time = { version = "0.3", default-features = false, features = ["std"] }

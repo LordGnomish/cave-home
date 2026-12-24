@@ -351,28 +351,15 @@ mod real {
         /// [`UnifiError::WebSocket`] if the crypto provider does not support
         /// the default protocol versions.
         pub fn new() -> Result<Self> {
-            let tls = rustls::ClientConfig::builder_with_provider(ring_provider())
-                .with_safe_default_protocol_versions()
-                .map_err(|e| UnifiError::WebSocket(e.to_string()))?
-                .dangerous()
-                .with_custom_certificate_verifier(Arc::new(no_verify::NoVerify::new()))
-                .with_no_client_auth();
+            let tls =
+                rustls::ClientConfig::builder_with_provider(cave_home_tls_provider::provider())
+                    .with_safe_default_protocol_versions()
+                    .map_err(|e| UnifiError::WebSocket(e.to_string()))?
+                    .dangerous()
+                    .with_custom_certificate_verifier(Arc::new(no_verify::NoVerify::new()))
+                    .with_no_client_auth();
             Ok(Self { tls: Arc::new(tls) })
         }
-    }
-
-    /// The crypto provider the connector's TLS configuration is built with:
-    /// the ring provider of rustls.
-    ///
-    /// rustls marks this constructor as deprecated since 0.23.48 ("no support
-    /// for post-quantum algorithms") and has no other constructor for the ring
-    /// provider before 0.24, where the provider moves to a crate of its own.
-    #[expect(
-        deprecated,
-        reason = "the only constructor of the ring provider in rustls 0.23"
-    )]
-    fn ring_provider() -> Arc<rustls::crypto::CryptoProvider> {
-        Arc::new(rustls::crypto::ring::default_provider())
     }
 
     /// The live connection: a tungstenite stream mapped to [`WsMessage`].
@@ -472,7 +459,8 @@ mod real {
             pub fn new() -> Self {
                 // The same provider the connector's own config is built with.
                 Self {
-                    algorithms: super::ring_provider().signature_verification_algorithms,
+                    algorithms: cave_home_tls_provider::provider()
+                        .signature_verification_algorithms,
                 }
             }
         }

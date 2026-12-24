@@ -3,8 +3,8 @@
 
 use crate::files;
 use crate::name::Name;
-use crate::provider::provider;
 use crate::trouble::Trouble;
+use cave_home_tls_provider::provider;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::sign::CertifiedKey;

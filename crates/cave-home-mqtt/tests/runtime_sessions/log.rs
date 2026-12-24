@@ -315,7 +315,7 @@ async fn a_device_that_has_to_encrypt_is_not_let_in_without_and_told_once() -> T
 async fn a_device_that_does_not_know_the_certificate_is_in_the_log_once() -> TestResult {
     let log = installed();
     let made = rcgen::generate_simple_self_signed(vec!["hub.local".to_owned()])?;
-    let acceptor = acceptor_from_pem(&made.cert.pem(), &made.key_pair.serialize_pem())?;
+    let acceptor = acceptor_from_pem(&made.cert.pem(), &made.signing_key.serialize_pem())?;
     let server = Arc::new(Server::new(open_broker()));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
