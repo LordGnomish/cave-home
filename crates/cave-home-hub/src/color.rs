@@ -15,8 +15,9 @@
 //! - Kelvin: a white, the higher the colder. Some devices count in mired, a
 //!   million by the kelvin.
 //!
-//! Only RGBW and RGBWW say how bright something is. All others are the colour
-//! at full brightness.
+//! HS, XY and kelvin do not say how bright something is, and what is made of
+//! them is at full brightness. Only [`kelvin_to_rgbww`] is told how bright the
+//! light is to be.
 
 mod names;
 

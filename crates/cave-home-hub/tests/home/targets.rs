@@ -221,8 +221,6 @@ async fn a_group_stands_for_its_members_and_each_is_asked_once() -> TestResult {
     Ok(())
 }
 
-/// A room or a device that is not there is a line in the log, like an entity,
-/// and the call goes on for the others.
 /// However somebody has written it, whoever listens reads it in one form: lists
 /// of what is there.
 #[tokio::test]
@@ -266,6 +264,8 @@ async fn the_event_of_a_call_says_whom_it_is_for() -> TestResult {
     Ok(())
 }
 
+/// A room or a device that is not there is a line in the log, like an entity,
+/// and the call goes on for the others.
 #[tokio::test]
 async fn what_is_not_there_is_left_out() -> TestResult {
     let mut house = House::new()?;
@@ -556,13 +556,17 @@ async fn a_general_service_refuses_what_nobody_takes() -> TestResult {
         "{answer:?}"
     );
     let (_, mut lamp) = add(&home, "light.table", "off", &json!({}))?;
-    let slip = kitchen("brightnes", json!(7));
-    let answer = call(&home, "homeassistant.turn_on", slip).await;
-    let said = answer.err().map(|error| error.to_string());
-    let refused = "service validation error: light.turn_on does not take `brightnes`; \
-                   switch.turn_on does not take `brightnes`";
-    assert_eq!(said.as_deref(), Some(refused));
-    assert!(lamp.try_recv().is_err() && plug.try_recv().is_err());
+    // For whomever the call is: nobody in any home takes this.
+    let slip = || kitchen("brightnes", json!(7));
+    let mut for_a_lamp = slip();
+    for_a_lamp["entity_id"] = json!("light.table");
+    for slip in [slip(), for_a_lamp, json!({ "brightnes": 7 })] {
+        let answer = call(&home, "homeassistant.turn_on", slip).await;
+        let said = answer.err().map(|error| error.to_string());
+        let refused = "service validation error: homeassistant.turn_on does not take `brightnes`";
+        assert_eq!(said.as_deref(), Some(refused));
+        assert!(lamp.try_recv().is_err() && plug.try_recv().is_err());
+    }
     // So bright is no lamp. That is no reason to leave the plug off.
     let slip = kitchen("brightness_pct", json!(400));
     let answer = call(&home, "homeassistant.turn_on", slip).await;

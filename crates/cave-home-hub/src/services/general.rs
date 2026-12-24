@@ -8,14 +8,16 @@
 //! what it does not take. One that is only found through a room or a device is
 //! told what it takes: a lamp that cannot be dimmed hangs on a `switch` in this
 //! home, and goes on with the others in its room. What none of them takes is a
-//! slip, and then nobody is asked.
+//! slip, and then nobody is asked. What no kind of device takes at all is one in
+//! every home, so that is said before there is a call, and a rule with it does
+//! not have to run first.
 //!
 //! Whoever switches a room on means its lamps and not its scenes, of which the
 //! last one would win, nor a script or the siren. Those go on by their names alone
 //! ([`BY_NAME`]).
 
-use super::target::{AREA_ID, DEVICE_ID, ENTITY_ID, Named, TARGETS, Target};
-use super::{find, invalid, named_values, running};
+use super::target::{ENTITY_ID, Named, TARGETS, Target};
+use super::{KINDS, find, invalid, named_values, running};
 use crate::home::Inner;
 use cave_home_automation::service::{Service, ServiceResponse, service_handler};
 use cave_home_automation::{HassError, HassResult, ServiceCall, ServiceRegistry, SupportsResponse};
@@ -40,13 +42,13 @@ pub fn is_own(domain: &str, name: &str) -> bool {
 
 pub fn register(services: &ServiceRegistry, home: &Weak<Inner>) {
     for service in SERVICES {
-        let home = home.clone();
+        let (asked, called) = (home.clone(), home.clone());
         services.register(
             GENERAL,
             service,
-            service_handler(move |call| pass_on(home.clone(), call)),
+            service_handler(move |call| pass_on(called.clone(), call)),
             Some(Arc::new(move |data| {
-                checked(data).map_err(|why| invalid(GENERAL, service, &why))
+                checked(&running(&asked)?.services, service, data)
             })),
             SupportsResponse::None,
         );
@@ -55,15 +57,51 @@ pub fn register(services: &ServiceRegistry, home: &Weak<Inner>) {
 
 /// The `data` of a call, with whom it is for in one form, and what else there
 /// is as it is, for the service it is passed on to.
-fn checked(data: &Value) -> Result<Value, String> {
-    let mut fields = named_values(data)?;
-    match Target::read(&fields)? {
+///
+/// # Errors
+/// There is something in it that no kind of device takes.
+fn checked(services: &ServiceRegistry, service: &str, data: &Value) -> HassResult<Value> {
+    let refused = |why: String| invalid(GENERAL, service, &why);
+    let mut fields = named_values(data).map_err(refused)?;
+    match Target::read(&fields).map_err(refused)? {
         // Everything there is, of every domain: nobody means that.
-        Some(Target::All) => return Err("cannot be for `all`".to_owned()),
+        Some(Target::All) => return Err(refused("cannot be for `all`".to_owned())),
         Some(target) => target.write(&mut fields),
         None => {}
     }
-    Ok(Value::Object(fields))
+    let mut fields_and_values = fields.iter();
+    let slip = fields_and_values.find_map(|(name, value)| slip(services, service, name, value));
+    slip.map_or_else(|| Ok(Value::Object(fields)), Err)
+}
+
+/// The error for the field `name` of a call, `None` if `service` of some kind of
+/// device takes it.
+fn slip(services: &ServiceRegistry, service: &str, name: &str, value: &Value) -> Option<HassError> {
+    let mut own = KINDS.iter().filter_map(|kind| find(kind.domain, service));
+    if TARGETS.contains(&name) || own.any(|own| own.knows(name)) {
+        return None;
+    }
+    let mut why = Vec::new();
+    let others = services.services().into_values();
+    for other in others.filter_map(|mut own| own.remove(service)) {
+        if super::is_own(&other.domain, service) {
+            continue;
+        }
+        let refused = refusal(&other, name, value)?;
+        // It takes the field, and not this value.
+        if refused != does_not_take(&other.domain, service, name) {
+            why.push(refused);
+        }
+    }
+    why.sort();
+    if why.is_empty() {
+        why.push(does_not_take(GENERAL, service, name));
+    }
+    Some(HassError::ServiceValidationError(why.join("; ")))
+}
+
+fn does_not_take(domain: &str, service: &str, name: &str) -> String {
+    format!("{domain}.{service} does not take `{name}`")
 }
 
 /// Carry out a call: the same service of each domain, for the entities of that
@@ -78,21 +116,27 @@ async fn pass_on(home: Weak<Inner>, call: ServiceCall) -> HassResult<ServiceResp
         is_for_nobody();
         return Ok(None);
     };
-    let (services, mut found) = {
+    let (services, entities, found) = {
         let home = running(&home)?;
-        (home.services.clone(), target.found(&home))
+        let mut found = target.found(&home);
+        let mut entities = found.entities.take().unwrap_or_default();
+        entities.retain(|id, is_named| *is_named || home.is_available(id));
+        (home.services.clone(), entities, found)
     };
     // Here and once, and not again by each kind of device.
     found.say(GENERAL, service);
     found.known.write(&mut fields);
-    let entities = found.entities.take().unwrap_or_default();
-    if entities.is_empty() {
-        if found.is_whole() {
-            is_for_nobody();
-        }
-        return Ok(None);
-    }
+    let is_said = !found.is_whole() || entities.values().any(|is_named| *is_named);
     let shares = shares(&services, service, &fields, entities)?;
+    if shares.is_empty() && !is_said {
+        match found.places() {
+            places if places.is_empty() => is_for_nobody(),
+            places => tracing::warn!(
+                target: "cave_home_hub",
+                "{GENERAL}.{service} for {places}: there is nothing that can be switched"
+            ),
+        }
+    }
     let calls = shares.into_iter().map(|(domain, data)| {
         let (services, context) = (&services, Some(call.context.clone()));
         async move {
@@ -152,8 +196,8 @@ fn shares(
             if ids.is_empty() {
                 continue;
             }
-            share.remove(AREA_ID);
-            share.remove(DEVICE_ID);
+            // Not for the others that are there.
+            share.retain(|name, _| !TARGETS.contains(&name.as_str()));
         }
         if ids.is_empty() {
             share.remove(ENTITY_ID);
@@ -187,8 +231,7 @@ fn refusal(service: &Service, name: &str, value: &Value) -> Option<String> {
     }
     let (domain, named) = (&service.domain, &service.name);
     if let Some(own) = find(domain, named) {
-        let takes = own.takes.iter().any(|group| group.contains(&name));
-        return (!takes).then(|| format!("{domain}.{named} does not take `{name}`"));
+        return (!own.knows(name)).then(|| does_not_take(domain, named, name));
     }
     let check = service.schema.as_ref()?;
     let refused = check(&json!({ ENTITY_ID: [], name: value })).err();

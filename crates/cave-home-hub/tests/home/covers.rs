@@ -5,9 +5,9 @@
 use crate::support::{Scratch, TestError, TestResult, attributes, entity, notes};
 use cave_home_hub::command::{Command, Cover, Percent};
 use cave_home_hub::feature::cover::{
-    CLOSE, CLOSE_TILT, OPEN, OPEN_TILT, SET_POSITION, SET_TILT_POSITION, STOP, STOP_TILT,
+    CLOSE, CLOSE_TILT, OPEN, OPEN_TILT, SET_POSITION, SET_TILT_POSITION, SPEED, STOP, STOP_TILT,
 };
-use cave_home_hub::{HassError, Home};
+use cave_home_hub::{Attributes, HassError, Home};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -154,6 +154,83 @@ async fn a_cover_opens_closes_stops_and_moves_to_a_position() -> TestResult {
 }
 
 /// `CoverEntity._get_toggle_function`.
+/// The shutter of the bedroom goes up slowly in the morning, because that is
+/// quiet. Of a speed that a cover does not have it is not told
+/// (`CoverEntity._without_unsupported_speed`, release 2026.12.3).
+#[tokio::test]
+async fn a_cover_moves_at_one_of_its_speeds() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let mut asked = blind(&home)?;
+    let has = |speeds: &[&str]| {
+        let can = json!(OPEN | CLOSE | STOP | SET_POSITION | SPEED);
+        let speeds = json!(speeds);
+        attributes([("supported_features", can), ("supported_speeds", speeds)])
+    };
+    home.report(BLIND, "open", has(&["slow", "fast"]))?;
+    let at = |speed: &str, to: Cover| Command::CoverAtSpeed(to, speed.to_owned());
+    let half = Cover::Position(percent(50)?);
+    for (service, data, expected) in [
+        (
+            "open_cover",
+            json!({ "speed": "slow" }),
+            at("slow", Cover::Open),
+        ),
+        (
+            "close_cover",
+            json!({ "speed": "fast" }),
+            at("fast", Cover::Close),
+        ),
+        (
+            "set_cover_position",
+            json!({ "position": 50, "speed": "slow" }),
+            at("slow", half),
+        ),
+        ("open_cover", json!({}), Command::Cover(Cover::Open)),
+        (
+            "close_cover",
+            json!({ "speed": "medium" }),
+            Command::Cover(Cover::Close),
+        ),
+        (
+            "set_cover_position",
+            json!({ "position": 50, "speed": "Slow" }),
+            Command::Cover(half),
+        ),
+    ] {
+        call(&home, service, data.clone()).await?;
+        assert_eq!(asked.try_recv()?, expected, "{service} {data}");
+    }
+    for (service, data, why) in [
+        (
+            "stop_cover",
+            json!({ "speed": "slow" }),
+            "does not take `speed`",
+        ),
+        (
+            "toggle",
+            json!({ "speed": "slow" }),
+            "does not take `speed`",
+        ),
+        (
+            "open_cover",
+            json!({ "speed": ["slow"] }),
+            "takes a text for `speed`",
+        ),
+    ] {
+        let refused = call(&home, service, data).await.err();
+        let refused = refused.map(|error| error.to_string()).unwrap_or_default();
+        assert!(refused.contains(why), "{service}: {refused}");
+    }
+    // One that has none, or does not say so.
+    for says in [has(&[]), Attributes::new()] {
+        home.report(BLIND, "open", says)?;
+        call(&home, "open_cover", json!({ "speed": "slow" })).await?;
+        assert_eq!(one(&mut asked)?, Cover::Open);
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_toggle_goes_by_where_the_cover_is_and_whether_it_moves() -> TestResult {
     let scratch = Scratch::new()?;

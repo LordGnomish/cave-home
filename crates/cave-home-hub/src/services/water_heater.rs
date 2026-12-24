@@ -5,13 +5,17 @@
 //! or `false`.
 //!
 //! Home Assistant does not look at the limits of a temperature here. This home
-//! does, if the device has said any: water that is too hot burns somebody.
+//! does: water that is too hot burns somebody. For a device that has not said how
+//! hot it can be that is [`HOTTEST`].
 
 use super::{Kind, Service, always, plain};
 use crate::Command;
 use crate::command::WaterHeater;
 use crate::feature::water_heater::{AWAY_MODE, ON_OFF, OPERATION_MODE, TARGET_TEMPERATURE};
 use crate::service::Field;
+
+/// `DEFAULT_MAX_TEMP`, 140 °F.
+const HOTTEST: f64 = 60.0;
 
 pub const WATER_HEATER: Kind = Kind {
     domain: "water_heater",
@@ -32,8 +36,7 @@ pub const WATER_HEATER: Kind = Kind {
                 let mode = fields.get("operation_mode").map(Field::text);
                 let mode = mode.transpose()?;
                 Ok(Box::new(move |device| {
-                    let least = ("min_temp", f64::NEG_INFINITY);
-                    let most = ("max_temp", f64::INFINITY);
+                    let (least, most) = (("min_temp", 0.0), ("max_temp", HOTTEST));
                     device.within("temperature", to, least, most)?;
                     let mode = mode.clone();
                     Ok(Command::WaterHeater(WaterHeater::Temperature { to, mode }))
