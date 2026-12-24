@@ -26,6 +26,8 @@ mod esphome;
 mod helpers;
 mod log;
 mod matter;
+#[path = "../ports/mod.rs"]
+mod ports;
 mod program;
 mod robots;
 #[path = "../scratch/mod.rs"]

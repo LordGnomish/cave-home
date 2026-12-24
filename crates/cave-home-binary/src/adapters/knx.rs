@@ -7,16 +7,18 @@
 //! Assistant had for it before it asked in a dialogue: `tunneling` with a `host`,
 //! `tunneling_tcp`, or `routing`.
 
-use super::{Adapter, NotNow, With};
+use super::{Adapter, NotNow, With, house};
 use crate::configuration::{HomeSettings, Reading, Section};
 use crate::log::log_line;
 use cave_home_configuration::{Block, Expected, Node};
+use cave_home_finder::{Kind, Known};
 use cave_home_knx::IndividualAddress;
 use cave_home_knx::home::KnxConfig;
 use cave_home_knx::installation;
 use cave_home_knx::knxip::KNXIP_PORT;
 use cave_home_knx::line::Way;
 use std::future::{Future, ready};
+use std::path::Path;
 
 pub struct Knx;
 
@@ -44,6 +46,14 @@ impl Adapter for Knx {
         log_line(&with.hiding.without_secrets(&line));
         let started = Self::Running::start(settings.clone(), &with.home);
         ready(started.map_err(|error| NotNow::Never(error.to_string())))
+    }
+
+    /// A home has one way to the bus, so every interface is known.
+    fn known(_: &KnxConfig, _: &Path) -> Vec<Known> {
+        vec![Known {
+            kind: Some(Kind::KnxGateway),
+            ..Known::default()
+        }]
     }
 
     async fn stop(running: Self::Running) {
@@ -135,22 +145,24 @@ fn way(node: &Node, section: &Section<'_>) -> Option<Way> {
             address: address_on_the_bus.unwrap_or(address),
         })
     } else {
-        let host = way.needed("host", |node| {
-            let host = node.to_text()?.trim().to_owned();
-            let expected = Expected::Said("the address of your KNX interface");
-            (!host.is_empty()).then_some(host).ok_or(expected)
-        });
-        let port = port(&way, "port");
+        let address = if way.field("host").is_some() {
+            house::address(&way, KNXIP_PORT, section.found)
+        } else {
+            // What there is besides is right.
+            let _ = way.field("port");
+            way.needed("host", |_| Ok(())).and(None)
+        };
+        let place = address.map(|address| (address.host().to_owned(), address.port()));
         if name == "tunneling" {
             let route_back = way.take("route_back", Node::to_bool).unwrap_or_default();
             way.unused(&["local_ip"]);
-            host.map(|host| Way::Udp {
+            place.map(|(host, port)| Way::Udp {
                 host,
                 port,
                 route_back,
             })
         } else {
-            host.map(|host| Way::Tcp { host, port })
+            place.map(|(host, port)| Way::Tcp { host, port })
         }
     };
     way.finish();
@@ -210,6 +222,27 @@ mod tests {
         Ok(())
     }
 
+    /// What stands there is not repeated: people copy addresses from a browser.
+    #[test]
+    fn the_address_of_the_interface_is_an_address() -> TestResult {
+        let alone = "line 1: `host` is the address alone, such as `192.0.2.10`, without a name \
+                     and a password";
+        let none = "line 1: `host` needs the address of a device in your home, such as \
+                    `192.0.2.10`";
+        for (host, expected) in [
+            ("http://me@192.0.2.20/", alone),
+            ("192.0.2.20/page", none),
+            ("", none),
+        ] {
+            for way in ["tunneling", "tunneling_tcp"] {
+                let (settings, told) = read(&format!("{way}: {{host: \"{host}\"}}"))?;
+                assert!(settings.is_none(), "{way} {host}");
+                assert_eq!(told, [expected], "{way} {host}");
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn what_is_in_the_house_is_for_the_other_reader() -> TestResult {
         let (settings, told) = read(
@@ -231,6 +264,25 @@ mod tests {
                 "line 1: `fan` is not possible yet; nothing of it is in the home",
             ]
         );
+        Ok(())
+    }
+
+    /// There is one way to the bus, so nobody has to add another interface.
+    #[test]
+    fn the_interface_in_the_settings_is_nothing_new() -> TestResult {
+        for fields in [
+            "tunneling: {host: 192.0.2.30}",
+            "tunneling_tcp: {host: interface.example.org}",
+            "routing: {}",
+        ] {
+            let settings = read(fields)?.0.ok_or("no way")?;
+            let known = Knx::known(&settings, Path::new("/"));
+            let expected = Known {
+                kind: Some(Kind::KnxGateway),
+                ..Known::default()
+            };
+            assert_eq!(known, [expected], "{fields}");
+        }
         Ok(())
     }
 }
