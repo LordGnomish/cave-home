@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Config entries / flow scaffold — port of `homeassistant/config_entries.py`.
 //!
 //! Only the data model and the flow handler API are ported; the full
