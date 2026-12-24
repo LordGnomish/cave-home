@@ -10,7 +10,7 @@ use crate::refusal::Refusal;
 use crate::{action, names, together, wish};
 use cave_home_hub::Home;
 use cave_home_portal::page::Problem;
-use cave_home_portal::serving::{Address, REMOVE_ROOM, RENAME, field};
+use cave_home_portal::serving::{Address, REMOVE_ROOM, RENAME, YES, field};
 use cave_home_portal::together::Together;
 
 /// What has come of it.
@@ -49,13 +49,14 @@ pub async fn carry_out(home: &Home, page: &Address, form: &Form) -> Result<Done,
         names::remove_room(home, id)?;
         return Ok(Done::Removed);
     }
+    let is_sure = field(field::SURE) == YES;
     if one_device.is_some() {
         let (value, code) = (field(field::VALUE), field(field::CODE));
-        wish::carry_out(home, device, word, value, code).await?;
+        wish::carry_out(home, device, word, value, code, is_sure).await?;
     } else if let Some(what) = Together::from_word(word) {
         together::carry_out(home, room, what, &form.values(field::NAMED)).await?;
     } else {
-        action::carry_out(home, device, word).await?;
+        action::carry_out(home, device, word, is_sure).await?;
     }
     Ok(Done::Asked)
 }

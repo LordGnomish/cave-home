@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 cave-home contributors
-// Source: home-assistant-libs/aiohue@v4.8.1 aiohue/util.py
+// Source: home-assistant-libs/aiohue aiohue/util.py
 //! Hue utility helpers. Ports `aiohue.util` line-by-line.
 //!
 //! The Python helper file mixes three concerns: (1) `create_app_key` for the

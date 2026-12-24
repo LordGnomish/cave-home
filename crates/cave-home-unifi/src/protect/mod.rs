@@ -11,6 +11,7 @@
 
 pub mod api;
 pub mod types;
+pub mod update;
 
 pub use api::{Bootstrap, ProtectApi};
 pub use types::{ProtectPacketHeader, RTSPS_PORT, WireBootstrap, WireCamera, WireEvent};

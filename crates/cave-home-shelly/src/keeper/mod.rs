@@ -80,6 +80,8 @@ enum End {
     Trouble(Trouble),
     /// The device has found the hub by itself, and somebody looks after it.
     Visits,
+    /// The same, and it is not in the home yet.
+    Calls,
     /// Somebody else has it for a moment.
     Busy,
     /// It was found at its address, and this one has only called.
@@ -274,31 +276,49 @@ impl Keeper {
             }
             let wake = [self.try_at, self.deadline()].into_iter().flatten().min();
             tokio::select! {
-                           biased;
-                           Some(news) = self.seat.news.recv() => match news {
-                               News::Called(line, said) => self.call = Some((line, said)),
-                               News::Leave => {
-            self.leaves();
-            return Ok(());
+                biased;
+                Some(news) = self.seat.news.recv() => match news {
+                    News::Called(line, said) => self.is_called(line, said),
+                    News::Leave => {
+                        self.leaves();
+                        return Ok(());
+                    }
+                    News::Told(said) => self.is_told(&said)?,
+                },
+                knock = heard(&mut self.seat.knocks) => self.hears(&knock),
+                () = until(wake) => {}
             }
-                               News::Told(said) => {
-                                   let mac = self.known.as_ref().map(|known| known.mac().to_owned());
-                        if let Some(mac) = mac {
-                            if self.shared.places.take(&mac, &self.seat).is_err() {
-                                // Somebody else has found it.
-                                continue;
-                            }
-                            self.has_told(&said)?;
-                            self.is_fine();
-                        }
-                                   // It is awake.
-                                   self.try_at = self.address.is_some().then(Instant::now);
-                               }
-                           },
-                           knock = heard(&mut self.seat.knocks) => self.hears(&knock),
-                           () = until(wake) => {}
-                       }
         }
+    }
+
+    /// Something calls that says it is the device.
+    fn is_called(&mut self, line: Box<Line>, said: Said) {
+        let is_awake = self.known.is_some() && self.sleeps().is_none();
+        if self.address.is_some() && is_awake {
+            // One that does not sleep is asked at its address.
+            self.try_soon();
+        } else {
+            self.call = Some((line, said));
+        }
+    }
+
+    /// The device has said how it is: it is awake.
+    fn is_told(&mut self, said: &gen1::coap::Said) -> Result<(), Refused> {
+        if let Some(known) = &self.known {
+            if self.shared.places.take(known.mac(), &self.seat).is_err() {
+                // Somebody else has found it.
+                return Ok(());
+            }
+            self.has_told(said)?;
+            self.is_fine();
+        }
+        self.try_at = self.address.is_some().then(Instant::now);
+        Ok(())
+    }
+
+    fn try_soon(&mut self) {
+        let soon = Instant::now() + self.pace().first_pause;
+        self.try_at = Some(self.try_at.map_or(soon, |at| at.min(soon)));
     }
 
     /// Have in the home what is known from before, if its time is not over.
@@ -385,8 +405,7 @@ impl Keeper {
             tracing::info!(target: LOG, "the Shelly device at {address} is at {new} now");
             self.address = Some(new);
         }
-        let soon = Instant::now() + self.pace().first_pause;
-        self.try_at = Some(self.try_at.map_or(soon, |at| at.min(soon)));
+        self.try_soon();
     }
 
     /// Ask the device what it is, and talk to it until something happens.
@@ -436,7 +455,7 @@ impl Keeper {
         self.guest = (taken == Err(Taken::Visits)).then(|| mac.to_owned());
         taken.map_err(|why| match why {
             Taken::Twice => End::Trouble(Trouble::Twice),
-            Taken::Calls => End::Busy,
+            Taken::Calls => End::Calls,
             Taken::Visits => End::Visits,
         })
     }
@@ -446,7 +465,9 @@ impl Keeper {
     /// done: both would be the same entities.
     async fn claims(&mut self, mac: &str) -> Result<(), End> {
         self.guest = None;
-        let Some(before) = self.shared.places.claim(mac, &self.seat) else {
+        let before = self.shared.places.claim(mac, &self.seat);
+        let before = before.map_err(|_| End::Trouble(Trouble::Twice))?;
+        let Some(before) = before else {
             return Ok(());
         };
         let _ = before.try_send(News::Leave);
@@ -549,7 +570,7 @@ impl Keeper {
                 return Ok(());
             }
             End::Leave => return Ok(()),
-            End::Busy => {
+            End::Busy | End::Calls => {
                 self.try_at = self.address.as_ref().map(|_| now + pace.first_pause);
                 return Ok(());
             }

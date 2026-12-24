@@ -24,6 +24,7 @@
 
 mod device;
 mod names;
+mod question;
 mod room;
 mod sign_out;
 mod warmth;
@@ -162,6 +163,9 @@ pub enum Problem {
     NotPossible,
     /// The lock wants another code.
     WrongCode,
+    /// Something was to open that people come in by, and nobody has said yes to
+    /// that.
+    AskFirst,
     /// The room of a form or of an address does not exist (any more).
     NoRoom,
     /// Another room has the name a room was to get.
@@ -174,7 +178,7 @@ pub enum Problem {
 
 impl Problem {
     /// Every problem there is a page for.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::NoPage,
         Self::OldPage,
         Self::NoDevice,
@@ -182,6 +186,7 @@ impl Problem {
         Self::NotAll,
         Self::NotPossible,
         Self::WrongCode,
+        Self::AskFirst,
         Self::NoRoom,
         Self::RoomExists,
         Self::RoomWithoutName,
@@ -195,7 +200,7 @@ impl Problem {
         match self {
             Self::NoPage | Self::NoDevice | Self::NoRoom => 404,
             Self::OldPage => 403,
-            Self::RoomExists => 409,
+            Self::RoomExists | Self::AskFirst => 409,
             Self::RoomWithoutName | Self::NotPossible | Self::WrongCode => 422,
             Self::SilentDevice | Self::NotAll => 503,
             Self::Hub => 500,
@@ -212,6 +217,7 @@ impl Problem {
             Self::NotAll => (words::NOT_ALL, words::NOT_ALL_NEXT),
             Self::NotPossible => (words::NOT_POSSIBLE, words::NOT_POSSIBLE_NEXT),
             Self::WrongCode => (words::WRONG_CODE, words::WRONG_CODE_NEXT),
+            Self::AskFirst => (words::ASK_FIRST, words::ASK_FIRST_NEXT),
             Self::NoRoom => (words::GONE_ROOM, words::NO_PAGE_NEXT),
             Self::RoomExists => (words::ROOM_EXISTS, words::OTHER_NAME_NEXT),
             Self::RoomWithoutName => (words::ROOM_NEEDS_A_NAME, words::OTHER_NAME_NEXT),
@@ -226,6 +232,7 @@ impl Problem {
             Self::OldPage => words::OLD_PAGE_AGAIN,
             Self::NoDevice => words::NO_DEVICE_AGAIN,
             Self::NoRoom => words::OTHER_ROOM_NEXT,
+            Self::AskFirst => words::ANSWER_FIRST,
             other => other.words().1,
         }
     }
@@ -236,6 +243,7 @@ impl Problem {
     pub const fn place(self) -> Option<&'static str> {
         match self {
             Self::NoRoom | Self::RoomExists | Self::RoomWithoutName => Some(serving::NAMES),
+            Self::AskFirst => Some(serving::ASK),
             _ => None,
         }
     }
@@ -419,7 +427,7 @@ impl Pages<'_> {
     }
 
     /// A page with one card in the middle and the name of the home above it.
-    fn card(&self, title: &str, content: impl FnOnce(&mut Markup)) -> String {
+    pub(crate) fn card(&self, title: &str, content: impl FnOnce(&mut Markup)) -> String {
         self.document(title, None, |body| {
             body.element("header", &[("class", "brand")], |header| {
                 name_in(header, &self.theme.brand);
@@ -614,7 +622,8 @@ impl Pages<'_> {
                 });
                 self.status(about, entity, state, &tile);
             });
-            for one in &tile.actions {
+            let asks = |kind| viewmodel::asks_first(entity.domain, state, kind);
+            for one in tile.actions.iter().filter(|one| !asks(one.kind)) {
                 let attributes = [("method", "post"), ("action", action)];
                 div.element("form", &attributes, |form| {
                     hidden_fields(form, one.kind.word());
@@ -628,6 +637,9 @@ impl Pages<'_> {
                         });
                     });
                 });
+            }
+            for one in tile.actions.iter().filter(|one| asks(one.kind)) {
+                self.question(div, entity, one.kind, action, false);
             }
         });
     }
@@ -799,9 +811,9 @@ const fn hint(domain: Domain) -> Option<Words> {
     }
 }
 
-/// The attributes of the tile of a device: how it looks, and whether it only
-/// measures. Somebody who listens to the page does not want to hear every
-/// tenth of a degree.
+/// The attributes of the tile of a device: how it looks, whether people come in
+/// by it, and whether it only measures. Somebody who listens to the page does not
+/// want to hear every tenth of a degree.
 fn looks(entity: &Entity, state: &EntityState, tile: &Tile) -> Vec<Attribute<'static>> {
     let silent = !state.answers(entity.domain);
     let class = match (silent, tile.active) {
@@ -812,6 +824,9 @@ fn looks(entity: &Entity, state: &EntityState, tile: &Tile) -> Vec<Attribute<'st
     let mut attributes = vec![("class", class)];
     if matches!(entity.domain, Domain::Sensor | Domain::Climate) && !silent {
         attributes.push(("data-measures", "yes"));
+    }
+    if viewmodel::is_an_entrance(entity.domain, state) {
+        attributes.push(("data-door", "yes"));
     }
     attributes
 }

@@ -577,3 +577,103 @@ fn a_device_has_one_word_for_a_name_in_the_list() {
     let last = ids[2].to_owned();
     assert!(scene.book.ignore(&last));
 }
+
+#[test]
+fn what_is_still_there_is_no_news_again_however_many_others_there_were() {
+    let shelf = wled(SHELF, "192.0.2.9");
+    // All it is known by was told before everything else.
+    let mut told: Vec<String> = shelf.ids.iter().cloned().collect();
+    let others = MOST_TOLD - told.len();
+    told.extend((1..=others).map(|number| format!("mac:02005e{number:06}")));
+    let mut scene = Scene::after_restart(Kept {
+        told,
+        ..Kept::default()
+    });
+    let both = [shelf, wled(DESK, "192.0.2.10")];
+    scene.settled(&both);
+    assert_eq!(news(&mut scene), [DESK]);
+    for second in 3..6 {
+        scene.see(second, &both);
+        assert_eq!(news(&mut scene), [""; 0]);
+    }
+    let told = scene.book.to_keep().told;
+    assert_eq!(told.len(), MOST_TOLD);
+    assert!(told.contains(&format!("mac:{SHELF}")));
+    let oldest = "02005e000001";
+    assert!(!told.contains(&format!("mac:{oldest}")));
+    // That one is as good as new, and once.
+    let all = [&both[..], &[wled(oldest, "192.0.2.11")]].concat();
+    for (second, expected) in [(6, vec![]), (8, vec![oldest]), (9, vec![])] {
+        scene.see(second, &all);
+        assert_eq!(news(&mut scene), expected);
+    }
+}
+
+#[test]
+fn a_large_home_and_a_large_network_are_put_in_order_in_no_time() {
+    let mut scene = Scene::new();
+    let address = |number: u32| std::net::Ipv4Addr::from_bits(0xc633_6400 + number).to_string();
+    let sightings: Vec<_> = (0..1000)
+        .map(|number| {
+            let mut one = wled(&format!("02005e{number:06x}"), &address(number));
+            for other in 0..50 {
+                one = one.id("host", &format!("{number}-{other}.local"));
+            }
+            one
+        })
+        .collect();
+    let at_home = |number| {
+        known(
+            &format!("02:00:5E:FF:{:02X}:{:02X}", number / 256, number % 256),
+            "",
+        )
+    };
+    let mut all: Vec<_> = (0..5000_u32).map(at_home).collect();
+    all.push(known("02:00:5e:00:00:07", &address(7)));
+    scene.book.set_known(all);
+    let begin = Instant::now();
+    let found = scene.settled(&sightings);
+    for second in 3..6 {
+        assert_eq!(scene.see(second, &sightings), []);
+    }
+    // Two seconds, or more where many tests run at a time. Without the order it
+    // does not end within a minute.
+    let took = begin.elapsed();
+    let at_home = found.iter().filter(|one| one.standing == Standing::AtHome);
+    let at_home: Vec<_> = at_home.map(|one| one.unique_id.as_str()).collect();
+    assert_eq!(at_home, ["02005e000007"]);
+    assert!(took < Duration::from_secs(60), "{took:?}");
+}
+
+#[test]
+fn the_first_one_the_home_names_says_where_a_device_was() {
+    let other_id = "02005eaa0009";
+    for ids in [[other_id, SHELF], [SHELF, other_id]] {
+        let mut scene = Scene::new();
+        let [first, second] = ids;
+        scene.book.set_known(vec![
+            known(first, "192.0.2.50"),
+            known(second, "192.0.2.51"),
+        ]);
+        let shelf = [wled(SHELF, "192.0.2.9").mac(Some(other_id))];
+        scene.see(0, &shelf);
+        let expected = format!("moved {SHELF} [192.0.2.50]");
+        assert_eq!(short(&scene.see(2, &shelf))[1], expected);
+    }
+}
+
+#[test]
+fn an_id_with_a_kind_is_only_that_of_a_device_of_this_kind() {
+    for (kind, expected) in [
+        (Kind::Wled, Standing::AtHome),
+        (Kind::Tasmota, Standing::New),
+    ] {
+        let mut scene = Scene::new();
+        scene.book.set_known(vec![Known {
+            kind: Some(kind),
+            ..known(SHELF, "192.0.2.9")
+        }]);
+        let found = scene.settled(&[wled(SHELF, "192.0.2.9")]);
+        assert_eq!(found[0].standing, expected);
+    }
+}

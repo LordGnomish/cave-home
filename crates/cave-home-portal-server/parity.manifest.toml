@@ -59,7 +59,7 @@ spec = "An end for whatever a browser can take, each with its reason: connection
 ours = "src/limits.rs, src/{guests,connection,patience,form,socket}.rs"
 
 [[mapped]]
-spec = "One sign-in for the people of the home, made at the first start; compared in a time that does not depend on it; what the keyboard of a phone adds makes no difference"
+spec = "One sign-in for the people of the home, made at the first start or chosen by them; compared in a time that does not depend on it; what the keyboard of a phone adds makes no difference"
 ours = "src/sign_in.rs::{People,is_right}, on cave-home-sign-in"
 
 [[mapped]]
@@ -87,7 +87,7 @@ spec = "Where a device finds the hub: at the address at which the reader has ope
 ours = "src/site.rs::found_at"
 
 [[mapped]]
-spec = "A button calls the service of the home for it, if the page offers it at this moment, and waits eight seconds for the device. A device that is as wanted, or on its way there, is left alone. What can go wrong: a device that is gone, a device that does not respond, one that cannot do that, an old page, a problem of the hub. The log has the reason, the same one once a minute"
+spec = "A button calls the service of the home for it, if the page offers it at this moment, and waits eight seconds for the device. A device that is as wanted, or on its way there, is left alone. What people come in by opens only with the answer to the question of the page: whoever sends a form without it comes to that question. What can go wrong: a device that is gone, a device that does not respond, one that cannot do that, an old page, a problem of the hub. The log has the reason, the same one once a minute"
 ours = "src/action.rs::carry_out, src/refusal.rs::{Refusal,Refusals}"
 
 [[mapped]]
