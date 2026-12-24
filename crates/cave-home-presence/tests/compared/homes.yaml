@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Homes with zones, people and their devices, and what the devices report.
 # `tools/compare.py` writes what Home Assistant shows after each step to
-# `homes.json`. What a home here does otherwise on purpose stands below `here`,
-# and has a row in docs/adr/ADR-040-otherwise-than-home-assistant.md.
+# `homes.json`. What a home here does otherwise on purpose is said in the test
+# (`tests/home/compared.rs`), and has a row in
+# docs/adr/ADR-040-otherwise-than-home-assistant.md.
 #
 # A `phone` says where it is: a latitude, a longitude and how far off that may
 # be, in metres. One in the `network` is there or not.

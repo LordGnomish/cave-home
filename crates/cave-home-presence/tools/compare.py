@@ -18,7 +18,7 @@ compare with that. CI does not run this.
     python3 crates/cave-home-presence/tools/compare.py
 
 `tools/home_assistant.py` says what it needs. What a home here does otherwise on
-purpose stands in `homes.yaml`, below `here` in its step.
+purpose is said in the test that compares (`tests/home/compared.rs`).
 """
 
 import pathlib

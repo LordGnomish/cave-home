@@ -61,7 +61,8 @@ async fn zones_are_in_the_home() -> TestResult {
         assert_eq!(rig.attribute(id, "persons"), json!([]));
         assert!(rig.attribute(id, "latitude").is_f64());
     }
-    // Of two zones the nearer one counts, and a passive one never.
+    // Of several zones the smallest one says where somebody is, and a passive one
+    // never does.
     rig.presence.report(PHONE, TOWER)?;
     assert_eq!(rig.state(PHONE), "Tower");
     assert_eq!(
@@ -69,12 +70,28 @@ async fn zones_are_in_the_home() -> TestResult {
         json!(["zone.tower", "zone.near_the_tower", "zone.old_town"])
     );
     rig.presence.report(PHONE, at(41.0262, 28.9752))?;
+    assert_eq!(rig.state(PHONE), "Tower");
+    rig.presence.report(PHONE, at(41.0275, 28.9760))?;
     assert_eq!(rig.state(PHONE), "Near the tower");
     rig.presence.report(PHONE, at(41.0110, 28.9700))?;
     assert_eq!(rig.state(PHONE), "not_home");
     assert_eq!(rig.attribute(PHONE, "in_zones"), json!(["zone.old_town"]));
+    // Everybody counts in each zone that they are in, also in a passive one.
     rig.presence.report("person.deniz", TOWER)?;
-    assert_eq!(rig.state("zone.old_town"), "0");
+    for (id, there) in [
+        ("zone.old_town", json!(["person.ayse", "person.deniz"])),
+        ("zone.near_the_tower", json!(["person.deniz"])),
+        ("zone.tower", json!(["person.deniz"])),
+        ("zone.home", json!([])),
+    ] {
+        assert_eq!(rig.attribute(id, "persons"), there, "{id}");
+        let count = there.as_array().map_or(0, Vec::len);
+        assert_eq!(rig.state(id), count.to_string(), "{id}");
+    }
+    assert_eq!(
+        rig.attribute("zone.old_town", "device_trackers"),
+        json!([PHONE])
+    );
     rig.stop().await
 }
 

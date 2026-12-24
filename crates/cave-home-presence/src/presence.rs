@@ -7,11 +7,11 @@
 //! the home then calls the listener here.
 
 use crate::config::{Person, Phone, PresenceConfig, Zone};
-use crate::find::{KnownZone, Somebody, passed};
+use crate::find::{KnownZone, Somebody, by_state, passed};
 use crate::people::{Words, view};
 use crate::seen::{Heard, Seen, Sightings, heard};
 use crate::sun::Sun;
-use crate::view::{DEVICE_TRACKER, HOME, PERSON, UNAVAILABLE, UNKNOWN, View, ZONE};
+use crate::view::{DEVICE_TRACKER, HOME, PERSON, UNAVAILABLE, UNKNOWN, View, ZONE, in_zones};
 use crate::{DEFAULT_CONSIDER_HOME, PresenceError};
 use cave_home_automation::automation::places::{EVENT_ZONE_ENTERED, EVENT_ZONE_LEFT};
 use cave_home_automation::event_bus::EVENT_STATE_CHANGED;
@@ -463,10 +463,15 @@ impl Inner {
         if is_device {
             self.show_people();
         }
-        if entity_id.starts_with("person.") {
+        let is_one_of = |domain: &str| {
+            let name = entity_id.strip_prefix(domain);
+            name.is_some_and(|name| name.starts_with('.'))
+        };
+        if is_one_of(PERSON) || is_one_of(DEVICE_TRACKER) {
             self.show_zones();
         }
-        if is_changing {
+        // A zone has a position as well, and goes nowhere.
+        if is_changing || is_one_of(ZONE) {
             return;
         }
         for (zone, is_there) in passed(&zones, old, new) {
@@ -594,7 +599,8 @@ impl Inner {
     }
 
     fn show_zones(&self) {
-        let states = self.home.states().all(Some(PERSON));
+        let [people, devices] =
+            [PERSON, DEVICE_TRACKER].map(|domain| self.home.states().all(Some(domain)));
         let known = self.known.lock();
         if known.is_moving {
             return;
@@ -603,16 +609,22 @@ impl Inner {
             let person = known.people.iter().find(|one| one.entity_id == id);
             person.is_none_or(|one| one.person.is_followed)
         };
-        let people = states.iter().map(|person| Somebody {
-            entity_id: &person.entity_id,
-            state: &person.state,
-            is_followed: is_followed(&person.entity_id),
-        });
-        let people: Vec<Somebody<'_>> = people.collect();
         let zones = known.zones.clone();
+        let somebody = |state: State| {
+            let in_zones = in_zones(&state.attributes);
+            Somebody {
+                is_followed: is_followed(&state.entity_id),
+                // Some adapters say no more than that a device is at home.
+                in_zones: in_zones.unwrap_or_else(|| by_state(&zones, &state.state)),
+                entity_id: state.entity_id,
+                state: state.state,
+            }
+        };
+        let people: Vec<Somebody> = people.into_iter().map(somebody).collect();
+        let devices: Vec<Somebody> = devices.into_iter().map(somebody).collect();
         drop(known);
         for (index, zone) in zones.iter().enumerate() {
-            let view = zone.view(&people);
+            let view = zone.view(&people, &devices);
             let mut known = self.known.lock();
             let is_news = known.counts[index] != view;
             if is_news {
