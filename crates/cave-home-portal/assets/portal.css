@@ -1022,8 +1022,10 @@ input[type="text"] {
 
 /* ---- the next days ---- */
 
+/* One below the other, also where there is room: they are in the order of time. */
 .plan {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.625rem;
   max-width: 40rem;
   margin: 0;
