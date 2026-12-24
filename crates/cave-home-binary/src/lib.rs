@@ -68,6 +68,7 @@ pub mod http;
 mod kept;
 pub mod lifecycle;
 pub mod log;
+pub mod memory;
 pub mod messaging;
 pub mod names;
 mod network;

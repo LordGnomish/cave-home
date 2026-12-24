@@ -26,6 +26,7 @@ use crate::configuration::{
 };
 use crate::encryption::{Encryption, Lookout, Wording};
 use crate::log::{hide, log_line};
+use crate::memory::Memory;
 use crate::messaging::{Messaging, MessagingConfig, Ports};
 use crate::network::{Addresses, Host, Known, Place};
 use crate::orders::{self, Counter, Orders};
@@ -281,6 +282,8 @@ impl PreparedHousehold {
             orders: orders.clone(),
             hiding: settings.hiding.clone(),
             at_home: AtHome::default(),
+            // The page can be given a clone of it as well.
+            memory: Memory::default(),
         };
         household.counter = match Counter::open(&core.folder, orders) {
             Ok(counter) => Some(counter),

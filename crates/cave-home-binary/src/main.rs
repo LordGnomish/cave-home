@@ -23,10 +23,11 @@ use cave_home_binary::configuration::{self, HomeSettings, Reading};
 use cave_home_binary::copies;
 use cave_home_binary::found;
 use cave_home_binary::log;
+use cave_home_binary::memory;
 use cave_home_binary::names;
 use cave_home_binary::options;
 use cave_home_binary::orders;
-use cave_home_binary::pairing;
+use cave_home_binary::pairing::{self, Person};
 use cave_home_binary::server::{self, RuntimeConfig};
 use cave_home_binary::version::BuildInfo;
 
@@ -106,8 +107,10 @@ fn dispatch(command: &Command) -> ExitCode {
             Ok(cfg) => say(found::answer(Path::new(&cfg.data_dir), wanted)),
             Err(code) => code,
         },
-        Command::PairHue { address, flags } => match resolve(Some(flags)) {
-            Ok(cfg) => pair_hue(Path::new(&cfg.data_dir), address),
+        Command::PairHue { flags, .. }
+        | Command::FindHue { flags, .. }
+        | Command::ForgetHue { flags, .. } => match resolve(Some(flags)) {
+            Ok(cfg) => about_bridges(command, Path::new(&cfg.data_dir)),
             Err(code) => code,
         },
         Command::Order { to, words, flags } => match resolve(Some(flags)) {
@@ -115,6 +118,14 @@ fn dispatch(command: &Command) -> ExitCode {
                 let folder = Path::new(&cfg.data_dir);
                 say(orders::give(folder, to, words, |line| println!("{line}")))
             }
+            Err(code) => code,
+        },
+        Command::HistoryRemove { id, flags } => match resolve(Some(flags)) {
+            Ok(cfg) => say(memory::remove(Path::new(&cfg.data_dir), id)),
+            Err(code) => code,
+        },
+        Command::HistoryRename { from, to, flags } => match resolve(Some(flags)) {
+            Ok(cfg) => say(memory::rename(Path::new(&cfg.data_dir), from, to)),
             Err(code) => code,
         },
         // The following surfaces are modelled in the pure-logic core but not
@@ -140,6 +151,23 @@ fn dispatch(command: &Command) -> ExitCode {
             Ok(cfg) => say(about_copies(command, &cfg)),
             Err(code) => code,
         },
+    }
+}
+
+/// Do what `command` says about the Hue bridges of the home with its data in
+/// `folder`.
+fn about_bridges(command: &Command, folder: &Path) -> ExitCode {
+    match command {
+        Command::PairHue {
+            address, ask_hue, ..
+        } => pair_hue(folder, address.as_deref(), *ask_hue),
+        Command::ForgetHue { bridge, .. } => {
+            say(pairing::forget_hue(folder, bridge.as_deref(), &mut ask))
+        }
+        _ => {
+            let ask_hue = matches!(command, Command::FindHue { ask_hue: true, .. });
+            at_the_bridge(async |mut say| pairing::find_hue(folder, ask_hue, &mut say).await)
+        }
     }
 }
 
@@ -252,13 +280,28 @@ fn boot(role: ServeRole, cfg: &Config) -> ExitCode {
 }
 
 /// Make a Hue bridge a part of the home, with somebody at the bridge.
-fn pair_hue(folder: &Path, address: &str) -> ExitCode {
-    let runtime = match tokio::runtime::Runtime::new() {
-        Ok(runtime) => runtime,
-        Err(error) => return say(Err(format!("cave-home cannot ask the bridge: {error}"))),
-    };
-    let ask = |what: &str| println!("{what}");
-    say(runtime.block_on(pairing::pair_hue(folder, address, ask)))
+fn pair_hue(folder: &Path, address: Option<&str>, ask_hue: bool) -> ExitCode {
+    at_the_bridge(async |mut say| {
+        if let Some(address) = address {
+            return pairing::pair_hue_at(folder, address, &mut say).await;
+        }
+        pairing::pair_hue(folder, ask_hue, &mut Person { say, ask }).await
+    })
+}
+
+/// Ask the person at the command something.
+fn ask(question: &str) -> Option<String> {
+    println!("{question}");
+    pairing::typed()
+}
+
+/// Do something with Hue bridges, and print what comes of it. `work` is given
+/// the way to tell somebody something meanwhile.
+fn at_the_bridge(work: impl AsyncFnOnce(fn(&str)) -> Result<String, String>) -> ExitCode {
+    match tokio::runtime::Runtime::new() {
+        Ok(runtime) => say(runtime.block_on(work(|words| println!("{words}")))),
+        Err(error) => say(Err(format!("cave-home cannot ask the bridge: {error}"))),
+    }
 }
 
 /// Print what a command has found out. What a person has to do something about

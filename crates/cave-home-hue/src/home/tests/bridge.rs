@@ -33,6 +33,8 @@ pub struct Manners {
     pub old: bool,
     /// What it says about itself instead of what a bridge says.
     pub config: Option<String>,
+    /// The key it gives out and knows, instead of [`KEY`].
+    pub key: Option<String>,
     /// It does not know the key any more.
     pub forgotten: bool,
     /// It answers requests for everything with this.
@@ -237,7 +239,9 @@ impl Inner {
     }
 
     fn knows(&self, request: &Seen) -> bool {
-        request.key.as_deref() == Some(KEY) && !self.manners.lock().forgotten
+        let manners = self.manners.lock();
+        let key = manners.key.as_deref().unwrap_or(KEY);
+        request.key.as_deref() == Some(key) && !manners.forgotten
     }
 
     async fn answer(&self, request: &Seen) -> Answer {
@@ -251,7 +255,8 @@ impl Inner {
                 (200, manners.config.unwrap_or_else(|| config.to_string()))
             }
             ("POST", "/api") if manners.pressed => {
-                (200, json!([{"success": {"username": KEY}}]).to_string())
+                let key = manners.key.as_deref().unwrap_or(KEY);
+                (200, json!([{"success": {"username": key}}]).to_string())
             }
             ("POST", "/api") => {
                 let error =
