@@ -11,11 +11,11 @@ async fn a_wrong_code_is_told_without_the_code() -> TestResult {
     house.heard();
     let said = house.refuses("arm_away", Some("1379")).await?;
     assert!(
-        said.contains("not the code") && !said.contains("1379"),
+        said.contains("a `code` that suits it") && !said.contains("1379"),
         "{said}"
     );
     let said = house.refuses("disarm", None).await?;
-    assert!(said.contains("needs its `code`"), "{said}");
+    assert!(said.contains("needs a `code`"), "{said}");
     let (states, events) = house.heard();
     assert_eq!(states, [json!(null); 0]);
     let event = |target| json!({"entity_id": ID, "user_id": null, "target_state": target});
