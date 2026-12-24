@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! What a device is: the one place that leads from a service, a description
 //! or a USB id to a kind of device, its name, its model and its ids.
 //!

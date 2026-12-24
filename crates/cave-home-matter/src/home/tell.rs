@@ -20,6 +20,21 @@ pub enum Way {
     Climate,
 }
 
+/// How long an order counts that is for now. A door that opens when nobody
+/// thinks of it any more is worse than one that stays closed.
+const FRESH: Duration = Duration::from_secs(10);
+
+impl Way {
+    /// How long an order for this counts, `None` if it does not matter: a lamp
+    /// may well come on a little later.
+    pub const fn counts_for(self) -> Option<Duration> {
+        match self {
+            Self::Lock => Some(FRESH),
+            Self::Light | Self::Switch | Self::Cover | Self::Climate => None,
+        }
+    }
+}
+
 /// One thing to tell a device.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Tell {
