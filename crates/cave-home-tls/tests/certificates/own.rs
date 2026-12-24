@@ -185,5 +185,17 @@ async fn a_name_that_the_phones_would_not_take_is_left_out_and_told_once() -> Te
         "{said:?}"
     );
     home.open_own("hub.local").await?.works().await?;
+
+    // Behind the name that somebody has written there is a proxy with a certificate of
+    // its own.
+    home.written.push("home.example.org".parse()?);
+    home.names.push("203.0.113.5".parse()?);
+    home.look(now);
+    let said = home.said().concat();
+    assert!(said.contains("203.0.113.5"), "{said}");
+    assert!(!said.contains("home.example.org"), "{said}");
+    home.names = home.written.clone();
+    home.look(now);
+    assert_eq!(home.said(), [""; 0]);
     Ok(())
 }

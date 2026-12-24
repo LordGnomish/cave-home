@@ -64,6 +64,8 @@ fn with_its_key_the_certificate_comes_back_as_the_same_authority() -> TestResult
     std::fs::remove_file(folder.kept("authority.crt"))?;
     let after = Authority::load_or_create(folder.path(), &names(&["hub"])?)?;
     assert_eq!(after.title(), before.title());
+    // No phone has to be told.
+    assert!(!after.is_new());
     let key = std::fs::read_to_string(folder.kept("authority.key"))?;
     let key = KeyPair::from_pem(&key)?.subject_public_key_info();
     let has_the_key = |der: &[u8]| der.windows(key.len()).any(|part| part == key);

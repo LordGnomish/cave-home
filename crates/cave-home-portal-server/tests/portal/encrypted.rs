@@ -42,7 +42,7 @@ impl House {
         let folder = Scratch::new()?;
         let names = vec!["127.0.0.1".parse()?];
         let certificates =
-            Certificates::prepare(folder.path(), None, &names, SystemTime::now(), |_| {})?;
+            Certificates::prepare(folder.path(), None, &names, &[], SystemTime::now(), |_| {})?;
         let authority = certificates.authority();
         let trust = Trust::Kept {
             certificate: authority.der().to_vec(),
@@ -464,7 +464,7 @@ async fn a_certificate_changes_while_phones_are_connected() -> TestResult {
     house.names.push("192.168.1.20".parse()?);
     house
         .certificates
-        .look(&house.names, SystemTime::now(), |_| {});
+        .look(&house.names, &[], SystemTime::now(), |_| {});
     let mut newest = house.connect().await?;
     assert_ne!(shown(&newest), before);
     phones.push(house.connect().await?);

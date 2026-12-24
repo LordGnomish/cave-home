@@ -61,6 +61,8 @@ pub fn names(names: &[&str]) -> Result<Vec<Name>, TestError> {
 pub struct Home {
     pub certificates: Certificates,
     pub names: Vec<Name>,
+    /// Those of them that somebody has written.
+    pub written: Vec<Name>,
     said: Vec<String>,
 }
 
@@ -74,11 +76,13 @@ impl Home {
         let names = names(called)?;
         let mut said = Vec::new();
         let files = files.cloned();
-        let certificates =
-            Certificates::prepare(folder.path(), files, &names, now, |line| said.push(line))?;
+        let certificates = Certificates::prepare(folder.path(), files, &names, &[], now, |line| {
+            said.push(line)
+        })?;
         Ok(Self {
             certificates,
             names,
+            written: Vec::new(),
             said,
         })
     }
@@ -86,7 +90,7 @@ impl Home {
     pub fn look(&mut self, now: SystemTime) {
         let said = &mut self.said;
         self.certificates
-            .look(&self.names, now, |line| said.push(line));
+            .look(&self.names, &self.written, now, |line| said.push(line));
     }
 
     /// What it has said since this was asked last.

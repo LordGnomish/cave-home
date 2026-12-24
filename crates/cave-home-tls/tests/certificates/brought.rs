@@ -37,6 +37,43 @@ async fn it_is_shown_and_a_new_one_is_taken_without_a_restart() -> TestResult {
     Ok(())
 }
 
+/// A device has been set up with the certificate of the authority, and a phone opens
+/// the address of the hub. Both find what they know, whatever the household brings.
+#[tokio::test]
+async fn whoever_asks_for_another_name_is_shown_the_one_of_the_home() -> TestResult {
+    let (folder, giver) = (Scratch::new()?, Giver::new()?);
+    let now = SystemTime::now();
+    let called = ["hub.local", "192.168.1.20", DOMAIN];
+    let files = write(&folder, &giver.give(&[DOMAIN], now + 40 * DAY)?)?;
+    let mut home = Home::start(&folder, Some(&files), &called, now)?;
+    for name in ["hub.local", "192.168.1.20"] {
+        home.open_own(name).await?.works().await?;
+    }
+    // Both are for this one, and every phone knows that of the household.
+    home.open(giver.der(), DOMAIN).await?.works().await?;
+    // Nobody is prepared for this one. It is told by the name that is in it.
+    assert!(home.open_own("hub.example.net").await.is_err());
+
+    // The router gives the hub another address.
+    home.names.push("192.168.1.21".parse()?);
+    home.look(now);
+    home.open_own("192.168.1.21").await?.works().await?;
+    home.open(giver.der(), DOMAIN).await?.works().await?;
+
+    // One can be for an address as well.
+    write(
+        &folder,
+        &giver.give(&[DOMAIN, "192.168.1.20"], now + 50 * DAY)?,
+    )?;
+    home.look(now);
+    home.open(giver.der(), "192.168.1.20")
+        .await?
+        .works()
+        .await?;
+    home.open_own("hub.local").await?.works().await?;
+    Ok(())
+}
+
 /// The two files are written one after the other.
 #[tokio::test]
 async fn half_a_renewal_is_waited_out() -> TestResult {
