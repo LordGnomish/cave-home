@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A light strip for the tests: it answers over HTTP and tells of changes over
-//! a WebSocket, as the public documentation says. What it says is our own.
+//! a WebSocket, as the public documentation says. What it says is our own, but in
+//! `recorded.rs`.
 
 use crate::support::{TestError, within};
 use futures::{SinkExt, StreamExt};

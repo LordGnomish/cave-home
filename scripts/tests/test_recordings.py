@@ -6,6 +6,7 @@
 
 import importlib.util
 import pathlib
+import tempfile
 import unittest
 
 PATH = pathlib.Path(__file__).parents[1] / "recordings.py"
@@ -36,6 +37,15 @@ class LeftOver(unittest.TestCase):
             "resource": "8015b17f-8336-415b-966a-b364bd082397",
         }
         self.assertEqual(list(recordings.left_over(said)), [])
+
+    def test_no_file_is_written_with_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder, "devices/lamp.json")
+            with self.assertRaises(SystemExit):
+                recordings.write(path, {"mac": "02:00:00:12:34:AB"})
+            self.assertFalse(path.exists())
+            recordings.write(path, {"mac": "00:00:5e:00:53:01"})
+            self.assertTrue(path.exists())
 
 
 if __name__ == "__main__":

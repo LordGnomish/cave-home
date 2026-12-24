@@ -49,7 +49,7 @@ class GeofenceService extends ChangeNotifier {
     // Cheap planar approximation — for the MVP scaffold tests only.
     // Phase 2b switches to haversine.
     final dist = (dLat * dLat + dLng * dLng);
-    final rDeg = z.radiusMeters / 111_320.0; // metres per deg at equator
+    final rDeg = z.radiusMeters / 111320.0; // metres per deg at equator
     return dist <= (rDeg * rDeg);
   }
 
