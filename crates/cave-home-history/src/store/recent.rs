@@ -117,7 +117,7 @@ impl History {
         if line.is_empty() {
             let mut was_on = None;
             for part in &mut parts {
-                let mut some = pieces_of(
+                let some = pieces_of(
                     &self.stretches_since(&id, part.from, part.to.min(now)),
                     is_on,
                 );
@@ -125,7 +125,7 @@ impl History {
                 let last = some.last().filter(|last| last.to == part.to);
                 was_on = last.map(|last| last.is_on);
                 if period == Period::Hour {
-                    for piece in some.drain(..) {
+                    for piece in some {
                         add(&mut pieces, piece);
                     }
                 }
@@ -179,9 +179,10 @@ impl History {
 
 /// Puts `piece` behind the others, as a part of the last one if it is the same.
 fn add(pieces: &mut Vec<Piece>, piece: Piece) {
-    match pieces.last_mut() {
-        Some(last) if last.is_on == piece.is_on && last.to == piece.from => last.to = piece.to,
-        _ => pieces.push(piece),
+    let last = pieces.last_mut().filter(|last| last.is_on == piece.is_on);
+    match last.filter(|last| last.to == piece.from) {
+        Some(last) => last.to = piece.to,
+        None => pieces.push(piece),
     }
 }
 
