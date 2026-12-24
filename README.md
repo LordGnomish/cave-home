@@ -119,6 +119,9 @@ file says how you can choose a password yourself), the names of your devices
 (`certificates`).
 [Save a copy of it](docs/install.md#save-your-home) now and then.
 
+Names and rooms are changed on the page. The hub reads the file with them only when
+it starts, so stop it first if you want to change something in there.
+
 ### Write the first rule
 
 What your home does by itself stands in `automations.yaml` in the data folder,
@@ -273,7 +276,7 @@ which address of the computer:
   use it to reach its own kind.
 - **0.0.0.0:8883**, the same port for devices that encrypt their connection.
 - **127.0.0.1:6443**, the home's own port, for programs on this computer such
-  as `cargo run --bin cavehomectl -- get nodes`. A web page gets no answer
+  as `kubectl --server=http://127.0.0.1:6443 get nodes`. A web page gets no answer
   there. It does not ask for a sign-in yet: whoever reaches it can change the
   home. Think of that before you open it to other computers with `--bind`. It
   then answers a page that only asks to read something, too, because a browser
