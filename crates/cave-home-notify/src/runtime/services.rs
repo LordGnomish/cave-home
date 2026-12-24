@@ -12,9 +12,9 @@
 use super::board::Answer;
 use super::message::{Action, Attachment, Event, Message};
 use super::pictures::Pictures;
-use super::post::Post;
+use super::post::{Audience, Post};
 use super::settings::{self, FAMILY, Person};
-use super::{KEPT_FOR, LONGEST_MESSAGE, LONGEST_TITLE, accounts, actions, now, secrets, server};
+use super::{KEPT_FOR, LONGEST_MESSAGE, LONGEST_TITLE, accounts, actions, answers, now, secrets};
 use crate::{DedupCache, Notification, Priority, RateLimiter, Topic};
 use cave_home_automation::service::service_handler;
 use cave_home_automation::state::valid_entity_id;
@@ -386,11 +386,15 @@ impl Speaker {
     /// Give everybody in `to` the message, each their own. If one of them
     /// cannot have it, the others have it all the same.
     async fn tell(&self, to: &[String], wish: &Wish) -> Result<(), String> {
-        let shared = (to.len() > 1).then(|| self.shared.fetch_add(1, Ordering::Relaxed));
+        let audience = if to.len() > 1 {
+            Audience::Several(self.shared.fetch_add(1, Ordering::Relaxed))
+        } else {
+            Audience::One
+        };
         let picture = OnceCell::new();
         let told = to
             .iter()
-            .map(|person| self.tell_one(person, wish, shared, &picture));
+            .map(|person| self.tell_one(person, wish, audience, &picture));
         let told = join_all(told).await;
         if to.len() > 1 {
             for (person, told) in to.iter().zip(&told) {
@@ -414,7 +418,7 @@ impl Speaker {
         &self,
         person: &str,
         wish: &Wish,
-        shared: Option<u64>,
+        audience: Audience,
         picture: &OnceCell<Option<Attachment>>,
     ) -> Result<(), String> {
         if !self.may_say(person, wish)? {
@@ -426,7 +430,7 @@ impl Speaker {
         }
         let picture = picture.get_or_init(|| self.picture(person, wish)).await;
         let (message, answers) = self.written(person, wish, picture.clone(), now())?;
-        let published = self.post.publish_to_several(message, answers, shared).await;
+        let published = self.post.publish_to(audience, message, answers).await;
         published.map_err(|_| "has no room for one more message".to_owned())?;
         if let Some(listed) = self.people.iter().find(|it| it.person.id == person) {
             self.note(&listed.entity);
@@ -542,38 +546,42 @@ impl Speaker {
         message.click = data.link(&["url", "clickAction", "click"]);
         message.icon = data.link(&["icon_url"]);
         message.attachment = picture;
-        let mut answers = Vec::new();
-        for (name, label, uri) in data.buttons() {
-            let mut button = Action {
-                id: id()?,
-                label: cut(&label, 100),
-                ..Action::default()
-            };
-            if let Some(uri) = uri {
-                "view".clone_into(&mut button.kind);
-                button.url = uri;
+        let mut said = Vec::new();
+        for wanted in data.buttons() {
+            let label = cut(&wanted.label, 100);
+            let button = if let Some(url) = wanted.uri {
+                Action {
+                    id: id()?,
+                    kind: "view".to_owned(),
+                    label,
+                    url,
+                    ..Action::default()
+                }
             } else {
-                let secret = secrets::answer().map_err(|error| error.to_string())?;
-                "http".clone_into(&mut button.kind);
-                button.url = format!("{}{}", self.address, server::ANSWER_PATH);
-                "POST".clone_into(&mut button.method);
-                button.body.clone_from(&secret);
-                button.clear = true;
+                let made = answers::button(&self.address, label.clone());
+                let (mut button, secret) = made.map_err(|error| error.to_string())?;
+                // Who is asked again may want to look at the message once more.
+                button.clear = !wanted.asks_again;
                 let mut says = Map::new();
-                says.insert("action".to_owned(), json!(name));
+                says.insert("action".to_owned(), json!(wanted.name));
                 says.insert("person".to_owned(), json!(person));
                 for field in ["tag", "action_data"] {
                     if let Some(value) = wish.data.get(field) {
                         says.insert(field.to_owned(), value.clone());
                     }
                 }
-                let says = Value::Object(says);
-                answers.push(Answer { secret, says });
-            }
+                said.push(Answer {
+                    secret,
+                    says: Value::Object(says),
+                    asks: wanted.asks_again.then_some(label),
+                    until: None,
+                });
+                button
+            };
             message.actions.push(button);
         }
         data.tell_what_is_left_out();
-        Ok((message, answers))
+        Ok((message, said))
     }
 }
 
@@ -691,6 +699,17 @@ fn sequence(tag: &str) -> String {
         name.truncate(32);
         name
     }
+}
+
+/// A button somebody wants with a message.
+struct Button {
+    /// What it is called in a rule.
+    name: String,
+    /// What stands on it.
+    label: String,
+    /// The address it opens if it does not answer.
+    uri: Option<String>,
+    asks_again: bool,
 }
 
 /// Where the picture of a message is.
@@ -832,9 +851,8 @@ impl Data<'_> {
         is_camera(&camera).then_some(Source::Camera("entity_id", camera))
     }
 
-    /// The buttons: what each is called in a rule, what stands on it, and the
-    /// address it opens if it does not answer.
-    fn buttons(&self) -> Vec<(String, String, Option<String>)> {
+    /// The buttons.
+    fn buttons(&self) -> Vec<Button> {
         let Some(given) = self.fields.get("actions") else {
             return Vec::new();
         };
@@ -862,7 +880,13 @@ impl Data<'_> {
                 );
                 continue;
             }
-            buttons.push((name, label, uri));
+            let asks_again = button.get("authenticationRequired") == Some(&Value::Bool(true));
+            buttons.push(Button {
+                name,
+                label,
+                uri,
+                asks_again,
+            });
         }
         if buttons.len() > actions::MOST {
             self.leave_out("actions", "a message has at most three buttons");

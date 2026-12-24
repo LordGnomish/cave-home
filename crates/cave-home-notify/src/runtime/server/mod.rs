@@ -11,9 +11,10 @@ mod reply;
 mod sign_in;
 
 use super::accounts::Accounts;
+use super::answers;
 use super::limits::Limits;
 use super::pictures::{self, Pictures};
-use super::post::Post;
+use super::post::{Audience, Post};
 use crate::{Access, RateLimiter, Topic};
 use connection::{Patient, Seat, Seats, device};
 use http_body_util::{BodyExt, LengthLimitError, Limited};
@@ -355,16 +356,32 @@ impl Server {
         self.may_try(from)?;
         let secret = self.read(body, 256).await?;
         let says = std::str::from_utf8(&secret).ok();
-        let says = says.and_then(|secret| self.post.answer(secret.trim()));
-        let Some(says) = says else {
+        let answer = says.and_then(|secret| self.post.answer(secret.trim()));
+        let Some(answer) = answer else {
             self.count_wrong(from);
             return Err(Refusal::not_found());
         };
-        if (self.answered)(says) {
+        if let Some(label) = &answer.asks {
+            self.count_request(&Caller::Nobody(from))?;
+            self.ask_again(label, answer.says).await?;
+            return Ok(json(&json!({ "success": true })));
+        }
+        if (self.answered)(answer.says) {
             Ok(json(&json!({ "success": true })))
         } else {
             Err(Refusal::stopping())
         }
+    }
+
+    /// Ask the person who may press the button `label` whether they mean it.
+    async fn ask_again(&self, label: &str, says: Value) -> Result<(), Refusal> {
+        let person = says["person"].as_str().unwrap_or_default().to_owned();
+        let time = self.limits.asked_again_for;
+        let question = answers::question(&self.address, &person, label, says, time);
+        let (message, answers) = question.map_err(|_| Refusal::broken())?;
+        let asked = self.post.publish_to(Audience::PhoneOnly, message, answers);
+        let asked = asked.await;
+        asked.map(|_| ()).map_err(|_| Refusal::broken())
     }
 
     /// The body of a request, which has at most `most` bytes.

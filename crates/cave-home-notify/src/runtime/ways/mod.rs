@@ -18,6 +18,7 @@ use super::accounts::sha256;
 use super::journal::{self, Journal};
 use super::limits::Limits;
 use super::message::{Event, Message};
+use super::post::Audience;
 use super::settings::{Person, Settings};
 use super::{KEPT_FOR, now, server};
 use crate::{Channel, Notification, Priority, Subscriber, Topic, route};
@@ -138,10 +139,9 @@ impl Ways {
         })
     }
 
-    /// Send `message` on its ways. It waits for nothing. `shared` is the same
-    /// for the messages that say the same to several people at once: a way that
-    /// two of them take has it once, as that of the first.
-    pub fn take(&self, message: &Arc<Message>, shared: Option<u64>) {
+    /// Send `message` on its ways. It waits for nothing. A way that
+    /// several people of the same `audience` take has it once, as that of the first.
+    pub fn take(&self, message: &Arc<Message>, audience: Audience) {
         if matches!(message.event, Event::MessageClear | Event::MessageDelete) {
             for lane in self.lanes.iter().filter(|lane| lane.sender.replaces()) {
                 lane.taken_back(&message.topic, message.sequence());
@@ -157,9 +157,13 @@ impl Ways {
         let notification = Notification::new(topic, "", "", message.time)
             .with_priority(priority.unwrap_or_default());
         let plan = route(&notification, &self.takers);
-        for name in plan.recipients() {
+        let recipients = match audience {
+            Audience::PhoneOnly => Vec::new(),
+            Audience::One | Audience::Several(_) => plan.recipients(),
+        };
+        for name in recipients {
             let lane = self.lanes.iter().find(|lane| lane.name == name);
-            if let Some(lane) = lane.filter(|lane| lane.is_new(shared)) {
+            if let Some(lane) = lane.filter(|lane| lane.is_new(audience)) {
                 lane.add(Parcel {
                     until: now() + KEPT_FOR,
                     message: Arc::new(self.for_others(message)),
@@ -281,10 +285,10 @@ impl Lane {
         }
     }
 
-    /// Whether nothing with the number `shared` has come yet.
-    fn is_new(&self, shared: Option<u64>) -> bool {
+    /// Whether nothing for the same `audience` of several people has come yet.
+    fn is_new(&self, audience: Audience) -> bool {
         const LAST: usize = 100;
-        let Some(number) = shared else {
+        let Audience::Several(number) = audience else {
             return true;
         };
         let mut last = self.shared.lock();

@@ -102,6 +102,12 @@
 //! It works for as long as the message is kept, also after a restart. A button
 //! with a `uri` opens that.
 //!
+//! Give `authenticationRequired: true` to every button that opens a door or
+//! switches something off that watches the house. On an iPhone with the app of Home
+//! Assistant it asks for the code of the phone. The ntfy app cannot, so the phone
+//! gets a question, `Open the door?`, with a button of its own: only that one fires
+//! the event, once, and for two minutes.
+//!
 //! ```yaml
 //! - action: notify.family
 //!   data:

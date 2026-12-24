@@ -90,7 +90,9 @@ impl Notifications {
         });
         let (settings, accounts, post, ways) = opened??;
         let takes = ways.clone();
-        post.forward(Box::new(move |message, shared| takes.take(message, shared)));
+        post.forward(Box::new(move |message, audience| {
+            takes.take(message, audience);
+        }));
         for remark in settings.remarks() {
             tracing::warn!(target: "cave_home_notify", "{remark}");
         }
