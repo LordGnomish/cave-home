@@ -30,8 +30,8 @@ async fn next_after(rig: &Rig, server: &Server, least: u64) -> TestResult {
     Ok(())
 }
 
-/// The place is rounded to about a kilometre. Nothing else about the home is in
-/// the request.
+/// The place is rounded to about a kilometre, and the service hears whom it can
+/// reach. Nothing else about the home is in the request.
 #[tokio::test]
 async fn what_leaves_the_house() -> TestResult {
     let server = Server::new(|_| good("fog")).await?;
@@ -45,7 +45,7 @@ async fn what_leaves_the_house() -> TestResult {
         "get /complete?lat=59.91&lon=10.75 http/1.1",
         "accept: application/json",
         "accept-encoding: gzip",
-        "user-agent: cave-home",
+        "user-agent: cave-home (ada@example.org)",
         &host,
     ];
     expected.sort_unstable();

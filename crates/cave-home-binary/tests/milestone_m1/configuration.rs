@@ -311,6 +311,33 @@ automation:
     Ok(())
 }
 
+/// Nobody is asked for the weather before the settings name the service and whom
+/// it can reach. This home does not know where it is, so nobody is asked here
+/// either.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_home_with_the_weather() -> TestResult {
+    let weather = "weather: {service: met.no, contact: ada@example.org}\n";
+    let folder = home_with(&[(FILE, weather)])?;
+    let folder = folder.path();
+    let (told, code) = check(folder)?;
+    assert_eq!(code, 0, "{told:?}");
+    let expected = "your home starts without the weather: your home does not know where it is, and \
+                    so not which weather it has — give it its latitude and longitude";
+    let first = said(folder).await?;
+    assert!(first.iter().any(|line| line == expected), "{first:?}");
+    // Without the section nothing of it stays, and with a slip in its name
+    // nobody knows.
+    let kept = folder.join("weather-kept.json");
+    for (settings, stays) in [("wether: {}\n", true), ("{}\n", false)] {
+        fs::write(&kept, "{}")?;
+        fs::write(folder.join(FILE), settings)?;
+        let said = said(folder).await?;
+        assert_eq!(kept.exists(), stays, "{settings}: {said:?}");
+        assert!(!said.iter().any(|line| line.contains("without the weather")));
+    }
+    Ok(())
+}
+
 /// Nothing is there that was not there before this file existed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_home_without_the_file_is_as_it_was() -> TestResult {

@@ -10,7 +10,7 @@ use cave_home_automation::rules::from_text;
 use cave_home_hub::{
     BoxFuture, Command, Control, ControlError, Home, HomeConfig, NewEntity, TestClock,
 };
-use cave_home_weather::{Weather, WeatherConfig};
+use cave_home_weather::{Contact, Weather, WeatherConfig};
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use serde_json::{Value, json};
@@ -205,6 +205,11 @@ pub fn add_rules(home: &Home, text: &str) -> TestResult {
     Ok(())
 }
 
+/// Whom the service can reach.
+pub fn contact() -> Result<Contact, TestError> {
+    Ok(Contact::new("ada@example.org")?)
+}
+
 /// A home at work.
 pub struct Rig {
     pub home: Home,
@@ -234,6 +239,7 @@ impl Rig {
         let home = scratch.home(&hands, zone)?;
         let asked = add_skylight(&home)?;
         let config = WeatherConfig {
+            contact: contact()?,
             place: Some(place),
             service: server.address("/complete"),
         };

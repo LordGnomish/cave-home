@@ -4,7 +4,7 @@
 
 use cave_home_automation::place::Place;
 use cave_home_hub::{Home, HomeConfig, TestClock};
-use cave_home_weather::{Weather, WeatherConfig};
+use cave_home_weather::{Contact, Weather, WeatherConfig};
 use std::fmt::{self, Write as _};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -130,7 +130,8 @@ async fn serve(given: Arc<Mutex<String>>) -> std::io::Result<(u16, JoinHandle<()
 }
 
 /// The person at the hub hears what is wrong once, in words. Where the home is
-/// is in no line and in no `{:?}`, also not rounded.
+/// is in no line and in no `{:?}`, also not rounded, and neither is whom the
+/// service can reach.
 #[tokio::test]
 async fn no_line_says_the_place() -> TestResult {
     let log = Log::default();
@@ -155,6 +156,7 @@ async fn no_line_says_the_place() -> TestResult {
     };
     let home = Home::prepare(config)?.with_clock(hands.clock()).start();
     let config = WeatherConfig {
+        contact: Contact::new("ada@example.org")?,
         place: Some(Place::new(59.914_321, 10.756_789, 351.0)?),
         service: format!("http://127.0.0.1:{port}/"),
     };
@@ -208,7 +210,7 @@ async fn no_line_says_the_place() -> TestResult {
     home.stop().await?;
     let text = log.text();
     let _ = std::fs::remove_dir_all(&data_dir);
-    for word in ["59.91", "10.75", "10.76", "altitude", "lat="] {
+    for word in ["59.91", "10.75", "10.76", "altitude", "lat=", "ada@"] {
         assert!(!shown.contains(word), "{word} in {shown}");
         let line = text.lines().find(|line| line.contains(word));
         assert_eq!(line, None, "{word}");
