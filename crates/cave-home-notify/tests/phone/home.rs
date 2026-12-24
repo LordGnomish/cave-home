@@ -976,3 +976,122 @@ async fn the_services_end_with_the_messages() -> TestResult {
     drop(scratch);
     Ok(())
 }
+
+/// Somebody is at the door, with a button that opens it and one that does not.
+fn door() -> Value {
+    json!({
+        "message": "Somebody is at the door",
+        "data": {
+            "tag": "door",
+            "actions": [
+                { "action": "OPEN", "title": "Open the door", "authenticationRequired": true },
+                { "action": "WAIT", "title": "One moment" },
+            ],
+        },
+    })
+}
+
+/// One tap in a pocket opens no door: the phone is asked again, and only the second
+/// button does something.
+#[tokio::test]
+async fn a_button_can_ask_again() -> TestResult {
+    let hub = Hub::new().await?;
+    let (_listener, mut heard) = hub.answers();
+    hub.call("anna", door()).await?;
+    let first = hub.all("anna").await?.remove(0);
+    // The message stays, with its picture: the person looks at it once more.
+    assert_eq!(first["actions"][0]["clear"], false);
+    assert_eq!(first["actions"][1]["clear"], true);
+    assert_eq!(hub.press(&first["actions"][0]).await?.status(), 200);
+    let all = hub.all("anna").await?;
+    assert_eq!(all.len(), 2);
+    let again = &all[1];
+    assert_eq!(again["message"], "Open the door?");
+    assert_eq!(again["priority"], 4);
+    assert!(again["sequence_id"].is_null());
+    let buttons = again["actions"].as_array().ok_or("no buttons")?;
+    assert_eq!(buttons.len(), 1);
+    assert_eq!(buttons[0]["label"], "Open the door");
+    assert_eq!(buttons[0]["clear"], true);
+    assert_eq!(hub.all("ben").await?.len(), 0);
+    // Whatever was heard before would come first.
+    assert_eq!(hub.press(&first["actions"][1]).await?.status(), 200);
+    let said = within(heard.recv()).await?.ok_or("nothing")?;
+    assert_eq!(said["action"], "WAIT");
+    assert_eq!(hub.press(&buttons[0]).await?.status(), 200);
+    let said = within(heard.recv()).await?.ok_or("nothing")?;
+    let expected = json!({ "action": "OPEN", "person": "anna", "tag": "door" });
+    assert_eq!(said, expected);
+    // A second tap does not open it once more.
+    assert_eq!(hub.press(&buttons[0]).await?.status(), 404);
+    assert!(heard.try_recv().is_err());
+    // The first button goes on asking.
+    assert_eq!(hub.press(&first["actions"][0]).await?.status(), 200);
+    assert_eq!(hub.all("anna").await?.len(), 3);
+    assert!(heard.try_recv().is_err());
+    Ok(())
+}
+
+/// A question that lies on the phone for an hour opens nothing any more.
+#[tokio::test]
+async fn the_second_button_works_for_a_short_time() -> TestResult {
+    let limits = Limits {
+        asked_again_for: std::time::Duration::from_secs(1),
+        ..wide()
+    };
+    let hub = Hub::with(HOUSEHOLD, limits).await?;
+    let (_listener, mut heard) = hub.answers();
+    hub.call("anna", door()).await?;
+    let first = hub.all("anna").await?.remove(0);
+    hub.press(&first["actions"][0]).await?;
+    // It may have gone from the board already.
+    let mut phone = hub.stream("anna", "/anna/json").await?;
+    hub.press(&first["actions"][0]).await?;
+    let again = phone.message().await?;
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    assert_eq!(hub.press(&again["actions"][0]).await?.status(), 404);
+    assert!(heard.try_recv().is_err());
+    Ok(())
+}
+
+/// The question is asked also after a restart, and the answer counts then.
+#[tokio::test]
+async fn a_button_asks_again_after_a_restart() -> TestResult {
+    let hub = Hub::new().await?;
+    hub.call("anna", door()).await?;
+    let first = hub.all("anna").await?.remove(0);
+    let hub = Hub::start(hub.stop().await?, HOUSEHOLD, wide()).await?;
+    let (_listener, mut heard) = hub.answers();
+    let at_new_port = |button: &Value| {
+        let mut button = button.clone();
+        button["url"] = json!(hub.url("/v1/answer"));
+        button
+    };
+    let button = at_new_port(&first["actions"][0]);
+    assert_eq!(hub.press(&button).await?.status(), 200);
+    assert!(heard.try_recv().is_err());
+    let again = hub.all("anna").await?.pop().ok_or("no question")?;
+    assert_eq!(hub.press(&again["actions"][0]).await?.status(), 200);
+    let said = within(heard.recv()).await?.ok_or("nothing")?;
+    assert_eq!(said["action"], "OPEN");
+    Ok(())
+}
+
+/// Whoever has the message cannot fill the phone with questions.
+#[tokio::test]
+async fn questions_have_a_pace() -> TestResult {
+    let limits = Limits {
+        requests: 5,
+        ..Limits::default()
+    };
+    let hub = Hub::with(HOUSEHOLD, limits).await?;
+    let mut phone = hub.stream("anna", "/anna/json").await?;
+    hub.call("anna", door()).await?;
+    let first = phone.message().await?;
+    let mut statuses = Vec::new();
+    for _ in 0..6 {
+        statuses.push(hub.press(&first["actions"][0]).await?.status().as_u16());
+    }
+    assert_eq!(statuses, [200, 200, 200, 200, 200, 429]);
+    Ok(())
+}
