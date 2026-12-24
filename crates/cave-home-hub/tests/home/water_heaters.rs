@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The services of `water_heater` (`components/water_heater/__init__.py` of
-//! Home Assistant 2026.5.2).
+//! The services of `water_heater` (`components/water_heater/services.py` of
+//! Home Assistant).
 
 use crate::support::{OneDevice, TestResult};
 use cave_home_hub::command::{Command, WaterHeater};
@@ -61,7 +61,8 @@ async fn a_water_heater_is_set() -> TestResult {
 }
 
 /// Home Assistant does not look at the limits here. Water that is too hot burns
-/// somebody, so this home does.
+/// somebody, so this home does, and goes by the 60 °C that Home Assistant has
+/// (`DEFAULT_MAX_TEMP`) for a device that has not said how hot it can be.
 #[tokio::test]
 async fn water_is_not_heated_beyond_what_the_device_has_said() -> TestResult {
     let mut tank = OneDevice::new("water_heater")?;
@@ -74,15 +75,25 @@ async fn water_is_not_heated_beyond_what_the_device_has_said() -> TestResult {
         ),
         (
             json!({ "supported_features": can, "max_temp": 60 }),
-            vec![1, 60],
-            vec![(61, "at most 60")],
+            vec![0, 60],
+            vec![(-1, "0 to 60"), (61, "0 to 60")],
         ),
         (
             json!({ "supported_features": can, "min_temp": 35 }),
-            vec![35, 90],
-            vec![(34, "at least 35")],
+            vec![35, 60],
+            vec![(34, "35 to 60"), (61, "35 to 60")],
         ),
-        (json!({ "supported_features": can }), vec![1, 90], vec![]),
+        // It says that it can be hotter.
+        (
+            json!({ "supported_features": can, "max_temp": 85 }),
+            vec![0, 85],
+            vec![(86, "0 to 85")],
+        ),
+        (
+            json!({ "supported_features": can }),
+            vec![0, 60],
+            vec![(500, "0 to 60")],
+        ),
     ] {
         tank.says("eco", &looks)?;
         for degrees in good {

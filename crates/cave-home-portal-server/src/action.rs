@@ -9,11 +9,11 @@
 //! at this moment. So a button on an old page does nothing when the device is
 //! as wanted already, or has said that it cannot do that.
 
-use crate::limits::TIME_FOR_A_DEVICE;
+use crate::limits::{TIME_FOR_A_DEVICE, TIME_FOR_A_MOTOR};
 use crate::refusal::Refusal;
 use crate::view;
 use cave_home_hub::Home;
-use cave_home_portal::area::Entity;
+use cave_home_portal::area::{Domain, Entity};
 use cave_home_portal::label::{Lang, Phrase};
 use cave_home_portal::page::Problem;
 use cave_home_portal::viewmodel::{self, ActionKind, EntityState};
@@ -25,7 +25,7 @@ use tokio::time::timeout;
 /// # Errors
 /// Why it was not done. Without a reason for the log the home was not asked for
 /// it either.
-pub async fn carry_out(home: &Home, id: &str, word: &str) -> Result<(), Refusal> {
+pub async fn carry_out(home: &Home, id: &str, word: &str, is_sure: bool) -> Result<(), Refusal> {
     let state = home.states().get(id).ok_or(Problem::NoDevice)?;
     let (device, reported) = view::tile(&state).ok_or(Problem::NoDevice)?;
     if is_silent(&device, &reported) {
@@ -50,6 +50,9 @@ pub async fn carry_out(home: &Home, id: &str, word: &str) -> Result<(), Refusal>
     if !tile.actions.iter().any(|action| action.kind == wanted) {
         return Err(Problem::OldPage.into());
     }
+    if viewmodel::asks_first(device.domain, &reported, wanted) && !is_sure {
+        return Err(Problem::AskFirst.into());
+    }
     let data = json!({ "entity_id": device.id });
     call(home, &state.domain, service(wanted), data, &device.id).await
 }
@@ -68,10 +71,15 @@ pub async fn call(
 ) -> Result<(), Refusal> {
     let services = home.services();
     let call = services.call(domain, service, Some(data), None, false);
-    match timeout(TIME_FOR_A_DEVICE, call).await {
+    let time = if view::kind(id).is_some_and(Domain::has_a_motor) {
+        TIME_FOR_A_MOTOR
+    } else {
+        TIME_FOR_A_DEVICE
+    };
+    match timeout(time, call).await {
         Ok(Ok(_)) => Ok(()),
         Ok(Err(error)) => Err(Refusal::of_a_device(id, &error)),
-        Err(_) => Err(Refusal::no_answer(Problem::SilentDevice, id)),
+        Err(_) => Err(Refusal::no_answer(Problem::SilentDevice, id, time)),
     }
 }
 
@@ -90,6 +98,11 @@ pub const fn service(kind: ActionKind) -> &'static str {
         ActionKind::Close => "close_cover",
         ActionKind::Lock => "lock",
         ActionKind::Unlock => "unlock",
+        ActionKind::Play => "media_play",
+        ActionKind::Pause => "media_pause",
+        ActionKind::Stop => "media_stop",
+        ActionKind::Next => "media_next_track",
+        ActionKind::Previous => "media_previous_track",
     }
 }
 
@@ -102,7 +115,9 @@ const fn opposite(kind: ActionKind) -> Option<ActionKind> {
         ActionKind::Close => Some(ActionKind::Open),
         ActionKind::Lock => Some(ActionKind::Unlock),
         ActionKind::Unlock => Some(ActionKind::Lock),
-        ActionKind::Run => None,
+        ActionKind::Play => Some(ActionKind::Pause),
+        ActionKind::Pause => Some(ActionKind::Play),
+        ActionKind::Run | ActionKind::Stop | ActionKind::Next | ActionKind::Previous => None,
     }
 }
 
@@ -114,22 +129,46 @@ fn is_under_way(kind: ActionKind, state: &str) -> bool {
         ActionKind::Lock => state == "locking",
         // A lock that opens the door as well is unlocked by that.
         ActionKind::Unlock => ["unlocking", "opening"].contains(&state),
-        ActionKind::Open
-        | ActionKind::Close
-        | ActionKind::TurnOn
-        | ActionKind::TurnOff
-        | ActionKind::Run => false,
+        _ => false,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::service;
+    use super::{carry_out, service};
+    use crate::limits::{TIME_FOR_A_DEVICE, TIME_FOR_A_MOTOR};
+    use crate::refusal::Refusal;
     use crate::testing::{Hub, TestResult};
     use crate::view;
     use cave_home_portal::area::Domain;
+    use cave_home_portal::page::Problem;
     use cave_home_portal::viewmodel::{EntityState, next_actions};
     use std::collections::HashSet;
+    use tokio::time::Instant;
+
+    /// A lock says that it has unlocked when its bolt has moved, and not before.
+    #[tokio::test(start_paused = true)]
+    async fn what_has_a_motor_may_take_its_time() -> TestResult {
+        let hub = Hub::new()?;
+        for (domain, state, word, time) in [
+            ("light", "off", "turn_on", TIME_FOR_A_DEVICE),
+            ("lock", "locked", "unlock", TIME_FOR_A_MOTOR),
+            ("lock", "unlocked", "lock", TIME_FOR_A_MOTOR),
+            ("cover", "closed", "open", TIME_FOR_A_MOTOR),
+        ] {
+            let id = hub.add_silent(domain, word, state)?;
+            let begun = Instant::now();
+            let done = carry_out(&hub.home, &id, word, true).await;
+            assert_eq!(begun.elapsed(), time, "{id}");
+            let seconds = time.as_secs();
+            let refusal = Refusal {
+                problem: Problem::SilentDevice,
+                reason: Some(format!("{id}: no answer within {seconds} seconds")),
+            };
+            assert_eq!(done, Err(refusal));
+        }
+        Ok(())
+    }
 
     /// A part of the home that has yet to be written cannot be asked for
     /// anything, and a button for it would be there for nobody.
@@ -141,6 +180,7 @@ mod tests {
         for name in [
             "light",
             "switch",
+            "fan",
             "lock",
             "cover",
             "climate",
@@ -153,7 +193,7 @@ mod tests {
             let domain = view::kind(&format!("{name}.x")).ok_or("no such kind")?;
             kinds.insert(domain);
             for state in [
-                "on", "off", "open", "closed", "locked", "unlocked", "jammed",
+                "on", "off", "open", "closed", "locked", "unlocked", "jammed", "playing", "paused",
             ] {
                 let state = EntityState::on_off(state).with_number("current_temperature", 20.0);
                 for kind in next_actions(domain, &state) {

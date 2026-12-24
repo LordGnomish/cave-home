@@ -111,6 +111,8 @@ impl FreeAtHome {
             house: None,
             has_looked: false,
             unplaced: 0,
+            is_said_new_lock: false,
+            is_said_old_lock: false,
         };
         let (stop, stopped) = oneshot::channel::<()>();
         let task = tokio::spawn(async move {
@@ -182,6 +184,10 @@ struct Connection {
     /// Whether the access point has answered since it was tried last.
     has_looked: bool,
     unplaced: usize,
+    /// Whether the log says that a door opener is not shown, and that one from
+    /// before is.
+    is_said_new_lock: bool,
+    is_said_old_lock: bool,
 }
 
 type Address = (String, ChannelId, DatapointId);
@@ -441,17 +447,48 @@ impl Connection {
         let Some(house) = &self.house else {
             return Ok(false);
         };
-        let view = View::of(house, self.config.language);
+        let mut view = View::of(house, self.config.language);
+        let are_wanted = self.config.locks;
+        if are_wanted != Some(true) {
+            // Rules go by one that was there before: it stays until somebody says no.
+            let before = are_wanted.map_or_else(|| self.shown.locks(), |_| HashSet::new());
+            let (mut has_old, mut has_new) = (false, false);
+            view.things.retain(|thing| {
+                let is_lock = thing.domain == "lock";
+                let is_old = is_lock && before.contains(&thing.unique_id);
+                has_old |= is_old;
+                has_new |= is_lock && !is_old;
+                !is_lock || is_old
+            });
+            if has_old && !std::mem::replace(&mut self.is_said_old_lock, true) {
+                tracing::warn!(
+                    target: LOG,
+                    "free@home has a door opener that was in your home before, so it stays: door \
+                     openers have not been tried with a real one yet; write `locks: true` below \
+                     `freeathome:` in configuration.yaml if you want it, and `locks: false` if not"
+                );
+            }
+            let is_news = has_new && are_wanted.is_none();
+            if is_news && !std::mem::replace(&mut self.is_said_new_lock, true) {
+                tracing::warn!(
+                    target: LOG,
+                    "free@home has a door opener, and your home does not show it: door openers \
+                     have not been tried with a real one yet; if you want it all the same, write \
+                     `locks: true` below `freeathome:` in configuration.yaml"
+                );
+            }
+        }
         if view.unplaced != std::mem::replace(&mut self.unplaced, view.unplaced)
             && view.unplaced > 0
         {
-            let (things, one) = match view.unplaced {
-                1 => ("one thing of free@home is".to_owned(), "it"),
-                many => (format!("{many} things of free@home are"), "them"),
+            let things = match view.unplaced {
+                1 => "one thing of free@home is".to_owned(),
+                many => format!("{many} things of free@home are"),
             };
             tracing::warn!(
                 target: LOG,
-                "{things} in no room and not shown — give {one} a room in the free@home app"
+                "{things} in no room and not shown — what you want in your home needs a room in the \
+                 free@home app"
             );
         }
         self.shown.show(&view)

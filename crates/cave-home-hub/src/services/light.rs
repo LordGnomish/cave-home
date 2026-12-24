@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `light.turn_on`, `turn_off` and `toggle` (`components/light/__init__.py`).
+//! `light.turn_on`, `turn_off` and `toggle` (`components/light/services.py`).
 //!
 //! | what | fields |
 //! |---|---|
@@ -348,7 +348,7 @@ impl<'a> Modes<'a> {
                     self.with_rgb(red, green, blue, whites)
                 } else {
                     let (x, y) = color::hs_to_xy(hue, saturation);
-                    self.with_xy(x, y)
+                    self.with_xy(x, y, whites)
                 }
             }
             Color::Rgb(red, green, blue) => self.of_rgb(red, green, blue, whites),
@@ -362,7 +362,7 @@ impl<'a> Modes<'a> {
                 } else if self.has_rgb() {
                     self.with_rgb(red, green, blue, whites)
                 } else {
-                    self.with_xy(x, y)
+                    self.with_xy(x, y, whites)
                 }
             }
             Color::Rgbw(..) if self.has("rgbw") => Some(color),
@@ -402,18 +402,19 @@ impl<'a> Modes<'a> {
                 return Some(Color::Hs(hue, saturation));
             }
             let (x, y) = color::rgb_to_xy(red, green, blue);
-            self.with_xy(x, y)
+            self.with_xy(x, y, whites)
         })
     }
 
-    /// A point of the colour space, or at least the white that is next to it.
-    fn with_xy(&self, x: f64, y: f64) -> Option<Color> {
+    /// A point of the colour space, or at least the white that is next to it
+    /// among those the light can show.
+    fn with_xy(&self, x: f64, y: f64, whites: Whites) -> Option<Color> {
         if self.has("xy") {
-            Some(Color::Xy(x, y))
-        } else {
-            let kelvin = || Color::Kelvin(color::xy_to_kelvin(x, y));
-            self.has("color_temp").then(kelvin)
+            return Some(Color::Xy(x, y));
         }
+        let kelvin = color::xy_to_kelvin(x, y);
+        let kelvin = kelvin.min(whites.coldest).max(whites.warmest);
+        self.has("color_temp").then_some(Color::Kelvin(kelvin))
     }
 }
 

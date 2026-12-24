@@ -168,7 +168,7 @@ ours     = "src/service.rs::ServiceRegistry::remove"
 
 [[mapped]]
 upstream = "homeassistant/core.py::ServiceRegistry.async_call"
-ours     = "src/service.rs::ServiceRegistry::call"
+ours     = "src/service.rs::ServiceRegistry::call. Other than there, the event of a call has `***` in place of the `code` that somebody has typed for a lock or an alarm"
 
 [[mapped]]
 upstream = "homeassistant/core.py::ServiceRegistry.has_service"
@@ -300,7 +300,7 @@ ours     = "src/automation/triggers.rs::Trigger::Lasting, src/automation/watch.r
 
 [[mapped]]
 upstream = "homeassistant/util/dt.py::{get_time_zone,now,utcnow}"
-ours     = "src/clock/mod.rs::Clock"
+ours     = "src/clock/mod.rs::Clock — there the zone stands in the settings alone; here a home without one there goes by that of its computer, also when somebody puts that right"
 
 [[mapped]]
 upstream = "homeassistant/util/dt.py::{parse_time,parse_time_expression,find_next_time_expression_time}"
@@ -324,7 +324,7 @@ ours     = "src/clock/moments.rs::SunTime, src/rules/places.rs — by the one ti
 
 [[mapped]]
 upstream = "homeassistant/components/calendar/trigger.py::{SingleEntityEventTrigger,EventStartedTrigger,EventEndedTrigger}"
-ours     = "src/automation/watch/calendars.rs, src/rules/calendars.rs, src/calendar.rs::Calendars — the calendars themselves are those of the home (cave-home-calendar); they are asked once a minute instead of every fifteen, so an event that is new and begins soon counts too; a clock that is set is noticed as for a time of day"
+ours     = "src/automation/watch/calendars.rs, src/rules/calendars.rs, src/calendar.rs::Calendars — the calendars themselves are those of the home (cave-home-calendar); they are asked once a minute instead of every fifteen, so an event that is new and begins soon counts too; a clock that is set is noticed as for a time of day. As in release 2026.12.3 an offset is time that passes, and `offset_type` is only for older rules"
 
 [[mapped]]
 upstream = "homeassistant/components/sun/condition.py::sun"
@@ -598,6 +598,14 @@ ours     = "src/template/seen.rs, src/automation/watch.rs::Watch::ask_every_minu
 upstream = "homeassistant/components/automation/__init__.py::AutomationEntity — a change of its state for each run, which rules can look at"
 ours     = "src/automation/cause.rs, src/automation/watch.rs::is_about_a_run — a deliberate difference: there a rule for every change, or two rules for each other's entities, start themselves without an end (asked of release 2026.5.2); here a rule for every change does not hear of runs, and what follows from a run does not start the same rule again"
 
+[[mapped]]
+upstream = "homeassistant/helpers/template/render_info.py::{ALL_STATES_RATE_LIMIT,DOMAIN_STATES_RATE_LIMIT}, homeassistant/helpers/ratelimit.py"
+ours     = "src/automation/watch.rs::Watch::is_too_soon — once a second for both; there it is a minute for a template over all states"
+
+[[mapped]]
+upstream = "homeassistant/components/automation/__init__.py — rules that start each other by way of what they switch"
+ours     = "src/automation/circles.rs — a deliberate difference: there they go on for ever; here a rule that has started itself 20 times in 10 seconds by the same entity or event does not listen to that for a second, and then once to what it said last, and after thirty of these rests in a row for a minute each; not through a scene or a sensor that follows the lamp, and not when a round takes longer than half a second"
+
 # ---- unmapped (NOT in this crate; tagged for follow-up) ---------------------
 
 [[unmapped]]
@@ -656,7 +664,7 @@ note     = "Rooms are handed to the action, which finds what is in them; the tri
 [[unmapped]]
 area     = "homeassistant/helpers/template/ functions of floors, labels, zones (`closest`, `distance`), integrations, issues, translations (`state_translated`), `slugify`, hashes, `base64`, `pack`, `set`, `tuple`, `as_function`, `macro` files"
 priority = "phase-1b"
-note     = "The reader looks up every name in a template with the engine, also those in quotes behind `map` and `select`, and refuses the ones it does not have, or has with another meaning. The limits of Home Assistant for how often a template over all states is asked are not there."
+note     = "The reader looks up every name in a template with the engine, also those in quotes behind `map` and `select`, and refuses the ones it does not have, or has with another meaning."
 
 [[unmapped]]
 area     = "Python's `a < b < c` in templates, which does not look at `c` when `a < b` does not hold"
@@ -707,6 +715,11 @@ note     = "Who watches over the zones says who has come, not where they were. s
 area     = "homeassistant/components/device_automation"
 priority = "phase-1b"
 note     = "Device-friendly trigger/condition/action layer — needs the device-registry crate first."
+
+[[unmapped]]
+area     = "homeassistant/components/automation/__init__.py::AutomationEntity.async_added_to_hass — a rule that somebody has turned off is off after a restart"
+priority = "phase-1b"
+note     = "It is on again, as its text says. The file of the home has no place for it yet, and an older program could not read one with it."
 
 [[unmapped]]
 area     = "homeassistant/helpers/restore_state"

@@ -70,9 +70,9 @@
 //! |---|---|
 //! | `notify.<person>` | one person, by their name in small letters |
 //! | `notify.family`, `notify.notify` | everybody, or the people in `target` |
-//! | `notify.send_message` | the entities in `entity_id`: `notify.<person>`, `notify.family`; and those in the rooms in `area_id`, as `room` in `notifications.yaml` says |
+//! | `notify.send_message` | the entities in `entity_id`: `notify.<person>`, `notify.family`; and those in the rooms in `area_id`, as `room` in `notifications.yaml` says; without those in `exclude`, which has the same two fields |
 //!
-//! They take what those of Home Assistant 2026.5.2 take. In `data` a person can
+//! They take what those of Home Assistant take. In `data` a person can
 //! have: `priority` (1 to 5, or `min`, `low`, `default`, `high`, `max`),
 //! `importance` or `push: {interruption-level: …}`; `tag`, with which a message
 //! takes the place of the last one with the same, and which the message
@@ -158,7 +158,7 @@
 //! What goes out by other ways is kept on the disk for twelve hours, 200
 //! messages for each way, and tried again after 5 seconds, then 10, up to ten
 //! minutes. The log says when it does not work, when it works again, and which
-//! message was given up. A message can arrive twice when the hub stops while it
+//! message was given up. A message can arrive more than once when the hub stops while it
 //! is on its way, or when a receiver takes long to say that it has it. The others
 //! wait for that for up to 25 seconds.
 //!

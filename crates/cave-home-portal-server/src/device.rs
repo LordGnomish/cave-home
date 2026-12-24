@@ -28,8 +28,7 @@ impl Device {
     /// can show.
     pub fn of(home: &Home, changes: &Changes, id: &str) -> Option<Self> {
         let state = home.states().get(id)?;
-        let (mut shown, reported) = view::tile(&state)?;
-        shown.area = home.entities().area_of(id).map(|room| room.id);
+        let (shown, reported) = view::placed(home, &state)?;
         let mut states = HashMap::from([(shown.id.clone(), reported)]);
         let mut others = Vec::new();
         for entity in home.entities().list() {
@@ -37,7 +36,8 @@ impl Device {
                 continue;
             }
             let state = home.states().get(&entity.entity_id);
-            if let Some((other, reported)) = state.as_ref().and_then(view::tile) {
+            let other = state.and_then(|state| view::placed(home, &state));
+            if let Some((other, reported)) = other {
                 states.insert(other.id.clone(), reported);
                 others.push(other);
             }
@@ -73,7 +73,7 @@ pub fn news(
     id: &str,
 ) -> Option<String> {
     let state = home.states().get(id)?;
-    let (device, reported) = view::tile(&state)?;
+    let (device, reported) = view::placed(home, &state)?;
     if id == shown {
         let when = moment(home.clock(), changes.since(id));
         return Some(panel_changed(pages, &device, Some(&reported), when));
@@ -87,19 +87,12 @@ fn is_one_device(home: &Home, one: &str, other: &str) -> bool {
     device(one).is_some_and(|one| device(other) == Some(one))
 }
 
-/// The moment `then` by `clock`, if there was one.
+/// When something has changed last by `clock`, if it has.
 fn moment(clock: &Clock, then: Option<OffsetDateTime>) -> Option<Moment> {
-    let (now, then) = (clock.now(), clock.show(then?));
-    // Not below zero: somebody may have set the clock back.
-    let days_ago = (now.date() - then.date()).whole_days().try_into();
-    Some(Moment {
-        days_ago: days_ago.unwrap_or(0),
-        year: then.year(),
-        month: then.month().into(),
-        day: then.day(),
-        hour: then.hour(),
-        minute: then.minute(),
-    })
+    let moment = view::moment(clock, then?);
+    // Not tomorrow: somebody may have set the clock back.
+    let days_ago = moment.days_ago.max(0);
+    Some(Moment { days_ago, ..moment })
 }
 
 #[cfg(test)]

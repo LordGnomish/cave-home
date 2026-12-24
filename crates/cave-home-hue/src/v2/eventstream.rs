@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 cave-home contributors
-// Source: home-assistant-libs/aiohue@394aa9394838841bbd5358d78edc140766db127c aiohue/v2/controllers/events.py
+// Source: home-assistant-libs/aiohue aiohue/v2/controllers/events.py
 //! Live Server-Sent Events client for the Hue CLIP v2 EventStream.
 //!
 //! The bridge pushes state changes over a long-lived `GET
