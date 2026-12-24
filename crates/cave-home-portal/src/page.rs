@@ -26,6 +26,7 @@ mod alarm;
 mod days;
 mod device;
 mod energy;
+mod list;
 mod names;
 mod new_devices;
 mod player;
@@ -56,6 +57,7 @@ pub(crate) use alarm::ALARM;
 pub use days::{Day, DaysView, Planned};
 pub use device::DeviceView;
 pub use energy::{Column, Energies, Part, Time, When};
+pub use list::{Due, ListEntry, ListLink, ListView};
 pub use new_devices::NewDevicesView;
 pub use room::RoomView;
 
@@ -108,6 +110,8 @@ pub struct HomeView<'a> {
     pub device_sign_in: DeviceSignIn<'a>,
     /// Whether the home has a calendar. Then there is a way to [`Pages::days`].
     pub has_calendars: bool,
+    /// The lists of the home. There is a way to each of them ([`Pages::list_page`]).
+    pub lists: &'a [ListLink],
 }
 
 /// What a person enters in the settings of a device, so that it finds the
@@ -327,9 +331,7 @@ impl Pages<'_> {
                 }
             });
             body.element("main", &[], |main| {
-                if view.has_calendars {
-                    self.way_to_the_days(main);
-                }
+                self.ways_to_plans(main, view);
                 if sections.is_empty() {
                     self.first_device(main, view.device_sign_in);
                     self.way_to_new_devices(main);

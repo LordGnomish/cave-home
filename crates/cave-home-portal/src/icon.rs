@@ -91,6 +91,12 @@ pub fn drawing(name: &str, on: bool) -> &'static str {
         ("door", _) => {
             r#"<path d="M3.4 20.4h17.2M6.4 20.4V5a1.8 1.8 0 0 1 1.8-1.8h7.6A1.8 1.8 0 0 1 17.6 5v15.4M14 12.2h.1"/>"#
         }
+        ("list", _) => {
+            r#"<path d="M9.4 6.6h10.2M9.4 12h10.2M9.4 17.4h10.2M4.6 6.6h1M4.6 12h1M4.6 17.4h1"/>"#
+        }
+        ("to-tick", _) => r#"<circle cx="12" cy="12" r="8.4"/>"#,
+        ("ticked", _) => r#"<circle cx="12" cy="12" r="8.4"/><path d="M8.2 12.2l2.7 2.7 5-5.4"/>"#,
+        ("cross", _) => r#"<path d="M7 7l10 10M17 7L7 17"/>"#,
         ("calendar", _) => {
             r#"<path d="M4.4 6.2h15.2v13.4H4.4zM4.4 10.4h15.2M8.4 3.8v3.6M15.6 3.8v3.6"/>"#
         }
@@ -120,7 +126,7 @@ mod tests {
         }
         // The rooms the documentation of `Area` names, and the view for what
         // has no room (autogen.rs).
-        for room in ["sofa", "bed", "kitchen", "door", "dots", "calendar"] {
+        for room in ["sofa", "bed", "kitchen", "door", "dots", "calendar", "list"] {
             let shapes = drawing(room, false);
             assert!(!seen.contains(&shapes), "{room}");
             seen.push(shapes);

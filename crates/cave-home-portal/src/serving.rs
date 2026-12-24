@@ -17,6 +17,8 @@
 //! | `GET` [`Time::path`] | [`Pages::energy`], with [`PAGE_HEADERS`] |
 //! | `GET` [`NEW_DEVICES`] | [`Pages::new_devices`], with [`PAGE_HEADERS`] |
 //! | `GET` [`DAYS`] | [`Pages::days`], with [`PAGE_HEADERS`] |
+//! | `GET` [`list_at`] | [`Pages::list_page`], with [`PAGE_HEADERS`] |
+//! | `POST` [`list_at`] with a word of [`ListWish`] as its [`field::ACTION`], [`field::TOKEN`], and [`field::NAME`] for one more or [`field::ENTRY`] for one that is there | `303 See Other` to the same address, or as for [`ACTION`] |
 //! | `GET` [`SIGN_OUT`] | [`Pages::sign_out`], with [`PAGE_HEADERS`] |
 //! | `POST` [`SIGN_OUT`] with a word of [`SignOut`] as its [`field::ACTION`], and [`field::TOKEN`] | `303 See Other` to [`SIGN_IN`], or as for [`ACTION`] |
 //! | `GET` [`EVENTS`] | the events of [`crate::live`] for the home, with [`EVENT_HEADERS`] |
@@ -26,7 +28,7 @@
 //! | `GET` of an address [`file()`] knows | the file, with [`File::headers`]; without a sign-in, the page for signing in needs them too |
 //!
 //! Somebody who has to sign in first is sent to [`SIGN_IN`] with `303 See
-//! Other`, from [`HOME`], [`DAYS`], [`ACTION`], [`EVENTS`] and every
+//! Other`, from [`HOME`], [`DAYS`], [`list_at`], [`ACTION`], [`EVENTS`] and every
 //! [`Address`] alike: the script of the page follows and opens the sign-in.
 //!
 //! No page is the answer to a form that a browser sends by itself: nobody could
@@ -46,6 +48,7 @@
 //! [`Pages::room`]: crate::page::Pages::room
 //! [`Pages::new_devices`]: crate::page::Pages::new_devices
 //! [`Pages::days`]: crate::page::Pages::days
+//! [`Pages::list_page`]: crate::page::Pages::list_page
 //! [`Pages::sign_out`]: crate::page::Pages::sign_out
 //! [`Time::path`]: crate::page::Time::path
 //! [`Pages::energy`]: crate::page::Pages::energy
@@ -93,6 +96,13 @@ pub const ENERGY: &str = "/energy";
 
 /// The page with what is in the calendars for the next days.
 pub const DAYS: &str = "/days";
+
+/// In front of the id of a list.
+const LIST: &str = "/list/";
+
+/// How many characters an entry can have that somebody writes on the page of a
+/// list.
+pub const LONGEST_ENTRY: usize = 200;
 
 /// The page for signing out, and where its forms go.
 pub const SIGN_OUT: &str = "/sign-out";
@@ -257,8 +267,10 @@ pub mod field {
     /// The form token the server gave with the page.
     pub const TOKEN: &str = "token";
     /// The name of the person who signs in, or another one for a device or a
-    /// room.
+    /// room, or what a new entry of a list says.
     pub const NAME: &str = "name";
+    /// The id of an entry of a list.
+    pub const ENTRY: &str = "entry";
     /// The id of the room a device is to be in, empty for none.
     pub const ROOM: &str = "room";
     /// The name of a room that is to be made for a device, if it is not empty.
@@ -268,6 +280,61 @@ pub mod field {
     pub const OTHERS: &str = "others";
     /// The password of the person who signs in.
     pub const PASSWORD: &str = "password";
+}
+
+/// Where the page of the list `id` is, and where its forms go. The id is that of
+/// `todo.<id>`.
+#[must_use]
+pub fn list_at(id: &str) -> String {
+    format!("{LIST}{id}")
+}
+
+/// The id of the list whose page is at `path`.
+#[must_use]
+pub fn list_of(path: &str) -> Option<&str> {
+    let id = path.strip_prefix(LIST)?;
+    let is_letter = |letter: u8| letter.is_ascii_lowercase() || b"0123456789_".contains(&letter);
+    (!id.is_empty() && id.bytes().all(is_letter)).then_some(id)
+}
+
+/// What somebody can do on the page of a list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListWish {
+    /// One more entry.
+    Add,
+    TickOff,
+    PutBack,
+    Remove,
+    /// Everything that is ticked off.
+    RemoveDone,
+}
+
+impl ListWish {
+    pub const ALL: [Self; 5] = [
+        Self::Add,
+        Self::TickOff,
+        Self::PutBack,
+        Self::Remove,
+        Self::RemoveDone,
+    ];
+
+    /// The word for it in a form ([`field::ACTION`]).
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Add => "add",
+            Self::TickOff => "tick-off",
+            Self::PutBack => "put-back",
+            Self::Remove => "remove",
+            Self::RemoveDone => "remove-done",
+        }
+    }
+
+    /// What `word` from a form asks for.
+    #[must_use]
+    pub fn from_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|one| one.word() == word)
+    }
 }
 
 /// Where somebody can sign out.

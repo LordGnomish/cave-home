@@ -46,7 +46,7 @@ pub fn some_entries() -> Vec<ListEntry> {
 
 pub fn page_of_a_list(entries: Option<&[ListEntry]>, lang: Lang) -> Result<Element, String> {
     let theme = Theme::default_in(lang);
-    html::document(&pages(&theme, lang).list(&view(entries)))
+    html::document(&pages(&theme, lang).list_page(&view(entries)))
 }
 
 const fn view(entries: Option<&[ListEntry]>) -> ListView<'_> {
@@ -112,15 +112,13 @@ fn somebody_can_add_tick_off_and_remove() -> TestResult {
 #[test]
 fn every_button_names_its_entry() -> TestResult {
     let page = page_of_a_list(Some(&some_entries()), Lang::En)?;
-    let labels: Vec<_> = page
-        .all("button")
-        .into_iter()
-        .map(|button| {
-            button
-                .get("aria-label")
-                .map_or_else(|| button.words(), str::to_owned)
-        })
-        .collect();
+    let label = |button: &Element| {
+        let unseen = button.all_with_class("unseen");
+        unseen
+            .first()
+            .map_or_else(|| button.words(), |one| one.words())
+    };
+    let labels: Vec<_> = page.all("button").into_iter().map(label).collect();
     assert_eq!(
         labels,
         [
@@ -134,6 +132,16 @@ fn every_button_names_its_entry() -> TestResult {
             "Remove everything that is done",
         ]
     );
+    // What stands below the name is a part of the button, for the ear as well.
+    let first = page.all_with_class("tick");
+    let first = first.first().ok_or("no button")?;
+    assert_eq!(first.get("aria-label"), None);
+    let more: Vec<_> = first
+        .all_with_class("more")
+        .into_iter()
+        .map(Element::words)
+        .collect();
+    assert_eq!(more, ["by tomorrow, 9:30", "Zimmer-A"]);
     Ok(())
 }
 
@@ -224,7 +232,7 @@ fn a_list_that_is_too_long_for_a_page_says_so() -> TestResult {
             is_all,
             ..view(Some(&entries))
         };
-        let page = html::document(&pages(&theme, Lang::En).list(&view))?;
+        let page = html::document(&pages(&theme, Lang::En).list_page(&view))?;
         let says = page.only("main")?.words();
         assert_eq!(
             says.contains(words::MORE_ON_THE_LIST.text(Lang::En)),
@@ -243,7 +251,7 @@ fn the_page_says_why_nothing_has_changed() -> TestResult {
         refused,
         ..pages(&theme, Lang::En)
     };
-    let page = html::document(&pages.list(&view(Some(&[]))))?;
+    let page = html::document(&pages.list_page(&view(Some(&[]))))?;
     let mut said = page.everything();
     said.retain(|one| one.get("role") == Some("alert"));
     let said: Vec<_> = said.into_iter().map(Element::words).collect();

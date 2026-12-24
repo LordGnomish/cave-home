@@ -1838,7 +1838,7 @@ pub const NEXT_DAYS: Words = Words {
     tr: "Önümüzdeki günler",
 };
 
-/// What the link to it is about, for a screen reader, and in place of a name.
+/// In place of the name of a calendar that has none.
 pub const CALENDAR: Words = Words {
     en: "Calendar",
     de: "Kalender",
@@ -1967,6 +1967,106 @@ pub(crate) const WEEKDAYS: [Words; 7] = [
     WHOLE_SATURDAY,
     WHOLE_SUNDAY,
 ];
+
+// ---- the lists ---------------------------------------------------------------
+
+/// What the links to the next days and to the lists are, for a screen reader.
+pub const PLANS: Words = Words {
+    en: "Calendars and lists",
+    de: "Kalender und Listen",
+    tr: "Takvimler ve listeler",
+};
+
+/// In place of the name of a list that has none.
+pub const LIST: Words = Words {
+    en: "List",
+    de: "Liste",
+    tr: "Yapılacaklar",
+};
+
+/// The field for one more entry of a list.
+pub const NEW_ENTRY: Words = Words {
+    en: "What is missing?",
+    de: "Was fehlt noch?",
+    tr: "Ne eksik?",
+};
+
+/// The button next to it.
+pub const ADD: Words = Words {
+    en: "Add",
+    de: "Hinzufügen",
+    tr: "Ekle",
+};
+
+/// The button of an entry that is left, for a screen reader.
+pub const TICK_OFF: Words = Words {
+    en: "Tick off {}",
+    de: "{} abhaken",
+    tr: "Yapıldı: {}",
+};
+
+/// The same for one that is done.
+pub const PUT_BACK: Words = Words {
+    en: "Put {} back on the list",
+    de: "{} wieder auf die Liste setzen",
+    tr: "Listeye geri koy: {}",
+};
+
+/// The button that takes an entry out of the list, for a screen reader.
+pub const REMOVE_ENTRY: Words = Words {
+    en: "Remove {}",
+    de: "{} entfernen",
+    tr: "Sil: {}",
+};
+
+/// Until when something is to be done.
+pub const BY: Words = Words {
+    en: "by {}",
+    de: "bis {}",
+    tr: "en geç {}",
+};
+
+/// That day is today.
+pub const THIS_DAY: Words = Words {
+    en: "today",
+    de: "heute",
+    tr: "bugün",
+};
+
+/// What is ticked off.
+pub const DONE: Words = Words {
+    en: "Done",
+    de: "Erledigt",
+    tr: "Tamamlananlar",
+};
+
+/// The button that takes all of that out of the list.
+pub const REMOVE_DONE: Words = Words {
+    en: "Remove everything that is done",
+    de: "Alles Erledigte entfernen",
+    tr: "Tamamlananları sil",
+};
+
+/// Nothing is left.
+pub const NOTHING_ON_THE_LIST: Words = Words {
+    en: "There is nothing left on this list.",
+    de: "Auf dieser Liste ist nichts mehr offen.",
+    tr: "Bu listede bekleyen bir şey yok.",
+};
+
+/// The home cannot read the file of the list.
+pub const SILENT_LIST: Words = Words {
+    en: "This list cannot be opened right now. Nothing in it is lost. Whoever looks after your hub finds the reason in its log.",
+    de: "Diese Liste lässt sich gerade nicht öffnen. Es ist nichts daraus verloren. Wer sich um deinen Hub kümmert, findet den Grund in seinem Protokoll.",
+    tr: "Bu liste şu anda açılamıyor. İçindekiler kaybolmadı. Hub'ınla ilgilenen kişi nedenini günlüğünde bulur.",
+};
+
+/// More than fits on the page.
+pub const MORE_ON_THE_LIST: Words = Words {
+    en: "There is more on this list than fits on this page.",
+    de: "Auf dieser Liste steht mehr, als auf diese Seite passt.",
+    tr: "Bu listede bu sayfaya sığandan fazlası var.",
+};
 
 /// Every text, in the order of the table in docs/ui-language.md.
 pub const ALL: &[Words] = &[
@@ -2243,6 +2343,20 @@ pub const ALL: &[Words] = &[
     NOTHING_PLANNED,
     SILENT_CALENDAR,
     MORE_PLANNED,
+    PLANS,
+    LIST,
+    NEW_ENTRY,
+    ADD,
+    TICK_OFF,
+    PUT_BACK,
+    REMOVE_ENTRY,
+    BY,
+    THIS_DAY,
+    DONE,
+    REMOVE_DONE,
+    NOTHING_ON_THE_LIST,
+    SILENT_LIST,
+    MORE_ON_THE_LIST,
 ];
 
 #[cfg(test)]

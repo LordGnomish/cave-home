@@ -4,6 +4,7 @@
 mod days;
 mod device;
 mod energy;
+mod list;
 mod new_devices;
 mod room;
 mod sign_out;
@@ -109,6 +110,7 @@ impl Site {
                         Some(page) => self.events(reader, page, request.method() == Method::HEAD),
                         None => reader.problem(Problem::NoPage),
                     },
+                    path if serving::list_of(path).is_some() => self.list(&reader, path).await,
                     path => match (Address::of(path), Time::of(path)) {
                         (Some(Address::Device(id)), _) => self.device(&reader, &id),
                         (Some(Address::Room(id)), _) => self.room(&reader, &id),
@@ -127,6 +129,9 @@ impl Site {
                 serving::SIGN_IN => self.sign_in(address, reader, &host, request).await,
                 serving::SIGN_OUT => self.sign_out(&reader, &host, request).await,
                 serving::ACTION => self.action(reader, &host, request, Address::Home).await,
+                path if serving::list_of(path).is_some() => {
+                    self.write_on_a_list(&reader, &host, request).await
+                }
                 path => match Address::of(path) {
                     Some(page @ (Address::Device(_) | Address::Room(_))) => {
                         self.action(reader, &host, request, page).await
@@ -188,6 +193,7 @@ impl Site {
                 password_file: &self.password_file,
             },
             has_calendars: crate::days::are_there(&self.home),
+            lists: &crate::lists::links(&self.home),
         });
         self.kept(answer::page(StatusCode::OK, html), &signed_in)
     }
@@ -382,7 +388,9 @@ async fn form(request: Request<Incoming>, cookies: &[Cookie]) -> Option<Form> {
 /// Whether there is a page at `path` that somebody can come back to from a
 /// form.
 fn has_forms(path: &str) -> bool {
-    [serving::SIGN_IN, serving::SIGN_OUT].contains(&path) || Address::of(path).is_some()
+    [serving::SIGN_IN, serving::SIGN_OUT].contains(&path)
+        || Address::of(path).is_some()
+        || serving::list_of(path).is_some()
 }
 
 /// Whether a browser with these `headers` will show the answer. It asks for a

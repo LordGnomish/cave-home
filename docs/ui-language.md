@@ -344,7 +344,7 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … | Cmt | Sat | Sa |
 | … | Paz | Sun | So |
 | Page with what is in the calendars: heading, link at the top of the home | Önümüzdeki günler | The next days | Die nächsten Tage |
-| … what the link is about, for a screen reader; a calendar without a name | Takvim | Calendar | Kalender |
+| … a calendar without a name | Takvim | Calendar | Kalender |
 | … before the date: this day | Bugün | Today | Heute |
 | … the day after it | Yarın | Tomorrow | Morgen |
 | … with the date: the day of the week | Pazartesi | Monday | Montag |
@@ -362,6 +362,20 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … nothing in any calendar | Önümüzdeki iki hafta için bir plan yok. | Nothing is planned for the next two weeks. | In den nächsten zwei Wochen ist nichts geplant. |
 | … a calendar that cannot be read | {} şu anda açılamıyor. İçindekiler burada eksik. | {} cannot be reached right now. Its entries are missing here. | {} ist gerade nicht erreichbar. Die Einträge daraus fehlen hier. |
 | … more than fits on it | Takvimlerinde bu sayfaya sığandan fazlası var. | There is more in your calendars than fits on this page. | In deinen Kalendern steht mehr, als auf diese Seite passt. |
+| Links at the top of the home to the next days and to the lists, for a screen reader | Takvimler ve listeler | Calendars and lists | Kalender und Listen |
+| A list without a name | Yapılacaklar | List | Liste |
+| List: the field for one more entry | Ne eksik? | What is missing? | Was fehlt noch? |
+| … the button for it | Ekle | Add | Hinzufügen |
+| … the button of an entry that is left, for a screen reader | Yapıldı: {} | Tick off {} | {} abhaken |
+| … of one that is done | Listeye geri koy: {} | Put {} back on the list | {} wieder auf die Liste setzen |
+| … the button that takes an entry out, for a screen reader | Sil: {} | Remove {} | {} entfernen |
+| … until when, with a day or a time | en geç {} | by {} | bis {} |
+| … the day is this one | bugün | today | heute |
+| … heading of what is ticked off | Tamamlananlar | Done | Erledigt |
+| … the button that takes all of that out | Tamamlananları sil | Remove everything that is done | Alles Erledigte entfernen |
+| … nothing is left | Bu listede bekleyen bir şey yok. | There is nothing left on this list. | Auf dieser Liste ist nichts mehr offen. |
+| … the list cannot be read | Bu liste şu anda açılamıyor. İçindekiler kaybolmadı. Hub'ınla ilgilenen kişi nedenini günlüğünde bulur. | This list cannot be opened right now. Nothing in it is lost. Whoever looks after your hub finds the reason in its log. | Diese Liste lässt sich gerade nicht öffnen. Es ist nichts daraus verloren. Wer sich um deinen Hub kümmert, findet den Grund in seinem Protokoll. |
+| … more than fits on the page | Bu listede bu sayfaya sığandan fazlası var. | There is more on this list than fits on this page. | Auf dieser Liste steht mehr, als auf diese Seite passt. |
 
 ## Words about the protected connection
 
