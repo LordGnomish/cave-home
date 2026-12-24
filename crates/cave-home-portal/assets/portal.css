@@ -1367,3 +1367,44 @@ code {
 .card li {
   margin: 0.5rem 0;
 }
+
+/* What the hub has found: one below the other, with a line between them. */
+.found {
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.found li {
+  margin: 0;
+  padding: 0.875rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.found h2 {
+  margin: 0;
+  padding: 0;
+  color: var(--ink);
+  font-size: 1rem;
+}
+
+.found p {
+  margin-top: 0.25rem;
+  color: var(--quiet);
+}
+
+.found a {
+  display: inline-block;
+  padding: 0.75rem 0;
+  color: inherit;
+}
+
+.card dl {
+  margin: 0.5rem 0 1rem;
+}
+
+.to-new-devices a {
+  display: inline-block;
+  padding: 0.75rem 0;
+  color: inherit;
+}

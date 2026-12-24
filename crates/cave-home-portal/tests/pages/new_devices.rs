@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What the hub has found and is not in the home yet.
+
+use crate::{DEVICE_SIGN_IN, States, TestResult, furnished, html, page_of, pages};
+use cave_home_portal::area::Home;
+use cave_home_portal::label::Lang;
+use cave_home_portal::newcomer::{Needs, NewDevice, Search, Sort};
+use cave_home_portal::page::NewDevicesView;
+use cave_home_portal::serving;
+use cave_home_portal::theme::Theme;
+use cave_home_portal::words;
+
+/// The page about what this `search` has found.
+pub fn page_of_new_devices(search: &Search, lang: Lang) -> Result<html::Element, String> {
+    let theme = Theme::default_in(lang);
+    html::document(&pages(&theme, lang).new_devices(&NewDevicesView {
+        search,
+        device_sign_in: DEVICE_SIGN_IN,
+    }))
+}
+
+/// One of each sort, and somebody has to do something else for each.
+pub fn everything() -> Search {
+    let needs = [
+        Needs::Nothing,
+        Needs::Button,
+        Needs::Code,
+        Needs::SignIn,
+        Needs::Key,
+        Needs::ItsSettings("http://192.0.2.31".to_owned()),
+        Needs::NewerHub,
+    ];
+    let sorts = Sort::ALL.into_iter().zip(needs.into_iter().cycle());
+    let devices = sorts.map(|(sort, needs)| NewDevice {
+        sort,
+        name: Some("Ding-1".to_owned()),
+        needs,
+    });
+    Search::Found(devices.collect())
+}
+
+/// A bridge, and nothing else.
+pub fn bridge() -> Search {
+    Search::Found(vec![one(Sort::HueBridge, Some("Ding-1"), Needs::Button)])
+}
+
+fn one(sort: Sort, name: Option<&str>, needs: Needs) -> NewDevice {
+    NewDevice {
+        sort,
+        name: name.map(str::to_owned),
+        needs,
+    }
+}
+
+#[test]
+fn each_new_device_says_what_it_is_and_what_somebody_has_to_do() -> TestResult {
+    let search = Search::Found(vec![
+        one(Sort::HueBridge, Some("Ding-1"), Needs::Button),
+        one(Sort::Lights, None, Needs::Nothing),
+        one(Sort::Camera, Some("Ding-3"), Needs::NewerHub),
+        one(Sort::Device, Some("Ding-4"), Needs::Code),
+    ]);
+    for lang in Lang::ALL {
+        let page = page_of_new_devices(&search, lang)?;
+        assert_eq!(page.only("h1")?.words(), words::NEW_DEVICES.text(lang));
+        let found = page.all("li");
+        let [bridge, strip, camera, lamp] = found.as_slice() else {
+            return Err(format!("{} devices", found.len()).into());
+        };
+        let says = |device: &html::Element, words: words::Words| {
+            let text = words.text(lang);
+            assert!(device.words().contains(text), "{text:?}");
+        };
+        says(bridge, words::HUE_BRIDGE);
+        says(bridge, words::NEEDS_THE_BUTTON);
+        assert!(bridge.words().contains("Ding-1"));
+        says(camera, words::NEEDS_A_NEWER_HUB);
+        says(lamp, words::NEEDS_THE_CODE);
+        // There is nothing to say about a strip, not even a name.
+        assert_eq!(strip.words(), words::LIGHTS.text(lang));
+        // The page cannot add one, and says who can.
+        says(page.only("main")?, words::WHO_ADDS_THEM);
+        assert_eq!(page.all("form").len(), 0);
+    }
+    Ok(())
+}
+
+/// Who could add them is of no use for what nobody can add, or anybody.
+#[test]
+fn nobody_is_sent_to_the_hub_for_nothing() -> TestResult {
+    let at_device = Needs::ItsSettings("http://192.0.2.31".to_owned());
+    for needs in [at_device, Needs::NewerHub] {
+        let search = Search::Found(vec![one(Sort::Device, Some("Ding-1"), needs)]);
+        let page = page_of_new_devices(&search, Lang::En)?;
+        let says = page.only("main")?.words();
+        assert!(!says.contains(words::WHO_ADDS_THEM.text(Lang::En)));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_device_that_signs_in_by_itself_has_a_link_and_what_to_enter() -> TestResult {
+    let address = "http://192.0.2.31";
+    let needs = || Needs::ItsSettings(address.to_owned());
+    let search = Search::Found(vec![
+        one(Sort::Device, Some("Ding-1"), needs()),
+        one(Sort::Device, Some("Ding-2"), needs()),
+    ]);
+    for lang in Lang::ALL {
+        let page = page_of_new_devices(&search, lang)?;
+        let first = page.all("li").into_iter().next().ok_or("no device")?;
+        let link = first.only("a")?;
+        assert_eq!(link.get("href"), Some(address));
+        assert!(link.words().contains(words::ITS_SETTINGS.text(lang)));
+        // It is the same for all of them, so it is there once.
+        let facts = page.only("dl")?.words();
+        for fact in [
+            DEVICE_SIGN_IN.address,
+            DEVICE_SIGN_IN.name,
+            DEVICE_SIGN_IN.password_file,
+        ] {
+            assert!(facts.contains(fact), "{fact}");
+        }
+    }
+    let search = Search::Found(vec![one(Sort::HueBridge, None, Needs::Button)]);
+    assert_eq!(page_of_new_devices(&search, Lang::En)?.all("dl").len(), 0);
+    Ok(())
+}
+
+/// Each of them is something else for the person who waits for a device.
+#[test]
+fn an_empty_list_says_why() -> TestResult {
+    for lang in Lang::ALL {
+        for (search, expected) in [
+            (Search::Found(Vec::new()), words::NOTHING_NEW),
+            (Search::NotYet, words::STILL_LOOKING),
+            (Search::Off, words::DOES_NOT_LOOK),
+        ] {
+            let page = page_of_new_devices(&search, lang)?;
+            assert_eq!(page.all("li").len(), 0);
+            let says = page.only("main")?.words();
+            assert!(says.contains(expected.text(lang)), "{says}");
+            let back = page.only("a")?;
+            assert_eq!(back.get("href"), Some(serving::HOME));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn what_a_device_calls_itself_is_only_text() -> TestResult {
+    let name = "<a href=\"http://example.org\">Ding</a>";
+    let search = Search::Found(vec![one(Sort::Camera, Some(name), Needs::SignIn)]);
+    let page = page_of_new_devices(&search, Lang::En)?;
+    let device = page.only("li")?;
+    assert_eq!(device.all("a").len(), 0);
+    assert!(device.words().contains(name));
+    // A name with nothing to see is none.
+    let search = Search::Found(vec![one(Sort::Camera, Some(" \u{200b}"), Needs::Nothing)]);
+    let page = page_of_new_devices(&search, Lang::En)?;
+    assert_eq!(page.only("li")?.words(), words::CAMERA.text(Lang::En));
+    Ok(())
+}
+
+#[test]
+fn the_home_leads_there_with_and_without_a_device() -> TestResult {
+    let (home, states) = furnished();
+    for (home, states) in [(&home, &states), (&Home::new(), &States::new())] {
+        let page = page_of(home, states, Lang::De)?;
+        let links = page.only("main")?.all("a");
+        let mut links = links
+            .iter()
+            .filter(|link| link.get("href") == Some(serving::NEW_DEVICES));
+        let link = links.next().ok_or("no link")?;
+        assert_eq!(link.words(), words::NEW_DEVICES.text(Lang::De));
+        assert!(links.next().is_none());
+    }
+    Ok(())
+}

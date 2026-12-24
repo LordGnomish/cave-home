@@ -73,6 +73,7 @@ pub mod memory;
 pub mod messaging;
 pub mod names;
 mod network;
+mod newcomers;
 pub mod node;
 pub mod options;
 pub mod orders;

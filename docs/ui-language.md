@@ -242,6 +242,27 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … button for this phone, tablet or computer | Buradan çıkış yap | Sign out here | Hier abmelden |
 | … button for all of them | Her yerden çıkış yap | Sign out everywhere | Überall abmelden |
 | … below the buttons | Her yer: bütün telefonlar, tabletler ve bilgisayarlar. Şifreyi bilen herkes yeniden giriş yapabilir. | Everywhere means every phone, every tablet and every computer. Whoever knows the password can sign in again. | Überall heißt: auf jedem Handy, jedem Tablet und jedem Computer. Wer das Passwort kennt, kann sich wieder anmelden. |
+| New devices: heading, link at the end of the home | Yeni cihazlar | New devices | Neue Geräte |
+| What a new device is | Hue köprüsü | Hue bridge | Hue Bridge |
+| … | LED şerit | LED strip | LED-Streifen |
+| … it does not say which of these | Lamba, priz ya da başka bir cihaz | Lamp, socket or other device | Lampe, Steckdose oder anderes Gerät |
+| … built into the walls | Evin ışık anahtarları ve panjurları | Light switches and blinds of the house | Lichtschalter und Rollläden des Hauses |
+| … | Güneş paneli invertörü | Solar inverter | Wechselrichter der Solaranlage |
+| … | Robot süpürge | Robot vacuum | Saugroboter |
+| … | Kapı zili | Doorbell | Türklingel |
+| … | Güvenlik kamerası | Camera | Kamera |
+| … | Wi-Fi cihazı | Device for your Wi-Fi | Gerät für dein WLAN |
+| … | Lambalar ve sensörler için USB çubuğu | USB stick for lamps and sensors | USB-Stick für Lampen und Sensoren |
+| What somebody has to do to add it | Eklemek için birinin üzerindeki düğmeye basması gerekir. | To add it, somebody has to press the button on it. | Zum Hinzufügen muss jemand den Knopf darauf drücken. |
+| … | Eklemek için etiketindeki ya da kılavuzundaki kod gerekir. | To add it, you need the code on its label or in its instructions. | Zum Hinzufügen brauchst du den Code auf seinem Etikett oder in seiner Anleitung. |
+| … | Eklemek için kendi uygulamasındaki kullanıcı adı ve şifre gerekir. | To add it, you need the name and the password for its own app. | Zum Hinzufügen brauchst du den Namen und das Passwort für seine eigene App. |
+| … | Eklemek için cihazın anahtarı gerekir. O, cihazı kuran kişidedir. | To add it, you need its key. Whoever set it up has that. | Zum Hinzufügen brauchst du seinen Schlüssel. Den hat, wer es eingerichtet hat. |
+| … nothing helps | Hub'ın bunu henüz ekleyemiyor. | Your hub cannot take this in yet. | Das kann dein Hub noch nicht aufnehmen. |
+| … link; the address of the hub and the rest are below the list | Ayarlarını aç | Open its settings | Einstellungen öffnen |
+| New devices: below the list | Bu sayfa yalnızca neler olduğunu gösterir. Eklemeyi hub'ınla ilgilenen kişi yapabilir: hub'daki “sudo cave-home found” komutu nasıl yapılacağını söyler. | This page only shows what is there. Whoever looks after your hub can add it: the command “sudo cave-home found” on the hub says how. | Diese Seite zeigt nur, was da ist. Hinzufügen kann es, wer sich um deinen Hub kümmert: Der Befehl „sudo cave-home found“ auf dem Hub sagt, wie. |
+| New devices: there are none | Evde yeni bir şey yok. | There is nothing new at home. | Es ist nichts Neues im Zuhause. |
+| … the hub has not looked yet | Hub'ın hâlâ arıyor. Bir dakika sonra bu sayfayı yeniden aç. | Your hub is still looking. Open this page again in a minute. | Dein Hub sucht noch. Öffne diese Seite in einer Minute noch einmal. |
+| … nobody looks | Hub'ın yeni cihaz aramıyor. Ayarlarında öyle yazıyor. | Your hub does not look for new devices. Its settings say so. | Dein Hub sucht nicht nach neuen Geräten. So steht es in seinen Einstellungen. |
 | Link on every page about a problem | Ana sayfaya dön | Back to your home | Zurück zu deinem Zuhause |
 | No page at this address | Böyle bir sayfa yok | This page does not exist | Diese Seite gibt es nicht |
 | … what to do | Ana sayfaya dön ve oradan devam et. | Go back to your home and start from there. | Geh zurück zu deinem Zuhause und fang dort an. |
@@ -384,6 +405,7 @@ because the log puts `cave-home:` in front of it.
 | Wrong password | {} adresinden birisi evinin sayfasına giriş yapamadı: şifre yanlıştı | somebody at {} could not sign in to your home: the password was wrong | jemand mit der Adresse {} konnte sich nicht auf der Seite deines Zuhauses anmelden: Das Passwort war falsch |
 | … more than once since the last line | {} adresinden birisi evinin sayfasına giriş yapamadı: şifre yanlıştı ({} kez) | somebody at {} could not sign in to your home: the password was wrong ({} times) | jemand mit der Adresse {} konnte sich nicht auf der Seite deines Zuhauses anmelden: Das Passwort war falsch ({}-mal) |
 | A button on the page did not work | evinin sayfasındaki bir düğme işe yaramadı: {} | a button on the page of your home did not work: {} | ein Knopf auf der Seite deines Zuhauses hat nicht funktioniert: {} |
+| The page about new devices has nothing to show | evinin sayfası yeni ne olduğunu gösteremiyor: {} | the page of your home cannot show what is new: {} | die Seite deines Zuhauses kann nicht zeigen, was neu ist: {} |
 | No room for anybody else at the moment | şu anda evinin sayfasını başka kimse açamıyor; evin denemeye devam ediyor, bu durum geçmezse hub'ını yeniden başlat | nobody else can open the page of your home at the moment; your home keeps trying, and if this does not pass, restart your hub | im Moment kann niemand sonst die Seite deines Zuhauses öffnen; dein Zuhause versucht es weiter, und wenn das nicht vorbeigeht, starte deinen Hub neu |
 | The page has another name than the home it asks for | {} sayfasındaki bir giriş ya da düğme işe yaramadı, çünkü evini {} adıyla istedi; ikisi de evinse önündeki proxy adı (`Host`) olduğu gibi iletmeli | a sign-in or a button on the page {} did nothing, because it asked for your home as {}; if both are your home, the proxy in front of it has to pass on the name (`Host`) as it is | eine Anmeldung oder ein Knopf auf der Seite {} hat nichts bewirkt, weil sie dein Zuhause als {} aufgerufen hat; wenn beides dein Zuhause ist, muss der Proxy davor den Namen (`Host`) unverändert weitergeben |
 | The page was opened under a name the home does not know | birisi evinin sayfasını {} adıyla açtı, evin bu adı tanımıyor; ad seninse configuration.yaml dosyasında `external_url`den sonra yaz, değilse başka biri bu adı evine yönlendiriyor | somebody has opened the page of your home as {}, a name your home does not know; if it is yours, write it after `external_url` in configuration.yaml, and if not, somebody else has it lead to your home | jemand hat die Seite deines Zuhauses als {} geöffnet, und diesen Namen kennt dein Zuhause nicht; wenn es deiner ist, trage ihn in configuration.yaml hinter `external_url` ein, und wenn nicht, lässt ihn jemand anderes zu deinem Zuhause führen |
@@ -495,6 +517,7 @@ What to do with it, behind what it is and where:
 | evine eklemek için {} adresindeki ayarlarını aç ve oraya hub'ını gir | to take it in, open its settings at {} and enter your hub there | öffne seine Einstellungen unter {} und trage dort deinen Hub ein, um es aufzunehmen |
 | evine eklemek için yapman gerekenler {} sayfasında yazıyor | to take it in, do what stands in {} | was zu tun ist, um es aufzunehmen, steht in {} |
 | hub'ın onu henüz ekleyemiyor — neler yapabildiği {} sayfasında yazıyor | your hub cannot take it in yet — {} says what it can | dein Hub kann es noch nicht aufnehmen — was er kann, steht in {} |
+| hub'ın bununla henüz konuşamıyor — hangilerinin uyduğu {} sayfasında yazıyor | your hub cannot talk to this one yet — {} says which ones fit | dein Hub kann mit diesem noch nicht sprechen — welche passen, steht in {} |
 | yapılacak bir şey yok: hub'ın onu yalnızca görüyor | there is nothing to do: your hub only sees it | es ist nichts zu tun: dein Hub sieht es nur |
 | zaten evinde | it is in your home already | es ist schon in deinem Zuhause |
 | onu istemedin | you did not want it | du wolltest es nicht |

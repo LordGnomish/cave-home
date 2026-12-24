@@ -93,10 +93,12 @@ const NAMES: [(&str, Kind); 3] = [
 
 /// The radios that need another language than the one the hub speaks with a
 /// stick (EZSP), by a part of the name. They are called as in `zha`.
-const OTHER_RADIOS: [(&str, &str); 5] = [
+const OTHER_RADIOS: [(&str, &str); 7] = [
     ("2652", "znp"),
     ("cc2674", "znp"),
     ("zigstar", "znp"),
+    ("slzb-07p7", "znp"),
+    ("slzb-07p10", "znp"),
     ("conbee", "deconz"),
     ("zigate", "zigate"),
 ];

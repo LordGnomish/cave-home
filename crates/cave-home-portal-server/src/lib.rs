@@ -147,5 +147,5 @@ pub use energy::EnergySource;
 pub use entrance::{Entrance, Known, KnownNames, Plain, Trust};
 pub use error::PortalError;
 pub use portal::{Portal, PreparedPortal};
-pub use settings::{DeviceAccess, HubAddress, Log, PortalConfig};
+pub use settings::{DeviceAccess, HubAddress, Log, NewDevices, PortalConfig};
 pub use sign_in::{People, SignIn};

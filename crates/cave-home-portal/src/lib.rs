@@ -23,14 +23,15 @@
 //!   it can do, and nothing else.
 //! - [`together`] — what is done to everything of one kind at once.
 //! - [`moment`] — when something happened, in words.
+//! - [`newcomer`] — what the hub has found and is not in the home yet.
 //! - [`view_mode`] — the Resident vs Developer toggle (default Resident; hidden
 //!   on mobile), Charter §6.3.
 //! - [`theme`] — theme/branding + responsive breakpoint → column hints.
 //! - [`palette`] — the colours of the pages, readable with any accent colour.
 //! - [`label`] — the EN/DE/TR UI vocabulary, verified jargon-free.
 //! - [`words`] — the sentences of the pages in the same three languages.
-//! - [`page`] — the pages as HTML: the home, a room, a device, signing in and
-//!   out, and the one for when something went wrong.
+//! - [`page`] — the pages as HTML: the home, a room, a device, what is new, signing
+//!   in and out, and the one for when something went wrong.
 //! - [`live`] — the events that keep an open page up to date.
 //! - [`serving`] — what a server has to know to send all this: addresses, form
 //!   fields, headers, and the style sheet, colours, script and icon.
@@ -124,6 +125,7 @@ pub mod label;
 pub mod live;
 pub mod metrics;
 pub mod moment;
+pub mod newcomer;
 pub mod page;
 pub mod palette;
 pub mod player;

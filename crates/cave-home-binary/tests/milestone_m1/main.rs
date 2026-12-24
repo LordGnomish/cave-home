@@ -30,6 +30,7 @@ mod helpers;
 mod light_strip;
 mod log;
 mod matter;
+mod new_devices;
 #[path = "../ports/mod.rs"]
 mod ports;
 mod program;

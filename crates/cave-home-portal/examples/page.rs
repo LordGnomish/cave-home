@@ -17,6 +17,7 @@
 //! | `refused-1` … `refused-9` | the living room after a form that led to nothing |
 //! | `sign-in`, `wrong-entry`, `wrong-again`, `later-entry`, `failed-entry`, `no-cookie` | the page for signing in |
 //! | `sign-out` | the page for signing out |
+//! | `new-devices` | what the hub has found |
 //! | `problem-1` … `problem-9` | the pages for when something went wrong |
 //! | `event` | what an open page is sent about the devices that are named |
 //! | `file` | the file whose address is given instead of a language |
@@ -29,8 +30,10 @@ use cave_home_portal::area::{Area, Domain, Entity, Home};
 use cave_home_portal::autogen::auto_dashboard;
 use cave_home_portal::label::Lang;
 use cave_home_portal::live;
+use cave_home_portal::newcomer::{Needs, NewDevice, Search, Sort};
 use cave_home_portal::page::{
-    Column, DeviceSignIn, Energies, Entry, HomeView, Pages, Problem, RoomView, Time, When,
+    Column, DeviceSignIn, Energies, Entry, HomeView, NewDevicesView, Pages, Problem, RoomView,
+    Time, When,
 };
 use cave_home_portal::serving;
 use cave_home_portal::theme::Theme;
@@ -42,6 +45,30 @@ use std::process::ExitCode;
 /// A device in the example: its id, kind and room, and its name in English,
 /// German and Turkish. A name is chosen by the household, not by the Portal.
 type Device = (&'static str, Domain, &'static str, [&'static str; 3]);
+
+const DEVICE_SIGN_IN: DeviceSignIn<'static> = DeviceSignIn {
+    address: "192.0.2.10",
+    name: "home",
+    password_file: "device-sign-in.txt",
+};
+
+/// What the hub of the example has found.
+fn some_new_devices() -> Search {
+    let its_settings = Needs::ItsSettings("http://192.0.2.31".to_owned());
+    let found = [
+        (Sort::HueBridge, Some("Hue Bridge - 0A0B0C"), Needs::Button),
+        (Sort::Lights, Some("Shelf"), Needs::Nothing),
+        (Sort::Device, Some("plug-washer"), its_settings),
+        (Sort::Building, None, Needs::SignIn),
+        (Sort::RadioStick, Some("ConBee II"), Needs::NewerHub),
+    ];
+    let found = found.map(|(sort, name, needs)| NewDevice {
+        sort,
+        name: name.map(str::to_owned),
+        needs,
+    });
+    Search::Found(found.to_vec())
+}
 
 /// A room: id, icon, and its name in the three languages.
 const ROOMS: [(&str, &str, [&str; 3]); 4] = [
@@ -248,11 +275,7 @@ fn printed(arguments: &[String]) -> Option<String> {
             states: &states,
             mode: ViewMode::default(),
             has_energy: true,
-            device_sign_in: DeviceSignIn {
-                address: "192.0.2.10",
-                name: "home",
-                password_file: "device-sign-in.txt",
-            },
+            device_sign_in: DEVICE_SIGN_IN,
         }),
         room if room == "room" || pages.refused.is_some() => pages.room(&RoomView {
             room: home.area("living")?,
@@ -276,6 +299,10 @@ fn printed(arguments: &[String]) -> Option<String> {
         "failed-entry" => pages.sign_in(Entry::Failed { name: "family" }),
         "no-cookie" => pages.sign_in(Entry::NoCookie { name: "family" }),
         "sign-out" => pages.sign_out(),
+        "new-devices" => pages.new_devices(&NewDevicesView {
+            search: &some_new_devices(),
+            device_sign_in: DEVICE_SIGN_IN,
+        }),
         other => pages.problem(problem(other.strip_prefix("problem-")?)?),
     })
 }

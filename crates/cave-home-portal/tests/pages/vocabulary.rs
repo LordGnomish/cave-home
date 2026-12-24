@@ -3,12 +3,14 @@
 
 use crate::energy::pages_about_energy;
 use crate::html::{self, Element};
+use crate::new_devices::{everything, page_of_new_devices};
 use crate::{
     DEVICE_SIGN_IN, States, TestResult, devices_with_a_page, furnished, page_of, page_of_a_device,
     page_of_a_room, page_with_a_question, pages,
 };
 use cave_home_portal::area::Home;
 use cave_home_portal::label::{Lang, Phrase};
+use cave_home_portal::newcomer::Search;
 use cave_home_portal::page::{Entry, Pages, Problem};
 use cave_home_portal::theme::Theme;
 use cave_home_portal::words;
@@ -65,6 +67,10 @@ fn every_page(lang: Lang) -> Result<Vec<Element>, Box<dyn std::error::Error>> {
         page_of_a_room(&home, &states, "living", lang)?,
         page_of_a_room(&home, &states, "spare", lang)?,
         page_with_a_question(lang)?,
+        page_of_new_devices(&everything(), lang)?,
+        page_of_new_devices(&Search::Found(Vec::new()), lang)?,
+        page_of_new_devices(&Search::NotYet, lang)?,
+        page_of_new_devices(&Search::Off, lang)?,
     ];
     all.extend(pages_about_energy(lang)?);
     for problem in Problem::ALL {

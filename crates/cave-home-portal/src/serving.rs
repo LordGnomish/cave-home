@@ -15,6 +15,7 @@
 //! | `POST` [`Address::Room`] with [`RENAME`] as its [`field::ACTION`], [`field::NAME`], [`field::TOKEN`] | the same |
 //! | `POST` [`Address::Room`] with [`REMOVE_ROOM`] as its [`field::ACTION`], and [`field::TOKEN`] | `303 See Other` to [`HOME`], or as for [`ACTION`] |
 //! | `GET` [`Time::path`] | [`Pages::energy`], with [`PAGE_HEADERS`] |
+//! | `GET` [`NEW_DEVICES`] | [`Pages::new_devices`], with [`PAGE_HEADERS`] |
 //! | `GET` [`SIGN_OUT`] | [`Pages::sign_out`], with [`PAGE_HEADERS`] |
 //! | `POST` [`SIGN_OUT`] with a word of [`SignOut`] as its [`field::ACTION`], and [`field::TOKEN`] | `303 See Other` to [`SIGN_IN`], or as for [`ACTION`] |
 //! | `GET` [`EVENTS`] | the events of [`crate::live`] for the home, with [`EVENT_HEADERS`] |
@@ -42,6 +43,7 @@
 //! [`Together`]: crate::together::Together
 //! [`Pages::device`]: crate::page::Pages::device
 //! [`Pages::room`]: crate::page::Pages::room
+//! [`Pages::new_devices`]: crate::page::Pages::new_devices
 //! [`Pages::sign_out`]: crate::page::Pages::sign_out
 //! [`Time::path`]: crate::page::Time::path
 //! [`Pages::energy`]: crate::page::Pages::energy
@@ -86,6 +88,9 @@ pub const ENERGY: &str = "/energy";
 
 /// The page for signing out, and where its forms go.
 pub const SIGN_OUT: &str = "/sign-out";
+
+/// The page about what the hub has found and is not in the home yet.
+pub const NEW_DEVICES: &str = "/new-devices";
 
 /// The word that gives a device or a room another name, in
 /// [`field::ACTION`].

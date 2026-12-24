@@ -110,6 +110,15 @@ fn look_around(wanted: &Wanted, with: &With) -> Result<Option<Running>, NotNow> 
     Ok(Some(Running { finder, telling }))
 }
 
+/// Whether a home with these settings looks around, when its page is at `address`.
+pub fn looks(reading: &mut Reading, address: &str) -> bool {
+    match LooksAround::read(reading, &HomeSettings::default()) {
+        None | Some(Wanted::Nothing) => false,
+        Some(Wanted::Usual) => !is_for_this_computer(address),
+        Some(Wanted::Only(_)) => true,
+    }
+}
+
 /// Where the settings in `folder` say that the home does not look around, if they
 /// do.
 #[must_use]
@@ -370,6 +379,21 @@ mod tests {
         ] {
             assert_eq!(is_for_this_computer(address), expected, "{address}");
         }
+    }
+
+    /// The page of a home says so where nobody looks.
+    #[test]
+    fn somebody_can_ask_whether_a_home_looks_around() -> TestResult {
+        for (text, address, expected) in [
+            ("", "0.0.0.0", true),
+            ("", "127.0.0.1", false),
+            ("finder: false\n", "0.0.0.0", false),
+            ("finder: {interfaces: [eth0]}\n", "127.0.0.1", true),
+        ] {
+            let mut reading = home_with(text)?;
+            assert_eq!(looks(&mut reading, address), expected, "{text} {address}");
+        }
+        Ok(())
     }
 
     /// What an adapter says that it has.

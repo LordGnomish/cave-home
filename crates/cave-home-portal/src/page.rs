@@ -25,6 +25,7 @@
 mod device;
 mod energy;
 mod names;
+mod new_devices;
 mod player;
 mod question;
 mod room;
@@ -50,6 +51,7 @@ use std::fmt::Write;
 
 pub use device::DeviceView;
 pub use energy::{Column, Energies, Part, Time, When};
+pub use new_devices::NewDevicesView;
 pub use room::RoomView;
 
 /// From this many rooms on, the page begins with links to them. Fewer are
@@ -317,6 +319,7 @@ impl Pages<'_> {
             body.element("main", &[], |main| {
                 if sections.is_empty() {
                     self.first_device(main, view.device_sign_in);
+                    self.way_to_new_devices(main);
                 } else {
                     let kinds = Kinds::among(view.home.entities(), view.states);
                     self.together(main, &kinds, &address);
@@ -324,6 +327,7 @@ impl Pages<'_> {
                     for section in &sections {
                         self.section(main, section, view.states, &address);
                     }
+                    self.way_to_new_devices(main);
                     self.other_rooms(main, view.home);
                 }
             });
@@ -709,22 +713,28 @@ impl Pages<'_> {
                 steps.text_in("li", &[], says(words::STEP_WIFI));
                 steps.element("li", &[], |step| {
                     step.text(says(words::STEP_ENTER));
-                    step.element("dl", &[], |facts| {
-                        facts.text_in("dt", &[], says(words::ADDRESS));
-                        facts.element("dd", &[], |dd| name_in(dd, sign_in.address));
-                        facts.text_in("dt", &[], says(words::NAME));
-                        facts.element("dd", &[], |dd| name_in(dd, sign_in.name));
-                        facts.text_in("dt", &[], says(words::PASSWORD));
-                        facts.element("dd", &[], |dd| {
-                            let text = says(words::PASSWORD_FILE);
-                            let (before, after) = text.split_once("{}").unwrap_or((text, ""));
-                            dd.text(before);
-                            name_in(dd, sign_in.password_file);
-                            dd.text(after);
-                        });
-                    });
+                    self.what_a_device_needs(step, sign_in);
                 });
                 steps.text_in("li", &[], says(words::STEP_APPEARS));
+            });
+        });
+    }
+
+    /// What somebody enters in the settings of a device.
+    fn what_a_device_needs(&self, markup: &mut Markup, sign_in: DeviceSignIn<'_>) {
+        let says = |words: Words| words.text(self.lang);
+        markup.element("dl", &[], |facts| {
+            facts.text_in("dt", &[], says(words::ADDRESS));
+            facts.element("dd", &[], |dd| name_in(dd, sign_in.address));
+            facts.text_in("dt", &[], says(words::NAME));
+            facts.element("dd", &[], |dd| name_in(dd, sign_in.name));
+            facts.text_in("dt", &[], says(words::PASSWORD));
+            facts.element("dd", &[], |dd| {
+                let text = says(words::PASSWORD_FILE);
+                let (before, after) = text.split_once("{}").unwrap_or((text, ""));
+                dd.text(before);
+                name_in(dd, sign_in.password_file);
+                dd.text(after);
             });
         });
     }

@@ -47,7 +47,7 @@ mod vicare;
 mod wled;
 mod zigbee;
 
-pub use finder::where_it_is_off;
+pub use finder::{looks, where_it_is_off};
 pub use unifi::to_ask as unifi_console;
 pub use vicare::{account, for_its_user, forget_the_account};
 

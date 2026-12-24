@@ -3,6 +3,7 @@
 
 mod device;
 mod energy;
+mod new_devices;
 mod room;
 mod sign_out;
 
@@ -19,7 +20,7 @@ use crate::origin::Origins;
 use crate::refusal::Refusals;
 use crate::register::Register;
 use crate::sessions::{Cookie, Sessions, SignedIn, Way};
-use crate::settings::HubAddress;
+use crate::settings::{HubAddress, NewDevices};
 use crate::sign_in::{self, SignIn};
 use crate::streams::Streams;
 use crate::tries::{Tried, Tries};
@@ -48,6 +49,7 @@ pub struct Site {
     pub hub_address: HubAddress,
     pub device_name: String,
     pub password_file: String,
+    pub new_devices: NewDevices,
     pub home: Home,
     pub changes: Arc<Changes>,
     pub sessions: Arc<Sessions>,
@@ -100,6 +102,7 @@ impl Site {
                     serving::HOME => self.home(&reader, &host),
                     serving::SIGN_IN => self.entrance(&reader),
                     serving::SIGN_OUT => self.way_out(&reader),
+                    serving::NEW_DEVICES => self.new_devices(&reader, &host).await,
                     serving::EVENTS => match Address::of_events(request.uri().query()) {
                         Some(page) => self.events(reader, page, request.method() == Method::HEAD),
                         None => reader.problem(Problem::NoPage),
