@@ -33,6 +33,7 @@
 //! Home Assistant sees what is still to come. A name that looks like one it knows
 //! is a mistake.
 
+mod added;
 mod devices;
 mod home;
 mod page;
