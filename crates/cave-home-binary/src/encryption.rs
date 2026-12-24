@@ -88,6 +88,7 @@ impl Encryption {
                 title: authority.title(),
                 fingerprint: authority.fingerprint(),
             })),
+            ..Entrance::default()
         }
     }
 

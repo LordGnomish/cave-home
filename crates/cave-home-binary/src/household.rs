@@ -34,7 +34,7 @@ use crate::server::{RuntimeConfig, bind};
 use crate::sign_in::{FILE_NAME, SignIn, USER_NAME};
 use cave_home_hub::{DataFolder, Home, HomeError, PreparedHome};
 use cave_home_portal_server::{
-    DeviceAccess, Entrance, HubAddress, Log, Portal, PortalConfig, PreparedPortal,
+    Deliveries, DeviceAccess, Entrance, HubAddress, Log, Portal, PortalConfig, PreparedPortal,
 };
 use std::future::Future;
 use std::io;
@@ -274,12 +274,14 @@ impl PreparedHousehold {
             log_line(&line);
         }
         let orders = Orders::default();
+        let deliveries = Deliveries::default();
         let with = With {
             home: home.clone(),
             folder: core.folder.clone(),
             devices: household.messaging.as_ref().map(Messaging::clients),
             address: core.address,
             orders: orders.clone(),
+            deliveries: deliveries.clone(),
             hiding: settings.hiding.clone(),
             at_home: AtHome::default(),
             // The page can be given a clone of it as well.
@@ -306,7 +308,7 @@ impl PreparedHousehold {
             log_line(&line);
         }
         let encryption = household.encryption.as_deref();
-        household.page = page.map(|page| page.start(home, encryption));
+        household.page = page.map(|page| page.start(home, encryption, deliveries));
         household
     }
 }
@@ -516,11 +518,14 @@ impl Page {
     }
 
     /// Show `home`, and say where, and where the sign-in for the family is. What
-    /// that is, is not said.
-    fn start(self, home: &Home, encryption: Option<&Encryption>) -> Portal {
+    /// that is, is not said. Devices leave `deliveries` there as well.
+    fn start(self, home: &Home, encryption: Option<&Encryption>, deliveries: Deliveries) -> Portal {
         let sign_in = self.portal.sign_in();
         let where_it_is = sign_in_is_in("family", sign_in.is_new(), sign_in.path());
-        let portal = self.portal.with_entrance(self.entrance);
+        let portal = self.portal.with_entrance(Entrance {
+            deliveries,
+            ..self.entrance
+        });
         let page = portal.start(self.listener, home.clone());
         log_line(&where_it_is);
         let line = where_the_page_is(&self.place, &self.others);

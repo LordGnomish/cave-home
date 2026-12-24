@@ -100,6 +100,7 @@ cave-home-presence            = { path = "../cave-home-presence" }
 cave-home-unifi               = { path = "../cave-home-unifi" }
 cave-home-zigbee              = { path = "../cave-home-zigbee" }
 cave-home-water               = { path = "../cave-home-water" }
+cave-home-garden              = { path = "../cave-home-garden" }
 
 # The robot vacuums of the household.
 cave-home-vacuum              = { path = "../cave-home-vacuum" }
