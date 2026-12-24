@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The units of sensors, and what is worth how much of another.
+//! The units of numbers: which ones go with what is measured, what is worth how
+//! much of another, and how a home writes a number.
 
 mod table;
 
-use table::{FAMILIES, OTHERS};
+use table::{FAMILIES, OTHERS, WITHOUT_UNITS};
 
 /// Values whose units can be converted into one another.
 #[derive(Debug)]
 pub struct Family {
-    /// The kinds of sensors that have them (`device_class`).
+    /// What is measured in them (`device_class`).
     classes: &'static [&'static str],
     /// Each unit, how many of it are as much as one of the unit that has 1, and
     /// whether more of it is less: kilowatt hours for a hundred kilometres.
@@ -20,7 +21,7 @@ const FAHRENHEIT: &str = "°F";
 const KELVIN: &str = "K";
 const TEMPERATURE: &str = "temperature";
 
-/// What a kind of sensor can be measured in.
+/// What something can be measured in.
 #[derive(Debug, Clone, Copy)]
 pub enum Units {
     Temperature,
@@ -30,7 +31,8 @@ pub enum Units {
 }
 
 impl Units {
-    /// Those of the sensors of this `device_class`, `None` if any unit may do.
+    /// Those of the numbers of this `device_class`, `None` if any unit may do.
+    #[must_use]
     pub fn of(device_class: &str) -> Option<Self> {
         if device_class == TEMPERATURE {
             return Some(Self::Temperature);
@@ -44,6 +46,7 @@ impl Units {
     }
 
     /// Whether `unit` is one of them. No unit is an empty text.
+    #[must_use]
     pub fn has(self, unit: &str) -> bool {
         match self {
             Self::Temperature => [CELSIUS, FAHRENHEIT, KELVIN].contains(&unit),
@@ -54,6 +57,7 @@ impl Units {
 
     /// `value` in the unit `from`, in the unit `to`. `None` if that cannot be
     /// told.
+    #[must_use]
     pub fn convert(self, value: f64, from: &str, to: &str) -> Option<f64> {
         if from == to {
             return Some(value);
@@ -93,9 +97,39 @@ impl Units {
     }
 }
 
-/// The unit in which a home shows a temperature that is measured in `unit`.
+/// Whether Home Assistant knows sensors of this `device_class`.
+#[must_use]
+pub fn is_known(device_class: &str) -> bool {
+    Units::of(device_class).is_some() || WITHOUT_UNITS.contains(&device_class)
+}
+
+/// The unit in which a home shows what is measured in `unit`, if that is another
+/// one: it says every temperature in degrees Celsius.
+#[must_use]
 pub fn shown_in(device_class: Option<&str>, unit: &str) -> Option<&'static str> {
     (device_class == Some(TEMPERATURE) && unit == FAHRENHEIT).then_some(CELSIUS)
+}
+
+/// `number` as Home Assistant writes a state: with 15 digits at most
+/// (`FLOAT_PRECISION`, `helpers/entity.py`), and one behind the point at least.
+#[must_use]
+pub fn written(number: f64) -> String {
+    let text = format!("{number:.14e}");
+    let (digits, power) = text.split_once('e').unwrap_or((&text, "0"));
+    let power: i32 = power.parse().unwrap_or_default();
+    let places = usize::try_from(14 - power).ok();
+    let Some(places) = places.filter(|_| (-4..14).contains(&power)) else {
+        let digits = digits.trim_end_matches('0').trim_end_matches('.');
+        let sign = if power < 0 { '-' } else { '+' };
+        return format!("{digits}e{sign}{:02}", power.abs());
+    };
+    let text = format!("{number:.places$}");
+    let short = text.trim_end_matches('0');
+    if short.ends_with('.') {
+        format!("{short}0")
+    } else {
+        short.to_owned()
+    }
 }
 
 #[cfg(test)]
@@ -113,6 +147,8 @@ mod tests {
             ("wind_speed", 36.0, "km/h", "m/s", Some(10.0)),
             ("power", 1.0, "W", "h", None),
             ("humidity", 1.0, "%", "%", Some(1.0)),
+            ("radon", 2.0, "pCi/L", "Bq/m³", Some(74.0)),
+            ("energy", 10.0, "kWh", "thm", Some(0.341_295_634_070_405_5)),
         ] {
             let units = Units::of(class);
             let found = units.and_then(|units| units.convert(value, from, to));
@@ -123,5 +159,29 @@ mod tests {
             assert!(is_near, "{class}: {value} {from} is {found:?} {to}");
         }
         assert!(Units::of("monetary").is_none());
+        let known = ["monetary", "temperature", "power", "humidity", "warmth"].map(is_known);
+        assert_eq!(known, [true, true, true, true, false]);
+    }
+
+    /// What Python 3.14 writes with `f"{number:.15}"`.
+    #[test]
+    fn numbers_are_written_as_in_home_assistant() {
+        for (number, expected) in [
+            (20.0, "20.0"),
+            (0.0, "0.0"),
+            (-0.5, "-0.5"),
+            (100.0, "100.0"),
+            (0.1 + 0.2, "0.3"),
+            (60.699_999_999_999_996, "60.7"),
+            (0.0001, "0.0001"),
+            (0.000_012_34, "1.234e-05"),
+            (123_456_789_012_345.0, "1.23456789012345e+14"),
+            (12_345_678_901_234.56, "12345678901234.6"),
+            (1e14, "1e+14"),
+            (1.5e15, "1.5e+15"),
+            (1e20, "1e+20"),
+        ] {
+            assert_eq!(written(number), expected);
+        }
     }
 }

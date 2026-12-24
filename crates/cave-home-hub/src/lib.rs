@@ -114,6 +114,7 @@ mod services;
 mod storage;
 #[cfg(test)]
 mod testing;
+pub mod units;
 mod views;
 
 use std::collections::BTreeMap;

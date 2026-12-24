@@ -4,9 +4,9 @@
 use crate::combine::old::Old;
 use crate::combine::{Calculation, Mode, Sensor};
 use crate::messages::Messages;
-use crate::units::Units;
 use cave_home_configuration::{Block, Expected, Field, Findings, Node, Value};
 use cave_home_core::util::slugify;
+use cave_home_hub::units::Units;
 use std::collections::BTreeSet;
 
 /// The platform that a group has in the section of its kind.
