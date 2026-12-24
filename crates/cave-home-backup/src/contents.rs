@@ -31,7 +31,8 @@ pub const HOME: &str = "home";
 /// Who makes copies.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct About {
-    /// The version of the program: `1.4.0`.
+    /// The version of the program: `1.4.0`, or `1.4.0+20261224100000.5756b98` for
+    /// that of a commit after it.
     pub program: String,
     /// What the home is called.
     pub home: String,
@@ -202,22 +203,37 @@ fn parts(version: &str) -> Option<([u64; 3], Option<&str>)> {
     numbers.next().is_none().then_some((found, before))
 }
 
+/// When the commit was made of which a package is, as packaging/version.sh writes
+/// it: `20261224100000` of `1.4.0+20261224100000.5756b98`.
+fn time_of(version: &str) -> Option<&str> {
+    let (_, build) = version.split_once('+')?;
+    let time = build.split('.').next()?;
+    let is_time = time.len() == 14 && time.bytes().all(|sign| sign.is_ascii_digit());
+    is_time.then_some(time)
+}
+
 /// Whether the version `theirs` is newer than `ours`. One that is no version
 /// is newer: nobody knows what it writes. Of two versions before the same
 /// release the one with another name counts as newer.
+///
+/// Packages of commits have the number of the release before them and a time.
+/// They come after that release, and the later one is newer.
 pub fn is_newer(theirs: &str, ours: &str) -> bool {
     if theirs == ours {
         return false;
     }
+    // Nothing, for a release, comes before every time.
+    let is_later = time_of(theirs) > time_of(ours);
     let (Some((theirs, theirs_before)), Some((ours, ours_before))) = (parts(theirs), parts(ours))
     else {
         return true;
     };
     match theirs.cmp(&ours) {
         std::cmp::Ordering::Equal => match (theirs_before, ours_before) {
-            (_, None) => false,
+            (None, None) => is_later,
+            (Some(_), None) => false,
             (None, Some(_)) => true,
-            (Some(theirs), Some(ours)) => theirs != ours,
+            (Some(theirs), Some(ours)) => theirs != ours || is_later,
         },
         order => order.is_gt(),
     }
@@ -239,6 +255,41 @@ mod tests {
             ("1.0.0-rc.1", "1.0.0", false),
             ("1.0.0-rc.2", "1.0.0-rc.1", true),
             ("1.0.0+abc", "1.0.0", false),
+            // This is no time.
+            ("1.0.0+2027.abc", "1.0.0", false),
+            // Packages of commits: the time in them is the only difference.
+            (
+                "0.0.0+20261224100000.abc",
+                "0.0.0+20261224100000.abc",
+                false,
+            ),
+            ("0.0.0+20261224100000.abc", "0.0.0+20261224095959.def", true),
+            (
+                "0.0.0+20261224095959.def",
+                "0.0.0+20261224100000.abc",
+                false,
+            ),
+            (
+                "0.0.0+20261224100000.abc",
+                "0.0.0+20261224100000.def",
+                false,
+            ),
+            ("0.0.0+20261224100000.abc", "0.1.0", false),
+            ("0.1.0", "0.0.0+20261224100000.abc", true),
+            // A package of a commit comes after the release with its number.
+            ("1.0.0+20270101000000.abc", "1.0.0", true),
+            ("1.0.0", "1.0.0+20270101000000.abc", false),
+            (
+                "1.0.0-rc.1+20270101000001.a",
+                "1.0.0-rc.1+20270101000000.b",
+                true,
+            ),
+            (
+                "1.0.0-rc.1+20270101000000.b",
+                "1.0.0-rc.1+20270101000001.a",
+                false,
+            ),
+            ("1.0.0-rc.1+20270101000001.a", "1.0.0", false),
             ("yesterday", "1.0.0", true),
             ("1.0", "1.0.0", true),
         ] {

@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A copy that is not whole, or not for this program, or not for this key.
 
-use crate::support::{Chance, TestResult, about, chosen, file_of, names, order, small_home, write};
+use crate::support::{
+    Chance, TestResult, about, chosen, file_of, names, order, small_home, tree, write,
+};
 use cave_home_backup::{About, Backup, BackupError, RecoveryKey, check};
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 /// Nothing is restored from `file`, and nothing is left of the attempt.
@@ -122,6 +125,34 @@ fn a_copy_from_a_newer_program_is_refused_and_one_from_an_older_is_not() -> Test
         assert!(matches!(error, BackupError::Newer { .. }), "{error:?}");
         let said = error.to_string();
         assert!(said.contains(program) && said.contains("1.4.0"), "{said}");
+    }
+    Ok(())
+}
+
+/// Not even the folders above the home are made, and what an earlier attempt has
+/// left is as it was: the older program may be the wrong one for that too.
+#[test]
+fn a_copy_from_a_newer_program_is_refused_before_anything_is_touched() -> TestResult {
+    let scratch = small_home()?;
+    let made_by = About {
+        program: "1.5.0".to_owned(),
+        ..about()
+    };
+    let backup = Backup::new(scratch.home(), made_by);
+    let key = backup.choose(&scratch.stick())?.key.ok_or("no key")?;
+    let file = file_of(&backup.make()?);
+    let left = scratch.path().join(".home.restoring");
+    write(&left.join("home/names-and-rooms.json"), "half")?;
+    fs::set_permissions(&left, fs::Permissions::from_mode(0o700))?;
+    let before = tree(scratch.path())?;
+    for to in [scratch.path().join("var/lib/new"), scratch.home()] {
+        let error = order(&to, &file, &key, true).run().err();
+        let error = error.ok_or("restored")?;
+        assert!(matches!(error, BackupError::Newer { .. }), "{error:?}");
+        assert!(tree(scratch.path())? == before, "{}", to.display());
+        // What helps whoever wants to stay with the older program.
+        let said = error.to_string();
+        assert!(said.contains("before the update"), "{said}");
     }
     Ok(())
 }

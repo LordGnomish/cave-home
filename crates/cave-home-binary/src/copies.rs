@@ -5,24 +5,47 @@
 //! They work on the files in the data folder, whether the home runs or not.
 //! cave-home-backup says what a copy is, and what can go wrong with one.
 
+use crate::options;
+use crate::start_options::{self, StartOptions};
 use crate::version::BuildInfo;
 use cave_home_backup::{
     About, Backup, BackupError, Choice, Chosen, Keep, RecoveryKey, Restore, check as check_copy,
-    look_at, may_restore,
+    clear_up as clear_up_after, look_at, may_restore,
 };
 use std::fmt::Write as _;
 use std::io::{BufRead, ErrorKind, Write};
 use std::path::Path;
+use std::sync::Arc;
 
 /// What a command has to say, or the sentence with which it fails.
 type Said = Result<String, String>;
 
 fn backup_of(data_dir: &Path, home: &str) -> Backup {
     let about = About {
-        program: BuildInfo::current().version.to_owned(),
+        program: BuildInfo::current().package.to_owned(),
         home: home.to_owned(),
     };
-    Backup::new(data_dir, about)
+    let backup = Backup::new(data_dir, about);
+    match StartOptions::of(data_dir, Path::new(options::PATH)) {
+        Some(options) => backup.with_part(Arc::new(options)),
+        None => backup,
+    }
+}
+
+/// See to what an interrupted restore of the home in `data_dir` has left, if
+/// there is something, and say what has become of it.
+#[must_use]
+pub fn clear_up(data_dir: &Path) -> Option<String> {
+    match clear_up_after(data_dir) {
+        // Somebody restores it at this moment.
+        Ok(None) | Err(BackupError::Busy) => None,
+        Ok(Some(cleared)) => Some(cleared.to_string()),
+        Err(error) => Some(format!(
+            "an attempt to put your home back from a copy was interrupted, and what it has left \
+             could not be cleared up: {} — `sudo cave-home backup` tries again",
+            sentence(&error)
+        )),
+    }
 }
 
 /// `error` for a person at the hub.
@@ -92,6 +115,10 @@ pub fn make(data_dir: &Path, home: &str, folder: Option<&str>, mut screen: Scree
             );
         }
         screen.show(&said, choice)?;
+    }
+    if let Some(cleared) = clear_up(data_dir) {
+        // Whoever cannot read this has a copy all the same.
+        let _ = writeln!(screen.out, "Before that, {cleared}.");
     }
     let made = backup.make().map_err(failed)?;
     let what = made.warning().map_or_else(
@@ -224,7 +251,7 @@ pub fn status(data_dir: &Path, home: &str) -> Said {
 pub fn check(file: &str, typed: &mut dyn BufRead) -> Said {
     look_at(Path::new(file)).map_err(|error| sentence(&error))?;
     let key = ask_for_key(typed)?;
-    let contents = check_copy(Path::new(file), &key, BuildInfo::current().version);
+    let contents = check_copy(Path::new(file), &key, BuildInfo::current().package);
     let contents = contents.map_err(|error| sentence(&error))?;
     let lacks = contents.warning();
     let lacks = lacks.map_or_else(String::new, |warning| format!("\n{warning}."));
@@ -253,7 +280,7 @@ pub fn restore(data_dir: &Path, file: &str, replace: bool, typed: &mut dyn BufRe
         key: &key,
         data_dir,
         replace,
-        program: BuildInfo::current().version,
+        program: BuildInfo::current().package,
     };
     let restored = restore.run().map_err(|error| sentence(&error))?;
     let mut said = format!(
@@ -264,6 +291,12 @@ pub fn restore(data_dir: &Path, file: &str, replace: bool, typed: &mut dyn BufRe
         restored.contents.files(),
         size(restored.contents.bytes())
     );
+    if let Some(options) = start_options::put_back(&restored.folder, Path::new(options::PATH)) {
+        let _ = write!(said, "\n{options}");
+    }
+    if let Some(cleared) = restored.cleared {
+        let _ = write!(said, "\nBefore that, {cleared}.");
+    }
     if let Some(lacks) = restored.contents.lacks() {
         let _ = write!(said, "\n{lacks}.");
     }

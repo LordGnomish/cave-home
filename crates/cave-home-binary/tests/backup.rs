@@ -9,6 +9,7 @@ use scratch::Scratch;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, TcpListener};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
@@ -113,7 +114,11 @@ fn key_in(said: &str) -> TestResult<&str> {
 }
 
 /// `cave-home run` with its data in `data_dir`, as soon as it shows its page.
-struct Running(Child);
+struct Running {
+    program: Child,
+    /// What it has said until then.
+    said: Vec<String>,
+}
 
 impl Running {
     fn at(data_dir: &Path) -> TestResult<Self> {
@@ -134,7 +139,10 @@ impl Running {
             .stdout(Stdio::piped())
             .spawn()?;
         let output = program.stdout.take().ok_or("no output")?;
-        let running = Self(program);
+        let mut running = Self {
+            program,
+            said: Vec::new(),
+        };
         let mut output = BufReader::new(output);
         let mut line = String::new();
         while !line.contains("the page of your home is at") {
@@ -142,6 +150,7 @@ impl Running {
             if output.read_line(&mut line)? == 0 {
                 return Err("it has ended".into());
             }
+            running.said.push(line.trim_end().to_owned());
         }
         // It goes on writing.
         std::thread::spawn(move || std::io::copy(&mut output, &mut std::io::sink()));
@@ -151,8 +160,8 @@ impl Running {
 
 impl Drop for Running {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.program.kill();
+        let _ = self.program.wait();
     }
 }
 
@@ -399,5 +408,30 @@ fn a_command_that_cannot_do_its_work_says_what_to_do() -> TestResult {
     assert!(status.contains("plug the stick in"), "{status}");
     assert!(status.contains("The last good copy"), "{status}");
     drop(said);
+    Ok(())
+}
+
+/// The power has failed while a home was put back. The home that is there starts,
+/// and half a home with all its passwords does not lie around.
+#[test]
+fn what_an_interrupted_restore_has_left_goes_with_the_next_start() -> TestResult {
+    let family = Family::new()?;
+    let left = family.at(".home.restoring");
+    fs::create_dir_all(left.join("home"))?;
+    fs::write(left.join("home/device-sign-in.txt"), "half")?;
+    fs::set_permissions(&left, fs::Permissions::from_mode(0o700))?;
+    let running = Running::at(&family.at("home"))?;
+    assert!(!left.exists());
+    let mut said = running.said.iter();
+    let said = said.find(|line| line.contains("was interrupted"));
+    in_plain_words(said.ok_or("nothing was said")?);
+    drop(running);
+    // And with the next copy, for a home that may not touch it.
+    fs::create_dir_all(left.join("home"))?;
+    fs::set_permissions(&left, fs::Permissions::from_mode(0o700))?;
+    let stick = family.at("stick").to_string_lossy().into_owned();
+    let said = done(&family.say(&["backup", &stick, "--print-key"], "home", "")?)?;
+    assert!(said.contains("was interrupted"), "{said}");
+    assert!(!left.exists());
     Ok(())
 }

@@ -436,10 +436,10 @@ fn a_home_without_room_for_its_log_starts_and_stops_in_order() -> TestResult {
         assert!(status.success(), "{name}: {status}");
     }
     // Nobody can read either why a home has not started. It ends as always.
-    let damaged = Scratch::new()?;
-    fs::write(damaged.path().join(cave_home_hub::FILE_NAME), "")?;
+    let newer = Scratch::new()?;
+    fs::write(newer.path().join(cave_home_hub::FILE_NAME), NEWER)?;
     let (api, devices) = free_places(own_address())?;
-    let mut command = start_at("run", damaged.path(), api, devices);
+    let mut command = start_at("run", newer.path(), api, devices);
     let status = into_a_full_disk(&mut command)?.status()?;
     assert_eq!(status.code(), Some(1), "{status}");
     Ok(())
@@ -904,6 +904,9 @@ fn each_of_the_two_ports_is_on_an_address_of_its_own() -> TestResult {
 
 // ---- `run`, and its plan -----------------------------------------------------------------
 
+/// Names and rooms that a later version of the program has saved.
+const NEWER: &str = "{\"version\":99}";
+
 /// Words for the parts under the hood, which a person who starts the home
 /// does not know (Charter §6.3).
 const UNDER_THE_HOOD: [&str; 5] = ["server", "node", "apiserver", "k3s", "etcd"];
@@ -994,7 +997,7 @@ fn run_ends_as_server_does_when_the_home_cannot_start() -> TestResult {
     let strangers = Scratch::new()?;
     fs::write(strangers.path().join(FAMILY), "name: family\n")?;
     let nameless = Scratch::new()?;
-    fs::write(nameless.path().join(cave_home_hub::FILE_NAME), "")?;
+    fs::write(nameless.path().join(cave_home_hub::FILE_NAME), NEWER)?;
 
     let cases = [
         ("the home's own port is taken", &empty, taken, free),
@@ -1003,7 +1006,7 @@ fn run_ends_as_server_does_when_the_home_cannot_start() -> TestResult {
         ("port 0", &empty, (here, 0).into(), free),
         ("a damaged sign-in", &damaged, free, other),
         ("a damaged sign-in of the family", &strangers, free, other),
-        ("damaged names and rooms", &nameless, free, other),
+        ("names and rooms of a newer one", &nameless, free, other),
     ];
     for (case, data_dir, api, devices) in cases {
         let run = output_of(&mut start_at("run", data_dir.path(), api, devices))?;
@@ -1015,17 +1018,62 @@ fn run_ends_as_server_does_when_the_home_cannot_start() -> TestResult {
     Ok(())
 }
 
+/// Whoever reads the log finds in it what has happened to which file, and what
+/// there is to do.
+#[test]
+fn a_home_with_damaged_files_starts_and_says_what_to_do() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let folder = data_dir.path();
+    Home::start(folder)?.stop()?;
+    for (name, aside, expected) in [
+        (
+            cave_home_hub::FILE_NAME,
+            "names-and-rooms.damaged.json",
+            "your home does nothing by itself",
+        ),
+        (
+            FILE_NAME,
+            "device-sign-in.damaged.txt",
+            "your devices then need",
+        ),
+        (
+            FAMILY,
+            "portal-sign-in.damaged.txt",
+            "your family then needs",
+        ),
+    ] {
+        fs::write(folder.join(name), "???")?;
+        fs::set_permissions(folder.join(name), fs::Permissions::from_mode(0o600))?;
+        let printed = Home::start(folder)?.stop()?;
+        let said: Vec<&String> = printed.iter().filter(|line| line.contains(aside)).collect();
+        let said = said
+            .first()
+            .ok_or_else(|| format!("nothing about {aside}: {printed:?}"))?;
+        assert!(
+            said.contains(&*folder.join(name).to_string_lossy()),
+            "{said}"
+        );
+        assert!(
+            printed.iter().any(|line| line.contains(expected)),
+            "{printed:?}"
+        );
+        for line in printed.iter().skip(1) {
+            for word in TECHNICAL.iter().chain(&UNDER_THE_HOOD) {
+                assert!(!line.to_ascii_lowercase().contains(word), "{line}");
+            }
+        }
+        assert_eq!(fs::read_to_string(folder.join(aside))?, "???");
+    }
+    Ok(())
+}
+
 #[test]
 fn names_and_rooms_that_cannot_be_read_end_the_program_with_a_message() -> TestResult {
     let data_dir = Scratch::new()?;
     let path = data_dir.path().join(cave_home_hub::FILE_NAME);
     let (api, devices) = free_places(own_address())?;
     let newer = format!("{{\"version\":{}}}", cave_home_hub::FILE_VERSION + 1);
-    for (content, reason) in [
-        ("rooms", "are damaged — "),
-        ("{\n  \"version\": 1,\n}\n", "are damaged near line 3 — "),
-        (&*newer, "newer version"),
-    ] {
+    for (content, reason) in [(NEWER, "newer version"), (&*newer, "newer version")] {
         fs::write(&path, content)?;
         let output = output_of(&mut start_at("run", data_dir.path(), api, devices))?;
         let message = refused(&output);

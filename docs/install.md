@@ -230,7 +230,8 @@ and nobody can open it without the key, not even you. It is shown only once.
 
 From then on `sudo cave-home backup` is enough. Do that now and then, and before
 every update: your home does not do it by itself yet. It goes on running
-meanwhile. Not in the copy is `/etc/default/cave-home`, how your home is started.
+meanwhile. The options your home starts with, in `/etc/default/cave-home`, are in
+the copy too.
 
 [A copy of your home](backup.md) has the rest: a copy every night, how to see
 whether it is good, and what to do without the key.

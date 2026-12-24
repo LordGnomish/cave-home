@@ -34,9 +34,9 @@ adds records with a checksum instead). One program at a time has the folder
 
 | File | What is in it | Version | A program that finds a newer one | One that finds it damaged |
 |---|---|---|---|---|
-| `names-and-rooms.json` | rooms, devices, entities and the names a person gave them | 2, reads 1 | the start ends, the file stays | the same |
+| `names-and-rooms.json` | rooms, devices, entities and the names a person gave them | 2, reads 1 | the start ends, the file stays | put aside as `names-and-rooms.damaged.json`; the home starts without it, and follows no rules until a person has looked |
 | `what-devices-can-do.json` | what each device has said that it can do | 1 | as if there was none: they say it again | the same |
-| `portal-sign-in.txt`, `device-sign-in.txt` | the two passwords, for a person to read | text, none | — | the start ends; one that is there is never written over |
+| `portal-sign-in.txt`, `device-sign-in.txt` | the two passwords, for a person to read | text, none | — | put aside as `….damaged.txt`, and a new one is made; one that is there is never written over |
 | `portal-sessions.json` | which browsers are signed in | 1 | everybody signs in once more | the same |
 | `configuration.last-good.yaml`, `automations.last-good.yaml` | the two files of the household as they were last in order (ADR-045) | text, none | — | — |
 | `helpers.json` | what the helpers are worth, scenes of `scene.create` | 1 | the helpers do not start, the file stays | put aside, and they begin anew |
@@ -50,7 +50,7 @@ adds records with a checksum instead). One program at a time has the folder
 | `calendars-kept/` | the last answer of each calendar | none | — | as if there was none |
 | `notifications-accounts.json`, `notifications-sign-in.txt` | who signs in for messages; the passwords, told once | none | — | the messages do not start |
 | `notifications-messages.jsonl`, `notifications-outbox-…` | messages, and what still has to go out | none | — | a line that is not understood is left out |
-| `backup.json`, `backup-status.json` | written by `cave-home backup`: where copies go, and how the last one went | 1 | an error | the same |
+| `backup.json`, `backup-status.json` | written by `cave-home backup`: where copies go, and how the last one went | 2, reads 1; 3, reads 1 and 2 | an error | the same |
 
 What the household writes itself is only read: `configuration.yaml` and what it
 includes, `secrets.yaml`, `automations.yaml`, `notifications.yaml`,
@@ -113,7 +113,7 @@ pump.
   files of the messages, or a sentence in this table why one needs none;
   `opensprinkler.json` is put aside like the others when it is newer or
   damaged; a file of each form goes into the tests.
-- `backup.json` gets version 2 with #162. The table changes with it, and with
-  every pull request that starts one of the crates named above.
+- The table changes with every pull request that starts one of the crates named
+  above.
 - The founder says from which release on the promise counts. This record says:
   the first one with a package.

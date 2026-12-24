@@ -68,5 +68,5 @@ pub use keep::Keep;
 pub use key::RecoveryKey;
 pub use nightly::{Nightly, NightlySettings, State};
 pub use reading::{check, look_at};
-pub use restore::{Restore, Restored, may_restore};
+pub use restore::{Cleared, Restore, Restored, clear_up, may_restore};
 pub use settings::{Made, Problem, Status};

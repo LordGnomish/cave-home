@@ -53,6 +53,7 @@
 mod accept;
 mod adapters;
 pub mod apirest;
+mod aside;
 pub mod automations;
 pub mod bootstrap;
 pub mod certificate;
@@ -82,6 +83,7 @@ pub mod server;
 pub mod shutdown;
 pub mod sign_in;
 mod signals;
+mod start_options;
 pub mod supervisor;
 pub mod system;
 pub mod table;

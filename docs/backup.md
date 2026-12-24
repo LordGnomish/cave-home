@@ -81,12 +81,12 @@ they are.
 
 Everything in the folder of your home, `/var/lib/cave-home`: rooms and names,
 your rules, the sign-ins, the bridges and devices you have paired, the history,
-and where the copies go.
+and where the copies go. The options your home starts with, in the file
+`/etc/default/cave-home`, are in it too, and count again when you put the home
+back. What else you have written into that file is not taken over.
 
 Not in it are the program itself, what can be made again, and whatever you keep
-in other places on the hub. One of these is `/etc/default/cave-home`, with the
-options your home starts with: if you have changed that file, write down what is
-in it.
+in other places on the hub.
 
 A link in that folder is followed: the copy has what it leads to, and after you
 put the home back it is an ordinary folder. If a link leads to a disk that is not
@@ -98,7 +98,9 @@ link to the copies themselves is passed over.
 ## The day the card breaks
 
 1. Put in a new card with its system, and install cave-home, the same version or
-   a newer one. A copy from a newer version than the installed one is refused.
+   a newer one. A copy from a newer version than the installed one is refused before
+   anything is changed. If you want to go back to an older version, take a copy
+   from before the update.
 2. If the home has started already, stop it (`sudo systemctl stop cave-home`).
 3. Plug in the stick, and look for the newest file on it. The time in its name is
    that of Greenwich, so it may be some hours off yours.
@@ -119,7 +121,8 @@ Delete it yourself when everything works: apart from you, only `apt purge` does
 that, which deletes everything of the home on this computer.
 
 All of the home comes back, or nothing: if the power fails in the middle, say the
-same command again.
+same command again. What the first attempt has left is cleared up then, or when
+you make the next copy, and the command says so.
 
 On a few disks, those of some other computers among them, the copy cannot be put
 in the place of a home that is there. The command says so, and how to move that
@@ -127,6 +130,23 @@ home away first.
 
 If the folder of your home is a disk of its own, the home cannot be put in its
 place. The command says so and names a folder in it that works.
+
+## If only one file is damaged
+
+A card that gets old may lose one file and keep the others. Your home starts all
+the same, and its log says which file it was. It keeps that file next to its old
+place, under a name with `damaged` in it.
+
+- **The names and rooms.** Your lamps can be switched, but the names you gave
+  them are gone, and your home does nothing by itself: a rule could switch
+  another device than before. Put your home back from a copy, as above and with
+  `--replace`. Without a copy, give your devices their names again, compare your
+  rules with what `sudo cave-home devices` says, delete the file
+  `/var/lib/cave-home/names-and-rooms.damaged.json`, and start your home again.
+- **A sign-in.** Your home has made a new one, in the place of the old one. Your
+  devices or your family need that now, or you put the old one back.
+
+Other files may be next. This is the moment for a new card.
 
 ## Try it once a year
 

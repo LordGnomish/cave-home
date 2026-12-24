@@ -148,7 +148,7 @@ pub enum BackupError {
 
     #[error(
         "the copy `{}` was made by cave-home {theirs}, and this is {ours} — install at least that \
-         version first",
+         version first, or take a copy from before the update; nothing was changed",
         file.display()
     )]
     Newer {
