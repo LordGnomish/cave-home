@@ -471,6 +471,15 @@ What is in the way:
 | hub'ın her yeni cihazı fark etmeyebilir ({}: {}) — üzerindeki başka bir program buna engel olabilir; hub'ın denemeye devam ediyor | your hub may not notice every new device ({}: {}) — another program on it may be in the way; your hub keeps trying | dein Hub bemerkt vielleicht nicht jedes neue Gerät ({}: {}) — vielleicht ist ein anderes Programm darauf im Weg; dein Hub versucht es weiter |
 | ağında hub'ının gösterebileceğinden fazla cihaz var; bazıları listede yok | there are more devices in your network than your hub can show; some are missing in the list | in deinem Netzwerk sind mehr Geräte, als dein Hub zeigen kann; einige fehlen in der Liste |
 
+## What the mock-up of the app says
+
+The app in `crates/cave-home-mobile/flutter_app` shows an invented home. Its first
+screen, before and after signing in, says so in all three languages at once.
+
+| Turkish | English | German |
+| ------- | ------- | ------ |
+| Bu bir taslak. Burada gördüğün ev uydurma, kendi evinle bağlantısı yok. | This is a mock-up. The home shown here is made up and not connected to yours. | Das ist ein Entwurf. Das Zuhause hier ist erfunden und nicht mit deinem verbunden. |
+
 ## Error-message style
 
 Every user-visible error must:
