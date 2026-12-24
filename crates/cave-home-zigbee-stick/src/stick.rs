@@ -4,7 +4,7 @@
 //!
 //! The frames are put together from the "EZSP Reference Guide" of Silicon Labs
 //! (version 8.2.0 for protocol 14 and later) and, for the protocols before
-//! that, from the layouts of UG100 as the MIT-licensed crate `ezsp` 1.2.3 has
+//! that, from the layouts of UG100 as the MIT-licensed crate `ezsp` 24.0.0 has
 //! them. A real stick has not been asked.
 
 use crate::ash::{Ash, Heard};
