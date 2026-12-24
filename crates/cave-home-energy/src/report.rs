@@ -8,6 +8,7 @@
 //! fixed order, and those shares are added up: sun at noon is not what the house
 //! has taken at night.
 
+use crate::balance::DAY_SKEW;
 use crate::house::EnergyConfig;
 use std::collections::BTreeMap;
 
@@ -127,7 +128,8 @@ pub struct Report {
     /// without one.
     pub cars: Option<f64>,
     /// The parts of the house with a counter of which nothing is known, or
-    /// without one that is needed.
+    /// without one that is needed. The grid is one as well if the house would have
+    /// taken less than nothing.
     pub missing: Vec<Part>,
     /// The parts of which everything is known.
     known: Vec<Part>,
@@ -139,17 +141,25 @@ impl Report {
     pub fn of(config: &EnergyConfig, measured: &Measured) -> Self {
         let mut report = Self::default();
         for (part, is_there, counters) in parts(config) {
-            let is_known = |counter: &Option<&String>| {
+            let is_known = |counter: Option<&String>| {
                 counter.is_some_and(|counter| {
                     measured.get(counter).is_some_and(|rows| !rows.is_empty())
                 })
             };
-            if counters.iter().all(is_known) && is_there {
+            if is_there && counters.iter().copied().all(is_known) {
                 report.known.push(part);
             } else if is_there || part == Part::Grid {
                 // Without a meter for the grid nobody knows what the house takes.
                 report.missing.push(part);
             }
+        }
+        let is_behind = config
+            .batteries
+            .iter()
+            .any(|battery| battery.behind.is_some());
+        if is_behind && !report.has(Part::Battery) {
+            // What its inverter gives is not what the panels have made.
+            report.known.retain(|part| *part != Part::Roof);
         }
         let mut slots: BTreeMap<i64, Flows> = BTreeMap::new();
         let mut add = |counter: Option<&String>, sign: f64, field: fn(&mut Flows) -> &mut f64| {
@@ -173,7 +183,7 @@ impl Report {
             let (given, taken) = (battery.given.as_ref(), battery.taken.as_ref());
             add(given, 1.0, |flows| &mut flows.from_battery);
             add(taken, 1.0, |flows| &mut flows.to_battery);
-            if battery.behind.is_some() && report.has(Part::Roof) {
+            if battery.behind.is_some() {
                 // What that inverter gives has the battery in it.
                 add(given, -1.0, |flows| &mut flows.sun);
                 add(taken, 1.0, |flows| &mut flows.sun);
@@ -194,6 +204,13 @@ impl Report {
             }
         }
         report.used = is_known.then_some(used);
+        if used.total < -DAY_SKEW {
+            // More has gone out of the house than has come in: a meter counts the
+            // other way around, or a part of the roof is not named.
+            (report.used, report.slots) = (None, Vec::new());
+            report.known.retain(|part| *part != Part::Grid);
+            report.missing.insert(0, Part::Grid);
+        }
         let cars = config.cars.iter().filter_map(|car| car.energy.as_ref());
         let cars = cars.filter_map(|counter| measured.get(counter));
         report.cars = report
