@@ -264,6 +264,7 @@ impl Inner {
             )
             .await?;
         device.endpoints.clear();
+        (device.manufacturer, device.model) = (None, None);
         for id in ids {
             let question = |sequence, short| zdo::simple_desc(sequence, short, id);
             let cluster = zdo::cluster::SIMPLE_DESC;
@@ -283,7 +284,14 @@ impl Inner {
                 Err(error) => return Err(error),
             }
         }
-        if let Some(id) = device.serving(BASIC).map(|endpoint| endpoint.id) {
+        let endpoints = device.endpoints.iter();
+        let with_names = endpoints.filter(|endpoint| endpoint.serves(BASIC));
+        let with_names: Vec<u8> = with_names.map(|endpoint| endpoint.id).collect();
+        for id in with_names {
+            if device.manufacturer.is_some() || device.model.is_some() {
+                break;
+            }
+            // Some locks tell their name at another one than the first.
             let names = self
                 .read(
                     address,

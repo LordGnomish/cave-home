@@ -82,6 +82,11 @@ sudo cave-home zigbee remove light.porch
 
 ## Locks
 
+Your home says of a door only what the lock itself has said. After an order it
+is "locking" until the lock is there, and "unknown" if the lock does not answer.
+Then look at the door. A lock that refuses, because of a wrong code for example,
+ends the order with an error.
+
 A lock that wants a code gets it from whoever opens it: a rule that opens such a
 door has `code` in it. Write that code into `secrets.yaml`. Your home itself
 knows no code, and cannot say whether one is right: only the lock can. Some locks refuse everything that does not have a second

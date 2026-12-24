@@ -54,7 +54,7 @@ fn captured(
     }
 }
 
-/// Six devices of five makers with the cluster of a lock. None of the locks has an
+/// Six devices with the cluster of a lock, each of another maker. None of the locks has an
 /// answer to whether it wants a code (`RequirePINForRFOperation`).
 #[must_use]
 pub fn locks(first: u64) -> Vec<Captured> {

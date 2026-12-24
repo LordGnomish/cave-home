@@ -435,12 +435,10 @@ async fn a_rule_locks_the_doors() -> TestResult {
         "lock.hidden_lock",
         "lock.yard_lock",
     ];
-    let conditions: String = ids
-        .iter()
-        .map(|id| {
-            format!("      - condition: state\n        entity_id: {id}\n        state: locked\n")
-        })
-        .collect();
+    let conditions = ids.map(|id| {
+        format!("      - condition: state\n        entity_id: {id}\n        state: locked\n")
+    });
+    let conditions = conditions.concat();
     let settings = format!(
         "\
 zigbee:
