@@ -346,16 +346,18 @@ fn whom_the_service_can_reach() -> TestResult {
         );
     }
     // Somebody has copied it from a page, and nobody can be reached there.
-    for example in [
-        "somebody@example.org",
-        "ada@EXAMPLE.com",
-        "https://example.net/ada",
+    for (contact, example) in [
+        ("somebody@example.org", "example.org"),
+        ("ada@EXAMPLE.com", "example.com"),
+        ("https://example.net/ada", "example.net"),
     ] {
-        let told = Contact::new(example).err().ok_or(example)?;
+        let told = Contact::new(contact).err().ok_or(contact)?;
         assert_eq!(
             told.to_string(),
-            "nobody can be reached at an address of `example.org`, which is only an example — \
-             write your own mail address, or the address of your own page"
+            format!(
+                "nobody can be reached at an address of `{example}`, which is only an example — \
+                 write your own mail address, or the address of your own page"
+            )
         );
     }
     assert_eq!(format!("{:?}", contact()?), "Contact(..)");
