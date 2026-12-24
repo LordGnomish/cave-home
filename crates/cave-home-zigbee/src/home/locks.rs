@@ -20,7 +20,7 @@ use cave_home_hub::command::Lock;
 use cave_home_hub::{Attributes, BoxFuture, Command, Control, ControlError};
 use serde_json::json;
 use tokio::sync::mpsc::UnboundedSender;
-use tokio::time::{Instant, sleep_until, timeout};
+use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 
 use super::entities::Values;
 use super::lights::refused;
@@ -184,12 +184,16 @@ impl Watch {
         let timing = mesh.timing();
         let begin = Instant::now();
         let mut has_answered = false;
-        for after in timing.lock_looks {
-            sleep_until(begin + after).await;
+        let looks = timing.lock_looks;
+        for (place, after) in looks.iter().enumerate() {
+            sleep_until(begin + *after).await;
             if !self.is_on_its_way(number) {
                 return;
             }
-            has_answered = timeout(timing.answer, self.ask(mesh)).await == Ok(true);
+            // Until the next time it is asked.
+            let end = looks.get(place + 1).copied();
+            let end = begin + end.unwrap_or(*after + timing.answer);
+            has_answered = timeout_at(end, self.ask(mesh)).await == Ok(true);
         }
         // What it has said last is on its way to whoever shows it.
         tokio::task::yield_now().await;
