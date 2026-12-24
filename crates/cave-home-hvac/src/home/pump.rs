@@ -1773,6 +1773,59 @@ mod tests {
         Ok(())
     }
 
+    /// Everything is off or cold with the last commands of a day. Each circuit gets
+    /// warm again on the same day, and the water as well, whatever comes first.
+    #[tokio::test]
+    async fn every_circuit_can_be_warm_again() -> Result<(), Box<dyn Error>> {
+        let off = Command::Climate(Climate::Off);
+        let on = Command::Climate(Climate::On(None));
+        let degrees = |to: f64| {
+            let to = Temperature::To(to);
+            Command::Climate(Climate::Temperature { to, mode: None })
+        };
+        for (name, colder, warmer) in [("off", off, on), ("cold", degrees(10.0), degrees(21.0))] {
+            for is_water_first in [true, false] {
+                let (mut pump, folder) = pump(&format!("every-{name}-{is_water_first}"))?;
+                let mut readings = rooms();
+                for (point, reading) in rooms() {
+                    if point.what.is_of_a_circuit() {
+                        for circuit in 1..4 {
+                            readings.insert(point.what.of(circuit), reading.clone());
+                        }
+                    }
+                }
+                pump.learn(readings)?;
+                let mut now = Instant::now();
+                let mut set = |thing: Thing, command: &Command, pause: u64| {
+                    now += minutes(pause);
+                    done(&mut pump, now, thing, command.clone()).map(|(answer, _)| answer)
+                };
+                let water = Thing::One(water_point());
+                for step in 0..85 {
+                    let to = if step % 2 == 0 { 48.0 } else { 49.0 };
+                    assert_eq!(set(water, &Command::Number(to), 4)?, Ok(()));
+                }
+                for circuit in 0..4 {
+                    assert_eq!(set(Thing::Heating(circuit), &colder, 4)?, Ok(()));
+                }
+                assert_eq!(set(water, &Command::Number(10.0), 4)?, Ok(()));
+                // It is the last one that is not for somebody who is cold.
+                let refused = set(water, &Command::Number(11.0), 4)?;
+                assert!(matches!(refused, Err(NotDone::Enough(_))), "{refused:?}");
+                if is_water_first {
+                    assert_eq!(set(water, &Command::Number(48.0), 4)?, Ok(()));
+                }
+                for circuit in 0..4 {
+                    let answer = set(Thing::Heating(circuit), &warmer, 4)?;
+                    assert_eq!(answer, Ok(()), "{name} {circuit}");
+                }
+                assert_eq!(set(water, &Command::Number(48.0), 4)?, Ok(()));
+                std::fs::remove_dir_all(folder)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Step by step, and then at once: that is possible after any number of steps.
     #[tokio::test]
     async fn after_small_steps_it_can_be_warm_at_once() -> Result<(), Box<dyn Error>> {

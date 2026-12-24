@@ -165,10 +165,11 @@ impl Features {
         let mut readings = Readings::new();
         self.numbers(&mut readings);
         self.machine(&mut readings);
-        self.hot_water(&mut readings);
         for circuit in 0..PARTS {
             self.circuit(circuit, &mut readings);
         }
+        // Behind them, because it can depend on how they run.
+        self.hot_water(&mut readings);
         readings
     }
 
@@ -284,6 +285,11 @@ impl Features {
             };
             readings.insert(What::HotWaterTarget.of(0), target);
         }
+        // `getDomesticHotWaterActive`, and without that `VICARE_TO_HA_HVAC_DHW`.
+        let is_on = self.flag("heating.dhw", "status");
+        let is_on = is_on.filter(|is_on| is_on.value.is_some());
+        let is_on = is_on.unwrap_or_else(|| Reading::of(hot_water_by_mode(readings)));
+        readings.insert(What::HotWaterOn.of(0), is_on);
         if let Some(is_on) = self.flag(once, "active") {
             let is_on = Reading {
                 takes: self.command(once, "activate").map(|_| Takes::Yes),
@@ -576,3 +582,22 @@ const NUMBERS: &[(What, &str, &str)] = &[
     (What::Cop, "heating.cop.total", "value"),
     (What::CopYear, "heating.spf.total", "value"),
 ];
+
+/// Whether there is hot water, by how the heating runs: if one of the circuits says
+/// so. Of a word that nobody knows it is not known.
+fn hot_water_by_mode(readings: &Readings) -> Option<Value> {
+    let modes = readings
+        .iter()
+        .filter(|(point, _)| point.what == What::Mode);
+    let is_on = modes.map(|(_, mode)| match mode.value.as_ref()?.text()? {
+        "dhw" | "dhwAndHeating" | "dhwAndHeatingCooling" | "forcedNormal" => Some(true),
+        "heating" | "forcedReduced" | "standby" => Some(false),
+        _ => None,
+    });
+    let known: Vec<Option<bool>> = is_on.collect();
+    if known.contains(&Some(true)) {
+        return Some(Value::Yes(true));
+    }
+    let is_off = !known.is_empty() && known.iter().all(Option::is_some);
+    is_off.then_some(Value::Yes(false))
+}
