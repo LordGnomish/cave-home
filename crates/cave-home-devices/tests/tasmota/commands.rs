@@ -3,6 +3,7 @@
 //! wants it is told when it cannot be reached.
 
 use crate::device::{Device, lamp, light, wall_switch};
+use crate::newer::Newer;
 use crate::support::{Hub, Scratch, TestResult};
 use crate::wire::Heard;
 use futures::FutureExt;
@@ -12,9 +13,9 @@ fn heard(topic: &str, payload: &str) -> Heard {
     Heard {
         topic: topic.to_owned(),
         payload: payload.to_owned(),
-        // So that a lamp does not miss it on its way, and is not switched
-        // again whenever it connects.
-        qos: 1,
+        // Now or not at all: whatever hangs at the relay does not move later,
+        // when the device is back.
+        qos: 0,
         retained: false,
     }
 }
@@ -41,6 +42,23 @@ async fn a_lamp_is_switched_by_the_services_of_the_home() -> TestResult {
     let mut ear = hub.listener("cmnd/#").await?;
     hub.says("cmnd/end", "").await?;
     assert_eq!(ear.next().await?.0, "cmnd/end");
+    hub.stop().await
+}
+
+/// A relay does not say what it moves, and it can be a gate. What somebody wants
+/// of it counts for ten seconds.
+#[tokio::test]
+async fn a_command_says_how_long_it_counts() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let _lamp = lamp().plug_in(&hub).await?;
+    let id = "switch.reading_lamp";
+    hub.until_it_is(id, "off").await?;
+    let mut newer = Newer::at(hub.address, "cmnd/lamp/POWER1").await?;
+    for (service, payload) in [("switch.turn_on", "1"), ("switch.turn_off", "0")] {
+        hub.call(service, id, json!({})).await?;
+        assert_eq!(newer.hears().await?, (payload.to_owned(), Some(10)));
+    }
     hub.stop().await
 }
 
