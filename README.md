@@ -282,8 +282,10 @@ which address of the computer:
   use it to reach its own kind.
 - **0.0.0.0:8883**, the same port for devices that encrypt their connection.
 - **127.0.0.1:6443**, the home's own port, for programs on this computer such
-  as `kubectl --server=http://127.0.0.1:6443 get nodes`. A web page gets no answer
-  there. It does not ask for a sign-in yet: whoever reaches it can change the
+  as `kubectl --server=http://127.0.0.1:6443 get nodes`, a program of Kubernetes that
+  you [install yourself](https://kubernetes.io/docs/tasks/tools/). `get pods -A`
+  shows the pods of all namespaces, `get pods` only those in `default`. A web page
+  gets no answer there. It does not ask for a sign-in yet: whoever reaches it can change the
   home. Think of that before you open it to other computers with `--bind`. It
   then answers a page that only asks to read something, too, because a browser
   does not say there that a page asks; but it does not let the page see the

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of connectedhomeip (Apache-2.0): copyright 2020-2024 Project CHIP Authors, 2013-2018 Nest Labs, Inc., 2019 Google LLC
 //! `ColorControl` cluster (0x0300) client.
 //!
 //! # Upstream: project-chip/connectedhomeip@5bb5c9e2:src/app/clusters/color-control-server/color-control-server.cpp

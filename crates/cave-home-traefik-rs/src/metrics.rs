@@ -49,8 +49,9 @@ impl Metrics {
         let mut registry = Registry::default();
 
         let requests_total = Family::<RequestLabels, Counter>::default();
+        // The library puts `_total` behind the name of a counter.
         registry.register(
-            "traefik_requests_total",
+            "traefik_requests",
             "Total HTTP requests handled by the proxy",
             requests_total.clone(),
         );
@@ -128,6 +129,43 @@ mod tests {
         assert!(out.contains("code=\"200\""));
         // Two identical requests => counter value 2.
         assert!(out.contains("} 2"));
+    }
+
+    /// What was said before prometheus-client 0.26, except for the name of the
+    /// counter: that was `traefik_requests_total_total`.
+    #[test]
+    fn the_whole_text_is_as_recorded() {
+        let m = Metrics::new();
+        m.record_request("api", "api-svc", "GET", 200);
+        m.record_request("api", "api-svc", "GET", 200);
+        m.observe_duration(0.012);
+        m.inc_open();
+        let recorded = r#"# HELP traefik_requests Total HTTP requests handled by the proxy.
+# TYPE traefik_requests counter
+traefik_requests_total{router="api",service="api-svc",method="GET",code="200"} 2
+# HELP traefik_request_duration_seconds HTTP request duration in seconds.
+# TYPE traefik_request_duration_seconds histogram
+traefik_request_duration_seconds_sum 0.012
+traefik_request_duration_seconds_count 1
+traefik_request_duration_seconds_bucket{le="0.005"} 0
+traefik_request_duration_seconds_bucket{le="0.01"} 0
+traefik_request_duration_seconds_bucket{le="0.02"} 1
+traefik_request_duration_seconds_bucket{le="0.04"} 1
+traefik_request_duration_seconds_bucket{le="0.08"} 1
+traefik_request_duration_seconds_bucket{le="0.16"} 1
+traefik_request_duration_seconds_bucket{le="0.32"} 1
+traefik_request_duration_seconds_bucket{le="0.64"} 1
+traefik_request_duration_seconds_bucket{le="1.28"} 1
+traefik_request_duration_seconds_bucket{le="2.56"} 1
+traefik_request_duration_seconds_bucket{le="5.12"} 1
+traefik_request_duration_seconds_bucket{le="10.24"} 1
+traefik_request_duration_seconds_bucket{le="+Inf"} 1
+# HELP traefik_open_connections In-flight requests currently being served.
+# TYPE traefik_open_connections gauge
+traefik_open_connections 1
+# EOF
+"#;
+        assert_eq!(m.render(), recorded);
     }
 
     #[test]

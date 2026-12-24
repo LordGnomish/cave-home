@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Small ports of `homeassistant.util` helpers shared across the registries.
 //!
 //! [`slugify`] mirrors `homeassistant.util.slugify` for the ids of entities
