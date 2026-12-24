@@ -174,8 +174,13 @@ impl Restore<'_> {
         }
         let workshop = Workshop::open(&target, self.to())?;
         let contents = self.unpack(input, &workshop, &target).and_then(|contents| {
-            let installed = workshop.install(&target);
-            installed.map_err(|error| self.failed(error))?;
+            let installed = workshop.install(&target, is_empty);
+            installed.map_err(|error| match error.kind() {
+                ErrorKind::InvalidInput | ErrorKind::Unsupported => BackupError::NoExchange {
+                    folder: self.data_dir.to_owned(),
+                },
+                _ => self.failed(error),
+            })?;
             Ok(contents)
         });
         let contents = match contents {
@@ -308,6 +313,7 @@ impl Target {
 /// The folder next to the data folder where the new home is put together.
 struct Workshop {
     path: PathBuf,
+    rename: Rename,
     /// Open and locked: one attempt at a time.
     _folder: Held,
 }
@@ -355,6 +361,7 @@ impl Workshop {
         }
         let workshop = Self {
             path,
+            rename,
             _folder: folder,
         };
         workshop.settle(target).map_err(failed)?;
@@ -382,7 +389,7 @@ impl Workshop {
             if is_new {
                 fs::remove_dir_all(&home)?;
             } else {
-                aside = Some(put_aside(&home, target)?);
+                aside = Some(put_aside(self.rename, &home, target)?);
             }
         }
         sync_folder(&self.path)?;
@@ -411,15 +418,21 @@ impl Workshop {
 
     /// Put the new home in its place, and the old one here. An error says that
     /// nothing has changed places.
-    fn install(&self, target: &Target) -> io::Result<()> {
+    fn install(&self, target: &Target, is_empty: bool) -> io::Result<()> {
         let home = self.path.join(HOME);
         if target.about.is_none() {
             // Not in the place of one that has come meanwhile.
-            renameat_with(CWD, &home, CWD, &target.path, RenameFlags::NOREPLACE)?;
+            rename_new(self.rename, &home, &target.path)?;
         } else {
             let note = serde_json::to_vec(&Note::of(&home)?)?;
             write_note(&self.path, &note)?;
-            renameat_with(CWD, &home, CWD, &target.path, RenameFlags::EXCHANGE)?;
+            match (self.rename)(&home, &target.path, RenameFlags::EXCHANGE) {
+                // In the place of an empty folder every file system can put one.
+                Err(error) if is_empty && is_unknown(error) => {
+                    (self.rename)(&home, &target.path, RenameFlags::empty())?;
+                }
+                exchanged => exchanged?,
+            }
         }
         // The names are on the disk a little later if this does not work.
         for folder in [&target.parent, &self.path] {
@@ -428,6 +441,34 @@ impl Workshop {
             }
         }
         Ok(())
+    }
+}
+
+/// renameat2(2), or in a test a file system that does not know it.
+type Rename = fn(&Path, &Path, RenameFlags) -> rustix::io::Result<()>;
+
+fn rename(from: &Path, to: &Path, flags: RenameFlags) -> rustix::io::Result<()> {
+    renameat_with(CWD, from, CWD, to, flags)
+}
+
+/// What a file system says that does not know the flags of renameat2(2), one of
+/// another computer for example.
+const fn is_unknown(error: Errno) -> bool {
+    matches!(error, Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP)
+}
+
+/// Rename a folder to a name that nothing has.
+fn rename_new(rename: Rename, from: &Path, to: &Path) -> rustix::io::Result<()> {
+    match rename(from, to, RenameFlags::NOREPLACE) {
+        // This is an error as well if something else than an empty folder is
+        // there by now.
+        Err(error) if is_unknown(error) => {
+            if fs::symlink_metadata(to).is_ok() {
+                return Err(Errno::EXIST);
+            }
+            rename(from, to, RenameFlags::empty())
+        }
+        renamed => renamed,
     }
 }
 
@@ -445,7 +486,7 @@ fn write_note(workshop: &Path, note: &[u8]) -> io::Result<()> {
 
 /// Move the old home at `home` next to the new one, under a name that says what
 /// it is.
-fn put_aside(home: &Path, target: &Target) -> io::Result<PathBuf> {
+fn put_aside(rename: Rename, home: &Path, target: &Target) -> io::Result<PathBuf> {
     let today = Timestamp::now().strftime("%Y-%m-%d").to_string();
     for number in 1.. {
         let number = if number == 1 {
@@ -454,7 +495,7 @@ fn put_aside(home: &Path, target: &Target) -> io::Result<PathBuf> {
             format!("-{number}")
         };
         let aside = target.named("", &format!(".before-{today}{number}"));
-        match renameat_with(CWD, home, CWD, &aside, RenameFlags::NOREPLACE) {
+        match rename_new(rename, home, &aside) {
             Ok(()) => {
                 // It is there under this name, on the disk now or a little later.
                 let _ = sync_folder(&target.parent);
@@ -576,11 +617,57 @@ fn finish(home: &Path, items: &[Item], target: &Target) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::Restore;
+    use super::{RenameFlags, Restore, Target, To, Workshop, rename};
     use crate::copying::Order;
     use crate::{About, RecoveryKey, check};
+    use rustix::io::Errno;
     use std::fs;
     use std::path::Path;
+
+    /// A disk of another computer that can only rename.
+    fn plain(from: &Path, to: &Path, flags: RenameFlags) -> rustix::io::Result<()> {
+        if flags.is_empty() {
+            rename(from, to, flags)
+        } else {
+            Err(Errno::INVAL)
+        }
+    }
+
+    #[test]
+    fn a_disk_that_can_only_rename_takes_a_new_home() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = std::env::temp_dir().join(format!("cave-home-plain-{}", std::process::id()));
+        fs::create_dir(&folder)?;
+        for (name, is_there, content, is_fine) in [
+            ("missing", false, None, true),
+            ("empty", true, None, true),
+            ("home", true, Some("before"), false),
+        ] {
+            let path = folder.join(name);
+            if is_there {
+                fs::create_dir(&path)?;
+            }
+            if let Some(content) = content {
+                fs::write(path.join("file"), content)?;
+            }
+            let to = To {
+                data_dir: &path,
+                replace: true,
+            };
+            let target = Target::find(&path)?;
+            let mut workshop = Workshop::open(&target, to)?;
+            workshop.rename = plain;
+            fs::create_dir(workshop.path.join("home"))?;
+            fs::write(workshop.path.join("home/file"), "new")?;
+            let installed = workshop.install(&target, content.is_none());
+            assert_eq!(installed.is_ok(), is_fine, "{name}: {installed:?}");
+            let found = fs::read_to_string(path.join("file"))?;
+            assert_eq!(found, content.unwrap_or("new"), "{name}");
+            workshop.settle(&target)?;
+            workshop.close()?;
+        }
+        fs::remove_dir_all(folder)?;
+        Ok(())
+    }
 
     /// While the copy was made, somebody put a file in the place of a folder and
     /// a folder in the place of a file.

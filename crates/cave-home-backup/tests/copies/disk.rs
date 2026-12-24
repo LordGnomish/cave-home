@@ -100,9 +100,9 @@ fn a_full_stick_names_the_copy_that_can_go() -> TestResult {
         weekly: 0,
         monthly: 0,
     })?;
-    // Those of the last two days stay in any case.
-    assert_eq!(gone, made[..2]);
-    assert_eq!(copies(&scratch.stick())?, made[2..]);
+    // The newest is of yesterday, the one before that is two days old.
+    assert_eq!(gone, made[..3]);
+    assert_eq!(copies(&scratch.stick())?, made[3..]);
     Ok(())
 }
 

@@ -7,8 +7,8 @@
 
 use crate::version::BuildInfo;
 use cave_home_backup::{
-    About, Backup, BackupError, Choice, Chosen, RecoveryKey, Restore, check as check_copy, look_at,
-    may_restore,
+    About, Backup, BackupError, Choice, Chosen, Keep, RecoveryKey, Restore, check as check_copy,
+    look_at, may_restore,
 };
 use std::fmt::Write as _;
 use std::io::{BufRead, ErrorKind, Write};
@@ -31,7 +31,8 @@ fn sentence(error: &BackupError) -> String {
     if reason == Some(ErrorKind::PermissionDenied) {
         return format!("{error}; it may be enough to put `sudo` in front of this command");
     }
-    error.to_string()
+    // The name of a file can have signs in it that do something to a screen.
+    error.to_string().replace(char::is_control, "\u{fffd}")
 }
 
 /// Where a new key is shown.
@@ -129,6 +130,40 @@ pub fn new_key(data_dir: &Path, home: &str, mut screen: Screen<'_>) -> Said {
     )
 }
 
+/// `cave-home backup keep <days> <weeks> <months>`.
+///
+/// # Errors
+/// It is as it was, as a sentence for the person at the hub.
+pub fn keep(data_dir: &Path, home: &str, [daily, weekly, monthly]: [u16; 3]) -> Said {
+    let keep = Keep {
+        daily,
+        weekly,
+        monthly,
+    };
+    let gone = backup_of(data_dir, home).keep(keep);
+    let gone = gone.map_err(|error| sentence(&error))?;
+    let mut said = format!("{} from now on.", kept(keep));
+    if !gone.is_empty() {
+        let _ = write!(
+            said,
+            "\nThese were too many and are gone: {}.",
+            gone.join(", ")
+        );
+    }
+    Ok(said)
+}
+
+/// How many copies are kept, as a sentence without its end.
+fn kept(keep: Keep) -> String {
+    let some = |many: u16, one: &str| format!("{many} {one}{}", if many == 1 { "" } else { "s" });
+    format!(
+        "The last copy of each of {}, {} and {} is kept, and all of the last two days",
+        some(keep.daily, "day"),
+        some(keep.weekly, "week"),
+        some(keep.monthly, "month")
+    )
+}
+
 /// `cave-home backup status`.
 ///
 /// # Errors
@@ -164,6 +199,9 @@ pub fn status(data_dir: &Path, home: &str) -> Said {
             said
         },
     ));
+    if let Some(keep) = backup.kept().map_err(failed)? {
+        let _ = write!(said, "\n{}.", kept(keep));
+    }
     if let Some(problem) = status.problem {
         said.push_str("\nThe last attempt after that did not work: ");
         said.push_str(&problem.what);
@@ -226,6 +264,9 @@ pub fn restore(data_dir: &Path, file: &str, replace: bool, typed: &mut dyn BufRe
         restored.contents.files(),
         size(restored.contents.bytes())
     );
+    if let Some(lacks) = restored.contents.lacks() {
+        let _ = write!(said, "\n{lacks}.");
+    }
     if let Some(aside) = restored.kept_aside {
         let aside = aside.display();
         // Writing to a text does not fail.

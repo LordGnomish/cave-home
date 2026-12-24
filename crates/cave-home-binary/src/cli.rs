@@ -83,6 +83,11 @@ pub enum Command {
         file: String,
         flags: Box<ConfigLayer>,
     },
+    /// Say how many copies are kept: of days, weeks and months.
+    BackupKeep {
+        keep: [u16; 3],
+        flags: Box<ConfigLayer>,
+    },
     /// Make up another key for the copies from now on.
     BackupNewKey {
         print_key: bool,
@@ -543,6 +548,21 @@ fn parse_backup(rest: &[String]) -> Result<Command, ParseError> {
                 .ok_or(ParseError::MissingArgument("copy to check"))?,
             flags,
         },
+        Some("keep") => {
+            let mut many = || {
+                let value = words
+                    .next()
+                    .ok_or(ParseError::MissingArgument("days, weeks and months"))?;
+                value.parse().map_err(|_| ParseError::BadValue {
+                    flag: "keep".to_string(),
+                    value,
+                })
+            };
+            Command::BackupKeep {
+                keep: [many()?, many()?, many()?],
+                flags,
+            }
+        }
         Some("new-key") => Command::BackupNewKey { print_key, flags },
         Some("status") => Command::BackupStatus { flags },
         _ => Command::Backup {
@@ -806,6 +826,9 @@ cave-home backup — keep a copy of your home for the day its disk breaks
   backup status        say when the last good copy was made, and what is wrong
   backup check <file>  see whether a copy is whole and your key opens it
                        (changes nothing)
+  backup keep <days> <weeks> <months>
+                       keep the last copy of each of so many days, weeks and
+                       months (7, 4 and 12 unless you say otherwise)
   backup new-key       make up another key for the copies from now on
 
   Everything is in a copy: rooms, names, rules, sign-ins, paired bridges and
@@ -815,8 +838,8 @@ cave-home backup — keep a copy of your home for the day its disk breaks
   Nobody can open a copy without it, not even you.
 
   Your home does not make copies by itself yet: say `cave-home backup` now
-  and then. Old copies are removed: those of the last seven days, four weeks
-  and twelve months stay.
+  and then. Old copies are removed by themselves. All of the last two days
+  stay, and always the last one that has everything in it.
 
   Options:
     --print-key          show a new key also where no person seems to read it,
@@ -1537,6 +1560,23 @@ mod tests {
         };
         assert_eq!(with(&["backup", "new-key"])?, new_key(false));
         assert_eq!(with(&["backup", "new-key", "--print-key"])?, new_key(true));
+        let keep = Command::BackupKeep {
+            keep: [3, 2, 1],
+            flags: flags.clone(),
+        };
+        assert_eq!(with(&["backup", "keep", "3", "2", "1"])?, keep);
+        assert!(matches!(
+            with(&["backup", "keep", "3", "2"]),
+            Err(ParseError::MissingArgument(_))
+        ));
+        assert!(matches!(
+            with(&["backup", "keep", "3", "2", "-1"]),
+            Err(ParseError::UnknownFlag(_))
+        ));
+        assert!(matches!(
+            with(&["backup", "keep", "3", "2", "many"]),
+            Err(ParseError::BadValue { .. })
+        ));
         let unknown = ParseError::UnknownFlag("--print-key".to_string());
         assert_eq!(with(&["restore", "a", "--print-key"]), Err(unknown));
         assert_eq!(

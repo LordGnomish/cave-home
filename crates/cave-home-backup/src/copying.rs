@@ -2,7 +2,7 @@
 //! A copy that is being written.
 
 use crate::BackupError;
-use crate::contents::{About, Contents, FORMAT, HEAD, HOME, Head, Item, LIST};
+use crate::contents::{About, Contents, FORMAT, HEAD, HOME, Head, Item, LIST, NAMED};
 use crate::key::Lock;
 use crate::steady::Source;
 use jiff::Timestamp;
@@ -184,11 +184,14 @@ impl Copying<'_> {
     }
 }
 
-/// The names of what is not in the copy, in their order.
+/// The names of what is not in the copy, in their order. A name can have signs in
+/// it that do something to a screen.
 fn left_out(paths: &mut Vec<PathBuf>) -> Vec<String> {
     paths.sort();
     let names = paths.drain(..);
-    names.map(|path| path.display().to_string()).collect()
+    names
+        .map(|path| path.display().to_string().escape_debug().to_string())
+        .collect()
 }
 
 /// A SHA-256 sum.
@@ -343,13 +346,16 @@ impl Order<'_> {
             };
             copying.about(HEAD, &head)?;
             parts(&mut copying)?;
-            let contents = Contents {
+            let mut contents = Contents {
                 program: head.program,
                 home: head.home,
                 made: self.made,
                 items: std::mem::take(&mut copying.items).into_values().collect(),
                 left_out: left_out(&mut copying.left_out),
+                left_out_more: 0,
             };
+            contents.left_out_more = contents.left_out.len().saturating_sub(NAMED);
+            contents.left_out.truncate(NAMED);
             copying.about(LIST, &contents)?;
             copying.archive.into_inner().map_err(failed)?;
             contents

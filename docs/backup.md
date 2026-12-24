@@ -65,7 +65,15 @@ installed, which `which cave-home` shows):
 it is and what went wrong since.
 
 Old copies are removed by themselves. What stays is the last one of each of seven
-days, four weeks and twelve months, and everything of the last two days. A new
+days, four weeks and twelve months, everything of the last two days, and always
+the last one that has everything in it. If the stick is too small for that, have
+fewer kept, of three days, two weeks and one month for example:
+
+```sh
+sudo cave-home backup keep 3 2 1
+```
+
+A new
 copy counts only after it was read again and found whole. If the stick is full,
 or somebody pulls it out in the middle, the copies that were there stay as they
 are.
@@ -84,7 +92,9 @@ in it.
 A link in that folder is followed: the copy has what it leads to, and after you
 put the home back it is an ordinary folder. If a link leads to a disk that is not
 connected, the copy is made without it, and the command, the status and your home
-say what is missing. Only a link to the copies themselves is passed over.
+say what is missing. A copy has what the home itself can read: if a link leads to
+a file that only root may read, the command says so and makes no copy. Only a
+link to the copies themselves is passed over.
 
 ## The day the card breaks
 
@@ -111,6 +121,10 @@ works.
 
 All of the home comes back, or nothing: if the power fails in the middle, say the
 same command again.
+
+On a few disks, those of some other computers among them, the copy cannot be put
+in the place of a home that is there. The command says so, and how to move that
+home away first.
 
 If the folder of your home is a disk of its own, the home cannot be put in its
 place. The command says so and names a folder in it that works.

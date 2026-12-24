@@ -54,6 +54,7 @@ mod key;
 mod night;
 mod nightly;
 mod place;
+mod reader;
 mod reading;
 mod restore;
 mod settings;

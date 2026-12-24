@@ -9,6 +9,7 @@ use crate::held::Held;
 use crate::keep::Keep;
 use crate::key::{Lock, RecoveryKey};
 use crate::place::{Place, Unfinished};
+use crate::reader::{as_owner_of, is_for_somebody_else};
 use crate::reading::{Nowhere, read};
 use crate::settings::{LOCK, Made, Problem, SCRATCH, STATUS, Settings, Status};
 use cave_home_hub::Clock;
@@ -17,6 +18,7 @@ use jiff::{SignedDuration, Timestamp};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, ErrorKind, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -237,13 +239,32 @@ impl Backup {
         Ok(Settings::load(&self.data_dir)?.map(|settings| settings.folder))
     }
 
-    /// Have this many copies kept.
+    /// Have this many copies kept, and remove those that are too many at once:
+    /// the stick may be full. Returns their names. If the place is not there,
+    /// they go with the next copy.
     ///
     /// # Errors
-    /// Nobody has chosen a place yet, or it cannot be saved.
-    pub fn keep(&self, keep: Keep) -> Result<(), BackupError> {
+    /// Nobody has chosen a place yet, a copy is being made, or it cannot be
+    /// saved.
+    pub fn keep(&self, keep: Keep) -> Result<Vec<String>, BackupError> {
+        self.settings()?;
+        let _lock = self.lock()?;
         let settings = self.settings()?;
-        Settings { keep, ..settings }.save(&self.data_dir)
+        let (folder, home) = (settings.folder.clone(), settings.home.clone());
+        Settings { keep, ..settings }.save(&self.data_dir)?;
+        let Ok(place) = Place::open(&folder, &home, &self.data_dir) else {
+            return Ok(Vec::new());
+        };
+        let last_whole = self.status().unwrap_or_default().last_whole;
+        self.tidy(&place, keep, self.now(), last_whole.as_deref())
+    }
+
+    /// How many copies are kept, `None` if nobody has chosen a place yet.
+    ///
+    /// # Errors
+    /// The file that says so cannot be used.
+    pub fn kept(&self) -> Result<Option<Keep>, BackupError> {
+        Ok(Settings::load(&self.data_dir)?.map(|settings| settings.keep))
     }
 
     /// Make up another key, for the copies from now on, and save that at once.
@@ -334,18 +355,24 @@ impl Backup {
     pub fn make(&self) -> Result<Made, BackupError> {
         let settings = self.settings()?;
         let _lock = self.lock()?;
-        let result = self.try_make(&settings);
         // One that cannot be read says nothing that has to be kept.
         let before = self.status().unwrap_or_default();
+        let result = self.try_make(&settings, before.last_whole.as_deref());
         let now = self.now();
         let status = match &result {
             Ok(made) => Status {
                 last_good: Some(made.clone()),
+                last_whole: if made.warning().is_none() {
+                    Some(made.name.clone())
+                } else {
+                    before.last_whole
+                },
                 problem: None,
             },
             Err(BackupError::Stopped) => before,
             Err(error) => Status {
                 last_good: before.last_good,
+                last_whole: before.last_whole,
                 problem: Some(Problem {
                     since: before.problem.map_or(now, |problem| problem.since),
                     tried: now,
@@ -375,7 +402,8 @@ impl Backup {
         Held::new(file).map_err(failed)?.ok_or(BackupError::Busy)
     }
 
-    fn try_make(&self, settings: &Settings) -> Result<Made, BackupError> {
+    /// `last_whole` is the name of the last copy that lacks nothing.
+    fn try_make(&self, settings: &Settings, last_whole: Option<&str>) -> Result<Made, BackupError> {
         let Ok(lock) = settings.key.parse::<Lock>() else {
             return Err(BackupError::DamagedSettings {
                 path: self.data_dir.join(crate::settings::SETTINGS),
@@ -399,7 +427,18 @@ impl Backup {
             scratch: &scratch.0,
         };
         let copy = place.begin()?;
-        let (contents, bytes) = self.write(&order, place.identity()?, &copy, &once)?;
+        let written = self.write(&order, place.identity()?, &copy, &once);
+        let (contents, bytes) = written.map_err(|error| match error {
+            BackupError::Full { folder } => {
+                let newest = there.values().next_back();
+                let can_go = |name: &&String| Some(*name) != newest && last_whole != Some(*name);
+                match there.values().find(can_go).cloned() {
+                    Some(oldest) => BackupError::FullOfCopies { folder, oldest },
+                    None => BackupError::Full { folder },
+                }
+            }
+            error => error,
+        })?;
         drop(scratch);
         let failed = |reason| BackupError::writing(&settings.folder, reason);
         let made = Made {
@@ -408,10 +447,20 @@ impl Backup {
             folder: settings.folder.clone(),
             bytes,
             left_out: contents.left_out,
+            left_out_more: contents.left_out_more,
         };
-        // A copy that is one too many is no reason to call this one bad.
-        if let Err(error) = self.tidy(&place, settings.keep, made.made) {
-            tracing::warn!(target: "cave_home_backup", "{error}");
+        // The last copy with everything stays. If nobody knows which one that is,
+        // all of them do.
+        let whole = if made.warning().is_none() {
+            Some(made.name.as_str())
+        } else {
+            last_whole.filter(|whole| there.values().any(|name| name == whole))
+        };
+        if whole.is_some() {
+            // A copy that is one too many is no reason to call this one bad.
+            if let Err(error) = self.tidy(&place, settings.keep, made.made, whole) {
+                tracing::warn!(target: "cave_home_backup", "{error}");
+            }
         }
         Ok(made)
     }
@@ -471,26 +520,55 @@ impl Backup {
     }
 
     fn copy(&self, copying: &mut Copying<'_>, copies: (u64, u64)) -> Result<(), BackupError> {
-        for part in &self.parts {
-            part.copy(copying)?;
-        }
-        let files = Files {
-            root: &self.data_dir,
-            without: &self.without,
-            copies,
+        let unreadable = |reason| BackupError::Unreadable {
+            path: PathBuf::new(),
+            reason,
         };
-        files.copy(copying)
+        let folder = File::open(&self.data_dir).map_err(unreadable)?;
+        let about = folder.metadata().map_err(unreadable)?;
+        // Whom it belongs to may not get through the folders above it.
+        let root = if is_for_somebody_else(&about) {
+            PathBuf::from(format!("/proc/self/fd/{}", folder.as_raw_fd()))
+        } else {
+            self.data_dir.clone()
+        };
+        let read = || {
+            for part in &self.parts {
+                part.copy(copying)?;
+            }
+            let files = Files {
+                root: &root,
+                without: &self.without,
+                copies,
+            };
+            files.copy(copying)
+        };
+        as_owner_of(&about, read).map_err(unreadable)?
     }
 
-    fn tidy(&self, place: &Place, keep: Keep, now: Timestamp) -> Result<(), BackupError> {
+    /// Remove the copies that are too many, and return their names. The newest
+    /// one and `whole` stay.
+    fn tidy(
+        &self,
+        place: &Place,
+        keep: Keep,
+        now: Timestamp,
+        whole: Option<&str>,
+    ) -> Result<Vec<String>, BackupError> {
         let copies = place.copies()?;
         let times = copies.keys().copied().collect();
+        let newest = copies.values().next_back();
+        let mut gone = Vec::new();
         for time in keep.too_many(&times, now, &self.zone()) {
-            if let Some(name) = copies.get(&time) {
+            let name = copies.get(&time);
+            let can_go = |name: &&String| Some(*name) != newest && whole != Some(*name);
+            if let Some(name) = name.filter(can_go) {
                 place.remove(name)?;
+                gone.push(name.clone());
             }
         }
-        Ok(())
+        gone.sort();
+        Ok(gone)
     }
 }
 

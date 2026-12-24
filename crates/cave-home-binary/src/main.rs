@@ -122,6 +122,7 @@ fn dispatch(command: &Command) -> ExitCode {
         Command::Backup { flags, .. }
         | Command::BackupCheck { flags, .. }
         | Command::BackupNewKey { flags, .. }
+        | Command::BackupKeep { flags, .. }
         | Command::BackupStatus { flags }
         | Command::Restore { flags, .. } => match resolve(Some(flags)) {
             Ok(cfg) => say(about_copies(command, &cfg)),
@@ -141,6 +142,7 @@ fn about_copies(command: &Command, cfg: &Config) -> Result<String, String> {
     let (data_dir, home) = (Path::new(&cfg.data_dir), &cfg.node_name);
     match command {
         Command::BackupCheck { file, .. } => copies::check(file, &mut io::stdin().lock()),
+        Command::BackupKeep { keep, .. } => copies::keep(data_dir, home, *keep),
         Command::BackupNewKey { print_key, .. } => {
             copies::new_key(data_dir, home, screen(&mut io::stdout(), *print_key))
         }

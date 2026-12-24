@@ -44,6 +44,16 @@ pub enum BackupError {
     #[error("there is no room left in `{}` — make some, or use a larger disk", folder.display())]
     Full { folder: PathBuf },
 
+    /// There would be room without an old copy, which nobody removes before
+    /// there is a new one.
+    #[error(
+        "there is no room left in `{}` for a new copy of your home — delete the oldest one there, \
+         `{oldest}`, or have fewer kept: `cave-home backup keep 3 2 1` keeps those of the last 3 \
+         days, 2 weeks and 1 month",
+        folder.display()
+    )]
+    FullOfCopies { folder: PathBuf, oldest: String },
+
     #[error(
         "the disk with `{}` cannot hold a file as large as the copy of your home — format it with \
          exFAT or ext4 instead of FAT32, or use another one",
@@ -176,6 +186,14 @@ pub enum BackupError {
         folder.display()
     )]
     OwnDisk { folder: PathBuf },
+
+    /// The file system does not know how two folders change places.
+    #[error(
+        "the disk with `{0}` cannot put one home in the place of another — move the home that is \
+         there away, with `mv {0} {0}.old`, and say the command again without `--replace`",
+        folder.display()
+    )]
+    NoExchange { folder: PathBuf },
 
     #[error(
         "your home could not be restored to `{}` ({reason}), and what was there is as it was",

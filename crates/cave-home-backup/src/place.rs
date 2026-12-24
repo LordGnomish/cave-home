@@ -10,14 +10,20 @@
 //! does not lead them somewhere else.
 
 use crate::BackupError;
-use jiff::Timestamp;
+use crate::copying::hex;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
-use rustix::fs::{AtFlags, Dir, Gid, Mode, OFlags, Uid, fchown, openat, renameat, unlinkat};
+use jiff::{SignedDuration, Timestamp};
+use rustix::fs::{
+    AtFlags, Dir, Gid, Mode, OFlags, RenameFlags, Uid, fchown, openat, renameat, renameat_with,
+    statat, unlinkat,
+};
 use rustix::io::Errno;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Read, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -27,8 +33,14 @@ pub const REMARK: &str = "about-these-copies.txt";
 /// The line in it that counts, before the number of the home.
 const WHOSE: &str = "home: ";
 
-/// The name of a copy that is not finished.
-const UNFINISHED: &str = "unfinished-copy.part";
+/// What the names of copies that are not finished begin and end with. Between
+/// them is what tells the hubs from each other that write here: a home that was
+/// restored onto a second computer has the same number as the first.
+const UNFINISHED: &str = "unfinished-copy";
+const UNFINISHED_END: &str = ".part";
+
+/// After what time the unfinished copy of another hub is certainly left over.
+const LEFT_OVER: i64 = 24 * 3_600;
 
 /// What the names of copies begin and end with.
 const BEGIN: &str = "cave-home-";
@@ -41,6 +53,8 @@ const TIME: &str = "%Y-%m-%d-%H%M%SZ";
 pub struct Place {
     path: PathBuf,
     folder: File,
+    /// The name of the copy that this hub has not finished.
+    unfinished: String,
     /// Whoever owns the home owns its copies.
     owner: Option<(Uid, Gid)>,
 }
@@ -108,6 +122,7 @@ impl Place {
         Ok(Self {
             path: path.to_owned(),
             folder,
+            unfinished: format!("{UNFINISHED}-{}{UNFINISHED_END}", this_hub(data_dir)),
             owner: owner.map(|home| (Uid::from_raw(home.uid()), Gid::from_raw(home.gid()))),
         })
     }
@@ -150,13 +165,20 @@ impl Place {
              Leave this file where it is: without it your home does not know this place any \
              more.\n\n{WHOSE}{home}\n"
         );
-        let mut file = self.create(UNFINISHED)?;
+        let mut file = self.create(&self.unfinished)?;
         let written = file
             .write_all(remark.as_bytes())
             .and_then(|()| file.sync_all())
-            .and_then(|()| Ok(renameat(&self.folder, UNFINISHED, &self.folder, REMARK)?));
+            .and_then(|()| {
+                Ok(renameat(
+                    &self.folder,
+                    self.unfinished.as_str(),
+                    &self.folder,
+                    REMARK,
+                )?)
+            });
         if written.is_err() {
-            let _ = self.remove_file(UNFINISHED);
+            let _ = self.remove_file(&self.unfinished);
         }
         written.and_then(|()| self.sync())
     }
@@ -217,13 +239,54 @@ impl Place {
 
     /// Begin a new copy.
     pub fn begin(&self) -> Result<Unfinished<'_>, BackupError> {
-        let file = self.create(UNFINISHED);
+        let file = self.create(&self.unfinished);
+        let file = file.map_err(|error| self.failed(error))?;
+        // What others have left takes room, and is no reason not to go on.
+        if let Err(error) = self.remove_left_over(&file) {
+            tracing::warn!(target: "cave_home_backup", "{}: {error}", self.path.display());
+        }
         Ok(Unfinished {
-            file: file.map_err(|error| self.failed(error))?,
+            file,
             place: self,
             is_finished: false,
         })
     }
+
+    /// Remove the unfinished copies of other hubs that are a day older than
+    /// `new`, which was made just now: both times are of the clock of this disk.
+    fn remove_left_over(&self, new: &File) -> io::Result<()> {
+        let now = new.metadata()?.mtime();
+        for entry in Dir::read_from(&self.folder)? {
+            let entry = entry?;
+            let Ok(name) = entry.file_name().to_str() else {
+                continue;
+            };
+            let is_unfinished = name.starts_with(UNFINISHED) && name.ends_with(UNFINISHED_END);
+            if !is_unfinished || name == self.unfinished {
+                continue;
+            }
+            // Its hub may have finished it just now.
+            let Ok(about) = self.reading(name).and_then(|file| file.metadata()) else {
+                continue;
+            };
+            if about.is_file() && now.saturating_sub(about.mtime()) > LEFT_OVER {
+                self.remove_file(name)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What tells this hub, with its home in `data_dir`, from others: always the
+/// same here, and another one on another computer (machine-id(5)).
+fn this_hub(data_dir: &Path) -> String {
+    let mut sum = Sha256::new();
+    sum.update(std::fs::read("/etc/machine-id").unwrap_or_default());
+    let data_dir = std::fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_owned());
+    sum.update(data_dir.as_os_str().as_bytes());
+    let mut hub = hex(&sum.finalize().into());
+    hub.truncate(8);
+    hub
 }
 
 /// A copy that does not have its name yet. It goes when this is dropped before
@@ -239,27 +302,46 @@ impl Unfinished<'_> {
     /// not what the memory has.
     pub fn read_again(&self) -> io::Result<File> {
         self.file.sync_all()?;
-        let file = self.place.reading(UNFINISHED)?;
+        let file = self.place.reading(&self.place.unfinished)?;
         #[cfg(target_os = "linux")]
         rustix::fs::fadvise(&file, 0, None, rustix::fs::Advice::DontNeed)?;
         Ok(file)
     }
 
     /// Give the copy that was made at `made` its name, from which on it is a
-    /// good one.
+    /// good one. If another hub has a copy of the same second here, the name says
+    /// one of the next.
     pub fn finish(mut self, made: Timestamp) -> io::Result<String> {
-        let name = name_of(made);
-        renameat(&self.place.folder, UNFINISHED, &self.place.folder, &name)?;
-        self.is_finished = true;
-        self.place.sync()?;
-        Ok(name)
+        let (folder, from) = (&self.place.folder, self.place.unfinished.as_str());
+        for later in 0..60 {
+            let name = name_of(made + SignedDuration::from_secs(later));
+            let mut renamed = renameat_with(folder, from, folder, &name, RenameFlags::NOREPLACE);
+            // Not every file system of another computer knows that.
+            if matches!(renamed, Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP)) {
+                renamed = match statat(folder, &name, AtFlags::SYMLINK_NOFOLLOW) {
+                    Ok(_) => Err(Errno::EXIST),
+                    Err(Errno::NOENT) => renameat(folder, from, folder, &name),
+                    Err(error) => Err(error),
+                };
+            }
+            match renamed {
+                Ok(()) => {
+                    self.is_finished = true;
+                    self.place.sync()?;
+                    return Ok(name);
+                }
+                Err(Errno::EXIST) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Err(io::ErrorKind::AlreadyExists.into())
     }
 }
 
 impl Drop for Unfinished<'_> {
     fn drop(&mut self) {
         if !self.is_finished {
-            let _ = self.place.remove_file(UNFINISHED);
+            let _ = self.place.remove_file(&self.place.unfinished);
         }
     }
 }

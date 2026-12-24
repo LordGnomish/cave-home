@@ -61,6 +61,9 @@ pub struct Contents {
     /// not there.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<String>,
+    /// How many more there are that are not named.
+    #[serde(default)]
+    pub left_out_more: usize,
 }
 
 impl Contents {
@@ -73,7 +76,18 @@ impl Contents {
     /// What is not in it, as a sentence, if there is something.
     #[must_use]
     pub fn warning(&self) -> Option<String> {
-        warning(&self.left_out)
+        warning(&self.left_out, self.left_out_more)
+    }
+
+    /// The same for a home that was restored from it, where nothing can be done
+    /// about it any more.
+    #[must_use]
+    pub fn lacks(&self) -> Option<String> {
+        let (names, is) = named(&self.left_out, self.left_out_more)?;
+        Some(format!(
+            "{names} {is} not in this copy of your home: a disk was missing when it was made. An \
+             older copy may have it"
+        ))
     }
 
     /// How many files there are.
@@ -89,19 +103,28 @@ impl Contents {
     }
 }
 
-/// What the family has to do about a copy without `left_out`.
-pub fn warning(left_out: &[String]) -> Option<String> {
+/// How many of the links that lead nowhere are named.
+pub const NAMED: usize = 3;
+
+/// The names of what a copy lacks, and `more`, and whether that `is` one thing or
+/// `are` several.
+fn named(left_out: &[String], more: usize) -> Option<(String, &'static str)> {
     let mut names: Vec<String> = left_out.iter().map(|name| format!("`{name}`")).collect();
+    if more > 0 {
+        names.push(format!("{more} more"));
+    }
     let last = names.pop()?;
-    let (names, is, lead) = if names.is_empty() {
-        (last, "is", "it leads")
+    Some(if names.is_empty() {
+        (last, "is")
     } else {
-        (
-            format!("{} and {last}", names.join(", ")),
-            "are",
-            "they lead",
-        )
-    };
+        (format!("{} and {last}", names.join(", ")), "are")
+    })
+}
+
+/// What the family has to do about a copy without `left_out` and `more`.
+pub fn warning(left_out: &[String], more: usize) -> Option<String> {
+    let (names, is) = named(left_out, more)?;
+    let lead = if is == "is" { "it leads" } else { "they lead" };
     Some(format!(
         "{names} {is} not in this copy of your home, because {lead} to a place that is not there \
          — connect the disk that is missing, or delete the link"
