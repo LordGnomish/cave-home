@@ -1016,3 +1016,49 @@ async fn a_rule_that_triggers_itself_goes_on() -> TestResult {
     }
     Ok(())
 }
+
+/// Somebody plays with the slider for minutes, and a rule answers each step. It
+/// is no circle, and the lamp has its colour soon after the last step.
+#[tokio::test(start_paused = true)]
+async fn a_slider_can_be_moved_for_minutes() -> TestResult {
+    let text = r#"
+- id: warm
+  mode: queued
+  max: 100
+  triggers: { trigger: state, entity_id: light.one, attribute: brightness }
+  actions:
+    - action: light.turn_on
+      target: { entity_id: light.one }
+      data: { color_temp: "{{ 500 - trigger.to_state.attributes.brightness }}" }
+"#;
+    let mut home = with_lamps()?;
+    moves(&home, "light.one", "brightness", json!(0))?;
+    add(&mut home, text)?;
+    for step in 0..600 {
+        moves(&home, "light.one", "brightness", json!(1 + step % 200))?;
+        tokio::time::sleep(Duration::from_millis(333)).await;
+    }
+    home.wait(3).await;
+    let warm = attributes(&home.states, "light.one")["color_temp"].clone();
+    assert_eq!(warm, json!(300));
+    Ok(())
+}
+
+/// A third rule has something to do with the lamp as well, again and again. The
+/// circle of the two others comes to rest all the same.
+#[tokio::test(start_paused = true)]
+async fn a_third_rule_does_not_hide_a_circle() -> TestResult {
+    let mut home = around().await?;
+    let third = "- id: third\n  mode: parallel\n  max: 100\n  triggers: { trigger: event, event_type: \
+                 often }\n  actions: [{ action: test.other, target: { entity_id: light.one } }]\n";
+    add(&mut home, third)?;
+    let heard = home.heard_calls();
+    for _ in 0..3_000 {
+        home.send("often", Value::Null);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let calls = heard.calls().into_iter();
+    let toggled = calls.filter(|(_, name, _)| name == "light.toggle").count();
+    assert!((1..=130).contains(&toggled), "{toggled}");
+    Ok(())
+}
