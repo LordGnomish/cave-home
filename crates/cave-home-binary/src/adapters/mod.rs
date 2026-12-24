@@ -31,6 +31,7 @@ mod house;
 mod hue;
 mod knx;
 mod messages;
+mod nuki;
 mod opendtu;
 mod opengarage;
 mod opensprinkler;
@@ -64,6 +65,7 @@ const ALL: &[Entry] = &[
     entry::<presence::WhoIsThere>(),
     entry::<calendars::Calendars>(),
     entry::<tasmota::Tasmota>(),
+    entry::<nuki::Nuki>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
     entry::<zigbee::ZigbeeStick>(),
