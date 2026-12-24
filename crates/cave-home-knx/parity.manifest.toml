@@ -310,3 +310,12 @@ ours         = "tests/house/{devices,colors,covers,thermostats,trouble,rules,log
 [[spec_test]]
 designed_for = "Plain words without jargon (Charter §6.3)"
 ours         = "src/label.rs::tests::ui_strings_carry_no_implementation_jargon, tests/house/line.rs::ways_and_troubles_are_told_in_plain_words"
+
+# ---- recordings of real devices ----------------------------------------------
+
+[[recording]]
+of       = "Ten telegrams from a bus: temperatures, light, percent, a text, a switch"
+upstream = "home-assistant/core 2026.12.3, tests/components/knx/fixtures/telegrams_history.json (Apache-2.0)"
+compared = "the value and the unit that Home Assistant has kept with each telegram"
+ours     = "tests/recorded.rs, tests/recordings/home-assistant/README.md"
+note     = "The values, not the frames around them: those were not recorded. `project.json` there is a project of ETS as xknxproject reads it, and this home reads none. No recording of an interface that opens a tunnel is known under a licence that fits."

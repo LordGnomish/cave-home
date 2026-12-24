@@ -4,6 +4,7 @@
 
     python3 -I scripts/recordings.py matter <core> <out> aqara_u200 ...
     python3 -I scripts/recordings.py hue <core> <out>
+    python3 -I scripts/recordings.py knx <core> <out>
     python3 -I scripts/recordings.py shelly <core> <out> 2pm_gen3 ...
     python3 -I scripts/recordings.py vicare <core> <out> Vitocal250A ...
 
@@ -186,9 +187,17 @@ def vicare(core, out, names):
         write(out / f"shown/{name}.json", {k: v for k, v in shown.items() if k.startswith("sensor.")})
 
 
+def knx(core, out, _):
+    """Ten telegrams from a bus, each with what it means."""
+    tests = core / "tests/components/knx"
+    said = json.loads((tests / "fixtures/telegrams_history.json").read_text(encoding="utf-8"))
+    fields = ("telegramtype", "payload", "dpt_main", "dpt_sub", "dpt_name", "value", "unit")
+    write(out / "telegrams.json", [{name: one[name] for name in fields} for one in said["data"]])
+
+
 def main():
     family, core, out, *names = sys.argv[1:]
-    {"hue": hue, "matter": matter, "shelly": shelly, "vicare": vicare}[family](Path(core), Path(out), names)
+    {"hue": hue, "knx": knx, "matter": matter, "shelly": shelly, "vicare": vicare}[family](Path(core), Path(out), names)
 
 
 if __name__ == "__main__":
