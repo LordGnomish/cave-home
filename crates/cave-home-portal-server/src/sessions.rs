@@ -39,6 +39,7 @@ use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::io;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use subtle::ConstantTimeEq;
 use tokio::sync::Notify;
@@ -86,6 +87,10 @@ impl Cookie {
         Self(self.0, way)
     }
 
+    pub const fn way(&self) -> Way {
+        self.1
+    }
+
     /// Those of a request.
     pub fn of(headers: &HeaderMap) -> Vec<Self> {
         let names = [(NAME, Way::Plain), (ENCRYPTED_NAME, Way::Encrypted)];
@@ -130,6 +135,23 @@ impl Cookie {
     pub fn is_token(&self, token: &str) -> bool {
         let expected = self.form_token();
         expected.as_bytes().ct_eq(token.as_bytes()).into()
+    }
+}
+
+/// Those that the browser of an encrypted request has for the plain page. They open
+/// nothing there.
+#[derive(Clone, Default)]
+pub struct PlainCookies(Arc<[Cookie]>);
+
+impl From<Vec<Cookie>> for PlainCookies {
+    fn from(cookies: Vec<Cookie>) -> Self {
+        Self(cookies.into())
+    }
+}
+
+impl PlainCookies {
+    pub fn get(&self) -> Vec<Cookie> {
+        self.0.to_vec()
     }
 }
 

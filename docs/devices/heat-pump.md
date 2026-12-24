@@ -179,7 +179,7 @@ Hot water above 60 °C scalds. Think of small children before you go that far.
 - **Setting.** A heat pump keeps what it is told in a memory that wears out. People
   and rules together set it 27 times in an hour at most, and 90 times in a day. After that a
   call says until when you have to wait. A heating can still be switched on or made
-  warmer.
+  warmer, and hot water that is colder than 40 °C can still be made warm.
 - **Nothing at the start.** When your home starts, it sets nothing. The only thing
   it does is to go back from extra heat that is over.
 

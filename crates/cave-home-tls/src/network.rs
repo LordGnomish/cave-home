@@ -20,6 +20,12 @@ impl Network {
         Self { address, length }
     }
 
+    /// Whether it is a single address.
+    #[must_use]
+    pub const fn is_single(&self) -> bool {
+        self.length == if self.address.is_ipv4() { 32 } else { 128 }
+    }
+
     /// Whether `address` is one of them. An IPv4 address is the same one when an
     /// IPv6 socket shows it.
     #[must_use]
@@ -82,6 +88,8 @@ mod tests {
         ] {
             let read: Network = network.parse()?;
             assert_eq!(read.has(address.parse()?), expected, "{network} {address}");
+            let is_single = matches!(network, "192.0.2.7" | "::1");
+            assert_eq!(read.is_single(), is_single, "{network}");
         }
         for text in [
             "",

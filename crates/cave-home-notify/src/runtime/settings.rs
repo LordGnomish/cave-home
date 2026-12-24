@@ -10,6 +10,7 @@ use reqwest::Url;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::{self, ErrorKind};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -145,6 +146,36 @@ pub struct Way {
     pub secret: Option<String>,
 }
 
+impl Way {
+    /// Whether messages leave the home by it without encryption. An e-mail never does.
+    fn is_in_the_clear(&self) -> bool {
+        let address = match &self.kind {
+            Kind::Ntfy { server, .. } => server,
+            Kind::Webhook { address } => address,
+            Kind::Email { .. } => return false,
+        };
+        let url = Url::parse(address)
+            .ok()
+            .filter(|url| url.scheme() == "http");
+        url.is_some_and(|url| url.host_str().is_some_and(|it| !is_at_home(it)))
+    }
+}
+
+/// Whether the host `host` of an address is one of a home network: a number that is
+/// only for those, a name that ends in `.local`, or one word.
+fn is_at_home(host: &str) -> bool {
+    match host.trim_matches(['[', ']']).parse::<IpAddr>() {
+        Ok(IpAddr::V4(ip)) => ip.is_private() || ip.is_loopback() || ip.is_link_local(),
+        Ok(IpAddr::V6(ip)) => {
+            ip.is_unique_local() || ip.is_loopback() || ip.is_unicast_link_local()
+        }
+        Err(_) => {
+            let name = host.trim_end_matches('.');
+            !name.contains('.') || name.to_lowercase().ends_with(".local")
+        }
+    }
+}
+
 /// Shows which one it is. Its secret is not for others, and the address of a
 /// webhook often has one in it.
 impl fmt::Debug for Way {
@@ -209,6 +240,26 @@ impl Settings {
                 problems,
             })?;
         Ok(Some(settings))
+    }
+
+    /// What a person may want to change, a sentence for each. It works as it is, and
+    /// the log says it at every start.
+    #[must_use]
+    pub fn remarks(&self) -> Vec<String> {
+        let ways = self.ways.iter().filter(|way| way.is_in_the_clear());
+        let remark = |way: &Way| {
+            let what = if way.secret.is_some() {
+                "the messages and the password of"
+            } else {
+                "the messages of"
+            };
+            format!(
+                "{what} `{}` leave your home without encryption: whoever is on the way can read \
+                 them — write `https://` before its address if it has that",
+                way.name
+            )
+        };
+        ways.map(remark).collect()
     }
 
     /// The settings in `text`, without passwords.

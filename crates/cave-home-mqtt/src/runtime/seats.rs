@@ -26,8 +26,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 /// over.
 const SPARE: usize = 32;
 
-/// For so many addresses it is said that they came without encryption. A home has
-/// fewer devices.
+/// For so many addresses it is said that they came without encryption, or did not
+/// agree on one. A home has fewer devices.
 const NAMED: usize = 256;
 
 /// The connections there are.
@@ -46,6 +46,8 @@ struct Taken {
     full: HashSet<IpAddr>,
     /// The addresses of which it has been said that they came without encryption.
     unencrypted: HashSet<IpAddr>,
+    /// Those of which it has been said that no encryption was agreed on.
+    disagreed: HashSet<IpAddr>,
 }
 
 /// Counts the connections of a server.
@@ -96,6 +98,18 @@ impl Hub {
     pub(super) fn is_first_time_unencrypted(&self, address: IpAddr) -> bool {
         let mut taken = self.seats.taken();
         taken.unencrypted.len() < NAMED && taken.unencrypted.insert(address)
+    }
+
+    /// The same for somebody with whom there was no encryption to agree on.
+    pub(super) fn is_first_time_disagreed(&self, address: IpAddr) -> bool {
+        let mut taken = self.seats.taken();
+        taken.disagreed.len() < NAMED && taken.disagreed.insert(address)
+    }
+
+    /// Somebody at `address` came encrypted. If that ends one day, it is worth a line
+    /// again.
+    pub(super) fn has_agreed(&self, address: IpAddr) {
+        self.seats.taken().disagreed.remove(&address);
     }
 
     /// A place for a connection from `address`, `None` when it is to be closed at

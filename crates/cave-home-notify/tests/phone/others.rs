@@ -5,6 +5,7 @@
 use crate::support::{Scratch, TestError, within};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use cave_home_tls_provider::provider;
 use parking_lot::Mutex;
 use std::collections::VecDeque;
 use std::fmt;
@@ -18,12 +19,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinSet;
 use tokio::time::sleep;
 use tokio_rustls::TlsAcceptor;
-use tokio_rustls::rustls::crypto::{
-    CryptoProvider, GetRandomFailed, KeyProvider, SecureRandom, WebPkiSupportedAlgorithms, ring,
-};
+use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::rustls::pki_types::PrivateKeyDer;
-use tokio_rustls::rustls::sign::SigningKey;
-use tokio_rustls::rustls::{self, ServerConfig};
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Metadata, Subscriber};
@@ -218,46 +215,12 @@ async fn answer<S: AsyncRead + AsyncWrite + Unpin>(
 pub fn acceptor(scratch: &Scratch) -> Result<TlsAcceptor, TestError> {
     let made = rcgen::generate_simple_self_signed(["127.0.0.1".to_owned()])?;
     scratch.write("certificate.pem", &made.cert.pem())?;
-    let key = PrivateKeyDer::try_from(made.key_pair.serialize_der())?;
-    let config = ServerConfig::builder_with_provider(Arc::new(provider()))
+    let key = PrivateKeyDer::try_from(made.signing_key.serialize_der())?;
+    let config = ServerConfig::builder_with_provider(provider())
         .with_safe_default_protocol_versions()?
         .with_no_client_auth()
         .with_single_cert(vec![made.cert.der().clone()], key)?;
     Ok(TlsAcceptor::from(Arc::new(config)))
-}
-
-/// What the encryption of these servers is made of. rustls has functions
-/// that return the same, and is about to remove them.
-fn provider() -> CryptoProvider {
-    CryptoProvider {
-        cipher_suites: ring::DEFAULT_CIPHER_SUITES.to_vec(),
-        kx_groups: ring::DEFAULT_KX_GROUPS.to_vec(),
-        // It asks nobody for a certificate.
-        signature_verification_algorithms: WebPkiSupportedAlgorithms {
-            all: &[],
-            mapping: &[],
-        },
-        secure_random: &Parts,
-        key_provider: &Parts,
-    }
-}
-
-#[derive(Debug)]
-struct Parts;
-
-impl SecureRandom for Parts {
-    fn fill(&self, bytes: &mut [u8]) -> Result<(), GetRandomFailed> {
-        getrandom::fill(bytes).map_err(|_| GetRandomFailed)
-    }
-}
-
-impl KeyProvider for Parts {
-    fn load_private_key(
-        &self,
-        key: PrivateKeyDer<'static>,
-    ) -> Result<Arc<dyn SigningKey>, rustls::Error> {
-        ring::sign::any_supported_type(&key)
-    }
 }
 
 /// A letter, and who has brought it.

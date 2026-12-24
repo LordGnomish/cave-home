@@ -66,6 +66,15 @@ pub(super) fn has_to_be_encrypted(address: IpAddr) {
     );
 }
 
+/// A device and the server have not agreed on an encryption. The `error` says whose
+/// fault that was: a device that does not know the certificate says so with an alert.
+pub(super) fn no_encryption_agreed_on(address: IpAddr, error: &io::Error) {
+    tracing::warn!(
+        "a device at {address} wanted to come encrypted and did not get in ({error}): if it does \
+         not know the certificate of your home, tell it, as docs/devices/https.md says"
+    );
+}
+
 /// What there was on disk when the server was started. Nothing is said when that
 /// is what one expects.
 pub(super) fn found(file: &str, found: &Found) {

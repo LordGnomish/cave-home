@@ -164,8 +164,14 @@ async fn nobody_else_is_believed() -> TestResult {
 async fn a_proxy_that_has_https_is_not_led_on() -> TestResult {
     let certificates = Scratch::new()?;
     let names = ["127.0.0.1".parse()?];
-    let certificates =
-        Certificates::prepare(certificates.path(), None, &names, SystemTime::now(), |_| {})?;
+    let certificates = Certificates::prepare(
+        certificates.path(),
+        None,
+        &names,
+        &[],
+        SystemTime::now(),
+        |_| {},
+    )?;
     let (hub, _folder) = start(Entrance {
         encryption: Some(certificates.acceptor()),
         plain: Plain::LedOn,

@@ -1,7 +1,14 @@
-# The package for Debian and Raspberry Pi OS
+# The package for Debian
 
 For the household there is [`docs/install.md`](../docs/install.md). This page
 is for whoever builds the package.
+
+Supported is Linux 7.1 or newer on Debian 14 or newer, from the class of a
+Raspberry Pi 5 on. Below that the package may work, without a promise: no line
+is written for an older system
+([ADR-043](../docs/adr/ADR-043-package-systems-and-updates.md)). The trial still
+runs in containers of Debian 12 and 13, with the Linux of the computer it is
+started on; it has to move to the systems that are supported.
 
 ```sh
 packaging/build.sh --arch arm64     # target/packages/cave-home_<version>_arm64.deb

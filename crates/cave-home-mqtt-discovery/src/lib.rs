@@ -114,9 +114,9 @@
 //! announcement is removed then. It comes back when the other one has gone.
 //!
 //! A lock of Nuki is left to the part of the home for these locks, whatever it
-//! calls itself: what has a topic below `nuki/` and the number of a lock, for a
-//! state or for commands, is not shown from here, and if that is a lock, nothing
-//! else of its device is.
+//! calls itself: what has one of the topics on which that part hears or speaks,
+//! below `nuki/` and the number of a lock, for a state or for commands, is not
+//! shown from here, and if that is a lock, nothing else of its device is.
 //!
 //! # Templates
 //!

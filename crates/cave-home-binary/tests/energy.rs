@@ -175,6 +175,8 @@ fn times(wallbox: &Device, order: &str) -> usize {
 
 struct Program {
     child: Child,
+    /// Where the page is.
+    page: String,
     log: std::path::PathBuf,
 }
 
@@ -212,6 +214,7 @@ impl Program {
             .spawn()?;
         Ok(Self {
             child,
+            page: format!("{here}:{page}"),
             log: log.to_owned(),
         })
     }
@@ -237,6 +240,52 @@ impl Program {
         assert!(!said.contains("did not end in time"), "{said}");
         Ok(said)
     }
+}
+
+/// The rules have found the sensors of the balance and the forecast at the first start.
+fn the_rules_know_its_sensors(said: &str) {
+    for id in [
+        "sensor.solar_power_to_spare",
+        "sensor.solar_energy_today",
+        "sensor.estimated_energy_production_today",
+    ] {
+        let unknown = format!("does not know `{id}`");
+        assert!(!said.contains(&unknown), "{said}");
+    }
+}
+
+/// What the home at `place` answers to `request`.
+async fn ask(place: &str, request: String) -> Result<String, TestError> {
+    let mut stream = TcpStream::connect(place).await?;
+    stream.write_all(request.as_bytes()).await?;
+    let mut answer = String::new();
+    tokio::time::timeout(WAIT, stream.read_to_string(&mut answer)).await??;
+    Ok(answer)
+}
+
+/// The page about the energy of today, for somebody who signs in with what stands
+/// in the file of the home.
+async fn energy_page(place: &str, folder: &Path) -> Result<String, TestError> {
+    let after = |text: &str, before: &str, end: &[char]| {
+        let (_, rest) = text.split_once(before)?;
+        Some(rest.split(end).next()?.trim().to_owned())
+    };
+    let head = format!("HTTP/1.1\r\nHost: {place}\r\nConnection: close\r\n");
+    let entrance = ask(place, format!("GET /sign-in {head}\r\n")).await?;
+    let cookie = after(&entrance, "set-cookie: ", &[';']).ok_or("no cookie")?;
+    let token = after(&entrance, "name=\"token\" value=\"", &['"']).ok_or("no form")?;
+    let file = std::fs::read_to_string(folder.join("portal-sign-in.txt"))?;
+    let known = |name| after(&file, name, &['\n']).ok_or("not in the file");
+    let (name, password) = (known("name: ")?, known("password: ")?);
+    let form = format!("name={name}&password={password}&token={token}");
+    let length = form.len();
+    let headers = format!(
+        "{head}Origin: http://{place}\r\nCookie: {cookie}\r\nContent-Type: \
+         application/x-www-form-urlencoded\r\nContent-Length: {length}\r\n"
+    );
+    let answer = ask(place, format!("POST /sign-in {headers}\r\n{form}")).await?;
+    let cookie = after(&answer, "set-cookie: ", &[';']).ok_or("not signed in")?;
+    ask(place, format!("GET /energy {head}Cookie: {cookie}\r\n\r\n")).await
 }
 
 /// A time zone in which it is about noon: no test begins a new day.
@@ -337,6 +386,8 @@ solar_forecast:
       declination: 30
       azimuth: 180
   production: sensor.roof_total_energy
+recorder:
+  commit_interval: 1
 energy:
   grid:
     power: sensor.meter_power
@@ -396,17 +447,13 @@ energy:
         (times(&wallbox, MORE) > 0).then_some(())
     })
     .await?;
+    // The family sees it: 2 kWh from the roof, and no counter for the car.
+    let page = energy_page(&program.page, &folder).await?;
+    assert!(page.contains("<dd>2\u{a0}kWh</dd>"), "{page}");
+    assert!(page.contains("Not known: Car"), "{page}");
     let said = program.stop().await?;
     assert!(!said.contains(PASSWORD), "{said}");
-    // The rules have found the sensors of the balance and the forecast at the first start.
-    for id in [
-        "sensor.solar_power_to_spare",
-        "sensor.solar_energy_today",
-        "sensor.estimated_energy_production_today",
-    ] {
-        let unknown = format!("does not know `{id}`");
-        assert!(!said.contains(&unknown), "{said}");
-    }
+    the_rules_know_its_sensors(&said);
     // The forecast keeps what was really made as well.
     let made = std::fs::read_to_string(folder.join("solar-forecast.json"))?;
     assert!(made.contains("sensor.roof_total_energy"), "{made}");

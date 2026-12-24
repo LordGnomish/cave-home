@@ -18,6 +18,7 @@ members = [
     "crates/cave-home-weather",
     "crates/cave-home-sign-in",
     "crates/cave-home-tls",
+    "crates/cave-home-tls-provider",
     "crates/cave-home-devices",
     "crates/cave-home-integrations",
     "crates/cave-home-camera",

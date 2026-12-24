@@ -28,6 +28,11 @@ fn lamps(text: &str) -> Result<Home, Box<dyn std::error::Error>> {
 /// A home in which every lamp does what it is asked for and says so 30 ms
 /// later. One that is asked for `steps` says so many times how bright it is.
 fn with_lamps() -> Result<Home, Box<dyn std::error::Error>> {
+    with_lamps_after(30)
+}
+
+/// The same home with lamps that take `answer` milliseconds.
+fn with_lamps_after(answer: u64) -> Result<Home, Box<dyn std::error::Error>> {
     let home = Home::with(&["test.go", "test.other"])?;
     for state in ["on", "off"] {
         let states = home.states.clone();
@@ -40,7 +45,7 @@ fn with_lamps() -> Result<Home, Box<dyn std::error::Error>> {
                     let warm = call.data.get("color_temp");
                     let lamps = asked(&states, &call);
                     for step in 0..steps.unwrap_or(1) {
-                        tokio::time::sleep(Duration::from_millis(30)).await;
+                        tokio::time::sleep(Duration::from_millis(answer)).await;
                         for lamp in &lamps {
                             let mut said = attributes(&states, lamp);
                             if given.or(steps).is_some() {
@@ -198,10 +203,13 @@ async fn a_dial_in_the_room_of_its_lamp_is_not_switched() -> TestResult {
     for (action, dial) in [
         ("light.turn_on", "event.dial"),
         ("homeassistant.turn_on", "sensor.dial"),
+        ("homeassistant.turn_on", "number.dial"),
+        ("homeassistant.turn_on", "select.dial"),
+        ("homeassistant.turn_on", "button.dial"),
     ] {
         let mut home = with_lamps()?;
         let kitchen = Kitchen::default();
-        kitchen.has(&["event.dial", "sensor.dial", "light.two"]);
+        kitchen.has(&[dial, "light.two"]);
         home.states.set_places(kitchen);
         let text = format!(
             "- id: dial\n  mode: queued\n  max: 100\n  triggers: {{ trigger: state, entity_id: \
@@ -561,13 +569,21 @@ async fn a_circle_through_a_group_comes_to_rest() -> TestResult {
              }}\n"
         )
     };
-    for (heard_of, asked) in [("light.one", "light.all"), ("light.all", "light.one")] {
+    for (heard_of, asked) in [
+        ("light.one", "light.all"),
+        ("light.all", "light.one"),
+        ("light.one", "light.house"),
+        ("light.house", "light.one"),
+    ] {
         let mut home = with_lamps()?;
         let members = json!(["light.one", "light.two"]);
         for (id, state) in [("light.one", "off"), ("light.two", "off")] {
             home.set(id, state)?;
         }
         home.set_with("light.all", "off", &[("entity_id", members.clone())])?;
+        // A group in which there is this one, and that one again.
+        let house = json!(["light.all", "light.house"]);
+        home.set_with("light.house", "off", &[("entity_id", house.clone())])?;
         // The group does what its lamps do, and they what it is asked for.
         let states = home.states.clone();
         let group = home.listen("state_changed", move |event| {
@@ -575,7 +591,9 @@ async fn a_circle_through_a_group_comes_to_rest() -> TestResult {
                 let state = event.data["new_state"]["state"].as_str();
                 let said = BTreeMap::from([("entity_id".to_owned(), members.clone())]);
                 let _ = states.async_set("light.all", state.unwrap_or("off"), said, false, None);
-            } else if event.data["entity_id"] == "light.all" {
+                let said = BTreeMap::from([("entity_id".to_owned(), house.clone())]);
+                let _ = states.async_set("light.house", state.unwrap_or("off"), said, false, None);
+            } else if event.data["entity_id"] != "light.two" {
                 let state = event.data["new_state"]["state"].as_str();
                 let _ = states.async_set(
                     "light.one",
@@ -871,6 +889,210 @@ async fn two_lamps_are_as_bright_as_the_last_step() -> TestResult {
         assert!(soon.0 >= Some(109), "{soon:?}");
         home.wait(120).await;
         assert_eq!(bright(&home), soon);
+    }
+    Ok(())
+}
+
+/// Lamps that take their time run after each other as well, and come to rest.
+#[tokio::test(start_paused = true)]
+async fn slow_lamps_come_to_rest() -> TestResult {
+    for answer in [300, 500, 2000] {
+        let mut home = with_lamps_after(answer)?;
+        home.set("light.one", "on")?;
+        home.set("light.two", "off")?;
+        let text = follows("one", "two", "{{ true }}") + &follows("two", "one", "{{ true }}");
+        add(&mut home, &text)?;
+        home.set("light.one", "off")?;
+        home.set("light.two", "on")?;
+        home.wait(600).await;
+        let state = |lamp: &str| home.states.get(lamp).map(|lamp| lamp.state);
+        assert_eq!(state("light.one"), state("light.two"), "{answer}");
+        let heard = home.heard_calls();
+        home.wait(600).await;
+        assert_eq!(heard.calls().len(), 0, "{answer}");
+    }
+    Ok(())
+}
+
+/// Somebody wants a lamp to blink. A rule that waits a second or more before it
+/// goes on is in no hurry, and is left alone.
+#[tokio::test(start_paused = true)]
+async fn a_lamp_that_shall_blink_goes_on() -> TestResult {
+    let delay = "- id: blink\n  mode: queued\n  triggers: { trigger: state, entity_id: light.one }\n  \
+                 actions:\n    - delay: 1\n    - action: light.turn_{{ 'off' if \
+                 trigger.to_state.state == 'on' else 'on' }}\n      target: { entity_id: light.one \
+                 }\n";
+    let lasting = |state: &str, next: &str| {
+        format!(
+            "- id: is {state}\n  triggers: {{ trigger: state, entity_id: light.one, to: \"{state}\", \
+             for: 1 }}\n  actions:\n    - action: light.turn_{next}\n      target: {{ entity_id: \
+             light.one }}\n"
+        )
+    };
+    for text in [
+        delay.to_owned(),
+        lasting("on", "off") + &lasting("off", "on"),
+    ] {
+        let mut home = with_lamps()?;
+        home.set("light.one", "off")?;
+        add(&mut home, &text)?;
+        home.set("light.one", "on")?;
+        let heard = home.heard_calls();
+        home.wait(600).await;
+        let calls = heard.calls().len();
+        assert!((570..=600).contains(&calls), "{calls}");
+    }
+    Ok(())
+}
+
+/// A rule answers an event with another of the same name. It hears each of
+/// those that somebody else sends.
+#[tokio::test(start_paused = true)]
+async fn an_event_of_the_same_name_is_not_the_same() -> TestResult {
+    let text = r"
+- id: house
+  mode: queued
+  max: 100
+  triggers: { trigger: event, event_type: house, event_data: { kind: knob } }
+  actions:
+    - action: test.go
+    - event: house
+      event_data: { kind: shown }
+";
+    let mut home = with_lamps()?;
+    add(&mut home, text)?;
+    for turned in 0..40 {
+        home.send("house", json!({ "kind": "knob", "turned": turned }));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    home.wait(1).await;
+    assert_eq!(home.called().await.len(), 40);
+    Ok(())
+}
+
+/// A rule for every action that is called calls one itself.
+#[tokio::test(start_paused = true)]
+async fn a_rule_for_every_action_comes_to_rest() -> TestResult {
+    let text = r"
+- id: tells
+  mode: queued
+  triggers: { trigger: event, event_type: call_service }
+  actions:
+    - action: test.go
+    - delay: { milliseconds: 10 }
+";
+    let mut home = with_lamps()?;
+    add(&mut home, text)?;
+    let heard = home.heard_calls();
+    let call = || home.services.call("test", "other", None, None, false);
+    call().await?;
+    home.wait(60).await;
+    let calls = heard.calls().len();
+    assert!((20..=60).contains(&calls), "{calls}");
+    call().await?;
+    home.wait(1).await;
+    assert!(heard.calls().len() > 1);
+    Ok(())
+}
+
+/// A rule that triggers itself would wait for its own end, or end itself, again
+/// and again. It goes on with the next step instead.
+#[tokio::test(start_paused = true)]
+async fn a_rule_that_triggers_itself_goes_on() -> TestResult {
+    for mode in ["single", "restart", "queued", "parallel"] {
+        let text = format!(
+            "- id: itself\n  alias: itself\n  mode: {mode}\n  triggers: {{ trigger: event, \
+             event_type: go }}\n  actions:\n    - action: automation.trigger\n      target: {{ \
+             entity_id: automation.itself }}\n    - action: test.go\n"
+        );
+        let mut home = with_lamps()?.with_entities();
+        add(&mut home, &text)?;
+        for _ in 0..3 {
+            home.send("go", Value::Null);
+            home.wait(5).await;
+            let calls = home.called().await.len();
+            assert!((1..=10).contains(&calls), "{mode}: {calls}");
+        }
+    }
+    Ok(())
+}
+
+/// Somebody plays with the slider for minutes, and a rule answers each step. It
+/// is no circle, and the lamp has its colour soon after the last step.
+#[tokio::test(start_paused = true)]
+async fn a_slider_can_be_moved_for_minutes() -> TestResult {
+    let text = r#"
+- id: warm
+  mode: queued
+  max: 100
+  triggers: { trigger: state, entity_id: light.one, attribute: brightness }
+  actions:
+    - action: light.turn_on
+      target: { entity_id: light.one }
+      data: { color_temp: "{{ 500 - trigger.to_state.attributes.brightness }}" }
+"#;
+    let mut home = with_lamps()?;
+    moves(&home, "light.one", "brightness", json!(0))?;
+    add(&mut home, text)?;
+    for step in 0..600 {
+        moves(&home, "light.one", "brightness", json!(1 + step % 200))?;
+        tokio::time::sleep(Duration::from_millis(333)).await;
+    }
+    home.wait(3).await;
+    let warm = attributes(&home.states, "light.one")["color_temp"].clone();
+    assert_eq!(warm, json!(300));
+    Ok(())
+}
+
+/// A third rule has something to do with the lamp as well, again and again. The
+/// circle of the two others comes to rest all the same.
+#[tokio::test(start_paused = true)]
+async fn a_third_rule_does_not_hide_a_circle() -> TestResult {
+    let mut home = around().await?;
+    let third = "- id: third\n  mode: parallel\n  max: 100\n  triggers: { trigger: event, event_type: \
+                 often }\n  actions: [{ action: test.other, target: { entity_id: light.one } }]\n";
+    add(&mut home, third)?;
+    let heard = home.heard_calls();
+    for _ in 0..3_000 {
+        home.send("often", Value::Null);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let calls = heard.calls().into_iter();
+    let toggled = calls.filter(|(_, name, _)| name == "light.toggle").count();
+    assert!((1..=130).contains(&toggled), "{toggled}");
+    Ok(())
+}
+
+/// A rule locks up, and another has it do so once more when the lamp that it
+/// has switched says so. Nobody waits for his own end there, whether the first
+/// run is over by then or not.
+#[tokio::test(start_paused = true)]
+async fn a_rule_is_triggered_again_by_what_it_has_switched() -> TestResult {
+    for (mode, rest, runs) in [
+        ("queued", "", 2),
+        ("restart", "", 2),
+        ("queued", "    - delay: 3\n", 2),
+        // The first one has begun, and the second takes its place.
+        ("restart", "    - delay: 3\n", 1),
+    ] {
+        let text = format!(
+            "- id: evening\n  alias: evening\n  mode: {mode}\n  triggers: {{ trigger: event, \
+             event_type: go }}\n  actions:\n    - action: test.other\n    - action: \
+             light.turn_off\n      target: {{ entity_id: light.one }}\n{rest}    - action: \
+             test.go\n- id: again\n  triggers: {{ trigger: state, entity_id: light.one, to: \
+             \"off\" }}\n  actions:\n    - action: automation.trigger\n      target: {{ entity_id: \
+             automation.evening }}\n"
+        );
+        let mut home = with_lamps()?.with_entities();
+        home.set("light.one", "on")?;
+        add(&mut home, &text)?;
+        home.send("go", Value::Null);
+        home.wait(20).await;
+        let called = home.called().await;
+        let count = |name: &str| called.iter().filter(|called| *called == name).count();
+        let expected = (2, runs);
+        let counted = (count("test.other"), count("test.go"));
+        assert_eq!(counted, expected, "{mode} {rest}: {called:?}");
     }
     Ok(())
 }

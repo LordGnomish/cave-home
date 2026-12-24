@@ -1386,6 +1386,39 @@ async fn a_sign_in_that_ends_during_extra_heat_is_told_with_that() -> TestResult
     hub.stop().await
 }
 
+/// The same when the sign-in has ended while the home was off: then nobody has said
+/// yet which heat pumps there are. What was raised is in the file.
+#[tokio::test]
+async fn a_sign_in_that_ended_while_the_home_was_off_is_told_with_that() -> TestResult {
+    for is_warmer in [true, false] {
+        let (log, _guard) = Log::new();
+        let (mut hub, portal) = signed_in().await?;
+        hub.until_it_is(HOT_WATER, "50").await?;
+        if is_warmer {
+            hub.call("switch.turn_on", EXTRA, json!({})).await?;
+        }
+        hub.stop_adapter().await?;
+        portal.with(|model| {
+            model.is_signed_out = true;
+            model.tokens += 1;
+        });
+        hub.start(config(&hub, &portal)).await?;
+        within("the line about the sign-in", async {
+            while !own(&log).iter().any(|line| line.contains("not signed in")) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await?;
+        let lines = own(&log);
+        let told = lines
+            .iter()
+            .filter(|line| line.contains("stays as warm as it is"));
+        assert_eq!(told.count(), usize::from(is_warmer), "{lines:?}");
+        hub.stop().await?;
+    }
+    Ok(())
+}
+
 /// It is not the internet, and pasting it again does not help.
 #[tokio::test]
 async fn a_client_that_the_maker_does_not_like_is_told() -> TestResult {

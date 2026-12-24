@@ -10,6 +10,7 @@
 //! [`rename`]) open the files themselves, while the home does not run: one
 //! program at a time has them.
 
+use cave_home_energy::EnergyConfig;
 use cave_home_history::recorder::is_private;
 use cave_home_history::store::{FOLDER_NAME, History, HistoryError, Settings, Span, split};
 use std::fmt;
@@ -36,6 +37,9 @@ struct Shared {
     /// `None` as long as the home does not remember anything.
     history: RwLock<Option<Arc<History>>>,
     asking: Arc<Semaphore>,
+    /// Which counters stand for which part of the house, `None` as long as the
+    /// home does not count its energy.
+    house: RwLock<Option<EnergyConfig>>,
 }
 
 impl Default for Shared {
@@ -43,6 +47,7 @@ impl Default for Shared {
         Self {
             history: RwLock::default(),
             asking: Arc::new(Semaphore::new(AT_ONCE)),
+            house: RwLock::default(),
         }
     }
 }
@@ -77,24 +82,50 @@ impl Memory {
     /// # Errors
     /// There is nothing to show, for one of two reasons.
     pub async fn page(&self, id: &str, span: Span, now: i64) -> Result<String, NoPage> {
+        let id = id.to_owned();
+        let page = self.ask(move |history| {
+            let page = history.page(&id, span, now);
+            page.map(|page| page.to_json())
+        });
+        page.await?.ok_or(NoPage::NotRemembered)
+    }
+
+    /// What `question` finds in the history, once it is its turn.
+    ///
+    /// # Errors
+    /// There is no history, or too many ask.
+    pub(crate) async fn ask<T: Send + 'static>(
+        &self,
+        question: impl FnOnce(&History) -> T + Send + 'static,
+    ) -> Result<T, NoPage> {
         let turn = timeout(PATIENCE, self.0.asking.clone().acquire_owned()).await;
         // Nobody closes it.
         let turn = turn.map_err(|_| NoPage::Busy)?.map_err(|_| NoPage::Busy)?;
         let history = self.history().ok_or(NoPage::NotRemembered)?;
-        let id = id.to_owned();
         let answer = tokio::task::spawn_blocking(move || {
-            let page = history.page(&id, span, now).map(|page| page.to_json());
+            let answer = question(&history);
             // Also if nobody waits for it any more, it is over only now.
             drop((history, turn));
-            page
+            answer
         });
-        let page = answer.await.map_err(|_| NoPage::Busy)?;
-        page.ok_or(NoPage::NotRemembered)
+        answer.await.map_err(|_| NoPage::Busy)
     }
 
     fn history(&self) -> Option<Arc<History>> {
         let history = self.0.history.read();
         history.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// The home counts its energy with these counters from now on, or no longer.
+    pub(crate) fn counts_with(&self, house: Option<EnergyConfig>) {
+        *self.0.house.write().unwrap_or_else(PoisonError::into_inner) = house;
+    }
+
+    /// The counters of the house, if the home counts its energy and remembers it.
+    pub(crate) fn house(&self) -> Option<EnergyConfig> {
+        self.history()?;
+        let house = self.0.house.read();
+        house.unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// The home remembers with this from now on, or no longer.

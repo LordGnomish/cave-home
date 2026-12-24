@@ -31,8 +31,9 @@ const LONGEST: usize = 9000;
 const MOST_RECORDS: usize = 64;
 const LONGEST_NAME: usize = 255;
 
-/// The most places that are heard of, and the most that one device can tell. A
-/// bridge has one, and a router may pass on what several of them say.
+/// The most places that are heard of, once among those that somebody looks for
+/// and once among all others, and the most that one device can tell. A bridge has
+/// one, and a router may pass on what several of them say.
 const MOST_PLACES: usize = 64;
 const MOST_OF_ONE: usize = 4;
 
@@ -53,9 +54,16 @@ pub fn question() -> Vec<u8> {
 /// Ask `network`, and listen for `time`. The question is asked several times
 /// meanwhile: it may get lost.
 ///
+/// What `is_wanted` finds its place whatever else is heard. What each device has
+/// said first comes first.
+///
 /// # Errors
 /// There is no network.
-pub async fn ask(network: SocketAddr, time: Duration) -> io::Result<Vec<Heard>> {
+pub async fn ask(
+    network: SocketAddr,
+    time: Duration,
+    is_wanted: impl Fn(&Heard) -> bool + Send + Sync,
+) -> io::Result<Vec<Heard>> {
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await?;
     let question = question();
     // The first of them fails if there is no network.
@@ -63,11 +71,13 @@ pub async fn ask(network: SocketAddr, time: Duration) -> io::Result<Vec<Heard>> 
     let until = Instant::now() + time;
     let mut again = interval(time / 3);
     again.tick().await;
-    let mut heard: Vec<Heard> = Vec::new();
+    // Each with how much its device had said before.
+    let mut wanted: Vec<(usize, Heard)> = Vec::new();
+    let mut others = Vec::new();
     let mut message = vec![0; LONGEST];
     let listening = async {
         let mut told: BTreeMap<IpAddr, usize> = BTreeMap::new();
-        while heard.len() < MOST_PLACES {
+        while wanted.len() < MOST_PLACES {
             let (length, from) = loop {
                 tokio::select! {
                     // An error is about a question that nobody took.
@@ -79,21 +89,28 @@ pub async fn ask(network: SocketAddr, time: Duration) -> io::Result<Vec<Heard>> 
                     }
                 }
             };
-            // Nobody takes the place of the others by saying a lot.
-            let told = told.entry(from.ip()).or_default();
-            if *told >= MOST_OF_ONE {
-                continue;
-            }
             for bridge in read(&message[..length], from.ip()) {
-                if *told < MOST_OF_ONE && !heard.contains(&bridge) {
-                    heard.push(bridge);
-                    *told += 1;
+                let places = if is_wanted(&bridge) {
+                    &mut wanted
+                } else {
+                    &mut others
+                };
+                // Nobody takes the place of the others by saying a lot.
+                let before = told.get(&from.ip()).copied().unwrap_or_default();
+                if before < MOST_OF_ONE
+                    && places.len() < MOST_PLACES
+                    && places.iter().all(|(_, known)| *known != bridge)
+                {
+                    places.push((before, bridge));
+                    told.insert(from.ip(), before + 1);
                 }
             }
         }
     };
     let _ = timeout_at(until, listening).await;
-    Ok(heard)
+    wanted.extend(others);
+    wanted.sort_by_key(|(before, _)| *before);
+    Ok(wanted.into_iter().map(|(_, heard)| heard).collect())
 }
 
 /// The bridges that `message` tells of. `from` is who has sent it.

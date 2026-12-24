@@ -13,14 +13,10 @@ use crate::template::{Said, Template};
 use crate::wish::{AskError, Wish};
 use cave_home_hub::command::{Alarm as AlarmWish, Code};
 use cave_home_hub::feature::alarm_control_panel::{
-    ARM_AWAY, ARM_HOME, ARM_NIGHT, ARM_VACATION, TRIGGER,
+    ARM_AWAY, ARM_CUSTOM, ARM_HOME, ARM_NIGHT, ARM_VACATION, TRIGGER,
 };
 use minijinja::Value;
 use serde_json::Value as Json;
-
-/// A way to arm it that Home Assistant has besides, and this home does not ask
-/// for.
-const ARM_CUSTOM: u32 = 16;
 
 /// The functions by the names a device gives them.
 const FUNCTIONS: [(&str, u32); 6] = [
@@ -47,7 +43,7 @@ const STATES: [&str; 10] = [
 ];
 
 /// What it is told: the field with the word, and the word if there is none.
-const COMMANDS: [(AlarmWish, &str, &str); 6] = [
+const COMMANDS: [(AlarmWish, &str, &str); 7] = [
     (AlarmWish::Disarm, "payload_disarm", "DISARM"),
     (AlarmWish::ArmHome, "payload_arm_home", "ARM_HOME"),
     (AlarmWish::ArmAway, "payload_arm_away", "ARM_AWAY"),
@@ -56,6 +52,11 @@ const COMMANDS: [(AlarmWish, &str, &str); 6] = [
         AlarmWish::ArmVacation,
         "payload_arm_vacation",
         "ARM_VACATION",
+    ),
+    (
+        AlarmWish::ArmCustom,
+        "payload_arm_custom_bypass",
+        "ARM_CUSTOM_BYPASS",
     ),
     (AlarmWish::Trigger, "payload_trigger", "TRIGGER"),
 ];
@@ -82,7 +83,7 @@ pub struct Alarm {
     command_topic: String,
     command_template: Option<Template>,
     /// The word for each of [`COMMANDS`].
-    words: [String; 6],
+    words: [String; 7],
     state_topic: String,
     template: Option<Template>,
     state: Option<&'static str>,
@@ -99,7 +100,7 @@ impl Kind for Alarm {
             let known = FUNCTIONS.iter().find(|(known, _)| *known == name);
             features |= known.ok_or(Problem::Value("supported_features"))?.1;
         }
-        let mut words: [String; 6] = Default::default();
+        let mut words: [String; 7] = Default::default();
         for (word, (_, field, default)) in words.iter_mut().zip(COMMANDS) {
             *word = fields.text_or(field, default)?;
         }

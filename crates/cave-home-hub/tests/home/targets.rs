@@ -974,6 +974,15 @@ async fn a_setting_is_only_asked_when_it_is_named() -> TestResult {
         assert_eq!(asked, [""; 0], "{target}");
     }
 
+    // It is one also when nobody can reach it from the beginning on.
+    let mut away = entity("switch", "away", "Away");
+    away.device = Some(device("board"));
+    let away = house.home.add_unavailable_setting(away, None)?;
+    let away = away.id().ok_or("no id")?;
+    assert!(house.home.states().is_state(&away, "unavailable"));
+    let entry = house.home.entities().get(&away).ok_or("no entry")?;
+    assert_eq!(entry.entity_category, Some(EntityCategory::Config));
+
     // It stays one when its device is another, and is none when it is added as
     // everything else.
     new.device = Some(device("another"));

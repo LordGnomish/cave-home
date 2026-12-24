@@ -169,6 +169,34 @@ async fn a_new_authority_signs_a_new_certificate() -> TestResult {
     home.open_own("hub.local").await?.works().await
 }
 
+/// Somebody else has a copy of the folder. After the steps for that in
+/// docs/devices/https.md nothing in it counts, nor does the key of the hub itself.
+#[tokio::test]
+async fn after_the_steps_for_a_lost_folder_every_key_is_another_one() -> TestResult {
+    let folder = Scratch::new()?;
+    let mut keys = Vec::new();
+    for is_after in [false, true] {
+        if is_after {
+            let page = include_str!("../../../../docs/devices/https.md");
+            let steps = page.split_once("### When somebody else may have the key");
+            let mut lines = steps.ok_or("no steps")?.1.lines().map(str::trim);
+            let line = lines.find_map(|line| line.strip_prefix("sudo rm "));
+            for path in line.ok_or("nothing is deleted")?.split(' ') {
+                if let Some(path) = path.strip_prefix("/var/lib/cave-home/") {
+                    let path = folder.path().join(path);
+                    std::fs::remove_file(&path).or_else(|_| std::fs::remove_dir_all(&path))?;
+                }
+            }
+        }
+        let home = Home::start(&folder, None, &HOME, SystemTime::now())?;
+        keys.push(key_in(home.certificates.authority().der())?);
+        keys.push(key_in(&home.open_own("hub.local").await?.shown()?)?);
+    }
+    let (before, after) = keys.split_at(2);
+    assert!(before.iter().all(|key| !after.contains(key)));
+    Ok(())
+}
+
 /// The authority was made for a home that had another name then.
 #[tokio::test]
 async fn a_name_that_the_phones_would_not_take_is_left_out_and_told_once() -> TestResult {
@@ -185,5 +213,17 @@ async fn a_name_that_the_phones_would_not_take_is_left_out_and_told_once() -> Te
         "{said:?}"
     );
     home.open_own("hub.local").await?.works().await?;
+
+    // Behind the name that somebody has written there is a proxy with a certificate of
+    // its own.
+    home.written.push("home.example.org".parse()?);
+    home.names.push("203.0.113.5".parse()?);
+    home.look(now);
+    let said = home.said().concat();
+    assert!(said.contains("203.0.113.5"), "{said}");
+    assert!(!said.contains("home.example.org"), "{said}");
+    home.names = home.written.clone();
+    home.look(now);
+    assert_eq!(home.said(), [""; 0]);
     Ok(())
 }

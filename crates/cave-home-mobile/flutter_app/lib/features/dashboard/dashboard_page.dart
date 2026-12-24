@@ -4,6 +4,7 @@
 import "package:flutter/material.dart";
 
 import "../devices/devices_page.dart";
+import "../mock_up_note.dart";
 import "../automations/automations_page.dart";
 import "../scenes/scenes_page.dart";
 import "../settings/settings_page.dart";
@@ -56,6 +57,8 @@ class _HomeTab extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: const [
+        MockUpNote(),
+        SizedBox(height: 16),
         Text(
           "cave-home",
           style: TextStyle(fontSize: 32, fontWeight: FontWeight.w700),

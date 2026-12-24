@@ -62,7 +62,8 @@ pub struct Device {
     pub sequence: u8,
     /// How a lock behaves.
     pub bolt: Bolt,
-    /// How many messages to its lock were not encrypted for it alone.
+    /// How many messages of the clusters that are to be encrypted for it alone,
+    /// Door Lock and Keep Alive, were not.
     pub open_messages: u32,
 }
 

@@ -200,7 +200,7 @@ async fn tls_handshake_then_connect() -> TestResult {
     // Self-signed cert for "localhost" via rcgen (offline).
     let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])?;
     let cert_pem = cert.cert.pem();
-    let key_pem = cert.key_pair.serialize_pem();
+    let key_pem = cert.signing_key.serialize_pem();
     let cert_der = CertificateDer::from(cert.cert.der().to_vec());
 
     let listener = TcpListener::bind("127.0.0.1:0").await?;

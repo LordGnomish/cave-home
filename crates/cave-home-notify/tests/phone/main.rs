@@ -5,6 +5,7 @@ mod home;
 mod limits;
 mod others;
 mod publish;
+mod recorded;
 mod sign_in;
 mod subscribe;
 mod support;

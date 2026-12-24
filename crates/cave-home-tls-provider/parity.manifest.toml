@@ -1,0 +1,29 @@
+# cave-home-tls-provider — parity manifest.
+#
+# Which cryptography rustls uses in this program. First-party: there is no upstream
+# for it, and nothing was ported.
+
+[crate]
+name             = "cave-home-tls-provider"
+upstream_repo    = "none"
+port_method      = "first-party"
+upstream_license = "n/a"
+spec_sources     = [
+    "RFC 8446 and RFC 5246 — the names of the signatures",
+    "docs/adr/ADR-037-encrypted-connections.md",
+]
+ported_at        = "2026-12-24"
+linux_min_kernel = "7.1"
+rust_min_version = "1.85"
+
+[ratios]
+# Counted, not estimated: 1 entry under [[mapped]], none under [[unmapped]].
+fill_ratio          = 1.00
+fill_ratio_basis    = "1 [[mapped]] of 1 [[mapped]] + [[unmapped]] entries in this file"
+test_port_ratio     = 0.0   # the tests are written for this crate
+adr_justified_ratio = 1.00  # there is no [[unmapped]] entry
+honest_ratio        = 1.00
+
+[[mapped]]
+spec = "One provider for every connection, made of the public parts of rustls for ring"
+ours = "src/lib.rs"

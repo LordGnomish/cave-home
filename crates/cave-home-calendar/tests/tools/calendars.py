@@ -146,6 +146,13 @@ def event(row, number, newer):
     return [*lines, "END:VEVENT", *changed]
 
 
+def is_there_twice(moment):
+    """Whether the clocks show this hour twice, in a night in which they are put
+    back."""
+    first, second = (moment.replace(fold=fold).utcoffset() for fold in (0, 1))
+    return first > second
+
+
 def main():
     count, seed = int(sys.argv[1]), int(sys.argv[2])
     newer = sys.argv[3:] == ["newer"]
@@ -163,7 +170,11 @@ def main():
         name = row.choice(HOMES)
         home = zoneinfo.ZoneInfo(name)
         since = day_of(row).replace(hour=row.randint(0, 23), tzinfo=home)
-        until = since + dt.timedelta(days=row.choice([1, 8, 30]))
+        length = dt.timedelta(days=row.choice([1, 8, 30]))
+        # Which of the two is meant nobody could see in the file.
+        while is_there_twice(since) or is_there_twice(since + length):
+            since += dt.timedelta(hours=1)
+        until = since + length
         try:
             found = list(calendar.timeline_tz(home).overlapping(since, until))
         except ValueError:

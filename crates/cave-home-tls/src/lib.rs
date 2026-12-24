@@ -31,16 +31,15 @@ mod name;
 mod network;
 mod own;
 mod pair;
-mod provider;
 mod trouble;
 
 pub use authority::Authority;
+pub use cave_home_tls_provider::provider;
 pub use certificates::Certificates;
 pub use files::FOLDER;
 pub use name::{Name, NoName};
 pub use network::Network;
 pub use pair::{Files, Pair};
-pub use provider::provider;
 pub use trouble::Trouble;
 
 use ring::digest::{SHA256, digest};

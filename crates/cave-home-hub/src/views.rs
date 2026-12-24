@@ -5,6 +5,7 @@ use crate::Refused;
 use crate::home::Inner;
 use cave_home_automation::State;
 use cave_home_core::{AreaEntry, DeviceEntry, RegistryEntry};
+use std::collections::BTreeSet;
 
 /// The states of the entities ([`Home::states`](crate::Home::states)): to
 /// read, because only a device says what its state is
@@ -136,6 +137,21 @@ impl Devices<'_> {
         let device = self.0.known.write().place_device(id, area_id)?;
         self.0.has_changed();
         Ok(device)
+    }
+
+    /// Have each of `identifiers` be a device of its own. If a home has taken
+    /// several of them for one device, the first one keeps it, and the others are
+    /// new devices in the same room. What belongs to them goes there when its
+    /// adapter adds it the next time.
+    ///
+    /// # Errors
+    /// [`Refused::Stopped`]
+    pub fn tell_apart(&self, identifiers: &BTreeSet<(String, String)>) -> Result<(), Refused> {
+        let _turn = self.0.turn()?;
+        if self.0.known.read().tell_apart(identifiers) {
+            self.0.has_changed();
+        }
+        Ok(())
     }
 }
 

@@ -215,6 +215,30 @@ impl DeviceRegistry {
         Ok(updated)
     }
 
+    /// Have what `identifier` stands for leave the device `id` and be one of its
+    /// own, in the same room and behind the same device. Its name comes with the
+    /// next [`get_or_create`](Self::get_or_create). `None` if it is not in there,
+    /// or alone.
+    #[must_use]
+    pub fn take_out(&self, id: &str, identifier: &(String, String)) -> Option<DeviceEntry> {
+        let mut guard = self.inner.write();
+        let entry = guard.devices.get_mut(id)?;
+        if entry.identifiers.len() < 2 || !entry.identifiers.remove(identifier) {
+            return None;
+        }
+        let new = DeviceEntry {
+            id: Uuid::new_v4().simple().to_string(),
+            identifiers: BTreeSet::from([identifier.clone()]),
+            config_entries: entry.config_entries.clone(),
+            via_device_id: entry.via_device_id.clone(),
+            area_id: entry.area_id.clone(),
+            ..DeviceEntry::default()
+        };
+        guard.devices.insert(new.id.clone(), new.clone());
+        drop(guard);
+        Some(new)
+    }
+
     /// `async_remove_device`.
     #[must_use]
     pub fn remove(&self, id: &str) -> Option<DeviceEntry> {

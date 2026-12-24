@@ -2,10 +2,14 @@
 //! Devices of the first generation.
 
 use crate::classic::{Classic, Fault, Model};
-use crate::support::{Changes, Hub, TestResult, impatient, quick, settings};
+use crate::support::{
+    Changes, Hub, TestError, TestResult, impatient, own_address, quick, settings, within,
+};
 use cave_home_shelly::{Changes as Door, Pace, Password, ShellyConfig, ShellyDevice, Trouble};
 use serde_json::json;
+use std::net::SocketAddr;
 use std::time::Duration;
+use tokio::net::TcpListener;
 
 /// A plug that measures.
 pub fn washer() -> Model {
@@ -407,7 +411,17 @@ async fn a_device_that_does_not_do_it_says_so() -> TestResult {
 
 #[tokio::test]
 async fn a_device_that_has_moved_is_found_by_its_message() -> TestResult {
-    let mut old = Classic::plug_in(washer()).await?;
+    // Its new address has the same port, so that has to be free at both.
+    let (place, mut old) = within("a port that is free twice", async {
+        loop {
+            let place = TcpListener::bind("127.0.0.2:0").await?;
+            let before = SocketAddr::new(own_address().ip(), place.local_addr()?.port());
+            if let Ok(old) = Classic::plug_in_at(&before.to_string(), washer()).await {
+                return Ok::<_, TestError>((place, old));
+            }
+        }
+    })
+    .await??;
     let port = old.address.port();
     let hub = Hub::set_up(ShellyConfig {
         pace: impatient(),
@@ -419,7 +433,7 @@ async fn a_device_that_has_moved_is_found_by_its_message() -> TestResult {
     let mut model = washer();
     model.status["relays"][0]["ison"] = json!(true);
     model.set("relay_0", "output", json!(1));
-    let new = Classic::plug_in_at(&format!("127.0.0.2:{port}"), model).await?;
+    let new = Classic::plug_in_on(place, model).await?;
     new.tells(hub.changes()?).await?;
     hub.until_it_is("switch.washer", "on").await?;
     let adapter = hub.adapter.as_ref().ok_or("no adapter")?;

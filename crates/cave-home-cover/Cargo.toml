@@ -52,7 +52,7 @@ time = { version = "0.3", features = ["formatting", "macros"] }
 cave-home-automation = { path = "../cave-home-automation" }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 # The box of the tests: a certificate made in the test, and HTTPS.
-rcgen        = { version = "0.13", default-features = false, features = ["ring"] }
+rcgen        = { version = "0.14.7", default-features = false, features = ["ring"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 # What the libraries write into the log.
 log = { version = "0.4", features = ["std"] }

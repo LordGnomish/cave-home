@@ -16,14 +16,16 @@
 //! against on-disk PEM (the tests generate a throwaway self-signed pair rather
 //! than checking key material into the tree).
 
-use std::fs::File;
-use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use rustls::pki_types::pem::{self, PemObject};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::WebPkiClientVerifier;
 use rustls::{RootCertStore, ServerConfig};
 use tokio_rustls::TlsAcceptor;
+
+pub use cave_home_tls::provider as ring_provider;
 
 /// Where to find the apiserver's TLS material on disk.
 ///
@@ -100,19 +102,22 @@ impl From<TlsError> for std::io::Error {
     }
 }
 
-/// Open `path` as a buffered reader, mapping I/O failure onto [`TlsError::Io`].
-fn open(path: &Path) -> Result<BufReader<File>, TlsError> {
-    File::open(path)
-        .map(BufReader::new)
-        .map_err(|e| TlsError::Io(path.to_path_buf(), e))
+/// What is in the file at `path`, mapping I/O failure onto [`TlsError::Io`].
+fn read(path: &Path) -> Result<Vec<u8>, TlsError> {
+    std::fs::read(path).map_err(|e| TlsError::Io(path.to_path_buf(), e))
+}
+
+/// A PEM block in `path` that cannot be parsed.
+fn malformed(path: &Path, error: pem::Error) -> TlsError {
+    let error = std::io::Error::new(std::io::ErrorKind::InvalidData, error);
+    TlsError::Io(path.to_path_buf(), error)
 }
 
 /// Read the certificate chain from a PEM file (leaf first).
-fn load_certs(path: &Path) -> Result<Vec<rustls::pki_types::CertificateDer<'static>>, TlsError> {
-    let mut reader = open(path)?;
-    let certs: Vec<_> = rustls_pemfile::certs(&mut reader)
-        .collect::<Result<_, _>>()
-        .map_err(|e| TlsError::Io(path.to_path_buf(), e))?;
+fn load_certs(path: &Path) -> Result<Vec<CertificateDer<'static>>, TlsError> {
+    let certs = CertificateDer::pem_slice_iter(&read(path)?)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| malformed(path, e))?;
     if certs.is_empty() {
         return Err(TlsError::NoCertificates(path.to_path_buf()));
     }
@@ -120,26 +125,11 @@ fn load_certs(path: &Path) -> Result<Vec<rustls::pki_types::CertificateDer<'stat
 }
 
 /// Read the single private key from a PEM file.
-fn load_key(path: &Path) -> Result<rustls::pki_types::PrivateKeyDer<'static>, TlsError> {
-    let mut reader = open(path)?;
-    rustls_pemfile::private_key(&mut reader)
-        .map_err(|e| TlsError::Io(path.to_path_buf(), e))?
-        .ok_or_else(|| TlsError::NoPrivateKey(path.to_path_buf()))
-}
-
-/// The crypto provider every rustls configuration of this crate is built
-/// with: the ring provider of rustls.
-///
-/// rustls marks this constructor as deprecated since 0.23.48 ("no support for
-/// post-quantum algorithms") and has no other constructor for the ring
-/// provider before 0.24, where the provider moves to a crate of its own.
-#[must_use]
-#[expect(
-    deprecated,
-    reason = "the only constructor of the ring provider in rustls 0.23"
-)]
-pub fn ring_provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+fn load_key(path: &Path) -> Result<PrivateKeyDer<'static>, TlsError> {
+    PrivateKeyDer::from_pem_slice(&read(path)?).map_err(|e| match e {
+        pem::Error::NoItemsFound => TlsError::NoPrivateKey(path.to_path_buf()),
+        e => malformed(path, e),
+    })
 }
 
 /// Build a [`RootCertStore`] of client-CA anchors from a PEM bundle (for mTLS).
@@ -214,7 +204,7 @@ mod tests {
         let cert_path = dir.join("tls.crt");
         let key_path = dir.join("tls.key");
         std::fs::write(&cert_path, key.cert.pem())?;
-        std::fs::write(&key_path, key.key_pair.serialize_pem())?;
+        std::fs::write(&key_path, key.signing_key.serialize_pem())?;
         Ok((cert_path, key_path))
     }
 

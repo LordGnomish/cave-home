@@ -54,6 +54,8 @@ struct Robot {
     /// What there was when somebody looked last for what is to be removed.
     tidied: BTreeSet<Key>,
     shown: BTreeMap<Key, Shown>,
+    /// Whether the home has known it already when it was heard first.
+    is_from_before: bool,
 }
 
 /// What is known of a robot while nobody knows which one it is.
@@ -322,6 +324,7 @@ impl Robots {
             // of it. Another one that has its name now is not taken for it.
             let mut robot = Robot::default();
             robot.ids.system = self.id_from_before(&now);
+            robot.is_from_before = !self.devices_of(&now).is_empty();
             self.all.insert(now.clone(), robot);
         }
         let robot = self.all.entry(now.clone()).or_default();
@@ -507,8 +510,8 @@ impl Robots {
         }
     }
 
-    /// Whether the name on the broker of the robot `uid` is that of a device with
-    /// another id.
+    /// Whether the name on the broker of the robot `uid` is that of the device of
+    /// another robot.
     fn is_taken(&self, uid: &str) -> bool {
         let Some(ids) = self.all.get(uid).map(|robot| &robot.ids) else {
             return false;
@@ -519,13 +522,12 @@ impl Robots {
         let name = (BROKER.to_owned(), last_word(topic).to_owned());
         let own_id = ids.system.clone().map(|id| (PLATFORM.to_owned(), id));
         let own: Vec<String> = self.devices_of(uid).into_iter().map(|own| own.id).collect();
-        let mut devices = self.home.devices().list().into_iter();
+        let mut devices = self.known().into_values();
         devices.any(|device| {
             let known = &device.identifiers;
-            let has_an_id = known.iter().any(|(kind, _)| kind == PLATFORM);
             let is_own =
                 own.contains(&device.id) || own_id.as_ref().is_some_and(|id| known.contains(id));
-            has_an_id && known.contains(&name) && !is_own
+            known.contains(&name) && !is_own
         })
     }
 
@@ -573,11 +575,10 @@ impl Robots {
             };
             robot.ids.topic = None;
             let way = robot.ways.remove_entry(&WayId::Broker(topic.clone()));
-            let has_no_id = robot.ids.system.is_none();
-            let is_known = |device: &DeviceEntry| !ids_of(device, PLATFORM).is_empty();
-            if has_no_id && !self.devices_of(&other).iter().any(is_known) {
+            if robot.ids.system.is_none() && !robot.is_from_before {
                 // It never was a robot of its own, and the next one with that name
-                // is another one.
+                // is another one. One from before stays, with what a person has
+                // called it: only a person knows whether it is gone.
                 let things = self.home.own_entities(PLATFORM).into_iter();
                 for thing in things.filter(|thing| robot_of(thing.unique_id()) == other) {
                     unless_stopped(thing.forget())?;

@@ -6,7 +6,9 @@ use cave_home_hub::command::{Fan, Lock};
 use cave_home_hub::{
     Attributes, BoxFuture, Command, Control, ControlError, Home, HomeConfig, NewEntity,
 };
-use cave_home_portal_server::{DeviceAccess, Entrance, Log, Portal, PortalConfig, PreparedPortal};
+use cave_home_portal_server::{
+    DeviceAccess, EnergySource, Entrance, Log, Portal, PortalConfig, PreparedPortal,
+};
 use serde_json::Value;
 use std::future::Future;
 use std::net::SocketAddr;
@@ -193,6 +195,26 @@ impl Hub {
         lines: Lines,
     ) -> Result<Self, TestError> {
         Self::start_through(listener, Entrance::default(), config, lines)
+    }
+
+    /// [`start`](Self::start) for a home that counts its energy.
+    pub async fn start_counting(
+        energy: Arc<dyn EnergySource>,
+        folder: &Path,
+    ) -> Result<Self, TestError> {
+        let (config, lines) = settings(folder);
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let data_dir = config.data_dir.clone();
+        let prepared = PreparedPortal::prepare(config)?.with_energy(energy);
+        let home = Home::start(HomeConfig { data_dir })?;
+        Ok(Self {
+            password: prepared.sign_in().password().to_owned(),
+            portal: prepared.start(listener, home.clone()),
+            home,
+            address,
+            lines,
+        })
     }
 
     /// [`start_on`](Self::start_on) for a home that is reached in this way.

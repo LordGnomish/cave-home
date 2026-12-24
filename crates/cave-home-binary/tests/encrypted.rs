@@ -8,7 +8,7 @@ mod scratch;
 
 use address::own_address;
 use cave_home_tls::{Authority, Files, provider};
-use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
+use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair};
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
 use scratch::Scratch;
@@ -62,7 +62,8 @@ fn free_ports(address: Ipv4Addr) -> std::io::Result<[u16; 4]> {
 
 impl Home {
     /// Start the home in `folder`. `http` and `mqtt` are what stands in these
-    /// sections; `<encrypted>` is the port.
+    /// sections. An `encrypted_port` is a free one unless one stands there; `<page>` is
+    /// that of the page.
     fn start(folder: &Path, http: &str, mqtt: &str) -> Result<Self, TestError> {
         Self::start_as(folder, "", http, mqtt)
     }
@@ -75,11 +76,15 @@ impl Home {
     fn start_as(folder: &Path, others: &str, http: &str, mqtt: &str) -> Result<Self, TestError> {
         let address = own_address();
         let [own, plain, encrypted, page] = free_ports(address)?;
-        let mqtt = format!("{{server: {{encrypted_port: {encrypted}, {mqtt}}}}}");
+        let mqtt = if mqtt.contains("encrypted_port") {
+            mqtt.replace("<page>", &page.to_string())
+        } else {
+            format!("encrypted_port: {encrypted}, {mqtt}")
+        };
         let settings = folder.join("configuration.yaml");
         fs::write(
             &settings,
-            format!("{others}http: {{{http}}}\nmqtt: {mqtt}\n"),
+            format!("{others}http: {{{http}}}\nmqtt: {{server: {{{mqtt}}}}}\n"),
         )?;
         fs::set_permissions(folder, PermissionsExt::from_mode(0o700))?;
         let host = address.to_string();
@@ -276,7 +281,12 @@ fn a_new_home_has_its_page_and_its_port_for_devices_in_both_ways() -> TestResult
     ] {
         let (said, is_well) = says(folder.path(), &["certificate", "--language", language])?;
         assert!(is_well, "{said}");
-        for expected in [expected, &authority.fingerprint(), &authority.title()] {
+        for expected in [
+            expected,
+            &authority.fingerprint(),
+            &authority.thumbprint(),
+            &authority.title(),
+        ] {
             assert!(said.contains(expected), "{expected}: {said}");
         }
     }
@@ -342,15 +352,14 @@ fn a_household_can_keep_the_plain_port_to_some_devices() -> TestResult {
 }
 
 /// Somebody who gives certificates to households.
-struct Giver(KeyPair, rcgen::Certificate);
+struct Giver(CertifiedIssuer<'static, KeyPair>);
 
 impl Giver {
     fn new() -> Result<Self, TestError> {
-        let key = KeyPair::generate()?;
         let mut params = CertificateParams::default();
         params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-        let certificate = params.self_signed(&key)?;
-        Ok(Self(key, certificate))
+        let key = KeyPair::generate()?;
+        Ok(Self(CertifiedIssuer::self_signed(params, key)?))
     }
 
     /// Put a certificate that lasts `days` into `files`.
@@ -359,7 +368,7 @@ impl Giver {
         let mut params = CertificateParams::new(vec![DOMAIN.to_owned()])?;
         params.not_before = (SystemTime::now() - 100 * DAY).into();
         params.not_after = (SystemTime::now() - 50 * DAY + days * DAY).into();
-        let certificate = params.signed_by(&key, &self.1, &self.0)?;
+        let certificate = params.signed_by(&key, &self.0)?;
         fs::write(&files.certificate, certificate.pem())?;
         fs::write(&files.key, key.serialize_pem())?;
         Ok(())
@@ -401,14 +410,14 @@ fn a_household_brings_a_certificate_and_renews_it_while_the_home_runs() -> TestR
     giver.give(&files, 100)?;
     home.wait_for("your home shows the certificate in")?;
     let begun = Instant::now();
-    let answer = home.encrypted(giver.1.der(), DOMAIN, "/sign-in")?;
+    let answer = home.encrypted(giver.0.der(), DOMAIN, "/sign-in")?;
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
     assert!(
         answer.contains("strict-transport-security: max-age="),
         "{answer}"
     );
     // The page knows its name now, and no other one in the internet.
-    let mut stream = trusting(giver.1.der(), DOMAIN, connect(home.at(home.page))?)?;
+    let mut stream = trusting(giver.0.der(), DOMAIN, connect(home.at(home.page))?)?;
     let answer = ask(&mut stream, "home.example.net", "/sign-in")?;
     assert!(answer.starts_with("HTTP/1.1 421"), "{answer}");
     assert!(begun.elapsed() < WAIT);
@@ -416,11 +425,76 @@ fn a_household_brings_a_certificate_and_renews_it_while_the_home_runs() -> TestR
     let password = password_of_the_devices(folder.path())?;
     let device = connect(home.at(home.encrypted))?;
     assert!(signs_in(
-        &mut trusting(giver.1.der(), DOMAIN, device)?,
+        &mut trusting(giver.0.der(), DOMAIN, device)?,
         &password
     )?);
     let (said, is_well) = says(folder.path(), &["certificate", "--language", "en"])?;
-    assert!(is_well && said.contains("nothing to do"), "{said}");
+    assert!(
+        is_well && said.contains("trusts your home already"),
+        "{said}"
+    );
+    // Those that were set up with the authority of the home go on.
+    assert!(said.contains(&authority.fingerprint()), "{said}");
+    let device = connect(home.at(home.encrypted))?;
+    assert!(signs_in(
+        &mut trusting(authority.der(), &own, device)?,
+        &password
+    )?);
+    home.stop()
+}
+
+/// Somebody has written the port of the page after `encrypted_port`.
+#[test]
+fn a_port_for_devices_that_is_taken_does_not_keep_the_home_from_starting() -> TestResult {
+    let folder = Scratch::new()?;
+    let home = Home::start(folder.path(), "", "encrypted_port: <page>")?;
+    assert!(home.said("your devices cannot connect encrypted"));
+    assert!(home.plain("/sign-in")?.starts_with("HTTP/1.1 200"));
+    let password = password_of_the_devices(folder.path())?;
+    assert!(signs_in(&mut connect(home.at(home.plain))?, &password)?);
+    home.stop()?;
+
+    // Without the plain port there is still the usual one.
+    let mqtt = "encrypted_port: <page>, unencrypted: false";
+    let home = Home::start(folder.path(), "", mqtt)?;
+    assert!(home.said("your devices connect at the usual port, 8883"));
+    let authority = Authority::load(folder.path())?.ok_or("no authority")?;
+    let device = connect(home.at(8883))?;
+    let host = home.address.to_string();
+    assert!(signs_in(
+        &mut trusting(authority.der(), &host, device)?,
+        &password
+    )?);
+    home.stop()
+}
+
+/// The key is gone, or the household has brought back a copy from before there was one.
+#[test]
+fn a_household_hears_when_its_phones_have_to_be_set_up_once_more() -> TestResult {
+    const ONCE_MORE: &str = "has to be set up once more";
+    let folder = Scratch::new()?;
+    let home = Home::start(folder.path(), "", "")?;
+    // There is no phone yet.
+    assert!(!home.said(ONCE_MORE), "{:#?}", home.printed);
+    home.stop()?;
+
+    let kept = folder.path().join("certificates");
+    fs::remove_file(kept.join("authority.key"))?;
+    let home = Home::start(folder.path(), "", "")?;
+    assert!(home.said("authority.key` is not there any more"));
+    // What this run has made is gone tomorrow.
+    let answer = home.plain("/certificate")?;
+    assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
+    assert!(answer.contains("journalctl -u cave-home"), "{answer}");
+    home.stop()?;
+
+    fs::remove_file(kept.join("authority.crt"))?;
+    let home = Home::start(folder.path(), "", "")?;
+    assert!(home.said(ONCE_MORE), "{:#?}", home.printed);
+    assert!(home.plain("/certificate")?.starts_with("HTTP/1.1 200"));
+    home.stop()?;
+    let home = Home::start(folder.path(), "", "")?;
+    assert!(!home.said(ONCE_MORE), "{:#?}", home.printed);
     home.stop()
 }
 

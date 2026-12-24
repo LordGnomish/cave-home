@@ -10,6 +10,7 @@ use std::path::Path;
 const VIEW: TrustView<'_> = TrustView {
     title: "cave-home 12AB 34CD",
     fingerprint: "AB:CD:EF",
+    thumbprint: "abcdef",
     address: "https://192.0.2.7:8123/",
     system: Some(System::Android),
 };
@@ -43,8 +44,10 @@ fn the_page_has_the_file_its_name_and_the_steps_for_every_system() {
         let page = pages.trust(VIEW);
         assert!(page.contains("href=\"/certificate/cave-home.crt\""));
         assert!(page.contains("href=\"https://192.0.2.7:8123/\""));
-        assert!(page.contains("AB:CD:EF"));
-        assert_eq!(page.matches("cave-home 12AB 34CD").count(), 2);
+        // Each system says where they stand, and Windows has another number.
+        assert_eq!(page.matches("<code>AB:CD:EF</code>").count(), 4);
+        assert_eq!(page.matches("<code>abcdef</code>").count(), 1);
+        assert_eq!(page.matches("cave-home 12AB 34CD").count(), 3);
         assert_eq!(page.matches("<details").count(), System::ALL.len());
         // The steps for the phone of the reader are open.
         let (_, open) = page.split_once("<details open").unwrap_or_default();
@@ -55,6 +58,10 @@ fn the_page_has_the_file_its_name_and_the_steps_for_every_system() {
                 .is_some_and(|first| first.ends_with(name))
         );
         assert!(!page.contains("{}"));
+
+        let nothing = pages.no_trust();
+        assert!(nothing.contains("journalctl"));
+        assert!(!nothing.contains("cave-home.crt"));
 
         let unknown = pages.unknown_name("https://192.0.2.7:8123/");
         assert!(unknown.contains("href=\"https://192.0.2.7:8123/\""));

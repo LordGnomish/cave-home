@@ -10,6 +10,7 @@ mod changes;
 mod commands;
 mod ending;
 mod log;
+mod recorded;
 mod rules;
 mod services;
 mod strip;

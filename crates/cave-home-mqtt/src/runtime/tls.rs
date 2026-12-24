@@ -1,26 +1,13 @@
 //! TLS acceptor construction (rustls over the `ring` crypto provider).
 
-use std::io::{self, BufReader, ErrorKind};
+use std::io::{self, ErrorKind};
 use std::sync::Arc;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::ServerConfig;
-use tokio_rustls::rustls::crypto::CryptoProvider;
-use tokio_rustls::rustls::pki_types::CertificateDer;
+use tokio_rustls::rustls::pki_types::pem::{self, PemObject};
+use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
-/// The crypto provider the TLS configuration of the listeners is built with:
-/// the ring provider of rustls.
-///
-/// rustls marks this constructor as deprecated since 0.23.48 ("no support for
-/// post-quantum algorithms") and has no other constructor for the ring
-/// provider before 0.24, where the provider moves to a crate of its own.
-#[must_use]
-#[expect(
-    deprecated,
-    reason = "the only constructor of the ring provider in rustls 0.23"
-)]
-pub fn ring_provider() -> Arc<CryptoProvider> {
-    Arc::new(tokio_rustls::rustls::crypto::ring::default_provider())
-}
+pub use cave_home_tls_provider::provider as ring_provider;
 
 /// Build a [`TlsAcceptor`] from a PEM certificate chain and private key.
 ///
@@ -28,17 +15,22 @@ pub fn ring_provider() -> Arc<CryptoProvider> {
 /// Fails if the PEM is malformed, carries no certificate or key, or the
 /// resulting rustls configuration is invalid.
 pub fn acceptor_from_pem(cert_pem: &str, key_pem: &str) -> io::Result<TlsAcceptor> {
-    let certs: Vec<CertificateDer<'static>> =
-        rustls_pemfile::certs(&mut BufReader::new(cert_pem.as_bytes()))
-            .collect::<Result<_, _>>()?;
+    let malformed = |error: pem::Error| io::Error::new(ErrorKind::InvalidData, error);
+    let certs = CertificateDer::pem_slice_iter(cert_pem.as_bytes())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(malformed)?;
     if certs.is_empty() {
         return Err(io::Error::new(
             ErrorKind::InvalidInput,
             "no certificates in PEM",
         ));
     }
-    let key = rustls_pemfile::private_key(&mut BufReader::new(key_pem.as_bytes()))?
-        .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "no private key in PEM"))?;
+    let key = PrivateKeyDer::from_pem_slice(key_pem.as_bytes()).map_err(|error| match error {
+        pem::Error::NoItemsFound => {
+            io::Error::new(ErrorKind::InvalidInput, "no private key in PEM")
+        }
+        error => malformed(error),
+    })?;
 
     let config = ServerConfig::builder_with_provider(ring_provider())
         .with_safe_default_protocol_versions()

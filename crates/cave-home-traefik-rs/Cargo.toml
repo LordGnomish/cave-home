@@ -30,7 +30,7 @@ runtime = [
     "dep:futures-util",
     "dep:tokio-rustls",
     "dep:rustls",
-    "dep:rustls-pemfile",
+    "dep:cave-home-tls-provider",
     "dep:rustls-pki-types",
     "dep:rcgen",
     "dep:ring",
@@ -55,9 +55,10 @@ bytes             = { version = "1", optional = true }
 futures-util      = { version = "0.3", default-features = false, optional = true }
 tokio-rustls      = { version = "0.26", default-features = false, features = ["ring", "tls12"], optional = true }
 rustls            = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
-rustls-pemfile    = { version = "2", optional = true }
+# The cryptography, the same one for the whole program.
+cave-home-tls-provider = { path = "../cave-home-tls-provider", optional = true }
 rustls-pki-types  = { version = "1", optional = true }
-rcgen             = { version = "0.13", default-features = false, features = ["ring", "pem"], optional = true }
+rcgen             = { version = "0.14.7", default-features = false, features = ["ring", "pem"], optional = true }
 ring              = { version = "0.17", optional = true }
 base64            = { version = "0.23", optional = true }
 sha1              = { version = "0.10", optional = true }

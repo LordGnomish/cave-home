@@ -6,7 +6,9 @@ What a strip says and understands is from the public documentation of WLED,
 were not opened. Of other implementations of its messages only the client library
 that Home Assistant uses was read (`python-wled`, MIT), for the facts in the
 second table. The messages in the tests are our own: they share the names of the
-fields with the documentation.
+fields with the documentation. Only those in `tests/recordings` are what strips have
+said. They are from the tests of Home Assistant (Apache-2.0), and the README there
+says which.
 
 Which releases were read stands in one place, `upstream_release` in
 `parity.manifest.toml`.
@@ -44,7 +46,8 @@ how a device mixes the two. They were taken from the library and nowhere else.
 Looked up on 2026-12-24. The pages above are MIT
 ([`wled/WLED-Docs`](https://github.com/wled/WLED-Docs)), and so is the library. The
 firmware was MIT up to 0.15.0-b6 and is EUPL-1.2 since 0.15.0-b7: nothing of it may
-be read for this crate, whichever release it is.
+be read for this crate, whichever release it is. The strips in `tests/recordings` had
+0.14.4 and 0.15.0-b3.
 
 ## The behaviour in the home
 

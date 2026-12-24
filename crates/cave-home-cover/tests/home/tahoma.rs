@@ -82,7 +82,7 @@ impl Drop for Tahoma {
 
 fn certificate() -> Result<ServerConfig, TestError> {
     let made = rcgen::generate_simple_self_signed(vec!["gateway.example".to_owned()])?;
-    let key = PrivateKeyDer::try_from(made.key_pair.serialize_der())?;
+    let key = PrivateKeyDer::try_from(made.signing_key.serialize_der())?;
     let provider = cave_home_freeathome::tls::provider();
     let config = ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()?

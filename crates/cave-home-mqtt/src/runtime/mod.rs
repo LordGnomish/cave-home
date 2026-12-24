@@ -2021,14 +2021,28 @@ impl Server {
     pub async fn serve_tls(&self, listener: TcpListener, acceptor: TlsAcceptor) -> io::Result<()> {
         self.accept_each(listener, |hub, sock, limits, deadline| {
             let acceptor = acceptor.clone();
+            let address = sock.peer_addr().map(|peer| peer.ip().to_canonical());
             async move {
                 // The handshake is part of the wait for CONNECT.
                 let handshake = tokio::select! {
                     tls = in_time(deadline, acceptor.accept(sock)) => tls,
                     () = hub.stopping() => None,
                 };
-                if let Some(Ok(tls)) = handshake {
-                    serve_stream(hub, tls, limits, deadline).await;
+                match (handshake, address) {
+                    (Some(Ok(tls)), address) => {
+                        if let Ok(address) = address {
+                            hub.has_agreed(address);
+                        }
+                        serve_stream(hub, tls, limits, deadline).await;
+                    }
+                    // Somebody who says nothing at all is no device that wants to come.
+                    (Some(Err(error)), Ok(address))
+                        if error.kind() == io::ErrorKind::InvalidData
+                            && hub.is_first_time_disagreed(address) =>
+                    {
+                        log::no_encryption_agreed_on(address, &error);
+                    }
+                    _ => {}
                 }
             }
         })

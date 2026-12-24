@@ -127,6 +127,10 @@ spec = "What people come in by asks before it opens: a cover of the device class
 ours = "src/viewmodel.rs::asks_first + src/page/question.rs + src/serving.rs::field::SURE + assets/portal.js"
 
 [[mapped]]
+spec = "The page about the energy of the home: today, this week, this month; what was used and how much of it was its own, what the roof, the grid, the battery and the car have to do with it, a column for each hour or day, and the same as a table. What is not known is named. It has no script and stands still"
+ours = "src/page/energy.rs::{Energies,Time,Column}"
+
+[[mapped]]
 spec = "Another name for a device or a room, another room or a new one for a device and what belongs to it, and signing out here or everywhere. All of it are forms that leave the page. Whoever writes is not disturbed while the page renews itself, and what is open stays open"
 ours = "src/page/names.rs + src/page/sign_out.rs + src/serving.rs::{RENAME,LONGEST_NAME,SignOut} + assets/portal.js"
 
@@ -171,7 +175,7 @@ note     = "Home Assistant shows 'Hall sensor Reading lamp' for a part that some
 [[unmapped]]
 area     = "HTML for the models that have none yet"
 priority = "phase-1b"
-note     = "ADR-019: energy, Hue, UniFi and the voice assistant have a page model and no page; the cards of the Developer view, the summary of a room and the picture of a camera are left out of the home's page. The page of a device has no control yet for the humidity and the swing of an air conditioner, and for the way a fan turns and swings. A player has none for its place in a track, the order of its list, its sound modes, the media it could play and the players that play together. No page has a line of the last day."
+note     = "ADR-019: Hue, UniFi and the voice assistant have a page model and no page; the cards of the Developer view, the summary of a room and the picture of a camera are left out of the home's page. The page of a device has no control yet for the humidity and the swing of an air conditioner, and for the way a fan turns and swings. A player has none for its place in a track, the order of its list, its sound modes, the media it could play and the players that play together. No page has a line of the last day."
 
 [[unmapped]]
 area     = "Live entity-state streaming"

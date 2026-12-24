@@ -150,7 +150,7 @@
 //! ([`MostWrites`]); after that a call is an error that says until when. Extra heat
 //! and its way back have at most half of the whole, so that a day with many clouds
 //! leaves room for people. The last tenth is for a circuit that is switched on
-//! again or made warmer. The way back from extra heat is always written.
+//! again or made warmer, and for water that was too cold for a shower. The way back from extra heat is always written.
 //!
 //! # The calls of the API
 //!
@@ -188,7 +188,7 @@ mod pump;
 mod services;
 mod table;
 
-pub use extra::{ExtraHeat, FILE_NAME as EXTRA_HEAT_FILE};
+pub use extra::{ExtraHeat, is_left_warmer};
 pub use maker::{MakerPace, MakerSettings, NoMaker, Servers, SignIn, SignInError, SignedIn};
 pub use open3e::Open3e;
 pub use point::What;
@@ -435,7 +435,10 @@ impl HeatPumps {
         }
         if let Some(maker) = &config.maker {
             let (orders, waiting) = mpsc::channel(WAITING_ORDERS);
-            let account = Account::new(maker, &config.data_dir, place(orders.clone()))?;
+            let others = ways.iter().flat_map(|(ids, _)| ids.iter().flatten());
+            let others = others.cloned().collect();
+            let place = place(orders.clone());
+            let account = Account::new(maker, &config.data_dir, place, others)?;
             let ending = Ending(ending);
             running.push(tokio::spawn(async move {
                 let _ending = ending;

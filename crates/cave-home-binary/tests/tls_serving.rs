@@ -37,7 +37,7 @@ fn self_signed(
     let cert_path = dir.join("server.crt");
     let key_path = dir.join("server.key");
     std::fs::write(&cert_path, key.cert.pem()).expect("write cert");
-    std::fs::write(&key_path, key.key_pair.serialize_pem()).expect("write key");
+    std::fs::write(&key_path, key.signing_key.serialize_pem()).expect("write key");
     (cert_path, key_path, cert_der)
 }
 

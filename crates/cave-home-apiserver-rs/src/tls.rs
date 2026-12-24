@@ -18,14 +18,16 @@
 //!
 //! The crypto provider is pinned to `ring`, so the build needs no C toolchain.
 
-use std::io::{self, BufReader, Read, Write};
+use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, ToSocketAddrs};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use rustls::crypto::CryptoProvider;
+use rustls::pki_types::pem::{self, PemObject};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::WebPkiClientVerifier;
 use rustls::{RootCertStore, ServerConfig, ServerConnection, StreamOwned};
+
+pub use cave_home_tls_provider::provider as ring_provider;
 
 use crate::handler::ApiServer;
 use crate::http::Request;
@@ -35,28 +37,12 @@ fn to_io<E: std::fmt::Display>(e: E) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, e.to_string())
 }
 
-/// The crypto provider this crate builds every rustls config with: the ring
-/// provider of rustls.
-///
-/// rustls marks this constructor as deprecated since 0.23.48 ("no support for
-/// post-quantum algorithms") and has no other constructor for the ring
-/// provider before 0.24, where the provider moves to a crate of its own.
-#[must_use]
-#[expect(
-    deprecated,
-    reason = "the only constructor of the ring provider in rustls 0.23"
-)]
-pub fn ring_provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
-}
-
 /// Parse every PEM `CERTIFICATE` block from `pem`.
 ///
 /// # Errors
 /// [`io::ErrorKind::InvalidData`] if a block is malformed.
 pub fn load_certs(pem: &[u8]) -> io::Result<Vec<CertificateDer<'static>>> {
-    let mut reader = BufReader::new(pem);
-    rustls_pemfile::certs(&mut reader)
+    CertificateDer::pem_slice_iter(pem)
         .collect::<Result<Vec<_>, _>>()
         .map_err(to_io)
 }
@@ -66,9 +52,10 @@ pub fn load_certs(pem: &[u8]) -> io::Result<Vec<CertificateDer<'static>>> {
 /// # Errors
 /// [`io::ErrorKind::InvalidData`] if no key is present or it is malformed.
 pub fn load_private_key(pem: &[u8]) -> io::Result<PrivateKeyDer<'static>> {
-    let mut reader = BufReader::new(pem);
-    rustls_pemfile::private_key(&mut reader)?
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "no private key in PEM"))
+    PrivateKeyDer::from_pem_slice(pem).map_err(|error| match error {
+        pem::Error::NoItemsFound => to_io("no private key in PEM"),
+        error => to_io(error),
+    })
 }
 
 /// Build a one-way TLS server config (no client authentication) from a server

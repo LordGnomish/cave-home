@@ -1,5 +1,13 @@
 # cave-home on a Raspberry Pi
 
+**No finished system is supported yet.** cave-home is made for Debian 14 with
+Linux 7.1 or newer, on a Raspberry Pi 5 or a small PC with 64 bits, and Debian
+14 is not released yet. On the systems of today, which are Debian 13 and the
+Raspberry Pi OS made from it, your home may work all the same, and nobody
+promises it: a fault that is only there is not worked on. One line of its log
+says so at every start. The steps below are for these systems, because there is
+no newer one to install yet.
+
 This page takes you from a Raspberry Pi in its box to a home that runs, and
 that comes back by itself after every power cut. You need no experience with
 Linux. The commands are the lines in the grey boxes: copy them one box at a
@@ -11,8 +19,8 @@ the rules you write. [What works today](../README.md#status) is in the README.
 
 ## What you need
 
-- A Raspberry Pi 4 or 5. A small PC works too: see
-  [On a small PC](#on-a-small-pc).
+- A Raspberry Pi 5, or a small PC: see [On a small PC](#on-a-small-pc). A
+  Raspberry Pi 4 may work too, also without a promise.
 - A memory card of 32 GB or more, and a computer that can write to it.
 - A network cable to your router, or the name and the password of your Wi-Fi.
 - For the first hour: a power supply, a screen with a cable that fits the
@@ -140,15 +148,28 @@ Most routers have a setting that always gives a computer the same address.
   port. [Zigbee](devices/zigbee.md) says how the first lamp joins.
 - How your home is started, with another port for example, stands in
   `/etc/default/cave-home`, which explains itself.
-- The passwords stand in the two files you have seen above. You can put one of
-  your own into each of them: 15 characters at least, and the file says what
+- Passwords and keys of what is in your home, that of a bridge for example,
+  stand in `secrets.yaml` next to it. Then you can show `configuration.yaml` to
+  somebody who helps you.
+- The two sign-ins stand in the files you have seen above. You can put a password
+  of your own into each of them: 15 characters at least, and the file says what
   else to think of.
 
-These lines open the rules, and how your home is started. Write what you want to change, press Ctrl and
-O and then Enter to save it, and Ctrl and X to leave.
+Each of these lines opens one of the files, also one that is not there yet: the
+rules, what is in your home, its passwords, and how it is started. Write what you
+want to change, press Ctrl and O and then Enter to save it, and Ctrl and X to
+leave.
 
 ```sh
 sudo nano /var/lib/cave-home/automations.yaml
+```
+
+```sh
+sudo nano /var/lib/cave-home/configuration.yaml
+```
+
+```sh
+sudo nano /var/lib/cave-home/secrets.yaml
 ```
 
 ```sh
@@ -168,6 +189,10 @@ sudo systemctl restart cave-home
 
 ## Update it
 
+First [make a copy of your home](#save-your-home). A newer cave-home may write
+its files in a way that an older one cannot read, and then only that copy brings
+you back.
+
 Get the new file as you got the first one, and use the same command again:
 
 ```sh
@@ -179,50 +204,53 @@ home is away for a few seconds. Your devices, your rules, your settings
 and the passwords stay as they are. The old file may stay in the
 folder Downloads.
 
-If you go back to an older file, put back the
-[copy of your home](#save-your-home) from that time as well. A newer cave-home
-may write the names and rooms of your home, `names-and-rooms.json`, in a way
-that an older one does not read. That one then does not start, and says so.
+If you want to go back to an older file, install it with the same command, with
+the name of that file in it, and then [bring back](#bring-it-back) the copy from
+before the update. Without it, the older one may not start, and says so.
 
 ## Save your home
 
-The usual way is a USB stick and one command. The home keeps running, each copy
-is locked, and one more command brings the home back on a new card:
-[A copy of your home](backup.md) says how.
-
-Everything your home knows is in one folder. If you have no stick at hand, these
-lines put a copy of it into one file that is not locked, `cave-home-backup.tar.gz`, in your own folder. Your home stands still
-for that moment.
+The memory card breaks one day, usually without a warning. For that day you need
+a USB stick, a pen and a sheet of paper. Plug the stick in. This line shows its
+folder:
 
 ```sh
-umask 077
-sudo systemctl stop cave-home
-sudo tar -cz -C /var/lib cave-home > ~/cave-home-backup.tar.gz
-sudo systemctl start cave-home
+ls -d /media/*/*
 ```
 
-Copy the file to a USB stick or another computer: on the card alone it is lost
-together with the card. Keep it to yourself, because your passwords
-are in it, and the key that your phones trust. The settings in `/etc/default/cave-home` are not in it.
+Write that in this line, in the place of `/media/stick`. If it stands between two
+marks, `'/media/anna/USB DISK'` for example, they belong to it:
+
+```sh
+sudo cave-home backup /media/stick
+```
+
+The first time, this shows a **key**. Write it down on paper: the copy is locked,
+and nobody can open it without the key, not even you. It is shown only once.
+
+From then on `sudo cave-home backup` is enough. Do that now and then, and before
+every update: your home does not do it by itself yet. It goes on running
+meanwhile. Not in the copy is `/etc/default/cave-home`, how your home is started.
+
+[A copy of your home](backup.md) has the rest: a copy every night, how to see
+whether it is good, and what to do without the key.
 
 ## Bring it back
 
-On a new card, install cave-home first. Then put the file
-`cave-home-backup.tar.gz` into your own folder and use these lines. They
-replace the home that is there with the saved one.
-
-```sh
-gzip -t ~/cave-home-backup.tar.gz
-```
-
-If this says nothing, the file is all right. If it says anything at all, stop
-here and use another copy.
+On a new card, install cave-home first, the same version or a newer one. Plug the
+stick in, look for its folder as above, and write it in the second line, in the
+place of `/media/stick`. These lines put the newest copy from the stick in the place
+of the home that is there. The second one asks for the key from your paper.
 
 ```sh
 sudo systemctl stop cave-home
-sudo tar -xz --recursive-unlink -C /var/lib -f ~/cave-home-backup.tar.gz
+sudo cave-home restore --replace "$(ls /media/stick/cave-home-*.age | tail -n 1)"
 sudo systemctl start cave-home
 ```
+
+The home that was there before is not deleted. It is in a folder next to yours,
+with its passwords, and the second line says in which one. Delete that folder
+when everything works.
 
 ## Remove it
 
@@ -236,11 +264,10 @@ sudo apt remove cave-home
 ## Remove everything
 
 This also deletes your home: the devices, the rules, the settings and the
-passwords. Nothing brings them back except a copy you have saved.
-
-If you have ever put a copy in the place of a home, the home from before is still
-next to it, with its passwords: `ls -d /var/lib/cave-home.before-*` shows it, and
-it is up to you to delete it.
+passwords, and the homes from before that are next to it because you have brought
+back a copy. Nothing brings them back except a copy on a stick, which stays, with the
+key on your paper. If `/var/lib/cave-home` is a link to a folder on another disk, that
+folder stays too, and the last lines name it.
 
 ```sh
 sudo apt purge cave-home
@@ -265,15 +292,14 @@ if its number is higher than the one your home has.
 
 ## On a small PC
 
-Install [Debian](https://www.debian.org/distrib/) 12 or 13 on it, for "64-bit
-PC". Everything on this page is the same, except that your file ends in
-`_amd64.deb`. If the Terminal says that you are not allowed to use `sudo`,
-you gave the administrator a password of their own while installing Debian:
-type `su -`, then that password, and then the commands without `sudo` and with
-the whole path of the folder, for example `/home/anna/Downloads` instead of
-`~/Downloads`. The copy that saves your home then belongs to the administrator;
-this gives it to you, if you are called anna:
-`chown anna /home/anna/cave-home-backup.tar.gz`.
+Install [Debian](https://www.debian.org/distrib/) on it, for "64-bit PC". Debian
+14 is the one that cave-home is made for, as soon as it is released. Until then
+take Debian 13, without a promise. Everything on this page is the same, except
+that your file ends in `_amd64.deb`. If the Terminal says that you are not
+allowed to use `sudo`, you gave the administrator a password of their own while
+installing Debian: type `su -`, then that password, and then the commands
+without `sudo` and with the whole path of the folder, for example
+`/home/anna/Downloads` instead of `~/Downloads`.
 
 The PC must not go to sleep: your home would sleep with it, and Debian with a
 desktop goes to sleep after a while when nobody uses it. This keeps it awake:

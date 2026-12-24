@@ -1318,10 +1318,12 @@ async fn nothing_is_left_of_a_robot_that_was_another_one() -> TestResult {
 async fn two_on_the_broker(
     server: &Server,
 ) -> Result<(House, [TestRobot; 2], [Speaker; 2], Last), TestError> {
-    let alfa = TestRobot::start(named(ROBBIE, "Alfa", "up")).await?;
+    let (alfa, zeta) = TestRobot::start_two(
+        named(ROBBIE, "Alfa", "up"),
+        named("PlainBlueFox", "Zeta", "down"),
+    )
+    .await?;
     let port = alfa.address.port();
-    let there = std::net::SocketAddr::from(([127, 0, 0, 2], port));
-    let zeta = TestRobot::start_at(there, named("PlainBlueFox", "Zeta", "down")).await?;
     let up = speaker(server, "up", "Alfa", "127.0.0.1").await?;
     let down = speaker(server, "down", "Zeta", "127.0.0.2").await?;
     let last = Last::start(server).await?;
@@ -1692,4 +1694,85 @@ async fn an_address_from_before_says_nothing() -> TestResult {
         house.stop().await?;
     }
     Ok(())
+}
+
+/// The home has known a robot by the broker for long, and a person has given it
+/// a name. Another one that says it has this name does not have it removed.
+#[tokio::test]
+async fn a_robot_from_before_keeps_its_things() -> TestResult {
+    let server = server();
+    let old = speaker(&server, "attic", "Oldie", "").await?;
+    let last = Last::start(&server).await?;
+    // Alfa is known by his name on the broker, which comes after that one.
+    let alfa_first = speaker(&server, "up", "Alfa", "").await?;
+    let mut house = House::empty()?;
+    house
+        .listen(VacuumConfig::default(), &server, pace())
+        .await?;
+    house.until_it_is("vacuum.oldie", "docked").await?;
+    house
+        .home
+        .entities()
+        .rename("vacuum.oldie", Some("Rosie"))?;
+    house.until_it_is("vacuum.alfa", "docked").await?;
+    last.is_heard(&house, 1).await?;
+    let things = things_of(&house, "oldie");
+    let mut house = house.restart().await?;
+    let alfa = TestRobot::start(named(ROBBIE, "Alfa", "up")).await?;
+    house.listen(with_robot(&alfa)?, &server, pace()).await?;
+    house.until_it_is("switch.alfa_quiet_time", "on").await?;
+    house.until_it_is("vacuum.oldie", "docked").await?;
+    alfa_first.says("$state", "disconnected").await?;
+    last.is_heard(&house, 2).await?;
+    becomes(&alfa, &house, "attic", "switch.alfa_quiet_time").await?;
+    house.until_it_is("vacuum.oldie", "unavailable").await?;
+    let is_as_it_was = |house: &House| -> TestResult {
+        assert_eq!(things_of(house, "oldie"), things);
+        assert_eq!(things_of(house, "alfa").len(), 29);
+        assert_eq!(house.home.devices().list().len(), 3);
+        let oldie = house.home.states().get("vacuum.oldie").ok_or("no Oldie")?;
+        assert_eq!(
+            (oldie.state.as_str(), &*oldie.name()),
+            ("unavailable", "Rosie")
+        );
+        Ok(())
+    };
+    is_as_it_was(&house)?;
+    // What the broker says is about Alfa from now on, also after a start.
+    old.says("BatteryStateAttribute/level", "44").await?;
+    let mut house = house.restart().await?;
+    // Both have had the name, so nobody is taken for the other one as long as no
+    // page answers.
+    house
+        .listen(VacuumConfig::default(), &server, pace())
+        .await?;
+    last.is_heard(&house, 4).await?;
+    for id in ["vacuum.oldie", "vacuum.alfa"] {
+        assert_eq!(house.state(id).as_deref(), Some("unavailable"), "{id}");
+    }
+    house.stop_vacuums().await?;
+    house.listen(with_robot(&alfa)?, &server, pace()).await?;
+    house.until_it_is("switch.alfa_quiet_time", "on").await?;
+    last.is_heard(&house, 3).await?;
+    alfa_says(&alfa, &house, 51).await?;
+    is_as_it_was(&house)?;
+    alfa.switch_off().await;
+    house.until_it_is("sensor.alfa_battery", "44").await?;
+    is_as_it_was(&house)?;
+
+    // Alfa has given up the name, and the old one is back: each has its own
+    // things and its own device.
+    let mut house = house.restart().await?;
+    let alfa = TestRobot::start(named(ROBBIE, "Alfa", "up")).await?;
+    old.says("$state", "lost").await?;
+    house.listen(with_robot(&alfa)?, &server, pace()).await?;
+    house.until_it_is("switch.alfa_quiet_time", "on").await?;
+    old.introduces_itself("Oldie", "").await?;
+    house.until_it_is("vacuum.oldie", "docked").await?;
+    assert_eq!(things_of(&house, "oldie"), things);
+    assert_eq!(things_of(&house, "alfa").len(), 29);
+    let device_of = |id: &str| house.home.entities().get(id).and_then(|one| one.device_id);
+    assert_ne!(device_of("vacuum.oldie"), device_of("vacuum.alfa"));
+    assert_eq!(house.home.devices().list().len(), 3);
+    house.stop().await
 }

@@ -47,7 +47,7 @@ async fn a_name_that_is_not_known_is_refused_once_the_home_knows_its_names() -> 
         names: vec!["home.example.org".parse()?, "*.house.example.org".parse()?],
         are_all: true,
         address: "192.0.2.7:8123".to_owned(),
-        is_vouched_for: false,
+        vouched_for: Vec::new(),
     })
     .await?;
     let ours = [

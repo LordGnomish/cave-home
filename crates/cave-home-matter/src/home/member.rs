@@ -31,6 +31,7 @@ use cave_home_hub::{BoxFuture, Command as Asked, ControlError, Refused};
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, sleep_until, timeout};
@@ -71,6 +72,8 @@ pub struct Order {
     pub endpoint: u16,
     pub way: Way,
     pub asked: Asked,
+    /// Set as soon as the device may have heard of it.
+    pub is_out: Arc<AtomicBool>,
     pub answer: oneshot::Sender<Result<(), ControlError>>,
 }
 
@@ -818,6 +821,7 @@ fn carry_out(
 ) -> BoxFuture<'static, (Order, Result<(), Failed>)> {
     let tells = tell(picture, order.endpoint, order.way, &order.asked);
     let has_open_door = has_open_door(picture, order.endpoint, &order.asked);
+    order.is_out.fetch_or(tells.is_ok(), Ordering::Relaxed);
     Box::pin(async move {
         let done = match tells {
             // A lamp that goes on after somebody has given up would do so for
@@ -867,6 +871,14 @@ pub fn away() -> ControlError {
 fn open_door() -> ControlError {
     let why = "the door is open — close it all the way, and lock it again";
     ControlError::Unsuitable(why.to_owned())
+}
+
+/// The error for a lock that may have done what it was told, or not.
+pub fn unsure() -> ControlError {
+    ControlError::Unreachable(
+        "it has not answered, and nobody knows whether it has done that. Look at the door"
+            .to_owned(),
+    )
 }
 
 /// What somebody reads in the log about a device that is not there.

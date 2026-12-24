@@ -38,7 +38,8 @@ pub struct NightlySettings {
     /// How long after the start a copy is made at the earliest. The devices
     /// come first.
     pub not_before: Duration,
-    /// How long after a copy that has failed the next one is tried.
+    /// How long after a copy that has failed the next one is tried. That
+    /// somebody was making one with the command is no failure.
     pub again_after: Duration,
     /// After what time a copy that is still being made is a problem: a drive
     /// may stop answering without an error.
@@ -191,17 +192,21 @@ struct Copies {
 impl Copies {
     async fn run(mut self, mut orders: mpsc::Receiver<Order>) {
         let mut running: Option<Running> = None;
+        // The command was at the copies a moment ago. This home asks again when
+        // it looks at its clock the next time.
+        let mut is_waiting = false;
         loop {
             let looked = self.look(running.as_ref()).await;
-            if running.is_none() && looked.is_due {
+            if running.is_none() && looked.is_due && !is_waiting {
                 running = Some(self.begin(None));
                 continue;
             }
             tokio::select! {
                 result = ended(&mut running) => {
                     let asked = running.take().and_then(|running| running.asked);
+                    is_waiting = matches!(result, Err(BackupError::Busy));
                     // The state first: whoever asked may look at it next.
-                    if !matches!(result, Err(BackupError::NoPlaceChosen)) {
+                    if !is_waiting && !matches!(result, Err(BackupError::NoPlaceChosen)) {
                         self.last = Some((now(&self.home), result.is_ok()));
                     }
                     self.say(&result);
@@ -218,7 +223,7 @@ impl Copies {
                     // Nobody holds it any more, or somebody says so.
                     Some(Order::Stop) | None => break,
                 },
-                () = sleep(self.settings.look_every) => {}
+                () = sleep(self.settings.look_every) => is_waiting = false,
             }
         }
         self.backup.stop();

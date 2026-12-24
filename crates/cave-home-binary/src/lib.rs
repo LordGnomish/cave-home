@@ -61,6 +61,7 @@ pub mod config;
 pub mod configuration;
 pub mod copies;
 mod encryption;
+mod energies;
 pub mod found;
 pub mod health;
 mod household;
@@ -83,6 +84,7 @@ pub mod shutdown;
 pub mod sign_in;
 mod signals;
 pub mod supervisor;
+pub mod system;
 pub mod table;
 #[cfg(feature = "tls")]
 pub mod tls;

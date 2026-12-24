@@ -94,6 +94,7 @@ fn page_with(name: &str, lang: Lang) -> Result<Element, Box<dyn std::error::Erro
         dashboard: &auto_dashboard(&home, lang),
         states: &states,
         mode: ViewMode::default(),
+        has_energy: false,
         device_sign_in: DEVICE_SIGN_IN,
     });
     Ok(html::document(&page)?)
@@ -382,6 +383,7 @@ fn what_a_person_typed_is_text_too() -> TestResult {
             dashboard: &auto_dashboard(&Home::new(), Lang::En),
             states: &States::new(),
             mode: ViewMode::default(),
+            has_energy: false,
             device_sign_in: DeviceSignIn {
                 address: &name,
                 name: &name,

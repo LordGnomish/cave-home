@@ -18,6 +18,8 @@ pub struct TrustView<'a> {
     pub title: &'a str,
     /// By which a person knows that it is the right one.
     pub fingerprint: &'a str,
+    /// The same as Windows has it.
+    pub thumbprint: &'a str,
     /// The address of the encrypted page.
     pub address: &'a str,
     /// The system of the reader, as far as the browser says.
@@ -34,6 +36,29 @@ pub enum System {
     Mac,
     /// Firefox, on any computer: it has a list of its own.
     Firefox,
+}
+
+/// A thing to do on a phone or a computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// `{}` is what the file is called.
+    Do(Words),
+    /// Look whether it is the right file, by the fingerprint.
+    Compare(Words),
+    /// The same with the thumbprint. That is another number, and the only one that
+    /// Windows shows
+    /// (<https://learn.microsoft.com/en-us/windows-server/networking/technologies/nps/nps-manage-certificates>).
+    CompareThumbprint(Words),
+}
+
+impl Step {
+    /// What it says.
+    #[must_use]
+    pub const fn words(self) -> Words {
+        match self {
+            Self::Do(words) | Self::Compare(words) | Self::CompareThumbprint(words) => words,
+        }
+    }
 }
 
 impl System {
@@ -78,10 +103,9 @@ impl System {
         }
     }
 
-    /// What to do there, after the file has been loaded. `{}` is what the file is
-    /// called.
+    /// What to do there.
     #[must_use]
-    pub const fn steps(self) -> &'static [Words] {
+    pub const fn steps(self) -> &'static [Step] {
         match self {
             Self::Ios => &IOS_STEPS,
             Self::Android => &ANDROID_STEPS,
@@ -104,7 +128,6 @@ impl Pages<'_> {
             let file = [("class", "main"), ("href", TRUST_FILE)];
             main.text_in("a", &file, says(LOAD));
             main.text_in("p", &[("class", "next")], says(COMPARE));
-            main.element("p", &[], |line| line.text_in("code", &[], view.fingerprint));
             for system in System::ALL {
                 let is_open = [("open", "")];
                 let is_the_one = view.system == Some(system);
@@ -112,13 +135,37 @@ impl Pages<'_> {
                     part.text_in("summary", &[], says(system.name()));
                     part.element("ol", &[], |list| {
                         for step in system.steps() {
-                            list.text_in("li", &[], &says(*step).replace("{}", view.title));
+                            let words = says(step.words()).replace("{}", view.title);
+                            let number = match step {
+                                Step::Do(_) => None,
+                                Step::Compare(_) => Some(view.fingerprint),
+                                Step::CompareThumbprint(_) => Some(view.thumbprint),
+                            };
+                            list.element("li", &[], |item| {
+                                item.text(&words);
+                                if let Some(number) = number {
+                                    item.element("p", &[], |line| {
+                                        line.text_in("code", &[], number);
+                                    });
+                                }
+                            });
                         }
                     });
                 });
             }
             main.text_in("p", &[("class", "next")], says(THEN));
             main.text_in("a", &[("href", view.address)], view.address);
+        })
+    }
+
+    /// The same page while there is no file that a phone could go by.
+    #[must_use]
+    pub fn no_trust(&self) -> String {
+        let says = |words: Words| words.text(self.lang);
+        let title = format!("{} – {}", says(TITLE), self.theme.brand);
+        self.card(&title, |main| {
+            main.text_in("h1", &[], says(TITLE));
+            main.text_in("p", &[("class", "next")], says(NO_FILE));
         })
     }
 
@@ -159,14 +206,14 @@ words! {
         "Datei laden",
         "Dosyayı indir";
     COMPARE =
-        "It is the right file if your phone or computer shows these letters and digits for it. Your hub shows them too, with: sudo cave-home certificate",
-        "Es ist die richtige Datei, wenn dein Handy oder Computer diese Buchstaben und Ziffern dafür zeigt. Auch dein Hub zeigt sie, mit: sudo cave-home certificate",
-        "Telefonun ya da bilgisayarın dosya için bu harfleri ve rakamları gösteriyorsa doğru dosyadır. Hub'ın da onları şununla gösterir: sudo cave-home certificate";
-    /// The same where the hub is.
-    COMPARE_AT_THE_HUB =
-        "The page and your phone have to show the same letters and digits:",
-        "Die Seite und dein Handy müssen dieselben Buchstaben und Ziffern zeigen:",
-        "Sayfa ve telefonun aynı harfleri ve rakamları göstermeli:";
+        "On the way to you somebody could have put another file in its place. So compare the letters and digits as it is written below. Your hub shows them too, with: sudo cave-home certificate",
+        "Unterwegs könnte jemand die Datei ausgetauscht haben. Vergleiche deshalb die Buchstaben und Ziffern, wie es unten steht. Auch dein Hub zeigt sie, mit: sudo cave-home certificate",
+        "Yolda birisi dosyanın yerine başkasını koymuş olabilir. Bu yüzden harfleri ve rakamları aşağıda yazdığı gibi karşılaştır. Hub'ın da onları şununla gösterir: sudo cave-home certificate";
+    /// In place of all of it, while the hub cannot use what it has made.
+    NO_FILE =
+        "There is no file for your phone right now, because your hub is missing a part of it. The log of your hub says what to do: sudo journalctl -u cave-home",
+        "Im Moment gibt es keine Datei für dein Handy, weil deinem Hub ein Teil davon fehlt. Das Protokoll deines Hubs sagt, was zu tun ist: sudo journalctl -u cave-home",
+        "Şu anda telefonun için dosya yok, çünkü hub'ında onun bir parçası eksik. Ne yapacağını hub'ının günlüğü söyler: sudo journalctl -u cave-home";
     /// In front of the address of this page, for the command.
     OPEN =
         "Open this page on the phone, tablet or computer:",
@@ -179,9 +226,9 @@ words! {
         "Sertifika yetkilisinin sertifikasını isteyen cihazlar için: {}";
     /// For the command, in a home with a certificate from the internet.
     KNOWN_ALREADY =
-        "Every phone, tablet and computer trusts your home already. There is nothing to do.",
-        "Jedes Handy, Tablet und jeder Computer vertraut deinem Zuhause schon. Es gibt nichts zu tun.",
-        "Her telefon, tablet ve bilgisayar evine zaten güveniyor. Yapacak bir şey yok.";
+        "Every phone, tablet and computer trusts your home already under its name in the internet. The rest here is only for devices, and for whoever opens the address of your home instead.",
+        "Unter seinem Namen im Internet vertraut jedes Handy, Tablet und jeder Computer deinem Zuhause schon. Das Übrige hier ist nur für Geräte und für alle, die stattdessen die Adresse deines Zuhauses öffnen.",
+        "Her telefon, tablet ve bilgisayar evine internetteki adıyla zaten güveniyor. Buradaki diğer her şey yalnızca cihazlar ve onun yerine evinin adresini açanlar için.";
     /// In front of the address of the encrypted page.
     THEN =
         "Then open your home here, and sign in once more:",
@@ -222,79 +269,124 @@ words! {
         "Bu ad evine aitse onu evinin ayarlarında external_url'den sonra yaz.";
 }
 
-const IOS_STEPS: [Words; 3] = [
-    Words {
+const IOS_STEPS: [Step; 5] = [
+    Step::Do(Words {
         en: "Open this page in Safari, load the file and allow it.",
         de: "Öffne diese Seite in Safari, lade die Datei und erlaube es.",
         tr: "Bu sayfayı Safari'de aç, dosyayı indir ve izin ver.",
-    },
-    Words {
-        en: "Open “Settings”, tap “Profile Downloaded” and then “Install”.",
-        de: "Öffne „Einstellungen“, tippe auf „Profil geladen“ und dann auf „Installieren“.",
-        tr: "“Ayarlar”ı aç, “Profil İndirildi”ye ve sonra “Yükle”ye dokun.",
-    },
-    Words {
-        en: "Then open “General”, “About”, “Certificate Trust Settings” there, and switch on “{}”. Without this step nothing changes.",
-        de: "Öffne dort dann „Allgemein“, „Info“, „Zertifikatsvertrauenseinstellungen“ und schalte „{}“ ein. Ohne diesen Schritt ändert sich nichts.",
-        tr: "Sonra orada “Genel”, “Hakkında”, “Sertifika Güven Ayarları”nı aç ve “{}” seçeneğini etkinleştir. Bu adım olmadan hiçbir şey değişmez.",
-    },
+    }),
+    Step::Do(Words {
+        en: "Open “Settings” and tap “Profile Downloaded”.",
+        de: "Öffne „Einstellungen“ und tippe auf „Profil geladen“.",
+        tr: "“Ayarlar”ı aç ve “Profil İndirildi”ye dokun.",
+    }),
+    Step::Compare(Words {
+        en: "Tap “More Details” and then the name of the file. At “SHA-256” there must be this:",
+        de: "Tippe auf „Mehr Details“ und dann auf den Namen der Datei. Bei „SHA-256“ muss das hier stehen:",
+        tr: "“Daha Fazla Ayrıntı”ya ve sonra dosyanın adına dokun. “SHA-256” yanında şu yazmalı:",
+    }),
+    Step::Do(Words {
+        en: "Is it the same? Then go back and tap “Install”.",
+        de: "Ist es dasselbe? Dann geh zurück und tippe auf „Installieren“.",
+        tr: "Aynı mı? O zaman geri dön ve “Yükle”ye dokun.",
+    }),
+    Step::Do(Words {
+        en: "Then open “General”, “About”, “Certificate Trust Settings” in the settings, and switch on “{}”. Without this step nothing changes.",
+        de: "Öffne dann in den Einstellungen „Allgemein“, „Info“, „Zertifikatsvertrauenseinstellungen“ und schalte „{}“ ein. Ohne diesen Schritt ändert sich nichts.",
+        tr: "Sonra ayarlarda “Genel”, “Hakkında”, “Sertifika Güven Ayarları”nı aç ve “{}” seçeneğini etkinleştir. Bu adım olmadan hiçbir şey değişmez.",
+    }),
 ];
 
-const ANDROID_STEPS: [Words; 3] = [
-    Words {
+const ANDROID_STEPS: [Step; 5] = [
+    Step::Do(Words {
         en: "Load the file. Your phone needs a screen lock for the next step.",
         de: "Lade die Datei. Für den nächsten Schritt braucht dein Handy eine Displaysperre.",
         tr: "Dosyayı indir. Sonraki adım için telefonunda ekran kilidi olmalı.",
-    },
-    Words {
+    }),
+    Step::Do(Words {
         en: "Open the settings and look for “CA certificate”. On many phones it is below “Security & privacy”, “Encryption & credentials”, “Install a certificate”.",
         de: "Öffne die Einstellungen und suche nach „CA-Zertifikat“. Auf vielen Handys steht es unter „Sicherheit & Datenschutz“, „Verschlüsselung & Anmeldedaten“, „Ein Zertifikat installieren“.",
         tr: "Ayarları aç ve “CA sertifikası”nı ara. Birçok telefonda “Güvenlik ve gizlilik”, “Şifreleme ve kimlik bilgileri”, “Sertifika yükle” altındadır.",
-    },
-    Words {
+    }),
+    Step::Do(Words {
         en: "Your phone warns you. That is right: only ever install the file of your own home. Go on and choose it.",
         de: "Dein Handy warnt dich. Das ist richtig: Installiere immer nur die Datei deines eigenen Zuhauses. Mach weiter und wähle sie aus.",
         tr: "Telefonun seni uyarır. Bu doğru: yalnızca kendi evinin dosyasını yükle. Devam et ve dosyayı seç.",
-    },
+    }),
+    Step::Do(Words {
+        en: "In the settings look for “Trusted credentials”, open “User” and tap “{}”. Your phone shows its letters and digits only now.",
+        de: "Suche in den Einstellungen nach „Vertrauenswürdige Anmeldedaten“, öffne „Nutzer“ und tippe auf „{}“. Erst jetzt zeigt dein Handy die Buchstaben und Ziffern.",
+        tr: "Ayarlarda “Güvenilir kimlik bilgileri”ni ara, “Kullanıcı”yı aç ve “{}” öğesine dokun. Telefonun harfleri ve rakamları ancak şimdi gösterir.",
+    }),
+    Step::Compare(Words {
+        en: "At “SHA-256” there must be this. If not, remove the file there at once.",
+        de: "Bei „SHA-256“ muss das hier stehen. Wenn nicht, entferne die Datei dort sofort.",
+        tr: "“SHA-256” yanında şu yazmalı. Yazmıyorsa dosyayı hemen oradan kaldır.",
+    }),
 ];
 
-const WINDOWS_STEPS: [Words; 2] = [
-    Words {
-        en: "Load the file, open it and choose “Install Certificate”.",
-        de: "Lade die Datei, öffne sie und wähle „Zertifikat installieren“.",
-        tr: "Dosyayı indir, aç ve “Sertifika Yükle”yi seç.",
-    },
-    Words {
+const WINDOWS_STEPS: [Step; 4] = [
+    Step::Do(Words {
+        en: "Load the file and open it.",
+        de: "Lade die Datei und öffne sie.",
+        tr: "Dosyayı indir ve aç.",
+    }),
+    Step::CompareThumbprint(Words {
+        en: "Open “Details” and click on “Thumbprint” at the end of the list. There must be this:",
+        de: "Öffne „Details“ und klicke am Ende der Liste auf „Fingerabdruck“. Dort muss das hier stehen:",
+        tr: "“Ayrıntılar”ı aç ve listenin sonundaki “Parmak izi”ne tıkla. Orada şu yazmalı:",
+    }),
+    Step::Do(Words {
+        en: "Is it the same? Then open “General” and choose “Install Certificate”.",
+        de: "Ist es dasselbe? Dann öffne „Allgemein“ und wähle „Zertifikat installieren“.",
+        tr: "Aynı mı? O zaman “Genel”i aç ve “Sertifika Yükle”yi seç.",
+    }),
+    Step::Do(Words {
         en: "Choose “Current User”, and as the store “Trusted Root Certification Authorities”.",
         de: "Wähle „Aktueller Benutzer“ und als Speicher „Vertrauenswürdige Stammzertifizierungsstellen“.",
         tr: "“Geçerli Kullanıcı”yı, depo olarak da “Güvenilen Kök Sertifika Yetkilileri”ni seç.",
-    },
+    }),
 ];
 
-const MAC_STEPS: [Words; 2] = [
-    Words {
+const MAC_STEPS: [Step; 4] = [
+    Step::Do(Words {
         en: "Load the file and open it: it is then in “Keychain Access”.",
         de: "Lade die Datei und öffne sie: Sie ist dann in der „Schlüsselbundverwaltung“.",
         tr: "Dosyayı indir ve aç: artık “Anahtar Zinciri Erişimi”ndedir.",
-    },
-    Words {
-        en: "Double-click “{}” there, open “Trust” and choose “Always Trust”.",
-        de: "Klicke dort doppelt auf „{}“, öffne „Vertrauen“ und wähle „Immer vertrauen“.",
-        tr: "Orada “{}” öğesine çift tıkla, “Güven”i aç ve “Her Zaman Güven”i seç.",
-    },
+    }),
+    Step::Do(Words {
+        en: "Double-click “{}” there and open “Details”.",
+        de: "Klicke dort doppelt auf „{}“ und öffne „Details“.",
+        tr: "Orada “{}” öğesine çift tıkla ve “Ayrıntılar”ı aç.",
+    }),
+    Step::Compare(Words {
+        en: "At the end, at “SHA-256”, there must be this:",
+        de: "Am Ende, bei „SHA-256“, muss das hier stehen:",
+        tr: "En sonda, “SHA-256” yanında şu yazmalı:",
+    }),
+    Step::Do(Words {
+        en: "Is it the same? Then open “Trust” above it and choose “Always Trust”.",
+        de: "Ist es dasselbe? Dann öffne darüber „Vertrauen“ und wähle „Immer vertrauen“.",
+        tr: "Aynı mı? O zaman üstteki “Güven”i aç ve “Her Zaman Güven”i seç.",
+    }),
 ];
 
-const FIREFOX_STEPS: [Words; 2] = [
-    Words {
-        en: "Load the file. Open the settings of Firefox and look for “View Certificates”.",
-        de: "Lade die Datei. Öffne die Einstellungen von Firefox und suche nach „Zertifikate anzeigen“.",
-        tr: "Dosyayı indir. Firefox'un ayarlarını aç ve “Sertifikaları göster”i ara.",
-    },
-    Words {
-        en: "Import the file below “Authorities”, and allow it for websites.",
-        de: "Importiere die Datei unter „Zertifizierungsstellen“ und erlaube sie für Websites.",
-        tr: "Dosyayı “Makamlar” altında içe aktar ve web siteleri için izin ver.",
-    },
+const FIREFOX_STEPS: [Step; 3] = [
+    Step::Do(Words {
+        en: "Load the file. If Firefox asks whether to trust it, click on “View”. If not, open the settings of Firefox, look for “View Certificates”, and import the file below “Authorities”.",
+        de: "Lade die Datei. Wenn Firefox fragt, ob du ihr vertraust, klicke auf „Ansicht“. Wenn nicht, öffne die Einstellungen von Firefox, suche nach „Zertifikate anzeigen“ und importiere die Datei unter „Zertifizierungsstellen“.",
+        tr: "Dosyayı indir. Firefox ona güvenip güvenmediğini sorarsa “Göster”e tıkla. Sormazsa Firefox'un ayarlarını aç, “Sertifikaları göster”i ara ve dosyayı “Makamlar” altında içe aktar.",
+    }),
+    Step::Compare(Words {
+        en: "At “SHA-256” there must be this:",
+        de: "Bei „SHA-256“ muss das hier stehen:",
+        tr: "“SHA-256” yanında şunlar yazmalı:",
+    }),
+    Step::Do(Words {
+        en: "Is it the same? Then allow the file for websites.",
+        de: "Ist es dasselbe? Dann erlaube die Datei für Websites.",
+        tr: "Aynı mı? O zaman dosyaya web siteleri için izin ver.",
+    }),
 ];
 
 /// Every text of this module, for the tests.
@@ -305,7 +397,7 @@ pub fn all() -> Vec<Words> {
         WHY,
         LOAD,
         COMPARE,
-        COMPARE_AT_THE_HUB,
+        NO_FILE,
         THEN,
         OPEN,
         FOR_DEVICES,
@@ -316,7 +408,7 @@ pub fn all() -> Vec<Words> {
     ];
     for system in System::ALL {
         all.push(system.name());
-        all.extend(system.steps());
+        all.extend(system.steps().iter().map(|step| step.words()));
     }
     all
 }

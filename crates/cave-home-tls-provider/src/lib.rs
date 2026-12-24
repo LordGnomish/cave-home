@@ -38,8 +38,8 @@ impl KeyProvider for Ring {
 }
 
 /// The signatures of others that can be checked: those that certificates in use
-/// have.
-static SIGNATURES: WebPkiSupportedAlgorithms = WebPkiSupportedAlgorithms {
+/// have. For whoever looks at a certificate itself.
+pub static SIGNATURES: WebPkiSupportedAlgorithms = WebPkiSupportedAlgorithms {
     all: &[
         algorithms::ECDSA_P256_SHA256,
         algorithms::ECDSA_P256_SHA384,
@@ -52,6 +52,11 @@ static SIGNATURES: WebPkiSupportedAlgorithms = WebPkiSupportedAlgorithms {
         algorithms::RSA_PKCS1_2048_8192_SHA256,
         algorithms::RSA_PKCS1_2048_8192_SHA384,
         algorithms::RSA_PKCS1_2048_8192_SHA512,
+        // The same three when a certificate leaves out an empty field (RFC 4055,
+        // section 5).
+        algorithms::RSA_PKCS1_2048_8192_SHA256_ABSENT_PARAMS,
+        algorithms::RSA_PKCS1_2048_8192_SHA384_ABSENT_PARAMS,
+        algorithms::RSA_PKCS1_2048_8192_SHA512_ABSENT_PARAMS,
     ],
     // With TLS 1.2 a name of the first two does not say which curve it is.
     mapping: &[
@@ -101,4 +106,23 @@ pub fn provider() -> Arc<CryptoProvider> {
         secure_random: &Ring,
         key_provider: &Ring,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// It is what rustls has together for ring, with nothing added or left out.
+    #[test]
+    fn it_offers_what_rustls_offers_with_ring() {
+        let provider = provider();
+        let names = |groups: &[&'static dyn rustls::crypto::SupportedKxGroup]| {
+            groups.iter().map(|group| group.name()).collect::<Vec<_>>()
+        };
+        assert_eq!(names(&provider.kx_groups), names(parts::DEFAULT_KX_GROUPS));
+        assert_eq!(provider.cipher_suites, parts::DEFAULT_CIPHER_SUITES);
+        let schemes = provider.signature_verification_algorithms;
+        assert_eq!(schemes.supported_schemes().len(), 9);
+        assert_eq!(schemes.all.len(), 14);
+    }
 }

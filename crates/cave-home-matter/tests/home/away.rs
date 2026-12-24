@@ -601,7 +601,12 @@ async fn an_order_for_a_lock_is_for_now() -> TestResult {
     let (told, locked) = tokio::join!(house.call("lock.unlock", unlock.clone()), by_hand);
     let took = begin.elapsed();
     locked?;
-    assert!(told.is_err());
+    let why = told.err().ok_or("nobody has heard that")?.to_string();
+    assert!(
+        why.contains("nobody knows whether it has done that"),
+        "{why}"
+    );
+    assert!(why.contains("Look at the door"), "{why}");
     assert!(took < Duration::from_secs(15), "{took:?}");
     device.end_sessions().await;
     let before = device.sessions();
