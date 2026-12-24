@@ -230,9 +230,9 @@ fn a_code_is_asked_for_only_while_the_home_runs() -> TestResult {
     let folder = Scratch::new()?;
     let output = asked(folder.path(), &["matter", "add"], &format!("{DIGITS}\n"))?;
     assert!(!output.status.success());
-    assert_eq!(String::from_utf8(output.stdout)?, "");
     let why = String::from_utf8(output.stderr)?;
     assert!(why.contains("does not run at the moment"), "{why}");
+    assert!(!why.contains("The code of the device"), "{why}");
     Ok(())
 }
 
