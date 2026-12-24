@@ -67,7 +67,7 @@ async fn a_second_start() -> TestResult {
     config.place = Some(square()?);
     config.zones = vec![Zone::new("Work", 41.1, 29.0, 100.0)?];
     let presence = Presence::start(config.clone(), home.clone())?;
-    assert_eq!(state(&home, "zone.work"), "0");
+    assert_eq!(state(&home, "zone.work"), "unknown");
     assert!(home.clock().place().is_some());
     presence.stop().await;
     presence.stop().await;

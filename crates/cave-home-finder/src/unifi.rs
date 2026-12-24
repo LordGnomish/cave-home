@@ -10,14 +10,15 @@ use crate::sighting::mac_of;
 use crate::text::{clean, hex_of};
 use std::net::{Ipv4Addr, SocketAddrV4};
 
-/// The most addresses of one device, as over mDNS.
-const MOST_ADDRESSES: usize = 16;
-
 /// Where the devices listen, besides at the address for everybody.
 pub const GROUP: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(233, 89, 188, 1), 10001);
 
 /// The questions in both versions: devices answer one or the other.
 pub const SEARCH: [[u8; 4]; 2] = [[1, 0, 0, 0], [2, 8, 0, 0]];
+
+/// The most addresses of one device, as many as over mDNS. A console has one in
+/// each network.
+const MOST_ADDRESSES: usize = 16;
 
 /// What a device has answered.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -89,12 +90,10 @@ pub fn read(bytes: &[u8]) -> Option<Reply> {
     // addresses differ in the last byte only.
     let own = reply.mac.as_deref().and_then(|mac| mac.get(..10));
     for (mac, ip) in announced {
-        if reply.addresses.len() == MOST_ADDRESSES {
-            break;
-        }
         let ip = Ipv4Addr::from(ip);
         let is_own = own.is_some() && hex_of(&mac).get(..10) == own;
-        if is_own && !ip.is_unspecified() && !reply.addresses.contains(&ip) {
+        let has_room = reply.addresses.len() < MOST_ADDRESSES;
+        if has_room && is_own && !ip.is_unspecified() && !reply.addresses.contains(&ip) {
             reply.addresses.push(ip);
         }
     }
@@ -178,14 +177,12 @@ pub mod tests {
     }
 
     #[test]
-    fn a_console_has_a_limit_for_its_addresses() {
-        let own: Vec<Vec<u8>> = (1..=200_u8)
-            .map(|last| [&MAC[..], &[192, 0, 2, last]].concat())
-            .collect();
-        let fields: Vec<(u8, &[u8])> = own.iter().map(|one| (0x02, one.as_slice())).collect();
+    fn a_device_has_so_many_addresses() {
+        let at = |last: u8| [&MAC[..], &[192, 0, 2, last]].concat();
+        let all: Vec<_> = (1..=100).map(at).collect();
+        let fields: Vec<(u8, &[u8])> = all.iter().map(|one| (0x02, &**one)).collect();
         let reply = read(&answer([2, 9], &fields)).unwrap_or_default();
-        assert_eq!(reply.mac.as_deref(), Some("02005eaa0040"));
-        assert_eq!(reply.addresses.len(), 16);
+        assert_eq!(reply.addresses.len(), MOST_ADDRESSES);
         assert_eq!(reply.addresses[0], Ipv4Addr::new(192, 0, 2, 1));
     }
 

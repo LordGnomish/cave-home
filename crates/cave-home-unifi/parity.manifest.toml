@@ -1,35 +1,181 @@
 # cave-home-unifi — parity manifest.
 #
-# This crate is the REAL UniFi transport + API layer (the Phase-1b wire layer
-# the unifi-network / unifi-access / unifi-protect decision cores deferred):
-# reqwest/rustls REST client with UniFi's cookie+CSRF login dance, the
-# tokio-tungstenite WebSocket event stream, and the Access bearer-token client
-# on :12445. Verified end-to-end against wiremock in-process servers.
+# The connection to a UniFi console (Network, Protect, Access), the calls the
+# command line uses, and the adapter that brings the console into the home.
 #
-# Port method: spec-based, first-party clean-room over Ubiquiti's public API
-# surface. No upstream source was copied.
+# Port method: a behavioural reimplementation. What the home gets was read in
+# the source of Home Assistant (Apache-2.0). How a console speaks is from the
+# documentation of the manufacturer and from three clients under the MIT licence.
+# Nothing is transcribed line by line, and the console in the tests, its family
+# and its house are our own.
+#
+# The releases of all of them stand here and nowhere else, for the other three
+# crates cave-home-unifi-* as well. Each was the current one on the day of
+# `ported_at` (Charter §7), and what an earlier one did in another way for the
+# parts below has been followed.
 
 [crate]
 name             = "cave-home-unifi"
-upstream_repo    = "UniFi Network/Access/Protect public REST + WS API surface (semantics only — first-party clean-room)"
-port_method      = "spec-based"
+upstream_repo    = "home-assistant/core"
+upstream_release = "2026.12.3"
+upstream_subpath = "homeassistant/components/{unifi,unifiprotect,unifi_access}"
+port_method      = "behavioural reimplementation (read in the sources below; not line-by-line)"
 upstream_license = "Apache-2.0"
-ported_at        = "2026-06-07"
+adr              = "ADR-009, ADR-035"
+spec_sources     = [
+    "home-assistant/core 2026.12.3, homeassistant/components/{unifi,unifiprotect,unifi_access} (Apache-2.0)",
+    "aiounifi 105 (MIT) — signing in, the messages of Network. That release of Home Assistant asks for 102: the changes between the two were read, and none is about this",
+    "uiprotect 25.9.12 (MIT) — signing in, the messages of Protect. That release of Home Assistant asks for 25.8.1: the changes between the two were read, and none is about this",
+    "py-unifi-access 1.6.2 (MIT) — the messages of Access",
+    "https://developer.ui.com — Network 11.1.65 and Protect 7.4.119",
+    "https://assets.identity.ui.com/unifi-access/api_reference.pdf — Access, with changes up to 4.2.16",
+    "docs/adr/ADR-035-one-home-core.md — an adapter adds entities to the one home",
+]
+ported_at        = "2026-12-23"
 linux_min_kernel = "7.1"
+rust_min_version = "1.85"
 
 [ratios]
+# Counted, not estimated: 18 entries under [[mapped]], 12 under [[unmapped]].
+# The scope is what these two lists say.
 fill_ratio          = 0.60
-fill_ratio_basis    = "controller login (cookie + CSRF), UDM-Pro vs legacy base-path detection, Network REST surface (sites/devices/clients/health), Protect bootstrap + event WS, Access bearer client (:12445), typed error mapping, reconnecting WS event stream — implemented and covered by 114 tests incl. wiremock e2e; per-product full endpoint coverage grows with the consuming decision cores"
-test_port_ratio     = 0.0   # tests designed from the documented API surface
-adr_justified_ratio = 1.00  # measured: every [[unmapped]] entry carries both priority and note
-honest_ratio        = 1.00  # computed: fill / (fill + (1-fill)*(1-adr_justified)); every gap below is ADR-justified
+fill_ratio_basis    = "18 [[mapped]] of 30 [[mapped]] + [[unmapped]] entries in this file"
+test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of the projects above
+adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
+honest_ratio        = 1.00  # 0.60 / (0.60 + (1-0.60)*(1-1.00))
+
+# ---- mapped (implemented and tested in this crate) ---------------------------
+
+[[mapped]]
+upstream = "aiounifi interfaces/connectivity.py, uiprotect api.py — signing in with a name and a password (console and stand-alone controller), the cookie and the token of every answer, signing in again when the session has ended"
+ours     = "src/auth.rs, src/client.rs. One sign-in for everybody who waits; after a refusal no other try for five minutes, and a longer pause each time that there were too many, or that a part of the console has refused a new session. An account with a second factor, a console that cannot look at the password and a site that is not there are told from a wrong password"
+
+[[mapped]]
+upstream = "developer.ui.com — a key instead of a name and a password, in the header X-API-KEY"
+ours     = "src/auth.rs::Credentials"
+
+[[mapped]]
+upstream = "The certificate of the console: remembered at the first connection, another one is refused, or one that was given"
+ours     = "src/tls.rs::ConsoleCertificate. Home Assistant only has a switch for checking it or not"
+
+[[mapped]]
+upstream = "uiprotect data/websocket.py, data/public_bootstrap.py — the binary messages of Protect, packed or not, and the documented ones, about one camera or several"
+ours     = "src/protect/update.rs::Update, src/home/protect.rs"
+
+[[mapped]]
+upstream = "The streams of the three parts, with limits for time and size, and the silence of a console noticed"
+ours     = "src/ws.rs, src/transport.rs"
+
+[[mapped]]
+upstream = "homeassistant/components/unifi/device_tracker.py::{async_client_allowed_fn,async_client_is_connected_fn,UnifiScannerEntity} — people by their phones, with a delay before they have left; coordinator.py::UnifiDataUpdateCoordinator — a look when the console says nothing for half a minute"
+ours     = "src/home/network.rs, src/home/line.rs, and Stay in cave-home-unifi-network. Only the phones that the settings name, and nobody by default"
+
+[[mapped]]
+upstream = "homeassistant/components/unifi/config_flow.py::UnifiOptionsFlowHandler.async_step_init — the devices to choose from, by name and address"
+ours     = "src/home/choosing.rs::on_the_wifi. What is on the Wi-Fi at the moment, without the guests, and nothing of it is kept"
+
+[[mapped]]
+upstream = "homeassistant/components/unifi/switch.py::async_block_client_control_fn — the network access of one device"
+ours     = "src/home/network.rs. The entity is called network access and is on while the device may use the network"
+
+[[mapped]]
+upstream = "homeassistant/components/unifi/switch.py::async_wlan_control_fn — a Wi-Fi on and off"
+ours     = "src/home/network.rs. Only the Wi-Fi for guests"
+
+[[mapped]]
+upstream = "homeassistant/components/unifiprotect/event.py::ProtectDeviceRingEventEntity — somebody rings, also when that is told when it is over"
+ours     = "src/home/protect.rs. With a key alone Home Assistant has no doorbell, and here a camera that rings is one"
+
+[[mapped]]
+upstream = "homeassistant/components/unifiprotect/binary_sensor.py, uiprotect events/dispatcher.py — movement, and a person, a vehicle or an animal that was recognised, until it is over or for half an hour"
+ours     = "src/home/protect.rs, and Watch in cave-home-unifi-protect. While a camera is set not to say it, the sensor is not available"
+
+[[mapped]]
+upstream = "homeassistant/components/unifiprotect/camera.py::ProtectCamera — a camera, whether it records, and a picture of the moment"
+ours     = "src/home/protect.rs, src/home/pictures.rs::Pictures. The picture is given as bytes to whoever asks the adapter"
+
+[[mapped]]
+upstream = "homeassistant/components/unifiprotect/select.py — when a camera records"
+ours     = "src/home/protect.rs"
+
+[[mapped]]
+upstream = "homeassistant/components/unifiprotect/switch.py::ProtectPrivacyModeSwitch — the privacy of a camera, and how it was before"
+ours     = "src/home/protect.rs, src/home/memory.rs"
+
+[[mapped]]
+upstream = "developer.ui.com — cameras of Protect, streams of devices and events, and a picture with a key"
+ours     = "src/home/protect.rs. This interface does not say when a camera records and has no privacy"
+
+[[mapped]]
+upstream = "homeassistant/components/unifi_access/{button,binary_sensor,event}.py — opening a door for a moment, whether it stands open, who was let in, the doorbell"
+ours     = "src/home/access.rs. A door is a lock here and not a button"
+
+[[mapped]]
+upstream = "homeassistant/components/unifi_access/coordinator.py::{_process_door_update,_handle_logs_add,_handle_insights_add,_is_duplicate_access_event,_resolve_hub_door_id} — the messages of the doors, each passage once"
+ours     = "src/home/access.rs, src/access/types.rs"
+
+[[mapped]]
+upstream = "The console in the home: what it has comes and goes, the home follows its streams, and a console that restarts is waited for"
+ours     = "src/home/line.rs, src/home/mod.rs::Unifi. A command changes a state only when the console says so"
+
+# ---- unmapped (not in this crate) --------------------------------------------
 
 [[unmapped]]
-area     = "Full per-product endpoint coverage (Network config writes, Protect camera control, Access door ops)"
+area     = "A console of a household"
+priority = "phase-1b"
+note     = "Everything was tested against a console that the tests write themselves, after the documentation and the clients named above. Nothing was tried with a real one, in particular not whether the site interface of Network accepts a key."
+
+[[unmapped]]
+area     = "A stand-alone controller, and several consoles, in the settings of a household"
 priority = "phase-2"
-note     = "The transport, auth and event-stream spine is real and e2e-tested; remaining endpoints are additive request builders consumed as the unifi-network/-access/-protect decision cores wire up their write paths."
+note     = "The adapter can do the first (ConsoleKind::Legacy), and cave-home-binary has no field for it. There is one adapter with one unifi.json in a home."
 
 [[unmapped]]
-area     = "Live-controller integration test (real UDM hardware)"
-priority = "deferred"
-note     = "wiremock covers the wire contract in-process; a hardware-in-the-loop test needs a physical controller and is not CI-runnable."
+area     = "The pictures of the cameras on the page of the home"
+priority = "phase-1b"
+note     = "Unifi::pictures() gives them; cave-home-portal has no place for them yet."
+
+[[unmapped]]
+area     = "Video: live pictures, recordings, sound"
+priority = "phase-2"
+note     = "The addresses of the streams and the list of the recordings are there for the command line (src/protect); nothing plays or loads them."
+
+[[unmapped]]
+area     = "Network: infrastructure (ports, power over the cable, outlets, port forwarding, rules, lamps of the devices, updates, sensors)"
+priority = "phase-2"
+note     = "Only what a family uses is in the home. Reading devices, blocking, reconnecting and port power exist in src/network for the command line."
+
+[[unmapped]]
+area     = "Network: following everybody on the Wi-Fi, and devices of the console as trackers"
+priority = "permanent"
+note     = "Home Assistant can do both. Whoever is followed here stands in the settings; to be on the Wi-Fi is not to agree to that."
+
+[[unmapped]]
+area     = "Protect: sound, parcels, faces, number plates, smoke and other alarms, NFC and fingerprint"
+priority = "phase-2"
+note     = "The detections are known to cave-home-unifi-protect; the home shows movement, people, vehicles and animals."
+
+[[unmapped]]
+area     = "Protect: lights, sensors, sirens, chimes, viewers, locks, moving cameras, other settings of a camera"
+priority = "phase-2"
+note     = "Not read from the console."
+
+[[unmapped]]
+area     = "Access: lock rules, keeping a door open, evacuation and lockdown, thumbnails, visitors"
+priority = "phase-2"
+note     = "src/access has the calls for rules and visitors; the home does not offer them."
+
+[[unmapped]]
+area     = "What happened while the console was away"
+priority = "phase-2"
+note     = "Who rang in the meantime is not told later."
+
+[[unmapped]]
+area     = "A second factor when signing in, and finding a console in the network"
+priority = "phase-2"
+note     = "An account of its own without a second factor, or a key, is needed."
+
+[[unmapped]]
+area     = "The cloud of the manufacturer"
+priority = "permanent"
+note     = "Charter §9: the home talks to the console in the house only."

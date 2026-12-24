@@ -23,6 +23,10 @@ const ZIGBEE: &str = "https://github.com/LordGnomish/cave-home/blob/main/docs/de
 const ROBOT_VACUUMS: &str =
     "https://github.com/LordGnomish/cave-home/blob/main/docs/devices/robot-vacuums.md";
 
+/// The same for a `UniFi` console, which needs an account for the home, and for the
+/// cameras and doorbells that belong to it.
+const UNIFI: &str = "https://github.com/LordGnomish/cave-home/blob/main/docs/devices/unifi.md";
+
 /// The place for a value in a sentence.
 const VALUE: &str = "{}";
 
@@ -133,6 +137,7 @@ fn step(found: &Found, options: &str) -> Step {
         }
         (Kind::KnxGateway, Some(ip)) => Step::Line(format!("knx: {{tunneling: {{host: {ip}}}}}")),
         (Kind::EspHome, Some(ip)) => Step::Line(esphome(found, ip)),
+        (Kind::Wled, Some(ip)) => Step::Line(wled(found, ip)),
         (Kind::Tasmota, Some(ip)) => Step::AtDevice(format!("http://{ip}")),
         (Kind::FreeAtHome, _) => Step::Page(FREE_AT_HOME.to_owned()),
         (Kind::SolarInverter, Some(ip)) => Step::Line(sunspec(found, ip)),
@@ -143,21 +148,10 @@ fn step(found: &Found, options: &str) -> Step {
             Step::NotYet
         }
         (Kind::ZigbeeStick | Kind::ZigbeeOrThreadStick, _) => Step::Page(ZIGBEE.to_owned()),
+        (Kind::UnifiConsole | Kind::UnifiCamera | Kind::UnifiDoorbell, _) => {
+            Step::Page(UNIFI.to_owned())
+        }
         _ => Step::NotYet,
-    }
-}
-
-/// What stands behind the name of a section, so that there can be one for each
-/// device. A name can be anything, and this is a word.
-fn name_of_section(found: &Found) -> String {
-    let plain = |c: char| if c.is_alphanumeric() { c } else { '_' };
-    found.unique_id.chars().map(plain).collect()
-}
-
-fn port(found: &Found) -> Option<u16> {
-    match &found.place {
-        Place::Network(addresses) => addresses.iter().map(SocketAddr::port).next(),
-        Place::Stick(_) => None,
     }
 }
 
@@ -165,7 +159,7 @@ fn port(found: &Found) -> Option<u16> {
 fn sunspec(found: &Found, ip: IpAddr) -> String {
     // Without one it is the usual one of these inverters, which is not the usual
     // one of the section.
-    let port = port(found).filter(|port| *port != 0).unwrap_or(1502);
+    let port = port(found).unwrap_or(1502);
     let port = if port == 502 {
         String::new()
     } else {
@@ -173,22 +167,48 @@ fn sunspec(found: &Found, ip: IpAddr) -> String {
     };
     let unit = found.details.get("unit");
     let unit = unit.map_or_else(String::new, |unit| format!(", units: {unit}"));
-    let name = name_of_section(found);
+    let name = section_name(found);
     format!("sunspec {name}: {{host: {ip}{port}{unit}}}")
 }
 
-/// The section for one device with `ESPHome`.
+/// The section for one device. Its name is behind that of the section, so that
+/// there can be one for each device.
 fn esphome(found: &Found, ip: IpAddr) -> String {
-    // The usual one need not be there.
-    let port = port(found).filter(|port| ![0, 6053].contains(port));
-    let port = port.map_or_else(String::new, |port| format!(", port: {port}"));
+    let port = other_port(found, 6053).map_or_else(String::new, |port| format!(", port: {port}"));
     let key = if found.details.contains_key("needs_key") {
         format!(", encryption: {{key: {KEY}}}")
     } else {
         String::new()
     };
-    let name = name_of_section(found);
+    let name = section_name(found);
     format!("esphome {name}: {{host: {ip}{port}{key}}}")
+}
+
+/// The same for a light strip, of which the address is all there is to write.
+fn wled(found: &Found, ip: IpAddr) -> String {
+    let port = other_port(found, 80).map_or_else(String::new, |port| format!(":{port}"));
+    let name = section_name(found);
+    format!("wled {name}: {ip}{port}")
+}
+
+/// The port of a device, if it is not the `usual` one, which need not be there.
+fn other_port(found: &Found, usual: u16) -> Option<u16> {
+    port(found).filter(|port| *port != usual)
+}
+
+fn port(found: &Found) -> Option<u16> {
+    let Place::Network(addresses) = &found.place else {
+        return None;
+    };
+    let port = addresses.first()?.port();
+    (port != 0).then_some(port)
+}
+
+/// What stands behind the name of a section for this device alone. One without a
+/// hardware address goes by its name, which can be anything.
+fn section_name(found: &Found) -> String {
+    let plain = |c: char| if c.is_alphanumeric() { c } else { '_' };
+    found.unique_id.chars().map(plain).collect()
 }
 
 /// Stands for the key of a device, which only its owner knows.
@@ -311,7 +331,7 @@ mod tests {
             todo(Kind::Tasmota, ""),
             "to take it in, open its settings at http://192.0.2.21 and enter your hub there"
         );
-        assert!(todo(Kind::Wled, "").contains("cannot take it in yet"));
+        assert!(todo(Kind::Shelly, "").contains("cannot take it in yet"));
         assert!(todo(Kind::Printer, "").contains("only sees it"));
     }
 
@@ -333,6 +353,22 @@ mod tests {
         assert!(todo.contains("in place of KEY"), "{todo}");
         device.unique_id = "a: #1".to_owned();
         assert!(matches!(step(&device), Step::Line(line) if line.starts_with("esphome a___1: {")));
+    }
+
+    /// There can be several, each with a section of its own.
+    #[test]
+    fn a_light_strip_has_a_section_with_its_address() {
+        let mut strip = Found {
+            unique_id: "02005eaa0001".to_owned(),
+            ..found(Kind::Wled, &["[2001:db8::1]:80", "192.0.2.32:80"])
+        };
+        let step = |strip: &Found| Notice::of(strip, Language::English, "").step;
+        let expected = "wled 02005eaa0001: 192.0.2.32";
+        assert_eq!(step(&strip), Step::Line(expected.to_owned()));
+        strip.place = Place::Network(vec![SocketAddr::from(([192, 0, 2, 32], 8080))]);
+        strip.unique_id = "Shelf: 1".to_owned();
+        let expected = "wled Shelf__1: 192.0.2.32:8080";
+        assert_eq!(step(&strip), Step::Line(expected.to_owned()));
     }
 
     #[test]
@@ -375,7 +411,12 @@ mod tests {
         assert!(todo(Kind::FreeAtHome, "").ends_with("docs/devices/free-at-home.md"));
         assert!(todo(Kind::ZigbeeStick, "").ends_with("docs/devices/zigbee.md"));
         assert!(todo(Kind::RobotVacuum, "").ends_with("docs/devices/robot-vacuums.md"));
-        for page in [WHAT_IT_CAN, FREE_AT_HOME, ZIGBEE, ROBOT_VACUUMS] {
+        // The console has the cameras and the doorbell.
+        for kind in [Kind::UnifiConsole, Kind::UnifiCamera, Kind::UnifiDoorbell] {
+            let todo = todo(kind, "");
+            assert!(todo.ends_with("docs/devices/unifi.md"), "{todo}");
+        }
+        for page in [WHAT_IT_CAN, FREE_AT_HOME, ZIGBEE, ROBOT_VACUUMS, UNIFI] {
             let path = page.split_once("/blob/main/").map_or("", |(_, path)| path);
             let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
             assert!(repository.join(path).is_file(), "{page}");

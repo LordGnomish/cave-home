@@ -15,9 +15,9 @@ use crate::message::Message;
 use crate::origin::Origins;
 use crate::refusal::Refusals;
 use crate::register::Register;
-use crate::sessions::{Cookie, Sessions, SignedIn};
+use crate::sessions::{Cookie, Sessions, SignedIn, Way};
 use crate::settings::HubAddress;
-use crate::sign_in::{self, People, SignIn};
+use crate::sign_in::{self, SignIn};
 use crate::streams::Streams;
 use crate::tries::{Tried, Tries};
 use crate::view::View;
@@ -28,7 +28,6 @@ use cave_home_portal::page::{DeviceSignIn, Entry, HomeView, Pages, Problem};
 use cave_home_portal::serving::{self, Address, field};
 use cave_home_portal::theme::Theme;
 use cave_home_portal::view_mode::{Surface, ViewMode};
-use cave_home_sign_in::Purpose;
 use hyper::body::Incoming;
 use hyper::header::{ACCEPT, HOST};
 use hyper::{HeaderMap, Method, Request, StatusCode};
@@ -61,6 +60,8 @@ struct Reader {
     lang: Lang,
     /// How the pages look, with the name of the home.
     theme: Theme,
+    /// How the request has come, as `crate::door` says.
+    way: Way,
     cookies: Vec<Cookie>,
     /// What the page has to say about the form before.
     message: Option<Message>,
@@ -81,6 +82,7 @@ impl Site {
         let reader = Reader {
             lang,
             theme: self.theme(lang),
+            way: request.extensions().get().copied().unwrap_or_default(),
             cookies: Cookie::of(headers),
             message,
             sees_the_answer: is_for_a_page(headers),
@@ -124,7 +126,7 @@ impl Site {
         }
     }
 
-    fn theme(&self, lang: Lang) -> Theme {
+    pub fn theme(&self, lang: Lang) -> Theme {
         let mut theme = Theme::default_in(lang);
         if let Some(name) = &self.name {
             theme.brand.clone_from(name);
@@ -138,8 +140,8 @@ impl Site {
         if self.find(reader.cookies.clone()).is_some() {
             return answer::see_other(serving::HOME);
         }
-        let name = People::USER_NAME;
-        let entry = reader.message.and_then(Message::entry);
+        let name = self.sign_in.name();
+        let entry = reader.message.and_then(|message| message.entry(name));
         reader.entrance(StatusCode::OK, entry.unwrap_or(Entry::First { name }))
     }
 
@@ -232,6 +234,12 @@ impl Site {
             }
             Err(refusal) => {
                 self.refusals.tell(&refusal);
+                let device = form.field(field::ENTITY).unwrap_or_default().to_owned();
+                // The question is on the page of the device.
+                let path = match refusal.problem {
+                    Problem::AskFirst => Address::Device(device).path(),
+                    _ => path,
+                };
                 reader.refused(refusal.problem, &path)
             }
         }
@@ -259,7 +267,7 @@ impl Site {
             // A browser that keeps no cookies would not bring the message to
             // the next page either, so this one has it.
             if reader.cookies.is_empty() {
-                let name = People::USER_NAME;
+                let name = self.sign_in.name();
                 return reader.entrance(StatusCode::FORBIDDEN, Entry::NoCookie { name });
             }
             return answer::sign_in_once_more(Message::Failed);
@@ -275,6 +283,7 @@ impl Site {
         let Ok(cookie) = Cookie::new() else {
             return reader.problem(Problem::Hub);
         };
+        let cookie = cookie.on(reader.way);
         if let Some(before) = self.find(reader.cookies) {
             self.sessions.end(before.id);
             self.streams.end_of(before.id);
@@ -376,16 +385,18 @@ fn host<B>(request: &Request<B>) -> Option<&str> {
     hosts.next().is_none().then_some(host)
 }
 
-/// Where a device finds the hub, when somebody has the page open at `host`:
-/// there as well, if that is an address of the network. `known` is what the hub
-/// itself takes for its address, perhaps with a port, and is right for a name,
-/// which a device may not know, and for a browser on the hub.
+/// Where a device finds the hub, when somebody has the page open at `host`: at
+/// `known`, as the log says, perhaps with a port. The reader can have come
+/// through a tunnel, or to another address than the one that is for devices.
+///
+/// A hub that does not know its address has only a name there, which a device may
+/// not know. Then it is the address of the reader, if that is one in the network.
 fn found_at(host: &str, known: &str) -> String {
-    // `2001:db8::7` has colons, and no port.
-    let port = match known.rsplit_once(':') {
-        Some((_, port)) if known.parse::<IpAddr>().is_err() => port.parse().ok(),
-        _ => None,
-    };
+    if known.parse::<IpAddr>().is_ok() || known.parse::<SocketAddr>().is_ok() {
+        return known.to_owned();
+    }
+    let port = known.rsplit_once(':');
+    let port = port.and_then(|(_, port)| port.parse().ok());
     let address = host.parse().map(|host: SocketAddr| host.ip());
     let address = address.or_else(|_| host.trim_matches(['[', ']']).parse());
     match address {
@@ -415,14 +426,19 @@ mod tests {
     #[test]
     fn a_port_for_the_devices_stays_with_the_address() {
         for (host, known, expected) in [
-            ("192.0.2.50:8123", "192.0.2.7:1884", "192.0.2.50:1884"),
-            ("[2001:db8::5]:8123", "192.0.2.7:1884", "[2001:db8::5]:1884"),
-            ("[2001:db8::5]", "[2001:db8::7]:1884", "[2001:db8::5]:1884"),
-            ("192.0.2.50:8123", "2001:db8::7", "192.0.2.50"),
+            ("192.0.2.50:8123", "192.0.2.7:1884", "192.0.2.7:1884"),
+            ("[2001:db8::5]:8123", "192.0.2.7:1884", "192.0.2.7:1884"),
+            ("[2001:db8::5]", "[2001:db8::7]:1884", "[2001:db8::7]:1884"),
+            ("192.0.2.50:8123", "2001:db8::7", "2001:db8::7"),
             ("hub:8123", "192.0.2.7:1884", "192.0.2.7:1884"),
             // The hub does not know its address.
             ("192.0.2.50:8123", "raspberrypi", "192.0.2.50"),
             ("192.0.2.50:8123", "raspberrypi:1884", "192.0.2.50:1884"),
+            (
+                "[2001:db8::5]:8123",
+                "raspberrypi:1884",
+                "[2001:db8::5]:1884",
+            ),
             ("localhost:8123", "raspberrypi:1884", "raspberrypi:1884"),
         ] {
             assert_eq!(found_at(host, known), expected);
@@ -449,6 +465,7 @@ mod tests {
                 let reader = Reader {
                     lang: Lang::En,
                     theme: site.theme(Lang::En),
+                    way: super::Way::Plain,
                     cookies,
                     message: None,
                     sees_the_answer: false,

@@ -14,6 +14,7 @@
 //! releasing the door), and the URL of the real-time notifications WebSocket the
 //! [`crate::ws`] engine subscribes to.
 
+use std::fmt;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -21,7 +22,11 @@ use serde_json::json;
 
 use cave_home_unifi_access::AccessEvent;
 
-use super::types::{AccessEnvelope, DoorStatus, Visitor, WireAccessLog, WireDoor, WireVisitor};
+use super::types::{
+    AccessEnvelope, DoorStatus, Visitor, WireAccessDevice, WireDoor, WireLogs, WireVisitor,
+    acknowledged,
+};
+use crate::console::{NoAddress, place};
 use crate::error::{Result, UnifiError};
 use crate::metrics::Metrics;
 use crate::transport::{HttpMethod, HttpRequest, HttpResponse, HttpTransport};
@@ -30,12 +35,21 @@ use crate::transport::{HttpMethod, HttpRequest, HttpResponse, HttpTransport};
 pub const DEFAULT_ACCESS_PORT: u16 = 12445;
 
 /// How to reach a UniFi Access appliance.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct AccessConfig {
     host: String,
     port: u16,
     token: String,
     tls: bool,
+}
+
+/// Without the token.
+impl fmt::Debug for AccessConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AccessConfig")
+            .field("base_url", &self.base_url())
+            .finish_non_exhaustive()
+    }
 }
 
 impl AccessConfig {
@@ -49,6 +63,24 @@ impl AccessConfig {
             token: token.into(),
             tls: true,
         }
+    }
+
+    /// A config for the appliance at `address`, with a port behind a colon if it
+    /// is another one than usual.
+    ///
+    /// # Errors
+    /// `address` is none.
+    pub fn at(address: &str, token: impl Into<String>) -> std::result::Result<Self, NoAddress> {
+        let (host, port) = place(address)?;
+        let port = port.unwrap_or(DEFAULT_ACCESS_PORT);
+        Ok(Self::new(host, token).with_port(port))
+    }
+
+    /// Where it is, always with the port: its certificate is remembered by
+    /// this.
+    #[must_use]
+    pub fn place(&self) -> String {
+        format!("{}:{}", self.host, self.port)
     }
 
     /// Builder: override the port.
@@ -199,7 +231,6 @@ impl<T: HttpTransport> AccessClient<T> {
         Err(UnifiError::from_status(
             resp.status,
             format!("Access HTTP {}", resp.status),
-            resp.body_text_capped(512),
         ))
     }
 
@@ -224,6 +255,33 @@ impl<T: HttpTransport> AccessClient<T> {
             .get_data(self.config.developer_url("doors"), "access/doors")
             .await?;
         Ok(wires.into_iter().map(WireDoor::into_status).collect())
+    }
+
+    /// List the doors as the console describes them (`GET /doors`).
+    ///
+    /// # Errors
+    /// Transport / HTTP / decode errors, or a non-`SUCCESS` envelope.
+    pub async fn wire_doors(&self) -> Result<Vec<WireDoor>> {
+        self.get_data(self.config.developer_url("doors"), "access/doors")
+            .await
+    }
+
+    /// Which door each reader and hub belongs to (`GET /devices`, API
+    /// reference 8.1). The console lists them in groups, one for each door.
+    ///
+    /// # Errors
+    /// Transport / HTTP / decode errors, or a non-`SUCCESS` envelope.
+    pub async fn devices(&self) -> Result<Vec<WireAccessDevice>> {
+        let groups: Vec<serde_json::Value> = self
+            .get_data(self.config.developer_url("devices"), "access/devices")
+            .await?;
+        let devices = groups.into_iter().flat_map(|group| match group {
+            serde_json::Value::Array(devices) => devices,
+            device => vec![device],
+        });
+        Ok(devices
+            .filter_map(|device| serde_json::from_value(device).ok())
+            .collect())
     }
 
     /// List the issued visitors (`GET /visitors`).
@@ -251,11 +309,12 @@ impl<T: HttpTransport> AccessClient<T> {
         let req = HttpRequest::new(HttpMethod::Post, self.config.developer_url("system/logs"))
             .json(&body)?;
         let resp = self.send(req, "access/events").await?;
-        let env: AccessEnvelope<Vec<WireAccessLog>> = resp.json_body()?;
+        let env: AccessEnvelope<WireLogs> = resp.json_body()?;
         Ok(env
             .into_data()?
+            .hits
             .into_iter()
-            .map(WireAccessLog::into_domain)
+            .map(|entry| entry.into_row().into_domain())
             .collect())
     }
 
@@ -275,8 +334,7 @@ impl<T: HttpTransport> AccessClient<T> {
         let resp = self
             .send(HttpRequest::new(HttpMethod::Put, url), "access/unlock")
             .await?;
-        let env: AccessEnvelope<serde_json::Value> = resp.json_body()?;
-        env.into_data().map(|_| ())
+        acknowledged(resp.json_body()?)
     }
 
     /// Answer an intercom / doorbell call by unlocking the door. A named alias
@@ -298,8 +356,7 @@ impl<T: HttpTransport> AccessClient<T> {
                 "access/intercom_unlock",
             )
             .await?;
-        let env: AccessEnvelope<serde_json::Value> = resp.json_body()?;
-        env.into_data().map(|_| ())
+        acknowledged(resp.json_body()?)
     }
 
     /// Set a temporary lock rule on a door (`PUT /doors/{id}/lock_rule`).
@@ -320,8 +377,7 @@ impl<T: HttpTransport> AccessClient<T> {
             .developer_url(&format!("doors/{door_id}/lock_rule"));
         let req = HttpRequest::new(HttpMethod::Put, url).json(&body)?;
         let resp = self.send(req, "access/lock_rule").await?;
-        let env: AccessEnvelope<serde_json::Value> = resp.json_body()?;
-        env.into_data().map(|_| ())
+        acknowledged(resp.json_body()?)
     }
 }
 
@@ -329,11 +385,24 @@ impl<T: HttpTransport> AccessClient<T> {
 mod tests {
     use super::*;
     use crate::transport::MockTransport;
+    use cave_home_unifi_access::Direction;
 
     fn client_returning(body: &[u8]) -> AccessClient<MockTransport> {
         let t = MockTransport::new();
         t.push(HttpResponse::json(200, body.to_vec()));
         AccessClient::new(AccessConfig::new("10.0.0.2", "TOK").with_tls(false), t)
+    }
+
+    #[test]
+    fn it_has_a_port_of_its_own_unless_the_address_has_another() {
+        for (address, place) in [
+            ("192.0.2.1", Some("192.0.2.1:12445")),
+            ("192.0.2.1:443", Some("192.0.2.1:443")),
+            ("https://192.0.2.1", None),
+        ] {
+            let found = AccessConfig::at(address, "T").ok();
+            assert_eq!(found.map(|config| config.place()).as_deref(), place);
+        }
     }
 
     #[test]
@@ -411,14 +480,56 @@ mod tests {
     #[tokio::test]
     async fn events_map_to_domain() {
         let client = client_returning(
-            br#"{"code":"SUCCESS","data":[
-                {"actor":"Burak","door_id":"d1","result":"ACCESS","timestamp":1717000000}
-            ]}"#,
+            br#"{"code":"SUCCESS","data":{"hits":[{"_source":{
+                "actor":{"display_name":"Burak","id":"p1","type":"user"},
+                "event":{"result":"ACCESS","published":1717000000123,"type":"access.door.unlock"},
+                "target":[
+                    {"type":"UAH","id":"hub-1","display_name":"Hub"},
+                    {"type":"door","id":"d1","display_name":"Front"},
+                    {"type":"device_config","id":"door_entry_method","display_name":"entry"}
+                ]}}]}}"#,
         );
         let evs = client.events(0, 9_999_999_999).await.unwrap();
         assert_eq!(evs.len(), 1);
         assert_eq!(evs[0].who, "Burak");
+        assert_eq!(evs[0].door.as_str(), "d1");
+        assert_eq!(evs[0].direction, Direction::Entry);
+        assert_eq!(evs[0].tick, 1_717_000_000);
         assert!(evs[0].outcome.is_granted());
+    }
+
+    #[tokio::test]
+    async fn devices_come_in_groups() -> Result<()> {
+        let client = client_returning(
+            br#"{"code":"SUCCESS","data":[
+                [{"id":"r1","location_id":"d1","name":"Reader"},{"id":"h1","location_id":"d1"}],
+                [], {"id":"r2","location_id":"d2"}, [{"name":"without an id"}]]}"#,
+        );
+        let devices = client.devices().await?;
+        let places: Vec<_> = devices
+            .iter()
+            .map(|device| (device.id.as_str(), device.location_id.as_str()))
+            .collect();
+        assert_eq!(places, [("r1", "d1"), ("h1", "d1"), ("r2", "d2")]);
+        Ok(())
+    }
+
+    /// The door has opened, whatever else the answer says.
+    #[tokio::test]
+    async fn an_answer_without_data_is_one() -> Result<()> {
+        for answer in [
+            &br#"{"code":"SUCCESS","msg":"success"}"#[..],
+            br#"{"code":"SUCCESS","data":null,"msg":"success"}"#,
+            br#"{"code":"SUCCESS","data":"success","msg":"success"}"#,
+        ] {
+            client_returning(answer).unlock("d1").await?;
+            client_returning(answer).answer_intercom("d1").await?;
+            let rule = LockRule::Reset;
+            client_returning(answer).set_lock_rule("d1", rule).await?;
+        }
+        let refused = br#"{"code":"CODE_OPERATION_FORBIDDEN","msg":"not allowed"}"#;
+        assert!(client_returning(refused).unlock("d1").await.is_err());
+        Ok(())
     }
 
     #[tokio::test]

@@ -86,7 +86,7 @@ pub(super) struct Engine {
 /// What has answered to a search.
 struct Answer {
     sighting: Sighting,
-    /// Who has sent it, whatever addresses it names.
+    /// Who has sent it. It can name other addresses as its own.
     from: IpAddr,
     link: u32,
     ends: Instant,
@@ -655,7 +655,6 @@ mod tests {
     use crate::net::Net;
     use crate::testing::{Answer, Folder, LINK, TestResult, at};
     use std::io;
-    use std::net::SocketAddr;
 
     const SECOND: Duration = Duration::from_secs(1);
 
@@ -759,20 +758,23 @@ mod tests {
         Ok(())
     }
 
+    /// One device has so many answers, and none of them is counted for another
+    /// device whose address it names.
     #[test]
     fn an_answer_is_counted_for_the_device_that_has_sent_it() -> TestResult {
         let folder = Folder::new()?;
         let mut engine = engine(&folder, Interfaces::Home);
-        let (one, other) = (at("192.0.2.9"), at("192.0.2.10"));
-        let both = vec![SocketAddr::new(one, 443), SocketAddr::new(other, 443)];
-        let mut answers = |from: IpAddr, id: u32| {
-            let sighting = Sighting::new(Kind::UnifiConsole, id.to_string(), Instant::now());
-            engine.answered(LINK, from, sighting.at(both.clone()))
+        let [one, other] = [at("192.0.2.9"), at("192.0.2.10")];
+        let mut takes = |id: &str, from: IpAddr| {
+            let both = [from, other].map(|ip| std::net::SocketAddr::new(ip, 443));
+            let sighting = Sighting::new(Kind::UnifiConsole, id, Instant::now());
+            engine.answered(LINK, from, sighting.at(both.to_vec()))
         };
-        let room = (0..20).filter(|id| answers(one, *id)).count();
-        assert_eq!(room, 10);
-        let room = (20..40).filter(|id| answers(other, *id)).count();
-        assert_eq!(room, 10);
+        for number in 0..MOST_ANSWERS.1 {
+            assert!(takes(&format!("one-{number}"), one));
+        }
+        assert!(!takes("one more", one));
+        assert!(takes("other", other));
         Ok(())
     }
 

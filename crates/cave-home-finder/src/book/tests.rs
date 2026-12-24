@@ -636,11 +636,12 @@ fn a_large_home_and_a_large_network_are_put_in_order_in_no_time() {
     for second in 3..6 {
         assert_eq!(scene.see(second, &sightings), []);
     }
+    // Two seconds, or more where many tests run at a time. Without the order it
+    // does not end within a minute.
     let took = begin.elapsed();
     let at_home = found.iter().filter(|one| one.standing == Standing::AtHome);
     let at_home: Vec<_> = at_home.map(|one| one.unique_id.as_str()).collect();
     assert_eq!(at_home, ["02005e000007"]);
-    // Seconds on the clock, on a computer that may have other things to do.
     assert!(took < Duration::from_secs(60), "{took:?}");
 }
 

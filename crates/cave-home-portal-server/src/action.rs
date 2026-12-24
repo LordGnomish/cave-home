@@ -25,7 +25,7 @@ use tokio::time::timeout;
 /// # Errors
 /// Why it was not done. Without a reason for the log the home was not asked for
 /// it either.
-pub async fn carry_out(home: &Home, id: &str, word: &str) -> Result<(), Refusal> {
+pub async fn carry_out(home: &Home, id: &str, word: &str, is_sure: bool) -> Result<(), Refusal> {
     let state = home.states().get(id).ok_or(Problem::NoDevice)?;
     let (device, reported) = view::tile(&state).ok_or(Problem::NoDevice)?;
     if is_silent(&device, &reported) {
@@ -49,6 +49,9 @@ pub async fn carry_out(home: &Home, id: &str, word: &str) -> Result<(), Refusal>
     let tile = viewmodel::tile(&device, &reported, Lang::En);
     if !tile.actions.iter().any(|action| action.kind == wanted) {
         return Err(Problem::OldPage.into());
+    }
+    if viewmodel::asks_first(device.domain, &reported, wanted) && !is_sure {
+        return Err(Problem::AskFirst.into());
     }
     let data = json!({ "entity_id": device.id });
     call(home, &state.domain, service(wanted), data, &device.id).await

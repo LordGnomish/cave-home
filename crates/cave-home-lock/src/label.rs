@@ -8,8 +8,9 @@
 use crate::state::LockState;
 
 /// A UI language. Charter §6.3 requires EN + DE + TR from M1.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Lang {
+    #[default]
     En,
     De,
     Tr,
