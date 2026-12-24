@@ -27,6 +27,8 @@
 
 pub mod area_registry;
 pub mod automation;
+#[cfg(test)]
+mod compared;
 pub mod config;
 pub mod context;
 pub mod core_context;

@@ -37,6 +37,7 @@
 [crate]
 name             = "cave-home-core"
 upstream_repo    = "home-assistant/core"
+upstream_release = "2026.12.3"
 upstream_subpath = "homeassistant/core.py"
 port_method      = "behavioural reimplementation (HA-core semantics; not verbatim line-by-line yet)"
 upstream_license = "Apache-2.0"

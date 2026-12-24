@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: Apache-2.0
+# Names that people give to rooms and things. `tools/compare.py` writes into
+# `names.json` what id Home Assistant makes of each, and of every letter and sign
+# of many alphabets; and, for `rooms`, what becomes of rooms that somebody adds,
+# calls something else and takes away. What a home here does otherwise on purpose
+# stands below `here`, and has its row in
+# docs/adr/ADR-040-otherwise-than-home-assistant.md.
+
+names:
+  # The kitchen, as families call it.
+  - Küche
+  - Mutfak
+  - Kitchen
+  - Coin cuisine d'été
+  - Cocina pequeña
+  - Cucinino più là
+  - Cozinha e fogão
+  - Keuken één
+  - Köksö
+  - Kjøkkenkrok på loftet
+  - Køkken Ærø
+  - Yökeittiö
+  - Eldhús með þvotti og dæld
+  - Kącik kuchenny Łucji
+  - Kuchyň u dědečka Řehoře
+  - Kuchyňa ľavá, tŕň
+  - Főzőfülke
+  - Bucătărie și cămară
+  - Žlebič
+  - Virtuvė šalia ąžuolo
+  - Virtuve ģimenei, ķērpis
+  - Köök õues
+  - Кухня
+  - Їдальня й ґанок
+  - Кујна ќоше
+  - Трпезарија Ђорђа
+  - Кухня-столовая №2
+  - Κουζίνα της γιαγιάς
+  - מטבח
+  - مطبخ
+  - रसोई
+  - ครัว
+  - 厨房
+  - 台所
+  - キッチン
+  - リビング・ピアノ
+  - 旅行鞄
+  - آشپزخانه
+  - 부엌
+  - Bếp nhỏ
+  - Işıklı ÇATI
+  - İkinci kat ILIK
+  - Straße
+  - STRAẞE
+  # With signs in it.
+  - Wohnen&Essen
+  - Kiler – alt kat
+  - Boiler 60 °C
+  - Balkon 4,5 m²
+  - Dolap 1, 2
+  - Tür ②
+  - Deniz'in ışığı
+  - Deniz’in ışığı
+  - "Lamp #2"
+  - "  Front   door!! "
+  - binary_sensor
+  - 100 %
+  - "€ 5"
+  - Co₂
+  - ½ Bad
+  - Ⅳ. Stock
+  - "R&amp;B"
+  # With a picture, or nothing else.
+  - 💡 Lamp
+  - ☀️ Balcony
+  - ⚡Plug ♨ Boiler
+  - 🛁
+  - ❤️
+  - "!!!"
+  - "---"
+  - ""
+
+rooms:
+  - name: names that are taken
+    steps:
+      - {add: Büro}
+      - {add: BÜRO}
+      - {add: Buro}
+      - {add: B ü r o}
+      - {add: bu-ro}
+      - {add: Garage}
+      - {rename: garage, to: garage 2}
+      - {add: Garage}
+      - {rename: garage_2, to: GARAGE 2}
+      - {rename: garage_2, to: Workshop}
+      - {remove: garage}
+      - {add: Garage 2}
+      - {add: Garage 2nd}
+      - {rename: nowhere, to: Somewhere}
+      - {remove: nowhere}
+  - name: rooms with a picture for a name
+    steps:
+      - {add: Hall}
+      # The id is `unknown` there, and `unknown_2` for the next one.
+      - {add: 🛁, here: error}
+      - {rename: hall, to: 🚪, here: error}

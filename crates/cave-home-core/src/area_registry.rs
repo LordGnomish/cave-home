@@ -52,7 +52,7 @@ pub struct AreaEntry {
 /// `ß` is `ss` for instance, but for the `ı` of Turkish: it is small, and its
 /// large letter is also that of `i`.
 #[must_use]
-fn normalize_name(name: &str) -> String {
+pub(crate) fn normalize_name(name: &str) -> String {
     let mut normalized = String::with_capacity(name.len());
     for c in name.chars().filter(|c| *c != ' ') {
         if c == 'ı' {
