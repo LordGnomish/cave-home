@@ -27,7 +27,9 @@ mod configuration;
 mod criterion;
 mod esphome;
 mod helpers;
+mod light_strip;
 mod log;
+mod matter;
 #[path = "../ports/mod.rs"]
 mod ports;
 mod program;
@@ -37,5 +39,6 @@ mod scratch;
 mod stop;
 mod support;
 mod tasmota;
+mod unifi;
 mod wire;
 mod zigbee;

@@ -137,6 +137,13 @@ impl Known {
         if info.identifiers.is_empty() && info.connections.is_empty() {
             return Err(Refused::DeviceWithoutIdentity);
         }
+        // Not in what is read from the file: two devices of a home that has
+        // both forms would be one, and that is a damaged file.
+        for (kind, address) in &mut info.connections {
+            if kind == "mac" {
+                *address = in_one_form(address);
+            }
+        }
         let identifiers = info.identifiers.iter();
         let connections = info.connections.iter();
         let known = identifiers
@@ -161,7 +168,7 @@ impl Known {
         // The registry takes the suggestion for the id of a room, and would
         // take it up again for a device that a person has taken out of there.
         // Home Assistant finds or makes a room of that name, for a new device
-        // only (`helpers/device_registry.py`, release 2026.5.2).
+        // only (`helpers/device_registry.py`).
         info.suggested_area = info
             .suggested_area
             .filter(|_| known.is_none() && before.is_none())
@@ -302,6 +309,11 @@ impl Known {
                 .filter(|name| !name.is_empty())
                 .cloned()
         })
+    }
+
+    /// The name of `entity_id` from its adapter alone, whatever a person calls it.
+    pub fn own_name(&self, entity_id: &str) -> Option<String> {
+        self.names.get(entity_id).cloned()
     }
 
     /// What the entity `entity_id` can do, as it has said last.
@@ -662,6 +674,31 @@ impl Known {
     }
 }
 
+/// An address in the network as `00:00:5e:00:53:01`, if it is written in one of the
+/// usual ways: with colons, with hyphens, with two dots or without any of them
+/// (`format_mac`, `helpers/device_registry.py`). Any other stays as it is.
+fn in_one_form(address: &str) -> String {
+    let has = |sign: char, count: usize, length: usize| {
+        address.len() == length && address.matches(sign).count() == count
+    };
+    if has(':', 5, 17) {
+        return address.to_ascii_lowercase();
+    }
+    let digits = if has('-', 5, 17) {
+        address.replace('-', "")
+    } else if has('.', 2, 14) {
+        address.replace('.', "")
+    } else {
+        address.to_owned()
+    };
+    if digits.len() != 12 || !digits.is_ascii() {
+        return address.to_owned();
+    }
+    let digits: Vec<char> = digits.to_ascii_lowercase().chars().collect();
+    let pairs = digits.chunks(2).map(|pair| pair.iter().collect::<String>());
+    pairs.collect::<Vec<_>>().join(":")
+}
+
 /// What the registry finds the device `stored` by.
 fn identity(stored: &StoredDevice) -> DeviceInfo {
     DeviceInfo {
@@ -691,7 +728,7 @@ fn areas_from(stored: &[StoredRoom]) -> Option<AreaRegistry> {
 /// The part of an entity id behind the dot, for one that is new: from its
 /// name, or from its platform and its unique id when the name has no letter
 /// and no digit that an id may have. That is what Home Assistant does
-/// (`helpers/entity_registry.py`, `util/__init__.py`, release 2026.5.2).
+/// (`helpers/entity_registry.py`, `util/__init__.py`).
 pub fn object_id(name: &str, platform: &str, unique_id: &str) -> String {
     [name, &format!("{platform} {unique_id}")]
         .into_iter()

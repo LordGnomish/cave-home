@@ -119,6 +119,9 @@ file says how you can choose a password yourself), the names of your devices
 (`certificates`).
 [Save a copy of it](docs/install.md#save-your-home) now and then.
 
+Names and rooms are changed on the page. The hub reads the file with them only when
+it starts, so stop it first if you want to change something in there.
+
 ### Write the first rule
 
 What your home does by itself stands in `automations.yaml` in the data folder,
@@ -229,6 +232,8 @@ yet, so nobody is seen for now. `device_class` says what the kitchen has:
 `shutter` and `blind` go down with *All blinds down*. Before anything else
 closes, a `garage` or something that does not say what it is, the page asks. A
 `garage`, a `gate`, a `door` and every lock ask before they open.
+[Where to say it](docs/devices/README.md#what-opens-a-garage-a-gate-a-door)
+for devices that are not on KNX is on the page about devices.
 `recorder` has the home remember what happens, and never where somebody was.
 `!include`, its four relatives for a whole folder and `!secret` work as in Home
 Assistant.
@@ -249,6 +254,10 @@ corrected, that part of the file is as it was before.
 - **A Zigbee stick** is a line there, and `sudo cave-home zigbee join` lets a lamp
   join: [the page about it](docs/devices/zigbee.md) says how. Nobody has tried a
   real stick yet.
+- **A heat pump of Viessmann** is two lines there, and once
+  `sudo cave-home vicare sign-in`: [the page about it](docs/devices/heat-pump.md)
+  says how. It goes over the internet, by way of the maker. Nobody has tried a
+  real one yet.
 - **Messages to the phones** of the family have a file of their own,
   [`notifications.yaml`](crates/cave-home-notify/src/lib.rs).
 - **Everything else** that can be in your home has

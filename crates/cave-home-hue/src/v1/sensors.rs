@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 cave-home contributors
-// Source: home-assistant-libs/aiohue@v4.8.1 aiohue/v1/sensors.py
+// Source: home-assistant-libs/aiohue aiohue/v1/sensors.py
 //! v1 sensors controller. Ports `aiohue.v1.sensors` line-by-line.
 //!
 //! Hue sensors come in many flavours: physical Zigbee dimmer switches (ZLL),

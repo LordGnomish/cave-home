@@ -728,7 +728,9 @@ fn is_there(path: &Path) -> bool {
 mod tests {
     use super::*;
     use cave_home_automation::automation::Trigger;
-    use cave_home_hub::HomeConfig;
+    use cave_home_hub::service::{EntityService, Whom};
+    use cave_home_hub::{HomeConfig, SupportsResponse};
+    use std::future::ready;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -827,6 +829,67 @@ mod tests {
 
         assert!(add(&place.home, three_rules()?).is_ok());
         assert_eq!(place.followed(), ["morning", "night", "noon"]);
+        Ok(())
+    }
+
+    /// A rule that has no place for the answer ends there each time. One that keeps it
+    /// goes on.
+    #[test]
+    fn an_action_that_only_answers_is_said_at_the_start() -> TestResult {
+        let place = Place::new()?;
+        let lamps = Whom::Domain("light");
+        let offer = |name, answers| {
+            let service = EntityService::new("light", name, lamps, |_| Ok(()));
+            let service = service.answers(answers);
+            place.home.add_service(service, |_, ()| ready(Ok(None)))
+        };
+        let _hours = offer("hours", SupportsResponse::Only)?;
+        let _keep = offer("keep", SupportsResponse::Optional)?;
+        let text = r#"
+- triggers: { trigger: time, at: "07:00:00" }
+  actions:
+    - { action: light.keep, target: { entity_id: none } }
+    - { action: light.hours, target: { entity_id: none } }
+- triggers: { trigger: time, at: "08:00:00" }
+  actions:
+    - { action: light.hours, target: { entity_id: none }, response_variable: hours }
+"#;
+        fs::write(place.folder.join(FILE_NAME), text)?;
+        let mut said = Vec::new();
+        follow(&place.home, &place.folder, |line| {
+            said.push(line.to_owned());
+        });
+        let hours = "automations.yaml, line 2, rule 1: `light.hours` only gives an answer, and \
+                     the rule stops at that step unless a `response_variable` keeps it";
+        assert_eq!(said.first().map(String::as_str), Some(hours), "{said:#?}");
+        assert_eq!(said.len(), 2, "{said:#?}");
+        Ok(())
+    }
+
+    /// With the lamps of the hall goes the rule that would put them on again. It is in
+    /// no room, and is told of none.
+    #[test]
+    fn a_rule_that_goes_off_with_a_room_is_no_mistake() -> TestResult {
+        let place = Place::new()?;
+        place.home.areas().create("Hall")?;
+        let text = r#"
+- alias: Hall
+  triggers: { trigger: time, at: "07:00:00" }
+  actions: [ { action: light.turn_on, target: { area_id: hall } } ]
+- alias: Bed
+  triggers: { trigger: time, at: "23:00:00" }
+  actions:
+    - { action: homeassistant.turn_off, target: { entity_id: automation.hall, area_id: hall } }
+"#;
+        fs::write(place.folder.join(FILE_NAME), text)?;
+        let mut said = Vec::new();
+        follow(&place.home, &place.folder, |line| {
+            said.push(line.to_owned());
+        });
+        let stops = said
+            .iter()
+            .filter(|line| line.contains("stops at that step"));
+        assert_eq!(stops.count(), 0, "{said:#?}");
         Ok(())
     }
 

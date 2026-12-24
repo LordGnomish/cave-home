@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a device can be asked for, by the kind of device.
 //!
-//! The kinds and what there is to ask of them are those of Home Assistant,
-//! release 2026.5.2 (`components/<domain>/__init__.py`). An adapter gets them
+//! The kinds and what there is to ask of them are those of Home Assistant
+//! (`components/<domain>/services.py`). An adapter gets them
 //! through its [`Control`](crate::Control), checked and in the form its device
 //! has said it knows: see [`crate::feature`] for how it says that.
 
+use crate::services::pattern::is_like;
+use std::fmt;
 use std::num::NonZeroU8;
 use std::time::Duration;
 
@@ -49,7 +51,10 @@ pub use time::{Date, OffsetDateTime, Time};
 ///
 /// There is no toggle: the home decides by the state it knows, as Home
 /// Assistant does (`ToggleEntity.async_toggle`, `helpers/entity.py`).
-#[derive(Debug, Clone, PartialEq)]
+///
+/// Where it is printed a [`Text`](Self::Text) does not show what it says, which
+/// may be a password.
+#[derive(Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Command {
     /// Switch a light or a switch on.
@@ -58,6 +63,10 @@ pub enum Command {
     TurnOff(TurnOff),
     /// Move a cover, or stop it.
     Cover(Cover),
+    /// Open or close a cover or move it to a position, at one of the
+    /// `supported_speeds` it has reported. One that has none is never asked for
+    /// this.
+    CoverAtSpeed(Cover, String),
     /// Set a heater, a thermostat or an air conditioner.
     Climate(Climate),
     /// Lock or unlock, with the code somebody has typed.
@@ -66,9 +75,9 @@ pub enum Command {
     Fan(Fan),
     /// Press a button.
     Press,
-    /// Choose this option of a selection.
+    /// Choose this option of a selection, one of the `options` it has reported.
     Select(String),
-    /// Set a number.
+    /// Set a number, within the `min` and `max` it has reported, or 0 and 100.
     Number(f64),
     /// Activate a scene that a device has, in this time.
     Activate(Option<Duration>),
@@ -100,6 +109,53 @@ pub enum Command {
     Install(Install),
 }
 
+impl fmt::Debug for Command {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (name, says): (&str, &dyn fmt::Debug) = match self {
+            Self::Press => return f.write_str("Press"),
+            Self::Text(_) => return f.write_str("Text(..)"),
+            Self::CoverAtSpeed(cover, speed) => {
+                return f
+                    .debug_tuple("CoverAtSpeed")
+                    .field(cover)
+                    .field(speed)
+                    .finish();
+            }
+            Self::Lock(lock, code) => return with_code(f, "Lock", lock, code.as_ref()),
+            Self::Alarm(alarm, code) => return with_code(f, "Alarm", alarm, code.as_ref()),
+            Self::TurnOn(on) => ("TurnOn", on),
+            Self::TurnOff(off) => ("TurnOff", off),
+            Self::Cover(cover) => ("Cover", cover),
+            Self::Climate(climate) => ("Climate", climate),
+            Self::Fan(fan) => ("Fan", fan),
+            Self::Select(option) => ("Select", option),
+            Self::Number(number) => ("Number", number),
+            Self::Activate(time) => ("Activate", time),
+            Self::Valve(valve) => ("Valve", valve),
+            Self::Siren(siren) => ("Siren", siren),
+            Self::Vacuum(vacuum) => ("Vacuum", vacuum),
+            Self::LawnMower(mower) => ("LawnMower", mower),
+            Self::MediaPlayer(player) => ("MediaPlayer", player),
+            Self::Humidifier(humidifier) => ("Humidifier", humidifier),
+            Self::WaterHeater(heater) => ("WaterHeater", heater),
+            Self::Date(date) => ("Date", date),
+            Self::Time(time) => ("Time", time),
+            Self::DateTime(moment) => ("DateTime", moment),
+            Self::Install(install) => ("Install", install),
+        };
+        f.debug_tuple(name).field(says).finish()
+    }
+}
+
+fn with_code(
+    f: &mut fmt::Formatter<'_>,
+    name: &str,
+    what: &dyn fmt::Debug,
+    code: Option<&Code>,
+) -> fmt::Result {
+    f.debug_tuple(name).field(what).field(&code).finish()
+}
+
 impl Command {
     /// Switch it on, as the device likes. It is all that a switch is asked for
     /// when it goes on.
@@ -121,7 +177,7 @@ impl Command {
 /// How something is to go on. What is `None` is as the device likes.
 ///
 /// For a switch all of it is `None`. A light is asked for nothing that it has
-/// not said it can do (`filter_turn_on_params`, `components/light/__init__.py`).
+/// not said it can do (`filter_turn_on_params`, `components/light/helper.py`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TurnOn {
     /// How bright, from 1 to 255. On with no light at all is [`TurnOff`].
@@ -162,6 +218,11 @@ pub enum Color {
     /// `rgbw`: red, green, blue and white.
     Rgbw(u8, u8, u8, u8),
     /// `rgbww`: red, green, blue, cold white and warm white.
+    ///
+    /// A colour temperature is made of the two whites alone, and together they
+    /// are as bright as the light is to be: `brightness` is in them already. Any
+    /// other colour is at full brightness, and `brightness` says the rest. Home
+    /// Assistant has these two ways as well.
     Rgbww(u8, u8, u8, u8, u8),
     /// `white`: the white of a light that has a lamp for it besides the
     /// coloured ones. How bright it is, is for `brightness` to say.
@@ -222,7 +283,8 @@ pub enum Climate {
     /// `None` if it has none that Home Assistant would choose.
     On(Option<HvacMode>),
     /// Go off. For a device without a command for that it is
-    /// [`HvacMode::Off`].
+    /// [`HvacMode::Off`]. A toggle can ask for it although the device has only
+    /// said that it can go on.
     Off,
     /// One of the `hvac_modes` it has reported.
     Mode(HvacMode),
@@ -320,6 +382,15 @@ pub enum Lock {
 pub struct Code(String);
 
 impl Code {
+    /// What a service says when the code does not suit the lock, or when there is
+    /// none.
+    pub const UNSUITABLE: &'static str = "the device needs a `code` that suits it";
+
+    /// What a service says about a lock whose `code_format` nobody can read. No
+    /// code opens it then.
+    pub const UNREADABLE_FORMAT: &'static str = "the `code_format` of the device cannot be read, \
+        so nobody can tell whether the code fits";
+
     #[must_use]
     pub const fn new(code: String) -> Self {
         Self(code)
@@ -329,10 +400,17 @@ impl Code {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Whether a lock with this `code_format` takes `code`, `None` if nobody can
+    /// read that. One that takes an empty code can be asked without any.
+    #[must_use]
+    pub fn suits(code_format: &str, code: &str) -> Option<bool> {
+        is_like(code_format, code)
+    }
 }
 
-impl std::fmt::Debug for Code {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for Code {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Code(..)")
     }
 }
@@ -361,6 +439,8 @@ pub enum Fan {
         /// One of the `preset_modes` it has reported.
         preset: Option<String>,
     },
+    /// Go off. This can come to a fan that has not said that it can: for a speed
+    /// of 0, for slower at the lowest speed, and for a toggle.
     Off,
     /// Never 0, which is [`Off`](Self::Off).
     Speed(Percent),
@@ -420,6 +500,8 @@ pub enum LawnMower {
     Pause,
     /// Go home.
     Dock,
+    /// Stay where it is, and give up mowing.
+    Stop,
 }
 
 /// What a television, a radio or a loudspeaker can be asked for.
@@ -510,7 +592,7 @@ pub enum Humidifier {
 pub enum WaterHeater {
     On,
     Off,
-    /// Within the `min_temp` and `max_temp` it has reported.
+    /// Within the `min_temp` and `max_temp` it has reported, or 0 and 60.
     Temperature {
         to: f64,
         /// Take up this mode as well. It may be one that it has not reported.
@@ -532,6 +614,9 @@ pub enum Alarm {
     ArmAway,
     ArmNight,
     ArmVacation,
+    /// Without some of its sensors. Which ones, somebody has told the alarm
+    /// itself.
+    ArmCustom,
     /// Sound it.
     Trigger,
 }

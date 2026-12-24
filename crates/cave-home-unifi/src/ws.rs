@@ -15,13 +15,14 @@
 //! - [`WsConnection`] / [`WsConnector`] — the async seam (mirroring
 //!   [`crate::transport::HttpTransport`]). [`MockWsConnector`] replays canned
 //!   frames offline; [`TungsteniteConnector`] is the real `tokio-tungstenite` +
-//!   `rustls` client that tolerates the console's self-signed certificate.
+//!   `rustls` client, for the console with the certificate that it has to have.
 //! - [`EventPump`] — drains a connection, counts every frame into [`Metrics`]
 //!   per pillar, and forwards frames to an [`mpsc`] channel; the typed
 //!   [`EventPump::access_notifications`] decodes each frame to an
 //!   [`AccessNotification`] so the intercom path gets structured events.
 
 use std::collections::VecDeque;
+use std::fmt;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -36,7 +37,7 @@ use crate::error::{Result, UnifiError};
 use crate::metrics::Metrics;
 
 /// A WebSocket frame in either direction.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum WsMessage {
     /// A UTF-8 text frame (Network / Access JSON).
     Text(String),
@@ -48,6 +49,20 @@ pub enum WsMessage {
     Pong(Vec<u8>),
     /// The peer closed the stream.
     Close,
+}
+
+/// How long it is, and not what is in it.
+impl fmt::Debug for WsMessage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (kind, length) = match self {
+            Self::Text(text) => ("Text", text.len()),
+            Self::Binary(bytes) => ("Binary", bytes.len()),
+            Self::Ping(bytes) => ("Ping", bytes.len()),
+            Self::Pong(bytes) => ("Pong", bytes.len()),
+            Self::Close => return f.write_str("Close"),
+        };
+        write!(f, "{kind}({length} bytes)")
+    }
 }
 
 impl WsMessage {
@@ -82,7 +97,7 @@ impl Pillar {
 }
 
 /// A WebSocket connection request: where to connect and with what headers.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct WsRequest {
     /// The absolute `ws://`/`wss://` URL.
     pub url: String,
@@ -90,18 +105,25 @@ pub struct WsRequest {
     pub headers: Vec<(String, String)>,
 }
 
+/// With the names of the headers and without what is in them.
+impl fmt::Debug for WsRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names: Vec<&str> = self.headers.iter().map(|(name, _)| name.as_str()).collect();
+        f.debug_struct("WsRequest")
+            .field("url", &self.url)
+            .field("headers", &names)
+            .finish()
+    }
+}
+
 impl WsRequest {
     /// The Network controller event-stream subscription, authorized by the
     /// console [`Session`] (cookie + CSRF).
     #[must_use]
     pub fn network_events(console: &Console, site: &str, session: &Session) -> Self {
-        let mut headers = Vec::new();
-        if let Some(cookie) = session.cookie_header() {
-            headers.push(("Cookie".to_string(), cookie));
-        }
         Self {
             url: console.network_events_ws_url(site),
-            headers,
+            headers: session.headers(),
         }
     }
 
@@ -109,13 +131,9 @@ impl WsRequest {
     /// [`Session`].
     #[must_use]
     pub fn protect_updates(console: &Console, session: &Session) -> Self {
-        let mut headers = Vec::new();
-        if let Some(cookie) = session.cookie_header() {
-            headers.push(("Cookie".to_string(), cookie));
-        }
         Self {
             url: console.protect_updates_ws_url(),
-            headers,
+            headers: session.headers(),
         }
     }
 
@@ -320,21 +338,25 @@ pub use real::TungsteniteConnector;
 
 mod real {
     use super::{Result, UnifiError, WsConnection, WsConnector, WsMessage, WsRequest};
+    use crate::tls::ConsoleCertificate;
     use async_trait::async_trait;
     use futures_util::{SinkExt, StreamExt};
     use std::sync::Arc;
+    use std::time::Duration;
     use tokio::net::TcpStream;
-    use tokio_tungstenite::tungstenite::Message;
+    use tokio::time::{Instant, timeout, timeout_at};
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
     use tokio_tungstenite::tungstenite::http::{HeaderName, HeaderValue};
+    use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+    use tokio_tungstenite::tungstenite::{Error, Message};
     use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
 
-    /// The real WebSocket connector: `tokio-tungstenite` over `rustls`,
-    /// configured to accept the console's self-signed certificate (the same
-    /// trust posture as [`crate::transport::ReqwestTransport`]).
+    /// The real WebSocket connector: `tokio-tungstenite` over `rustls`. It talks
+    /// to the console with the certificate that it has to have and to nobody
+    /// else, as [`crate::transport::ReqwestTransport`] does.
     #[derive(Clone)]
     pub struct TungsteniteConnector {
-        tls: Arc<rustls::ClientConfig>,
+        tls: std::result::Result<Arc<rustls::ClientConfig>, rustls::Error>,
     }
 
     impl std::fmt::Debug for TungsteniteConnector {
@@ -345,39 +367,55 @@ mod real {
     }
 
     impl TungsteniteConnector {
-        /// Build a connector that trusts the console's self-signed certificate.
-        ///
-        /// # Errors
-        /// [`UnifiError::WebSocket`] if the crypto provider does not support
-        /// the default protocol versions.
-        pub fn new() -> Result<Self> {
-            let tls = rustls::ClientConfig::builder_with_provider(ring_provider())
-                .with_safe_default_protocol_versions()
-                .map_err(|e| UnifiError::WebSocket(e.to_string()))?
-                .dangerous()
-                .with_custom_certificate_verifier(Arc::new(no_verify::NoVerify::new()))
-                .with_no_client_auth();
-            Ok(Self { tls: Arc::new(tls) })
+        /// Build a connector that talks to the console with this certificate
+        /// and to nobody else.
+        #[must_use]
+        pub fn trusting(certificate: &Arc<ConsoleCertificate>) -> Self {
+            Self {
+                tls: certificate.client().map(Arc::new),
+            }
         }
     }
 
-    /// The crypto provider the connector's TLS configuration is built with:
-    /// the ring provider of rustls.
-    ///
-    /// rustls marks this constructor as deprecated since 0.23.48 ("no support
-    /// for post-quantum algorithms") and has no other constructor for the ring
-    /// provider before 0.24, where the provider moves to a crate of its own.
-    #[expect(
-        deprecated,
-        reason = "the only constructor of the ring provider in rustls 0.23"
-    )]
-    fn ring_provider() -> Arc<rustls::crypto::CryptoProvider> {
-        Arc::new(rustls::crypto::ring::default_provider())
-    }
+    /// How long a console may take to open a stream of messages.
+    const CONNECT_LIMIT: Duration = Duration::from_secs(10);
+
+    /// How long a stream may be silent before the console is asked whether it
+    /// is still there, and how long it may take to answer. aiounifi asks every
+    /// 15 seconds and py-unifi-access every 30 (both MIT).
+    const SILENCE: Duration = Duration::from_secs(20);
+    const ANSWER: Duration = Duration::from_secs(10);
+
+    /// How long a message may be. The longest that a console sends is one
+    /// device with everything about it.
+    const LONGEST: usize = 4 * 1024 * 1024;
+
+    /// So much is read from a connection at once, and kept for it as long as it
+    /// lasts.
+    const READ_AT_ONCE: usize = 4 * 1024;
 
     /// The live connection: a tungstenite stream mapped to [`WsMessage`].
+    ///
+    /// A console that has gone without a word is noticed: when nothing comes for
+    /// a while it is asked, and when it does not answer the connection is over.
     pub struct TungsteniteConnection {
         stream: WebSocketStream<MaybeTlsStream<TcpStream>>,
+        /// When the silence has lasted too long.
+        until: Instant,
+        /// Whether the console has been asked since it said something.
+        is_asked: bool,
+    }
+
+    /// The error for a connection that could not be made, with the status the
+    /// console has answered if it has.
+    fn refused(error: Error) -> UnifiError {
+        match error {
+            Error::Http(response) => {
+                let status = response.status().as_u16();
+                UnifiError::from_status(status, format!("HTTP {status}"))
+            }
+            other => UnifiError::WebSocket(other.to_string()),
+        }
     }
 
     fn to_ws(message: Message) -> Option<WsMessage> {
@@ -395,9 +433,25 @@ mod real {
     impl WsConnection for TungsteniteConnection {
         async fn recv(&mut self) -> Result<Option<WsMessage>> {
             loop {
-                match self.stream.next().await {
+                let Ok(next) = timeout_at(self.until, self.stream.next()).await else {
+                    if self.is_asked {
+                        let gone = "the console does not answer any more";
+                        return Err(UnifiError::WebSocket(gone.to_owned()));
+                    }
+                    self.is_asked = true;
+                    self.until = Instant::now() + ANSWER;
+                    let question = self.stream.send(Message::Ping(Vec::new().into()));
+                    if !matches!(timeout_at(self.until, question).await, Ok(Ok(()))) {
+                        let gone = "nothing can be sent to the console any more";
+                        return Err(UnifiError::WebSocket(gone.to_owned()));
+                    }
+                    continue;
+                };
+                match next {
                     None => return Ok(None),
                     Some(Ok(msg)) => {
+                        self.is_asked = false;
+                        self.until = Instant::now() + SILENCE;
                         if let Some(m) = to_ws(msg) {
                             return Ok(Some(m));
                         }
@@ -440,90 +494,77 @@ mod real {
                     .map_err(|e| UnifiError::WebSocket(format!("bad header value: {e}")))?;
                 req.headers_mut().insert(header, val);
             }
-            let connector = Connector::Rustls(Arc::clone(&self.tls));
-            let (stream, _resp) =
-                tokio_tungstenite::connect_async_tls_with_config(req, None, false, Some(connector))
-                    .await
-                    .map_err(|e| UnifiError::WebSocket(e.to_string()))?;
-            Ok(Box::new(TungsteniteConnection { stream }))
-        }
-    }
-
-    /// A rustls certificate verifier that accepts any server certificate — the
-    /// LAN-appliance trust posture (no public CA brokers a self-signed console
-    /// cert; Charter §9 keeps us off the cloud that otherwise would). No
-    /// `unsafe` is involved.
-    mod no_verify {
-        use rustls::client::danger::{
-            HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
-        };
-        use rustls::crypto::{
-            WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature,
-        };
-        use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-        use rustls::{DigitallySignedStruct, Error, SignatureScheme};
-
-        #[derive(Debug)]
-        pub struct NoVerify {
-            algorithms: WebPkiSupportedAlgorithms,
-        }
-
-        impl NoVerify {
-            pub fn new() -> Self {
-                // The same provider the connector's own config is built with.
-                Self {
-                    algorithms: super::ring_provider().signature_verification_algorithms,
-                }
-            }
-        }
-
-        impl ServerCertVerifier for NoVerify {
-            fn verify_server_cert(
-                &self,
-                _end_entity: &CertificateDer<'_>,
-                _intermediates: &[CertificateDer<'_>],
-                _server_name: &ServerName<'_>,
-                _ocsp_response: &[u8],
-                _now: UnixTime,
-            ) -> Result<ServerCertVerified, Error> {
-                Ok(ServerCertVerified::assertion())
-            }
-
-            fn verify_tls12_signature(
-                &self,
-                message: &[u8],
-                cert: &CertificateDer<'_>,
-                dss: &DigitallySignedStruct,
-            ) -> Result<HandshakeSignatureValid, Error> {
-                verify_tls12_signature(message, cert, dss, &self.algorithms)
-            }
-
-            fn verify_tls13_signature(
-                &self,
-                message: &[u8],
-                cert: &CertificateDer<'_>,
-                dss: &DigitallySignedStruct,
-            ) -> Result<HandshakeSignatureValid, Error> {
-                verify_tls13_signature(message, cert, dss, &self.algorithms)
-            }
-
-            fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-                self.algorithms.supported_schemes()
-            }
+            let tls = self.tls.clone();
+            let tls = tls.map_err(|e| UnifiError::WebSocket(format!("tls: {e}")))?;
+            let connector = Connector::Rustls(tls);
+            let limits = WebSocketConfig::default()
+                .read_buffer_size(READ_AT_ONCE)
+                .max_message_size(Some(LONGEST))
+                .max_frame_size(Some(LONGEST));
+            // Without the delay that TCP puts between small packets.
+            let connecting = tokio_tungstenite::connect_async_tls_with_config(
+                req,
+                Some(limits),
+                true,
+                Some(connector),
+            );
+            let (stream, _resp) = timeout(CONNECT_LIMIT, connecting)
+                .await
+                .map_err(|_| UnifiError::Transport("the console does not answer".into()))?
+                .map_err(refused)?;
+            Ok(Box::new(TungsteniteConnection {
+                stream,
+                until: Instant::now() + SILENCE,
+                is_asked: false,
+            }))
         }
     }
 
     #[cfg(test)]
     mod tests {
-        use super::TungsteniteConnector;
-        use super::no_verify::NoVerify;
+        use super::{TungsteniteConnector, WsConnector, WsRequest};
         use crate::error::UnifiError;
+        use crate::tls::ConsoleCertificate;
+        use futures_util::StreamExt;
         use rustls::client::danger::ServerCertVerifier;
+        use tokio::net::TcpListener;
+        use tokio_tungstenite::accept_async;
+        use tokio_tungstenite::tungstenite::Message;
+
+        type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
+
+        /// The other end is there and says nothing, not even that it is there.
+        #[tokio::test]
+        async fn a_console_that_has_gone_without_a_word_is_noticed() -> TestResult {
+            let listener = TcpListener::bind("127.0.0.1:0").await?;
+            let request = WsRequest {
+                url: format!("ws://{}/", listener.local_addr()?),
+                headers: Vec::new(),
+            };
+            let connector = TungsteniteConnector::trusting(&ConsoleCertificate::first());
+            let console = async {
+                let (guest, _) = listener.accept().await?;
+                accept_async(guest).await.map_err(std::io::Error::other)
+            };
+            let (stream, console) = tokio::join!(connector.connect(request), console);
+            let (mut stream, mut console) = (stream?, console?);
+            // From here on nothing comes any more, so the clock runs by itself.
+            tokio::time::pause();
+            let begun = tokio::time::Instant::now();
+            let heard = stream.recv().await;
+            assert!(matches!(heard, Err(UnifiError::WebSocket(_))), "{heard:?}");
+            assert_eq!(begun.elapsed().as_secs(), 30);
+            // It was asked first.
+            tokio::time::resume();
+            let question = console.next().await.ok_or("nothing")??;
+            assert!(matches!(question, Message::Ping(_)), "{question:?}");
+            Ok(())
+        }
 
         #[test]
-        fn the_connector_offers_the_ring_provider_defaults() -> Result<(), UnifiError> {
-            let connector = TungsteniteConnector::new()?;
-            let provider = connector.tls.crypto_provider();
+        fn the_connector_offers_the_ring_provider_defaults() -> Result<(), rustls::Error> {
+            let tls = TungsteniteConnector::trusting(&ConsoleCertificate::first()).tls?;
+            let provider = tls.crypto_provider();
             let groups: Vec<_> = provider.kx_groups.iter().map(|g| g.name()).collect();
             let ring_groups: Vec<_> = rustls::crypto::ring::DEFAULT_KX_GROUPS
                 .iter()
@@ -539,14 +580,14 @@ mod real {
 
         #[test]
         fn the_verifier_accepts_the_signature_schemes_of_the_connector_provider()
-        -> Result<(), UnifiError> {
-            let connector = TungsteniteConnector::new()?;
-            let provider_schemes = connector
-                .tls
+        -> Result<(), rustls::Error> {
+            let certificate = ConsoleCertificate::first();
+            let provider_schemes = TungsteniteConnector::trusting(&certificate)
+                .tls?
                 .crypto_provider()
                 .signature_verification_algorithms
                 .supported_schemes();
-            let schemes = NoVerify::new().supported_verify_schemes();
+            let schemes = certificate.supported_verify_schemes();
             assert_ne!(schemes, Vec::<rustls::SignatureScheme>::new());
             assert_eq!(schemes, provider_schemes);
             Ok(())
@@ -590,10 +631,32 @@ mod tests {
         );
     }
 
+    /// The key of a console opens the stream as well, without any cookie.
+    #[test]
+    fn network_ws_request_carries_the_key() {
+        let session = Session::from_api_key("the-key");
+        let request = WsRequest::network_events(&Console::unifi_os("h"), "default", &session);
+        let key = ("X-API-KEY".to_string(), "the-key".to_string());
+        assert_eq!(request.headers, [key]);
+        assert!(!format!("{request:?}").contains("the-key"));
+    }
+
     #[test]
     fn protect_ws_request_url() {
         let req = WsRequest::protect_updates(&Console::unifi_os("h"), &Session::new());
         assert_eq!(req.url, "wss://h:443/proxy/protect/ws/updates");
+    }
+
+    #[test]
+    fn what_is_printed_of_a_message_is_how_long_it_is() {
+        for (message, expected) in [
+            (WsMessage::Text("Kestrel".to_owned()), "Text(7 bytes)"),
+            (WsMessage::Binary(vec![77, 78]), "Binary(2 bytes)"),
+            (WsMessage::Ping(vec![77]), "Ping(1 bytes)"),
+            (WsMessage::Close, "Close"),
+        ] {
+            assert_eq!(format!("{message:?}"), expected);
+        }
     }
 
     #[tokio::test]
@@ -664,10 +727,9 @@ mod tests {
     }
 
     #[test]
-    fn real_connector_constructs() -> Result<()> {
+    fn real_connector_constructs() {
         // Build the real connector (exercises the rustls dangerous config path);
         // an actual connect needs a live console, covered by integration only.
-        let _c = TungsteniteConnector::new()?;
-        Ok(())
+        let _c = TungsteniteConnector::trusting(&crate::tls::ConsoleCertificate::first());
     }
 }

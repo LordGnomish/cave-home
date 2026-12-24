@@ -76,9 +76,26 @@ pub enum Command {
         bridge: Option<String>,
         flags: Box<ConfigLayer>,
     },
+    /// Sign in with the maker of the heat pump, or forget the sign-in.
+    Vicare {
+        what: SignInOrOut,
+        flags: Box<ConfigLayer>,
+    },
     /// Give the home that runs an order: `words`, for the part `to`
     /// ([`crate::orders`]).
     Order {
+        to: &'static str,
+        words: Vec<String>,
+        /// What the person is asked first. The answers are the last words. They
+        /// are none of the command line, which everybody on this computer can
+        /// read.
+        asks: &'static [&'static str],
+        flags: Box<ConfigLayer>,
+    },
+    /// The same, for an order that cannot be taken back. The home says what it
+    /// would do, and does it when a person agrees: that is [`AGREED`] behind the
+    /// words.
+    OrderAfterAsking {
         to: &'static str,
         words: Vec<String>,
         flags: Box<ConfigLayer>,
@@ -91,6 +108,9 @@ pub enum Command {
         to: String,
         flags: Box<ConfigLayer>,
     },
+    /// Show what is on the Wi-Fi of the `UniFi` console, for whoever chooses whom
+    /// the home follows.
+    UnifiPhones { flags: Box<ConfigLayer> },
     /// Print the resolved configuration.
     ConfigShow,
     /// Join this node to an existing home (carries the invite the wizard
@@ -134,6 +154,13 @@ pub enum Command {
     Version,
     /// Print help. `topic` is `None` for the top-level help.
     Help { topic: Option<String> },
+}
+
+/// What a person wants of the account with the maker of the heat pump.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignInOrOut {
+    In,
+    Out,
 }
 
 /// What [`Command::Found`] does.
@@ -246,6 +273,9 @@ pub fn parse(argv: &[String]) -> Result<Command, ParseError> {
         "certificate" => parse_certificate(rest),
         "found" => parse_found(rest),
         "hue" => parse_hue(rest),
+        "matter" => parse_matter(rest),
+        "unifi" => parse_unifi(rest),
+        "vicare" => parse_vicare(rest),
         "zigbee" => parse_zigbee(rest),
         "history" => parse_history(rest),
         "status" => no_args(rest, Command::Status),
@@ -381,6 +411,8 @@ enum Look {
     Find,
     /// At the bridge that is named.
     Forget,
+    /// At what is on the Wi-Fi.
+    Phones,
 }
 
 /// `--data-dir`, which is that of `run`, and one file or none for the rules, or the
@@ -398,6 +430,7 @@ fn parse_look(rest: &[String], look: Look) -> Result<Command, ParseError> {
                     Look::Rules => "check-automations",
                     Look::Settings => "check-config",
                     Look::Pair | Look::Find | Look::Forget => "hue",
+                    Look::Phones => "unifi",
                 };
                 return Ok(Command::Help {
                     topic: Some(topic.to_string()),
@@ -428,6 +461,7 @@ fn parse_look(rest: &[String], look: Look) -> Result<Command, ParseError> {
             ask_hue,
             flags,
         },
+        Look::Phones => Command::UnifiPhones { flags },
         Look::Find => Command::FindHue { ask_hue, flags },
         Look::Forget => Command::ForgetHue {
             bridge: file,
@@ -519,6 +553,124 @@ fn parse_hue(rest: &[String]) -> Result<Command, ParseError> {
     }
 }
 
+/// The word that says in an order that a person has agreed.
+pub const AGREED: &str = "--yes";
+
+/// Whether somebody who was asked has said yes with this line.
+#[must_use]
+pub fn agrees(answer: &str) -> bool {
+    matches!(answer.trim().to_lowercase().as_str(), "y" | "yes")
+}
+
+/// What a person types who adds a Matter device.
+const CODE: &[&str] = &["The code of the device: "];
+
+/// What a person wants of the Matter devices. The words are for the adapter in
+/// the home that runs, which knows whether they are right.
+fn parse_matter(rest: &[String]) -> Result<Command, ParseError> {
+    let Some((sub, tail)) = rest.split_first() else {
+        return Err(ParseError::MissingArgument(
+            "matter action (add, devices or remove)",
+        ));
+    };
+    let help = || Command::Help {
+        topic: Some("matter".to_string()),
+    };
+    let sub = sub.as_str();
+    if is_help_flag(sub) {
+        return Ok(help());
+    }
+    if !matches!(sub, "add" | "devices" | "remove") {
+        return Err(ParseError::UnknownCommand(format!("matter {sub}")));
+    }
+    let mut flags = ConfigLayer::empty(Layer::Flags);
+    let (mut names, mut has_agreed) = (Vec::new(), false);
+    let mut it = tail.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "-h" | "--help" => return Ok(help()),
+            "--data-dir" => flags.data_dir = Some(take(&mut it, arg)?),
+            AGREED if sub == "remove" => has_agreed = true,
+            other if other.starts_with('-') => {
+                return Err(ParseError::UnknownFlag(other.to_string()));
+            }
+            // The digits often stand on the box in groups.
+            other if sub == "add" || (sub == "remove" && names.is_empty()) => names.push(other),
+            other => return Err(ParseError::UnexpectedArgument(other.to_string())),
+        }
+    }
+    if names.is_empty() && sub == "remove" {
+        return Err(ParseError::MissingArgument(
+            "device: `cave-home matter devices` shows them",
+        ));
+    }
+    let is_to_be_typed = names.is_empty() && sub == "add";
+    let name = Some(names.join(" ")).filter(|name| !name.is_empty());
+    let agreed = has_agreed.then(|| AGREED.to_string());
+    let words = [Some(sub.to_string()), name, agreed];
+    let words = words.into_iter().flatten().collect();
+    let (to, flags) = ("matter", Box::new(flags));
+    Ok(if sub == "remove" && !has_agreed {
+        Command::OrderAfterAsking { to, words, flags }
+    } else {
+        Command::Order {
+            to,
+            words,
+            asks: if is_to_be_typed { CODE } else { &[] },
+            flags,
+        }
+    })
+}
+
+fn parse_unifi(rest: &[String]) -> Result<Command, ParseError> {
+    let Some((sub, tail)) = rest.split_first() else {
+        return Err(ParseError::MissingArgument("unifi action (phones)"));
+    };
+    match sub.as_str() {
+        "phones" => parse_look(tail, Look::Phones),
+        other if is_help_flag(other) => Ok(Command::Help {
+            topic: Some("unifi".to_string()),
+        }),
+        other => Err(ParseError::UnknownCommand(format!("unifi {other}"))),
+    }
+}
+
+fn parse_vicare(rest: &[String]) -> Result<Command, ParseError> {
+    let Some((sub, tail)) = rest.split_first() else {
+        return Err(ParseError::MissingArgument(
+            "vicare action (sign-in or sign-out)",
+        ));
+    };
+    let help = || Command::Help {
+        topic: Some("vicare".to_string()),
+    };
+    let what = match sub.as_str() {
+        "sign-in" => SignInOrOut::In,
+        "sign-out" => SignInOrOut::Out,
+        other if is_help_flag(other) => return Ok(help()),
+        other => return Err(ParseError::UnknownCommand(format!("vicare {other}"))),
+    };
+    let mut flags = ConfigLayer::empty(Layer::Flags);
+    let mut it = tail.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "-h" | "--help" => return Ok(help()),
+            "--data-dir" => flags.data_dir = Some(take(&mut it, arg)?),
+            other if other.starts_with('-') => {
+                return Err(ParseError::UnknownFlag(other.to_string()));
+            }
+            other => return Err(ParseError::UnexpectedArgument(other.to_string())),
+        }
+    }
+    Ok(Command::Vicare {
+        what,
+        flags: Box::new(flags),
+    })
+}
+
+/// What is on the label of a device that joins with a code.
+const LABEL: &[&str] = &["The code on the label: ", "The address on the label: "];
+
 /// What a person wants of the Zigbee network. The words are for the adapter in
 /// the home that runs, which knows whether they are right.
 fn parse_zigbee(rest: &[String]) -> Result<Command, ParseError> {
@@ -538,14 +690,13 @@ fn parse_zigbee(rest: &[String]) -> Result<Command, ParseError> {
         return Err(ParseError::UnknownCommand(format!("zigbee {sub}")));
     }
     let mut flags = ConfigLayer::empty(Layer::Flags);
-    let (mut code, mut address, mut entity, mut agreed) = (None, None, None, None);
+    let (mut has_code, mut entity, mut agreed) = (false, None, None);
     let mut it = tail.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "-h" | "--help" => return Ok(help()),
             "--data-dir" => flags.data_dir = Some(take(&mut it, arg)?),
-            "--code" if sub == "join" => code = Some(take(&mut it, arg)?),
-            "--address" if sub == "join" => address = Some(take(&mut it, arg)?),
+            "--code" if sub == "join" => has_code = true,
             "--forget-devices" if sub == "new-network" => agreed = Some(arg.clone()),
             other if other.starts_with('-') => {
                 return Err(ParseError::UnknownFlag(other.to_string()));
@@ -554,23 +705,16 @@ fn parse_zigbee(rest: &[String]) -> Result<Command, ParseError> {
             other => return Err(ParseError::UnexpectedArgument(other.to_string())),
         }
     }
-    let missing = match (sub, &code, &address, &entity) {
-        ("join", Some(_), None, _) => {
-            Some("device has this code: `--address` with the address on the label")
-        }
-        ("join", None, Some(_), _) => {
-            Some("code the device with this address has: `--code` with the code on the label")
-        }
-        ("remove", _, _, None) => Some("device: `cave-home zigbee devices` shows them"),
-        _ => None,
-    };
-    if let Some(what) = missing {
-        return Err(ParseError::MissingArgument(what));
+    if sub == "remove" && entity.is_none() {
+        return Err(ParseError::MissingArgument(
+            "device: `cave-home zigbee devices` shows them",
+        ));
     }
-    let words = [Some(sub.to_string()), code, address, entity, agreed];
+    let words = [Some(sub.to_string()), entity, agreed];
     Ok(Command::Order {
         to: "zigbee",
         words: words.into_iter().flatten().collect(),
+        asks: if has_code { LABEL } else { &[] },
         flags: Box::new(flags),
     })
 }
@@ -1079,6 +1223,78 @@ cave-home hue pair — make your Hue bridge a part of your home
                          you say otherwise)
 ";
 
+/// The page about Matter devices.
+const MATTER_PAGE: &str = "\
+cave-home matter — add Matter devices to your home, or remove them
+
+  The device has to be in your network already: at the cable, in your Wi-Fi,
+  or shared by the app that it is in now. The home has to run while you use
+  these commands, and they are for the user it runs as: if the system started
+  your home, put `sudo` in front.
+
+  matter add               add a device. It asks for the code: the digits on
+                           the box or in the app of the device, or the text of
+                           the square code, which begins with MT:. Once begun,
+                           it goes on if you press Ctrl-C
+  matter add <code>        the same without a question. Others who use this
+                           computer can see the code while it runs
+  matter devices           show your Matter devices, and which of them cannot
+                           be reached
+  matter remove <device>   remove a device and everything that belongs to it.
+                           One of its names is enough, light.porch for example.
+                           It says first what goes with it, and asks
+
+  Options:
+    --yes                only with remove: do not ask
+    --data-dir <path>    where your home's data is (/var/lib/cave-home unless
+                         you say otherwise)
+
+  If a device is not found: a code often works for some minutes only. Switch the
+  device off and on, or let its app show you a new code.
+";
+
+/// The page about the phones that a `UniFi` console knows.
+const UNIFI_PAGE: &str = "\
+cave-home unifi phones — see which phones are on the Wi-Fi of your UniFi console
+
+  Your home follows only the phones that stand in its settings. This command
+  shows what is on the Wi-Fi at this moment, with the lines to copy for each.
+  Take only those of the people who have agreed.
+
+  The console has to stand in the file configuration.yaml already, below
+  `unifi:`: its address, and the name and the password for your home.
+
+  Your home can keep running. Its files are for the user it runs as: if the
+  system started your home, put `sudo` in front.
+
+  Options:
+    --data-dir <path>    where your home's data is (/var/lib/cave-home unless
+                         you say otherwise)
+";
+
+/// The page about the heat pump.
+const VICARE_PAGE: &str = "\
+cave-home vicare — the account with the maker of your heat pump, Viessmann
+
+  The settings of your home need `vicare:` with your `client_id` first. The
+  page docs/devices/heat-pump.md says how to get it.
+
+  vicare sign-in     sign in once. The command shows an address: open it in
+                     any browser and sign in there. Then the browser goes to
+                     another address. If it cannot show that page, copy the
+                     whole address and paste it here
+  vicare sign-out    forget the sign-in. Your home asks the maker nothing any
+                     more. Switch extra heat off before
+
+  A home that has read `vicare:` at its start finds the sign-in within a
+  minute. It never sees your password. Its files are for the user it runs
+  as: if the system started your home, put `sudo` in front.
+
+  Options:
+    --data-dir <path>    where your home's data is (/var/lib/cave-home unless
+                         you say otherwise)
+";
+
 /// The page about Zigbee devices.
 const ZIGBEE_PAGE: &str = "\
 cave-home zigbee — let Zigbee devices join your home, or remove them
@@ -1095,15 +1311,16 @@ cave-home zigbee — let Zigbee devices join your home, or remove them
   zigbee devices           show your Zigbee devices, and which of them cannot
                            be reached
   zigbee remove <device>   remove a device and everything that belongs to it.
-                           One of its names is enough, light.porch for example
+                           One of its names is enough, light.porch for example,
+                           or its address if it has none
   zigbee new-network       begin again, if your stick is broken or has the
                            network of another home. It says first what you lose
 
   Options:
-    --code <code>        only with join: let one device in, with the code on
-                         its label
-    --address <address>  only with join, and with a code: the address of the
-                         device, 16 digits from 0 to F on the same label
+    --code               only with join: let one device in, with the code on
+                         its label. The command asks for the code, and for the
+                         address of the device: 16 digits from 0 to F on the
+                         same label.
     --data-dir <path>    where your home's data is (/var/lib/cave-home unless
                          you say otherwise)
 
@@ -1160,6 +1377,9 @@ pub fn help_text(topic: Option<&str>) -> String {
         Some("certificate") => CERTIFICATE_PAGE.to_string(),
         Some("found") => FOUND_PAGE.to_string(),
         Some("hue") => HUE_PAGE.to_string(),
+        Some("matter") => MATTER_PAGE.to_string(),
+        Some("unifi") => UNIFI_PAGE.to_string(),
+        Some("vicare") => VICARE_PAGE.to_string(),
         Some("zigbee") => ZIGBEE_PAGE.to_string(),
         Some("history") => HISTORY_PAGE.to_string(),
         Some("server" | "serve") => role_page(ServeRole::Server),
@@ -1213,6 +1433,11 @@ cave-home — your home, in one place
     hue pair           make your Hue bridge a part of your home
     hue find           show the Hue bridges in your network
     hue forget         have your home forget a Hue bridge
+    matter add         add a Matter device to your home
+    matter devices     show your Matter devices
+    matter remove      remove a Matter device
+    unifi phones       see which phones are on the Wi-Fi of your UniFi console
+    vicare sign-in     let your home ask the maker of your heat pump
     zigbee join        let a Zigbee device join your home
     zigbee devices     show your Zigbee devices
     zigbee remove      remove a Zigbee device
@@ -1624,6 +1849,105 @@ mod tests {
     }
 
     #[test]
+    fn what_a_person_wants_of_matter_goes_to_the_home() -> TestResult {
+        let flags = |data_dir: Option<&str>| {
+            let mut flags = ConfigLayer::empty(Layer::Flags);
+            flags.data_dir = data_dir.map(str::to_string);
+            Box::new(flags)
+        };
+        let order = |words: &[&str], data_dir| Command::Order {
+            to: "matter",
+            words: argv(words),
+            asks: &[],
+            flags: flags(data_dir),
+        };
+        let cases: [(&[&str], Command); 7] = [
+            // The digits as they stand on the box, in one piece or in several.
+            (
+                &["add", "3497-011-2332"],
+                order(&["add", "3497-011-2332"], None),
+            ),
+            (
+                &["add", "3497", "011", "--data-dir", "/srv/ch", "2332"],
+                order(&["add", "3497 011 2332"], Some("/srv/ch")),
+            ),
+            (&["add", "MT:Y.K9"], order(&["add", "MT:Y.K9"], None)),
+            // Without it somebody is asked: what stands in a command is in the
+            // list of programs, and in what the shell remembers.
+            (
+                &["add", "--data-dir", "/srv/ch"],
+                Command::Order {
+                    to: "matter",
+                    words: argv(&["add"]),
+                    asks: CODE,
+                    flags: flags(Some("/srv/ch")),
+                },
+            ),
+            (&["devices"], order(&["devices"], None)),
+            (
+                &["remove", "light.porch"],
+                Command::OrderAfterAsking {
+                    to: "matter",
+                    words: argv(&["remove", "light.porch"]),
+                    flags: flags(None),
+                },
+            ),
+            (
+                &["remove", "--yes", "light.porch"],
+                order(&["remove", "light.porch", "--yes"], None),
+            ),
+        ];
+        for (arguments, expected) in cases {
+            let line = [&["matter"], arguments].concat();
+            assert_eq!(parse(&argv(&line))?, expected, "{line:?}");
+        }
+        let topic = Some("matter".to_string());
+        assert_eq!(
+            parse(&argv(&["matter", "--help"]))?,
+            Command::Help { topic }
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_yes_is_a_yes() {
+        for answer in ["y\n", "yes\r\n", " Yes "] {
+            assert!(agrees(answer), "{answer:?}");
+        }
+        for answer in ["", "\n", "n", "no", "yesterday", "y n"] {
+            assert!(!agrees(answer), "{answer:?}");
+        }
+    }
+
+    #[test]
+    fn an_order_for_matter_is_complete_and_has_nothing_else() {
+        let refused = |arguments: &[&str]| parse(&argv(&[&["matter"], arguments].concat())).err();
+        for arguments in [&[][..], &["remove"], &["remove", "--yes"]] {
+            let error = refused(arguments);
+            assert!(
+                matches!(error, Some(ParseError::MissingArgument(_))),
+                "{arguments:?}: {error:?}"
+            );
+        }
+        assert_eq!(
+            refused(&["leave"]),
+            Some(ParseError::UnknownCommand("matter leave".to_string()))
+        );
+        for arguments in [["add", "--yes"], ["devices", "--yes"]] {
+            assert_eq!(
+                refused(&arguments),
+                Some(ParseError::UnknownFlag("--yes".to_string()))
+            );
+        }
+        for arguments in [&["devices", "lamp"][..], &["remove", "a", "lamp"]] {
+            assert_eq!(
+                refused(arguments),
+                Some(ParseError::UnexpectedArgument("lamp".to_string()))
+            );
+        }
+    }
+
+    #[test]
     fn what_a_person_wants_of_zigbee_goes_to_the_home() -> TestResult {
         let order = |words: &[&str], data_dir: Option<&str>| {
             let mut flags = ConfigLayer::empty(Layer::Flags);
@@ -1631,8 +1955,15 @@ mod tests {
             Command::Order {
                 to: "zigbee",
                 words: argv(words),
+                asks: &[],
                 flags: Box::new(flags),
             }
+        };
+        let with_a_code = Command::Order {
+            to: "zigbee",
+            words: argv(&["join"]),
+            asks: LABEL,
+            flags: Box::new(ConfigLayer::empty(Layer::Flags)),
         };
         let cases: [(&[&str], Command); 7] = [
             (&["join"], order(&["join"], None)),
@@ -1640,10 +1971,7 @@ mod tests {
                 &["join", "--data-dir", "/srv/ch"],
                 order(&["join"], Some("/srv/ch")),
             ),
-            (
-                &["join", "--address", "00a1", "--code", "83 fe"],
-                order(&["join", "83 fe", "00a1"], None),
-            ),
+            (&["join", "--code"], with_a_code),
             (&["devices"], order(&["devices"], None)),
             (
                 &["remove", "light.porch"],
@@ -1670,18 +1998,18 @@ mod tests {
     #[test]
     fn an_order_for_zigbee_is_complete_and_has_nothing_else() {
         let refused = |arguments: &[&str]| parse(&argv(&[&["zigbee"], arguments].concat())).err();
-        for arguments in [
-            &[][..],
-            &["remove"],
-            &["join", "--code", "83 fe"],
-            &["join", "--address", "00a1"],
-        ] {
+        for arguments in [&[][..], &["remove"]] {
             let error = refused(arguments);
             assert!(
                 matches!(error, Some(ParseError::MissingArgument(_))),
                 "{arguments:?}: {error:?}"
             );
         }
+        // Everybody on this computer can read a command line.
+        assert_eq!(
+            refused(&["join", "--code", "83 fe"]),
+            Some(ParseError::UnexpectedArgument("83 fe".to_string()))
+        );
         assert_eq!(
             refused(&["leave"]),
             Some(ParseError::UnknownCommand("zigbee leave".to_string()))
@@ -1948,6 +2276,11 @@ mod tests {
             "hue pair",
             "hue find",
             "hue forget",
+            "matter add",
+            "matter devices",
+            "matter remove",
+            "unifi phones",
+            "vicare sign-in",
             "config show",
             "backup",
             "restore",
@@ -1972,6 +2305,9 @@ mod tests {
             "check-config",
             "found",
             "hue",
+            "matter",
+            "unifi",
+            "vicare",
             "zigbee",
             "config",
             "version",
@@ -2216,7 +2552,7 @@ mod tests {
 
     #[test]
     fn every_command_shows_a_page_of_its_own_when_it_is_asked_for_help() -> TestResult {
-        let commands: [(&[&str], &str); 27] = [
+        let commands: [(&[&str], &str); 33] = [
             (&["run"], "run"),
             (&["devices"], "devices"),
             (&["check-automations"], "check-automations"),
@@ -2228,6 +2564,12 @@ mod tests {
             (&["hue", "pair"], "hue"),
             (&["hue", "find"], "hue"),
             (&["hue", "forget"], "hue"),
+            (&["matter"], "matter"),
+            (&["matter", "add"], "matter"),
+            (&["unifi"], "unifi"),
+            (&["unifi", "phones"], "unifi"),
+            (&["vicare"], "vicare"),
+            (&["vicare", "sign-in"], "vicare"),
             (&["zigbee"], "zigbee"),
             (&["zigbee", "join"], "zigbee"),
             (&["server"], "server"),
@@ -2275,6 +2617,9 @@ mod tests {
             Some("check-config"),
             Some("certificate"),
             Some("hue"),
+            Some("matter"),
+            Some("unifi"),
+            Some("vicare"),
             Some("zigbee"),
             Some("server"),
             Some("agent"),
@@ -2423,6 +2768,44 @@ mod tests {
     }
 
     #[test]
+    fn somebody_signs_in_with_the_maker_and_out_again() -> TestResult {
+        for (word, what) in [("sign-in", SignInOrOut::In), ("sign-out", SignInOrOut::Out)] {
+            let mut flags = ConfigLayer::empty(Layer::Flags);
+            let command = parse(&argv(&["vicare", word]))?;
+            let expected = |flags: &ConfigLayer| Command::Vicare {
+                what,
+                flags: Box::new(flags.clone()),
+            };
+            assert_eq!(command, expected(&flags));
+            flags.data_dir = Some("/srv/ch".to_string());
+            let command = parse(&argv(&["vicare", word, "--data-dir", "/srv/ch"]))?;
+            assert_eq!(command, expected(&flags));
+        }
+        for (arguments, expected) in [
+            (
+                &[][..],
+                ParseError::MissingArgument("vicare action (sign-in or sign-out)"),
+            ),
+            (
+                &["pair"],
+                ParseError::UnknownCommand("vicare pair".to_string()),
+            ),
+            (
+                &["sign-in", "a-name"],
+                ParseError::UnexpectedArgument("a-name".to_string()),
+            ),
+            (
+                &["sign-in", "--password"],
+                ParseError::UnknownFlag("--password".to_string()),
+            ),
+        ] {
+            let line = [&["vicare"], arguments].concat();
+            assert_eq!(parse(&argv(&line)).err(), Some(expected), "{arguments:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn what_was_found_is_shown_and_ignored_one_thing_at_a_time() -> TestResult {
         let parsed = |arguments: &[&str]| parse(&argv(&[&["found"], arguments].concat()));
         let mut flags = Box::new(ConfigLayer::empty(Layer::Flags));
@@ -2450,6 +2833,34 @@ mod tests {
             (&["--port"], ParseError::UnknownFlag("--port".to_string())),
         ] {
             assert_eq!(parsed(arguments).err(), Some(error), "{arguments:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_phones_of_a_console_are_shown() -> TestResult {
+        let parsed = |arguments: &[&str]| parse(&argv(&[&["unifi"], arguments].concat()));
+        let mut flags = ConfigLayer::empty(Layer::Flags);
+        flags.data_dir = Some("/srv/ch".to_string());
+        let command = Command::UnifiPhones {
+            flags: Box::new(flags),
+        };
+        assert_eq!(parsed(&["phones", "--data-dir", "/srv/ch"])?, command);
+        for (arguments, expected) in [
+            (
+                &[][..],
+                ParseError::MissingArgument("unifi action (phones)"),
+            ),
+            (
+                &["phones", "192.0.2.1"],
+                ParseError::UnexpectedArgument("192.0.2.1".to_string()),
+            ),
+            (
+                &["doors"],
+                ParseError::UnknownCommand("unifi doors".to_string()),
+            ),
+        ] {
+            assert_eq!(parsed(arguments).err(), Some(expected), "{arguments:?}");
         }
         Ok(())
     }

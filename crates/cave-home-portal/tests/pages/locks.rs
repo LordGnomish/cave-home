@@ -109,6 +109,42 @@ fn the_page_of_a_lock_asks_for_its_code() -> TestResult {
     Ok(())
 }
 
+/// Some locks want the code for opening alone, and take a call without one: to
+/// lock is one press then, on the tile as well.
+#[test]
+fn a_lock_that_locks_without_a_code_has_the_button_for_it() -> TestResult {
+    let theme = Theme::cave_home_default();
+    let words = |place: &Element| -> Vec<String> {
+        let forms = place.all("form").into_iter();
+        let words = forms.filter_map(|form| sent(form).get("action").map(|&word| word.to_owned()));
+        words.collect()
+    };
+    for (state, on_the_tile, on_its_page) in [
+        ("locked", &[][..], &["unlock"][..]),
+        ("unlocked", &["lock"], &["lock"]),
+        ("jammed", &["lock"], &["lock", "unlock"]),
+        ("locking", &[], &[]),
+    ] {
+        let state = lock(state, r"^(?:\d{4})?$").with_string("code_may_be_empty", "yes");
+        let tile = html::fragment(&pages(&theme, Lang::En).tile(&door(), Some(&state)))?;
+        assert_eq!(words(&tile), on_the_tile, "{state:?}");
+        let panel = panel(&state, Lang::En)?;
+        assert_eq!(words(&panel), on_its_page, "{state:?}");
+        for form in panel.all("form") {
+            let wants_a_code = sent(form).get("action") == Some(&"unlock");
+            assert_eq!(field(form).is_ok(), wants_a_code, "{state:?}");
+        }
+    }
+    let read = |word| {
+        let state = lock("jammed", r"^(?:\d{4})?$").with_string("code_may_be_empty", "yes");
+        Wish::read(Domain::Lock, &state, word, "")
+    };
+    assert_eq!(read("unlock"), Some(Wish::WithCode(ActionKind::Unlock)));
+    // This is the button of the tile.
+    assert_eq!(read("lock"), None);
+    Ok(())
+}
+
 /// Firefox asks whether it should keep what somebody has written into a field
 /// for a password, and has one password for the home then: the code of the
 /// door. No browser keeps what is in this field, none puts its words into it,

@@ -77,11 +77,6 @@ impl Findings {
                 let what = format!("`{name}` cannot be `{}`{instead}", shown(text));
                 self.problem(&node.place, what);
             }
-            // It is more than an address, and nobody but its owner needs to see it.
-            (Value::Text { text, .. }, None, _) if text.contains('@') => {
-                let what = format!("`{name}` needs {expected}, not a text");
-                self.problem(&node.place, what);
-            }
             _ => {
                 let what = format!("`{name}` needs {expected}, not {}", node.shown());
                 self.problem(&node.place, what);
@@ -116,6 +111,13 @@ fn in_order(mut list: Vec<Told>) -> Vec<Problem> {
         of(one).cmp(&of(other))
     });
     crate::problem::each_once(list.into_iter().map(|told| told.problem).collect())
+}
+
+/// Whether `text` looks like the name of a field: a few small letters. Anything
+/// else can be half of a key, and that is not repeated.
+fn is_like_a_name(text: &str) -> bool {
+    let is_small = |c: char| c.is_ascii_lowercase() || c == '_';
+    text.len() <= 40 && text.chars().all(is_small)
 }
 
 impl Display for Expected {
@@ -240,6 +242,9 @@ impl<'n> Block<'n> {
             }
             let near = did_you_mean(nearest(&field.name, known.iter().copied()));
             let what = match self.origin {
+                None if near.is_empty() && !is_like_a_name(&field.name) => {
+                    format!("this is not a field of {}", self.what)
+                }
                 None => format!(
                     "`{}` is not a field of {}{near}",
                     shown(&field.name),

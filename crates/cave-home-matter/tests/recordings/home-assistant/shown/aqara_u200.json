@@ -1,0 +1,85 @@
+{
+ "binary_sensor.aqara_smart_lock_u200_actuator": {
+  "state": "off",
+  "attributes": {
+   "friendly_name": "Aqara Smart Lock U200 Actuator"
+  }
+ },
+ "binary_sensor.aqara_smart_lock_u200_battery": {
+  "state": "off",
+  "attributes": {
+   "device_class": "battery",
+   "friendly_name": "Aqara Smart Lock U200 Battery"
+  }
+ },
+ "button.aqara_smart_lock_u200_identify": {
+  "state": "unknown",
+  "attributes": {
+   "device_class": "identify",
+   "friendly_name": "Aqara Smart Lock U200 Identify"
+  }
+ },
+ "lock.aqara_smart_lock_u200": {
+  "state": "locked",
+  "attributes": {
+   "changed_by": "Unknown",
+   "friendly_name": "Aqara Smart Lock U200",
+   "supported_features": 0
+  }
+ },
+ "number.aqara_smart_lock_u200_user_code_temporary_disable_time": {
+  "state": "60",
+  "attributes": {
+   "friendly_name": "Aqara Smart Lock U200 User code temporary disable time",
+   "max": 255,
+   "min": 1,
+   "mode": "box",
+   "step": 1,
+   "unit_of_measurement": "s"
+  }
+ },
+ "number.aqara_smart_lock_u200_wrong_code_limit": {
+  "state": "10",
+  "attributes": {
+   "friendly_name": "Aqara Smart Lock U200 Wrong code limit",
+   "max": 255,
+   "min": 1,
+   "mode": "box",
+   "step": 1
+  }
+ },
+ "select.aqara_smart_lock_u200_operating_mode": {
+  "state": "normal",
+  "attributes": {
+   "friendly_name": "Aqara Smart Lock U200 Operating mode",
+   "options": [
+    "normal",
+    "no_remote_lock_unlock"
+   ]
+  }
+ },
+ "sensor.aqara_smart_lock_u200_battery": {
+  "state": "40",
+  "attributes": {
+   "device_class": "battery",
+   "friendly_name": "Aqara Smart Lock U200 Battery",
+   "state_class": "measurement",
+   "unit_of_measurement": "%"
+  }
+ },
+ "sensor.aqara_smart_lock_u200_battery_voltage": {
+  "state": "7.4",
+  "attributes": {
+   "device_class": "voltage",
+   "friendly_name": "Aqara Smart Lock U200 Battery voltage",
+   "state_class": "measurement",
+   "unit_of_measurement": "V"
+  }
+ },
+ "switch.aqara_smart_lock_u200_one_touch_locking": {
+  "state": "off",
+  "attributes": {
+   "friendly_name": "Aqara Smart Lock U200 One-touch locking"
+  }
+ }
+}
