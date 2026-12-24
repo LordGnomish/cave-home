@@ -8,11 +8,14 @@
 use crate::support::{
     Scratch, TestResult, chosen, copies, file_of, home_tree, names, order, small_home, tree, write,
 };
-use cave_home_backup::{Backup, BackupError, check};
+use cave_home_backup::{Backup, BackupError, Keep, check};
+use cave_home_hub::TestClock;
 use std::fs;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
+use time::macros::datetime;
 
 /// A disk of its own at a folder, until this is dropped.
 struct Disk(PathBuf);
@@ -62,6 +65,44 @@ fn a_full_stick_is_said_and_the_last_copy_stays() -> TestResult {
     fs::remove_file(scratch.home().join("large"))?;
     backup.make()?;
     assert_eq!(backup.status()?.problem, None);
+    Ok(())
+}
+
+/// Old copies go only after a new one, so somebody has to make room, and hears
+/// which file can go.
+#[test]
+fn a_full_stick_names_the_copy_that_can_go() -> TestResult {
+    let scratch = small_home()?;
+    let Some(_disk) = Disk::at(&scratch.stick(), "2m") else {
+        return Ok(());
+    };
+    let hands = TestClock::at(datetime!(2027-06-01 12:00 UTC));
+    let (backup, _) = chosen(&scratch)?;
+    let backup = backup.by_clock(hands.clock().in_zone("UTC")?);
+    let mut made = Vec::new();
+    for _ in 0..4 {
+        made.push(backup.make()?.name);
+        hands.pass(Duration::from_secs(24 * 3_600));
+    }
+    write(&scratch.home().join("large"), vec![1; 3_000_000])?;
+    let error = backup.make().err().ok_or("made")?;
+    assert!(
+        matches!(error, BackupError::FullOfCopies { .. }),
+        "{error:?}"
+    );
+    let said = error.to_string();
+    assert!(
+        said.contains(&made[0]) && said.contains("backup keep"),
+        "{said}"
+    );
+    let gone = backup.keep(Keep {
+        daily: 1,
+        weekly: 0,
+        monthly: 0,
+    })?;
+    // Those of the last two days stay in any case.
+    assert_eq!(gone, made[..2]);
+    assert_eq!(copies(&scratch.stick())?, made[2..]);
     Ok(())
 }
 
@@ -146,6 +187,11 @@ fn the_program_with_a_large_home() -> TestResult {
         return Ok(());
     }
     let scratch: Scratch = small_home()?;
+    let (backup, key) = chosen(&scratch)?;
+    // Once with little: the kernel counts the program itself as well, as soon as
+    // a part of it is needed. Here it is about what a large home needs more.
+    let copy = file_of(&backup.make()?);
+    order(&scratch.path().join("first"), &copy, &key, false).run()?;
     let mut file = fs::File::create(scratch.home().join("history/detail-1"))?;
     // More than any part of a file that is read in one go.
     let megabyte = vec![5; 1_000_000];
@@ -153,12 +199,12 @@ fn the_program_with_a_large_home() -> TestResult {
         file.write_all(&megabyte)?;
     }
     file.seek(SeekFrom::Start(0))?;
-    let (backup, key) = chosen(&scratch)?;
+    drop(megabyte);
     let before = most_memory()?;
     let copy = file_of(&backup.make()?);
     order(&scratch.path().join("new"), &copy, &key, false).run()?;
     let more = most_memory()? - before;
-    assert!(more < 4_000_000, "{more} bytes");
+    assert!(more < 1_000_000, "{more} bytes");
     Ok(())
 }
 

@@ -2,7 +2,7 @@
 //! What of the data folder is in a copy.
 
 use crate::support::{TestResult, chosen, file_of, home_tree, restore_to, small_home, tree, write};
-use cave_home_backup::{BackupError, Contents, check};
+use cave_home_backup::{Backup, BackupError, Contents, check};
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -194,6 +194,82 @@ fn what_leads_nowhere_is_named() -> TestResult {
     let made = backup.make()?;
     assert_eq!(made.left_out, [""; 0]);
     assert_eq!(made.warning(), None);
+    Ok(())
+}
+
+/// A folder full of old links does not make a sentence that nobody reads, and a
+/// name does nothing to the screen it is shown on.
+#[test]
+fn of_many_links_that_lead_nowhere_a_few_are_named() -> TestResult {
+    let scratch = small_home()?;
+    let old = scratch.home().join("old");
+    fs::create_dir(&old)?;
+    for number in 0..500 {
+        symlink("nowhere", old.join(format!("{number:03}")))?;
+    }
+    symlink("nowhere", scratch.home().join("a\u{1b}[2J\nb"))?;
+    let (backup, key) = chosen(&scratch)?;
+    let made = backup.make()?;
+    let checked = check(&file_of(&made), &key, "1.4.0")?;
+    for said in [made.warning(), checked.warning()] {
+        let said = said.ok_or("no warning")?;
+        assert!(
+            said.contains("`old/000`") && said.contains("498 more"),
+            "{said}"
+        );
+        assert!(
+            said.len() < 300 && !said.contains(char::is_control),
+            "{said:?}"
+        );
+    }
+    let status = fs::read(scratch.home().join("backup-status.json"))?;
+    assert!(status.len() < 1_000);
+    Ok(())
+}
+
+/// A copy has what the home itself can read, whoever makes it.
+#[test]
+fn a_copy_has_what_the_home_itself_can_read() -> TestResult {
+    use std::os::unix::fs::chown;
+    let scratch = small_home()?;
+    // Nobody but root gets through here, as in /var/lib/private.
+    let private = scratch.path().join("private");
+    fs::create_dir(&private)?;
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o700))?;
+    let home = private.join("home");
+    fs::rename(scratch.home(), &home)?;
+    for name in [
+        "",
+        "history",
+        "history/log-1",
+        "names-and-rooms.json",
+        "portal-sign-in.txt",
+    ] {
+        if chown(home.join(name), Some(4711), Some(4711)).is_err() {
+            // Only root can be somebody else.
+            return Ok(());
+        }
+    }
+    let other = scratch.path().join("other");
+    write(&other, "of somebody else")?;
+    let backup = Backup::new(&home, crate::support::about());
+    let key = backup.choose(&scratch.stick())?.key.ok_or("no key")?;
+    check(&file_of(&backup.make()?), &key, "1.4.0")?;
+    // By its owner, and by its group: that of root is not the one of the home.
+    for mode in [0o600, 0o640] {
+        fs::set_permissions(&other, fs::Permissions::from_mode(mode))?;
+        symlink(&other, home.join("link"))?;
+        let error = backup.make().err();
+        assert!(
+            matches!(error, Some(BackupError::Unreadable { .. })),
+            "{error:?}"
+        );
+        fs::remove_file(home.join("link"))?;
+    }
+    // The program is root again.
+    fs::set_permissions(&other, fs::Permissions::from_mode(0o600))?;
+    assert_eq!(fs::read(&other)?, b"of somebody else");
+    backup.make()?;
     Ok(())
 }
 

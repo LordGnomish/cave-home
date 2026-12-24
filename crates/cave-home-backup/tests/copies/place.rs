@@ -171,8 +171,113 @@ fn copies_that_are_too_many_go_from_the_stick() -> TestResult {
     Ok(())
 }
 
+/// Copies without the history do not take the place of the last one that has it,
+/// however many nights pass until somebody reads what is said.
+#[test]
+fn the_last_copy_that_lacks_nothing_stays() -> TestResult {
+    let scratch = small_home()?;
+    let (backup, key) = chosen(&scratch)?;
+    let hands = TestClock::at(datetime!(2027-01-10 12:00 UTC));
+    let backup = backup.by_clock(hands.clock().in_zone("UTC")?);
+    let history = scratch.home().join("history");
+    let away = scratch.path().join("history");
+    let mut last = String::new();
+    for night in 0..60 {
+        if night == 10 {
+            fs::rename(&history, &away)?;
+            std::os::unix::fs::symlink("nowhere", &history)?;
+        }
+        let made = backup.make()?;
+        if night < 10 {
+            last = made.name;
+        }
+        hands.pass(Duration::from_secs(24 * 3_600));
+    }
+    let there = copies(&scratch.stick())?;
+    assert!(there.contains(&last), "{last}: {there:?}");
+    assert!(there.len() < 20, "{there:?}");
+    let whole = check(&scratch.stick().join(&last), &key, "1.4.0")?;
+    assert_eq!(whole.left_out, [""; 0]);
+
+    // What is known about it is lost: then nothing goes.
+    fs::remove_file(scratch.home().join("backup-status.json"))?;
+    hands.pass(Duration::from_secs(400 * 24 * 3_600));
+    backup.make()?;
+    assert_eq!(copies(&scratch.stick())?.len(), there.len() + 1);
+    // And with the history the old ones go again.
+    fs::remove_file(&history)?;
+    fs::rename(&away, &history)?;
+    hands.pass(Duration::from_secs(72 * 3_600));
+    backup.make()?;
+    assert!(copies(&scratch.stick())?.len() < there.len());
+    Ok(())
+}
+
+/// A home that was restored onto a second computer has the same number, and
+/// both may write to the same folder in the same minute.
+#[test]
+fn two_hubs_with_the_same_home_do_not_disturb_each_other() -> TestResult {
+    let scratch = small_home()?;
+    let (one, key) = chosen(&scratch)?;
+    let second = scratch.path().join("second");
+    crate::support::restore_to(&second, &file_of(&one.make()?), &key)?;
+    let other = Backup::new(&second, about());
+    // Large enough for the two to be at it together.
+    for home in [&scratch.home(), &second] {
+        write(&home.join("large"), vec![1; 1_000_000])?;
+    }
+    for _ in 0..3 {
+        let (one, other) = (one.clone(), other.clone());
+        let threads = [
+            std::thread::spawn(move || one.make()),
+            std::thread::spawn(move || other.make()),
+        ];
+        for thread in threads {
+            check(
+                &file_of(&thread.join().map_err(|_| "ended")??),
+                &key,
+                "1.4.0",
+            )?;
+        }
+    }
+    assert_eq!(copies(&scratch.stick())?.len(), 7);
+    assert_eq!(names(&scratch.stick())?.len(), 8);
+    Ok(())
+}
+
+/// What another hub has left is removed when it is certain that it is no longer
+/// at it.
+#[test]
+fn an_old_unfinished_copy_of_another_hub_goes() -> TestResult {
+    let scratch = small_home()?;
+    let (backup, _) = chosen(&scratch)?;
+    let left = scratch.stick().join("unfinished-copy-0123abcd.part");
+    write(&left, "half")?;
+    backup.make()?;
+    assert!(left.exists());
+    let yesterday = std::time::SystemTime::now() - Duration::from_secs(25 * 3_600);
+    fs::File::options()
+        .write(true)
+        .open(&left)?
+        .set_modified(yesterday)?;
+    backup.make()?;
+    assert!(!left.exists());
+    Ok(())
+}
+
 /// A stick that does not keep what it is given, without an error.
 struct WornOut(PathBuf);
+
+/// The copy in `folder` that is being written.
+fn unfinished(folder: &Path) -> io::Result<PathBuf> {
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        if entry.file_name().to_string_lossy().ends_with(".part") {
+            return Ok(entry.path());
+        }
+    }
+    Err(io::ErrorKind::NotFound.into())
+}
 
 impl Part for WornOut {
     fn name(&self) -> &'static str {
@@ -187,7 +292,10 @@ impl Part for WornOut {
     fn copy(&self, into: &mut Copying<'_>) -> Result<(), BackupError> {
         into.file(Path::new("large"), 0o600, 400_000, &mut io::repeat(1))?;
         let change = || -> io::Result<()> {
-            let stick = OpenOptions::new().read(true).write(true).open(&self.0)?;
+            let stick = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(unfinished(&self.0)?)?;
             let mut byte = [0];
             stick.read_exact_at(&mut byte, 100_000)?;
             stick.write_all_at(&[byte[0] ^ 1], 100_000)
@@ -204,7 +312,7 @@ fn a_copy_that_the_stick_has_not_kept_is_noticed_at_once() -> TestResult {
     let scratch = small_home()?;
     let (backup, _) = chosen(&scratch)?;
     let good = backup.make()?;
-    let part = WornOut(scratch.stick().join("unfinished-copy.part"));
+    let part = WornOut(scratch.stick());
     let error = backup.with_part(Arc::new(part)).make().err();
     assert!(
         matches!(error, Some(BackupError::NotAsWritten { .. })),

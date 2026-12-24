@@ -291,6 +291,10 @@ fn a_copy_without_everything_says_so() -> TestResult {
     for said in [said, status, checked] {
         assert!(said.contains("`history` is not in"), "{said}");
     }
+    // On the day it counts, too. There is no link to delete then.
+    let restored = done(&family.say(&["restore", &copy], "card", &key)?)?;
+    assert!(restored.contains("`history` is not in"), "{restored}");
+    assert!(!restored.contains("delete the link"), "{restored}");
     Ok(())
 }
 
@@ -323,6 +327,28 @@ fn the_key_is_asked_for_last() -> TestResult {
     assert!(error.contains("stop it first"), "{error}");
     assert!(!error.contains("Type the key"), "{error}");
     drop(running);
+    Ok(())
+}
+
+/// A stick is too small for all that is usually kept.
+#[test]
+fn somebody_can_say_how_many_copies_stay() -> TestResult {
+    let family = Family::new()?;
+    let error = refused(&family.say(&["backup", "keep", "3", "2", "1"], "home", "")?)?;
+    assert!(error.contains("cave-home backup <folder"), "{error}");
+    let stick = family.at("stick");
+    let words = ["backup", &stick.to_string_lossy(), "--print-key"];
+    done(&family.say(&words, "home", "")?)?;
+    let old = family.at("stick/cave-home-2020-01-01-030000Z.age");
+    fs::write(&old, "old")?;
+    let said = done(&family.say(&["backup", "keep", "0", "0", "0"], "home", "")?)?;
+    assert!(said.contains("cave-home-2020-01-01-030000Z.age"), "{said}");
+    assert!(!old.exists());
+    family.copy()?;
+    let said = done(&family.say(&["backup", "keep", "3", "2", "1"], "home", "")?)?;
+    assert!(said.contains("3 days, 2 weeks and 1 month"), "{said}");
+    let status = done(&family.say(&["backup", "status"], "home", "")?)?;
+    assert!(status.contains("3 days, 2 weeks and 1 month"), "{status}");
     Ok(())
 }
 

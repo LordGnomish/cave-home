@@ -104,6 +104,16 @@ impl Living {
         Ok(names)
     }
 
+    /// Whether there is a copy on the stick that is not finished.
+    fn is_writing(&self) -> TestResult<bool> {
+        for entry in fs::read_dir(self.stick())? {
+            if entry?.file_name().to_string_lossy().ends_with(".part") {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn events(&self) -> Vec<Event> {
         let events = self.events.lock();
         events.unwrap_or_else(PoisonError::into_inner).clone()
@@ -409,15 +419,12 @@ async fn a_home_that_stops_does_not_wait_for_its_copy() -> TestResult {
     large.set_len(20_000_000_000)?;
     let nightly = living.start()?;
     living.hands.pass(Duration::from_secs(11 * 60));
-    timeout(WAIT, async {
-        // The thread is faster now and then than the home that has started it.
-        while !living.stick().join("unfinished-copy.part").exists()
-            || !nightly.state().is_being_made
-        {
-            sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await?;
+    let begun = Instant::now();
+    // The thread is faster now and then than the home that has started it.
+    while !living.is_writing()? || !nightly.state().is_being_made {
+        assert!(begun.elapsed() < WAIT, "no copy is made");
+        sleep(Duration::from_millis(5)).await;
+    }
     let error = nightly.copy_now().await.err();
     assert!(matches!(error, Some(BackupError::Busy)), "{error:?}");
 
@@ -434,7 +441,7 @@ async fn a_home_that_stops_does_not_wait_for_its_copy() -> TestResult {
     assert!(reason.contains("unusually long"), "{reason}");
     timeout(WAIT, nightly.stop()).await?;
     assert_eq!(living.copies()?, [""; 0]);
-    assert!(!living.stick().join("unfinished-copy.part").exists());
+    assert!(!living.is_writing()?);
     assert!(living.events().is_empty());
     assert_eq!(living.backup.status()?.problem, None);
     Ok(())
