@@ -23,6 +23,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -48,6 +49,12 @@ const END: &str = ".age";
 
 /// The time in the name of a copy, in UTC. FAT has no colons in names.
 const TIME: &str = "%Y-%m-%d-%H%M%SZ";
+
+/// Where a system puts sticks and the drives of other computers.
+///
+/// They are in the Filesystem Hierarchy Standard 3.0, sections 3.11 and 3.12, and in
+/// udisks(8). The unit of the package lets the home write below these and no others.
+pub const FOR_DISKS: [&str; 3] = ["/media", "/mnt", "/run/media"];
 
 /// The folder, open.
 pub struct Place {
@@ -125,6 +132,27 @@ impl Place {
             unfinished: format!("{UNFINISHED}-{}{UNFINISHED_END}", this_hub(data_dir)),
             owner: owner.map(|home| (Uid::from_raw(home.uid()), Gid::from_raw(home.gid()))),
         })
+    }
+
+    /// Give the folder to whoever the home belongs to, if this is root and nobody
+    /// else has it.
+    ///
+    /// The home makes the copies of every night as a user of its own, and a disk
+    /// that was formatted belongs to root. A disk without owners, as with FAT,
+    /// stays as it is, and [`Backup::can_write`](crate::Backup::can_write) says
+    /// what comes of it.
+    pub fn give(&self) -> io::Result<()> {
+        let Some((user, group)) = self.owner else {
+            return Ok(());
+        };
+        let about = self.folder.metadata()?;
+        // Not the path it was opened by: a link in that may lead anywhere.
+        let place = std::fs::read_link(format!("/proc/self/fd/{}", self.folder.as_raw_fd()))?;
+        let around = std::fs::metadata(place.join(".."))?;
+        if is_for_a_home(&place, about.uid(), about.dev() != around.dev()) {
+            fchown(&self.folder, Some(user), Some(group))?;
+        }
+        Ok(())
     }
 
     /// Its device and its number, which tell it from all other folders.
@@ -277,6 +305,17 @@ impl Place {
     }
 }
 
+/// Whether root gives the folder at `place` to a home that has its copies there:
+/// it belongs to root, and it is on a disk that somebody has connected.
+/// `is_a_disk` says whether another disk begins there.
+fn is_for_a_home(place: &Path, owner: u32, is_a_disk: bool) -> bool {
+    let is_there = |around: &&str| {
+        let around = Path::new(around);
+        place.starts_with(around) && (place != around || is_a_disk)
+    };
+    Uid::from_raw(owner).is_root() && FOR_DISKS.iter().any(is_there)
+}
+
 /// What tells this hub, with its home in `data_dir`, from others: always the
 /// same here, and another one on another computer (machine-id(5)).
 fn this_hub(data_dir: &Path) -> String {
@@ -363,8 +402,35 @@ fn time_in(name: &str) -> Option<Timestamp> {
 
 #[cfg(test)]
 mod tests {
-    use super::{name_of, time_in};
+    use super::{is_for_a_home, name_of, time_in};
     use jiff::Timestamp;
+    use std::path::Path;
+
+    /// The folder of a disk that belongs to nobody in particular, and no other one:
+    /// the rest of the computer is not for the home, and what belongs to somebody
+    /// stays theirs.
+    #[test]
+    fn root_gives_the_home_a_folder_on_a_disk_and_nothing_else() {
+        for (place, owner, is_a_disk, is_given) in [
+            ("/media/stick", 0, true, true),
+            ("/media/stick/copies", 0, false, true),
+            ("/mnt/drive", 0, true, true),
+            ("/run/media/anna/STICK", 0, true, true),
+            // Somebody has mounted a stick right there, or nobody has.
+            ("/mnt", 0, true, true),
+            ("/mnt", 0, false, false),
+            ("/media", 0, false, false),
+            ("/media/anna/STICK", 1000, true, false),
+            ("/", 0, true, false),
+            ("/boot", 0, true, false),
+            ("/home", 0, true, false),
+            ("/srv/copies", 0, false, false),
+            ("/mediathek/stick", 0, true, false),
+        ] {
+            let found = is_for_a_home(Path::new(place), owner, is_a_disk);
+            assert_eq!(found, is_given, "{place} of {owner}");
+        }
+    }
 
     #[test]
     fn only_the_names_given_here_are_those_of_copies() -> Result<(), jiff::Error> {

@@ -33,6 +33,9 @@ const TECHNICAL: [&str; 6] = ["mqtt", "broker", "topic", "client", "credential",
 
 /// The file with the sign-in for the people of the home.
 const FAMILY: &str = "portal-sign-in.txt";
+/// What the entities of the home are for. Every home has two of its own, about its
+/// copies.
+const ABILITIES: &str = "what-devices-can-do.json";
 
 /// `cave-home <name>` with the home's own port at `api`, the one for the
 /// devices at `devices` and its data in `data_dir`. The page of the home is on
@@ -1573,6 +1576,7 @@ fn the_copy_is_for_its_owner_only_and_written_when_the_text_has_changed() -> Tes
             FILE_NAME,
             cave_home_hub::FILE_NAME,
             FAMILY,
+            ABILITIES,
         ];
         assert_eq!(names_in(data_dir.path())?, names);
         let found = fs::metadata(&copy)?;
@@ -1661,6 +1665,7 @@ fn a_copy_that_cannot_be_written_is_a_line_and_stops_no_home() -> TestResult {
         FILE_NAME,
         cave_home_hub::FILE_NAME,
         FAMILY,
+        ABILITIES,
     ];
     assert_eq!(names_in(data_dir.path())?, names);
     Ok(())
@@ -2336,6 +2341,17 @@ What your devices are called in a rule, and on the page of your home:
   switch.kettle    Kettle, Kitchen
 ";
 
+/// The same while it runs.
+const KITCHEN_WITH_THE_COPIES: &str = "\
+What your devices are called in a rule, and on the page of your home:
+
+  binary_sensor.backup_problem   Backup problem
+  light.ceiling                  Hall light, Hall
+  sensor.last_backup             Last backup
+  sensor.outside                 Out side
+  switch.kettle                  Kettle, Kitchen
+";
+
 /// `cave-home devices` for the home with its data in `data_dir`: what it says,
 /// and its exit code.
 fn devices(data_dir: &Path) -> Result<(String, i32), TestError> {
@@ -2360,10 +2376,20 @@ fn the_devices_are_listed_with_what_they_are_called_in_a_rule() -> TestResult {
     assert_eq!(devices(data_dir.path())?, (KITCHEN.to_owned(), 0));
     assert_eq!(everything_in(data_dir.path())?, before);
 
-    // The home may run meanwhile, and has the folder for itself.
+    // The home may run meanwhile, and has the folder for itself. It says something
+    // about its copies, which a rule can use as well, and saves that in a moment.
     let here = own_address();
     let home = Home::start_at("run", data_dir.path(), here, here)?;
-    assert_eq!(devices(data_dir.path())?, (KITCHEN.to_owned(), 0));
+    let begun = Instant::now();
+    let said = loop {
+        let (said, code) = devices(data_dir.path())?;
+        assert_eq!(code, 0, "{said}");
+        if said == KITCHEN_WITH_THE_COPIES || begun.elapsed() > WAIT {
+            break said;
+        }
+        thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(said, KITCHEN_WITH_THE_COPIES);
     home.stop()?;
     Ok(())
 }
@@ -2399,7 +2425,15 @@ fn a_home_that_knows_no_device_yet_lists_none() -> TestResult {
     fs::create_dir(&without_devices)?;
     let nothing = r#"{ "version": 1, "rooms": [], "devices": [], "entities": [] }"#;
     fs::write(without_devices.join(cave_home_hub::FILE_NAME), nothing)?;
-    for data_dir in [&empty, &without_devices] {
+    // After its first start it says something about its copies, and that is no device.
+    let started = scratch.path().join("started");
+    fs::create_dir(&started)?;
+    let itself = r#"{ "version": 1, "rooms": [], "devices": [], "entities": [
+        { "entity_id": "binary_sensor.backup_problem", "platform": "backup",
+          "unique_id": "problem", "name": "Backup problem" }
+    ] }"#;
+    fs::write(started.join(cave_home_hub::FILE_NAME), itself)?;
+    for data_dir in [&empty, &without_devices, &started] {
         let (said, code) = devices(data_dir)?;
         assert_eq!(code, 0, "{said}");
         assert!(said.contains("does not know a device yet"), "{said}");

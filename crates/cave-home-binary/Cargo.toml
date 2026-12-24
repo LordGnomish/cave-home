@@ -53,7 +53,8 @@ cave-home-mqtt                = { path = "../cave-home-mqtt", features = ["runti
 # and the automations (ADR-035).
 cave-home-hub                 = { path = "../cave-home-hub" }
 
-# The copies of the home, for `cave-home backup` and `cave-home restore`.
+# The copies of the home: those it makes by itself every night, `cave-home backup`
+# and `cave-home restore`.
 cave-home-backup              = { path = "../cave-home-backup" }
 
 # Whose the files in the data folder are.

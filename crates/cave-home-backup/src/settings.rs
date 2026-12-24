@@ -6,9 +6,9 @@
 //! key. [`STATUS`] says how the last ones went. It is about this disk, and in
 //! no copy.
 
-use crate::BackupError;
 use crate::contents::{warning, when};
 use crate::keep::Keep;
+use crate::{BackupError, Kind};
 use jiff::Timestamp;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -29,9 +29,12 @@ pub const SCRATCH: &str = ".backup-scratch";
 /// is. It is still read.
 const VERSION: u64 = 2;
 
-/// The version of the status. The first one did not say what a copy lacks, and
-/// the second not which copy lacks nothing. Both are still read.
-const STATUS_VERSION: u64 = 3;
+/// The version of the status. The first one did not say what a copy lacks, the
+/// second not which copy lacks nothing, and the third has neither a word for a
+/// problem nor since when a home goes without a place. All of them are still
+/// read, and one without these two is written as the third.
+const STATUS_VERSION: u64 = 4;
+const WITHOUT_THESE: u64 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -85,6 +88,8 @@ pub struct Status {
     pub last_whole: Option<String>,
     /// Why the last attempt after it has failed.
     pub problem: Option<Problem>,
+    /// Since when the home goes without a place for its copies, if it does.
+    pub without_place_since: Option<Timestamp>,
 }
 
 /// A good copy.
@@ -131,6 +136,9 @@ pub struct Problem {
     pub tried: Timestamp,
     /// A sentence for the family.
     pub what: String,
+    /// The same in a word.
+    #[serde(default)]
+    pub kind: Kind,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -141,6 +149,8 @@ struct StoredStatus {
     #[serde(default)]
     last_whole: Option<String>,
     problem: Option<Problem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    without_place_since: Option<Timestamp>,
 }
 
 impl Status {
@@ -150,15 +160,22 @@ impl Status {
             last_good: stored.last_good,
             last_whole: stored.last_whole,
             problem: stored.problem,
+            without_place_since: stored.without_place_since,
         }))
     }
 
     pub(crate) fn save(&self, data_dir: &Path) -> Result<(), BackupError> {
+        let is_new = self.problem.is_some() || self.without_place_since.is_some();
         let stored = StoredStatus {
-            version: STATUS_VERSION,
+            version: if is_new {
+                STATUS_VERSION
+            } else {
+                WITHOUT_THESE
+            },
             last_good: self.last_good.clone(),
             last_whole: self.last_whole.clone(),
             problem: self.problem.clone(),
+            without_place_since: self.without_place_since,
         };
         save(data_dir, STATUS, &stored)
     }

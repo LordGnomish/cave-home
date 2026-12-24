@@ -109,6 +109,9 @@ socket(my $inet6, PF_INET6, SOCK_DGRAM, 0) or $!{EAFNOSUPPORT} && !-e '/proc/net
 socket(my $netlink, 16, SOCK_RAW, 0) or die "a socket for the list of networks: $!";
 # Names such as lamp.local are asked of another program on this computer.
 socket(my $unix, PF_UNIX, SOCK_STREAM, 0) or die "a socket on this computer: $!";
+# Where the sticks for the copies of the home are.
+written('/media/open/probe') or die "a stick for the copies: $!";
+unlink '/media/open/probe';
 # Zigbee sticks.
 for my $stick ('/dev/ttyUSB9', '/dev/ttyACM9') {
     may_open($stick) or die "$stick: $!";

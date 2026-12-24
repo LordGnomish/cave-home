@@ -335,6 +335,7 @@ history: {include: {domains: cover}, exclude: {entities: sensor.cellar, entity_g
             orders: crate::orders::Orders::default(),
             memory: Memory::default(),
             at_home: crate::adapters::AtHome::default(),
+            copies: cave_home_backup::NightlySettings::default(),
         };
         let lamp = with.home.add_entity(
             NewEntity {

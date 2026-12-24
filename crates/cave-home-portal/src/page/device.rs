@@ -8,7 +8,7 @@
 //! hides that one and sends by itself.
 
 use super::question::Place;
-use super::{ANY_DIRECTION, MOVES, Pages, Section, hidden, looks, shown};
+use super::{ANY_DIRECTION, MOVES, Pages, Section, called, hidden, looks};
 use crate::area::{Area, Domain, Entity};
 use crate::control::{self, Choice, Control, Moves, Part};
 use crate::html::{Attribute, Markup};
@@ -120,7 +120,7 @@ impl Pages<'_> {
             rooms,
         } = *view;
         let address = Address::Device(device.id.clone());
-        let name = shown(&device.name, words::DEVICE_WITHOUT_NAME.text(self.lang));
+        let name = called(device, self.lang);
         let title = format!("{name} – {}", self.theme.brand);
         let room = rooms
             .iter()
@@ -193,7 +193,7 @@ impl Pages<'_> {
                     span.drawing(icon::drawing(&tile.icon, tile.active));
                 });
                 div.element("div", &[("class", "about")], |about| {
-                    let name = shown(&tile.name, words::DEVICE_WITHOUT_NAME.text(self.lang));
+                    let name = called(device, self.lang);
                     about.text_in("h1", &[("id", NAME), ANY_DIRECTION], name);
                     self.status(about, device, state, &tile);
                     self.facts(about, state, &controls);

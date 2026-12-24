@@ -16,6 +16,7 @@ spec_sources     = [
     "https://age-encryption.org/v1 — the format of a locked copy, written by the crate `age` (MIT or Apache-2.0)",
     "https://www.gnu.org/software/tar/manual/html_node/Standard.html — the archive in it, written by the crate `tar` (MIT or Apache-2.0)",
     "renameat2(2) — RENAME_EXCHANGE: two folders change places in one step",
+    "fstab(5), mount(8), proc(5), udev(7) — how the system opens a stick, and for whom",
     "https://bford.info/cachedir/ — the file that says that a folder can be made again",
     "https://www.sqlite.org/howtocorrupt.html — why a database has to copy itself",
 ]
@@ -24,12 +25,12 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 9 entries under [[mapped]], 4 under [[unmapped]].
-fill_ratio          = 0.69
-fill_ratio_basis    = "9 [[mapped]] of 13 [[mapped]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 11 entries under [[mapped]], 4 under [[unmapped]].
+fill_ratio          = 0.73
+fill_ratio_basis    = "11 [[mapped]] of 15 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.69 / (0.69 + (1-0.69)*(1-1.00))
+honest_ratio        = 1.00  # 0.73 / (0.73 + (1-0.73)*(1-1.00))
 
 # ---- mapped (implemented and tested) -----------------------------------------
 
@@ -66,15 +67,18 @@ spec = "A copy at a quiet minute of every night by the clock of the home, after 
 ours = "src/night.rs, src/nightly.rs"
 
 [[mapped]]
-spec = "How the copies are doing, as two entities, two events and a sentence"
+spec = "How the copies are doing, as two entities, two events, a sentence and a word for each kind of problem"
 ours = "src/nightly.rs, src/settings.rs::Status, src/error.rs"
 
-# ---- unmapped (not in this crate) --------------------------------------------
+[[mapped]]
+spec = "A home without a place for its copies says so when a night has gone by, and not before; a start does not begin to count anew, and a clock that is put right is no night"
+ours = "src/nightly.rs::Copies::has_gone_without, src/backup.rs::Backup::goes_without_place"
 
-[[unmapped]]
-area     = "`cave-home run` starts the nightly copies"
-priority = "phase-1b"
-note     = "`Nightly::start` is there and tested with a running home; the program does not call it yet."
+[[mapped]]
+spec = "The home can say whether it can write where the copies go; root gives it a folder of root on a stick or a drive, and for a stick without owners there are the lines that open it for the home"
+ours = "src/backup.rs::Backup::can_write, src/place.rs::Place::give, src/stick.rs"
+
+# ---- unmapped (not in this crate) --------------------------------------------
 
 [[unmapped]]
 area     = "Copies on a WebDAV or S3 server"
@@ -89,7 +93,12 @@ note     = "It cannot change places with another folder in one step. The command
 [[unmapped]]
 area     = "The sentences in Turkish and German"
 priority = "phase-2"
-note     = "The program's log and commands are English as well."
+note     = "The program's log and commands are English as well. The page has its own words for each kind of problem (cave-home-portal)."
+
+[[unmapped]]
+area     = "A stick that the desktop has opened for one person, without a step for a person"
+priority = "phase-2"
+note     = "FAT32 and exFAT know no owners, and the home cannot write there. The command shows the line for /etc/fstab and does not write it."
 
 # ---- spec_test ---------------------------------------------------------------
 
@@ -106,5 +115,5 @@ designed_for = "The way back; the same with the tools age and tar"
 ours         = "tests/copies/{restore,tool}.rs::*"
 
 [[spec_test]]
-designed_for = "The copies of a running home by its clock, its entities and events"
+designed_for = "The copies of a running home by its clock, its entities and events; the first evening; a clock that is put right"
 ours         = "tests/nightly/main.rs::*, src/night.rs::tests, src/keep.rs::tests"

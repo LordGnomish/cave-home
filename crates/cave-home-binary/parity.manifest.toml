@@ -62,7 +62,7 @@ spec = "Config validation → typed errors, no panic"
 ours = "src/config.rs::{Config::validate,ConfigError}"
 
 [[mapped]]
-spec = "Hand-rolled argv → typed Command (run, run --plan, devices, check-automations, check-config, hue pair/find/forget, unifi phones, matter add/devices/remove, zigbee join/devices/remove/new-network, server/serve, agent, etcd, config check/show, version, help; status, node join/list and backup/restore are parsed and not ready yet, see below)"
+spec = "Hand-rolled argv → typed Command (run, run --plan, devices, check-automations, check-config, hue pair/find/forget, unifi phones, matter add/devices/remove, zigbee join/devices/remove/new-network, server/serve, agent, etcd, config check/show, version, help; status and node join/list are parsed and not ready yet, see below)"
 ours = "src/cli.rs::{parse,Command}"
 
 [[mapped]]
@@ -78,8 +78,8 @@ spec = "A command that is not ready yet (status, node list, node join) says so i
 ours = "src/main.rs::not_ready, src/cli.rs::help_text"
 
 [[mapped]]
-spec = "`backup` makes a locked copy of the home in the folder that was named once, shows a new key once, and looks at a copy; `restore` puts the home back from one, all of it or nothing (cave-home-backup). `run` does not make copies by itself yet"
-ours = "src/copies.rs, src/main.rs::about_copies"
+spec = "`backup` makes a locked copy of the home in the folder that was named once, shows a new key once, and looks at a copy; `restore` puts the home back from one, all of it or nothing (cave-home-backup). `run` makes one every night, in the same way, and says to the command whether it can write there itself"
+ours = "src/copies.rs, src/adapters/copies.rs, src/main.rs::about_copies"
 
 [[mapped]]
 spec = "Arg-parse error cases → typed errors, no panic"

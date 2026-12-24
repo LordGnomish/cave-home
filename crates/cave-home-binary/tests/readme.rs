@@ -3,9 +3,11 @@
 
 mod scratch;
 
+use cave_home_backup::FOR_DISKS;
 use cave_home_binary::automations::{COPY_NAME, FILE_NAME, follow};
 use cave_home_binary::cli::{Command as Typed, parse};
 use cave_home_binary::config::{ConfigLayer, Layer};
+use cave_home_binary::copies::HOW_IT_MAY;
 use cave_home_hub::{
     Attributes, BoxFuture, Command, Control, ControlError, Home, HomeConfig, NewEntity,
 };
@@ -188,13 +190,13 @@ fn the_rule_switches_a_lamp(rule: &str, kind: &str) -> TestResult {
     Ok(())
 }
 
-/// The lines of the blocks of `text`, and what stands between two backquotes in
-/// its sentences.
+/// The lines of the blocks of `text`, those in a list among them, and what stands
+/// between two backquotes in its sentences.
 fn code_in(text: &str) -> Vec<&str> {
     let mut is_block = false;
     let mut code = Vec::new();
     for line in text.lines() {
-        if line.starts_with("```") {
+        if line.trim_start().starts_with("```") {
             is_block = !is_block;
         } else if is_block {
             code.push(line.trim());
@@ -266,6 +268,51 @@ fn the_page_about_the_history_has_commands_of_the_program() -> TestResult {
         assert!(page.contains(words), "{words}");
     }
     assert!(file("docs/devices/README.md")?.contains("](history.md)"));
+    Ok(())
+}
+
+/// What a person types on the page about copies, and the part of it to which the
+/// command leads when the home itself cannot write where the copies go.
+#[test]
+fn the_page_about_copies_has_commands_of_the_program() -> TestResult {
+    let page = file("docs/backup.md")?.replace("<the copy>", "/media/stick/copy.age");
+    let mut typed = Vec::new();
+    for line in code_in(&page) {
+        let line = line.trim_start_matches("sudo ");
+        if let Some(arguments) = line.strip_prefix("cave-home ") {
+            let words: Vec<String> = arguments.split_whitespace().map(str::to_owned).collect();
+            typed.push(parse(&words).map_err(|error| format!("`{line}`: {error}"))?);
+        }
+    }
+    let is_there = |command: fn(&Typed) -> bool| typed.iter().any(command);
+    assert!(is_there(|typed| matches!(
+        typed,
+        Typed::Backup { dest: Some(_), .. }
+    )));
+    assert!(is_there(|typed| matches!(
+        typed,
+        Typed::BackupStatus { .. }
+    )));
+    assert!(is_there(|typed| matches!(typed, Typed::Restore { .. })));
+
+    let (address, part) = HOW_IT_MAY.split_once('#').ok_or("no part of a page")?;
+    assert!(address.ends_with("/blob/main/docs/backup.md"), "{address}");
+    let mut parts = page.lines().filter_map(|line| line.strip_prefix("## "));
+    let is_it = |heading: &str| heading.to_lowercase().replace(' ', "-") == part;
+    assert!(parts.any(is_it), "there is no {part}");
+    Ok(())
+}
+
+/// Sticks and the drives of other computers are where the copies go, and the system
+/// lets the home write there and to no other folder.
+#[test]
+fn the_service_may_write_where_sticks_and_drives_are() -> TestResult {
+    let unit = file("packaging/deb/cave-home.service")?;
+    let lines = unit.lines();
+    let folders = lines.filter_map(|line| line.strip_prefix("ReadWritePaths="));
+    let folders: Vec<&str> = folders.flat_map(str::split_whitespace).collect();
+    // `-`: a computer without one of them starts its home all the same.
+    assert_eq!(folders, FOR_DISKS.map(|folder| format!("-{folder}")));
     Ok(())
 }
 

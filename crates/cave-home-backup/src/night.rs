@@ -8,9 +8,13 @@ use jiff::{SignedDuration, ToSpan};
 
 /// The earliest minute, and how many there are to choose from. Between ten past
 /// three and ten to five nearly everybody sleeps, and in most places of the
-/// world no clock is turned then.
-const FIRST: Time = Time::constant(3, 10, 0, 0);
+/// world no clock is turned then. A copy that somebody else makes from the first
+/// one on, a line for cron for example, is that of this night.
+pub const FIRST: Time = Time::constant(3, 10, 0, 0);
 const MINUTES: u32 = 100;
+
+/// When all of them are over.
+pub const END: Time = Time::constant(4, 50, 0, 0);
 
 /// The minute of the home with this number. The homes of a street do not all
 /// write to the same drive in the same minute.
@@ -45,8 +49,8 @@ fn around(now: Timestamp, zone: &TimeZone, minute: Time) -> impl Iterator<Item =
 #[derive(Debug, Clone, Copy)]
 pub struct Moment {
     pub now: Timestamp,
-    /// When it was the quiet minute last.
-    pub night: Timestamp,
+    /// When it was the [`FIRST`] minute of the night whose quiet one was last.
+    pub since: Timestamp,
     /// When the last good copy was made.
     pub last_good: Option<Timestamp>,
     /// When the last attempt was made, if it has failed.
@@ -58,7 +62,7 @@ impl Moment {
     /// Whether it is time for a copy. Times from the future are those of a clock
     /// that was wrong, and count for nothing.
     pub fn is_due(&self) -> bool {
-        let has_one = |good| (self.night..=self.now).contains(&good);
+        let has_one = |good| (self.since..=self.now).contains(&good);
         let was_just_tried =
             |tried| tried <= self.now && self.now.duration_since(tried) < self.again_after;
         !self.last_good.is_some_and(has_one) && !self.failed.is_some_and(was_just_tried)
@@ -67,10 +71,10 @@ impl Moment {
 
 #[cfg(test)]
 mod tests {
-    use super::{Moment, last, next, quiet_minute};
+    use super::{END, FIRST, MINUTES, Moment, last, next, quiet_minute};
     use jiff::civil::{Time, time};
     use jiff::tz::TimeZone;
-    use jiff::{SignedDuration, Timestamp};
+    use jiff::{SignedDuration, Timestamp, ToSpan};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -85,6 +89,7 @@ mod tests {
             minutes.insert(minute);
         }
         assert!(minutes.len() > 50, "{}", minutes.len());
+        assert_eq!(FIRST.wrapping_add(i64::from(MINUTES).minutes()), END);
     }
 
     /// Berlin has a day without 2:30 and one with two of them, Tehran is half
@@ -120,11 +125,14 @@ mod tests {
         let at = |time: &str| -> Result<Timestamp, jiff::Error> {
             format!("2027-06-0{time}:00Z").parse()
         };
-        let night = at("2T03:20")?;
+        let since = at("2T03:10")?;
         for (now, last_good, failed, due) in [
             ("2T03:20", None, None, true),
             ("2T03:20", Some("1T03:20"), None, true),
             ("2T09:00", Some("1T23:59"), None, true),
+            ("2T03:20", Some("2T03:09"), None, true),
+            // Somebody has made one this night.
+            ("2T03:20", Some("2T03:17"), None, false),
             ("2T09:00", Some("2T03:21"), None, false),
             ("2T03:50", Some("1T03:20"), Some("2T03:20"), false),
             ("2T04:20", Some("1T03:20"), Some("2T03:20"), true),
@@ -133,7 +141,7 @@ mod tests {
         ] {
             let moment = Moment {
                 now: at(now)?,
-                night,
+                since,
                 last_good: last_good.map(at).transpose()?,
                 failed: failed.map(at).transpose()?,
                 again_after: SignedDuration::from_hours(1),

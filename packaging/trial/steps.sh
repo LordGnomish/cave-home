@@ -399,6 +399,59 @@ nothing_is_lost() {
     grep --quiet '^CAVE_HOME_OPTIONS="--log-level info"' "$settings" || fail "the setting is gone"
 }
 
+# --- The copies of the home ---------------------------------------------------
+
+# Makes one in the folder $1 as root, and has those of every night go there.
+copy_goes_to() {
+    cave-home backup "$1" --print-key > /tmp/said 2>&1 || { cat /tmp/said >&2; fail "the copy in $1"; }
+    said "There is a new copy of your home, and it is whole"
+}
+
+# Nobody waits for the night here: the command asks the home that runs whether it
+# can write there, and the home tries it.
+copies_on_a_stick() {
+    local stick=/media/stick
+
+    step "A stick for the copies that was there before the home"
+    mkdir "$stick"
+    # A new one belongs to root, and what is there at the start could only be read.
+    mount -t tmpfs -o mode=755 tmpfs "$stick"
+    systemctl restart cave-home
+    soon answers
+    copy_goes_to "$stick"
+    said "there every night by itself"
+    same "$(stat -c %U "$stick")" cave-home "the owner of the stick"
+
+    step "Another stick, which comes while the home runs"
+    umount "$stick"
+    # A computer hands on to its services what is mounted later. In a container
+    # systemd leaves that to whoever has started it.
+    mount --make-rshared /
+    systemctl restart cave-home
+    soon answers
+    mount -t tmpfs -o mode=755 tmpfs "$stick"
+    copy_goes_to "$stick"
+    said "there every night by itself"
+
+    step "A stick that belongs to anna, and a folder that is closed to the home"
+    umount "$stick"
+    mount -t tmpfs -o mode=755,uid=anna tmpfs "$stick"
+    mkdir /srv/copies
+    local place
+    for place in "$stick" /srv/copies; do
+        copy_goes_to "$place"
+        said "can make none there at night"
+        said "docs/backup.md#"
+    done
+    same "$(stat -c %U "$stick" /srv/copies | tr '\n' ' ')" "anna root " "their owners"
+
+    umount "$stick"
+    rmdir "$stick"
+    mount --make-rprivate /
+    rm -r /srv/copies "$data"/backup*.json
+    systemctl restart cave-home
+}
+
 # --- After the restart of the computer ---------------------------------------
 
 after_the_restart() {
@@ -410,10 +463,12 @@ after_the_restart() {
     the_family_is_at_home
 
     mkdir -p /media/anna/stick
-    mount -t tmpfs -o size=64m tmpfs /media/anna/stick
+    # Hers alone, as a desktop has it.
+    mount -t tmpfs -o size=64m,mode=755 tmpfs /media/anna/stick
     chown -R anna:anna /media/anna
     follow "Save your home"
     said /media/anna/stick
+    said "can make none there at night"
     local key
     key=$(tr -d '\r' < /tmp/said | sed -n '/^Write this key down/,/^No copy/s/^    //p')
     [ -n "$key" ] || { cat /tmp/said; fail "nobody was shown a key"; }
@@ -461,6 +516,11 @@ after_the_restart() {
     chmod -R 755 /media/usb/cave-home
     cp -R -p /media/usb/cave-home /var/lib/
     systemctl start cave-home
+    the_home_works
+    nothing_is_lost
+    the_family_is_at_home
+
+    copies_on_a_stick
     the_home_works
     nothing_is_lost
     the_family_is_at_home

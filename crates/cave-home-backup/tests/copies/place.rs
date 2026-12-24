@@ -2,7 +2,7 @@
 //! Where the copies are.
 
 use crate::support::{TestResult, about, chosen, copies, file_of, names, small_home, write};
-use cave_home_backup::{Backup, BackupError, Copying, Keep, Part, check};
+use cave_home_backup::{Backup, BackupError, Copying, Keep, Kind, Part, check};
 use cave_home_hub::TestClock;
 use std::fs::{self, OpenOptions};
 use std::io;
@@ -73,6 +73,37 @@ fn a_stick_that_is_not_there_is_noticed() -> TestResult {
     backup.make()?;
     assert_eq!(backup.status()?.problem, None);
     assert_eq!(copies(&scratch.stick())?.len(), 2);
+    Ok(())
+}
+
+/// Somebody chooses the place as root, and at night the home is on its own. It is
+/// asked beforehand, and leaves nothing on the stick.
+#[test]
+fn the_home_can_say_whether_it_can_write_there() -> TestResult {
+    let scratch = small_home()?;
+    let nobody = Backup::new(scratch.home(), about());
+    let error = nobody.can_write().err();
+    assert!(
+        matches!(error, Some(BackupError::NoPlaceChosen)),
+        "{error:?}"
+    );
+    let (backup, _) = chosen(&scratch)?;
+    backup.can_write()?;
+    assert_eq!(names(&scratch.stick())?, ["about-these-copies.txt"]);
+    // It is no copy, and says nothing about them.
+    assert_eq!(backup.status()?, cave_home_backup::Status::default());
+    let away = scratch.path().join("away");
+    fs::rename(scratch.stick(), &away)?;
+    let error = backup.can_write().err().ok_or("it can")?;
+    assert_eq!(error.kind(), Kind::NotThere);
+    fs::rename(&away, scratch.stick())?;
+    fs::set_permissions(scratch.stick(), fs::Permissions::from_mode(0o500))?;
+    let result = backup.can_write();
+    fs::set_permissions(scratch.stick(), fs::Permissions::from_mode(0o700))?;
+    // The user root may write everywhere.
+    if let Err(error) = result {
+        assert_eq!(error.kind(), Kind::NotAllowed, "{error}");
+    }
     Ok(())
 }
 
@@ -437,6 +468,42 @@ fn files_of_the_first_version_are_read() -> TestResult {
     assert_eq!(backup.key_day()?, None);
     assert_eq!(backup.status()?.last_good, Some(good));
     check(&file_of(&backup.make()?), &key, "1.4.0")?;
+    Ok(())
+}
+
+/// A home that was updated knows what was wrong before, and what the word for it
+/// is when the next copy is made.
+#[test]
+fn a_status_without_the_word_for_its_problem_is_read() -> TestResult {
+    let scratch = small_home()?;
+    let (backup, _) = chosen(&scratch)?;
+    let away = scratch.path().join("away");
+    fs::rename(scratch.stick(), &away)?;
+    assert!(backup.make().is_err());
+    let file = scratch.home().join("backup-status.json");
+    let mut now: serde_json::Value = serde_json::from_slice(&fs::read(&file)?)?;
+    assert_eq!(
+        (&now["version"], &now["problem"]["kind"]),
+        (&4.into(), &"not_there".into())
+    );
+    now["version"] = 3.into();
+    now["problem"]
+        .as_object_mut()
+        .ok_or("no problem")?
+        .remove("kind");
+    write(&file, now.to_string())?;
+    let problem = backup.status()?.problem.ok_or("no problem")?;
+    assert_eq!(problem.kind, Kind::Other);
+    assert!(
+        problem.what.contains("plug the stick in"),
+        "{}",
+        problem.what
+    );
+    // A home that needs none of what is new writes what an older program reads.
+    fs::rename(&away, scratch.stick())?;
+    backup.make()?;
+    let now: serde_json::Value = serde_json::from_slice(&fs::read(&file)?)?;
+    assert_eq!(now["version"], 3);
     Ok(())
 }
 

@@ -47,7 +47,9 @@ packaging/trial/run.sh target/packages/cave-home_0.0.0-older_amd64.deb \
 - **The limits** in the unit are proved one by one in `trial/limits.sh`. Of
   the devices of the computer the home can open those that Zigbee sticks show
   up as (`DeviceAllow=`, `SupplementaryGroups=`) and no other. A part that needs
-  another one has to open the unit for it.
+  another one has to open the unit for it. Outside of its own folder it can write
+  where a system puts sticks and drives (`ReadWritePaths=`), because the copies of
+  the home go there, and nowhere else.
 
 Every change on main is built and tried as well. Its version has the time and the
 commit in it, `0.0.0+20261223133634.a8adfbd`, so `apt install` takes it as an

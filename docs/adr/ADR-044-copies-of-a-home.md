@@ -48,9 +48,24 @@ that is written in ten years, with a key that was written on paper today.
    from an older program is read: for what is in it the promise of ADR-041
    holds.
 8. **By itself, every night**, at a minute between 3:10 and 4:50, once somebody
-   has said where the copies go.
+   has said where the copies go. The home that runs makes them, as the user it
+   runs as, with the same function as the command. A copy that something else has
+   made since 3:10 is that of this night.
 9. **To a folder**: a USB stick, or a disk of another computer that is mounted.
-   Never to a service that the project has chosen.
+   Never to a service that the project has chosen. The unit of the package opens
+   `/media`, `/mnt` and `/run/media` for that, where a system puts disks, and no
+   other folder. The command, which is root's, gives a folder of root on such a
+   disk to the home, asks the home that runs whether it can write there, and says
+   what to do if it cannot.
+10. **A home without copies says so, and not on its first evening.** Whoever sets
+    a home up has a lamp to add. When a night has gone by without a place for the
+    copies, it is a problem like any other. Since when that is so stands in a file,
+    so that no start begins to count anew, and a clock that is put right is no
+    night.
+11. **What is wrong stands on the page**, at the end, in the language of its
+    reader, with what to do, and in `binary_sensor.backup_problem` for rules. A
+    message to a phone takes a rule, as everything that the home writes to
+    somebody: docs/backup.md has one for nine in the morning.
 
 ### What is missing for the key of ADR-033
 
@@ -81,13 +96,20 @@ a question for the founder.
   they are on the card that breaks.
 - **A service on the internet.** Charter §9 has no cloud in the critical path.
   A household that has its own server can mount it.
+- **A timer of the system that makes the copies as root.** It could write to every
+  stick. It would be a program of root that goes every night over what the home has
+  written, for something that a user can do as soon as the stick is open for it.
 
 ## Consequences
 
 - Whoever loses the paper cannot open a copy, and nobody can help. `cave-home
   backup new-key` makes another key for the copies after that.
-- `cave-home run` does not start the nightly copies yet. Until it does, a copy
-  is made by the command, or by a line for cron that docs/backup.md has.
+- A stick without owners (FAT32, exFAT) that a desktop has opened belongs to the
+  person at the screen, and the home cannot write there at night. The command shows
+  the line for `/etc/fstab` that has the system open it for the home, and leaves it
+  to the person to write it: the computer needs that file to start.
+- docs/backup.md had a line for cron as long as `cave-home run` made no copies. One
+  that is still there does no harm: at worst there is a copy more.
 - The way by hand with `tar` leaves docs/install.md, so that a household learns
   one way. #162 points from there to docs/backup.md.
 - What a part of the home writes must be a form that can be copied while the

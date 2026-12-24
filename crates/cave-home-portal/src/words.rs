@@ -1450,6 +1450,110 @@ pub const OTHER_NAME_NEXT: Words = Words {
     tr: "Hiçbir şey değişmedi. Başka bir ad yaz.",
 };
 
+// ---- the copies of the home --------------------------------------------------
+
+/// Above what the home says about its copies.
+pub const BACKUP: Words = Words {
+    en: "Backup of your home",
+    de: "Sicherung deines Zuhauses",
+    tr: "Evinin yedeği",
+};
+
+/// When the last good copy was made.
+pub const LAST_BACKUP: Words = Words {
+    en: "Last backup",
+    de: "Letzte Sicherung",
+    tr: "Son yedek",
+};
+
+/// Something is wrong with the copies.
+pub const BACKUP_PROBLEM: Words = Words {
+    en: "Backup problem",
+    de: "Problem mit der Sicherung",
+    tr: "Yedekleme sorunu",
+};
+
+/// Nobody has said yet where they go.
+pub const NO_BACKUP_YET: Words = Words {
+    en: "There is no backup of your home yet, and its memory card or disk can break. Plug a USB \
+         stick into your hub and type there, with the folder of your stick: sudo cave-home \
+         backup /media/stick",
+    de: "Von deinem Zuhause gibt es noch keine Sicherung, und seine Speicherkarte oder Festplatte \
+         kann kaputtgehen. Stecke einen USB-Stick in deinen Hub und tippe dort, mit dem Ordner \
+         deines Sticks: sudo cave-home backup /media/stick",
+    tr: "Evinin henüz bir yedeği yok ve hafıza kartı ya da diski bozulabilir. Hub'ına bir USB \
+         bellek tak ve orada, kendi belleğinin klasörüyle, şunu yaz: sudo cave-home backup \
+         /media/stick",
+};
+
+/// The stick or the drive for them is not there.
+pub const BACKUP_NOT_THERE: Words = Words {
+    en: "The stick or the drive for the backup of your home is not there. Plug it in, or connect \
+         it again.",
+    de: "Der Stick oder das Laufwerk für die Sicherung deines Zuhauses ist nicht da. Stecke ihn \
+         ein oder verbinde es wieder.",
+    tr: "Evinin yedeği için olan bellek ya da disk yerinde değil. Onu tak ya da yeniden bağla.",
+};
+
+/// There is no room for another one.
+pub const BACKUP_NO_ROOM: Words = Words {
+    en: "There is no room for another backup of your home. Your hub says how to make some, with: \
+         sudo cave-home backup status",
+    de: "Für eine weitere Sicherung deines Zuhauses ist kein Platz mehr. Wie du Platz schaffst, \
+         sagt dein Hub mit: sudo cave-home backup status",
+    tr: "Evinin bir yedeği için daha yer yok. Nasıl yer açacağını hub'ın şununla söyler: sudo \
+         cave-home backup status",
+};
+
+/// The home may not write there.
+pub const BACKUP_NOT_ALLOWED: Words = Words {
+    en: "Your home may not write to the stick or the drive for its backup. This line, typed on \
+         your hub, makes one now and says what to do: sudo cave-home backup",
+    de: "Dein Zuhause darf auf dem Stick oder dem Laufwerk für seine Sicherung nicht schreiben. \
+         Diese Zeile, auf deinem Hub getippt, macht jetzt eine und sagt, was zu tun ist: sudo \
+         cave-home backup",
+    tr: "Evin, yedeği için olan belleğe ya da diske yazamıyor. Hub'ında yazacağın şu satır şimdi \
+         bir yedek alır ve ne yapman gerektiğini söyler: sudo cave-home backup",
+};
+
+/// What was read again was not what was written.
+pub const BACKUP_WORN_OUT: Words = Words {
+    en: "The last backup of your home was damaged while it was written. The stick or the drive \
+         may be worn out: try another one.",
+    de: "Die letzte Sicherung deines Zuhauses wurde beim Schreiben beschädigt. Vielleicht ist der \
+         Stick oder das Laufwerk verschlissen: Versuche es mit einem anderen.",
+    tr: "Evinin son yedeği yazılırken bozuldu. Bellek ya da disk eskimiş olabilir: başka birini \
+         dene.",
+};
+
+/// The last one lacks something.
+pub const BACKUP_INCOMPLETE: Words = Words {
+    en: "Something is missing in the last backup of your home. Your hub says what, with: sudo \
+         cave-home backup status",
+    de: "In der letzten Sicherung deines Zuhauses fehlt etwas. Was, sagt dein Hub mit: sudo \
+         cave-home backup status",
+    tr: "Evinin son yedeğinde bir şey eksik. Neyin eksik olduğunu hub'ın şununla söyler: sudo \
+         cave-home backup status",
+};
+
+/// One has been in the making for hours.
+pub const BACKUP_TOO_LONG: Words = Words {
+    en: "The backup of your home takes unusually long. Check the stick or the drive it goes to.",
+    de: "Die Sicherung deines Zuhauses dauert ungewöhnlich lange. Prüfe den Stick oder das \
+         Laufwerk, auf das sie geht.",
+    tr: "Evinin yedeği alışılmadık kadar uzun sürüyor. Gittiği belleğe ya da diske bir bak.",
+};
+
+/// Anything else.
+pub const NO_NEW_BACKUP: Words = Words {
+    en: "There is no new backup of your home. Your hub says why, and what to do, with: sudo \
+         cave-home backup status",
+    de: "Es gibt keine neue Sicherung deines Zuhauses. Warum, und was zu tun ist, sagt dein Hub \
+         mit: sudo cave-home backup status",
+    tr: "Evinin yeni bir yedeği yok. Nedenini ve ne yapman gerektiğini hub'ın şununla söyler: sudo \
+         cave-home backup status",
+};
+
 /// Something else went wrong in the hub.
 pub const HUB_PROBLEM: Words = Words {
     en: "Your hub had a problem",
@@ -1890,6 +1994,17 @@ pub const ALL: &[Words] = &[
     ROOM_EXISTS,
     ROOM_NEEDS_A_NAME,
     OTHER_NAME_NEXT,
+    BACKUP,
+    LAST_BACKUP,
+    BACKUP_PROBLEM,
+    NO_BACKUP_YET,
+    BACKUP_NOT_THERE,
+    BACKUP_NO_ROOM,
+    BACKUP_NOT_ALLOWED,
+    BACKUP_WORN_OUT,
+    BACKUP_INCOMPLETE,
+    BACKUP_TOO_LONG,
+    NO_NEW_BACKUP,
     HUB_PROBLEM,
     HUB_PROBLEM_NEXT,
     ENERGY,

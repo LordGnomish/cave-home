@@ -38,6 +38,7 @@ its name leads there.
 | New devices | nothing: `sudo cave-home found` shows them. [`finder:`](finding.md) says where to look |
 | The page with `https://`, and devices that encrypt | nothing, or [`http:` and `mqtt:`](https.md) |
 | Messages to your phones | [`notifications.yaml`](../../crates/cave-home-notify/src/lib.rs) |
+| [A copy of your home](../backup.md) every night | nothing: `sudo cave-home backup`, with the folder of your stick, says where it goes |
 
 ## What opens: a garage, a gate, a door
 

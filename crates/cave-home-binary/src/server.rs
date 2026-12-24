@@ -47,7 +47,8 @@ use tokio::sync::{Mutex, oneshot, watch};
 
 use cave_home_apiserver_rs::gvk::GroupVersionResource;
 use cave_home_apiserver_rs::registry::Registry;
-use cave_home_hub::{Home, HomeConfig};
+use cave_home_backup::NightlySettings;
+use cave_home_hub::{Clock, Home, HomeConfig};
 use cave_home_orchestration::bringup::BringUpPlan;
 use cave_home_orchestration::component::Component;
 use cave_home_orchestration::role::NodeIntent;
@@ -94,6 +95,12 @@ pub struct RuntimeConfig {
     /// The page of the home on this node, on an address and a port of its own;
     /// `None` for a node that shows none. It takes a home core.
     pub page: Option<PageConfig>,
+    /// The clock of this computer. The home goes by it, in the time zone that the
+    /// household has written.
+    pub clock: Clock,
+    /// How often the home looks whether it is time for a copy of it, and what else
+    /// there is to its copies of every night.
+    pub copies: NightlySettings,
     /// TLS material for the apiserver listener (`tls` feature). `Some` serves
     /// over HTTPS — and mutual TLS when a client CA is configured; `None` (the
     /// default) serves plain HTTP, exactly as before.
@@ -117,6 +124,8 @@ impl RuntimeConfig {
             home_core: None,
             connected_devices: false,
             page: None,
+            clock: Clock::system(),
+            copies: NightlySettings::default(),
             #[cfg(feature = "tls")]
             tls: None,
         }
@@ -171,6 +180,8 @@ impl RuntimeConfig {
                 data_dir: data_dir.clone(),
             }),
             home_core: has_a_home.then_some(HomeConfig { data_dir }),
+            clock: Clock::system(),
+            copies: NightlySettings::default(),
             // TLS is opt-in via config (a follow-up CLI flag will populate
             // this); the default boot serves plain HTTP exactly as before.
             #[cfg(feature = "tls")]
@@ -1147,17 +1158,9 @@ mod tests {
         // Port 0 lets the OS pick a free port; an already-ready shutdown future
         // exercises the full bring-up → serve → ordered-teardown path.
         let cfg = RuntimeConfig {
-            intent: NodeIntent::PrimaryHub,
-            node: node(),
-            bind_addr: "127.0.0.1".to_string(),
             bind_port: 0,
             reconcile_interval: Duration::from_millis(20),
-            device_messaging: None,
-            home_core: None,
-            connected_devices: false,
-            page: None,
-            #[cfg(feature = "tls")]
-            tls: None,
+            ..RuntimeConfig::server(node())
         };
         let result = tokio::time::timeout(Duration::from_secs(5), run_until(cfg, async {})).await;
         assert!(

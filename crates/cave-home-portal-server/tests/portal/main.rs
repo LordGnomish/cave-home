@@ -5,6 +5,7 @@
 
 mod actions;
 mod alarms;
+mod backup;
 mod client;
 mod connections;
 mod device_page;

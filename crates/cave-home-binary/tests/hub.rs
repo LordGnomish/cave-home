@@ -745,10 +745,10 @@ async fn the_home_goes_by_the_time_zone_and_the_place_in_its_settings() -> TestR
     hub.stop().await
 }
 
-/// The sun belongs to the home, and a KNX installation is a connected device,
-/// which this part of a home may not have.
+/// The sun belongs to every home, and so do its copies. A KNX installation is a
+/// connected device, which this part of a home may not have.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_home_without_connected_devices_has_the_sun_alone() -> TestResult {
+async fn a_home_without_connected_devices_has_the_sun_and_its_copies() -> TestResult {
     // Nobody listens there.
     let nobody = TcpListener::bind((own_address(), 0)).await?.local_addr()?;
     let text = format!(
@@ -757,10 +757,13 @@ async fn a_home_without_connected_devices_has_the_sun_alone() -> TestResult {
         nobody.ip(),
         nobody.port()
     );
-    for (connected_devices, expected) in [
-        (true, &["light.hall", "sun.sun", "zone.home"][..]),
-        (false, &["sun.sun", "zone.home"]),
-    ] {
+    let of_every_home = [
+        "binary_sensor.backup_problem",
+        "sensor.last_backup",
+        "sun.sun",
+        "zone.home",
+    ];
+    for (connected_devices, lamp) in [(true, Some("light.hall")), (false, None)] {
         let data_dir = Scratch::new()?;
         std::fs::write(data_dir.path().join("configuration.yaml"), &text)?;
         let config = runtime_config(ServeRole::Server, &settings(NodeRole::Hub, data_dir.path()))?;
@@ -772,6 +775,8 @@ async fn a_home_without_connected_devices_has_the_sun_alone() -> TestResult {
         let states = hub.core.states().all(None);
         let mut known: Vec<String> = states.iter().map(|one| one.entity_id.clone()).collect();
         known.sort();
+        let mut expected: Vec<&str> = of_every_home.into_iter().chain(lamp).collect();
+        expected.sort_unstable();
         assert_eq!(known, expected);
         hub.stop().await?;
     }

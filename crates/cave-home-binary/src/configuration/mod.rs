@@ -103,7 +103,12 @@ const HOLDERS: [&str; 19] = [
 
 /// Sections of parts that this home has and that need none, and what to do
 /// instead.
-const ELSEWHERE: [(&str, &str); 5] = [
+const ELSEWHERE: [(&str, &str); 6] = [
+    (
+        "backup",
+        "the copies of your home need nothing here: `sudo cave-home backup`, with a folder behind \
+         it, says where they go",
+    ),
     (
         "hue",
         "a Hue bridge needs nothing here: `cave-home hue pair` makes it a part of your home",
