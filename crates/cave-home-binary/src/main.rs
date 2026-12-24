@@ -91,18 +91,10 @@ fn dispatch(command: &Command) -> ExitCode {
             Err(code) => code,
         },
         Command::CheckConfig { flags } => check_config(flags),
-        Command::Certificate { language, flags } => {
-            // The page is where the service has it, unless it is another home.
-            let cfg = if flags.data_dir.is_none() {
-                of_the_household()
-            } else {
-                resolve(Some(flags))
-            };
-            match cfg {
-                Ok(cfg) => say(certificate::explain(&cfg, *language)),
-                Err(code) => code,
-            }
-        }
+        Command::Certificate { language, flags } => match the_home(flags) {
+            Ok(cfg) => say(certificate::explain(&cfg, *language)),
+            Err(code) => code,
+        },
         Command::Found { wanted, flags } => match resolve(Some(flags)) {
             Ok(cfg) => say(found::answer(Path::new(&cfg.data_dir), wanted)),
             Err(code) => code,
@@ -231,6 +223,15 @@ fn of_the_household() -> Result<Config, ExitCode> {
         return resolve(None);
     };
     Config::from_layers(&[ConfigLayer::defaults(), flags]).map_err(|error| failed(&error))
+}
+
+/// The home that `flags` mean: that of the service, unless they name another one.
+fn the_home(flags: &ConfigLayer) -> Result<Config, ExitCode> {
+    if flags.data_dir.is_none() {
+        of_the_household()
+    } else {
+        resolve(Some(flags))
+    }
 }
 
 /// Resolve the layered config. File and environment layers are empty here (the
