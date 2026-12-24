@@ -22,7 +22,7 @@
 [crate]
 name             = "cave-home-garden"
 upstream_repo    = "home-assistant/core (husqvarna_automower, worx_landroid, weather integrations)"
-port_method      = "spec-based (care engine) + line-by-line (vendor adapters, deferred)"
+port_method      = "spec-based (care engine) + behaviour (Ecowitt); mowers and other stations deferred"
 upstream_license = "Apache-2.0"
 upstream_release = "home-assistant/core 2026.12.3 (ecowitt), aioecowitt 2026.6.0, meteocalc 1.1.0"
 spec_sources     = [
