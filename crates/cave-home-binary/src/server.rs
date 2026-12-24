@@ -1045,6 +1045,15 @@ mod tests {
         assert!(!asks_for_certificates(&RuntimeConfig::server(node())));
     }
 
+    /// The others would be there in the log and do nothing.
+    #[test]
+    fn only_what_has_work_runs() -> TestResult {
+        let order = planned_order(NodeIntent::PrimaryHub)?;
+        let running: Vec<&str> = with_work(&order).map(|(part, _)| part.id()).collect();
+        assert_eq!(running, ["scheduler", "controller-manager", "kubelet"]);
+        Ok(())
+    }
+
     #[test]
     fn bring_up_order_starts_storage_before_apiserver() -> TestResult {
         let order = planned_order(NodeIntent::PrimaryHub)?;
