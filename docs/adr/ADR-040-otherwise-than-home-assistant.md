@@ -73,6 +73,8 @@ own and is not compared here.
 | A temperature beyond the limits of a water heater | is passed on | an error: water that is too hot burns somebody | `hub/src/services/water_heater.rs` |
 | Louder and quieter for a player that has not said how loud it is | do nothing | an error; `group_members` may be one text with commas | `hub/src/services/media_player.rs` |
 | `true` or `false` where a number belongs | 1 and 0 | an error: it is a slip | `hub/src/service/fields.rs` |
+| The event of a call with a `code` (`call_service`) | says the code | says `***`: a rule, and whatever writes down what has happened, hears that somebody wants to open the door, and not with what | `automation/src/service.rs`, `hub/src/bus.rs` |
+| A code that does not suit a lock | the error says the `code_format` | the error leaves it out: it goes to the log, and what a lock takes is between the lock and whoever types | `hub/src/services/lock.rs` |
 | What the log calls missing | also a thing that is there and of another kind | only what is not there; for a room that is called by its name it says the id | `hub/src/services/target.rs` |
 
 ### Rules, helpers and scripts
@@ -115,7 +117,8 @@ own and is not compared here.
 | Attributes in the history | all of them, for ten days | those that people look at over time; every value for ten days, averages of five minutes for 60 days and of an hour for ten years: a small computer has a small disk | `history/src/recorder/attributes.rs`, `history/src/store/mod.rs` |
 | A calendar whose server does not answer | unavailable | goes on with what the server said last, also after a restart; looks for the next event five years ahead and not one | `calendar/src/home/{kept,calendars}.rs` |
 | Reading a calendar (there with `ical` 13.2.2) | one wrong event takes the calendar out | the event is left out and the others are there; a cancelled event is not shown; a changed one takes the place of the old one also if its time is in UTC; `UNTIL` with a day has that day in it | `calendar/src/feed/` |
-| A message to several people | errors are not told | the call says who could not be told, after all the others have been; the event of a button has the `person` in it | `notify/src/runtime/services.rs` |
+| A message to several people (there 2026.12.3) | only the log says who could not be told | the call does as well, after all the others have been told; the event of a button has the `person` in it | `notify/src/runtime/services.rs` |
+| `exclude` in `notify.send_message` (there 2026.12.3) | takes floors, labels and devices as well; says nothing of a name that is not there; a group is one more entity, and tells all of its own | those three are refused, the log names whoever is not there, and `notify.family` stands for its people: somebody who was to be left out would have the message | `notify/src/runtime/services.rs` |
 | Topics of the message server (there ntfy 2.39.0) | open, unless a setting says otherwise | closed: what the home writes is for one person | manifest of `notify` |
 | Weather without an answer (not in the program yet) | unavailable | the last forecast goes on, and `last_answer` says how old it is | `weather/src/weather.rs` |
 | The forecast of a day (not in the program yet) | the hour behind noon stands for the day | the afternoon does, and four smaller points of rain, extremes and hours | top of `weather/src/forecast.rs` |
@@ -127,6 +130,7 @@ own and is not compared here.
 | ESPHome: a device that drops each connection at once | is asked again without a pause | a connection counts as good after a minute only, so the pauses grow | `esphome/src/adapter/device.rs` |
 | ESPHome: `preset_mode` with `fan.turn_on`, a mode with the temperature of a water heater | dropped | told to the device: somebody has asked for it | `esphome/src/adapter/entities/{fan,commands}.rs` |
 | ESPHome: what the setup of a device disables at first | in the list, disabled | left out: the home cannot disable anything yet | `esphome/src/adapter/place.rs` |
+| A lock that nobody has tried with what a real one has said: ESPHome, free@home, devices that introduce themselves | is in the home | comes when somebody writes `locks: true`, and one from before stays until somebody says no: who relies on it has to know that (ADR-016) | `[[unrecorded]]` in the manifests |
 | ESPHome: a text that is a password | is the state | the state is `unknown`: a state is on the page and in the history | `esphome/src/adapter/entities/shown.rs` |
 | ESPHome: a lamp with two whites | its warmest and coldest white are not said | they are in its attributes: the home needs them to ask it for one | `esphome/src/adapter/entities/light.rs` |
 | Tasmota: two devices with one topic | neither is shown | the one that answered first is, and the log names the topic | `devices/src/tasmota/place.rs` |

@@ -97,8 +97,10 @@ fn is_from_here(from: SocketAddr) -> bool {
         let number = words.nth(7)?;
         is_it.then(|| format!("socket:[{number}]"))
     });
-    let programs = PROGRAMS.lock().map(|programs| programs.clone());
-    let mut processes = programs.unwrap_or_default();
+    let mut processes = PROGRAMS
+        .lock()
+        .map(|programs| programs.clone())
+        .unwrap_or_default();
     processes.push(std::process::id());
     let files = processes
         .iter()

@@ -87,19 +87,12 @@ fn is_one_device(home: &Home, one: &str, other: &str) -> bool {
     device(one).is_some_and(|one| device(other) == Some(one))
 }
 
-/// The moment `then` by `clock`, if there was one.
+/// When something has changed last by `clock`, if it has.
 fn moment(clock: &Clock, then: Option<OffsetDateTime>) -> Option<Moment> {
-    let (now, then) = (clock.now(), clock.show(then?));
-    // Not below zero: somebody may have set the clock back.
-    let days_ago = (now.date() - then.date()).whole_days().try_into();
-    Some(Moment {
-        days_ago: days_ago.unwrap_or(0),
-        year: then.year(),
-        month: then.month().into(),
-        day: then.day(),
-        hour: then.hour(),
-        minute: then.minute(),
-    })
+    let moment = view::moment(clock, then?);
+    // Not tomorrow: somebody may have set the clock back.
+    let days_ago = moment.days_ago.max(0);
+    Some(Moment { days_ago, ..moment })
 }
 
 #[cfg(test)]

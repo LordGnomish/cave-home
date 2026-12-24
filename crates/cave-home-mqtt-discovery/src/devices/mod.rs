@@ -148,6 +148,10 @@ pub struct Devices {
     /// domain and unique id.
     remembered: HashSet<(String, String)>,
     pub routes: Routes,
+    /// Whether locks are shown, if somebody has said that.
+    pub locks: Option<bool>,
+    /// Whether the log says that one from before stays.
+    is_said_lock: bool,
     due: BTreeSet<(Instant, Number)>,
     /// The devices the hub speaks to itself.
     native: Native,
@@ -190,6 +194,8 @@ impl Devices {
             #[cfg(test)]
             fails_at: None,
             routes: Routes::default(),
+            locks: None,
+            is_said_lock: false,
             due: BTreeSet::new(),
             native: Native::default(),
             look_at: None,
@@ -410,6 +416,14 @@ impl Devices {
             Ok(entity) => entity,
             Err(problem) => return Ok(Err(problem)),
         };
+        // One that another part of the home has is left to that, and with it the rest
+        // of its device.
+        let is_left = entity.description.left_to.is_some();
+        if id.0 == "lock" && !is_left && !self.shows_lock(&id, &entity, topic) {
+            // Whoever has said no need not read how to say yes.
+            let is_news = self.locks.is_none();
+            return Ok(if is_news { Err(Problem::Lock) } else { Ok(()) });
+        }
         if let Some(number) = before {
             return self.change_in_time(number, entity, hash, now);
         }
@@ -433,6 +447,33 @@ impl Devices {
         self.held.insert(number, held);
         self.add(number, now)?;
         Ok(Ok(()))
+    }
+
+    /// Whether the lock `entity` is in the home: if somebody wants it, and if nobody has
+    /// said anything and it was there before. The door that a rule locks in the evening
+    /// would stay open otherwise. The log says what to write.
+    fn shows_lock(&mut self, id: &Id, entity: &Entity, topic: &str) -> bool {
+        if let Some(is_wanted) = self.locks {
+            return is_wanted;
+        }
+        let held = self.by_id.get(id).and_then(|number| self.held.get(number));
+        if held.is_some_and(|held| held.shown.is_some()) {
+            return true;
+        }
+        let unique_id = entity.description.unique_id.clone();
+        let unique_id = unique_id.unwrap_or_else(|| format!("announced at {}", id.1));
+        let is_old = self
+            .remembered
+            .contains(&(entity.description.domain.clone(), unique_id));
+        if is_old && !std::mem::replace(&mut self.is_said_lock, true) {
+            tracing::warn!(
+                target: "cave_home_mqtt_discovery",
+                "the lock at `{topic}` was in your home before, so it stays: locks that introduce \
+                 themselves have not been tried with a real one yet; write `locks: true` below \
+                 `mqtt:` in configuration.yaml if you want it, and `locks: false` if not"
+            );
+        }
+        is_old
     }
 
     /// Something that has not been announced before, if there is room for it.

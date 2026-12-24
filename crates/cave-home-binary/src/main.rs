@@ -113,18 +113,7 @@ fn dispatch(command: &Command) -> ExitCode {
             words,
             asks,
             flags,
-        } => match resolve(Some(flags)) {
-            Ok(cfg) => {
-                let folder = Path::new(&cfg.data_dir);
-                let answers = asks.iter().map(|question| ask_for(question));
-                let answers: Result<Vec<String>, String> = answers.collect();
-                let line = |line: &str| println!("{line}");
-                say(answers.and_then(|answers| {
-                    orders::give(folder, to, &[words.as_slice(), &answers].concat(), line)
-                }))
-            }
-            Err(code) => code,
-        },
+        } => give_an_order(flags, to, words, asks),
         Command::HistoryRemove { id, flags } => match resolve(Some(flags)) {
             Ok(cfg) => say(memory::remove(Path::new(&cfg.data_dir), id)),
             Err(code) => code,
@@ -368,6 +357,22 @@ fn vicare(flags: &ConfigLayer, what: SignInOrOut) -> ExitCode {
     let ask = |what: &str| println!("{what}");
     let typed = pairing::typed_at(io::stdin());
     say(runtime.block_on(pairing::sign_in_vicare(folder, ask, typed)))
+}
+
+/// Tell a part of the home that runs to do something, with what a person
+/// answers to the questions in `asks`, and print what it says to that.
+fn give_an_order(flags: &ConfigLayer, to: &str, words: &[String], asks: &[String]) -> ExitCode {
+    let cfg = match resolve(Some(flags)) {
+        Ok(cfg) => cfg,
+        Err(code) => return code,
+    };
+    let answers = asks.iter().map(|question| ask_for(question));
+    let answers: Result<Vec<String>, String> = answers.collect();
+    let line = |line: &str| println!("{line}");
+    say(answers.and_then(|answers| {
+        let words = [words, &answers].concat();
+        orders::give(Path::new(&cfg.data_dir), to, &words, line)
+    }))
 }
 
 /// Ask the person at the terminal, or take a line of whatever is given instead.
