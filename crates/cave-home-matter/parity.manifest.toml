@@ -21,6 +21,7 @@ repo    = "project-chip/connectedhomeip"
 sha     = "3bcdd56ba54fb88b2afb4bfef575014671df7aa7"
 subpath = "src"
 license = "Apache-2.0"
+note    = "The numbers of clusters, attributes and commands that are new since Matter 1.3 are from src/app/zap-templates/zcl/data-model/chip/*.xml of this release, for example closure-control-cluster.xml, closure-dimension-cluster.xml and soil-measurement-cluster.xml."
 
 [[upstream]]
 repo    = "home-assistant/core"
