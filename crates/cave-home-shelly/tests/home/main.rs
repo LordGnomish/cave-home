@@ -8,6 +8,7 @@ mod modern;
 mod support;
 
 mod blinds;
+mod guests;
 mod lights;
 mod log;
 mod meters;

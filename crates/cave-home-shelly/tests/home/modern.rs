@@ -48,6 +48,8 @@ pub enum Fault {
     Never,
     /// It says this, which is no answer.
     Raw(String),
+    /// This is its answer, whatever it knows.
+    Says(Value),
     /// It hangs up.
     HangUp,
 }
@@ -355,7 +357,10 @@ impl Inner {
                     .take(model.page)
                     .collect();
                 let total = model.components.len();
-                Ok(json!({"components": page, "cfg_rev": 11, "offset": offset, "total": total}))
+                let revision = &model.config["sys"]["cfg_rev"];
+                Ok(json!({
+                    "components": page, "cfg_rev": revision, "offset": offset, "total": total,
+                }))
             }
             ("Shelly", "Reboot") => Ok(Value::Null),
             ("Button", "Trigger") if is_there(&key) => Ok(Value::Null),
@@ -445,6 +450,10 @@ impl Inner {
             Some(Fault::Error(code, message)) => return refusal(code, message),
             Some(Fault::Never) => return None,
             Some(Fault::Raw(text)) => return Some(text),
+            Some(Fault::Says(result)) => {
+                let answer = json!({"id": frame["id"], "src": id, "dst": src, "result": result});
+                return Some(answer.to_string());
+            }
             Some(Fault::Slow(_) | Fault::HangUp) | None => {}
         }
         match self.does(method, &frame["params"]) {

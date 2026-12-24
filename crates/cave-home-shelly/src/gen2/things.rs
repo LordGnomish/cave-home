@@ -1163,6 +1163,7 @@ mod tests {
         let all = |config: fn() -> Value| {
             told(&[
                 ("input:0", config(), input.clone()),
+                ("motion:0", config(), json!({"motion": false})),
                 ("presence", config(), presence.clone()),
                 ("presencezone:200", config(), zone.clone()),
             ])
@@ -1172,6 +1173,7 @@ mod tests {
             all(is_there),
             [
                 "binary_sensor input:0-input `Attic Input 0` on",
+                "binary_sensor motion:0-motion `Attic Motion` off",
                 "binary_sensor presence-presence_num_objects `Attic Presence` off",
                 "binary_sensor presencezone:200-presencezone_state `Attic Presence` on",
                 "sensor presence-presence_num_objects `Attic Detected people and things` 0",
@@ -1278,8 +1280,9 @@ mod tests {
                 );
                 let is_lost = state == "stopped" && last.is_null() && !has_position;
                 let shown = if is_lost { "unknown" } else { shown };
+                let position = if shown == "closed" { 0 } else { 40 };
                 let mut status = json!({
-                    "state": state, "pos_control": has_position, "current_pos": 40,
+                    "state": state, "pos_control": has_position, "current_pos": position,
                     "last_direction": last,
                 });
                 if has_slats {
@@ -1294,11 +1297,37 @@ mod tests {
                 let is_assumed = (!has_position).then_some(json!(true));
                 assert_eq!(has("assumed_state"), is_assumed);
                 assert_eq!(has("supported_features"), Some(json!(features)));
-                let place = has_position.then(|| json!(40));
+                let place = has_position.then(|| json!(position));
                 assert_eq!(has("current_position"), place);
                 let slats = has_slats.then(|| json!(70));
                 assert_eq!(has("current_tilt_position"), slats);
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_blind_that_knows_its_position_is_closed_at_the_bottom() -> Result<(), &'static str> {
+        for (state, position, shown) in [
+            ("stopped", json!(0), "closed"),
+            ("stopped", json!(3), "open"),
+            ("closed", json!(0), "closed"),
+            ("open", json!(100), "open"),
+            ("opening", json!(0), "opening"),
+            ("closing", json!(0), "closing"),
+            ("stopped", json!(null), "open"),
+        ] {
+            let status = json!({
+                "state": state, "pos_control": true, "current_pos": position,
+                "last_direction": "open",
+            });
+            let config = json!({"name": null});
+            let mut things = all(&[("cover:0", config, status)]).ok_or("no device")?;
+            let blind = things.pop().ok_or("no blind")?;
+            let what = format!("{state} at {position}");
+            assert_eq!(blind.reading, Reading::Is(shown.to_owned()), "{what}");
+            let is_closed = json!(shown == "closed");
+            assert_eq!(blind.attributes["is_closed"], is_closed, "{what}");
         }
         Ok(())
     }
