@@ -103,14 +103,14 @@ const NOT_HERE: [&str; 25] = [
 
 /// `shown` in the form that both have: without the name, which begins with that of
 /// the device, and what is `null`.
-fn alike(key: &str, mut shown: Value) -> Value {
+pub fn alike(key: &str, mut shown: Value) -> Value {
     if let Some(attributes) = shown["attributes"].as_object_mut() {
         attributes.retain(|name, value| name != "friendly_name" && !value.is_null());
         // The order of what a button tells means nothing.
         if let Some(Value::Array(types)) = attributes.get_mut("event_types") {
             types.sort_by_key(ToString::to_string);
         }
-        if key == "sys-fwupdate" {
+        if ["sys-fwupdate", "fwupdate"].contains(&key) {
             // The Shelly app brings an update, and not the home.
             for name in [
                 "auto_update",

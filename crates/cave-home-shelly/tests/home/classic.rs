@@ -7,7 +7,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use cave_home_shelly::{Address, Password, ShellyDevice};
 use parking_lot::Mutex;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -24,7 +24,7 @@ pub struct Model {
     pub status: Value,
     /// Its blocks with their values: the block, the name, the unit and what it
     /// says at the moment. The number of a value is its place in this list.
-    pub values: Vec<(&'static str, &'static str, &'static str, Value)>,
+    pub values: Vec<(String, String, String, Value)>,
     pub password: Option<(&'static str, &'static str)>,
     /// Whether it answers a question in a message.
     pub answers_messages: bool,
@@ -75,13 +75,8 @@ impl Model {
         self
     }
 
-    pub fn having(
-        mut self,
-        block: &'static str,
-        name: &'static str,
-        unit: &'static str,
-        value: Value,
-    ) -> Self {
+    pub fn having(mut self, block: &str, name: &str, unit: &str, value: Value) -> Self {
+        let [block, name, unit] = [block, name, unit].map(str::to_owned);
         self.values.push((block, name, unit, value));
         self
     }
@@ -94,7 +89,7 @@ impl Model {
     fn description(&self) -> Value {
         let mut names: Vec<&str> = Vec::new();
         for (block, ..) in &self.values {
-            if !names.contains(block) {
+            if !names.contains(&block.as_str()) {
                 names.push(block);
             }
         }
@@ -179,14 +174,14 @@ impl Model {
             self.set(&block, field, value);
         }
         for (one, name, _, value) in &self.values {
-            let field = match *name {
+            let field = match name.as_str() {
                 "output" => "ison",
                 "colorTemp" => "temp",
                 "roller" => "state",
                 "rollerPos" => "current_pos",
                 name => name,
             };
-            if *one == block {
+            if **one == block {
                 said[field] = value.clone();
             }
         }
@@ -305,6 +300,24 @@ impl Classic {
         let mut asked = self.inner.asked.lock().clone();
         asked.retain(|path| path.starts_with(start));
         asked
+    }
+
+    /// Everything it was told to do: the path, and what goes with it.
+    pub fn orders(&self) -> Vec<Value> {
+        let mut asked = self.inner.asked.lock().clone();
+        asked.retain(|path| {
+            let questions = ["/shelly", "/settings", "/status", "/cit"];
+            !questions.iter().any(|question| path.starts_with(question))
+        });
+        let orders = asked.iter().map(|order| {
+            let (path, params) = order.split_once('?').unwrap_or((order, ""));
+            let params = params.split('&').filter_map(|param| param.split_once('='));
+            let params: Map<String, Value> = params
+                .map(|(name, value)| (name.to_owned(), json!(value)))
+                .collect();
+            json!([path.trim_start_matches('/'), params])
+        });
+        orders.collect()
     }
 
     pub async fn is_asked(&self, start: &str, times: usize) -> TestResult {

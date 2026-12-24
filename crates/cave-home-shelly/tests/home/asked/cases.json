@@ -1,0 +1,1583 @@
+{
+ "a relay that measures": {
+  "info": {
+   "name": "Boiler",
+   "id": "shelly1pmg4-00005e005311",
+   "mac": "00005E005311",
+   "slot": 0,
+   "model": "S4SW-001P16EU",
+   "gen": 4,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shelly1pmg4",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Boiler", "mac": "00005E005311"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "switch:0": {"name": null, "in_mode": "follow", "id": 0},
+   "input:0": {"name": null, "type": "switch", "enable": true, "invert": false, "id": 0}
+  },
+  "status": {
+   "sys": {"mac": "00005E005311", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "switch:0": {"apower": 12.5, "voltage": 231.4, "current": 0.06, "pf": 0.91, "freq": 50.0, "aenergy": {"total": 1234.567}, "temperature": {"tC": 41.2, "tF": 106.2}, "source": "WS_in", "output": false, "ret_aenergy": {"total": 10.0}, "errors": ["overpower"], "id": 0},
+   "input:0": {"state": false, "id": 0}
+  },
+  "orders": [["switch.turn_on", "00005E005311-switch:0", {}], ["switch.turn_off", "00005E005311-switch:0", {}]]
+ },
+ "two relays, a lamp and a fan": {
+  "info": {
+   "name": "Hall",
+   "id": "shelly2pmg3-00005e005312",
+   "mac": "00005E005312",
+   "slot": 0,
+   "model": "S3SW-002P16EU",
+   "gen": 3,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shelly2pmg3",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Hall", "mac": "00005E005312"}, "ui_data": {"consumption_types": ["lights", "fan"]}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "switch:0": {"name": "Ceiling", "id": 0},
+   "switch:1": {"name": null, "id": 1},
+   "input:0": {"name": null, "type": "button", "enable": true, "id": 0},
+   "input:1": {"name": "Door", "type": "button", "enable": true, "id": 1}
+  },
+  "status": {
+   "sys": {"mac": "00005E005312", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "switch:0": {"apower": 12.5, "voltage": 231.4, "current": 0.06, "pf": 0.91, "freq": 50.0, "aenergy": {"total": 1234.567}, "temperature": {"tC": 41.2, "tF": 106.2}, "source": "WS_in", "output": true, "id": 0},
+   "switch:1": {"apower": 12.5, "voltage": 231.4, "current": 0.06, "pf": 0.91, "freq": 50.0, "aenergy": {"total": 1234.567}, "temperature": {"tC": 41.2, "tF": 106.2}, "source": "WS_in", "output": false, "id": 1},
+   "input:0": {"state": null, "id": 0},
+   "input:1": {"state": null, "id": 1}
+  },
+  "orders": [["light.turn_on", "00005E005312-switch:0", {}], ["switch.turn_on", "00005E005312-switch:1", {}]]
+ },
+ "a blind that says stopped at the bottom": {
+  "info": {
+   "name": "Bedroom",
+   "id": "shelly2pmg4-00005e005313",
+   "mac": "00005E005313",
+   "slot": 0,
+   "model": "S4SW-002P16EU",
+   "gen": 4,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shelly2pmg4",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Bedroom", "mac": "00005E005313"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "cover:0": {"name": null, "slat": {"enable": true}, "id": 0}
+  },
+  "status": {
+   "sys": {"mac": "00005E005313", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "cover:0": {"apower": 0.0, "voltage": 230.1, "current": 0.0, "pf": 0.0, "freq": 50.0, "aenergy": {"total": 12.0}, "temperature": {"tC": 40.0, "tF": 104.0}, "source": "limit_switch", "state": "stopped", "pos_control": true, "current_pos": 0, "slat_pos": 50, "last_direction": "close", "errors": [], "id": 0}
+  },
+  "orders": [["cover.open_cover", "00005E005313-cover:0", {}], ["cover.set_cover_position", "00005E005313-cover:0", {"position": 40}], ["cover.set_cover_tilt_position", "00005E005313-cover:0", {"tilt_position": 20}], ["cover.stop_cover", "00005E005313-cover:0", {}], ["cover.close_cover", "00005E005313-cover:0", {}], ["cover.open_cover_tilt", "00005E005313-cover:0", {}], ["cover.close_cover_tilt", "00005E005313-cover:0", {}], ["cover.stop_cover_tilt", "00005E005313-cover:0", {}]]
+ },
+ "a blind that is half open": {
+  "info": {
+   "name": "Study",
+   "id": "shelly2pmg4-00005e005314",
+   "mac": "00005E005314",
+   "slot": 0,
+   "model": "S4SW-002P16EU",
+   "gen": 4,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shelly2pmg4",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Study", "mac": "00005E005314"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "cover:0": {"name": "Left", "slat": {"enable": false}, "id": 0}
+  },
+  "status": {
+   "sys": {"mac": "00005E005314", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "cover:0": {"apower": 0.0, "voltage": 230.1, "current": 0.0, "pf": 0.0, "freq": 50.0, "aenergy": {"total": 12.0}, "temperature": {"tC": 40.0, "tF": 104.0}, "source": "limit_switch", "state": "stopped", "pos_control": true, "current_pos": 45, "last_direction": "open", "id": 0}
+  }
+ },
+ "a blind without a position, closed": {
+  "info": {
+   "name": "Attic",
+   "id": "shellyplus2pm-00005e005315",
+   "mac": "00005E005315",
+   "slot": 0,
+   "model": "SNSW-102P16EU",
+   "gen": 2,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shellyplus2pm",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Attic", "mac": "00005E005315"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "cover:0": {"name": null, "slat": {"enable": false}, "id": 0}
+  },
+  "status": {
+   "sys": {"mac": "00005E005315", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "cover:0": {"apower": 0.0, "voltage": 230.1, "current": 0.0, "pf": 0.0, "freq": 50.0, "aenergy": {"total": 12.0}, "temperature": {"tC": 40.0, "tF": 104.0}, "source": "limit_switch", "state": "stopped", "pos_control": false, "last_direction": "close", "id": 0}
+  }
+ },
+ "a blind without a position, open": {
+  "info": {
+   "name": "Attic",
+   "id": "shellyplus2pm-00005e005316",
+   "mac": "00005E005316",
+   "slot": 0,
+   "model": "SNSW-102P16EU",
+   "gen": 2,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shellyplus2pm",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Attic", "mac": "00005E005316"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "cover:0": {"name": null, "slat": {"enable": false}, "id": 0}
+  },
+  "status": {
+   "sys": {"mac": "00005E005316", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "cover:0": {"apower": 0.0, "voltage": 230.1, "current": 0.0, "pf": 0.0, "freq": 50.0, "aenergy": {"total": 12.0}, "temperature": {"tC": 40.0, "tF": 104.0}, "source": "limit_switch", "state": "stopped", "pos_control": false, "last_direction": "open", "id": 0}
+  }
+ },
+ "a blind without a position, lost": {
+  "info": {
+   "name": "Attic",
+   "id": "shellyplus2pm-00005e005317",
+   "mac": "00005E005317",
+   "slot": 0,
+   "model": "SNSW-102P16EU",
+   "gen": 2,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shellyplus2pm",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Attic", "mac": "00005E005317"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "cover:0": {"name": null, "slat": {"enable": false}, "id": 0}
+  },
+  "status": {
+   "sys": {"mac": "00005E005317", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "cover:0": {"apower": 0.0, "voltage": 230.1, "current": 0.0, "pf": 0.0, "freq": 50.0, "aenergy": {"total": 12.0}, "temperature": {"tC": 40.0, "tF": 104.0}, "source": "limit_switch", "state": "stopped", "pos_control": false, "last_direction": null, "id": 0}
+  }
+ },
+ "a dimmer": {
+  "info": {
+   "name": "Kitchen",
+   "id": "shellydimmerg4us-00005e005318",
+   "mac": "00005E005318",
+   "slot": 0,
+   "model": "S4DM-0A102US",
+   "gen": 4,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shellydimmerg4us",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Kitchen", "mac": "00005E005318"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "light:0": {"name": null, "id": 0}
+  },
+  "status": {
+   "sys": {"mac": "00005E005318", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "light:0": {"output": true, "brightness": 40, "apower": 6.5, "voltage": 230.0, "current": 0.03, "aenergy": {"total": 500.0}, "temperature": {"tC": 40.0, "tF": 104.0}, "source": "init", "id": 0}
+  },
+  "orders": [["light.turn_on", "00005E005318-light:0", {"brightness": 128}], ["light.turn_off", "00005E005318-light:0", {"transition": 2}]]
+ },
+ "two whites": {
+  "info": {
+   "name": "Shelf",
+   "id": "shellyrgbwwpm-00005e005319",
+   "mac": "00005E005319",
+   "slot": 0,
+   "model": "SPDC-0D5PE16EU",
+   "gen": 2,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shellyrgbwwpm",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Shelf", "mac": "00005E005319"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "cct:0": {"name": "Top", "ct_range": [2700, 6000], "id": 0},
+   "cct:1": {"name": null, "ct_range": [2700, 6500], "id": 1}
+  },
+  "status": {
+   "sys": {"mac": "00005E005319", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "cct:0": {"output": true, "brightness": 40, "apower": 6.5, "voltage": 230.0, "current": 0.03, "aenergy": {"total": 500.0}, "temperature": {"tC": 40.0, "tF": 104.0}, "source": "init", "ct": 3000, "id": 0},
+   "cct:1": {"output": false, "brightness": 40, "apower": 6.5, "voltage": 230.0, "current": 0.03, "aenergy": {"total": 500.0}, "temperature": {"tC": 40.0, "tF": 104.0}, "source": "init", "ct": 4000, "id": 1}
+  },
+  "orders": [["light.turn_on", "00005E005319-cct:0", {"color_temp_kelvin": 5000}]]
+ },
+ "colours": {
+  "info": {
+   "name": "Desk",
+   "id": "shellyplusrgbwpm-00005e00531a",
+   "mac": "00005E00531A",
+   "slot": 0,
+   "model": "SNDC-0D4P10WW",
+   "gen": 2,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shellyplusrgbwpm",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Desk", "mac": "00005E00531A"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "rgb:0": {"name": null, "id": 0}
+  },
+  "status": {
+   "sys": {"mac": "00005E00531A", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "rgb:0": {"output": true, "brightness": 40, "apower": 6.5, "voltage": 230.0, "current": 0.03, "aenergy": {"total": 500.0}, "temperature": {"tC": 40.0, "tF": 104.0}, "source": "init", "rgb": [255, 10, 20], "id": 0}
+  },
+  "orders": [["light.turn_on", "00005E00531A-rgb:0", {"rgb_color": [1, 2, 3], "transition": 1}]]
+ },
+ "colours and a white": {
+  "info": {
+   "name": "Sofa",
+   "id": "shellyplusrgbwpm-00005e00531b",
+   "mac": "00005E00531B",
+   "slot": 0,
+   "model": "SNDC-0D4P10WW",
+   "gen": 2,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shellyplusrgbwpm",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Sofa", "mac": "00005E00531B"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "rgbw:0": {"name": null, "id": 0}
+  },
+  "status": {
+   "sys": {"mac": "00005E00531B", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "rgbw:0": {"output": true, "brightness": 40, "apower": 6.5, "voltage": 230.0, "current": 0.03, "aenergy": {"total": 500.0}, "temperature": {"tC": 40.0, "tF": 104.0}, "source": "init", "rgb": [255, 10, 20], "white": 30, "id": 0}
+  },
+  "orders": [["light.turn_on", "00005E00531B-rgbw:0", {"rgbw_color": [1, 2, 3, 4]}]]
+ },
+ "a bulb with colours and whites": {
+  "info": {
+   "name": "Lamp",
+   "id": "shellymulticolorbulbg3-00005e00531c",
+   "mac": "00005E00531C",
+   "slot": 0,
+   "model": "S3BL-C010007AEU",
+   "gen": 3,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shellymulticolorbulbg3",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Lamp", "mac": "00005E00531C"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "rgbcct:0": {"name": null, "ct_range": [2700, 6500], "id": 0}
+  },
+  "status": {
+   "sys": {"mac": "00005E00531C", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "rgbcct:0": {"output": true, "brightness": 40, "apower": 6.5, "voltage": 230.0, "current": 0.03, "aenergy": {"total": 500.0}, "temperature": {"tC": 40.0, "tF": 104.0}, "source": "init", "rgb": [255, 10, 20], "ct": 3200, "mode": "cct", "id": 0}
+  },
+  "orders": [["light.turn_on", "00005E00531C-rgbcct:0", {"rgb_color": [1, 2, 3]}], ["light.turn_on", "00005E00531C-rgbcct:0", {"color_temp_kelvin": 5000}]]
+ },
+ "a panel of light": {
+  "info": {
+   "name": "Bars",
+   "id": "shellynolubarsg4-00005e00531d",
+   "mac": "00005E00531D",
+   "slot": 0,
+   "model": "S4NL-0A11EUB",
+   "gen": 4,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shellynolubarsg4",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Bars", "mac": "00005E00531D"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "ledstrip:0": {"name": null, "id": 0}
+  },
+  "status": {
+   "sys": {"mac": "00005E00531D", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "ledstrip:0": {"on": true, "brightness": 60, "effect": "fade", "rgb": [255, 100, 0], "bg_rgb": [0, 0, 20], "speed": 30, "intensity": 70, "palette": "ocean", "reverse": false, "id": 0}
+  },
+  "answers": {
+   "LedStrip.ListAllEffects": {"effects": [{"key": "solid", "name": "Solid", "controls": ["rgb"]}, {"key": "fade", "name": "Fade", "controls": ["rgb", "bg_rgb", "speed"]}, {"key": "rainbow", "name": "Rainbow", "controls": ["speed", "intensity"]}], "offset": 0, "total": 3},
+   "LedStrip.ListAllPalettes": {"palettes": [{"key": "ocean", "name": "Ocean"}, {"key": "fire", "name": "Fire"}]}
+  },
+  "orders": [["light.turn_on", "00005E00531D-ledstrip:0", {"brightness": 255, "effect": "rainbow"}], ["light.turn_on", "00005E00531D-ledstrip:0", {"rgb_color": [1, 2, 3]}], ["light.turn_off", "00005E00531D-ledstrip:0", {}]]
+ },
+ "a clamp": {
+  "info": {
+   "name": "Fridge",
+   "id": "shellypmminig3-00005e00531e",
+   "mac": "00005E00531E",
+   "slot": 0,
+   "model": "S3PM-001PCEU16",
+   "gen": 3,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shellypmminig3",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Fridge", "mac": "00005E00531E"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "pm1:0": {"name": null, "id": 0}
+  },
+  "status": {
+   "sys": {"mac": "00005E00531E", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "pm1:0": {"voltage": 230.0, "current": 0.4, "apower": 80.0, "freq": 50.0, "aenergy": {"total": 3000.0}, "ret_aenergy": {"total": 0.0}, "id": 0}
+  }
+ },
+ "two single meters": {
+  "info": {
+   "name": "Meters",
+   "id": "shellyemg4-00005e00531f",
+   "mac": "00005E00531F",
+   "slot": 0,
+   "model": "S4EM-002CXCEU",
+   "gen": 4,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shellyemg4",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Meters", "mac": "00005E00531F"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "em1:0": {"name": "Oven", "id": 0},
+   "em1:1": {"name": null, "id": 1},
+   "em1data:0": {"id": 0},
+   "em1data:1": {"id": 1},
+   "switch:0": {"name": null, "id": 0}
+  },
+  "status": {
+   "sys": {"mac": "00005E00531F", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "em1:0": {"current": 1.2, "voltage": 230.0, "act_power": 270.0, "aprt_power": 276.0, "pf": 0.98, "freq": 50.0, "calibration": "factory", "id": 0},
+   "em1:1": {"current": 1.2, "voltage": 230.0, "act_power": 270.0, "aprt_power": 276.0, "pf": 0.98, "freq": 50.0, "calibration": "factory", "errors": ["power_meter_failure"], "id": 1},
+   "em1data:0": {"total_act_energy": 5000.0, "total_act_ret_energy": 0.0, "id": 0},
+   "em1data:1": {"total_act_energy": 700.0, "total_act_ret_energy": 1.0, "id": 1},
+   "switch:0": {"output": false, "source": "init", "id": 0}
+  }
+ },
+ "three phases": {
+  "info": {
+   "name": "House",
+   "id": "shelly3emg3-00005e005320",
+   "mac": "00005E005320",
+   "slot": 0,
+   "model": "S3EM-003CXCEU63",
+   "gen": 3,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shelly3emg3",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "House", "mac": "00005E005320"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "em:0": {"name": null, "id": 0},
+   "emdata:0": {"id": 0}
+  },
+  "status": {
+   "sys": {"mac": "00005E005320", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "em:0": {"a_current": 1.0, "a_voltage": 230.0, "a_act_power": 200.0, "a_aprt_power": 230.0, "a_pf": 0.87, "a_freq": 50.0, "b_current": 1.0, "b_voltage": 230.0, "b_act_power": 200.0, "b_aprt_power": 230.0, "b_pf": 0.87, "b_freq": 50.0, "c_current": 1.0, "c_voltage": 230.0, "c_act_power": 200.0, "c_aprt_power": 230.0, "c_pf": 0.87, "c_freq": 50.0, "n_current": 0.2, "total_current": 3.0, "total_act_power": 600.0, "total_aprt_power": 690.0, "id": 0},
+   "emdata:0": {"a_total_act_energy": 1000.0, "b_total_act_energy": 1000.0, "c_total_act_energy": 1000.0, "a_total_act_ret_energy": 2.0, "b_total_act_ret_energy": 2.0, "c_total_act_ret_energy": 2.0, "total_act": 3000.0, "total_act_ret": 6.0, "id": 0}
+  }
+ },
+ "probes at an add-on": {
+  "info": {
+   "name": "Tank",
+   "id": "shelly1g3-00005e005321",
+   "mac": "00005E005321",
+   "slot": 0,
+   "model": "S3SW-001X16EU",
+   "gen": 3,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shelly1g3",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Tank", "mac": "00005E005321"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "switch:0": {"name": null, "id": 0},
+   "temperature:100": {"name": "Top", "id": 100},
+   "temperature:101": {"name": null, "id": 101},
+   "humidity:100": {"name": null, "id": 100},
+   "voltmeter:100": {"name": null, "xvoltage": {"expr": "x*2", "unit": "bar"}, "id": 100},
+   "input:100": {"name": null, "type": "count", "enable": true, "xcounts": {"expr": null, "unit": "l"}, "xfreq": {"expr": null, "unit": "l/h"}, "id": 100},
+   "input:101": {"name": "Level", "type": "analog", "enable": true, "xpercent": {"expr": null, "unit": "cm"}, "id": 101}
+  },
+  "status": {
+   "sys": {"mac": "00005E005321", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "switch:0": {"output": true, "source": "init", "id": 0},
+   "temperature:100": {"tC": 61.5, "tF": 142.7, "id": 100},
+   "temperature:101": {"tC": 38.0, "tF": 100.4, "id": 101},
+   "humidity:100": {"rh": 47.1, "id": 100},
+   "voltmeter:100": {"voltage": 4.32, "xvoltage": 8.64, "id": 100},
+   "input:100": {"counts": {"total": 100, "xtotal": 5.0}, "freq": 2.0, "xfreq": 7.5, "id": 100},
+   "input:101": {"percent": 12.5, "xpercent": 1.25, "id": 101}
+  }
+ },
+ "a sensor for people": {
+  "info": {
+   "name": "Study",
+   "id": "shellypresenceg4-00005e005322",
+   "mac": "00005E005322",
+   "slot": 0,
+   "model": "S4SN-0U61X",
+   "gen": 4,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shellypresenceg4",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Study", "mac": "00005E005322"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "presence": {"enable": true},
+   "presencezone:200": {"name": "Desk", "enable": true, "id": 200},
+   "presencezone:201": {"name": null, "enable": true, "id": 201},
+   "illuminance:0": {"name": null, "id": 0}
+  },
+  "status": {
+   "sys": {"mac": "00005E005322", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "presence": {"num_objects": 1},
+   "presencezone:200": {"value": true, "num_objects": 1, "id": 200},
+   "presencezone:201": {"value": false, "num_objects": 0, "id": 201},
+   "illuminance:0": {"lux": 140, "illumination": "twilight", "id": 0}
+  }
+ },
+ "movement, and one that is switched off": {
+  "info": {
+   "name": "Stairs",
+   "id": "shellymotiong4-00005e005323",
+   "mac": "00005E005323",
+   "slot": 0,
+   "model": "S4SN-0M00X",
+   "gen": 4,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shellymotiong4",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Stairs", "mac": "00005E005323"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "motion:0": {"name": null, "enable": true, "id": 0},
+   "motion:1": {"name": null, "enable": false, "id": 1},
+   "occupancy:0": {"name": null, "id": 0}
+  },
+  "status": {
+   "sys": {"mac": "00005E005323", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "motion:0": {"motion": true, "id": 0},
+   "motion:1": {"motion": false, "id": 1},
+   "occupancy:0": {"value": true, "id": 0}
+  }
+ },
+ "a camera": {
+  "info": {
+   "name": "Drive",
+   "id": "shellycamera-00005e005324",
+   "mac": "00005E005324",
+   "slot": 0,
+   "model": "S1CM-0DXW00",
+   "gen": 3,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shellycamera",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Drive", "mac": "00005E005324"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "camera:0": {"name": null, "rtsp": {"enable": false}, "id": 0},
+   "camerazone:200": {"name": "Gate", "id": 200},
+   "camerazone:201": {"name": null, "id": 201},
+   "storage:0": {"id": 0}
+  },
+  "status": {
+   "sys": {"mac": "00005E005324", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "camera:0": {"motion": true, "privacy": false, "arm": true, "id": 0},
+   "camerazone:200": {"motion": false, "id": 200},
+   "camerazone:201": {"motion": true, "id": 201},
+   "storage:0": {"present": true, "fs_free": 1000000000, "fs_size": 32000000000, "id": 0}
+  },
+  "orders": [["switch.turn_on", "00005E005324-camera:0-camera_privacy", {}]]
+ },
+ "two circuit breakers": {
+  "info": {
+   "name": "Board",
+   "id": "shellypro2cb-00005e005325",
+   "mac": "00005E005325",
+   "slot": 0,
+   "model": "SPCB-02VENEU",
+   "gen": 2,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shellypro2cb",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Board", "mac": "00005E005325"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "cb:0": {"name": "Workshop", "id": 0},
+   "cb:1": {"name": null, "id": 1}
+  },
+  "status": {
+   "sys": {"mac": "00005E005325", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "cb:0": {"output": true, "safety": false, "source": "init", "id": 0},
+   "cb:1": {"output": false, "safety": true, "source": "safety_switch", "id": 1}
+  },
+  "orders": [["switch.turn_off", "00005E005325-cb:0-cb", {}]]
+ },
+ "a fan": {
+  "info": {
+   "name": "Shower",
+   "id": "shellyfan-00005e005326",
+   "mac": "00005E005326",
+   "slot": 0,
+   "model": "S3XT-0S",
+   "gen": 3,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shellyfan",
+   "auth_en": false,
+   "auth_domain": null,
+   "jwt": {"p": "VentAir", "n": "Vent 100", "m": "Example Fans"}
+  },
+  "config": {
+   "sys": {"device": {"name": "Shower", "mac": "00005E005326"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "fan:0": {"name": null, "id": 0}
+  },
+  "status": {
+   "sys": {"mac": "00005E005326", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "fan:0": {"on": true, "speed": 40, "mode": "auto", "boost": {"active": false}, "hum": {"level": "high", "rh": 71.0}, "light": {"level": "dark"}, "aenergy": {"total": 900.0}, "id": 0}
+  },
+  "orders": [["fan.turn_on", "00005E005326-fan:0", {}], ["fan.turn_off", "00005E005326-fan:0", {}], ["fan.set_percentage", "00005E005326-fan:0", {"percentage": 70}], ["fan.set_preset_mode", "00005E005326-fan:0", {"preset_mode": "auto"}], ["fan.set_preset_mode", "00005E005326-fan:0", {"preset_mode": "manual"}], ["switch.turn_on", "00005E005326-fan:0-fan_boost", {}], ["switch.turn_off", "00005E005326-fan:0-fan_boost", {}]]
+ },
+ "a remote control": {
+  "info": {
+   "name": "Remote",
+   "id": "shellyirg4-00005e005327",
+   "mac": "00005E005327",
+   "slot": 0,
+   "model": "S4CC-0D1XX1WW1",
+   "gen": 4,
+   "fw_id": "20261201-101500/2.2.2-gb0a1c2d",
+   "ver": "2.2.2",
+   "app": "shellyirg4",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Remote", "mac": "00005E005327"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "ir": {"raw_receive": false},
+   "irdevice:0": {"name": "Television", "id": 0},
+   "irdevice:1": {"name": null, "id": 1},
+   "ircode:0": {"name": "On", "device_id": 0, "id": 0},
+   "ircode:1": {"name": null, "device_id": 1, "id": 1}
+  },
+  "status": {
+   "sys": {"mac": "00005E005327", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "ir": {},
+   "irdevice:0": {"id": 0},
+   "irdevice:1": {"id": 1},
+   "ircode:0": {"uid": "a1b2", "id": 0},
+   "ircode:1": {"uid": null, "id": 1}
+  },
+  "orders": [["button.press", "00005E005327-ircode:0-ircode-a1b2", {}]]
+ },
+ "what a household has made": {
+  "info": {
+   "name": "Garden",
+   "id": "shelly1minig3-00005e005328",
+   "mac": "00005E005328",
+   "slot": 0,
+   "model": "S3SW-001X8EU",
+   "gen": 3,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shelly1minig3",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Garden", "mac": "00005E005328"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "switch:0": {"name": null, "id": 0}
+  },
+  "status": {
+   "sys": {"mac": "00005E005328", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "switch:0": {"output": false, "source": "init", "id": 0}
+  },
+  "components": [{"key": "boolean:200", "config": {"id": 200, "name": "Automatic", "meta": {"ui": {"view": "toggle"}}}, "status": {"id": 200, "value": false}}, {"key": "boolean:201", "config": {"id": 201, "name": "Raining", "meta": {"ui": {"view": "label"}}}, "status": {"id": 201, "value": true}}, {"key": "boolean:202", "config": {"id": 202, "name": null}, "status": {"id": 202, "value": true}}, {"key": "number:200", "config": {"id": 200, "name": "Minutes", "meta": {"ui": {"view": "slider", "unit": "min", "step": 5}}, "min": 0, "max": 60}, "status": {"id": 200, "value": 15.0}}, {"key": "number:201", "config": {"id": 201, "name": "Flow", "meta": {"ui": {"view": "label", "unit": "m3/min"}}, "min": 0, "max": 60}, "status": {"id": 201, "value": 0.4}}, {"key": "number:202", "config": {"id": 202, "name": "Share", "meta": {"ui": {"view": "field", "unit": "%", "step": 1}}, "min": 0, "max": 100}, "status": {"id": 202, "value": 7.0}}, {"key": "number:203", "config": {"id": 203, "name": "Bar", "meta": {"ui": {"view": "progressbar", "unit": "%"}}, "min": 0, "max": 100}, "status": {"id": 203, "value": 7.0}}, {"key": "enum:200", "config": {"id": 200, "name": "Program", "meta": {"ui": {"view": "dropdown", "titles": {"short": "A little", "long": null}}}, "options": ["short", "long"]}, "status": {"id": 200, "value": "short"}}, {"key": "enum:201", "config": {"id": 201, "name": "Weather", "meta": {"ui": {"view": "label", "titles": {"wet": "Wet", "dry": "Dry"}}}, "options": ["wet", "dry"]}, "status": {"id": 201, "value": "wet"}}, {"key": "text:200", "config": {"id": 200, "name": "Note", "meta": {"ui": {"view": "field"}}}, "status": {"id": 200, "value": "roses"}}, {"key": "text:201", "config": {"id": 201, "name": "Reads", "meta": {"ui": {"view": "label"}}}, "status": {"id": 201, "value": "tulips"}}, {"key": "button:200", "config": {"id": 200, "name": "Water now", "meta": {"ui": {"view": "button"}}}, "status": {"id": 200}}, {"key": "button:201", "config": {"id": 201, "name": null}, "status": {"id": 201}}, {"key": "button:202", "config": {"id": 202, "name": "Hidden", "meta": {"ui": {"view": "label"}}}, "status": {"id": 202}}],
+  "orders": [["switch.turn_on", "00005E005328-boolean:200-boolean_generic", {}], ["number.set_value", "00005E005328-number:200-number_generic", {"value": 20}], ["select.select_option", "00005E005328-enum:200-enum_generic", {"option": "A little"}], ["text.set_value", "00005E005328-text:200-text_generic", {"value": "tulips"}], ["button.press", "00005E005328-button:200-button_generic", {}]]
+ },
+ "a thermostat that heats": {
+  "info": {
+   "name": "Living room",
+   "id": "shellywalldisplay-00005e005329",
+   "mac": "00005E005329",
+   "slot": 0,
+   "model": "SAWD-6A1XX10EU0",
+   "gen": 2,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shellywalldisplay",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Living room", "mac": "00005E005329"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "thermostat:0": {"type": "heating", "invert_output": false, "sensor": "x", "actuator": "x", "id": 0},
+   "humidity:0": {"id": 0},
+   "temperature:0": {"id": 0},
+   "switch:0": {"name": null, "id": 0}
+  },
+  "status": {
+   "sys": {"mac": "00005E005329", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}, "relay_in_thermostat": true},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "thermostat:0": {"enable": true, "target_C": 21.5, "current_C": 20.0, "output": true, "id": 0},
+   "humidity:0": {"rh": 44.0, "id": 0},
+   "temperature:0": {"tC": 20.0, "tF": 68.0, "id": 0},
+   "switch:0": {"output": true, "source": "init", "id": 0}
+  },
+  "orders": [["climate.set_temperature", "00005E005329-thermostat:0", {"temperature": 23}], ["climate.set_hvac_mode", "00005E005329-thermostat:0", {"hvac_mode": "off"}]]
+ },
+ "a thermostat whose relay is turned round": {
+  "info": {
+   "name": "Gallery",
+   "id": "shellywalldisplay-00005e00532a",
+   "mac": "00005E00532A",
+   "slot": 0,
+   "model": "SAWD-0A1XX10EU1",
+   "gen": 2,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shellywalldisplay",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Gallery", "mac": "00005E00532A"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "thermostat:0": {"type": "cooling", "invert_output": true, "sensor": "x", "actuator": "x", "id": 0},
+   "switch:0": {"name": null, "id": 0}
+  },
+  "status": {
+   "sys": {"mac": "00005E00532A", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}, "relay_in_thermostat": true},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "thermostat:0": {"enable": true, "target_C": 21.5, "current_C": 20.0, "output": true, "id": 0},
+   "switch:0": {"output": true, "source": "init", "id": 0}
+  }
+ },
+ "a gateway with valves": {
+  "info": {
+   "name": "Gateway",
+   "id": "shellyblugwg3-00005e00532b",
+   "mac": "00005E00532B",
+   "slot": 0,
+   "model": "S3GW-1DBT001",
+   "gen": 3,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shellyblugwg3",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Gateway", "mac": "00005E00532B"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false}
+  },
+  "status": {
+   "sys": {"mac": "00005E00532B", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false}
+  },
+  "components": [{"key": "blutrv:200", "config": {"id": 200, "addr": "00:00:5e:00:53:e1", "name": "Bath radiator", "key": null, "trv": "bthomedevice:200", "enable": true, "local_name": "SBTR-001AEU"}, "status": {"id": 200, "target_C": 19.0, "current_C": 18.2, "pos": 40, "battery": 88, "rssi": -70, "errors": ["not_calibrated"], "fw_ver": "v1.2.10"}}, {"key": "blutrv:201", "config": {"id": 201, "addr": "00:00:5e:00:53:e2", "name": null, "key": null, "trv": "bthomedevice:201", "enable": true, "local_name": "SBTR-001AEU"}, "status": {"id": 201, "target_C": 21.0, "current_C": 21.4, "pos": 0, "battery": 40, "rssi": -80, "errors": [], "fw_ver": "v1.2.10"}}],
+  "answers": {
+   "BluTrv.CheckForUpdates": {"fw_id": "20260101-101010/v1.3.0@a1b2c3d4"}
+  },
+  "orders": [["climate.set_temperature", "00:00:5e:00:53:e1-blutrv:200", {"temperature": 22.5}]]
+ },
+ "a sensor for the climate, which sleeps": {
+  "info": {
+   "name": "Bath",
+   "id": "shellyhtg3-00005e00532c",
+   "mac": "00005E00532C",
+   "slot": 0,
+   "model": "S3SN-0U12A",
+   "gen": 3,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shellyhtg3",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Bath", "mac": "00005E00532C"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "temperature:0": {"name": null, "id": 0},
+   "humidity:0": {"name": null, "id": 0},
+   "devicepower:0": {"id": 0}
+  },
+  "status": {
+   "sys": {"mac": "00005E00532C", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}, "wakeup_period": 7200},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "temperature:0": {"tC": 21.4, "tF": 70.5, "id": 0},
+   "humidity:0": {"rh": 55.0, "id": 0},
+   "devicepower:0": {"battery": {"V": 5.6, "percent": 81}, "external": {"present": false}, "id": 0}
+  }
+ },
+ "a sensor for smoke, which sleeps": {
+  "info": {
+   "name": "Landing",
+   "id": "shellyplussmoke-00005e00532d",
+   "mac": "00005E00532D",
+   "slot": 0,
+   "model": "SNSN-0031Z",
+   "gen": 2,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shellyplussmoke",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Landing", "mac": "00005E00532D"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "smoke:0": {"name": null, "id": 0},
+   "devicepower:0": {"id": 0}
+  },
+  "status": {
+   "sys": {"mac": "00005E00532D", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}, "wakeup_period": 86400},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "smoke:0": {"alarm": false, "mute": false, "id": 0},
+   "devicepower:0": {"battery": {"V": 3.0, "percent": 66}, "id": 0}
+  }
+ },
+ "a sensor for water, which sleeps": {
+  "info": {
+   "name": "Laundry",
+   "id": "shellyfloodg4-00005e00532e",
+   "mac": "00005E00532E",
+   "slot": 0,
+   "model": "S4SN-0071A",
+   "gen": 4,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shellyfloodg4",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Laundry", "mac": "00005E00532E"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "flood:0": {"name": null, "id": 0},
+   "devicepower:0": {"id": 0}
+  },
+  "status": {
+   "sys": {"mac": "00005E00532E", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}, "wakeup_period": 86400},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "flood:0": {"alarm": true, "mute": false, "errors": ["cable_unplugged"], "id": 0},
+   "devicepower:0": {"battery": {"V": 3.0, "percent": 66}, "id": 0}
+  }
+ },
+ "one whose sensor is not built in": {
+  "info": {
+   "name": "Porch",
+   "id": "shellypluswdus-00005e00532f",
+   "mac": "00005E00532F",
+   "slot": 0,
+   "model": "SNDM-0013US",
+   "gen": 2,
+   "fw_id": "20260901-101500/1.8.2-gb0a1c2d",
+   "ver": "1.8.2",
+   "app": "shellypluswdus",
+   "auth_en": false,
+   "auth_domain": null
+  },
+  "config": {
+   "sys": {"device": {"name": "Porch", "mac": "00005E00532F"}, "ui_data": {}, "cfg_rev": 1},
+   "wifi": {"ap": {"enable": false}, "sta": {"enable": true}, "sta1": {"enable": false}},
+   "cloud": {"enable": false},
+   "light:0": {"name": null, "id": 0},
+   "temperature:0": {"name": null, "id": 0}
+  },
+  "status": {
+   "sys": {"mac": "00005E00532F", "restart_required": false, "uptime": 4000, "cfg_rev": 1, "available_updates": {}},
+   "wifi": {"rssi": -61},
+   "cloud": {"connected": false},
+   "light:0": {"output": true, "brightness": 40, "apower": 6.5, "voltage": 230.0, "current": 0.03, "aenergy": {"total": 500.0}, "temperature": {"tC": 40.0, "tF": 104.0}, "source": "init", "id": 0},
+   "temperature:0": {"tC": -275.0, "tF": -463.0, "errors": ["Sensor driver missing from firmware"], "id": 0}
+  }
+ },
+ "an older plug": {
+  "info": {
+   "type": "SHPLG-S",
+   "mac": "00005E005330",
+   "auth": false,
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "longid": 1
+  },
+  "settings": {
+   "device": {"type": "SHPLG-S", "mac": "00005E005330", "hostname": "shelly-00005E005330"},
+   "name": "Washer",
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "coiot": {"enabled": true, "update_period": 15, "peer": ""},
+   "wifi_sta": {"enabled": true},
+   "wifi_ap": {"enabled": false},
+   "relays": [{"name": null, "appliance_type": "General"}],
+   "mode": "relay"
+  },
+  "status": {
+   "mac": "00005E005330",
+   "wifi_sta": {"connected": true, "rssi": -60},
+   "cloud": {"connected": false},
+   "uptime": 5000,
+   "update": {"status": "idle", "has_update": false, "old_version": "20230913-112003/v1.14.0-gcb84623", "new_version": "20230913-112003/v1.14.0-gcb84623"},
+   "relays": [{"ison": false, "overpower": false}],
+   "meters": [{"power": 0.0, "total": 90000}]
+  },
+  "values": [["relay_0", "output", "", 0], ["relay_0", "power", "W", 0.0], ["relay_0", "energy", "Wmin", 90000], ["relay_0", "overpower", "", 0], ["device", "deviceTemp", "C", 27.1], ["device", "deviceTemp", "F", 80.8], ["device", "overtemp", "", 0], ["device", "cfgChanged", "", 0]],
+  "orders": [["switch.turn_on", "00005E005330-relay_0", {}], ["switch.turn_off", "00005E005330-relay_0", {}]]
+ },
+ "two older relays": {
+  "info": {
+   "type": "SHSW-25",
+   "mac": "00005E005331",
+   "auth": false,
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "longid": 1
+  },
+  "settings": {
+   "device": {"type": "SHSW-25", "mac": "00005E005331", "hostname": "shelly-00005E005331"},
+   "name": "Hall 1",
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "coiot": {"enabled": true, "update_period": 15, "peer": ""},
+   "wifi_sta": {"enabled": true},
+   "wifi_ap": {"enabled": false},
+   "mode": "relay",
+   "relays": [{"name": "Ceiling", "appliance_type": "Lights", "btn_type": "toggle"}, {"name": null, "appliance_type": "General", "btn_type": "momentary"}]
+  },
+  "status": {
+   "mac": "00005E005331",
+   "wifi_sta": {"connected": true, "rssi": -60},
+   "cloud": {"connected": false},
+   "uptime": 5000,
+   "update": {"status": "idle", "has_update": false, "old_version": "20230913-112003/v1.14.0-gcb84623", "new_version": "20230913-112003/v1.14.0-gcb84623"},
+   "relays": [{"ison": true}, {"ison": false}],
+   "meters": [{}, {}],
+   "inputs": [{"input": 1}, {"input": 0}]
+  },
+  "values": [["relay_0", "output", "", 1], ["relay_0", "power", "W", 20.5], ["relay_0", "energy", "Wmin", 90000], ["relay_0", "overpower", "", 0], ["input_0", "input", "", 1], ["input_0", "inputEvent", "", ""], ["input_0", "inputEventCnt", "", 0], ["relay_1", "output", "", 0], ["relay_1", "power", "W", 0.0], ["relay_1", "energy", "Wmin", 90000], ["relay_1", "overpower", "", 0], ["input_1", "input", "", 0], ["input_1", "inputEvent", "", ""], ["input_1", "inputEventCnt", "", 0], ["device", "deviceTemp", "C", 27.1], ["device", "deviceTemp", "F", 80.8], ["device", "overtemp", "", 0], ["device", "cfgChanged", "", 0], ["device", "voltage", "V", 231.0]],
+  "orders": [["light.turn_off", "00005E005331-relay_0", {}], ["switch.turn_on", "00005E005331-relay_1", {}]]
+ },
+ "an older blind": {
+  "info": {
+   "type": "SHSW-25",
+   "mac": "00005E005332",
+   "auth": false,
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "longid": 1
+  },
+  "settings": {
+   "device": {"type": "SHSW-25", "mac": "00005E005332", "hostname": "shelly-00005E005332"},
+   "name": "Bedroom 1",
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "coiot": {"enabled": true, "update_period": 15, "peer": ""},
+   "wifi_sta": {"enabled": true},
+   "wifi_ap": {"enabled": false},
+   "mode": "roller",
+   "rollers": [{"name": null, "positioning": true}],
+   "relays": [{}, {}]
+  },
+  "status": {
+   "mac": "00005E005332",
+   "wifi_sta": {"connected": true, "rssi": -60},
+   "cloud": {"connected": false},
+   "uptime": 5000,
+   "update": {"status": "idle", "has_update": false, "old_version": "20230913-112003/v1.14.0-gcb84623", "new_version": "20230913-112003/v1.14.0-gcb84623"},
+   "rollers": [{"state": "stop", "positioning": true, "last_direction": "open", "current_pos": 30, "power": 0.0}],
+   "relays": [{}, {}],
+   "meters": [{}, {}]
+  },
+  "values": [["roller_0", "roller", "", "stop"], ["roller_0", "rollerPos", "", 30], ["roller_0", "rollerStopReason", "", "normal"], ["roller_0", "rollerPower", "W", 0.0], ["roller_0", "rollerEnergy", "Wmin", 6000], ["device", "deviceTemp", "C", 27.1], ["device", "deviceTemp", "F", 80.8], ["device", "overtemp", "", 0], ["device", "cfgChanged", "", 0]],
+  "orders": [["cover.open_cover", "00005E005332-roller_0", {}], ["cover.set_cover_position", "00005E005332-roller_0", {"position": 40}], ["cover.stop_cover", "00005E005332-roller_0", {}], ["cover.close_cover", "00005E005332-roller_0", {}]]
+ },
+ "an older blind that is closed": {
+  "info": {
+   "type": "SHSW-25",
+   "mac": "00005E005333",
+   "auth": false,
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "longid": 1
+  },
+  "settings": {
+   "device": {"type": "SHSW-25", "mac": "00005E005333", "hostname": "shelly-00005E005333"},
+   "name": "Bedroom 2",
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "coiot": {"enabled": true, "update_period": 15, "peer": ""},
+   "wifi_sta": {"enabled": true},
+   "wifi_ap": {"enabled": false},
+   "mode": "roller",
+   "rollers": [{"name": null, "positioning": true}],
+   "relays": [{}, {}]
+  },
+  "status": {
+   "mac": "00005E005333",
+   "wifi_sta": {"connected": true, "rssi": -60},
+   "cloud": {"connected": false},
+   "uptime": 5000,
+   "update": {"status": "idle", "has_update": false, "old_version": "20230913-112003/v1.14.0-gcb84623", "new_version": "20230913-112003/v1.14.0-gcb84623"},
+   "rollers": [{"state": "stop", "positioning": true, "last_direction": "close", "current_pos": 0, "power": 0.0}],
+   "relays": [{}, {}],
+   "meters": [{}, {}]
+  },
+  "values": [["roller_0", "roller", "", "stop"], ["roller_0", "rollerPos", "", 0], ["roller_0", "rollerStopReason", "", "normal"], ["roller_0", "rollerPower", "W", 0.0], ["roller_0", "rollerEnergy", "Wmin", 6000], ["device", "deviceTemp", "C", 27.1], ["device", "deviceTemp", "F", 80.8], ["device", "overtemp", "", 0], ["device", "cfgChanged", "", 0]]
+ },
+ "an older blind without a position, closed": {
+  "info": {
+   "type": "SHSW-25",
+   "mac": "00005E005334",
+   "auth": false,
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "longid": 1
+  },
+  "settings": {
+   "device": {"type": "SHSW-25", "mac": "00005E005334", "hostname": "shelly-00005E005334"},
+   "name": "Attic 1",
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "coiot": {"enabled": true, "update_period": 15, "peer": ""},
+   "wifi_sta": {"enabled": true},
+   "wifi_ap": {"enabled": false},
+   "mode": "roller",
+   "rollers": [{"name": null, "positioning": false}],
+   "relays": [{}, {}]
+  },
+  "status": {
+   "mac": "00005E005334",
+   "wifi_sta": {"connected": true, "rssi": -60},
+   "cloud": {"connected": false},
+   "uptime": 5000,
+   "update": {"status": "idle", "has_update": false, "old_version": "20230913-112003/v1.14.0-gcb84623", "new_version": "20230913-112003/v1.14.0-gcb84623"},
+   "rollers": [{"state": "stop", "positioning": false, "last_direction": "close", "current_pos": null, "power": 0.0}],
+   "relays": [{}, {}],
+   "meters": [{}, {}]
+  },
+  "values": [["roller_0", "roller", "", "stop"], ["roller_0", "rollerPos", "", 101], ["roller_0", "rollerStopReason", "", "normal"], ["roller_0", "rollerPower", "W", 0.0], ["roller_0", "rollerEnergy", "Wmin", 6000], ["device", "deviceTemp", "C", 27.1], ["device", "deviceTemp", "F", 80.8], ["device", "overtemp", "", 0], ["device", "cfgChanged", "", 0]]
+ },
+ "an older blind without a position, open": {
+  "info": {
+   "type": "SHSW-25",
+   "mac": "00005E005335",
+   "auth": false,
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "longid": 1
+  },
+  "settings": {
+   "device": {"type": "SHSW-25", "mac": "00005E005335", "hostname": "shelly-00005E005335"},
+   "name": "Attic 1",
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "coiot": {"enabled": true, "update_period": 15, "peer": ""},
+   "wifi_sta": {"enabled": true},
+   "wifi_ap": {"enabled": false},
+   "mode": "roller",
+   "rollers": [{"name": null, "positioning": false}],
+   "relays": [{}, {}]
+  },
+  "status": {
+   "mac": "00005E005335",
+   "wifi_sta": {"connected": true, "rssi": -60},
+   "cloud": {"connected": false},
+   "uptime": 5000,
+   "update": {"status": "idle", "has_update": false, "old_version": "20230913-112003/v1.14.0-gcb84623", "new_version": "20230913-112003/v1.14.0-gcb84623"},
+   "rollers": [{"state": "stop", "positioning": false, "last_direction": "open", "current_pos": null, "power": 0.0}],
+   "relays": [{}, {}],
+   "meters": [{}, {}]
+  },
+  "values": [["roller_0", "roller", "", "stop"], ["roller_0", "rollerPos", "", 101], ["roller_0", "rollerStopReason", "", "normal"], ["roller_0", "rollerPower", "W", 0.0], ["roller_0", "rollerEnergy", "Wmin", 6000], ["device", "deviceTemp", "C", 27.1], ["device", "deviceTemp", "F", 80.8], ["device", "overtemp", "", 0], ["device", "cfgChanged", "", 0]]
+ },
+ "an older blind without a position, lost": {
+  "info": {
+   "type": "SHSW-25",
+   "mac": "00005E005336",
+   "auth": false,
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "longid": 1
+  },
+  "settings": {
+   "device": {"type": "SHSW-25", "mac": "00005E005336", "hostname": "shelly-00005E005336"},
+   "name": "Attic 1",
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "coiot": {"enabled": true, "update_period": 15, "peer": ""},
+   "wifi_sta": {"enabled": true},
+   "wifi_ap": {"enabled": false},
+   "mode": "roller",
+   "rollers": [{"name": null, "positioning": false}],
+   "relays": [{}, {}]
+  },
+  "status": {
+   "mac": "00005E005336",
+   "wifi_sta": {"connected": true, "rssi": -60},
+   "cloud": {"connected": false},
+   "uptime": 5000,
+   "update": {"status": "idle", "has_update": false, "old_version": "20230913-112003/v1.14.0-gcb84623", "new_version": "20230913-112003/v1.14.0-gcb84623"},
+   "rollers": [{"state": "stop", "positioning": false, "last_direction": "", "current_pos": null, "power": 0.0}],
+   "relays": [{}, {}],
+   "meters": [{}, {}]
+  },
+  "values": [["roller_0", "roller", "", "stop"], ["roller_0", "rollerPos", "", 101], ["roller_0", "rollerStopReason", "", "normal"], ["roller_0", "rollerPower", "W", 0.0], ["roller_0", "rollerEnergy", "Wmin", 6000], ["device", "deviceTemp", "C", 27.1], ["device", "deviceTemp", "F", 80.8], ["device", "overtemp", "", 0], ["device", "cfgChanged", "", 0]]
+ },
+ "an older blind without a position that opens": {
+  "info": {
+   "type": "SHSW-25",
+   "mac": "00005E005337",
+   "auth": false,
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "longid": 1
+  },
+  "settings": {
+   "device": {"type": "SHSW-25", "mac": "00005E005337", "hostname": "shelly-00005E005337"},
+   "name": "Attic 2",
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "coiot": {"enabled": true, "update_period": 15, "peer": ""},
+   "wifi_sta": {"enabled": true},
+   "wifi_ap": {"enabled": false},
+   "mode": "roller",
+   "rollers": [{"name": null, "positioning": false}],
+   "relays": [{}, {}]
+  },
+  "status": {
+   "mac": "00005E005337",
+   "wifi_sta": {"connected": true, "rssi": -60},
+   "cloud": {"connected": false},
+   "uptime": 5000,
+   "update": {"status": "idle", "has_update": false, "old_version": "20230913-112003/v1.14.0-gcb84623", "new_version": "20230913-112003/v1.14.0-gcb84623"},
+   "rollers": [{"state": "open", "positioning": false, "last_direction": "close", "current_pos": null, "power": 0.0}],
+   "relays": [{}, {}],
+   "meters": [{}, {}]
+  },
+  "values": [["roller_0", "roller", "", "open"], ["roller_0", "rollerPos", "", 101], ["roller_0", "rollerStopReason", "", "normal"], ["roller_0", "rollerPower", "W", 0.0], ["roller_0", "rollerEnergy", "Wmin", 6000], ["device", "deviceTemp", "C", 27.1], ["device", "deviceTemp", "F", 80.8], ["device", "overtemp", "", 0], ["device", "cfgChanged", "", 0]]
+ },
+ "an older dimmer": {
+  "info": {
+   "type": "SHDM-2",
+   "mac": "00005E005338",
+   "auth": false,
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "longid": 1
+  },
+  "settings": {
+   "device": {"type": "SHDM-2", "mac": "00005E005338", "hostname": "shelly-00005E005338"},
+   "name": "Kitchen 1",
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "coiot": {"enabled": true, "update_period": 15, "peer": ""},
+   "wifi_sta": {"enabled": true},
+   "wifi_ap": {"enabled": false},
+   "mode": "white",
+   "lights": [{"name": null, "btn_type": "one_button"}]
+  },
+  "status": {
+   "mac": "00005E005338",
+   "wifi_sta": {"connected": true, "rssi": -60},
+   "cloud": {"connected": false},
+   "uptime": 5000,
+   "update": {"status": "idle", "has_update": false, "old_version": "20230913-112003/v1.14.0-gcb84623", "new_version": "20230913-112003/v1.14.0-gcb84623"},
+   "lights": [{"ison": true, "brightness": 40}],
+   "meters": [{}],
+   "inputs": [{}, {}]
+  },
+  "values": [["light_0", "output", "", 1], ["light_0", "brightness", "%", 40], ["light_0", "power", "W", 10.0], ["light_0", "energy", "Wmin", 6000], ["light_0", "overpower", "", 0], ["input_0", "input", "", 0], ["input_0", "inputEvent", "", ""], ["input_0", "inputEventCnt", "", 0], ["input_1", "input", "", 0], ["input_1", "inputEvent", "", ""], ["input_1", "inputEventCnt", "", 0], ["device", "deviceTemp", "C", 27.1], ["device", "deviceTemp", "F", 80.8], ["device", "overtemp", "", 0], ["device", "cfgChanged", "", 0], ["device", "loadError", "", 1]],
+  "orders": [["light.turn_on", "00005E005338-light_0", {"brightness": 128}], ["light.turn_on", "00005E005338-light_0", {"transition": 2}], ["light.turn_off", "00005E005338-light_0", {}]]
+ },
+ "an older bulb that shines in a colour": {
+  "info": {
+   "type": "SHCB-1",
+   "mac": "00005E005339",
+   "auth": false,
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "longid": 1
+  },
+  "settings": {
+   "device": {"type": "SHCB-1", "mac": "00005E005339", "hostname": "shelly-00005E005339"},
+   "name": "Bulb 1",
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "coiot": {"enabled": true, "update_period": 15, "peer": ""},
+   "wifi_sta": {"enabled": true},
+   "wifi_ap": {"enabled": false},
+   "mode": "color",
+   "lights": [{"name": null}]
+  },
+  "status": {
+   "mac": "00005E005339",
+   "wifi_sta": {"connected": true, "rssi": -60},
+   "cloud": {"connected": false},
+   "uptime": 5000,
+   "update": {"status": "idle", "has_update": false, "old_version": "20230913-112003/v1.14.0-gcb84623", "new_version": "20230913-112003/v1.14.0-gcb84623"},
+   "lights": [{"ison": true, "mode": "color", "red": 10, "green": 20, "blue": 30, "white": 40, "gain": 80, "brightness": 50, "temp": 3500, "effect": 0}],
+   "meters": [{}]
+  },
+  "values": [["light_0", "output", "", 1], ["light_0", "red", "", 10], ["light_0", "green", "", 20], ["light_0", "blue", "", 30], ["light_0", "white", "", 40], ["light_0", "gain", "%", 80], ["light_0", "brightness", "%", 50], ["light_0", "colorTemp", "K", 3500], ["light_0", "effect", "", 0], ["light_0", "mode", "", "color"], ["device", "deviceTemp", "C", 27.1], ["device", "deviceTemp", "F", 80.8], ["device", "overtemp", "", 0], ["device", "cfgChanged", "", 0]],
+  "orders": [["light.turn_on", "00005E005339-light_0", {"rgb_color": [1, 2, 3]}], ["light.turn_on", "00005E005339-light_0", {"color_temp_kelvin": 5000}], ["light.turn_on", "00005E005339-light_0", {"effect": "Flash"}], ["light.turn_off", "00005E005339-light_0", {}]]
+ },
+ "an older bulb that shines white": {
+  "info": {
+   "type": "SHCB-1",
+   "mac": "00005E00533A",
+   "auth": false,
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "longid": 1
+  },
+  "settings": {
+   "device": {"type": "SHCB-1", "mac": "00005E00533A", "hostname": "shelly-00005E00533A"},
+   "name": "Bulb 2",
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "coiot": {"enabled": true, "update_period": 15, "peer": ""},
+   "wifi_sta": {"enabled": true},
+   "wifi_ap": {"enabled": false},
+   "mode": "white",
+   "lights": [{"name": null}]
+  },
+  "status": {
+   "mac": "00005E00533A",
+   "wifi_sta": {"connected": true, "rssi": -60},
+   "cloud": {"connected": false},
+   "uptime": 5000,
+   "update": {"status": "idle", "has_update": false, "old_version": "20230913-112003/v1.14.0-gcb84623", "new_version": "20230913-112003/v1.14.0-gcb84623"},
+   "lights": [{"ison": true, "mode": "white", "red": 10, "green": 20, "blue": 30, "white": 40, "gain": 80, "brightness": 50, "temp": 3500, "effect": 0}],
+   "meters": [{}]
+  },
+  "values": [["light_0", "output", "", 1], ["light_0", "red", "", 10], ["light_0", "green", "", 20], ["light_0", "blue", "", 30], ["light_0", "white", "", 40], ["light_0", "gain", "%", 80], ["light_0", "brightness", "%", 50], ["light_0", "colorTemp", "K", 3500], ["light_0", "effect", "", 0], ["light_0", "mode", "", "white"], ["device", "deviceTemp", "C", 27.1], ["device", "deviceTemp", "F", 80.8], ["device", "overtemp", "", 0], ["device", "cfgChanged", "", 0]]
+ },
+ "an older strip with colours": {
+  "info": {
+   "type": "SHRGBW2",
+   "mac": "00005E00533B",
+   "auth": false,
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "longid": 1
+  },
+  "settings": {
+   "device": {"type": "SHRGBW2", "mac": "00005E00533B", "hostname": "shelly-00005E00533B"},
+   "name": "Strip 1",
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "coiot": {"enabled": true, "update_period": 15, "peer": ""},
+   "wifi_sta": {"enabled": true},
+   "wifi_ap": {"enabled": false},
+   "mode": "color",
+   "lights": [{"name": null, "btn_type": "toggle"}]
+  },
+  "status": {
+   "mac": "00005E00533B",
+   "wifi_sta": {"connected": true, "rssi": -60},
+   "cloud": {"connected": false},
+   "uptime": 5000,
+   "update": {"status": "idle", "has_update": false, "old_version": "20230913-112003/v1.14.0-gcb84623", "new_version": "20230913-112003/v1.14.0-gcb84623"},
+   "mode": "color",
+   "lights": [{"ison": true, "mode": "color", "red": 10, "green": 20, "blue": 30, "white": 40, "gain": 80, "brightness": 50, "effect": 0}],
+   "meters": [{}],
+   "inputs": [{}]
+  },
+  "values": [["light_0", "output", "", 1], ["light_0", "red", "", 10], ["light_0", "green", "", 20], ["light_0", "blue", "", 30], ["light_0", "white", "", 40], ["light_0", "gain", "%", 80], ["light_0", "brightness", "%", 50], ["light_0", "effect", "", 0], ["light_0", "mode", "", "color"], ["light_0", "power", "W", 5.0], ["light_0", "energy", "Wmin", 600], ["light_0", "overpower", "", 0], ["input_0", "input", "", 0], ["input_0", "inputEvent", "", ""], ["input_0", "inputEventCnt", "", 0], ["device", "deviceTemp", "C", 27.1], ["device", "deviceTemp", "F", 80.8], ["device", "overtemp", "", 0], ["device", "cfgChanged", "", 0]],
+  "orders": [["light.turn_on", "00005E00533B-light_0", {"rgbw_color": [1, 2, 3, 4]}]]
+ },
+ "an older bulb with two whites": {
+  "info": {
+   "type": "SHBDUO-1",
+   "mac": "00005E00533C",
+   "auth": false,
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "longid": 1
+  },
+  "settings": {
+   "device": {"type": "SHBDUO-1", "mac": "00005E00533C", "hostname": "shelly-00005E00533C"},
+   "name": "Duo",
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "coiot": {"enabled": true, "update_period": 15, "peer": ""},
+   "wifi_sta": {"enabled": true},
+   "wifi_ap": {"enabled": false},
+   "mode": "white",
+   "lights": [{"name": null}]
+  },
+  "status": {
+   "mac": "00005E00533C",
+   "wifi_sta": {"connected": true, "rssi": -60},
+   "cloud": {"connected": false},
+   "uptime": 5000,
+   "update": {"status": "idle", "has_update": false, "old_version": "20230913-112003/v1.14.0-gcb84623", "new_version": "20230913-112003/v1.14.0-gcb84623"},
+   "lights": [{"ison": false, "brightness": 50, "temp": 3500}],
+   "meters": [{}]
+  },
+  "values": [["light_0", "output", "", 0], ["light_0", "brightness", "%", 50], ["light_0", "colorTemp", "K", 3500], ["light_0", "power", "W", 0.0], ["light_0", "energy", "Wmin", 0], ["device", "deviceTemp", "C", 27.1], ["device", "deviceTemp", "F", 80.8], ["device", "overtemp", "", 0], ["device", "cfgChanged", "", 0]],
+  "orders": [["light.turn_on", "00005E00533C-light_0", {"color_temp_kelvin": 5000, "brightness": 255}]]
+ },
+ "an older meter for three phases": {
+  "info": {
+   "type": "SHEM-3",
+   "mac": "00005E00533D",
+   "auth": false,
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "longid": 1
+  },
+  "settings": {
+   "device": {"type": "SHEM-3", "mac": "00005E00533D", "hostname": "shelly-00005E00533D"},
+   "name": "House 1",
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "coiot": {"enabled": true, "update_period": 15, "peer": ""},
+   "wifi_sta": {"enabled": true},
+   "wifi_ap": {"enabled": false},
+   "mode": "relay",
+   "relays": [{"name": null, "appliance_type": "General"}],
+   "emeters": [{"name": "Garage"}, {"name": null}, {"name": null}]
+  },
+  "status": {
+   "mac": "00005E00533D",
+   "wifi_sta": {"connected": true, "rssi": -60},
+   "cloud": {"connected": false},
+   "uptime": 5000,
+   "update": {"status": "idle", "has_update": false, "old_version": "20230913-112003/v1.14.0-gcb84623", "new_version": "20230913-112003/v1.14.0-gcb84623"},
+   "relays": [{"ison": false}],
+   "emeters": [{}, {}, {}],
+   "emeter_n": {"current": 0.1}
+  },
+  "values": [["emeter_0", "power", "W", 100.5], ["emeter_0", "energy", "Wh", 1000.0], ["emeter_0", "energyReturned", "Wh", 2.0], ["emeter_0", "voltage", "V", 230.0], ["emeter_0", "current", "A", 0.5], ["emeter_0", "powerFactor", "", 0.9], ["emeter_1", "power", "W", 100.5], ["emeter_1", "energy", "Wh", 1000.0], ["emeter_1", "energyReturned", "Wh", 2.0], ["emeter_1", "voltage", "V", 230.0], ["emeter_1", "current", "A", 0.5], ["emeter_1", "powerFactor", "", 0.9], ["emeter_2", "power", "W", 100.5], ["emeter_2", "energy", "Wh", 1000.0], ["emeter_2", "energyReturned", "Wh", 2.0], ["emeter_2", "voltage", "V", 230.0], ["emeter_2", "current", "A", 0.5], ["emeter_2", "powerFactor", "", 0.9], ["relay_0", "output", "", 0], ["relay_0", "power", "W", 0.0], ["relay_0", "energy", "Wmin", 90000], ["relay_0", "overpower", "", 0], ["device", "neutralCurrent", "A", 0.1], ["device", "cfgChanged", "", 0]]
+ },
+ "an older sensor for the climate, which sleeps": {
+  "info": {
+   "type": "SHHT-1",
+   "mac": "00005E00533E",
+   "auth": false,
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "longid": 1
+  },
+  "settings": {
+   "device": {"type": "SHHT-1", "mac": "00005E00533E", "hostname": "shelly-00005E00533E"},
+   "name": "Bath 1",
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "coiot": {"enabled": true, "update_period": 15, "peer": ""},
+   "wifi_sta": {"enabled": true},
+   "wifi_ap": {"enabled": false},
+   "sleep_mode": {"period": 12, "unit": "h"}
+  },
+  "status": {
+   "mac": "00005E00533E",
+   "wifi_sta": {"connected": true, "rssi": -60},
+   "cloud": {"connected": false},
+   "uptime": 5000,
+   "update": {"status": "idle", "has_update": false, "old_version": "20230913-112003/v1.14.0-gcb84623", "new_version": "20230913-112003/v1.14.0-gcb84623"}
+  },
+  "values": [["sensor_0", "extTemp", "C", 23.0], ["sensor_0", "extTemp", "F", 73.4], ["sensor_0", "humidity", "", 51.5], ["sensor_0", "sensorError", "", 0], ["device", "battery", "", 87], ["device", "cfgChanged", "", 0], ["device", "wakeupEvent", "", ["periodic"]]]
+ },
+ "an older sensor at a door, which sleeps": {
+  "info": {
+   "type": "SHDW-2",
+   "mac": "00005E00533F",
+   "auth": false,
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "longid": 1
+  },
+  "settings": {
+   "device": {"type": "SHDW-2", "mac": "00005E00533F", "hostname": "shelly-00005E00533F"},
+   "name": "Door",
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "coiot": {"enabled": true, "update_period": 15, "peer": ""},
+   "wifi_sta": {"enabled": true},
+   "wifi_ap": {"enabled": false},
+   "sleep_mode": {"period": 6, "unit": "h"}
+  },
+  "status": {
+   "mac": "00005E00533F",
+   "wifi_sta": {"connected": true, "rssi": -60},
+   "cloud": {"connected": false},
+   "uptime": 5000,
+   "update": {"status": "idle", "has_update": false, "old_version": "20230913-112003/v1.14.0-gcb84623", "new_version": "20230913-112003/v1.14.0-gcb84623"}
+  },
+  "values": [["sensor_0", "dwIsOpened", "", 1], ["sensor_0", "tilt", "deg", 5], ["sensor_0", "vibration", "", 0], ["sensor_0", "extTemp", "C", 21.0], ["sensor_0", "luminosity", "lux", 32], ["sensor_0", "luminosityLevel", "", "dark"], ["device", "battery", "", 60], ["device", "cfgChanged", "", 0]]
+ },
+ "an older sensor for water, which sleeps": {
+  "info": {
+   "type": "SHWT-1",
+   "mac": "00005E005340",
+   "auth": false,
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "longid": 1
+  },
+  "settings": {
+   "device": {"type": "SHWT-1", "mac": "00005E005340", "hostname": "shelly-00005E005340"},
+   "name": "Cellar",
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "coiot": {"enabled": true, "update_period": 15, "peer": ""},
+   "wifi_sta": {"enabled": true},
+   "wifi_ap": {"enabled": false},
+   "sleep_mode": {"period": 24, "unit": "h"}
+  },
+  "status": {
+   "mac": "00005E005340",
+   "wifi_sta": {"connected": true, "rssi": -60},
+   "cloud": {"connected": false},
+   "uptime": 5000,
+   "update": {"status": "idle", "has_update": false, "old_version": "20230913-112003/v1.14.0-gcb84623", "new_version": "20230913-112003/v1.14.0-gcb84623"}
+  },
+  "values": [["sensor_0", "flood", "", 1], ["sensor_0", "extTemp", "C", 12.0], ["device", "battery", "", 60], ["device", "cfgChanged", "", 0]]
+ },
+ "an older sensor for smoke, which sleeps": {
+  "info": {
+   "type": "SHSM-01",
+   "mac": "00005E005341",
+   "auth": false,
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "longid": 1
+  },
+  "settings": {
+   "device": {"type": "SHSM-01", "mac": "00005E005341", "hostname": "shelly-00005E005341"},
+   "name": "Loft",
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "coiot": {"enabled": true, "update_period": 15, "peer": ""},
+   "wifi_sta": {"enabled": true},
+   "wifi_ap": {"enabled": false},
+   "sleep_mode": {"period": 24, "unit": "h"}
+  },
+  "status": {
+   "mac": "00005E005341",
+   "wifi_sta": {"connected": true, "rssi": -60},
+   "cloud": {"connected": false},
+   "uptime": 5000,
+   "update": {"status": "idle", "has_update": false, "old_version": "20230913-112003/v1.14.0-gcb84623", "new_version": "20230913-112003/v1.14.0-gcb84623"}
+  },
+  "values": [["sensor_0", "smoke", "", 0], ["sensor_0", "extTemp", "C", 19.0], ["device", "battery", "", 90], ["device", "cfgChanged", "", 0]]
+ },
+ "an older sensor for gas": {
+  "info": {
+   "type": "SHGS-1",
+   "mac": "00005E005342",
+   "auth": false,
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "longid": 1
+  },
+  "settings": {
+   "device": {"type": "SHGS-1", "mac": "00005E005342", "hostname": "shelly-00005E005342"},
+   "name": "Stove",
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "coiot": {"enabled": true, "update_period": 15, "peer": ""},
+   "wifi_sta": {"enabled": true},
+   "wifi_ap": {"enabled": false}
+  },
+  "status": {
+   "mac": "00005E005342",
+   "wifi_sta": {"connected": true, "rssi": -60},
+   "cloud": {"connected": false},
+   "uptime": 5000,
+   "update": {"status": "idle", "has_update": false, "old_version": "20230913-112003/v1.14.0-gcb84623", "new_version": "20230913-112003/v1.14.0-gcb84623"},
+   "valves": [{"state": "opened"}]
+  },
+  "values": [["sensor_0", "sensorOp", "", "normal"], ["sensor_0", "gas", "", "none"], ["sensor_0", "concentration", "ppm", 12], ["sensor_0", "selfTest", "", "completed"], ["valve_0", "valve", "", "opened"], ["device", "cfgChanged", "", 0]]
+ },
+ "an older sensor for movement": {
+  "info": {
+   "type": "SHMOS-01",
+   "mac": "00005E005343",
+   "auth": false,
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "longid": 1
+  },
+  "settings": {
+   "device": {"type": "SHMOS-01", "mac": "00005E005343", "hostname": "shelly-00005E005343"},
+   "name": "Corridor",
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "coiot": {"enabled": true, "update_period": 15, "peer": ""},
+   "wifi_sta": {"enabled": true},
+   "wifi_ap": {"enabled": false}
+  },
+  "status": {
+   "mac": "00005E005343",
+   "wifi_sta": {"connected": true, "rssi": -60},
+   "cloud": {"connected": false},
+   "uptime": 5000,
+   "update": {"status": "idle", "has_update": false, "old_version": "20230913-112003/v1.14.0-gcb84623", "new_version": "20230913-112003/v1.14.0-gcb84623"},
+   "sensor": {"motion": true}
+  },
+  "values": [["sensor_0", "motion", "", 1], ["sensor_0", "motionActive", "", 1], ["sensor_0", "vibration", "", 0], ["sensor_0", "luminosity", "lux", 100], ["sensor_0", "luminosityLevel", "", "twilight"], ["device", "battery", "", 75], ["device", "cfgChanged", "", 0]]
+ },
+ "an older valve": {
+  "info": {
+   "type": "SHTRV-01",
+   "mac": "00005E005344",
+   "auth": false,
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "longid": 1
+  },
+  "settings": {
+   "device": {"type": "SHTRV-01", "mac": "00005E005344", "hostname": "shelly-00005E005344"},
+   "name": "Radiator",
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "coiot": {"enabled": true, "update_period": 15, "peer": ""},
+   "wifi_sta": {"enabled": true},
+   "wifi_ap": {"enabled": false},
+   "sleep_mode": {"period": 60, "unit": "m"},
+   "thermostats": [{"schedule_profile_names": ["Weekday", "Holiday"], "target_t": {"enabled": true, "value": 21.0, "units": "C"}}]
+  },
+  "status": {
+   "mac": "00005E005344",
+   "wifi_sta": {"connected": true, "rssi": -60},
+   "cloud": {"connected": false},
+   "uptime": 5000,
+   "update": {"status": "idle", "has_update": false, "old_version": "20230913-112003/v1.14.0-gcb84623", "new_version": "20230913-112003/v1.14.0-gcb84623"},
+   "thermostats": [{"pos": 35.0, "schedule": true, "schedule_profile": 1, "target_t": {"enabled": true, "value": 21.0}, "tmp": {"value": 19.5}}],
+   "calibrated": true
+  },
+  "values": [["sensor_0", "temp", "C", 19.5], ["sensor_0", "targetTemp", "C", 21.0], ["device", "valveError", "", 0], ["device", "mode", "", 1], ["device", "status", "", 1], ["device", "battery", "", 77], ["device", "valvePos", "%", 35.0], ["device", "cfgChanged", "", 0]],
+  "orders": [["climate.set_temperature", "00005E005344-sensor_0", {"temperature": 23}], ["climate.set_preset_mode", "00005E005344-sensor_0", {"preset_mode": "Holiday"}], ["climate.set_hvac_mode", "00005E005344-sensor_0", {"hvac_mode": "off"}]]
+ },
+ "older inputs": {
+  "info": {
+   "type": "SHIX3-1",
+   "mac": "00005E005345",
+   "auth": false,
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "longid": 1
+  },
+  "settings": {
+   "device": {"type": "SHIX3-1", "mac": "00005E005345", "hostname": "shelly-00005E005345"},
+   "name": "Panel",
+   "fw": "20230913-112003/v1.14.0-gcb84623",
+   "coiot": {"enabled": true, "update_period": 15, "peer": ""},
+   "wifi_sta": {"enabled": true},
+   "wifi_ap": {"enabled": false},
+   "inputs": [{"name": "Left", "btn_type": "momentary"}, {"name": null, "btn_type": "toggle"}, {"name": null, "btn_type": "momentary"}]
+  },
+  "status": {
+   "mac": "00005E005345",
+   "wifi_sta": {"connected": true, "rssi": -60},
+   "cloud": {"connected": false},
+   "uptime": 5000,
+   "update": {"status": "idle", "has_update": false, "old_version": "20230913-112003/v1.14.0-gcb84623", "new_version": "20230913-112003/v1.14.0-gcb84623"},
+   "inputs": [{}, {}, {}]
+  },
+  "values": [["input_0", "input", "", 0], ["input_0", "inputEvent", "", "S"], ["input_0", "inputEventCnt", "", 5], ["input_1", "input", "", 1], ["input_1", "inputEvent", "", ""], ["input_1", "inputEventCnt", "", 0], ["input_2", "input", "", 0], ["input_2", "inputEvent", "", ""], ["input_2", "inputEventCnt", "", 0], ["device", "cfgChanged", "", 0]]
+ }
+}

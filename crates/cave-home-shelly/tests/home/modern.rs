@@ -243,6 +243,21 @@ impl Modern {
         calls.map(|(_, params)| params).collect()
     }
 
+    /// Everything it was told to do: the method, and what goes with it.
+    pub fn orders(&self) -> Vec<Value> {
+        let mut calls = self.inner.calls.lock().clone();
+        calls.retain(|(method, _)| {
+            let (part, verb) = method.split_once('.').unwrap_or_default();
+            !(part.is_empty()
+                || ["Shelly", "Ws"].contains(&part)
+                || ["Get", "List"]
+                    .iter()
+                    .any(|question| verb.starts_with(question)))
+        });
+        let orders = calls.into_iter();
+        orders.map(|order| json!([order.0, order.1])).collect()
+    }
+
     /// Wait until it was asked for `method` so many times.
     pub async fn is_asked(&self, method: &str, times: usize) -> TestResult {
         within(&format!("{times} times {method}"), async {
