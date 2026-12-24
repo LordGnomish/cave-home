@@ -1,30 +1,27 @@
 # cave-home-alarm — parity manifest.
 #
-# Phase 1 ships the alarm-panel *safety brain*: the `alarm_control_panel` state
-# machine (HA entity-domain semantics — disarmed / armed-home/away/night/
-# vacation/custom-bypass / arming / pending / triggered), the exit-delay,
-# entry-delay and siren-time countdowns (caller-supplied integer seconds, no
-# clock), the user-code credential model (validated value object that never
-# leaks via Debug, opaque constant-time-comparable digest, code-on-arm policy,
-# disarm-always-needs-code, keypad brute-force lock-out), validated per-panel
-# timing/policy config, and the EN/DE/TR grandma-friendly status labels +
-# advice. This is the pure safety logic every vendor panel adapter, Portal tile
-# and voice reply will consume. The sensor/zone hardware adapters, the siren
-# actuator output, real crypto code hashing, and core-state integration are
-# hardware/crypto/network-bound and deferred to Phase 1b — each enumerated below
-# with an ADR-018 disposition.
+# There are two things in this crate.
 #
-# Port method: the alarm state machine is implemented from the *public* Home
-# Assistant `alarm_control_panel` entity-domain semantics (Apache-2.0) plus
-# first-party safety logic (delay countdowns, code-gating, lock-out). No GPL
-# source was read; no vendor source ported.
+# - `src/home` is the alarm of the house: the platform `manual` of Home Assistant,
+#   in the running home of cave-home-hub. It is written from the source
+#   (Apache-2.0) and compared with it by `tools/compare.py`.
+# - The other modules are from May (`machine`, `state`, `config`, `code`, `label`).
+#   No program uses them. Taken from them is one rule: arming does not silence an
+#   alarm that goes off. The rest was right for a panel with sensors of its own,
+#   which this home does not have: rules tell the alarm what they have noticed. The
+#   lock-out after wrong codes would let one person keep the others out, so `src/home`
+#   has pauses in its place. The words of `label` are for the page. ADR-046 has what
+#   becomes of parts that no program uses.
+#
+# No GPL source was read; no vendor source was ported.
 
 [crate]
 name             = "cave-home-alarm"
 upstream_repo    = "home-assistant/core (alarm_control_panel entity domain)"
-port_method      = "spec-based (alarm state machine) + first-party (safety/code/delay logic)"
+port_method      = "behavioural-reimplementation (src/home) + spec-based (alarm state machine) + first-party (safety/code/delay logic)"
 upstream_license = "Apache-2.0"
 spec_sources     = [
+    "Home Assistant 2026.12.3 `components/manual/alarm_control_panel.py` and `components/alarm_control_panel` — fields, defaults, states, attributes, the event of a wrong code (Apache-2.0)",
     "Home Assistant `alarm_control_panel` entity domain — states (disarmed / armed_home / armed_away / armed_night / armed_vacation / armed_custom_bypass / arming / pending / triggered) (Apache-2.0)",
     "Home Assistant alarm_control_panel services — alarm_disarm / alarm_arm_home / alarm_arm_away / alarm_arm_night / alarm_arm_vacation / alarm_trigger, and the CODE_ARM_REQUIRED / arming-delay / pending-delay / trigger-time config knobs (Apache-2.0)",
     "First-party safety logic: exit/entry/siren delay countdowns over caller-supplied integer seconds, code-gated disarm, instant zones, keypad brute-force lock-out (ADR-018)",
@@ -33,22 +30,30 @@ ported_at        = "2026-05-29"
 linux_min_kernel = "7.1"
 
 [ratios]
-# fill_ratio is against the FULL crate scope (state-machine engine + delay
-# countdowns + user-code model + validated config + i18n labels + the
-# sensor/zone hardware adapters + siren actuator output + real crypto hashing +
-# core-state integration). The engine, code contract, config and labels are
-# implemented and tested in full; the I/O adapters, siren output, crypto
-# primitive and core glue remain and are all ADR-justified Phase 1b. The alarm
-# domain's hard work is the safety state machine, which is done — but it is an
-# honestly small slice of the eventual multi-panel, sensor-and-siren-wired
-# crate, so fill stays conservative.
-fill_ratio              = 0.27
-fill_ratio_basis        = "Alarm state machine (arm/exit-delay/entry-delay/trigger/siren-return, code-gated disarm, instant zones, illegal-transition rejection) + user-code credential model + validated PanelConfig + EN/DE/TR UX, fully implemented & tested; sensor/zone adapters, siren output, real crypto hashing & core integration deferred"
+# The number of `[[mapped]]` entries in all entries without the permanent ones.
+fill_ratio              = 0.71
+fill_ratio_basis        = "17 mapped of 24 entries: the alarm of the house in the running home, and the parts of May; panels of other makers, sensors and sirens of its own and password-grade hashing in the parts of May are missing"
 test_port_ratio         = 0.0   # tests designed from spec, not ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-018 phase disposition
-honest_ratio            = 1.00  # 0.27 / (0.27 + unjustified_gap=0)
+honest_ratio            = 1.00
 
 # ---- mapped (real implementation present in this crate) --------------------
+
+[[mapped]]
+upstream = "home-assistant/core/homeassistant/components/manual/alarm_control_panel.py::{PLATFORM_SCHEMA,_state_schema,_state_validator}"
+ours     = "src/home/config.rs::Config::read"
+
+[[mapped]]
+upstream = "home-assistant/core/homeassistant/components/manual/alarm_control_panel.py::ManualAlarm::{alarm_state,async_alarm_*,_async_update_state,_async_set_state_update_events}"
+ours     = "src/home/panel.rs, src/home/running.rs — the times go by how long the home has been running, so that nobody changes them by setting the clock"
+
+[[mapped]]
+upstream = "home-assistant/core/homeassistant/components/manual/alarm_control_panel.py::ManualAlarm::{code_format,_async_validate_code,extra_state_attributes}"
+ours     = "src/home/running.rs::Running::{tell,has_the_code}, src/home/tries.rs"
+
+[[mapped]]
+upstream = "home-assistant/core/homeassistant/components/manual/alarm_control_panel.py::ManualAlarm::async_added_to_hass (helpers/restore_state.py)"
+ours     = "src/home/kept.rs — written as soon as something has changed; what was over while the home did not run is over, and nobody says `disarmed` if nobody knows"
 
 [[mapped]]
 spec = "HA alarm states: disarmed / armed_home / armed_away / armed_night / armed_vacation / armed_custom_bypass / arming / pending / triggered"
@@ -105,6 +110,21 @@ ours = "src/label.rs::AlarmState::{label,advice}"
 # ---- unmapped (NOT in this crate; ADR-018 Phase 1b disposition) ------------
 
 [[unmapped]]
+area     = "`code_template` of the platform `manual`: a code that a template works out"
+priority = "phase-1b"
+note     = "ADR-018: it is told as a mistake, because an alarm without its code would be one that everybody disarms."
+
+[[unmapped]]
+area     = "`user_id` in `manual_alarm_bad_code_attempt`, and `changed_by`"
+priority = "phase-1b"
+note     = "ADR-018: a device does not hear in cave-home-hub who has asked. The first one is null; the second one is so there as well."
+
+[[unmapped]]
+area     = "A default code for one entity (`options.alarm_control_panel.default_code`)"
+priority = "permanent"
+note     = "Whoever can press a key could disarm the house without a code."
+
+[[unmapped]]
 area     = "Door/window/motion sensor & zone hardware adapters (Zigbee / Z-Wave / MQTT)"
 priority = "phase-1b"
 note     = "ADR-018: real watched zones arrive over the protocol pillars (Zigbee binary-sensor / Z-Wave notification / MQTT) and via panel integrations. The adapters map a hardware trip onto machine::Zone + AlarmPanel::sensor_trip and reuse this state machine unchanged. Radio/hardware-bound I/O; no new alarm logic."
@@ -130,9 +150,9 @@ priority = "phase-1b"
 note     = "ADR-018: the Phase-1 digest in code::CodeDigest is a deliberately dependency-free fold and is NOT password-grade. The Phase-1b adapter swaps in a salted password KDF + a vetted constant-time primitive behind the same validate/digest/compare contract this crate already owns. Crypto-bound."
 
 [[unmapped]]
-area     = "cave-home-core event-bus / entity-state integration + automation triggers"
-priority = "phase-1b"
-note     = "ADR-018: surfacing the panel as a core State entity, emitting arm/disarm/trigger events on the bus, and wiring automations ('arm away when everyone leaves', 'push + camera-capture on trigger', ADR-006) lands once cave-home-core's entity/event API stabilises. The state machine is already core-agnostic."
+area     = "The panel of May (`src/machine.rs`) in the running home"
+priority = "permanent"
+note     = "`src/home` is the alarm in the running home, with the states and services of Home Assistant."
 
 [[unmapped]]
 area     = "Third-party alarm-monitoring relay"
@@ -145,6 +165,14 @@ priority = "permanent"
 note     = "Charter §7 always-latest + §8 no-backcompat: cave-home models the current HA alarm_control_panel state set only; no historical-snapshot or legacy-name compatibility mode."
 
 # ---- spec_test (designed from spec / HA alarm-domain semantics) ------------
+
+[[spec_test]]
+designed_for = "150 alarms with different settings, and what somebody does with each of them: arms it, disarms it, triggers it and waits, with the right code, a wrong one or none. The answers are those of Home Assistant"
+ours         = "tests/home/compared.rs, tests/compared/alarms.json, tools/compare.py"
+
+[[spec_test]]
+designed_for = "What is different on purpose; starts in the middle, after a power failure, with a clock that shows the past, with a file that is damaged, gone or of a newer version; wrong codes; two people at once"
+ours         = "tests/home/{differs,starts,codes,config}.rs, src/home/{panel,tries}.rs::tests"
 
 [[spec_test]]
 designed_for = "Alarm state & command predicates (armed / transient / triggered, arm-command mapping)"
