@@ -19,8 +19,8 @@ the rules you write. [What works today](../README.md#status) is in the README.
   Raspberry Pi, a keyboard and a mouse. Later it needs only its power supply.
 
 You need no account anywhere. Once cave-home is installed, it works without
-the internet. Its page is not encrypted yet: keep it inside your own network,
-and do not open it to the internet in your router.
+the internet. Keep its page inside your own network, and do not open it to the
+internet in your router.
 
 ## Prepare the card
 
@@ -85,6 +85,21 @@ Open the page on your phone, which has to be in the same Wi-Fi, and sign in.
 The phone stays signed in until somebody chooses *Sign out* at the end of the
 page: here, or everywhere if a phone is lost. On the page is everything your home
 knows; at the beginning that is nothing.
+
+## Protect the page
+
+Without this step the page works as well, but everybody in your Wi-Fi can read
+what your phone and your home say to each other, the password for example. It is
+worth a quarter of an hour if guests or many devices use your Wi-Fi. This line
+says what to do on each phone, tablet and computer, once. With `--language de` or
+`--language tr` behind it, it says so in German or Turkish.
+
+```sh
+sudo cave-home certificate
+```
+
+[Encrypted connections](devices/https.md) has the rest: what it protects against,
+a name in the internet, and lamps that encrypt their connection.
 
 ## Add the first lamp
 
@@ -175,7 +190,7 @@ sudo systemctl start cave-home
 
 Copy the file to a USB stick or another computer: on the card alone it is lost
 together with the card. Keep it to yourself, because your passwords
-are in it. The settings in `/etc/default/cave-home` are not in it.
+are in it, and the key that your phones trust. The settings in `/etc/default/cave-home` are not in it.
 
 ## Bring it back
 
@@ -263,6 +278,12 @@ sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.ta
   in the file `/etc/default/cave-home`: `CAVE_HOME_OPTIONS="--portal-port 8124"`
   for the page, for example. Then start your home again with
   `sudo systemctl restart cave-home`.
+- **The browser warns about the page**: its address begins with `https://`, and
+  this phone does not trust your home yet. [Protect the page](#protect-the-page)
+  says what to do. If all phones warn that have not done so before, the log says
+  why.
+- **The page asks for the password again after you have protected it**: that is
+  right, once on each phone.
 - **It does not say `active`, or the page does not open**: the last lines of
   the log say why. After a change of the settings, `sudo cave-home
   check-config` looks for a slip in them.

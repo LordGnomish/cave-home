@@ -107,10 +107,13 @@ lamp can be dimmed or has colours, that is on this page too. The name of a room
 leads to everything in it, with one button for all lights. *Sign out*, for this
 phone or for all of them, is at the end of the page of your home.
 
-The page and the connection of the devices are **not encrypted yet**: keep the
-ports 8123 and 1883 inside the network of your home. Everything your home
-knows is in `/var/lib/cave-home`: the two sign-ins, the names of your devices
-(`names-and-rooms.json`) and your rules.
+The page and the port for the devices are there **with and without
+encryption**. Without it, which is how they start, anybody in your network can
+read along, so keep the ports 8123 and 1883 inside the network of your home.
+[A few steps on each phone](docs/devices/https.md) protect the page.
+Everything your home knows is in `/var/lib/cave-home`: the two sign-ins, the
+names of your devices (`names-and-rooms.json`), your rules, and the key that your
+phones trust (`certificates`).
 [Save a copy of it](docs/install.md#save-your-home) now and then.
 
 ### Write the first rule
@@ -257,14 +260,16 @@ This starts a home in a terminal, until you press Ctrl-C:
 cargo run --bin cave-home -- run --data-dir "$HOME/cave-home-data"
 ```
 
-It opens three ports, and `--portal-bind`, `--device-bind` and `--bind` say on
+It opens four ports, and `--portal-bind`, `--device-bind` and `--bind` say on
 which address of the computer:
 
-- **0.0.0.0:8123**, the page of the home, for whoever has the sign-in.
+- **0.0.0.0:8123**, the page of the home, for whoever has the sign-in, with
+  `http://` and with `https://`.
 - **0.0.0.0:1883**, the port for the devices: MQTT 3.1.1 and 5.0, with a
   sign-in. [Which devices](docs/devices/README.md) the home knows there, and
   what to write for the others, is on a page of its own. Any other device can
   use it to reach its own kind.
+- **0.0.0.0:8883**, the same port for devices that encrypt their connection.
 - **127.0.0.1:6443**, the home's own port, for programs on this computer such
   as `cargo run --bin cavehomectl -- get nodes`. A web page gets no answer
   there. It does not ask for a sign-in yet: whoever reaches it can change the
