@@ -525,7 +525,7 @@ fn about(file: &RuleFile, lines: &Lines<'_>) -> (Vec<String>, bool) {
 /// Returns its text as well.
 fn follow_file(home: &Home, name: &str, path: &Path) -> Result<(String, Followed), RulesError> {
     let (text, file) = read(path)?;
-    let followed = follow_rules(home, file, &Lines::File(name))?;
+    let followed = follow_rules(home, &file, &Lines::File(name))?;
     Ok((text, followed))
 }
 
@@ -534,14 +534,15 @@ fn follow_file(home: &Home, name: &str, path: &Path) -> Result<(String, Followed
 fn follow_text(home: &Home, text: &Text) -> Result<Followed, Vec<String>> {
     let lines = Lines::Parts(text);
     let file = rules::from_text(text.as_str()).map_err(RulesError::Problems);
-    let followed = file.and_then(|file| follow_rules(home, file, &lines));
+    let followed = file.and_then(|file| follow_rules(home, &file, &lines));
     followed.map_err(|error| error.told(&lines))
 }
 
-fn follow_rules(home: &Home, file: RuleFile, lines: &Lines<'_>) -> Result<Followed, RulesError> {
+fn follow_rules(home: &Home, file: &RuleFile, lines: &Lines<'_>) -> Result<Followed, RulesError> {
     let (on, off) = on_and_off(&file.rules);
+    add(home, file.rules.clone())?;
+    // Behind that, because a rule can name another one of the file.
     let missing = missing::in_home(home, &file.rules);
-    add(home, file.rules)?;
     let mut about = Vec::new();
     for note in &file.notes {
         about.extend(lines.note(note));

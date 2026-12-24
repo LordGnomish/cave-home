@@ -107,8 +107,14 @@ impl Missing {
 /// nothing.
 pub(super) fn in_home(home: &Home, rules: &[Rule]) -> Vec<Missing> {
     let entities = home.entities().list().into_iter();
+    // Those of the rules are in no list of devices.
+    let others = home.states().all(Some("automation")).into_iter();
+    let others = others.map(|state| state.entity_id);
     let known = Known {
-        entities: entities.map(|entity| entity.entity_id).collect(),
+        entities: entities
+            .map(|entity| entity.entity_id)
+            .chain(others)
+            .collect(),
         rooms: Some(home.areas()),
         actions: home.services().services(),
     };
