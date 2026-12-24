@@ -273,6 +273,38 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … what to do, for both | Hiçbir şey değişmedi. Başka bir ad yaz. | Nothing was changed. Write another name. | Es wurde nichts geändert. Schreib einen anderen Namen. |
 | Anything else that went wrong | Hub'ında bir sorun oldu | Your hub had a problem | Dein Hub hatte ein Problem |
 | … what to do | Biraz bekle ve yeniden dene. Yine olursa hub'ını yeniden başlat. | Wait a moment and try again. If it happens again, restart your hub. | Warte einen Moment und versuche es noch einmal. Wenn es wieder passiert, starte deinen Hub neu. |
+| Home: link to the page of its energy, and heading there | Enerji | Energy | Energie |
+| Energy: link and heading for the day | Bugün | Today | Heute |
+| … for the week | Bu hafta | This week | Diese Woche |
+| … for the month | Bu ay | This month | Dieser Monat |
+| … the three of them, for a screen reader | Zaman seç | Choose the time | Zeitraum wählen |
+| … before a number: what the home has taken | Evde kullanılan | Used at home | Zuhause verbraucht |
+| … how much of it did not come from the grid; `{}` is a share | Bunun {} kadarı kendi elektriğindi | {} of it was your own | {} davon war dein eigener Strom |
+| … before a number: what the roof has made | Güneşten üretilen | Made by the sun | Von der Sonne |
+| … what came from the grid | Şebekeden alınan | Taken from the grid | Aus dem Netz geholt |
+| … what went there | Şebekeye verilen | Given to the grid | Ins Netz gegeben |
+| … what the battery gave | Pilden alınan | Taken from the battery | Aus der Batterie geholt |
+| … what went into it | Pile yüklenen | Stored in the battery | In die Batterie geladen |
+| … what the car has taken, which is a part of what the home has | Bunun arabaya yükleneni | Of that, for the car | Davon für das Auto |
+| … above the picture | Nereden geldi | Where it came from | Woher er kam |
+| … a part of each column | Güneş | Sun | Sonne |
+| … | Pil | Battery | Batterie |
+| … | Şebeke | Grid | Netz |
+| … in the list of what is not known | Araba | Car | Auto |
+| … opens the numbers behind the picture | Tüm sayılar | All numbers | Alle Zahlen |
+| … above the hours or the days there | Ne zaman | When | Wann |
+| … above the sums there | Toplam | Together | Zusammen |
+| … the home has known its meters only since then; `{}` is an hour or a day | Sayım başlangıcı: {} | Counted since: {} | Gezählt seit: {} |
+| … a part has no meter, or the home has not heard of it; `{}` is a list | Bilinmiyor: {} | Not known: {} | Nicht bekannt: {} |
+| … what follows from it | Bu bilinmeden evinin ne kadar kullandığı söylenemez. | Without that, nobody can say how much your home has used. | Ohne das kann niemand sagen, wie viel dein Zuhause verbraucht hat. |
+| … nothing is known about that time | Bu zaman hakkında henüz bir şey bilinmiyor. Bir saat sonra yeniden bak. | Nothing is known about this time yet. Look again in an hour. | Über diese Zeit ist noch nichts bekannt. Sieh in einer Stunde noch einmal nach. |
+| … a day of the week, short | Pzt | Mon | Mo |
+| … | Sal | Tue | Di |
+| … | Çar | Wed | Mi |
+| … | Per | Thu | Do |
+| … | Cum | Fri | Fr |
+| … | Cmt | Sat | Sa |
+| … | Paz | Sun | So |
 
 ## Words about the protected connection
 
@@ -433,6 +465,8 @@ What a device is called:
 | Tasmota cihazı | Tasmota device | Tasmota-Gerät |
 | free@home sistemi | free@home system | free@home-Anlage |
 | KNX sistemi | KNX system | KNX-Anlage |
+| güneş invertörü | solar inverter | Wechselrichter |
+| robot süpürge | robot vacuum | Saugroboter |
 | UniFi konsolu | UniFi console | UniFi-Konsole |
 | UniFi kapı zili | UniFi doorbell | UniFi-Türklingel |
 | UniFi kamerası | UniFi camera | UniFi-Kamera |
