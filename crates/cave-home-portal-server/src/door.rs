@@ -282,8 +282,11 @@ impl Door {
         };
         let mut answer = answer::see_other(serving::HOME);
         *answer.status_mut() = status;
-        let address = format!("https://{}{path}", caller.host);
-        let address = HeaderValue::from_str(&address).ok()?;
+        let at = |path: &str| HeaderValue::from_str(&format!("https://{}{path}", caller.host));
+        // A path with letters that cannot stand in a header leads to the beginning.
+        let Ok(address) = at(path).or_else(|_| at(serving::HOME)) else {
+            return Some(answer::nothing(StatusCode::BAD_REQUEST));
+        };
         answer.headers_mut().insert(LOCATION, address);
         // The rest of a form may still be on its way.
         Some(if is_a_look {

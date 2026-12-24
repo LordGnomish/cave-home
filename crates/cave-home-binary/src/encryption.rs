@@ -69,9 +69,11 @@ impl Encryption {
                  the proxy"
             ));
         }
+        // Nobody is led to a page that warns for a file that was never on this computer.
+        let is_for_real = page.https_only.is_some() || certificates.was_brought();
         Ok(Self {
             certificates,
-            is_https_only: page.is_https_only(),
+            is_https_only: page.is_https_only() && is_for_real,
             page,
             written,
             bound,

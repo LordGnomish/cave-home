@@ -125,9 +125,9 @@ homeassistant:
 
 - Your home looks at the files every ten seconds and takes a new certificate without a
   restart. The log says until when it lasts.
-- The page is there with `https://` only, as in Home Assistant. `https_only: false`
-  keeps the other one as well.
-- It is shown to whoever opens its name. Whoever opens the address of your home, or a
+- The page is there with `https://` only, as in Home Assistant, from the first start at
+  which the file is there. `https_only: false` keeps the other one as well.
+- The certificate is shown to whoever opens its name. Whoever opens the address of your home, or a
   name such as `raspberrypi.local`, is shown the one your home makes for itself. So
   devices and phones that were set up with that one go on.
 - **When the certificate has ended or cannot be read**, your home goes on with the one

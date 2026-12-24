@@ -303,7 +303,7 @@ async fn a_device_that_has_to_encrypt_is_not_let_in_without_and_told_once() -> T
     let lines = log.lines("127.0.9.2");
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].contains("without encryption"), "{lines:?}");
-    assert!(log.lines("127.0.9.1").is_empty());
+    assert_eq!(log.lines("127.0.9.1"), [""; 0]);
     server.stop().await;
     serving.await??;
     Ok(())

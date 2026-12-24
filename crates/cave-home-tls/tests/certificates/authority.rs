@@ -195,7 +195,7 @@ fn it_is_for_pages_and_devices_that_answer() -> TestResult {
         purposes.ocsp_signing,
     ];
     assert_eq!(others, [false; 6]);
-    assert!(purposes.other.is_empty());
+    assert_eq!(purposes.other, []);
     Ok(())
 }
 
