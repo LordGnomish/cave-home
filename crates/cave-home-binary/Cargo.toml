@@ -89,6 +89,7 @@ cave-home-helpers             = { path = "../cave-home-helpers" }
 cave-home-freeathome          = { path = "../cave-home-freeathome" }
 cave-home-history             = { path = "../cave-home-history" }
 cave-home-knx                 = { path = "../cave-home-knx" }
+cave-home-lock                = { path = "../cave-home-lock" }
 cave-home-notify              = { path = "../cave-home-notify" }
 cave-home-presence            = { path = "../cave-home-presence" }
 cave-home-zigbee              = { path = "../cave-home-zigbee" }

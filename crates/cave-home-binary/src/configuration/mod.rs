@@ -293,6 +293,56 @@ impl Reading {
         nodes.collect()
     }
 
+    /// Whether the section `name` counts as it was before, because of a mistake in
+    /// what stands there now.
+    #[must_use]
+    pub fn is_as_before(&self, name: &str) -> bool {
+        self.as_before.iter().any(|(_, known)| known == name)
+    }
+
+    /// Whether there is a section whose name looks like a slip in `name`. Nobody
+    /// reads what stands there, so it counts as one that cannot be read.
+    #[must_use]
+    pub fn is_misspelt(&self, name: &str) -> bool {
+        let is_near = |other: &str| cave_home_configuration::nearest(other, [name]).is_some();
+        let mut others = self.now.sections.iter().filter(|other| other.name != name);
+        // A space in the middle makes two words of it.
+        others.any(|other| is_near(&other.name) || is_near(&other.key()))
+    }
+
+    /// Whether something stands in the wrong place that looks like a part of the
+    /// section `name`, which has these `fields`: one of them stands at the left
+    /// margin, or all of the section stands in another one. Nobody reads what stands
+    /// there, and that is told.
+    pub fn is_misplaced(&mut self, name: &'static str, fields: &[&'static str]) -> bool {
+        let now = self.now.clone();
+        let mut is_so = false;
+        for section in &now.sections {
+            let field = fields.iter().find(|field| **field == section.name);
+            let inside = section.content.as_ref().ok();
+            let (place, what) = if let Some(field) = field {
+                self.known.push(field);
+                let what = format!(
+                    "`{field}` belongs into the section `{name}`; put two spaces in front of it, and \
+                     in front of every line below it that belongs to it"
+                );
+                (&section.place, what)
+            } else if let Some(node) = inside.and_then(|node| node.field(name)) {
+                let what = format!(
+                    "`{name}` is a section of its own; it begins at the left margin, without a space \
+                     in front of it"
+                );
+                (&node.place, what)
+            } else {
+                continue;
+            };
+            self.said.push(Problem::new(place, what));
+            self.partly.push((place.clone(), name.to_owned()));
+            is_so = true;
+        }
+        is_so
+    }
+
     /// A `file` with settings of its own cannot be used, and that is told, a line
     /// for each thing.
     pub fn other_file(&mut self, file: &str, told: &str) {
