@@ -97,7 +97,7 @@ ours     = "src/known.rs::Known::area_of, src/views.rs::Entities::area_of"
 
 [[mapped]]
 upstream = "homeassistant/helpers/storage.py::Store — JSON with a version, written some time after a change and at the stop, in full under another name and then renamed; homeassistant/runner.py::ensure_single_execution — one program at a time with the folder, refused at the start"
-ours     = "src/storage.rs — one file for the three registries, in a format of its own; one that is damaged or newer ends the start. src/saving.rs — a write that fails is tried again until it is done, which Home Assistant leaves to the next change. src/folder.rs::DataFolder — the lock is on the folder itself; without one where the file system has none, with a line in the log"
+ours     = "src/storage.rs — one file for the three registries, in a format of its own; one that is damaged or newer ends the start. What somebody else has written into it while the home runs is put aside, where it is written over there. src/saving.rs — a write that fails is tried again until it is done, which Home Assistant leaves to the next change. src/folder.rs::DataFolder — the lock is on the folder itself; without one where the file system has none, with a line in the log"
 
 [[mapped]]
 upstream = "homeassistant/helpers/service.py::entity_service_call — the entities of the domain that are available, a warning for the others that were named; what cannot do it is an error if it was named and left out if it was found; all devices at the same time, the error after all of them"
@@ -378,12 +378,16 @@ designed_for = "Names and rooms: which name wins, the room of an entity and of i
 ours         = "tests/home/rooms.rs"
 
 [[spec_test]]
-designed_for = "The restart: names, rooms and ids; a literal file of version 1 with every field, and one of version 2; two rooms with one name; permissions; written soon, whole, and not when nothing has changed; damage of every kind and a newer version, each left as it is; homes in which things happen by chance, each known again after every restart; a write that ended in an error"
+designed_for = "The restart: names, rooms and ids; a literal file of version 1 with every field, and one of version 2; two rooms with one name; permissions; written soon, whole, and not when nothing has changed; damage of every kind, with the line it is in, and a newer version, each left as it is; homes in which things happen by chance, each known again after every restart; a write that ended in an error"
 ours         = "tests/home/restart.rs, src/storage.rs::tests"
 
 [[spec_test]]
 designed_for = "A disk that is full for a while: what could not be written is, as soon as that is possible and without another change; the pauses between the attempts; what the log says about it, once"
 ours         = "tests/log.rs, src/saving.rs::tests"
+
+[[spec_test]]
+designed_for = "A file of names and rooms that somebody changes while the home runs: what is in it is kept under another name, and the log says so; what the home has written itself is no news"
+ours         = "tests/log.rs"
 
 [[spec_test]]
 designed_for = "One home at a time with a data folder: the second one does not start, is told what to do and changes nothing; free after a stop, and when nobody holds the home; taken by the program for its home; a file system without locks. The end of a program that is killed is in tests/program.rs of cave-home-binary"
