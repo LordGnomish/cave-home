@@ -60,6 +60,18 @@ fn page(line: &str) -> Result<SocketAddr, TestError> {
     Ok(address.trim_end_matches('.').parse()?)
 }
 
+/// The status that somebody gets who asks for `path`.
+fn ask(address: SocketAddr, path: &str) -> Result<u16, TestError> {
+    let mut stream = TcpStream::connect_timeout(&address, WAIT)?;
+    stream.set_read_timeout(Some(WAIT))?;
+    let question = format!("{path}?ID=1&tempf=41.0");
+    write!(
+        stream,
+        "GET {question} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"
+    )?;
+    status(stream)
+}
+
 /// The status that `body` gets at `path`.
 fn send(address: SocketAddr, path: &str, body: &str) -> Result<u16, TestError> {
     let mut stream = TcpStream::connect_timeout(&address, WAIT)?;
@@ -70,6 +82,10 @@ fn send(address: SocketAddr, path: &str, body: &str) -> Result<u16, TestError> {
         "POST {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\
          Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {length}\r\n\r\n{body}"
     )?;
+    status(stream)
+}
+
+fn status(mut stream: TcpStream) -> Result<u16, TestError> {
     let mut answer = String::new();
     stream.read_to_string(&mut answer)?;
     let status = answer.split(' ').nth(1).ok_or("no status")?;
@@ -114,6 +130,9 @@ async fn a_station_sends_the_weather_and_a_rule_hears_it() -> TestResult {
         send(address, &path, &format!("{STATION}&windgustmph=30.0"))?,
         200
     );
+    // Another protocol asks, and does not send.
+    assert_eq!(ask(address, &path)?, 404);
+    home.wait_for("choose the protocol `Ecowitt`").await?;
     // Another protocol, and another address.
     assert_eq!(send(address, &path, "tempf=41.0")?, 400);
     home.wait_for("choose the protocol `Ecowitt`").await?;

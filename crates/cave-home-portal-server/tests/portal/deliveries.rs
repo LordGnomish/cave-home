@@ -4,10 +4,12 @@
 
 use crate::client::Client;
 use crate::support::{Hub, Scratch, TestError, TestResult};
-use cave_home_portal_server::{Deliveries, Delivery, Entrance, Plain};
+use cave_home_portal_server::{Delivered, Deliveries, Delivery, Entrance, Plain};
 use cave_home_tls::Certificates;
 use parking_lot::Mutex;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::SystemTime;
 use tokio::net::TcpListener;
 
@@ -17,13 +19,18 @@ type Fields = Vec<(String, String)>;
 
 /// What has been delivered.
 #[derive(Clone, Default)]
-struct Heard(Arc<Mutex<Vec<Fields>>>);
+struct Heard(Arc<Mutex<Vec<Fields>>>, Arc<AtomicUsize>);
 
 impl Heard {
     /// Listen at the address with [`WORD`]. Whatever has a field `odd` is not taken.
     fn at(&self, deliveries: &Deliveries) -> Result<Delivery, TestError> {
         let heard = self.0.clone();
-        let taken = deliveries.open(WORD, move |fields| {
+        let others = self.1.clone();
+        let taken = deliveries.open(WORD, move |delivered| {
+            let Delivered::Form(fields) = delivered else {
+                others.fetch_add(1, Ordering::Relaxed);
+                return false;
+            };
             heard.lock().push(fields.to_vec());
             fields.iter().all(|(name, _)| name != "odd")
         });
@@ -32,6 +39,11 @@ impl Heard {
 
     fn count(&self) -> usize {
         self.0.lock().len()
+    }
+
+    /// How often something came that is no form.
+    fn others(&self) -> usize {
+        self.1.load(Ordering::Relaxed)
     }
 }
 
@@ -62,6 +74,15 @@ impl House {
         client.send(format!("{head}\r\n\r\n{body}")).await?;
         let answer = client.answer().await?;
         Ok((answer.status, answer.body))
+    }
+
+    /// The status of the answer to something that is delivered from the address `from`.
+    async fn deliver_from(&self, from: IpAddr) -> Result<u16, TestError> {
+        let mut client = Client::connect_from(from, self.hub.address).await?;
+        let head = format!("POST /api/webhook/{WORD} HTTP/1.1\r\nHost: hub\r\n");
+        let kind = "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 3";
+        client.send(format!("{head}{kind}\r\n\r\na=1")).await?;
+        Ok(client.answer().await?.status)
     }
 
     async fn deliver(&self, word: &str, body: &str) -> Result<(u16, String), TestError> {
@@ -103,6 +124,8 @@ async fn another_address_is_no_page() -> TestResult {
         assert_eq!(house.send(&line, "a=1").await?.0, 404, "{method}");
     }
     assert_eq!(heard.count(), 0);
+    // Whoever asks is told nothing, and whoever listens knows that somebody has.
+    assert_eq!(heard.others(), 3);
     // Nobody listens any more.
     assert_eq!(house.deliver(WORD, "a=1").await?.0, 200);
     drop(delivery);
@@ -125,7 +148,7 @@ async fn what_is_too_large_or_no_form_is_not_taken() -> TestResult {
     let start = start + "Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{}";
     client.send(start).await?;
     assert_eq!(client.answer().await?.status, 400);
-    assert_eq!(heard.count(), 0);
+    assert_eq!((heard.count(), heard.others()), (0, 3));
     house.hub.stop().await
 }
 
@@ -145,6 +168,28 @@ async fn there_is_an_end_to_how_often_something_is_taken() -> TestResult {
     assert_eq!(heard.count(), 60);
     // The page is there all the same.
     assert_eq!(house.send("GET /sign-in", "").await?.0, 200);
+    house.hub.stop().await
+}
+
+/// Each device has its own.
+#[tokio::test]
+async fn one_device_does_not_take_the_place_of_another() -> TestResult {
+    let house = House::start(Entrance::default()).await?;
+    let heard = Heard::default();
+    let _delivery = heard.at(&house.deliveries)?;
+    let from = |last: u8| IpAddr::V4(Ipv4Addr::new(127, 0, 0, last));
+    let station = from(2);
+    assert_eq!(house.deliver_from(station).await?, 200);
+    for _ in 0..60 {
+        assert_eq!(house.deliver_from(from(3)).await?, 200);
+    }
+    assert_eq!(house.deliver_from(from(3)).await?, 429);
+    // There is room for some, and the first ones keep their places.
+    for last in 4..=9 {
+        assert_eq!(house.deliver_from(from(last)).await?, 200, "{last}");
+    }
+    assert_eq!(house.deliver_from(from(10)).await?, 429);
+    assert_eq!(house.deliver_from(station).await?, 200);
     house.hub.stop().await
 }
 
@@ -183,7 +228,7 @@ async fn a_station_speaks_plainly_in_every_home() -> TestResult {
 #[test]
 fn an_address_that_somebody_can_guess_is_none() -> TestResult {
     let deliveries = Deliveries::default();
-    let take = |_: &[(String, String)]| true;
+    let take = |_: Delivered<'_>| true;
     for word in ["", "garden", &WORD[..31], &format!("{}/", &WORD[..31])] {
         assert!(deliveries.open(word, take).is_none(), "{word}");
     }
