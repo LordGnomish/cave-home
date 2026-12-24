@@ -10,7 +10,9 @@ use cave_home_automation::rules;
 use cave_home_hub::command::{Command, Cover, Fan, Percent, Siren, TurnOff, TurnOn};
 use cave_home_hub::feature::{climate, cover, fan, light, siren};
 use cave_home_hub::service::{EntityService, Whom};
-use cave_home_hub::{Attributes, BoxFuture, Control, ControlError, Event, HassError, Home};
+use cave_home_hub::{
+    Attributes, BoxFuture, Control, ControlError, EntityCategory, Event, HassError, Home,
+};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::future::ready;
@@ -681,5 +683,48 @@ async fn what_is_no_target_is_refused() -> TestResult {
             assert!(message.contains(why), "{target}: {message}");
         }
     }
+    Ok(())
+}
+
+/// Whoever switches off everything in the kitchen does not mean what is only set
+/// up there: that its sensor notices who moves.
+#[tokio::test]
+async fn a_setting_is_only_asked_when_it_is_named() -> TestResult {
+    let mut house = House::new()?;
+    let id = "switch.sensor";
+    let (control, asked) = notes();
+    let mut new = entity("switch", id, "sensor");
+    new.device = Some(device("board"));
+    let own = house.home.add_setting(new.clone(), control)?;
+    assert_eq!(own.id().as_deref(), Some(id));
+    own.report("on", Attributes::new())?;
+    house.asked.insert(id.to_owned(), asked);
+    let entry = house.home.entities().get(id).ok_or("it is not there")?;
+    assert_eq!(entry.entity_category, Some(EntityCategory::Config));
+
+    let board = house.board();
+    for target in [json!({"area_id": "kitchen"}), json!({ "device_id": board })] {
+        let asked = house.call("switch.turn_off", target.clone()).await?;
+        assert_eq!(asked, ["switch.board"], "{target}");
+    }
+    for target in [
+        json!({ "entity_id": id }),
+        json!({"entity_id": id, "area_id": "hall"}),
+    ] {
+        let asked = house.call("switch.turn_off", target.clone()).await?;
+        assert_eq!(asked, [id], "{target}");
+    }
+    let asked = house.call("switch.turn_off", json!({"entity_id": "all"}));
+    assert_eq!(asked.await?, ["switch.board", id]);
+
+    // It stays one when its device is another, and is none when it is added as
+    // everything else.
+    new.device = Some(device("another"));
+    house.home.add_setting(new.clone(), None)?;
+    let entry = house.home.entities().get(id).ok_or("it is not there")?;
+    assert_eq!(entry.entity_category, Some(EntityCategory::Config));
+    house.home.add(new, None)?;
+    let entry = house.home.entities().get(id).ok_or("it is not there")?;
+    assert_eq!(entry.entity_category, None);
     Ok(())
 }

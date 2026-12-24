@@ -100,8 +100,7 @@ const HOLDERS: [&str; 19] = [
 const ELSEWHERE: [(&str, &str); 5] = [
     (
         "hue",
-        "a Hue bridge needs nothing here: `cave-home hue pair` with its address makes it a part \
-         of your home",
+        "a Hue bridge needs nothing here: `cave-home hue pair` makes it a part of your home",
     ),
     (
         "notify",
