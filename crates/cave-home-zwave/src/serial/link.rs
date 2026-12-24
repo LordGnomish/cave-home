@@ -329,14 +329,14 @@ mod tests {
 
     #[test]
     fn only_a_restart_may_be_acknowledged_with_something_odd() {
-        let (mut link, now) = sent(SOFT_RESET);
+        let (mut link, now) = sent(0x08);
         link.receive(&[0xA6], now);
         assert_eq!(events(&mut link), [LinkEvent::Delivered]);
         let (mut link, now) = sent(0x15);
         link.receive(&[0xA6], now);
         assert_eq!(events(&mut link), []);
         // An octet within a message is none.
-        let (mut link, now) = sent(SOFT_RESET);
+        let (mut link, now) = sent(0x08);
         let news = Message::order(0x26, vec![0x26]).frame().unwrap_or_default();
         link.receive(&news, now);
         let heard = LinkEvent::Heard(Message::order(0x26, vec![0x26]));

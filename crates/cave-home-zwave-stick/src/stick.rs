@@ -82,6 +82,8 @@ pub struct World {
     pub comeback: Comeback,
     /// How long a restart takes.
     pub restart: Duration,
+    /// Whether a command takes as long to reach its device.
+    pub is_slow: bool,
     /// How often it has started afresh.
     pub restarts: u32,
     pub connections: u32,
@@ -119,6 +121,7 @@ impl Default for World {
             plugged: true,
             comeback: Comeback::Announced,
             restart: Duration::from_millis(20),
+            is_slow: false,
             restarts: 0,
             connections: 0,
             octets: 2,
@@ -320,6 +323,9 @@ impl World {
         if status == 0 {
             self.arrived.push((*node, command.to_vec()));
         }
+        if self.is_slow {
+            self.line.push_back(Vec::new());
+        }
         let mut report = vec![number, status, 0, time];
         report.extend([0; 22]);
         self.news(0x13, &report);
@@ -416,7 +422,7 @@ async fn serve(mut socket: TcpStream, world: &Mutex<World>, wake: &Notify) -> st
                 return Ok(());
             }
             match next {
-                // A pause before what comes after a restart.
+                // A pause before what takes its time.
                 Some(frame) if frame.is_empty() => tokio::time::sleep(pause).await,
                 Some(frame) => socket.write_all(&frame).await?,
                 None => break,

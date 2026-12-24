@@ -389,6 +389,11 @@ async fn a_stick_that_starts_afresh_says_so() -> TestResult {
 async fn many_can_speak_at_once() -> TestResult {
     let imitated = Imitated::new(world()).await?;
     let (stick, _news) = start(&imitated).await?;
+    // The next one waits until it is known what has become of the last.
+    imitated.with(|world| {
+        world.is_slow = true;
+        world.restart = Duration::from_millis(5);
+    });
     let mut all = tokio::task::JoinSet::new();
     for number in 0..40 {
         let stick = stick.clone();
