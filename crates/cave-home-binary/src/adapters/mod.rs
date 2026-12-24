@@ -32,8 +32,10 @@ mod hue;
 mod knx;
 mod messages;
 mod opendtu;
+mod opengarage;
 mod opensprinkler;
 mod presence;
+mod somfy;
 mod sunspec;
 mod tasmota;
 mod vacuums;
@@ -70,6 +72,8 @@ const ALL: &[Entry] = &[
     entry::<evcc::Wallboxes>(),
     entry::<opendtu::Microinverters>(),
     entry::<esphome::Esphome>(),
+    entry::<somfy::Somfy>(),
+    entry::<opengarage::OpenGarage>(),
     entry::<freeathome::FreeAtHome>(),
     entry::<vacuums::Robots>(),
     // These two look at the sensors of all the others.
