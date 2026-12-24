@@ -81,6 +81,7 @@ fn settings(section: &Section<'_>) -> Option<KnxConfig> {
     };
     // The adapter writes them into the log without a file.
     let mut installation = installation;
+    installation.is_from(|line| text.place(line).to_string());
     for note in installation.notes.drain(..) {
         let what = with_its_thing(note.thing, &note.kind);
         section.found.note(text.place(note.line), text.hide(&what));

@@ -49,6 +49,8 @@ impl Sync {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entity {
     pub line: usize,
+    /// Where a person finds that line.
+    pub place: String,
     pub name: String,
     pub kind: Kind,
 }

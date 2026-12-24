@@ -608,7 +608,7 @@ fn a_call_of_a_rule_names_the_rule() -> TestResult {
             "light.turn_off in the rule `Good night`: your home cannot reach the room `attic` — {check}"
         ),
         format!(
-            "homeassistant.turn_off in the rule `Good night`: your home cannot reach light.ghost — {check}"
+            "light.turn_off in the rule `Good night`: your home cannot reach light.ghost — {check}"
         ),
         "cover.stop_cover in the rule `Good night` is not for light.desk".to_owned(),
     ] {

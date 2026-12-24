@@ -25,7 +25,8 @@ const TIMES: u8 = 3;
 pub struct Entity {
     pub own: OwnEntity,
     pub name: String,
-    pub line: usize,
+    /// Where it stands in the file of the household.
+    pub place: String,
     pub thing: Box<dyn Thing>,
 }
 
@@ -520,8 +521,8 @@ impl House {
     /// One sentence about the entity at `place` and its `group`. A person finds
     /// both in the file.
     fn tell(&self, group: GroupAddress, place: usize, before: &str, after: &str) {
-        let Entity { name, line, .. } = &self.entities[place];
-        let about = format!("{before} \"{name}\" (address {group}, line {line} of the file)");
+        let Entity { name, place, .. } = &self.entities[place];
+        let about = format!("{before} \"{name}\" (address {group}, {place})");
         tracing::warn!(target: LOG, "{}", format!("{about} {after}").trim_end());
     }
 

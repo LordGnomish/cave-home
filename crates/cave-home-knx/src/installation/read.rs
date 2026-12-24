@@ -482,7 +482,13 @@ impl Reader {
             let first_line = *first;
             return self.tell(line, ProblemKind::SameAddress { part, first_line });
         }
-        self.house.entities.push(Entity { line, name, kind });
+        let place = super::in_the_file(line);
+        self.house.entities.push(Entity {
+            line,
+            place,
+            name,
+            kind,
+        });
     }
 
     /// Say which fields there are not, or not yet.

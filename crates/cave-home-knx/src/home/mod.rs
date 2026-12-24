@@ -186,7 +186,7 @@ impl Knx {
             entities.push(Entity {
                 own,
                 name: described.name,
-                line: described.line,
+                place: described.place,
                 thing: thing::thing(described.kind, home.clock()),
             });
         }
