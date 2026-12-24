@@ -6,7 +6,7 @@ use crate::roof::{
     BASE, Chain, NOON, RUNNING, home, inverter, long, look_after, meter, place, roof,
 };
 use cave_home_energy::Lang;
-use cave_home_energy::testing::TestResult;
+use cave_home_energy::testing::{TestResult, within};
 use cave_home_solar_sunspec::home::{SunSpec, SunSpecConfig};
 use serde_json::json;
 
@@ -317,18 +317,24 @@ async fn the_battery_among_the_strings_of_a_fronius() -> TestResult {
 /// those.
 #[tokio::test]
 async fn what_was_taken_for_strings_goes_when_it_is_a_battery() -> TestResult {
-    let four = [(1500, 90_000), (500, 30_000), (0, 40_000), (700, 35_000)];
+    let five = [
+        (1500, 90_000),
+        (500, 30_000),
+        (300, 20_000),
+        (0, 40_000),
+        (700, 35_000),
+    ];
     let chain = || {
         Chain::new()
             .who("Fronius", "Gen24", "F-1")
             .model(103, &inverter(2600, 100_000, RUNNING))
-            .model(160, &modules(&four))
+            .model(160, &modules(&five))
     };
-    let device = Device::plug_in().await?;
+    let mut device = Device::plug_in().await?;
     device.put(1, BASE, &chain().end());
     let home = home()?;
     let adapter = look_after(&home, vec![place(&device, &[1])?])?;
-    home.until_it_is("sensor.gen24_string_4_power", "700")
+    home.until_it_is("sensor.gen24_string_5_power", "700")
         .await?;
     adapter.stop().await;
     let mut storage = vec![0xFFFF; 24];
@@ -338,14 +344,31 @@ async fn what_was_taken_for_strings_goes_when_it_is_a_battery() -> TestResult {
     let adapter = look_after(&home, vec![place(&device, &[1])?])?;
     home.until_they_are(&[
         ("sensor.gen24_battery_power", "700"),
-        ("sensor.gen24_string_2_power", "500"),
+        ("sensor.gen24_string_3_power", "300"),
     ])
     .await?;
-    for string in [1, 2, 3, 4] {
+    for string in [1, 2, 3, 4, 5] {
         for what in ["power", "energy", "voltage", "current"] {
             let id = format!("sensor.gen24_string_{string}_{what}");
-            assert_eq!(home.state(&id).is_some(), string < 3, "{id}");
+            assert_eq!(home.state(&id).is_some(), string < 4, "{id}");
         }
+    }
+    // It says nothing of its battery for a while, and then again.
+    for (model, is_there) in [(None, true), (Some(&storage), false)] {
+        device.unplug().await;
+        home.until_it_is("sensor.gen24_string_1_power", "unavailable")
+            .await?;
+        let chain = model.map_or_else(chain, |model| chain().model(124, model));
+        device.put(1, BASE, &chain.end());
+        device.plug_in_again().await?;
+        home.until_it_is("sensor.gen24_string_1_power", "1500")
+            .await?;
+        within("the last string", async {
+            while home.state("sensor.gen24_string_5_power").is_some() != is_there {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await?;
     }
     adapter.stop().await;
     home.stop().await
