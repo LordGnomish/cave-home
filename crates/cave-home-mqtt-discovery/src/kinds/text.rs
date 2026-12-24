@@ -2,11 +2,10 @@
 //! A text that can be written on a device (`components/mqtt/text.py`,
 //! `components/text/__init__.py`).
 
-use super::{Around, Kind, Look, Told, form, heard, is_assumed, worded};
+use super::{Around, Form, Kind, Look, Told, heard, is_assumed, worded};
 use crate::fields::{Fields, Problem, needed};
 use crate::template::{Said, Template};
 use crate::wish::{AskError, Wish};
-use regex::Regex;
 
 /// No state in the home is longer, in characters.
 const LONGEST: u32 = 255;
@@ -16,8 +15,7 @@ pub struct Text {
     mode: &'static str,
     least: u32,
     most: u32,
-    /// How it has to look, as the device says it, and as it is searched.
-    pattern: Option<(String, Regex)>,
+    pattern: Option<Form>,
     command_topic: String,
     command_template: Option<Template>,
     state_topic: Option<String>,
@@ -43,18 +41,12 @@ impl Kind for Text {
             Some("password") => "password",
             Some(_) => return Err(Problem::Value("mode")),
         };
-        let pattern = fields.get("pattern").map(|pattern| {
-            let pattern = pattern.as_str()?;
-            Some((pattern.to_owned(), form(pattern)?))
-        });
         let state_topic = fields.heard_on("state_topic")?;
         Ok(Self {
             mode,
             least,
             most,
-            pattern: pattern
-                .map(|pattern| pattern.ok_or(Problem::Value("pattern")))
-                .transpose()?,
+            pattern: Form::read(fields, "pattern")?,
             command_topic: needed("command_topic", fields.told_on("command_topic")?)?,
             command_template: fields.template("command_template")?,
             is_assumed: is_assumed(fields, state_topic.as_ref())?,
@@ -77,7 +69,7 @@ impl Kind for Text {
     }
 
     fn look(&self) -> Look {
-        let pattern = self.pattern.as_ref().map(|(pattern, _)| &**pattern);
+        let pattern = self.pattern.as_ref().map(|form| &*form.0);
         Look::new(self.value.clone())
             .with("mode", self.mode)
             .with("min", self.least)
@@ -101,7 +93,9 @@ impl Kind for Text {
     }
 
     fn take_over(&mut self, before: &Self) {
-        let value = before.value.as_ref();
+        // What nobody was to see is not shown now.
+        let was_hidden = before.mode == "password" && self.mode != "password";
+        let value = before.value.as_ref().filter(|_| !was_hidden);
         self.value = value.filter(|value| self.takes(value)).cloned();
     }
 }
@@ -110,7 +104,6 @@ impl Text {
     fn takes(&self, text: &str) -> bool {
         let length = u32::try_from(text.chars().count()).unwrap_or(u32::MAX);
         let pattern = self.pattern.as_ref();
-        (self.least..=self.most).contains(&length)
-            && pattern.is_none_or(|(_, form)| form.is_match(text))
+        (self.least..=self.most).contains(&length) && pattern.is_none_or(|form| form.fits(text))
     }
 }

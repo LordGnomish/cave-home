@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A lock (`components/mqtt/lock.py`, `components/lock/__init__.py`).
 
-use super::{Around, Kind, Look, Told, form, heard, is_assumed, worded};
+use super::{Around, Form, Kind, Look, Told, heard, is_assumed, worded};
 use crate::fields::{Fields, Problem, needed};
 use crate::template::{Said, Template};
 use crate::wish::{AskError, Wish};
 use cave_home_hub::command::Code;
 use minijinja::Value;
-use regex::Regex;
 
 /// It can be asked to pull its latch.
 const OPEN: u32 = 1;
@@ -33,8 +32,8 @@ pub struct Lock {
     unlock: String,
     /// `None` if it has no latch to pull.
     open: Option<String>,
-    /// How a code has to look, as the device says it, and as it is searched.
-    code: Option<(String, Regex)>,
+    /// How a code has to look.
+    code: Option<Form>,
     state_topic: Option<String>,
     template: Option<Template>,
     /// What the device says for a state it does not know.
@@ -53,14 +52,7 @@ impl Kind for Lock {
         for (word, (field, default, _)) in words.iter_mut().zip(STATES) {
             *word = fields.text_or(field, default)?;
         }
-        let code = fields
-            .get("code_format")
-            .map(|pattern| {
-                let pattern = pattern.as_str()?;
-                Some((pattern.to_owned(), form(pattern)?))
-            })
-            .map(|code| code.ok_or(Problem::Value("code_format")))
-            .transpose()?;
+        let code = Form::read(fields, "code_format")?;
         let state_topic = fields.heard_on("state_topic")?;
         let is_assumed = is_assumed(fields, state_topic.as_ref())?;
         Ok(Self {
@@ -101,10 +93,7 @@ impl Kind for Lock {
     fn look(&self) -> Look {
         Look::new(self.state)
             .with("supported_features", self.open.as_ref().map_or(0, |_| OPEN))
-            .with_some(
-                "code_format",
-                self.code.as_ref().map(|(format, _)| &**format),
-            )
+            .with_some("code_format", self.code.as_ref().map(|form| &*form.0))
             .assumed(self.is_assumed)
     }
 
@@ -120,8 +109,8 @@ impl Kind for Lock {
             _ => return Err(AskError::NotSupported),
         };
         let code = code.as_ref().map(Code::as_str);
-        if let Some((_, format)) = &self.code {
-            if !format.is_match(code.unwrap_or_default()) {
+        if let Some(form) = &self.code {
+            if !form.fits(code.unwrap_or_default()) {
                 return Err(AskError::Code);
             }
         }

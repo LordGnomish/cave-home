@@ -215,13 +215,36 @@ fn is_assumed(fields: Fields<'_>, state_topic: Option<&String>) -> Result<bool, 
 /// look like.
 const MAX_PATTERN: usize = 64 * 1024;
 
-/// The search for what looks like `pattern` from its beginning, as Python's
-/// `match`. `None` if nobody can read that.
-fn form(pattern: &str) -> Option<Regex> {
-    RegexBuilder::new(&format!("^(?:{pattern})"))
-        .size_limit(MAX_PATTERN)
-        .build()
-        .ok()
+/// How something has to look, in the words of the device. The search for it is
+/// made ready each time it is used: it takes much more than the words, and is
+/// seldom needed.
+#[derive(Clone)]
+struct Form(String);
+
+impl Form {
+    /// The form in the field `name`, if there is one.
+    fn read(fields: Fields<'_>, name: &'static str) -> Result<Option<Self>, Problem> {
+        let Some(given) = fields.get(name) else {
+            return Ok(None);
+        };
+        let form = given.as_str().map(|form| Self(form.to_owned()));
+        let form = form.filter(|form| form.search().is_some());
+        form.map(Some).ok_or(Problem::Value(name))
+    }
+
+    /// Whether `text` looks like it from its beginning, as Python's `match` has
+    /// it.
+    fn fits(&self, text: &str) -> bool {
+        self.search().is_some_and(|search| search.is_match(text))
+    }
+
+    /// `None` if nobody can read it.
+    fn search(&self) -> Option<Regex> {
+        RegexBuilder::new(&format!("^(?:{})", self.0))
+            .size_limit(MAX_PATTERN)
+            .build()
+            .ok()
+    }
 }
 
 /// The names in the field `names`, which go with the topic `topic` and not one
