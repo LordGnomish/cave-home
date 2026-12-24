@@ -620,3 +620,12 @@ ours = "tests/stack/crypto.rs::a_device_is_called_by_the_name_of_the_example"
 [[upstream_vectors]]
 file = "src/setup_payload/tests/TestManualCode.cpp"
 ours = "tests/stack/codes.rs::the_digits_say_what_the_reference_implementation_reads_in_them"
+
+# ---- recordings of real devices ----------------------------------------------
+
+[[recording]]
+of       = "Aqara Smart Lock U200, Secuyou Smart Lock"
+upstream = "home-assistant/core 2026.12.3, tests/components/matter/fixtures/nodes (Apache-2.0)"
+compared = "home-assistant/core 2026.12.3, tests/components/matter/snapshots: the lock, the battery and its voltage are the same"
+ours     = "tests/home/recorded.rs, tests/recordings/home-assistant/README.md"
+note     = "What a lock says about itself was recorded, and not its answers to orders: those are given by the device of the tests, with the attributes of the recording. Not shown yet, and in Home Assistant: whether the motor is on, the identify button, one-touch locking, locking again by itself, the operating mode, how many wrong codes and what follows them."

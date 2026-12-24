@@ -2,17 +2,26 @@
 """Asks the `ical` package, which Home Assistant reads calendars with, what is
 in random calendars.
 
-    pip install ical==14.3.1
+    pip install ical==14.4.0
     python3 tests/tools/calendars.py 200 1 > tests/feed/calendars.txt
+    python3 tests/tools/calendars.py 200 1 newer > tests/feed/newer.txt
 
 The first number is how many calendars there are, the second begins the row of
-random numbers. After the lines of a calendar comes one with the zone of the
+random numbers. With `newer` there is also what the package reads since 14.0:
+`BYWEEKNO`, `BYYEARDAY`, `BYHOUR`, rules by the hour and the minute, the zone of
+a whole calendar, a day at one end and a time at the other, a length without its
+`T`, and a day with a time behind it. After the lines of a calendar comes one with the zone of the
 home and the time asked for, then the events in it, then an empty one.
 
 Many events are on the days on which clocks are turned. Left out is what is
 meant to be another answer here: events without an end, those that are
 cancelled, and the change of one whose time is that of Greenwich. `ical` does
-not find that one in its series and shows it twice.
+not find that one in its series and shows it twice. An event with an `RDATE`
+that falls twice on one moment, in a night in which clocks are put forward, is
+there once here and twice in `ical`. A `DURATION` in hours is time that passes
+here, as RFC 5545 says, and `ical` counts it by the clock on the wall, which is
+another end when clocks are turned in between. With `newer` 29 of 15,000 differ,
+all of them in one of these two.
 """
 
 import datetime as dt
@@ -21,6 +30,7 @@ import sys
 import zoneinfo
 
 from ical.calendar_stream import IcsCalendarStream
+from ical.compat import enable_compat_mode
 
 HOMES = ["Europe/Berlin", "Europe/Istanbul", "America/New_York", "Asia/Tokyo"]
 ZONES = ["Europe/Berlin", "America/New_York", "Asia/Tokyo", "Australia/Sydney"]
@@ -36,9 +46,19 @@ def day_of(row):
     return dt.datetime(2026, 1, 1) + dt.timedelta(days=row.randint(0, 364))
 
 
-def rule(row):
-    kind = row.randint(0, 4)
-    if kind == 0:
+def rule(row, newer):
+    kind = row.randint(0, 9 if newer else 4)
+    if kind == 5:
+        text = f"FREQ=YEARLY;BYWEEKNO={row.choice([1, 2, 20, 52, 53, -1])}"
+    elif kind == 6:
+        text = f"FREQ=YEARLY;BYYEARDAY={row.choice([1, 60, 87, 200, 366, -1])}"
+    elif kind == 7:
+        text = f"FREQ=DAILY;BYHOUR={row.choice(['2,3', '0,12', '9'])}"
+    elif kind == 8:
+        text = f"FREQ=HOURLY;BYHOUR={row.choice(['1,2,3', '8,20'])}"
+    elif kind == 9:
+        text = f"FREQ=MINUTELY;BYHOUR=3;BYMINUTE={row.choice(['0,30', '15'])}"
+    elif kind == 0:
         text = "FREQ=DAILY"
     elif kind == 1:
         text = f"FREQ=WEEKLY;BYDAY={','.join(row.sample(DAYS, row.randint(1, 3)))}"
@@ -55,7 +75,24 @@ def rule(row):
     return text
 
 
-def event(row, number):
+def newer_end(row, shown, kind, start, length):
+    """The end of an event in one of the forms that only some calendars have."""
+    end = start + length
+    form = row.randint(0, 2)
+    if form == 0:
+        return shown("DTEND", end)
+    if kind == "day":
+        if form == 1:
+            return f"DTEND;VALUE=DATE:{end:%Y%m%d}T000000"
+        time = row.choice(["000000", "090000", "235959"])
+        return f"DTEND:{end - dt.timedelta(days=1):%Y%m%d}T{time}"
+    if form == 1:
+        return f"DTEND;VALUE=DATE:{end:%Y%m%d}"
+    hours, minutes = divmod(length // dt.timedelta(minutes=1), 60)
+    return f"DURATION:P{hours}H{minutes}M"
+
+
+def event(row, number, newer):
     """The lines of an event, and of one that changes a day of it."""
     lines = ["BEGIN:VEVENT", "DTSTAMP:20260101T000000Z", f"UID:{number}"]
     start = day_of(row)
@@ -78,11 +115,14 @@ def event(row, number):
         length = dt.timedelta(days=row.randint(1, 4))
     else:
         length = dt.timedelta(minutes=row.choice([15, 60, 90, 480, 1500]))
-    lines.append(shown("DTEND", start + length))
+    if newer:
+        lines.append(newer_end(row, shown, kind, start, length))
+    else:
+        lines.append(shown("DTEND", start + length))
     lines.append(f"SUMMARY:event {number}")
     if row.random() < 0.4:
         return [*lines, "END:VEVENT"]
-    text = rule(row)
+    text = rule(row, newer)
     lines.append(f"RRULE:{text}")
     changed = []
     others = [start + dt.timedelta(days=n) for n in (1, 7, 14, 28, 30, 31)]
@@ -106,22 +146,45 @@ def event(row, number):
     return [*lines, "END:VEVENT", *changed]
 
 
+def is_there_twice(moment):
+    """Whether the clocks show this hour twice, in a night in which they are put
+    back."""
+    first, second = (moment.replace(fold=fold).utcoffset() for fold in (0, 1))
+    return first > second
+
+
 def main():
     count, seed = int(sys.argv[1]), int(sys.argv[2])
+    newer = sys.argv[3:] == ["newer"]
     row = random.Random(seed)
-    for _ in range(count):
+    while count:
         lines = ["BEGIN:VCALENDAR", "PRODID:-//example.org//test//EN", "VERSION:2.0"]
+        if newer and row.random() < 0.5:
+            lines.append(f"X-WR-TIMEZONE:{row.choice(ZONES)}")
         for number in range(row.randint(1, 3)):
-            lines += event(row, number)
+            lines += event(row, number, newer)
         lines.append("END:VCALENDAR")
-        calendar = IcsCalendarStream.calendar_from_ics("\n".join(lines))
+        # The way a remote calendar of Home Assistant reads them.
+        with enable_compat_mode("\n".join(lines)) as text:
+            calendar = IcsCalendarStream.calendar_from_ics(text)
         name = row.choice(HOMES)
         home = zoneinfo.ZoneInfo(name)
         since = day_of(row).replace(hour=row.randint(0, 23), tzinfo=home)
-        until = since + dt.timedelta(days=row.choice([1, 8, 30]))
+        length = dt.timedelta(days=row.choice([1, 8, 30]))
+        # Which of the two is meant nobody could see in the file.
+        while is_there_twice(since) or is_there_twice(since + length):
+            since += dt.timedelta(hours=1)
+        until = since + length
+        try:
+            found = list(calendar.timeline_tz(home).overlapping(since, until))
+        except ValueError:
+            # A rule that nothing follows, such as every second hour from nine
+            # on, but only at eight. `ical` stops there.
+            continue
+        count -= 1
         print("\n".join(lines))
         print(f"{name} {since:%Y%m%dT%H%M%S} {until:%Y%m%dT%H%M%S}")
-        for one in calendar.timeline_tz(home).overlapping(since, until):
+        for one in found:
             start, end = one.start, one.end
             if isinstance(start, dt.datetime):
                 # In between it is that of Greenwich: what the clocks leave out

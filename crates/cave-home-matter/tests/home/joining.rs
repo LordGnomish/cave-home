@@ -379,3 +379,37 @@ async fn a_device_that_may_belong_to_the_home_is_not_forgotten() -> TestResult {
     relay.cut(false);
     house.is("light.example_lamp", "off").await
 }
+
+/// The lamp is new and has no time to say whether it is on. That is not to say
+/// that the home does not know lamps.
+#[tokio::test]
+async fn a_new_device_that_is_busy_shows_up_later() -> TestResult {
+    let house = House::new().await?;
+    let lamp = Device::start(Memory::lamp()?, &house.network).await?;
+    lamp.hide(at(1, 6, 0));
+    let added = house.matter.add(DIGITS).await?;
+    assert_eq!(added.entities, Vec::<String>::new());
+    let warning = added.warning.unwrap_or_default();
+    assert!(!warning.contains("does not know this kind"), "{warning}");
+    assert!(warning.contains("in some minutes"), "{warning}");
+    lamp.hide_nothing();
+    house.is("light.example_lamp", "off").await
+}
+
+/// Its last word gets lost, and when it is asked again it has no time. It
+/// belongs to the home by then.
+#[tokio::test]
+async fn a_device_that_is_busy_at_the_end_is_not_forgotten() -> TestResult {
+    let house = House::new().await?;
+    let mut memory = Memory::lamp()?;
+    memory.habits.insert(Habit::LosesLastAnswer);
+    memory.habits.insert(Habit::BusyAfterThat);
+    let lamp = Device::start(memory, &house.network).await?;
+    let added = house.matter.add(DIGITS).await;
+    assert!(
+        matches!(added, Err(AddError::Join(JoinError::Unsure))),
+        "{added:?}"
+    );
+    assert!(lamp.is_member());
+    house.is("light.example_lamp", "off").await
+}

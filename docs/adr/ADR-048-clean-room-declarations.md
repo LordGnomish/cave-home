@@ -31,6 +31,7 @@ Looked up in the texts of the pull requests on 2026-12-24.
 | **Zigbee** (`cave-home-zigbee`): the network that runs, and what is on it | Zigbee R23, ZCL 8 and Base Device Behavior 3.0.1 of the CSA; the references of Silicon Labs for its sticks; the crate `ezsp` 1.2.3 (MIT), read and not copied | Zigbee2MQTT, zigbee-herdsman and its converters, zigpy, bellows | #59, `parity.manifest.toml`; #96 and #123 go on with it and name no other source |
 | **OpenDTU** (the module `home` of `cave-home-solar-hoymiles`) | the documentation of its web and MQTT interface | OpenDTU and AhoyDTU | #79 |
 | **OpenSprinkler** (the module `opensprinkler` of `cave-home-water`) | the documentation of its interface, page by page in `SOURCES.md` | the firmware and the app (GPL-3.0), and integrations by others | ADR-013, #124 |
+| **WLED** (`cave-home-lighting-wled`: the modules `home`, `message`, `change` and `white`) | the documentation for users, page by page in `SOURCES.md`; Home Assistant (Apache-2.0) and the library `python-wled` (MIT); in the tests also what strips have said, as Home Assistant has recorded it (#202) | the firmware (EUPL-1.2 since 0.15.0-b7), its repository, its issues and its web page | #55, `SOURCES.md` |
 | **OpenGarage** (the module `garage` of `cave-home-cover`) | the public documentation of its interface, version 1.2.7; the integration `opengarage` of Home Assistant (Apache-2.0) and the library `open-garage` 0.2.0 (MIT) | the firmware (GPL) | #125 |
 | **Calendars** (the modules `feed` and `home` of `cave-home-calendar`) | RFC 5545, 7986 and 9110; Home Assistant, `ical` (Apache-2.0) and `python-dateutil` | Radicale (GPL-3.0) | #105 |
 
@@ -45,7 +46,7 @@ that in a record**, and the autopilot cannot.
 | `cave-home-mqtt`: the packets, the rules of the broker and the listeners as they were in June | Mosquitto |
 | `cave-home-zigbee`: frames, clusters and the older coordinator | Zigbee2MQTT and what belongs to it |
 | `cave-home-solar-hoymiles`: what an inverter says over the radio | OpenDTU, AhoyDTU |
-| `cave-home-lighting-wled` | WLED |
+| `cave-home-lighting-wled`: the model of a strip, its commands and the names of the effects | WLED |
 | `cave-home-audio-snapcast` | Snapcast |
 | `cave-home-dns-adguard` | AdGuard Home |
 | `cave-home-hue-bridge-emu` | diyHue |

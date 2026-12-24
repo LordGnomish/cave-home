@@ -318,12 +318,13 @@ impl Rule {
     }
 
     /// Whether a run that somebody waits for would wait for that one itself, or
-    /// end it: it is `behind` that.
+    /// end it: it is `behind` that, and has not ended. A rule that has only
+    /// switched what has led to this waits for nobody.
     ///
     /// # Upstream: `homeassistant/helpers/script.py::Script._async_run` (the
     ///   recursion that is not allowed)
     pub fn is_behind_itself(&self, behind: &Behind) -> bool {
-        matches!(self.plan.mode, Mode::Restart | Mode::Queued) && behind.rules.has(&self.id)
+        matches!(self.plan.mode, Mode::Restart | Mode::Queued) && behind.is_waited_for_by(&self.id)
     }
 
     /// Begins a run, for somebody who waits until it is `done` also if the rule
@@ -335,7 +336,8 @@ impl Rule {
         done: Option<Done>,
         behind: &Behind,
     ) -> Result<(), No> {
-        let is_over = self.take_place(done.is_some())?;
+        let is_waited_for = done.is_some();
+        let is_over = self.take_place(is_waited_for)?;
         let beginner = Beginner {
             rule: self.clone(),
             context,
@@ -343,7 +345,7 @@ impl Rule {
             is_over,
             done,
             cause: Cause::now().and(&self.id),
-            behind: behind.and(&self.id, None),
+            behind: behind.run_of(&self.id, is_waited_for),
         };
         beginner.begin();
         Ok(())

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! How each thing a heat pump tells is shown: its kind, its class and unit as
-//! Home Assistant has them (`components/vicare/{sensor,binary_sensor,number}.py`,
-//! release 2026.5.2), and its name in the words of a household (ADR-007).
+//! Home Assistant has them (`components/vicare/{sensor,binary_sensor,number}.py`),
+//! and its name in the words of a household (ADR-007).
 
 use super::point::What;
 use crate::Lang;

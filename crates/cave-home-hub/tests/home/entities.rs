@@ -4,6 +4,7 @@
 use crate::support::{Scratch, TestResult, attributes, device, entity, notes};
 use cave_home_hub::{Attributes, DeviceInfo, Event, NewEntity, OwnEntity, Refused};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::mpsc::channel;
 
@@ -419,6 +420,7 @@ async fn an_adapter_finds_its_entities_from_before() -> TestResult {
     ] {
         home.add(new, None)?;
     }
+    home.entities().rename("light.lamp", Some("Reading lamp"))?;
     home.stop().await?;
     drop(home);
     let home = scratch.home()?;
@@ -431,7 +433,10 @@ async fn an_adapter_finds_its_entities_from_before() -> TestResult {
     let first = own.first().ok_or("one of them")?;
     let not_yet = Refused::NotAdded("light.lamp".to_owned());
     assert_eq!(first.report("on", Attributes::new()), Err(not_yet));
+    // What its device calls it, and not what a person does.
+    assert_eq!(first.name().as_deref(), Some("Lamp"));
     first.remove()?;
+    assert_eq!(first.name(), None);
     assert_eq!(ids(&home.own_entities("mqtt")), ["2"]);
     assert_eq!(ids(&home.own_entities("hue")), ["1"]);
     assert!(home.own_entities("knx").is_empty());
@@ -575,5 +580,60 @@ async fn a_device_that_reports_the_word_unavailable_can_be_reached() -> TestResu
     ask().await?;
     assert!(asked.try_recv().is_ok());
     home.stop().await?;
+    Ok(())
+}
+
+/// A home that has taken two devices for one can tell them apart later. Both are
+/// in the room where the one was.
+#[test]
+fn what_was_taken_for_one_device_becomes_two() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let identity = |id: &str| ("test".to_owned(), id.to_owned());
+    let module = |ids: &[&str]| DeviceInfo {
+        identifiers: ids.iter().map(|id| identity(id)).collect(),
+        connections: vec![("mac".to_owned(), "00:00:5e:00:53:01".to_owned())],
+        ..DeviceInfo::default()
+    };
+    let output = |id: &str, device: DeviceInfo| NewEntity {
+        device: Some(device),
+        ..entity("light", id, id)
+    };
+    home.add(output("a", module(&["a"])), None)?;
+    home.add(output("b", module(&["b"])), None)?;
+    let of = |id: &str| home.entities().get(id).and_then(|entry| entry.device_id);
+    let one = of("light.a").ok_or("no device")?;
+    assert_eq!(of("light.b").as_ref(), Some(&one));
+    let hall = home.areas().create("Hall")?;
+    home.devices().set_area(&one, Some(&hall.id))?;
+    home.devices().rename(&one, Some("Module"))?;
+
+    let both: BTreeSet<_> = ["a", "b", "c"].map(identity).into();
+    // One that is alone there stays as it is.
+    home.devices()
+        .tell_apart(&BTreeSet::from([identity("b")]))?;
+    assert_eq!(home.devices().list().len(), 1);
+    home.devices().tell_apart(&both)?;
+    home.devices().tell_apart(&both)?;
+    let alone = |id: &str| DeviceInfo {
+        identifiers: vec![identity(id)],
+        ..DeviceInfo::default()
+    };
+    home.add(output("a", alone("a")), None)?;
+    home.add(output("b", alone("b")), None)?;
+    assert_eq!(of("light.a"), Some(one));
+    assert_ne!(of("light.a"), of("light.b"));
+    let devices = home.devices().list();
+    assert_eq!(devices.len(), 2);
+    assert!(
+        devices
+            .iter()
+            .all(|one| one.area_id.as_ref() == Some(&hall.id))
+    );
+    let names: BTreeSet<_> = devices
+        .iter()
+        .map(|one| one.name_by_user.as_deref())
+        .collect();
+    assert_eq!(names, BTreeSet::from([None, Some("Module")]));
     Ok(())
 }

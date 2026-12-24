@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of aiohue (Apache-2.0): copyright 2018 Paulus Schoutsen
 // Copyright 2026 cave-home contributors
-// Source: home-assistant-libs/aiohue@v4.8.1 aiohue/discovery.py
+// Source: home-assistant-libs/aiohue aiohue/discovery.py
 //! Hue bridge discovery. Ports `aiohue.discovery` line-by-line.
 //!
 //! Three discovery paths, all of which the upstream supports:
@@ -115,8 +116,17 @@ pub async fn discover_nupnp(client: &dyn HueHttpClient) -> HueResult<Vec<Discove
 /// The bridge exposes its config on `/api/config` *without* an application
 /// key — this is by design (`developers.meethue.com/develop/hue-api/`).
 pub async fn is_hue_bridge(client: &dyn HueHttpClient, host: &str) -> HueResult<String> {
-    let url = format!("http://{host}/api/config");
-    let bytes = client.get_bytes(&url).await?;
+    // Newer bridges say nothing over plain HTTP any more, and the oldest ones
+    // have nothing else.
+    if let Ok(id) = bridge_id_at(client, &format!("https://{host}/api/config")).await {
+        return Ok(id);
+    }
+    bridge_id_at(client, &format!("http://{host}/api/config")).await
+}
+
+/// Source: `aiohue.discovery._get_bridge_id`.
+async fn bridge_id_at(client: &dyn HueHttpClient, url: &str) -> HueResult<String> {
+    let bytes = client.get_bytes(url).await?;
     let parsed: BridgeConfig = serde_json::from_slice(&bytes).map_err(|_| {
         // Upstream raises ClientConnectionError "Invalid API response, not a
         // real Hue bridge?" — we report it as a Transport error so the
@@ -192,6 +202,22 @@ mod tests {
         assert_eq!(bridge.host, "10.0.0.1");
         assert_eq!(bridge.id, "001788abcdef");
         assert!(bridge.supports_v2);
+        Ok(())
+    }
+
+    /// Newer bridges answer over HTTPS alone, and what they say there counts.
+    #[tokio::test]
+    async fn a_bridge_is_asked_over_https_first() -> TestResult {
+        let newer = StubClient::default().with_body(
+            "https://10.0.0.1/api/config",
+            br#"{"bridgeid":"001788FFFE000001"}"#,
+        );
+        assert_eq!(is_hue_bridge(&newer, "10.0.0.1").await?, "001788000001");
+        let both = newer.with_body(
+            "http://10.0.0.1/api/config",
+            br#"{"bridgeid":"001788FFFE000002"}"#,
+        );
+        assert_eq!(is_hue_bridge(&both, "10.0.0.1").await?, "001788000001");
         Ok(())
     }
 

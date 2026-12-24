@@ -127,6 +127,21 @@ async fn too_many_questions_do_not_end_the_connection_at_once() -> TestResult {
     house.stop().await
 }
 
+/// A part of the box has not come up yet. That is no word about who listens.
+#[tokio::test]
+async fn a_box_that_is_only_half_there_is_away() -> TestResult {
+    let house = House::set_up(vec![awning()], |config| {
+        config.pace.first_pause = Duration::from_secs(3600);
+        config.pace.longest_pause = Duration::from_secs(3600);
+    })
+    .await?;
+    let says = Some(("events/listener", 502, "<html>".to_owned()));
+    house.tahoma.behave(|manners| manners.says = says);
+    house.until_it_is(SomfyStatus::Away).await?;
+    assert_eq!(house.tahoma.asked("events/register"), 1);
+    house.stop().await
+}
+
 #[tokio::test]
 async fn an_answer_that_nobody_can_read_is_no_devices() -> TestResult {
     let long = "x".repeat(9 * 1024 * 1024);

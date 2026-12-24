@@ -17,7 +17,7 @@ use std::process::ExitCode;
 use cave_home_binary::automations;
 use cave_home_binary::bootstrap::Plan;
 use cave_home_binary::certificate;
-use cave_home_binary::cli::{self, Command, ServeRole};
+use cave_home_binary::cli::{self, Command, ServeRole, SignInOrOut};
 use cave_home_binary::config::{Config, ConfigLayer, Layer};
 use cave_home_binary::configuration::{self, HomeSettings, Reading};
 use cave_home_binary::copies;
@@ -107,21 +107,22 @@ fn dispatch(command: &Command) -> ExitCode {
             Err(code) => code,
         },
         Command::UnifiPhones { flags } => unifi_phones(flags),
-        Command::Order { to, words, flags } => match resolve(Some(flags)) {
-            Ok(cfg) => {
-                let folder = Path::new(&cfg.data_dir);
-                say(orders::give(folder, to, words, |line| println!("{line}")))
-            }
-            Err(code) => code,
-        },
-        Command::HistoryRemove { id, flags } => match resolve(Some(flags)) {
-            Ok(cfg) => say(memory::remove(Path::new(&cfg.data_dir), id)),
-            Err(code) => code,
-        },
-        Command::HistoryRename { from, to, flags } => match resolve(Some(flags)) {
-            Ok(cfg) => say(memory::rename(Path::new(&cfg.data_dir), from, to)),
-            Err(code) => code,
-        },
+        Command::Vicare { what, flags } => vicare(flags, *what),
+        Command::Order {
+            to,
+            words,
+            asks,
+            flags,
+        } => in_the_folder(flags, |folder| give_an_order(folder, to, words, asks)),
+        Command::OrderAfterAsking { to, words, flags } => {
+            in_the_folder(flags, |folder| order_after_asking(folder, to, words))
+        }
+        Command::HistoryRemove { id, flags } => {
+            in_the_folder(flags, |folder| say(memory::remove(folder, id)))
+        }
+        Command::HistoryRename { from, to, flags } => {
+            in_the_folder(flags, |folder| say(memory::rename(folder, from, to)))
+        }
         // The following surfaces are modelled in the pure-logic core but not
         // yet wired to a *running* home (they need a client to the live
         // apiserver rather than an in-process call).
@@ -170,6 +171,11 @@ fn about_bridges(command: &Command, folder: &Path) -> ExitCode {
             at_the_bridge(async |mut say| pairing::find_hue(folder, ask_hue, &mut say).await)
         }
     }
+}
+
+/// Do `work` in the data folder that `flags` lead to.
+fn in_the_folder(flags: &ConfigLayer, work: impl FnOnce(&Path) -> ExitCode) -> ExitCode {
+    resolve(Some(flags)).map_or_else(|code| code, |cfg| work(Path::new(&cfg.data_dir)))
 }
 
 /// Do what `command` says about the copies of the home.
@@ -328,6 +334,22 @@ fn at_the_bridge(work: impl AsyncFnOnce(fn(&str)) -> Result<String, String>) -> 
     }
 }
 
+/// Give the home an order that cannot be taken back. It says first what that
+/// means, and somebody has to agree.
+fn order_after_asking(folder: &Path, to: &str, words: &[String]) -> ExitCode {
+    let give = |words: &[String]| orders::give(folder, to, words, |line| println!("{line}"));
+    match give(words) {
+        Ok(said) => println!("{said}"),
+        Err(why) => return say(Err(why)),
+    }
+    let answer = ask("Go on? Type `yes` or `no`:").unwrap_or_default();
+    if !cli::agrees(&answer) {
+        return say(Err("Nothing has been changed.".to_owned()));
+    }
+    let agreed = [words, &[cli::AGREED.to_owned()]].concat();
+    say(give(&agreed))
+}
+
 /// Ask the `UniFi` console of the home which phones there are.
 fn unifi_phones(flags: &ConfigLayer) -> ExitCode {
     let cfg = match resolve(Some(flags)) {
@@ -337,6 +359,49 @@ fn unifi_phones(flags: &ConfigLayer) -> ExitCode {
     match tokio::runtime::Runtime::new() {
         Ok(runtime) => say(runtime.block_on(phones::list(Path::new(&cfg.data_dir)))),
         Err(error) => say(Err(format!("cave-home cannot ask the console: {error}"))),
+    }
+}
+
+/// Sign in with the maker of the heat pump, with somebody at a browser, or out.
+fn vicare(flags: &ConfigLayer, what: SignInOrOut) -> ExitCode {
+    let cfg = match resolve(Some(flags)) {
+        Ok(cfg) => cfg,
+        Err(code) => return code,
+    };
+    let folder = Path::new(&cfg.data_dir);
+    if what == SignInOrOut::Out {
+        return say(pairing::sign_out_vicare(folder));
+    }
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => return say(Err(format!("cave-home cannot ask the maker: {error}"))),
+    };
+    let ask = |what: &str| println!("{what}");
+    let typed = pairing::typed_at(io::stdin());
+    say(runtime.block_on(pairing::sign_in_vicare(folder, ask, typed)))
+}
+
+/// Tell a part of the home that runs to do something, with what a person
+/// answers to the questions in `asks`, and print what it says to that.
+fn give_an_order(folder: &Path, to: &str, words: &[String], asks: &[&str]) -> ExitCode {
+    let answers = asks.iter().map(|question| ask_for(question));
+    let answers: Result<Vec<String>, String> = answers.collect();
+    let line = |line: &str| println!("{line}");
+    say(answers.and_then(|answers| {
+        let words = [words, &answers].concat();
+        orders::give(folder, to, &words, line)
+    }))
+}
+
+/// Ask the person at the terminal, or take a line of whatever is given instead.
+fn ask_for(question: &str) -> Result<String, String> {
+    // It is no part of what the command finds out.
+    eprint!("{question}");
+    let mut answer = String::new();
+    let read = std::io::stdin().read_line(&mut answer);
+    match read {
+        Ok(_) if !answer.trim().is_empty() => Ok(answer.trim().to_owned()),
+        _ => Err("Without that there is nothing to do. Nothing has been changed.".to_owned()),
     }
 }
 

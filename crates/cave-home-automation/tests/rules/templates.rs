@@ -322,7 +322,11 @@ fn a_search_comes_to_an_end() -> TestResult {
         "True"
     );
     for test in ["match", "search"] {
-        assert!(ask(format!("{{{{ '{long}!' is {test}('(?=a)(a+)+$') }}}}")).is_err());
+        let is = |pattern| ask(format!("{{{{ '{long}!' is {test}('{pattern}') }}}}"));
+        // fancy-regex 0.22 knows the answer to this one.
+        assert_eq!(is("(?=a)(a+)+$")?, "False");
+        let error = is(r"(?=a)(a+)+\\1$").err().ok_or("an answer")?;
+        assert!(error.to_string().contains("given up"), "{error}");
     }
     Ok(())
 }

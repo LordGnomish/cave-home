@@ -104,6 +104,8 @@ impl What {
 pub struct Behind {
     pub rules: Cause,
     from: Cause,
+    /// Those of the rules that wait for the end of it.
+    waiting: Cause,
     /// One of the rules has [waited](CALM).
     is_calm: bool,
 }
@@ -120,6 +122,7 @@ impl Behind {
         Self {
             rules: self.rules.with(&others.rules),
             from: self.from.with(&others.from),
+            waiting: self.waiting.with(&others.waiting),
             is_calm: self.is_calm || others.is_calm,
         }
     }
@@ -143,8 +146,28 @@ impl Behind {
         Self {
             rules: self.rules.and(rule),
             from,
+            waiting: self.waiting.clone(),
             is_calm: self.is_calm,
         }
+    }
+
+    /// The same for a run of `rule`. Those that have waited so far wait for that
+    /// too, but only if somebody `waits` for the run.
+    pub fn run_of(&self, rule: &str, waits: bool) -> Self {
+        let others = if waits {
+            self.waiting.clone()
+        } else {
+            Cause::default()
+        };
+        Self {
+            waiting: others.and(rule),
+            ..self.and(rule, None)
+        }
+    }
+
+    /// Whether `rule` waits for the end of what this has led to.
+    pub fn is_waited_for_by(&self, rule: &str) -> bool {
+        self.waiting.has(rule)
     }
 }
 

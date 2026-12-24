@@ -118,6 +118,7 @@ pub mod selector;
 pub mod server;
 pub mod status;
 pub mod storage;
+pub mod strategic;
 #[cfg(feature = "tls")]
 pub mod tls;
 pub mod webhook;

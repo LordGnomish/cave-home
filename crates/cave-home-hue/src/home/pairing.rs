@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 // Copyright 2026 cave-home contributors
-// Source: home-assistant-libs/aiohue@v4.8.1 aiohue/util.py (create_app_key)
-// Source: home-assistant-libs/aiohue@v4.8.1 aiohue/discovery.py (is_hue_bridge, is_v2_bridge)
+// Source: home-assistant-libs/aiohue aiohue/util.py (create_app_key)
+// Source: home-assistant-libs/aiohue aiohue/discovery.py (is_hue_bridge, is_v2_bridge)
 //! Making a bridge and the home known to each other.
 //!
 //! A person presses the button on the bridge, and the bridge then gives the
@@ -48,6 +49,10 @@ const BEFORE: &str = ".hue-bridge.json.unfinished";
 
 /// The same for the mark that a person has had the home forget the bridge.
 const FORGOTTEN: (&str, &str) = ("hue-bridge-", ".forgotten");
+
+/// The same for the mark that a bridge is a part of the home. It stays if the
+/// file of the bridge gets lost, and says that there is one missing.
+const KNOWN: (&str, &str) = ("hue-bridge-", ".known");
 
 /// What a file is called from then on that could not be used, behind its name.
 const DAMAGED: &str = ".damaged";
@@ -286,23 +291,25 @@ impl PairedBridge {
     }
 
     /// Have the home forget this bridge: its files leave the folder `data_dir`,
-    /// and a mark with its id says that its lamps can go. The bridge itself is
+    /// and then a mark with its id says that its lamps can go. The bridge itself is
     /// not told: it lists the home among its apps until somebody removes it
     /// there.
     ///
     /// # Errors
     /// The disk refuses.
     pub fn forget(&self, data_dir: &Path) -> io::Result<()> {
-        mark(data_dir, &self.bridge_id)?;
         for path in self.places(data_dir) {
             fs::remove_file(path)?;
         }
+        // The mark comes last: one beside a file is from before the bridge was
+        // paired again.
+        mark(data_dir, &self.bridge_id)?;
         File::open(data_dir)?.sync_all()
     }
 
-    /// Have the home forget a bridge whose file is lost already. `digits` are
-    /// those of its id that somebody knows. With no other bridge there, all Hue
-    /// lamps leave the home.
+    /// Have the home forget a bridge whose file is lost ([`lost`](Self::lost)).
+    /// `digits` are its id, or the last ones of it that somebody knows. With no
+    /// other bridge there, all Hue lamps leave the home.
     ///
     /// # Errors
     /// These are no 6 to 16 hexadecimal digits, or the disk refuses.
@@ -313,6 +320,19 @@ impl PairedBridge {
             return Err(ErrorKind::InvalidInput.into());
         }
         mark(data_dir, &digits.to_ascii_lowercase())
+    }
+
+    /// The ids of the bridges that are a part of the home with its data in
+    /// `data_dir` and have lost their files. There is none as long as a file cannot
+    /// be used: it may be about any of them.
+    #[must_use]
+    pub fn lost(data_dir: &Path) -> Vec<String> {
+        let there: Result<BTreeSet<String>, StoredError> = Self::all(data_dir)
+            .into_iter()
+            .map(|read| read.map(|paired| paired.bridge_id))
+            .collect();
+        let lost = there.map(|there| known(data_dir).difference(&there).cloned().collect());
+        lost.unwrap_or_default()
     }
 
     /// Whether the bridge at the address `host` is this one and still takes the
@@ -572,14 +592,45 @@ pub fn unmark(folder: &Path, bridge_id: &str) -> io::Result<()> {
     remove(&place(folder, bridge_id, FORGOTTEN))
 }
 
+/// Remember that the bridge is a part of the home with its data in `folder`.
+pub fn remember(folder: &Path, bridge_id: &str) -> io::Result<()> {
+    let path = place(folder, bridge_id, KNOWN);
+    match cave_home_files::create(&path) {
+        Err(error) if error.kind() != ErrorKind::AlreadyExists => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// The bridge is no part of the home any more. `digits` are the last ones of its
+/// id, or all of them.
+pub fn no_longer_known(folder: &Path, digits: &str) -> io::Result<()> {
+    for id in known(folder).iter().filter(|id| id.ends_with(digits)) {
+        remove(&place(folder, id, KNOWN))?;
+    }
+    Ok(())
+}
+
+/// The ids of the bridges that are a part of the home with its data in
+/// `folder`, also of those whose files are lost.
+#[must_use]
+pub fn known(folder: &Path) -> BTreeSet<String> {
+    ids_of(folder, KNOWN)
+}
+
 /// The ids of the bridges that the home with its data in `folder` has to
 /// forget, or the last digits of them.
 #[must_use]
 pub fn marked(folder: &Path) -> BTreeSet<String> {
-    let paths = named(folder, FORGOTTEN).unwrap_or_default();
+    ids_of(folder, FORGOTTEN)
+}
+
+/// The ids in the names of the files in `folder` that begin and end as `name`
+/// says.
+fn ids_of(folder: &Path, name: (&str, &str)) -> BTreeSet<String> {
+    let paths = named(folder, name).unwrap_or_default();
     let names = paths.iter().filter_map(|path| path.file_name()?.to_str());
-    let ids = names.filter_map(|name| {
-        let id = name.strip_prefix(FORGOTTEN.0)?.strip_suffix(FORGOTTEN.1)?;
+    let ids = names.filter_map(|there| {
+        let id = there.strip_prefix(name.0)?.strip_suffix(name.1)?;
         Some(id.to_owned())
     });
     ids.collect()

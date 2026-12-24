@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! `StatusSink` trait — abstraction over the apiserver `UpdatePodStatus` call.
 //!
 //! Hand-port of the `kubeClient` interface used by

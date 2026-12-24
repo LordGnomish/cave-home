@@ -1062,3 +1062,37 @@ async fn a_third_rule_does_not_hide_a_circle() -> TestResult {
     assert!((1..=130).contains(&toggled), "{toggled}");
     Ok(())
 }
+
+/// A rule locks up, and another has it do so once more when the lamp that it
+/// has switched says so. Nobody waits for his own end there, whether the first
+/// run is over by then or not.
+#[tokio::test(start_paused = true)]
+async fn a_rule_is_triggered_again_by_what_it_has_switched() -> TestResult {
+    for (mode, rest, runs) in [
+        ("queued", "", 2),
+        ("restart", "", 2),
+        ("queued", "    - delay: 3\n", 2),
+        // The first one has begun, and the second takes its place.
+        ("restart", "    - delay: 3\n", 1),
+    ] {
+        let text = format!(
+            "- id: evening\n  alias: evening\n  mode: {mode}\n  triggers: {{ trigger: event, \
+             event_type: go }}\n  actions:\n    - action: test.other\n    - action: \
+             light.turn_off\n      target: {{ entity_id: light.one }}\n{rest}    - action: \
+             test.go\n- id: again\n  triggers: {{ trigger: state, entity_id: light.one, to: \
+             \"off\" }}\n  actions:\n    - action: automation.trigger\n      target: {{ entity_id: \
+             automation.evening }}\n"
+        );
+        let mut home = with_lamps()?.with_entities();
+        home.set("light.one", "on")?;
+        add(&mut home, &text)?;
+        home.send("go", Value::Null);
+        home.wait(20).await;
+        let called = home.called().await;
+        let count = |name: &str| called.iter().filter(|called| *called == name).count();
+        let expected = (2, runs);
+        let counted = (count("test.other"), count("test.go"));
+        assert_eq!(counted, expected, "{mode} {rest}: {called:?}");
+    }
+    Ok(())
+}

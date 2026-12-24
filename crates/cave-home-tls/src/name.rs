@@ -57,6 +57,10 @@ impl Name {
 }
 
 impl Name {
+    pub(crate) const fn is_address(&self) -> bool {
+        matches!(self, Self::Address(_))
+    }
+
     /// Whether nobody in the internet can have a page under it: an address, one word
     /// (`hub`), or a name with an ending that is for homes (`hub.local`).
     #[must_use]
