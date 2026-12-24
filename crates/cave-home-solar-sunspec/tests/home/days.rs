@@ -135,7 +135,6 @@ async fn an_inverter_that_has_said_good_night_is_not_missed() -> TestResult {
     let home = home()?;
     let config = SunSpecConfig {
         places: vec![place(&device, &[1])?],
-        pace: quick(),
         ..SunSpecConfig::default()
     };
     let adapter = SunSpec::start(config, &home.home)?;
@@ -198,7 +197,6 @@ async fn what_counts_as_good_night() -> TestResult {
         let home = home()?;
         let config = SunSpecConfig {
             places: vec![place(&device, &[1])?],
-            pace: quick(),
             ..SunSpecConfig::default()
         };
         let adapter = SunSpec::start(config, &home.home)?;
@@ -237,6 +235,7 @@ async fn an_inverter_that_is_not_there_yet_at_night_is_no_error() -> TestResult 
     })
     .await?;
     assert!(log.lines()[0].contains("does not answer"));
+    assert!(log.lines()[0].contains("`units`"));
     device.plug_in_again().await?;
     home.until_it_is(POWER, "900").await?;
     assert_eq!(log.lines().len(), 1);

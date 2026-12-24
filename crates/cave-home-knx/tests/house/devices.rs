@@ -247,7 +247,8 @@ binary_sensor:
     hub.stop().await
 }
 
-/// A value of another type than the file says changes nothing.
+/// A value of another type than the file says changes nothing. A device that says
+/// that it has none is another matter.
 #[tokio::test]
 async fn a_value_of_another_type_is_passed_over() -> TestResult {
     let interface = Interface::start(Transport::Udp).await?;
@@ -261,7 +262,7 @@ async fn a_value_of_another_type_is_passed_over() -> TestResult {
     interface.says("6/0/1", Payload::Bytes(vec![0x7f, 0xff]))?;
     interface.says("6/0/1", Payload::Bytes(vec![0x0c, 0x4c]))?;
     hub.until_it_is("sensor.a", "22.0").await?;
-    assert_eq!(changes.so_far(), ["22.0"]);
+    assert_eq!(changes.so_far(), ["unknown", "22.0"]);
     hub.stop().await
 }
 

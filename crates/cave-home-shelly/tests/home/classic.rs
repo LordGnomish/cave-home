@@ -2,7 +2,7 @@
 //! A device of the first generation, for the tests: HTTP with a password in
 //! its simple form, and messages over UDP.
 
-use crate::support::{TestError, TestResult, within};
+use crate::support::{TestError, TestResult, own_address, within};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use cave_home_shelly::{Address, Password, ShellyDevice};
@@ -219,7 +219,7 @@ pub struct Classic {
 
 impl Classic {
     pub async fn plug_in(model: Model) -> Result<Self, TestError> {
-        Self::plug_in_at("127.0.0.1:0", model).await
+        Self::plug_in_at(&own_address().to_string(), model).await
     }
 
     pub async fn plug_in_at(address: &str, model: Model) -> Result<Self, TestError> {

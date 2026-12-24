@@ -34,8 +34,14 @@ impl Log {
         lines.clone()
     }
 
+    /// Begin with an empty one.
+    pub fn forget(&self) {
+        let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+        lines.clear();
+    }
+
     /// Wait until there are `count` lines, and return the last one.
-    async fn line(&self, count: usize) -> Result<String, crate::support::TestError> {
+    pub async fn line(&self, count: usize) -> Result<String, crate::support::TestError> {
         within("a line in the log", async {
             while self.lines().len() < count {
                 self.news.notified().await;
@@ -214,6 +220,110 @@ async fn a_device_that_does_not_say_who_it_is_is_named_once() -> TestResult {
     hub.until_it_is("switch.reading_lamp", "off").await?;
     assert_eq!(hub.ids(), ["switch.reading_lamp"]);
     log.line(1).await?;
+    hub.stop().await
+}
+
+/// Somebody switches a lamp off at the wall, and later another device comes.
+/// The page says that the lamp does not respond, and that is all there is to
+/// say.
+#[tokio::test]
+async fn a_lamp_that_is_only_switched_off_is_no_line() -> TestResult {
+    let (log, _listening) = Log::new();
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let lamp = lamp().plug_in(&hub).await?;
+    hub.until_it_is("switch.reading_lamp", "off").await?;
+    let lamp = lamp.unplug().await?;
+    hub.until_it_is("switch.reading_lamp", "unavailable")
+        .await?;
+    let _switch = wall_switch().plug_in(&hub).await?;
+    hub.until_it_is("switch.sofa", "on").await?;
+    assert_eq!(log.lines(), [""; 0]);
+    let _lamp = lamp.plug_in(&hub).await?;
+    hub.until_it_is("switch.reading_lamp", "off").await?;
+    assert_eq!(log.lines(), [""; 0]);
+    hub.stop().await
+}
+
+/// A lamp has no time for a goodbye when somebody switches it off at the wall,
+/// and the broker notices that after three quarters of a minute. What the home
+/// wants of the lamp until then goes nowhere, and nobody has said so.
+#[tokio::test]
+async fn what_a_lamp_has_not_answered_when_it_goes_is_a_line() -> TestResult {
+    let (log, _listening) = Log::new();
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let id = "switch.reading_lamp";
+    let dark = Device {
+        obeys: false,
+        ..lamp()
+    };
+    let mut lamp = dark.plug_in(&hub).await?;
+    hub.until_it_is(id, "off").await?;
+    // As the household calls it, and not as the lamp does.
+    hub.home.entities().rename(id, Some("Worktop"))?;
+    // It has said everything it was asked for, and then something by itself.
+    lamp.is_asked("Status", "11").await?;
+    lamp.is_asked("Status", "5").await?;
+    lamp.says("stat/lamp/POWER", "ON")?;
+    hub.until_it_is(id, "on").await?;
+    for service in ["switch.turn_off", "switch.toggle"] {
+        hub.call(service, id, json!({})).await?;
+        lamp.command().await?;
+    }
+    let lamp = lamp.unplug().await?;
+    assert_eq!(
+        log.line(1).await?,
+        "the connection to `switch.reading_lamp` (Worktop) was lost before it answered what it \
+         was told last, so that may not have happened; check that it has power"
+    );
+    hub.until_it_is(id, "unavailable").await?;
+
+    // One that has done what it was told, and one that was told nothing.
+    let lamp = Device {
+        obeys: true,
+        ..lamp
+    };
+    let lamp = lamp.plug_in(&hub).await?;
+    hub.until_it_is(id, "off").await?;
+    hub.call("switch.turn_on", id, json!({})).await?;
+    hub.until_it_is(id, "on").await?;
+    let lamp = lamp.unplug().await?;
+    hub.until_it_is(id, "unavailable").await?;
+    let lamp = lamp.plug_in(&hub).await?;
+    hub.until_it_is(id, "on").await?;
+    lamp.unplug().await?;
+    hub.until_it_is(id, "unavailable").await?;
+    log.line(1).await?;
+    hub.stop().await
+}
+
+/// Only what was wanted of it is named, in one line.
+#[tokio::test]
+async fn an_output_that_was_told_nothing_is_not_named() -> TestResult {
+    let (log, _listening) = Log::new();
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let dark = Device {
+        obeys: false,
+        output_names: ["Table", "Sofa", "Shelf"].map(str::to_owned).to_vec(),
+        outputs: vec![false; 3],
+        ..wall_switch()
+    };
+    let mut switch = dark.plug_in(&hub).await?;
+    hub.until_it_is("switch.shelf", "off").await?;
+    switch.is_asked("Status", "11").await?;
+    switch.is_asked("Status", "5").await?;
+    switch.says("stat/wall/POWER2", "ON")?;
+    hub.until_it_is("switch.sofa", "on").await?;
+    for id in ["switch.table", "switch.shelf"] {
+        hub.call("switch.turn_on", id, json!({})).await?;
+        switch.command().await?;
+    }
+    switch.unplug().await?;
+    let line = log.line(1).await?;
+    let named = "the connection to `switch.table` (Table), `switch.shelf` (Shelf) was lost";
+    assert!(line.starts_with(named), "{line}");
     hub.stop().await
 }
 

@@ -136,3 +136,99 @@ async fn nobody_is_signed_out_by_a_page_of_somebody_else() -> TestResult {
     assert!(is_in(&browser).await?);
     hub.stop().await
 }
+
+/// The file with who is signed in.
+const LIST: &str = "portal-sessions.json";
+
+/// Two browsers that are signed in, and a home that was started after that: the
+/// file has both.
+async fn two_in(folder: &Scratch) -> Result<(Hub, Browser, Browser), TestError> {
+    let hub = Hub::start(folder.path()).await?;
+    let before = [hub.signed_in("en").await?, hub.signed_in("en").await?];
+    hub.stop().await?;
+    let hub = Hub::start(folder.path()).await?;
+    let [one, other] = before.map(|before| {
+        let mut browser = hub.browser("en");
+        browser.cookies = before.cookies;
+        browser
+    });
+    Ok((hub, one, other))
+}
+
+/// Whoever signs out expects to be out for good. The disk may be full, and then
+/// the list of before has to go.
+#[tokio::test]
+async fn whoever_has_signed_out_is_out_after_a_restart_as_well() -> TestResult {
+    for (word, stays) in [("everywhere", false), ("here", true)] {
+        let folder = Scratch::new()?;
+        let (hub, mut browser, other) = two_in(&folder).await?;
+        let before = browser.clone();
+        // A folder stands where the new list is written.
+        let in_the_way = folder.path().join(format!(".{LIST}.unfinished"));
+        std::fs::create_dir(&in_the_way)?;
+        let answer = sign_out(&mut browser, word).await?;
+        assert_eq!(answer.leads_to(), Some("/sign-in"), "{answer:?}");
+        assert!(!is_in(&before).await?);
+        assert_eq!(is_in(&other).await?, stays, "{word}");
+        let lines = hub.lines.all();
+        hub.stop().await?;
+        let told = lines.iter().filter(|line| line.contains("cannot be saved"));
+        assert_eq!(told.count(), 1, "{lines:?}");
+        // Without the list everybody signs in once more.
+        let hub = Hub::start(folder.path()).await?;
+        for one in [&before, &other] {
+            let mut again = hub.browser("en");
+            again.cookies.clone_from(&one.cookies);
+            assert!(!is_in(&again).await?, "{word}");
+        }
+        hub.stop().await?;
+    }
+    Ok(())
+}
+
+/// When the list can neither be written nor removed the next start would bring
+/// everybody back. So nobody is told that they are out.
+#[tokio::test]
+async fn signing_out_counts_when_it_is_written_down() -> TestResult {
+    let folder = Scratch::new()?;
+    let (hub, mut browser, other) = two_in(&folder).await?;
+    let mut stream = open_page(&hub, &browser).await?;
+    let list = folder.path().join(LIST);
+    std::fs::remove_file(&list)?;
+    std::fs::create_dir(&list)?;
+    let before = hub.lines.all().len();
+    for word in ["here", "everywhere"] {
+        let answer = sign_out(&mut browser, word).await?;
+        is_about(&answer, Problem::Hub, words::HUB_PROBLEM);
+        let token = browser.get("/sign-out").await?.token()?;
+        let fields = [("action", word), ("token", &*token)];
+        let answer = browser.submit("/sign-out", &fields).await?;
+        assert_eq!(answer.leads_to(), Some("/sign-out"), "{answer:?}");
+        let page = browser.get("/sign-out").await?;
+        let says = words::HUB_PROBLEM.text(Lang::En);
+        assert!(page.body.contains(says), "{page:?}");
+        for one in [&browser, &other] {
+            assert!(is_in(one).await?, "{word}");
+        }
+    }
+    assert!(!stream.has_heard()?, "its pages go on");
+    // The log says it once, and what it means.
+    let lines = hub.lines.all().split_off(before);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains("the next start would sign them in again"),
+        "{lines:?}"
+    );
+    // As soon as the disk is all right it works.
+    std::fs::remove_dir(&list)?;
+    let answer = sign_out(&mut browser, "everywhere").await?;
+    assert_eq!(answer.leads_to(), Some("/sign-in"), "{answer:?}");
+    assert_eq!(stream.part().await?, None);
+    assert!(!is_in(&other).await?);
+    hub.stop().await?;
+    let hub = Hub::start(folder.path()).await?;
+    let mut again = hub.browser("en");
+    again.cookies.clone_from(&other.cookies);
+    assert!(!is_in(&again).await?);
+    hub.stop().await
+}

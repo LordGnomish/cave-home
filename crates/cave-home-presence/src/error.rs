@@ -14,6 +14,9 @@ pub enum PresenceError {
     Stopped,
     #[error("your home knows nobody and no phone called `{0}`")]
     Unknown(String),
+    /// There is one in this home, and it has not stopped.
+    #[error("your home looks after who is there already")]
+    AlreadyThere,
     /// Nobody has switched it on for this person, or for a person with this
     /// phone.
     #[error("your home does not follow `{0}`, because nobody has switched that on")]
@@ -31,6 +34,8 @@ pub enum PresenceError {
     HomeRadius,
     #[error("`{0}` cannot be the id of a phone or a person — take small letters, digits and `_`")]
     Id(String),
+    #[error("`{0}` needs some time in which it may sleep, or it is never at home")]
+    NeverAtHome(String),
     #[error("two phones or two people have the id `{0}`")]
     SameId(String),
     #[error(
