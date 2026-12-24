@@ -37,6 +37,7 @@
 //! | each charge point | `evcc_loadpoint_1_status` | `disconnected`, `connected` or `charging`, with the `vehicle` |
 //! | | `…_charge_power`, `…_session_energy`, `…_total_energy`, `…_vehicle_soc` | |
 //! | | `…_mode` | a `select` |
+//! | | `…_alwayscharge` | a `select`: `on`, or `once` until the car leaves, charges it a little also without sun |
 //! | | `…_limitsoc`, `…_mincurrent`, `…_maxcurrent` | each a `number` |
 //!
 //! `evcc` in front is [`EvccConfig::id`]; charge points are counted as evcc

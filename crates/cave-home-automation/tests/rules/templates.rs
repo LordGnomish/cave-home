@@ -5,6 +5,7 @@
 use cave_home_automation::Template;
 use cave_home_automation::automation::{Condition, Trigger};
 use serde_json::json;
+use time::macros::datetime;
 
 use crate::support::{Home, NOTHING, TestResult, call, rule};
 use Answer::{Error, Met, NotMet};
@@ -321,5 +322,126 @@ fn a_search_comes_to_an_end() -> TestResult {
     for test in ["match", "search"] {
         assert!(ask(format!("{{{{ '{long}!' is {test}('(?=a)(a+)+$') }}}}")).is_err());
     }
+    Ok(())
+}
+
+/// What devices can say, and nobody expects.
+const TEXTS: [&str; 34] = [
+    "2026-01-14T07:05+1é2",
+    "2026-12-24 18:00-Tür",
+    "2026-12-24 18:00+€1",
+    "2026-12-24 18:00+99:99",
+    "0000-01-01",
+    "0001-01-01T00:00:00+14:00",
+    "9999-12-31T23:59:59-12:00",
+    "9999-12-31 23:59:59.999999",
+    "é026-01-14",
+    "2026é01-14",
+    "2026-é1-14",
+    "202601é4",
+    "18:é5",
+    "PT9999999999999999999S",
+    "P-999999999999D",
+    "-9223372036854775808",
+    "9223372036854775807",
+    "-9223372036854775809",
+    "18446744073709551615",
+    "340282366920938463463374607431768211455",
+    "-170141183460469231731687303715884105728",
+    "1e308",
+    "-1e308",
+    "9.3e18",
+    "-9.3e18",
+    "nan",
+    "inf",
+    "-inf",
+    "",
+    "+",
+    "-",
+    "é",
+    "0x€",
+    "86399999999999",
+];
+
+/// What templates do with it.
+const ASKED: [&str; 58] = [
+    "x | as_datetime",
+    "x | as_datetime | as_local",
+    "as_local(as_datetime(x))",
+    "as_datetime(x) + timedelta(days=1)",
+    "as_datetime(x) - timedelta(days=1)",
+    "as_datetime(x) - now()",
+    "now() - as_datetime(x)",
+    "as_datetime(x).isoformat()",
+    "as_datetime(x).timestamp()",
+    "as_datetime(x).date()",
+    "as_datetime(x).isocalendar()",
+    "as_datetime(x).strftime('%c %j %U %V %s %p %z')",
+    "as_datetime(x) == now() or as_datetime(x) < now()",
+    "x | as_timestamp(0)",
+    "x | as_timestamp(0) | timestamp_local",
+    "x | as_timestamp(0) | timestamp_utc",
+    "x | as_timestamp(0) | timestamp_custom('%Y %c')",
+    "x | float(0) | timestamp_custom('%Y', false)",
+    "x | int(0) | timestamp_custom('%Y', true, 1)",
+    "x | as_timedelta",
+    "-(x | as_timedelta)",
+    "(x | as_timedelta) * 2",
+    "(x | as_timedelta) + (x | as_timedelta)",
+    "(x | as_timedelta) | abs",
+    "(x | as_timedelta).days",
+    "(x | as_timedelta).total_seconds()",
+    "timedelta(seconds=x | float(0))",
+    "timedelta(days=x | float(0))",
+    "-timedelta(seconds=x | float(0))",
+    "timedelta(seconds=x | float(0)) * -3",
+    "timedelta(seconds=x | float(0)) // 7",
+    "now() + timedelta(seconds=x | float(0))",
+    "now().date() + timedelta(seconds=x | float(0))",
+    "today_at(x)",
+    "strptime(x, '%Y-%m-%d %H:%M%z', 1)",
+    "strptime(x, x, 1)",
+    "now().strftime(x)",
+    "relative_time(as_datetime(x))",
+    "time_since(as_datetime(x), 9)",
+    "time_until(as_datetime(x), 0)",
+    "x | int(0)",
+    "x | int(0, 16)",
+    "x | int(0) + 1",
+    "x | int(0) - 1",
+    "x | int(0) * 3",
+    "-(x | int(0))",
+    "x | int(0) | abs",
+    "(x | int(0)) // -1",
+    "(x | int(0)) % -1",
+    "2 ** (x | int(0))",
+    "(x | int(0)) ** 2",
+    "x | round(400, default=0)",
+    "x | float(0) | round(-400)",
+    "'%d %x' % (x | int(0), x | int(0))",
+    "x | wrap(0, 10, 0) if x is number else x",
+    "x[:1] ~ x[1:] ~ x[-1:]",
+    "x | truncate(2) ~ x | center(5) ~ x.zfill(4)",
+    "x | ordinal if x is number else x | title",
+];
+
+/// Whatever a device says, a template has an answer or an error: a text that
+/// is no date is none, and a number that is too large is too large.
+#[test]
+fn no_text_is_too_strange_for_a_template() -> TestResult {
+    let mut broken = Vec::new();
+    for zone in ["UTC", "Pacific/Kiritimati", "Pacific/Pago_Pago"] {
+        let home = Home::at(datetime!(2026-01-14 12:00 UTC), zone, &[])?;
+        for asked in ASKED {
+            let template = Template::new(format!("{{{{ {asked} }}}}"), home.states.clone());
+            for text in TEXTS {
+                let ask = || template.render(&json!({ "x": text })).is_ok();
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(ask)).is_err() {
+                    broken.push(format!("{asked} with {text}, {zone}"));
+                }
+            }
+        }
+    }
+    assert_eq!(broken, NOTHING);
     Ok(())
 }

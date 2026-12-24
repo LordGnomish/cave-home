@@ -8,9 +8,11 @@
 //! its `Template` cannot give:
 //!
 //! - **A limit.** Anybody who can announce a device can send a template. One
-//!   that is too long is not used ([`MAX_LENGTH`]), each ends after a number
-//!   of steps ([`STEPS`]), and before it runs it is known how much it can
-//!   make out of the message it is given ([`check`]).
+//!   that is too long is not used ([`MAX_LENGTH`]), and each ends after a
+//!   number of steps ([`STEPS`]). Before it runs it is known how much it can
+//!   make out of what it is given ([`check`]), and the larger the largest piece
+//!   of that is, the fewer steps it has. What the filters add on the way has a
+//!   limit of its own for all of them together ([`growth`]).
 //! - **An error where Home Assistant has one.** `float` of a text that is no
 //!   number, and a comparison with something the message does not have, give
 //!   no answer instead of 0 and `False`. A lamp that has said half of its
@@ -24,7 +26,7 @@ mod filters;
 mod tokens;
 
 pub use check::Fault;
-use check::{Checked, check};
+use check::{Checked, Size, check, growth};
 use minijinja::value::Kwargs;
 use minijinja::{Environment, Error, ErrorKind, UndefinedBehavior, Value};
 use serde_json::Value as Json;
@@ -216,8 +218,9 @@ pub struct Template {
     /// What the engine reads, or the text itself if there is nothing in it to
     /// calculate.
     source: Arc<str>,
+    /// How large what it makes can become, all of it and the largest piece.
     /// `None` if there is nothing to calculate.
-    copies: Option<u64>,
+    sizes: Option<(Size, Size)>,
     /// Whether it makes the same of a message for every thing.
     is_only_of_message: bool,
 }
@@ -235,13 +238,14 @@ impl Template {
         if !["{{", "{%", "{#"].iter().any(|sign| text.contains(sign)) {
             return Ok(Self {
                 source: text.into(),
-                copies: None,
+                sizes: None,
                 is_only_of_message: true,
             });
         }
         let Checked {
             source,
-            copies,
+            total,
+            largest,
             is_only_of_message,
         } = check(text, own)?;
         // Read once now, so that one with a mistake is found now.
@@ -250,7 +254,7 @@ impl Template {
             .map_err(|_| Fault::Broken)?;
         Ok(Self {
             source: source.into(),
-            copies: Some(copies),
+            sizes: Some((total, largest)),
             is_only_of_message,
         })
     }
@@ -279,19 +283,14 @@ impl Template {
     }
 
     fn make(&self, said: &Said<'_>, mut variables: Variables) -> Result<String, NoResult> {
-        let Some(copies) = self.copies else {
+        if self.sizes.is_none() {
             return Ok(self.source.to_string());
-        };
-        let length = u64::try_from(said.text.len()).unwrap_or(u64::MAX);
-        let made = copies.saturating_mul(length);
-        if made > MAX_MADE {
-            return Err(NoResult::Failed);
         }
         variables.insert("value", Value::from(&*said.text));
         if let Some(parsed) = said.parsed() {
             variables.insert("value_json", parsed.value.clone());
         }
-        self.run(variables, made)
+        self.run(variables)
     }
 
     /// What it makes of `value`, for a command.
@@ -299,16 +298,28 @@ impl Template {
     /// # Errors
     /// It has no result for it.
     pub fn write(&self, value: Value, mut variables: Variables) -> Result<String, NoResult> {
-        if self.copies.is_none() {
+        if self.sizes.is_none() {
             return Ok(self.source.to_string());
         }
         variables.entry("value").or_insert(value);
-        self.run(variables, 0)
+        self.run(variables)
     }
 
-    /// `made`: the bytes it has to do with.
-    fn run(&self, variables: Variables, made: u64) -> Result<String, NoResult> {
-        let steps = MAX_WORK.checked_div(made).unwrap_or(STEPS);
+    fn run(&self, mut variables: Variables) -> Result<String, NoResult> {
+        let (total, largest) = self.sizes.unwrap_or_default();
+        // `value_json` is as long as the text it was.
+        let lengths = variables.iter().filter(|(name, _)| **name != "value_json");
+        let lengths = lengths.map(|(_, value)| {
+            let written = || crate::text::value(value).len();
+            value.as_str().map_or_else(written, str::len)
+        });
+        let length = u64::try_from(lengths.max().unwrap_or(0)).unwrap_or(u64::MAX);
+        if total.bytes(length) > MAX_MADE {
+            return Err(NoResult::Failed);
+        }
+        variables.insert(filters::GROWTH, growth(length).into());
+        // Each step can look at all there is in one place.
+        let steps = MAX_WORK.checked_div(largest.bytes(length)).unwrap_or(STEPS);
         let level = FUEL.iter().position(|fuel| *fuel <= steps);
         let engine = &ENGINES[level.unwrap_or(FUEL.len() - 1)];
         let template = engine

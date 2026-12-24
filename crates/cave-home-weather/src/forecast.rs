@@ -7,7 +7,7 @@
 //! (<https://docs.api.met.no/doc/locationforecast/datamodel.html>). Any value can
 //! be missing.
 //!
-//! What becomes of it is what the integration `met` of Home Assistant 2026.5.2
+//! What becomes of it is what the integration `met` of Home Assistant
 //! shows, with what `PyMetno` 0.14 (MIT) reads out of an answer for it, but for
 //! these things:
 //!

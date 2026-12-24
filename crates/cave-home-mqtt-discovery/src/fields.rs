@@ -23,6 +23,8 @@ pub enum Problem {
     TooLong,
     /// It is a kind of thing the home does not have.
     Kind,
+    /// It is a lock, and nobody has asked for those.
+    Lock,
     /// This field has to be there.
     Missing(&'static str),
     /// This field has a value nobody can use.
@@ -61,6 +63,10 @@ impl fmt::Display for Problem {
             Self::NotReadable => f.write_str("what it says about itself cannot be read"),
             Self::TooLong => f.write_str("it says more about itself than the hub reads"),
             Self::Kind => f.write_str("your home has nothing of this kind yet"),
+            Self::Lock => f.write_str(
+                "locks that introduce themselves have not been tried with a real one yet; if you \
+                 want it all the same, write `locks: true` below `mqtt:` in configuration.yaml",
+            ),
             Self::Missing(field) => write!(f, "it does not say its `{field}`"),
             Self::Value(field) => write!(f, "nobody can use what it says for `{field}`"),
             Self::BrokenTemplate(field) => {
@@ -88,6 +94,16 @@ impl fmt::Display for Problem {
             Self::DeviceFull => f.write_str("its device has too many parts"),
             Self::HomeFull => f.write_str("there are more devices than your hub has room for"),
         }
+    }
+}
+
+/// `value` as Python's `int` reads it: without what is behind the point.
+fn to_whole(value: &Value) -> Option<i64> {
+    match value {
+        Value::String(text) => text::read_whole(text),
+        Value::Bool(is) => Some(i64::from(*is)),
+        Value::Number(number) => number.as_i64().or_else(|| text::whole(number.as_f64()?)),
+        _ => None,
     }
 }
 
@@ -170,19 +186,16 @@ impl<'a> Fields<'a> {
 
     /// A whole number from `least` on. What is behind a point does not count.
     pub fn count(self, name: &'static str, least: u32) -> Result<Option<u32>, Problem> {
-        let read = |value: &Value| {
-            let whole = match value {
-                Value::String(text) => text::read_whole(text)?,
-                Value::Bool(is) => i64::from(*is),
-                Value::Number(number) => match number.as_i64() {
-                    Some(whole) => whole,
-                    None => text::whole(number.as_f64()?)?,
-                },
-                _ => return None,
-            };
-            u32::try_from(whole).ok().filter(|count| *count >= least)
-        };
-        self.read(name, read)
+        self.read(name, |value| {
+            let count = u32::try_from(to_whole(value)?).ok();
+            count.filter(|count| *count >= least)
+        })
+    }
+
+    /// A whole number, if need be made of another one.
+    pub fn made_whole(self, name: &'static str, default: i32) -> Result<i32, Problem> {
+        let read = |value: &Value| i32::try_from(to_whole(value)?).ok();
+        Ok(self.read(name, read)?.unwrap_or(default))
     }
 
     /// A whole number that is written as one.

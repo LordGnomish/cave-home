@@ -2,7 +2,7 @@
 //! What somebody wants of a motor behind the box, and what comes of it.
 
 use crate::devices::{AWNING, awning, garage_door, shutter};
-use crate::support::{House, TestResult, quick, within};
+use crate::support::{House, TestError, TestResult, call, quick, within};
 use crate::tahoma::Obeys;
 use cave_home_cover::somfy::Pace;
 use serde_json::{Value, json};
@@ -112,6 +112,29 @@ async fn a_locked_motor_is_an_error_for_whoever_asks() -> TestResult {
     house.tahoma.behave(|manners| manners.obeys = Obeys::AtOnce);
     house.call("cover.open_cover", ID, Value::Null).await?;
     house.until_state(PROBLEM, "off").await?;
+    house.stop().await
+}
+
+/// A door that has stopped on its way says that nobody knows where it is, and
+/// where it was to go. Nobody reads that it is there.
+#[tokio::test]
+async fn a_door_is_not_where_it_was_only_to_go() -> TestResult {
+    let mut door = garage_door();
+    door["states"] = json!([
+        { "name": "core:ClosureState", "type": 1, "value": 124 },
+        { "name": "core:TargetClosureState", "type": 1, "value": 100 },
+        { "name": "core:OpenClosedUnknownState", "type": 3, "value": "unknown" },
+    ]);
+    let house = House::with(vec![door]).await?;
+    let id = "cover.garage";
+    assert_eq!(house.state(id), "unknown");
+    assert_eq!(house.attribute(id, "current_position"), Value::Null);
+    let blocked = Obeys::Refuses("WHILEEXEC_BLOCKED_BY_HAZARD");
+    house.tahoma.behave(|manners| manners.obeys = blocked);
+    let said = house.refused("cover.close_cover", id).await?;
+    assert!(said.contains("something is in its way"), "{said}");
+    house.until_heard().await?;
+    assert_eq!(house.state("binary_sensor.garage_problem"), "on");
     house.stop().await
 }
 
@@ -302,7 +325,9 @@ async fn an_old_order_does_not_come_after_a_new_one() -> TestResult {
     })
     .await?;
     house.tahoma.behave(|manners| manners.busy_orders = 1);
-    let first = house.refused("cover.open_cover", ID);
+    // Whoever was first has lost nothing: somebody has only wanted something
+    // else since. The rest of a rule goes on.
+    let first = house.call("cover.open_cover", ID, Value::Null);
     let second = async {
         house
             .until("the first one is too early", || {
@@ -313,9 +338,116 @@ async fn an_old_order_does_not_come_after_a_new_one() -> TestResult {
     };
     let (first, second) = tokio::join!(first, second);
     second?;
-    let first = first?;
-    assert!(first.contains("something else"), "{first}");
+    first?;
     assert_eq!(house.tahoma.commands(), ["stop"]);
+    house.stop().await
+}
+
+/// A blind with slats, which can do both at once if `commands` has that.
+fn venetian(more: &[&str]) -> Value {
+    let commands = ["open", "close", "stop", "setClosure", "setOrientation"];
+    crate::devices::device(
+        "io://1234-1234-1234/9",
+        "Study",
+        ["ExteriorVenetianBlind", "DynamicExteriorVenetianBlind"],
+        &[&commands, more].concat(),
+        &[
+            ("core:ClosureState", json!(0)),
+            ("core:SlateOrientationState", json!(0)),
+        ],
+    )
+}
+
+/// A scene gives a blind its position and then its slats. The motor would stop
+/// for the second order, so it gets both in one.
+#[tokio::test]
+async fn slats_after_a_position_do_not_stop_the_blind() -> TestResult {
+    let id = "cover.study";
+    let house = House::with(vec![venetian(&["setClosureAndOrientation"])]).await?;
+    house.tahoma.behave(|manners| manners.obeys = Obeys::Starts);
+    let (whole, slats) = (json!({ "position": 20 }), json!({ "tilt_position": 70 }));
+    house.call("cover.set_cover_position", id, whole).await?;
+    house
+        .call("cover.set_cover_tilt_position", id, slats)
+        .await?;
+    house.until_state(id, "closing").await?;
+    let orders = house.tahoma.orders();
+    let orders: Vec<_> = orders.iter().map(|one| (&*one.1, one.2.clone())).collect();
+    assert_eq!(
+        orders,
+        [
+            ("setClosure", json!([80])),
+            ("setClosureAndOrientation", json!([80, 30]))
+        ]
+    );
+    house.stop().await
+}
+
+/// One that cannot do both at once turns its slats when it has arrived.
+#[tokio::test]
+async fn slats_wait_until_the_blind_has_arrived() -> TestResult {
+    let id = "cover.study";
+    let house = House::with(vec![venetian(&[])]).await?;
+    house.tahoma.behave(|manners| manners.obeys = Obeys::Starts);
+    house.call("cover.close_cover", id, Value::Null).await?;
+    let slats = json!({ "tilt_position": 70 });
+    let turn = house.call("cover.set_cover_tilt_position", id, slats);
+    let arrive = async {
+        house.until_state(id, "closing").await?;
+        house.until_heard().await?;
+        assert_eq!(house.tahoma.commands(), ["close"]);
+        house.tahoma.arrives();
+        Ok::<_, TestError>(())
+    };
+    let (turned, arrived) = tokio::join!(turn, arrive);
+    arrived?;
+    turned?;
+    assert_eq!(house.tahoma.commands(), ["close", "setOrientation"]);
+    house.stop().await
+}
+
+/// A stop is for the slats that wait as well, and does not wait for anything.
+#[tokio::test]
+async fn slats_that_wait_do_not_turn_after_a_stop() -> TestResult {
+    let id = "cover.study";
+    let house = House::with(vec![venetian(&[])]).await?;
+    house.tahoma.behave(|manners| manners.obeys = Obeys::Starts);
+    house.call("cover.close_cover", id, Value::Null).await?;
+    let slats = json!({ "tilt_position": 70 });
+    let turn = house.call("cover.set_cover_tilt_position", id, slats);
+    let stop = async {
+        house.until_heard().await?;
+        house.call("cover.stop_cover", id, Value::Null).await
+    };
+    let (turned, stopped) = tokio::join!(turn, stop);
+    stopped?;
+    turned?;
+    assert_eq!(house.tahoma.commands(), ["close", "stop"]);
+    house.stop().await
+}
+
+/// Whoever wanted something else of the slats before does not wait for the blind.
+#[tokio::test]
+async fn slats_that_somebody_wants_otherwise_wait_no_longer() -> TestResult {
+    let id = "cover.study";
+    let house = House::with(vec![venetian(&[])]).await?;
+    house.tahoma.behave(|manners| manners.obeys = Obeys::Starts);
+    house.call("cover.close_cover", id, Value::Null).await?;
+    let turn = |percent: u8| {
+        let (home, to) = (house.home.clone(), json!({ "tilt_position": percent }));
+        let service = "cover.set_cover_tilt_position";
+        tokio::spawn(async move { call(&home, service, id, to).await })
+    };
+    let first = turn(70);
+    house.until_heard().await?;
+    let second = turn(20);
+    within(first).await???;
+    // The blind has not arrived yet.
+    assert_eq!(house.tahoma.commands(), ["close"]);
+    house.tahoma.arrives();
+    within(second).await???;
+    let turned = house.tahoma.orders().pop().map(|one| one.2);
+    assert_eq!(turned, Some(json!([80])));
     house.stop().await
 }
 

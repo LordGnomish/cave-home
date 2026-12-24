@@ -3,7 +3,7 @@
 
 use crate::announcement::{self, Announcement, Id, Part, Place, Says};
 use crate::control::{Asked, Order, Outlet};
-use crate::entity::{Description, Entity, MAX_NAMES, PLATFORM, View};
+use crate::entity::{Description, Entity, MAX_NAMES, PLATFORM, View, device_key};
 use crate::fields::{Fields, Problem};
 use crate::kinds::Thing;
 use crate::notes::Notes;
@@ -47,9 +47,26 @@ const EACH: Duration = Duration::from_millis(200);
 /// How long after a change in the home it is looked at whose devices they are.
 const SOON: Duration = Duration::from_millis(500);
 
-/// The device families that the hub speaks to itself, and that can introduce
-/// themselves here as well.
-const NATIVE: [&str; 1] = ["tasmota"];
+/// The device families that know their devices by a name or a serial number, and
+/// not by a hardware address.
+const KNOWN_BY_NAME: [&str; 2] = ["opendtu", "valetudo"];
+
+/// What says only that somebody has seen a device, and not how it is.
+const SEEN: &str = "device_tracker";
+
+/// The network of the house can keep a device out, and does not speak to it.
+const NETWORK: &str = "unifi";
+
+/// The devices that the hub speaks to itself, by what they can be known by here.
+#[derive(Default, PartialEq, Eq)]
+struct Native {
+    /// Their hardware addresses.
+    addresses: HashSet<String>,
+    names: HashSet<String>,
+    /// The devices of the locks that are announced here and left to another part
+    /// of the home ([`Description::left_to`]), by what each is known by first.
+    left: HashSet<String>,
+}
 
 /// Now, by the clock of the runtime and by that on the wall.
 pub type Now = (Instant, OffsetDateTime);
@@ -77,6 +94,20 @@ struct Held {
     waiting: Option<Box<(Entity, u64)>>,
     /// When it is looked at again.
     due: Option<Instant>,
+    /// Whether the log says that another part of the home has it.
+    is_said_to_be_left: bool,
+}
+
+impl Held {
+    /// Whether another part of the home has it.
+    const fn is_left(&self) -> bool {
+        self.entity.description.left_to.is_some()
+    }
+
+    /// The kind of entity it is in the home.
+    fn domain(&self) -> String {
+        self.entity.description.domain.clone()
+    }
 }
 
 /// A device and its things.
@@ -117,9 +148,13 @@ pub struct Devices {
     /// domain and unique id.
     remembered: HashSet<(String, String)>,
     pub routes: Routes,
+    /// Whether locks are shown, if somebody has said that.
+    pub locks: Option<bool>,
+    /// Whether the log says that one from before stays.
+    is_said_lock: bool,
     due: BTreeSet<(Instant, Number)>,
-    /// The hardware addresses of the devices the hub speaks to itself.
-    native: HashSet<String>,
+    /// The devices the hub speaks to itself.
+    native: Native,
     /// When that is looked at again.
     look_at: Option<Instant>,
     notes: Notes,
@@ -159,12 +194,14 @@ impl Devices {
             #[cfg(test)]
             fails_at: None,
             routes: Routes::default(),
+            locks: None,
+            is_said_lock: false,
             due: BTreeSet::new(),
-            native: HashSet::new(),
+            native: Native::default(),
             look_at: None,
             notes: Notes::default(),
         };
-        devices.native = devices.native_addresses();
+        devices.native = devices.native_devices();
         devices
     }
 
@@ -263,15 +300,23 @@ impl Devices {
         }
     }
 
+    /// The thing `number` is not announced at `topic` any more.
+    fn leave_place(&mut self, topic: &str, number: Number) {
+        if let Some(numbers) = self.by_source.get_mut(topic) {
+            numbers.remove(&number);
+            if numbers.is_empty() {
+                self.by_source.remove(topic);
+            }
+        }
+    }
+
     /// The hub has failed at what the thing `number` said. It is not available
     /// until it is announced again, and the others go on.
     fn set_aside(&mut self, number: Number) -> Result<(), Refused> {
         if let Some(held) = self.held.get(&number) {
             let source = held.source.clone();
             self.notes.say(&source, &Problem::Failed);
-            if let Some(numbers) = self.by_source.get_mut(&source) {
-                numbers.remove(&number);
-            }
+            self.leave_place(&source, number);
         }
         self.release(number)
     }
@@ -340,9 +385,7 @@ impl Devices {
         {
             return Ok(Err(Problem::OtherPlace));
         }
-        if let Some(numbers) = self.by_source.get_mut(topic) {
-            numbers.remove(&number);
-        }
+        self.leave_place(topic, number);
         self.remove(number)?;
         Ok(Ok(()))
     }
@@ -373,6 +416,14 @@ impl Devices {
             Ok(entity) => entity,
             Err(problem) => return Ok(Err(problem)),
         };
+        // One that another part of the home has is left to that, and with it the rest
+        // of its device.
+        let is_left = entity.description.left_to.is_some();
+        if id.0 == "lock" && !is_left && !self.shows_lock(&id, &entity, topic) {
+            // Whoever has said no need not read how to say yes.
+            let is_news = self.locks.is_none();
+            return Ok(if is_news { Err(Problem::Lock) } else { Ok(()) });
+        }
         if let Some(number) = before {
             return self.change_in_time(number, entity, hash, now);
         }
@@ -386,7 +437,7 @@ impl Devices {
             held.device.as_ref(),
             held.entity.description.device.as_ref(),
         );
-        let unique = (held.id.0.to_owned(), held.unique_id.clone());
+        let unique = (held.domain(), held.unique_id.clone());
         self.by_unique_id.insert(unique, number);
         self.by_id.insert(held.id.clone(), number);
         self.by_source
@@ -396,6 +447,33 @@ impl Devices {
         self.held.insert(number, held);
         self.add(number, now)?;
         Ok(Ok(()))
+    }
+
+    /// Whether the lock `entity` is in the home: if somebody wants it, and if nobody has
+    /// said anything and it was there before. The door that a rule locks in the evening
+    /// would stay open otherwise. The log says what to write.
+    fn shows_lock(&mut self, id: &Id, entity: &Entity, topic: &str) -> bool {
+        if let Some(is_wanted) = self.locks {
+            return is_wanted;
+        }
+        let held = self.by_id.get(id).and_then(|number| self.held.get(number));
+        if held.is_some_and(|held| held.shown.is_some()) {
+            return true;
+        }
+        let unique_id = entity.description.unique_id.clone();
+        let unique_id = unique_id.unwrap_or_else(|| format!("announced at {}", id.1));
+        let is_old = self
+            .remembered
+            .contains(&(entity.description.domain.clone(), unique_id));
+        if is_old && !std::mem::replace(&mut self.is_said_lock, true) {
+            tracing::warn!(
+                target: "cave_home_mqtt_discovery",
+                "the lock at `{topic}` was in your home before, so it stays: locks that introduce \
+                 themselves have not been tried with a real one yet; write `locks: true` below \
+                 `mqtt:` in configuration.yaml if you want it, and `locks: false` if not"
+            );
+        }
+        is_old
     }
 
     /// Something that has not been announced before, if there is room for it.
@@ -412,7 +490,7 @@ impl Devices {
             .unique_id
             .clone()
             .unwrap_or_else(|| format!("announced at {}", id.1));
-        let unique = (id.0.to_owned(), unique_id);
+        let unique = (description.domain.clone(), unique_id);
         if self.by_unique_id.contains_key(&unique) {
             return Err(Problem::SameId);
         }
@@ -439,6 +517,7 @@ impl Devices {
             even_changes: None,
             waiting: None,
             due: None,
+            is_said_to_be_left: false,
         })
     }
 
@@ -617,6 +696,10 @@ impl Devices {
         let Some(held) = self.held.get_mut(&number) else {
             return Ok(Ok(()));
         };
+        if held.is_left() && entity.description.left_to.is_none() {
+            held.is_said_to_be_left = false;
+            self.look_at = self.look_at.or(Some(now.0 + SOON));
+        }
         held.device = device;
         entity.take_over(&held.entity);
         let before = held.entity.topics();
@@ -644,13 +727,15 @@ impl Devices {
         let Some(held) = self.held.get(&number) else {
             return Ok(());
         };
-        let is_ours = held
-            .entity
-            .description
-            .device
-            .as_ref()
-            .is_none_or(|device| !self.is_native(device));
-        if !is_ours {
+        let description = held.entity.description.clone();
+        let unique_id = held.unique_id.clone();
+        let key = held.device.clone();
+        let is_shown = self.is_ours(held) && held.entity.description.is_wanted;
+        if held.is_left() {
+            // The others of its device follow.
+            self.look_at = self.look_at.or(Some(now.0 + SOON));
+            self.say_that_it_is_left(number);
+        } else if !self.is_ours(held) && !self.is_of_one_left(held) {
             tracing::info!(
                 target: "cave_home_mqtt_discovery",
                 "the device at `{}` is shown by your hub already, so what it says about itself is \
@@ -658,7 +743,7 @@ impl Devices {
                 held.source
             );
         }
-        if !is_ours || !held.entity.description.is_wanted {
+        if !is_shown {
             return self.hide(number);
         }
         let Description {
@@ -667,9 +752,8 @@ impl Devices {
             object_id,
             device,
             ..
-        } = held.entity.description.clone();
-        let unique = (domain, held.unique_id.clone());
-        let key = held.device.clone();
+        } = description;
+        let unique = (domain, unique_id);
         let device = device.map(|device| self.settled(key.as_ref(), device));
         let Some(held) = self.held.get(&number) else {
             return Ok(());
@@ -717,7 +801,7 @@ impl Devices {
         let Some(held) = self.held.get_mut(&number) else {
             return Ok(());
         };
-        let unique = (held.id.0.to_owned(), held.unique_id.clone());
+        let unique = (held.domain(), held.unique_id.clone());
         let is_known = self.remembered.remove(&unique);
         let own = match held.shown.take() {
             Some(shown) => {
@@ -752,7 +836,7 @@ impl Devices {
             if let Some(shown) = held.shown.take() {
                 let topics = held.entity.topics();
                 self.routes.listen(number, &[], &topics);
-                let unique = (held.id.0.to_owned(), held.unique_id.clone());
+                let unique = (held.domain(), held.unique_id.clone());
                 self.remembered.insert(unique);
                 unless_stopped(shown.own.set_available(false))?;
             }
@@ -768,9 +852,12 @@ impl Devices {
         if let Some(due) = held.due {
             self.due.remove(&(due, number));
         }
+        if held.is_left() {
+            // What else its device has can come back.
+            self.look_at = self.look_at.or_else(|| Some(Instant::now()));
+        }
         self.uncount(held.device.as_ref());
-        self.by_unique_id
-            .remove(&(held.id.0.to_owned(), held.unique_id));
+        self.by_unique_id.remove(&(held.domain(), held.unique_id));
         self.by_id.remove(&held.id);
     }
 
@@ -857,51 +944,112 @@ impl Devices {
         self.look_at = self.look_at.or(Some(now + SOON));
     }
 
-    /// The hardware addresses of the devices that the hub speaks to itself.
-    fn native_addresses(&self) -> HashSet<String> {
-        let devices = self.home.devices().list();
-        devices
-            .into_iter()
-            .filter(|device| {
-                let mut families = device.config_entries.iter();
-                families.any(|family| NATIVE.contains(&&**family))
-            })
-            .flat_map(|device| device.connections)
-            .filter(|(kind, _)| kind == "mac")
-            .map(|(_, address)| digits(&address))
-            .collect()
+    /// The devices that the hub speaks to itself now.
+    fn native_devices(&self) -> Native {
+        let is_lock = |held: &&Held| held.is_left() && held.id.0 == "lock";
+        let left = self.held.values().filter(is_lock);
+        let mut native = Native {
+            left: left.filter_map(|held| held.device.clone()).collect(),
+            ..Native::default()
+        };
+        // By the device: whether its family has names for it.
+        let mut own: HashMap<String, bool> = HashMap::new();
+        for entity in self.home.entities().list() {
+            let knows_nothing = [PLATFORM, NETWORK].contains(&&*entity.platform);
+            if knows_nothing || entity.domain == SEEN {
+                continue;
+            }
+            if let Some(device) = entity.device_id {
+                *own.entry(device).or_default() |= KNOWN_BY_NAME.contains(&&*entity.platform);
+            }
+        }
+        for (id, has_name) in own {
+            let Some(device) = self.home.devices().get(&id) else {
+                continue;
+            };
+            let macs = device.connections.iter().filter(|(kind, _)| kind == "mac");
+            let addresses = macs.map(|(_, address)| digits(address));
+            native.addresses.extend(addresses);
+            if has_name {
+                let names = device.identifiers.into_iter().map(|(_, name)| name);
+                native.names.extend(names);
+            }
+        }
+        native
     }
 
-    /// Whether `device` is one the hub speaks to itself: it has the hardware
-    /// address of one, or calls itself by it, whole or by its second half.
+    /// Whether the thing `held` is to be shown from here, and not by another part
+    /// of the home.
+    fn is_ours(&self, held: &Held) -> bool {
+        let device = held.entity.description.device.as_ref();
+        !held.is_left()
+            && !self.is_of_one_left(held)
+            && device.is_none_or(|device| !self.is_native(device))
+    }
+
+    /// Whether the lock of its device is left to another part of the home.
+    fn is_of_one_left(&self, held: &Held) -> bool {
+        let device = held.device.as_ref();
+        device.is_some_and(|device| self.native.left.contains(device))
+    }
+
+    /// Say once for each device that another part of the home has it.
+    fn say_that_it_is_left(&mut self, number: Number) {
+        let Some(held) = self.held.get(&number) else {
+            return;
+        };
+        let is_said = self.held.values().any(|other| {
+            let is_same = other.device.is_some() && other.device == held.device;
+            other.is_said_to_be_left && (is_same || other.id == held.id)
+        });
+        if let Some(part) = held.entity.description.left_to.filter(|_| !is_said) {
+            tracing::info!(
+                target: "cave_home_mqtt_discovery",
+                "the device at `{}` is left to `{part}`, the part of your home that has such locks",
+                held.source
+            );
+        }
+        if let Some(held) = self.held.get_mut(&number) {
+            held.is_said_to_be_left = true;
+        }
+    }
+
+    /// Whether `device` is one the hub speaks to itself: it has the name or the
+    /// hardware address of one, or calls itself by the address, whole or by its
+    /// second half.
     fn is_native(&self, device: &DeviceInfo) -> bool {
-        if self.native.is_empty() {
-            return false;
+        let Native {
+            addresses, names, ..
+        } = &self.native;
+        if device
+            .identifiers
+            .iter()
+            .any(|(_, name)| names.contains(name))
+        {
+            return true;
         }
         let macs = device.connections.iter().filter(|(kind, _)| kind == "mac");
-        let names = macs
+        let mut called = macs
             .chain(&device.identifiers)
             .map(|(_, name)| digits(name));
-        names.into_iter().any(|name| {
-            self.native.contains(&name)
-                || name.len() == 6 && self.native.iter().any(|native| native.ends_with(&name))
-        })
+        !addresses.is_empty()
+            && called.any(|name| {
+                addresses.contains(&name)
+                    || name.len() == 6 && addresses.iter().any(|native| native.ends_with(&name))
+            })
     }
 
     /// See whether the hub speaks to other devices itself now than before.
     fn look_for_native(&mut self, now: Now) -> Result<(), Refused> {
-        let native = self.native_addresses();
+        let native = self.native_devices();
         if native == self.native {
             return Ok(());
         }
         self.native = native;
         let mut changed = Vec::new();
         for (number, held) in &self.held {
-            let Description {
-                device, is_wanted, ..
-            } = &held.entity.description;
-            let is_ours = device.as_ref().is_none_or(|device| !self.is_native(device));
-            if (is_ours && *is_wanted) != held.shown.is_some() {
+            let is_wanted = held.entity.description.is_wanted;
+            if (self.is_ours(held) && is_wanted) != held.shown.is_some() {
                 changed.push(*number);
             }
         }
@@ -975,12 +1123,6 @@ fn named(topic: &str, name: &str) -> String {
     } else {
         topic.to_owned()
     }
-}
-
-/// What tells one device from another when its things are counted.
-fn device_key(device: &DeviceInfo) -> Option<String> {
-    let mut names = device.identifiers.iter().chain(&device.connections);
-    names.next().map(|(kind, name)| format!("{kind} {name}"))
 }
 
 /// `address` without what stands between its digits.

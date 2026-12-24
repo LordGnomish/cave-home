@@ -75,9 +75,20 @@ fn the_settings_of_the_readme_are_all_right() -> TestResult {
     Ok(())
 }
 
+/// What somebody has in this folder who has a certificate.
+fn bring_a_certificate(folder: &Path) -> TestResult {
+    let name = "home.example.org".to_owned();
+    let made = rcgen::generate_simple_self_signed(vec![name])?;
+    std::fs::create_dir(folder)?;
+    std::fs::write(folder.join("fullchain.pem"), made.cert.pem())?;
+    std::fs::write(folder.join("privkey.pem"), made.key_pair.serialize_pem())?;
+    Ok(())
+}
+
 /// Every example of the pages about what can be in a home is a whole
 /// `configuration.yaml` without a mistake. A block that begins with
-/// `# secrets.yaml` is that file, for each example of its page.
+/// `# secrets.yaml` is that file, for each example of its page. An example with locks
+/// that were never tried with a real one says so, in a line more.
 #[test]
 fn the_examples_of_the_pages_are_all_right() -> TestResult {
     let pages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/devices");
@@ -95,6 +106,9 @@ fn the_examples_of_the_pages_are_all_right() -> TestResult {
             std::fs::write(&path, example)?;
             let for_whom = path.with_file_name("secrets.yaml");
             std::fs::write(&for_whom, secrets.concat())?;
+            if example.contains("ssl_certificate: tls/") {
+                bring_a_certificate(&folder.path().join("tls"))?;
+            }
             // Whoever writes them has the folder for themselves.
             for path in [folder.path(), &path, &for_whom] {
                 let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
@@ -103,8 +117,17 @@ fn the_examples_of_the_pages_are_all_right() -> TestResult {
             let said = cave_home_binary::configuration::check(folder.path())?;
             let expected = format!("{} is all right", path.display());
             let place = page.display();
-            assert!(said.starts_with(&expected), "{place}: {said}\n{example}");
-            assert_eq!(said.lines().count(), 1, "{place}: {said}\n{example}");
+            let is_new =
+                |line: &&str| line.ends_with("yours at an open door before you rely on it");
+            let (new, right): (Vec<_>, Vec<_>) = said.lines().partition(is_new);
+            let has_such = ["  locks: true\n", "  doors:\n"].map(|one| example.contains(one));
+            let count = usize::from(has_such.contains(&true));
+            assert_eq!(new.len(), count, "{place}: {said}\n{example}");
+            assert_eq!(right.len(), 1, "{place}: {said}\n{example}");
+            assert!(
+                right[0].starts_with(&expected),
+                "{place}: {said}\n{example}"
+            );
             examples += 1;
         }
     }

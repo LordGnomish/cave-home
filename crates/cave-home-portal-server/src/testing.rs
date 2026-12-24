@@ -3,12 +3,14 @@
 //! its pages and without a port. The tests of a whole Portal are in tests/.
 
 use crate::connection;
+use crate::door::Peer;
 use crate::guests::Room;
 use crate::portal::{Ending, PreparedPortal, Show};
 use crate::sessions::Cookie;
 use crate::settings::{DeviceAccess, Log, PortalConfig};
 use cave_home_hub::{
-    Attributes, BoxFuture, Command, Control, ControlError, Home, HomeConfig, NewEntity,
+    Attributes, BoxFuture, Clock, Command, Control, ControlError, Home, HomeConfig, NewEntity,
+    PreparedHome,
 };
 use parking_lot::Mutex;
 use std::net::{IpAddr, Ipv4Addr};
@@ -95,6 +97,15 @@ pub struct Connection {
 
 impl Hub {
     pub fn new() -> Result<Self, TestError> {
+        Self::prepared(|home| home)
+    }
+
+    /// A home that goes by this clock.
+    pub fn by_the_clock(clock: Clock) -> Result<Self, TestError> {
+        Self::prepared(|home| home.with_clock(clock))
+    }
+
+    fn prepared(set: impl FnOnce(PreparedHome) -> PreparedHome) -> Result<Self, TestError> {
         let folder = Folder::new()?;
         let lines = Lines::default();
         let prepared = PreparedPortal::prepare(PortalConfig {
@@ -107,9 +118,10 @@ impl Hub {
             },
             log: lines.log(),
         })?;
-        let home = Home::start(HomeConfig {
+        let home = Home::prepare(HomeConfig {
             data_dir: folder.path().to_owned(),
         })?;
+        let home = set(home).start();
         Ok(Self {
             show: prepared.show(home.clone()),
             home,
@@ -132,6 +144,21 @@ impl Hub {
 
     /// The same for any device of the kind `domain`, which is `state`.
     pub fn add_silent(&self, domain: &str, name: &str, state: &str) -> Result<String, TestError> {
+        self.add(domain, name, state, Some(Arc::new(Silent)))
+    }
+
+    /// The same for one that the home has no way to ask, and knows it at once.
+    pub fn add_mute(&self, domain: &str, name: &str, state: &str) -> Result<String, TestError> {
+        self.add(domain, name, state, None)
+    }
+
+    fn add(
+        &self,
+        domain: &str,
+        name: &str,
+        state: &str,
+        control: Option<Arc<dyn Control>>,
+    ) -> Result<String, TestError> {
         let device = NewEntity {
             platform: "test".to_owned(),
             unique_id: name.to_owned(),
@@ -139,7 +166,7 @@ impl Hub {
             name: name.to_owned(),
             device: None,
         };
-        let id = self.home.add_entity(device, Some(Arc::new(Silent)))?;
+        let id = self.home.add_entity(device, control)?;
         self.home.report(&id, state, Attributes::new())?;
         Ok(id)
     }
@@ -149,11 +176,14 @@ impl Hub {
     pub fn connect(&self, room: usize) -> Connection {
         let (browser, stream) = duplex(room);
         let (close, closing) = Ending::new();
-        let address = IpAddr::V4(Ipv4Addr::LOCALHOST);
-        let (site, room) = (self.show.site.clone(), Arc::new(Room::new()));
+        let peer = Peer {
+            address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            is_encrypted: false,
+        };
+        let (door, room) = (self.show.door(), Arc::new(Room::new()));
         Connection {
             browser,
-            serving: tokio::spawn(connection::serve(stream, address, site, room, closing)),
+            serving: tokio::spawn(connection::serve(stream, peer, door, room, closing)),
             close,
         }
     }

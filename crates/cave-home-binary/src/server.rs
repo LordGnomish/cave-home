@@ -40,7 +40,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::net::TcpListener;
 use tokio::sync::{Mutex, oneshot, watch};
@@ -60,6 +60,7 @@ use crate::log::{detail, log_line};
 use crate::messaging::MessagingConfig;
 use crate::node::LocalNode;
 use crate::own_port::serve;
+use crate::signals::Signals;
 
 /// The shared, in-process apiserver store every component reconciles against.
 pub type SharedRegistry = Arc<Mutex<Registry>>;
@@ -184,7 +185,11 @@ impl RuntimeConfig {
 /// `kubectl apply` lands in a namespace that already exists.
 #[must_use]
 pub fn seeded_registry(node: &LocalNode) -> SharedRegistry {
-    let mut reg = Registry::new();
+    // Later than every version before this start: nobody changes a million
+    // objects in a second.
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    let since = since.map_or(0, |since| since.as_micros());
+    let mut reg = Registry::starting_at(since.try_into().unwrap_or(0));
     let nodes = GroupVersionResource::new("", "v1", "nodes");
     // create() only fails on a duplicate; a fresh registry never has one.
     let mut node_obj = node.to_object();
@@ -403,7 +408,9 @@ where
     } = listeners;
     // This program's until everything has stopped.
     let folder = take_folder(&cfg)?;
-    let household = PreparedHousehold::prepare(&cfg, folder.as_ref(), devices, page).await?;
+    // All that it holds while it looks at files is not needed any more later.
+    let prepared = PreparedHousehold::prepare(&cfg, folder.as_ref(), devices, page);
+    let household = Box::pin(prepared).await?;
     let registry = seeded_registry(&cfg.node);
 
     let order = planned_order(cfg.intent).map_err(|e| {
@@ -481,7 +488,13 @@ where
     .await;
     drop(serving);
     let household_ended = shutdown_task.await.map_err(std::io::Error::other);
-    served?;
+    served.map_err(|error| {
+        let message = format!(
+            "your home has stopped: its own network port can no longer be used ({error}) — \
+             restart your hub"
+        );
+        std::io::Error::new(error.kind(), message)
+    })?;
     detail("apiserver drained; stopping components in reverse dependency order");
 
     // Ordered graceful teardown: stop each component in reverse bring-up order,
@@ -550,25 +563,17 @@ const fn asks_for_certificates(_cfg: &RuntimeConfig) -> bool {
     false
 }
 
-/// Launch with the real OS signal (Ctrl-C / SIGTERM) as the shutdown trigger.
+/// Launch with the real OS signals (Ctrl-C, SIGTERM, SIGHUP) as the shutdown
+/// trigger.
 ///
-/// It is waited for from the beginning, before anything of the home starts, so
-/// that one that comes during the start stops the home in order as well.
+/// They are waited for from the beginning, before anything of the home starts,
+/// so that one that comes during the start stops the home in order as well.
 ///
 /// # Errors
 /// I/O errors from the runtime or signal registration.
 pub async fn run(cfg: RuntimeConfig) -> std::io::Result<()> {
-    use tokio::signal::unix::{SignalKind, signal};
-    // Ctrl-C, and what an init system or `kill` sends, as in K3s.
-    let mut interrupt = signal(SignalKind::interrupt())?;
-    let mut terminate = signal(SignalKind::terminate())?;
-    let shutdown = async move {
-        tokio::select! {
-            _ = interrupt.recv() => {}
-            _ = terminate.recv() => {}
-        }
-    };
-    run_until(cfg, shutdown).await
+    let signals = Signals::new()?;
+    run_until(cfg, signals.first()).await
 }
 
 /// The TLS terminator for the listener: a `tokio-rustls` acceptor.
@@ -838,7 +843,9 @@ impl cave_home_controller_manager_rs::reconcile::Reconciler for NodeHeartbeat {
     ) -> cave_home_controller_manager_rs::reconcile::Outcome {
         let nodes = GroupVersionResource::new("", "v1", "nodes");
         if reg.get(&nodes, "", &self.node.name).is_err() {
-            let _ = reg.create(&nodes, self.node.to_object());
+            let mut node = self.node.to_object();
+            stamp_creation(&mut node);
+            let _ = reg.create_by_home(&nodes, node);
         }
         cave_home_controller_manager_rs::reconcile::Outcome::Requeue
     }
@@ -1050,6 +1057,36 @@ mod tests {
             .position(|c| *c == Component::Apiserver)
             .ok_or("apiserver is not in the bring-up order")?;
         assert!(kine < api, "kine must precede apiserver: {order:?}");
+        Ok(())
+    }
+
+    /// A version from before the start is none of this home.
+    #[test]
+    fn versions_begin_with_the_time_of_the_start() -> TestResult {
+        let first = seeded_registry(&node()).try_lock()?.resource_version();
+        std::thread::sleep(Duration::from_millis(1));
+        let second = seeded_registry(&node());
+        let second = second.try_lock()?;
+        let nodes = GroupVersionResource::new("", "v1", "nodes");
+        assert_eq!(
+            second.watch_from(&nodes, first).map_err(|s| s.code),
+            Err(410)
+        );
+        drop(second);
+        Ok(())
+    }
+
+    #[test]
+    fn a_node_comes_back_in_a_full_home_as_well() -> TestResult {
+        use cave_home_apiserver_rs::registry::Limits;
+        let mut reg = Registry::with_limits(Limits {
+            objects: 0,
+            ..Limits::default()
+        });
+        NodeHeartbeatLoop::new(node()).reconcile_once(&mut reg, 1);
+        let nodes = GroupVersionResource::new("", "v1", "nodes");
+        let there = reg.get(&nodes, "", "hub-01")?;
+        assert!(there.pointer("metadata.creationTimestamp").is_some());
         Ok(())
     }
 
