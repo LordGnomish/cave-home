@@ -52,6 +52,6 @@ impl Moment {
         let text = self.text(lang);
         let mut rest = text.chars();
         let first = rest.next().into_iter().flat_map(char::to_uppercase);
-        first.chain(rest.clone()).collect()
+        first.chain(rest).collect()
     }
 }

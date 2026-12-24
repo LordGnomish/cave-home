@@ -144,6 +144,21 @@ impl Hub {
 
     /// The same for any device of the kind `domain`, which is `state`.
     pub fn add_silent(&self, domain: &str, name: &str, state: &str) -> Result<String, TestError> {
+        self.add(domain, name, state, Some(Arc::new(Silent)))
+    }
+
+    /// The same for one that the home has no way to ask, and knows it at once.
+    pub fn add_mute(&self, domain: &str, name: &str, state: &str) -> Result<String, TestError> {
+        self.add(domain, name, state, None)
+    }
+
+    fn add(
+        &self,
+        domain: &str,
+        name: &str,
+        state: &str,
+        control: Option<Arc<dyn Control>>,
+    ) -> Result<String, TestError> {
         let device = NewEntity {
             platform: "test".to_owned(),
             unique_id: name.to_owned(),
@@ -151,7 +166,7 @@ impl Hub {
             name: name.to_owned(),
             device: None,
         };
-        let id = self.home.add_entity(device, Some(Arc::new(Silent)))?;
+        let id = self.home.add_entity(device, control)?;
         self.home.report(&id, state, Attributes::new())?;
         Ok(id)
     }
