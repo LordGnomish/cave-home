@@ -58,6 +58,9 @@ Your home looks at the door before, and tells it to open or to close. It never
 gives an order twice. If the device does not say whether it has heard, you read
 that, and look at the door yourself.
 
+A rule with `cover.close_cover` for `all`, or for the room of the door, closes the door
+as well. If you mean only the blinds, write their names into the rule.
+
 While the door moves it cannot be turned round from your home, unless your
 OpenGarage can tell the door which way to go. With the usual two wires it cannot.
 

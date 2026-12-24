@@ -1990,7 +1990,7 @@ mod tests {
             }
             let last = if by_put {
                 let version = reg.resource_version().to_string();
-                let mut last = there.clone();
+                let mut last = there;
                 let metadata = [("name", "f"), ("resourceVersion", &*version)];
                 last.insert("metadata", json::obj(metadata.map(|(k, v)| (k, v.into()))));
                 req_body("PUT", &path, "application/json", &last.to_json_string())?

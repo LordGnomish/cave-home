@@ -6,6 +6,7 @@ mod bridge;
 mod commands;
 mod effects;
 mod finding;
+mod home_assistant;
 mod house;
 mod lamps;
 mod pairing;

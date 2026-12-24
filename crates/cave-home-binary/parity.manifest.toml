@@ -220,7 +220,7 @@ spec = "A way from a command to the home that runs, for every adapter that wants
 ours = "src/orders.rs::{Orders,Counter,give}"
 
 [[mapped]]
-spec = "A Zigbee stick (cave-home-zigbee; section `zigbee`; <data folder>/zigbee-network.json and zigbee-devices.json) and its devices in the home. `zigbee join [--code <code> --address <address>]` lets devices join for four minutes and says what each is called in the home, `zigbee devices` shows them, `zigbee remove <entity>` removes one with everything that belongs to it, and `zigbee new-network --forget-devices` begins a new network where another one is lost with that, once and never as a setting"
+spec = "A Zigbee stick (cave-home-zigbee; section `zigbee`; <data folder>/zigbee-network.json and zigbee-devices.json) and its devices in the home. `zigbee join [--code]` lets devices join for four minutes and says what each is called in the home, `zigbee devices` shows them, `zigbee remove <entity>` removes one with everything that belongs to it, and `zigbee new-network --forget-devices` begins a new network where another one is lost with that, once and never as a setting"
 ours = "src/adapters/zigbee.rs, src/cli.rs::parse_zigbee"
 
 [[mapped]]

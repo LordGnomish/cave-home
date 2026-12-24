@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The messages, byte for byte as the client library of the protocol writes
-//! them: each text here was written by `aioesphomeapi` 44.24.1 (MIT) from the
+//! them: each text here was written by `aioesphomeapi` (MIT) from the
 //! values next to it, which are this project's own.
 
 mod more;
@@ -28,18 +28,19 @@ fn the_beginning_of_a_connection() -> TestResult {
         &HelloRequest {
             client_info: "cave-home".into(),
             api_version_major: 1,
-            api_version_minor: 14,
+            api_version_minor: 21,
         },
-        "0a09636176652d686f6d651001180e",
+        "0a09636176652d686f6d6510011815",
     )?;
     same(
         &HelloResponse {
             api_version_major: 1,
-            api_version_minor: 14,
+            api_version_minor: 21,
             server_info: "example 1".into(),
             name: "garage-node".into(),
+            keepalive_interval: 300,
         },
-        "0801100e1a096578616d706c652031220b6761726167652d6e6f6465",
+        "080110151a096578616d706c652031220b6761726167652d6e6f646528ac02",
     )?;
     same(
         &AuthenticationRequest {
@@ -48,6 +49,7 @@ fn the_beginning_of_a_connection() -> TestResult {
         "0a0b6f70656e20706c65617365",
     )?;
     same(&AuthenticationRequest::default(), "")?;
+    same(&DisconnectRequest { reason: 1 }, "0801")?;
     same(
         &AuthenticationResponse {
             invalid_password: true,
@@ -154,9 +156,10 @@ fn covers() -> TestResult {
             entity_category: 1,
             supports_stop: true,
             device_id: 7,
+            supports_stop_tilt: true,
             ..ListEntitiesCoverResponse::default()
         },
-        "0a04646f6f7215d4c3b2a11a04446f6f722801300138014206676172616765520a6d64693a676172616765580160016807",
+        "0a04646f6f7215d4c3b2a11a04446f6f722801300138014206676172616765520a6d64693a6761726167655801600168077001",
     )?;
     same(
         &CoverStateResponse {
@@ -178,8 +181,9 @@ fn covers() -> TestResult {
             tilt: 0.5,
             stop: true,
             device_id: 7,
+            stop_tilt: true,
         },
-        "0dd4c3b2a120012d0000803f30013d0000003f40014807",
+        "0dd4c3b2a120012d0000803f30013d0000003f400148075001",
     )?;
     Ok(())
 }
@@ -368,8 +372,9 @@ fn switches_and_buttons() -> TestResult {
             key: 9,
             state: true,
             device_id: 7,
+            missing_state: true,
         },
-        "0d0900000010011807",
+        "0d09000000100118072001",
     )?;
     same(
         &SwitchCommandRequest {
@@ -430,9 +435,10 @@ fn heating() -> TestResult {
             visual_max_humidity: 70.0,
             device_id: 7,
             feature_flags: 33,
+            temperature_unit: 1,
             ..ListEntitiesClimateResponse::default()
         },
-        "0a0768656174696e67150b0000001a0748656174696e67280130013a03000306450000a0404d0000f041550000003f60016a020203720200017a075768697370657282010201028a01064775657374739a01056d64693a68a00101ad01cdcccc3db00101b80101c5010000f041cd0100008c42d00107d80121",
+        "0a0768656174696e67150b0000001a0748656174696e67280130013a03000306450000a0404d0000f041550000003f60016a020203720200017a075768697370657282010201028a01064775657374739a01056d64693a68a00101ad01cdcccc3db00101b80101c5010000f041cd0100008c42d00107d80121e00101",
     )?;
     same(
         &ClimateStateResponse {
@@ -451,8 +457,9 @@ fn heating() -> TestResult {
             current_humidity: 45.0,
             target_humidity: 50.0,
             device_id: 7,
+            missing_state: true,
         },
-        "0d0b00000010031d00009c41250000a8412d00009041350000c0414003480250015a075768697370657260016a0647756573747375000034427d00004842800107",
+        "0d0b00000010031d00009c41250000a8412d00009041350000c0414003480250015a075768697370657260016a0647756573747375000034427d00004842800107880101",
     )?;
     same(
         &ClimateCommandRequest {
@@ -558,12 +565,12 @@ fn settings() -> TestResult {
 #[test]
 fn a_device_says_who_it_is() -> TestResult {
     let bytes = bytes(
-        "120b6761726167652d6e6f64651a1130303a30303a35453a30303a35333a32312208323032362e342e312a0a44656320312032303236320d6578616d706c6520626f6172643801420e6578616d706c652e6761726167654a03312e32505062074578616d706c656a0647617261676582010459617264980101a2010a08071204536865641802aa010a0802120647617264656eb20109080112054472697665",
+        "120b6761726167652d6e6f64651a1130303a30303a35453a30303a35333a32312209323032362e31322e322a0a44656320312032303236320d6578616d706c6520626f6172643801420e6578616d706c652e6761726167654a03312e32505062074578616d706c656a0647617261676582010459617264980101a2010c080712045368656418022001aa010a0802120647617264656eb20109080112054472697665d00101",
     )?;
     let expected = DeviceInfoResponse {
         name: "garage-node".into(),
         mac_address: "00:00:5E:00:53:21".into(),
-        esphome_version: "2026.4.1".into(),
+        esphome_version: "2026.12.2".into(),
         compilation_time: "Dec 1 2026".into(),
         model: "example board".into(),
         has_deep_sleep: true,
@@ -659,7 +666,8 @@ fn a_message_is_read_by_its_number() -> TestResult {
     }
     assert_eq!(read(&PingRequest {})?, FromDevice::PingRequest);
     assert_eq!(read(&PingResponse {})?, FromDevice::PingResponse);
-    assert_eq!(read(&DisconnectRequest {})?, FromDevice::DisconnectRequest);
+    let goodbye = DisconnectRequest { reason: 1 };
+    assert_eq!(read(&goodbye)?, FromDevice::DisconnectRequest(goodbye));
     assert_eq!(
         read(&DisconnectResponse {})?,
         FromDevice::DisconnectResponse
@@ -709,7 +717,7 @@ fn fields_of_newer_devices_are_skipped() -> TestResult {
     let expected = SwitchStateResponse {
         key: 9,
         state: true,
-        device_id: 0,
+        ..Default::default()
     };
     assert_eq!(SwitchStateResponse::decode(newer.as_slice())?, expected);
     Ok(())
