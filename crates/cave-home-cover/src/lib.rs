@@ -1,34 +1,20 @@
-//! `cave-home-cover` — covers, garage doors, blinds, awnings (ADR-015).
+// SPDX-License-Identifier: Apache-2.0
+//! `cave-home-cover` — awnings, blinds, gates and garage doors (ADR-015).
 //!
-//! This crate is the **brain** for everything in the home that opens and
-//! closes on a motor: garage doors, motorised blinds / shutters, retractable
-//! awnings, curtains, gates and powered windows. It models a cover's position
-//! and tilt, validates and applies the cover commands, infers travel direction,
-//! enforces what a given device can physically do, handles the safety stop /
-//! obstruction case, and turns the result into a grandma-friendly sentence in
-//! EN / DE / TR. It mirrors the Home Assistant `cover` entity-domain semantics
-//! (Apache-2.0), implemented from those public semantics — no GPL source.
+//! Two adapters bring them into the running home of `cave-home-hub`:
 //!
-//! # Scope (Phase 1 MVP)
+//! - [`somfy`] — what is behind a `TaHoma`, a Connexoon or a `TaHoma` Switch.
+//! - [`garage`] — a garage door with an `OpenGarage`.
 //!
-//! Implemented, real and tested here:
-//! - [`position`] — the validated 0..=100 [`Position`] value object.
-//! - [`state`] — the five-value [`CoverState`] lifecycle + position-derived
-//!   at-rest state.
-//! - [`device_class`] — the nine [`DeviceClass`]es and their
-//!   capability/[`Features`] model.
-//! - [`machine`] — the [`Cover`] position state machine: command application,
-//!   direction inference, independent tilt axis, always-on Stop, and the
-//!   obstruction safety override.
-//! - [`label`] — grandma-friendly localised status sentences (Charter §6.3,
-//!   ADR-007).
+//! Both speak with the device in the house and not with the internet, and both
+//! report only what the device says of itself. No motor moves unless somebody
+//! asks for it, and an order whose answer is lost is not given a second time.
 //!
-//! The **vendor I/O adapters** (`OpenGarage`, `ESPHome` cover bindings, Somfy RTS,
-//! and the Zigbee / Z-Wave / Matter / MQTT cover paths), real motor
-//! travel-time calibration, and the cave-home-core entity integration are all
-//! network/RF/hardware-bound and deferred to Phase 1b — every one is enumerated
-//! in `parity.manifest.toml` `[[unmapped]]` with an ADR-015 disposition. They
-//! drive this same engine; they add transport, not new cover logic.
+//! What they share with whoever calculates with covers is the plain logic of
+//! this crate, which has no network code: [`DeviceClass`], [`Position`], and the
+//! model of one cover with its rules and its sentences ([`Cover`],
+//! [`status_sentence`]). The model decides where a cover is by itself; the
+//! adapters do not use it, because in a home only the device knows that.
 //!
 //! # Example
 //!
@@ -52,10 +38,17 @@
 //! ```
 
 pub mod device_class;
+pub mod garage;
+mod http;
 pub mod label;
 pub mod machine;
 pub mod position;
+mod shown;
+pub mod somfy;
 pub mod state;
+
+/// Where the sentences of the adapters are in the log.
+const LOG: &str = "cave_home_cover";
 
 pub use device_class::{DeviceClass, Features};
 pub use label::{Lang, status_sentence};
