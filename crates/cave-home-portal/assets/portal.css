@@ -1242,6 +1242,10 @@ code {
   margin: 0.75rem 0;
 }
 
+.card details p {
+  margin-top: 0.5rem;
+}
+
 .card li {
   margin: 0.5rem 0;
 }

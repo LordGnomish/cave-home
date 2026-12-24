@@ -156,7 +156,7 @@ impl Site {
         let Some(signed_in) = self.find(reader.cookies.clone()) else {
             return answer::see_other(serving::SIGN_IN);
         };
-        let view = View::of(&self.home);
+        let view = View::of(&self.home).with(&self.changes);
         let hub_address = self.hub_address.get();
         let token = signed_in.cookie.form_token();
         let alarms = &view::alarms(&self.home, &self.changes);

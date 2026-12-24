@@ -15,7 +15,7 @@ impl Site {
         let Some(signed_in) = self.find(reader.cookies.clone()) else {
             return answer::see_other(serving::SIGN_IN);
         };
-        let view = View::of(&self.home);
+        let view = View::of(&self.home).with(&self.changes);
         let Some(room) = view.home.area(id) else {
             return reader.problem(Problem::NoRoom);
         };

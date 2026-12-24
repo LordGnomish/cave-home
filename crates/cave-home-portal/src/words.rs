@@ -932,6 +932,29 @@ pub const RENAME_ROOM: Words = Words {
     tr: "Odanın adını değiştir",
 };
 
+// ---- what is not as it should be ----------------------------------------------
+
+/// Above the names of the devices that a page has no tile for.
+pub const NOT_SHOWN: Words = Words {
+    en: "Also at home, but this page cannot show it yet",
+    de: "Auch zuhause, aber diese Seite kann es noch nicht zeigen",
+    tr: "Evde bunlar da var, ama bu sayfa henüz gösteremiyor",
+};
+
+/// A device has said nothing since the home was started.
+pub const NEVER_HEARD: Words = Words {
+    en: "Nothing heard from it since your home was started.",
+    de: "Seit dem Start deines Zuhauses hat es sich nicht gemeldet.",
+    tr: "Evin başladığından beri ondan haber yok.",
+};
+
+/// Somebody has pressed a button, and the device has said nothing for a while. Its name is in it.
+pub const NOT_DONE: Words = Words {
+    en: "{} has not reacted. Try again, or check that it has power.",
+    de: "{} hat nicht reagiert. Versuche es noch einmal, oder prüfe, ob es Strom hat.",
+    tr: "{} tepki vermedi. Yeniden dene ya da elektriği var mı, kontrol et.",
+};
+
 // ---- a danger ---------------------------------------------------------------
 
 /// A sensor has noticed smoke.
@@ -1415,6 +1438,9 @@ pub const ALL: &[Words] = &[
     TAKE_ALONG,
     SAVE,
     RENAME_ROOM,
+    NOT_SHOWN,
+    NEVER_HEARD,
+    NOT_DONE,
     SMOKE,
     SMOKE_NEXT,
     GAS,

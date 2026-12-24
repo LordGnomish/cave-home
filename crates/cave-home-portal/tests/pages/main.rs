@@ -31,7 +31,7 @@ use cave_home_portal::moment::Moment;
 use cave_home_portal::page::{DeviceSignIn, DeviceView, HomeView, Pages, RoomView};
 use cave_home_portal::theme::Theme;
 use cave_home_portal::view_mode::{Surface, ViewMode};
-use cave_home_portal::viewmodel::EntityState;
+use cave_home_portal::viewmodel::{EntityState, UNHEARD};
 use std::collections::HashMap;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -164,6 +164,14 @@ fn devices_with_a_page() -> Vec<(Domain, Option<EntityState>)> {
         (
             Domain::Cover,
             Some(EntityState::on_off("closed").with_string("device_class", "garage")),
+        ),
+        (
+            Domain::Cover,
+            Some(blind("open").with_string("assumed_state", "yes")),
+        ),
+        (
+            Domain::Light,
+            Some(EntityState::on_off("unknown").with_string(UNHEARD, "yes")),
         ),
         (Domain::Sensor, None),
         (Domain::Climate, Some(thermostat("heat", 1.0))),

@@ -15,7 +15,7 @@ use cave_home_portal::theme::Theme;
 use cave_home_portal::words;
 
 /// The attributes a person gets to read or to hear.
-const READ_BY_PEOPLE: [&str; 9] = [
+const READ_BY_PEOPLE: [&str; 10] = [
     "alt",
     "aria-label",
     "aria-description",
@@ -23,6 +23,7 @@ const READ_BY_PEOPLE: [&str; 9] = [
     "data-back",
     "data-failed",
     "data-lost",
+    "data-unheard",
     "placeholder",
     "title",
 ];

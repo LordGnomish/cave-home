@@ -303,7 +303,7 @@ async fn every_kind_of_device_says_what_it_has_reported() -> TestResult {
 }
 
 #[tokio::test]
-async fn what_the_page_has_no_tile_for_is_left_out() -> TestResult {
+async fn what_the_page_cannot_show_yet_is_named_if_it_is_a_device() -> TestResult {
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
     hub.add("light", "Lamp", Some(("on", json!({}))))?;
@@ -314,7 +314,17 @@ async fn what_the_page_has_no_tile_for_is_left_out() -> TestResult {
     let page = browser.get("/").await?.body;
     // The lamp, and the place for a danger.
     assert_eq!(page.matches("data-entity=").count(), 2, "{page}");
-    assert!(!page.contains("Gadget"), "{page}");
+    // The robot, and nothing that is only a part of something else.
+    let says = "<h2>Also at home, but this page cannot show it yet</h2>\
+                <p class=\"nothing\"><bdi>Gadget vacuum</bdi></p>";
+    assert!(page.contains(says), "{page}");
+    assert_eq!(page.matches("Gadget").count(), 1, "{page}");
+    // It has its room behind its name.
+    let hall = hub.home.areas().create("Hall")?;
+    let robot = "vacuum.gadget_vacuum";
+    hub.home.entities().set_area(robot, Some(&hall.id))?;
+    let page = browser.get("/").await?.body;
+    assert!(page.contains("<bdi>Gadget vacuum</bdi> (<bdi>Hall</bdi>)<"));
     hub.stop().await
 }
 
@@ -489,5 +499,42 @@ async fn the_first_device_finds_the_hub_where_the_log_says_it_is() -> TestResult
             "{typed}: {page}"
         );
     }
+    hub.stop().await
+}
+
+/// "Unknown" alone looks as if something were broken. What has never been heard
+/// of since the home was started says so, until it says anything.
+#[tokio::test]
+async fn a_device_that_was_never_heard_of_says_so() -> TestResult {
+    const SAYS: &str = "Nothing heard from it since your home was started.";
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let (lamp, scene) = (
+        hub.add("light", "Lamp", None)?,
+        hub.add("scene", "Evening", None)?,
+    );
+    let probe = hub.add("sensor", "Probe", Some(("unavailable", json!({}))))?;
+    let mut browser = hub.signed_in("en").await?;
+    let page = browser.get("/").await?.body;
+    for id in [&lamp, &probe] {
+        assert!(tile(&page, id)?.contains(SAYS), "{id}: {page}");
+    }
+    // A scene has nothing to say before it has run.
+    assert!(!tile(&page, &scene)?.contains(SAYS), "{page}");
+    assert!(
+        browser
+            .get(&format!("/device/{lamp}"))
+            .await?
+            .body
+            .contains(SAYS)
+    );
+    hub.report(&lamp, "on", json!({}))?;
+    hub.report(&probe, "3", json!({}))?;
+    assert!(!browser.get("/").await?.body.contains(SAYS));
+    // This one was there, so it is another matter.
+    hub.report(&lamp, "unavailable", json!({}))?;
+    let page = browser.get("/").await?.body;
+    assert!(tile(&page, &lamp)?.contains("Not responding"), "{page}");
+    assert!(!page.contains(SAYS), "{page}");
     hub.stop().await
 }

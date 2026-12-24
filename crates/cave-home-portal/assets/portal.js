@@ -173,12 +173,37 @@
     news.set(entity, text);
   };
 
+  // The devices that were asked for something and have said nothing since, each
+  // with the moment of that. The home takes a wish at once, and whether the
+  // device does it is another matter.
+  const unheard = new Map();
+  // Of these nobody can tell: a scene, "stop", and what only guesses how it is.
+  const isTold = (form, place) =>
+    !["run", "stop", "stop_slats"].includes(new FormData(form).get("action")) &&
+    !place.querySelector("[data-guess]");
+  const expect = (form) => {
+    const place = form.closest("[data-entity]");
+    if (!place || !isTold(form, place)) return;
+    const { entity } = place.dataset;
+    const since = performance.now();
+    unheard.set(entity, since);
+    setTimeout(() => {
+      if (unheard.get(entity) !== since) return;
+      unheard.delete(entity);
+      // Without the stream the page could not have heard it either.
+      if (body.dataset.connection !== "open") return;
+      const name = place.querySelector("h1, h3");
+      if (name) tell(body.dataset.unheard.replace("{}", () => name.textContent));
+    }, inTime);
+  };
+
   // Devices the home speaks of and the page does not have, not even after it
   // was loaded again.
   const elsewhere = new Set();
 
   const change = (message) => {
     const { entity, html } = message;
+    unheard.delete(entity);
     if (loading) loading.set(entity, message);
     const here = places(document).filter((place) => place.dataset.entity === entity);
     if (here.length === 0) {
@@ -360,17 +385,20 @@
   // ---- buttons ----
 
   // Sends a form. The promise is for the moment at which that has worked, or
-  // the page says why it has not.
-  const send = (form) => {
+  // the page says why it has not. Then nobody waits for the device any more.
+  const send = async (form) => {
     // Not `form.action`: that is the field with this name.
     const [request, end] = ask(form.getAttribute("action"), inTime, {
       method: "POST",
       body: new URLSearchParams(new FormData(form)),
     });
     tell("");
-    return outcome(request, end);
+    const place = form.closest("[data-entity]");
+    const hasFailed = await outcome(request, end);
+    if (hasFailed && place) unheard.delete(place.dataset.entity);
   };
 
+  // Whether it has not worked.
   const outcome = async (request, end) => {
     try {
       const answer = await request;
@@ -393,6 +421,7 @@
       tell(body.dataset.failed);
       lose();
     }
+    return true;
   };
 
   // What a press is about: a tile, whose one button is a new one after each
@@ -493,6 +522,7 @@
     chosen.clear();
     held.forEach(clearTimeout);
     held.clear();
+    expect(form);
     const request = send(form);
     // Not before the request: a browser that cannot make it sends the form.
     event.preventDefault();
@@ -574,7 +604,9 @@
   const hold = (control) => {
     clearTimeout(held.get(control));
     const wait = () => {
-      if (finger || sending || chosen.size > 0) {
+      const { entity } = control.closest("[data-entity]").dataset;
+      // It does not go back without a word.
+      if (finger || sending || chosen.size > 0 || unheard.has(entity)) {
         hold(control);
         return;
       }
@@ -612,6 +644,9 @@
     chosen.delete(about);
     sending = true;
     sent = performance.now();
+    // What is there already does not come once more.
+    const field = fieldOf(form.closest(".control"));
+    if (field.value !== field.getAttribute("value")) expect(form);
     await send(form);
     sending = false;
     askNext();

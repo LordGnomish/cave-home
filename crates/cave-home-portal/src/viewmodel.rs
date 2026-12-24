@@ -361,6 +361,9 @@ pub fn asks_first(domain: Domain, state: &EntityState, kind: ActionKind) -> bool
     }
 }
 
+/// A text of a device that has said nothing since the home was started.
+pub const UNHEARD: &str = "unheard";
+
 /// The list of a scene with the names of what it opens that people come in by.
 pub const OPENS: &str = "opens";
 

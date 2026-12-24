@@ -9,9 +9,9 @@
 use crate::changes::Changes;
 use cave_home_hub::{Home, State, color};
 use cave_home_portal::alarm::Alarm;
-use cave_home_portal::area::{self, Area, Domain, Entity};
+use cave_home_portal::area::{self, Area, Domain, Entity, Unshown};
 use cave_home_portal::palette::Colour;
-use cave_home_portal::viewmodel::{self, EntityState, OPENS};
+use cave_home_portal::viewmodel::{self, EntityState, OPENS, UNHEARD};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -22,8 +22,8 @@ pub struct View {
 }
 
 impl View {
-    /// `home` as it is now. A device of a kind there is no tile for is left
-    /// out.
+    /// `home` as it is now. Of a device of a kind there is no tile for it has the
+    /// name.
     pub fn of(home: &Home) -> Self {
         let mut shown = area::Home::new();
         for room in rooms(home) {
@@ -34,12 +34,57 @@ impl View {
             if let Some((device, reported)) = placed(home, &state) {
                 states.insert(device.id.clone(), reported);
                 shown.add_entity(device);
+            } else if is_a_device(&state.entity_id) {
+                let room = home.entities().area_of(&state.entity_id);
+                shown.add_unshown(Unshown {
+                    name: state.name().to_owned(),
+                    room: room.map(|room| room.name),
+                });
             }
         }
         Self {
             home: shown,
             states,
         }
+    }
+
+    /// The same with a note at what has said nothing since the home was started.
+    pub fn with(mut self, changes: &Changes) -> Self {
+        for device in self.home.entities() {
+            if let Some(state) = self.states.remove(&device.id) {
+                let noted = noted(device, state, changes);
+                self.states.insert(device.id.clone(), noted);
+            }
+        }
+        self
+    }
+}
+
+/// Whether `id` is that of something that stands in a home and has no tile. What
+/// is not a device, such as a rule, and what is a part of one, such as a button,
+/// is nothing that anybody misses.
+fn is_a_device(id: &str) -> bool {
+    const DEVICES: [&str; 8] = [
+        "alarm_control_panel",
+        "fan",
+        "humidifier",
+        "lawn_mower",
+        "siren",
+        "vacuum",
+        "valve",
+        "water_heater",
+    ];
+    let domain = id.split_once('.').map(|(domain, _)| domain);
+    kind(id).is_none() && domain.is_some_and(|domain| DEVICES.contains(&domain))
+}
+
+/// `state` of `device`, with a note if that has said nothing since the home was
+/// started. A scene has nothing to say.
+pub fn noted(device: &Entity, state: EntityState, changes: &Changes) -> EntityState {
+    if device.domain == Domain::Scene || changes.has_heard(&device.id) {
+        state
+    } else {
+        state.with_string(UNHEARD, "yes")
     }
 }
 

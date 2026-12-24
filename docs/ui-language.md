@@ -219,6 +219,9 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | Sign-in: heading, button | Giriş yap | Sign in | Anmelden |
 | Sign-in: wrong password | Şifre doğru değil. Kontrol et ve yeniden dene. | The password is not right. Check it and try again. | Das Passwort stimmt nicht. Prüfe es und versuche es noch einmal. |
 | … after some others, so that the next try has to wait | Bir sonraki deneme birkaç saniye sürebilir. | The next try can take a few seconds. | Der nächste Versuch kann ein paar Sekunden dauern. |
+| Home: above the names of devices that have no tile yet | Evde bunlar da var, ama bu sayfa henüz gösteremiyor | Also at home, but this page cannot show it yet | Auch zuhause, aber diese Seite kann es noch nicht zeigen |
+| Device that has said nothing since the home was started | Evin başladığından beri ondan haber yok. | Nothing heard from it since your home was started. | Seit dem Start deines Zuhauses hat es sich nicht gemeldet. |
+| A button was pressed, and the device with this name has said nothing for ten seconds | {} tepki vermedi. Yeniden dene ya da elektriği var mı, kontrol et. | {} has not reacted. Try again, or check that it has power. | {} hat nicht reagiert. Versuche es noch einmal, oder prüfe, ob es Strom hat. |
 | Above everything, on every page: smoke | Duman! | Smoke! | Rauch! |
 | … what to do then | Herkes hemen evden çıksın ve kapıları arkasından kapatsın. Sonra itfaiyeyi arayın. | Everybody leave the house now, and close the doors behind you. Then call the fire service. | Geht jetzt alle aus dem Haus und schließt die Türen hinter euch. Ruft dann die Feuerwehr. |
 | … gas that burns | Havada gaz var! | Gas in the air! | Gas in der Luft! |

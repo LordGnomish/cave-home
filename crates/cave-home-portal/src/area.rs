@@ -132,6 +132,16 @@ impl Area {
 pub struct Home {
     areas: Vec<Area>,
     entities: Vec<Entity>,
+    unshown: Vec<Unshown>,
+}
+
+/// A device of a kind that no page can show yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unshown {
+    /// What the household calls it.
+    pub name: String,
+    /// The name of its room, if it is in one.
+    pub room: Option<String>,
 }
 
 impl Home {
@@ -160,6 +170,18 @@ impl Home {
             self.entities.push(entity);
         }
         self
+    }
+
+    /// Note a device that there is no tile for, so that the page can say so.
+    pub fn add_unshown(&mut self, device: Unshown) -> &mut Self {
+        self.unshown.push(device);
+        self
+    }
+
+    /// The devices that there is no tile for, in insertion order.
+    #[must_use]
+    pub fn unshown(&self) -> &[Unshown] {
+        &self.unshown
     }
 
     /// All rooms, in insertion order.

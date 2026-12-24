@@ -31,7 +31,7 @@ mod sign_out;
 mod warmth;
 
 use crate::alarm::Alarm;
-use crate::area::{Area, Domain, Entity, Home};
+use crate::area::{Area, Domain, Entity, Home, Unshown};
 use crate::card::Card;
 use crate::dashboard::Dashboard;
 use crate::html::{Attribute, Markup};
@@ -42,7 +42,7 @@ use crate::serving::{self, Address, field};
 use crate::theme::{Mode, Theme};
 use crate::together::Kinds;
 use crate::view_mode::ViewMode;
-use crate::viewmodel::{self, ActionKind, EntityState, OPENS, Tile};
+use crate::viewmodel::{self, ActionKind, EntityState, OPENS, Tile, UNHEARD};
 use crate::words::{self, Words};
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -299,9 +299,31 @@ impl Pages<'_> {
                     }
                     self.empty_rooms(main, view.home);
                 }
+                self.unshown(main, view.home.unshown());
             });
             self.below(body, &address);
         })
+    }
+
+    /// The names of what is in the home and has no tile. Whoever has just added a
+    /// robot would look for it otherwise.
+    fn unshown(&self, main: &mut Markup, devices: &[Unshown]) {
+        if devices.is_empty() {
+            return;
+        }
+        main.text_in("h2", &[], words::NOT_SHOWN.text(self.lang));
+        main.element("p", &[("class", "nothing")], |p| {
+            for (number, device) in devices.iter().enumerate() {
+                p.text(if number == 0 { "" } else { ", " });
+                let unnamed = words::DEVICE_WITHOUT_NAME.text(self.lang);
+                name_in(p, shown(&device.name, unnamed));
+                if let Some(room) = &device.room {
+                    p.text(" (");
+                    name_in(p, shown(room, words::ROOM_WITHOUT_NAME.text(self.lang)));
+                    p.text(")");
+                }
+            }
+        });
     }
 
     /// The links at the top of a page: to the home, and to `room` if what the
@@ -481,6 +503,7 @@ impl Pages<'_> {
                 ("data-lost", says(words::LOST)),
                 ("data-back", says(words::BACK)),
                 ("data-failed", says(words::FAILED)),
+                ("data-unheard", says(words::NOT_DONE)),
             ];
             html.element("body", &connection, |body| {
                 self.place_of_alarms(body);
@@ -677,6 +700,10 @@ impl Pages<'_> {
         if !status.is_empty() {
             about.text_in("p", &[("class", "status"), ANY_DIRECTION], &status);
         }
+        if state.text(UNHEARD).is_some() {
+            let hint = words::NEVER_HEARD.text(self.lang);
+            about.text_in("p", &[("class", "hint")], hint);
+        }
         if let (true, Some(hint)) = (silent, hint(entity.domain)) {
             about.text_in("p", &[("class", "hint")], hint.text(self.lang));
         }
@@ -859,6 +886,10 @@ fn looks(entity: &Entity, state: &EntityState, tile: &Tile) -> Vec<Attribute<'st
         (false, false) => "tile",
     };
     let mut attributes = vec![("class", class)];
+    if state.text("assumed_state").is_some() {
+        // It has nothing to say about what it is asked for.
+        attributes.push(("data-guess", "yes"));
+    }
     if matches!(entity.domain, Domain::Sensor | Domain::Climate) && !silent {
         attributes.push(("data-measures", "yes"));
     }

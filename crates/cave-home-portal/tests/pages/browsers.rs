@@ -413,3 +413,30 @@ fn a_row_does_without_gap() -> TestResult {
     assert_eq!(without, rows);
     Ok(())
 }
+
+/// A device that was asked and does nothing has its button as before. The page
+/// says so when the time for it is over, and not when the device has said
+/// anything. What cannot tell is not blamed.
+#[test]
+fn a_device_that_does_not_do_it_is_spoken_of() -> TestResult {
+    let script = script()?;
+    let (_, expect) = script
+        .split_once("const expect = ")
+        .ok_or("nobody waits for the device")?;
+    let (expect, _) = expect.split_once("\n  };").ok_or("no end")?;
+    assert!(expect.contains("body.dataset.unheard"), "{expect}");
+    assert!(expect.contains("}, inTime)"), "{expect}");
+    assert!(
+        expect.contains("dataset.connection !== \"open\""),
+        "{expect}"
+    );
+    // Whatever the home says of a device is an answer.
+    let (_, change) = script.split_once("const change = ").ok_or("no change")?;
+    let (first, _) = change.split_once("if (loading)").ok_or("no loading")?;
+    assert!(first.contains("unheard.delete(entity)"), "{first}");
+    // A slider does not go back before that is said.
+    let (_, hold) = script.split_once("const hold = ").ok_or("no hold")?;
+    let (hold, _) = hold.split_once("held.delete(control)").ok_or("no end")?;
+    assert!(hold.contains("unheard.has(entity)"), "{hold}");
+    Ok(())
+}

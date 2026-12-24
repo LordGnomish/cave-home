@@ -97,6 +97,11 @@ impl Changes {
         self.0.lock().get(id)?.since
     }
 
+    /// Whether the device `id` has said anything since the home was started.
+    pub fn has_heard(&self, id: &str) -> bool {
+        self.0.lock().contains_key(id)
+    }
+
     /// The sensors that have noticed a danger and have not said that it is over,
     /// in the order of their ids.
     pub fn dangers(&self) -> Vec<(String, Danger)> {
