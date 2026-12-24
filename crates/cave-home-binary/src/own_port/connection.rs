@@ -943,6 +943,36 @@ mod tests {
         Ok(())
     }
 
+    /// It would count as less than it takes. In pieces it can be had.
+    #[tokio::test(start_paused = true)]
+    async fn a_list_is_no_larger_than_what_an_address_can_have() -> TestResult {
+        let (port, close) = port_of("0.0.0.0", None)?;
+        let from: IpAddr = "192.0.2.7".parse()?;
+        let texts = GroupVersionResource::new("", "v1", "configmaps");
+        let letters = "\u{1}".repeat(1_000_000);
+        // Six megabytes each, and more than half of the room together.
+        for number in 0..=ANSWERS / 2 / 6_000_000 {
+            let name = format!("text-{number}");
+            let names = [("name", name.into()), ("namespace", "default".into())];
+            let object = [
+                ("metadata", cave_home_apiserver_rs::json::obj(names)),
+                ("text", Value::from(&*letters)),
+            ];
+            let object = cave_home_apiserver_rs::json::obj(object);
+            port.registry.lock().await.create(&texts, object)?;
+        }
+        for (query, status) in [("", 507), ("?limit=500", 200)] {
+            let open = (port.clone(), close.clone());
+            let mut connection = connect_as(from, open, 2 * ANSWERS);
+            let request = head(&format!("GET /api/v1/configmaps{query}"), "");
+            connection.program.write_all(request.as_bytes()).await?;
+            let (heard, _) = connection.rest().await?;
+            assert!(is_answer(&heard, status), "{query}");
+            assert!(heard.len() < ANSWERS / 2 + 1000, "{}", heard.len());
+        }
+        Ok(())
+    }
+
     /// Some letters take six in the answer and one in memory.
     #[tokio::test(start_paused = true)]
     async fn an_answer_that_became_large_needs_room_as_well() -> TestResult {
