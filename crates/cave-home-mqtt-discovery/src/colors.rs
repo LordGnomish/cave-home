@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Colors in the forms Home Assistant shows them in.
 //!
 //! The formulas are those of `homeassistant/util/color.py` (Apache-2.0), with

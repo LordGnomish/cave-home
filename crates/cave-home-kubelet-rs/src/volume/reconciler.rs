@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! `Reconciler` — drives `DesiredStateOfWorld` -> `ActualStateOfWorld`.
 //!
 //! Hand-port of `pkg/kubelet/volumemanager/reconciler/reconciler.go`
