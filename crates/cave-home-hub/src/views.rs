@@ -187,6 +187,25 @@ impl Areas<'_> {
         Ok(area)
     }
 
+    /// Have `names` as what the room `id` is called as well, in the place of
+    /// those from before. An empty one is left out.
+    ///
+    /// They are for a wish in words. [`by_name`](Self::by_name) does not go by
+    /// them.
+    ///
+    /// # Errors
+    /// [`Refused::NoRoom`]
+    pub fn set_other_names<'n>(
+        &self,
+        id: &str,
+        names: impl IntoIterator<Item = &'n str>,
+    ) -> Result<AreaEntry, Refused> {
+        let _turn = self.0.turn()?;
+        let area = self.0.known.write().name_area_as_well(id, names)?;
+        self.0.has_changed();
+        Ok(area)
+    }
+
     /// Remove the room `id`. What was in it is in no room then.
     ///
     /// # Errors

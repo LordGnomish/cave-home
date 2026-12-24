@@ -6,12 +6,23 @@ license.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 repository.workspace   = true
-description = "cave-home-voice — local-first voice intent engine: sentence-template grammar, multilingual (EN/DE/TR) intent matching, slot extraction, and action routing (the NLU core; STT/TTS/wake-word are ML/audio-bound and deferred per ADR-024)"
+description = "cave-home-voice — local-first voice intent engine: sentence-template grammar, multilingual (EN/DE/TR) intent matching, slot extraction, and action routing (the NLU core; what it understands is done by the running home; STT/TTS/wake-word are ML/audio-bound and deferred per ADR-024)"
 
 [package.metadata.cave-home]
 upstream    = "rhasspy/rhasspy + OpenVoiceOS/ovos-core (sentence-template intent matching, spec-based)"
 port-method = "spec-based"
 adr         = "ADR-024"
+
+[dependencies]
+# What a state is, and how a call ends.
+cave-home-automation = { path = "../cave-home-automation" }
+# The home that is spoken to, and what its devices can do.
+cave-home-hub        = { path = "../cave-home-hub" }
+serde_json           = "1"
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 
 [lints]
 workspace = true

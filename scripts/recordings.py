@@ -17,6 +17,7 @@ snapshots (`shown/<name>.json`). The README in each folder says what is left out
 """
 
 import ast
+import ipaddress
 import json
 import re
 import sys
@@ -37,11 +38,11 @@ OF_THE_NETWORK = {31, 42, 48, 49, 51, 52, 53, 54, 60, 62, 63, 70}
 SERIAL, UNIQUE_ID, PLACE = "0/40/15", "0/40/18", "0/40/6"
 
 
-def states(snapshots, wanted, is_left_out=lambda unique_id: False, by_unique_id=False):
-    """The states in `snapshots` of the tests that have `wanted` in brackets, but
-    for entities whose unique id `is_left_out`."""
+def states(snapshots, wanted, is_left_out=lambda unique_id: False, by_unique_id=False, files="*.ambr"):
+    """The states in the `files` in `snapshots`, of the tests that are called `wanted`
+    or have it in brackets, but for entities whose unique id `is_left_out`."""
     found, left_out, unique_ids = {}, set(), {}
-    for file in sorted(snapshots.glob("*.ambr")):
+    for file in sorted(snapshots.glob(files)):
         for name, body in BLOCK.findall(file.read_text(encoding="utf-8")):
             is_of_it = f"[{wanted}]" in name or f"[{wanted}-" in name
             if not is_of_it and not name.startswith(f"{wanted}["):
@@ -74,13 +75,23 @@ def states(snapshots, wanted, is_left_out=lambda unique_id: False, by_unique_id=
 # Hardware and network addresses that are nobody's, or everybody's: those of the
 # documentation, this computer, a mask, the group of all KNX devices, and what
 # stands for none.
-OURS_HARDWARE = re.compile(r"00005E0053|0{12}|AABBCCDDEEFF", re.I)
+OURS_HARDWARE = re.compile(r"00005E(?:FFFE)?0053[0-9A-F]+|(?:0{12}|0{16})|AABBCCDDEEFF", re.I)
 OURS_NETWORK = re.compile(
     r"(?:192\.0\.2|198\.51\.100|203\.0\.113|127\.0\.0)\.\d+|224\.0\.23\.12|0\.0\.0\.0|255(?:\.\d+){3}"
 )
+# That of the documentation, this computer, none, and the address that a device of
+# ours would give itself.
+OURS_IPV6 = [ipaddress.ip_network(one) for one in ("2001:db8::/32", "::/127", "fe80::200:5eff:fe00:5300/120")]
 OURS_SERIAL = re.compile(r"SN-\d{4}")
-HARDWARE = re.compile(r"(?<![0-9A-Fa-f:.-])(?:(?:[0-9A-Fa-f]{2}:){5,7}[0-9A-Fa-f]{2}|[0-9A-Fa-f]{12})(?![0-9A-Fa-f:])")
-AFTER_A_NAME = re.compile(r"(?<=[A-Za-z0-9]-)[0-9A-Fa-f]{12}$")
+# Six or eight times two digits, or all of them in a row.
+HARDWARE = re.compile(
+    r"(?<![0-9A-Fa-f:.-])(?:(?:[0-9A-Fa-f]{2}[:-]){5}(?:(?:[0-9A-Fa-f]{2}[:-]){2})?[0-9A-Fa-f]{2}"
+    r"|[0-9A-Fa-f]{16}|[0-9A-Fa-f]{12})(?![0-9A-Fa-f:-])"
+)
+AFTER_A_NAME = re.compile(r"(?<=[A-Za-z0-9]-)(?:[0-9A-Fa-f]{16}|[0-9A-Fa-f]{12})(?![0-9A-Fa-f:-])")
+IPV6 = re.compile(r"(?<![\w:.])[0-9A-Fa-f:]*:[0-9A-Fa-f:]*:[0-9A-Fa-f:]*(?![\w:])")
+# "serial", "serialNumber", "serial_no", "sn".
+SERIAL_FIELD = re.compile(r"serial[_-]?(?:n(?:o|r|um|umber))?|sn", re.I)
 UUID = re.compile(r"\b[0-9a-z]{8}(?:-[0-9a-z]{4}){3}-[0-9a-z]{12}\b", re.I)
 NETWORK = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
 
@@ -99,13 +110,26 @@ def left_over(said, field=""):
     elif isinstance(said, str):
         text = UUID.sub("", said)
         for found in HARDWARE.findall(text) + AFTER_A_NAME.findall(text):
-            if not OURS_HARDWARE.match(found.replace(":", "")):
+            if not OURS_HARDWARE.fullmatch(re.sub("[:-]", "", found)):
                 yield f"the hardware address {found}"
+        for found in IPV6.findall(HARDWARE.sub("", text)):
+            if is_not_our_ipv6(found):
+                yield f"the address {found}"
         for found in NETWORK.findall(text):
             if not OURS_NETWORK.fullmatch(found) and found not in VERSIONS:
                 yield f"the address {found}"
-        if field == "serial" and said and not OURS_SERIAL.fullmatch(said):
+    if isinstance(said, (str, int)) and not isinstance(said, bool) and SERIAL_FIELD.fullmatch(field):
+        if said != "" and not OURS_SERIAL.fullmatch(str(said)):
             yield f"the serial number {said}"
+
+
+def is_not_our_ipv6(found):
+    """Whether `found` is an address, and not a time say, and somebody could have it."""
+    try:
+        address = ipaddress.IPv6Address(found)
+    except ValueError:
+        return False
+    return not any(address in ours for ours in OURS_IPV6)
 
 
 # The hardware of the Aqara U200.
@@ -180,9 +204,11 @@ PLACES = {
     "tz": "UTC",
 }
 
-# What Home Assistant has left of the devices somebody has: a hardware address, the end
-# of another one in a topic, and where devices of the maker have sent their logs.
+# What Home Assistant has left of the devices somebody has: addresses made
+# from a hardware address, one of those, the end of another one in a topic, and
+# where devices of the maker have sent their logs.
 LEFT = [
+    (r"\b(?:fe80|fd00)::[0-9a-f:]+(?=[\"/])", "fe80::200:5eff:fe00:5301"),
     (r"\b(?:[0-9A-F]{2}:){5}[0-9A-F]{2}(?=\")", "00:00:5E:00:53:01"),
     (r"(?<=shellies-gen3/)(shelly-[\w-]+-)[0-9a-f]{6,12}(?=\")", r"\g<1>005301"),
     (r'("udp": \{\s*"addr": ")[\d.]+', r"\g<1>192.0.2.20"),
@@ -247,15 +273,26 @@ def vicare(core, out, names):
         write(out / f"shown/{name}.json", {k: v for k, v in shown.items() if k.startswith("sensor.")})
 
 
+# What a strip has in both homes: its lights, the light for the night, the speed and
+# the intensity of its effects, and the palettes.
+OF_A_STRIP = re.compile(r"light\.|number\.|switch\..*_nightlight$|select\..*_color_palette$")
+
+
 def wled(core, out, names):
-    """What a strip says about itself, and the lights that Home Assistant shows."""
+    """What a strip says about itself, and what Home Assistant shows of it that is here
+    as well."""
     tests = core / "tests/components/wled"
     for name in names:
         text = (tests / f"fixtures/{name}.json").read_text(encoding="utf-8")
         said = json.loads(text.replace("aabbccddeeff", "00005e005301"))
         write(out / f"devices/{name}.json", without_places(said))
         shown = states(tests / "snapshots", name)
-        write(out / f"shown/{name}.json", {k: v for k, v in shown.items() if k.startswith("light.")})
+        if name == "rgb":
+            # The strip of the tests that do not say which.
+            for file in ("test_number.ambr", "test_select.ambr"):
+                shown |= states(tests / "snapshots", "test_snapshots", files=file)
+        shown = {key: shown[key] for key in sorted(shown) if OF_A_STRIP.match(key)}
+        write(out / f"shown/{name}.json", shown)
 
 
 def knx(core, out, _):
