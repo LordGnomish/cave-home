@@ -230,7 +230,7 @@ fn records_of_another_class_are_left_out() -> TestResult {
     let mut bytes = answers(1);
     bytes.extend(b"\x01h\x05local\x00");
     bytes.extend(rest(1, 3, 60, &[192, 0, 2, 1]));
-    assert!(Message::read(&bytes)?.records.is_empty());
+    assert_eq!(Message::read(&bytes)?.records, []);
     Ok(())
 }
 

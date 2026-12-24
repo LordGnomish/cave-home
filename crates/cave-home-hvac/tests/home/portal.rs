@@ -55,6 +55,8 @@ pub struct Model {
     pub gateway: Option<&'static str>,
     /// It does not answer questions that begin like this for the account.
     pub not_paid_for: Option<&'static str>,
+    /// The id of a second heat pump, about which it does not say anything.
+    pub another: Option<&'static str>,
     /// How often somebody has asked for tokens.
     pub token_requests: u32,
     pub lasts: i64,
@@ -209,6 +211,7 @@ pub fn winter() -> Model {
         token_error: None,
         gateway: Some(GATEWAY),
         not_paid_for: None,
+        another: None,
         token_requests: 0,
         lasts: 3600,
         is_rotating: true,
@@ -471,11 +474,14 @@ fn answer(model: &mut Model, method: &str, path: &str, access: Option<&str>, bod
             );
         }
         if path == "/equipment/installations?includeGateways=true" {
-            let devices = json!([
+            let mut devices = json!([
                 { "id": "gateway", "modelId": "Heatbox2", "status": "Online", "deviceType": "vitoconnect" },
                 { "id": "0", "modelId": "E3_Vitocal_250A", "status": model.status, "deviceType": "heating" },
                 { "id": "../0", "modelId": "Odd", "status": "Online", "deviceType": "heating" },
             ]);
+            if let Some(id) = model.another {
+                devices[2] = json!({ "id": id, "modelId": "Other", "deviceType": "heating" });
+            }
             let gateways = model.gateway.into_iter();
             let gateways =
                 gateways.map(|serial| json!({ "serial": serial, "devices": devices.clone() }));

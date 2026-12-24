@@ -4,8 +4,8 @@
 //!
 //! The names and the units are those of Home Assistant, release 2026.5.2
 //! (Apache-2.0): `const.py` and `__init__.py` of the components
-//! `binary_sensor`, `button`, `cover`, `event`, `number`, `sensor` and
-//! `switch`, and `strings.json` for the names that are shown.
+//! `binary_sensor`, `button`, `cover`, `event`, `humidifier`, `number`,
+//! `sensor`, `switch`, `update` and `valve`, and `strings.json` for the names that are shown.
 
 /// The classes of a switch.
 pub const SWITCH: [&str; 2] = ["outlet", "switch"];
@@ -14,6 +14,15 @@ pub const SWITCH: [&str; 2] = ["outlet", "switch"];
 pub const COVER: [&str; 10] = [
     "awning", "blind", "curtain", "damper", "door", "garage", "gate", "shade", "shutter", "window",
 ];
+
+/// The classes of a valve.
+pub const VALVE: [&str; 2] = ["gas", "water"];
+
+/// The classes of a humidifier.
+pub const HUMIDIFIER: [&str; 2] = ["dehumidifier", "humidifier"];
+
+/// The classes of an update.
+pub const UPDATE: [&str; 1] = ["firmware"];
 
 /// The classes of a button.
 pub const BUTTON: [&str; 3] = ["identify", "restart", "update"];

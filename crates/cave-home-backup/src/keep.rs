@@ -161,11 +161,7 @@ mod tests {
         let old: Timestamp = "2020-05-05T02:00:00Z".parse()?;
         let now: Timestamp = "2027-05-05T02:00:00Z".parse()?;
         let there = BTreeSet::from([old, now]);
-        assert!(
-            Keep::default()
-                .too_many(&there, now, &TimeZone::UTC)
-                .is_empty()
-        );
+        assert_eq!(Keep::default().too_many(&there, now, &TimeZone::UTC), []);
         let nothing = Keep {
             daily: 0,
             weekly: 0,
@@ -198,11 +194,7 @@ mod tests {
         let future = (1..=30).map(|day| now + days(day));
         let past = (0..7).map(|day| now - days(day));
         let there: BTreeSet<Timestamp> = future.chain(past).collect();
-        assert!(
-            Keep::default()
-                .too_many(&there, now, &TimeZone::UTC)
-                .is_empty()
-        );
+        assert_eq!(Keep::default().too_many(&there, now, &TimeZone::UTC), []);
         Ok(())
     }
 }

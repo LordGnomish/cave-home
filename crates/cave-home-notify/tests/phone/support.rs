@@ -12,7 +12,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tokio::time::{sleep, timeout};
 
@@ -35,8 +35,12 @@ pub async fn within<F: Future>(step: F) -> Result<F::Output, TestError> {
 pub async fn at_most<F: Future>(limit: Duration, step: F) -> Result<F::Output, TestError> {
     const STEP: Duration = Duration::from_millis(5);
     let over = async {
-        for _ in 0..limit.as_millis() / STEP.as_millis() {
+        // A step takes a little longer than it says, and is counted as long as it was.
+        let mut left = limit;
+        while !left.is_zero() {
+            let began = Instant::now();
             sleep(STEP).await;
+            left = left.saturating_sub(began.elapsed().min(2 * STEP));
         }
     };
     tokio::select! {
