@@ -82,6 +82,8 @@
     const isRead = question && question.open;
     place.textContent = "";
     place.appendChild(tile);
+    // What stands above everything moves everything.
+    if (place.id === "alarm") moved = performance.now();
     if (captions() !== before) {
       // The device has done what it was asked for, or somebody was faster.
       settle(place);
@@ -179,9 +181,13 @@
   // with the moment of that. The home takes a wish at once, and whether the
   // device does it is another matter.
   const unheard = new Map();
-  // Of these nobody can tell: a scene, "stop", and what only guesses how it is.
+  // Of these nobody can tell: a scene, "stop", the next track, louder where nobody
+  // knows how loud it is, a speed that a fan has already, and what only guesses how
+  // it is.
+  const untold = ["run", "stop", "stop_slats", "next", "previous", "louder", "quieter"];
   const isTold = (form, place) =>
-    !["run", "stop", "stop_slats"].includes(new FormData(form).get("action")) &&
+    !untold.includes(new FormData(form).get("action")) &&
+    !form.querySelector("[aria-pressed=true]") &&
     !place.querySelector("[data-guess]");
   const expect = (form) => {
     const place = form.closest("[data-entity]");
@@ -192,8 +198,10 @@
     setTimeout(() => {
       if (unheard.get(entity) !== since) return;
       unheard.delete(entity);
-      // Without the stream the page could not have heard it either.
-      if (body.dataset.connection !== "open") return;
+      // Without the stream the page could not have heard it either. A phone may
+      // have slept meanwhile.
+      check();
+      if (!stream || body.dataset.connection !== "open") return;
       const name = place.querySelector("h1, h3");
       if (name) tell(body.dataset.unheard.replace("{}", () => name.textContent));
     }, form.dataset.moves ? onTheWay : inTime);
@@ -304,6 +312,8 @@
     const fresh = page.querySelector("main");
     const main = document.querySelector("main");
     if (!fresh) return;
+    // What has come of a wish is on this page, and the home does not say it again.
+    unheard.clear();
     const [alarm, danger] = [document, page].map((one) => one.getElementById("alarm"));
     if (!has(alarm, danger.innerHTML)) put(alarm, danger.firstElementChild);
     document.title = page.title;
@@ -647,7 +657,8 @@
   const hold = (control) => {
     clearTimeout(held.get(control));
     const wait = () => {
-      const { entity } = control.closest("[data-entity]").dataset;
+      // One that is not on the page any more is for no device.
+      const { entity } = (control.closest("[data-entity]") || control).dataset;
       // It does not go back without a word.
       if (finger || sending || chosen.size > 0 || unheard.has(entity)) {
         hold(control);

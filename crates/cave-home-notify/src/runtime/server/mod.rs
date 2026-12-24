@@ -209,7 +209,9 @@ impl Server {
         let writes = method == Method::POST || method == Method::PUT;
         match path.as_slice() {
             _ if method == Method::OPTIONS => return Ok(options()),
-            ["v1", "health"] if is_get => return Ok(json(&json!({ "healthy": true }))),
+            ["v1", "health"] if is_get => {
+                return Ok(json(&json!({ "healthy": true, "role": "active" })));
+            }
             ["v1", "config"] if is_get => return Ok(self.information()),
             ["v1", "answer"] if writes => return self.press(body, from).await,
             _ => {}
@@ -231,10 +233,11 @@ impl Server {
             ),
             _ => return Err(Refusal::not_found()),
         };
+        act.has_names()?;
         let caller = self.sign_in(&Params::of(request), from).await?;
         self.count_request(&caller)?;
         match act {
-            Act::PublishJson => self.publish_json(body, &caller).await,
+            Act::PublishJson => self.publish_json(request, body, &caller).await,
             Act::Publish(topic, sequence) => {
                 self.may_write(&caller, topic)?;
                 self.publish(request, body, topic, sequence).await
@@ -278,6 +281,7 @@ impl Server {
     }
 
     fn may_write(&self, caller: &Caller, topic: &str) -> Result<(), Refusal> {
+        is_no_page(topic)?;
         if self.access.may_write(topic, caller.account()) {
             Ok(())
         } else {
@@ -289,10 +293,11 @@ impl Server {
     /// all of them.
     fn may_read(&self, caller: &Caller, list: &str) -> Result<Vec<String>, Refusal> {
         let mut topics = Vec::new();
-        for topic in list.split(',').filter(|topic| !topic.is_empty()) {
-            if Topic::new(topic).is_err() {
-                return Err(Refusal::not_found());
-            }
+        if !list.split(',').all(is_name) {
+            return Err(Refusal::not_found());
+        }
+        for topic in list.split(',') {
+            is_no_page(topic)?;
             if !self.access.may_read(topic, caller.account()) {
                 return Err(Refusal::forbidden());
             }
@@ -300,9 +305,6 @@ impl Server {
             if !topics.iter().any(|known| known == topic) {
                 topics.push(topic.to_owned());
             }
-        }
-        if topics.is_empty() {
-            return Err(Refusal::not_found());
         }
         Ok(topics)
     }
@@ -365,10 +367,42 @@ enum Act<'p> {
     Listen(&'p str, listen::Form),
 }
 
+impl Act<'_> {
+    /// Topics and messages have names, or there is nothing at this address.
+    fn has_names(&self) -> Result<(), Refusal> {
+        let has = match self {
+            // Asked with those who may.
+            Self::PublishJson | Self::Check(_) | Self::Listen(..) => true,
+            Self::Publish(topic, sequence) => is_name(topic) && sequence.is_none_or(is_name),
+            Self::Delete(topic, sequence) | Self::Clear(topic, sequence) => {
+                is_name(topic) && is_name(sequence)
+            }
+        };
+        if has {
+            Ok(())
+        } else {
+            Err(Refusal::not_found())
+        }
+    }
+}
+
+fn is_name(text: &str) -> bool {
+    Topic::new(text).is_ok()
+}
+
+fn is_no_page(topic: &str) -> Result<(), Refusal> {
+    if super::settings::PAGES.contains(&topic) {
+        Err(Refusal::page())
+    } else {
+        Ok(())
+    }
+}
+
 /// What a page of another server may ask for.
 fn options() -> Reply {
     let mut reply = good("text/plain", empty());
     let headers = reply.headers_mut();
+    headers.remove(header::CONTENT_TYPE);
     let methods = header::HeaderValue::from_static("GET, PUT, POST, DELETE");
     headers.insert(header::ACCESS_CONTROL_ALLOW_METHODS, methods);
     let any = header::HeaderValue::from_static("*, Authorization");

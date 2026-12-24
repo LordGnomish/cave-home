@@ -129,6 +129,46 @@ fn what_people_come_in_by_asks_before_it_opens() -> TestResult {
     Ok(())
 }
 
+/// Nobody is to read that a door is closed when it does not say so itself. Where it
+/// is may be from before.
+#[test]
+fn a_door_is_closed_only_when_it_says_so() -> TestResult {
+    for (state, position, of_a_door, of_a_blind) in [
+        ("open", 0.0, "Open", "Closed"),
+        ("unknown", 0.0, "Unknown", "Closed"),
+        ("closed", 0.0, "Closed", "Closed"),
+        ("closed", 40.0, "Open", "Open"),
+        ("unknown", 40.0, "Open", "Open"),
+    ] {
+        let classes = [
+            ("garage", of_a_door),
+            ("hatch", of_a_door),
+            ("blind", of_a_blind),
+        ];
+        for (class, says) in classes {
+            let state = cover(state, class)
+                .with_number("position", position)
+                .with_number("supported_features", 15.0);
+            for place in [
+                tile(Domain::Cover, &state, Lang::En)?,
+                panel(Domain::Cover, &state, Lang::En)?,
+            ] {
+                let status = place.all_with_class("status");
+                let status = status.first().ok_or("no status")?;
+                assert_eq!(status.words(), says, "{state:?}");
+            }
+            // It can be closed as long as it is not.
+            let panel = panel(Domain::Cover, &state, Lang::En)?;
+            let forms = panel.all("form").into_iter();
+            let mut forms = forms.filter(|form| sent(form).get("action") == Some(&"close"));
+            let button = forms.next().ok_or("nothing closes it")?.only("button")?;
+            let is_done = button.get("aria-disabled").is_some();
+            assert_eq!(is_done, says == "Closed", "{state:?}");
+        }
+    }
+    Ok(())
+}
+
 /// A garage door on a relay often says nothing. It is not to open with one press
 /// because of that, and neither is one with a word that nobody knows.
 #[test]

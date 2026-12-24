@@ -7,7 +7,7 @@
 //! a change is that it says something else.
 
 use cave_home_hub::{Event, State};
-use cave_home_portal::alarm::Danger;
+use cave_home_portal::alarm::{Danger, NO_DANGER};
 use parking_lot::Mutex;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -27,10 +27,12 @@ struct Said {
 }
 
 /// What the sensor `id` that says `state` has noticed, if that is dangerous.
-/// `class` is its device class.
-fn danger(id: &str, state: &str, class: &Value) -> Option<Danger> {
+/// `says` has its attributes.
+fn danger<'a>(id: &str, state: &str, says: impl Fn(&str) -> Option<&'a Value>) -> Option<Danger> {
     let is_on = state == "on" && id.starts_with("binary_sensor.");
-    Danger::of_class(class.as_str().filter(|_| is_on)?)
+    let is_none = says(NO_DANGER) == Some(&Value::Bool(false));
+    let class = says("device_class")?.as_str()?;
+    Danger::of_class(class).filter(|_| is_on && !is_none)
 }
 
 /// What a device has not said itself, in the words of the home: nobody knows how
@@ -46,10 +48,9 @@ impl Changes {
                 let first = Said {
                     state: state.state.clone(),
                     since: None,
-                    danger: state
-                        .attributes
-                        .get("device_class")
-                        .and_then(|class| danger(&state.entity_id, &state.state, class)),
+                    danger: danger(&state.entity_id, &state.state, |name| {
+                        state.attributes.get(name)
+                    }),
                 };
                 said.entry(state.entity_id.clone()).or_insert(first);
             }
@@ -71,8 +72,8 @@ impl Changes {
         if NOTHING.contains(&state) {
             return;
         }
-        let class = &event.data["new_state"]["attributes"]["device_class"];
-        let danger = danger(id, state, class);
+        let says = &event.data["new_state"]["attributes"];
+        let danger = danger(id, state, |name| says.get(name));
         match said.get_mut(id) {
             Some(before) if before.state == state => before.danger = danger,
             Some(before) => {

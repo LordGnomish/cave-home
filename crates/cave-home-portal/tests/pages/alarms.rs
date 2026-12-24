@@ -36,6 +36,7 @@ fn every_page(lang: Lang, alarms: &[Alarm]) -> Result<Vec<Element>, String> {
             dashboard: &auto_dashboard(&home, lang),
             states: &states,
             mode: ViewMode::default(),
+            has_energy: false,
             device_sign_in: DEVICE_SIGN_IN,
         }),
         pages.room(&RoomView {

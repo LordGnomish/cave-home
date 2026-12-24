@@ -7,6 +7,9 @@
 
 use crate::words::{self, Words};
 
+/// The attribute with which a sensor says `false` when what it notices is none.
+pub const NO_DANGER: &str = "danger";
+
 /// A danger, the one that takes least time first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Danger {
@@ -34,8 +37,12 @@ impl Danger {
 
     /// What a sensor of this `class` that is on has noticed, of the device
     /// classes of Home Assistant
-    /// (`homeassistant/components/binary_sensor/__init__.py`,
-    /// `BinarySensorDeviceClass`, release 2026.5.2). `None` if that can wait.
+    /// (`homeassistant/components/binary_sensor/const.py`,
+    /// `BinarySensorDeviceClass`, release 2026.12.3). `None` if that can wait.
+    ///
+    /// `moisture` is whatever is wet, and `gas` any gas. A sensor for rain, for the
+    /// soil of a garden or for stale air has one of them as well, and says
+    /// [`NO_DANGER`].
     #[must_use]
     pub fn of_class(class: &str) -> Option<Self> {
         match class {

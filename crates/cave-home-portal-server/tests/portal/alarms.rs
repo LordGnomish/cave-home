@@ -94,6 +94,18 @@ async fn only_what_cannot_wait_is_a_danger() -> TestResult {
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
     let mut browser = hub.signed_in("en").await?;
+    // It rains, or the air is stale.
+    for class in ["moisture", "gas"] {
+        let says = json!({ "device_class": class, "danger": false });
+        let id = hub.add("binary_sensor", "Ding", Some(("on", says.clone())))?;
+        for _ in 0..2 {
+            let page = browser.get("/").await?.body;
+            assert!(!page.contains("<strong>"), "{class}: {page}");
+            hub.report(&id, "off", says.clone())?;
+            hub.report(&id, "on", says.clone())?;
+        }
+        hub.home.remove_entity(&id)?;
+    }
     for (domain, class, says) in [
         ("binary_sensor", "gas", Some("Gas in the air!")),
         ("binary_sensor", "carbon_monoxide", Some("Poisonous gas")),

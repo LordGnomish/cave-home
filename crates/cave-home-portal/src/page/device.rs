@@ -779,7 +779,7 @@ impl Pages<'_> {
 
 /// A number in percent. The sign is where the language has it, and `{}` where
 /// the number is.
-const fn in_percent(lang: Lang) -> &'static str {
+pub(super) const fn in_percent(lang: Lang) -> &'static str {
     match lang {
         Lang::En => "{}%",
         // A space that does not end a line.

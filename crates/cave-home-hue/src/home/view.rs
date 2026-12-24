@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 // Copyright 2026 cave-home contributors
 // Source: home-assistant/core homeassistant/components/hue/v2/{entity,device,group,sensor,binary_sensor,hue_event}.py
 // Source: home-assistant/core homeassistant/components/hue/switch.py

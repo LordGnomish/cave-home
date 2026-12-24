@@ -10,6 +10,7 @@
 //! [`rename`]) open the files themselves, while the home does not run: one
 //! program at a time has them.
 
+use cave_home_energy::EnergyConfig;
 use cave_home_history::recorder::is_private;
 use cave_home_history::store::{FOLDER_NAME, History, HistoryError, Settings, Span, split};
 use std::fmt;
@@ -36,6 +37,9 @@ struct Shared {
     /// `None` as long as the home does not remember anything.
     history: RwLock<Option<Arc<History>>>,
     asking: Arc<Semaphore>,
+    /// Which counters stand for which part of the house, `None` as long as the
+    /// home does not count its energy.
+    house: RwLock<Option<EnergyConfig>>,
 }
 
 impl Default for Shared {
@@ -43,6 +47,7 @@ impl Default for Shared {
         Self {
             history: RwLock::default(),
             asking: Arc::new(Semaphore::new(AT_ONCE)),
+            house: RwLock::default(),
         }
     }
 }
@@ -77,24 +82,50 @@ impl Memory {
     /// # Errors
     /// There is nothing to show, for one of two reasons.
     pub async fn page(&self, id: &str, span: Span, now: i64) -> Result<String, NoPage> {
+        let id = id.to_owned();
+        let page = self.ask(move |history| {
+            let page = history.page(&id, span, now);
+            page.map(|page| page.to_json())
+        });
+        page.await?.ok_or(NoPage::NotRemembered)
+    }
+
+    /// What `question` finds in the history, once it is its turn.
+    ///
+    /// # Errors
+    /// There is no history, or too many ask.
+    pub(crate) async fn ask<T: Send + 'static>(
+        &self,
+        question: impl FnOnce(&History) -> T + Send + 'static,
+    ) -> Result<T, NoPage> {
         let turn = timeout(PATIENCE, self.0.asking.clone().acquire_owned()).await;
         // Nobody closes it.
         let turn = turn.map_err(|_| NoPage::Busy)?.map_err(|_| NoPage::Busy)?;
         let history = self.history().ok_or(NoPage::NotRemembered)?;
-        let id = id.to_owned();
         let answer = tokio::task::spawn_blocking(move || {
-            let page = history.page(&id, span, now).map(|page| page.to_json());
+            let answer = question(&history);
             // Also if nobody waits for it any more, it is over only now.
             drop((history, turn));
-            page
+            answer
         });
-        let page = answer.await.map_err(|_| NoPage::Busy)?;
-        page.ok_or(NoPage::NotRemembered)
+        answer.await.map_err(|_| NoPage::Busy)
     }
 
     fn history(&self) -> Option<Arc<History>> {
         let history = self.0.history.read();
         history.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// The home counts its energy with these counters from now on, or no longer.
+    pub(crate) fn counts_with(&self, house: Option<EnergyConfig>) {
+        *self.0.house.write().unwrap_or_else(PoisonError::into_inner) = house;
+    }
+
+    /// The counters of the house, if the home counts its energy and remembers it.
+    pub(crate) fn house(&self) -> Option<EnergyConfig> {
+        self.history()?;
+        let house = self.0.house.read();
+        house.unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// The home remembers with this from now on, or no longer.
@@ -116,7 +147,7 @@ pub fn remove(folder: &Path, id: &str) -> Result<String, String> {
     let history = open(folder, id)?;
     history
         .remove(id)
-        .map_err(|reason| not_all(folder, reason))?;
+        .map_err(|reason| not_all(folder, &history, reason))?;
     Ok(format!(
         "Your home does not remember anything about `{id}` any more. If the device is still \
          there, it begins anew with the next start: leave it out in `configuration.yaml` if you \
@@ -144,7 +175,7 @@ pub fn rename(folder: &Path, from: &str, to: &str) -> Result<String, String> {
     }
     let history = open(folder, from)?;
     let moved = history.rename(from, to);
-    moved.map_err(|reason| not_all(folder, reason))?;
+    moved.map_err(|reason| not_all(folder, &history, reason))?;
     Ok(format!(
         "What your home remembers about `{from}` belongs to `{to}` now."
     ))
@@ -200,9 +231,18 @@ fn for_its_user(folder: &Path) -> String {
     )
 }
 
-fn not_all(folder: &Path, reason: std::io::Error) -> String {
+/// What to say when not all of it could be done. It goes on with the next start
+/// if the order at least is on the disk.
+fn not_all(folder: &Path, history: &History, reason: std::io::Error) -> String {
     let folder = folder.join(FOLDER_NAME);
-    HistoryError::NotMoved { folder, reason }.to_string()
+    match history.save() {
+        Ok(()) => HistoryError::NotMoved { folder, reason }.to_string(),
+        Err(reason) => format!(
+            "nothing was changed: the history of your home in `{}` cannot be written ({reason}) — \
+             make some room on the disk, and give the command again",
+            folder.display()
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -323,6 +363,55 @@ mod tests {
         }
         remove(&place.0, "light.stairs")?;
         assert_eq!(states("light.stairs")?, 0);
+        Ok(())
+    }
+
+    /// Something else has the names of the next files, all but that of the
+    /// first one if it `spares` that.
+    fn block(place: &Place, spares: bool) -> Result<Vec<PathBuf>, Box<dyn std::error::Error>> {
+        let folder = place.0.join(FOLDER_NAME);
+        let mut last = 0;
+        for file in std::fs::read_dir(&folder)? {
+            let name = file?.file_name().into_string().unwrap_or_default();
+            let number = name.rsplit('-').next().and_then(|n| n.parse().ok());
+            last = last.max(number.unwrap_or(0));
+        }
+        let first = last + if spares { 2 } else { 1 };
+        let paths = (first..first + 200).map(|n: u64| folder.join(format!("unfinished-{n}")));
+        let paths: Vec<PathBuf> = paths.collect();
+        for path in &paths {
+            std::fs::create_dir(path)?;
+        }
+        Ok(paths)
+    }
+
+    #[test]
+    fn whoever_has_no_room_hears_whether_it_goes_on() -> TestResult {
+        for (is_told, expected) in [(false, "nothing was changed"), (true, "goes on by itself")] {
+            let place = Place::new()?;
+            let history = place.history()?;
+            // Something that stays, and has to be written anew.
+            history.record(&[Change {
+                entity_id: "light.stairs".into(),
+                at: NOW,
+                value: Value::Word("on".into()),
+                description: None,
+            }]);
+            history.save()?;
+            drop(history);
+            let blocked = block(&place, is_told)?;
+            let said = remove(&place.0, "light.hall");
+            assert!(
+                said.as_ref().is_err_and(|why| why.contains(expected)),
+                "{said:?}"
+            );
+            for path in blocked {
+                std::fs::remove_dir(path)?;
+            }
+            let history = History::open(&place.0, &Settings::default())?;
+            let states = history.states(&["light.hall"], 0, i64::MAX).remove(0);
+            assert_eq!(states.changes.is_empty(), is_told, "{expected}");
+        }
         Ok(())
     }
 }

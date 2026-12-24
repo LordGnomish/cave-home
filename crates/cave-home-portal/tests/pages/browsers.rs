@@ -432,6 +432,26 @@ fn a_device_that_does_not_do_it_is_spoken_of() -> TestResult {
         expect.contains("dataset.connection !== \"open\""),
         "{expect}"
     );
+    // A phone that has slept has heard nothing.
+    assert!(expect.contains("check();"), "{expect}");
+    // A speed that a fan has already changes nothing, and what does not say how loud
+    // it is does not say it then either.
+    let (_, told) = script.split_once("const untold = ").ok_or("all is told")?;
+    let (told, _) = told.split_once("const expect = ").ok_or("no end")?;
+    for one in [
+        "\"run\"",
+        "\"stop\"",
+        "\"louder\"",
+        "\"quieter\"",
+        "[aria-pressed=true]",
+        "[data-guess]",
+    ] {
+        assert!(told.contains(one), "{one}: {told}");
+    }
+    // What stands on a page that was loaded since is one as well.
+    let (_, take) = script.split_once("const take = ").ok_or("no page")?;
+    let (take, _) = take.split_once("\n  };").ok_or("no end")?;
+    assert!(take.contains("unheard.clear()"), "{take}");
     // Whatever the home says of a device is an answer.
     let (_, change) = script.split_once("const change = ").ok_or("no change")?;
     let (first, _) = change.split_once("if (loading)").ok_or("no loading")?;
@@ -440,6 +460,24 @@ fn a_device_that_does_not_do_it_is_spoken_of() -> TestResult {
     let (_, hold) = script.split_once("const hold = ").ok_or("no hold")?;
     let (hold, _) = hold.split_once("held.delete(control)").ok_or("no end")?;
     assert!(hold.contains("unheard.has(entity)"), "{hold}");
+    Ok(())
+}
+
+/// An alarm above the page moves every button. Whoever was about to press one
+/// presses nothing then, and not the one that is there now.
+#[test]
+fn a_press_does_not_count_while_an_alarm_moves_the_page() -> TestResult {
+    let script = script()?;
+    let (_, put) = script.split_once("const put = ").ok_or("no tile")?;
+    let (put, _) = put.split_once("\n  };").ok_or("no end")?;
+    let moves = "if (place.id === \"alarm\") moved = performance.now();";
+    assert!(put.contains(moves), "{put}");
+    let (_, click) = script
+        .split_once("\"click\", (event) => {")
+        .ok_or("no press")?;
+    let (first, _) = click.split_once("return;").ok_or("no end")?;
+    assert!(first.contains("performance.now() - moved < "), "{first}");
+    assert!(first.contains("event.preventDefault()"), "{first}");
     Ok(())
 }
 

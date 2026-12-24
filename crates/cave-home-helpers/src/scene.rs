@@ -307,6 +307,14 @@ mod tests {
                 Some(json!(["cover.a"])),
             ),
             (
+                json!({ "cover.a": { "state": "closed", "current_position": "30" } }),
+                Some(json!(["cover.a"])),
+            ),
+            (
+                json!({ "cover.a": { "state": "closed", "current_tilt_position": 30 } }),
+                Some(json!(["cover.a"])),
+            ),
+            (
                 json!({ "lock.b": "unlocked", "lock.a": "open", "light.a": "on" }),
                 Some(json!(["lock.a", "lock.b"])),
             ),

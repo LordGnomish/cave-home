@@ -24,6 +24,7 @@
 
 mod alarm;
 mod device;
+mod energy;
 mod names;
 mod player;
 mod question;
@@ -51,6 +52,7 @@ use std::fmt::Write;
 
 pub(crate) use alarm::ALARM;
 pub use device::DeviceView;
+pub use energy::{Column, Energies, Part, Time, When};
 pub use room::RoomView;
 
 /// From this many rooms on, the page begins with links to them. Fewer are
@@ -96,6 +98,8 @@ pub struct HomeView<'a> {
     pub states: &'a HashMap<String, EntityState>,
     /// Who is looking. The page only has what [`Dashboard::for_mode`] leaves.
     pub mode: ViewMode,
+    /// Whether there is a page about its energy.
+    pub has_energy: bool,
     /// For the page of a home without a device.
     pub device_sign_in: DeviceSignIn<'a>,
 }
@@ -309,6 +313,12 @@ impl Pages<'_> {
         self.document(&self.theme.brand, Some(&address), |body| {
             body.element("header", &[], |header| {
                 header.text_in("h1", &[ANY_DIRECTION], &self.theme.brand);
+                if view.has_energy {
+                    let label = words::ENERGY.text(self.lang);
+                    header.element("nav", &[("aria-label", label)], |nav| {
+                        nav.text_in("a", &[("href", serving::ENERGY)], label);
+                    });
+                }
             });
             body.element("main", &[], |main| {
                 if sections.is_empty() {

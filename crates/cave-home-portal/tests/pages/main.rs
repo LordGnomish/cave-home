@@ -9,6 +9,7 @@
 mod alarms;
 mod browsers;
 mod device;
+mod energy;
 mod entrances;
 mod fan;
 mod home;
@@ -226,6 +227,7 @@ fn page_of(home: &Home, states: &States, lang: Lang) -> Result<html::Element, St
         dashboard: &auto_dashboard(home, lang),
         states,
         mode: ViewMode::resident(Surface::Portal),
+        has_energy: false,
         device_sign_in: DEVICE_SIGN_IN,
     };
     html::document(&pages(&theme, lang).home(&view))
