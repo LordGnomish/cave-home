@@ -10,13 +10,13 @@ use crate::configuration::PageSettings;
 use crate::log::log_line;
 use crate::network::{Addresses, Place, name_of_this_computer};
 use cave_home_portal_server::{Entrance, Known, KnownNames, Plain, Trust};
-use cave_home_tls::{Certificates, Name, Network};
+use cave_home_tls::{Certificates, Name, Network, PATIENCE};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 use std::sync::{Arc, mpsc};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::time::timeout;
 use tokio_rustls::TlsAcceptor;
@@ -24,9 +24,6 @@ use tokio_rustls::TlsAcceptor;
 /// Where the system keeps the ending that the router gives to the names in its
 /// network (resolv.conf(5)).
 const ENDINGS: &str = "/etc/resolv.conf";
-
-/// Files that do not answer for so long are in a network that is not there.
-const PATIENCE: Duration = Duration::from_secs(5);
 
 /// The encryption of a home.
 pub struct Encryption {
@@ -221,14 +218,21 @@ pub struct Lookout {
     looked: UnboundedReceiver<Wording>,
     wording: Wording,
     is_waiting: bool,
+    /// Whether the log has said that they do not answer.
+    has_said: bool,
 }
 
 impl Lookout {
     pub fn on(mut encryption: Box<Encryption>) -> Self {
-        Self::with(encryption.wording(), move |place| {
+        let has_said = encryption.certificates.was_silent();
+        let lookout = Self::with(encryption.wording(), move |place| {
             encryption.look(place.as_ref(), |line| log_line(&line));
             encryption.wording()
-        })
+        });
+        Self {
+            has_said,
+            ..lookout
+        }
     }
 
     /// The same for anything that can be looked at.
@@ -257,6 +261,7 @@ impl Lookout {
             looked,
             wording,
             is_waiting: false,
+            has_said: false,
         }
     }
 
@@ -271,7 +276,8 @@ impl Lookout {
         self.is_waiting = looked.is_err();
         if let Ok(wording) = looked {
             self.wording = wording.unwrap_or_else(|| self.wording.clone());
-        } else if !was_waiting {
+            self.has_said = false;
+        } else if !std::mem::replace(&mut self.has_said, true) {
             say(
                 "the files with the certificates of your home do not answer: if they are on a \
                  drive in the network, look whether that is there — until then your home goes on \
@@ -417,6 +423,24 @@ mod tests {
         assert!(lookout.wording().is_https_only);
         assert_eq!(said.len(), 1, "{said:?}");
         Ok(())
+    }
+
+    /// The start has said it already.
+    #[tokio::test(start_paused = true)]
+    async fn files_that_did_not_answer_at_the_start_are_told_once() {
+        let (_answer, answers) = mpsc::channel::<()>();
+        let mut lookout = Lookout {
+            has_said: true,
+            ..Lookout::with(Wording::default(), move |_| {
+                let _ = answers.recv();
+                Wording::default()
+            })
+        };
+        let mut said = Vec::new();
+        for _ in 0..3 {
+            lookout.look(None, |line| said.push(line.to_owned())).await;
+        }
+        assert_eq!(said, [""; 0]);
     }
 
     #[test]

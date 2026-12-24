@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Whoever was wrong several times waits before the next password is looked at.
+//!
+//! The rule is that of the page of the home ([`Rule::DEVICES`]), for one address and
+//! for all listeners of the server together. It is about the sign-in alone: who is
+//! connected does not notice it, nor does anybody at another address.
+//!
+//! The server forgets it when it ends. So a home that has been restarted lets all
+//! of its devices in at once.
+
+use super::{Hub, Limits, Outbox, Registration, log};
+use crate::v5::packet::{ConnAckV5, ConnectV5, PacketV5};
+use crate::v5::reason::ReasonCode;
+use cave_home_sign_in::tries::{Rule, Tried, Tries};
+
+/// The log hears of every wrong try from the listener
+/// ([`log::not_let_in`]), and not from here.
+pub(super) fn tries() -> Tries {
+    Tries::new(Rule::DEVICES, |_, _| {})
+}
+
+impl Hub {
+    /// [`Self::connect`], once the password of `connect` has its turn. If too many
+    /// wait at its address already, the client is told to come later, and nobody has
+    /// looked at the password.
+    pub(super) async fn sign_in(
+        &self,
+        connect: ConnectV5,
+        outbox: &Outbox,
+        limits: Limits,
+    ) -> Option<Registration> {
+        if let Ok(address) = log::FROM.try_with(|address| *address) {
+            let is_right = || self.enter(|state| state.broker.signs_in(&connect));
+            if self.tries.look_at(address, is_right).await == Tried::NotNow {
+                // 5.0 §3.2.2.2; in 3.1.1 it is Server unavailable (§3.2.2.3).
+                let _ = outbox.send(PacketV5::ConnAck(ConnAckV5 {
+                    session_present: false,
+                    reason_code: ReasonCode::ServerBusy,
+                    properties: vec![],
+                }));
+                outbox.close();
+                return None;
+            }
+        }
+        self.connect(connect, outbox, limits)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Connections in memory, and a clock that moves only while everybody waits.
+
+    use super::super::frame::{read_packet, write_packet};
+    use super::super::{Hub, Limits, log, serve_stream};
+    use crate::broker::auth::Authenticator;
+    use crate::broker::{Broker, BrokerConfig};
+    use crate::v5::packet::{ConnectV5, PacketV5};
+    use crate::v5::reason::ReasonCode;
+    use bytes::Bytes;
+    use std::net::{IpAddr, Ipv4Addr};
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
+    use tokio::task::JoinSet;
+    use tokio::time::{Instant, advance, timeout};
+
+    type TestError = Box<dyn std::error::Error + Send + Sync>;
+    type TestResult = Result<(), TestError>;
+
+    const RIGHT: &[u8] = b"daylight";
+    const WRONG: &[u8] = b"moonlight";
+
+    fn hub() -> Arc<Hub> {
+        let mut auth = Authenticator::default();
+        auth.add_user("anna", RIGHT);
+        auth.set_default_allow(true);
+        Hub::new(Broker::new(BrokerConfig::default(), auth))
+    }
+
+    const fn at(last: u8) -> IpAddr {
+        IpAddr::V4(Ipv4Addr::new(192, 0, 2, last))
+    }
+
+    /// A connection from `address`, served as a listener serves one over TCP.
+    fn connected(hub: &Arc<Hub>, address: IpAddr) -> DuplexStream {
+        let (device, listener) = tokio::io::duplex(4096);
+        let limits = Limits::DEFAULT;
+        let serving = serve_stream(hub.clone(), listener, limits, limits.connect_deadline());
+        tokio::spawn(log::FROM.scope(address, serving));
+        device
+    }
+
+    /// The connection of a device that has sent its CONNECT.
+    async fn arrived(
+        hub: &Arc<Hub>,
+        address: IpAddr,
+        name: &str,
+        password: &'static [u8],
+    ) -> Result<DuplexStream, TestError> {
+        let mut device = connected(hub, address);
+        let connect = ConnectV5 {
+            client_id: name.to_owned(),
+            clean_start: true,
+            keep_alive_secs: 0,
+            properties: vec![],
+            will: None,
+            username: Some("anna".to_owned()),
+            password: Some(Bytes::from_static(password)),
+        };
+        write_packet(&mut device, &PacketV5::Connect(connect)).await?;
+        Ok(device)
+    }
+
+    async fn answer(device: &mut DuplexStream) -> Result<ReasonCode, TestError> {
+        match read_packet(device).await? {
+            Some(PacketV5::ConnAck(ack)) => Ok(ack.reason_code),
+            other => Err(format!("{other:?}").into()),
+        }
+    }
+
+    /// Have a device sign in, and return what it is told and after how many
+    /// seconds.
+    async fn sign_in(
+        hub: &Arc<Hub>,
+        address: IpAddr,
+        name: &str,
+        password: &'static [u8],
+    ) -> Result<(ReasonCode, u64), TestError> {
+        let begun = Instant::now();
+        let mut device = arrived(hub, address, name, password).await?;
+        let told = answer(&mut device).await?;
+        Ok((told, begun.elapsed().as_secs()))
+    }
+
+    async fn wrong(hub: &Arc<Hub>, address: IpAddr, times: usize) -> TestResult {
+        for _ in 0..times {
+            let (told, _) = sign_in(hub, address, "porch", WRONG).await?;
+            assert_eq!(told, ReasonCode::BadUserNameOrPassword);
+        }
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn after_five_wrong_passwords_each_answer_comes_later_up_to_ten_seconds() -> TestResult {
+        let hub = hub();
+        let mut waits = Vec::new();
+        for _ in 0..12 {
+            let (told, waited) = sign_in(&hub, at(1), "porch", WRONG).await?;
+            assert_eq!(told, ReasonCode::BadUserNameOrPassword);
+            waits.push(waited);
+        }
+        assert_eq!(waits, [0, 0, 0, 0, 0, 1, 2, 4, 8, 10, 10, 10]);
+        Ok(())
+    }
+
+    /// 3.1.1 §3.1, byte by byte: anna with the password `no`.
+    #[tokio::test(start_paused = true)]
+    async fn the_same_for_a_device_that_speaks_the_older_version() -> TestResult {
+        let hub = hub();
+        let hello = [
+            0x10, 0x16, // CONNECT, Remaining Length 22
+            0x00, 0x04, b'M', b'Q', b'T', b'T', 0x04, // protocol name and level
+            0xc2, 0x00, 0x00, // user name, password, Clean Session; no Keep Alive
+            0x00, 0x00, // no client identifier
+            0x00, 0x04, b'a', b'n', b'n', b'a', // user name
+            0x00, 0x02, b'n', b'o', // password
+        ];
+        let mut waits = Vec::new();
+        for _ in 0..7 {
+            let begun = Instant::now();
+            let mut device = connected(&hub, at(1));
+            device.write_all(&hello).await?;
+            let mut told = Vec::new();
+            device.read_to_end(&mut told).await?;
+            assert_eq!(told, [0x20, 0x02, 0x00, 0x04]);
+            waits.push(begun.elapsed().as_secs());
+        }
+        assert_eq!(waits, [0, 0, 0, 0, 0, 1, 2]);
+        Ok(())
+    }
+
+    /// A device whose settings somebody has put right is in with its next try.
+    #[tokio::test(start_paused = true)]
+    async fn the_right_password_is_right_after_any_number_of_wrong_ones() -> TestResult {
+        let hub = hub();
+        wrong(&hub, at(1), 50).await?;
+        let told = sign_in(&hub, at(1), "porch", RIGHT).await?;
+        assert_eq!(told, (ReasonCode::Success, 10));
+        let told = sign_in(&hub, at(1), "porch", RIGHT).await?;
+        assert_eq!(told, (ReasonCode::Success, 0));
+        // Most devices take a while before they come again, and do not wait.
+        wrong(&hub, at(2), 50).await?;
+        advance(Duration::from_secs(10)).await;
+        let told = sign_in(&hub, at(2), "attic", RIGHT).await?;
+        assert_eq!(told, (ReasonCode::Success, 0));
+        Ok(())
+    }
+
+    /// However many addresses are wrong: nobody at another one notices, and
+    /// nobody who is connected.
+    #[tokio::test(start_paused = true)]
+    async fn who_is_right_does_not_wait_for_who_is_wrong() -> TestResult {
+        let hub = hub();
+        // From the same address as one of those that will be wrong.
+        let mut lamp = arrived(&hub, at(1), "lamp", RIGHT).await?;
+        assert_eq!(answer(&mut lamp).await?, ReasonCode::Success);
+        for last in 1..=40 {
+            wrong(&hub, at(last), 6).await?;
+        }
+        let mut waiting = Vec::new();
+        for last in 1..=40 {
+            waiting.push(arrived(&hub, at(last), "porch", WRONG).await?);
+        }
+        let begun = Instant::now();
+        write_packet(&mut lamp, &PacketV5::PingReq).await?;
+        assert_eq!(read_packet(&mut lamp).await?, Some(PacketV5::PingResp));
+        let told = sign_in(&hub, at(100), "attic", RIGHT).await?;
+        assert_eq!(told, (ReasonCode::Success, 0));
+        assert_eq!(begun.elapsed(), Duration::ZERO);
+        for mut device in waiting {
+            assert_eq!(
+                answer(&mut device).await?,
+                ReasonCode::BadUserNameOrPassword
+            );
+        }
+        Ok(())
+    }
+
+    /// After a restart everybody comes at the same moment, some of them through
+    /// one computer.
+    #[tokio::test(start_paused = true)]
+    async fn a_whole_home_comes_back_at_once() -> TestResult {
+        let hub = hub();
+        let mut coming = JoinSet::new();
+        for number in 0..200_u8 {
+            let hub = hub.clone();
+            let address = if number < 100 { at(1) } else { at(number) };
+            coming.spawn(async move {
+                let name = format!("device-{number}");
+                sign_in(&hub, address, &name, RIGHT).await
+            });
+        }
+        while let Some(told) = coming.join_next().await {
+            assert_eq!(told??, (ReasonCode::Success, 0));
+        }
+        Ok(())
+    }
+
+    /// Each has a connection, and there are not many for one address.
+    #[tokio::test(start_paused = true)]
+    async fn four_of_one_address_wait_and_the_next_is_told_to_come_later() -> TestResult {
+        let hub = hub();
+        wrong(&hub, at(1), 20).await?;
+        let begun = Instant::now();
+        let mut waiting = Vec::new();
+        for _ in 0..4 {
+            waiting.push(arrived(&hub, at(1), "porch", WRONG).await?);
+            tokio::task::yield_now().await;
+        }
+        let told = sign_in(&hub, at(1), "porch", WRONG).await?;
+        assert_eq!(told, (ReasonCode::ServerBusy, 0));
+        for (mut device, seconds) in waiting.into_iter().zip([10, 20, 30, 40]) {
+            assert_eq!(
+                answer(&mut device).await?,
+                ReasonCode::BadUserNameOrPassword
+            );
+            assert_eq!(begun.elapsed().as_secs(), seconds);
+        }
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_does_not_wait_for_who_waits() -> TestResult {
+        let hub = hub();
+        wrong(&hub, at(1), 20).await?;
+        let mut porch = arrived(&hub, at(1), "porch", WRONG).await?;
+        let begun = Instant::now();
+        assert!(
+            timeout(Duration::from_secs(1), answer(&mut porch))
+                .await
+                .is_err()
+        );
+        hub.stop();
+        assert_eq!(read_packet(&mut porch).await?, None);
+        assert_eq!(begun.elapsed(), Duration::from_secs(1));
+        Ok(())
+    }
+}

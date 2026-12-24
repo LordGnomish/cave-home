@@ -138,7 +138,6 @@ mod streams;
 #[cfg(test)]
 mod testing;
 mod together;
-mod tries;
 mod view;
 mod wish;
 mod words;

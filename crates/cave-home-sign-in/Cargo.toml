@@ -12,9 +12,19 @@ description = "cave-home-sign-in — the sign-ins a home makes up at its first s
 upstream    = "none"
 port-method = "first-party"
 
+[features]
+# How fast passwords can be tried (`src/tries.rs`), for whoever has a port.
+tries = ["dep:parking_lot", "dep:tokio"]
+
 [dependencies]
 # Whose the files in the data folder are.
 cave-home-files = { path = "../cave-home-files" }
+parking_lot     = { version = "0.12", optional = true }
+tokio           = { version = "1", default-features = false, features = ["sync", "time"], optional = true }
+
+[dev-dependencies]
+# `test-util` is the clock that tests can pause.
+tokio = { version = "1", default-features = false, features = ["macros", "rt", "rt-multi-thread", "test-util"] }
 
 [lints]
 workspace = true
