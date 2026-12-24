@@ -223,8 +223,7 @@ impl Member {
         loop {
             let due = work.connection.as_ref().map(|connection| connection.due);
             // Without a session an order waits for the one that is being made.
-            let is_calling = work.connection.is_none() && work.meeting.is_some();
-            let takes_orders = work.order.is_none() && work.waiting.is_none() && !is_calling;
+            let takes_orders = work.order.is_none() && work.waiting.is_none() && !work.is_calling();
             let is_listening = work.hearing.is_none();
             let is_free = work.meeting.is_none();
             let next = tokio::select! {
@@ -608,6 +607,12 @@ impl Member {
 }
 
 impl Work {
+    /// Whether there is no session, and one is being made or about to be.
+    fn is_calling(&self) -> bool {
+        let is_due = self.again.is_some_and(|again| again <= Instant::now());
+        self.connection.is_none() && (self.meeting.is_some() || is_due)
+    }
+
     fn is_with(&self, session: u16) -> bool {
         let connection = self.connection.as_ref();
         connection.is_some_and(|connection| connection.session.id() == session)
@@ -799,7 +804,7 @@ async fn say(session: &Session, tells: Vec<Tell>) -> Result<(), Failed> {
         told.map_err(|error| match error {
             MatterError::Status { .. } => {
                 tracing::debug!(target: LOG, "{error}");
-                Failed::Refused(ControlError::Unreachable(
+                Failed::Refused(ControlError::NotDone(
                     "it is there and does not want to".to_owned(),
                 ))
             }
@@ -810,7 +815,7 @@ async fn say(session: &Session, tells: Vec<Tell>) -> Result<(), Failed> {
 }
 
 /// The error for a device that cannot be told anything at the moment.
-fn away() -> ControlError {
+pub fn away() -> ControlError {
     ControlError::Unreachable("it is not connected to your home".to_owned())
 }
 
@@ -844,6 +849,18 @@ async fn until(time: Option<Instant>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whoever wants something of a device in the moment in which it is called
+    /// is not told that it is away.
+    #[test]
+    fn a_device_that_is_about_to_be_called_is_waited_for() {
+        let mut work = Work::default();
+        assert!(!work.is_calling());
+        work.again = Some(Instant::now() + LONGEST_PAUSE);
+        assert!(!work.is_calling());
+        work.again = Some(Instant::now());
+        assert!(work.is_calling());
+    }
 
     #[test]
     fn the_place_that_has_worked_comes_soon() {
