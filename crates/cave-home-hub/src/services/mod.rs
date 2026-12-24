@@ -3,14 +3,15 @@
 //! and the general ones of `homeassistant`.
 //!
 //! A service asks devices and never sets a state: the state changes when a
-//! device reports it. For the rest they behave as in Home Assistant, release
-//! 2026.5.2 (`helpers/service.py`, `helpers/target.py`,
-//! `helpers/config_validation.py`, and `__init__.py` of the components):
+//! device reports it. For the rest they behave as in Home Assistant
+//! (`helpers/service.py`, `helpers/target.py`, `helpers/config_validation.py`, and
+//! `services.py` and `entity.py` of the components):
 //!
 //! - A call is for entities, rooms or devices ([`target`]). `entity_id` is one
 //!   id, several with commas between them, or a list, in small letters or not;
 //!   `all` alone is every entity of the domain, `none` is nobody. `area_id` and
-//!   `device_id` are one id or a list.
+//!   `device_id` are one id or a list. What stands in `exclude` in the same way is
+//!   not asked, however the call has found it.
 //! - Of the entities that are named, those that do not exist, belong to
 //!   another domain or are not available are left out. The log names them, and
 //!   says which of them are only of another kind, and the call goes on for the
@@ -65,6 +66,7 @@ use futures::FutureExt;
 use futures::future::{BoxFuture, join_all};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
+use std::mem::take;
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -167,7 +169,7 @@ fn byte(value: f64) -> u8 {
 
 /// The seconds in `field`: at least none, and not more than a light and a scene
 /// of Home Assistant can have (`VALID_TRANSITION`,
-/// `components/light/__init__.py`).
+/// `components/light/const.py`).
 fn transition(field: Field<'_>) -> Result<Duration, String> {
     let seconds = field.number()?.clamp(0.0, 6553.0);
     Ok(Duration::from_secs_f64(seconds))
@@ -396,15 +398,12 @@ fn asked(home: &Inner, offer: &Offer, call: &ServiceCall) -> HassResult<Vec<Wait
 
 /// Whoever `offer` is for and `target` stands for, if it can be reached. The log
 /// says who of those that are named is not among them, and if there is nobody at
-/// all.
+/// all, other than by the will of whoever has left them out.
 fn there(home: &Inner, offer: &Offer, target: &Target) -> Vec<Reached> {
     let (domain, name) = (offer.domain, offer.name);
     let mut found = target.found(home);
-    let wanted = found.entities.take();
-    let mut wanted = wanted.unwrap_or_else(|| home.everything());
-    home.each_once(&mut wanted);
     let (mut there, mut of_others) = (Vec::new(), Vec::new());
-    for (id, is_named) in wanted {
+    for (id, is_named) in take(&mut found.entities) {
         let known = home.known.read().entities.get(&id);
         let is_of_others = known.as_ref().is_some_and(|known| !offer.whom.has(known));
         if is_of_others {
@@ -425,7 +424,13 @@ fn there(home: &Inner, offer: &Offer, target: &Target) -> Vec<Reached> {
     }
     found.say(domain, name);
     let places = found.places();
-    let is_said = !of_others.is_empty() || !found.is_whole();
+    let could_be_there = |id: &String| {
+        let known = home.known.read().entities.get(id);
+        let known = known.filter(|known| offer.whom.has(known));
+        known.is_some_and(|known| home.reachable(known).is_some())
+    };
+    let is_said =
+        !of_others.is_empty() || !found.is_whole() || found.left_out.iter().any(could_be_there);
     if there.is_empty() && !is_said && !places.is_empty() {
         tracing::warn!(
             target: "cave_home_hub",

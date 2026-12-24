@@ -866,6 +866,33 @@ mod tests {
         Ok(())
     }
 
+    /// With the lamps of the hall goes the rule that would put them on again. It is in
+    /// no room, and is told of none.
+    #[test]
+    fn a_rule_that_goes_off_with_a_room_is_no_mistake() -> TestResult {
+        let place = Place::new()?;
+        place.home.areas().create("Hall")?;
+        let text = r#"
+- alias: Hall
+  triggers: { trigger: time, at: "07:00:00" }
+  actions: [ { action: light.turn_on, target: { area_id: hall } } ]
+- alias: Bed
+  triggers: { trigger: time, at: "23:00:00" }
+  actions:
+    - { action: homeassistant.turn_off, target: { entity_id: automation.hall, area_id: hall } }
+"#;
+        fs::write(place.folder.join(FILE_NAME), text)?;
+        let mut said = Vec::new();
+        follow(&place.home, &place.folder, |line| {
+            said.push(line.to_owned());
+        });
+        let stops = said
+            .iter()
+            .filter(|line| line.contains("stops at that step"));
+        assert_eq!(stops.count(), 0, "{said:#?}");
+        Ok(())
+    }
+
     #[test]
     fn the_verdict_counts_the_rules_that_are_turned_on() {
         let path = Path::new("/data/automations.yaml");

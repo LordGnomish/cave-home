@@ -5,7 +5,7 @@
 //! keeps it over a restart: `__async_calculate_state` in `helpers/entity.py`,
 //! `RegistryEntry` and its `write_unavailable_state` in
 //! `helpers/entity_registry.py`, and the `capability_attributes` of the
-//! components, release 2026.5.2.
+//! components.
 
 use crate::support::{OneDevice, Scratch, TestError, TestResult, WAIT, entity, notes, within};
 use cave_home_hub::command::{Command, Lock, TurnOn};
@@ -59,6 +59,7 @@ fn in_a_room() -> Vec<Thing> {
                 "max_temp": 28, "target_temp_step": 0.5, "min_humidity": 35, "max_humidity": 60,
                 "target_humidity_step": 5, "fan_modes": ["low"], "preset_modes": ["away"],
                 "swing_modes": ["on"], "swing_horizontal_modes": ["left"],
+                "temperature_unit": "°C",
             }),
             json!({
                 "temperature": 21, "current_temperature": 19.5, "hvac_action": "heating",
@@ -76,7 +77,9 @@ fn in_a_room() -> Vec<Thing> {
             "open",
             json!({
                 "supported_features": 15 | cover::SPEED, "device_class": "blind",
-                "supported_speeds": ["slow"],
+                "supported_speeds": ["slow"], "open_tilt_position": 50,
+                "closed_tilt_positions": [0, 100], "tilt_start_angle": -90,
+                "tilt_end_angle": 90,
             }),
             json!({ "current_position": 40, "current_tilt_position": 10 }),
         ),
@@ -136,7 +139,7 @@ fn around_the_house() -> Vec<Thing> {
             "eco",
             json!({
                 "supported_features": 7, "min_temp": 40, "max_temp": 65, "target_temp_step": 1,
-                "operation_list": ["eco", "boost"],
+                "operation_list": ["eco", "boost"], "temperature_unit": "°C",
             }),
             json!({ "temperature": 55, "current_temperature": 48, "operation_mode": "eco" }),
         ),

@@ -5,8 +5,8 @@
 //! holds as well while nobody knows how the device is: a heater that cannot be
 //! reached for a moment is one that takes a temperature all the same. So the
 //! home remembers it, and it stands in the state of an entity that cannot be
-//! reached, or is back and has not reported yet. In Home Assistant it does too,
-//! release 2026.5.2: the `capability_attributes` of the components, the
+//! reached, or is back and has not reported yet. In Home Assistant it does too: the
+//! `capability_attributes` of the components, the
 //! `supported_features` and what the entity is (`__async_calculate_state`,
 //! `helpers/entity.py`). There all of that comes from the entity as it is now,
 //! and here from its last report, which counts in full whatever the state is.
@@ -73,8 +73,15 @@ fn of_domain(domain: &str) -> &'static [&'static str] {
             "swing_modes",
             "target_humidity_step",
             "target_temp_step",
+            "temperature_unit",
         ],
-        "cover" => &["supported_speeds"],
+        "cover" => &[
+            "closed_tilt_positions",
+            "open_tilt_position",
+            "supported_speeds",
+            "tilt_end_angle",
+            "tilt_start_angle",
+        ],
         "event" => &["event_types"],
         "fan" => &["percentage_step", "preset_modes"],
         "humidifier" => &[
@@ -97,6 +104,13 @@ fn of_domain(domain: &str) -> &'static [&'static str] {
         "siren" => &["available_tones"],
         "text" => &["max", "min", "mode", "pattern"],
         "vacuum" => &["fan_speed_list"],
+        "water_heater" => &[
+            "max_temp",
+            "min_temp",
+            "operation_list",
+            "target_temp_step",
+            "temperature_unit",
+        ],
         "weather" => &[
             "attribution",
             "precipitation_unit",
@@ -105,7 +119,6 @@ fn of_domain(domain: &str) -> &'static [&'static str] {
             "visibility_unit",
             "wind_speed_unit",
         ],
-        "water_heater" => &["max_temp", "min_temp", "operation_list", "target_temp_step"],
         _ => &[],
     }
 }

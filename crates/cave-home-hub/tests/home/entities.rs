@@ -79,8 +79,7 @@ fn a_report_says_that_the_device_is_there() -> TestResult {
     Ok(())
 }
 
-/// More than 255 characters: `StateMachine.async_set_internal`, `core.py`,
-/// release 2026.5.2.
+/// More than 255 characters: `StateMachine.async_set_internal`, `core.py`.
 #[test]
 fn a_state_that_is_too_long_is_unknown() -> TestResult {
     let scratch = Scratch::new()?;
@@ -155,8 +154,7 @@ fn entities_are_told_apart_by_platform_domain_and_unique_id() -> TestResult {
 
 /// As in Home Assistant: the id is the name in small ASCII letters, whatever
 /// alphabet the name is in (`util/__init__.py`, `slugify`), and without a name
-/// it comes from the platform and the unique id (`helpers/entity_registry.py`,
-/// release 2026.5.2).
+/// it comes from the platform and the unique id (`helpers/entity_registry.py`).
 #[test]
 fn every_name_gives_an_id_and_so_does_none() -> TestResult {
     let scratch = Scratch::new()?;

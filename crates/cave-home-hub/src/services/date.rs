@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `date.set_value` with a `date` like `2026-12-24`, `time.set_value` with a
 //! `time` like `07:30` or `07:30:15`, and `datetime.set_value` with both as one
-//! `datetime` (`components/{date,time,datetime}/__init__.py`).
+//! `datetime` (`components/{date,time,datetime}/services.py`).
 
 use super::{Kind, Service, always};
 use crate::command::{Date, OffsetDateTime};

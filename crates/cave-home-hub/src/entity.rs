@@ -11,7 +11,7 @@ use serde_json::Value;
 use std::sync::Arc;
 
 /// The attribute of an entity that is known from before and has not been
-/// added yet (`ATTR_RESTORED`, `const.py`, release 2026.5.2).
+/// added yet (`ATTR_RESTORED`, `const.py`).
 const ATTR_RESTORED: &str = "restored";
 
 /// One thing a device does or tells, as its adapter describes it: a lamp, one
@@ -149,8 +149,8 @@ impl OwnEntity {
 pub struct Adapter {
     /// `None` if it takes no commands.
     pub control: Option<Arc<dyn Control>>,
-    /// Whether it was closing when it last moved. A toggle moves it the other
-    /// way then.
+    /// Whether it was closing when it last moved, and a cover has not been
+    /// closed since. A toggle moves it the other way then.
     pub was_closing: bool,
     /// Whether its adapter can reach it. This is not read in its state, which
     /// can be any word that a device reports or a person writes.
@@ -348,8 +348,12 @@ impl Home {
         self.inner.added(entity_id)?;
         if let Some(adapter) = self.inner.adapters.lock().get_mut(entity_id) {
             adapter.is_available = true;
-            if let "opening" | "closing" = state {
-                adapter.was_closing = state == "closing";
+            match state {
+                "closing" => adapter.was_closing = true,
+                "opening" => adapter.was_closing = false,
+                // It can only have been opened since, whoever did it.
+                "closed" if entity_id.starts_with("cover.") => adapter.was_closing = false,
+                _ => {}
             }
         }
         self.inner.remember(entity_id, &attributes);
@@ -427,7 +431,7 @@ impl Inner {
 
     /// Give every entity the home knows from before a state: `unavailable`, as
     /// Home Assistant does (`RegistryEntry.write_unavailable_state`,
-    /// `helpers/entity_registry.py`, release 2026.5.2).
+    /// `helpers/entity_registry.py`).
     pub fn show_known(&self) {
         let entities = self.known.read().entities.list();
         for entity in entities {

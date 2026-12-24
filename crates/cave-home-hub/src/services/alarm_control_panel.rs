@@ -2,7 +2,7 @@
 //! `alarm_control_panel`: `alarm_disarm`, `alarm_arm_home`, `alarm_arm_away`,
 //! `alarm_arm_night`, `alarm_arm_vacation`, `alarm_arm_custom_bypass` and
 //! `alarm_trigger`, each with the `code` that somebody has typed
-//! (`components/alarm_control_panel/__init__.py`).
+//! (`components/alarm_control_panel/services.py`).
 //!
 //! An alarm is only armed with a code, unless it says that it wants none
 //! (`code_arm_required`). Whether the code is the right one, only the alarm

@@ -8,8 +8,7 @@
 //! entity id it had, and the name and the room a person has given it.
 //!
 //! Home Assistant does the same (`deleted_entities` and `deleted_devices` in
-//! `helpers/entity_registry.py` and `helpers/device_registry.py`, release
-//! 2026.5.2). There it is for as long as the integration is set up that the
+//! `helpers/entity_registry.py` and `helpers/device_registry.py`). There it is for as long as the integration is set up that the
 //! thing belongs to, and for 30 days after that. The adapters are a part of this
 //! home, so nothing is forgotten after some time here, but there is a [`MOST`].
 //!
