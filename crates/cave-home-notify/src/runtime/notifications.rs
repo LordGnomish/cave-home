@@ -4,7 +4,7 @@
 use super::accounts::{Accounts, AccountsError, SignIn};
 use super::limits::Limits;
 use super::post::{FILE_NAME, Post};
-use super::server::Server;
+use super::server::{Server, Wanted};
 use super::services::Speaker;
 use super::settings::Settings;
 use super::ways::Ways;
@@ -108,11 +108,15 @@ impl Notifications {
             settings.people,
             settings.no_repeats_within,
         )?;
+        let wanted = Wanted {
+            address: settings.address,
+            access: settings.access,
+            language: settings.language,
+        };
         let server = Arc::new(Server::new(
-            settings.address,
+            wanted,
             post.clone(),
             accounts,
-            settings.access,
             limits,
             answered,
             closes,

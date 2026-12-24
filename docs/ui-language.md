@@ -471,6 +471,18 @@ What is in the way:
 | hub'ın her yeni cihazı fark etmeyebilir ({}: {}) — üzerindeki başka bir program buna engel olabilir; hub'ın denemeye devam ediyor | your hub may not notice every new device ({}: {}) — another program on it may be in the way; your hub keeps trying | dein Hub bemerkt vielleicht nicht jedes neue Gerät ({}: {}) — vielleicht ist ein anderes Programm darauf im Weg; dein Hub versucht es weiter |
 | ağında hub'ının gösterebileceğinden fazla cihaz var; bazıları listede yok | there are more devices in your network than your hub can show; some are missing in the list | in deinem Netzwerk sind mehr Geräte, als dein Hub zeigen kann; einige fehlen in der Liste |
 
+## What the home writes to the phones by itself
+
+Proposed 2026-12-24, together with the messages (`crates/cave-home-notify`). The
+same texts are in `src/label.rs` there; a test compares them. `{}` is the name of
+the file. What a rule, a program or a person writes is shown as they wrote it.
+
+| Where | Turkish | English | German |
+| ----- | ------- | ------- | ------ |
+| Message without a text | Yeni bir şey var | triggered | Es gibt etwas Neues |
+| Message with a file and without a text | Bir dosya geldi: {} | You received a file: {} | Eine Datei ist da: {} |
+| Phone, until it has fetched the message | Yeni mesaj | New message | Neue Nachricht |
+
 ## Error-message style
 
 Every user-visible error must:
