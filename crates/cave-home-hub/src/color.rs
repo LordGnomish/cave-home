@@ -88,7 +88,7 @@ pub fn rgb_to_xy(red: u8, green: u8, blue: u8) -> (f64, f64) {
 
 #[must_use]
 pub fn xy_to_rgb(x: f64, y: f64) -> (u8, u8, u8) {
-    let y = if y == 0.0 { 1e-11 } else { y };
+    let y = y.max(1e-11);
     let of_x = 1.0 / y * x;
     let of_z = 1.0 / y * (1.0 - x - y);
     let channel = |by_x: f64, by_y: f64, by_z: f64| {
@@ -262,6 +262,7 @@ pub fn kelvin_to_rgbww(kelvin: u32, brightness: u8, whites: Whites) -> (u8, u8, 
     let (coldest, warmest) = whites.in_mired();
     let mired = f64::from(kelvin_to_mired(kelvin));
     let range = f64::from(warmest) - f64::from(coldest);
+    // Lamps of one white alone are the warm ones.
     let ratio = if range == 0.0 {
         0.0
     } else {

@@ -195,3 +195,12 @@ ours         = "tests/home/{bridge,bridge_trouble,extra_heat,other_bridges,rules
 [[spec_test]]
 designed_for = "A heat pump by way of its maker: sign-in, tokens, limits, broken answers, commands"
 ours         = "tests/home/maker.rs"
+
+# ---- recordings of real devices ----------------------------------------------
+
+[[recording]]
+of       = "Vitocal 250-A, and Vitocal 222-G with Vitovent 300-W, as the service of the maker describes them"
+upstream = "home-assistant/core 2026.12.3, tests/components/vicare/fixtures (Apache-2.0)"
+compared = "home-assistant/core 2026.12.3, tests/components/vicare/snapshots/test_sensor.ambr: temperatures, energy, hours, starts and the performance factor are the same, with the same units and classes"
+ours     = "tests/home/recorded.rs, tests/recordings/home-assistant/README.md"
+note     = "Compared are the sensors that both have; pressures, the parts of the cooling circuit, months and weeks, and the ventilation are only there. No recording of a bridge with Open3E is known under a licence that fits: that way is tried with messages of our own."

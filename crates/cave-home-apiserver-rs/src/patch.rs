@@ -7,8 +7,8 @@
 //! - **JSON Patch** (RFC 6902), used for `application/json-patch+json`.
 //!
 //! Behavioural reference: RFC 7396 §2 and RFC 6902 §4. Clean-room
-//! reimplementation of the documented algorithms. Strategic-merge-patch (the
-//! k8s-specific list-merge strategy) is deferred (see `parity.manifest.toml`).
+//! reimplementation of the documented algorithms. The strategic merge patch of
+//! Kubernetes is in [`crate::strategic`].
 
 use crate::json::Value;
 use crate::status::Status;

@@ -1,0 +1,5219 @@
+{
+ "groups": [
+  {
+   "brightness": 255,
+   "color_mode": "color_temp",
+   "color_temp_kelvin": 3000,
+   "hs_color": [
+    27.825,
+    56.895
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    255,
+    177,
+    110
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.496,
+    0.383
+   ]
+  },
+  {
+   "brightness": 255,
+   "color_mode": "xy",
+   "color_temp_kelvin": null,
+   "hs_color": [
+    38.667,
+    52.941
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    255,
+    207,
+    120
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.4573,
+    0.41
+   ]
+  },
+  {
+   "brightness": 255,
+   "color_mode": "xy",
+   "color_temp_kelvin": null,
+   "hs_color": [
+    38.667,
+    52.941
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    255,
+    207,
+    120
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.4573,
+    0.41
+   ]
+  },
+  {
+   "brightness": 255,
+   "color_mode": "xy",
+   "color_temp_kelvin": null,
+   "hs_color": [
+    38.667,
+    52.941
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    255,
+    207,
+    120
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.4573,
+    0.41
+   ]
+  },
+  {
+   "color_mode": null,
+   "supported_color_modes": [
+    "onoff"
+   ],
+   "supported_features": 40
+  },
+  {
+   "brightness": 51,
+   "color_mode": "brightness",
+   "supported_color_modes": [
+    "brightness"
+   ],
+   "supported_features": 40
+  },
+  {
+   "brightness": 36,
+   "color_mode": "color_temp",
+   "color_temp_kelvin": 4366,
+   "hs_color": [
+    26.721,
+    28.617
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    255,
+    215,
+    182
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.399,
+    0.359
+   ]
+  },
+  {
+   "brightness": 58,
+   "color_mode": "xy",
+   "color_temp_kelvin": null,
+   "hs_color": [
+    322.5,
+    56.471
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    255,
+    111,
+    201
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.4387,
+    0.23235
+   ]
+  },
+  {
+   "brightness": 82,
+   "color_mode": "xy",
+   "color_temp_kelvin": null,
+   "hs_color": [
+    36.207,
+    45.49
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    255,
+    209,
+    139
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.4401,
+    0.3958
+   ]
+  },
+  {
+   "brightness": 77,
+   "color_mode": "color_temp",
+   "color_temp_kelvin": 3322,
+   "hs_color": [
+    27.369,
+    48.786
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    255,
+    187,
+    131
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.467,
+    0.377
+   ]
+  },
+  {
+   "brightness": 117,
+   "color_mode": "xy",
+   "color_temp_kelvin": null,
+   "hs_color": [
+    328.0,
+    29.412
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    255,
+    180,
+    220
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.38475,
+    0.28165
+   ]
+  },
+  {
+   "brightness": 110,
+   "color_mode": "color_temp",
+   "color_temp_kelvin": 2523,
+   "hs_color": [
+    28.814,
+    71.696
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    255,
+    160,
+    72
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.544,
+    0.389
+   ]
+  },
+  {
+   "brightness": 233,
+   "color_mode": "xy",
+   "color_temp_kelvin": null,
+   "hs_color": [
+    333.0,
+    31.373
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    255,
+    175,
+    211
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.3966,
+    0.2846
+   ]
+  },
+  {
+   "brightness": 182,
+   "color_mode": "xy",
+   "color_temp_kelvin": null,
+   "hs_color": [
+    59.189,
+    87.059
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    255,
+    252,
+    33
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.44425,
+    0.50895
+   ]
+  },
+  {
+   "brightness": 49,
+   "color_mode": "xy",
+   "color_temp_kelvin": null,
+   "hs_color": [
+    137.015,
+    26.275
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    188,
+    255,
+    207
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.2782,
+    0.396
+   ]
+  },
+  {
+   "brightness": 79,
+   "color_mode": "xy",
+   "color_temp_kelvin": null,
+   "hs_color": [
+    50.353,
+    100.0
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    255,
+    214,
+    0
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.5738,
+    0.5687
+   ]
+  },
+  {
+   "brightness": 127,
+   "color_mode": "xy",
+   "color_temp_kelvin": null,
+   "hs_color": [
+    92.8,
+    29.412
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    214,
+    255,
+    180
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.32525,
+    0.42338
+   ]
+  },
+  {
+   "brightness": 99,
+   "color_mode": "color_temp",
+   "color_temp_kelvin": 4501,
+   "hs_color": [
+    26.728,
+    26.481
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    255,
+    218,
+    187
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.393,
+    0.358
+   ]
+  },
+  {
+   "brightness": 178,
+   "color_mode": "xy",
+   "color_temp_kelvin": null,
+   "hs_color": [
+    1.837,
+    38.431
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    255,
+    160,
+    157
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.4654,
+    0.3201
+   ]
+  },
+  {
+   "brightness": 62,
+   "color_mode": "color_temp",
+   "color_temp_kelvin": 2538,
+   "hs_color": [
+    28.776,
+    71.163
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    255,
+    161,
+    74
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.541,
+    0.389
+   ]
+  },
+  {
+   "brightness": 72,
+   "color_mode": "xy",
+   "color_temp_kelvin": null,
+   "hs_color": [
+    65.143,
+    27.451
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    249,
+    255,
+    185
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.3638,
+    0.4039
+   ]
+  },
+  {
+   "brightness": 121,
+   "color_mode": "xy",
+   "color_temp_kelvin": null,
+   "hs_color": [
+    272.0,
+    35.294
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    213,
+    165,
+    255
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.3057,
+    0.2251
+   ]
+  },
+  {
+   "brightness": 186,
+   "color_mode": "xy",
+   "color_temp_kelvin": null,
+   "hs_color": [
+    33.051,
+    46.275
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    255,
+    202,
+    137
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.44827,
+    0.38885
+   ]
+  },
+  {
+   "brightness": 180,
+   "color_mode": "xy",
+   "color_temp_kelvin": null,
+   "hs_color": [
+    202.364,
+    43.137
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    145,
+    214,
+    255
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.2192,
+    0.2799
+   ]
+  },
+  {
+   "brightness": 180,
+   "color_mode": "color_temp",
+   "color_temp_kelvin": 2873,
+   "hs_color": [
+    28.047,
+    60.459
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    255,
+    173,
+    101
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.507,
+    0.385
+   ]
+  },
+  {
+   "brightness": 120,
+   "color_mode": "color_temp",
+   "color_temp_kelvin": 4480,
+   "hs_color": [
+    26.725,
+    26.808
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    255,
+    217,
+    187
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.394,
+    0.357
+   ]
+  },
+  {
+   "brightness": 76,
+   "color_mode": "xy",
+   "color_temp_kelvin": null,
+   "hs_color": [
+    19.2,
+    19.608
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    255,
+    221,
+    205
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.37595,
+    0.34355
+   ]
+  },
+  {
+   "brightness": 94,
+   "color_mode": "color_temp",
+   "color_temp_kelvin": 3809,
+   "hs_color": [
+    26.918,
+    38.443
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    255,
+    201,
+    157
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.432,
+    0.368
+   ]
+  },
+  {
+   "brightness": 54,
+   "color_mode": "xy",
+   "color_temp_kelvin": null,
+   "hs_color": [
+    37.343,
+    56.078
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    255,
+    201,
+    112
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.46885,
+    0.41023
+   ]
+  },
+  {
+   "brightness": 187,
+   "color_mode": "color_temp",
+   "color_temp_kelvin": 2142,
+   "hs_color": [
+    30.012,
+    87.335
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    255,
+    144,
+    32
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.584,
+    0.388
+   ]
+  },
+  {
+   "brightness": 127,
+   "color_mode": "xy",
+   "color_temp_kelvin": null,
+   "hs_color": [
+    45.412,
+    100.0
+   ],
+   "max_color_temp_kelvin": 6535,
+   "min_color_temp_kelvin": 2000,
+   "rgb_color": [
+    255,
+    193,
+    0
+   ],
+   "supported_color_modes": [
+    "color_temp",
+    "xy"
+   ],
+   "supported_features": 40,
+   "xy_color": [
+    0.5342,
+    0.4597
+   ]
+  }
+ ],
+ "lights": [
+  {
+   "asked": [
+    {
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "dimming": {
+      "brightness": 0.39215686274509803
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "dimming": {
+      "brightness": 50.19607843137255
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color": {
+      "xy": {
+       "x": 0.6,
+       "y": 0.3
+      }
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 250
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 500
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 153
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "dynamics": {
+      "duration": 2500
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color": {
+      "xy": {
+       "x": 0.2,
+       "y": 0.5
+      }
+     },
+     "dimming": {
+      "brightness": 30.19607843137255
+     },
+     "dynamics": {
+      "duration": 400
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "effects": {
+      "effect": "candle"
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "dimming": {
+      "brightness": 78.43137254901961
+     },
+     "effects": {
+      "effect": "fire"
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color": {
+      "xy": {
+       "x": 0.6,
+       "y": 0.3
+      }
+     },
+     "effects_v2": {
+      "action": {
+       "effect": "candle",
+       "parameters": {
+        "color": {
+         "xy": {
+          "x": 0.6,
+          "y": 0.3
+         }
+        }
+       }
+      }
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 333
+     },
+     "effects_v2": {
+      "action": {
+       "effect": "prism",
+       "parameters": {
+        "color_temperature": {
+         "mirek": 333
+        }
+       }
+      }
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "effects": {
+      "effect": "candle"
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color": {
+      "xy": {
+       "x": 0.6,
+       "y": 0.3
+      }
+     },
+     "effects_v2": {
+      "action": {
+       "effect": "candle",
+       "parameters": {
+        "color": {
+         "xy": {
+          "x": 0.6,
+          "y": 0.3
+         }
+        }
+       }
+      }
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "on": {
+      "on": true
+     },
+     "timed_effects": {
+      "duration": 600000,
+      "effect": "sunrise"
+     }
+    },
+    {
+     "on": {
+      "on": true
+     },
+     "timed_effects": {
+      "duration": 120000,
+      "effect": "sunset"
+     }
+    },
+    {
+     "on": {
+      "on": true
+     },
+     "timed_effects": {
+      "duration": 600000,
+      "effect": "sunrise"
+     }
+    },
+    {
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color": {
+      "xy": {
+       "x": 0.6,
+       "y": 0.3
+      }
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 255,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     38.667,
+     52.941
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     207,
+     120
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.4573,
+     0.41
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "effects": {
+      "effect": "no_effect"
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color": {
+      "xy": {
+       "x": 0.6,
+       "y": 0.3
+      }
+     },
+     "effects_v2": {
+      "action": {
+       "effect": "no_effect",
+       "parameters": {
+        "color": {
+         "xy": {
+          "x": 0.6,
+          "y": 0.3
+         }
+        }
+       }
+      }
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 250
+     },
+     "effects_v2": {
+      "action": {
+       "effect": "no_effect",
+       "parameters": {
+        "color_temperature": {
+         "mirek": 250
+        }
+       }
+      }
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "dynamics": {
+      "duration": 2000
+     },
+     "effects": {
+      "effect": "no_effect"
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "dimming": {
+      "brightness": 19.607843137254903
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 255,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "candle",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     38.667,
+     52.941
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     207,
+     120
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.4573,
+     0.41
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "color_temperature": {
+      "mirek": 370
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 255,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 2732,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     28.327,
+     64.71
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     168,
+     90
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.522,
+     0.387
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "color_temperature": {
+      "mirek": 370
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 500
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 255,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     38.667,
+     52.941
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     207,
+     120
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.4573,
+     0.41
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "color_temperature": {
+      "mirek": 370
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 500
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 153
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 255,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     38.667,
+     52.941
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     207,
+     120
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.4573,
+     0.41
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": null,
+    "color_mode": null,
+    "color_temp_kelvin": null,
+    "effect": null,
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": null,
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": null,
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": null
+   }
+  },
+  {
+   "asked": [
+    {
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "color_mode": "onoff",
+    "supported_color_modes": [
+     "onoff"
+    ],
+    "supported_features": 0
+   }
+  },
+  {
+   "asked": [
+    {
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "dimming": {
+      "brightness": 12.941176470588237
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 51,
+    "color_mode": "brightness",
+    "supported_color_modes": [
+     "brightness"
+    ],
+    "supported_features": 32
+   }
+  },
+  {
+   "asked": [
+    {
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 454
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 1,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 2202,
+    "hs_color": [
+     29.79,
+     84.553
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2202,
+    "rgb_color": [
+     255,
+     146,
+     39
+    ],
+    "supported_color_modes": [
+     "color_temp"
+    ],
+    "supported_features": 32,
+    "xy_color": [
+     0.579,
+     0.388
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 164,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 5800,
+    "hs_color": [
+     29.202,
+     9.339
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     243,
+     231
+    ],
+    "supported_color_modes": [
+     "color_temp"
+    ],
+    "supported_features": 32,
+    "xy_color": [
+     0.345,
+     0.34
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 84.70588235294117
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 188
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 159,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 2057,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     30.353,
+     91.536
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     140,
+     22
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.592,
+     0.385
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 37.64705882352941
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 187
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 198,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 4291,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     26.727,
+     29.841
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     213,
+     179
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.403,
+     0.36
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 73.72549019607844
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 305
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 221,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 3571,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     27.105,
+     43.253
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     195,
+     145
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.448,
+     0.373
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 76.86274509803923
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 153
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 104,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 2840,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     28.109,
+     61.425
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     172,
+     98
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.511,
+     0.386
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 97.6470588235294
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 153
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 19,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 4545,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     26.736,
+     25.803
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     219,
+     189
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.391,
+     0.357
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 29.411764705882355
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 245
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 2,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 4219,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     26.739,
+     31.043
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     211,
+     176
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.407,
+     0.361
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 94.50980392156862
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 153
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 245,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 3891,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     26.868,
+     36.88
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     203,
+     161
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.427,
+     0.367
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 41.96078431372549
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 349
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 50,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     343.765,
+     100.0
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     0,
+     69
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.6808,
+     0.2683
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 60.0
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 153
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 239,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 2169,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     29.91,
+     86.065
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     145,
+     36
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.581,
+     0.388
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 70.19607843137254
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 244
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 181,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     204.161,
+     58.431
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     106,
+     195,
+     255
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.1863,
+     0.2487
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 95.68627450980392
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 153
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 47,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 3521,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     27.152,
+     44.32
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     193,
+     142
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.452,
+     0.373
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 38.03921568627451
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 160
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 91,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     49.688,
+     25.098
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     244,
+     191
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.3724,
+     0.3843
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 12.156862745098039
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 153
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 215,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 2118,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     30.105,
+     88.488
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     143,
+     29
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.586,
+     0.387
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 89.80392156862746
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 172
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 63,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     7.63,
+     67.843
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     104,
+     82
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.6007,
+     0.3235
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 3.9215686274509802
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 198
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 64,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     48.713,
+     39.608
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     236,
+     154
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.4046,
+     0.4128
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 92.54901960784314
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 368
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 241,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     210.226,
+     52.157
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     122,
+     188,
+     255
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.2001,
+     0.2385
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 30.980392156862745
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 338
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 87,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     27.529,
+     100.0
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     117,
+     0
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.6583,
+     0.3816
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 16.470588235294116
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 153
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 204,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     52.941,
+     100.0
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     225,
+     0
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.4947,
+     0.5048
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 23.92156862745098
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 153
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 13,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 2777,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     28.233,
+     63.317
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     170,
+     94
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.516,
+     0.387
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 5.88235294117647
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 153
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 152,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 2717,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     28.358,
+     65.183
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     167,
+     89
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.524,
+     0.387
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 63.52941176470588
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 153
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 9,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 4566,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     26.74,
+     25.482
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     219,
+     190
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.39,
+     0.356
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 85.09803921568627
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 202
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 201,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 4366,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     26.721,
+     28.617
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     215,
+     182
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.399,
+     0.359
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 96.47058823529412
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 181
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 75,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     75.765,
+     100.0
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     188,
+     255,
+     0
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.3992,
+     0.6995
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 90.58823529411765
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 370
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 176,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     283.2,
+     49.02
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     220,
+     130,
+     255
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.3247,
+     0.1918
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 87.45098039215686
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 234
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 29,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     26.335,
+     86.667
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     131,
+     34
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.6021,
+     0.3722
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 6.666666666666667
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 153
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 46,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     24.138,
+     34.118
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     203,
+     168
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.4205,
+     0.3606
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 36.86274509803922
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 164
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 203,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     78.592,
+     27.843
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     233,
+     255,
+     184
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.3456,
+     0.4112
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 65.49019607843137
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 337
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 180,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     156.522,
+     9.02
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     232,
+     255,
+     246
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.3045,
+     0.34
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 67.45098039215686
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 267
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 148,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     173.392,
+     89.02
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     28,
+     255,
+     230
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.1564,
+     0.3829
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 27.84313725490196
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 153
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 118,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     39.294,
+     100.0
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     167,
+     0
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.5992,
+     0.4532
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 98.0392156862745
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 223
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 88,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     348.051,
+     92.549
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     19,
+     66
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.6656,
+     0.2859
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 84.31372549019608
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 223
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 244,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 4201,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     26.743,
+     31.347
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     211,
+     175
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.408,
+     0.362
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 17.254901960784313
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 153
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 239,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     62.727,
+     60.392
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     248,
+     255,
+     101
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.4125,
+     0.484
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 62.745098039215684
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 165
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 199,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     49.787,
+     73.725
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     223,
+     67
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.4695,
+     0.4659
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 16.07843137254902
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 158
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 198,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 5988,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     30.635,
+     7.252
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     246,
+     237
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.339,
+     0.338
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 99.2156862745098
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 186
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 113,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 4081,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     26.779,
+     33.423
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     208,
+     170
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.415,
+     0.363
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 97.25490196078431
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 334
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 250,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     108.902,
+     67.843
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     114,
+     255,
+     82
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.2412,
+     0.6243
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 66.66666666666666
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 153
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 123,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     344.717,
+     41.569
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     149,
+     176
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.4516,
+     0.2908
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 35.294117647058826
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 207
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 19,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 2906,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     27.987,
+     59.51
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     174,
+     103
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.505,
+     0.385
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 96.86274509803921
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 500
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 243,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     49.176,
+     100.0
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     209,
+     0
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.6207,
+     0.6065
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 95.68627450980392
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 159
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 140,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     278.889,
+     42.353
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     217,
+     147,
+     255
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.3158,
+     0.2067
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 47.05882352941176
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 375
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 75,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     290.588,
+     100.0
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     215,
+     0,
+     255
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.3434,
+     0.0904
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 61.1764705882353
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 445
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 40,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 3937,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     26.843,
+     36.023
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     204,
+     163
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.424,
+     0.366
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 56.86274509803921
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 153
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 90,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     318.824,
+     100.0
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     0,
+     175
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.6414,
+     0.0007
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 43.13725490196079
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 198
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 138,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     80.476,
+     98.824
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     169,
+     255,
+     3
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.329,
+     0.6135
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 96.86274509803921
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 153
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 249,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     10.0,
+     30.588
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     190,
+     177
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.4214,
+     0.3357
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 25.49019607843137
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 203
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 233,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     314.118,
+     100.0
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     0,
+     195
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.4777,
+     0.1819
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 48.23529411764706
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 500
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 5,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 3344,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     27.342,
+     48.274
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     188,
+     132
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.466,
+     0.377
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 78.82352941176471
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 382
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 31,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 3300,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     27.395,
+     49.303
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     187,
+     129
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.469,
+     0.378
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 94.11764705882352
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 185
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 211,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 3412,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     27.265,
+     46.72
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     190,
+     136
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.46,
+     0.376
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 29.80392156862745
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 180
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 199,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     267.458,
+     46.275
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     191,
+     137,
+     255
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.2851,
+     0.1874
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 1.9607843137254901
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 153
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 155,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 2164,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     29.929,
+     86.298
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     145,
+     35
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.582,
+     0.388
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 73.72549019607844
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 171
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 32,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     98.793,
+     45.49
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     180,
+     255,
+     139
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.3053,
+     0.4956
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 3.9215686274509802
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 500
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 7,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 2197,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     29.808,
+     84.78
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     146,
+     39
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.579,
+     0.388
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 1.5686274509803921
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 199
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 65,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 2314,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     29.412,
+     79.714
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     151,
+     52
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.567,
+     0.389
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 86.27450980392157
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 153
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 199,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     51.951,
+     32.157
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     244,
+     173
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.3853,
+     0.4029
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 47.05882352941176
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 153
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 215,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     62.041,
+     57.647
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     250,
+     255,
+     108
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.4116,
+     0.4776
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 65.09803921568627
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 153
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 193,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     284.706,
+     100.0
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     190,
+     0,
+     255
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.317,
+     0.0023
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 98.0392156862745
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 237
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 121,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     288.235,
+     100.0
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     205,
+     0,
+     255
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.321,
+     0.1158
+    ]
+   }
+  },
+  {
+   "asked": [
+    {
+     "dimming": {
+      "brightness": 73.72549019607844
+     },
+     "on": {
+      "on": true
+     }
+    },
+    {
+     "color_temperature": {
+      "mirek": 295
+     },
+     "on": {
+      "on": true
+     }
+    }
+   ],
+   "shown": {
+    "brightness": 137,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 5649,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     28.456,
+     11.075
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     240,
+     227
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.349,
+     0.341
+    ]
+   }
+  },
+  {
+   "asked": [],
+   "shown": {
+    "brightness": 255,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     240.0,
+     100.0
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     0,
+     0,
+     255
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.1,
+     0.0
+    ]
+   }
+  },
+  {
+   "asked": [],
+   "shown": {
+    "brightness": 255,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     225.176,
+     100.0
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     0,
+     63,
+     255
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.0,
+     0.0
+    ]
+   }
+  },
+  {
+   "asked": [],
+   "shown": {
+    "brightness": 255,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     282.588,
+     100.0
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     181,
+     0,
+     255
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.3,
+     0.0
+    ]
+   }
+  },
+  {
+   "asked": [],
+   "shown": {
+    "brightness": 255,
+    "color_mode": "xy",
+    "color_temp_kelvin": null,
+    "effect": "off",
+    "effect_list": [
+     "off",
+     "candle",
+     "fire",
+     "prism",
+     "sunrise",
+     "sunset"
+    ],
+    "hs_color": [
+     323.059,
+     100.0
+    ],
+    "max_color_temp_kelvin": 6535,
+    "min_color_temp_kelvin": 2000,
+    "rgb_color": [
+     255,
+     0,
+     157
+    ],
+    "supported_color_modes": [
+     "color_temp",
+     "xy"
+    ],
+    "supported_features": 44,
+    "xy_color": [
+     0.7,
+     1e-05
+    ]
+   }
+  }
+ ],
+ "selects": [
+  {
+   "day": {
+    "asked": [
+     [
+      "clip/v2/resource/scene/d4",
+      {
+       "recall": {
+        "action": "active"
+       }
+      }
+     ],
+     [
+      "clip/v2/resource/smart_scene/d2",
+      {
+       "recall": {
+        "action": "activate"
+       }
+      }
+     ],
+     [
+      "clip/v2/resource/scene/d1",
+      {
+       "recall": {
+        "action": "active"
+       }
+      }
+     ],
+     [
+      "clip/v2/resource/smart_scene/d3",
+      {
+       "recall": {
+        "action": "activate"
+       }
+      }
+     ]
+    ],
+    "option": "Natural",
+    "options": [
+     "Morning",
+     "Natural",
+     "Night",
+     "Other"
+    ],
+    "unique_id": "day_scene_select"
+   },
+   "dayonly": {
+    "asked": [
+     [
+      "clip/v2/resource/smart_scene/e1",
+      {
+       "recall": {
+        "action": "activate"
+       }
+      }
+     ]
+    ],
+    "option": "Natural",
+    "options": [
+     "Natural"
+    ],
+    "unique_id": "dayonly_scene_select"
+   },
+   "moving": {
+    "asked": [
+     [
+      "clip/v2/resource/scene/c1",
+      {
+       "recall": {
+        "action": "active"
+       }
+      }
+     ]
+    ],
+    "option": "Party",
+    "options": [
+     "Party"
+    ],
+    "unique_id": "moving_scene_select"
+   },
+   "none": {
+    "asked": [],
+    "option": null,
+    "options": [],
+    "unique_id": "none_scene_select"
+   },
+   "old": {
+    "asked": [
+     [
+      "clip/v2/resource/scene/f1",
+      {
+       "recall": {
+        "action": "active"
+       }
+      }
+     ]
+    ],
+    "option": null,
+    "options": [
+     "Relax"
+    ],
+    "unique_id": "old_scene_select"
+   },
+   "one": {
+    "asked": [
+     [
+      "clip/v2/resource/scene/b2",
+      {
+       "recall": {
+        "action": "active"
+       }
+      }
+     ],
+     [
+      "clip/v2/resource/scene/b1",
+      {
+       "recall": {
+        "action": "active"
+       }
+      }
+     ]
+    ],
+    "option": "Read",
+    "options": [
+     "Read",
+     "Relax"
+    ],
+    "unique_id": "one_scene_select"
+   },
+   "still": {
+    "asked": [
+     [
+      "clip/v2/resource/scene/a0",
+      {
+       "recall": {
+        "action": "active"
+       }
+      }
+     ],
+     [
+      "clip/v2/resource/scene/a2",
+      {
+       "recall": {
+        "action": "active"
+       }
+      }
+     ],
+     [
+      "clip/v2/resource/scene/a3",
+      {
+       "recall": {
+        "action": "active"
+       }
+      }
+     ],
+     [
+      "clip/v2/resource/scene/a1",
+      {
+       "recall": {
+        "action": "active"
+       }
+      }
+     ]
+    ],
+    "option": null,
+    "options": [
+     "Read",
+     "Read (2)",
+     "Read (3)",
+     "Relax"
+    ],
+    "unique_id": "still_scene_select"
+   },
+   "z": {
+    "asked": [
+     [
+      "clip/v2/resource/scene/g1",
+      {
+       "recall": {
+        "action": "active"
+       }
+      }
+     ]
+    ],
+    "option": "Relax",
+    "options": [
+     "Relax"
+    ],
+    "unique_id": "z_scene_select"
+   }
+  }
+ ],
+ "sensors": [
+  {
+   "b1": 100,
+   "b2": 1,
+   "c1": true,
+   "c2": null,
+   "camera_motion-invalid": true,
+   "camera_motion-invalid-off": null,
+   "camera_motion-invalidold": true,
+   "camera_motion-invalidold-off": null,
+   "camera_motion-none": null,
+   "camera_motion-none-off": null,
+   "camera_motion-old": true,
+   "camera_motion-old-off": null,
+   "camera_motion-quiet": false,
+   "camera_motion-quiet-off": null,
+   "camera_motion-report": true,
+   "camera_motion-report-off": null,
+   "motion-invalid": true,
+   "motion-invalid-off": null,
+   "motion-invalidold": true,
+   "motion-invalidold-off": null,
+   "motion-none": null,
+   "motion-none-off": null,
+   "motion-old": true,
+   "motion-old-off": null,
+   "motion-quiet": false,
+   "motion-quiet-off": null,
+   "motion-report": true,
+   "motion-report-off": null,
+   "t1": 21.5,
+   "t2": 19.9,
+   "t3": 18.0
+  },
+  {
+   "alone-safe": true,
+   "area1-safe": true,
+   "area10-safe": true,
+   "area11-safe": true,
+   "area12-safe": false,
+   "area13-safe": null,
+   "area14-safe": null,
+   "area15-safe": true,
+   "area16-safe": true,
+   "area17-safe": false,
+   "area18-safe": null,
+   "area19-safe": null,
+   "area2-safe": false,
+   "area20-safe": true,
+   "area21-safe": true,
+   "area22-safe": false,
+   "area23-safe": true,
+   "area24-safe": true,
+   "area25-safe": true,
+   "area3-safe": true,
+   "area4-safe": true,
+   "area5-safe": true,
+   "area6-safe": true,
+   "area7-safe": false,
+   "area8-safe": false,
+   "area9-safe": false,
+   "asleep-safe": null,
+   "degraded-safe": false,
+   "easyoff-safe": true,
+   "home-safe": false,
+   "off-safe": null,
+   "safeoff-safe": null
+  }
+ ],
+ "switches": [
+  {
+   "away": {
+    "asked": [
+     [
+      "clip/v2/resource/behavior_instance/away",
+      {
+       "trigger": {
+        "start": {}
+       }
+      }
+     ],
+     [
+      "clip/v2/resource/behavior_instance/away",
+      {
+       "trigger": {
+        "stop": {}
+       }
+      }
+     ]
+    ],
+    "is_on": false
+   },
+   "dark": {
+    "asked": [
+     [
+      "clip/v2/resource/motion_area_configuration/dark",
+      {
+       "enabled": true
+      }
+     ],
+     [
+      "clip/v2/resource/motion_area_configuration/dark",
+      {
+       "enabled": false
+      }
+     ]
+    ],
+    "is_on": false
+   },
+   "gone": {
+    "asked": [
+     [
+      "clip/v2/resource/behavior_instance/gone",
+      {
+       "trigger": {
+        "start": {}
+       }
+      }
+     ],
+     [
+      "clip/v2/resource/behavior_instance/gone",
+      {
+       "trigger": {
+        "stop": {}
+       }
+      }
+     ]
+    ],
+    "is_on": true
+   },
+   "odd": {
+    "asked": [
+     [
+      "clip/v2/resource/behavior_instance/odd",
+      {
+       "trigger": {
+        "start": {}
+       }
+      }
+     ],
+     [
+      "clip/v2/resource/behavior_instance/odd",
+      {
+       "trigger": {
+        "stop": {}
+       }
+      }
+     ]
+    ],
+    "is_on": false
+   },
+   "sleep": {
+    "asked": [
+     [
+      "clip/v2/resource/behavior_instance/sleep",
+      {
+       "enabled": true
+      }
+     ],
+     [
+      "clip/v2/resource/behavior_instance/sleep",
+      {
+       "enabled": false
+      }
+     ]
+    ],
+    "is_on": false
+   },
+   "state": {
+    "asked": [
+     [
+      "clip/v2/resource/behavior_instance/state",
+      {
+       "enabled": true
+      }
+     ],
+     [
+      "clip/v2/resource/behavior_instance/state",
+      {
+       "enabled": false
+      }
+     ]
+    ],
+    "is_on": true
+   },
+   "stove": {
+    "asked": [
+     [
+      "clip/v2/resource/motion_area_configuration/stove",
+      {
+       "enabled": true
+      }
+     ],
+     [
+      "clip/v2/resource/motion_area_configuration/stove",
+      {
+       "enabled": false
+      }
+     ]
+    ],
+    "is_on": true
+   },
+   "wake": {
+    "asked": [
+     [
+      "clip/v2/resource/behavior_instance/wake",
+      {
+       "enabled": true
+      }
+     ],
+     [
+      "clip/v2/resource/behavior_instance/wake",
+      {
+       "enabled": false
+      }
+     ]
+    ],
+    "is_on": true
+   }
+  }
+ ]
+}

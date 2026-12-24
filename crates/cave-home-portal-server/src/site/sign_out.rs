@@ -3,6 +3,7 @@
 
 use super::{Reader, Site, form};
 use crate::answer::{self, Answer};
+use crate::message::Message;
 use crate::sessions::Cookie;
 use cave_home_portal::page::Problem;
 use cave_home_portal::serving::{self, SignOut, field};
@@ -24,7 +25,7 @@ impl Site {
     /// Somebody has pressed one of the buttons on it. With a session its pages
     /// end as well, and those that are still open somewhere lead to the page
     /// for signing in. The answer waits until that is written down
-    /// ([`crate::register`]).
+    /// ([`crate::register`]). When it cannot be, the page for signing in says so.
     pub(super) async fn sign_out(
         &self,
         reader: &Reader,
@@ -45,9 +46,12 @@ impl Site {
             Some(SignOut::Everywhere) => None,
             None => return reader.refused(Problem::OldPage, serving::SIGN_OUT),
         };
-        if !self.register.sign_out(one, SystemTime::now()).await {
-            return reader.refused(Problem::Hub, serving::SIGN_OUT);
-        }
-        answer::with_cookie(answer::see_other(serving::SIGN_IN), &Cookie::for_nobody())
+        let is_for_good = self.register.sign_out(one, SystemTime::now()).await;
+        let answer = if is_for_good {
+            answer::see_other(serving::SIGN_IN)
+        } else {
+            answer::sign_in_once_more(Message::OutForNow)
+        };
+        answer::with_cookie(answer, &Cookie::for_nobody())
     }
 }
