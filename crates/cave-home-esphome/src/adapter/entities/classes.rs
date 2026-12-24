@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The device classes there are, for each domain. A device can send any text;
-//! what is not in these lists is left out, as Home Assistant 2026.5.2 does it
+//! what is not in these lists is left out, as Home Assistant does it
 //! (Apache-2.0, `const.py` and `__init__.py` of the components).
 
 const SENSOR: &[&str] = &[
@@ -45,6 +45,7 @@ const SENSOR: &[&str] = &[
     "precipitation",
     "precipitation_intensity",
     "pressure",
+    "radon",
     "reactive_energy",
     "reactive_power",
     "signal_strength",
@@ -79,6 +80,7 @@ const BINARY_SENSOR: &[&str] = &[
     "door",
     "garage_door",
     "gas",
+    "glass_break",
     "heat",
     "light",
     "lock",
@@ -138,6 +140,10 @@ mod tests {
         assert_eq!(known("number", "temperature"), Some("temperature"));
         assert_eq!(known("binary_sensor", "motion"), Some("motion"));
         assert_eq!(known("cover", "garage"), Some("garage"));
+        assert_eq!(known("sensor", "radon"), Some("radon"));
+        assert_eq!(known("number", "radon"), Some("radon"));
+        let glass = "glass_break";
+        assert_eq!(known("binary_sensor", glass), Some(glass));
         assert_eq!(known("switch", "outlet"), Some("outlet"));
         assert_eq!(known("button", "restart"), Some("restart"));
         for (domain, class) in [

@@ -15,7 +15,7 @@ use serde::Deserialize;
 
 use cave_home_unifi_network::{DeviceKind, NetworkClient, NetworkDevice, SwitchPort};
 
-use crate::error::UnifiError;
+use crate::error::{UnifiError, reason};
 
 /// The `meta` block every Network response carries.
 #[derive(Debug, Clone, Deserialize)]
@@ -50,11 +50,10 @@ impl<T> Envelope<T> {
         } else {
             Err(UnifiError::Http {
                 status: 0,
-                message: self
-                    .meta
-                    .msg
-                    .unwrap_or_else(|| "controller returned rc=error".into()),
-                body: String::new(),
+                message: self.meta.msg.map_or_else(
+                    || "controller returned rc=error".into(),
+                    |message| reason(&message),
+                ),
             })
         }
     }
@@ -144,6 +143,23 @@ impl WireClient {
         }
         c
     }
+}
+
+/// A Wi-Fi network (`rest/wlanconf`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct WireWlan {
+    /// The controller's id for it.
+    #[serde(rename = "_id")]
+    pub id: String,
+    /// The name that a phone shows.
+    #[serde(default)]
+    pub name: String,
+    /// Whether it is on.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Whether it is for guests.
+    #[serde(default)]
+    pub is_guest: bool,
 }
 
 /// A switch port row (`stat/device` → `port_table`).

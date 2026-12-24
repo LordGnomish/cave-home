@@ -7,17 +7,49 @@
 //!
 //! # Upstream: `homeassistant/components/calendar/trigger.py`
 
+use std::fmt;
+use std::sync::Arc;
+
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
 
+/// What a template finds about an event. It is only made for one that starts a
+/// rule: there can be many events, and long texts in them.
+#[derive(Clone)]
+pub struct Said(Arc<dyn Fn() -> Map<String, Value> + Send + Sync>);
+
+impl Said {
+    pub fn new(say: impl Fn() -> Map<String, Value> + Send + Sync + 'static) -> Self {
+        Self(Arc::new(say))
+    }
+
+    #[must_use]
+    pub fn say(&self) -> Map<String, Value> {
+        (self.0)()
+    }
+}
+
+impl From<Map<String, Value>> for Said {
+    fn from(said: Map<String, Value>) -> Self {
+        Self::new(move || said.clone())
+    }
+}
+
+/// Says nothing about what a family does.
+impl fmt::Debug for Said {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Said").finish_non_exhaustive()
+    }
+}
+
 /// An event in a calendar.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct CalendarEvent {
     pub start: OffsetDateTime,
     pub end: OffsetDateTime,
     /// What a template finds in `trigger.calendar_event`: `summary`, `start`,
     /// `end`, `all_day` and so on.
-    pub said: Map<String, Value>,
+    pub said: Said,
 }
 
 /// The calendars of a home. They are asked each time, at least once a minute

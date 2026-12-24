@@ -66,6 +66,16 @@ pub const EVENTS: &str = "/events";
 /// The page for signing in, and where its form goes.
 pub const SIGN_IN: &str = "/sign-in";
 
+/// The page about the encrypted connection ([`crate::trust`]). Anybody can open it.
+pub const TRUST: &str = "/certificate";
+
+/// The file that is loaded there: the certificate of the authority of the home, with
+/// the type [`TRUST_FILE_TYPE`].
+pub const TRUST_FILE: &str = "/certificate/cave-home.crt";
+
+/// By this a phone knows what to do with it.
+pub const TRUST_FILE_TYPE: &str = "application/x-x509-ca-cert";
+
 /// The page for signing out, and where its forms go.
 pub const SIGN_OUT: &str = "/sign-out";
 
@@ -210,6 +220,9 @@ pub mod field {
     pub const ACTION: &str = "action";
     /// How much, or which one: for what the page of a device offers.
     pub const VALUE: &str = "value";
+    /// Where the other one of two temperatures is by the page. A thermostat is
+    /// told both at once.
+    pub const OTHER: &str = "other";
     /// The id of something that has its name in the question before it closes.
     /// It is there once for each of them, and nothing else closes with them but
     /// the blinds.

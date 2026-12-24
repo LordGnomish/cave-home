@@ -51,8 +51,8 @@ pub fn list_cannot_be_saved(path: &Path, reason: impl Display) -> String {
 pub fn list_cannot_be_changed(path: &Path, reason: impl Display) -> String {
     format!(
         "the list of who is signed in to your home, `{}`, can neither be saved nor removed \
-         ({reason}): nobody can sign out, because the next start would sign them in again — make \
-         the file writable for cave-home, or delete it",
+         ({reason}): whoever signs out is signed in again after the next start — make its folder \
+         writable for cave-home, or delete the file",
         path.display()
     )
 }
@@ -64,6 +64,39 @@ pub fn has_two_names(origin: &str, host: &str) -> String {
         "a sign-in or a button on the page {origin} did nothing, because it asked for your home as \
          {host}; if both are your home, the proxy in front of it has to pass on the name (`Host`) \
          as it is"
+    )
+}
+
+/// Somebody has opened the page as `name`, and it was shown.
+pub fn does_not_know(name: &str) -> String {
+    format!(
+        "somebody has opened the page of your home as {name}, a name your home does not know; if it \
+         is yours, write it after `external_url` in configuration.yaml, and if not, somebody else \
+         has it lead to your home"
+    )
+}
+
+/// The same, and it was not shown.
+pub fn was_not_shown(name: &str) -> String {
+    format!(
+        "the page of your home was not shown as {name}, because your home does not know this name; \
+         if it is yours, write it after `external_url` in configuration.yaml"
+    )
+}
+
+/// What `proxy` says about whom it asks for does not count.
+pub fn unknown_proxy(proxy: impl Display) -> String {
+    format!(
+        "the proxy {proxy} says for whom it opens the page of your home, and your home does not go \
+         by that; if the proxy is yours, write it after `trusted_proxies` in configuration.yaml"
+    )
+}
+
+/// The page is there over HTTPS only, and `proxy` does not say how somebody came to it.
+pub fn silent_proxy(proxy: impl Display) -> String {
+    format!(
+        "the proxy {proxy} does not say whether others can read along when somebody opens the page \
+         of your home, so the page does not open there; have the proxy send `X-Forwarded-Proto`"
     )
 }
 
@@ -84,8 +117,9 @@ pub fn page_is_gone(reason: impl Display) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        NO_ROOM, button_did_not_work, could_not_sign_in, has_two_names, list_cannot_be_changed,
-        list_cannot_be_saved, list_is_damaged, nobody_came_for, page_is_gone,
+        NO_ROOM, button_did_not_work, could_not_sign_in, does_not_know, has_two_names,
+        list_cannot_be_changed, list_cannot_be_saved, list_is_damaged, nobody_came_for,
+        page_is_gone, silent_proxy, unknown_proxy, was_not_shown,
     };
     use crate::error::PortalError;
     use crate::sign_in::People;
@@ -122,6 +156,11 @@ mod tests {
                 who_needs_it,
                 path: path(),
             },
+            SignInError::WrongLength {
+                whose,
+                who_needs_it,
+                path: path(),
+            },
             SignInError::NoRandomness {
                 whose,
                 reason: reason(),
@@ -140,6 +179,10 @@ mod tests {
             button_did_not_work(VALUE),
             NO_ROOM.to_owned(),
             has_two_names(VALUE, VALUE),
+            does_not_know(VALUE),
+            was_not_shown(VALUE),
+            unknown_proxy(VALUE),
+            silent_proxy(VALUE),
             nobody_came_for(VALUE),
             page_is_gone(VALUE),
         ];

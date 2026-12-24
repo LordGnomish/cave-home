@@ -1,20 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The things of one device in the home: which there are, and how they are.
 
-use super::entities::{Thing, ThingKey, describe};
+use super::entities::{Identity, Thing, ThingKey, describe, is_called, unique_id_apart};
 use super::line::{Line, Way};
-use super::mac::MacAddress;
 use super::session::Introduction;
 use super::{PLATFORM, TARGET};
 use crate::messages::State;
 use cave_home_hub::{Command, ControlError, Home, OwnEntity, Refused};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
+use std::time::Duration;
+use tokio::time::Instant;
+
+/// How often something that changes all the time is shown. Each change is one
+/// for the rules, the pages and the history.
+const EACH: Duration = Duration::from_secs(1);
+/// How far ahead of that it can be: ten changes in a row are shown at once.
+const AHEAD: Duration = Duration::from_secs(9);
 
 /// Something that a device does, in the home.
 struct Shown {
     thing: Thing,
     own: OwnEntity,
+    /// Until when its changes would last if there were one in each [`EACH`].
+    lasts_until: Instant,
 }
 
 /// The things of one device.
@@ -23,6 +32,11 @@ pub struct Place {
     line: Arc<Line>,
     /// By what the device calls them in its messages.
     things: HashMap<ThingKey, Shown>,
+    /// What has changed and is not shown yet, and when it will be.
+    held: HashMap<ThingKey, Instant>,
+    /// What belongs to devices that were here before. It is away when nobody is
+    /// there to look for them any more.
+    others: BTreeMap<(String, String), OwnEntity>,
     /// Whether the log says that two things cannot be told apart, or that some
     /// are not shown.
     is_said_alike: bool,
@@ -35,38 +49,83 @@ impl Place {
             home,
             line,
             things: HashMap::new(),
+            held: HashMap::new(),
+            others: BTreeMap::new(),
             is_said_alike: false,
             is_said_unknown: false,
         }
     }
 
-    /// The device `mac` at `host` has introduced itself. The home has exactly
-    /// what it does from now on: what it does not do any more is removed.
+    /// Another device than before is here, and is reached by `line`.
+    pub fn is_for_another(&mut self, line: Arc<Line>) {
+        self.line = line;
+        self.held.clear();
+        let things = self.things.drain();
+        self.others.extend(things.map(|(_, Shown { own, .. })| {
+            let name = (own.domain().to_owned(), own.unique_id().to_owned());
+            (name, own)
+        }));
+    }
+
+    /// The device at `host`, which is `who`, has introduced itself. The home has
+    /// exactly what it does from now on: what it does not do any more is removed.
     ///
     /// # Errors
     /// [`Refused::Stopped`]
     pub fn settle(
         &mut self,
         host: &str,
-        mac: MacAddress,
+        who: Identity,
         introduction: Introduction,
     ) -> Result<(), Refused> {
         let mut before = std::mem::take(&mut self.things);
+        self.held.clear();
         let version = introduction.version;
         let mut unique = BTreeSet::new();
+        let mut names = BTreeSet::new();
         let mut found = Vec::new();
-        for listed in introduction.things {
-            if listed.is_disabled_by_default() {
-                continue;
+        let own = self.home.own_entities(PLATFORM);
+        let known = |domain: &str, id: &str| {
+            let mut own = own.iter();
+            own.find(|own| own.domain() == domain && own.unique_id() == id)
+        };
+        let things = introduction.things.into_iter();
+        let things = things.filter(|listed| !listed.is_disabled_by_default());
+        let things: Vec<_> = things
+            .map(|listed| {
+                let entity = describe(&listed, &introduction.info, who);
+                let apart = unique_id_apart(&listed, who);
+                (listed, entity, apart)
+            })
+            .collect();
+        // Several of them can come to the same id. The home knows one of them by
+        // it, and that one need not be the first in the list.
+        let mut owners = BTreeMap::new();
+        for (listed, entity, apart) in &things {
+            let before = known(&entity.domain, &entity.unique_id).and_then(OwnEntity::name);
+            if before.is_some_and(|before| is_called(listed, entity, &before)) {
+                let name = (entity.domain.clone(), entity.unique_id.clone());
+                owners.entry(name).or_insert_with(|| apart.clone());
             }
-            let entity = describe(&listed, &introduction.info, mac);
+        }
+        for (listed, mut entity, apart) in things {
+            let name = (entity.domain.clone(), entity.unique_id.clone());
+            let is_of_another = owners.get(&name).is_some_and(|owner| *owner != apart);
+            let is_alone = names.insert(apart.clone());
+            // It keeps that id, also when the other one is gone. Which of two
+            // with one name is which, nobody knows.
+            if (unique.contains(&name) || is_of_another) && is_alone
+                || known(&entity.domain, &apart).is_some()
+            {
+                entity.unique_id = apart;
+            }
             if unique.insert((entity.domain.clone(), entity.unique_id.clone())) {
                 found.push((entity, Thing::new(listed, version)));
             } else {
                 self.note_alike(host);
             }
         }
-        self.remove_all_but(mac, &unique)?;
+        self.remove_all_but(who, &unique)?;
 
         for (entity, mut thing) in found {
             let key = thing.key();
@@ -79,7 +138,13 @@ impl Place {
             if let Some(before) = before.filter(|shown| shown.own.unique_id() == own.unique_id()) {
                 thing.goes_on_from(before.thing);
             }
-            self.things.insert(key, Shown { thing, own });
+            let lasts_until = Instant::now();
+            let shown = Shown {
+                thing,
+                own,
+                lasts_until,
+            };
+            self.things.insert(key, shown);
         }
         if introduction.unknown > 0 {
             self.note_unknown(host, introduction.unknown);
@@ -90,16 +155,20 @@ impl Place {
         Ok(())
     }
 
-    /// Remove what the home knows of the device `mac` and is not in `unique`.
+    /// Remove what the home knows of the device `who` and is not in `unique`. It
+    /// may have been here under its own address before.
     fn remove_all_but(
         &self,
-        mac: MacAddress,
+        who: Identity,
         unique: &BTreeSet<(String, String)>,
     ) -> Result<(), Refused> {
-        let prefix = format!("{mac}-");
+        let macs = [who.known_as, who.mac];
+        let prefixes = macs.map(|mac| ["-", "/"].map(|sign| format!("{mac}{sign}")));
         for own in self.home.own_entities(PLATFORM) {
             let name = (own.domain().to_owned(), own.unique_id().to_owned());
-            if own.unique_id().starts_with(&prefix) && !unique.contains(&name) {
+            let mut prefixes = prefixes.iter().flatten();
+            let is_ours = prefixes.any(|prefix| own.unique_id().starts_with(prefix));
+            if is_ours && !unique.contains(&name) {
                 unless_stopped(own.remove())?;
             }
         }
@@ -116,7 +185,39 @@ impl Place {
             return Ok(());
         };
         shown.thing.hears(state);
+        let now = Instant::now();
+        let begins = shown.lasts_until.max(now);
+        // Each press counts for the rules, however fast they come.
+        if begins > now + AHEAD && !key.is_event() {
+            self.held.insert(key, begins - AHEAD);
+            return Ok(());
+        }
+        shown.lasts_until = begins + EACH;
+        self.held.remove(&key);
         self.show_one(key)
+    }
+
+    /// When to [`catch_up`](Self::catch_up).
+    pub fn next_moment(&self) -> Option<Instant> {
+        self.held.values().min().copied()
+    }
+
+    /// Show how those are that have waited until now.
+    ///
+    /// # Errors
+    /// [`Refused::Stopped`]
+    pub fn catch_up(&mut self) -> Result<(), Refused> {
+        let now = Instant::now();
+        let due = self.held.iter().filter(|(_, at)| **at <= now);
+        let due: Vec<ThingKey> = due.map(|(key, _)| *key).collect();
+        for key in due {
+            self.held.remove(&key);
+            if let Some(shown) = self.things.get_mut(&key) {
+                shown.lasts_until += EACH;
+            }
+            self.show_one(key)?;
+        }
+        Ok(())
     }
 
     fn show_one(&self, key: ThingKey) -> Result<(), Refused> {
@@ -154,6 +255,7 @@ impl Place {
     /// # Errors
     /// [`Refused::Stopped`]
     pub fn goes(&mut self) -> Result<(), Refused> {
+        self.held.clear();
         for shown in self.things.values_mut() {
             shown.thing.state = None;
             if let Some((state, attributes)) = shown.thing.shown_without_the_device() {
@@ -170,7 +272,10 @@ impl Place {
     ///
     /// # Errors
     /// [`Refused::Stopped`]
-    pub fn sleeps(&self) -> Result<(), Refused> {
+    pub fn sleeps(&mut self) -> Result<(), Refused> {
+        for (key, _) in std::mem::take(&mut self.held) {
+            self.show_one(key)?;
+        }
         for shown in self.things.values() {
             if let Some((state, attributes)) = shown.thing.shown_without_the_device() {
                 unless_stopped(shown.own.report(&state, attributes))?;
@@ -181,9 +286,10 @@ impl Place {
 
     /// Nobody speaks for the device any more.
     pub fn leave(&self) {
-        for shown in self.things.values() {
+        let things = self.things.values().map(|shown| &shown.own);
+        for own in things.chain(self.others.values()) {
             // The home may have stopped before.
-            let _ = shown.own.set_available(false);
+            let _ = own.set_available(false);
         }
     }
 
@@ -191,9 +297,8 @@ impl Place {
         if !std::mem::replace(&mut self.is_said_alike, true) {
             tracing::warn!(
                 target: TARGET,
-                "two things of the device at `{host}` have names your home cannot tell apart, so \
-                 it shows only one of them; give them names that differ in a letter from a to z or \
-                 a digit"
+                "two things of the device at `{host}` have the same name, so your home shows only \
+                 one of them; give them different names"
             );
         }
     }

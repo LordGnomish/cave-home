@@ -198,7 +198,7 @@ fn telegrams_go_to_the_data_endpoint() -> TestResult {
         talk.acks(0);
         talk.confirms(telegram(1)?, 1, false)?;
         talk.tunnel.out.clear();
-        talk.waits(60_000);
+        talk.waits(30_000);
         let state = talk.tunnel.out.iter().find(|out| out.frame == alive(HUB));
         assert_eq!(state.map(|out| out.to), Some(None));
     }
@@ -385,6 +385,7 @@ fn another_tunnel_is_none_of_its_business() -> TestResult {
     talk.wants(1, telegram(1)?);
     talk.said();
     let channel = CHANNEL + 1;
+    let control = INTERFACE;
     for frame in [
         Frame::TunnellingRequest {
             channel,
@@ -395,10 +396,6 @@ fn another_tunnel_is_none_of_its_business() -> TestResult {
             channel,
             sequence: 0,
             status: Status::Other(1),
-        },
-        Frame::DisconnectRequest {
-            channel,
-            control: INTERFACE,
         },
         Frame::ConnectionStateResponse {
             channel,
@@ -413,14 +410,26 @@ fn another_tunnel_is_none_of_its_business() -> TestResult {
         talk.hears(frame);
     }
     assert_eq!((talk.said(), talk.news()), (vec![], vec![]));
+    // An interface that wants to end it hears that the hub does not know it, and has
+    // it free again. The tunnel of the hub stays.
+    talk.hears(Frame::DisconnectRequest { channel, control });
+    let status = Status::NoSuchConnection;
+    let unknown = Frame::DisconnectResponse { channel, status };
+    assert_eq!((talk.said(), talk.news()), (vec![unknown], vec![]));
+    // The same before there is a tunnel at all.
+    let mut talk = Talk::begin(HUB);
+    talk.said();
+    talk.hears(Frame::DisconnectRequest { channel, control });
+    let unknown = Frame::DisconnectResponse { channel, status };
+    assert_eq!((talk.said(), talk.news()), (vec![unknown], vec![]));
     Ok(())
 }
 
 #[test]
-fn once_a_minute_the_hub_asks_whether_the_tunnel_is_there() -> TestResult {
+fn twice_a_minute_the_hub_asks_whether_the_tunnel_is_there() -> TestResult {
     let mut talk = Talk::open(HUB)?;
     for _ in 0..3 {
-        talk.waits(59_999);
+        talk.waits(29_999);
         assert_eq!(talk.said(), []);
         talk.waits(1);
         assert_eq!(talk.said(), [alive(HUB)]);
@@ -437,7 +446,7 @@ fn once_a_minute_the_hub_asks_whether_the_tunnel_is_there() -> TestResult {
 #[test]
 fn an_interface_that_does_not_answer_any_more_is_gone() -> TestResult {
     let mut talk = Talk::open(HUB)?;
-    talk.waits(60_000);
+    talk.waits(30_000);
     for _ in 0..3 {
         assert_eq!(talk.said(), [alive(HUB)]);
         talk.waits(10_000);
@@ -455,7 +464,7 @@ fn an_interface_that_does_not_answer_any_more_is_gone() -> TestResult {
 #[test]
 fn an_interface_can_lose_the_bus() -> TestResult {
     let mut talk = Talk::open(HUB)?;
-    talk.waits(60_000);
+    talk.waits(30_000);
     for _ in 0..4 {
         assert_eq!(talk.said(), [alive(HUB)]);
         talk.hears(Frame::ConnectionStateResponse {
@@ -472,7 +481,7 @@ fn an_interface_can_lose_the_bus() -> TestResult {
 #[test]
 fn an_interface_can_have_forgotten_the_tunnel() -> TestResult {
     let mut talk = Talk::open(HUB)?;
-    talk.waits(60_000);
+    talk.waits(30_000);
     talk.said();
     talk.hears(Frame::ConnectionStateResponse {
         channel: CHANNEL,

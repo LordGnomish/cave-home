@@ -2,7 +2,9 @@
 """Asks Home Assistant, release 2026.5.2, what it makes of the announcements in
 `announcements.json` and of the templates in `templates.json`, and writes its
 answers to `home_assistant.json` and back to `templates.json`. What it makes of five
-hundred colors goes to `colors.json`.
+hundred colors goes to `colors.json`, and which of two versions is newer to
+`versions.json`. `triggers.json` gets which messages set off a rule that waits for
+the trigger.
 
 It is not part of the tests of the crate, which read the answers. To ask again:
 
@@ -23,11 +25,14 @@ import random
 import re
 
 import pytest
+from awesomeversion.exceptions import AwesomeVersionCompareException
 from homeassistant.components.mqtt.models import (
+    DATA_MQTT,
     MqttValueTemplate,
     MqttValueTemplateException,
     PayloadSentinel,
 )
+from homeassistant.components.update import _version_is_newer
 from homeassistant.exceptions import TemplateError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -190,3 +195,63 @@ def test_colors():
         )
     lines = ",\n".join(json.dumps(entry) for entry in asked)
     (HERE / "colors.json").write_text(f"[\n{lines}\n]\n")
+
+
+VERSIONS = """0 1 2 9 10 007 1.0 1.0.0 1.1 1.2 1.10 1.2.3 1.2.4 1.2.10 1.2.3.4 v1.2.3 V1.3 v.1.2 1.2.3.
+1.2.3-1 1.2.3-2 1.2.3-10 1.2.3-alpha 1.2.3-alpha.1 1.2.3-alpha1 1.2.3-beta.2 1.2.3-beta.10
+1.2.3-beta2 1.2.3-rc.1 1.2.3-rc1 1.2.3-dev 1.2.3-dev.5 1.2.3-rc1-dev2 1.2.3-rc1-dev10 1.2.3-rc1-x
+1.2.3-rc1-dev2-3 1.2.3-foo 1.2.3-foo.2 1.2.3-1.2 1.2.3+build 1.2.3-beta.2+build 1.2.3b1 1.2.3b2
+1.2.3rc1 1.2.3a1 1.2.3.dev1 1.2.3.dev20240101 1.2b1 1.2rc3 1.2.3.post1 1.2.3c1 1!1.2.3 2023.1 2024.1.0
+2024.1.0b3 2024.1.0.dev1 2024.12.1 24.1 24.1.1 24.10.05 2024.1.b1 20231204 20240101 0x10 0x0F 0x1f
+0xzz latest dev stable beta alpha abc a1b2c3d 1.x 1..2 1_2 1.2.3_4 01.02.03 1.2.3-01 1.2-3 -1 .5 v
+1.2.3-Beta.1 1.0.0-SNAPSHOT 99999999999999999999 1.99999999999999999999 1.2.3-rc.1.2
+16 31 1.2.3-rc1-1.5 1.2.3-rc1-1.7 1.2.3-rc1-2x 1.2.3-rc1-a1b9 1.2.3-rc1-dev 1.2.3-rc1-dev-1.7 1.2.3-rc1-beta1""".split()
+
+
+def test_versions():
+    """For each version what it is next to all of them: newer, not newer, or
+    nobody can tell."""
+
+    def compared(latest, installed):
+        if latest == installed:
+            return "."
+        try:
+            return "+" if _version_is_newer(latest, installed) else "."
+        except AwesomeVersionCompareException:
+            return "?"
+
+    row = lambda latest: "".join(compared(latest, installed) for installed in VERSIONS)
+    write("versions.json", [[latest, row(latest)] for latest in VERSIONS])
+
+
+TRIGGERS = json.loads((HERE / "triggers.json").read_text())
+
+
+@pytest.mark.parametrize("number", range(len(TRIGGERS)))
+async def test_trigger(hass, mqtt_mock, number):
+    case = TRIGGERS[number]
+    topic = "homeassistant/device_automation/thing/config"
+    async_fire_mqtt_message(hass, topic, json.dumps(case["config"]))
+    await hass.async_block_till_done()
+    triggers = list(hass.data[DATA_MQTT].device_triggers.values())
+    heard, removals = [], []
+    case["is_there"] = bool(triggers)
+    for trigger in triggers:
+        info = {"trigger_data": {}, "variables": {}}
+        try:
+            removals.append(await trigger.add_trigger(lambda *_: heard.append(1), info))
+        except Exception:  # noqa: BLE001
+            case["is_there"] = False
+    case["answers"] = []
+    for says in case["says"] if case["is_there"] else []:
+        heard.clear()
+        async_fire_mqtt_message(hass, case["topic"], says)
+        await hass.async_block_till_done()
+        case["answers"].append(bool(heard))
+    for remove in removals:
+        remove()
+    # It stops listening a moment later.
+    async_fire_time_changed(hass, dt_util.utcnow() + datetime.timedelta(seconds=9))
+    await hass.async_block_till_done()
+    if number == len(TRIGGERS) - 1:
+        write("triggers.json", TRIGGERS)
