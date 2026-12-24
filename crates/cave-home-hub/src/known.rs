@@ -456,6 +456,23 @@ impl Known {
         self.areas.update(id, called(name)).map_err(refused_area)
     }
 
+    /// Have `names` as the other names of the room `id`.
+    ///
+    /// # Errors
+    /// There is no such room.
+    pub fn name_area_as_well<'n>(
+        &self,
+        id: &str,
+        names: impl IntoIterator<Item = &'n str>,
+    ) -> Result<AreaEntry, Refused> {
+        let names = names.into_iter().filter_map(|name| given(Some(name)));
+        let changes = AreaUpdate {
+            aliases: Some(names.collect()),
+            ..AreaUpdate::default()
+        };
+        self.areas.update(id, changes).map_err(refused_area)
+    }
+
     /// Remove the room `id`. What was in it is in no room then.
     ///
     /// # Errors
@@ -485,6 +502,7 @@ impl Known {
             .map(|area| StoredRoom {
                 id: area.id,
                 name: area.name,
+                other_names: area.aliases,
             })
             .collect();
         // By device id, and `None` for those that belong to no device.
@@ -719,6 +737,7 @@ fn areas_from(stored: &[StoredRoom]) -> Option<AreaRegistry> {
         areas.restore(AreaEntry {
             id: room.id.clone(),
             name: room.name.trim().to_owned(),
+            aliases: room.other_names.clone(),
             ..AreaEntry::default()
         })
     });

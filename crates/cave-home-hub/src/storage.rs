@@ -57,6 +57,9 @@
 //! }
 //! ```
 //!
+//! In version 3 a room can also have `other_names`, what a family calls it as
+//! well: `"other_names": ["Den", "Lounge"]`.
+//!
 //! A field this version does not know is damage: to go on without it would
 //! lose it with the next write. So a version that adds one has to count the
 //! version number up. A file has the lowest number that is enough for what is
@@ -89,7 +92,7 @@ const BY_HAND: &str = "names-and-rooms.changed-by-hand.json";
 
 /// The latest version of [`FILE_NAME`]. This program reads the ones before it as
 /// well.
-pub const FILE_VERSION: u64 = 2;
+pub const FILE_VERSION: u64 = 3;
 
 /// What tells a device from all others: an identifier or a connection of a
 /// `DeviceInfo`.
@@ -117,8 +120,14 @@ impl Stored {
         entities: Vec<StoredEntity>,
         removed: Removed,
     ) -> Self {
+        let has_other_names = rooms.iter().any(|room| !room.other_names.is_empty());
+        let version = match (has_other_names, removed.is_empty()) {
+            (true, _) => 3,
+            (false, false) => 2,
+            (false, true) => 1,
+        };
         Self {
-            version: if removed.is_empty() { 1 } else { 2 },
+            version,
             rooms,
             devices,
             entities,
@@ -132,6 +141,9 @@ impl Stored {
 pub struct StoredRoom {
     pub id: String,
     pub name: String,
+    /// From version 3 on.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub other_names: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -406,6 +418,7 @@ mod tests {
     use super::{BY_HAND, FILE_NAME, HomeFile, Removed, Stored, StoredRoom};
     use crate::DataFolder;
     use crate::testing::Log;
+    use std::collections::BTreeSet;
     use std::error::Error;
     use std::fs;
 
@@ -413,6 +426,7 @@ mod tests {
         let room = StoredRoom {
             id: "hall".to_owned(),
             name: name.to_owned(),
+            other_names: BTreeSet::new(),
         };
         Stored::new(vec![room], Vec::new(), Vec::new(), Removed::default())
     }
