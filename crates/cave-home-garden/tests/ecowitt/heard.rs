@@ -5,7 +5,10 @@
 use crate::support::{Hub, TestResult};
 use cave_home_garden::Lang;
 use cave_home_garden::ecowitt::{Heard, MOST_STATIONS, StationsConfig};
+use cave_home_hub::Event;
 use serde_json::json;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 const STATION: [(&str, &str); 3] = [
@@ -119,22 +122,34 @@ async fn there_is_room_for_some_stations() -> TestResult {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_station_that_says_nothing_is_not_available() -> TestResult {
     let hub = Hub::with(StationsConfig {
-        silent_after: Duration::from_millis(400),
+        silent_after: Duration::from_millis(1500),
         ..StationsConfig::default()
     })?;
     let (gust, bed) = ("sensor.gw2000a_wind_gust", "sensor.gw2000a_soil_moisture_1");
     hub.hear(&with(&[("windgustmph", "0.00"), ("soilmoisture1", "40")]));
     assert_eq!(hub.state(gust).as_deref(), Some("0.0"));
-    // The station is there, and one of its sensors is not.
-    let end = tokio::time::Instant::now() + Duration::from_millis(900);
+    // The station is there, and one of its sensors is not. The other one is all along.
+    let gone = Arc::new(AtomicUsize::new(0));
+    let counter = gone.clone();
+    let hears = Arc::new(move |event: &Event| {
+        let data = &event.data;
+        if data["entity_id"] == gust && data["new_state"]["state"] == "unavailable" {
+            counter.fetch_add(1, Ordering::Relaxed);
+        }
+    });
+    let listening = hub.home.bus().async_listen_dyn("state_changed", hears);
+    let end = tokio::time::Instant::now() + Duration::from_millis(2500);
     while tokio::time::Instant::now() < end {
         hub.hear(&with(&[("windgustmph", "0.00")]));
         assert_eq!(hub.state(gust).as_deref(), Some("0.0"));
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert_eq!(hub.state(bed).as_deref(), Some("unavailable"));
+    assert_eq!(gone.load(Ordering::Relaxed), 0);
     // And now nothing of it is.
     hub.until_it_is(gust, "unavailable").await?;
+    assert_eq!(gone.load(Ordering::Relaxed), 1);
+    drop(listening);
     // It is back.
     hub.hear(&with(&[("windgustmph", "20.00"), ("soilmoisture1", "39")]));
     assert_eq!(hub.state(gust).as_deref(), Some("32.2"));

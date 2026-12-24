@@ -107,8 +107,13 @@ def messages(path):
     yield made_up(row, [key for key in keys if key.startswith("soil_ec")])
     # Those of the weather, in all kinds of weather.
     weather = ["tempf", "humidity", "windspeedmph", "tempinf", "humidityin", "temp1f", "humidity1"]
-    for _ in range(150):
-        yield made_up(row, weather)
+    for number in range(150):
+        message = made_up(row, weather)
+        # Every other one is where one formula ends and the next one begins.
+        if number % 2:
+            message["tempf"] = row.choice(["49.99", "50.00", "50.01", "79.99", "80.00", "80.01"])
+            message["windspeedmph"] = row.choice(["0.00", "2.50", "2.99", "3.00", "3.01", "9.00"])
+        yield message
 
 
 async def answer(message, number):
