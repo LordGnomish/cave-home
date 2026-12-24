@@ -50,6 +50,7 @@ for debian in "$@"; do
     docker exec "$container" mkdir /trial
     docker cp --quiet "$here/." "$container:/trial/"
     docker cp --quiet "$here/../../docs/install.md" "$container:/trial/install.md"
+    docker cp --quiet "$here/../../docs/backup.md" "$container:/trial/backup.md"
     docker cp --quiet "$older" "$container:/trial/older.deb"
     docker cp --quiet "$newer" "$container:/trial/newer.deb"
 

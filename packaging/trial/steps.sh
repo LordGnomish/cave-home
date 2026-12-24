@@ -34,13 +34,14 @@ soon() {
     fail "not within 30 seconds: $*"
 }
 
-# The commands in the `sh` blocks below the heading $1 of the instructions.
+# The commands in the `sh` blocks below the heading $1 of the instructions, or
+# of the page $2.
 commands() {
     awk -v heading="## $1" '
         /^```/ { if (inside) inside = 0; else if (here && $0 == "```sh") inside = 1; next }
         inside { print; next }
         /^## / { here = ($0 == heading) }
-    ' install.md
+    ' "${2:-install.md}"
 }
 
 # What anna types in an editor: a line at the top, Ctrl-O and Enter to save,
@@ -434,7 +435,22 @@ after_the_restart() {
     the_family_is_at_home
     local before
     before=$(tr -d '\r' < /tmp/said | sed -n 's/^The home that was there before is in \([^ ]*\)\. .*/\1/p')
+    said "    sudo rm -r $before"
     [ -e "$before/came-later" ] || { cat /tmp/said; fail "the home from before is not in '$before'"; }
+
+    step "docs/backup.md: A copy from before these"
+    systemctl stop cave-home
+    (umask 077; tar -cz -C /var/lib -f /home/anna/cave-home-backup.tar.gz cave-home)
+    chown anna:anna /home/anna/cave-home-backup.tar.gz
+    rm "$data/automations.yaml"
+    touch "$data/came-later"
+    [ -n "$(commands "A copy from before these" backup.md)" ] || fail "no commands for it"
+    commands "A copy from before these" backup.md > /tmp/commands
+    sudo --login --user anna bash -e /tmp/commands || fail "the commands for an archive"
+    the_home_works
+    nothing_is_lost
+    [ ! -e "$data/came-later" ] || fail "the folder is not the saved one"
+    the_family_is_at_home
 
     step "On another computer the user of the home has another number"
     systemctl stop cave-home

@@ -61,6 +61,9 @@ installed, which `which cave-home` shows):
 17 3 * * * root /usr/bin/cave-home backup
 ```
 
+That file is yours, and stays when cave-home is removed. Delete it then as well,
+or it fails every night: `sudo rm /etc/cron.d/cave-home-backup`.
+
 `sudo cave-home backup status` says when the last good copy was made, how large
 it is and what went wrong since.
 
@@ -115,7 +118,7 @@ The new card may have a home on it already, because it has started once. The
 command then says so and changes nothing. Add `--replace` to put the copy in its
 place; the other one is kept next to it, in a folder like
 `/var/lib/cave-home.before-2027-01-31`. It has all the passwords of that home.
-Delete it yourself when everything works: apart from you, only `apt purge` does
+When everything works, delete it with the line that the command shows: apart from you, only `apt purge` does
 that, which deletes everything of the home on this computer.
 
 All of the home comes back, or nothing: if the power fails in the middle, say the
@@ -127,6 +130,28 @@ home away first.
 
 If the folder of your home is a disk of its own, the home cannot be put in its
 place. The command says so and names a folder in it that works.
+
+## A copy from before these
+
+Until December 2026 the page about the installation made a copy with `tar`, a
+file `cave-home-backup.tar.gz` that is not locked. If you have one, put it into
+your own folder. This line says nothing if the file is whole. If it says anything
+at all, stop here:
+
+```sh
+gzip -t ~/cave-home-backup.tar.gz
+```
+
+These lines put it in the place of the home that is there, of which nothing is
+kept:
+
+```sh
+sudo systemctl stop cave-home
+sudo tar -xz --recursive-unlink -C /var/lib -f ~/cave-home-backup.tar.gz
+sudo systemctl start cave-home
+```
+
+Make a new copy afterwards, and delete that file: your passwords are in it.
 
 ## Try it once a year
 

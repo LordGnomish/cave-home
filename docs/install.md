@@ -249,8 +249,11 @@ sudo systemctl start cave-home
 ```
 
 The home that was there before is not deleted. It is in a folder next to yours,
-with its passwords, and the second line says in which one. Delete that folder
-when everything works.
+with its passwords. The second line says in which one, and shows the command that
+deletes it: use that when everything works.
+
+If you have a file `cave-home-backup.tar.gz` from an earlier time, see
+[A copy from before these](backup.md#a-copy-from-before-these).
 
 ## Remove it
 
@@ -310,10 +313,14 @@ sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.ta
 
 ## When something is wrong
 
-- **`No such file or directory`**: the file is not in the folder Downloads, and
-  nothing was installed. Look for it in the browser, below its downloads. Your
-  folder for downloads may have another name, `İndirilenler` for example: write
-  that one in the command.
+- **`No such file or directory`, while you install**: the file is not in the
+  folder Downloads, and nothing was installed. Look for it in the browser, below
+  its downloads. Your folder for downloads may have another name, `İndirilenler`
+  for example: write that one in the command.
+- **`No such file or directory`, with a USB stick**: the stick is not plugged in,
+  or its folder has another name than the one in your command. `restore` also
+  says then that a copy cannot be read. Nothing was changed. Pull the stick out,
+  plug it in again, wait a moment, and look for its folder once more.
 - **The file is for another system (`arm64` or `amd64`)**: the card has a
   system with 32 bits, or you have the file for the other kind of computer.
 - **The log says that a network port is already in use**: another program on
