@@ -37,16 +37,14 @@ thiserror   = "2"
 tokio       = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "io-util", "fs", "net"] }
 
 tracing     = "0.1"
-# The settings of a serial port, without `unsafe` here and without a C library.
-rustix      = { version = "1", features = ["event", "fs", "termios"] }
+# The line to the stick.
+cave-home-stick-port = { path = "../cave-home-stick-port" }
 
 [dev-dependencies]
 # The other end of the line.
 cave-home-zigbee-stick = { path = "../cave-home-zigbee-stick" }
 # For the rule with a button in the tests.
 cave-home-automation = { path = "../cave-home-automation" }
-# Two ends of a line that behaves as a serial port does.
-rustix = { version = "1", features = ["pty"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "io-util", "fs", "net", "test-util"] }
 
 # Its devices are looked at through the home.

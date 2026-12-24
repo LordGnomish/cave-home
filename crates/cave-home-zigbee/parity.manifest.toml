@@ -59,7 +59,7 @@ note  = "numbers, window, acknowledgements, adaptive timeout, repeats, resets, h
 
 [[spec_section]]
 spec  = "Serial port, 115200 baud, and TCP"
-ours  = "src/ezsp/port.rs"
+ours  = "crates/cave-home-stick-port"
 tried = "pseudo terminal, socket"
 note  = "no USB device has been opened with it"
 

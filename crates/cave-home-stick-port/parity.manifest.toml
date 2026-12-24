@@ -1,0 +1,38 @@
+# cave-home-stick-port — parity manifest.
+#
+# The line to a radio stick. It was a part of cave-home-zigbee and has a crate of
+# its own since Z-Wave needs the same. First-party: nothing was ported.
+
+[crate]
+name             = "cave-home-stick-port"
+upstream_repo    = "none"
+port_method      = "first-party"
+upstream_license = "n/a"
+spec_sources     = [
+    "UART-EZSP Gateway Protocol Reference (UG101), Silicon Labs, 9.0.0, \"Configuration Parameters\"",
+    "Z-Wave Serial API Host Application Programming Guide, Silicon Labs, 8.1.0, \"Communication Interface\"",
+]
+ported_at        = "2026-12-24"
+linux_min_kernel = "7.1"
+rust_min_version = "1.85"
+
+[ratios]
+# Counted, not estimated: 2 entries under [[mapped]], 1 under [[unmapped]].
+fill_ratio          = 0.67
+fill_ratio_basis    = "2 [[mapped]] of 3 [[mapped]] + [[unmapped]] entries in this file"
+test_port_ratio     = 0.0
+adr_justified_ratio = 1.00  # the [[unmapped]] entry has a priority and a note
+honest_ratio        = 1.00  # 0.67 / (0.67 + (1-0.67)*(1-1.00))
+
+[[mapped]]
+spec = "A serial port for one program alone, 115200 baud, eight bits, no parity"
+ours = "src/lib.rs::open_serial"
+
+[[mapped]]
+spec = "A stick on the network that passes on what a serial port would"
+ours = "src/lib.rs::Port::Network"
+
+[[unmapped]]
+name     = "Checked against a real stick"
+priority = "high"
+note     = "tests/port.rs uses a pseudo terminal; no USB device has been opened with it"
