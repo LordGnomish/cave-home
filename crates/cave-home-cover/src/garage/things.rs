@@ -36,6 +36,9 @@ pub struct Said {
     /// Whether it can tell the door which way to go. With the usual two wires
     /// it only turns the door on, off and round.
     pub knows_ways: bool,
+    /// Whether it takes an order in the body of a question, as it does from
+    /// 1.2.7 on.
+    pub takes_bodies: bool,
     /// Whether there is a car, `None` if it cannot tell.
     car: Option<bool>,
     has_car_sensor: bool,
@@ -118,6 +121,7 @@ impl Said {
                 .filter(|_| is_fresh("obstruct_valid"))
                 .map(|number| number == 1),
             knows_ways: number("secv") == Some(2),
+            takes_bodies: number("fwv").is_some_and(|number| number >= 127),
             car: match number("vehicle") {
                 Some(0) => Some(false),
                 Some(1) => Some(true),
@@ -184,6 +188,11 @@ pub fn things(
         "device_class": DeviceClass::Garage.word(),
         "supported_features": OPEN | CLOSE,
         "is_closed": is_closed,
+        "current_position": match state {
+            "closed" => Some(0),
+            "open" if said.door == Door::Open => Some(100),
+            _ => None,
+        },
     });
     let on = |is_so: bool| Some(if is_so { "on" } else { "off" });
     let mut things = vec![

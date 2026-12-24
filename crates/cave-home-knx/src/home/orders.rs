@@ -19,8 +19,13 @@ pub struct Order {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failed {
     Refused(Refusal),
+    /// So many wait already that the bus does not keep up with them.
+    TooMany,
     NotSent(NotSent),
 }
+
+/// The same in a sentence, behind the words that the device cannot be reached.
+const TOO_MANY: &str = "too many commands for it are waiting for the KNX cable already";
 
 /// One end of the way. Everybody who can want something has one.
 #[derive(Debug, Clone)]
@@ -57,6 +62,7 @@ impl Control for Handle {
             answer.map_err(|failed| match failed {
                 Failed::Refused(Refusal::NotSupported) => ControlError::NotSupported,
                 Failed::Refused(Refusal::Unsuitable(why)) => ControlError::Unsuitable(why),
+                Failed::TooMany => ControlError::Unreachable(TOO_MANY.to_owned()),
                 Failed::NotSent(why) => ControlError::Unreachable(why.to_string()),
             })
         })
