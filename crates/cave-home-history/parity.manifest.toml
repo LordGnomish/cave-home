@@ -26,6 +26,19 @@
 # is kept for how long and how averages and meters are calculated follows the
 # recorder and the sensor statistics of Home Assistant (Apache-2.0), which were
 # read for their behaviour. No GPL source was read.
+#
+# This is the only place that names the releases. With a new one of Home
+# Assistant: change it here, run tests/data/ask_home_assistant.py, read what
+# has changed in the files named below, and repair what the tests find.
+#
+# What is different here on purpose (ADR-040 has a row for each):
+# - A number that is not known (`unavailable`, the hub was off) counts for
+#   nothing in an average. Home Assistant goes on with the last one.
+# - A `last_reset` that is said for the first time is no new beginning of a
+#   meter that was there before. For Home Assistant it is one.
+# - Meters have averages as well, and an average is also known for a sensor
+#   without a state class.
+# - Where people are, and what a password is, is never recorded.
 
 [crate]
 name             = "cave-home-history"
@@ -38,8 +51,8 @@ spec_sources     = [
     "Linear-interpolation percentile (NIST/Excel PERCENTILE.INC method) for median and p95",
     "Steinarsson, S. (2013) 'Downsampling Time Series for Visual Representation' — Largest-Triangle-Three-Buckets (LTTB) algorithm, public MSc thesis",
     "Pelkonen et al. (2015) 'Gorilla: A Fast, Scalable, In-Memory Time Series Database', PVLDB 8(12) — delta-of-delta times and XOR numbers",
-    "home-assistant/core 2026.5.2 (Apache-2.0), homeassistant/components/recorder/{const,__init__,core,statistics}.py and homeassistant/components/sensor/recorder.py, homeassistant/helpers/entityfilter.py — read for the behaviour",
-    "home-assistant/frontend 20260429.0 (Apache-2.0), src/data/history.ts — which attributes its history draws",
+    "home-assistant/core 2026.12.3 (Apache-2.0), homeassistant/components/recorder/{const,__init__,core,statistics}.py and homeassistant/components/sensor/recorder.py, homeassistant/helpers/entityfilter.py, homeassistant/components/logbook/const.py — read for the behaviour, and asked by tests/data/ask_home_assistant.py",
+    "home-assistant/frontend 20261125.7 (Apache-2.0), src/data/history.ts, read as it is built into home-assistant-frontend on PyPI — which attributes its history draws",
     "ADR-023 retention-ladder model (raw / 1-min / 1-hr tiers) — cave-home design doc",
 ]
 ported_at        = "2026-05-29"
@@ -160,9 +173,24 @@ priority = "phase-1b"
 note     = "ADR-023: kept are name, unit, device class, state class, last_reset, and what people look at over time (brightness and white of a light, temperatures and humidity of climate, humidifier and water heater, positions of covers and valves, percentage of a fan, battery level). Home Assistant keeps all attributes for ten days. Numbers are averaged in the unit they were said in."
 
 [[unmapped]]
-area     = "Page in the Portal, start in `cave-home run`, backup"
+area     = "Page in the Portal"
 priority = "phase-1b"
-note     = "ADR-023: the interface is there (recorder::Recorder, store::History); the crates that use it are later items."
+note     = "ADR-023: the interface is there (store::History::page, and Memory in cave-home-binary); nothing shows it yet."
+
+[[unmapped]]
+area     = "Averages of a stretch of time taken out alone (recorder.clear_statistics with a time range)"
+priority = "phase-1b"
+note     = "New in Home Assistant: against single wrong numbers. Here an entity is taken out as a whole."
+
+[[unmapped]]
+area     = "Services of the recorder: purge, purge_entities, enable, disable, get_statistics, and get_history, which is new"
+priority = "phase-1b"
+note     = "Nothing asks for them yet. The answers are there (store::History::{states,statistics}). Something is taken out with `cave-home history remove`, while the home is stopped, and how long everything stays is in the settings."
+
+[[unmapped]]
+area     = "Actions in the logbook, and who has done something"
+priority = "phase-1b"
+note     = "Home Assistant shows calls of services with their context. The recorder here hears states only."
 
 [[unmapped]]
 area     = "Query / SQL-ish interface (Flux)"
@@ -241,6 +269,10 @@ ours         = "src/store/tests/{scale,version}.rs, examples/much_history.rs (by
 [[spec_test]]
 designed_for = "The recorder in a running home; dating with a wrong clock; the bounded queue"
 ours         = "tests/recorder.rs, src/recorder/tests.rs"
+
+[[spec_test]]
+designed_for = "240 random histories (averages, smallest, largest, directions, growth of meters in five minutes), 600 settings of who is recorded, and what is a number: the answers of the code of Home Assistant itself"
+ours         = "src/store/tests/home_assistant.rs, src/recorder/tests.rs, tests/data/ask_home_assistant.py"
 
 [[spec_test]]
 designed_for = "last_reset, angles, hours at half past, attributes; moving and removing with a power cut at every operation; the answer for a page"
