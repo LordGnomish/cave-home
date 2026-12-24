@@ -6,7 +6,7 @@ use crate::automations::Automations;
 use crate::bus::HomeBus;
 use crate::entity::Adapter;
 use crate::known::{Known, object_id};
-use crate::saving::until_saved;
+use crate::saving::Due;
 use crate::storage::HomeFile;
 use crate::views::{Areas, Devices, Entities, States};
 use crate::{DataFolder, HomeError, Refused, services};
@@ -24,11 +24,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::runtime::{Builder, Handle, Runtime};
-use tokio::sync::Notify;
 
 /// How long a change waits for the next one before it is written: a new
 /// device brings several at once.
 const SOON: Duration = Duration::from_secs(1);
+
+/// The same for what a device can do. Nothing is lost with it, and a player may say
+/// something else about it with every song.
+const LATER: Duration = Duration::from_secs(60);
 
 /// How long the stop waits for a task that does not let go of its thread. It
 /// is as long as device messaging waits for a device that does not read.
@@ -49,7 +52,9 @@ pub struct HomeConfig {
 /// same home.
 ///
 /// It is to be stopped ([`stop`](Self::stop)). One that is only dropped ends
-/// as well, and does not save what has changed last.
+/// as well, and does not save what has changed last. If something that it holds,
+/// a [`Control`](crate::Control) or a listener say, holds the home, then only a
+/// stop ends it.
 #[derive(Clone)]
 pub struct Home {
     pub(crate) inner: Arc<Inner>,
@@ -80,8 +85,8 @@ pub struct Inner {
     running: Arc<ReentrantMutex<Cell<bool>>>,
     /// The way to start something in the home.
     pub tasks: Handle,
-    /// Told when something may have to be written.
-    changed: Arc<Notify>,
+    due_names: Due,
+    pub due_abilities: Due,
     /// `None` once the home has stopped: another one may have the folder.
     files: Mutex<Option<Files>>,
     file_path: PathBuf,
@@ -95,17 +100,28 @@ struct Files {
     abilities: AbilitiesFile,
 }
 
+/// One of the two.
+#[derive(Clone, Copy)]
+enum Which {
+    Names,
+    Abilities,
+}
+
 impl Files {
-    /// Have what is `known` in them. The error is that of the names and rooms:
-    /// the home does well without the other one.
-    fn save(&mut self, known: &RwLock<Known>) -> io::Result<()> {
-        let (names, abilities) = {
-            let known = known.read();
-            (known.to_stored(), known.able())
-        };
-        let saved = self.names.save(names);
-        self.abilities.save(abilities);
-        saved
+    /// Have what is `known` in the file that is meant. Without that of what the
+    /// devices can do a home does well, so there is no error in it.
+    fn save(&mut self, which: Which, known: &RwLock<Known>) -> io::Result<()> {
+        match which {
+            Which::Names => {
+                let names = known.read().to_stored();
+                self.names.save(names)
+            }
+            Which::Abilities => {
+                let abilities = known.read().able();
+                self.abilities.save(abilities);
+                Ok(())
+            }
+        }
     }
 }
 
@@ -163,7 +179,8 @@ impl Home {
                 adapters: Mutex::default(),
                 running,
                 tasks,
-                changed: Arc::default(),
+                due_names: Due::after(SOON),
+                due_abilities: Due::after(LATER),
                 file_path: names.path().to_owned(),
                 files: Mutex::new(Some(Files { names, abilities })),
                 runtime: Mutex::new(Some(runtime)),
@@ -372,33 +389,30 @@ impl PreparedHome {
             .as_ref()
             .is_some_and(|files| files.names.is_due());
         if is_due {
-            home.inner.changed.notify_one();
+            home.inner.due_names.has_changed();
         }
-        let (inner, changed) = (Arc::downgrade(&home.inner), home.inner.changed.clone());
         if let Some(runtime) = home.inner.runtime.lock().as_ref() {
-            runtime.spawn(keep(inner, changed));
+            for (due, which) in [
+                (&home.inner.due_names, Which::Names),
+                (&home.inner.due_abilities, Which::Abilities),
+            ] {
+                let inner = Arc::downgrade(&home.inner);
+                runtime.spawn(due.clone().keep(move || save(inner.clone(), which)));
+            }
             home.inner.serve_rules(runtime);
         }
         home
     }
 }
 
-/// Write what has changed soon after it has, for as long as the home is there.
-async fn keep(home: Weak<Inner>, changed: Arc<Notify>) {
-    loop {
-        changed.notified().await;
-        tokio::time::sleep(SOON).await;
-        until_saved(|| save(home.clone())).await;
-    }
-}
-
-/// Write what `home` knows, unless it is gone. It is held only for that.
-async fn save(home: Weak<Inner>) -> io::Result<()> {
+/// Write what `home` knows into the file that is meant, unless the home is gone.
+/// It is held only for that.
+async fn save(home: Weak<Inner>, which: Which) -> io::Result<()> {
     let Some(home) = home.upgrade() else {
         return Ok(());
     };
     // There is no answer when the home stops meanwhile, which saves by itself.
-    let saved = tokio::task::spawn_blocking(move || home.save()).await;
+    let saved = tokio::task::spawn_blocking(move || home.save(which)).await;
     saved.unwrap_or(Ok(()))
 }
 
@@ -423,17 +437,19 @@ impl Inner {
         }
     }
 
-    /// Say that something the file holds may have changed.
+    /// Say that a name, a room or an entity may have changed. What an entity can
+    /// do goes with it.
     pub fn has_changed(&self) {
-        self.changed.notify_one();
+        self.due_names.has_changed();
+        self.due_abilities.has_changed();
     }
 
-    /// Write what the home knows, if it is not in its files already.
-    fn save(&self) -> io::Result<()> {
+    /// Write the file that is meant, if it does not say what the home knows.
+    fn save(&self, which: Which) -> io::Result<()> {
         let mut place = self.files.lock();
         place
             .as_mut()
-            .map_or(Ok(()), |files| files.save(&self.known))
+            .map_or(Ok(()), |files| files.save(which, &self.known))
     }
 
     /// See [`Home::stop`]. The error is that of the last write.
@@ -449,13 +465,14 @@ impl Inner {
         let rules = std::mem::take(&mut *self.rules.lock());
         drop(rules);
         runtime.shutdown_timeout(PATIENCE);
-        // An adapter may hold the home, which holds the way to its devices.
+        let saved = [Which::Names, Which::Abilities].map(|which| self.save(which));
+        *self.files.lock() = None;
+        // An adapter may hold the home, which holds the way to its devices. It is
+        // code of the adapter that ends here, and nobody knows how long it takes.
         let adapters = std::mem::take(&mut *self.adapters.lock());
         drop(adapters);
-        let saved = self.save();
-        *self.files.lock() = None;
         drop(place);
-        saved
+        saved.into_iter().collect()
     }
 }
 
@@ -465,5 +482,54 @@ impl Drop for Inner {
         if let Some(runtime) = self.runtime.get_mut().take() {
             runtime.shutdown_background();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Due, Home, HomeConfig};
+    use crate::{Attributes, NewEntity};
+    use serde_json::json;
+    use std::error::Error;
+    use std::fs;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    /// What a device can do waits for a minute, and not for the stop: many a hub
+    /// ends with a power cut.
+    #[test]
+    fn what_a_device_can_do_is_written_without_a_stop() -> Result<(), Box<dyn Error>> {
+        let name = format!("cave-home-hub-home-{}", std::process::id());
+        let data_dir = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&data_dir);
+        let config = HomeConfig {
+            data_dir: data_dir.clone(),
+        };
+        let mut prepared = Home::prepare(config)?;
+        // Nobody waits for a minute in a test.
+        let inner = Arc::get_mut(&mut prepared.0.inner).ok_or("somebody else has it")?;
+        inner.due_abilities = Due::after(Duration::from_millis(1));
+        let home = prepared.start();
+        let lamp = NewEntity {
+            platform: "test".to_owned(),
+            unique_id: "1".to_owned(),
+            domain: "light".to_owned(),
+            name: "Lamp".to_owned(),
+            device: None,
+        };
+        let lamp = home.add(lamp, None)?;
+        let path = data_dir.join("what-devices-can-do.json");
+        for effect in ["Candle", "Sea"] {
+            let can = [("effect_list".to_owned(), json!([effect]))];
+            lamp.report("on", Attributes::from(can))?;
+            let begun = Instant::now();
+            while !fs::read_to_string(&path).is_ok_and(|text| text.contains(effect)) {
+                assert!(begun.elapsed() < Duration::from_secs(30), "{effect}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        drop((lamp, home));
+        fs::remove_dir_all(&data_dir)?;
+        Ok(())
     }
 }

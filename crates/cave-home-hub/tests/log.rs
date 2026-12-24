@@ -148,14 +148,12 @@ fn that_nobody_knows_what_the_devices_can_do_is_said_once() -> TestResult {
         lamp.report("on", effects.into())
     };
     says("Candle")?;
-    let said = lines.recv_timeout(WAIT)?;
-    let start = "what your devices can do is not saved (";
-    assert!(said.starts_with(start), "{said}");
-    says("Sea")?;
     // The names are in their file, and so the stop is one without an error.
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(home.stop())?;
-    assert_eq!(lines.try_iter().collect::<Vec<_>>(), [] as [String; 0]);
+    let said: Vec<String> = lines.try_iter().collect();
+    let start = "what your devices can do is not saved (";
+    assert!(said.len() == 1 && said[0].starts_with(start), "{said:?}");
     drop(lines);
     fs::remove_dir_all(&scratch)?;
     Ok(())
@@ -194,9 +192,9 @@ fn kitchen(data_dir: PathBuf) -> Result<Home, Box<dyn std::error::Error + Send +
 }
 
 /// A call, and the lines in the log about it.
-type Heard = (&'static str, Value, &'static [&'static str]);
+type Heard<'a> = (&'static str, Value, &'a [&'a str]);
 
-fn expect(home: &Home, lines: &Receiver<String>, calls: Vec<Heard>) -> TestResult {
+fn expect(home: &Home, lines: &Receiver<String>, calls: Vec<Heard<'_>>) -> TestResult {
     let runtime = tokio::runtime::Runtime::new()?;
     for (service, data, expected) in calls {
         let services = home.services();
@@ -259,6 +257,33 @@ fn a_call_says_whom_it_does_not_reach() -> TestResult {
             json!({ "area_id": "attic" }),
             &["homeassistant.turn_on: the room `attic` missing or not available"],
         ),
+        // More goes on than somebody wants, as in Home Assistant, which says nothing.
+        (
+            "light.turn_off",
+            json!({
+                "area_id": "kitchen",
+                "exclude": { "area_id": ["attic", "Kitchen"], "entity_id": "light.none" },
+            }),
+            &[
+                "light.turn_off: the room `Kitchen` is `kitchen` in a call",
+                "light.turn_off is to leave out the room `attic`, light.none: your home does not \
+                 have that",
+            ],
+        ),
+        (
+            "homeassistant.turn_off",
+            json!({ "area_id": "kitchen", "exclude": { "device_id": "x1" } }),
+            &[
+                "homeassistant.turn_off is to leave out the device `x1`: your home does not have \
+               that",
+            ],
+        ),
+        // It cannot be reached at the moment, and is left out all the same.
+        (
+            "light.turn_off",
+            json!({ "area_id": "kitchen", "exclude": { "entity_id": "light.shelf" } }),
+            &[],
+        ),
         // Once, and not for each kind of device in the kitchen.
         (
             "homeassistant.toggle",
@@ -285,6 +310,150 @@ fn a_call_says_whom_it_does_not_reach() -> TestResult {
     expect(&home, &lines, calls)?;
     drop(home);
     // The home of the next test may say something now.
+    drop(lines);
+    fs::remove_dir_all(&scratch)?;
+    Ok(())
+}
+
+/// A rule for a room, or for everything there is, that does nothing: whoever
+/// looks for the reason finds a line. What is only found and cannot do it is
+/// left out without a word all the same.
+#[test]
+fn a_call_that_reaches_nobody_says_so() -> TestResult {
+    let lines = listen();
+    let scratch = scratch("nobody");
+    let home = kitchen(scratch.clone())?;
+    home.areas().create("Attic")?;
+    let opens = [("supported_features".to_owned(), json!(1))];
+    home.report("cover.blind", "open", opens.into())?;
+    let blind = home.entities().get("cover.blind");
+    let blind = blind.and_then(|blind| blind.device_id).ok_or("no device")?;
+    let calls: Vec<Heard> = vec![
+        // There is no switch in the kitchen, and nothing at all in the attic.
+        (
+            "switch.turn_on",
+            json!({ "area_id": "kitchen" }),
+            &["switch.turn_on for the room `kitchen`: there is no `switch` that can be reached"],
+        ),
+        (
+            "light.turn_on",
+            json!({ "area_id": ["attic", "kitchen"] }),
+            &[],
+        ),
+        (
+            "homeassistant.turn_on",
+            json!({ "area_id": "attic" }),
+            &["homeassistant.turn_on for the room `attic`: there is nothing that can be switched"],
+        ),
+        // Who is named is said already.
+        (
+            "homeassistant.turn_on",
+            json!({ "entity_id": "cover.blind", "area_id": "attic" }),
+            &["homeassistant.turn_on is not possible for cover.blind"],
+        ),
+        (
+            "switch.turn_on",
+            json!({ "entity_id": "light.desk", "area_id": "kitchen" }),
+            &["switch.turn_on is not for light.desk"],
+        ),
+        // Whoever leaves all of them out knows that nobody is left.
+        (
+            "light.turn_on",
+            json!({ "area_id": "kitchen", "exclude": { "entity_id": "light.desk" } }),
+            &[],
+        ),
+        (
+            "homeassistant.turn_on",
+            json!({ "area_id": "kitchen", "exclude": { "area_id": "kitchen" } }),
+            &[],
+        ),
+        // There is none, whoever is left out.
+        (
+            "switch.turn_on",
+            json!({ "area_id": "kitchen", "exclude": { "entity_id": "light.desk" } }),
+            &["switch.turn_on for the room `kitchen`: there is no `switch` that can be reached"],
+        ),
+        // It is there, and cannot do that.
+        ("cover.stop_cover", json!({ "area_id": "kitchen" }), &[]),
+        ("light.turn_on", json!({ "entity_id": "none" }), &[]),
+        ("light.turn_on", json!({ "area_id": "none" }), &[]),
+    ];
+    expect(&home, &lines, calls)?;
+    // A blind is no light, and cannot be switched, only moved.
+    let there = "there is no `light` that can be reached";
+    let line = format!("light.turn_on for the room `attic`, the device `{blind}`: {there}");
+    let data = json!({ "area_id": "attic", "device_id": blind });
+    expect(&home, &lines, vec![("light.turn_on", data, &[&line])])?;
+    let there = "there is nothing that can be switched";
+    let line = format!("homeassistant.turn_on for the device `{blind}`: {there}");
+    let data = json!({ "device_id": blind });
+    expect(
+        &home,
+        &lines,
+        vec![("homeassistant.turn_on", data, &[&line])],
+    )?;
+    // Now no lamp of the kitchen has power.
+    home.set_available("light.desk", false)?;
+    let calls: Vec<Heard> = vec![
+        (
+            "light.turn_off",
+            json!({ "area_id": "kitchen" }),
+            &["light.turn_off for the room `kitchen`: there is no `light` that can be reached"],
+        ),
+        (
+            "light.turn_off",
+            json!({ "entity_id": "all" }),
+            &["light.turn_off for `all`: there is no `light` that can be reached"],
+        ),
+        // Nor could the one that is left out, and a blind is no lamp.
+        (
+            "light.turn_off",
+            json!({ "area_id": "kitchen", "exclude": { "entity_id": "light.desk" } }),
+            &["light.turn_off for the room `kitchen`: there is no `light` that can be reached"],
+        ),
+        (
+            "light.turn_off",
+            json!({ "area_id": "kitchen", "exclude": { "entity_id": "cover.blind" } }),
+            &["light.turn_off for the room `kitchen`: there is no `light` that can be reached"],
+        ),
+        (
+            "homeassistant.turn_off",
+            json!({ "area_id": "kitchen", "exclude": { "entity_id": "light.desk" } }),
+            &[
+                "homeassistant.turn_off for the room `kitchen`: there is nothing that can be \
+               switched",
+            ],
+        ),
+        (
+            "homeassistant.turn_off",
+            json!({ "area_id": "kitchen", "exclude": { "entity_id": "cover.blind" } }),
+            &[
+                "homeassistant.turn_off for the room `kitchen`: there is nothing that can be \
+               switched",
+            ],
+        ),
+        (
+            "homeassistant.turn_off",
+            json!({ "area_id": "kitchen" }),
+            &[
+                "homeassistant.turn_off for the room `kitchen`: there is nothing that can be \
+               switched",
+            ],
+        ),
+        // One line is enough.
+        (
+            "light.turn_off",
+            json!({ "area_id": "kitchen", "entity_id": "light.desk" }),
+            &["light.turn_off: light.desk missing or not available"],
+        ),
+        (
+            "homeassistant.turn_off",
+            json!({ "area_id": ["kitchen", "cellar"] }),
+            &["homeassistant.turn_off: the room `cellar` missing or not available"],
+        ),
+    ];
+    expect(&home, &lines, calls)?;
+    drop(home);
     drop(lines);
     fs::remove_dir_all(&scratch)?;
     Ok(())

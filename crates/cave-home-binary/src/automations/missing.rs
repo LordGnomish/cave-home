@@ -16,14 +16,14 @@ use cave_home_automation::automation::{Action, Condition, Trigger};
 use cave_home_automation::rules::{Rule, RuleName};
 use cave_home_automation::service::Service;
 use cave_home_automation::state::valid_entity_id;
-use cave_home_hub::{Areas, HassError, Home};
+use cave_home_hub::{Areas, HassError, Home, SupportsResponse};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 
 /// The kinds of entities whose actions are for themselves alone, as in Home
-/// Assistant (`Platform` in `const.py` and the helpers, release 2026.5.2). A
-/// group is for everything in it.
+/// Assistant (`Platform` in `const.py` and the helpers). A group is for
+/// everything in it.
 const KINDS: [&str; 38] = [
     "alarm_control_panel",
     "automation",
@@ -75,6 +75,10 @@ const SWITCHED: [&str; 7] = [
     "siren",
     "switch",
 ];
+
+/// The domain of those three, which pass on what they are told to the action of
+/// that name of each kind.
+const GENERAL: &str = "homeassistant";
 
 /// The fields that say whom an action is for.
 const TARGET: [&str; 5] = ["area_id", "device_id", "entity_id", "floor_id", "label_id"];
@@ -163,6 +167,12 @@ struct Known<'h> {
     rooms: Option<Areas<'h>>,
     /// What it can do, by domain and name.
     actions: HashMap<String, HashMap<String, Service>>,
+}
+
+impl Known<'_> {
+    fn action(&self, domain: &str, service: &str) -> Option<&Service> {
+        self.actions.get(domain)?.get(service)
+    }
 }
 
 /// A look through one rule.
@@ -347,31 +357,68 @@ impl Look<'_> {
         }
     }
 
-    /// Whether there is such an action, as far as anybody knows. The home checks
-    /// the `data` as it does in a call of it, and there is no call.
+    /// Whether there is such an action, as far as anybody knows.
     fn action(&mut self, domain: &str, service: &str, data: &Value) -> bool {
         let Some(home) = self.home else { return true };
-        let services = home.actions.get(domain);
-        let Some(action) = services.and_then(|services| services.get(service)) else {
-            let name = format!("{domain}.{service}");
+        let name = short(&format!("{domain}.{service}"));
+        let Some(action) = home.action(domain, service) else {
             self.miss(format!(
-                "your home has no action `{}` yet, and the rule stops at that step",
-                short(&name)
+                "your home has no action `{name}` yet, and the rule stops at that step"
             ));
             return false;
         };
-        let checked = action.schema.as_ref().map(|check| check(data));
-        if let Some(Err(error)) = checked {
-            let why = match error {
-                HassError::ServiceValidationError(why) => why,
-                other => other.to_string(),
-            };
+        if action.supports_response == SupportsResponse::Only {
             self.miss(format!(
-                "{}, and the rule stops at that step",
-                one_line(&why, 200)
+                "`{name}` only gives an answer, which a rule cannot use yet, and the rule stops \
+                 at that step"
             ));
+        } else if self.is_taken(action, data) && domain == GENERAL {
+            self.passed_on(home, service, data);
         }
         true
+    }
+
+    /// Whether `action` takes the `data`. The home checks them as it does in a
+    /// call of it, and there is no call.
+    fn is_taken(&mut self, action: &Service, data: &Value) -> bool {
+        let checked = action.schema.as_ref().map(|check| check(data));
+        let Some(Err(error)) = checked else {
+            return true;
+        };
+        let why = match error {
+            HassError::ServiceValidationError(why) => why,
+            other => other.to_string(),
+        };
+        self.miss(format!(
+            "{}, and the rule stops at that step",
+            one_line(&why, 200)
+        ));
+        false
+    }
+
+    /// What the kinds of the entities in `data` say to a general action. The
+    /// ones in a room do not have to take all of it.
+    fn passed_on(&mut self, home: &Known<'_>, service: &str, data: &Value) {
+        if !TARGET.iter().any(|name| data.get(name).is_some()) {
+            self.miss(format!(
+                "`{GENERAL}.{service}` does nothing without an `entity_id` or an `area_id`: whom \
+                 it is for"
+            ));
+        }
+        let mut asked = BTreeSet::new();
+        for id in ids_in(data) {
+            let kind = id.split_once('.').map_or(id, |(kind, _)| kind);
+            if let Some(action) = home.action(kind, service) {
+                if asked.insert(kind) {
+                    self.is_taken(action, data);
+                }
+            } else if home.entities.contains(id) {
+                self.miss(format!(
+                    "`{GENERAL}.{service}` does nothing for `{}`: there is no `{kind}.{service}`",
+                    short(id)
+                ));
+            }
+        }
     }
 }
 

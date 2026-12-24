@@ -285,7 +285,11 @@ impl Shown {
         };
         // The home has forgotten how it was if somebody has removed it.
         let is_there = before.is_some_and(|entity| entity.own.id().is_some());
-        let own = self.home.add(new, control)?;
+        let own = if thing.is_available {
+            self.home.add(new, control)?
+        } else {
+            self.home.add_unavailable(new, control)?
+        };
         let before = self.entities.remove(key);
         let (reported, pressed) = before
             .map(|entity| (entity.reported.filter(|_| is_there), entity.pressed))
