@@ -205,6 +205,11 @@ pub trait Helper: Send {
     /// The state and the attributes.
     fn shown(&self) -> Saved;
 
+    /// What is written down, for [`begin`](Self::begin) after a restart.
+    fn kept(&self) -> Saved {
+        self.shown()
+    }
+
     /// The home has it from now on. `saved` is what it was worth before.
     fn begin(&mut self, saved: Option<&Saved>, now: &Now) -> Done;
 

@@ -205,7 +205,12 @@ def play(what, zone="UTC"):
     loop = Loop()
     asyncio.set_event_loop(loop)
     with tempfile.TemporaryDirectory() as folder:
-        return loop.run_until_complete(what(loop, folder))
+        try:
+            return loop.run_until_complete(what(loop, folder))
+        finally:
+            # Somebody may still write a file into the folder.
+            loop.run_until_complete(loop.shutdown_default_executor())
+            loop.close()
 
 
 # ---- the answers ------------------------------------------------------------

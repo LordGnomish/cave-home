@@ -1,4 +1,6 @@
 {
+"from": "Home Assistant 2026.12.3 (Apache-2.0)",
+"cases": {
  "lamps that are as they should be are left alone": [
   {"light.a": []},
   {"light.b": []},
@@ -43,6 +45,14 @@
   {"cover.old_simple": [["close_cover", {}]]},
   {"cover.wrong": []}
  ],
+ "slats that only know positions": [
+  {"cover.opens": [["open_cover", {}], ["set_cover_tilt_position", {"tilt_position": 100}]]},
+  {"cover.opens_in_the_middle": [["set_cover_position", {"position": 80}], ["set_cover_tilt_position", {"tilt_position": 50}]]},
+  {"cover.closes": [["close_cover", {}], ["set_cover_tilt_position", {"tilt_position": 0}]]},
+  {"cover.closes_above": [["close_cover", {}], ["set_cover_tilt_position", {"tilt_position": 100}]]},
+  {"cover.is_told_where": [["set_cover_tilt_position", {"tilt_position": 30}], ["close_cover", {}]]},
+  {"cover.has_both": [["close_cover", {}], ["close_cover_tilt", {}]]}
+ ],
  "fans and heating": [
   {"fan.a": [["turn_on", {"percentage": 60}], ["oscillate", {"oscillating": true}]]},
   {"fan.b": [["set_percentage", {"percentage": 50}]]},
@@ -76,4 +86,4 @@
   {"timer.d": []},
   {"sensor.a": []}
  ]
-}
+}}

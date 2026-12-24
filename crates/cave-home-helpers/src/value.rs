@@ -78,6 +78,11 @@ pub fn python(number: f64) -> String {
     }
 }
 
+/// `cv.icon`: the picture `lamp` of the set `mdi` is `mdi:lamp`.
+pub fn icon(value: &Value) -> Option<String> {
+    text(value).filter(|icon| icon.contains(':'))
+}
+
 /// `cv.time_period`: `1:30` is an hour and a half, `1:30:15` has seconds, a
 /// number is seconds, and a block names its parts.
 pub fn duration(value: &Value) -> Option<Duration> {

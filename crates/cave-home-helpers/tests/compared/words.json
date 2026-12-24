@@ -1,0 +1,15 @@
+{
+"from": "Home Assistant 2026.12.3 (Apache-2.0)",
+"cases": {
+ "counter": {"settings": ["icon", "initial", "maximum", "minimum", "name", "restore", "step"], "services": {"decrement": [], "increment": [], "reset": [], "set_value": ["value"]}},
+ "input_boolean": {"settings": ["icon", "initial", "name"], "services": {"reload": [], "toggle": [], "turn_off": [], "turn_on": []}},
+ "input_button": {"settings": ["icon", "name"], "services": {"press": [], "reload": []}},
+ "input_datetime": {"settings": ["has_date", "has_time", "icon", "initial", "name"], "services": {"reload": [], "set_datetime": ["date", "datetime", "time", "timestamp"]}},
+ "input_number": {"settings": ["device_class", "icon", "initial", "max", "min", "mode", "name", "step", "unit_of_measurement"], "services": {"decrement": [], "increment": [], "reload": [], "set_value": ["value"]}},
+ "input_select": {"settings": ["icon", "initial", "name", "options"], "services": {"reload": [], "select_first": [], "select_last": [], "select_next": ["cycle"], "select_option": ["option"], "select_previous": ["cycle"], "set_options": ["options"]}},
+ "input_text": {"settings": ["icon", "initial", "max", "min", "mode", "name", "pattern", "unit_of_measurement"], "services": {"reload": [], "set_value": ["value"]}},
+ "scene": {"settings": ["entities", "icon", "id", "metadata", "name"], "services": {"apply": ["entities", "transition"], "create": ["entities", "scene_id", "snapshot_entities"], "delete": [], "reload": [], "turn_on": ["transition"]}},
+ "schedule": {"settings": ["friday", "icon", "monday", "name", "saturday", "sunday", "thursday", "tuesday", "wednesday"], "services": {"get_schedule": [], "reload": []}},
+ "script": {"settings": ["alias", "description", "fields", "icon", "max", "max_exceeded", "mode", "sequence", "trace", "variables"], "services": {"reload": [], "toggle": ["variables"], "turn_off": ["variables"], "turn_on": ["variables"]}},
+ "timer": {"settings": ["duration", "icon", "name", "restore"], "services": {"cancel": [], "change": ["duration"], "finish": [], "pause": [], "reload": [], "start": ["duration"]}}
+}}
