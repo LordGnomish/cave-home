@@ -222,6 +222,8 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … the answer | Evet, aç | Yes, open | Ja, öffnen |
 | Lock: before it is unlocked, with its name and its room | {}: kilit açılsın mı? | Unlock {}? | {} entriegeln? |
 | … the answer | Evet, kilidi aç | Yes, unlock | Ja, entriegeln |
+| Scene that opens one of these: before it runs, with the names of what it opens | Bu şunları da açar: {}. Başlatılsın mı? | This also opens {}. Run it? | Das öffnet auch {}. Starten? |
+| … the answer | Evet, başlat | Yes, run | Ja, starten |
 | Lock: the field for the code that it wants | Kod | Code | Code |
 | Slider, colour or list on a page that does not update by itself: button | Uygula | Set | Übernehmen |
 | Device: above what else belongs to it | Aynı cihazdan | Also from this device | Vom selben Gerät |
@@ -235,6 +237,20 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | Sign-in: heading, button | Giriş yap | Sign in | Anmelden |
 | Sign-in: wrong password | Şifre doğru değil. Kontrol et ve yeniden dene. | The password is not right. Check it and try again. | Das Passwort stimmt nicht. Prüfe es und versuche es noch einmal. |
 | … after some others, so that the next try has to wait | Bir sonraki deneme birkaç saniye sürebilir. | The next try can take a few seconds. | Der nächste Versuch kann ein paar Sekunden dauern. |
+| Home: above the names of devices that have no tile yet | Evde bunlar da var, ama bu sayfa henüz gösteremiyor | Also at home, but this page cannot show it yet | Auch zuhause, aber diese Seite kann es noch nicht zeigen |
+| Device that has said nothing since the home was started | Evin başladığından beri ondan haber yok. | Nothing heard from it since your home was started. | Seit dem Start deines Zuhauses hat es sich nicht gemeldet. |
+| A button was pressed, and the device with this name has said nothing for ten seconds | {} tepki vermedi. Yeniden dene ya da elektriği var mı, kontrol et. | {} has not reacted. Try again, or check that it has power. | {} hat nicht reagiert. Versuche es noch einmal, oder prüfe, ob es Strom hat. |
+| Above everything, on every page: smoke | Duman! | Smoke! | Rauch! |
+| … what to do then | Herkes hemen evden çıksın ve kapıları arkasından kapatsın. Sonra itfaiyeyi arayın. | Everybody leave the house now, and close the doors behind you. Then call the fire service. | Geht jetzt alle aus dem Haus und schließt die Türen hinter euch. Ruft dann die Feuerwehr. |
+| … gas that burns | Havada gaz var! | Gas in the air! | Gas in der Luft! |
+| … what to do then | Ateş yakmayın, düğmelere ve fişlere dokunmayın. Pencereleri açın, evden çıkın ve yardımı ancak dışarıdan arayın. | No flame, and touch no switch and no plug. Open the windows, leave the house, and call for help only from outside. | Keine Flamme, und fasst keinen Schalter und keinen Stecker an. Öffnet die Fenster, geht aus dem Haus und ruft erst draußen Hilfe. |
+| … carbon monoxide | Kokusu olmayan zehirli gaz! | Poisonous gas that nobody smells! | Giftiges Gas, das niemand riecht! |
+| … what to do then | Herkes hemen temiz havaya çıksın. Kendinizi iyi hissetseniz de sonra itfaiyeyi arayın. | Everybody go out into the fresh air now. Then call the fire service, even if you feel well. | Geht jetzt alle an die frische Luft. Ruft dann die Feuerwehr, auch wenn es euch gut geht. |
+| … water | Olmaması gereken yerde su var! | Water where none should be! | Wasser, wo keines sein soll! |
+| … what to do then | Ana su vanasını kapatın. Islanmış elektrikli hiçbir şeye dokunmayın. | Turn off the main water tap. Do not touch anything electric that is wet. | Dreht den Haupthahn für das Wasser zu. Fasst nichts Elektrisches an, das nass ist. |
+| Signing in: below the form, for whoever does not know the password | Şifreyi mi unuttun? | Forgotten the password? | Passwort vergessen? |
+| … behind it | Evdeki herkesin şifresi aynıdır, belki bir başkası biliyordur. | Everybody in your home has the same password, so somebody else may know it. | Alle in deinem Zuhause haben dasselbe Passwort, vielleicht weiß es also jemand anders. |
+| … and then, with the name of the file | Evini çalıştıran bilgisayardaki {} dosyasında da yazıyor. O bilgisayarı kim kurduysa oraya bakabilir. | It is also in the file {} on the computer that runs your home. Whoever has set that up can look there. | Es steht auch in der Datei {} auf dem Computer, auf dem dein Zuhause läuft. Wer ihn eingerichtet hat, kann dort nachsehen. |
 | Sign-in: too many others at the same moment | Şu anda başkaları giriş yapıyor. Biraz bekle ve yeniden dene. | Others are signing in right now. Wait a moment and try again. | Gerade melden sich andere an. Warte einen Moment und versuche es noch einmal. |
 | Sign-in: the browser has not sent back the cookie of the page | Olmadı. Yeniden dene. Yine olursa bu sayfayı başka bir uygulamayla ya da başka bir telefonda veya bilgisayarda aç. | That did not work. Try again. If it happens again, open this page in another app, or on another phone or computer. | Das hat nicht geklappt. Versuche es noch einmal. Wenn es wieder passiert, öffne diese Seite mit einer anderen App oder auf einem anderen Handy oder Computer. |
 | Sign-in: somebody has signed out, and the hub could not write that down | Çıkış yapıldı, ama yalnızca hub'ın yeniden başlayana kadar: diski ya da hafıza kartı yeni bir şey kaydetmiyor. Ona bir bak, sonra bir kez daha çıkış yap. | You are signed out, but only until your hub starts again: its disk or memory card takes nothing new. Have a look at that, and then sign out once more. | Du bist abgemeldet, aber nur bis dein Hub neu startet: Seine Festplatte oder Speicherkarte nimmt nichts Neues an. Sieh dort nach und melde dich dann noch einmal ab. |
@@ -262,7 +278,7 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | Lock wants another code | Kod doğru değil | The code is not right | Der Code stimmt nicht |
 | … what to do | Kontrol et ve yeniden dene. | Check it and try again. | Prüfe ihn und versuche es noch einmal. |
 | Lock: it has had five codes that did not work | Kilit şu anda kod kabul etmiyor | The lock takes no code at the moment | Das Schloss nimmt gerade keinen Code an |
-| … what to do | İşe yaramayan beş koddan sonra bir dakika bekler. Sonra yeniden dene. | After five that did not work it waits for a minute. Then try again. | Nach fünf, die nicht funktioniert haben, wartet es eine Minute. Versuche es dann noch einmal. |
+| … what to do | İşe yaramayan beş koddan sonra bir dakika ya da daha uzun bekler. Sonra yeniden dene. | After five that did not work it waits, a minute or longer. Then try again. | Nach fünf, die nicht funktioniert haben, wartet es, eine Minute oder länger. Versuche es dann noch einmal. |
 | Garage, gate, door or lock: a page of before has not asked | Henüz bir şey açılmadı | Nothing has opened yet | Es wurde noch nichts geöffnet |
 | … what to do | Düğmeye bir kez daha bas ve soruyu yanıtla. | Press the button once more and answer the question. | Drücke den Knopf noch einmal und beantworte die Frage. |
 | … for somebody who sees the question | Önce soruyu yanıtla. | Answer the question first. | Beantworte zuerst die Frage. |

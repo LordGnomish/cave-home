@@ -104,6 +104,10 @@ pub fn shown(picture: &Picture, endpoint: u16, kind: &Kind) -> Shown {
     if let Some(class) = kind.class {
         attributes.insert("device_class".to_owned(), json!(class));
     }
+    if kind.key == "RainSensor" {
+        // Not in Home Assistant. By its class it would be a leak.
+        attributes.insert("danger".to_owned(), json!(false));
+    }
     (state, attributes)
 }
 

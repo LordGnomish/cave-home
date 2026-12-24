@@ -131,6 +131,46 @@ svg {
   white-space: nowrap;
 }
 
+/* ---- a danger ---- */
+
+/* It stays in sight when the page scrolls, and leaves room for the rest. */
+.alarms {
+  position: -webkit-sticky;
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  max-height: 60vh;
+  overflow: auto;
+  background: var(--alarm);
+  color: var(--on-alarm);
+}
+
+.alarm {
+  max-width: 84rem;
+  margin: 0 auto;
+  padding: 0.875rem 1rem;
+  padding: 0.875rem min(1rem, 5vw);
+}
+
+.alarm strong {
+  font-size: 1.5rem;
+  line-height: 1.2;
+}
+
+.alarm p {
+  margin-top: 0.25rem;
+}
+
+.alarm a {
+  color: inherit;
+  font-weight: 600;
+}
+
+/* What gets the focus, and where a form comes back to, does not stop under it. */
+html:has(.alarm) {
+  scroll-padding-top: 12rem;
+}
+
 /* ---- links to the rooms ---- */
 
 nav {
@@ -1362,6 +1402,10 @@ code {
 
 .card details {
   margin: 0.75rem 0;
+}
+
+.card details p {
+  margin-top: 0.5rem;
 }
 
 .card li {
