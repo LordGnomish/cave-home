@@ -2,7 +2,7 @@
 //! What a thermostat makes of wishes at the edge of what it can.
 
 use crate::home::climate::Thermostat;
-use crate::home::thing::{Refusal, Thing, Wish};
+use crate::home::thing::{Refusal, Thing, Voice, Wish};
 use crate::installation::{self, Kind};
 use crate::telegram::{GroupTelegram, Payload};
 use crate::{GroupAddress, GroupService, IndividualAddress};
@@ -44,7 +44,7 @@ impl Bench {
             service: GroupService::Write,
             payload: Payload::Bytes(bytes.to_vec()),
         };
-        let heard = self.room.hear(&telegram, false, self.now);
+        let heard = self.room.hear(&telegram, Voice::Other, self.now);
         Ok(heard.check.iter().map(ToString::to_string).collect())
     }
 
@@ -138,7 +138,7 @@ fn turned_at_the_wall() -> TestResult {
     // It takes another temperature as its own, for the night for instance.
     bench.hears("6/0/2", &TWENTY)?;
     assert_eq!(bench.wants(21.0), Ok(steps(3)));
-    bench.room.forget();
+    bench.room.forget(bench.now);
     assert!(bench.wants(21.0).is_err());
     Ok(())
 }

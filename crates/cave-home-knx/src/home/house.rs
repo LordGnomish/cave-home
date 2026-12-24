@@ -4,8 +4,8 @@
 
 use super::asking::Asking;
 use super::orders::{Failed, Order};
-use super::point::{Heard, Say};
-use super::thing::Thing;
+use super::point::{Content, Heard, Say};
+use super::thing::{Thing, Voice, Words};
 use super::{PLATFORM, Pace};
 use crate::line::{LineEvent, NotSent, Trouble};
 use crate::value::is_invalid;
@@ -18,7 +18,7 @@ use tokio::time::Instant;
 /// A state nobody knows, in the words of Home Assistant.
 const UNKNOWN: &str = "unknown";
 
-/// How often a thing says something by itself that does not get to the bus.
+/// How often something urgent is said that does not get to the bus.
 const TIMES: u8 = 3;
 
 /// A thing, and what it is in the home.
@@ -49,7 +49,10 @@ pub struct House {
     waiting: VecDeque<u64>,
     in_line: Option<u64>,
     /// The last one that nobody has confirmed in time, and whose it was.
-    late: Option<(u64, GroupTelegram, Option<usize>)>,
+    late: Option<(u64, GroupTelegram, Option<Author>)>,
+    /// The newest order that each thing goes by, its own or one for others that it
+    /// listens to as well.
+    newest: Vec<u64>,
     next_ticket: u64,
     /// What people wait for, by number.
     orders: HashMap<u64, Waiting>,
@@ -58,8 +61,17 @@ pub struct House {
 }
 
 struct UnderWay {
-    telegram: GroupTelegram,
+    say: Say,
     by: By,
+    /// It is said for the so many-th time.
+    times: u8,
+}
+
+/// The thing that has said something, and the order it is for.
+#[derive(Debug, Clone, Copy)]
+struct Author {
+    place: usize,
+    order: Option<u64>,
 }
 
 /// On whose behalf something is said.
@@ -67,8 +79,8 @@ enum By {
     /// These orders, one if none has taken the place of another, each for the
     /// thing at its place.
     Orders(Vec<(u64, usize)>),
-    /// The thing at this place by itself, for the so many-th time.
-    Thing { place: usize, times: u8 },
+    /// The thing at this place by itself.
+    Thing(usize),
     /// A question or an answer.
     House,
 }
@@ -97,11 +109,31 @@ struct Told {
 impl By {
     /// The thing that has said it. With several orders it is the one of the
     /// newest, whose value it is.
-    fn place(&self) -> Option<usize> {
+    fn author(&self) -> Option<Author> {
         match self {
-            Self::Orders(orders) => orders.first().map(|(_, place)| *place),
-            Self::Thing { place, .. } => Some(*place),
+            Self::Orders(orders) => orders.first().map(|(order, place)| Author {
+                place: *place,
+                order: Some(*order),
+            }),
+            Self::Thing(place) => Some(Author {
+                place: *place,
+                order: None,
+            }),
             Self::House => None,
+        }
+    }
+}
+
+impl Author {
+    /// Whose voice that is for the thing at `place`, which goes by the order
+    /// `newest`.
+    const fn voice(self, place: usize, newest: u64) -> Voice {
+        match self.order {
+            Some(_) if self.place == place => Voice::Order,
+            Some(order) if order < newest => Voice::Outdated,
+            Some(_) => Voice::Other,
+            None if self.place == place => Voice::Own,
+            None => Voice::Neighbour,
         }
     }
 }
@@ -123,6 +155,7 @@ impl House {
         }
         Self {
             way,
+            newest: vec![0; entities.len()],
             entities,
             listeners,
             asking,
@@ -132,7 +165,7 @@ impl House {
             under_way: HashMap::new(),
             next_ticket: 0,
             orders: HashMap::new(),
-            next_order: 0,
+            next_order: 1,
             waiting: VecDeque::new(),
             in_line: None,
             late: None,
@@ -153,46 +186,37 @@ impl House {
                 self.is_up = true;
                 self.asking.begin(now);
                 for place in 0..self.entities.len() {
+                    if let Some((group, words)) = self.entities[place].thing.is_back(now) {
+                        self.tell(group, place, words);
+                    }
                     self.show(place, now)?;
                 }
             }
-            LineEvent::Down(trouble) => self.down(trouble)?,
+            LineEvent::Down(trouble) => self.down(trouble, now)?,
             LineEvent::Telegram(telegram) => self.hear(&telegram, None, now)?,
             LineEvent::Sent(ticket) => {
-                if let Some(UnderWay { telegram, by, .. }) = self.take(ticket) {
-                    if telegram.service == GroupService::Read {
-                        self.asking.is_asked(telegram.destination, now);
+                if let Some(UnderWay { say, by, .. }) = self.take(ticket) {
+                    if say.service == GroupService::Read {
+                        self.asking.is_asked(say.to, now);
                     } else {
                         // It was on the bus like any other, and those who
                         // listen there have heard it.
-                        self.is_over(&by, telegram.destination);
-                        self.hear(&telegram, by.place(), now)?;
+                        self.is_over(&by, say.to);
+                        self.hear(&self.telegram(say), by.author(), now)?;
                     }
                     self.is_done(&by, None);
                 }
             }
             LineEvent::NotSent(ticket, why) => {
-                if let Some(UnderWay { telegram, by, .. }) = self.take(ticket) {
-                    let group = telegram.destination;
-                    let is_there = why != NotSent::NoConnection;
-                    if telegram.service == GroupService::Read && is_there {
-                        self.asking.is_not_asked(group, now);
-                    }
-                    self.is_over(&by, group);
-                    self.is_done(&by, Some(why));
-                    if why == NotSent::NotConfirmed {
-                        self.late = Some((ticket, telegram, by.place()));
-                    }
-                    if let (By::Thing { place, times }, true) = (by, is_there) {
-                        self.again(place, times, group, now)?;
-                    }
+                if let Some(sent) = self.take(ticket) {
+                    self.is_not_sent(ticket, sent, why, now)?;
                 }
             }
             LineEvent::Late(ticket) => {
                 let late = self.late.take_if(|(late, ..)| *late == ticket);
-                if let Some((_, telegram, place)) = late {
+                if let Some((_, telegram, author)) = late {
                     if telegram.service != GroupService::Read {
-                        self.hear(&telegram, place, now)?;
+                        self.hear(&telegram, author, now)?;
                     }
                 }
             }
@@ -210,14 +234,16 @@ impl House {
         Ok(())
     }
 
-    fn down(&mut self, trouble: Trouble) -> Result<(), Refused> {
-        self.is_up = false;
-        self.asking.end();
-        // What waits is still given to the line, which refuses it at once: no
-        // command waits for a new connection.
-        for entity in &mut self.entities {
-            entity.thing.forget();
-            still(entity.own.set_available(false))?;
+    fn down(&mut self, trouble: Trouble, now: Instant) -> Result<(), Refused> {
+        // It is said again each time a new connection does not work either.
+        if std::mem::take(&mut self.is_up) {
+            self.asking.end();
+            // What waits is still given to the line, which refuses it at once: no
+            // command waits for a new connection.
+            for entity in &mut self.entities {
+                entity.thing.forget(now);
+                still(entity.own.set_available(false))?;
+            }
         }
         if self.told.trouble.as_ref() != Some(&trouble) {
             tracing::warn!(target: LOG, "there is no connection to {}: {trouble}", self.way);
@@ -226,12 +252,12 @@ impl House {
         Ok(())
     }
 
-    /// `telegram` was on the bus. The thing at `own` has wanted it, if it is from
+    /// `telegram` was on the bus, and the thing `author` has said it, if it is from
     /// the hub.
     fn hear(
         &mut self,
         telegram: &GroupTelegram,
-        own: Option<usize>,
+        author: Option<Author>,
         now: Instant,
     ) -> Result<(), Refused> {
         let group = telegram.destination;
@@ -244,21 +270,26 @@ impl House {
             let Some(entity) = self.entities.get_mut(place) else {
                 continue;
             };
+            let newest = &mut self.newest[place];
+            let voice = author.map_or(Voice::Other, |author| author.voice(place, *newest));
+            *newest = author
+                .and_then(|author| author.order)
+                .map_or(*newest, |order| order.max(*newest));
             let Heard {
                 is_news,
                 check,
                 is_unfit,
                 say,
-            } = entity.thing.hear(telegram, own == Some(place), now);
+            } = entity.thing.hear(telegram, voice, now);
             for group in check {
                 self.asking.check(group, now + self.pace.check);
             }
             for say in say {
-                self.say(say, By::House);
+                self.say(say, By::House, 1);
             }
             let is_missing = is_invalid(&telegram.payload);
             if is_unfit && self.told.unfit.insert((group.raw(), is_missing)) {
-                let (before, after) = if is_missing {
+                let words = if is_missing {
                     (
                         "the device behind",
                         "says that it has no value at the moment",
@@ -269,7 +300,7 @@ impl House {
                         "is of another kind than the file says",
                     )
                 };
-                self.tell(group, place, before, after);
+                self.tell(group, place, words);
             }
             if is_news {
                 self.show(place, now)?;
@@ -287,6 +318,10 @@ impl House {
         } = order;
         // Nobody waits for it any more.
         if answer.is_closed() {
+            return;
+        }
+        if !self.is_up {
+            let _ = answer.send(Err(Failed::NotSent(NotSent::NoConnection)));
             return;
         }
         let Some(entity) = self.entities.get_mut(place) else {
@@ -313,7 +348,7 @@ impl House {
         };
         self.orders.insert(number, waiting);
         for say in say {
-            self.say(say, By::Orders(vec![(number, place)]));
+            self.say(say, By::Orders(vec![(number, place)]), 1);
         }
     }
 
@@ -334,35 +369,43 @@ impl House {
 
     /// The thing that wanted something of `group` does not wait for it any more.
     fn is_over(&mut self, by: &By, group: GroupAddress) {
-        if let Some(place) = by.place() {
+        if let Some(Author { place, .. }) = by.author() {
             self.entities[place].thing.is_over(group);
         }
     }
 
-    /// What the thing at `place` has said by itself did not get to the bus, for
-    /// the so many-th time.
-    fn again(
+    /// `sent` did not get to the bus.
+    fn is_not_sent(
         &mut self,
-        place: usize,
-        times: u8,
-        group: GroupAddress,
+        ticket: u64,
+        sent: UnderWay,
+        why: NotSent,
         now: Instant,
     ) -> Result<(), Refused> {
-        let thing = &mut self.entities[place].thing;
-        if times < TIMES {
-            let times = times + 1;
-            for say in thing.once_more() {
-                self.say(say, By::Thing { place, times });
-            }
-        } else if thing.gives_up(now) {
-            self.tell(
-                group,
-                place,
-                "nothing has taken the stop for",
-                "— it goes on to its end",
-            );
-            self.show(place, now)?;
+        let UnderWay { say, by, times } = sent;
+        let is_there = why != NotSent::NoConnection;
+        if say.service == GroupService::Read && is_there {
+            self.asking.is_not_asked(say.to, now);
         }
+        self.is_over(&by, say.to);
+        if why == NotSent::NotConfirmed {
+            self.late = Some((ticket, self.telegram(say.clone()), by.author()));
+        }
+        // What is urgent is said once more, whoever waits for it.
+        let urgent = by.author().filter(|_| say.is_urgent && is_there);
+        if let Some(Author { place, .. }) = urgent {
+            let thing = &mut self.entities[place].thing;
+            if times < TIMES {
+                if let Some(say) = thing.once_more(&say, now) {
+                    self.say(say, by, times + 1);
+                    return Ok(());
+                }
+            } else if let Some(words) = thing.gives_up(now) {
+                self.tell(say.to, place, words);
+                self.show(place, now)?;
+            }
+        }
+        self.is_done(&by, Some(why));
         Ok(())
     }
 
@@ -380,80 +423,134 @@ impl House {
         }
     }
 
-    fn say(&mut self, say: Say, mut by: By) {
-        // Only the newest value counts. Whoever wanted the older one hears what
-        // becomes of this one.
-        let is_older = |sent: &UnderWay| {
-            sent.telegram.destination.raw() == say.to.raw()
-                && sent.telegram.service == GroupService::Write
+    /// Have `say` wait for its turn, for the so many-th time.
+    fn say(&mut self, say: Say, mut by: By, times: u8) {
+        // What is said once more is older than all that waits.
+        if let (By::Orders(orders), 1) = (&mut by, times) {
+            self.replace(&say, orders);
+        }
+        let is_urgent = |ticket: &&u64| {
+            let sent = self.under_way.get(ticket);
+            sent.is_some_and(|sent| sent.say.is_urgent)
         };
-        if let (By::Orders(orders), false) = (&mut by, say.counts) {
-            let mut waiting = self.waiting.iter();
-            let older = waiting.position(|ticket| {
-                let sent = self.under_way.get(ticket);
-                sent.is_some_and(|sent| is_older(sent) && matches!(sent.by, By::Orders(_)))
-            });
-            let older = older.and_then(|older| self.waiting.remove(older));
-            let older = older.and_then(|ticket| self.under_way.remove(&ticket));
-            if let Some(UnderWay { by: older, .. }) = older {
-                self.is_over(&older, say.to);
-                if let By::Orders(older) = older {
-                    orders.extend(older);
-                }
+        let place = if say.is_urgent {
+            self.waiting.iter().take_while(is_urgent).count()
+        } else {
+            self.waiting.len()
+        };
+        let ticket = self.next_ticket;
+        self.next_ticket += 1;
+        self.waiting.insert(place, ticket);
+        self.under_way.insert(ticket, UnderWay { say, by, times });
+    }
+
+    /// Only the newest value counts, and what a blind was told before it is told to
+    /// stop does not count either. Whoever wanted that hears what becomes of `say`,
+    /// which these `orders` are for.
+    fn replace(&mut self, say: &Say, orders: &mut Vec<(u64, usize)>) {
+        let thing = orders.first().map(|(_, place)| *place);
+        let is_older = |sent: &UnderWay| {
+            let By::Orders(older) = &sent.by else {
+                return false;
+            };
+            let is_same_group = sent.say.to.raw() == say.to.raw();
+            let is_same_thing = older.first().map(|(_, place)| *place) == thing;
+            let is_stopped = say.content == Content::Stop
+                && matches!(sent.say.content, Content::Whole | Content::Way(_));
+            (is_same_group && say.content.replaces(sent.say.content))
+                || (is_stopped && is_same_thing)
+        };
+        let waiting = self.waiting.iter().copied();
+        let (older, others): (VecDeque<u64>, _) =
+            waiting.partition(|ticket| self.under_way.get(ticket).is_some_and(is_older));
+        self.waiting = others;
+        for ticket in older {
+            let Some(UnderWay { say, by, .. }) = self.under_way.remove(&ticket) else {
+                continue;
+            };
+            self.is_over(&by, say.to);
+            if let By::Orders(older) = by {
+                orders.extend(older);
             }
         }
-        let telegram = GroupTelegram {
+    }
+
+    /// `say` as it goes to the bus.
+    fn telegram(&self, say: Say) -> GroupTelegram {
+        GroupTelegram {
             source: self.own,
             destination: say.to,
             service: say.service,
             payload: say.value,
-        };
-        let ticket = self.next_ticket;
-        self.next_ticket += 1;
-        self.waiting.push_back(ticket);
-        let under_way = UnderWay { telegram, by };
-        self.under_way.insert(ticket, under_way);
+        }
     }
 
     /// The next telegram for the line, if it is through with the one before.
-    pub fn next_out(&mut self) -> Option<(u64, GroupTelegram)> {
+    pub fn next_out(&mut self, now: Instant) -> Option<(u64, GroupTelegram)> {
         while self.in_line.is_none() {
             let ticket = self.waiting.pop_front()?;
-            let Some(sent) = self.under_way.get(&ticket) else {
+            let Some(mut sent) = self.under_way.remove(&ticket) else {
                 continue;
             };
-            let telegram = sent.telegram.clone();
             // Nobody waits for it any more, and nothing of it is on the bus.
             let is_wanted = match &sent.by {
                 By::Orders(orders) => orders.iter().any(|(number, _)| {
                     let waiting = self.orders.get(number);
                     waiting.is_some_and(|one| one.has_begun || !one.answer.is_closed())
                 }),
-                // It may have been overtaken: what stops one movement would
-                // stop the next one as well.
-                By::Thing { place, .. } => {
-                    let thing = &self.entities[*place].thing;
-                    !thing.once_more().is_empty()
-                }
-                By::House => true,
+                By::Thing(_) | By::House => true,
             };
-            if is_wanted {
-                if let By::Orders(orders) = &sent.by {
-                    for (number, _) in orders {
-                        if let Some(waiting) = self.orders.get_mut(number) {
-                            waiting.has_begun = true;
-                        }
+            let author = sent.by.author();
+            if let Some(Author { place, .. }) = author.filter(|_| !is_wanted) {
+                let thing = &mut self.entities[place].thing;
+                thing.is_over(sent.say.to);
+                if sent.say.is_urgent {
+                    thing.gives_up(now);
+                }
+                self.is_done(&sent.by, Some(NotSent::NoConnection));
+                continue;
+            }
+            if let Some(Author { place, order }) = author.filter(|_| self.is_up) {
+                let Some(say) = self.say_now(sent.say, place, order, now) else {
+                    self.is_done(&sent.by, None);
+                    continue;
+                };
+                sent.say = say;
+            }
+            if let By::Orders(orders) = &sent.by {
+                for (number, _) in orders {
+                    if let Some(waiting) = self.orders.get_mut(number) {
+                        waiting.has_begun = true;
                     }
                 }
-                self.in_line = Some(ticket);
-                return Some((ticket, telegram));
             }
-            if let Some(UnderWay { by, .. }) = self.under_way.remove(&ticket) {
-                self.is_over(&by, telegram.destination);
-                self.is_done(&by, Some(NotSent::NoConnection));
-            }
+            self.in_line = Some(ticket);
+            let telegram = self.telegram(sent.say.clone());
+            self.under_way.insert(ticket, sent);
+            return Some((ticket, telegram));
         }
         None
+    }
+
+    /// It is the turn of `say`, which the thing at `place` has for the `order`. What
+    /// is it by now?
+    fn say_now(&mut self, say: Say, place: usize, order: Option<u64>, now: Instant) -> Option<Say> {
+        let thing = &mut self.entities[place].thing;
+        let Some(order) = order else {
+            return thing.say_now(say, Voice::Own, now);
+        };
+        // What was urgent has overtaken it.
+        let newest = &mut self.newest[place];
+        if order < *newest {
+            thing.is_over(say.to);
+            return None;
+        }
+        let said = thing.say_now(say, Voice::Order, now);
+        if said.is_none() {
+            // It is so already, and stays so whatever was wanted before.
+            *newest = order;
+        }
+        said
     }
 
     /// When something is due if nobody says anything until then.
@@ -483,13 +580,13 @@ impl House {
                     if say.service == GroupService::Read {
                         self.asking.check(say.to, now + self.pace.check);
                     } else {
-                        self.say(say, By::Thing { place, times: 1 });
+                        self.say(say, By::Thing(place), 1);
                     }
                 }
             }
         }
         for group in self.asking.due(now) {
-            self.say(Say::question(group), By::House);
+            self.say(Say::question(group), By::House, 1);
         }
         for group in std::mem::take(&mut self.asking.silent) {
             let place = self
@@ -498,7 +595,11 @@ impl House {
                 .and_then(|places| places.first());
             if let Some(place) = place.copied() {
                 if self.told.silent.insert(group.raw()) {
-                    self.tell(group, place, "nothing in the house tells the state of", "");
+                    self.tell(
+                        group,
+                        place,
+                        ("nothing in the house tells the state of", ""),
+                    );
                 }
             }
         }
@@ -515,7 +616,7 @@ impl House {
 
     /// One sentence about the entity at `place` and its `group`. A person finds
     /// both in the file.
-    fn tell(&self, group: GroupAddress, place: usize, before: &str, after: &str) {
+    fn tell(&self, group: GroupAddress, place: usize, (before, after): Words) {
         let Entity { name, line, .. } = &self.entities[place];
         let about = format!("{before} \"{name}\" (address {group}, line {line} of the file)");
         tracing::warn!(target: LOG, "{}", format!("{about} {after}").trim_end());
@@ -553,12 +654,12 @@ impl House {
             .collect();
         self.waiting.clear();
         for say in say {
-            self.say(say, By::House);
+            self.say(say, By::House, 1);
         }
         let tickets = self.waiting.iter();
         let words = tickets.filter_map(|ticket| {
             let sent = self.under_way.get(ticket)?;
-            Some((*ticket, sent.telegram.clone()))
+            Some((*ticket, self.telegram(sent.say.clone())))
         });
         words.collect()
     }

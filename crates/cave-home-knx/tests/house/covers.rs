@@ -149,7 +149,7 @@ async fn a_shutter_without_positions() -> TestResult {
     // The slats and the shutter have one motor.
     hub.call("cover.stop_cover_tilt", "cover.shutter", json!({}))
         .await?;
-    command(&interface, "3/1/1", DOWN).await?;
+    command(&interface, "3/1/1", UP).await?;
 
     let mut changes = Changes::of(&hub.home, "cover.shutter");
     // Somebody at the wall.
@@ -237,7 +237,7 @@ async fn a_button_before_the_command_is_through() -> TestResult {
 
 #[tokio::test]
 async fn toggle_stops_and_turns_round() -> TestResult {
-    let long = "  travelling_time_down: 100\n  travelling_time_up: 100\n  invert_updown: true\n";
+    let long = "  travelling_time_down: 0.2\n  travelling_time_up: 100\n  invert_updown: true\n";
     let (interface, hub) = shutter(long).await?;
     let toggle = || hub.call("cover.toggle", "cover.shutter", json!({}));
     hub.call("cover.close_cover", "cover.shutter", json!({}))
@@ -311,7 +311,8 @@ async fn calls_that_are_none() -> TestResult {
     hub.call("cover.open_cover", "cover.awning", json!({}))
         .await?;
     interface.behaves(|conduct| conduct.refuses = None);
-    hub.until_it_is("cover.awning", "unknown").await?;
+    // It has gone on to its place without the bus.
+    hub.until_it_is("cover.awning", "closing").await?;
     hub.call("cover.close_cover", "cover.awning", json!({}))
         .await?;
     command(&interface, "3/3/1", byte(0)).await?;

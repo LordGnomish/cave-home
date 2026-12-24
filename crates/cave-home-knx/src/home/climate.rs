@@ -7,7 +7,7 @@
 //! What nobody has said yet is unknown here; there it is a guess.
 
 use super::point::{Heard, Point, Say, bit, byte, percent, say_bit, say_byte};
-use super::thing::{Answer, Refusal, Thing, Wish, attributes};
+use super::thing::{Answer, Refusal, Thing, Voice, Wish, attributes};
 use crate::dpt::dpt20::{ControllerMode, OperationMode, Status};
 use crate::dpt::{dpt6, dpt9};
 use crate::installation::{Climate, Groups, Sync};
@@ -510,7 +510,7 @@ impl Thing for Thermostat {
         all.map(|group| (group, Sync::DEFAULT)).collect()
     }
 
-    fn hear(&mut self, telegram: &GroupTelegram, _is_own: bool, _now: Instant) -> Heard {
+    fn hear(&mut self, telegram: &GroupTelegram, _voice: Voice, _now: Instant) -> Heard {
         let shift_before = self.shift.value;
         let shift = self.shift.hear(telegram);
         let target = self.target.hear(telegram);
@@ -590,7 +590,7 @@ impl Thing for Thermostat {
         }
     }
 
-    fn forget(&mut self) {
+    fn forget(&mut self, _now: Instant) {
         self.temperature.value = None;
         self.target.value = None;
         self.shift.value = None;
