@@ -1,14 +1,18 @@
 # cave-home-zwave — parity manifest.
 #
 # The commands of Z-Wave: twelve command classes, read and written as
-# node-zwave-js does it, and the serial link to a stick. No program of cave-home
-# uses this crate yet, and nothing here has spoken to a real stick or a device:
-# joining, the keys and the entities are [[unmapped]] below and come next.
+# node-zwave-js does it, the serial link to a stick, and the network: joining,
+# leaving and the keys. No program of cave-home uses this crate yet, and nothing
+# here has spoken to a real stick or a device: what a device can and the entities
+# are [[unmapped]] below and come next.
 #
 # How it was compared: tests/original/frames.txt has 322 frames for all 61
 # commands of the twelve classes. tests/original/record.mjs plays them through
 # the original under Node.js, and tests/like_the_original.rs compares what both
-# read and what both write.
+# read and what both write. tests/original/security.mjs lets the original derive
+# keys and encrypt, and src/security compares that. The devices that join in
+# tests/network.rs encrypt with code of their own, crates/cave-home-zwave-stick,
+# and the original has let the same devices join.
 
 [crate]
 name             = "cave-home-zwave"
@@ -18,8 +22,9 @@ upstream_license = "MIT"
 port_method      = "behavioural port of `@zwave-js/cc`, compared by playing the same frames through both"
 spec_sources     = [
     "@zwave-js/cc 15.34.1 of 11 December 2026 (MIT): the command classes, src/cc/*CC.ts and src/lib/_Types.ts",
-    "@zwave-js/core 15.34.1 (MIT): durations, numbers with a scale and bit masks, src/values",
-    "@zwave-js/serial and zwave-js 15.34.1 (MIT): the orders for a stick and how it is started",
+    "@zwave-js/core 15.34.1 (MIT): durations, numbers with a scale and bit masks, src/values; keys and labels, src/{security,crypto,dsk,qr}",
+    "@zwave-js/serial and zwave-js 15.34.1 (MIT): the orders for a stick, how it is started, how devices join and leave",
+    "RFC 4493 (AES-CMAC), RFC 7748 (Curve25519), NIST SP 800-90A (CTR_DRBG) and SP 800-38A (output feedback)",
     "Serial API Host Application Programming Guide 8.1.0, Silicon Labs, docs.silabs.com: frames, timing, retransmission",
     "home-assistant/core 2026.12.3 (Apache-2.0), components/zwave_js: what the entities are to follow. Nothing of it is here yet",
 ]
@@ -27,13 +32,13 @@ ported_at        = "2026-12-24"
 linux_min_kernel = "7.1"
 
 [ratios]
-# Counted, not estimated: 20 [[mapped]] and 13 [[unmapped]] entries in this file.
+# Counted, not estimated: 25 [[mapped]] and 12 [[unmapped]] entries in this file.
 # An entry of [[unmapped]] is more work than one of [[mapped]].
-fill_ratio          = 0.61
-fill_ratio_basis    = "20 [[mapped]] of 33 [[mapped]] + [[unmapped]] entries in this file"
+fill_ratio          = 0.68
+fill_ratio_basis    = "25 [[mapped]] of 37 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the frames were written for the comparison; no test is ported
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.61 / (0.61 + (1-0.61)*(1-1.00))
+honest_ratio        = 1.00  # 0.68 / (0.68 + (1-0.68)*(1-1.00))
 
 # ---- mapped ----------------------------------------------------------------
 
@@ -124,17 +129,30 @@ upstream = "the start of a controller, Driver.ts::initializeControllerAndNodes a
 ours     = "src/serial/stick.rs"
 note     = "tried with the stick of crates/cave-home-zwave-stick, never with a real one. node-zwave-js 15.34.1 itself starts with that stick too, and gives it the same orders. Sticks before the 700 series are not restarted"
 
+[[mapped]]
+upstream = "Security 2: packages/core/src/security/{Manager2,ctr_drbg}.ts, packages/core/src/crypto/operations.ts, packages/cc/src/cc/Security2CC.ts"
+ours     = "src/security/{two,cipher}.rs"
+note     = "what is said to a group of devices is not read; a device says it to each one as well"
+
+[[mapped]]
+upstream = "Security 0: packages/core/src/security/Manager.ts, packages/cc/src/cc/SecurityCC.ts"
+ours     = "src/security/{zero,cipher}.rs"
+
+[[mapped]]
+upstream = "the number on a label: packages/core/src/{dsk,qr}"
+ours     = "src/security/label.rs"
+note     = "of the square only the number is used; what kind of product it is, the device says itself"
+
+[[mapped]]
+upstream = "Controller.ts::{secureBootstrapS2,secureBootstrapS0} and MessageGenerators.ts"
+ours     = "src/network/{agree,speak}.rs"
+note     = "which device gets which key is otherwise than in the original: docs/adr/ADR-049"
+
+[[mapped]]
+upstream = "Controller.ts: joining, leaving, SmartStart and removing a device that is gone"
+ours     = "src/network/door.rs"
+
 # ---- unmapped --------------------------------------------------------------
-
-[[unmapped]]
-area     = "Joining and leaving, SmartStart, a device that is gone for good"
-priority = "next"
-note     = "with the number on the label of the device (ADR-007)"
-
-[[unmapped]]
-area     = "Security 2 and Security 0"
-priority = "next"
-note     = "S0 only for a device that knows nothing else; the keys belong to the secrets of the home (ADR-041, ADR-044)"
 
 [[unmapped]]
 area     = "Asking a device what it can (the interview), devices that sleep, what a restart keeps"
@@ -165,6 +183,11 @@ note     = "packages/core/src/registries; comes with the entities"
 area     = "The entities as Home Assistant 2026.12.3 makes them, and the section `zwave:`"
 priority = "next"
 note     = "homeassistant/components/zwave_js"
+
+[[unmapped]]
+area     = "Saying something to several devices at once, S2 Multicast"
+priority = "later"
+note     = "each device is told by itself"
 
 [[unmapped]]
 area     = "Configuration: names, limits and bulk commands"
@@ -200,6 +223,14 @@ ours         = "tests/like_the_original.rs"
 [[spec_test]]
 designed_for = "a stick that starts, restarts, collides, damages frames, does not answer, is stuck or is pulled out"
 ours         = "tests/stick.rs, src/serial/{frame,link}.rs::tests"
+
+[[spec_test]]
+designed_for = "keys, messages and labels are those of the original"
+ours         = "src/security/{two,zero,label}.rs::tests, tests/original/security.json"
+
+[[spec_test]]
+designed_for = "devices join, get their keys or do not, leave, are expected, go silent or do something else than agreed"
+ours         = "tests/network.rs"
 
 [[spec_test]]
 designed_for = "every command is written as it is read; any octets are a command or an error"
