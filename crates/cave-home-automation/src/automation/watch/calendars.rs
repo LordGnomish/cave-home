@@ -194,7 +194,9 @@ impl Course {
                 entity_id,
                 event,
             } = start;
-            let said = event.said.say();
+            let mut said = None;
+            watch.safely(|| said = Some(event.said.say()));
+            let Some(said) = said else { continue };
             let mut hash = DefaultHasher::new();
             (event.start, event.end, &said).hash(&mut hash);
             let key = (moment, entity_id, hash.finish());

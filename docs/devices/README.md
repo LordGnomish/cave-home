@@ -15,6 +15,7 @@ its name leads there.
 | [Robot vacuums with Valetudo](robot-vacuums.md) | `valetudo:`, or nothing if they sign in at your home |
 | KNX | `knx:` |
 | [Light strips with WLED](wled.md) | `wled:` |
+| [Heat pumps of Viessmann](heat-pump.md) | `vicare:`, and `sudo cave-home vicare sign-in` once |
 | [Who is at home, zones, the sun](people.md) | `person:`, `zone:`, `sun:`, `device_tracker:` |
 | Garden: [OpenSprinkler](opensprinkler.md) | `opensprinkler:` |
 | Inverters, batteries and meters with SunSpec | [`sunspec:`](solar.md#inverters-and-meters-with-sunspec) |

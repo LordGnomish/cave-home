@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use cave_home_automation::calendar::{CalendarEvent, Calendars};
+use cave_home_automation::calendar::{CalendarEvent, Calendars, Said};
 use cave_home_automation::clock::TestClock;
 use serde_json::{Map, json};
 use time::OffsetDateTime;
@@ -386,6 +386,40 @@ impl Calendars for Torn {
     fn events(&self, id: &str, _: OffsetDateTime, _: OffsetDateTime) -> Option<Vec<CalendarEvent>> {
         assert!(id.is_empty(), "on purpose");
         None
+    }
+}
+
+/// What an event says is asked when it begins, and that can go wrong as well.
+#[tokio::test(start_paused = true)]
+async fn an_event_that_cannot_say_what_it_is() -> TestResult {
+    let (mut home, family, _hands) = home(START)?;
+    home.states.set_calendars(Some(Arc::new(Mute)));
+    home.wait(3_660).await;
+    assert_eq!(said(&mut home).await, NOTHING);
+    family.has(&[("Tea", ELEVEN, NOON)]);
+    home.states.set_calendars(Some(Arc::new(family)));
+    home.wait(3_660).await;
+    assert_eq!(
+        said(&mut home).await,
+        ["Tea start calendar.family calendar 0:00:00"]
+    );
+    Ok(())
+}
+
+/// A calendar with an event at ten that says nothing.
+struct Mute;
+
+impl Calendars for Mute {
+    fn events(&self, id: &str, _: OffsetDateTime, _: OffsetDateTime) -> Option<Vec<CalendarEvent>> {
+        let id = id.to_owned();
+        Some(vec![CalendarEvent {
+            start: TEN,
+            end: NOON,
+            said: Said::new(move || {
+                assert!(id.is_empty(), "on purpose");
+                Map::new()
+            }),
+        }])
     }
 }
 
