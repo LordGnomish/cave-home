@@ -58,6 +58,7 @@ fn house(home: &Home, text: &str) -> Result<House, Box<dyn std::error::Error>> {
             own: home.add(new, None)?,
             name: described.name,
             line: described.line,
+            sync: described.sync,
             thing: thing::thing(described.kind, home.clock()),
         });
     }
