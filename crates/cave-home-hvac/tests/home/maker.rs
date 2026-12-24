@@ -1319,14 +1319,16 @@ async fn a_maker_that_refuses_is_not_one_that_does_not_answer() -> TestResult {
     let (log, _guard) = Log::new();
     let (hub, portal) = signed_in().await?;
     hub.until_it_is(HOT_WATER, "50").await?;
-    let refused = json!({ "statusCode": 403, "errorType": "PACKAGE_NOT_PAID_FOR" });
+    // It says which heat pumps there are, and not how they are.
     portal.with(|model| {
-        model.mood = Mood::Says(403, refused.to_string());
+        model.not_paid_for = Some("/features");
         model.questions.clear();
     });
-    portal
-        .until("three questions", |model| model.questions.len() >= 3)
-        .await?;
+    let refused = |model: &crate::portal::Model| {
+        let is_look = |one: &&String| one.starts_with("/features");
+        model.questions.iter().filter(is_look).count() >= 5
+    };
+    portal.until("five looks", refused).await?;
     let lines = own(&log);
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].contains("does not let your home see"), "{lines:?}");
@@ -1362,5 +1364,29 @@ async fn a_client_that_the_maker_does_not_like_is_told() -> TestResult {
     let why = sign_in.finish(&address).await.err().ok_or("it works")?;
     assert!(matches!(why, SignInError::Odd), "{why:?}");
     assert!(why.to_string().contains("`client_id`"), "{why}");
+    hub.stop().await
+}
+
+/// The maker takes the question for new tokens, and does not answer. The program
+/// does not wait for ten seconds when it is stopped.
+#[tokio::test]
+async fn a_stop_does_not_wait_long_for_the_maker() -> TestResult {
+    let (log, _guard) = Log::new();
+    let mut hub = Hub::empty().await?;
+    let portal = Portal::open(winter()).await?;
+    sign_in(&hub, &portal).await?;
+    good_until(&hub, 0)?;
+    let silent = TcpListener::bind("127.0.0.1:0").await?;
+    let mut config = config(&hub, &portal);
+    if let Some(maker) = &mut config.maker {
+        maker.servers.token = format!("http://{}/token", silent.local_addr()?);
+    }
+    hub.start(config).await?;
+    let _open = within("the question", silent.accept()).await??;
+    let begun = std::time::Instant::now();
+    hub.stop_adapter().await?;
+    assert!(begun.elapsed() < Duration::from_millis(9500));
+    let lines = own(&log);
+    assert!(lines[0].contains("sign in again with"), "{lines:?}");
     hub.stop().await
 }

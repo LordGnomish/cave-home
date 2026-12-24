@@ -150,7 +150,7 @@
 //! ([`MostWrites`]); after that a call is an error that says until when. Extra heat
 //! and its way back have at most half of the whole, so that a day with many clouds
 //! leaves room for people. The last tenth is for a circuit that is switched on
-//! again. The way back from extra heat is always written.
+//! again or made warmer. The way back from extra heat is always written.
 //!
 //! # The calls of the API
 //!
@@ -188,7 +188,7 @@ mod pump;
 mod services;
 mod table;
 
-pub use extra::ExtraHeat;
+pub use extra::{ExtraHeat, FILE_NAME as EXTRA_HEAT_FILE};
 pub use maker::{MakerPace, MakerSettings, NoMaker, Servers, SignIn, SignInError, SignedIn};
 pub use open3e::Open3e;
 pub use point::What;
@@ -254,7 +254,7 @@ impl HeatPumpConfig {
 ///
 /// It keeps what it is told in a memory that wears out, and a rule that goes back
 /// and forth would do that in a short time. A tenth of it is kept for a circuit
-/// that is switched on again, and extra heat has half of it at most. The way back
+/// that is switched on again or made warmer, and extra heat has half of it at most. The way back
 /// from extra heat is always written, and counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MostWrites {

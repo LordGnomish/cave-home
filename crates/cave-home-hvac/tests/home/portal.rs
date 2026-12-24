@@ -53,6 +53,8 @@ pub struct Model {
     pub token_error: Option<&'static str>,
     /// Where the heat pump of the account is, or none.
     pub gateway: Option<&'static str>,
+    /// It does not answer questions that begin like this for the account.
+    pub not_paid_for: Option<&'static str>,
     /// How often somebody has asked for tokens.
     pub token_requests: u32,
     pub lasts: i64,
@@ -206,6 +208,7 @@ pub fn winter() -> Model {
         last_access: String::new(),
         token_error: None,
         gateway: Some(GATEWAY),
+        not_paid_for: None,
         token_requests: 0,
         lasts: 3600,
         is_rotating: true,
@@ -457,6 +460,15 @@ fn answer(model: &mut Model, method: &str, path: &str, access: Option<&str>, bod
         model.questions.push(path.to_owned());
         if model.mood != Mood::Willing {
             return model.mood.clone();
+        }
+        if model
+            .not_paid_for
+            .is_some_and(|begin| path.starts_with(begin))
+        {
+            return says(
+                403,
+                &json!({ "statusCode": 403, "errorType": "PACKAGE_NOT_PAID_FOR" }),
+            );
         }
         if path == "/equipment/installations?includeGateways=true" {
             let devices = json!([

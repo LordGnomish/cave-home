@@ -471,12 +471,56 @@ fn in_order(words: &[String]) -> impl Iterator<Item = &str> {
     sorted.into_iter()
 }
 
-/// Whether `value` for `point` switches a circuit on that is off now.
-pub fn is_on_again(readings: &Readings, point: Point, value: &Value) -> bool {
-    let is_off = |word: Option<&str>| word.and_then(hvac_mode).map(|mode| mode == HvacMode::Off);
-    point.what == What::Mode
-        && is_off(text(readings, point)) == Some(true)
-        && is_off(value.text()) == Some(false)
+/// How a value makes a circuit warmer than it is set now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Warmer {
+    /// It is off, or cools, and goes on or heats.
+    OnAgain,
+    /// It is on, and gets more degrees, or a programme with more of them.
+    MoreDegrees,
+}
+
+/// Whether `value` for `point` makes a circuit warmer, and how. If it `is_doubtful`
+/// how it is now, because the last command got no answer, the same as now counts as
+/// well.
+pub fn warmer(
+    readings: &Readings,
+    point: Point,
+    value: &Value,
+    is_doubtful: bool,
+) -> Option<Warmer> {
+    let mode = |what: What| text(readings, what.of(point.part)).and_then(hvac_mode);
+    let is_warm = |mode: HvacMode| !matches!(mode, HvacMode::Off | HvacMode::Cool);
+    let is_more = |now: f64, then: f64| then > now || (is_doubtful && then >= now);
+    if point.what == What::Mode {
+        let then = value.text().and_then(hvac_mode)?;
+        let is_on_again = match mode(What::Mode)? {
+            // Whoever wants it cooled again in summer means that as well.
+            HvacMode::Off => then != HvacMode::Off,
+            HvacMode::Cool => is_warm(then),
+            _ => is_doubtful && is_warm(then),
+        };
+        return is_on_again.then_some(Warmer::OnAgain);
+    }
+    // Of one that is off nobody feels it.
+    if mode(What::Mode) == Some(HvacMode::Off) {
+        return None;
+    }
+    let is_warmer = match point.what {
+        What::WantedTemperature
+        | What::NormalTemperature
+        | What::ReducedTemperature
+        | What::ComfortTemperature
+        | What::EcoTemperature => is_more(number(readings, point)?, value.number()?),
+        What::Program => {
+            let degrees = |program: Option<&str>| {
+                number(readings, program_temperature(program).of(point.part))
+            };
+            is_more(degrees(text(readings, point))?, degrees(value.text())?)
+        }
+        _ => false,
+    };
+    is_warmer.then_some(Warmer::MoreDegrees)
 }
 
 /// The number of the circuit whose thermostat has `unique_id`, of `device`.

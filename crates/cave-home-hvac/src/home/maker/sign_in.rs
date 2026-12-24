@@ -46,6 +46,12 @@ pub enum SignInError {
     TooLate,
     #[error("the maker of the heat pump cannot be reached — check your internet connection")]
     Away,
+    #[error(
+        "the maker does not take this sign-in — see whether the `client_id` and the address to go \
+         back to are the same in your settings and on the maker's page for developers, and begin \
+         once more"
+    )]
+    Odd,
     #[error("the sign-in cannot be saved ({0}) — check the disk of your home")]
     NotSaved(io::Error),
     #[error("nobody has signed in")]
@@ -149,6 +155,7 @@ impl SignIn {
         let granted = grant(&self.http, &self.token, &form).await;
         let granted = granted.map_err(|trouble| match trouble {
             Trouble::Refused => SignInError::TooLate,
+            Trouble::NoTokens => SignInError::Odd,
             _ => SignInError::Away,
         })?;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);

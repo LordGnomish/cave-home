@@ -7,7 +7,7 @@
 //! says what became of that ([`Pump::written`]). Nothing in here waits.
 
 use super::entities::{
-    About, Drawer, History, PLATFORM, Shown, Thing, is_on_again, remember, wishes,
+    About, Drawer, History, PLATFORM, Shown, Thing, Warmer, remember, warmer, wishes,
 };
 use super::extra::{self, ExtraHeat, Raised, Record, Records, seconds};
 use super::looks::in_language;
@@ -63,6 +63,8 @@ enum For {
 enum Share {
     /// A circuit that is off goes on.
     OnAgain,
+    /// One that is on gets warmer.
+    MoreDegrees,
     /// Whatever else a person or a rule wants.
     People,
     /// Extra heat, and its way back.
@@ -451,8 +453,9 @@ impl Pump {
     ///
     /// Extra heat has half of all, so that the sun leaves something for people.
     /// People have what is left but the last tenth: that is for a circuit that
-    /// somebody switches on again, which does not stay off because it was
-    /// switched off once too often.
+    /// somebody switches on again or makes warmer. Nobody stays in the cold because
+    /// it was made colder once too often. Of that tenth the last half is for
+    /// switching on alone, however many steps somebody takes to a warmer room.
     ///
     /// # Errors
     /// It was told so much that its memory is to be spared.
@@ -468,6 +471,10 @@ impl Pump {
         let nine_tenths = |most: u32| most - most / 10;
         let rules: &[Rule] = match share {
             Share::OnAgain => &[(|of| of != Share::ExtraHeat, |most| most)],
+            Share::MoreDegrees => &[(
+                |of| of != Share::ExtraHeat,
+                |most| most - (most / 10).div_ceil(2),
+            )],
             Share::People => &[(|_| true, nine_tenths)],
             Share::ExtraHeat => &[(|_| true, nine_tenths), (is_extra, |most| most / 2)],
         };
@@ -582,6 +589,11 @@ impl Pump {
             .collect()
     }
 
+    /// Whether something is warmer than usual, for a while.
+    pub const fn has_extra_heat(&self) -> bool {
+        self.record.is_some()
+    }
+
     /// Whether extra heat is over and has not gone back yet.
     pub fn is_to_go_back(&self) -> bool {
         let record = self.record.as_ref();
@@ -669,13 +681,15 @@ impl Pump {
             let write = job.writes.front().cloned();
             let mut share = Share::ExtraHeat;
             if matches!(job.why, For::Somebody(_)) {
-                let is_on_again = write.as_ref().is_some_and(|write| {
-                    is_on_again(&self.as_it_will_be(), write.point, &write.value)
+                let warmer = write.as_ref().and_then(|write| {
+                    let is_doubtful = self.doubtful.contains(&write.point);
+                    let readings = self.as_it_will_be();
+                    warmer(&readings, write.point, &write.value, is_doubtful)
                 });
-                share = if is_on_again {
-                    Share::OnAgain
-                } else {
-                    Share::People
+                share = match warmer {
+                    Some(Warmer::OnAgain) => Share::OnAgain,
+                    Some(Warmer::MoreDegrees) => Share::MoreDegrees,
+                    None => Share::People,
                 };
                 if let Err(why) = self.spare_its_memory(now, 1, share) {
                     self.end(job, &Err(why));

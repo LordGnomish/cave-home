@@ -256,6 +256,8 @@ pub struct Account {
     pause: Duration,
     /// What the log says already.
     said: Option<Trouble>,
+    /// Whether it says that there is no heat pump.
+    is_said_empty: bool,
 }
 
 impl Account {
@@ -273,6 +275,7 @@ impl Account {
             from: None,
             is_saving: false,
             said: None,
+            is_said_empty: false,
         })
     }
 
@@ -401,7 +404,12 @@ impl Account {
             if now >= self.next {
                 let found = self.find_devices().await;
                 self.next = Instant::now() + self.pace.who_is_there;
-                self.note(found)?;
+                if found.is_ok() && self.said == Some(Trouble::Refused) {
+                    // That is over when it says how the heat pump is, and not before.
+                    self.from = None;
+                } else {
+                    self.note(found)?;
+                }
             }
             for place in 0..self.devices.len() {
                 let device = &self.devices[place];
@@ -433,6 +441,15 @@ impl Account {
         // An answer without a list says nothing about who is there.
         let list = answer["data"].as_array().ok_or(Trouble::Away)?;
         let found = devices(list);
+        if !found.is_empty() {
+            self.is_said_empty = false;
+        } else if !std::mem::replace(&mut self.is_said_empty, true) {
+            tracing::warn!(
+                target: LOG,
+                "your account with the maker has no heat pump — sign in with the one that you use \
+                 in its app, with `sudo cave-home vicare sign-in`"
+            );
+        }
         for known in &mut self.devices {
             known.is_online = false;
         }
@@ -596,7 +613,11 @@ impl Account {
                 let left = until.saturating_sub(self.time()).max(1);
                 Duration::from_secs(left.unsigned_abs())
             }
-            Trouble::Away | Trouble::DeviceAway | Trouble::Refused => {
+            Trouble::Away | Trouble::DeviceAway | Trouble::Refused | Trouble::NoTokens => {
+                if trouble == Trouble::Refused && self.said != Some(trouble) {
+                    // The account may be another one, with another heat pump.
+                    self.next = Instant::now();
+                }
                 let pause = self.pause;
                 self.pause = self.place.pace.next_pause(pause);
                 pause
@@ -630,13 +651,27 @@ impl Account {
                      you see is from before",
                     self.place.hour(until)
                 ),
-                Trouble::Away | Trouble::DeviceAway | Trouble::Refused => {
+                Trouble::Refused => {
+                    "the maker of the heat pump answers, and does not let your home see how it is \
+                     — look at your account and your client on its page for developers; your home \
+                     tries it again by itself"
+                        .to_owned()
+                }
+                Trouble::Away | Trouble::DeviceAway | Trouble::NoTokens => {
                     "the maker of the heat pump does not answer — your home tries it again by \
                      itself"
                         .to_owned()
                 }
             };
             tracing::warn!(target: LOG, "{what}");
+            let is_warmer = self.devices.iter().any(|one| one.pump.has_extra_heat());
+            if trouble == Trouble::NotSignedIn && is_warmer {
+                tracing::warn!(
+                    target: LOG,
+                    "extra heat is on, and your home cannot end it: the hot water stays as warm as \
+                     it is until somebody signs in again, or sets it at the heat pump"
+                );
+            }
         }
         Ok(())
     }
@@ -670,7 +705,7 @@ impl Place {
             Trouble::NoMoreUntil(until) | Trouble::Saving(until) => {
                 NotDone::NoMoreUntil(self.hour(until))
             }
-            Trouble::Away => NotDone::MakerAway,
+            Trouble::Away | Trouble::NoTokens => NotDone::MakerAway,
             Trouble::DeviceAway => NotDone::Away,
             Trouble::Refused => NotDone::NotTaken,
         }

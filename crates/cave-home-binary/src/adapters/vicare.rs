@@ -19,7 +19,8 @@ use cave_home_configuration::{Block, Expected, Node};
 use cave_home_hub::Home;
 use cave_home_hvac::Lang;
 use cave_home_hvac::home::{
-    ExtraHeat, HeatPumpConfig, HeatPumps, MakerSettings, NoMaker, NotStarted, Servers, SignedIn,
+    EXTRA_HEAT_FILE, ExtraHeat, HeatPumpConfig, HeatPumps, MakerSettings, NoMaker, NotStarted,
+    Servers, SignedIn,
 };
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -71,17 +72,23 @@ impl Adapter for HeatPump {
         };
         // A no counts at the next start, whatever is wrong with the rest.
         if reading.has(SECTION) && !reading.says_yes(SECTION, AGREED) {
-            reading.without(SECTION, &NoMaker::NobodyAgreed.to_string());
+            let mut why = NoMaker::NobodyAgreed.to_string();
+            if reading.folder().join(EXTRA_HEAT_FILE).exists() {
+                why.push_str(
+                    ". Extra heat was on, and your home does not end it: set the hot water as \
+                     you want it at the heat pump",
+                );
+            }
+            reading.without(SECTION, &why);
             return None;
         }
         reading.section(SECTION, |section| settings(section, language))
     }
 
     async fn start(settings: &Settings, with: &With) -> Result<Running, NotNow> {
-        // The line comes first: what there is to say about it follows in the log.
-        log_line("your home asks the maker of your heat pump how it is");
         let (settings, folder, home) = (settings.clone(), with.folder.clone(), with.home.clone());
         let running = start(&settings, &folder, &home).await?;
+        log_line("your home asks the maker of your heat pump how it is");
         let (stop, stopped) = oneshot::channel();
         let looking_after = tokio::spawn(look_after(running, settings, folder, home, stopped));
         Ok(Running {
@@ -139,16 +146,29 @@ async fn look_after(
         if !has_ended {
             return;
         }
+        let mut told = None;
         running = loop {
             tokio::select! {
                 _ = &mut stop => return,
                 () = sleep(pause) => pause = (pause * 2).min(LONGEST_PAUSE),
             }
             match start(&settings, &folder, &home).await {
-                Ok(running) => break running,
-                Err(NotNow::Later(_)) => {}
-                // The home is about to stop.
-                Err(NotNow::Never(_)) => return,
+                Ok(running) => {
+                    log_line("your home looks after your heat pump again");
+                    break running;
+                }
+                Err(NotNow::Later(why)) => {
+                    if let Some(why) = why.filter(|why| told.as_ref() != Some(why)) {
+                        log_line(&format!("your home does without your heat pump now: {why}"));
+                        told = Some(why);
+                    }
+                }
+                Err(NotNow::Never(why)) => {
+                    log_line(&format!(
+                        "your home does without your heat pump until its next start: {why}"
+                    ));
+                    return;
+                }
             }
         };
     }

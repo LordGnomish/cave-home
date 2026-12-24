@@ -944,8 +944,8 @@ cave-home vicare — the account with the maker of your heat pump, Viessmann
   vicare sign-out    forget the sign-in. Your home asks the maker nothing any
                      more. Switch extra heat off before
 
-  Your home finds the sign-in within a minute, also if it is running. It never
-  sees your password. Its files are for the user it runs as: if the system
+  A home that has read `vicare:` at its start finds the sign-in within a
+  minute. It never sees your password. Its files are for the user it runs as: if the system
   started your home, put `sudo` in front.
 
   Options:

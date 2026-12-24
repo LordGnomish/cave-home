@@ -560,10 +560,10 @@ async fn a_no_during_extra_heat_says_what_stays() -> TestResult {
     let text = fs::read_to_string(&path)?;
     fs::write(&path, text.replace("maker: true", "maker: false"))?;
     let (checked, _) = said(&["check-config"], folder.path()).await?;
-    assert!(!checked.contains("extra heat"), "{checked}");
+    assert!(!checked.contains("Extra heat"), "{checked}");
     fs::write(folder.path().join("heat-pump-extra-heat.json"), "{}")?;
     let mut home = Program::run(folder.path()).await?;
-    home.says("extra heat was on").await?;
+    home.says("Extra heat was on").await?;
     home.stop().await?;
     Ok(())
 }

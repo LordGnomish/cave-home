@@ -9,6 +9,7 @@ use serde_json::Value as Json;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::task::JoinHandle;
+use tokio::time::timeout;
 
 /// The answer about a heat pump has a few hundred kilobytes.
 const LONGEST: usize = 8 * 1024 * 1024;
@@ -18,6 +19,10 @@ const PATIENCE: Duration = Duration::from_secs(31);
 
 /// So long before its end a token is renewed.
 const EARLY: i64 = 60;
+
+/// How long new tokens are waited for when the adapter is stopped. The program does
+/// not wait for ten seconds.
+const LAST_PATIENCE: Duration = Duration::from_secs(8);
 
 /// Why there is no answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +39,9 @@ pub enum Trouble {
     DeviceAway,
     /// The maker has understood, and does not do it.
     Refused,
+    /// The maker does not hand out tokens, for another reason than that they are
+    /// over.
+    NoTokens,
 }
 
 /// A client for one server each: no redirects, no proxy of the system, and only
@@ -168,8 +176,9 @@ impl Api {
     /// The token that goes with a question, a new one if it `has_to_be`.
     async fn access(&mut self, now: i64, has_to_be: bool) -> Result<Secret, Trouble> {
         if !self.file.exists() {
-            // Somebody has signed out.
+            // Somebody has signed out. If the same sign-in comes back, it counts.
             self.tokens = None;
+            self.seen = None;
         }
         // Somebody may have signed in again, with another account perhaps: that
         // counts from now on.
@@ -193,9 +202,11 @@ impl Api {
         if self.renewal.is_none() {
             let (http, url) = (self.http.clone(), self.servers.token.clone());
             let (client_id, file) = (self.client_id.clone(), self.file.clone());
-            let old = before.clone();
+            let (old, seen) = (before.clone(), self.seen.clone());
             self.renewal = Some(tokio::spawn(async move {
-                renew(&http, &url, &client_id, &file, old, now).await
+                let granted = renew(&http, &url, &client_id, old.clone(), now).await?;
+                keep(&granted, &file, &[Some(old), seen]);
+                Ok(granted)
             }));
         }
         let renewed = match &mut self.renewal {
@@ -222,29 +233,40 @@ impl Api {
     /// whoever looks there, if nobody has signed in again meanwhile.
     fn has_ended(&self, dead: &Secret) {
         let known = Tokens::read(&self.file, &self.client_id);
-        if let Some(mut tokens) = known.filter(|known| known.refresh == *dead) {
+        // If the last ones could not be saved, there are older ones in the file.
+        let is_mine =
+            |known: &Tokens| known.refresh == *dead || Some(&known.refresh) == self.seen.as_ref();
+        if let Some(mut tokens) = known.filter(is_mine) {
             tokens.has_ended = true;
             // Without it the maker is asked once more after the next start.
             let _ = tokens.write(&self.file);
         }
     }
 
-    /// Nothing is asked any more. What is on its way comes to its end.
+    /// Nothing is asked any more. What is on its way comes to its end, if that does
+    /// not take too long.
     pub async fn finish(&mut self) {
+        // The file first: nobody knows how long the maker takes.
+        self.budget.stop();
         if let Some(renewal) = self.renewal.take() {
-            // It has saved what it brought.
-            let _ = renewal.await;
+            // It saves what it brings, also later, while the program still runs.
+            if timeout(LAST_PATIENCE, renewal).await.is_err() {
+                tracing::warn!(
+                    target: super::super::LOG,
+                    "the maker of your heat pump takes long to renew your sign-in, and your home \
+                     stops now — if it is not signed in after its next start, sign in again with \
+                     `sudo cave-home vicare sign-in`"
+                );
+            }
         }
-        self.budget.save();
     }
 }
 
-/// New tokens for the refresh token `old`, in the file at `file`.
+/// New tokens for the refresh token `old`.
 async fn renew(
     http: &Client,
     url: &str,
     client_id: &str,
-    file: &Path,
     old: Secret,
     now: i64,
 ) -> Result<Tokens, Trouble> {
@@ -254,11 +276,15 @@ async fn renew(
         ("refresh_token", old.show()),
     ];
     let granted = grant(http, url, &form).await?;
+    Tokens::of(client_id, granted, Some(old), now).ok_or(Trouble::Away)
+}
+
+/// Have `tokens` in the file at `file`, if one of `mine` is in there.
+fn keep(tokens: &Tokens, file: &Path, mine: &[Option<Secret>]) {
     // Somebody may have signed in again meanwhile. That counts.
     // Or somebody has signed out, and then there is none.
-    let is_mine = Tokens::read(file, client_id).is_some_and(|known| known.refresh == old);
-    let tokens = Tokens::of(client_id, granted, Some(old), now).ok_or(Trouble::Away)?;
-    if is_mine {
+    let known = Tokens::read(file, &tokens.client_id);
+    if known.is_some_and(|known| mine.contains(&Some(known.refresh))) {
         if let Err(error) = tokens.write(file) {
             tracing::error!(
                 target: super::super::LOG,
@@ -267,7 +293,6 @@ async fn renew(
             );
         }
     }
-    Ok(tokens)
 }
 
 /// Ask for tokens with `form`.
@@ -289,6 +314,8 @@ pub async fn grant(http: &Client, url: &str, form: &[(&str, &str)]) -> Result<Gr
         && error.is_some_and(|error| of_the_sign_in.contains(&error));
     Err(if is_final {
         Trouble::Refused
+    } else if status.is_client_error() {
+        Trouble::NoTokens
     } else {
         Trouble::Away
     })

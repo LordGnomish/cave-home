@@ -54,6 +54,10 @@ struct Windows {
     day: Window,
     /// The maker has said itself that it answers nothing until then.
     closed_until: i64,
+    /// Whether the home knows that there were no others: it was stopped, and did
+    /// not end otherwise.
+    #[serde(default)]
+    is_complete: bool,
 }
 
 pub struct Budget {
@@ -61,6 +65,8 @@ pub struct Budget {
     limits: [(i64, u32); 2],
     windows: Windows,
     unsaved: u32,
+    /// Whether the file has one of this start already.
+    is_begun: bool,
 }
 
 impl Budget {
@@ -72,17 +78,19 @@ impl Budget {
         let windows: Option<Windows> =
             content.and_then(|content| serde_json::from_slice(&content).ok());
         let mut windows = windows.unwrap_or_default();
-        if windows.day.calls > 0 {
+        if windows.day.calls > 0 && !windows.is_complete {
             // Those that may have been made since it was written.
             for window in [&mut windows.short, &mut windows.day] {
                 window.calls = window.calls.saturating_add(SAVED_EVERY - 1);
             }
         }
+        windows.is_complete = false;
         Self {
             path,
             limits: [(TEN_MINUTES, in_ten_minutes), (DAY, in_a_day)],
             windows,
             unsaved: 0,
+            is_begun: false,
         }
     }
 
@@ -119,7 +127,11 @@ impl Budget {
         self.unsaved += 1;
         if self.unsaved >= SAVED_EVERY {
             self.save();
+        } else if !self.is_begun {
+            // From now on the file says that there may be more of them.
+            self.write();
         }
+        self.is_begun = true;
         Ok(())
     }
 
@@ -144,6 +156,16 @@ impl Budget {
             return;
         }
         self.unsaved = 0;
+        self.write();
+    }
+
+    /// There are no more calls: the next start begins with exactly these.
+    pub fn stop(&mut self) {
+        self.windows.is_complete = true;
+        self.save();
+    }
+
+    fn write(&self) {
         // It is only for the next start, and the maker counts as well.
         if let Ok(content) = serde_json::to_vec(&self.windows) {
             let _ = files::write(&self.path, &content);

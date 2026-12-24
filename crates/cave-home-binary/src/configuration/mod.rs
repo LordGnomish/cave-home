@@ -272,13 +272,13 @@ impl Reading {
     /// now: what somebody has said there before does not count.
     #[must_use]
     pub fn says_yes(&self, name: &str, field: &str) -> bool {
-        let mut sections = self.now.sections.iter().filter(|one| one.name == name);
         let is_yes = |section: &cave_home_configuration::Section| {
             let content = section.content.as_ref().ok();
             let answer = content.and_then(|node| node.field(field)?.to_bool().ok());
             answer == Some(true)
         };
-        sections.any(is_yes) && sections.all(is_yes)
+        let mut sections = self.now.sections.iter().filter(|one| one.name == name);
+        self.has(name) && sections.all(is_yes)
     }
 
     /// Whether there is a section `name` in the file as it is now.

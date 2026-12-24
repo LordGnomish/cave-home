@@ -134,8 +134,9 @@ pub async fn sign_in_vicare(
         }
     };
     signed_in.map_err(|error| not_signed_in(&error, folder))?;
-    let what_now = "You are signed in. If your home is running, your heat pump is in it within a \
-                    minute.";
+    let what_now = "You are signed in. If you have written `vicare:` since your home started, start \
+                    it again with `sudo systemctl restart cave-home`. Otherwise your heat pump is \
+                    in it within a minute.";
     Ok(what_now.to_owned())
 }
 
