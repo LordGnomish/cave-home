@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `recorder:`, or `history:`: the home remembers what happens
 //! (<https://www.home-assistant.io/integrations/recorder/>, `CONFIG_SCHEMA` in
-//! `components/recorder/__init__.py` of Home Assistant 2026.5.2).
+//! `components/recorder/__init__.py` of Home Assistant; which release that is
+//! stands in the `parity.manifest.toml` of cave-home-history).
 //!
 //! It begins when one of the two sections is there, and never by itself: nobody
 //! is to find out later that it was all written down. Where people are is never

@@ -92,6 +92,7 @@ own and is not compared here.
 | `script.turn_on` for a script that runs already and cannot run once more | returns when that run ends | returns at once: nothing has begun that it could wait for | `helpers/src/acting.rs` |
 | Scripts that start each other a hundred times in five seconds | go on for ever | end, with a line in the log | `helpers/src/script.rs` |
 | A scene of `scene.create` when the files are read again | is gone | is still there | `helpers/src/scene.rs` |
+| A scene that opens a garage, a gate, a door or a lock | says only what is in it | says in `opens` which covers and locks it opens, so that a page can ask before somebody is let in | `helpers/src/scene.rs` |
 | The values of helpers | saved every 15 minutes and at the stop | a second after a change, and every minute while changes go on: a power failure must not take back what somebody has set | `helpers/src/memory.rs` |
 
 ### Groups
@@ -115,8 +116,11 @@ own and is not compared here.
 | Two devices of one person that tell a position | the last report decides | the last news does: the same answer once more is none, or the device that is asked most often would have the last word | `presence/src/presence.rs` |
 | `zone.home` while nobody knows where anybody is | 0 | `unknown`: a rule for an empty house must not start in a full one (ADR-038) | `presence/src/find.rs` |
 | A home without a place in its settings | is at 0°, 0° | `zone.home` counts who is there and has no coordinates | `presence/src/find.rs` |
-| The history | on with `default_config`, for everything | only with a section of its own, and never for people, their devices, zones, messages and passwords: nobody is to find out later that it was written down | `binary/src/adapters/history.rs`, `history/src/recorder/choice.rs` |
-| Attributes in the history | all of them, for ten days | those that people look at over time; every value for ten days, averages of five minutes for 60 days and of an hour for ten years: a small computer has a small disk | `history/src/recorder/attributes.rs`, `history/src/store/mod.rs` |
+| The history (there 2026.12.3) | on with `default_config`, for everything | only with a section of its own, and never for people, their devices, zones, whatever else says who is at home (the class `presence`, the state `not_home`, a group with one of all these in it), who was let in at a door, messages and passwords: nobody is to find out later that it was written down | `binary/src/adapters/history.rs`, `history/src/recorder/choice.rs` |
+| Averages while a device says no number (there 2026.12.3) | go on with the last one | leave that time out: a thermometer with an empty battery measures nothing | `history/src/store/window.rs` |
+| Which numbers have averages (there 2026.12.3) | those with a state class, and a meter has only its growth | all of them, meters as well: a family can look back at each number it sees | `history/src/store/tidy.rs` |
+| A meter says for the first time when it began (`last_reset`; there 2026.12.3) | it has begun again, and all that it shows is counted once more | it goes on: nothing was used in that moment | `history/src/store/window.rs` |
+| Attributes in the history (there 2026.12.3) | all of them, for ten days | those that people look at over time; every value for ten days, averages of five minutes for 60 days and of an hour for ten years: a small computer has a small disk | `history/src/recorder/attributes.rs`, `history/src/store/mod.rs` |
 | A calendar whose server does not answer | unavailable | goes on with what the server said last, also after a restart; looks for the next event five years ahead and not one | `calendar/src/home/{kept,calendars}.rs` |
 | Reading a calendar (there with `ical` 13.2.2) | one wrong event takes the calendar out | the event is left out and the others are there; a cancelled event is not shown; a changed one takes the place of the old one also if its time is in UTC; `UNTIL` with a day has that day in it | `calendar/src/feed/` |
 | A message to several people (there 2026.12.3) | only the log says who could not be told | the call does as well, after all the others have been told; the event of a button has the `person` in it | `notify/src/runtime/services.rs` |
@@ -159,6 +163,7 @@ own and is not compared here.
 | KNX: a status, a medium or a service of an interface that nobody knows yet | breaks the frame | the rest of the frame is read | `knx/src/knxip.rs` |
 | KNX: a letter beyond ASCII in a type for ASCII | the sign for what cannot be read | the letter (`ü`) | `knx/src/dpt.rs` |
 | KNX: the file | a thing may have no name at all, two may have one address | the first is told as a mistake; of two at one address the first one is in the home, and the log says why the other is not if they have a `unique_id`, otherwise that is a mistake as well | `knx/src/installation/` |
+| Rain, the wet soil of a garden, stale air | only the class `moisture` or `gas`, as a leak and gas that burns have | the same class, and `danger: false`: the page says on top of everything when there is a leak or gas, and what to do | `matter/src/home/states.rs`, `water/src/opensprinkler/view.rs`, `freeathome/src/home/things.rs` |
 | free@home (there `local-abbfreeathome-hass` 1.21.0; Home Assistant has none) | | twelve differences, `[[deviation]]` in the manifest: among them a lost connection is `unavailable` at the first attempt that fails, and a stop is written as the maker documents it | manifest of `freeathome` |
 | A garage door with OpenGarage | the button of the device is pressed, which turns a door that is closing round again | `open` or `close` is asked for, and nothing if the door is there already | `cover/src/garage/` |
 | Somfy: a motor of which the box does not know what it moves; a device that can stop | a cover without a class; some cannot be stopped | a `gate` until the household says what it is, because a gate asks before it opens; it can be stopped, whatever it is | `cover/src/somfy/kinds.rs` |

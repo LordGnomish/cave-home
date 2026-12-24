@@ -12,6 +12,7 @@ use crate::store::page::Span;
 use crate::store::segment::{DAY, HOUR};
 use crate::store::value::{Change, Description, Entry, Number, Value};
 use crate::store::window::{Meter, Rule, Sum, Window, windows_of};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -430,8 +431,8 @@ fn a_move_does_not_change_until_when_the_home_was_there() -> TestResult {
     assert_eq!(history.known_until(), end);
     history.tidy(end, true)?;
     drop(history);
-    // Also when a file of old averages has to be repaired.
-    let name = disk.names().into_iter().find(|n| n.starts_with("hours-"));
+    // Also when a file of averages has to be repaired that is from before.
+    let name = disk.names().into_iter().rfind(|n| n.starts_with("hours-"));
     let name = name.ok_or("no averages")?;
     let mut content = disk.content(&name).ok_or("no content")?;
     content[9] ^= 0xFF;
@@ -445,6 +446,214 @@ fn a_move_does_not_change_until_when_the_home_was_there() -> TestResult {
     assert!(disk.names().iter().any(|name| name.starts_with("damaged-")));
     drop(history);
     assert_eq!(open(&disk)?.known_until(), end);
+    Ok(())
+}
+
+/// What every entity has said, with nothing but its ids changed.
+#[derive(Default)]
+struct Names(BTreeMap<String, BTreeMap<i64, String>>);
+
+impl Names {
+    fn say(&mut self, id: &str, at: i64, state: &str) {
+        let states = self.0.entry(id.to_owned()).or_default();
+        states.insert(at, state.to_owned());
+    }
+
+    fn change(&mut self, from: &str, to: Option<&str>) {
+        let states = self.0.remove(from);
+        if let (Some(states), Some(to)) = (states, to) {
+            self.0.entry(to.to_owned()).or_default().extend(states);
+        }
+    }
+
+    fn compare(&self, history: &History, case: &str) {
+        for id in LETTERS {
+            let expected = self.0.get(id).cloned().unwrap_or_default();
+            let expected: Vec<String> = expected.into_values().collect();
+            assert_eq!(told(history, id), expected, "{case}, {id}");
+        }
+    }
+}
+
+const LETTERS: [&str; 4] = ["light.a", "light.b", "light.c", "light.p"];
+
+/// Homes in which moves wait for a file that cannot be written or read, and
+/// that start again meanwhile.
+#[test]
+fn moves_wait_in_their_order_over_many_starts() -> TestResult {
+    for seed in 0..400 {
+        let mut dice = Dice::new(5_000 + seed);
+        let mut disk = TestDisk::default();
+        let mut history = open(&disk)?;
+        let mut names = Names::default();
+        let mut at = START;
+        for step in 0..40 {
+            let id = LETTERS[dice.index(LETTERS.len())];
+            match dice.below(9) {
+                0..=2 => {
+                    at += 1 + dice.below(DAY / 3);
+                    let state = format!("s{step}");
+                    history.record(&[change(id, at, &state)]);
+                    history.save()?;
+                    names.say(id, at, &state);
+                }
+                3 | 4 => {
+                    let to = LETTERS[dice.index(LETTERS.len())];
+                    if to != id {
+                        let _ = history.rename(id, to);
+                        names.change(id, Some(to));
+                    }
+                }
+                5 => {
+                    let _ = history.remove(id);
+                    names.change(id, None);
+                }
+                6 => {
+                    let _ = history.tidy(at + HOUR, false);
+                }
+                7 => {
+                    // Some file cannot be written from now on, or all can.
+                    let day = at.div_euclid(DAY) - dice.below(4);
+                    let day = format!("detail-{day}-");
+                    // Tries that fail use up numbers.
+                    let which = if dice.once_in(3) { "detail-" } else { &*day };
+                    disk.refuse((!dice.once_in(3)).then_some(which));
+                }
+                _ => {
+                    drop(history);
+                    disk = disk.after_power_cut(&mut dice);
+                    let day = at.div_euclid(DAY) - dice.below(4);
+                    disk.refuse(Some(&format!("detail-{day}-")));
+                    if dice.once_in(2) {
+                        disk.set_broken(Some(&format!("detail-{day}-")));
+                    }
+                    history = open(&disk)?;
+                    disk.set_broken(None);
+                }
+            }
+        }
+        disk.refuse(None);
+        drop(history);
+        let history = open(&disk)?;
+        history.tidy(at + 2 * DAY, false)?;
+        names.compare(&history, &format!("home {seed}"));
+    }
+    Ok(())
+}
+
+#[test]
+fn what_is_said_after_a_start_is_not_from_before_a_move() -> TestResult {
+    let disk = TestDisk::default();
+    let history = a_full_disk(&disk)?;
+    disk.set_room(None);
+    history.record(&[change("light.hall", START + 4 * DAY, "on")]);
+    history.save()?;
+    disk.refuse(Some("-1-"));
+    // Each try to close the day uses up a number.
+    for _ in 0..90 {
+        assert!(history.tidy(START + 5 * DAY + HOUR, false).is_err());
+    }
+    assert!(history.remove("sensor.first").is_err());
+    drop(history);
+    // One file still waits, and the others can be written.
+    disk.refuse(Some(&format!("detail-{}-", START.div_euclid(DAY) + 1)));
+    let history = open(&disk)?;
+    history.record(&[change("sensor.first", START + 5 * DAY, "7")]);
+    history.save()?;
+    assert!(history.tidy(START + 6 * DAY + HOUR, false).is_err());
+    disk.refuse(None);
+    history.tidy(START + 6 * DAY + HOUR, false)?;
+    assert_eq!(told(&history, "sensor.first"), ["7"]);
+    Ok(())
+}
+
+#[test]
+fn a_move_is_told_twice_if_the_other_way_was_in_between() -> TestResult {
+    let disk = TestDisk::default();
+    let history = a_full_disk(&disk)?;
+    disk.set_room(None);
+    // One that is only in files that cannot be read at the next start.
+    let (guest, other) = ("light.guest", "light.other");
+    let at = START + DAY + HOUR;
+    history.record(&[change(guest, at, "on"), change(guest, at + HOUR, "")]);
+    history.tidy(START + 4 * DAY + HOUR, false)?;
+    drop(history);
+    let unread = format!("-{}-", START.div_euclid(DAY) + 1);
+    disk.set_broken(Some(&unread));
+    let history = open(&disk)?;
+    for (from, to) in [(guest, other), (other, guest), (guest, other)] {
+        assert!(history.rename(from, to).is_err());
+    }
+    drop(history);
+    disk.set_broken(None);
+    let history = open(&disk)?;
+    history.tidy(START + 5 * DAY, false)?;
+    assert_eq!(told(&history, other), ["on", ""]);
+    assert_eq!(told(&history, guest), [""; 0]);
+    Ok(())
+}
+
+#[test]
+fn a_move_is_about_what_came_after_the_same_one_too() -> TestResult {
+    let disk = TestDisk::default();
+    let history = a_full_disk(&disk)?;
+    disk.set_room(None);
+    let (guest, other) = ("light.guest", "light.other");
+    let visit = |day: i64, state| {
+        let at = START + day * DAY + HOUR;
+        [change(guest, at, state), change(guest, at + HOUR, "")]
+    };
+    let unread = |day: i64| format!("-{}-", START.div_euclid(DAY) + day);
+    history.record(&visit(1, "first"));
+    history.tidy(START + 4 * DAY + HOUR, false)?;
+    drop(history);
+    // The first visit cannot be read, and is to go to the other.
+    disk.set_broken(Some(&unread(1)));
+    let history = open(&disk)?;
+    assert!(history.rename(guest, other).is_err());
+    history.record(&visit(5, "second"));
+    history.save()?;
+    history.tidy(START + 6 * DAY + HOUR, false)?;
+    drop(history);
+    // At the next start nothing can be read.
+    disk.set_broken(Some("-1-"));
+    let history = open(&disk)?;
+    assert!(history.rename(guest, other).is_err());
+    drop(history);
+    disk.set_broken(None);
+    let history = open(&disk)?;
+    history.tidy(START + 6 * DAY + HOUR, false)?;
+    assert_eq!(told(&history, other), ["first", "", "second", ""]);
+    assert_eq!(told(&history, guest), [""; 0]);
+    Ok(())
+}
+
+#[test]
+fn all_that_came_after_a_move_is_told_again_with_it() -> TestResult {
+    let disk = TestDisk::default();
+    let history = a_full_disk(&disk)?;
+    disk.set_room(None);
+    // It was there on one day, of which nothing can be written anew.
+    let (guest, other, third) = ("light.guest", "light.other", "light.third");
+    let at = START + DAY + HOUR;
+    history.record(&[change(guest, at, "on"), change(guest, at + HOUR, "")]);
+    history.tidy(START + 4 * DAY + HOUR, false)?;
+    disk.refuse(Some(&format!("-{}-", START.div_euclid(DAY) + 1)));
+    assert!(history.rename(guest, other).is_err());
+    let at = START + 5 * DAY;
+    history.record(&[change(guest, at, "off")]);
+    assert!(history.rename(guest, third).is_err());
+    // The earlier one gets its first id back.
+    assert!(history.rename(other, guest).is_err());
+    history.save()?;
+    assert!(history.tidy(at + DAY + HOUR, false).is_err());
+    drop(history);
+    disk.refuse(None);
+    let history = open(&disk)?;
+    history.tidy(at + DAY + HOUR, false)?;
+    assert_eq!(told(&history, guest), ["on", ""]);
+    assert_eq!(told(&history, third), ["off"]);
+    assert_eq!(told(&history, other), [""; 0]);
     Ok(())
 }
 
@@ -617,6 +826,48 @@ fn a_meter_that_begins_again_very_often_is_no_more_work() {
 }
 
 #[test]
+fn a_device_that_is_often_away_is_no_more_work() -> TestResult {
+    let history = home(&TestDisk::default(), "UTC")?;
+    let (away, reset) = ("sensor.energy", "sensor.energy#last_reset");
+    let noon = START + DAY / 2;
+    history.record(&[
+        of_class("total", change(away, START, "100")),
+        change(reset, START, "monday"),
+        change("light.hall", START, "off"),
+        change(away, noon - 2, "105"),
+        change(reset, noon - 1, "tuesday"),
+    ]);
+    // It goes on over midnight, until it says a number again.
+    let states = (0..16_000).map(|n: i64| {
+        let state = if n % 2 == 0 { "unavailable" } else { "unknown" };
+        [away, "light.hall"].map(|id| change(id, noon + n * 4_000, state))
+    });
+    for some in states.flatten().collect::<Vec<_>>().chunks(4_000) {
+        history.record(some);
+    }
+    let end = noon + 16_000 * 4_000;
+    history.record(&[change(away, end, "3"), change("light.hall", end, "on")]);
+    history.know_until(START + 2 * DAY);
+    for _ in 0..2 {
+        let begun = Instant::now();
+        let found = growth(&history, away, START + 2 * DAY);
+        assert!(is(found.iter().sum(), 8.0), "{found:?}");
+        let events = history.events(&["light.hall"], end - HOUR, START + 2 * DAY, 9);
+        assert_eq!(events.len(), 1);
+        for id in [away, "light.hall"] {
+            assert!(history.page(id, Span::Day, START + 2 * DAY).is_some());
+        }
+        history.tidy(START + 2 * DAY + HOUR, true)?;
+        assert!(
+            begun.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            begun.elapsed()
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn only_a_total_says_when_it_began_again() -> TestResult {
     for (class, expected) in [
         ("total", 12_347.0),
@@ -665,6 +916,29 @@ fn a_beginning_before_midnight_counts_for_the_first_number_after_it() -> TestRes
             history.tidy(at(49), true)?;
         }
     }
+    Ok(())
+}
+
+#[test]
+fn a_beginning_counts_once_also_when_only_averages_are_left() -> TestResult {
+    let reset = "sensor.energy#last_reset";
+    let history = home(&TestDisk::default(), "UTC")?;
+    let at = |hour: i64| START + hour * HOUR;
+    history.record(&[
+        of_class("total", change(METER, at(1), "100")),
+        change(reset, at(1), "monday"),
+        change(METER, at(2), "105"),
+        change(reset, at(3), "tuesday"),
+        change(METER, at(3), "7"),
+        change(METER, at(4), "unavailable"),
+    ]);
+    let day = START + 20 * DAY;
+    history.tidy(day, true)?;
+    history.record(&[change(METER, day + HOUR, "9")]);
+    history.know_until(day + 2 * HOUR);
+    let days = days(&history, METER, day + 2 * HOUR);
+    let last = days.last().ok_or("no day")?;
+    assert!(last.start == day && is(last.growth, 2.0), "{last:?}");
     Ok(())
 }
 

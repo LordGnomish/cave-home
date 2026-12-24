@@ -4,7 +4,8 @@
 use super::{Reader, Site};
 use crate::answer::{self, Answer};
 use crate::device::Device;
-use cave_home_portal::page::Problem;
+use crate::view;
+use cave_home_portal::page::{Pages, Problem};
 use cave_home_portal::serving;
 use hyper::StatusCode;
 
@@ -18,7 +19,10 @@ impl Site {
             return reader.problem(Problem::NoDevice);
         };
         let token = signed_in.cookie.form_token();
-        let html = device.page(&reader.pages(&token));
+        let html = device.page(&Pages {
+            alarms: &view::alarms(&self.home, &self.changes),
+            ..reader.pages(&token)
+        });
         self.kept(answer::page(StatusCode::OK, html), &signed_in)
     }
 }
