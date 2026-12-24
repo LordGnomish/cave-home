@@ -6,6 +6,7 @@ mod address;
 mod away;
 mod broker;
 mod commands;
+mod ear;
 mod flat;
 mod home;
 mod maps;

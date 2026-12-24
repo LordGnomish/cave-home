@@ -529,6 +529,10 @@ CASES.append({"name": "device without a device", "component": "device", "topic":
 P1 = {"cmd_t": "a", "uniq_id": "1", "name": "Plug"}
 for at, value in enumerate([60, 0, -1, True, "60", 1.5, {"minutes": 5}, {"days": 1, "seconds": 0.5}, {"hours": "2"}, {"weeks": 1}, {}, {"seconds": -1}, None]):
     case(f"message that ends, {at}", "switch", P1 | {"msg_exp_int": value}, call("switch.turn_on", "switch.plug"))
+case("lock with messages that end", "lock", {"name": "Front", "cmd_t": "l/set", "qos": 1, "ret": True, "msg_exp_int": {"hours": 1}}, call("lock.unlock", EK))
+case("valve with messages that end", "valve", {"name": "Water", "cmd_t": "v/set", "qos": 2, "msg_exp_int": 0}, call("valve.open_valve", EV))
+case("gate with messages that end", "cover", {"name": "Blind", "cmd_t": "c/set", "dev_cla": "gate", "ret": True, "msg_exp_int": 30}, call("cover.open_cover", EC))
+case("alarm with messages that end", "alarm_control_panel", {"name": "House", "cmd_t": "a/set", "stat_t": "a", "qos": 1, "msg_exp_int": 30}, call("alarm_control_panel.alarm_disarm", EA))
 case("not seen at first", "switch", P1 | {"vis": False}, call("switch.turn_on", "switch.plug"))
 case("not seen, in a word that is none", "switch", P1 | {"vis": "maybe"})
 for at, encoding in enumerate(["UTF-8", "utf8", "x-none", "u8"]):

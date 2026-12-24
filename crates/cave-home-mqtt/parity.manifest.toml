@@ -66,7 +66,7 @@ honest_ratio        = 1.00  # computed: fill / (fill + (1-fill)*(1-adr_justified
 fill_ratio_basis        = "3.1.1+5.0 codec + routable broker core (QoS 0/1/2, retained, persistent sessions, LWT, ACL) + TCP/TLS/WS runtime + metrics/hooks/bridge-core"
 fill_ratio_full_spec    = 0.55
 test_port_ratio         = 0.0     # clean-room: tests are designed from spec, not ported
-test_count              = 868     # 530 unit/integration + 338 behind feature `runtime` (framing + e2e socket tests; CI runs them in the workspace step, where cave-home-binary enables the feature, and in a second step of its check / clippy / test jobs that names it)
+test_count              = 885     # 531 unit/integration + 354 behind feature `runtime` (framing + e2e socket tests; CI runs them in the workspace step, where cave-home-binary enables the feature, and in a second step of its check / clippy / test jobs that names it)
 tdd_pairs               = 10      # failing-test commit precedes each impl commit
 
 [[spec_section]]
@@ -212,8 +212,8 @@ spec = "MQTT 5.0 §3.1.3.2.2 Will Delay Interval [MQTT-3.1.3-9], §3.1.2.5 [MQTT
 ours = "src/broker/mod.rs::Broker::{network_disconnect,advance,take_over,publish_will} + src/broker/away.rs"
 
 [[spec_section]]
-spec = "MQTT 5.0 §3.3.2.3.3 Message Expiry Interval [MQTT-3.3.2-5] [MQTT-3.3.2-6], §4.3.3 [MQTT-4.3.3-7] not once the PUBLISH has been sent, §3.3.1.3 retained messages, §3.1.3.2.4 Wills"
-ours = "src/broker/expiry.rs + src/broker/outgoing.rs + src/broker/retain.rs::RetainedStore::{apply_until,drop_expired} + src/backlog.rs::Backlog::drop_expired"
+spec = "MQTT 5.0 §3.3.2.3.3 Message Expiry Interval [MQTT-3.3.2-5] [MQTT-3.3.2-6], §4.3.3 [MQTT-4.3.3-7] not once the PUBLISH has been sent, §3.3.1.3 retained messages, §3.1.3.2.4 Wills. What waits for a connection behind something else is left out at QoS 0; at QoS 1 and 2 it is under way for its session and subject to §4.4 [MQTT-4.4.0-1]"
+ours = "src/broker/expiry.rs + src/broker/outgoing.rs + src/broker/retain.rs::RetainedStore::{apply_until,drop_expired} + src/backlog.rs::Backlog::drop_expired + src/runtime/outbox.rs::Queued + src/runtime/local.rs::{Publisher::expiring_after, ORDER_LIFETIME} (feature `runtime`)"
 
 [[spec_section]]
 spec = "MQTT 5.0 §3.1.3.1 [MQTT-3.1.3-6], §3.2.2.3.7 [MQTT-3.2.2-16]: an assigned client identifier is one that no session has, of a connected client or a stored one"
@@ -266,6 +266,10 @@ spec = "MQTT 5.0 §3.1.2.10 Keep Alive [MQTT-3.1.2-22] and 3.1.1 §3.1.2.10 [MQT
 ours = "src/runtime/mod.rs::{KeepAlive, Deadline, before, State::keep_alive_timeout} + the readers: src/runtime/mod.rs::read_stream, src/runtime/v311.rs::{serve_stream,serve_ws}, src/runtime/ws.rs::{read_ws,serve_packets} (feature `runtime`)"
 
 [[spec_section]]
+spec = "A connection that gets nothing to its client (no section: neither standard says how long a server goes on sending): it ends after 20 seconds, whatever the Keep Alive, which 3.1.1 §3.1.2.10 and 5.0 §3.1.2.10 leave to the server. What was on its way arrives once or not at all at QoS 0 (§4.3.1), and comes again on the next connection of its session at QoS 1 and 2 (§4.4 [MQTT-4.4.0-1])"
+ours = "src/runtime/line.rs + src/runtime/mod.rs::{Server::with_delivery_timeout, DEFAULT_DELIVERY_TIMEOUT} (feature `runtime`; tcp(7), TCP_USER_TIMEOUT and TCP_NOTSENT_LOWAT, on Linux)"
+
+[[spec_section]]
 spec = "The stop of a server: MQTT 5.0 §3.14.2.1 DISCONNECT Reason Code 0x8B Server shutting down, §3.14 [MQTT-3.14.0-1] nothing before a CONNACK that accepts, 3.1.1 §3.14 no DISCONNECT from a server; the Wills, 5.0 §3.1.2.5 [MQTT-3.1.2-8] and 3.1.1 §3.1.2.5 [MQTT-3.1.2-8], published after all connections have been closed and not deferred to a restart"
 ours = "src/runtime/mod.rs::{Server::stop, Hub::{stop,stopping,ended}, State::stop, Running} (feature `runtime`)"
 
@@ -274,7 +278,7 @@ spec = "Errors of accept(2) (no section: the standards leave the transport to th
 ours = "src/runtime/accept.rs::{after, next_connection} + src/runtime/mod.rs::Server::accept_each (feature `runtime`)"
 
 [[spec_section]]
-spec = "Clients inside the process of the server, in the broker core (no section: both standards describe clients on a Network Connection): a session without CONNECT, sign-in and topic rules, messages without a packet identifier (MQTT 5.0 §2.2.1), what a PUBACK would tell (§3.4.2.1) as a return value; their client identifiers begin with `$local/`, and a CONNECT that names one is refused with Reason Code 0x85 (5.0 §3.1.3.1 [MQTT-3.1.3-8]) or return code 0x02 (3.1.1 §3.1.3.1 [MQTT-3.1.3-9]), as [MQTT-3.1.3-5] of both leaves to the server; Topic Names and Topic Filters of at most 65 535 bytes, §4.7.3 [MQTT-4.7.3-3]"
+spec = "Clients inside the process of the server, in the broker core (no section: both standards describe clients on a Network Connection): a session without CONNECT, sign-in and topic rules, messages without a packet identifier (MQTT 5.0 §2.2.1), to how many clients a message is on its way or for how many it waits as a return value (a PUBACK says whether there is a subscription, §3.4.2.1); their client identifiers begin with `$local/`, and a CONNECT that names one is refused with Reason Code 0x85 (5.0 §3.1.3.1 [MQTT-3.1.3-8]) or return code 0x02 (3.1.1 §3.1.3.1 [MQTT-3.1.3-9]), as [MQTT-3.1.3-5] of both leaves to the server; Topic Names and Topic Filters of at most 65 535 bytes, §4.7.3 [MQTT-4.7.3-3]"
 ours = "src/broker/mod.rs::{LOCAL_CLIENT_PREFIX, Broker::connect_local, Broker::publish_local, Broker::deliver}, src/broker/topic.rs::{valid_topic_name,valid_topic_filter}"
 
 [[spec_section]]
@@ -313,7 +317,7 @@ note     = "The hub program (crates/cave-home-binary/src/messaging.rs) runs the 
 [[unmapped]]
 area     = "MQTT 5.0 message properties, No Local (§3.8.3.1) and shared subscriptions (§4.8.2) for a client inside the process"
 priority = "later"
-note     = "A Message has topic, payload, QoS and whether it was retained; the properties of a 5.0 message are left out, as for a 3.1.1 subscriber. The core knows No Local, and subscribe() of the client does not offer it. Shared subscriptions are parsed and not served for any client."
+note     = "A Message has topic, payload, QoS and whether it was retained; the properties of a 5.0 message are left out, as for a 3.1.1 subscriber, and one whose time is over while it waits for the client is handed out. Of its own messages the client can say how long they count, and nothing else. The core knows No Local, and subscribe() of the client does not offer it. Shared subscriptions are parsed and not served for any client."
 
 [[unmapped]]
 area     = "Acknowledgements at QoS 1 and 2 that wait for the disk"
@@ -475,6 +479,10 @@ designed_for = "Keep Alive (5.0 §3.1.2.10 [MQTT-3.1.2-22], §3.14.2.1 Reason Co
 ours         = "tests/runtime_keep_alive.rs::*, src/runtime/mod.rs::tests (Keep Alive)"
 
 [[spec_test]]
+designed_for = "Connections that stall for real (3.1.1 and 5.0 §3.1.2.10, §4.3.1; 5.0 §3.3.2.3.3 [MQTT-3.3.2-5], [MQTT-3.3.2-6]). Over TCP / TLS / WebSocket, 5.0 and 3.1.1, each out of reach (a filter on the socket of the device takes every segment) and without reading behind 256 KiB: an order does not arrive when the connection goes on after 25 seconds, the Will is published and the client identifier connects again; it arrives after one second; a set time; the default; a silent connection with nothing to say stays; an order of one second that waits for three behind something large is left out, one of an hour says how much is left. The options on the socket. The queue of a connection with a paused clock: what is left out, what the account of the memory is then, what nothing stands in front of, and QoS 1 with nothing left"
+ours         = "tests/runtime_stalled/*, src/runtime/line.rs::tests::*, src/runtime/outbox.rs::tests::*"
+
+[[spec_test]]
 designed_for = "The stop of a server (5.0 §3.14.2.1 Reason Code 0x8B, [MQTT-3.14.0-1], §3.1.2.5; 3.1.1 §3.14, §3.1.2.5). Over real sockets, TCP / TLS / WebSocket, 5.0 and 3.1.1: a 5.0 client is sent DISCONNECT 0x8B and a 3.1.1 client nothing, then the connection ends, and nobody is sent the Will of another client; the serve calls return, the ports can be bound again at once, no task is left; silent connections, unfinished handshakes and half a CONNECT are closed without a packet and not waited for; clients that do not read 12 MiB hold the stop up for the close timeout; stops at the same time, after a stop, without a listener. The registry without sockets: DISCONNECT and the end for every writer, retained Wills stored, a discarded Will not published, a CONNECT after the stop not answered"
 ours         = "tests/runtime_stop.rs::*, src/runtime/mod.rs::tests (the stop of the server)"
 
@@ -483,7 +491,7 @@ designed_for = "What a listener does after an error of accept(2): each of the 11
 ours         = "src/runtime/accept.rs::tests::*"
 
 [[spec_test]]
-designed_for = "Clients inside the process in the broker core, without sockets: no sign-in and no topic rules for them, both for the network as before; a name for one client only, free again without a trace; CONNECT with their identifier refused with 0x85 after the sign-in has been checked, with and without such a client, Clean Start 0 and 1, and a client called like one of them accepted; no packet identifier at any QoS and more messages than there are identifiers; what a PUBACK would tell; retained messages stored and removed; the hook; topics of 65 535 and 65 536 bytes"
+designed_for = "Clients inside the process in the broker core, without sockets: no sign-in and no topic rules for them, both for the network as before; a name for one client only, free again without a trace; CONNECT with their identifier refused with 0x85 after the sign-in has been checked, with and without such a client, Clean Start 0 and 1, and a client called like one of them accepted; no packet identifier at any QoS and more messages than there are identifiers; whether anybody hears a message, also when the subscriber is away and its session is kept, next to what a PUBACK says; retained messages stored and removed; the hook; topics of 65 535 and 65 536 bytes"
 ours         = "tests/broker_local.rs::*"
 
 [[spec_test]]
@@ -503,7 +511,7 @@ designed_for = "Peak resident memory while a client does not read: 64 MiB of mes
 ours         = "tests/runtime_memory_unread_publish.rs, tests/runtime_memory_unread_pingresp_tcp.rs, tests/runtime_memory_unread_pingresp_websocket.rs (+ tests/unread/mod.rs)"
 
 [[spec_test]]
-designed_for = "The sessions of devices over TCP, 5.0 and 3.1.1, their packets in bytes: 100 messages under way and one more with every PUBACK, a Receive Maximum of 1, 70 000 messages next to a silent device; PUBREL and PUBLISH with DUP 1 after a lost connection, also when more waits than the queue of the connection holds; 10 000 messages that wait for a device that is away or silent; the line in the log, its client identifier and what is not in it; that about a sign-in that is wrong, with the address of the device; sessions that end after their interval, with a DISCONNECT, and when too many are stored or too much in them; DISCONNECT 0x82; a Will that arrives after its delay, when the session ends, or not at all; a Will that is refused with its CONNECT, 0x90 and 0x87 in 5.0 and 0x05 or no answer in 3.1.1; messages that have expired; the retained messages of 50 000 topics, of which 10 000 are kept and sent to one subscriber, and their line in the log; the settings; a stop with sessions stored. With a paused clock: the one timer, to the moment, with one, two and no listeners"
+designed_for = "The sessions of devices over TCP, 5.0 and 3.1.1, their packets in bytes: 100 messages under way and one more with every PUBACK, a Receive Maximum of 1, 70 000 messages next to a silent device; PUBREL and PUBLISH with DUP 1 after a lost connection, also when more waits than the queue of the connection holds; 10 000 messages that wait for a device that is away or silent; the line in the log, its client identifier and what is not in it; that about a sign-in that is wrong, with the address of the device; sessions that end after their interval, with a DISCONNECT, and when too many are stored or too much in them; DISCONNECT 0x82; a Will that arrives after its delay, when the session ends, or not at all; a Will that is refused with its CONNECT, 0x90 and 0x87 in 5.0 and 0x05 or no answer in 3.1.1; messages that have expired, of a 5.0 client and of the client inside the process; the retained messages of 50 000 topics, of which 10 000 are kept and sent to one subscriber, and their line in the log; the settings; a stop with sessions stored. With a paused clock: the one timer, to the moment, with one, two and no listeners"
 ours         = "tests/runtime_sessions/*, src/runtime/timer.rs::tests::*, src/runtime/log.rs::tests::*"
 
 [[spec_test]]

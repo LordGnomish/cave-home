@@ -381,6 +381,16 @@ impl Thing {
         }
     }
 
+    /// Whether it opens something, so that an order must not come later than
+    /// somebody expects it. An alarm that is switched off opens the house.
+    pub fn opens_something(&self) -> bool {
+        match self {
+            Self::Lock(_) | Self::Valve(_) | Self::Alarm(_) => true,
+            Self::Cover(cover) => !cover.is_a_blind(),
+            _ => false,
+        }
+    }
+
     pub const fn own_attributes(&self) -> &'static [&'static str] {
         match self {
             Self::Light(_) => light::Light::OWN_ATTRIBUTES,

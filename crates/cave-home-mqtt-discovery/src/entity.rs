@@ -14,8 +14,9 @@ use crate::wish::{AskError, Wish};
 use cave_home_hub::{Attributes, DeviceInfo};
 use cave_home_mqtt::broker::topic::topic_matches;
 use cave_home_mqtt::packet::QoS;
+use cave_home_mqtt::runtime::ORDER_LIFETIME;
 use serde_json::Value;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// The name of this device family in the home: that of the integration of
 /// Home Assistant.
@@ -136,8 +137,47 @@ pub enum View {
 pub struct Message {
     pub topic: String,
     pub payload: String,
+    pub way: Way,
+}
+
+/// How a device is told what somebody wants of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Way {
     pub qos: QoS,
     pub retain: bool,
+    /// How long a message counts. After that the broker does not hand it out any
+    /// more. `None`: it does not say.
+    pub counts_for: Option<Duration>,
+}
+
+impl Way {
+    /// The one of the announcement.
+    ///
+    /// What opens something is told for a moment, whatever is said about `qos` and
+    /// `retain`: with either of them the broker keeps an order for a device that is
+    /// away, and a door would open when nobody expects it any more. A device that
+    /// knows better how long its orders count, one that sleeps for example, says it.
+    fn read(fields: Fields<'_>, thing: &Thing) -> Result<Self, Problem> {
+        let said = Self {
+            qos: match fields.count("qos", 0)? {
+                None | Some(0) => QoS::AtMostOnce,
+                Some(1) => QoS::AtLeastOnce,
+                Some(2) => QoS::ExactlyOnce,
+                Some(_) => return Err(Problem::Value("qos")),
+            },
+            retain: fields.is("retain", false)?,
+            counts_for: expiry(fields)?,
+        };
+        Ok(if said.counts_for.is_none() && thing.opens_something() {
+            Self {
+                qos: QoS::AtMostOnce,
+                retain: false,
+                counts_for: Some(ORDER_LIFETIME),
+            }
+        } else {
+            said
+        })
+    }
 }
 
 /// An announced thing.
@@ -156,8 +196,7 @@ pub struct Entity {
     attributes: Attributes,
     icon: Option<String>,
     picture: Option<String>,
-    qos: QoS,
-    retain: bool,
+    way: Way,
 }
 
 /// What the home is told about a thing.
@@ -213,7 +252,7 @@ impl Entity {
             return Err(Problem::Value("entity_category"));
         }
         fields.is("visible_by_default", true)?;
-        check_expiry(fields)?;
+        let way = Way::read(fields, &thing)?;
         let icon = fields.text("icon")?;
         if icon.as_ref().is_some_and(|icon| !icon.contains(':')) {
             return Err(Problem::Value("icon"));
@@ -262,13 +301,7 @@ impl Entity {
             attributes: Attributes::new(),
             icon: icon.map(|icon| one_line(&icon, LONGEST_NAME)),
             picture: page(fields, "entity_picture")?,
-            qos: match fields.count("qos", 0)? {
-                None | Some(0) => QoS::AtMostOnce,
-                Some(1) => QoS::AtLeastOnce,
-                Some(2) => QoS::ExactlyOnce,
-                Some(_) => return Err(Problem::Value("qos")),
-            },
-            retain: fields.is("retain", false)?,
+            way,
         })
     }
 
@@ -433,8 +466,7 @@ impl Entity {
         let message = |(topic, payload): Told| Message {
             topic,
             payload,
-            qos: self.qos,
-            retain: self.retain,
+            way: self.way,
         };
         Ok((told.into_iter().map(message).collect(), thing))
     }
@@ -593,13 +625,14 @@ pub fn check_origin(origin: Fields<'_>) -> Result<(), Problem> {
     Ok(())
 }
 
-/// Look at how long a message for the device counts: whole seconds, or days,
-/// hours, minutes and seconds (`valid_message_expiry_interval`). Nothing is done
-/// with it: the broker inside the hub gives a message to a device at once.
-fn check_expiry(fields: Fields<'_>) -> Result<(), Problem> {
+/// How long a message for the device counts: whole seconds, or days, hours,
+/// minutes and seconds together, of which the whole seconds count
+/// (`valid_message_expiry_interval`).
+fn expiry(fields: Fields<'_>) -> Result<Option<Duration>, Problem> {
     let name = "message_expiry_interval";
-    let is_time = match fields.get(name) {
-        None | Some(Value::Bool(_)) => true,
+    let seconds = match fields.get(name) {
+        None => return Ok(None),
+        Some(Value::Bool(is_one)) => Some(u64::from(*is_one)),
         Some(Value::Object(parts)) => {
             let parts = Fields(parts);
             let known = ["days", "hours", "minutes", "seconds", "milliseconds"];
@@ -609,15 +642,14 @@ fn check_expiry(fields: Fields<'_>) -> Result<(), Problem> {
                 seconds = given.unwrap_or(0.0).mul_add(length, seconds);
             }
             let is_known = parts.0.keys().all(|part| known.contains(&&**part));
-            !parts.0.is_empty() && is_known && seconds >= 0.0
+            let time = Duration::try_from_secs_f64(seconds).ok();
+            let time = time.filter(|_| !parts.0.is_empty() && is_known);
+            time.map(|time| time.as_secs())
         }
-        Some(value) => value.as_i64().is_some_and(|seconds| seconds >= 0),
+        Some(value) => value.as_u64(),
     };
-    if is_time {
-        Ok(())
-    } else {
-        Err(Problem::Value(name))
-    }
+    let seconds = seconds.ok_or(Problem::Value(name))?;
+    Ok(Some(Duration::from_secs(seconds)))
 }
 
 /// The device a thing belongs to, and the one that is a part of, if it is.

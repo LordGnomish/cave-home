@@ -96,6 +96,14 @@
 //!   device, and from the rules. If nobody listens at the topic of a command,
 //!   the device is not connected. That is an error for whoever asked, and
 //!   nothing has changed.
+//! - **How long a command counts.** A device can say it
+//!   (`message_expiry_interval`). It is told in the way it asks for (`qos`,
+//!   `retain`), so the broker can keep a command until it is back. What opens
+//!   something and does not say how long a command counts is told for ten seconds, at
+//!   `QoS` 0 and not retained, whatever it asks for: a lock, a valve, an alarm, and a
+//!   cover that does not say that it is a blind, a curtain, a shade or a shutter. No
+//!   gate opens later, when nobody stands in front of it any more. A switch or a
+//!   button that moves a gate does not say so, and is told like every other one.
 //! - **After a restart** of the hub things that were there before are there at
 //!   once, `unavailable` until they have introduced themselves again. The order
 //!   in which the broker hands out what it has kept does not matter. When the

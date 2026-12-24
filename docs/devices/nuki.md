@@ -113,4 +113,5 @@ with `unlatch: true` it pulls the latch as well. `nuki.set_continuous_mode` with
 
 When you want something of the lock and it is not done, or nobody knows whether it
 is, your home says so, and does not try it later: a door does not move when nobody
-expects it any more.
+expects it any more. What you want counts for ten seconds. If it is on its way when
+the lock loses its Wi-Fi, your home gives it up after about twenty.

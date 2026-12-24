@@ -4,6 +4,7 @@
 use crate::announcement::filters;
 use crate::control::{Asked, Order};
 use crate::devices::{Devices, Now, not_connected};
+use crate::entity::Way;
 use crate::wish::AskError;
 use cave_home_hub::{Event, Home, ListenerHandle, Refused};
 use cave_home_mqtt::packet::QoS;
@@ -432,15 +433,18 @@ impl Running {
         let mut is_heard = false;
         for message in &asked.messages {
             let (topic, payload) = (&message.topic, message.payload.clone());
-            let told = if message.retain {
-                self.publisher
-                    .publish_retained(topic, payload, message.qos)
-                    .await
+            let Way { qos, retain, .. } = message.way;
+            let publisher = message.way.counts_for.map_or_else(
+                || self.publisher.clone(),
+                |time| self.publisher.expiring_after(time),
+            );
+            let told = if retain {
+                publisher.publish_retained(topic, payload, qos).await
             } else {
-                self.publisher.publish(topic, payload, message.qos).await
+                publisher.publish(topic, payload, qos).await
             };
             match told {
-                Ok(Accepted::NoSubscribers) if !message.retain => {}
+                Ok(Accepted::NoSubscribers) if !retain => {}
                 Ok(_) => is_heard = true,
                 Err(error) => return Err(AskError::Unreachable(error.to_string())),
             }

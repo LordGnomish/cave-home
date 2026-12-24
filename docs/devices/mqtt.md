@@ -61,6 +61,14 @@ mqtt:
 A lock that was in your home before this line was needed stays there, so that your
 rules go on locking the door. The log says what to write each time your home starts.
 
+What opens something does it now or not at all: a lock, a valve, an alarm system,
+a door, a gate, a garage. A blind that does not say what it is counts as a gate. What
+you want of them counts for ten seconds. If it is not connected, you see an error,
+and it does not open later, when it is back and nobody stands in front of it any
+more. A device that sleeps most of the time can say in its announcement that your
+home is to wait for it, and for how many seconds: `message_expiry_interval`, next to
+`qos: 1` or `retain: true`.
+
 A button of a remote control is an event in your home. It shows when it was
 pressed last, and a rule can wait for it. `sudo cave-home devices` shows what it
 is called in a rule:

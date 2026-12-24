@@ -52,18 +52,19 @@ and everything that takes time unit-testable without sockets.
 
 ## Acceptance criteria
 
-- ✅ `cargo test -p cave-home-mqtt` — **530** unit/integration tests pass, 113
+- ✅ `cargo test -p cave-home-mqtt` — **531** unit/integration tests pass, 113
   of them on sessions, Wills and topic rules (`tests/sessions/`) and 37 on what
   is there after a restart (`tests/storage/`).
-- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+338** runtime
+- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+354** runtime
   tests (framing, and e2e over sockets: TCP, TLS handshake, WebSocket,
   QoS 1 round-trip, persistent session over the wire; 31 of them drive
   the listeners with MQTT 3.1.1 bytes; 30 cover refused CONNECT, session
   takeover and the maximum packet size for both versions on every
   listener; 22 a property in the wrong packet, the limits on one packet
-  and the wait for CONNECT; 4 the memory a decoded packet takes; 42 what
+  and the wait for CONNECT; 4 the memory a decoded packet takes; 45 what
   waits for a connection, the time closing takes and a WebSocket message
-  of many packets, 3 of them by the memory it takes; 12 the Will of a
+  of many packets, 3 of them by the memory it takes; 7 a connection that
+  stalls, 6 of them for both versions on every listener; 12 the Will of a
   connection whose session is taken over; 2 a session that the takeover
   ends; 17 Keep Alive: 6 over sockets for both versions on every
   listener, 2 over a stream in memory, 8 the period and the registry
@@ -72,15 +73,16 @@ and everything that takes time unit-testable without sockets.
   registry; 11 what a listener does after an error of `accept`; 46 the
   client inside the process: 29 next to devices of both versions over TCP,
   13 its mailbox, 3 the lock of the registry and the length of a packet, 1
-  the memory it holds; 40 the sessions and the retained messages: 32 over TCP
+  the memory it holds; 42 the sessions and the retained messages: 34 over TCP
   for devices of both versions, 3 the timer, 1 a line of the log, 4 the memory
   of what is kept; 7 a call that is begun and left, a hook that panics, and turns
   for everybody; 28 what is there after a restart of the server, 16 of them
   with real files, slow and broken disks and a program that is killed, and the
   limits on connections, subscriptions and unreleased messages, a hook that
-  panics on a packet). 868 total; the
+  panics on a packet). 885 total; the
   tests of the wait for
   CONNECT take about 17 seconds, those of `tests/runtime_backlog.rs` about 20,
+  those of a connection that stalls about 25,
   those of Keep Alive about 9, those of the client inside the process about 3,
   those of the sessions about 6, those of the stop about 1. CI's workspace
   build enables `runtime` since `cave-home-binary` runs the broker (feature
@@ -524,6 +526,41 @@ property Server Keep Alive, 5.0 §3.2.2.3.14), so the value of the client
 applies (5.0 `[MQTT-3.2.2-22]`), up to 65 535 seconds — a period of 27
 hours, 18 minutes and 22.5 seconds.
 
+**A connection that stalls.** `Server::with_delivery_timeout(duration)`,
+default `DEFAULT_DELIVERY_TIMEOUT` = 20 seconds (`runtime/line.rs`). What the
+writer of a connection has written is the system's, and nobody can take it back.
+By itself the system tries for about a quarter of an hour to get it to the device
+(tcp(7), `tcp_retries2`). It is told to give up earlier, so that a lock that is
+back in the Wi-Fi after five minutes does not hear "unlock" then. The Keep Alive
+ends such a connection as well, but after one and a half times what the client has
+named.
+
+| the device | the connection |
+|---|---|
+| is out of reach for a moment, or does not read for one | goes on; the device hears everything |
+| acknowledges nothing for 20 seconds, or has no room for what is there | has ended with what was on its way in it. The broker hears of a lost connection as always: Will published, session kept or discarded, the client identifier can connect again |
+| says nothing, and there is nothing for it | goes on, for as long as the Keep Alive allows |
+
+What was decided where the standards leave room:
+
+- *A server may end it earlier than the Keep Alive does.* 3.1.1 §3.1.2.10 lets
+  it do that at any time with a client that does not respond, and 5.0 §3.1.2.10
+  leaves it reasons of its own.
+- *The system keeps the time* (`TCP_USER_TIMEOUT`), which alone knows what the
+  device has acknowledged. The option is on the socket, so it is the same for TCP,
+  TLS and WebSocket. It can take a second more to notice. Where the system is
+  not Linux, it has a time of its own.
+- *20 seconds* are six attempts for a device that changes to another access
+  point, and less than the half minute the home gives a lock to answer.
+- *It is no promise that something arrives, and none that it does not.* A message
+  at QoS 0 arrives once or not at all (§4.3.1 in both). One at QoS 1 or 2 that has
+  not been acknowledged has to come again on the next connection of its session,
+  however late that is (§4.4 `[MQTT-4.4.0-1]` in both). What opens something is
+  therefore sent at QoS 0.
+
+The pins are `tests/runtime_stalled/`: devices of both versions on every
+listener, whose connections stall for real, out of reach or without reading.
+
 **What waits for a connection.** Every packet the broker addresses to a
 client waits in a queue until the connection's writer has written it: the
 messages of its subscriptions and the answers to its own packets
@@ -537,17 +574,21 @@ The limit is on memory, not on bytes on the wire (`outbox::memory_of`):
 
 | what is counted | bytes (64-bit target) |
 |---|---|
-| the place of the packet in the queue | 24 |
+| the place of the packet in the queue | 40 |
 | the packet, which is allocated on its own | 200 + 32 |
 | a topic name, another string, a list (properties, reason codes, topic filters) | its capacity + 32 |
 | a payload, other binary data | its length + 64 |
 
 A PINGRESP or an acknowledgement without properties therefore counts as
-256 bytes, not as its 2 or 4 bytes on the wire. The 32 bytes for each
+272 bytes, not as its 2 or 4 bytes on the wire. The 32 bytes for each
 allocation are an upper estimate of what the allocator adds. A payload
 that goes to several subscribers is one buffer in memory and is counted in
 full for each of them. A packet stays counted until it has been written.
-Not counted: the encoded form of the one packet a writer is writing.
+Not counted: the encoded form of the one packet a writer is writing, and what the
+system has. It takes no more than 16 KiB that it has not sent
+(`TCP_NOTSENT_LOWAT`). By itself Linux takes megabytes for a client that does not
+read, 2.8 MB on the loopback interface, and what the system has cannot be left out
+any more.
 
 | a packet for a connection | what happens |
 |---|---|
@@ -793,6 +834,14 @@ Interval has passed, a message is not sent to a client for which it still
 waits, and is not stored any more as a retained message. One that is sent has
 the received value minus the whole seconds it has waited. At the limit on what
 waits, what has expired takes nobody's room, and it is not counted as dropped.
+
+| where a message waits | when its time is over |
+|---|---|
+| in the session: its client is away, or has enough under way (QoS 1, 2) | it is not sent (`broker/outgoing.rs`) |
+| as the retained message of its topic | nobody gets it any more (`broker/retain.rs`) |
+| for the connection, behind something else, at QoS 0 | it is not written (`runtime/outbox.rs`) |
+| the same at QoS 1, 2 | it is written, with 0 as what is left. It is under way for the session since it is there, and comes again if it is not acknowledged |
+| on its way in the network | it cannot be taken back; the connection ends after 20 seconds (see **A connection that stalls**) |
 
 **The time.** `Hub::enter`, through which everything goes that is done with the
 broker, tells it the time first. So a session whose end has come is never found
@@ -1053,6 +1102,8 @@ hub.subscribe("tele/+/LWT").await?;
 hub.subscribe("stat/#").await?;
 let commands = hub.publisher();                 // cheap to clone, for other tasks
 commands.publish("cmnd/lamp/POWER", "TOGGLE", QoS::AtLeastOnce).await?;
+let orders = commands.expiring_after(ORDER_LIFETIME);          // now, or not at all
+orders.publish("cmnd/gate/POWER", "ON", QoS::AtMostOnce).await?;
 while let Some(message) = hub.next().await {    // topic, payload, qos, retained, missed
     // …
 }                                               // None after Server::stop or close()
@@ -1107,9 +1158,12 @@ What was decided where they leave room:
   (`mailbox::memory_of`). That is more than it takes: 200 000 messages of a
   few bytes, for a client that takes none, let the process grow by about 9
   MiB (`tests/runtime_memory_local_client.rs`).
-- *`publish` returns when the broker has the message.* It says whether some
-  client is subscribed (`Accepted`, the 0x00 and 0x10 of a PUBACK), at every
-  QoS, and not that anybody has received it. A topic that is not valid, a
+- *`publish` returns when the broker has the message.* It says whether it is on
+  its way to some client or waits for one (`Accepted`), at every QoS, and not
+  that anybody has received it. A client that is away and whose session is kept
+  counts at QoS 1 and 2 only: at QoS 0 nothing waits for it, and whoever has
+  given an order has to know that nobody hears it. (A PUBACK says whether there
+  is a subscription, 0x00 or 0x10, 5.0 §3.4.2.1.) A topic that is not valid, a
   message above the maximum packet size, a veto of the hook, and a client
   that is closed are errors. The size is that of the packet a 5.0 device
   would have sent: what is too large from a device is too large from the
@@ -1117,6 +1171,12 @@ What was decided where they leave room:
   the attempt to write it would end the connection of every subscriber.
 - *`publish_retained` is a method of its own,* not a flag: a command that is
   retained by mistake is carried out each time the lamp connects.
+- *An order can count for a moment only* (`Publisher::expiring_after`, the
+  Message Expiry Interval of 5.0). What opens something, or sets it in motion, is
+  published with `ORDER_LIFETIME`, ten seconds, and at QoS 0: a device that was
+  away or behind does not hear it later (see **Messages that expire** and **A
+  connection that stalls**). It is a publisher of its own: whoever is given one
+  for a lock need not think of it with each order.
 - *`subscribe` has no QoS.* A QoS is about a message on its way over a
   network, and there is none between the broker and this client. The
   subscription is made at QoS 2, "at the QoS with which they were published"
@@ -1130,8 +1190,10 @@ What was decided where they leave room:
   are well, it is the home that goes.
 
 Not done: the properties of an MQTT 5.0 message are not handed on
-(`Message` has no place for them), No Local cannot be asked for (5.0
-§3.8.3.1), and as for every client a filter `$share/…` is an ordinary one.
+(`Message` has no place for them), and one whose time is over while it waits
+for a client inside the process is handed out all the same. No Local cannot be
+asked for (5.0 §3.8.3.1), and as for every client a filter `$share/…` is an
+ordinary one.
 
 The pins are `tests/broker_local.rs` (the core, without the feature),
 `tests/runtime_local.rs` (next to devices of both versions over TCP) and the

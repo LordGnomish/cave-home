@@ -2,11 +2,14 @@
 //! Messages that are worth something for a limited time (Message Expiry
 //! Interval, 5.0 §3.3.2.3.3).
 //!
-//! Only a 5.0 device can publish one. Whom it reaches is the same for devices of
-//! both versions; a 3.1.1 device is not told the interval.
+//! Only a 5.0 device can publish one, and the hub itself
+//! ([`Publisher::expiring_after`](cave_home_mqtt::runtime::Publisher::expiring_after)).
+//! Whom it reaches is the same for devices of both versions; a 3.1.1 device is not
+//! told the interval.
 
 use super::{Home, QOS_1, TestResult, VERSIONS, Version, field, packet};
 use cave_home_mqtt::packet::QoS;
+use cave_home_mqtt::runtime::{Accepted, ORDER_LIFETIME};
 use std::time::Duration;
 use tokio::time::sleep;
 
@@ -99,6 +102,61 @@ async fn a_device_is_told_how_long_a_message_is_worth_something() -> TestResult 
             Version::V311 => version.publish(0x30, "cmnd/x", None, b"on"),
         };
         lamp.expect(&expected).await?;
+    }
+    Ok(())
+}
+
+/// The hub says it in whole seconds, and a part of one counts as a whole one. The
+/// publisher that it had says no more than before.
+#[tokio::test]
+async fn a_device_is_told_how_long_an_order_of_the_hub_is_worth_something() -> TestResult {
+    let home = Home::new().await?;
+    let mut lock = home.device(Version::V5, "new", "door", 0).await?;
+    let mut old = home.device(Version::V311, "old", "door", 0).await?;
+    let publisher = home.hub.publisher();
+    for (time, seconds) in [
+        (ORDER_LIFETIME, 10),
+        (Duration::from_millis(9001), 10),
+        (Duration::ZERO, 0),
+        (Duration::MAX, u32::MAX),
+    ] {
+        let order = publisher.expiring_after(time);
+        let told = order.publish("door", "unlock", QoS::AtMostOnce).await?;
+        assert_eq!(told, Accepted::ForSubscribers);
+        lock.expect(&publish_for(seconds, 0x30, "door", None, "unlock"))
+            .await?;
+        old.expect(&Version::V311.publish(0x30, "door", None, b"unlock"))
+            .await?;
+    }
+    home.say("door", "lock", QoS::AtMostOnce).await?;
+    lock.expect(&Version::V5.publish(0x30, "door", None, b"lock"))
+        .await
+}
+
+/// Neither the session of a device that is away nor the topic keeps it any longer.
+#[tokio::test]
+async fn an_order_of_the_hub_is_kept_for_nobody_after_its_time() -> TestResult {
+    let home = Home::new().await?;
+    for version in VERSIONS {
+        let name = format!("{version:?}");
+        home.device(version, &name, "door", 1).await?.lost().await?;
+    }
+    let order = home.hub.publisher().expiring_after(Duration::from_secs(1));
+    order.publish("door", "unlock", QoS::AtLeastOnce).await?;
+    let kept = order.publish_retained("door", "unlatch", QoS::AtLeastOnce);
+    kept.await?;
+    // Longer than the second, however busy the machine is.
+    sleep(Duration::from_millis(1100)).await;
+    home.say("door", "lock", QoS::AtLeastOnce).await?;
+
+    for version in VERSIONS {
+        let mut lock = home.returned(version, &format!("{version:?}")).await?;
+        lock.expect(&version.publish(QOS_1, "door", Some(1), b"lock"))
+            .await?;
+        lock.expect_nothing().await?;
+        let name = format!("panel-{version:?}");
+        let mut panel = home.device(version, &name, "door", 1).await?;
+        panel.expect_nothing().await?;
     }
     Ok(())
 }
