@@ -344,6 +344,29 @@ case("lawn mower that nobody waits for", "lawn_mower", W | {"opt": True}, say("w
 case("lawn mower with nothing", "lawn_mower", {"name": "Mower"})
 case("lawn mower with a wildcard for a command", "lawn_mower", W | {"stop_command_topic": "w/+"})
 
+# ---- date, time, date and time ---------------------------------------------------
+def when(kind, field, words, given, more):
+    says = {"name": "Alarm", "cmd_t": "z/set", "stat_t": "z"}
+    entity = f"{kind}.alarm"
+    sets = [call(f"{kind}.set_value", entity, **{field: one}) for one in given]
+    case(kind, kind, says | more, *[say("z", word) for word in words], *sets)
+    case(f"{kind} with templates", kind, says | more | {"val_tpl": "{{ value_json.v }}", "cmd_tpl": "<{{ value }}>", "ret": True}, say("z", {"v": words[0]}), say("z", {"w": words[0]}), *sets)
+    case(f"{kind} without a state", kind, {"name": "Alarm", "cmd_t": "z/set"}, *sets)
+    case(f"{kind} that nobody waits for", kind, says | more | {"opt": True}, say("z", words[0]), *sets)
+    case(f"{kind} that cannot be set", kind, {"name": "Alarm", "stat_t": "z"})
+
+
+DAYS = ["2026-12-24", "2027-1-2", "", "2028-02-29T23:59:59+05:00", "then", "2027-02-29", "None"]
+when("date", "date", DAYS, ["2026-12-31", "tomorrow"], {})
+when("time", "time", ["07:30", "7:05:09", "", "23:59:59.25", "2026-12-24T06:15:00Z", "06:20+02:00", "2026-12-24", "25:00", "then", "None"], ["18:45", "18:45:30", "soon"], {})
+MOMENTS = ["2026-12-24T07:30:15+01:00", "2026-12-24 07:30Z", "", "2026-12-24T07:30:15", "2026-12-24", "then", "2026-06-24T07:30:15.25-0330", "None"]
+GIVEN = ["2026-12-31 18:45:00", "2026-07-31T18:45:30", "soon"]
+when("datetime", "datetime", MOMENTS, GIVEN, {})
+ALARM = {"name": "Alarm", "cmd_t": "z/set", "stat_t": "z", "timezone": "Europe/Istanbul"}
+case("datetime with a zone", "datetime", ALARM, *[say("z", word) for word in MOMENTS])
+case("datetime in a zone that turns its clocks", "datetime", ALARM | {"timezone": "Europe/Berlin"}, *[say("z", word) for word in ["2026-01-24T07:30:15", "2026-07-24T07:30:15", "2026-10-25T02:30:00", "2026-03-29T02:30:00"]])
+case("datetime with a zone that is none", "datetime", ALARM | {"timezone": "Moon/Sea"}, *[say("z", word) for word in MOMENTS[:4]])
+
 # ---- every kind without a name, and announced once more -----------------------
 KINDS = {
     "switch": ({"cmd_t": "c", "stat_t": "state"}, "ON"),
@@ -367,6 +390,9 @@ KINDS = {
     "water_heater": ({"mode_stat_t": "state", "temp_cmd_t": "t", "temp_stat_t": "state2"}, "eco"),
     "alarm_control_panel": ({"cmd_t": "c", "stat_t": "state"}, "armed_away"),
     "scene": ({"cmd_t": "c", "pl_on": "on"}, ""),
+    "date": ({"cmd_t": "c", "stat_t": "state"}, "2026-12-24"),
+    "time": ({"cmd_t": "c", "stat_t": "state"}, "07:30"),
+    "datetime": ({"cmd_t": "c", "stat_t": "state"}, "2026-12-24T07:30:00Z"),
     "lawn_mower": ({"activity_state_topic": "state", "dock_command_topic": "c"}, "mowing"),
 }
 for kind, (config, word) in KINDS.items():

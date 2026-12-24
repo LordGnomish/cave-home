@@ -9,7 +9,7 @@
 
 use super::*;
 use crate::entity::{Message, Way};
-use cave_home_hub::HomeConfig;
+use cave_home_hub::{Clock, HomeConfig};
 use cave_home_mqtt::broker::topic::topic_matches;
 use cave_home_mqtt::packet::QoS;
 use serde::Deserialize;
@@ -84,10 +84,13 @@ impl Folder {
         Ok(Self(path))
     }
 
+    /// Its clocks are set as those of the Home Assistant that was asked.
     fn home(&self) -> Result<Home, TestError> {
-        Ok(Home::start(HomeConfig {
+        let config = HomeConfig {
             data_dir: self.0.clone(),
-        })?)
+        };
+        let clock = Clock::system().in_zone("America/Los_Angeles")?;
+        Ok(Home::prepare(config)?.with_clock(clock).start())
     }
 }
 
