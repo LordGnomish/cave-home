@@ -183,6 +183,7 @@ fn energies(report: &Report, parts: &[Stretch]) -> page::Energies {
         from_battery: known(Part::Battery, flows.from_battery),
         to_battery: known(Part::Battery, flows.to_battery),
         since: None,
+        silent: Vec::new(),
         missing: missing.collect(),
         columns: parts.iter().map(column).collect(),
     }
