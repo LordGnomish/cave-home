@@ -52,18 +52,19 @@ and everything that takes time unit-testable without sockets.
 
 ## Acceptance criteria
 
-- ✅ `cargo test -p cave-home-mqtt` — **530** unit/integration tests pass, 113
+- ✅ `cargo test -p cave-home-mqtt` — **531** unit/integration tests pass, 113
   of them on sessions, Wills and topic rules (`tests/sessions/`) and 37 on what
   is there after a restart (`tests/storage/`).
-- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+338** runtime
+- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+354** runtime
   tests (framing, and e2e over sockets: TCP, TLS handshake, WebSocket,
   QoS 1 round-trip, persistent session over the wire; 31 of them drive
   the listeners with MQTT 3.1.1 bytes; 30 cover refused CONNECT, session
   takeover and the maximum packet size for both versions on every
   listener; 22 a property in the wrong packet, the limits on one packet
-  and the wait for CONNECT; 4 the memory a decoded packet takes; 42 what
+  and the wait for CONNECT; 4 the memory a decoded packet takes; 45 what
   waits for a connection, the time closing takes and a WebSocket message
-  of many packets, 3 of them by the memory it takes; 12 the Will of a
+  of many packets, 3 of them by the memory it takes; 7 a connection that
+  stalls, 6 of them for both versions on every listener; 12 the Will of a
   connection whose session is taken over; 2 a session that the takeover
   ends; 17 Keep Alive: 6 over sockets for both versions on every
   listener, 2 over a stream in memory, 8 the period and the registry
@@ -72,15 +73,16 @@ and everything that takes time unit-testable without sockets.
   registry; 11 what a listener does after an error of `accept`; 46 the
   client inside the process: 29 next to devices of both versions over TCP,
   13 its mailbox, 3 the lock of the registry and the length of a packet, 1
-  the memory it holds; 40 the sessions and the retained messages: 32 over TCP
+  the memory it holds; 42 the sessions and the retained messages: 34 over TCP
   for devices of both versions, 3 the timer, 1 a line of the log, 4 the memory
   of what is kept; 7 a call that is begun and left, a hook that panics, and turns
   for everybody; 28 what is there after a restart of the server, 16 of them
   with real files, slow and broken disks and a program that is killed, and the
   limits on connections, subscriptions and unreleased messages, a hook that
-  panics on a packet). 868 total; the
+  panics on a packet). 885 total; the
   tests of the wait for
   CONNECT take about 17 seconds, those of `tests/runtime_backlog.rs` about 20,
+  those of a connection that stalls about 25,
   those of Keep Alive about 9, those of the client inside the process about 3,
   those of the sessions about 6, those of the stop about 1. CI's workspace
   build enables `runtime` since `cave-home-binary` runs the broker (feature
@@ -526,11 +528,12 @@ hours, 18 minutes and 22.5 seconds.
 
 **A connection that stalls.** `Server::with_delivery_timeout(duration)`,
 default `DEFAULT_DELIVERY_TIMEOUT` = 20 seconds (`runtime/line.rs`). What the
-writer of a connection has written is the system's. It tries again until the
-device has acknowledged it, by itself for about a quarter of an hour (tcp(7),
-`tcp_retries2`), and nobody can take it back. A lock that is back in the Wi-Fi
-after five minutes would hear "unlock" then. The Keep Alive ends such a
-connection as well, but after one and a half times what the client has named.
+writer of a connection has written is the system's, and nobody can take it back.
+By itself the system tries for about a quarter of an hour to get it to the device
+(tcp(7), `tcp_retries2`). It is told to give up earlier, so that a lock that is
+back in the Wi-Fi after five minutes does not hear "unlock" then. The Keep Alive
+ends such a connection as well, but after one and a half times what the client has
+named.
 
 | the device | the connection |
 |---|---|
