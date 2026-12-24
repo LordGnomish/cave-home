@@ -2,7 +2,7 @@
 //! What a device can call the kind of thing it is, and the units that go with
 //! it.
 //!
-//! The names and the units are those of Home Assistant, release 2026.5.2
+//! The names and the units are those of Home Assistant
 //! (Apache-2.0): `const.py` and `__init__.py` of the components
 //! `binary_sensor`, `button`, `cover`, `event`, `humidifier`, `number`,
 //! `sensor`, `switch`, `update` and `valve`, and `strings.json` for the names that are shown.
@@ -31,7 +31,7 @@ pub const BUTTON: [&str; 3] = ["identify", "restart", "update"];
 pub const EVENT: [&str; 3] = ["button", "doorbell", "motion"];
 
 /// The classes of a binary sensor.
-pub const BINARY_SENSOR: [&str; 28] = [
+pub const BINARY_SENSOR: [&str; 29] = [
     "battery",
     "battery_charging",
     "carbon_monoxide",
@@ -40,6 +40,7 @@ pub const BINARY_SENSOR: [&str; 28] = [
     "door",
     "garage_door",
     "gas",
+    "glass_break",
     "heat",
     "light",
     "lock",
@@ -63,7 +64,7 @@ pub const BINARY_SENSOR: [&str; 28] = [
 ];
 
 /// The classes of a sensor.
-pub const SENSOR: [&str; 61] = [
+pub const SENSOR: [&str; 62] = [
     "absolute_humidity",
     "apparent_power",
     "aqi",
@@ -105,6 +106,7 @@ pub const SENSOR: [&str; 61] = [
     "precipitation",
     "precipitation_intensity",
     "pressure",
+    "radon",
     "reactive_energy",
     "reactive_power",
     "signal_strength",
@@ -172,6 +174,7 @@ const UNITS: &[(&[&str], &[Option<&str>])] = &[
         &["atmospheric_pressure", "pressure"],
         &[
             Some("Pa"),
+            Some("atm"),
             Some("bar"),
             Some("cbar"),
             Some("hPa"),
@@ -283,6 +286,7 @@ const UNITS: &[(&[&str], &[Option<&str>])] = &[
             Some("kWh"),
             Some("kcal"),
             Some("mWh"),
+            Some("thm"),
         ],
     ),
     (
@@ -339,6 +343,7 @@ const UNITS: &[(&[&str], &[Option<&str>])] = &[
         &["precipitation_intensity"],
         &[Some("in/d"), Some("in/h"), Some("mm/d"), Some("mm/h")],
     ),
+    (&["radon"], &[Some("Bq/m³"), Some("pCi/L")]),
     (&["reactive_energy"], &[Some("kvarh"), Some("varh")]),
     (
         &["reactive_power"],
@@ -523,7 +528,7 @@ mod tests {
     fn every_class_with_units_is_one_of_a_sensor() {
         let with_units = UNITS.iter().flat_map(|(classes, _)| *classes);
         assert!(with_units.clone().all(|class| SENSOR.contains(class)));
-        assert_eq!(with_units.count(), 56);
+        assert_eq!(with_units.count(), 57);
         assert!(NOT_NUMBERS.iter().all(|class| SENSOR.contains(class)));
     }
 }
