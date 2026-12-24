@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The services for the entities that stand for automations.
 //!
+//! A rule that `automation.turn_off` has turned off is on again after the next
+//! start of the home, as its text says (`initial_state`). Home Assistant
+//! remembers it (`RestoreEntity`); nothing here writes it down.
+//!
 //! # Upstream: `homeassistant/components/automation/__init__.py::async_setup`
 
 use std::sync::{Arc, Weak};
