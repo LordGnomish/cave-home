@@ -109,11 +109,6 @@ fn a_slip_is_named() -> TestResult {
             "CAVE_HOME_OPTIONS=\"--portal-port\u{a0}8124\"",
             "--portal-port",
         ),
-        // systemd 252 takes the second line for a part of the first.
-        (
-            "# C:\\\nCAVE_HOME_OPTIONS=\"--portal-port 8124\"",
-            "`# C:\\`",
-        ),
         // These start nothing, or something else.
         ("CAVE_HOME_OPTIONS=\"--plan\"", "--plan"),
         ("CAVE_HOME_OPTIONS=\"--help\"", "--help"),
@@ -123,6 +118,15 @@ fn a_slip_is_named() -> TestResult {
         };
         assert!(trouble.to_string().contains(named), "{trouble}");
     }
+    Ok(())
+}
+
+/// A remark ends with its line, whatever is at the end of it (systemd.exec(5),
+/// `EnvironmentFile=`).
+#[test]
+fn a_remark_does_not_go_on_in_the_next_line() -> TestResult {
+    let settings = with("# C:\\\nCAVE_HOME_OPTIONS=\"--portal-port 8124\"")??;
+    assert_eq!(settings.portal_port, Some(8124));
     Ok(())
 }
 
