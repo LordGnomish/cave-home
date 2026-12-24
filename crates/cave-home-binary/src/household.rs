@@ -787,8 +787,12 @@ impl Household {
             Some(ended) => ended,
             None => page.await,
         };
+        // Rules for this moment have their time while the devices are there. What
+        // is heard of the devices from now on comes from the stop, and is no
+        // reason to switch anything.
         if let Some(home) = &home {
-            automations::rest(home);
+            automations::say_what_ends(home, log_line);
+            home.stop_automations().await;
         }
         if let Some(counter) = counter {
             counter.close().await;
