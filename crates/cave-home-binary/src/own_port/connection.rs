@@ -912,6 +912,7 @@ mod tests {
         let patch = |name: &str| {
             let length = format!("Content-Length: {}", label.len());
             let head = head_of_an_object(&length) + label;
+            let head = head.replacen("/json", "/merge-patch+json", 1);
             head.replacen(&format!("POST {PODS}"), &format!("PATCH {PODS}/{name}"), 1)
         };
         let made = pod_of(2 * SMALL, "made");

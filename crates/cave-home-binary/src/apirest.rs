@@ -1717,4 +1717,279 @@ mod tests {
         assert!(serde_json::from_slice::<serde_json::Value>(&list).is_ok());
         Ok(())
     }
+
+    // ---- what a kube-apiserver 1.38.0 answers -----------------------------------------
+
+    const TEXTS: &str = "/api/v1/namespaces/default/configmaps";
+    const MERGE: &str = "application/merge-patch+json";
+
+    /// Make what `body` is about at `path`, which has to work.
+    fn made(reg: &mut Registry, path: &str, body: &str) -> Result<Value, TestError> {
+        let response = handle(reg, &req_body("POST", path, "application/json", body)?);
+        let text = String::from_utf8(response.body)?;
+        assert_eq!(response.status, 201, "{body}: {text}");
+        Ok(Value::parse(&text)?)
+    }
+
+    /// `kubectl set image`, `edit` and `apply` send such a patch.
+    #[test]
+    fn a_strategic_patch_leaves_the_other_containers_alone() -> TestResult {
+        let mut reg = Registry::new();
+        let there = "/apis/apps/v1/namespaces/default/deployments";
+        made(
+            &mut reg,
+            there,
+            r#"{"metadata":{"name":"d"},"spec":{"template":{"spec":{"containers":[{"name":"web","image":"w:1","env":[{"name":"A","value":"1"}]},{"name":"side","image":"s"}]}}}}"#,
+        )?;
+        let patch = r#"{"spec":{"template":{"spec":{"$setElementOrder/containers":[{"name":"web"},{"name":"side"}],"containers":[{"name":"web","image":"w:2"}]}}}}"#;
+        let kind = "application/strategic-merge-patch+json; charset=utf-8";
+        let request = req_body("PATCH", &format!("{there}/d"), kind, patch)?;
+        let response = handle(&mut reg, &request);
+        assert_eq!(response.status, 200);
+        let changed = Value::parse(std::str::from_utf8(&response.body)?)?;
+        let containers = changed.pointer("spec.template.spec.containers");
+        let expected = r#"[{"env":[{"name":"A","value":"1"}],"image":"w:2","name":"web"},{"image":"s","name":"side"}]"#;
+        assert_eq!(containers, Some(&Value::parse(expected)?));
+        assert!(!changed.to_json_string().contains('$'));
+        Ok(())
+    }
+
+    #[test]
+    fn a_patch_of_another_kind_is_not_taken_for_one_of_these() -> TestResult {
+        for kind in [
+            "application/apply-patch+yaml",
+            "application/apply-patch+cbor",
+            "application/json-patch+json",
+            "application/json",
+            "application/yaml",
+        ] {
+            let request = req_body("PATCH", &format!("{PODS}/one"), kind, r#"{"spec":{}}"#)?;
+            let response = asked_about_two_pods(&request)?;
+            assert_eq!(response.status, 415, "{kind}");
+            let accepted = ("Accept-Patch".to_owned(), PATCHES.to_owned());
+            assert!(response.headers.contains(&accepted), "{kind}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_patch_is_for_the_object_it_names() -> TestResult {
+        for (patch, status) in [
+            (r#"{"metadata":{"resourceVersion":"1"}}"#, 409),
+            (r#"{"metadata":{"resourceVersion":null}}"#, 200),
+            (r#"{"metadata":{"resourceVersion":""}}"#, 200),
+            (r#"{"metadata":{"uid":"x"}}"#, 422),
+            (r#"{"metadata":{"uid":null}}"#, 200),
+            (r#"{"metadata":{"labels":{"n":5}}}"#, 422),
+            (r#"{"metadata":{"labels":{"n":"a b"}}}"#, 422),
+            (r#"{"metadata":{"labels":{"a b":"x"}}}"#, 422),
+            (r#"{"metadata":{"labels":["x"]}}"#, 422),
+            (r#"{"metadata":{"annotations":{"n":5}}}"#, 422),
+            (r#"{"metadata":{"annotations":{"a b":"5"}}}"#, 422),
+            (
+                r#"{"metadata":{"annotations":{"Example.org/A":"a b"}}}"#,
+                200,
+            ),
+            (
+                r#"{"metadata":{"deletionTimestamp":"2020-01-01T00:00:00Z"}}"#,
+                422,
+            ),
+            (r#"{"metadata":{"creationTimestamp":null}}"#, 200),
+            (r#"{"metadata":{"finalizers":["x"]}}"#, 422),
+            (r#"{"metadata":{"finalizers":[5]}}"#, 422),
+            (r#"{"metadata":{"finalizers":["example.org/x"]}}"#, 200),
+        ] {
+            let mut reg = Registry::new();
+            made(&mut reg, TEXTS, r#"{"metadata":{"name":"other"}}"#)?;
+            let before = made(&mut reg, TEXTS, r#"{"metadata":{"name":"a"}}"#)?;
+            let request = req_body("PATCH", &format!("{TEXTS}/a"), MERGE, patch)?;
+            assert_eq!(handle(&mut reg, &request).status, status, "{patch}");
+            let after = handle(&mut reg, &get(&format!("{TEXTS}/a"))?).body;
+            let after = Value::parse(std::str::from_utf8(&after)?)?;
+            for path in ["metadata.uid", "metadata.creationTimestamp"] {
+                assert_eq!(after.pointer(path), before.pointer(path), "{patch}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_object_has_labels_that_are_some() -> TestResult {
+        for (metadata, status) in [
+            (r#""labels":{"n":5}"#, 400),
+            (r#""labels":{"n":"a b"}"#, 422),
+            (r#""annotations":{"a b":"x"}"#, 422),
+            (r#""finalizers":["x"]"#, 422),
+            (r#""labels":{"example.org/a":""},"annotations":null"#, 201),
+        ] {
+            let body = format!(r#"{{"metadata":{{"name":"a",{metadata}}}}}"#);
+            let request = req_body("POST", TEXTS, "application/json", &body)?;
+            let response = handle(&mut Registry::new(), &request);
+            assert_eq!(response.status, status, "{metadata}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_put_is_for_the_object_it_names() -> TestResult {
+        let mut reg = Registry::new();
+        let there = made(&mut reg, TEXTS, r#"{"metadata":{"name":"a"}}"#)?.to_json_string();
+        let other = there.replacen("uid-00000001", "uid-00000002", 1);
+        for (body, status) in [(other, 409), (there, 200)] {
+            let request = req_body("PUT", &format!("{TEXTS}/a"), "application/json", &body)?;
+            assert_eq!(handle(&mut reg, &request).status, status, "{body}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_delete_is_done_as_it_was_meant_or_not_at_all() -> TestResult {
+        let trial = 400;
+        for (query, body, status) in [
+            ("?uid=x", "", 409),
+            ("?uid=uid-00000001", "", 200),
+            ("?resourceVersion=7", "", 409),
+            ("?resourceVersion=1", "", 200),
+            ("?propagationPolicy=x", "", 422),
+            ("?propagationPolicy=Background", "", 200),
+            ("?gracePeriodSeconds=x", "", 400),
+            ("?gracePeriodSeconds=0", "", 200),
+            ("?orphanDependents=true&propagationPolicy=Orphan", "", 422),
+            ("?preconditions=x", "", 200),
+            // Nothing is tried here, however that is written.
+            ("?dryRun", "", trial),
+            ("?dryRun=", "", trial),
+            ("?dryRun=&dryRun=All", "", trial),
+            ("?dry%52un=All", "", trial),
+            ("?%zz=1&dryRun=All", "", 400),
+            ("", r#"{"kind":"Pod","apiVersion":"v1"}"#, 400),
+            ("", r#"{"kind":"DeleteOptions"}"#, 200),
+            ("", r#"{"dryRun":"All"}"#, 400),
+            ("", r#"{"preconditions":"x"}"#, 400),
+            ("", r#"{"preconditions":{"uid":5}}"#, 400),
+            ("", r#"{"propagationPolicy":"x"}"#, 422),
+            ("", r#"{"propagationPolicy":5}"#, 400),
+            ("", r#"{"gracePeriodSeconds":"5"}"#, 400),
+            ("", r#"{"gracePeriodSeconds":-1}"#, 200),
+            ("", r#"{"orphanDependents":"x"}"#, 400),
+            (
+                "",
+                r#"{"propagationPolicy":"Orphan","orphanDependents":true}"#,
+                422,
+            ),
+            ("", r#"{"nonsense":1}"#, 200),
+        ] {
+            let request = req_body(
+                "DELETE",
+                &format!("{PODS}/one{query}"),
+                "application/json",
+                body,
+            )?;
+            let response = asked_about_two_pods(&request)?;
+            assert_eq!(response.status, status, "{query} {body}");
+        }
+        Ok(())
+    }
+
+    /// It says when it was to go, in a form that others can read, and goes with
+    /// its last finalizer.
+    #[test]
+    fn an_object_goes_when_nobody_is_waited_for_any_more() -> TestResult {
+        for by_put in [false, true] {
+            let mut reg = Registry::new();
+            let there = made(
+                &mut reg,
+                TEXTS,
+                r#"{"metadata":{"name":"f","finalizers":["example.org/x"]}}"#,
+            )?;
+            let path = format!("{TEXTS}/f");
+            assert_eq!(handle(&mut reg, &request("DELETE", &path)?).status, 200);
+            let going = handle(&mut reg, &get(&path)?).body;
+            let going = Value::parse(std::str::from_utf8(&going)?)?;
+            let when = going
+                .pointer("metadata.deletionTimestamp")
+                .and_then(Value::as_str);
+            assert!(
+                when.is_some_and(|when| when.ends_with('Z') && when.len() == 20),
+                "{when:?}"
+            );
+            for (patch, status) in [
+                (r#"{"data":{"a":"b"}}"#, 200),
+                (
+                    r#"{"metadata":{"finalizers":["example.org/x","example.org/y"]}}"#,
+                    422,
+                ),
+            ] {
+                let request = req_body("PATCH", &path, MERGE, patch)?;
+                assert_eq!(handle(&mut reg, &request).status, status);
+            }
+            let last = if by_put {
+                let version = reg.resource_version().to_string();
+                let mut last = there.clone();
+                let metadata = [("name", "f"), ("resourceVersion", &*version)];
+                last.insert("metadata", json::obj(metadata.map(|(k, v)| (k, v.into()))));
+                req_body("PUT", &path, "application/json", &last.to_json_string())?
+            } else {
+                req_body("PATCH", &path, MERGE, r#"{"metadata":{"finalizers":null}}"#)?
+            };
+            assert_eq!(handle(&mut reg, &last).status, 200, "{by_put}");
+            assert_eq!(handle(&mut reg, &get(&path)?).status, 404, "{by_put}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn what_a_home_always_has_cannot_be_deleted() -> TestResult {
+        for (name, status) in [
+            ("default", 403),
+            ("kube-system", 403),
+            ("kube-public", 403),
+            ("kube-node-lease", 200),
+        ] {
+            let mut reg = Registry::new();
+            made(
+                &mut reg,
+                "/api/v1/namespaces",
+                &format!(r#"{{"metadata":{{"name":"{name}"}}}}"#),
+            )?;
+            let request = request("DELETE", &format!("/api/v1/namespaces/{name}"))?;
+            assert_eq!(handle(&mut reg, &request).status, status, "{name}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn what_says_that_it_does_not_change_does_not() -> TestResult {
+        let mut reg = Registry::new();
+        made(
+            &mut reg,
+            TEXTS,
+            r#"{"metadata":{"name":"i"},"immutable":true,"data":{"a":"b"}}"#,
+        )?;
+        for (patch, status) in [
+            (r#"{"data":{"a":"c"}}"#, 422),
+            (r#"{"immutable":false}"#, 422),
+            (r#"{"immutable":null}"#, 422),
+            (r#"{"binaryData":{"a1":"YQ=="}}"#, 422),
+            (r#"{"metadata":{"labels":{"x":"y"}}}"#, 200),
+            (r#"{"data":{"a":"b"}}"#, 200),
+        ] {
+            let request = req_body("PATCH", &format!("{TEXTS}/i"), MERGE, patch)?;
+            assert_eq!(handle(&mut reg, &request).status, status, "{patch}");
+        }
+        made(
+            &mut reg,
+            PODS,
+            r#"{"metadata":{"name":"p"},"spec":{"nodeName":"n1"}}"#,
+        )?;
+        for (patch, status) in [
+            (r#"{"spec":{"nodeName":"n2"}}"#, 422),
+            (r#"{"spec":{"nodeName":null}}"#, 422),
+            (r#"{"spec":{"x":1}}"#, 200),
+        ] {
+            let request = req_body("PATCH", &format!("{PODS}/p"), MERGE, patch)?;
+            assert_eq!(handle(&mut reg, &request).status, status, "{patch}");
+        }
+        Ok(())
+    }
 }

@@ -244,7 +244,6 @@ mod tests {
     use super::*;
     use crate::node::LocalNode;
     use crate::server::seeded_registry;
-    use cave_home_apiserver_rs::gvk::GroupVersionResource;
     use cave_home_apiserver_rs::json::obj;
     use hyper::Request;
     use std::future::poll_fn;
@@ -279,6 +278,12 @@ mod tests {
         assert!(is_a_watch("GET", "/api/v1/pods?resourceVersion=8&watch=1")?);
         assert!(!is_a_watch("GET", "/api/v1/pods")?);
         assert!(!is_a_watch("GET", "/api/v1/pods?watch=false")?);
+        for yes in ["watch", "watch=", "watch=TRUE", "watch=yes", "w%61tch=1"] {
+            assert!(is_a_watch("GET", &format!("/api/v1/pods?{yes}"))?, "{yes}");
+        }
+        for no in ["watch=0", "watch=False", "x=watch"] {
+            assert!(!is_a_watch("GET", &format!("/api/v1/pods?{no}"))?, "{no}");
+        }
         assert!(!is_a_watch("HEAD", "/api/v1/pods?watch=true")?);
         assert!(!is_a_watch("DELETE", "/api/v1/pods?watch=true")?);
         assert!(!is_a_watch("GET", "/healthz?watch=true")?);

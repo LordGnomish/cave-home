@@ -464,11 +464,19 @@ async fn a_list_has_only_what_was_selected() -> TestResult {
         .await?;
     assert!(list.body.contains(r#""name":"one""#), "{list:?}");
     assert!(!list.body.contains(r#""name":"two""#), "{list:?}");
-    for query in ["labelSelector=%zz", "labelSelector=a+in+b&watch=true"] {
+    // `kubectl wait` lists the objects first when it hears 422.
+    for (query, status) in [
+        ("labelSelector=%zz", 400),
+        ("labelSelector=a+in+b&watch=true", 400),
+        ("fieldSelector=metadata.nam!%3Dx&watch=true", 400),
+        ("resourceVersion=x&watch=true", 400),
+        ("sendInitialEvents=true&watch=true", 422),
+        ("sendInitialEvents=true", 422),
+    ] {
         let answer = home
             .ask(home.head(&format!("GET {PODS}?{query}"), ""))
             .await?;
-        assert_eq!(answer.status, 400, "{answer:?}");
+        assert_eq!(answer.status, status, "{answer:?}");
     }
     home.stop().await
 }

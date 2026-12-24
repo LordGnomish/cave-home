@@ -388,4 +388,225 @@ mod tests {
             );
         }
     }
+
+    // --- what a kube-apiserver 1.38.0 answers ---------------------------------
+
+    /// A selector, and the names of the pods it selects, `None` for 400.
+    type Answers<'a> = &'a [(&'a str, Option<&'a [&'a str]>)];
+
+    /// The answers there, for the pods of [`pods`].
+    const BY_LABELS: Answers<'_> = &[
+        ("app=web", Some(&["web"])),
+        ("app==web", Some(&["web"])),
+        ("app!=web", Some(&["bare", "db", "odd"])),
+        ("app = web", Some(&["web"])),
+        ("app != web", Some(&["bare", "db", "odd"])),
+        (" app=web ", Some(&["web"])),
+        ("app", Some(&["db", "web"])),
+        ("!app", Some(&["bare", "odd"])),
+        ("! app", Some(&["bare", "odd"])),
+        ("app in (web,db)", Some(&["db", "web"])),
+        ("app in(web)", Some(&["web"])),
+        ("app in ( web , db )", Some(&["db", "web"])),
+        ("app notin (web)", Some(&["bare", "db", "odd"])),
+        ("app notin (web,db),x", Some(&["odd"])),
+        ("app in ()", Some(&[])),
+        ("app in (,web)", Some(&["web"])),
+        ("app in (web", None),
+        ("app in web", None),
+        ("app=", Some(&[])),
+        ("app!=", Some(&["bare", "db", "odd", "web"])),
+        ("app in (web,)", Some(&["web"])),
+        ("app>1", Some(&[])),
+        ("x>1", Some(&["odd"])),
+        ("x<9", Some(&["odd"])),
+        ("x>a", None),
+        ("x>1,x<4", Some(&[])),
+        ("example.org/a", Some(&["odd"])),
+        ("example.org/a=", Some(&["odd"])),
+        ("!example.org/a", Some(&["bare", "db", "web"])),
+        ("app,x", Some(&[])),
+        ("app=web,tier=front", Some(&["web"])),
+        ("app=web,", None),
+        (",", None),
+        (",app", None),
+        ("app!=web tier=back", None),
+        ("app notin (web db)", None),
+        ("app!=\"web\"", None),
+        ("'app!=web'", None),
+        ("app!==web", None),
+        ("app!=web;tier=x", None),
+        ("!app tier", None),
+        ("!=web", None),
+        ("app!=we/b", None),
+        ("=web", None),
+        ("a b", None),
+        ("app=-x", None),
+        (
+            "app=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            Some(&[]),
+        ),
+        (
+            "app=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            None,
+        ),
+        (
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            None,
+        ),
+        ("/a", None),
+        ("a/b/c", None),
+        ("Ex.org/a", None),
+        ("in", Some(&[])),
+        ("notin", Some(&[])),
+        ("in in (in)", Some(&[])),
+        ("app in (in)", Some(&[])),
+        ("app=in", Some(&[])),
+        ("app notin", None),
+        ("!", None),
+        ("!!app", None),
+        ("()", None),
+        ("app=web=db", None),
+        ("ä=b", None),
+        ("app=ä", None),
+        ("a.b_c-D=1", Some(&[])),
+        ("app\t=\tweb", Some(&["web"])),
+        ("app=web\n", Some(&["web"])),
+        ("app===web", None),
+        ("app><1", None),
+        ("x>=1", None),
+        ("x>-1", None),
+        ("x>1.5", None),
+    ];
+
+    const BY_FIELDS: Answers<'_> = &[
+        ("metadata.name=web", Some(&["web"])),
+        ("metadata.name==web", Some(&["web"])),
+        ("metadata.name!=web", Some(&["bare", "db", "odd"])),
+        ("metadata.nam!=web", None),
+        ("status.phase!=Running", Some(&["bare", "db", "odd", "web"])),
+        ("status.phase=Pending", Some(&["bare", "db", "odd", "web"])),
+        ("status.Phase!=x", None),
+        ("spec.hostNetwork!=true", Some(&["bare", "odd", "web"])),
+        ("spec.hostNetwork=true", Some(&["db"])),
+        ("spec.hostNetwork=false", Some(&["bare", "odd", "web"])),
+        ("spec.restartPolicy!=Always", Some(&["db"])),
+        ("spec.restartPolicy=Always", Some(&["bare", "odd", "web"])),
+        ("spec.nodeName=", Some(&["bare", "odd", "web"])),
+        ("spec.nodeName!=", Some(&["db"])),
+        ("spec.nodeName=n1", Some(&["db"])),
+        (
+            "spec.schedulerName=default-scheduler",
+            Some(&["bare", "db", "odd", "web"]),
+        ),
+        (
+            "spec.serviceAccountName=",
+            Some(&["bare", "db", "odd", "web"]),
+        ),
+        ("status.podIP=", Some(&["bare", "db", "odd", "web"])),
+        ("status.podIPs=", Some(&["bare", "db", "odd", "web"])),
+        (
+            "status.nominatedNodeName=",
+            Some(&["bare", "db", "odd", "web"]),
+        ),
+        (
+            "metadata.namespace=default",
+            Some(&["bare", "db", "odd", "web"]),
+        ),
+        ("metadata.uid=x", None),
+        ("metadata.name=web,", Some(&["web"])),
+        (",", Some(&["bare", "db", "odd", "web"])),
+        ("metadata.name", None),
+        ("metadata.name=web,metadata.namespace=x", Some(&[])),
+        ("metadata.name = web", None),
+        (" metadata.name=web", None),
+        ("metadata.name=web\\,b", Some(&[])),
+        ("metadata.name=a\\x", None),
+        ("metadata.name=a=b", None),
+        ("metadata.name!=a=b", None),
+        ("=x", None),
+        ("spec.host=n1", Some(&["db"])),
+        ("!metadata.name", None),
+        ("metadata.name!web", None),
+    ];
+
+    fn pods() -> TestResult<Vec<Value>> {
+        let pods = [
+            r#"{"metadata":{"name":"bare","namespace":"default"},"spec":{}}"#,
+            r#"{"metadata":{"name":"db","namespace":"default","labels":{"app":"db"}},"spec":{"hostNetwork":true,"nodeName":"n1","restartPolicy":"Never"}}"#,
+            r#"{"metadata":{"name":"odd","namespace":"default","labels":{"example.org/a":"","x":"5"}},"spec":{}}"#,
+            r#"{"metadata":{"name":"web","namespace":"default","labels":{"app":"web","tier":"front"}},"spec":{}}"#,
+        ];
+        Ok(pods
+            .iter()
+            .map(|pod| Value::parse(pod))
+            .collect::<Result<_, _>>()?)
+    }
+
+    #[test]
+    fn labels_select_what_they_select_in_kubernetes() -> TestResult {
+        let pods = pods()?;
+        for (selector, expected) in BY_LABELS {
+            let selected = LabelSelector::parse(selector).map(|selector| {
+                let pods = pods.iter().map(crate::meta::read_meta);
+                let selected = pods.filter(|pod| selector.matches(&pod.labels));
+                selected.map(|pod| pod.name).collect::<Vec<_>>()
+            });
+            let expected = expected.map(|names| names.iter().map(|it| (*it).to_owned()).collect());
+            assert_eq!(
+                selected.map_err(|s| s.code),
+                expected.ok_or(400),
+                "{selector:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn fields_select_what_they_select_in_kubernetes() -> TestResult {
+        let kind = GroupVersionResource::new("", "v1", "pods");
+        let pods = pods()?;
+        for (selector, expected) in BY_FIELDS {
+            let selected = FieldSelector::parse_for(&kind, selector).map(|selector| {
+                let selected = pods.iter().filter(|pod| selector.matches(pod));
+                let names = selected.map(|pod| crate::meta::read_meta(pod).name);
+                names.collect::<Vec<_>>()
+            });
+            let expected = expected.map(|names| names.iter().map(|it| (*it).to_owned()).collect());
+            assert_eq!(
+                selected.map_err(|s| s.code),
+                expected.ok_or(400),
+                "{selector:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn every_kind_has_the_fields_it_has_in_kubernetes() {
+        let (core, apps, batch) = ("", "apps", "batch");
+        for (group, kind, field, is_there) in [
+            (core, "nodes", "metadata.name", true),
+            (core, "nodes", "metadata.namespace", false),
+            (core, "nodes", "spec.unschedulable", true),
+            (core, "nodes", "status.phase", false),
+            (core, "namespaces", "status.phase", true),
+            (core, "namespaces", "metadata.namespace", false),
+            (core, "namespaces", "name", false),
+            (core, "secrets", "type", true),
+            (core, "services", "spec.clusterIP", true),
+            (core, "services", "spec.type", true),
+            (core, "persistentvolumes", "metadata.namespace", true),
+            (core, "configmaps", "metadata.namespace", true),
+            (core, "configmaps", "data.a", false),
+            (batch, "jobs", "status.successful", true),
+            (batch, "cronjobs", "status.successful", false),
+            (apps, "replicasets", "status.replicas", false),
+            (apps, "deployments", "metadata.name", true),
+        ] {
+            let gvr = GroupVersionResource::new(group, "v1", kind);
+            let selector = FieldSelector::parse_for(&gvr, &format!("{field}=x"));
+            assert_eq!(selector.is_ok(), is_there, "{kind} {field}");
+        }
+    }
 }

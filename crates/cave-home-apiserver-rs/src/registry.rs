@@ -1916,4 +1916,20 @@ mod tests {
         assert_eq!(told, expected);
         Ok(())
     }
+
+    /// So nobody takes an object from before a start for one of these.
+    #[test]
+    fn another_registry_has_other_uids() -> TestResult {
+        let mut uids = std::collections::HashSet::new();
+        for begin in [1_798_086_066_651_619, 1_798_086_066_651_620] {
+            let mut r = Registry::starting_at(begin);
+            for name in ["a", "b"] {
+                let uid = meta::read_meta(&r.create(&pods(), pod("default", name))?).uid;
+                let lengths: Vec<_> = uid.split('-').map(str::len).collect();
+                assert_eq!(lengths, [8, 4, 4, 4, 12], "{uid}");
+                assert!(uids.insert(uid));
+            }
+        }
+        Ok(())
+    }
 }
