@@ -23,10 +23,11 @@ impl Token {
         Self(token)
     }
 
-    /// What tells the calls of the bridge to this home from others. Nobody
-    /// finds the code in it.
-    pub(super) fn key(&self) -> String {
-        let hash = Sha256::digest(format!("cave-home calls,{}", self.0));
+    /// What tells the calls of the bridge at `place` to this home from others,
+    /// also from those of a second bridge with the same code. Nobody finds the
+    /// code in it.
+    pub(super) fn key(&self, place: &str) -> String {
+        let hash = Sha256::digest(format!("cave-home calls,{place},{}", self.0));
         hex(hash.get(..16).unwrap_or_default())
     }
 
@@ -112,8 +113,11 @@ mod tests {
     fn nobody_reads_the_code() {
         let token = Token::new("home1234".to_owned());
         assert_eq!(format!("{token:?}"), "Token(..)");
-        assert!(!token.key().contains("home1234"));
-        assert_eq!(token.key().len(), 32);
-        assert_ne!(token.key(), Token::new("home1235".to_owned()).key());
+        let key = token.key("192.0.2.30:8080");
+        assert!(!key.contains("home1234"));
+        assert_eq!(key.len(), 32);
+        assert_ne!(key, token.key("192.0.2.31:8080"));
+        let other = Token::new("home1235".to_owned());
+        assert_ne!(key, other.key("192.0.2.30:8080"));
     }
 }

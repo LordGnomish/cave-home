@@ -67,7 +67,7 @@
 //! | `binary_sensor`, `battery` of the keypad | `…_keypad_battery_critical` | from the first time on that it is low: a lock without a keypad says that it is fine |
 //! | `event`, `doorbell` | `…_ring` | it is an Opener |
 //!
-//! They are those of Home Assistant 2026.5.2 (`components/nuki`), and the lock
+//! They are those of Home Assistant (`components/nuki`), and the lock
 //! and the door are called like the lock. What differs: a lock that is stuck is
 //! `jammed` and not unavailable; one that does not know itself how it is, because
 //! it is not calibrated say, is `unknown`; the bell is an `event`, and the event
@@ -130,8 +130,11 @@
 //!   not go out within [`Pace::fresh`] is not carried out any more.
 //! - To a lock with a connection of its own a command goes at `QoS` 0. Nuki
 //!   recommends `QoS` 2 with an expiry of ten seconds, and a client inside the hub
-//!   cannot set one. At 0 the broker sends a command at once or not at all, and a
-//!   lock that was away does not find it when it is back.
+//!   cannot set one. At 0 the broker keeps no command for a lock that is not
+//!   connected. A lock whose connection has only stalled can still get one when it
+//!   goes on, until the broker gives the connection up: that is one and a half
+//!   times the keep alive of the lock, 300 seconds with those that were seen.
+//!   Whoever has asked was told by then that nobody knows whether it was done.
 //! - A lock does not say which command it answers. If one comes after
 //!   [`Pace::action`] is over, it is taken for that of the next command, if there
 //!   is one. It says nothing about the state then.

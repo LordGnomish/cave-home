@@ -7,9 +7,10 @@
 //! there, so that this one is taken back when the lock goes. From a lock that
 //! has just come, only what it has said since it had gone counts.
 //!
-//! A command goes out at `QoS` 0. The broker sends such a message at once or
-//! not at all, so none waits for a lock that is away and moves the bolt when it
-//! is back. Whether the lock has it, the lock says itself, in its answer.
+//! A command goes out at `QoS` 0. The broker keeps none of these for a lock that
+//! is not connected. One that is on its way when the connection stalls can still
+//! arrive, for as long as the connection lasts. Whether the lock has it, the lock
+//! says itself, in its answer.
 
 use super::bell::{Bell, Ring};
 use super::board::{Board, Remembered, Source};
