@@ -365,7 +365,7 @@ impl Keeper {
         // Also if that fails: the bridge has lamps in the home.
         self.claims.add(paired.bridge_id());
         if let Err(error) = pairing::remember(&self.config.data_dir, paired.bridge_id()) {
-            tracing::warn!(target: "cave_home_hue", "a bridge cannot be remembered: {error}");
+            tracing::warn!(target: "cave_home_hue", "a Hue bridge cannot be remembered: {error} — make the data folder writable for cave-home");
         }
         let config = &self.config;
         let (home, scenes, claims) = (&self.home, &self.scenes, &self.claims);

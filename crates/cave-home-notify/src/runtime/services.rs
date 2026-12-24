@@ -397,7 +397,8 @@ impl Speaker {
                 if let Err(why) = told {
                     tracing::error!(
                         target: "cave_home_notify",
-                        "`{person}` did not get a message for several people: it {why}"
+                        "`{person}` did not get a message for several people: it {why} — look at \
+                         the rule that sends it"
                     );
                 }
             }

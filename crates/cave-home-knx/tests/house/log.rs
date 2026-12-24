@@ -152,7 +152,7 @@ async fn a_connection_that_is_back_is_told_where_its_loss_was() -> TestResult {
     let interface = Interface::start(Transport::Udp).await?;
     let text = "switch: {name: A, address: 1/1/1, state_address: 1/2/1}";
     let hub = Hub::start(&interface, text).await?;
-    log.line("connected to").await?;
+    let connected = log.line("connected to").await?;
     let is_about_the_line = |line: &String| line.contains("connect");
     let told = || -> Vec<String> {
         let warnings = log.warnings().into_iter();
@@ -164,7 +164,7 @@ async fn a_connection_that_is_back_is_told_where_its_loss_was() -> TestResult {
     let told = told();
     assert_eq!(told.len(), 2, "{told:?}");
     assert!(told[0].contains("it has ended the connection"), "{told:?}");
-    assert_eq!(told[1], "connected to the KNX interface at 127.0.0.1");
+    assert_eq!(told[1], connected);
     hub.stop().await
 }
 
