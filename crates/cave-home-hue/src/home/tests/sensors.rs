@@ -366,3 +366,56 @@ async fn somebody_is_at_the_door() -> TestResult {
     assert!(house.state("event.porch_doorbell")?.state.starts_with("20"));
     house.stop().await
 }
+
+/// Whoever does not want to be noticed for a while switches the sensor off.
+#[tokio::test]
+async fn a_sensor_can_be_switched_off_and_not_with_its_room() -> TestResult {
+    let house = House::start(with_sensors(0)).await?;
+    let (motion, light) = (
+        "switch.hall_sensor_motion_sensor_enabled",
+        "switch.hall_sensor_light_sensor_enabled",
+    );
+    let call = async |service: &str, data: Value| -> TestResult {
+        let services = house.home.services().clone();
+        within(services.call("switch", service, Some(data), None, false)).await??;
+        Ok(())
+    };
+    for (id, name) in [
+        (motion, "Hall sensor Motion sensor enabled"),
+        (light, "Hall sensor Light sensor enabled"),
+    ] {
+        let state = house.state(id)?;
+        assert_eq!((state.name(), &*state.state), (name.to_owned(), "on"));
+        assert_eq!(house.attribute(id, "device_class")?, json!("switch"));
+        assert_eq!(house.room(id).as_deref(), Some("Hall"));
+    }
+    let hall = house.home.areas().list();
+    let hall = hall
+        .iter()
+        .find(|room| room.name == "Hall")
+        .ok_or("no hall")?;
+    call("turn_off", json!({"area_id": hall.id})).await?;
+    assert!(house.bridge.commands().is_empty());
+
+    for (id, resource) in [(motion, "motion/motion"), (light, "light_level/brightness")] {
+        call("turn_off", json!({ "entity_id": id })).await?;
+        house.is(id, "off").await?;
+        call("toggle", json!({ "entity_id": id })).await?;
+        house.is(id, "on").await?;
+        let sent: Vec<(String, Value)> = house
+            .bridge
+            .commands()
+            .into_iter()
+            .map(|command| (command.path, command.body))
+            .filter(|(path, _)| path.ends_with(resource))
+            .collect();
+        let path = format!("/clip/v2/resource/{resource}");
+        let expected = [false, true].map(|is_on| (path.clone(), json!({ "enabled": is_on })));
+        assert_eq!(sent, expected);
+    }
+    call("turn_off", json!({ "entity_id": motion })).await?;
+    house
+        .is("binary_sensor.hall_sensor_motion", "unknown")
+        .await?;
+    house.stop().await
+}

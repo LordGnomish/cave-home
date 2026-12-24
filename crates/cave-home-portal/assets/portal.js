@@ -66,19 +66,27 @@
     scrollTo(scrollX, scrollY);
   };
 
+  // Whether a place has this tile already. Its question may be open.
+  const has = (place, html) => place.innerHTML.replace(` open=""`, "") === html;
+
   // Puts a new tile into its place. Whoever was on a button of the old one is
   // on the same button of the new one, or on the tile if that has none.
   const put = (place, tile) => {
-    const buttons = () => [...place.querySelectorAll("a, button")];
+    const buttons = () => [...place.querySelectorAll("a, button, summary")];
     const captions = () => buttons().map((button) => button.textContent).join();
     const before = captions();
     const focused = buttons().indexOf(document.activeElement);
+    const question = place.querySelector("details");
+    const isRead = question && question.open;
     place.textContent = "";
     place.appendChild(tile);
     if (captions() !== before) {
       // The device has done what it was asked for, or somebody was faster.
       settle(place);
       touch(place);
+    } else if (isRead) {
+      // It is the same question.
+      place.querySelector("details").open = true;
     }
     if (focused < 0) return;
     const button = buttons()[focused];
@@ -109,7 +117,8 @@
       }
     }
     for (const name of old.getAttributeNames()) {
-      if (!fresh.hasAttribute(name)) old.removeAttribute(name);
+      // A question stays open while somebody reads it.
+      if (name !== "open" && !fresh.hasAttribute(name)) old.removeAttribute(name);
     }
     for (const name of fresh.getAttributeNames()) {
       const value = fresh.getAttribute(name);
@@ -121,8 +130,10 @@
       else old.appendChild(child);
     }
     for (const child of before.slice(after.length)) child.remove();
-    // What somebody has moved does not go by its attribute any more.
-    if (old.closest("input, select") === old) old.value = fresh.value;
+    // What somebody has moved does not go by its attribute any more, and what
+    // they write is theirs until they send it.
+    const isWritten = old.closest("[type=text]") === old;
+    if (old.closest("input, select") === old && !isWritten) old.value = fresh.value;
   };
 
   // Shows what is new about a device in one of its places: a tile, or the part
@@ -138,6 +149,8 @@
     renew(place.firstElementChild, fresh);
     for (const form of forms()) {
       if (form.textContent === before.get(form)) continue;
+      // It is another button, and a code was for the one before.
+      form.reset();
       settle(form);
       touch(form);
     }
@@ -184,7 +197,7 @@
       }
       // Something has changed that the tile does not show. A new one would
       // take the press of a finger that is on its button.
-      if (!place.dataset.panel && place.innerHTML === template.innerHTML) continue;
+      if (!place.dataset.panel && has(place, template.innerHTML)) continue;
       const before = saysOf(place);
       fill(place, template.content.cloneNode(true).firstElementChild);
       const after = saysOf(place);
@@ -194,6 +207,9 @@
 
   // ---- the page once more ----
 
+  // When a form was sent that leaves the page: one for a name, or one that
+  // removes a room.
+  let left = -inTime;
   // What came while the page was loading, or nothing if it is not.
   let loading;
   let again = false;
@@ -219,8 +235,9 @@
       if (!done && answer.ok) {
         take(await answer.text());
         done = true;
-      } else if (answer.status === 404) {
+      } else if (answer.status === 404 && performance.now() - left > inTime) {
         // What the page is about is gone. The home has a page that says so.
+        // Whoever has removed it here is on the way to the next page.
         location.reload();
       }
     } catch {
@@ -277,7 +294,7 @@
       const tiles = places(fresh);
       for (const [number, place] of places(main).entries()) {
         const tile = tiles[number];
-        if (place.dataset.panel || place.innerHTML !== tile.innerHTML) {
+        if (place.dataset.panel || !has(place, tile.innerHTML)) {
           fill(place, tile.firstElementChild);
         }
       }
@@ -293,14 +310,16 @@
     const place = activeElement && activeElement.closest("[data-entity], details");
     const controls = (one) => [...one.querySelectorAll("a, button, input, select, summary")];
     const at = place ? controls(place).indexOf(activeElement) : -1;
-    // What is open stays open, with what somebody has written in it.
+    // What is open stays open, with what somebody has written or ticked in it.
     for (const old of main.querySelectorAll("details")) {
       const same = page.getElementById(old.id);
       if (!old.open || !same) continue;
       same.open = true;
-      for (const field of old.querySelectorAll("[type=text], select")) {
+      for (const field of old.querySelectorAll("[type=text], [type=checkbox], select")) {
         const other = page.getElementById(field.id);
-        if (other) other.value = field.value;
+        if (!other) continue;
+        other.value = field.value;
+        other.checked = field.checked;
       }
     }
     main.replaceWith(fresh);
@@ -366,6 +385,8 @@
       const what = page.querySelector("h1");
       const next = page.querySelector(".next");
       tell(what && next ? `${what.textContent}. ${next.textContent}` : body.dataset.failed);
+      // The button here has not asked first. The one of the page does.
+      if (answer.status === 409) load();
     } catch {
       tell(body.dataset.failed);
       lose();
@@ -402,11 +423,53 @@
     }
   });
 
+  // Nobody has answered a question for a minute. On a wall one press by mistake
+  // would be the answer from then on.
+  let unanswered;
+  const closeQuestions = () => {
+    for (const part of document.querySelectorAll(".question")) {
+      const question = part.closest("details");
+      const wasHere = part.contains(document.activeElement);
+      question.open = false;
+      if (wasHere) focus(question.querySelector("summary"));
+    }
+  };
+
+  // The button of a question. The second tap of a double tap does not close it
+  // again. A question that opens below the edge of the screen comes into sight,
+  // so far that its answer is above the finger: whoever taps on does not say yes.
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest("summary");
+    const place = button && button.closest("[data-entity], .together");
+    if (!place) return;
+    if (!rests(button)) {
+      event.preventDefault();
+      return;
+    }
+    touch(button);
+    clearTimeout(unanswered);
+    unanswered = setTimeout(closeQuestions, 60000);
+    const question = button.closest("details");
+    const { clientY } = event;
+    setTimeout(() => {
+      const { top, bottom } = question.getBoundingClientRect();
+      const below = bottom + 16 - innerHeight;
+      if (!question.open || below <= 0) return;
+      const answers = question.querySelectorAll("button");
+      const last = answers[answers.length - 1].getBoundingClientRect();
+      touch(spotOf(button, place));
+      scrollBy(0, Math.min(Math.max(below, last.bottom + 24 - clientY), top));
+    });
+  });
+
   document.addEventListener("submit", async (event) => {
     const form = event.target;
     // A form for a name leaves the page, as every form does by itself.
     const place = form.closest("[data-entity], .together");
-    if (!place) return;
+    if (!place) {
+      left = performance.now();
+      return;
+    }
     if (form.querySelector("button").getAttribute("aria-disabled")) {
       event.preventDefault();
       return;
@@ -440,6 +503,8 @@
     asked.set(spot, request);
     spot.setAttribute("aria-busy", "true");
     await request;
+    // The code of a lock is not kept, whatever has come of it.
+    form.reset();
     // After the device has answered, this may be a newer one.
     if (asked.get(spot) === request) settle(spot);
   });
@@ -557,7 +622,9 @@
     field.removeAttribute("data-unknown");
     const level = control.querySelector(".level");
     if (level) {
-      const says = control.dataset.says.replace("{}", field.value);
+      // Half a degree has a comma in German and in Turkish.
+      const number = Number(field.value).toLocaleString(document.documentElement.lang);
+      const says = control.dataset.says.replace("{}", number);
       level.textContent = says;
       field.setAttribute("aria-valuetext", says);
     } else {
@@ -569,26 +636,32 @@
     askNext();
   };
 
-  // A button with a value: the next ten of a slider, or a colour.
+  // A button with a value: the next ten of a slider, the next half degree, or a
+  // colour. It counts in hundredths: those of a step add up without a rest.
   const pick = (form) => {
     const field = fieldOf(form.closest(".control"));
-    const step = Number(form.dataset.step);
+    const step = Math.round(form.dataset.step * 100);
     if (step) {
-      const tens = field.value / 10;
-      field.value = 10 * (step < 0 ? Math.ceil(tens) - 1 : Math.floor(tens) + 1);
+      const by = Math.abs(step);
+      const at = Math.round(field.value * 100) / by;
+      field.value = ((step < 0 ? Math.ceil(at) - 1 : Math.floor(at) + 1) * by) / 100;
     } else {
       field.value = new FormData(form).get("value");
     }
     move(field, true);
   };
 
+  // Whether this is a slider, a colour or a list. The code of a lock waits for
+  // its button.
+  const isSet = (target) => target.closest(".control") && !target.closest("[type=text]");
+
   // A light follows the finger. Everything else waits until it is let go.
   document.addEventListener("input", ({ target }) => {
-    if (landed || !target.closest(".control")) return;
+    if (landed || !isSet(target)) return;
     move(target, Boolean(target.dataset.follows));
   });
   document.addEventListener("change", ({ target }) => {
-    if (!target.closest(".control") || (landed && landed.isScrolling)) return;
+    if (!isSet(target) || (landed && landed.isScrolling)) return;
     // A list has a window of its own, and the finger went up in there.
     finger = false;
     // What a light has not heard yet is where a finger came down that did not

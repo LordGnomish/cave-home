@@ -84,8 +84,9 @@ pub fn read_request<R: Read>(stream: &mut R) -> io::Result<Option<Request>> {
 }
 
 /// Serve exactly one request on `stream`: read it, run the handler under the
-/// shared lock, write the response (with `Connection: close`), and flush. A
-/// peer that closes without sending a request is a no-op.
+/// shared lock, write the response (with `Connection: close`), and flush.
+///
+/// A peer that closes without sending a request is a no-op.
 ///
 /// # Errors
 /// I/O errors from the underlying stream.

@@ -12,7 +12,7 @@
 //!
 //! Several IDs can mean one function: a dimmer in a rail-mounted unit has
 //! another one than a dimmer in the wall. Which IDs belong together was read in
-//! `local-abbfreeathome` 3.14.1 (MIT, `src/abbfreeathome/const.py` and
+//! `local-abbfreeathome` (MIT, `src/abbfreeathome/const.py` and
 //! `bin/function.py`, <https://github.com/kingsleyadam/local-abbfreeathome>).
 //! The others (colours, media, energy, access control, …) are not known here.
 
@@ -116,7 +116,7 @@ impl Function {
             0x001e | 0x001f | 0x0072 => Some(Self::DoorRinging),
             0x0045 => Some(Self::Trigger),
             0x4800..=0x4804 => Some(Self::Scene),
-            0x0027 => Some(Self::HeatingActuator),
+            0x0027 | 0x00e6 => Some(Self::HeatingActuator),
             0x0024 | 0x00e8 => Some(Self::CoolingActuator),
             0x0029 | 0x00ea => Some(Self::HeatingCoolingActuator),
             0x00bd | 0x00f3 | 0x0110 => Some(Self::AirQualitySensor),

@@ -211,6 +211,41 @@ fn the_commands_of_the_readme_are_commands_of_the_program() -> TestResult {
     Ok(())
 }
 
+/// What a person types on the page about the history, and that the page is there.
+#[test]
+fn the_page_about_the_history_has_commands_of_the_program() -> TestResult {
+    let page = file("docs/devices/history.md")?;
+    let mut typed = Vec::new();
+    for line in code_in(&page) {
+        let line = line.trim_start_matches("sudo ");
+        if let Some(arguments) = line.strip_prefix("cave-home ") {
+            let words: Vec<String> = arguments.split_whitespace().map(str::to_owned).collect();
+            typed.push(parse(&words).map_err(|error| format!("`{line}`: {error}"))?);
+        }
+    }
+    let is_there = |command: fn(&Typed) -> bool| typed.iter().any(command);
+    assert!(is_there(|typed| matches!(
+        typed,
+        Typed::HistoryRemove { .. }
+    )));
+    assert!(is_there(|typed| matches!(
+        typed,
+        Typed::HistoryRename { .. }
+    )));
+    // What is kept for how long, unless somebody says something else.
+    let keep = cave_home_history::store::Keep::default();
+    for (days, words) in [
+        (keep.detail_days, "10 days"),
+        (keep.five_minutes_days, "60 days"),
+        (keep.hours_days / 365, "10 years"),
+    ] {
+        assert!(words.starts_with(&days.to_string()), "{words}: {days}");
+        assert!(page.contains(words), "{words}");
+    }
+    assert!(file("docs/devices/README.md")?.contains("](history.md)"));
+    Ok(())
+}
+
 /// The unit for systemd, the steps in the README and the program have to agree
 /// on where the program and the data of the home are.
 #[test]

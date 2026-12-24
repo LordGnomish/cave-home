@@ -65,6 +65,9 @@ cave-home-devices             = { path = "../cave-home-devices" }
 cave-home-hue                 = { path = "../cave-home-hue" }
 cave-home-esphome             = { path = "../cave-home-esphome" }
 
+# Looks around at home for devices that are not in it yet.
+cave-home-finder              = { path = "../cave-home-finder" }
+
 # What the household writes about its home: `configuration.yaml`, with the files
 # it includes.
 cave-home-configuration       = { path = "../cave-home-configuration" }
@@ -81,6 +84,7 @@ cave-home-solar-forecast      = { path = "../cave-home-solar-forecast" }
 cave-home-solar-hoymiles      = { path = "../cave-home-solar-hoymiles" }
 cave-home-solar-sunspec       = { path = "../cave-home-solar-sunspec" }
 cave-home-core                = { path = "../cave-home-core" }
+cave-home-groups              = { path = "../cave-home-groups" }
 cave-home-helpers             = { path = "../cave-home-helpers" }
 cave-home-freeathome          = { path = "../cave-home-freeathome" }
 cave-home-history             = { path = "../cave-home-history" }

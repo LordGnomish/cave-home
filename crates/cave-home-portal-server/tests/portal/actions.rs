@@ -7,19 +7,24 @@ use crate::serving::has_headers;
 use crate::support::{Does, Hub, Scratch, TestError, TestResult, within};
 use cave_home_automation::SupportsResponse;
 use cave_home_automation::service::service_handler;
+use cave_home_hub::command::{Cover, Lock};
 use cave_home_hub::{Command, ControlError};
 use cave_home_portal::label::Lang;
 use cave_home_portal::page::Problem;
 use cave_home_portal::serving::PAGE_HEADERS;
 use cave_home_portal::words::{self, Words};
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use tokio::sync::mpsc::error::TryRecvError;
 
 const ON: Command = Command::ON;
 
 static OUT_OF_REACH: ControlError = ControlError::Unreachable(String::new());
 static NOT_SUPPORTED: ControlError = ControlError::NotSupported;
+
+/// What a device says that has its own reason.
+static BLOCKED: LazyLock<ControlError> =
+    LazyLock::new(|| ControlError::Unsuitable("the motor is\nblocked".to_owned()));
 
 /// Press the button that asks for `action` on the tile of `entity`, on a page
 /// that was loaded just now.
@@ -28,13 +33,20 @@ async fn press(browser: &mut Browser, entity: &str, action: &str) -> Result<Answ
     press_with(browser, entity, action, &token).await
 }
 
+/// The same with the `token` of a page of before. Whoever is asked first has
+/// said yes.
 async fn press_with(
     browser: &mut Browser,
     entity: &str,
     action: &str,
     token: &str,
 ) -> Result<Answer, TestError> {
-    let fields = [("entity", entity), ("action", action), ("token", token)];
+    let fields = [
+        ("entity", entity),
+        ("action", action),
+        ("sure", "yes"),
+        ("token", token),
+    ];
     browser.post("/action", &fields).await
 }
 
@@ -46,6 +58,9 @@ pub const fn what(problem: Problem) -> Words {
         Problem::NoDevice => words::NO_DEVICE,
         Problem::SilentDevice => words::SILENT_DEVICE,
         Problem::NotAll => words::NOT_ALL,
+        Problem::NotPossible => words::NOT_POSSIBLE,
+        Problem::WrongCode => words::WRONG_CODE,
+        Problem::AskFirst => words::ASK_FIRST,
         Problem::NoRoom => words::GONE_ROOM,
         Problem::RoomExists => words::ROOM_EXISTS,
         Problem::RoomWithoutName => words::ROOM_NEEDS_A_NAME,
@@ -105,6 +120,11 @@ async fn every_button_is_a_service_of_the_home() -> TestResult {
         ("media_player", "off", "turn_on", "turn_on"),
         ("media_player", "playing", "turn_off", "turn_off"),
     ];
+    // A player says that it can be switched. The others need not.
+    let says = |domain| match domain {
+        "media_player" => json!({ "supported_features": 384 }),
+        _ => json!({}),
+    };
     let mut browser = hub.signed_in("en").await?;
     for (number, (domain, state, action, service)) in rows.into_iter().enumerate() {
         let noted = calls.clone();
@@ -118,7 +138,8 @@ async fn every_button_is_a_service_of_the_home() -> TestResult {
         });
         let services = hub.home.services();
         services.register(domain, service, handler, None, SupportsResponse::None);
-        let id = hub.add(domain, &format!("Thing {number}"), Some((state, json!({}))))?;
+        let name = format!("Thing {number}");
+        let id = hub.add(domain, &name, Some((state, says(domain))))?;
         let answer = press(&mut browser, &id, action).await?;
         assert_eq!(answer.leads_to(), Some("/"), "{domain} {action}");
         let called = std::mem::take(&mut *calls.lock().unwrap_or_else(PoisonError::into_inner));
@@ -157,17 +178,73 @@ async fn a_device_that_does_not_answer_has_a_page_that_says_so() -> TestResult {
     let hub = Hub::start(folder.path()).await?;
     let (gone, _) = hub.add_switched("light", "Gone", "off", Does::Nothing(&OUT_OF_REACH))?;
     let (away, mut asked) = hub.add_switched("light", "Away", "off", Does::AsAsked)?;
-    let (new, mut new_asked) = hub.add_switched("switch", "New", "unknown", Does::AsAsked)?;
     let mut browser = hub.signed_in("en").await?;
     let token = browser.get("/").await?.token()?;
     // It was there when the page was loaded.
     hub.home.set_available(&away, false)?;
-    for id in [&gone, &away, &new] {
+    for id in [&gone, &away] {
         let answer = press_with(&mut browser, id, "turn_on", &token).await?;
         is_about(&answer, Problem::SilentDevice);
     }
-    for asked in [&mut asked, &mut new_asked] {
-        assert_eq!(asked.try_recv(), Err(TryRecvError::Empty));
+    assert_eq!(asked.try_recv(), Err(TryRecvError::Empty));
+    hub.stop().await
+}
+
+/// Many a thing on KNX has said nothing when the home starts. Whoever wants the
+/// light can have it, and whoever wants the gate closed.
+#[tokio::test]
+async fn a_device_that_has_not_said_how_it_is_is_asked() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let mut browser = hub.signed_in("en").await?;
+    let (lock, unlock) = (
+        Command::Lock(Lock::Lock, None),
+        Command::Lock(Lock::Unlock, None),
+    );
+    let cover = Command::Cover;
+    for (domain, action, command) in [
+        ("light", "turn_on", ON),
+        ("light", "turn_off", Command::OFF),
+        ("switch", "turn_on", ON),
+        ("switch", "turn_off", Command::OFF),
+        ("cover", "open", cover(Cover::Open)),
+        ("cover", "close", cover(Cover::Close)),
+        ("lock", "lock", lock),
+        ("lock", "unlock", unlock),
+    ] {
+        let (id, mut asked) =
+            hub.add_switched(domain, &format!("New {action}"), "unknown", Does::AsAsked)?;
+        for page in ["/action", &format!("/device/{id}")] {
+            hub.report(&id, "unknown", json!({}))?;
+            let token = browser.get("/").await?.token()?;
+            let fields = [
+                ("entity", &*id),
+                ("action", action),
+                ("sure", "yes"),
+                ("token", &*token),
+            ];
+            let answer = browser.post(page, &fields).await?;
+            assert_eq!(answer.status, 303, "{page} {id} {action}: {answer:?}");
+            assert_eq!(asked.try_recv().as_ref(), Ok(&command), "{page} {id}");
+        }
+    }
+    hub.stop().await
+}
+
+/// Nothing is wrong with the hub, and to restart it would change nothing.
+#[tokio::test]
+async fn what_a_device_cannot_do_has_a_page_that_says_so() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let (odd, _) = hub.add_switched("switch", "Odd", "off", Does::Nothing(&NOT_SUPPORTED))?;
+    let (stuck, _) = hub.add_switched("cover", "Stuck", "closed", Does::Nothing(&BLOCKED))?;
+    // Nothing in the home leads to this door.
+    let door = hub.add("lock", "Door", Some(("locked", json!({}))))?;
+    let mut browser = hub.signed_in("en").await?;
+    for (id, action) in [(&odd, "turn_on"), (&stuck, "open"), (&door, "unlock")] {
+        let answer = press(&mut browser, id, action).await?;
+        is_about(&answer, Problem::NotPossible);
+        assert!(!answer.body.contains("restart"), "{answer:?}");
     }
     hub.stop().await
 }
@@ -176,14 +253,55 @@ async fn a_device_that_does_not_answer_has_a_page_that_says_so() -> TestResult {
 async fn what_the_hub_cannot_do_has_a_page_that_says_so() -> TestResult {
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
-    let (odd, _) = hub.add_switched("switch", "Odd", "off", Does::Nothing(&NOT_SUPPORTED))?;
-    // Nothing in the home leads to this door.
-    let door = hub.add("lock", "Door", Some(("locked", json!({}))))?;
+    let (lamp, mut asked) = hub.add_switched("light", "Lamp", "off", Does::AsAsked)?;
     let mut browser = hub.signed_in("en").await?;
-    let answer = press(&mut browser, &odd, "turn_on").await?;
+    let token = browser.get("/").await?.token()?;
+    // The home stops before its page does.
+    within(hub.home.stop()).await??;
+    let answer = press_with(&mut browser, &lamp, "turn_on", &token).await?;
     is_about(&answer, Problem::Hub);
-    let answer = press(&mut browser, &door, "unlock").await?;
-    is_about(&answer, Problem::Hub);
+    assert!(asked.try_recv().is_err());
+    hub.stop().await
+}
+
+/// The page says what helps whoever has pressed the button. Whoever looks after
+/// the hub finds the reason in its log, once for a finger that goes on.
+#[tokio::test]
+async fn the_log_says_why_a_device_was_not_asked() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let (lamp, _) = hub.add_switched("light", "Lamp", "on", Does::Nothing(&OUT_OF_REACH))?;
+    let (odd, _) = hub.add_switched("switch", "Odd", "off", Does::Nothing(&NOT_SUPPORTED))?;
+    let (stuck, _) = hub.add_switched("cover", "Stuck", "closed", Does::Nothing(&BLOCKED))?;
+    let (fine, _) = hub.add_switched("light", "Fine", "off", Does::AsAsked)?;
+    let mut browser = hub.signed_in("en").await?;
+    let before = hub.lines.all().len();
+    for (id, action) in [
+        (&fine, "turn_on"),
+        (&odd, "turn_on"),
+        (&odd, "turn_on"),
+        (&stuck, "open"),
+        (&lamp, "turn_off"),
+        // Only an old page has these. There is nothing to repair.
+        (&fine, "unlock"),
+        (&"light.none".to_owned(), "turn_on"),
+    ] {
+        press(&mut browser, id, action).await?;
+    }
+    let token = browser.get("/").await?.token()?;
+    let fields = [("action", "lights_off"), ("token", &*token)];
+    let answer = browser.post("/action", &fields).await?;
+    is_about(&answer, Problem::NotAll);
+    let says = |what: &str| format!("a button on the page of your home did not work: {what}");
+    // It is the same line for the lamp and for all lights.
+    assert_eq!(
+        hub.lines.all().split_off(before),
+        [
+            says("switch.odd: the device cannot do that"),
+            says("cover.stuck: the motor is blocked"),
+            says("light.lamp: the device cannot be reached"),
+        ]
+    );
     hub.stop().await
 }
 
@@ -207,6 +325,33 @@ async fn a_button_that_the_tile_does_not_have_does_nothing() -> TestResult {
         is_about(&answer, Problem::OldPage);
     }
     assert_eq!(asked.try_recv(), Err(TryRecvError::Empty));
+    hub.stop().await
+}
+
+/// The gate has said that it can only be opened. The button to close it is on
+/// no page, and whoever comes too late to open it finds it open.
+#[tokio::test]
+async fn a_button_that_the_device_cannot_do_is_not_there() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let (gate, mut gate_asked) = hub.add_switched("cover", "Gate", "open", Does::AsAsked)?;
+    let (radio, mut radio_asked) =
+        hub.add_switched("media_player", "Radio", "playing", Does::AsAsked)?;
+    hub.report(&gate, "open", json!({ "supported_features": 1 }))?;
+    hub.report(&radio, "playing", json!({ "supported_features": 128 }))?;
+    let mut browser = hub.signed_in("en").await?;
+    let token = browser.get("/sign-out").await?.token()?;
+    for (id, action) in [(&gate, "close"), (&radio, "turn_off")] {
+        let answer = press_with(&mut browser, id, action, &token).await?;
+        is_about(&answer, Problem::OldPage);
+    }
+    for (id, action) in [(&gate, "open"), (&radio, "turn_on")] {
+        let answer = press_with(&mut browser, id, action, &token).await?;
+        assert_eq!(answer.leads_to(), Some("/"), "{id} {action}: {answer:?}");
+    }
+    for asked in [&mut gate_asked, &mut radio_asked] {
+        assert_eq!(asked.try_recv(), Err(TryRecvError::Empty));
+    }
     hub.stop().await
 }
 
@@ -320,7 +465,8 @@ async fn a_button_on_another_page_does_nothing() -> TestResult {
 /// the browser hears the answer.
 #[tokio::test]
 async fn a_form_has_a_largest_size() -> TestResult {
-    const LARGEST: usize = 4096;
+    // Enough for the names of 250 covers in a question.
+    const LARGEST: usize = 16 * 1024;
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
     let (lamp, mut asked) = hub.add_switched("light", "Lamp", "off", Does::AsAsked)?;
@@ -360,7 +506,7 @@ async fn a_form_in_parts_has_the_same_largest_size() -> TestResult {
     let (lamp, mut asked) = hub.add_switched("light", "Lamp", "off", Does::AsAsked)?;
     let mut browser = hub.signed_in("en").await?;
     let token = browser.get("/").await?.token()?;
-    for (padding, status) in [(3000, 303), (4096, 403)] {
+    for (padding, status) in [(16_000, 303), (16 * 1024, 403)] {
         let body = format!("entity={lamp}&action=turn_on&token={token}&more=");
         let request = format!(
             "{}Content-Type: application/x-www-form-urlencoded\r\nTransfer-Encoding: \

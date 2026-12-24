@@ -6,10 +6,11 @@
 //! what can be set on it, and a device and a room have a name.
 
 use crate::form::Form;
+use crate::refusal::Refusal;
 use crate::{action, names, together, wish};
 use cave_home_hub::Home;
 use cave_home_portal::page::Problem;
-use cave_home_portal::serving::{Address, RENAME, field};
+use cave_home_portal::serving::{Address, REMOVE_ROOM, RENAME, YES, field};
 use cave_home_portal::together::Together;
 
 /// What has come of it.
@@ -20,13 +21,15 @@ pub enum Done {
     /// Something has another name, or is in another room. The home does not say
     /// that to anybody.
     Named,
+    /// A room is gone, and its page with it. The home does not say that either.
+    Removed,
 }
 
 /// Do what `form` asks for on `page`.
 ///
 /// # Errors
-/// What a person reads about it.
-pub async fn carry_out(home: &Home, page: &Address, form: &Form) -> Result<Done, Problem> {
+/// Why it was not done.
+pub async fn carry_out(home: &Home, page: &Address, form: &Form) -> Result<Done, Refusal> {
     let field = |name: &str| form.field(name).unwrap_or_default();
     let (device, word) = (field(field::ENTITY), field(field::ACTION));
     let (room, one_device) = match page {
@@ -38,16 +41,22 @@ pub async fn carry_out(home: &Home, page: &Address, form: &Form) -> Result<Done,
         match (room, one_device) {
             (Some(id), _) => names::of_a_room(home, id, form)?,
             (_, Some(id)) => names::of_a_device(home, id, form)?,
-            (None, None) => return Err(Problem::OldPage),
+            (None, None) => return Err(Problem::OldPage.into()),
         }
         return Ok(Done::Named);
     }
+    if let (REMOVE_ROOM, Some(id)) = (word, room) {
+        names::remove_room(home, id)?;
+        return Ok(Done::Removed);
+    }
+    let is_sure = field(field::SURE) == YES;
     if one_device.is_some() {
-        wish::carry_out(home, device, word, field(field::VALUE)).await?;
+        let (value, code) = (field(field::VALUE), field(field::CODE));
+        wish::carry_out(home, device, word, value, code, is_sure).await?;
     } else if let Some(what) = Together::from_word(word) {
-        together::carry_out(home, room, what).await?;
+        together::carry_out(home, room, what, &form.values(field::NAMED)).await?;
     } else {
-        action::carry_out(home, device, word).await?;
+        action::carry_out(home, device, word, is_sure).await?;
     }
     Ok(Done::Asked)
 }

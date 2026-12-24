@@ -87,24 +87,24 @@ spec = "Where a device finds the hub: at the address at which the reader has ope
 ours = "src/site.rs::found_at"
 
 [[mapped]]
-spec = "A button calls the service of the home for it, if the page offers it at this moment, and waits eight seconds for the device. A device that is as wanted, or on its way there, is left alone. What can go wrong: a device that is gone, a device that does not respond, an old page, a problem of the hub"
-ours = "src/action.rs::carry_out"
+spec = "A button calls the service of the home for it, if the page offers it at this moment, and waits eight seconds for the device. A device that is as wanted, or on its way there, is left alone. What people come in by opens only with the answer to the question of the page: whoever sends a form without it comes to that question. What can go wrong: a device that is gone, a device that does not respond, one that cannot do that, an old page, a problem of the hub. The log has the reason, the same one once a minute"
+ours = "src/action.rs::carry_out, src/refusal.rs::{Refusal,Refusals}"
 
 [[mapped]]
-spec = "The page of a device, and a call with a value: brightness, a white, a colour, an effect, a position. It is asked for by the names Home Assistant has for the services, and only for what the page offers at this moment. A test compares that with what the home takes, for 256 kinds of covers and 24 of lights. The stream of the page has the device, what belongs to it, and nothing else"
-ours = "src/device.rs::Device, src/wish.rs::carry_out, src/site/device.rs"
+spec = "The page of a device, and a call with a value: brightness, a white, a colour, an effect, a position, a temperature, a mode, a programme. The code of a lock goes from the form into the call and nowhere else. It is asked for by the names Home Assistant has for the services, and only for what the page offers at this moment. A test compares that with what the home takes, for 256 kinds of covers, 24 of lights, 15 of locks and 192 of thermostats. The page says since when a device is as it is once that has changed: a start of the home is no change. The stream of the page has the device, what belongs to it, and nothing else"
+ours = "src/device.rs::Device, src/wish.rs::carry_out, src/changes.rs::Changes, src/site/device.rs"
 
 [[mapped]]
-spec = "The page of a room, and one call for everything of a kind in a room (`area_id`) or in the home (`all`): light.turn_off and cover.close_cover. All blinds are asked by their ids, so that a door in the same room does not move, nor a cover that has not said what it is; everything that closes is another word. One device that fails keeps no other from it, and the answer says so"
+spec = "The page of a room, and what is done to everything of a kind in a room or in the home. All lights are one call of light.turn_off (`area_id` or `all`). Covers are asked one by one, all at the same time: the blinds, so that a door in the same room does not move, nor a cover that has not said what it is; and with another word also what the question has named. One device that fails, or that the home cannot ask, keeps no other from it, and the answer says so"
 ours = "src/site/room.rs, src/together.rs::carry_out, src/asked.rs::carry_out"
 
 [[mapped]]
-spec = "Another name for a device or a room, and another room for a device: all of the physical device or this part alone. The ids stay. A new room is made first, and is the one there is if it differs in capital letters and blanks alone; a name that cannot be used changes nothing. All open pages hear of it at once"
+spec = "Another name for a device or a room, and another room for a device: all of the physical device or this part alone. The ids stay. A new room is made first, and is the one there is if it differs in capital letters and blanks alone; a name that cannot be used changes nothing. A room with nothing at all in it can be removed. All open pages hear of it at once"
 ours = "src/names.rs, src/streams.rs::Streams::home_has_changed"
 
 [[mapped]]
-spec = "Signing out, here or everywhere: the sessions end with their open pages and in the file, and the browser drops the cookie. Whoever knows the password can sign in again"
-ours = "src/site/sign_out.rs, src/sessions.rs::Sessions::end_all, src/streams.rs::Streams::end_all"
+spec = "Signing out, here or everywhere: the sessions end with their open pages, and the browser drops the cookie. It counts when it is written down: a file that cannot be written is removed, and if that is not possible either nothing changes and the page says so. Whoever knows the password can sign in again"
+ours = "src/site/sign_out.rs, src/register.rs::Register, src/kept.rs::KeptFile"
 
 [[mapped]]
 spec = "The events of an open page: every change from the moment its headers are sent, a sign of life in time, `home` when something comes, goes or gets another name or room and when a browser does not keep up; five streams for a session and 48 for all, of which one more ends the oldest, so that six visible pages of one browser take turns; a stream ends with its session"

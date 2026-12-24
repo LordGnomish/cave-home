@@ -57,8 +57,9 @@ sudo apt install "$(ls -t ~/Downloads/cave-home_*.deb | head -n 1)"
 If your folder for downloads has another name, because your system speaks
 another language, write that name instead of `Downloads`.
 
-The line takes the newest file of cave-home from that folder and installs it. At the end it says that your home is installed. If it also says that a
-download was done "unsandboxed", that is all right.
+The line takes the newest file of cave-home from that folder and installs it.
+At the end it says that your home is installed. If it also says that a download
+was done "unsandboxed", that is all right.
 
 ## See that it runs
 
@@ -81,8 +82,9 @@ sudo cat /var/lib/cave-home/portal-sign-in.txt
 ```
 
 Open the page on your phone, which has to be in the same Wi-Fi, and sign in.
-The phone stays signed in. On the page is everything your home knows; at the
-beginning that is nothing.
+The phone stays signed in until somebody chooses *Sign out* at the end of the
+page: here, or everywhere if a phone is lost. On the page is everything your home
+knows; at the beginning that is nothing.
 
 ## Add the first lamp
 
@@ -102,7 +104,10 @@ sudo cat /var/lib/cave-home/device-sign-in.txt
 ```
 
 Save, and a few seconds later the lamp is on the page of your home, with a
-button.
+button. A tap on its name opens a page of its own. Under *Name and room* you give
+it both, and a new room is made there as well. A tap on the name of a room shows
+what is in it, and there a room gets another name or, when it is empty, can be
+removed.
 
 If your router gives the Raspberry Pi another address one day, the lamps no
 longer find it, and the phones have to open the new address and sign in again.
@@ -223,7 +228,8 @@ and not by a person.
    What comes out ends in `.deb`.
 
 Then go on with [Install it](#install-it), or with [Update it](#update-it) if
-your home runs already. A release that comes later is an update as well.
+your home runs already. A release that comes later is an update as well,
+if its number is higher than the one your home has.
 
 ## On a small PC
 

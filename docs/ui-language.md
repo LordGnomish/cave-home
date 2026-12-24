@@ -93,6 +93,7 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | Links to the rooms | Odalar | Rooms | Räume |
 | Device whose name is empty | Adsız cihaz | Device without a name | Gerät ohne Namen |
 | Room whose name is empty | Adsız oda | Room without a name | Raum ohne Namen |
+| Lamp, lock or door that has not said how it is since the home was started | Bilinmiyor | Unknown | Unbekannt |
 | Door or blind: it is opening | Açılıyor | Opening | Öffnet sich |
 | … it is closing | Kapanıyor | Closing | Schließt sich |
 | Lock: it is locking | Kilitleniyor | Locking | Wird verriegelt |
@@ -110,6 +111,8 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | Device with a battery does not answer | Pili bitmiş olabilir. Yenisini dene. | Its battery may be empty. Try a new one. | Vielleicht ist die Batterie leer. Versuche es mit einer neuen. |
 | Room: heading of its devices, for a screen reader | Cihazlar | Devices | Geräte |
 | Room without a device | Bu odada henüz bir şey yok. Bir cihazı aç ve orada bu odayı seç. | There is nothing in this room yet. Open a device and choose the room there. | In diesem Raum ist noch nichts. Öffne ein Gerät und wähle dort den Raum. |
+| Home: above the names of the rooms without a device | Boş odalar | Empty rooms | Leere Räume |
+| Room without a device: button | Bu odayı kaldır | Remove this room | Diesen Raum entfernen |
 | Room or home: button for all lights | Tüm ışıkları kapat | All lights off | Alle Lichter aus |
 | Room or home: button for all blinds | Tüm panjurları indir | All blinds down | Alle Rollläden runter |
 | … behind it, before the names of doors, windows and what has not said what it is | Bunlar da kapansın mı? | Close these too? | Das auch schließen? |
@@ -171,6 +174,37 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … button at its right end | Biraz aç | Open a little | Etwas öffnen |
 | Blind or door: button | Durdur | Stop | Stopp |
 | Blind: its slats | Lameller | Slats | Lamellen |
+| Thermostat: how warm it is | Şimdi | Now | Jetzt |
+| … how warm it is to be | İstenen | Wanted | Gewünscht |
+| … the lower one of two temperatures | En az | Not colder than | Nicht kälter als |
+| … the upper one | En çok | Not warmer than | Nicht wärmer als |
+| … what it does at this moment | Şu an ısıtıyor | Heating now | Heizt gerade |
+| … | Şu an soğutuyor | Cooling now | Kühlt gerade |
+| … | Şu an nem alıyor | Drying now | Entfeuchtet gerade |
+| … above the list of what it can do | Çalışma şekli | Mode | Betriebsart |
+| … in that list, and in the one of its fan | Otomatik | Automatic | Automatisch |
+| … | Isıtma ve soğutma | Heating and cooling | Heizen und kühlen |
+| … | Isıtma | Heating | Heizen |
+| … | Soğutma | Cooling | Kühlen |
+| … | Nem alma | Drying | Entfeuchten |
+| … | Yalnızca fan | Fan only | Nur Lüfter |
+| … above the list of its programmes | Program | Programme | Programm |
+| … in that list | Yok | None | Keines |
+| … | Enerji tasarrufu | Saving energy | Energie sparen |
+| … | Tam güç | Full power | Volle Leistung |
+| … | Konfor | Comfort | Komfort |
+| … | Uyku | Sleep | Schlafen |
+| … | Harekete göre | By movement | Nach Bewegung |
+| … above the list for its fan | Fan hızı | Fan speed | Lüfterstufe |
+| … in that list | Düşük | Low | Niedrig |
+| … | Orta | Medium | Mittel |
+| … | Yüksek | High | Hoch |
+| Any list: the device has not said which one it is | Lütfen seç | Please choose | Bitte wählen |
+| Garage, gate or door: before it opens, with its name and its room | {} açılsın mı? | Open {}? | {} öffnen? |
+| … the answer | Evet, aç | Yes, open | Ja, öffnen |
+| Lock: before it is unlocked, with its name and its room | {} kilidi açılsın mı? | Unlock {}? | {} entriegeln? |
+| … the answer | Evet, kilidi aç | Yes, unlock | Ja, entriegeln |
+| Lock: the field for the code that it wants | Kod | Code | Code |
 | Slider, colour or list on a page that does not update by itself: button | Uygula | Set | Übernehmen |
 | Device: above what else belongs to it | Aynı cihazdan | Also from this device | Vom selben Gerät |
 | Device: opens the form for its name and its room | Ad ve oda | Name and room | Name und Raum |
@@ -202,6 +236,13 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … what to do | Elektriği var mı, kontrol et ve yeniden dene. | Check that it has power and try again. | Prüfe, ob es Strom hat, und versuche es noch einmal. |
 | All lights or blinds: one of them did not take the command | Bazı cihazlar yanıt vermedi | Not everything has responded | Nicht alles hat geantwortet |
 | … what to do | Nelerin değişmediğine bak ve elektriği var mı, kontrol et. | Look what has not changed, and check that it has power. | Sieh nach, was sich nicht geändert hat, und prüfe, ob es Strom hat. |
+| Device cannot do what it was asked for | Cihaz bunu yapamıyor | The device cannot do that | Das kann das Gerät nicht |
+| … what to do | Hiçbir şey değişmedi. Cihazın kendisine bak ya da başka bir şey dene. | Nothing was changed. Look at the device itself, or try something else. | Es wurde nichts geändert. Sieh am Gerät selbst nach oder versuche etwas anderes. |
+| Lock wants another code | Kod doğru değil | The code is not right | Der Code stimmt nicht |
+| … what to do | Kontrol et ve yeniden dene. | Check it and try again. | Prüfe ihn und versuche es noch einmal. |
+| Garage, gate, door or lock: a page of before has not asked | Henüz bir şey açılmadı | Nothing has opened yet | Es ist noch nichts offen |
+| … what to do | Düğmeye bir kez daha bas ve soruyu yanıtla. | Press the button once more and answer the question. | Drücke den Knopf noch einmal und beantworte die Frage. |
+| … for somebody who sees the question | Önce soruyu yanıtla. | Answer the question first. | Beantworte zuerst die Frage. |
 | Room was removed | Bu oda artık evinde değil | This room is no longer in your home | Dieser Raum ist nicht mehr in deinem Zuhause |
 | … what to do about a device that was to go there | Hiçbir şey değişmedi. Başka bir oda seç. | Nothing was changed. Choose another room. | Es wurde nichts geändert. Wähle einen anderen Raum. |
 | Room: another one has the name | Bu adda bir oda zaten var | There is a room with this name already | Einen Raum mit diesem Namen gibt es schon |
@@ -231,8 +272,10 @@ because the log puts `cave-home:` in front of it.
 | List of who is signed in: the file cannot be read | evinin sayfasına kimlerin giriş yaptığını gösteren liste, `{}`, okunamıyor ({}) — dosyayı cave-home'un okuyabileceği hâle getir ya da sil: o zaman herkes bir kez daha giriş yapar | the list of who is signed in to your home, `{}`, cannot be read ({}) — make the file readable for cave-home, or delete it: everybody then signs in once more | die Liste, wer auf der Seite deines Zuhauses angemeldet ist, `{}`, kann nicht gelesen werden ({}) — mach die Datei für cave-home lesbar oder lösche sie: Dann melden sich alle noch einmal an |
 | … the file is damaged | evinin sayfasına kimlerin giriş yaptığını gösteren liste, `{}`, bozulmuş: herkesin bir kez daha giriş yapması gerekiyor | the list of who is signed in to your home, `{}`, is damaged: everybody has to sign in once more | die Liste, wer auf der Seite deines Zuhauses angemeldet ist, `{}`, ist beschädigt: Alle müssen sich noch einmal anmelden |
 | … the file cannot be saved | evinin sayfasına kimlerin giriş yaptığını gösteren liste, `{}`, kaydedilemiyor ({}): bir sonraki açılıştan sonra herkesin bir kez daha giriş yapması gerekebilir | the list of who is signed in to your home, `{}`, cannot be saved ({}): after the next start everybody may have to sign in once more | die Liste, wer auf der Seite deines Zuhauses angemeldet ist, `{}`, kann nicht gespeichert werden ({}): Nach dem nächsten Start müssen sich vielleicht alle noch einmal anmelden |
+| … somebody signs out, and the file can neither be saved nor removed | evinin sayfasına kimlerin giriş yaptığını gösteren liste, `{}`, ne kaydedilebiliyor ne de silinebiliyor ({}): kimse çıkış yapamıyor, çünkü bir sonraki açılış herkesi yeniden içeri alırdı — dosyayı cave-home'un yazabileceği hâle getir ya da sil | the list of who is signed in to your home, `{}`, can neither be saved nor removed ({}): nobody can sign out, because the next start would sign them in again — make the file writable for cave-home, or delete it | die Liste, wer auf der Seite deines Zuhauses angemeldet ist, `{}`, kann weder gespeichert noch gelöscht werden ({}): Niemand kann sich abmelden, weil der nächste Start alle wieder anmelden würde — mach die Datei für cave-home beschreibbar oder lösche sie |
 | Wrong password | {} adresinden birisi evinin sayfasına giriş yapamadı: şifre yanlıştı | somebody at {} could not sign in to your home: the password was wrong | jemand mit der Adresse {} konnte sich nicht auf der Seite deines Zuhauses anmelden: Das Passwort war falsch |
 | … more than once since the last line | {} adresinden birisi evinin sayfasına giriş yapamadı: şifre yanlıştı ({} kez) | somebody at {} could not sign in to your home: the password was wrong ({} times) | jemand mit der Adresse {} konnte sich nicht auf der Seite deines Zuhauses anmelden: Das Passwort war falsch ({}-mal) |
+| A button on the page did not work | evinin sayfasındaki bir düğme işe yaramadı: {} | a button on the page of your home did not work: {} | ein Knopf auf der Seite deines Zuhauses hat nicht funktioniert: {} |
 | No room for anybody else at the moment | şu anda evinin sayfasını başka kimse açamıyor; evin denemeye devam ediyor, bu durum geçmezse hub'ını yeniden başlat | nobody else can open the page of your home at the moment; your home keeps trying, and if this does not pass, restart your hub | im Moment kann niemand sonst die Seite deines Zuhauses öffnen; dein Zuhause versucht es weiter, und wenn das nicht vorbeigeht, starte deinen Hub neu |
 | The page has another name than the home it asks for | {} sayfasındaki bir giriş ya da düğme işe yaramadı, çünkü evini {} adıyla istedi; ikisi de evinse önündeki proxy adı (`Host`) olduğu gibi iletmeli | a sign-in or a button on the page {} did nothing, because it asked for your home as {}; if both are your home, the proxy in front of it has to pass on the name (`Host`) as it is | eine Anmeldung oder ein Knopf auf der Seite {} hat nichts bewirkt, weil sie dein Zuhause als {} aufgerufen hat; wenn beides dein Zuhause ist, muss der Proxy davor den Namen (`Host`) unverändert weitergeben |
 | Everybody has been signed out | {} gündür evinin sayfasını kimse açmadı, bu yüzden herkesin bir kez daha giriş yapması gerekiyor; açan olduysa hub'ının tarihini kontrol et | nobody has opened the page of your home for {} days, so everybody has to sign in once more; if somebody has, check the date on your hub | seit {} Tagen hat niemand die Seite deines Zuhauses geöffnet, darum müssen sich alle noch einmal anmelden; wenn doch, prüfe das Datum auf deinem Hub |
@@ -277,6 +320,69 @@ Behalte diese Datei für dich. Dein Zuhause liest sie bei jedem Start und
 ändert sie nie. Wenn du sie löschst, erstellt der nächste Start neue
 Anmeldedaten, und alle müssen sich damit noch einmal anmelden.
 ```
+
+## What the hub says about devices it has found
+
+Proposed 2026-12-23, together with the finder (`crates/cave-home-finder`). The
+same texts are in `src/kind.rs`, `src/notice.rs` and `src/words.rs` there; a
+test compares them. `{}` is the place for a value.
+
+What a device is called:
+
+| Turkish | English | German |
+| ------- | ------- | ------ |
+| Hue köprüsü | Hue bridge | Hue Bridge |
+| LED şerit | LED strip | LED-Streifen |
+| ESPHome cihazı | ESPHome device | ESPHome-Gerät |
+| Shelly cihazı | Shelly device | Shelly-Gerät |
+| Tasmota cihazı | Tasmota device | Tasmota-Gerät |
+| free@home sistemi | free@home system | free@home-Anlage |
+| KNX sistemi | KNX system | KNX-Anlage |
+| UniFi konsolu | UniFi console | UniFi-Konsole |
+| UniFi kapı zili | UniFi doorbell | UniFi-Türklingel |
+| UniFi kamerası | UniFi camera | UniFi-Kamera |
+| UniFi ağ cihazı | UniFi network device | UniFi-Netzwerkgerät |
+| Zigbee çubuğu | Zigbee stick | Zigbee-Stick |
+| Zigbee ya da Thread çubuğu | stick for Zigbee or Thread | Stick für Zigbee oder Thread |
+| Thread çubuğu | Thread stick | Thread-Stick |
+| Z-Wave çubuğu | Z-Wave stick | Z-Wave-Stick |
+| Sonos hoparlörü | Sonos speaker | Sonos-Lautsprecher |
+| Chromecast ya da hoparlör | Chromecast or speaker | Chromecast oder Lautsprecher |
+| modem | router | Router |
+| yeni Matter cihazı | new Matter device | neues Matter-Gerät |
+| Apple Home cihazı | device for Apple Home | Gerät für Apple Home |
+| Matter cihazı | Matter device | Matter-Gerät |
+| AirPlay'li televizyon ya da hoparlör | TV or speaker with AirPlay | Fernseher oder Lautsprecher mit AirPlay |
+| yazıcı | printer | Drucker |
+| USB çubuğu | USB stick | USB-Stick |
+
+What to do with it, behind what it is and where:
+
+| Turkish | English | German |
+| ------- | ------- | ------ |
+| evine eklemek için hub'ında `{}` yaz | to take it in, type `{}` on your hub | gib auf deinem Hub `{}` ein, um es aufzunehmen |
+| evine eklemek için hub'ındaki configuration.yaml dosyasına `{}` yaz ve hub'ını yeniden başlat | to take it in, write `{}` into configuration.yaml on your hub, and start your hub again | schreib `{}` in die Datei configuration.yaml auf deinem Hub und starte ihn neu, um es aufzunehmen |
+| evine eklemek için hub'ındaki configuration.yaml dosyasına `{}` yaz, KEY yerine cihazın ayarlarındaki anahtarı koy ve hub'ını yeniden başlat | to take it in, write `{}` into configuration.yaml on your hub, with the key from the settings of the device in place of KEY, and start your hub again | schreib `{}` in die Datei configuration.yaml auf deinem Hub, mit dem Schlüssel aus den Einstellungen des Geräts anstelle von KEY, und starte ihn neu, um es aufzunehmen |
+| evine eklemek için {} adresindeki ayarlarını aç ve oraya hub'ını gir | to take it in, open its settings at {} and enter your hub there | öffne seine Einstellungen unter {} und trage dort deinen Hub ein, um es aufzunehmen |
+| evine eklemek için yapman gerekenler {} sayfasında yazıyor | to take it in, do what stands in {} | was zu tun ist, um es aufzunehmen, steht in {} |
+| hub'ın onu henüz ekleyemiyor — neler yapabildiği {} sayfasında yazıyor | your hub cannot take it in yet — {} says what it can | dein Hub kann es noch nicht aufnehmen — was er kann, steht in {} |
+| yapılacak bir şey yok: hub'ın onu yalnızca görüyor | there is nothing to do: your hub only sees it | es ist nichts zu tun: dein Hub sieht es nur |
+| zaten evinde | it is in your home already | es ist schon in deinem Zuhause |
+| onu istemedin | you did not want it | du wolltest es nicht |
+
+What is in the way:
+
+| Turkish | English | German |
+| ------- | ------- | ------ |
+| evindeki cihazların listesi, `{}`, okunamıyor ({}) — dosyayı cave-home'un okuyabileceği hâle getir | the list of the devices in your home, `{}`, cannot be read ({}) — make the file readable for cave-home | die Liste der Geräte in deinem Zuhause, `{}`, kann nicht gelesen werden ({}) — mach die Datei für cave-home lesbar |
+| evindeki cihazların listesi, `{}`, bozulmuş — hub'ını yeniden başlat, yenisini oluşturur | the list of the devices in your home, `{}`, is damaged — start your hub again, and it makes a new one | die Liste der Geräte in deinem Zuhause, `{}`, ist beschädigt — starte deinen Hub neu, dann legt er eine neue an |
+| evindeki cihazların listesi, `{}`, kaydedilemiyor ({}): bir sonraki açılıştan sonra hub'ın istemediğin cihazları yeniden sorabilir | the list of the devices in your home, `{}`, cannot be saved ({}): after the next start your hub may ask again about devices you did not want | die Liste der Geräte in deinem Zuhause, `{}`, kann nicht gespeichert werden ({}): Nach dem nächsten Start fragt dein Hub vielleicht noch einmal nach Geräten, die du nicht wolltest |
+| bu cihaz artık yok | this device is not there any more | dieses Gerät ist nicht mehr da |
+| hub'ın şu anda cihaz aramıyor — hub'ını yeniden başlat | your hub is not looking for devices at the moment — restart your hub | dein Hub sucht gerade nicht nach Geräten — starte deinen Hub neu |
+| hub'ın ev ağına bağlı değil, bu yüzden cihaz bulamıyor — kablosunu ya da Wi-Fi bağlantısını kontrol et | your hub is not connected to your home network, so it cannot find any devices — check its cable or its Wi-Fi | dein Hub ist nicht mit deinem Heimnetz verbunden und kann deshalb keine Geräte finden — prüfe sein Kabel oder sein WLAN |
+| hub'ın ev ağını göremiyor ({}), bu yüzden cihaz bulamıyor; denemeye devam ediyor | your hub cannot see your home network ({}), so it does not find any devices; it keeps trying | dein Hub kann dein Heimnetz nicht sehen ({}) und findet deshalb keine Geräte; er versucht es weiter |
+| hub'ın her yeni cihazı fark etmeyebilir ({}: {}) — üzerindeki başka bir program buna engel olabilir; hub'ın denemeye devam ediyor | your hub may not notice every new device ({}: {}) — another program on it may be in the way; your hub keeps trying | dein Hub bemerkt vielleicht nicht jedes neue Gerät ({}: {}) — vielleicht ist ein anderes Programm darauf im Weg; dein Hub versucht es weiter |
+| ağında hub'ının gösterebileceğinden fazla cihaz var; bazıları listede yok | there are more devices in your network than your hub can show; some are missing in the list | in deinem Netzwerk sind mehr Geräte, als dein Hub zeigen kann; einige fehlen in der Liste |
 
 ## Error-message style
 

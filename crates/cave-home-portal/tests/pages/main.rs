@@ -8,15 +8,18 @@
 
 mod browsers;
 mod device;
+mod entrances;
 mod home;
 mod html;
 mod live;
+mod locks;
 mod names;
 mod other_names;
 mod other_pages;
 mod room;
 mod serving;
 mod sign_out;
+mod thermostat;
 mod vocabulary;
 mod way_back;
 
@@ -89,6 +92,7 @@ fn page_of_a_room(
         room: home.area(id).ok_or("no such room")?,
         devices: &home.entities_in(id),
         states,
+        is_empty: home.entities_in(id).is_empty(),
     }))
 }
 
@@ -126,6 +130,18 @@ fn devices_with_a_page() -> Vec<(Domain, Option<EntityState>)> {
             .with_number("position", 40.0)
             .with_number("tilt_position", 70.0)
     };
+    // With one temperature or two, and all of its lists.
+    let thermostat = |state: &str, temperatures: f64| {
+        EntityState::on_off(state)
+            .with_number("supported_features", 24.0 + temperatures)
+            .with_number("current_temperature", 20.5)
+            .with_number("temperature", 21.5)
+            .with_number("target_temp_low", 19.0)
+            .with_number("target_temp_high", 35.0)
+            .with_list("hvac_modes", ["heat", "heat_cool", "off"])
+            .with_list("preset_modes", ["none", "Ding-5"])
+            .with_list("fan_modes", ["auto", "Ding-6"])
+    };
     let mut plain = lamp("");
     plain.lists.clear();
     vec![
@@ -144,8 +160,18 @@ fn devices_with_a_page() -> Vec<(Domain, Option<EntityState>)> {
             Domain::Cover,
             Some(EntityState::on_off("open").with_number("supported_features", 112.0)),
         ),
+        (
+            Domain::Cover,
+            Some(EntityState::on_off("closed").with_string("device_class", "garage")),
+        ),
         (Domain::Sensor, None),
+        (Domain::Climate, Some(thermostat("heat", 1.0))),
+        (Domain::Climate, Some(thermostat("heat_cool", 2.0))),
         (Domain::Lock, Some(EntityState::on_off("jammed"))),
+        (
+            Domain::Lock,
+            Some(EntityState::on_off("jammed").with_string("code_format", r"^\d{4}$")),
+        ),
     ]
 }
 
@@ -238,7 +264,8 @@ fn furnished() -> (Home, States) {
             "Ding-12",
             Domain::MediaPlayer,
             "bed",
-            Some(EntityState::on_off("playing")),
+            // It has said that it can be switched on and off.
+            Some(EntityState::on_off("playing").with_number("supported_features", 384.0)),
         ),
         (
             "light.silent",

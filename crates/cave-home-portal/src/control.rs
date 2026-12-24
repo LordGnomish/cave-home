@@ -1,27 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a person can set on the page of a device.
 //!
-//! A light and a cover say what they can do, in the attributes Home Assistant
-//! has for that. The page offers this and nothing else, by the rules of its
-//! frontend (release 20260429.4: `src/data/light.ts`, `src/data/cover.ts` and
-//! `src/dialogs/more-info/controls`). A form is read by the same rules, so
+//! A light, a cover, a lock and a thermostat say what they can do or want to
+//! know, in the attributes Home Assistant has for that. The page offers this and
+//! nothing else, by the rules of its frontend (release 20260429.4:
+//! `src/data/light.ts`, `src/data/cover.ts`, `src/data/lock.ts`,
+//! `src/data/climate.ts` and `src/dialogs/more-info/controls`). A form is read by the same rules, so
 //! nobody can ask a device for what its page does not offer.
 //!
 //! The numbers are those of a slider: percent, and for a white how far it is
 //! from the warmest to the coldest one the light has.
 
 use crate::area::Domain;
+use crate::label::{Lang, Phrase};
 use crate::palette::Colour;
-use crate::viewmodel::EntityState;
+use crate::viewmodel::{self, ActionKind, EntityState};
+use crate::warmth::{Warm, Warmth};
 use crate::words::{self, Words};
 
 /// Something that can be set, and how it is now.
 ///
-/// `None` is what the device does not say: a light that is off has no
-/// brightness, and one that shows a colour has no white.
+/// `None` is what the device does not say: a light that shows a colour has no
+/// white, and one may be on without saying how bright.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Control {
-    /// How bright a light is, from 1 to 100.
+    /// How bright a light is, from 1 to 100, or 0 when it is off.
     Brightness(Option<u8>),
     /// Which white it shows: 0 is the warmest one it has, 100 the coldest.
     White(Option<u8>),
@@ -36,6 +39,32 @@ pub enum Control {
     Move(Part, Moves),
     /// How far something is open, from 0 to 100.
     Position(Part, Option<u8>),
+    /// How warm it is, and is to be.
+    Warmth(Warmth),
+    /// One of a list, as the device calls them.
+    Choice {
+        of: Choice,
+        now: Option<String>,
+        all: Vec<String>,
+    },
+    /// The code of a lock.
+    Code {
+        /// Whether it has digits alone.
+        is_of_digits: bool,
+        /// What the lock can be asked for with it.
+        actions: Vec<ActionKind>,
+    },
+}
+
+/// What there is a list for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    /// What a thermostat does: heat, cool, nothing.
+    Mode,
+    /// Something that a device has settings of its own for: away, sleep.
+    Programme,
+    /// How fast the fan of a thermostat runs.
+    FanSpeed,
 }
 
 /// What of a cover moves.
@@ -77,6 +106,14 @@ pub enum Wish {
     Close(Part),
     /// A cover, so far open in percent.
     Position(Part, u8),
+    /// A thermostat that makes it so warm.
+    Warmth(Warm),
+    /// This one of a list.
+    Choice(Choice, String),
+    /// A lock that wants a code, locked or unlocked. The code is in a field of
+    /// its own ([`crate::serving::field::CODE`]) and not in here, so that
+    /// nobody prints it with this.
+    WithCode(ActionKind),
 }
 
 /// The words for all this in a form, in [`crate::serving::field::ACTION`]. The
@@ -85,6 +122,46 @@ pub(crate) const BRIGHTNESS: &str = "brightness";
 pub(crate) const WHITE: &str = "white";
 pub(crate) const COLOUR: &str = "colour";
 pub(crate) const EFFECT: &str = "effect";
+
+impl Choice {
+    /// The word for it in a form, which comes with a value.
+    pub(crate) const fn word(self) -> &'static str {
+        match self {
+            Self::Mode => "mode",
+            Self::Programme => "programme",
+            Self::FanSpeed => "fan_speed",
+        }
+    }
+
+    /// What the page calls `name`, one of the list, if it is a word of Home
+    /// Assistant (`homeassistant/components/climate/const.py`, release 2026.5.2).
+    /// Everything else is a name that the device has given it.
+    pub(crate) fn says(self, name: &str, lang: Lang) -> Option<&'static str> {
+        let words = match (self, name) {
+            (Self::Mode | Self::FanSpeed, "off") => return Some(Phrase::Off.text(lang)),
+            (Self::FanSpeed, "on") => return Some(Phrase::On.text(lang)),
+            (Self::Mode | Self::FanSpeed, "auto") => words::AUTOMATIC,
+            (Self::Mode, "heat_cool") => words::HEATING_AND_COOLING,
+            (Self::Mode, "heat") => words::HEATING,
+            (Self::Mode, "cool") => words::COOLING,
+            (Self::Mode, "dry") => words::DRYING,
+            (Self::Mode, "fan_only") => words::FAN_ONLY,
+            (Self::Programme, "none") => words::NO_PROGRAMME,
+            (Self::Programme, "eco") => words::SAVING_ENERGY,
+            (Self::Programme, "away") => words::AWAY,
+            (Self::Programme, "boost") => words::FULL_POWER,
+            (Self::Programme, "comfort") => words::COMFORT,
+            (Self::Programme, "home") => words::AT_HOME,
+            (Self::Programme, "sleep") => words::SLEEP,
+            (Self::Programme, "activity") => words::BY_MOVEMENT,
+            (Self::FanSpeed, "low") => words::LOW,
+            (Self::FanSpeed, "medium") => words::MEDIUM,
+            (Self::FanSpeed, "high") => words::HIGH,
+            _ => return None,
+        };
+        Some(words.text(lang))
+    }
+}
 
 impl Part {
     /// The word for how far it is open, which comes with a value.
@@ -134,12 +211,14 @@ const USUAL_WHITES: [f64; 2] = [2000.0, 6535.0];
 /// its page. Nothing of one that does not answer.
 #[must_use]
 pub fn controls(domain: Domain, state: &EntityState) -> Vec<Control> {
-    if !state.is_known(domain) {
+    if !state.answers(domain) {
         return Vec::new();
     }
     match domain {
         Domain::Light => of_a_light(state),
         Domain::Cover => of_a_cover(state),
+        Domain::Lock => of_a_lock(state).into_iter().collect(),
+        Domain::Climate => of_a_thermostat(state),
         _ => Vec::new(),
     }
 }
@@ -164,8 +243,14 @@ fn of_a_light(state: &EntityState) -> Vec<Control> {
 
     let mut controls = Vec::new();
     if has_colours || ["brightness", "color_temp", "white"].into_iter().any(has) {
-        let level = state.number("brightness").filter(|_| is_on);
-        let level = level.map(|of_255| nearest(of_255 / 255.0 * 100.0).max(1));
+        let level = match &*state.token() {
+            "off" => Some(0),
+            "on" => {
+                let level = state.number("brightness");
+                level.map(|of_255| nearest(of_255 / 255.0 * 100.0).max(1))
+            }
+            _ => None,
+        };
         controls.push(Control::Brightness(level));
     }
     if has("color_temp") {
@@ -233,18 +318,97 @@ fn of_a_cover(state: &EntityState) -> Vec<Control> {
         let slider = has_position.then(|| Control::Position(part, now.map(nearest)));
         buttons.into_iter().chain(slider)
     };
+    // The slider of a door would open it without a question.
+    let has_slider = features & 4 != 0 && !viewmodel::is_an_entrance(Domain::Cover, state);
     part(
         Part::Cover,
         moves([1, 2, 8], opens, closes),
-        features & 4 != 0,
+        has_slider,
         position,
     )
     .chain(part(Part::Slats, slats, features & 128 != 0, tilt))
     .collect()
 }
 
+/// What a thermostat does, in the order of Home Assistant (`climate.ts`,
+/// `HVAC_MODES`).
+const MODES: [&str; 7] = [
+    "auto",
+    "heat_cool",
+    "heat",
+    "cool",
+    "dry",
+    "fan_only",
+    "off",
+];
+
+/// `ClimateEntityFeature.FAN_MODE` and `PRESET_MODE`.
+const HAS_FAN_MODES: u32 = 8;
+const HAS_PRESET_MODES: u32 = 16;
+
+fn of_a_thermostat(state: &EntityState) -> Vec<Control> {
+    let token = state.token();
+    let modes = state.list("hvac_modes");
+    let modes = MODES
+        .into_iter()
+        .filter(|mode| modes.iter().any(|one| one == mode));
+    let modes: Vec<String> = modes.map(str::to_owned).collect();
+    let has = |feature: u32| features(state).unwrap_or(0) & feature != 0;
+    let list = |name: &str, feature: u32| {
+        let all = state.list(name).to_vec();
+        if has(feature) { all } else { Vec::new() }
+    };
+    let choices = [
+        (Choice::Mode, Some(&*token), modes),
+        (
+            Choice::Programme,
+            state.text("preset_mode"),
+            list("preset_modes", HAS_PRESET_MODES),
+        ),
+        (
+            Choice::FanSpeed,
+            state.text("fan_mode"),
+            list("fan_modes", HAS_FAN_MODES),
+        ),
+    ];
+    let warmth = Warmth::of(state).map(Control::Warmth);
+    let choices = choices
+        .into_iter()
+        .filter_map(|(of, now, all)| choice(of, now, all));
+    warmth.into_iter().chain(choices).collect()
+}
+
+/// A list of `all`, `None` if there is nothing to choose from.
+fn choice(of: Choice, now: Option<&str>, all: Vec<String>) -> Option<Control> {
+    let now = all.iter().find(|one| Some(&***one) == now).cloned();
+    (all.len() > 1).then_some(Control::Choice { of, now, all })
+}
+
+/// The field of a lock that wants a code, `None` while there is nothing to ask
+/// it for.
+fn of_a_lock(state: &EntityState) -> Option<Control> {
+    let format = state.text("code_format")?;
+    let actions = viewmodel::next_actions(Domain::Lock, state);
+    (!actions.is_empty()).then(|| Control::Code {
+        is_of_digits: is_of_digits(format),
+        actions,
+    })
+}
+
+/// Whether what fits `format`, a regular expression, has digits alone for sure.
+/// Only then a phone may show its number keys, which have no letters.
+fn is_of_digits(format: &str) -> bool {
+    let without = |rest: String, digit: &str| rest.replace(digit, "");
+    let rest = ["\\d", "[0-9]", "(?:"]
+        .into_iter()
+        .fold(format.to_owned(), without);
+    let is_plain = |one: char| one.is_ascii_digit() || "^(){},+*?|$".contains(one);
+    // Without an end it says only how a code begins.
+    rest.ends_with('$') && rest.chars().all(is_plain)
+}
+
 /// `supported_features`, `None` if the device does not say.
-fn features(state: &EntityState) -> Option<u32> {
+pub(crate) fn features(state: &EntityState) -> Option<u32> {
     whole(state.number("supported_features")?)
 }
 
@@ -291,6 +455,16 @@ impl Wish {
             }
             Control::Position(part, _) if word == part.position() => {
                 percent(0).map(|percent| Self::Position(*part, percent))
+            }
+            Control::Warmth(warmth) => warmth.read(word, value).map(Self::Warmth),
+            Control::Choice { of, all, .. } if word == of.word() => {
+                let one = all.iter().find(|one| *one == value);
+                one.cloned().map(|one| Self::Choice(*of, one))
+            }
+            Control::Code { actions, .. } => {
+                let mut actions = actions.iter().copied();
+                let wanted = actions.find(|action| action.word() == word);
+                wanted.map(Self::WithCode)
             }
             _ => None,
         };
@@ -369,7 +543,7 @@ pub(crate) fn name(colour: Colour) -> Words {
 }
 
 /// The number from 0 to 100 that is next to `value`.
-fn nearest(value: f64) -> u8 {
+pub(crate) fn nearest(value: f64) -> u8 {
     let far = |number: &u8| (f64::from(*number) - value).abs();
     let numbers = 0..=100;
     numbers
