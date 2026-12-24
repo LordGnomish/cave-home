@@ -254,7 +254,10 @@ impl Known {
     }
 
     fn lock(self: Arc<Self>, wanted: Lock, code: Option<&Code>) -> Result<(), ControlError> {
-        if code.map(Code::as_str) != Some(CODE) {
+        let id = self.id.get().map_or("", String::as_str);
+        let state = self.home.states().get(id);
+        let wants_one = state.is_some_and(|state| state.attributes.contains_key("code_format"));
+        if wants_one && code.map(Code::as_str) != Some(CODE) {
             return Err(ControlError::Unsuitable("that is not the code".to_owned()));
         }
         let (moves, rests) = match wanted {

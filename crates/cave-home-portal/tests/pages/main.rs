@@ -8,6 +8,7 @@
 
 mod browsers;
 mod device;
+mod entrances;
 mod home;
 mod html;
 mod live;
@@ -158,6 +159,10 @@ fn devices_with_a_page() -> Vec<(Domain, Option<EntityState>)> {
         (
             Domain::Cover,
             Some(EntityState::on_off("open").with_number("supported_features", 112.0)),
+        ),
+        (
+            Domain::Cover,
+            Some(EntityState::on_off("closed").with_string("device_class", "garage")),
         ),
         (Domain::Sensor, None),
         (Domain::Climate, Some(thermostat("heat", 1.0))),

@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-//! What belongs to a Hue bridge. It needs no section: `cave-home hue pair` leaves
-//! a file about the bridge in the data folder, and the home looks for it, also
-//! while it runs.
+//! What belongs to the Hue bridges. They need no section: `cave-home hue pair`
+//! leaves a file about each bridge in the data folder, and the home looks for
+//! them, also while it runs.
 
 use super::{Adapter, NotNow, With};
 use crate::configuration::{HomeSettings, Reading};
 use crate::log::log_line;
 use cave_home_finder::{Kind, Known};
-use cave_home_hue::home::{HueConfig, HueDevices, HueStatus, Language, PairedBridge, StoredError};
+use cave_home_hue::home::{
+    BridgeState, HueConfig, HueDevices, HueStatus, Language, PairedBridge, StoredError, digits,
+};
+use std::collections::BTreeMap;
 use std::future::{Future, ready};
 use std::path::Path;
 use std::sync::Arc;
@@ -47,15 +50,16 @@ impl Adapter for Hue {
         ready(connect(*language, with))
     }
 
-    /// A bridge that somebody has paired, also while the home runs. A home can
-    /// have one, and another would take its place: so none is new any more.
+    /// The bridges that somebody has paired, also while the home runs. Each by its
+    /// own id: a home can have several, so another one is new.
     fn known(_: &Language, folder: &Path) -> Vec<Known> {
-        let is_paired = PairedBridge::load(folder).is_ok();
-        let every_bridge = is_paired.then(|| Known {
+        let paired = PairedBridge::all(folder).into_iter().flatten();
+        let known = paired.map(|bridge| Known {
             kind: Some(Kind::HueBridge),
+            id: Some(bridge.bridge_id().to_owned()),
             ..Known::default()
         });
-        every_bridge.into_iter().collect()
+        known.collect()
     }
 
     async fn stop(running: Running) {
@@ -80,16 +84,22 @@ fn connect(language: Language, with: &With) -> Result<Running, NotNow> {
         data_dir: with.folder.clone(),
         language,
     };
-    // The line comes first: what the bridge has to say follows it in the
-    // log.
-    let devices = PairedBridge::load(&with.folder).and_then(|_| {
-        log_line("your home connects to your Hue bridge");
-        HueDevices::start(&config, &with.home)
-    });
+    let paired = PairedBridge::all(&with.folder).into_iter().flatten();
+    let paired: Vec<PairedBridge> = paired.collect();
+    let count = paired.len();
+    let mut told = Told::new();
+    for bridge in paired {
+        // The line comes first: what the bridge has to say follows it in the
+        // log.
+        let line = "your home connects to your Hue bridge".to_owned();
+        log_line(&which(line, bridge.bridge_id(), count));
+        told.insert(bridge.bridge_id().to_owned(), HueStatus::Connecting);
+    }
+    let devices = HueDevices::start(&config, &with.home);
     match devices {
         Ok(devices) => {
             let devices = Arc::new(devices);
-            let watching = tokio::spawn(watch(devices.clone()));
+            let watching = tokio::spawn(watch(devices.clone(), told));
             Ok(Running { devices, watching })
         }
         Err(StoredError::NotPaired) => Err(NotNow::Later(None)),
@@ -97,22 +107,64 @@ fn connect(language: Language, with: &With) -> Result<Running, NotNow> {
     }
 }
 
-/// Tells how it is with the bridge whenever that changes, in the words for the
-/// person who can do something about it.
-async fn watch(devices: Arc<HueDevices>) {
-    let mut before = HueStatus::Connecting;
+/// How it was with each bridge when somebody was told last, by its id.
+type Told = BTreeMap<String, HueStatus>;
+
+/// Tells how it is with the bridges whenever that changes.
+async fn watch(devices: Arc<HueDevices>, mut told: Told) {
     loop {
-        let now = devices.status();
-        if now != before {
-            // The log is in one language.
-            if let Some(message) = now.message(Language::English) {
-                log_line(message);
-            } else if now == HueStatus::Connected && before != HueStatus::Connecting {
-                log_line("your Hue bridge is there again");
-            }
-            before = now;
+        for line in news(&devices.bridges(), &mut told) {
+            log_line(&line);
         }
         sleep(LOOK).await;
+    }
+}
+
+/// What is new about `bridges`, in the words for the person who can do something
+/// about it.
+fn news(bridges: &[BridgeState], told: &mut Told) -> Vec<String> {
+    let mut news = Vec::new();
+    told.retain(|id, _| {
+        let is_there = bridges.iter().any(|bridge| bridge.bridge_id == *id);
+        if !is_there {
+            let digits = digits(id);
+            news.push(format!(
+                "your home has no connection to the Hue bridge {digits} any more"
+            ));
+        }
+        is_there
+    });
+    for bridge in bridges {
+        let id = &bridge.bridge_id;
+        let before = told.insert(id.clone(), bridge.status).unwrap_or_else(|| {
+            let line = "your home connects to your Hue bridge".to_owned();
+            news.push(which(line, id, bridges.len()));
+            HueStatus::Connecting
+        });
+        let now = bridge.status;
+        if now == before {
+            continue;
+        }
+        // The log is in one language.
+        let line = match now.message(Language::English) {
+            Some(message) => message,
+            None if now == HueStatus::Connected && before != HueStatus::Connecting => {
+                "your Hue bridge is there again"
+            }
+            None => continue,
+        };
+        news.push(which(line.to_owned(), id, bridges.len()));
+    }
+    news
+}
+
+/// `line` about the bridge with the id `bridge_id`, and which one that is if it
+/// is one of several.
+fn which(line: String, bridge_id: &str, count: usize) -> String {
+    if count > 1 {
+        format!("{line} (It is the one with {} on it.)", digits(bridge_id))
+    } else {
+        line
     }
 }
 
@@ -120,6 +172,42 @@ async fn watch(devices: Arc<HueDevices>) {
 mod tests {
     use super::*;
     use crate::configuration::testing::home_with;
+
+    fn bridge(id: &str, status: HueStatus) -> BridgeState {
+        BridgeState {
+            bridge_id: id.to_owned(),
+            host: "192.0.2.21".to_owned(),
+            status,
+        }
+    }
+
+    #[test]
+    fn each_bridge_is_told_when_something_changes_and_which_if_there_are_several() {
+        use HueStatus::{Away, Connected, Connecting};
+        const ONE: &str = "00005e005301";
+        const OTHER: &str = "00005e005304";
+        let mut told = Told::new();
+        let mut hear = |bridges: &[BridgeState]| news(bridges, &mut told);
+        let connects = "your home connects to your Hue bridge";
+        assert_eq!(hear(&[bridge(ONE, Connecting)]), [connects]);
+        assert_eq!(hear(&[bridge(ONE, Connected)]), [""; 0]);
+        let away = Away.message(Language::English).unwrap_or_default();
+        assert_eq!(hear(&[bridge(ONE, Away)]), [away]);
+        assert_eq!(hear(&[bridge(ONE, Away)]), [""; 0]);
+        assert_eq!(
+            hear(&[bridge(ONE, Away), bridge(OTHER, Connecting)]),
+            [format!("{connects} (It is the one with 005304 on it.)")]
+        );
+        let again = "your Hue bridge is there again (It is the one with 005301 on it.)";
+        assert_eq!(
+            hear(&[bridge(ONE, Connected), bridge(OTHER, Connected)]),
+            [again]
+        );
+        let gone =
+            |digits| format!("your home has no connection to the Hue bridge {digits} any more");
+        assert_eq!(hear(&[bridge(OTHER, Connected)]), [gone("005301")]);
+        assert_eq!(hear(&[]), [gone("005304")]);
+    }
 
     #[test]
     fn the_names_are_in_the_language_of_the_home_if_the_bridge_has_it() -> std::io::Result<()> {
@@ -142,24 +230,30 @@ mod tests {
     }
 
     #[test]
-    fn the_bridge_that_is_paired_is_nothing_new() -> Result<(), Box<dyn std::error::Error>> {
+    fn the_bridges_that_are_paired_are_nothing_new() -> Result<(), Box<dyn std::error::Error>> {
         let folder = std::env::temp_dir().join(format!("cave-home-paired-{}", std::process::id()));
         std::fs::create_dir_all(&folder)?;
         assert_eq!(Hue::known(&Language::English, &folder), []);
         let certificate = "ab".repeat(32);
-        let content = format!(
-            r#"{{"version": 1, "host": "192.0.2.21", "bridge_id": "02005eaa0001",
-            "application_key": "example", "certificate": "{certificate}"}}"#
-        );
-        std::fs::write(folder.join("hue-bridge.json"), content)?;
+        for (file, id) in [
+            ("hue-bridge.json", "02005eaa0001"),
+            ("hue-bridge-02005eaa0002.json", "02005eaa0002"),
+        ] {
+            let content = format!(
+                r#"{{"version": 1, "host": "192.0.2.21", "bridge_id": "{id}",
+                "application_key": "example", "certificate": "{certificate}"}}"#
+            );
+            std::fs::write(folder.join(file), content)?;
+        }
         let known = Hue::known(&Language::English, &folder);
         std::fs::remove_dir_all(&folder)?;
-        // A second one would take the place of the first.
-        let expected = Known {
+        // Not the kind alone: a third one is still new.
+        let expected = ["02005eaa0001", "02005eaa0002"].map(|id| Known {
             kind: Some(Kind::HueBridge),
+            id: Some(id.to_owned()),
             ..Known::default()
-        };
-        assert_eq!(known, [expected]);
+        });
+        assert_eq!(known, expected);
         Ok(())
     }
 }

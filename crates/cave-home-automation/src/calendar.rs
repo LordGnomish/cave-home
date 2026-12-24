@@ -21,7 +21,7 @@ pub struct CalendarEvent {
 }
 
 /// The calendars of a home. They are asked each time, at least once a minute
-/// for each trigger, and from the thread on which rules are at work.
+/// for each trigger, and from a thread on which it is allowed to take some time.
 pub trait Calendars: Send + Sync {
     /// The events of `entity_id` that are at some time between `from` and `to`,
     /// in the order in which they begin. `None` if there is no such calendar,

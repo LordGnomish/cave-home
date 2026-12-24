@@ -187,6 +187,46 @@ async fn a_rule_hears_of_a_timer_that_was_over_during_a_stop() -> TestResult {
     Ok(())
 }
 
+/// A rule names groups, of the household and of its messages, and switches what
+/// is in them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rules_use_groups() -> TestResult {
+    const GROUPS: &str = "\
+input_boolean: {a: , b: }
+input_number: {warm: {min: 0, max: 30, initial: 20}, cold: {min: 0, max: 30, initial: 10}}
+group:
+  both: {name: Both, entities: [input_boolean.a, input_boolean.b], all: true}
+sensor: {platform: group, type: mean, name: Mean, entities: [input_number.warm, input_number.cold]}
+notify: {platform: group, name: Everybody, services: [{action: ada}]}
+recorder:
+automation:
+  - alias: All of them
+    triggers: [{trigger: time_pattern, seconds: \"/1\"}]
+    conditions: [{condition: state, entity_id: group.both, state: \"off\"}]
+    actions: [{action: input_boolean.turn_on, target: {entity_id: group.both}}]
+";
+    let folder = folder()?;
+    let folder = folder.path();
+    write(folder, FILE, GROUPS)?;
+    let home = Program::run(folder, &[]).await?;
+    for id in ["input_boolean.a", "input_boolean.b"] {
+        becomes(folder, id, "on").await?;
+    }
+    let printed = home.stop().await?;
+    let expected = format!("your home follows 1 rule from {}/{FILE}", folder.display());
+    let begins = ["your home follows", FILE, "your home starts without"];
+    assert_eq!(about(&printed, &begins), [expected]);
+    let history = History::open(folder, &store::Settings::default())?;
+    let last = |id: &str| {
+        let last = history.last_change(id, None, i64::MAX);
+        last.map(|entry| format!("{:?}", entry.value))
+    };
+    assert_eq!(last("group.both").as_deref(), Some("Word(\"on\")"));
+    let mean = format!("{:?}", history.states(&["sensor.mean"], 0, i64::MAX));
+    assert!(mean.contains("15"), "{mean}");
+    Ok(())
+}
+
 /// Nobody loses the name and the room of a timer because of a slip.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_mistake_takes_nothing_out_of_the_home() -> TestResult {
