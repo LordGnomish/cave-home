@@ -68,6 +68,13 @@ well.
 8. **A new port needs a row here**, in the pull request that opens it, and a
    reason why none of the others will do.
 
+9. **Whoever is wrong waits, and nobody else.** After five wrong passwords from
+   one address the next one from there is looked at after a second, then after
+   twice as long each time, up to ten. It is one rule for the page and for the
+   port of the devices. On the page all addresses together have two tries a
+   second as well. For devices they do not: after a power cut all of them come at
+   the same moment. A restart forgets who was wrong.
+
 Encrypted connections are the subject of ADR-037 (#122).
 
 ## What was considered

@@ -25,12 +25,12 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 6 entries under [[mapped]], 3 under [[unmapped]].
-fill_ratio          = 0.67
-fill_ratio_basis    = "6 [[mapped]] of 9 [[mapped]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 7 entries under [[mapped]], 3 under [[unmapped]].
+fill_ratio          = 0.70
+fill_ratio_basis    = "7 [[mapped]] of 10 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate and for cave-home-binary
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.67 / (0.67 + (1-0.67)*(1-1.00))
+honest_ratio        = 1.00  # 0.70 / (0.70 + (1-0.70)*(1-1.00))
 
 # ---- mapped (implemented and tested) -----------------------------------------
 
@@ -57,6 +57,10 @@ ours = "src/lib.rs::{new_password,random_characters,random}"
 [[mapped]]
 spec = "What is wrong and what to do about it as a sentence for the person at the hub, without what is in the file"
 ours = "src/lib.rs::SignInError"
+
+[[mapped]]
+spec = "After five wrong passwords from one address the next ones from there are looked at more slowly, up to one in ten seconds, and four of them wait at most. One rule for the page, where all addresses together have a pace as well, and one for the devices, which do not wait for each other"
+ours = "src/tries.rs::{Rule,Tries}, feature `tries`"
 
 # ---- unmapped (not in this crate) --------------------------------------------
 

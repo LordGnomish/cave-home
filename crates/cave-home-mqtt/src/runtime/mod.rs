@@ -79,6 +79,7 @@ use crate::v5::packet::{ConnAckV5, ConnectV5, DisconnectV5, PacketV5, PublishV5}
 use crate::v5::property::Property;
 use crate::v5::reason::ReasonCode;
 use accept::next_connection;
+use cave_home_sign_in::tries::Tries;
 use frame::{Inbound, read_frame_within, starts_with_connect, write_packet};
 use local::Departed;
 pub use local::{Accepted, LocalClient, LocalClientError, Publisher};
@@ -666,6 +667,8 @@ struct Hub {
     saver: tokio::sync::Mutex<()>,
     /// How many network connections there are.
     seats: Seats,
+    /// The passwords that are tried.
+    tries: Tries,
 }
 
 /// One `serve_*` call of a [`Server`], or the task of one connection, for
@@ -705,6 +708,7 @@ impl Hub {
             save_due: watch::Sender::new(None),
             saver: tokio::sync::Mutex::new(()),
             seats: Seats::default(),
+            tries: sign_in::tries(),
         })
     }
 
@@ -1043,7 +1047,7 @@ async fn read_stream<R>(
         }
         Ok(_) | Err(_) => return,
     };
-    let Some(admitted) = hub.connect(connect, tx, limits) else {
+    let Some(admitted) = hub.sign_in(connect, tx, limits).await else {
         return;
     };
     let registration = registration.insert(admitted);
@@ -1290,6 +1294,15 @@ impl Limits {
 /// with an interval says how much of it is left. One that has been sent
 /// already comes again however old it is (`[MQTT-4.3.3-7]`). Messages of 3.1.1
 /// clients do not expire, and to them the interval is not sent.
+///
+/// # Wrong passwords
+///
+/// After five wrong ones from one address the next password from there is looked
+/// at after a second, and each further one after twice as long, up to ten. A right
+/// one is the end of it, and so is a quarter of an hour without a wrong one. Four
+/// clients of an address can wait like that; one more is told at once that the
+/// server is busy. Clients at other addresses, and those that are connected, do
+/// not notice it.
 ///
 /// # The log
 ///

@@ -23,7 +23,7 @@ use cave_home_mqtt::v5::reason::ReasonCode;
 use futures_util::{SinkExt, StreamExt};
 use std::io::{self, ErrorKind};
 use std::net::SocketAddr;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
@@ -576,6 +576,28 @@ async fn websocket_refuses_bad_credentials_with_a_connack_and_closes() -> TestRe
         WsEvent::Packet(connack(ReasonCode::BadUserNameOrPassword))
     );
     assert_eq!(ws_next(&mut ws).await?, WsEvent::Close);
+    Ok(())
+}
+
+/// As on the other listeners: five are answered at once, and the next one after a
+/// second.
+#[tokio::test]
+async fn websocket_takes_its_time_after_five_wrong_passwords() -> TestResult {
+    let addr = ws_server(closed_broker()).await?;
+    let mut begun = Instant::now();
+    for number in 1..=6 {
+        if number == 6 {
+            begun = Instant::now();
+        }
+        let mut ws = ws_client(addr).await?;
+        ws.send(Message::Binary(frame(&connect("ws"))?)).await?;
+        assert_eq!(
+            ws_next(&mut ws).await?,
+            WsEvent::Packet(connack(ReasonCode::BadUserNameOrPassword))
+        );
+    }
+    // The second begins with the fifth answer, a moment before.
+    assert!(begun.elapsed() >= Duration::from_millis(500), "{begun:?}");
     Ok(())
 }
 

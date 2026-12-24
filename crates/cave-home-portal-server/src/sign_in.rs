@@ -23,8 +23,9 @@ use subtle::ConstantTimeEq;
 /// anywhere but at the hub, because no file and no page has anything made from
 /// the password alone; and the hub looks at two a second at most. Whoever
 /// tries for ten years without a pause finds it with a chance of 1 to 3.5
-/// million. The password for devices is twice as long: the broker does not
-/// count tries, and it is typed once for each device.
+/// million. The password for devices is twice as long: at their door the hub
+/// slows down each address, but not all together, and it is typed once for each
+/// device.
 ///
 /// One that a person has chosen is longer
 /// ([`LENGTHS`](cave_home_sign_in::LENGTHS)), because nobody chooses evenly.

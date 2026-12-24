@@ -1,5 +1,50 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Whoever was wrong several times waits before the next password is looked at.
+//!
+//! The rule is that of the page of the home ([`Rule::DEVICES`]), for one address and
+//! for all listeners of the server together. It is about the sign-in alone: who is
+//! connected does not notice it, nor does anybody at another address.
+//!
+//! The server forgets it when it ends. So a home that has been restarted lets all
+//! of its devices in at once.
+
+use super::{Hub, Limits, Outbox, Registration, log};
+use crate::v5::packet::{ConnAckV5, ConnectV5, PacketV5};
+use crate::v5::reason::ReasonCode;
+use cave_home_sign_in::tries::{Rule, Tried, Tries};
+
+/// The log hears of every wrong try from the listener
+/// ([`log::not_let_in`]), and not from here.
+pub(super) fn tries() -> Tries {
+    Tries::new(Rule::DEVICES, |_, _| {})
+}
+
+impl Hub {
+    /// [`Self::connect`], once the password of `connect` has its turn. If too many
+    /// wait at its address already, the client is told to come later, and nobody has
+    /// looked at the password.
+    pub(super) async fn sign_in(
+        &self,
+        connect: ConnectV5,
+        outbox: &Outbox,
+        limits: Limits,
+    ) -> Option<Registration> {
+        if let Ok(address) = log::FROM.try_with(|address| *address) {
+            let is_right = || self.enter(|state| state.broker.signs_in(&connect));
+            if self.tries.look_at(address, is_right).await == Tried::NotNow {
+                // 5.0 §3.2.2.2; in 3.1.1 it is Server unavailable (§3.2.2.3).
+                let _ = outbox.send(PacketV5::ConnAck(ConnAckV5 {
+                    session_present: false,
+                    reason_code: ReasonCode::ServerBusy,
+                    properties: vec![],
+                }));
+                outbox.close();
+                return None;
+            }
+        }
+        self.connect(connect, outbox, limits)
+    }
+}
 
 #[cfg(test)]
 mod tests {

@@ -172,6 +172,10 @@ spec = "MQTT §3.1.3.5/§3.1.3.6 username/password auth + topic ACL"
 ours = "src/broker/auth.rs::Authenticator"
 
 [[spec_section]]
+spec = "Who was wrong several times waits (no section: how fast passwords can be tried is the server's own affair): after five from one address the next one from there is looked at after a second, then after twice as long each time, up to ten. Four wait; one more is told that the server is busy (5.0 §3.2.2.2, 0x89; 3.1.1 §3.2.2.3, 0x03). Other addresses and connected clients do not wait"
+ours = "src/runtime/sign_in.rs, on cave-home-sign-in (feature `runtime`)"
+
+[[spec_section]]
 spec = "A client that is not let in because of its sign-in (no section: what a server writes to its log is its own affair): one line with the address it comes from, in 5.0 and 3.1.1, and nothing of what the client has sent; no line for a refusal that has another reason"
 ours = "src/runtime/mod.rs::Hub::enter + src/runtime/log.rs::not_let_in (feature `runtime`)"
 

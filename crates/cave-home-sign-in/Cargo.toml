@@ -24,7 +24,7 @@ tokio           = { version = "1", default-features = false, features = ["sync",
 
 [dev-dependencies]
 # `test-util` is the clock that tests can pause.
-tokio = { version = "1", default-features = false, features = ["macros", "rt", "test-util"] }
+tokio = { version = "1", default-features = false, features = ["macros", "rt", "rt-multi-thread", "test-util"] }
 
 [lints]
 workspace = true

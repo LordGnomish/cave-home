@@ -186,7 +186,7 @@ async fn read_ws<S>(
             match decode_v5_within(&buf, limits.decode) {
                 Ok((PacketV5::Connect(connect), used)) => {
                     buf.drain(..used);
-                    let Some(admitted) = hub.connect(connect, tx, limits) else {
+                    let Some(admitted) = hub.sign_in(connect, tx, limits).await else {
                         return;
                     };
                     due = admitted.keep_alive.after(Instant::now());

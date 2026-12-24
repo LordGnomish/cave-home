@@ -7,8 +7,8 @@
 //!
 //! - The tries of one address wait for each other. After five wrong ones there
 //!   is a pause before each, up to ten seconds ([`Rule::of_one_address`]).
-//! - The tries of all addresses wait for each other as well, in the order in
-//!   which they come. After twenty wrong ones two are looked at in a second
+//! - On the page the tries of all addresses wait for each other as well, in the
+//!   order in which they come. After twenty wrong ones two are looked at in a second
 //!   ([`Rule::of_all`]).
 //!
 //! An address has one try among those of all. So whoever wants to get in waits
@@ -26,6 +26,7 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::OwnedMutexGuard;
 use tokio::time::{Instant, sleep_until};
 
 /// How often a wrong password is looked at.
@@ -45,10 +46,14 @@ pub struct Rule {
     /// The tries that come from one address. They add up for those who share an
     /// address, because its tries are looked at one after the other.
     pub of_one_address: Pace,
-    /// The tries of all addresses together.
-    pub of_all: Pace,
+    /// The tries of all addresses together. `None` where no address waits for
+    /// another one.
+    pub of_all: Option<Pace>,
     /// The tries of one address that wait to be looked at. One more is told at
     /// once to try again in a moment.
+    ///
+    /// Without a pace of all together nobody waits at an address that has not
+    /// been wrong, and so many can come from there at once as there are.
     pub waiting_of_one_address: usize,
     /// The tries that wait altogether. While half of these places are taken an
     /// address has no second one, so that it takes many addresses, and not only
@@ -76,19 +81,36 @@ impl Rule {
             first_pause: Duration::from_secs(1),
             longest_pause: Duration::from_secs(10),
         },
-        of_all: Pace {
+        of_all: Some(Pace {
             free: 20,
             first_pause: Duration::from_millis(500),
             longest_pause: Duration::from_millis(500),
-        },
+        }),
         waiting_of_one_address: 4,
         waiting: 32,
+    };
+
+    /// The door for the devices.
+    ///
+    /// One address waits as on the page. All together do not: after a power cut
+    /// every device of the home comes at the same moment, and none is to wait
+    /// because of another one. Their password is twice as long as that of the
+    /// family, so that this makes no difference.
+    ///
+    /// A device takes a connection while it waits, and they are a quarter of
+    /// those from one address.
+    pub const DEVICES: Self = Self {
+        of_all: None,
+        waiting: 64,
+        ..Self::PEOPLE
     };
 }
 
 const _: () = {
     let people = Rule::PEOPLE;
-    assert!(people.of_one_address.free < people.of_all.free);
+    if let Some(of_all) = people.of_all {
+        assert!(people.of_one_address.free < of_all.free);
+    }
     assert!(people.waiting_of_one_address < people.waiting / 2);
 };
 
@@ -148,6 +170,11 @@ impl Past {
         Some(self.last? + pause.min(pace.longest_pause))
     }
 
+    /// Whether the next try has to wait.
+    fn is_slow(&self, pace: &Pace) -> bool {
+        !self.is_over(Instant::now()) && self.next(pace).is_some()
+    }
+
     /// Wait until the next try can be looked at.
     async fn turn(&mut self, pace: &Pace) {
         if self.is_over(Instant::now()) {
@@ -168,15 +195,19 @@ impl Past {
 #[derive(Default)]
 struct Lines {
     of_one: HashMap<IpAddr, Line>,
-    /// How many tries wait altogether.
+    /// How many tries have one of the places there are for all.
     waiting: usize,
 }
 
 /// The tries of one address.
 #[derive(Default)]
 struct Line {
-    /// How many of them wait.
+    /// How many of them have one of the places.
     waiting: usize,
+    /// How many there are, with a place or without.
+    here: usize,
+    /// Up to when the next one has to wait, if nobody is right before.
+    slow_until: Option<Instant>,
     turns: Arc<Turns>,
 }
 
@@ -185,16 +216,20 @@ struct Line {
 struct Place<'a> {
     lines: &'a Mutex<Lines>,
     address: IpAddr,
+    /// Whether it is one of those that there are only so many of.
+    is_one_of_few: bool,
     turns: Arc<Turns>,
 }
 
 impl Drop for Place<'_> {
     fn drop(&mut self) {
         let mut lines = self.lines.lock();
-        lines.waiting -= 1;
+        let place = usize::from(self.is_one_of_few);
+        lines.waiting -= place;
         // Nobody forgets an address while a try of it waits.
         if let Some(line) = lines.of_one.get_mut(&self.address) {
-            line.waiting -= 1;
+            line.waiting -= place;
+            line.here -= 1;
         }
     }
 }
@@ -231,31 +266,63 @@ impl Tries {
     /// for that has not tried, if the hub notices.
     pub async fn look_at(&self, address: IpAddr, is_right: impl FnOnce() -> bool + Send) -> Tried {
         let address = address.to_canonical();
-        let Some(place) = self.place(address) else {
+        let Some((place, mut of_one)) = self.first_in_line(address).await else {
             return Tried::NotNow;
         };
-        let mut of_one = place.turns.lock().await;
-        of_one.turn(&self.rule.of_one_address).await;
-        let mut of_all = self.of_all.lock().await;
-        of_all.turn(&self.rule.of_all).await;
-        let is_right = is_right();
+        let rule = &self.rule.of_one_address;
+        of_one.turn(rule).await;
+        let is_right = self.looked_at(is_right).await;
         let now = Instant::now();
-        if !is_right {
-            of_all.was_wrong(now);
-        }
-        drop(of_all);
-        if is_right {
+        let tried = if is_right {
             *of_one = Past::default();
-            return Tried::Right;
-        }
-        of_one.was_wrong(now);
-        self.say(address, &mut of_one, now);
-        let has_to_wait = of_one.next(&self.rule.of_one_address).is_some();
-        drop(of_one);
-        if has_to_wait {
-            Tried::WrongAgain
+            self.is_slow_until(address, None);
+            Tried::Right
         } else {
-            Tried::Wrong
+            of_one.was_wrong(now);
+            self.say(address, &mut of_one, now);
+            if of_one.next(rule).is_some() {
+                self.is_slow_until(address, Some(now + WRONG_TRIES_COUNT_FOR));
+                Tried::WrongAgain
+            } else {
+                Tried::Wrong
+            }
+        };
+        drop(of_one);
+        drop(place);
+        tried
+    }
+
+    /// Wait until nobody of `address` is in front any more. `None` if too many wait
+    /// already.
+    async fn first_in_line(&self, address: IpAddr) -> Option<(Place<'_>, OwnedMutexGuard<Past>)> {
+        loop {
+            let place = self.place(address)?;
+            let of_one = place.turns.clone().lock_owned().await;
+            if place.is_one_of_few || !of_one.is_slow(&self.rule.of_one_address) {
+                return Some((place, of_one));
+            }
+            // Others who came at the same moment were wrong, so this one needs one
+            // of the few places from now on.
+        }
+    }
+
+    /// Look at a try that has the turn of its address, when it has that of all.
+    async fn looked_at(&self, is_right: impl FnOnce() -> bool + Send) -> bool {
+        let Some(pace) = &self.rule.of_all else {
+            return is_right();
+        };
+        let mut of_all = self.of_all.lock().await;
+        of_all.turn(pace).await;
+        let is_right = is_right();
+        if !is_right {
+            of_all.was_wrong(Instant::now());
+        }
+        is_right
+    }
+
+    fn is_slow_until(&self, address: IpAddr, until: Option<Instant>) {
+        if let Some(line) = self.lines.lock().of_one.get_mut(&address) {
+            line.slow_until = until;
         }
     }
 
@@ -264,35 +331,42 @@ impl Tries {
     /// The second half of the places is for addresses that have none yet. So
     /// some that try again and again do not keep out all others.
     fn place(&self, address: IpAddr) -> Option<Place<'_>> {
+        let now = Instant::now();
         let mut lines = self.lines.lock();
-        let of_this = lines.of_one.get(&address).map(|line| line.waiting);
-        let most = match of_this {
-            None | Some(0) => self.rule.waiting,
-            Some(waiting) if waiting < self.rule.waiting_of_one_address => self.rule.waiting / 2,
-            Some(_) => return None,
+        let of_this = lines.of_one.get(&address);
+        let is_slow = of_this.and_then(|line| line.slow_until);
+        let is_one_of_few = self.rule.of_all.is_some() || is_slow.is_some_and(|until| now < until);
+        let is_new = of_this.is_none();
+        let most = match of_this.map_or(0, |line| line.waiting) {
+            0 => self.rule.waiting,
+            waiting if waiting < self.rule.waiting_of_one_address => self.rule.waiting / 2,
+            _ => 0,
         };
-        if lines.waiting >= most {
+        if is_one_of_few && lines.waiting >= most {
             return None;
         }
-        if of_this.is_none() && lines.of_one.len() >= REMEMBERED_ADDRESSES {
+        if is_new && lines.of_one.len() >= REMEMBERED_ADDRESSES {
             // Whoever tried longest ago is forgotten, but nobody who waits.
             let last = |(address, line): (&IpAddr, &Line)| {
                 let last = line.turns.try_lock().ok()?.last;
-                (line.waiting == 0).then_some((last, *address))
+                (line.here == 0).then_some((last, *address))
             };
             let oldest = lines.of_one.iter().filter_map(last).min();
             if let Some((_, address)) = oldest {
                 lines.of_one.remove(&address);
             }
         }
-        lines.waiting += 1;
+        let place = usize::from(is_one_of_few);
+        lines.waiting += place;
         let line = lines.of_one.entry(address).or_default();
-        line.waiting += 1;
+        line.waiting += place;
+        line.here += 1;
         let turns = line.turns.clone();
         drop(lines);
         Some(Place {
             lines: &self.lines,
             address,
+            is_one_of_few,
             turns,
         })
     }
@@ -632,6 +706,83 @@ mod tests {
         drop(waits);
         waited(&tries, computer(3 * many), false).await;
         assert!(!is_known(9999));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn devices_do_not_wait_for_each_other() {
+        let tries = Tries::new(Rule::DEVICES, |_, _| {});
+        for number in 0..100 {
+            assert_eq!(waited(&tries, computer(number), false).await, 0);
+        }
+        for _ in 0..7 {
+            waited(&tries, computer(1), false).await;
+        }
+        assert_eq!(waited(&tries, computer(1), false).await, 8000);
+        assert_eq!(waited(&tries, computer(2), true).await, 0);
+    }
+
+    /// Have sixty-four try at the same moment on several processors, each for a
+    /// while, and return what has become of them.
+    async fn a_crowd(tries: &Arc<Tries>, is_right: bool) -> Vec<Tried> {
+        let mut crowd = JoinSet::new();
+        for _ in 0..64 {
+            let tries = tries.clone();
+            crowd.spawn(async move {
+                let look = || {
+                    std::thread::sleep(Duration::from_millis(2));
+                    is_right
+                };
+                let outcome = tries.look_at(computer(1), look);
+                // Those who have to wait are left out.
+                timeout(Duration::from_millis(700), outcome)
+                    .await
+                    .unwrap_or(Tried::WrongAgain)
+            });
+        }
+        crowd.join_all().await
+    }
+
+    /// The devices of a bridge have one address.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn many_devices_can_come_from_one_address_at_once() {
+        let tries = Arc::new(Tries::new(Rule::DEVICES, |_, _| {}));
+        let crowd = a_crowd(&tries, true).await;
+        assert_eq!(crowd, [Tried::Right; 64]);
+        // The same once somebody there was wrong for long, and right in the end.
+        for _ in 0..5 {
+            tries.look_at(computer(1), || false).await;
+        }
+        assert_eq!(tries.look_at(computer(1), || true).await, Tried::Right);
+        let crowd = a_crowd(&tries, true).await;
+        assert_eq!(crowd, [Tried::Right; 64]);
+    }
+
+    /// A quarter of an hour later nothing is left of it.
+    #[tokio::test(start_paused = true)]
+    async fn wrong_tries_of_devices_are_forgotten_as_well() {
+        let tries = Tries::new(Rule::DEVICES, |_, _| {});
+        for _ in 0..12 {
+            waited(&tries, computer(1), false).await;
+        }
+        advance(WRONG_TRIES_COUNT_FOR).await;
+        assert_eq!(waited(&tries, computer(1), true).await, 0);
+    }
+
+    /// When all of them are wrong no more than four wait, as when they come one
+    /// after the other.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_crowd_that_is_wrong_does_not_wait_in_a_long_line() {
+        let tries = Arc::new(Tries::new(Rule::DEVICES, |_, _| {}));
+        let crowd = a_crowd(&tries, false).await;
+        let count = |what| crowd.iter().filter(|tried| **tried == what).count();
+        assert_eq!(count(Tried::Wrong), 4);
+        // The fifth, and the four that wait.
+        assert_eq!(count(Tried::WrongAgain), 1 + 4);
+        assert_eq!(count(Tried::NotNow), 64 - 9);
+        let lines = tries.lines.lock();
+        let line = lines.of_one.get(&computer(1));
+        assert_eq!((lines.waiting, line.map(|line| line.here)), (0, Some(0)));
+        drop(lines);
     }
 
     #[tokio::test(start_paused = true)]
