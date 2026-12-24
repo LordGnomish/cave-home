@@ -21,8 +21,8 @@
 //! - without anything from before, the home starts without that section. In
 //!   `homeassistant` the fields that are right count then: they have nothing to
 //!   do with one another;
-//! - a file in which nobody can tell where a section begins is as a whole what it
-//!   was before.
+//! - a file in which nobody can tell where a section begins, or what is in its
+//!   packages, is as a whole what it was before.
 //!
 //! For that the home keeps a copy of the sections that were all right in
 //! [`COPY_NAME`], for its owner only. It has the names of the secrets in it and
@@ -66,6 +66,10 @@ const HOME: &str = "homeassistant";
 
 /// The section with the rules.
 const RULES: &str = "automation";
+
+/// The sections that have a file of their own when nobody has written one. A
+/// package can have some of them without taking that file out.
+const USUAL: [(&str, &str); 1] = [(RULES, automations::FILE_NAME)];
 
 /// What the copy begins with.
 const ABOUT_THE_COPY: &str = "\
@@ -214,10 +218,11 @@ impl Reading {
             good: Vec::new(),
             devices: None,
         };
-        match Configuration::read(folder) {
+        match Configuration::read_with(folder, &USUAL) {
             Ok(None) => {}
-            Ok(Some(now)) => {
+            Ok(Some(mut now)) => {
                 reading.state = State::Read;
+                reading.said = std::mem::take(&mut now.notes);
                 reading.now = Arc::new(now);
             }
             Err(problems) => {
@@ -600,10 +605,12 @@ impl Reading {
         lines
     }
 
-    /// Whoever has had rules before looks for them in the file they are in.
+    /// Whoever has had rules before looks for them in the file they are in. While the
+    /// home goes on with what it had before, that is said of all of it.
     fn not_read(&self) -> Option<String> {
         let own_file = self.folder.join(automations::FILE_NAME);
-        (!self.has_its_rules_in(&own_file) && own_file.is_file()).then(|| {
+        let is_read = self.state == State::Before || self.has_its_rules_in(&own_file);
+        (!is_read && own_file.is_file()).then(|| {
             format!(
                 "{} is not read, because `{RULES}` in {FILE_NAME} says which rules your home \
                  follows",

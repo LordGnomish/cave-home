@@ -30,13 +30,12 @@ pub struct HomeSettings {
 }
 
 /// What Home Assistant has as well, and this home does nothing with yet.
-const UNUSED: [&str; 14] = [
+const UNUSED: [&str; 13] = [
     "country",
     "currency",
     "customize",
     "customize_domain",
     "customize_glob",
-    "packages",
     "media_dirs",
     "allowlist_external_dirs",
     "whitelist_external_dirs",
