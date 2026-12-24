@@ -397,7 +397,10 @@ impl History {
         at_time(&self.descriptions(id), at).cloned()
     }
 
-    pub(super) fn descriptions(&self, id: &str) -> Vec<(i64, Arc<Description>)> {
+    /// What was known about the entity `id`, each with the time from which it was
+    /// known, in their order.
+    #[must_use]
+    pub fn descriptions(&self, id: &str) -> Vec<(i64, Arc<Description>)> {
         self.one(id).descriptions()
     }
 }

@@ -4,7 +4,7 @@
 use crate::Refused;
 use crate::home::Inner;
 use cave_home_automation::State;
-use cave_home_core::{AreaEntry, DeviceEntry, RegistryEntry};
+use cave_home_core::{AreaEntry, DeviceEntry, DeviceInfo, RegistryEntry};
 use std::collections::BTreeSet;
 
 /// The states of the entities ([`Home::states`](crate::Home::states)): to
@@ -113,6 +113,16 @@ impl Devices<'_> {
     #[must_use]
     pub fn get(&self, id: &str) -> Option<DeviceEntry> {
         self.0.known.read().devices.get(id)
+    }
+
+    /// The device that the home takes `device` for, by its identifiers and its
+    /// connections: the one that a new entity with this device would belong to.
+    ///
+    /// Whoever looks for one device asks this and not for the [list](Self::list),
+    /// which is a copy of all of them.
+    #[must_use]
+    pub fn find(&self, device: &DeviceInfo) -> Option<DeviceEntry> {
+        self.0.known.read().device_of(device)
     }
 
     /// Call the device `id` by `name`, or with `None` what it calls itself.

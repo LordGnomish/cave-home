@@ -152,17 +152,10 @@ impl Known {
         }
         // Not in what is read from the file: two devices of a home that has
         // both forms would be one, and that is a damaged file.
-        for (kind, address) in &mut info.connections {
-            if kind == "mac" {
-                *address = in_one_form(address);
-            }
+        for connection in &mut info.connections {
+            *connection = one_connection(connection);
         }
-        let identifiers = info.identifiers.iter();
-        let connections = info.connections.iter();
-        let known = identifiers
-            .map(|identifier| self.device_with(Some(identifier), None))
-            .chain(connections.map(|connection| self.device_with(None, Some(connection))))
-            .find_map(|device| device);
+        let known = self.device_of(&info).map(|device| device.id);
         let before = if known.is_some() {
             None
         } else {
@@ -204,6 +197,20 @@ impl Known {
     /// `room`, unless there is no such room any more.
     fn if_there(&self, room: Option<String>) -> Option<String> {
         room.filter(|id| self.areas.get(id).is_some())
+    }
+
+    /// The device that the home takes `info` for: the first of its identifiers
+    /// that is known says which one, and then the first of its connections.
+    pub fn device_of(&self, info: &DeviceInfo) -> Option<DeviceEntry> {
+        let identifiers = info.identifiers.iter();
+        let connections = info.connections.iter().map(one_connection);
+        let device = |identifiers: BTreeSet<Identity>, connections: BTreeSet<Identity>| {
+            self.devices.get_device(&identifiers, &connections)
+        };
+        identifiers
+            .map(|one| device(BTreeSet::from([one.clone()]), BTreeSet::new()))
+            .chain(connections.map(|one| device(BTreeSet::new(), BTreeSet::from([one]))))
+            .find_map(|device| device)
     }
 
     /// The id of the device with this identifier or this connection.
@@ -685,6 +692,16 @@ impl Known {
         self.names.insert(made, stored.name.clone());
         Some(())
     }
+}
+
+/// `connection` as the home keeps it.
+fn one_connection((kind, address): &Identity) -> Identity {
+    let address = if kind == "mac" {
+        in_one_form(address)
+    } else {
+        address.clone()
+    };
+    (kind.clone(), address)
 }
 
 /// An address in the network as `00:00:5e:00:53:01`, if it is written in one of the

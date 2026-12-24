@@ -637,3 +637,45 @@ fn what_was_taken_for_one_device_becomes_two() -> TestResult {
     assert_eq!(names, BTreeSet::from([None, Some("Module")]));
     Ok(())
 }
+
+/// An adapter asks for the one device it means, and finds the one that the home
+/// would take it for.
+#[test]
+fn a_device_is_found_by_what_it_is_known_by() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let name = |name: &str| ("test".to_owned(), name.to_owned());
+    let address = |address: &str| ("mac".to_owned(), address.to_owned());
+    let known = |identifiers: &[&str], connections: &[&str]| DeviceInfo {
+        identifiers: identifiers.iter().map(|one| name(one)).collect(),
+        connections: connections.iter().map(|one| address(one)).collect(),
+        ..DeviceInfo::default()
+    };
+    let lamp = known(&["lamp", "old lamp"], &["00:00:5E:00:53:01"]);
+    for (id, device) in [("1", lamp), ("2", known(&["plug"], &[]))] {
+        let entity = NewEntity {
+            device: Some(device),
+            ..entity("light", id, id)
+        };
+        home.add_entity(entity, None)?;
+    }
+    let found = |device: &DeviceInfo| {
+        let device = home.devices().find(device)?;
+        let mut names = device.identifiers.into_iter().map(|(_, name)| name);
+        names.next()
+    };
+    let is = |name: &str| Some(name.to_owned());
+    assert_eq!(found(&known(&["old lamp"], &[])), is("lamp"));
+    assert_eq!(found(&known(&["plug"], &[])), is("plug"));
+    // In whichever way the address is written.
+    for address in ["00:00:5e:00:53:01", "00-00-5E-00-53-01", "00005e005301"] {
+        assert_eq!(found(&known(&["new"], &[address])), is("lamp"), "{address}");
+    }
+    // What it is called counts before its address, and the first name first.
+    let both = known(&["new", "plug", "lamp"], &["00:00:5e:00:53:01"]);
+    assert_eq!(found(&both), is("plug"));
+    let nobody = known(&["new"], &["00:00:5e:00:53:02"]);
+    assert_eq!(found(&nobody), None);
+    assert_eq!(found(&DeviceInfo::default()), None);
+    Ok(())
+}

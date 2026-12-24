@@ -1260,6 +1260,11 @@ nav a[aria-current] {
   text-align: right;
 }
 
+.energy table caption {
+  color: var(--quiet);
+  text-align: right;
+}
+
 .energy th:first-child {
   text-align: left;
 }

@@ -645,15 +645,7 @@ impl Devices {
 
     /// `device` as the home has it, if it does.
     fn known(&self, device: &DeviceInfo) -> Option<DeviceEntry> {
-        let devices = self.home.devices().list();
-        devices.into_iter().find(|known| {
-            let mut identifiers = device.identifiers.iter();
-            identifiers.any(|name| known.identifiers.contains(name))
-                || device
-                    .connections
-                    .iter()
-                    .any(|name| known.connections.contains(name))
-        })
+        self.home.devices().find(device)
     }
 
     /// The room `device` is in, or will be once the home knows it.
