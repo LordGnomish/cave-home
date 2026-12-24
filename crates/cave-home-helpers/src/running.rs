@@ -405,18 +405,18 @@ impl Running {
 
     /// Tell the home what has become of `unit`. The turn is ours.
     pub fn tell(self: &Arc<Self>, unit: &Arc<Unit>, done: Done, context: &Context) {
-        let (shown, due) = {
+        let (told, due) = {
             let helper = unit.helper.lock();
-            (done.write.then(|| helper.shown()), helper.due())
+            let told = done.write.then(|| (helper.shown(), helper.kept()));
+            (told, helper.due())
         };
         self.wait_for(unit, due);
-        if let Some(shown) = shown {
-            let mut attributes = shown.attributes.clone();
+        if let Some((shown, kept)) = told {
+            let (state, mut attributes) = (shown.state, shown.attributes);
             if let Some(icon) = &unit.thing.lock().icon {
                 attributes.insert("icon".to_owned(), json!(icon));
             }
-            let state = shown.state.clone();
-            if !unit.thing.lock().is_made && self.memory.set(&unit.id, shown) {
+            if !unit.thing.lock().is_made && self.memory.set(&unit.id, kept) {
                 self.is_due();
             }
             if let Err(error) = self.home.report(&unit.entity_id, &state, attributes) {

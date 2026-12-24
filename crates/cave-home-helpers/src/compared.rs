@@ -243,7 +243,8 @@ fn play(case: &Value) -> Result<Value, Box<dyn Error>> {
             let config = read(text).map_err(|problems| problems[0].to_string())?;
             played.load(config, &nothing)?;
         } else if let Some(seconds) = step["restart"].as_f64() {
-            let text = step["config"].as_str().or(case["config"].as_str());
+            let text = step["config"].as_str();
+            let text = text.or_else(|| case["config"].as_str());
             let config = read(text.ok_or("no config")?);
             let config = config.map_err(|problems| problems[0].to_string())?;
             played.restart(seconds, config)?;
@@ -329,12 +330,22 @@ fn helpers_do_what_they_do_in_home_assistant() -> TestResult {
     let mut others = Vec::new();
     for case in cases.as_array().into_iter().flatten() {
         let name = case["name"].as_str().ok_or("no name")?;
-        let (here, mut there) = (play(case)?, &there[name]);
+        let (mut here, mut there) = (play(case)?, there[name].clone());
+        // Nobody knows who comes first when all of them are asked at once.
+        for step in [&mut here, &mut there]
+            .into_iter()
+            .filter_map(Value::as_array_mut)
+            .flatten()
+        {
+            if let Some(events) = step["events"].as_array_mut() {
+                events.sort_by_key(ToString::to_string);
+            }
+        }
         if let Some(own) = case.get("here") {
-            if own == there {
+            if *own == there {
                 others.push(format!("{name}: it is {own} there as well"));
             }
-            there = own;
+            there.clone_from(own);
         }
         if let (Some(here), Some(there)) = (here.as_array(), there.as_array()) {
             for (number, (here, there)) in here.iter().zip(there).enumerate() {
@@ -358,7 +369,7 @@ fn helpers_do_what_they_do_in_home_assistant() -> TestResult {
                 continue;
             }
         }
-        if here != *there {
+        if here != there {
             others.push(format!("{name}: {here}, there {there}"));
         }
     }
@@ -448,14 +459,31 @@ fn every_setting_and_every_service_is_here() -> TestResult {
             if name == "reload" {
                 continue;
             }
+            // Two are for no scene in particular, and one is offered by itself.
+            let is_taken = |field: &&Value| {
+                let field = field.as_str().unwrap_or_default();
+                let data = json!({ field: "x" });
+                let told = match name.as_str() {
+                    "apply" => scene::applied(&data).err(),
+                    _ => scene::created(&data).err(),
+                };
+                !told.unwrap_or_default().contains("does not take")
+            };
             let services = kind.services.iter();
             let mut services = services.filter(|service| service.name == name.as_str());
-            let ours: Option<Vec<&str>> = services.next().map(|service| {
-                let mut takes = service.takes.to_vec();
-                takes.sort_unstable();
-                takes
-            });
-            if ours.map(|takes| json!(takes)).as_ref() != Some(takes) {
+            let ours = match (domain.as_str(), name.as_str()) {
+                ("scene", "delete") => Some(json!([])),
+                ("scene", "apply" | "create") => {
+                    let fields = takes.as_array().into_iter().flatten();
+                    Some(fields.filter(is_taken).cloned().collect())
+                }
+                _ => services.next().map(|service| {
+                    let mut takes = service.takes.to_vec();
+                    takes.sort_unstable();
+                    json!(takes)
+                }),
+            };
+            if ours.as_ref() != Some(takes) {
                 others.push(format!("{domain}.{name}, {takes}"));
             }
         }

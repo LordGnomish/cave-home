@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The kinds of helpers, each as Home Assistant has it (release 2026.5.2,
-//! `components/<kind>/__init__.py`).
+//! The kinds of helpers, each as Home Assistant has it (`components/<kind>/`).
 //!
 //! A [`Helper`] knows its settings and what it is worth, and nothing of a
 //! home: it is given the time and what somebody asks of it, and says what has

@@ -45,6 +45,12 @@ input_datetime:
     has_date: false
 ```
 
+A number can have a `device_class`, which says what is measured: `temperature` or
+`power`, with a unit that goes with it. A temperature in `°F` is shown and set
+in `°C`, as every temperature in your home. A text can have a `pattern`, a
+regular expression that it has to begin with: `"[0-9]{4}$"` takes four digits.
+What does not fit is not taken, and the log says so.
+
 A rule sets them with `input_boolean.turn_on`, `input_button.press`,
 `input_number.set_value`, `input_select.select_option`, `input_text.set_value`
 and `input_datetime.set_datetime`.
@@ -80,11 +86,13 @@ schedule:
       - {from: "18:00", to: "18:30"}
 ```
 
-A counter has `counter.increment`, `counter.decrement` and `counter.reset`; a
-timer `timer.start`, `timer.pause`, `timer.cancel` and `timer.finish`. When a
-timer is over, the event `timer.finished` starts a rule. With `restore: true`
-it goes on after a restart, and if it was over in the meantime, the rule hears
-that then. A plan is `on` during its times.
+A counter has `counter.increment`, `counter.decrement` and `counter.reset`, and
+counts below nought as well unless `minimum` says something else. A timer has
+`timer.start`, `timer.pause`, `timer.cancel` and `timer.finish`, and
+`timer.change` gives a running one more time or less. When a timer is over, the
+event `timer.finished` starts a rule. With `restore: true` it goes on after a
+restart, and if it was over in the meantime, the rule hears that then. A plan is
+`on` during its times.
 
 ## A scene
 

@@ -5,9 +5,11 @@
 # cave-home-hub; the steps of scripts are read and run by cave-home-automation.
 #
 # Port method: a behavioural reimplementation. The behaviour was read in the
-# source of release 2026.5.2 (Apache-2.0), and the module that depends on it
-# names the file. `tools/compare.py` plays the homes of `tests/compared` in that
-# release and writes down what it shows; the tests compare with that.
+# source (Apache-2.0), and the module that depends on it names the file.
+# `tools/compare.py` plays the homes of `tests/compared` in the release below and
+# writes down what it shows; the tests compare with that, and fail when the answers
+# are from another release. What a home here does otherwise on purpose stands in
+# its case.
 
 [crate]
 name             = "cave-home-helpers"
@@ -18,11 +20,11 @@ port_method      = "behavioural reimplementation (read in the source of the rele
 upstream_license = "Apache-2.0"
 adr              = "ADR-035"
 spec_sources     = [
-    "home-assistant/core 2026.5.2, homeassistant/components/{input_boolean,input_button,input_number,input_select,input_text,input_datetime,counter,timer,schedule}/__init__.py — settings, states, attributes, services, events, what comes back after a start",
-    "home-assistant/core 2026.5.2, homeassistant/components/select/__init__.py, button/__init__.py — the next option, the time of a press",
-    "home-assistant/core 2026.5.2, homeassistant/components/homeassistant/scene.py, scene/__init__.py, */reproduce_state.py — scenes, and the services they call",
-    "home-assistant/core 2026.5.2, homeassistant/components/script/{__init__,config}.py, helpers/script.py — scripts, their modes, a script that asks for itself",
-    "home-assistant/core 2026.5.2, homeassistant/helpers/{restore_state,collection,service,config_validation,event}.py, util/dt.py — what is remembered, a reload, whom a call is for, values, moments",
+    "home-assistant/core 2026.12.3, homeassistant/components/{input_boolean,input_button,input_number,input_select,input_text,input_datetime,counter,timer,schedule}/ — settings, states, attributes, services, events, what comes back after a start",
+    "home-assistant/core 2026.12.3, homeassistant/components/{select,button,number}/ — the next option, the time of a press, a number in another unit",
+    "home-assistant/core 2026.12.3, homeassistant/components/homeassistant/scene.py, scene/__init__.py, */reproduce_state.py — scenes, and the services they call",
+    "home-assistant/core 2026.12.3, homeassistant/components/script/{__init__,config}.py, helpers/script.py — scripts, their modes, a script that asks for itself",
+    "home-assistant/core 2026.12.3, homeassistant/helpers/{restore_state,collection,service,config_validation,event}.py, util/dt.py — what is remembered, a reload, whom a call is for, values, moments",
     "PyYAML 6.0.3, yaml/resolver.py — what a text without quotes means in YAML 1.1",
     "docs/adr/ADR-035-one-home-core.md — one bus, one state machine; a device says what its state is",
     "docs/adr/ADR-007-grandma-friendly-ux.md — plain words",
@@ -46,8 +48,8 @@ upstream = "homeassistant/components/input_boolean, input_button"
 ours     = "src/kinds/{boolean,button}.rs"
 
 [[mapped]]
-upstream = "homeassistant/components/input_number, input_text"
-ours     = "src/kinds/{number,text}.rs"
+upstream = "homeassistant/components/input_number, input_text — also the units that go with a `device_class`, and the `pattern` of a text"
+ours     = "src/kinds/{number,text}.rs, and src/units/ of cave-home-hub"
 
 [[mapped]]
 upstream = "homeassistant/components/input_select"
@@ -79,7 +81,7 @@ ours     = "src/reach.rs"
 
 [[mapped]]
 upstream = "homeassistant/components/script + helpers/script.py::Script (modes, max, max_exceeded, last_triggered, recursion)"
-ours     = "src/{script,steps,acting}.rs. Other than there, script.turn_on of a script that runs already returns at once and not when that run ends, and scripts that begin one another for ever without a wait end"
+ours     = "src/{script,steps,acting}.rs. Other than there, scripts that begin one another for ever without a wait end"
 
 [[mapped]]
 upstream = "homeassistant/helpers/restore_state.py"
@@ -111,9 +113,9 @@ priority = "phase-1b"
 note     = "Refused with a sentence until the runner of cave-home-automation has variables."
 
 [[unmapped]]
-area     = "The attribute last_action of a script"
+area     = "The attribute last_action of a script, and `run_id` in the event script_started"
 priority = "phase-1b"
-note     = "The runner does not say which step runs."
+note     = "The runner does not say which step runs, and nobody keeps what a run has done (`trace`), which that number leads to."
 
 [[unmapped]]
 area     = "Blueprints of scripts"
@@ -153,7 +155,12 @@ note     = "A state that is written again as it was is state_reported here. It m
 [[unmapped]]
 area     = "Scenes for alarm_control_panel, alert, automation, group, humidifier, media_player, remote, vacuum, water_heater"
 priority = "phase-1b"
-note     = "The home has none of them yet. The log says that a scene leaves them as they are."
+note     = "The home has no alerts and no remotes. The log says that a scene leaves all of them as they are."
+
+[[unmapped]]
+area     = "A date by its week or by the day of the year, `2026-W10-4` say"
+priority = "phase-3"
+note     = "Home Assistant reads both with ciso8601. Nobody writes a date for a helper like that."
 
 [[unmapped]]
 area     = "Scenes of other platforms in the section `scene`"

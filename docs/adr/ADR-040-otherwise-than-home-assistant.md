@@ -89,9 +89,9 @@ own and is not compared here.
 | A day without a sunrise or a sunset | the condition ends in an error | the bound that is not there is not met; where the clocks are a day ahead of the sun, it is today's sunset and not tomorrow's | `automation/src/automation/places.rs` |
 | Calendar triggers | look every 15 minutes | every minute: a new event may begin soon | `automation/src/automation/watch/calendars.rs` |
 | `on` where a text belongs, `delay: 5:00`, `code: 0123` | YAML makes `True`, 300 and 83 of them | the person is asked for quotes: it can mean two things | `automation/src/rules/mod.rs`, `helpers/src/reader.rs` |
-| `script.turn_on` for a script that runs already and cannot run once more | returns when that run ends | returns at once: nothing has begun that it could wait for | `helpers/src/acting.rs` |
-| Scripts that start each other a hundred times in five seconds | go on for ever | end, with a line in the log | `helpers/src/script.rs` |
-| A scene of `scene.create` when the files are read again | is gone | is still there | `helpers/src/scene.rs` |
+| Scripts that start each other a hundred times in five seconds (there 2026.12.3) | go on for ever | end, with a line in the log | `helpers/src/script.rs` |
+| A scene of `scene.create` when the files are read again (there 2026.12.3) | is gone | is still there | `helpers/src/scene.rs` |
+| A text whose `pattern` nobody can read (there 2026.12.3) | is in the home, and every call for it is an error | is a mistake in the file | `helpers/src/kinds/text.rs` |
 | The values of helpers | saved every 15 minutes and at the stop | a second after a change, and every minute while changes go on: a power failure must not take back what somebody has set | `helpers/src/memory.rs` |
 
 ### Groups

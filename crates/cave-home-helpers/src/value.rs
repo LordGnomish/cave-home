@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What Home Assistant takes for a yes, a number, a text or a time
-//! (`helpers/config_validation.py` and `util/dt.py`, release 2026.5.2): the
-//! same for a setting in a file and for what a service is given.
+//! (`helpers/config_validation.py` and `util/dt.py`): the same for a setting in a
+//! file and for what a service is given.
 
 use serde_json::Value;
 use time::{Date, Duration, Month, PrimitiveDateTime, Time, UtcOffset};
@@ -80,7 +80,9 @@ pub fn python(number: f64) -> String {
 
 /// `cv.icon`: the picture `lamp` of the set `mdi` is `mdi:lamp`.
 pub fn icon(value: &Value) -> Option<String> {
-    text(value).filter(|icon| icon.contains(':'))
+    let text = text(value)?;
+    let icon = text.trim();
+    (icon.contains(':') && !icon.contains(char::is_whitespace)).then(|| icon.to_owned())
 }
 
 /// `cv.time_period`: `1:30` is an hour and a half, `1:30:15` has seconds, a
@@ -160,11 +162,18 @@ pub fn date(text: &str) -> Option<Date> {
 }
 
 /// `dt_util.parse_datetime`: a date, `T` or a space, a time, and perhaps how
-/// far it is from UTC. A date alone is its midnight.
+/// far it is from UTC. A date alone is its midnight. The signs between the numbers
+/// can all be left out, as in a calendar: `20261224T073000`.
 pub fn date_time(text: &str) -> Option<(PrimitiveDateTime, Option<UtcOffset>)> {
+    let date = |text: &str| match pairs(text)?.as_slice() {
+        [century, year, month, day] => date(&format!("{century:02}{year:02}-{month}-{day}")),
+        _ => None,
+    };
+    let date = |text: &str| self::date(text).or_else(|| date(text));
     let Some((day, rest)) = text.split_once(['T', ' ']) else {
         return Some((PrimitiveDateTime::new(date(text)?, Time::MIDNIGHT), None));
     };
+    let is_short = !day.contains('-');
     let day = date(day)?;
     let (clock, offset) = if let Some(clock) = rest.strip_suffix('Z') {
         (clock, Some(UtcOffset::UTC))
@@ -174,30 +183,55 @@ pub fn date_time(text: &str) -> Option<(PrimitiveDateTime, Option<UtcOffset>)> {
     } else {
         (rest, None)
     };
-    let (clock, fraction) = clock.split_once('.').unwrap_or((clock, ""));
-    let time = time_of_day(clock).filter(|_| clock.matches(':').count() <= 2)?;
-    let micros = if fraction.is_empty() {
-        0
-    } else {
-        let digits: String = fraction.chars().chain("00000".chars()).take(6).collect();
-        fraction.bytes().all(|b| b.is_ascii_digit()).then_some(())?;
-        digits.parse().ok()?
+    (!clock.contains(char::is_whitespace)).then_some(())?;
+    let (clock, fraction) = match clock.split_once(['.', ',']) {
+        Some((clock, fraction)) => (clock, Some(fraction)),
+        None => (clock, None),
+    };
+    let (time, has_seconds) = match pairs(clock).as_deref() {
+        Some([hour]) => (Time::from_hms(*hour, 0, 0).ok()?, false),
+        Some([hour, minute]) if is_short => (Time::from_hms(*hour, *minute, 0).ok()?, false),
+        Some([hour, minute, second]) if is_short => {
+            (Time::from_hms(*hour, *minute, *second).ok()?, true)
+        }
+        _ if is_short => return None,
+        _ => {
+            let colons = clock.matches(':').count();
+            (time_of_day(clock).filter(|_| colons <= 2)?, colons == 2)
+        }
+    };
+    let micros = match fraction {
+        None => 0,
+        Some(fraction) => {
+            let is_right = has_seconds && fraction.bytes().all(|b| b.is_ascii_digit());
+            (is_right && !fraction.is_empty()).then_some(())?;
+            let digits: String = fraction.chars().chain("00000".chars()).take(6).collect();
+            digits.parse().ok()?
+        }
     };
     let time = time.replace_microsecond(micros).ok()?;
     Some((PrimitiveDateTime::new(day, time), offset))
 }
 
-/// `+03:00`, `+0300` or `+03`.
+/// The numbers in `text`, which has nothing but digits, two for each: `0730` is
+/// 7 and 30.
+fn pairs(text: &str) -> Option<Vec<u8>> {
+    let is_right = text.len() % 2 == 0 && text.bytes().all(|b| b.is_ascii_digit());
+    (is_right && !text.is_empty()).then_some(())?;
+    let digits = text.as_bytes().chunks(2);
+    let numbers = digits.map(|pair| pair.iter().fold(0, |all, digit| all * 10 + (digit - b'0')));
+    Some(numbers.collect())
+}
+
+/// `+03:00`, `+0300` or `+03`, and with seconds in a zone of long ago.
 fn utc_offset(text: &str) -> Option<UtcOffset> {
-    let sign: i8 = if text.starts_with('-') { -1 } else { 1 };
-    let digits = text.get(1..)?.replacen(':', "", 1);
-    let (hours, minutes) = match digits.len() {
-        2 => (digits.as_str(), "0"),
-        4 => digits.split_at_checked(2)?,
-        _ => return None,
-    };
-    let (hours, minutes): (i8, i8) = (hours.parse().ok()?, minutes.parse().ok()?);
-    UtcOffset::from_hms(sign * hours, sign * minutes, 0).ok()
+    let sign = if text.starts_with('-') { -1 } else { 1 };
+    let digits: String = text.get(1..)?.split(':').collect();
+    let parts = pairs(&digits).filter(|parts| parts.len() <= 3)?;
+    let seconds = [3600, 60, 1].into_iter().zip(parts);
+    let seconds: i32 = seconds.map(|(length, part)| length * i32::from(part)).sum();
+    let offset = (seconds < 86_400).then_some(sign * seconds)?;
+    UtcOffset::from_whole_seconds(offset).ok()
 }
 
 /// A number for a state or an attribute, with the point Python gives it.
