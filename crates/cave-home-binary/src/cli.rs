@@ -2646,8 +2646,30 @@ mod tests {
         Ok(())
     }
 
-    /// The program has no cameras and no voice control yet
-    /// (`crate::server::starts`).
+    /// What needs no line in the settings, by the first table of
+    /// `docs/devices/README.md`.
+    #[test]
+    fn the_page_of_the_settings_says_what_is_there_without_them() -> TestResult {
+        let page = help_text(Some("check-config"));
+        let page = page.split_whitespace().collect::<Vec<_>>().join(" ");
+        let (_, without) = page.split_once("Without the file ").ok_or("no such part")?;
+        let (without, _) = without.split_once(". ").ok_or("no end")?;
+        for expected in ["Tasmota", "introduce themselves", "Hue", "Matter", "rules"] {
+            assert!(without.contains(expected), "{expected}: {without}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_page_of_run_says_how_more_than_lamps_gets_into_the_home() -> TestResult {
+        let page = help_text(Some("run"));
+        let (intro, _) = page.split_once("Options:").ok_or("no options")?;
+        assert!(intro.contains("`cave-home found`"), "{intro}");
+        Ok(())
+    }
+
+    /// The program has cameras of UniFi without their pictures, and no voice
+    /// control yet (`crate::server::starts`).
     #[test]
     fn the_page_of_run_does_not_promise_what_is_not_there_yet() -> TestResult {
         let page = help_text(Some("run"));
@@ -2658,6 +2680,10 @@ mod tests {
                 .iter()
                 .any(|part| sentence.to_ascii_lowercase().contains(part));
             assert!(!missing || sentence.contains("not ready yet"), "{sentence}");
+            assert!(
+                !sentence.starts_with("Cameras"),
+                "there are some: {sentence}"
+            );
         }
         // What there is: the page and its sign-in, the devices and theirs, and
         // the rules.
