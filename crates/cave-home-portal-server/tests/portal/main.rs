@@ -6,6 +6,7 @@
 mod actions;
 mod client;
 mod connections;
+mod days;
 mod device_page;
 mod encrypted;
 mod entrances;

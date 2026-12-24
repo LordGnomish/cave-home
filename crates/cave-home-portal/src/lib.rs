@@ -99,6 +99,7 @@
 //!         name: "home",
 //!         password_file: "device-sign-in.txt",
 //!     },
+//!     has_calendars: false,
 //! });
 //! assert!(html.contains("Lamba"));
 //! assert!(html.contains("Kapat"), "a lamp that is on can be switched off");

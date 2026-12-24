@@ -3,6 +3,7 @@
 //! text, and a web server of our own.
 
 mod internet;
+mod own;
 mod rules;
 mod service;
 mod start;

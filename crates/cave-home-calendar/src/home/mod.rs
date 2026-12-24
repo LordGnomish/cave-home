@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The calendars of a home: a file in its folder, or one that somebody else
-//! keeps on the internet, such as the collection of the bins or the calendar
-//! that a family shares.
+//! The calendars of a home: one that it keeps itself, a file in its folder, or
+//! one that somebody else keeps on the internet, such as the collection of the
+//! bins or the calendar that a family shares.
 //!
 //! [`Calendars::start`] adds a `calendar.…` for each of them, with the state and
 //! the attributes it has in Home Assistant, and keeps it up to
@@ -15,7 +15,9 @@
 //!
 //! The attributes are `message`, `all_day`, `start_time`, `end_time`, `location`
 //! and `description`. Rules go by a calendar with `trigger: calendar`, and the
-//! service `calendar.get_events` answers with the events of some time.
+//! service `calendar.get_events` answers with the events of some time. With
+//! `calendar.create_event` a person or a rule adds an event to a calendar that
+//! the home keeps itself ([`Source::Own`]), and to no other one.
 //!
 //! ```no_run
 //! use cave_home_calendar::home::{
@@ -62,6 +64,7 @@
 mod address;
 mod calendars;
 mod config;
+mod create;
 mod error;
 mod fetch;
 mod kept;

@@ -25,6 +25,10 @@ pub struct CalendarConfig {
 /// Where a calendar comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
+    /// The home keeps it itself, in `calendars/<id>.ics` in its folder, and people
+    /// add events to it with `calendar.create_event`. The file is only there when
+    /// there is one, and stays when the calendar is taken out.
+    Own,
     /// A file, in the folder of the home if it does not begin with `/`. It is
     /// read again when somebody has changed it.
     File(PathBuf),

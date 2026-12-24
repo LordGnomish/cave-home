@@ -26,7 +26,7 @@ const MOST_DAYS: usize = 100_000;
 
 /// The longest text of an event, in bytes. Every event that it is in has it, and
 /// so has the state of the calendar.
-const LONGEST_TEXT: usize = 16 * 1024;
+pub const LONGEST_TEXT: usize = 16 * 1024;
 
 /// How often a change can belong to more than one row of events.
 const MOST_CHANGES: usize = 200_000;
@@ -37,6 +37,20 @@ pub struct Read {
     pub calendar: Calendar,
     /// In the order of the lines.
     pub problems: Vec<Problem>,
+}
+
+impl Read {
+    /// A calendar in which nobody has written anything yet.
+    pub(crate) const fn empty() -> Self {
+        Self {
+            calendar: Calendar {
+                name: None,
+                refresh: None,
+                series: Vec::new(),
+            },
+            problems: Vec::new(),
+        }
+    }
 }
 
 /// Something between a `BEGIN` and its `END`.

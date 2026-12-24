@@ -30,6 +30,7 @@ mod when;
 mod zone;
 
 pub use problem::{Problem, What};
+pub(crate) use read::LONGEST_TEXT;
 pub use read::Read;
 pub use series::Event;
 
@@ -143,6 +144,13 @@ impl Calendar {
         let to = now.saturating_add(time::Duration::days(AHEAD[0]));
         self.found(clock, now, to, 1).1
     }
+}
+
+/// What the clock of the home shows at `moment`.
+pub(crate) fn home_wall(clock: &Clock, moment: OffsetDateTime) -> jiff::civil::DateTime {
+    let second = moment.unix_timestamp();
+    let offset = when::shown(clock, second).offset().whole_seconds();
+    when::wall_in_greenwich(second.saturating_add(offset.into()))
 }
 
 /// Which second it is when the clock of the home shows `wall`.

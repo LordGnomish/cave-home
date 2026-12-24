@@ -980,6 +980,40 @@ input[type="text"] {
   background: var(--well);
 }
 
+/* ---- the next days ---- */
+
+.plan {
+  display: grid;
+  gap: 0.625rem;
+  max-width: 40rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan li {
+  padding: 0.75rem 1rem;
+  padding: min(0.75rem, 4vw) min(1rem, 5vw);
+  border: 1px solid var(--line);
+  border-radius: 1.25rem;
+  background: var(--tile);
+}
+
+.when,
+.more {
+  color: var(--quiet);
+  font-size: 0.9375rem;
+}
+
+.when {
+  font-variant-numeric: tabular-nums;
+}
+
+/* What the page does not have. */
+.missing {
+  margin-top: 0.875rem;
+}
+
 /* ---- the connection to the home ---- */
 
 .still {

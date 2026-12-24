@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Which request is answered with what (`cave_home_portal::serving`).
 
+mod days;
 mod device;
 mod room;
 mod sign_out;
@@ -95,6 +96,7 @@ impl Site {
             Method::GET | Method::HEAD => {
                 let answer = match path {
                     serving::HOME => self.home(&reader, &host),
+                    serving::DAYS => self.next_days(&reader).await,
                     serving::SIGN_IN => self.entrance(&reader),
                     serving::SIGN_OUT => self.way_out(&reader),
                     serving::EVENTS => match Address::of_events(request.uri().query()) {
@@ -172,6 +174,7 @@ impl Site {
                 name: &self.device_name,
                 password_file: &self.password_file,
             },
+            has_calendars: crate::days::are_there(&self.home),
         });
         self.kept(answer::page(StatusCode::OK, html), &signed_in)
     }

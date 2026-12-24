@@ -3,6 +3,7 @@
 //! up to date.
 
 use super::address::{Address, mark};
+use super::create::{CREATE_EVENT, New, create_event};
 use super::fetch::{self, Answer, Failure, Marks};
 use super::kept::{Kept, Shelf};
 use super::service::{answer, get_events, said_later};
@@ -59,7 +60,7 @@ struct Inner {
     /// Told when a calendar has been read.
     changed: Arc<Notify>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
-    service: Mutex<Option<ServiceHandle>>,
+    services: Mutex<Vec<ServiceHandle>>,
     shelf: Shelf,
 }
 
@@ -186,8 +187,8 @@ impl Calendars {
         }
         let kept = self.0.shelf.clone();
         let _ = spawn_blocking(move || kept.close()).await;
-        let service = self.0.service.lock().take();
-        drop(service);
+        let services = std::mem::take(&mut *self.0.services.lock());
+        drop(services);
         self.0.home.set_calendars(None);
         for known in &self.0.known {
             *known.calendar.lock() = None;
@@ -261,7 +262,7 @@ impl Inner {
             known,
             changed: Arc::default(),
             tasks: Mutex::default(),
-            service: Mutex::default(),
+            services: Mutex::default(),
             shelf,
         });
         let calendars = Arc::downgrade(&inner);
@@ -269,7 +270,6 @@ impl Inner {
             let calendars = calendars.upgrade();
             let id = asked.entity.unique_id;
             async move {
-                let gone = || ControlError::Unreachable("nobody has read it yet".to_owned());
                 let calendars = calendars.ok_or_else(gone)?;
                 let known = calendars.known.iter().find(|known| known.config.id == id);
                 let calendar = known.and_then(|known| known.calendar.lock().clone());
@@ -280,7 +280,17 @@ impl Inner {
                 events.map_err(|_| gone())?.map(Some)
             }
         })?;
-        *inner.service.lock() = Some(service);
+        let calendars = Arc::downgrade(&inner);
+        let creates = inner.home.add_service(create_event(), move |asked, new| {
+            let calendars = calendars.upgrade();
+            let id = asked.entity.unique_id;
+            async move {
+                let calendars = calendars.ok_or_else(gone)?;
+                let added = spawn_blocking(move || calendars.add(&id, &new)).await;
+                added.map_err(|_| gone())?.map(|()| None)
+            }
+        })?;
+        *inner.services.lock() = vec![service, creates];
         inner
             .home
             .set_calendars(Some(Arc::new(Rules(Arc::downgrade(&inner)))));
@@ -309,12 +319,38 @@ impl Inner {
                 let left = Duration::try_from(edge - now).unwrap_or_default();
                 pause = pause.min(left);
             }
-            let view = View::of(next.as_ref(), now);
+            let view = View::of(next.as_ref(), now, &known.config.source);
             self.home
                 .bus()
                 .in_turn(&mut || known.show(&calendar, &view));
         }
         pause
+    }
+
+    /// Add `new` to the calendar `id`, which the home keeps itself.
+    fn add(&self, id: &str, new: &New) -> Result<(), ControlError> {
+        let mut all = self.known.iter().enumerate();
+        let found = all.find(|(_, known)| known.config.id == id);
+        let (place, known) = found.ok_or_else(gone)?;
+        if known.config.source != Source::Own {
+            return Err(ControlError::NotSupported);
+        }
+        let clock = self.home.clock();
+        let added = self.shelf.change_own(id, |before| {
+            let (text, calendar) = new.put_into(before, clock).map_err(NotAdded::No)?;
+            Ok((text, calendar))
+        });
+        match added {
+            Ok(Some(calendar)) => {
+                self.take(place, calendar);
+                Ok(())
+            }
+            Ok(None) => Err(gone()),
+            Err(NotAdded::No(why)) => Err(why),
+            Err(NotAdded::Disk(error)) => Err(ControlError::Unreachable(format!(
+                "the disk of your home does not take it ({error})"
+            ))),
+        }
     }
 
     /// The calendar at `place` has been read.
@@ -328,6 +364,22 @@ impl Inner {
     fn known(&self, place: usize) -> Option<&Known> {
         self.known.get(place)
     }
+}
+
+/// Why an event was not added.
+enum NotAdded {
+    No(ControlError),
+    Disk(std::io::Error),
+}
+
+impl From<std::io::Error> for NotAdded {
+    fn from(error: std::io::Error) -> Self {
+        Self::Disk(error)
+    }
+}
+
+fn gone() -> ControlError {
+    ControlError::Unreachable("nobody has read it yet".to_owned())
 }
 
 impl Known {
@@ -353,7 +405,7 @@ impl Known {
 
 impl View {
     /// `event` as Home Assistant shows it (`CalendarEntity.state_attributes`).
-    fn of(event: Option<&Event>, now: OffsetDateTime) -> Self {
+    fn of(event: Option<&Event>, now: OffsetDateTime, source: &Source) -> Self {
         let form = format_description!("[year]-[month]-[day] [hour]:[minute]:[second]");
         let time = |moment: OffsetDateTime| moment.format(&form).unwrap_or_default();
         let attributes = event.map(|event| {
@@ -370,9 +422,14 @@ impl View {
             ];
             attributes.map(|(name, value)| (name.to_owned(), value))
         });
+        let can = (*source == Source::Own).then_some(CREATE_EVENT);
         Self {
             is_on: event.is_some_and(|event| event.start <= now && now < event.end),
-            attributes: attributes.into_iter().flatten().collect(),
+            attributes: attributes
+                .into_iter()
+                .flatten()
+                .chain(can.map(|can| ("supported_features".to_owned(), json!(can))))
+                .collect(),
         }
     }
 }
@@ -438,11 +495,10 @@ async fn follow(calendars: Weak<Inner>, place: usize, found: Found) {
     let (has_one, shelf) = (found.calendar.is_some(), inner.shelf.clone());
     drop(inner);
     match &config.source {
-        Source::File(path) => {
+        Source::File(_) | Source::Own => {
             let reader = FileReader {
-                name: config.name.clone(),
-                path: path.clone(),
                 stamp: found.stamp,
+                ..FileReader::of(&config, &shelf)
             };
             follow_file(calendars, place, reader, &clock, found.looked).await;
         }
@@ -467,12 +523,8 @@ async fn follow(calendars: Weak<Inner>, place: usize, found: Found) {
 /// What there is of the calendar at the start.
 fn first_look(config: &CalendarConfig, shelf: &Shelf, clock: &Clock) -> Found {
     match &config.source {
-        Source::File(path) => {
-            let mut reader = FileReader {
-                name: config.name.clone(),
-                path: path.clone(),
-                stamp: None,
-            };
+        Source::File(_) | Source::Own => {
+            let mut reader = FileReader::of(config, shelf);
             let calendar = reader.look().map(Arc::new);
             if let Some(calendar) = &calendar {
                 tell_if_too_much(&config.name, calendar, clock);
@@ -552,10 +604,26 @@ type Stamp = (Option<SystemTime>, u64);
 struct FileReader {
     name: String,
     path: PathBuf,
+    /// The home makes it with the first event. Without it there is none.
+    is_own: bool,
     stamp: Option<Stamp>,
 }
 
 impl FileReader {
+    /// The reader of a calendar that is no address.
+    fn of(config: &CalendarConfig, shelf: &Shelf) -> Self {
+        let path = match &config.source {
+            Source::File(path) => path.clone(),
+            _ => shelf.own(&config.id),
+        };
+        Self {
+            name: config.name.clone(),
+            path,
+            is_own: config.source == Source::Own,
+            stamp: None,
+        }
+    }
+
     /// The calendar, if the file has changed since the last look and can be
     /// read. If it cannot, that is told once.
     fn look(&mut self) -> Option<Calendar> {
@@ -589,6 +657,7 @@ impl FileReader {
         });
         Some(match read {
             Ok(_) => Calendar::read(&bytes).map_err(|problem| problem.to_string()),
+            Err(error) if error.kind() == ErrorKind::NotFound && self.is_own => Ok(Read::empty()),
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 Err(format!("there is no file `{path}`"))
             }
