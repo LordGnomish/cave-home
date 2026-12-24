@@ -1518,7 +1518,12 @@ async fn a_lock_that_says_nothing_is_unknown() -> TestResult {
     house.call("lock", "unlock", door.clone()).await?;
     let state = house.state("lock.lock").map(|state| state.state);
     assert_eq!(state.as_deref(), Some("unlocking"));
-    house.until_it_is("lock.lock", "unknown").await?;
+    // Not even for a moment what it was before.
+    let then = until("it is over", || {
+        let state = house.state("lock.lock").map(|state| state.state);
+        state.filter(|state| state != "unlocking")
+    });
+    assert_eq!(then.await?, "unknown");
 
     // It is itself again, but for its answer to an order.
     bolt.is_mute = true;
